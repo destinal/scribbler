@@ -793,6 +793,39 @@ printer's (File > Preferences... > New printers). From a terminal:
 The catalogue is data: host/core/src/tweaks.json (id, label, description, firmware, layer,
 value, how to read, apply and undo it, what it needs afterwards).
 
+## The programs flashed into the chips, and their history
+
+When software in the printer re-flashes a controller chip through its loader - SimpleAF's mcu
+update on a K1 or KE, a vendor's own update, the U1's DFU, the Creator 5's boot stages, whatever
+does it - the new program is kept in the printer's folder and the chip runs it from then on:
+
+    chip-flash/<chip>.bin                      what the chip runs (absent: its firmware package's file)
+    chip-flash/history/<chip>/history.json     one entry per distinct program, oldest first
+    chip-flash/history/<chip>/<stamp>.bin      a copy of each, stamp = UTC time + short SHA-256
+                                               (2026-12-05T07-41-12_3f9a2c1b.bin)
+
+The history begins at a chip's first flash, with what the chip ran before: the factory's
+program, by reference to the firmware package's file in the printer's `fw` folder (with its
+SHA-256), not copied - it is copied in only when an installed update is about to replace that
+file. A completed flash becomes an entry only if its program differs from the newest entry's,
+so a power cycle that flashes the same build again adds nothing, and the newest entry is
+always what the chip runs. An entry has the time, the SHA-256, the size, the version its
+Klipper dictionary gives ("Kalico v2026.08.00-14-g95698ac7"), the version Creality's loader
+reports with it ("mcu0_001_G32-mcu0_021_000"), how it came (factory, flashed, found, use) and
+the run it was flashed in. What flashed it is not known to scribbler: the loaders take a
+program from anyone. A printer from before the history gets its flashed programs as entries
+("found") at its next start.
+
+    scribbler chips ID history [CHIP]          # each chip's entries; * is what it runs
+    scribbler chips ID use CHIP STAMP|factory  # that program from the chip's next start
+    scribbler chips ID forget CHIP STAMP|old   # entries deleted; never the newest
+
+`use` and `forget` only while the printer is off. A program is complete when its loader is
+done with it (the emulator writes the file in one step then); while a flash is half-way the
+loader keeps `<chip>.bin.partial` beside it and nothing is recorded. The history is part of
+the printer's folder: snapshots, golden printers and copies take it along, and deleting the
+printer deletes it.
+
 ## Golden printers and recipes
 
 A **golden printer** is a switched-off printer kept as a snapshot in a useful state: first-start

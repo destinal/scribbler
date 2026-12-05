@@ -14,6 +14,7 @@ mod usb;
 mod attach;
 mod can;
 mod hw;
+mod chips;
 
 const USAGE: &str = "usage: scribbler <command>
   list                               the printers
@@ -498,6 +499,16 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file
+  chips ID history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old
+                                     the programs flashed into the printer's controller chips (by whatever software on
+                                     the printer flashed them: SimpleAF's mcu update, a vendor's, DFU, a loader ...): one
+                                     history per chip in the printer's folder, chip-flash/history/CHIP/ (history.json and
+                                     a copy of each distinct program), begun at its first flash with the factory's program
+                                     (by reference to the firmware package's file); a completed flash is added only if it
+                                     differs from the newest entry, which is what the chip runs. use: that entry runs from
+                                     the chip's next start (factory: the package's program, as before any flash); itself an
+                                     entry if it differs. forget: entries deleted (old: all but the factory's and the
+                                     newest; never the newest). use and forget only while the printer is off
   install-update ID FILE            on a Snapmaker U1 that is switched off: install the update file FILE as an update on
                                      the printer does - both slots' boot and system partitions anew, the printer's own
                                      data (settings, calibrations, Wi-Fi, files) kept, the root file system's kept overlay
@@ -770,6 +781,7 @@ fn go(args: &[String]) -> Result<()> {
             show(&d);
         }
         "hw" => hw::run(&mut id()?, &args[2.min(args.len())..])?,
+        "chips" => chips::run(&id()?, &args[2.min(args.len())..])?,
         "parts" => {
             use scribbler_core::hw::library;
             let kind = args.get(1).map(String::as_str).unwrap_or("");
