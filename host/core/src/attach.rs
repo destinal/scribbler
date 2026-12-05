@@ -705,7 +705,7 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         };
         if m.running() {
             plug_now(m, &a)?;
-            say(&format!("{name}: a {} ({}) is plugged into the USB socket; the printer sees it now", text(&ad, "name"), text(&cat["chips"][&chip], "name")));
+            say(&format!("{name}: a {} ({}) is plugged into the USB socket; its device shows in the list once the printer's Linux has made it", text(&ad, "name"), text(&cat["chips"][&chip], "name")));
         } else {
             say(&format!("{name}: a {} ({}), in the USB socket when the printer is started", text(&ad, "name"), text(&cat["chips"][&chip], "name")));
             // (composite: EXPERIMENTAL usb_composite - a start refuses it: said now)
