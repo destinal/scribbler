@@ -39,6 +39,7 @@ typedef struct SimChip {
     uint32_t blob_len;
     bool as_firmware;                   /* ... byte for byte the firmware's own */
     int added;                          /* static strings added for commands without a model */
+    KsStubs *stubs;                     /* the stubs file beside the firmware file, if there is one (klipper_sim_stubs.c.inc) */
     char version[96], mcu_name[32];
     uint64_t driven[4];                 /* pins the model drives or has made inputs */
     uint64_t runs;
@@ -655,7 +656,22 @@ static void sim_chip_init(BoardState *s)
 
         baud = b && strchr(b, ':') ? strtoul(strchr(b, ':') + 1, NULL, 10) : 0;
     }
-    more = ks_dict_augment(json, json_len, name, &c->added);
+    {
+        /* commands said in a file, not modelled in C: "<the firmware file>.stubs.json", if it is there */
+        g_autofree char *path = g_strconcat(s->sim_fw, ".stubs.json", NULL);
+        g_autofree char *text = NULL;
+        gsize text_len;
+
+        if (g_file_get_contents(path, &text, &text_len, NULL)) {
+            c->stubs = ks_stubs_parse(text, text_len);
+            if (c->stubs->error[0]) {
+                error_report("sim: the stubs file %s of chip \"%s\": %s", path, name, c->stubs->error);
+                exit(1);
+            }
+            info_report("simulated chip \"%s\": %d commands are stubs of %s (%s)", name, c->stubs->n, path, c->stubs->family);
+        }
+    }
+    more = ks_dict_augment_with(json, json_len, name, &c->added, c->stubs);
     if (more) {
         uLongf zcap = compressBound(strlen(more));
 
@@ -672,8 +688,8 @@ static void sim_chip_init(BoardState *s)
         mine.canbus_id = sim_canbus_id;
     }
     sim_c5_init(c, &mine);
-    c->k = ksim_new(&mine, name, more ?: json, strlen(more ?: json), c->blob, c->blob_len,
-                    sim_c5_move_count(c->mcu_name) ?: sim_move_count(c->mcu_name, c->version, name));
+    c->k = ksim_new_with(&mine, name, more ?: json, strlen(more ?: json), c->blob, c->blob_len,
+                         sim_c5_move_count(c->mcu_name) ?: sim_move_count(c->mcu_name, c->version, name), c->stubs);
     g_free(json);
     if (!c->k) {
         error_report("sim: the dictionary in %s is not one a simulated chip can speak by (no CLOCK_FREQ, or no identify)", s->sim_fw);

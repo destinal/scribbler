@@ -16,7 +16,10 @@
  *
  * The dictionary - commands, their numbers and arguments, the constants - is the firmware's
  * own, given as its JSON text: a command is modelled when its name and its arguments are the
- * ones a handler here knows.  A command that is not stops the chip with an error that says so.
+ * ones a registered handler knows.  A command that is not stops the chip with an error that
+ * says so.  The handlers come in families, a file each (klipper_sim_families.c.inc lists
+ * them; docs/simulated-chip-families.md says how one is added); this file holds the engine
+ * and the commands that are timed to the clock.
  *
  * Time.  Everything the firmware would do at a clock - a step, an output's edge, a look at a
  * switch, a reading - is a timer in one heap ordered by clock.  ksim_run(now) runs all that
@@ -88,6 +91,7 @@ typedef struct KsCmdSlot {
     char type[KS_ARGS];                 /* 'v' or 's' */
     int8_t to[KS_ARGS];                 /* each argument's place in the handler's list */
     char name[KS_NAME];
+    const struct KsStub *stub;          /* a command answered by a stubs file's word (klipper_sim_stubs.c.inc) */
 } KsCmdSlot;
 
 typedef struct KsRspSlot {
@@ -349,6 +353,8 @@ struct KSim {
     int npins;
     char initial_pins[128];
     const char *doing;                  /* the command being run */
+    const KsCmdSlot *cur;               /* ... its slot */
+    struct KsStubs *stubs;              /* the stubs file given with the dictionary (klipper_sim_stubs.c.inc); NULL: none */
     char error[160];                    /* why it stopped, for whoever asks */
     uint64_t steps, commands, too_close;
     char mcu[32];                       /* the dictionary's MCU */
@@ -589,11 +595,11 @@ static bool ks_have(KSim *k, const KsRsp *which)
 }
 
 /* a response: `v` are its arguments in the order of its format (for bytes: their count), `data` its bytes */
+static void ks_send_slot(KSim *k, const KsRspSlot *r, const int64_t *v, const uint8_t *data, int dlen);
+
 static void ks_send(KSim *k, const KsRsp *which, const int64_t *v, const uint8_t *data, int dlen)
 {
     const KsRspSlot *r = ks_rsp_slot(k, which);
-    uint8_t m[KS_BLOCK_MAX + 16];
-    int n, i;
 
     if (!r->have) {
         if (which != KR_SHUTDOWN && which != KR_IS_SHUTDOWN && !k->shutdown) {
@@ -604,6 +610,15 @@ static void ks_send(KSim *k, const KsRsp *which, const int64_t *v, const uint8_t
         }
         return;
     }
+    ks_send_slot(k, r, v, data, dlen);
+}
+
+/* ... by its place in the chip's dictionary */
+static void ks_send_slot(KSim *k, const KsRspSlot *r, const int64_t *v, const uint8_t *data, int dlen)
+{
+    uint8_t m[KS_BLOCK_MAX + 16];
+    int n, i;
+
     n = ks_put_vlq(m, r->id);
     for (i = 0; i < r->nargs; i++) {
         if (r->type[i] == 's') {
@@ -1840,8 +1855,12 @@ static bool ks_format_named(const char *format, const char *name, size_t len)
     return strcspn(format, " ") == len && !strncmp(format, name, len);
 }
 
-/* the command's slot filled from its format; false: the engine has no model of it as this firmware has it */
-static bool ks_cmd_bind(KsCmdSlot *slot, const char *format)
+static void ks_stub_run(KSim *k, const int64_t *a, const uint8_t *data, int dlen);
+
+#include "klipper_sim_stubs.c.inc"
+
+/* the command's slot filled from its format; false: no family has a model of it as this firmware has it, and no stub is given for it */
+static bool ks_cmd_bind(KsCmdSlot *slot, const char *format, KsStubs *stubs)
 {
     char names[KS_ARGS][KS_NAME], own[KS_ARGS][KS_NAME], type[KS_ARGS];
     size_t len = strcspn(format, " ");
@@ -1879,7 +1898,7 @@ static bool ks_cmd_bind(KsCmdSlot *slot, const char *format)
             return true;
         }
     }
-    return false;
+    return ks_stub_bind(stubs, slot, names);
 }
 
 static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, const char *text, bool is_string)
@@ -1896,7 +1915,7 @@ static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, cons
         int id = atoi(text);
 
         if (KS_ID(id) >= 0 && KS_ID(id) < KS_IDS) {
-            ks_cmd_bind(&k->cmd[KS_ID(id)], key[1]);
+            ks_cmd_bind(&k->cmd[KS_ID(id)], key[1], k->stubs);
         }
     } else if (depth == 2 && (!strcmp(key[0], "responses") || !strcmp(key[0], "output")) && !is_string) {
         int id = atoi(text), j;
@@ -1913,6 +1932,7 @@ static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, cons
             }
             return;
         }
+        ks_stubs_response(k->stubs, key[1], id);
         for (f = 0; f < KS_NFAMILIES; f++) {
             KsRsp *const *w = ks_families[f]->responses;
 
@@ -1967,6 +1987,7 @@ static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, cons
 typedef struct KsAugment {
     char (*name)[KS_NAME];              /* the commands without a model */
     int max_id, n;
+    KsStubs *stubs;
 } KsAugment;
 
 static void ks_augment_leaf(void *ctx, int depth, char key[4][192], int index, const char *text, bool is_string)
@@ -1980,7 +2001,7 @@ static void ks_augment_leaf(void *ctx, int depth, char key[4][192], int index, c
     } else if (depth == 2 && !strcmp(key[0], "commands") && !is_string) {
         KsCmdSlot slot;
 
-        if (!ks_cmd_bind(&slot, key[1])) {
+        if (!ks_cmd_bind(&slot, key[1], g->stubs)) {
             g->name = realloc(g->name, (g->n + 1) * sizeof(*g->name));
             memcpy(g->name[g->n++], slot.name, KS_NAME);
         }
@@ -1992,11 +2013,12 @@ static void ks_augment_leaf(void *ctx, int depth, char key[4][192], int index, c
  * ("<command>: no model in the simulated chip - set chip.<name>=emulated"), numbered after
  * the firmware's own: the reason the chip gives when such a command comes, readable in
  * Klipper's log and on the printer's screen.  NULL: nothing to add (every command has a
- * model), or no list of static strings to add to.  The caller frees it.
+ * model), or no list of static strings to add to.  The caller frees it.  `stubs`: the stubs
+ * file given with the dictionary (NULL: none) - its commands have a model.
  */
-static char *ks_dict_augment(const char *json, size_t len, const char *chip, int *added)
+static char *ks_dict_augment_with(const char *json, size_t len, const char *chip, int *added, KsStubs *stubs)
 {
-    KsAugment g = { 0 };
+    KsAugment g = { .stubs = stubs };
     KsJson j = { .p = json, .end = json + len, .leaf = ks_augment_leaf, .ctx = &g };
     const char *at;
     char *out, *add;
@@ -2038,6 +2060,11 @@ static char *ks_dict_augment(const char *json, size_t len, const char *chip, int
     return out;
 }
 
+static char *ks_dict_augment(const char *json, size_t len, const char *chip, int *added)
+{
+    return ks_dict_augment_with(json, len, chip, added, NULL);
+}
+
 /* ---- the engine as a whole ---- */
 
 static void ks_clear(KSim *k)
@@ -2070,15 +2097,19 @@ static void ks_clear(KSim *k)
 /*
  * A chip of this dictionary (JSON text; not kept).  `blob` is what identify gives out: the
  * dictionary compressed as the firmware has it (kept by the caller for the chip's life).
- * move_count: the firmware's own number of places in its move queue.  NULL: not a dictionary.
+ * move_count: the firmware's own number of places in its move queue.  `stubs`: the stubs file
+ * given with the dictionary (NULL: none; the caller's, kept for the chip's life).  NULL: not a
+ * dictionary.
  */
-static KSim *ksim_new(const KsHw *hw, const char *chip, const char *json, size_t len, const uint8_t *blob, uint32_t blob_len, int move_count)
+static KSim *ksim_new_with(const KsHw *hw, const char *chip, const char *json, size_t len, const uint8_t *blob, uint32_t blob_len, int move_count,
+                           KsStubs *stubs)
 {
     KSim *k = calloc(1, sizeof(*k));
     KsJson j = { .p = json, .end = json + len, .leaf = ks_dict_leaf, .ctx = k };
     int f;
 
     ks_register();
+    k->stubs = stubs;
     k->rsp = calloc(ks_nrsp, sizeof(*k->rsp));
     for (f = 0; f < KS_NFAMILIES; f++) {
         if (ks_families[f]->state_size) {
@@ -2108,6 +2139,11 @@ static KSim *ksim_new(const KsHw *hw, const char *chip, const char *json, size_t
         }
     }
     return k;
+}
+
+static KSim *ksim_new(const KsHw *hw, const char *chip, const char *json, size_t len, const uint8_t *blob, uint32_t blob_len, int move_count)
+{
+    return ksim_new_with(hw, chip, json, len, blob, blob_len, move_count, NULL);
 }
 
 static void ksim_wake(KSim *k)
@@ -2217,6 +2253,7 @@ static void ks_message(KSim *k, const uint8_t *m, int len, int *i)
         return;
     }
     k->doing = c->name;
+    k->cur = c;
     c->fn(k, a, data, dlen);
 }
 

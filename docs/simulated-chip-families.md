@@ -1,0 +1,203 @@
+# Adding a firmware family to the simulated chips
+
+A simulated chip (level 2 in `docs/fidelity.md`) is our engine speaking Klipper's chip
+protocol in place of a controller's firmware. The engine reads the dictionary out of the
+printer's own firmware file, so it knows which commands that build has. It can only act on a
+command if somebody has written a model of it.
+
+Those models are grouped by **family**: mainline Klipper, a vendor's additions, a fork. Each
+family is one file in `qemu/hw/arm/`. This page says how to add one, and how to cover a
+trivial command without writing any C.
+
+## The pieces
+
+| File | What it holds |
+|---|---|
+| `klipper_sim.c.inc` | The engine: the protocol, the clock and its timers, and the commands that are timed to the clock (digital outputs, steppers, trsync, end switches, analogue inputs). Family `klipper`. |
+| `klipper_sim_families.c.inc` | The list of families. A new family adds two lines here. |
+| `klipper_sim_devices.c.inc` | Mainline Klipper's buses and sensors: tmcuart, SPI, ADXL345, buttons, counters, light strips. |
+| `klipper_sim_canbus.c.inc` | The two commands a chip on CAN is asked. |
+| `klipper_sim_creality.c.inc` | Creality's fan check. |
+| `klipper_sim_prtouch.c.inc`, `_nebula`, `_prtouch3` | Creality's nozzle-pressure probes. |
+| `klipper_sim_kalico.c.inc` | Kalico's load cell probe and its names for Klipper's commands. |
+| `klipper_sim_c5.c.inc` | The FlashForge Creator 5's chips. |
+| `klipper_sim_ldc1612.c.inc` | I2C and the LDC1612 (the BTT Eddy). |
+| `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |
+
+Two files are about how bytes travel, not about commands, and register nothing:
+`klipper_sim_usb.c.inc` (a chip whose line is its USB port) and `klipper_sim_can.c.inc` (a chip
+on CAN).
+
+## A family file
+
+```c
+/* the responses the family sends, each as the firmware's dictionary has it */
+KS_RESPONSE(KR_THING_STATE, "thing_state oid=%c value=%u");
+
+/* what the family keeps for one of its oids */
+typedef struct KsThing {
+    int pin;
+    uint32_t rest_ticks;
+} KsThing;
+
+static void ks_thing_stop(KSim *k, KsObj *o);
+KS_KIND(KO_THING, ks_thing_stop, NULL, sizeof(KsThing));
+#define ks_thing(o) ((KsThing *)(o)->x)
+
+static void ks_config_thing(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj_new(k, a[0], KO_THING);       /* a[0] is oid, a[1] is pin: the order of the format below */
+
+    if (o) {
+        ks_thing(o)->pin = a[1];
+    }
+}
+
+static void ks_query_thing(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_THING);
+
+    if (o) {
+        KS_SEND(k, KR_THING_STATE, o->oid, k->hw.pin_in(k->hw.opaque, ks_thing(o)->pin));
+    }
+}
+
+static KsRsp *const ks_thing_rsps[] = { KR_THING_STATE, NULL };
+
+static const KsCmd ks_thing_cmds[] = {
+    { "config_thing oid=%c pin=%u", ks_config_thing },
+    { "query_thing oid=%c", ks_query_thing },
+    { NULL }
+};
+
+KSIM_REGISTER(thing, ks_thing_cmds, ks_thing_rsps, NULL);
+```
+
+Then, in `klipper_sim_families.c.inc`, include the file and add `&ks_family_thing` to the
+list. Nothing else in the engine changes.
+
+### Commands
+
+- Each entry is the command's **format string, copied from the firmware's dictionary**, and
+  the handler. To see a firmware's dictionary: `tools/simchip-replay.py` extracts it, or look
+  at what Klipper logs when it connects.
+- The handler gets the arguments in `a[]` **in the order of your format string**. For an
+  argument of bytes (`%*s`), `a[]` holds the count, and `data` / `dlen` the bytes.
+- Binding is by name: the command's name and the names of its arguments. A firmware that
+  sends the same arguments in another order still binds. A firmware whose command has
+  different arguments does not; add a second entry with that form (as Kalico's
+  `query_adxl345` without a clock).
+- Add `KS_IN_SHUTDOWN` as a third field for a command the firmware also accepts while shut
+  down.
+- Families are searched in the order of the list, and the first match wins.
+- A command of the dictionary that no family has is not an error until Klipper sends it.
+  Then the chip stops with "`<command>`: no model in the simulated chip - set
+  chip.`<name>`=emulated", which shows in Klipper's log and on the printer's screen.
+
+### Responses
+
+- `KS_RESPONSE(NAME, "format")` declares a response; list every one in the family's
+  responses table, or it is never found in a dictionary.
+- Send with `KS_SEND(k, NAME, values...)`, values in the order of your format. With bytes:
+  `ks_send(k, NAME, (const int64_t[]){ ... }, bytes, count)`, the count standing in the
+  bytes' place.
+- `ks_have(k, NAME)` says whether this firmware's dictionary has the response. Sending one it
+  has not stops the chip with an error that names it.
+
+### Oids
+
+- `KS_KIND(NAME, stop, free, size)` declares a kind of oid. `size` bytes are allocated and
+  zeroed for each one, at `o->x`.
+- `stop` runs at a shutdown, after the oid's two timers (`o->tm`, `o->tm2`) are taken out:
+  put outputs back to their defaults there. `free` is only for memory the oid owns beyond
+  `o->x`. Either may be NULL.
+- `ks_obj_new(k, oid, KIND)` makes one (in a `config_...` handler); `ks_obj(k, oid, KIND)`
+  finds it and stops the chip with "Invalid oid type" if it is something else.
+
+### Time
+
+Everything that happens at a clock is a timer: set `o->tm.fn` and call
+`ks_timer_set(k, &o->tm, clock)`. The handler runs with `k->now` at that clock. `ks_us(k, n)`
+is n microseconds in clock ticks; `ks_clock64(k, c)` widens a 32-bit clock from the line. A
+command that schedules something in the past must go through `ks_too_close()`, which does
+what this firmware does about it.
+
+Steps, end switches, trsync and the output edges stay in the engine. A family that needs to
+stop motion uses `ks_trsync_trigger_now()`, as the probes do.
+
+### The printer
+
+A handler reaches the simulated printer only through `k->hw` (pins, the converter, the
+stepper drivers' datagrams, SPI, I2C, strain gauges). If a family needs something new from
+the printer, add a member to `KsHw` and fill it in `klipper_sim_board.c.inc`; members may be
+NULL where a board has none.
+
+### Optional hooks
+
+After the init function, `KSIM_REGISTER` takes optional members by name:
+
+```c
+KSIM_REGISTER(thing, ks_thing_cmds, ks_thing_rsps, ks_thing_init,
+              .state_size = sizeof(KsThingChip), .dict = ks_thing_dict, .start = ks_thing_start);
+```
+
+| Member | When it is called |
+|---|---|
+| init (the fourth argument) | once, when a chip is made, after its dictionary has been read |
+| `.state_size` | not a call: that many bytes are kept for each chip, zeroed, at `KS_STATE(k, thing)` |
+| `.dict` | for every value in the dictionary, as it is read (constants, enumerations) |
+| `.start` | when the chip starts, and again after each reset |
+| `.shutdown` | when the chip shuts down |
+| `.pin` | when an end switch reads a pin: return its level if the pin is one the firmware makes itself, else -1 |
+| `.homing` | when an end switch starts or stops homing |
+
+A family's hooks are called for every simulated chip, so each must first decide whether the
+chip is one of its own (the Creator 5's family looks at the dictionary's constants).
+
+## Checking a family
+
+1. Add checks to `klipper_sim_test.c.inc` and run it; it needs no QEMU:
+   `cc -DKLIPPER_SIM_TEST -x c -o t klipper_sim.c.inc -lm && ./t`
+2. Record an emulated printer's chip lines and replay them into the simulated chip:
+   `tools/simchip-replay.py TAP DICT`.
+3. Prove the printer model, simulated against emulated on the same printer: homing, moves,
+   probing and a mesh, a print. Only then add the model to `PROVEN` in
+   `host/core/src/simchips.rs`.
+
+## Trivial commands without C: a stubs file
+
+Some commands need no behaviour: a setting the simulation has no use for, a status that is
+always the same. These can be described in a JSON file placed beside the firmware file the
+chip is simulated from, named `<firmware file>.stubs.json`:
+
+```json
+{
+  "family": "a name, for the log",
+  "commands": {
+    "config_thing": "ack",
+    "query_thing": {
+      "respond": "thing_state",
+      "values": { "oid": "$oid", "value": 7, "clock": "$clock", "data": "0a0b0c" }
+    },
+    "thing_status": { "respond": "thing_status", "in_shutdown": true }
+  }
+}
+```
+
+- `"ack"`: the command is accepted and nothing happens.
+- `"respond"`: the command is answered with that response. Each field in `"values"` is a
+  number, `"$name"` (the command's argument of that name; bytes for a bytes argument),
+  `"$clock"` (the chip's clock) or a string of hexadecimal digits (bytes). A field left out
+  is 0.
+- `"in_shutdown": true`: the command is also accepted while the chip is shut down.
+- A stub only fills a gap. A command that a family has a model of keeps that model.
+- A mistake in the file stops the emulator at start with a message that says what is wrong.
+  A stub that names a response the firmware does not have stops the chip when the command
+  comes.
+
+A stubs file holds only the names of commands, responses and fields, and may be kept in
+the repository. Firmware files and their dictionaries may not.
+
+Use a stub only when "nothing happens" or "always this answer" is true of the real firmware
+as far as Klipper can tell. Anything with timing, state or an effect on the printer needs a
+handler in a family file.

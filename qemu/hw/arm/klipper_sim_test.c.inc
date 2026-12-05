@@ -206,22 +206,31 @@ static char *t_dictionary(bool stock)
     return d;
 }
 
-static void t_new(bool stock)
+/* a chip of the made-up dictionary; stubs: a stubs file's text for its one command without a model (NULL: none) */
+static void t_new_with(bool stock, const char *stubs)
 {
     static const uint8_t blob[100] = { 1, 2, 3, 4, 5, [99] = 99 };
+    static KsStubs *s;
     KsHw hw = { NULL, t_send, t_wake_at, t_pin_out, t_pin_input, t_pin_in, t_adc, t_tmc, t_spi, t_gauge, t_leds, t_restart, t_say };
     char *d = t_dictionary(stock), *more;
     int added;
 
     memset(&T, 0, sizeof(T));
     memset(T.pin, -1, sizeof(T.pin));
-    more = ks_dict_augment(d, strlen(d), "nozzle", &added);
-    CHECK(more && added == 1);
-    T.k = ksim_new(&hw, "nozzle", more ? more : d, strlen(more ? more : d), blob, sizeof(blob), 16);
+    free(s);
+    s = stubs ? ks_stubs_parse(stubs, strlen(stubs)) : NULL;
+    more = ks_dict_augment_with(d, strlen(d), "nozzle", &added, s);
+    CHECK(stubs ? !more && added == 0 && !s->error[0] : more && added == 1);
+    T.k = ksim_new_with(&hw, "nozzle", more ? more : d, strlen(more ? more : d), blob, sizeof(blob), 16, s);
     CHECK(T.k != NULL);
     ksim_restart(T.k, 0);
     free(d);
     free(more);
+}
+
+static void t_new(bool stock)
+{
+    t_new_with(stock, NULL);
 }
 
 static int t_cmd_id(const char *name)
@@ -781,6 +790,69 @@ static void test_kalico(void)
 }
 
 /* the probe: gauges on one chip, the Z motor on another, the swap line between them (here: one made-up board, pin 80) */
+#define T_STUBS(text)   ks_stubs_parse(text, strlen(text))
+
+/* commands said in a stubs file (klipper_sim_stubs.c.inc): taken, answered, and what is wrong with a file */
+static void test_stubs(void)
+{
+    KsStubs *s;
+
+    /* taken, nothing sent */
+    t_new_with(false, "{\"family\":\"made-up\",\"commands\":{\"config_thermocouple\":\"ack\",\"get_clock\":\"ack\"}}");
+    t_configure(2);
+    CHECK(ks_string_id(T.k, "config_thermocouple: no model in the simulated chip - set chip.nozzle=emulated") < 0);
+    CMD(110, "config_thermocouple", L(0), L(1), L(2));
+    CHECK(!T.k->shutdown && t_count(KR_CLOCK) == 0);
+    /* a command a family has is the family's, whatever the file says */
+    CMD(120, "get_clock");
+    CHECK(t_count(KR_CLOCK) == 1 && t_last(KR_CLOCK)->v[0] == 120);
+    /* answered: an argument, a number, the clock */
+    t_new_with(false, "{\"commands\":{\"config_thermocouple oid=%c\":{\"respond\":\"uptime\",\"values\":{\"high\":\"$spi_oid\",\"clock\":\"$clock\"}}}}");
+    t_configure(2);
+    CMD(130, "config_thermocouple", L(0), L(77), L(2));
+    CHECK(!T.k->shutdown && t_count(KR_UPTIME) == 1 && t_last(KR_UPTIME)->v[0] == 77 && t_last(KR_UPTIME)->v[1] == 130);
+    t_new_with(false, "{\"commands\":{\"config_thermocouple\":{\"respond\":\"config\",\"values\":{\"crc\":-5,\"move_count\":1024}}}}");
+    t_configure(2);
+    CMD(130, "config_thermocouple", L(0), L(77), L(2));
+    CHECK(t_count(KR_CONFIG) == 1 && t_last(KR_CONFIG)->v[1] == -5 && t_last(KR_CONFIG)->v[3] == 1024 && t_last(KR_CONFIG)->v[0] == 0);
+    /* ... bytes */
+    t_new_with(false, "{\"commands\":{\"config_thermocouple\":{\"respond\":\"pong\",\"values\":{\"data\":\"0a0B0c\"}}}}");
+    t_configure(2);
+    CMD(130, "config_thermocouple", L(0), L(77), L(2));
+    CHECK(t_count(KR_PONG) == 1 && t_last(KR_PONG)->dlen == 3 && t_last(KR_PONG)->data[0] == 10 && t_last(KR_PONG)->data[2] == 12);
+    /* also while shut down, if the file says so */
+    t_new_with(false, "{\"commands\":{\"config_thermocouple\":{\"respond\":\"clock\",\"in_shutdown\":true,\"values\":{\"clock\":9}}}}");
+    t_configure(2);
+    CMD(130, "emergency_stop");
+    CMD(140, "config_thermocouple", L(0), L(77), L(2));
+    CHECK(T.k->shutdown && t_count(KR_CLOCK) == 1 && t_last(KR_CLOCK)->v[0] == 9);
+    /* a response the firmware has not, an argument the command has not: the chip stops and says which */
+    t_new_with(false, "{\"commands\":{\"config_thermocouple\":{\"respond\":\"thermocouple_result\"}}}");
+    t_configure(2);
+    CMD(130, "config_thermocouple", L(0), L(77), L(2));
+    CHECK(T.k->shutdown && strstr(T.k->error, "thermocouple_result") && strstr(T.k->error, "config_thermocouple"));
+    t_new_with(false, "{\"commands\":{\"config_thermocouple\":{\"respond\":\"clock\",\"values\":{\"clock\":\"$pin\"}}}}");
+    t_configure(2);
+    CMD(130, "config_thermocouple", L(0), L(77), L(2));
+    CHECK(T.k->shutdown && strstr(T.k->error, "no argument \"pin\""));
+    /* files that are wrong say so */
+    s = T_STUBS("{\"commands\":{\"x\":\"nack\"}}");
+    CHECK(s->error[0]);
+    free(s);
+    s = T_STUBS("{\"commands\":{\"x\":{\"answer\":\"y\"}}}");
+    CHECK(strstr(s->error, "answer"));
+    free(s);
+    s = T_STUBS("{\"commands\":{\"x\":{\"respond\":\"y\",\"values\":{\"a\":\"0g\"}}}}");
+    CHECK(strstr(s->error, "hexadecimal"));
+    free(s);
+    s = T_STUBS("{\"commands\":");
+    CHECK(!strcmp(s->error, "not JSON"));
+    free(s);
+    s = T_STUBS("{\"family\":\"f\",\"commands\":{\"x\":\"ack\",\"y z=%c\":{\"respond\":\"r\"}}}");
+    CHECK(!s->error[0] && s->n == 2 && !strcmp(s->family, "f") && !strcmp(s->stub[1].name, "y") && !strcmp(s->stub[1].respond, "r"));
+    free(s);
+}
+
 static void test_probe(void)
 {
     TMsg *m;
@@ -1068,6 +1140,7 @@ int main(void)
     test_inputs();
     test_buses();
     test_no_model();
+    test_stubs();
     test_probe();
     test_probe_adc();
     test_prtouch3();
