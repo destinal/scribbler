@@ -305,7 +305,7 @@ static const char *kit_wrong(const KitRegion *r, int was, int now, double z, boo
 #define KW_BLOCK_MAX    64
 
 enum { KW_NONE, KW_IDENTIFY_RESPONSE, KW_CLOCK, KW_TRSYNC_STATE, KW_RESET_STEP_CLOCK, KW_QUEUE_STEP,
-       KW_TRSYNC_START, KW_TRSYNC_SET_TIMEOUT, KW_TRSYNC_TRIGGER, KW_CONFIG, KW_SHUTDOWN, KW_FINALIZE_CONFIG };
+       KW_TRSYNC_START, KW_TRSYNC_SET_TIMEOUT, KW_TRSYNC_TRIGGER, KW_CONFIG, KW_SHUTDOWN, KW_FINALIZE_CONFIG, KW_IDENTIFY };
 enum { KW_OID, KW_A, KW_B, KW_C };      /* where in a message the arguments that matter are */
 
 typedef struct KwFormat {
@@ -398,6 +398,7 @@ static void kw_format(KWatch *k, bool to_chip, int id, const char *f)
 {
     static const struct { const char *name; uint8_t kind; const char *args[4]; } want[] = {
         { "identify_response", KW_IDENTIFY_RESPONSE, { NULL, "offset" } },
+        { "identify", KW_IDENTIFY, { NULL, "offset" } },
         { "clock", KW_CLOCK, { NULL, "clock" } },
         { "trsync_state", KW_TRSYNC_STATE, { "oid", "can_trigger", "clock" } },
         { "reset_step_clock", KW_RESET_STEP_CLOCK, { "oid", "clock" } },
@@ -567,6 +568,15 @@ static int kw_moves(KWatch *k, int64_t ns, int64_t *free_in)
  * time 150-260 ms gone).  So from the dictionary until KW_CONFIG_NS after finalize_config the
  * chip counts as moving (ScribblerClock.moving: the board's watch slows a board short of the
  * host's CPU by what it lacks).
+ *   The asking for the dictionary itself counts too, from its first piece: Klipper gives a chip
+ * five seconds for the whole of it (some 250 round trips of 40 bytes; 1.3-2.4 s on an emulated
+ * K1 Max with the host free).  A board starved of the host does not make it, and Creality's
+ * Klipper (the K1 family's and the KE's alike) does not survive that: its serialhdl gives the
+ * connection up after the five seconds ("Timeout on connect") while its own request for the next
+ * piece is still waiting, and that request's retry then finds the serial queue gone - "Unhandled
+ * exception during run", "initializer for ctype 'struct serialqueue *' must be a cdata pointer,
+ * not NoneType", Klipper shut down at a start.  While pieces are asked for and KW_CONFIG_NS after
+ * the last, the chip counts as moving (and as a Klipper chip: kw_identifying()).
  */
 #define KW_CONFIG_NS        5000000000LL
 
@@ -621,7 +631,15 @@ static void kw_message(KWatch *k, int dir, int kind, const int64_t *v, const int
         return;
     }
     switch (kind) {
+    case KW_IDENTIFY:
+        if (k->config_until != INT64_MAX) {
+            k->config_until = ns + KW_CONFIG_NS;
+        }
+        break;
     case KW_IDENTIFY_RESPONSE:
+        if (k->config_until != INT64_MAX) {
+            k->config_until = ns + KW_CONFIG_NS;
+        }
         if (a == 0) {
             k->zlen = 0;
             k->zdone = false;
@@ -2187,9 +2205,17 @@ int main(void)
                 blk[n++] = crc >> 8;
                 blk[n++] = crc & 0xff;
                 blk[n++] = 0x7e;
-                kw_bytes(&k, 1, blk, n, 0);
+                kw_bytes(&k, 1, blk, n, off ? 700000000 : 0);
+                if (!off) {
+                    CHECK(k.config_until == KW_CONFIG_NS, "kw: the dictionary's first piece: the chip's start-up with Klipper has begun, time-critical for %.0f s", k.config_until / 1e9);
+                }
             }
-            CHECK(k.zdone && k.zlen == 45 && k.zdict[44] == 44, "kw: the dictionary's pieces put together (%u bytes)", k.zlen);
+            CHECK(k.zdone && k.zlen == 45 && k.zdict[44] == 44 && k.config_until == 700000000 + KW_CONFIG_NS,
+                  "kw: the dictionary's pieces put together (%u bytes); time-critical until %.1f s after the last", k.zlen, KW_CONFIG_NS / 1e9);
+            k.config_until = 0;
+            kw_test_send(&k, 0, 900000000, "\x01", 0, 40, -1, -1);    /* the board's own request: identify offset=0 count=40 */
+            CHECK(k.config_until == 900000000 + KW_CONFIG_NS, "kw: a request for a piece of the dictionary counts as well");
+            k.config_until = 0;
         }
         k.freq = 120e6;
         kw_format(&k, false, 7, "clock clock=%u");
@@ -5721,6 +5747,9 @@ static void board_line_bytes(void *board, bool to_chip, const uint8_t *buf, int 
     kw_bytes(&s->kw, !to_chip, buf, size, now);
     if (s->kw.zdone) {
         kw_dictionary(s);
+    } else if (!s->kw.known && s->kw.config_until > now && !(qatomic_read(&cpu_clock_shared()->klipper) & 1 << s->chip)) {
+        /* Klipper asks for the dictionary: the board's watch is to look from now, not from its end */
+        qatomic_or(&cpu_clock_shared()->klipper, 1 << s->chip);
     }
 }
 
