@@ -92,7 +92,7 @@ pub fn save(dir: &Path, hw: &Value) -> anyhow::Result<()> {
 /// just made from a snapshot taken before machine files), and for any printer with the switch on.
 /// With the switch off nothing here can stop a start: a machine file that cannot be written is a
 /// warning, and the description is cfg.rs's.
-pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>) -> anyhow::Result<(Value, Vec<String>)> {
+pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>, write: bool) -> anyhow::Result<(Value, Vec<String>)> {
     if netlist::adopted(&m.dir) {
         // its description is its format 3 file's already (`netlist::at_start`, in `prepare`)
         return Ok((d, guesses));
@@ -100,7 +100,14 @@ pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>) -> 
     let settings = &m.meta["settings"];
     let on = switched_on(settings);
     let missing = !m.dir.join(FILE).is_file();
-    if missing && (on || m.meta["started"].is_null()) {
+    // (`write` false - a description made to look at, `Machine::description_now`: the file a start would write is
+    // made and used in memory only)
+    let mut unsaved = None;
+    if missing && !write {
+        if on {
+            unsaved = Some(of_description(m, &d, &guesses).map_err(|e| e.context("the machine file (hardware.json) could not be made"))?);
+        }
+    } else if missing && (on || m.meta["started"].is_null()) {
         let made = of_description(m, &d, &guesses).and_then(|hw| save(&m.dir, &hw));
         if let Err(e) = made {
             if on {
@@ -112,12 +119,15 @@ pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>) -> 
     if !on {
         return Ok((d, guesses));
     }
-    let mut hw = load(&m.dir)?.ok_or_else(|| anyhow::anyhow!("no machine file (hardware.json)"))?;
+    let mut hw = match unsaved {
+        Some(hw) => hw,
+        None => load(&m.dir)?.ok_or_else(|| anyhow::anyhow!("no machine file (hardware.json)"))?,
+    };
     // what the settings and attachments say, as they are now
     let before = hw.clone();
     import::settings(&mut hw, settings, &m.model());
     import::attachments(&mut hw, &m.meta["attachments"]);
-    if hw != before {
+    if hw != before && write {
         save(&m.dir, &hw)?;
     }
     let made = compile::printer_json_upto(&hw, Stage::Config)?;

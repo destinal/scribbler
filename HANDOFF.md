@@ -13394,3 +13394,22 @@ the old model touches in mid-air in 3 of 4, half scale in none), KLIPPER_SIM_TES
 
 Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.md, bin/, runs/;
 `t/gd32f303.trace.c` is the chip emulator with the tap, `bin/press-adc.py` reads its log).
+
+## `hw ID adopt --dry-run` is read-only now; the Creator 5 seen on its calibration block (2026-12-05, job netlist8)
+
+- **The fault.** A dry run called `Machine::prepare`, as a start does: the journal of the data file system
+  settled, the Creator 5's start-time fixes applied to the eMMC image (seen on a copy: app_startup.sh's
+  MACHINE= line rewritten, /usr/prog/mjpg-streamer made), cfg-now, cfg-hw and printer.json rewritten, the SV08's
+  chip firmware copied, a never-started printer's first hardware.json written.
+- **Now.** `Machine::description_now(into)` (machine.rs; `prepare` and it share `described`) makes the same
+  description with the configuration's copy in a folder of the caller's; `hw::at_start(.., write)` makes a missing
+  machine file in memory only. adopt.rs uses it for a dry run (a temp folder, removed) and keeps `prepare` for a
+  real adopt. Test `a_dry_run_writes_nothing_of_the_printer_s`.
+- **SEEN** on a fresh reflink copy of a Creator 5 with its eMMC image, in a work folder of the job's own: the
+  sha256 of every file and every file's time the same before and after the dry run (the CLI before changed both).
+- **Others that call `prepare`** (told to the main session): start / run, create, firmware install, adopt (real),
+  unadopt, `set ID chips=|chip.X=|run=` on a printer without a printer.json, the U1's first-start helper.
+  `hw ID history` writes the printer's folder (a hand edit it notices goes into hw-history/).
+- **Calibration block SEEN** (commit f02ed92): test-netlist8-c5pro, made on the template (22 calibration figures
+  read from its configuration), four chips simulated, WITH FAST HEATING: ready 140 s, G28 27 s (homed xyz), a 3x3
+  mesh 34 s within 0.007 mm, config check clean, un-adopt byte for byte (9063 bytes). Load 9.6 at the start.

@@ -621,6 +621,60 @@ fn a_printer_that_cannot_go_back_stays_on_its_file() {
     assert_eq!(run_of(&m), SIMULATED);
 }
 
+/// Every file of a folder: its path, when it was written, what is in it.
+fn folder(dir: &std::path::Path) -> Vec<(String, std::time::SystemTime, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(d) = todo.pop() {
+        for e in std::fs::read_dir(&d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                out.push((format!("{}/", p.strip_prefix(dir).unwrap().display()), std::time::UNIX_EPOCH, Vec::new()));
+                todo.push(p);
+            } else {
+                out.push((p.strip_prefix(dir).unwrap().display().to_string(), e.metadata().unwrap().modified().unwrap(), std::fs::read(&p).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `hw ID adopt --dry-run` only looks: no file of the printer's folder is written, made or removed (its storage
+/// is written by the same calls a start makes, which the dry run does not make), and what it made beside is gone.
+#[test]
+fn a_dry_run_writes_nothing_of_the_printer_s() {
+    let mut m = printer("dry", "ender3-v3-ke", json!({"hardware": "stock", "fast_heat": "off"}));
+    // a printer never started, with its firmware's configuration: a start would write cfg-now, cfg-hw (hardware=stock),
+    // printer.json and its first machine file
+    std::fs::create_dir_all(m.dir.join("cfg")).unwrap();
+    // (its chip's firmware says what chip it is for: a Klipper dictionary, as the real files carry one)
+    let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut z, br#"{"config": {"MCU": "gd32f303xe"}}"#).unwrap();
+    std::fs::write(m.dir.join("fw").join(KE_FIRMWARE), z.finish().unwrap()).unwrap();
+    std::fs::write(m.dir.join("cfg").join("printer.cfg"), "[mcu]\nserial: /dev/ttyS1\n[printer]\nkinematics: cartesian\n[stepper_x]\nstep_pin: PC2\ndir_pin: PB9\nmicrosteps: 16\nrotation_distance: 40\n\
+                                                           [stepper_y]\nstep_pin: PB8\ndir_pin: PB7\nmicrosteps: 16\nrotation_distance: 40\n[stepper_z]\nstep_pin: PB6\ndir_pin: PB5\nmicrosteps: 16\nrotation_distance: 8\n\
+                                                           [extruder]\nstep_pin: PB4\ndir_pin: PB3\nmicrosteps: 16\nrotation_distance: 7.53\nheater_pin: PA1\nsensor_pin: PC5\n[heater_bed]\nheater_pin: PB2\nsensor_pin: PC4\n").unwrap();
+    let temp = |()| std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("scribbler-dry-{}-", std::process::id()))).count();
+    let before = folder(&m.dir);
+    let done = adopt::adopt(&mut m, true).unwrap();
+    assert!(!done.switched && !adopted(&m.dir), "{:?}", done.lines);
+    assert!(done.lines[0].ends_with("nothing of the printer was written)"), "{:?}", done.lines);
+    // (the comparison was made with the description of the configuration as it is now, not with the printer.json there was)
+    assert!(done.lines.iter().any(|l| l.contains("heat") || l.contains("NOT adopted")), "{:?}", done.lines);
+    let after = folder(&m.dir);
+    assert!(after == before, "the dry run changed the printer's folder: {:?}", after.iter().filter(|f| !before.contains(f)).map(|f| &f.0).chain(before.iter().filter(|f| !after.contains(f)).map(|f| &f.0)).collect::<Vec<_>>());
+    assert_eq!(temp(()), 0, "what the dry run made beside the printer is removed");
+    // the description it compared with is the one a start writes
+    let dir = std::env::temp_dir().join(format!("scribbler-dry-test-{}", std::process::id()));
+    let looked = m.description_now(&dir).unwrap();
+    assert!(dir.join("cfg-now/printer.cfg").is_file() && dir.join("cfg-hw/printer.cfg").is_file() && folder(&m.dir) == before);
+    let _ = std::fs::remove_dir_all(&dir);
+    m.prepare().unwrap();
+    assert_eq!(std::fs::read(m.dir.join("printer.json")).unwrap(), looked);
+    assert!(m.dir.join("cfg-hw/printer.cfg").is_file() && m.dir.join(crate::hw::FILE).is_file() && folder(&m.dir) != before);
+}
+
 /// adopt -> unadopt -> adopt on a real configuration, each step compared with what a start
 /// writes: needs a KE's stock configuration folder, which is the maker's and not in the
 /// repository, and its chip's firmware file (cfg.rs reads the chip's kind out of it).
@@ -649,8 +703,11 @@ fn adopt_unadopt_adopt_on_a_real_configuration() {
     m.set_settings(&json!({"fast_heat": "off"})).unwrap();
     let done = adopt::adopt(&mut m, true).unwrap();
     assert!(done.identical && !done.switched && !adopted(&m.dir), "{:?}", done.lines);
+    // (the dry run compared with a description made anew, beside the printer: the printer's own file is as it was)
+    assert_eq!(json(&m), with_fast_heat);
+    m.prepare().unwrap();
     let legacy = json(&m);
-    assert_ne!(legacy, with_fast_heat, "the dry run compared with a description made anew");
+    assert_ne!(legacy, with_fast_heat);
     // adopt: byte for byte; the chips go on as they ran, and machine.json says nothing of them any more
     let done = adopt::adopt(&mut m, false).unwrap();
     assert!(done.identical && done.switched && adopted(&m.dir), "{:?}", done.lines);

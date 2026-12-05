@@ -132,15 +132,14 @@ struct Candidate {
     notes: Vec<String>,
 }
 
-fn candidate(m: &crate::machine::Machine, text: String, defs: Defs) -> anyhow::Result<Candidate> {
+fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::path::Path) -> anyhow::Result<Candidate> {
     // through the text, as a start will read it
     let (read, issues) = super::read_text(&text, &defs)?;
-    let now = m.dir.join("cfg-now").join("printer.cfg");
     let cfg = now.is_file().then(|| crate::cfg::read(&now)).filter(|c| !c.is_empty());
     let out = bridge::lower(&read, &defs, Some(&m.dir.join("fw")), cfg.as_ref())
         .map_err(|refused| anyhow::anyhow!("today's runtime cannot run the template's machine:\n{}", refused.join("\n")))?;
     let (mut made, mut guesses) = (out.description.clone(), out.guesses.clone());
-    m.describe_rest(&mut made, &mut guesses);
+    m.describe_rest_from(&mut made, &mut guesses, now);
     let mut notes: Vec<String> = issues.iter().map(|i| format!("note: {}", i.say())).collect();
     notes.extend(out.from_firmware.iter().map(|f| format!("from the firmware: {f}")));
     notes.extend(bridge::calibration_line(&out.calibration).map(|l| format!("calibration: {l}")));
@@ -167,12 +166,31 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     let mut lines = Vec::new();
     if m.running() {
         lines.push("the printer is running: compared with the printer.json of its start (settings changed since then show as differences)".into());
-    } else if by == By::Adopt {
-        // what a start would write now, without starting: settings changed since the last start are in it
+    }
+    // what a start would write now, without starting: settings changed since the last start are in it. A dry run
+    // writes NOTHING of the printer's - not its storage, not cfg-now, not printer.json: the description is made
+    // beside, in a folder of the system's temporary files that is removed again.
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let mut scratch = None;
+    let mut now = m.dir.join("cfg-now").join("printer.cfg");
+    let mut fresh = None;
+    if !m.running() && by == By::Adopt && dry_run {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = Scratch(std::env::temp_dir().join(format!("scribbler-dry-{}-{nanos}", std::process::id())));
+        fresh = Some(m.description_now(&dir.0).map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?);
+        now = dir.0.join("cfg-now").join("printer.cfg");
+        scratch = Some(dir);
+        lines.push("compared with printer.json as a start would write it now (made anew from the printer's configuration and settings, beside the printer: nothing of the printer was written)".into());
+    } else if !m.running() && by == By::Adopt {
         m.prepare().map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?;
         lines.push("compared with printer.json as a start writes it now (made anew from the printer's configuration and settings)".into());
     }
-    let Ok(has) = std::fs::read(m.dir.join("printer.json")) else {
+    let Some(has) = fresh.or_else(|| std::fs::read(m.dir.join("printer.json")).ok()) else {
         anyhow::bail!("this printer has no printer.json to compare with");
     };
     let has_value: Value = serde_json::from_slice(&has)?;
@@ -191,7 +209,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     let mut candidates = Vec::new();
     if let Ok(kept) = std::fs::read_to_string(m.dir.join(KEPT)) {
         let defs = std::fs::read_to_string(m.dir.join(KEPT_LOCK)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|l| Defs::from_lock(&l)).unwrap_or_default();
-        match candidate(m, kept, defs) {
+        match candidate(m, kept, defs, &now) {
             Ok(c) if serde_json::to_vec_pretty(&c.made)? == has => {
                 lines.push(format!("the file this printer had before (kept as {KEPT}) still gives its printer.json: taken up again, with what was written in it"));
                 candidates.push(c);
@@ -200,8 +218,9 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         }
     }
     if candidates.is_empty() {
-        candidates.push(candidate(m, from_template, Defs::library())?);
+        candidates.push(candidate(m, from_template, Defs::library(), &now)?);
     }
+    drop(scratch);
     let c = candidates.remove(0);
     let identical = serde_json::to_vec_pretty(&c.made)? == has;
     lines.extend(c.notes.iter().cloned());
