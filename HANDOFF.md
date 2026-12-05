@@ -12221,3 +12221,60 @@ writer), `mod.rs` (`read`: boards and chips with `"enabled": false`), `run.rs` (
 - **Not done**: `replace` and `board` (swap a board), `export-config` on a format 3 file
   (phase 7); `hw ID edit` (open an editor); setting mechanics by command (joints, bodies:
   by hand, or through `fix`).
+
+## Interface redesign, stages 3 to 5 and fixes to stage 2 (2026-12-05, night)
+
+Commits 1beb272 (tweaks: short, line, differs), f350068 (host: duplicate, snapshots for the GUI,
+dates in the list), e3b5428 (GUI). Built from the committed tree privately; not installed by the
+job that wrote it. Shots: the redesign's `shots/s3-*.png`.
+
+- **Settings page** (`gui/settings.h`, `SettingsPage`): the manager's Settings tab and
+  Machine > Settings of the printer's window (`Manager::showSettingsOf`). Rows come from
+  `nvm_tweaks_json` (layers emulator and live: "Faster, less faithful"; image and disk: "Changes
+  to the printer's own disk"), then Network and "This printer" (name, slow-down limit, beeps).
+  Each tweak has `"short"` and `"line"` in `tweaks.json`; its "about" is behind "More".
+  The top counts the tweaks whose value is not the default (`differs`) plus one if any chip is
+  simulated. The chips' run modes are NOT here: a read-only row with "Change…" opens the Tweaks
+  view of the printer's window, which keeps the chips, the live tweaks and the staged restart
+  until the Hardware page has them. **Seen** on a K1C with SimpleAF, off and running, dark and
+  light, 1366x768 and 2200x1300; fast heating switched on from the page and read back by
+  `scribbler tweaks`. **Not seen**: a Creator 5's rows (keep_machine, camera_conf), the first-start
+  row of a printer not yet made.
+- **Screen tab of the manager** = a second `PrinterWindow` built with `embedded = true`
+  (`embed()`): no menu, tool bars, status line, shortcuts, sound or layout file; the screen and
+  "At the printer" above, Klipper / Serial console / Shell / adb under them. Made when the tab
+  comes to the front, deleted when it leaves or another printer is marked. There is no "What
+  happened" view anywhere yet, so none here. **Seen** running and off.
+- **Files tab**: the two panes (`FilesPage`) while the printer runs with adb, else the list as
+  before. **Logs tab**: a find field (Enter, Shift+Enter, Ctrl+F; within the 400 lines read), lines
+  that say something went wrong marked (`logProblem`), and at the top the last such line of the
+  start's log and of Klipper's with "Show". **Seen**: the note (a klippy "Serial connection
+  closed"), the quiet line when there is none, a find with its count and "not in this log".
+  **Not seen**: next / previous among several places, "Show".
+- **The list**: rows of the other running printers say ready / printing N % (`refreshOthers`
+  asks one of them at each look, in turn - no change to the machines list was needed); Printer
+  menu: Rename (F2), Duplicate, Take a snapshot, Sort the list by name / last started;
+  File > New from a snapshot. **Seen**: the rows, the menu, the snapshot dialog, a printer
+  duplicated and deleted again. **Not seen**: a printer made from a snapshot through the dialog,
+  a snapshot taken through it, the sorting by last start, rename.
+- **Bed panel** against the emulator job's table of control words: buttons that add up (Flat,
+  Tilted, Bowl, Dome, Twisted, One corner high, Bump, Wavy), sliders only for what is set ("All
+  sliders"), a "More" area for the growth with heat and the probe noise (amber when set), the
+  machine's 9x9 grid drawn when the status has it and the formulas while a slider moves. The
+  further shapes are offered only when the status names "twist". **Seen only with a made-up
+  status** (the window's test word `bedsaid JSON`); not against an emulator that has the words.
+- **Stage 2's list**: the job's line elided with a tool tip (seen at 1100 and 1366 wide); a view
+  floated by command shows, at a usable size (seen); mark labels on the graphs do not overprint -
+  the staggering of the commit before the shot that showed it was already right; labels now use
+  up to 40 % of the graph's width (seen); rename and delete of a saved layout carried through
+  (seen, by a right click on its button). The screen "blank grey": it is the printer's own
+  display sleep (GrumpyScreen, `display_sleep_sec: 600`): grey after ten minutes without a touch,
+  black then the home page on a tap - reproduced, nothing of the window. A hint "the screen
+  sleeps" would need the backlight's state from the emulator. The Machine tab pulled out in
+  another tab's place: not reproduced on X11 in three arrangements (bottom group, top group,
+  Machine in front or not); the owner's desktop is Wayland, where it was not tried.
+- **Not done**: graph history from the printer's start. Nothing records temperatures before the
+  window opens; it would take the runner writing a small history file (time, nozzle, bed,
+  chamber, slow-down, one line a second) that the window reads when it opens, or - temperatures
+  only, twenty minutes, Moonraker printers only - Moonraker's temperature store through a new
+  `lan` action.
