@@ -557,7 +557,7 @@ fn a_chip_is_simulated_only_where_it_can_be_and_unproven_only_when_asked() {
     // at a start, a hand-written "simulated" on such a model without the mark is refused with its line
     let mut m = printer("unproven", "ender3-v3-ke", json!({}));
     adopt::at_create(&mut m, None, &|_| {}).unwrap();
-    m.meta["model"] = json!("hi");
+    m.meta["model"] = json!("k3");
     let e = checked(&m, &m.dir.join("cfg-now")).unwrap_err().to_string();
     assert!(e.contains(&format!("hardware.json:{}  boards.main.chips.mcu.run: simulated chips have not", line_of(&file(&m), "\"main\": {"))) && e.contains("simulated chips have not been seen through a print on the") && e.contains("\"unproven\": true"), "{e}");
     std::fs::write(m.dir.join(crate::hw::FILE), jsonc::set(&file(&m), "boards.main.chips.mcu.unproven", &json!(true)).unwrap()).unwrap();

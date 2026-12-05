@@ -821,8 +821,10 @@ mod tests {
         assert_eq!(expand("hardware", "emulated", &hi).unwrap()["cfs_emulation"], "firmware");
         assert_eq!(expand("hardware", "simulated", &hi).unwrap()["cfs_emulation"], "model");
         assert_eq!(expand("hardware", "mixed", &hi).unwrap()["cfs_emulation"], Value::Null);
-        assert_eq!(dials(&hi, &json!({"cfs_emulation": "firmware"}))["hardware"], "emulated");
-        assert_eq!(dials(&hi, &json!({"cfs_emulation": "model"}))["hardware"], "simulated");
+        // (the Hi's controller chips are proven: the dial sets them with its CFS)
+        assert_eq!(expand("hardware", "simulated", &hi).unwrap()["chips"], "simulated");
+        assert_eq!(dials(&hi, &json!({"cfs_emulation": "firmware", "chips": "emulated"}))["hardware"], "emulated");
+        assert_eq!(dials(&hi, &json!({"cfs_emulation": "model", "chips": "simulated"}))["hardware"], "simulated");
         assert_eq!(dials(&hi, &json!({}))["hardware"], "mixed");
         let v = model_view(&hi, &json!({}));
         assert!(v["settings"].as_array().unwrap().iter().any(|s| s["key"] == "cfs_emulation"));
