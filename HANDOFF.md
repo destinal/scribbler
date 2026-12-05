@@ -12106,3 +12106,74 @@ already one of a group of tabs lost both views from sight - `applyLayout` splits
 are built inside its constructor around its own state, so they do not fall out for the manager.
 (5) The Tweaks page's own sentence about chips (gui/tweaks.h, another job's file) still has its older
 wording; the Overview's is updated.
+
+## Hardware as a netlist, phase 3 (2026-12-05): the config check (lint)
+
+Design: `~/scribbler-work/src/hw-netlist-design.md` section 5, and its "Amendments from phase 3"
+block. Notes of the job: `~/scribbler-work/src/netlist3-work/NOTES.md`. Code:
+`host/core/src/hw/netlist/lint.rs` (+ `lint/tests.rs`, the table `lint-klipper.json`),
+`jsonc.rs` (`append`, `remove_item`), `host/cli/src/hw.rs`; parts/README.md, "Since phase 3".
+
+- **What a user gets**, on a printer that runs from its own hardware.json (format 3):
+  - `scribbler hw ID lint [--strict] [--all] [--json]`: printer.cfg and the files it includes
+    (read as the printer left them - through adb while it runs, out of its storage while it is
+    off; SAVE_CONFIG applied; never written) against the hardware file. Findings in plain
+    sentences with the section, file and line, the part in its one-line form with its line in
+    hardware.json, what to do, and a key. Classes: NO START (Klipper would not start), WRONG (it
+    would misbehave), DISABLED (a section needs a part kept with `"enabled": false`), NOTHING (a
+    pin with nothing on it), UNUSED (a part no section mentions), notes.
+  - `hw ID ack KEY|NUMBER|all` / `unack KEY|all`: a known difference is kept in the file's
+    `"ack"` list (written in place, comments and layout stay) and is counted, not shown again.
+  - `hw ID fix KEY|NUMBER|--all-from-config`: the HARDWARE FILE takes what printer.cfg says where
+    one value cures it (a part moved to a pin, a polarity, mm a turn, a switch's place, travel,
+    a disabled part enabled).
+  - At each start one line when there is something ("config check: 1 problem, 1 disabled:
+    `scribbler hw ID lint`"); the same as the second line of `hw ID` and in `status` under
+    `hardware_file.config_check` (counts, `line`, `clean`, `strict`, every finding).
+  - **Never blocking by default.** `scribbler start ID --strict`, or the setting `lint=strict`
+    (`lint=report` takes it back), refuses a start while a NO START or WRONG finding is not
+    acknowledged. A disabled part never refuses a start.
+- **Rules kept**: nothing writes printer.cfg or any file of Klipper's (the guest's printer.cfg
+  hash was the same before and after every step below); printer.json of an adopted KE is byte for
+  byte what it was (the bridge is untouched; `adopt`'s gate and the 28 earlier netlist tests pass
+  unchanged, one of them with a line index moved for `hw ID`'s new second line); recipes, goldens
+  and Legacy printers are not touched (describe-all identical). Microsteps stay the one value
+  taken from printer.cfg and are not judged.
+- **Seen** on "test - netlist3 ke" (from golden ke-stock, adopted, chip emulated, fast heating
+  on, no saved mesh; private CLI build, one view window): the clean adopted KE checks clean (49
+  pins and figures agree, 1 on the host process not checked). The X and Y motors swapped between
+  their sockets by hand in the file: six WRONG findings naming both parts with their lines;
+  `start --strict` refused and the printer stayed off; a plain start said its one line and
+  started - Klipper ready, `G28 X` then moved the Y motor and failed with "No trigger on x after
+  full movement" (the firmware finding out its own way). The bed's thermistor moved to a raw pin
+  by hand (with a comment): named, `fix 1` moved it back, the comment stayed. The filament switch
+  disabled by command: DISABLED finding, the start said "1 disabled", `ack 1` -> "clean (1
+  acknowledged)". Then a fan disabled as well, whole restart: Klipper ready, `M106 S255` and
+  `G28` fine.
+  **What Klipper did with the disabled parts:** nothing. A pin with nothing on it reads low in
+  today's runtime, and the KE's config has `!PC15` without a pull-up, so Klipper still reports
+  filament present (`filament_detected: true`); a fan without a speed signal was never carried
+  by the runtime, so disabling it leaves printer.json byte for byte the same.
+  **Unit-tested only**: the classes NO START (a pin the chip lacks, a chip on another line, a
+  UART driver section on a driver without one) and NOTHING, the figures (steps per mm with a
+  gear ratio, end switch place, travel, thermistor type), polarity, the reader (includes,
+  SAVE_CONFIG, comments), the setting `lint=strict` at a start (the command-line flag was seen),
+  `unack`. A SimpleAF KE's configuration against the KE's template (an ignored test,
+  SCRIBBLER_LINT_CFG=<a cfg-now folder>): 1 UNUSED (the load cell: SimpleAF drops prtouch_v2),
+  1 note; no adopted SimpleAF printer was run (a SimpleAF KE is not the template: `adopt`
+  refuses it, as before).
+- **For the window's Hardware page** (not built here; gui/ untouched): `status` ->
+  `hardware_file`: `boards` (id -> is, rev), `chips` (name, board, family, serial, run),
+  `parts` and `disabled` (each: id, is, `name` and `kind` from the type, `cfg` = Klipper's
+  section, `on`, `pins`, `enabled`, `set`, `params` = the type's parameters with default, unit,
+  range, values - the editable fields - `drives`, `senses`, `driver`, `note`, `line`),
+  `changes` from the template, `acknowledged`, `config_check` (above; each finding has `part`,
+  so a part's row can carry its findings). Commands the page calls: `hw ID run`, `disable`,
+  `enable`, `ack`, `unack`, `fix`, `lint --json`. Still missing for the mock-up's page, and
+  coming with phase 4's writer: setting a part's value (`hw ID set PART key=value` on a format 3
+  file), adding, removing, moving a part; undo. A board's or chip's "Disable" belongs to the
+  editing phase too.
+- **Not done**: `lint --deep` (needs the authoring assistant); a fix that adds the part a
+  section describes (needs the general writer); pull-ups, baud rates and heater figures are not
+  compared; tables for other firmware families' sections come with their templates (K1 family
+  next: `nozzle_mcu`, `leveling_mcu` are already mapped to chips by name).

@@ -75,7 +75,9 @@ const USAGE: &str = "usage: scribbler <command>
                                      --emulators: also two chips' emulators with a small program of ours (no
                                      firmware needed): their clocks against this computer's, how far behind they
                                      run, the slow-down that makes, messages a second. For reports of a slow printer
-  start ID | stop ID                 switch a printer on (it goes on running by itself) or off
+  start ID [--strict] | stop ID      switch a printer on (it goes on running by itself) or off. --strict: a printer on
+                                     its own hardware file is not started while the config check (`hw ID lint`) finds
+                                     a problem that is not acknowledged; without it the check only reports
   window ID close|open               close (hide) or reopen the printer's window in the running launcher;
                                      the printer is left as it is (running or off)
   status ID                          what it is and what the simulated machine is doing
@@ -455,6 +457,21 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      `chip.NAME=...`, `run=simulated|emulated|mixed` and the Hardware dial do the same
                                      on such a printer. From the next whole start. --unproven: simulated on a model
                                      where simulated chips have not been seen through a print yet
+  hw ID lint [--strict] [--all] [--json] | ack KEY|N|all | unack KEY|all | fix KEY|N|--all-from-config
+                                     the config check, for a printer on its own hardware.json: what printer.cfg (and the
+                                     files it includes; read as the printer left it, never written) expects on each chip
+                                     pin, against what the hardware file has there. Findings in plain sentences with the
+                                     section, file and line, the part concerned, and a key: NO START (Klipper would not
+                                     start), WRONG (it would misbehave), DISABLED (a section needs a part the file keeps
+                                     with \"enabled\": false), NOTHING (a pin with nothing on it), UNUSED (a part no section
+                                     mentions), notes. A driver's microsteps are the one value taken from printer.cfg and
+                                     are not judged. ack: the finding is known and meant - its key is kept in the file's
+                                     \"ack\" list (written in place) and it is counted, not reported again; unack takes it
+                                     back. fix: the HARDWARE FILE takes what printer.cfg says, for a finding with a
+                                     one-step cure (a part moved to the pin, a figure, a polarity). The check also runs
+                                     at each start and says one line; it never stops a start unless asked: `start ID
+                                     --strict`, or the setting lint=strict (lint=report: back). --strict here: exit 1 on
+                                     a NO START or WRONG finding that is not acknowledged; --all: the acknowledged too
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file
@@ -597,6 +614,13 @@ fn go(args: &[String]) -> Result<()> {
             machine::install_update(&mut id()?, Path::new(file), &|l| println!("{l}"))?;
         }
         "start" => {
+            // --strict: a printer on its hardware file is not started while the config check finds a
+            // problem that is not acknowledged (`hw ID lint`); for tests and recipes that want certainty
+            match args.get(2).map(String::as_str) {
+                None => {}
+                Some("--strict") => std::env::set_var("SCRIBBLER_LINT", "strict"),
+                Some(other) => bail!("start ID [--strict]: not \"{other}\""),
+            }
             if let Some(note) = id()?.start()? {
                 println!("{note}");
             }

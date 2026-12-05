@@ -1177,6 +1177,15 @@ impl Machine {
                 if let Some(n) = v.as_str().map(str::trim).filter(|n| !n.is_empty()) {
                     self.meta["name"] = json!(n.chars().take(60).collect::<String>());
                 }
+            } else if k == "lint" {
+                // the config check of a printer on its hardware file (`hw::netlist::lint`): report only, or refuse a start on problems
+                match v.as_str() {
+                    Some("strict") => self.meta["settings"][k] = json!("strict"),
+                    Some("report") | None if v.is_null() || v.is_string() => {
+                        self.meta["settings"].as_object_mut().unwrap().remove(k);
+                    }
+                    _ => bail!("lint: report (the config check only says what it finds: the default) or strict (a start is refused while it finds a problem that is not acknowledged; `scribbler hw ID lint`)"),
+                }
             } else if k == "adb_path" && !v.is_null() {
                 // which way adb takes to a printer that has two (`adb::Connection::to`)
                 if !matches!(v.as_str(), Some("auto" | "serial" | "network")) {

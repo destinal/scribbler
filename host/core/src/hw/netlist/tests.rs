@@ -564,10 +564,12 @@ fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
     adopt::at_create(&mut m, None, &|_| {}).unwrap();
     let lines = show(&m).unwrap();
     assert_eq!(lines[0], "Creality printer, from cfg-now/printer.cfg - runs from its hardware.json (format 3); template creality/ender3-v3-ke (rev 1), unchanged");
-    assert_eq!(lines[1], "  board host = creality/nebula-pad (rev 1)   the printer's own computer: always emulated");
-    assert_eq!(lines[2], "  board main = creality/ke-mainboard (rev 1)");
-    assert_eq!(lines[3], format!("    chip mcu = gd32f303 on /dev/ttyS1 run=simulated firmware={KE_FIRMWARE}"));
-    assert!(lines[4].starts_with("  stepper_x = motor/stepper on main.X_MOTOR (driver/tmc2208 drv_x) drives=x sense=-1") && lines[4].ends_with("[step PC2, dir PB9, uart PB12]"), "{}", lines[4]);
+    // (the second line is the config check's, phase 3: this folder's printer.cfg has four sections)
+    assert!(lines[1].starts_with("config check: "), "{}", lines[1]);
+    assert_eq!(lines[2], "  board host = creality/nebula-pad (rev 1)   the printer's own computer: always emulated");
+    assert_eq!(lines[3], "  board main = creality/ke-mainboard (rev 1)");
+    assert_eq!(lines[4], format!("    chip mcu = gd32f303 on /dev/ttyS1 run=simulated firmware={KE_FIRMWARE}"));
+    assert!(lines[5].starts_with("  stepper_x = motor/stepper on main.X_MOTOR (driver/tmc2208 drv_x) drives=x sense=-1") && lines[5].ends_with("[step PC2, dir PB9, uart PB12]"), "{}", lines[5]);
     assert!(lines.iter().any(|l| l.starts_with("lock (hardware.lock.json): printers/creality/ender3-v3-ke rev 1, boards/creality/nebula-pad rev 1, ")), "{lines:?}");
     // a part moved to a raw pin by hand: shown with its pin, and counted as a change from the template
     std::fs::write(m.dir.join(crate::hw::FILE), file(&m).replace("\"on\": \"main.FILAMENT\"", "\"on\": \"main.mcu.PA7\"")).unwrap();

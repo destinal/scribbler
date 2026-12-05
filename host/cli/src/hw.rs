@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]|disable PART|enable PART]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -125,6 +125,47 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         // a part kept in the hardware file but not built into the machine ("enabled": false), and back
         let (Some(part), 2) = (args.get(1), args.len()) else { bail!("hw ID {op} PART") };
         for l in hw::netlist::run::enable(m, part, op == "enable")? {
+            println!("{l}");
+        }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("lint") {
+        // the config check: what printer.cfg (read, never written) expects on each pin against what the hardware file has there
+        let mut flags = (false, false, false);
+        for a in &args[1..] {
+            match a.as_str() {
+                "--strict" => flags.0 = true,
+                "--all" => flags.1 = true,
+                "--json" => flags.2 = true,
+                other => bail!("hw ID lint [--strict] [--all] [--json]: not \"{other}\"  (--strict: exit 1 on a finding that would keep Klipper from starting or make the printer misbehave; --all: the acknowledged ones too)"),
+            }
+        }
+        let report = hw::netlist::lint::of_printer(m, true)?;
+        if flags.2 {
+            show(&report.json(&m.id));
+        } else {
+            for l in report.lines(&m.name(), &m.id, flags.1) {
+                println!("{l}");
+            }
+        }
+        if flags.0 && !report.blocking().is_empty() {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if let Some(op @ ("ack" | "unack")) = args.first().map(String::as_str) {
+        // a finding of the config check that is known and meant: kept in the hardware file's "ack" list, in place
+        let (Some(key), 2) = (args.get(1), args.len()) else { bail!("hw ID {op} KEY{}|all   (the keys: `scribbler hw ID lint`)", if op == "ack" { "|NUMBER" } else { "" }) };
+        let lines = if op == "ack" { hw::netlist::lint::ack(m, key)? } else { hw::netlist::lint::unack(m, key)? };
+        for l in lines {
+            println!("{l}");
+        }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("fix") {
+        // the hardware file takes what printer.cfg expects, for one finding or for all that have a one-step cure
+        let (Some(key), 2) = (args.get(1), args.len()) else { bail!("hw ID fix KEY|NUMBER|--all-from-config   (changes the hardware file, never printer.cfg; the keys: `scribbler hw ID lint`)") };
+        for l in hw::netlist::lint::fix(m, (key != "--all-from-config").then_some(key.as_str()))? {
             println!("{l}");
         }
         return Ok(());

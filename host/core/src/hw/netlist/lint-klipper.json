@@ -1,0 +1,104 @@
+{
+  "about": "The config check's table (hw-netlist-design.md section 5): for each kind of printer.cfg section, what each pin key expects to find on its pin - a part of which rule (the part types' netlist.rule), on which of its signals - and which figures of the section are compared with the machine. One table for all part types, here and not in the types, because a printer's lock file pins its types whole: a table kept in them would be frozen in every printer. \"family\": mainline Klipper, or the firmware that adds the section. \"of\": \"rest\" - the section belongs to the part named by the rest of its name ([tmc2208 stepper_x] is stepper_x's). \"inverted\": the key's \"!\" must agree with a parameter of the part (\"param\") or with what its connector says (\"connector\"); \"else\" is the parameter's other value, for a fix. \"any\": the key may as well drive a part of another kind (an [output_pin] is whatever is on it).",
+  "quiet": ["gcode_macro", "delayed_gcode", "gcode_button_macro", "include", "board_pins", "duplicate_pin_override"],
+  "sections": [
+    {
+      "kind": ["stepper_*", "extruder*"],
+      "family": "klipper",
+      "keys": {
+        "step_pin": {"rule": "motor", "signal": "step", "dir": "out"},
+        "dir_pin": {"rule": "motor", "signal": "dir", "dir": "out",
+                    "inverted": {"param": "sense", "is": -1, "else": 1, "means": "the motor would turn the other way than the firmware thinks"}},
+        "enable_pin": {"rule": "motor", "signal": "en", "dir": "out"},
+        "endstop_pin": {"rule": "endstop", "signal": "signal", "dir": "in",
+                        "inverted": {"param": "pressed", "is": "low", "else": "high", "means": "the firmware would see the switch pressed while it is free, and free while pressed"}},
+        "heater_pin": {"rule": "hotend", "signal": "gate", "dir": "out",
+                       "inverted": {"connector": "active", "is": "low", "means": "the heater would be on while the firmware has it off"}},
+        "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in"}
+      },
+      "checks": ["steps", "endstop", "range", "sensor_type"]
+    },
+    {
+      "kind": ["heater_bed"],
+      "family": "klipper",
+      "keys": {
+        "heater_pin": {"rule": "bed", "signal": "gate", "dir": "out",
+                       "inverted": {"connector": "active", "is": "low", "means": "the bed would heat while the firmware has it off"}},
+        "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in"}
+      },
+      "checks": ["sensor_type"]
+    },
+    {
+      "kind": ["tmc2208", "tmc2209", "tmc2225", "tmc2226", "tmc2130", "tmc2240", "tmc5160", "tmc2660"],
+      "family": "klipper",
+      "of": "rest",
+      "keys": {
+        "uart_pin": {"rule": "motor", "signal": "uart", "dir": "both"},
+        "tx_pin": {"rule": "motor", "signal": "uart_tx", "dir": "out"},
+        "diag_pin": {"rule": "motor", "signal": "diag", "dir": "in"}
+      },
+      "checks": ["driver"]
+    },
+    {
+      "kind": ["bltouch"],
+      "family": "klipper",
+      "keys": {
+        "sensor_pin": {"rule": "touch", "signal": "signal", "dir": "in"},
+        "control_pin": {"rule": "touch", "signal": "control", "dir": "out"}
+      }
+    },
+    {
+      "kind": ["filament_switch_sensor"],
+      "family": "klipper",
+      "keys": {
+        "switch_pin": {"rule": "filament-switch", "signal": "signal", "dir": "in",
+                       "inverted": {"param": "present", "is": "low", "else": "high", "means": "the firmware would see filament where there is none, and none where there is"}}
+      }
+    },
+    {
+      "kind": ["fan", "heater_fan", "controller_fan", "fan_generic", "temperature_fan"],
+      "family": "klipper",
+      "keys": {
+        "pin": {"rule": "fan", "signal": "gate", "dir": "out",
+                "inverted": {"connector": "active", "is": "low", "means": "the fan would run while the firmware has it off"}}
+      }
+    },
+    {
+      "kind": ["output_pin"],
+      "family": "klipper",
+      "keys": {
+        "pin": {"rule": "fan", "signal": "gate", "dir": "out", "any": true,
+                "inverted": {"connector": "active", "is": "low", "means": "the output would be on while the firmware has it off"}}
+      }
+    },
+    {
+      "kind": ["prtouch_v2", "prtouch"],
+      "family": "creality",
+      "keys": {
+        "pres0_clk_pins": {"rule": "gauge", "signal": "clock", "dir": "out"},
+        "pres0_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"}
+      }
+    }
+  ],
+  "sensor_types": {
+    "thermistor/ntc-100k": ["EPCOS 100K B57560G104F"]
+  },
+  "drivers": {
+    "tmc2208": ["driver/tmc2208"],
+    "tmc2225": ["driver/tmc2208"],
+    "tmc2209": ["driver/tmc2209"],
+    "tmc2226": ["driver/tmc2209"],
+    "tmc2240": ["driver/tmc2240"]
+  },
+  "nouns": {
+    "motor": "a motor",
+    "endstop": "an end switch",
+    "hotend": "the hot end's heater",
+    "bed": "the bed's heater",
+    "thermistor": "a thermistor",
+    "touch": "a touch probe",
+    "filament-switch": "a filament switch",
+    "fan": "a fan",
+    "gauge": "a load cell"
+  }
+}

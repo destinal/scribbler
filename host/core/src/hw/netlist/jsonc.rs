@@ -16,6 +16,8 @@ pub struct Doc {
     /// for every object: path -> where a further member would go (the byte after its last
     /// member's value, or after its `{`), and whether it has none yet
     pub members: HashMap<String, (usize, bool)>,
+    /// the same for every array: where a further item would go, and whether it has none yet
+    pub arrays: HashMap<String, (usize, bool)>,
 }
 
 impl Doc {
@@ -45,10 +47,11 @@ struct Reader<'a> {
     lines: HashMap<String, usize>,
     spans: HashMap<String, (usize, usize)>,
     members: HashMap<String, (usize, bool)>,
+    arrays: HashMap<String, (usize, bool)>,
 }
 
 pub fn parse(text: &str) -> Result<Doc, SyntaxError> {
-    let mut r = Reader { s: text.as_bytes(), at: 0, lines: HashMap::new(), spans: HashMap::new(), members: HashMap::new() };
+    let mut r = Reader { s: text.as_bytes(), at: 0, lines: HashMap::new(), spans: HashMap::new(), members: HashMap::new(), arrays: HashMap::new() };
     r.space();
     r.lines.insert(String::new(), r.line());
     let value = r.value("")?;
@@ -56,7 +59,7 @@ pub fn parse(text: &str) -> Result<Doc, SyntaxError> {
     if r.at < r.s.len() {
         return Err(r.error("something after the end of the file's value"));
     }
-    Ok(Doc { value, lines: r.lines, spans: r.spans, members: r.members })
+    Ok(Doc { value, lines: r.lines, spans: r.spans, members: r.members, arrays: r.arrays })
 }
 
 impl Reader<'_> {
@@ -164,6 +167,7 @@ impl Reader<'_> {
             Some(b'[') => {
                 self.at += 1;
                 let mut a = Vec::new();
+                self.arrays.insert(path.to_string(), (self.at, true));
                 loop {
                     self.space();
                     if self.peek() == Some(b']') {
@@ -173,6 +177,7 @@ impl Reader<'_> {
                     let sub = format!("{path}[{}]", a.len());
                     self.lines.insert(sub.clone(), self.line());
                     a.push(self.value(&sub)?);
+                    self.arrays.insert(path.to_string(), (self.at, false));
                     self.space();
                     match self.peek() {
                         Some(b',') => self.at += 1,
@@ -260,5 +265,107 @@ pub fn set(text: &str, path: &str, value: &Value) -> Result<String, String> {
     match parse(&out) {
         Ok(d) if at(&d.value, path) == value => Ok(out),
         _ => Err(format!("\"{path}\" could not be set in place")),
+    }
+}
+
+/// The blanks a line begins with: the line that byte `at` of the text is on.
+fn indent_at(text: &str, at: usize) -> &str {
+    let start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    let line = &text[start..];
+    &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
+}
+
+/// `new` as a further item or member after the one that ends at `pos`, on a line of its own
+/// with `indent`: the comma goes right after that one, the new line after whatever comment
+/// ends its line (which so stays with what it was written beside).
+fn on_next_line(text: &str, pos: usize, indent: &str, new: &str) -> String {
+    let end = text[pos..].find('\n').map(|i| pos + i).unwrap_or(text.len());
+    let rest = text[pos..end].trim();
+    if rest.is_empty() || rest.starts_with("//") {
+        format!("{},{}\n{indent}{new}{}", &text[..pos], &text[pos..end], &text[end..])
+    } else {
+        format!("{},\n{indent}{new}{}", &text[..pos], &text[pos..])
+    }
+}
+
+/// The text with one more item at the end of a list, in place (every other byte stays): on a
+/// line of its own where the list's items have theirs, else after the last item on its line. A
+/// list that is not there is made with the item - as a member on a line of its own where the
+/// object's members have theirs.
+pub fn append(text: &str, path: &str, value: &Value) -> Result<String, String> {
+    let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let out = match doc.arrays.get(path) {
+        Some((pos, empty)) => {
+            let n = at(&doc.value, path).as_array().map(Vec::len).unwrap_or(0);
+            let own_line = !*empty && doc.spans.get(&format!("{path}[{}]", n - 1)).is_some_and(|(from, _)| {
+                // (the last item begins its line: so will the new one)
+                text[..*from].rfind('\n').is_some_and(|nl| text[nl + 1..*from].trim().is_empty())
+            });
+            if own_line {
+                let (from, _) = doc.spans[&format!("{path}[{}]", n - 1)];
+                on_next_line(text, *pos, indent_at(text, from), &compact(value))
+            } else {
+                format!("{}{}{}{}", &text[..*pos], if *empty { "" } else { ", " }, compact(value), &text[*pos..])
+            }
+        }
+        None if doc.spans.contains_key(path) => return Err(format!("\"{path}\" is not a list ([ ... ])")),
+        None => {
+            let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
+            let list = Value::Array(vec![value.clone()]);
+            match doc.members.get(parent) {
+                // a member on a line of its own, where the object's last member begins its line
+                Some((pos, false)) => {
+                    let last = at(&doc.value, parent).as_object().and_then(|o| o.keys().last().cloned()).unwrap_or_default();
+                    let last_path = if parent.is_empty() { last } else { format!("{parent}.{last}") };
+                    let (from, _) = doc.spans.get(&last_path).copied().unwrap_or((*pos, *pos));
+                    let line_start = text[..from].rfind('\n').map(|i| i + 1).unwrap_or(0);
+                    if line_start > 0 && text[line_start..from].trim_start().starts_with('"') && text[..line_start].contains('{') {
+                        on_next_line(text, *pos, indent_at(text, from), &format!("{}: {}", Value::String(key.to_string()), compact(&list)))
+                    } else {
+                        return set(text, path, &list);
+                    }
+                }
+                _ => return set(text, path, &list),
+            }
+        }
+    };
+    match parse(&out) {
+        Ok(d) if at(&d.value, path).as_array().and_then(|a| a.last()) == Some(value) => Ok(out),
+        _ => Err(format!("\"{path}\" could not be added to in place")),
+    }
+}
+
+/// The text without one item of a list ("ack[2]"), in place: the item goes with the comma that
+/// belonged to it (and, where it had a line of its own, with that line); every other byte stays.
+pub fn remove_item(text: &str, path: &str) -> Result<String, String> {
+    let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let (list, index) = path.rsplit_once('[').and_then(|(l, i)| Some((l, i.trim_end_matches(']').parse::<usize>().ok()?))).ok_or_else(|| format!("\"{path}\" is not an item of a list"))?;
+    let n = at(&doc.value, list).as_array().map(Vec::len).unwrap_or(0);
+    let Some((from, to)) = doc.spans.get(path).copied().filter(|_| index < n) else { return Err(format!("\"{path}\" is not there")) };
+    let out = if index + 1 < n {
+        // up to where the next item begins
+        let (next, _) = doc.spans[&format!("{list}[{}]", index + 1)];
+        format!("{}{}", &text[..from], &text[next..])
+    } else if index > 0 {
+        // the last one: the comma after the item before goes, and the item - with its line, where it had one
+        // (a comment that ends the line of the item before stays with that item)
+        let (_, before) = doc.spans[&format!("{list}[{}]", index - 1)];
+        let between = &text[before..from];
+        match between.find(',') {
+            Some(_) if between.trim() == "," => format!("{}{}", &text[..before], &text[to..]),
+            Some(comma) => {
+                let line = text[..from].rfind('\n').filter(|nl| text[nl + 1..from].trim().is_empty() && *nl > before + comma).unwrap_or(from);
+                format!("{}{}{}", &text[..before + comma], &text[before + comma + 1..line], &text[to..])
+            }
+            None => format!("{}{}", &text[..before], &text[to..]),
+        }
+    } else {
+        format!("{}{}", &text[..from], &text[to..])
+    };
+    let mut want = at(&doc.value, list).as_array().cloned().unwrap_or_default();
+    want.remove(index);
+    match parse(&out) {
+        Ok(d) if at(&d.value, list).as_array() == Some(&want) => Ok(out),
+        _ => Err(format!("\"{path}\" could not be removed in place")),
     }
 }

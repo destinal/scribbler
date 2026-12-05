@@ -250,3 +250,31 @@ and `hardware.format1.json` (the file the printer had before it was adopted).
   it, each board with its definition's revision, each chip with how it runs and its firmware,
   each part with its connector or pin and its pins, the lock's revisions. `status` has the same
   under `"hardware_file"`.
+
+### Since phase 3: the config check (`src/hw/netlist/lint.rs`)
+
+printer.cfg is **checked against** a format 3 machine, never followed and never written:
+`scribbler hw ID lint [--strict] [--all] [--json]`, one line at each start, a count in `hw ID`
+and in `status` (`hardware_file.config_check`).
+
+- **What is read**: printer.cfg and the files it includes, nothing beside them, the SAVE_CONFIG
+  block applied over the rest.
+- **The generic rule**: every key ending in `pin` or `pins` is resolved through the chip to the
+  part on that pin. **The typed rule**: `src/hw/netlist/lint-klipper.json` says, per kind of
+  section, what each pin key expects - a part of which `rule`, on which signal - and which figures
+  are compared (steps per mm, the end switch's place, travel, the thermistor's type, the driver's
+  kind). A section belongs to the part whose `"cfg"` (else its id) is the section's name. The
+  table is one file and not in the part types because a printer's lock pins its types whole.
+  A new kind of section, or a new part type's Klipper names, is a line there.
+- **Findings**: NO START, WRONG, DISABLED (a section needs a part with `"enabled": false`),
+  NOTHING, UNUSED, notes - each with the section, file and line, the part in the one-line form
+  with its line in hardware.json, and a key (`wrong:heater_bed.sensor_pin:mcu.PC4`).
+- **`"ack"`**: a list of keys at the file's top; a finding whose key is there is counted and not
+  shown. `hw ID ack KEY|N|all`, `unack KEY|all` write it in place (`jsonc::append`,
+  `jsonc::remove_item`).
+- **`hw ID fix KEY|N|--all-from-config`**: the hardware file takes what printer.cfg says, where
+  one value cures it.
+- **Never blocking**, unless asked: `start ID --strict`, the setting `lint=strict`. Then NO START
+  and WRONG findings that are not acknowledged refuse the start; a disabled part never does.
+- A driver's microsteps are the one value taken from printer.cfg (`set_by: firmware`) and are
+  not judged.

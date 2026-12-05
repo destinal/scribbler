@@ -21,12 +21,17 @@
 //!   (phase 2): read at a start, changed in place by `hw ID run`, `set ID chips=` and the
 //!   Hardware dial, with nothing of it kept in machine.json.
 //!
-//! Not here yet (later phases of the design): the config check (lint), undo and revert, the
-//! general in-place editor (`jsonc::set` changes one value), kits, the editor's commands.
+//! - `lint`: the config check (phase 3) - what printer.cfg expects on each pin against what the
+//!   machine has there; reported, acknowledged in the file (`"ack"`), never blocking a start
+//!   unless asked (`--strict`).
+//!
+//! Not here yet (later phases of the design): undo and revert, the general in-place editor
+//! (`jsonc::set` changes one value, `jsonc::append` adds to a list), kits, the editor's commands.
 
 pub mod adopt;
 pub mod bridge;
 pub mod jsonc;
+pub mod lint;
 pub mod run;
 
 use super::library;
@@ -241,7 +246,7 @@ impl Machine {
     }
 }
 
-const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "notes", "note", "draft"];
+const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "notes", "note", "draft", "ack"];
 const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "shared", "model", "kit", "enabled"];
 
 fn is_id(s: &str) -> bool {
@@ -355,6 +360,10 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     }
     if let Some(from) = v["from"].as_str() {
         r.used("printers", from);
+    }
+    // the config check's findings that are known and meant (`lint`): a list of their keys
+    if !v["ack"].is_null() && !v["ack"].as_array().is_some_and(|a| a.iter().all(Value::is_string)) {
+        r.say(Level::Warning, "ack", "\"ack\" is a list of the config check's keys (texts), as `scribbler hw ID ack KEY` writes them: not used as it is".into());
     }
 
     // ---- the boards and their chips, in the file's order
@@ -967,6 +976,8 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
     if !c.out.report.is_empty() {
         eprintln!("note: {} of this printer's parts are not carried by today's runtime (`scribbler hw {}` lists them)", c.out.report.len(), m.id);
     }
+    // the config check: one line where printer.cfg and the machine disagree; it stops the start only when asked (strict)
+    lint::at_start(m)?;
     Ok((c.out.description, c.out.guesses))
 }
 
@@ -1025,6 +1036,9 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         None => "no template".to_string(),
     };
     let mut out = vec![format!("{} - runs from its {} (format {FORMAT}); {from}", c.machine.title, super::FILE)];
+    if let Ok(report) = lint::of_printer(m, false) {
+        out.push(format!("{}{}", report.line(&m.id), if lint::strict(m) { "   (lint=strict: a start refuses on problems)" } else { "" }));
+    }
     for (id, b) in v["boards"].as_object().into_iter().flatten() {
         let is = b["is"].as_str().unwrap_or("?");
         let chips: Vec<&Chip> = c.machine.chips.iter().filter(|c| &c.board == id).collect();
@@ -1098,12 +1112,38 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
         Ok(c) => {
             s["boards"] = Value::Object(v["boards"].as_object().into_iter().flatten().map(|(id, b)| (id.clone(), json!({"is": b["is"], "rev": defs.get("boards", b["is"].as_str().unwrap_or("")).and_then(|d| d["rev"].as_u64())}))).collect());
             s["chips"] = c.machine.chips.iter().map(|c| json!({"name": c.id, "board": c.board, "family": c.family, "serial": c.serial, "run": c.run})).collect();
-            s["parts"] = c.machine.parts.iter().map(|p| json!({"id": p.id, "is": p.is, "on": p.raw["on"],
-                "pins": p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>()})).collect();
-            s["disabled"] = c.machine.disabled.iter().map(|(id, p)| json!({"id": id, "is": p["is"], "on": p["on"]})).collect();
+            let doc = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).unwrap_or_default();
+            // (what the window's Hardware page shows of a part: its plain name and kind, Klipper's name, its values with what they may be)
+            let about = |id: &str, is: &str, raw: &Value| {
+                let ty = defs.get("devices", is).cloned().unwrap_or(Value::Null);
+                json!({"name": ty["name"], "kind": ty["kind"], "cfg": raw["cfg"].as_str().unwrap_or(id), "line": doc.line(&format!("parts.{id}")),
+                       "drives": raw["drives"], "senses": raw["senses"], "set": raw["set"], "note": raw["note"], "params": ty["netlist"]["params"]})
+            };
+            let with = |mut entry: Value, more: Value| {
+                for (k, x) in more.as_object().into_iter().flatten() {
+                    entry[k] = x.clone();
+                }
+                entry
+            };
+            s["parts"] = c.machine.parts.iter().map(|p| with(json!({"id": p.id, "is": p.is, "on": p.raw["on"], "enabled": true,
+                "pins": p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>(),
+                "driver": p.driver.as_ref().map(|d| json!({"id": d.id, "is": d.is, "interface": d.interface}))}), about(&p.id, &p.is, &p.raw))).collect();
+            let ghosts = lint::ghosts(&doc, &defs);
+            s["disabled"] = c.machine.disabled.iter().map(|(id, p)| with(json!({"id": id, "is": p["is"], "on": p["on"], "enabled": false,
+                "pins": ghosts.iter().find(|g| &g.id == id).map(|g| g.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>())}),
+                about(id, p["is"].as_str().unwrap_or(""), p))).collect();
+            s["acknowledged"] = doc.value["ack"].clone();
             s["not_carried"] = json!(c.out.report);
         }
         Err(e) => s["error"] = json!(format!("{e:#}")),
+    }
+    // the config check, against printer.cfg as the last start read it
+    match lint::of_printer(m, false) {
+        Ok(report) => {
+            s["config_check"] = report.json(&m.id);
+            s["config_check"]["strict"] = json!(lint::strict(m));
+        }
+        Err(e) => s["config_check"] = json!({"error": format!("{e:#}")}),
     }
     if let Ok(lines) = show(m) {
         s["lines"] = json!(lines);
