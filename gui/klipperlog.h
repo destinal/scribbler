@@ -110,6 +110,11 @@ private:
                 // our adb, are this computer's clock: their lines are not given again)
                 if (v == "moonraker" || via == "moonraker")
                     last = 0;
+                // said in the text too, where lines of the other way stand above (the socket's first line
+                // says "Moonraker does not answer ... from now on": no longer so once it does)
+                if (!via.isEmpty() && v != "adb")       // (the socket's way says its own line)
+                    add(QDateTime::currentDateTime(), "note", v == "moonraker" ? tr("// Moonraker answers now: from here on, its store of Klipper's console (what it kept from before is shown again)")
+                                                                              : tr("// from here on: Klipper's log, followed through adb"));
                 via = v;
                 note->setText(v == "moonraker" ? tr("From Moonraker's store of Klipper's console")
                               : v == "adb" ? tr("Live from Klipper's own socket, through adb (Moonraker does not answer)")

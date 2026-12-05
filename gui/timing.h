@@ -24,6 +24,21 @@ inline QString timingTool()
     return QString();
 }
 
+// The table is made to be sent with a report: this user's home folder (which has the login name
+// in it) is written "~" wherever it appears, in the program's own line and in what the tool says.
+inline QString withoutHome(QString text)
+{
+    const QString home = QDir::homePath();
+    if (home.size() > 1) {      // (not "/", should a user have that)
+        text.replace(QDir::toNativeSeparators(home), QStringLiteral("~"));
+        text.replace(home, QStringLiteral("~"));
+        const QString real = QFileInfo(home).canonicalFilePath();      // (a home behind a link)
+        if (real.size() > 1 && real != home)
+            text.replace(real, QStringLiteral("~"));
+    }
+    return text;
+}
+
 class TimingDialog : public QDialog
 {
 public:
@@ -46,7 +61,7 @@ public:
         auto *save = buttons->addButton(tr("Save…"), QDialogButtonBox::ActionRole);
         l->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-        connect(copy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(text->toPlainText()); });
+        connect(copy, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(withoutHome(text->toPlainText())); });
         connect(save, &QPushButton::clicked, this, [this] {
             const QString f = QFileDialog::getSaveFileName(this, tr("Save the timing table"), QDir::homePath() + "/scribbler-timing.txt");
             if (!f.isEmpty())
@@ -62,7 +77,7 @@ public:
         run->setProcessChannelMode(QProcess::MergedChannels);
         connect(run, &QProcess::readyRead, this, [this] {
             text->moveCursor(QTextCursor::End);
-            text->insertPlainText(QString::fromUtf8(run->readAll()));
+            text->insertPlainText(withoutHome(QString::fromUtf8(run->readAll())));
             text->moveCursor(QTextCursor::End);
         });
         connect(run, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
@@ -73,7 +88,7 @@ public:
             finish(code == 0 ? tr("Done. Started by this window, as a printer's emulators are; when reporting a slow printer, send this table.")
                              : tr("The measurement ended with an error (see the last lines)."));
         });
-        text->appendPlainText(tr("(started by the window: %1, in front: %2)\n").arg(QCoreApplication::applicationFilePath(), QGuiApplication::applicationState() == Qt::ApplicationActive ? "yes" : "no"));
+        text->appendPlainText(tr("(started by the window: %1, in front: %2)\n").arg(withoutHome(QCoreApplication::applicationFilePath()), QGuiApplication::applicationState() == Qt::ApplicationActive ? "yes" : "no"));
         run->start(tool, { "timing", "--emulators", "--seconds", "6" });
     }
     ~TimingDialog() override
@@ -89,7 +104,7 @@ private:
     {
         QFile f(file);
         if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            f.write(text->toPlainText().toUtf8());
+            f.write(withoutHome(text->toPlainText()).toUtf8());      // (a path the tool wrote in two pieces: here whole)
     }
     void finish(const QString &said)
     {

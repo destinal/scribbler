@@ -121,7 +121,7 @@ private:
             return;
         const bool running = r["running"].toBool();
         QString h = running ? (r["klippy"].isString() ? tr("Running, Klipper %1").arg(r["klippy"].toString())
-                                                       : tr("Running; no Moonraker answers (the stock K1 family has none, or it is not up yet): live tweaks go through it"))
+                                                       : tr("Running; Moonraker does not answer (not up yet, or this firmware has none): live tweaks go through it"))
                             : tr("Switched off");
         h += tr(" · %1 (found %2)").arg(fw(r["firmware"].toString()), r["firmware_how"].toString() == "klipper" ? tr("by asking Klipper") : tr("by its configuration files"));
         const QJsonObject dials = r["dials"].toObject(), presets = r["presets"].toObject();
@@ -192,6 +192,7 @@ private:
     // One line for each controller chip: Emulated / Simulated, what it runs as now, and why it
     // cannot be simulated where it cannot (greyed). A change is a setting (chip.NAME, as
     // `scribbler set ID chip.NAME=...`), taken at the printer's next start.
+    QLabel *chipsWhy = nullptr;     // the reason no chip can be simulated, where it is one for all
     struct ChipRow {
         QRadioButton *emulated = nullptr, *simulated = nullptr;
         QLabel *state = nullptr, *about = nullptr;
@@ -242,6 +243,18 @@ private:
             }
             chipNames = names;
         }
+        // one reason for all the chips (it differs by the chip's name in its example alone): said once
+        // under them, not under each
+        QString shared;
+        bool oneReason = list.size() > 1;
+        for (const auto &v : list) {
+            const QJsonObject c = v.toObject();
+            QString why = c["why_not"].toString();
+            why.replace("chip." + c["name"].toString() + "=", QStringLiteral("chip.NAME="));
+            if (why.isEmpty() || c["kind"].toString() == "simulated" || (!shared.isEmpty() && why != shared))
+                oneReason = false;
+            shared = why;
+        }
         for (const auto &v : list) {
             const QJsonObject c = v.toObject();
             const QString name = c["name"].toString(), kind = c["kind"].toString();
@@ -277,8 +290,19 @@ private:
             w.state->setText(st);
             const QString why = c["why_not"].toString();
             w.about->setText(why.isEmpty() ? QString() : kind == "simulated" ? tr("Simulated as set by hand, not offered here: %1").arg(why) : tr("Cannot be simulated here: %1").arg(why));
-            w.about->setVisible(!why.isEmpty());
+            w.about->setVisible(!why.isEmpty() && !oneReason);
         }
+        if (oneReason) {
+            if (!chipsWhy) {
+                chipsWhy = new QLabel;
+                chipsWhy->setWordWrap(true);
+                chipsWhy->setEnabled(false);      // (greyed, as each chip's own)
+                chipsBox->layout()->addWidget(chipsWhy);
+            }
+            chipsWhy->setText(tr("None of these chips can be simulated here: %1").arg(shared));
+        }
+        if (chipsWhy)
+            chipsWhy->setVisible(oneReason);
         chipsHead->setText(tr("Each chip runs as its real firmware in an emulated processor, or as our model of it. "
                               "A change takes effect at the printer's next start%1.")
                                .arg(running ? tr(" (switch it off and on again)") : QString()));

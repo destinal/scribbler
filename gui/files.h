@@ -238,6 +238,9 @@ public:
         connectButton = new QPushButton;
         connectLabel = new QLabel;
         connectLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        // (a sentence must not set the window's smallest width: it is cut where there is no room)
+        connectLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        connectLabel->setMinimumWidth(0);
         top->addWidget(connectButton);
         top->addWidget(connectLabel, 1);
         l->addLayout(top);
@@ -423,6 +426,8 @@ public:
         overall->setFixedWidth(180);
         overallLabel = new QLabel;
         overallLabel->setTextFormat(Qt::PlainText);
+        overallLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);      // (as the connection's line)
+        overallLabel->setMinimumWidth(0);
         cancel = new QPushButton(tr("Cancel"));
         cancel->setToolTip(tr("Stop the copy marked in the list - or, with none marked, every copy that runs"));
         clear = new QPushButton(tr("Clear finished"));

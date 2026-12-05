@@ -46,6 +46,79 @@ static QString networkName(const QString &key)
     return QObject::tr("None");
 }
 
+// A question before something that cannot be undone: the button that does it is named after what
+// it does, and Cancel is the default (Enter and Escape both leave things as they are).
+// The button that does the damage takes no key until the user has moved to it (Tab, an arrow key).
+// Qt hands the keyboard to a box's first button as it comes up (and says "Tab" as the reason), and
+// KDE lets Enter press whichever button has the keyboard: Enter would do the damage.
+class KeepOffButton : public QObject
+{
+public:
+    KeepOffButton(QAbstractButton *danger, QAbstractButton *safe) : QObject(danger), danger(danger), safe(safe)
+    {
+        danger->installEventFilter(this);
+        safe->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (e->type() == QEvent::KeyPress) {
+            const int key = static_cast<QKeyEvent *>(e)->key();
+            if (key == Qt::Key_Tab || key == Qt::Key_Backtab || key == Qt::Key_Left || key == Qt::Key_Right || key == Qt::Key_Up || key == Qt::Key_Down) {
+                moved = true;
+            } else if (o == danger && !moved && (key == Qt::Key_Return || key == Qt::Key_Enter || key == Qt::Key_Space || key == Qt::Key_Select)) {
+                if (key != Qt::Key_Space)
+                    safe->click();
+                return true;
+            }
+        } else if (e->type() == QEvent::FocusIn && o == danger && !moved) {
+            QTimer::singleShot(0, safe, [s = safe] { s->setFocus(Qt::OtherFocusReason); });
+        }
+        return false;
+    }
+
+private:
+    QAbstractButton *danger, *safe;
+    bool moved = false;
+};
+
+static bool sure(QWidget *parent, const QString &title, const QString &text, const QString &more, const QString &verb)
+{
+    QMessageBox box(QMessageBox::Warning, title, text, QMessageBox::Cancel, parent);
+    box.setInformativeText(more);
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    // (Qt's own box, not the desktop's: KDE's takes the buttons but not which one is the default,
+    // and gives the keyboard to the first - Enter then did the damage. Seen: Delete, Enter removed
+    // a printer.)
+    box.setOption(QMessageBox::Option::DontUseNativeDialog);
+#endif
+    auto *yes = box.addButton(verb, QMessageBox::DestructiveRole);
+    yes->setAutoDefault(false);
+    box.setDefaultButton(QMessageBox::Cancel);
+    box.setEscapeButton(QMessageBox::Cancel);
+    box.button(QMessageBox::Cancel)->setFocus();
+    new KeepOffButton(yes, box.button(QMessageBox::Cancel));
+    box.exec();
+    return box.clickedButton() == yes;
+}
+
+// Before a running printer is switched off (or off and on again): asked only where a print would
+// be lost. `job` is the job's state as the printer's network says it ("printing", "paused", "idle"
+// ...), empty where nothing answers there: then it cannot be told, and that is said.
+static bool sureToCut(QWidget *parent, const QString &title, const QString &name, const QString &job, bool restart)
+{
+    if (job == "printing" || job == "paused")
+        return sure(parent, title, restart ? QObject::tr("Restart \"%1\" while it prints?").arg(name) : QObject::tr("Power off \"%1\" while it prints?").arg(name),
+                    QObject::tr("The print in progress is lost, as when a real printer's plug is pulled."),
+                    restart ? QObject::tr("Restart, lose the print") : QObject::tr("Power off, lose the print"));
+    if (!job.isEmpty())
+        return true;        // nothing is printing
+    return sure(parent, title, restart ? QObject::tr("Restart \"%1\"?").arg(name) : QObject::tr("Power off \"%1\"?").arg(name),
+                QObject::tr("Whether it is printing cannot be told: nothing answers on its network. A print in progress would be lost, as when a real printer's plug is pulled."),
+                restart ? QObject::tr("Restart") : QObject::tr("Power off"));
+}
+
 // ---------------------------------------------------------------------------------------------
 // A running printer's window
 
@@ -73,6 +146,28 @@ public:
 
         // -- actions
         auto *machine = menuBar()->addMenu(tr("&Machine"));
+        // (the window can be open while the printer is off - for what is done "for its next start": then it starts from here)
+        startAct = machine->addAction(themed("media-playback-start", QStyle::SP_MediaPlay), tr("&Start"));
+        connect(startAct, &QAction::triggered, this, [this] {
+            if (running || startBusy)
+                return;
+            startBusy = true;
+            startAct->setEnabled(false);
+            QByteArray i = this->id.toUtf8();
+            statusBar()->showMessage(tr("Starting…"));
+            auto done = this->changed;
+            async(this, [i] { return take(nvm_start_json(i.constData())); }, [this, done](const QJsonObject &r) {
+                startBusy = false;
+                startAct->setEnabled(true);
+                statusBar()->clearMessage();
+                complain(this, r);
+                if (done)
+                    done();
+                poll();
+                if (r["ok"].toBool() && !r["note"].toString().isEmpty())
+                    QMessageBox::information(this, tr("scribbler"), r["note"].toString());
+            });
+        });
         pauseAct = machine->addAction(themed("media-playback-pause", QStyle::SP_MediaPause), tr("&Pause"));
         pauseAct->setCheckable(true);
         pauseAct->setShortcut(QKeySequence(tr("Ctrl+P")));
@@ -81,8 +176,9 @@ public:
             async(this, [i, on] { return take(nvm_pause_json(i.constData(), on)); }, [this](const QJsonObject &r) { complain(this, r); poll(); });
         });
         auto *restart = machine->addAction(themed("view-refresh", QStyle::SP_BrowserReload), tr("&Restart"));
+        restartAct = restart;
         connect(restart, &QAction::triggered, this, [this] {
-            if (QMessageBox::question(this, windowTitle(), tr("Switch the printer off and on again? A print in progress is lost."), QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok)
+            if (running && !sureToCut(this, windowTitle(), title, jobState, true))
                 return;
             QByteArray i = this->id.toUtf8();
             statusBar()->showMessage(tr("Restarting…"));
@@ -90,6 +186,7 @@ public:
                   [this](const QJsonObject &r) { statusBar()->clearMessage(); complain(this, r); poll(); });
         });
         auto *off = machine->addAction(themed("system-shutdown", QStyle::SP_MediaStop), tr("Power &off"));
+        offAct = off;
         connect(off, &QAction::triggered, this, [this] { powerOff(true); });
         machine->addSeparator();
         auto *shot = machine->addAction(themed("camera-photo", QStyle::SP_DialogSaveButton), tr("Save a &screenshot…"));
@@ -111,7 +208,9 @@ public:
                 QApplication::clipboard()->setImage(screen->image());
         });
         machine->addSeparator();
-        connect(machine->addAction(tr("Close the &window")), &QAction::triggered, this, &QWidget::close);
+        auto *closeAct = machine->addAction(tr("Close the &window"));
+        closeAct->setShortcut(QKeySequence::Close);
+        connect(closeAct, &QAction::triggered, this, &QWidget::close);
 
         auto *view = menuBar()->addMenu(tr("&View"));
         auto *zooms = new QActionGroup(this);
@@ -144,6 +243,7 @@ public:
         bar->setObjectName("machine");
         bar->setMovable(false);
         bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        bar->addAction(startAct);
         bar->addAction(pauseAct);
         bar->addAction(restart);
         bar->addAction(off);
@@ -687,7 +787,7 @@ public:
 
     void powerOff(bool ask)
     {
-        if (ask && QMessageBox::question(this, windowTitle(), tr("Pull the plug? A print in progress is lost, as on a real printer."), QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok)
+        if (ask && running && !sureToCut(this, windowTitle(), title, jobState, false))
             return;
         QByteArray i = id.toUtf8();
         auto done = changed;
@@ -726,8 +826,14 @@ private:
         connect(job->addAction(tr("P&ause the print")), &QAction::triggered, this, [this] { lan("pause", QString(), true); });
         connect(job->addAction(tr("&Resume the print")), &QAction::triggered, this, [this] { lan("resume", QString(), true); });
         connect(job->addAction(tr("&Stop the print")), &QAction::triggered, this, [this] {
-            if (QMessageBox::question(this, windowTitle(), tr("Stop the print? It cannot be taken up again."), QMessageBox::Ok | QMessageBox::Cancel) == QMessageBox::Ok)
-                lan("stop", QString(), true);
+            if (!sure(this, windowTitle(), tr("Stop the print?"), tr("It cannot be taken up again."), tr("Stop the print")))
+                return;
+            // said at once and until the printer says the print has ended: it finishes its move (a homing,
+            // a probing) first, which can take a minute
+            stopping = true;
+            stoppingSince.start();
+            jobLabel->setText(tr("Stopping the print…"));
+            lan("stop", QString(), true);
         });
         job->addSeparator();
         connect(job->addAction(tr("Heat the &nozzle…")), &QAction::triggered, this, [this] {
@@ -773,6 +879,7 @@ private:
             if (loud)
                 statusBar()->clearMessage();
             if (!r["ok"].toBool()) {
+                jobState.clear();
                 if (loud)
                     complain(this, r);
                 else if (jobService == "moonraker")     // (Moonraker answers; Klipper behind it is not ready: starting, or in error)
@@ -785,12 +892,16 @@ private:
             QString st = j["state"].toString();
             static const QHash<QString, QString> names = {{"idle", tr("No job")}, {"printing", tr("Printing")}, {"finished", tr("Finished")},
                                                           {"failed", tr("Failed")}, {"stopped", tr("Stopped")}, {"paused", tr("Paused")}};
-            QString text = names.value(st, tr("Job unknown"));
+            jobState = st;
+            // "Stop the print" was chosen: until the printer says the print ended (or five minutes passed)
+            if (stopping && ((st != "printing" && st != "paused") || stoppingSince.elapsed() > 300000))
+                stopping = false;
+            QString text = stopping ? tr("Stopping the print:") : names.value(st, tr("Job unknown"));
             if (st != "idle" && !j["file"].toString().isEmpty()) {
                 text += tr(" %1, %2 %").arg(j["file"].toString()).arg(j["progress"].toDouble(), 0, 'f', 0);
                 if (j["layers"].toDouble() > 0)
                     text += tr(", layer %1 of %2").arg(j["layer"].toDouble(), 0, 'f', 0).arg(j["layers"].toDouble(), 0, 'f', 0);
-                if (st == "printing" && j["seconds_left"].toDouble() > 0)
+                if (st == "printing" && !stopping && j["seconds_left"].toDouble() > 0)
                     text += tr(", %1 min left").arg(j["seconds_left"].toDouble() / 60, 0, 'f', 0);
             }
             if (!j["message"].toString().isEmpty() && st == "failed")
@@ -1060,6 +1171,9 @@ private:
         setWindowTitle(tr("%1 (%2)%3").arg(title, s["model_name"].toString(), !running ? tr(" - off") : paused ? tr(" - paused") : QString()));
         pauseAct->setEnabled(running);
         pauseAct->setChecked(paused);
+        startAct->setVisible(!running);
+        restartAct->setEnabled(running);
+        offAct->setEnabled(running);
         screen->setInteractive(running && !paused);
         showKnob(s);
         screen->setNote(s["screen_note"].toString());   // (a screen not emulated yet says so)
@@ -1172,6 +1286,10 @@ private:
                          : jobService == "creality" ? tr("Sent through Creality's service, as Creality Print does")
                          : running ? tr("Waiting for Moonraker or Creality's service on the printer's network")
                                    : tr("Sent over the printer's network while it runs"));
+        if (!running || !hasNetwork || jobService.isEmpty()) {
+            jobState.clear();       // (nothing to ask: whether it prints is not known)
+            stopping = false;
+        }
         if (!running || !hasNetwork)
             jobLabel->clear();
         else if (jobService.isEmpty()) {
@@ -1370,6 +1488,9 @@ private:
     QStringList gcodeSent;
     int gcodeAt = 0;
     bool jobBusy = false, hasNetwork = false;
+    QString jobState;                   // the job as last said on the printer's network ("printing", "idle" ...); empty: not known
+    bool stopping = false;              // "Stop the print" was chosen and the printer still says it prints
+    QElapsedTimer stoppingSince;
     QString webUi;                      // the printer's own web page, by name ("Mainsail"), where it has one
     QString jobService;                 // what jobs are asked of, as found on its network: "moonraker", "creality", or none yet
     QString klippyState;                // Klipper's state as Moonraker said it when the services were looked for
@@ -1377,7 +1498,8 @@ private:
     QWidget *handsPanel, *ledBox;
     QVBoxLayout *handsLayout, *ledLayout;
     QFormLayout *probeRow;
-    QAction *pauseAct;
+    QAction *pauseAct, *startAct = nullptr, *restartAct = nullptr, *offAct = nullptr;
+    bool startBusy = false;
     QList<QAction *> filamentActs, fanActs, sensorActs, heaterActs;
     QAction *doorAct = nullptr, *lidAct = nullptr;     // the door switches (status "doors")
     QList<LedStrip *> strips;
@@ -1395,8 +1517,8 @@ private:
             {"your computer is busy", QT_TRANSLATE_NOOP("Tip", "your computer is busy: one of the printer's chips fell behind the clock, so time is slowed for all of them until it has caught up")},
             {"printer's computer busy", QT_TRANSLATE_NOOP("Tip", "printer's computer busy: the processors of the printer's own computer are working flat out, so time is slowed to give its programs (Klipper) the time they would have on the real board")},
             {"co-processor behind", QT_TRANSLATE_NOOP("Tip", "co-processor behind: the printer's controller core inside its main chip fell behind the clock, so time is slowed until it has caught up")},
-            {"measuring vibrations", QT_TRANSLATE_NOOP("Tip", "measuring vibrations: while the accelerometer measures resonances, time runs slower by the amount set for this printer (setting busy_slow)")},
-            {"probing", QT_TRANSLATE_NOOP("Tip", "probing: while the nozzle comes down on a probe that another chip reads, time runs slower by the amount set for this printer (setting probe_slow)")},
+            {"measuring vibrations", QT_TRANSLATE_NOOP("Tip", "measuring vibrations: while the accelerometer measures resonances, time runs slower by the amount given for this printer by hand (busy_slow on the command line)")},
+            {"probing", QT_TRANSLATE_NOOP("Tip", "probing: while the nozzle comes down on a probe that another chip reads, time runs slower by the amount given for this printer by hand (probe_slow on the command line)")},
         };
         QStringList lines;
         for (const QString &w : why.split(", ", Qt::SkipEmptyParts)) {
@@ -1440,14 +1562,59 @@ static bool newPrinterDeveloper()
     return QSettings().value("preferences/new-printer-developer", false).toBool();
 }
 
+// A scroll area that asks for the room its content needs (a plain one asks for little): a dialog
+// around it is as high as its content where the screen has the room, and scrolls where it has not.
+class FitScrollArea : public QScrollArea
+{
+public:
+    FitScrollArea()
+    {
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    }
+    QSize sizeHint() const override
+    {
+        if (!widget())
+            return QScrollArea::sizeHint();
+        const int bar = verticalScrollBar()->sizeHint().width();
+        // (the content is as wide as the view: it never scrolls sideways)
+        const int w = isVisible() && viewport()->width() > 50 ? viewport()->width() : widget()->sizeHint().width();
+        // (word-wrapped texts: as high as they are at the width there is)
+        const int h = widget()->hasHeightForWidth() ? qMax(widget()->heightForWidth(w), widget()->minimumSizeHint().height()) : widget()->sizeHint().height();
+        return QSize(widget()->sizeHint().width() + bar, h);
+    }
+    QSize minimumSizeHint() const override
+    {
+        return QSize(widget() ? widget()->minimumSizeHint().width() + verticalScrollBar()->sizeHint().width() : 0, 200);
+    }
+
+protected:
+    // the content's own needs changed (another model's rows, a longer entry): the dialog is asked again
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        const bool r = QScrollArea::eventFilter(o, e);
+        if (o == widget() && e->type() == QEvent::LayoutRequest)
+            updateGeometry();
+        return r;
+    }
+};
+
 class NewPrinterDialog : public QDialog
 {
 public:
     explicit NewPrinterDialog(QWidget *parent) : QDialog(parent)
     {
         setWindowTitle(tr("New printer"));
-        auto *l = new QVBoxLayout(this);
-        l->setSizeConstraint(QLayout::SetMinimumSize);      // (the presets' Advanced rows make it taller)
+        // the choices in a scroll area (the presets' Advanced rows make them taller than a small screen);
+        // the progress and the buttons under it, always in reach
+        auto *whole = new QVBoxLayout(this);
+        auto *body = new QWidget;
+        auto *l = new QVBoxLayout(body);
+        l->setContentsMargins(0, 0, 0, 0);
+        scroll = new FitScrollArea;
+        scroll->setWidget(body);
+        whole->addWidget(scroll, 1);
         auto *top = new QHBoxLayout;
         models = new QListWidget;
         models->setMinimumWidth(190);
@@ -1486,9 +1653,13 @@ public:
         // a printer with several firmware lines: which; and the boot loader of a new image,
         // on boards that have a choice (the Ingenic ones)
         lines = new QComboBox;
+        // (as wide as its longest entry, in the field and in its list: the lines' names are long)
+        lines->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        lines->view()->setTextElideMode(Qt::ElideNone);
         lines->setToolTip(tr("Creality keeps more than one firmware line for some printers; each is made and runs differently here"));
         form->addRow(tr("Firmware"), lines);
         loader = new QComboBox;
+        loader->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         loader->setToolTip(tr("What starts the firmware. Creality's own comes from a factory package of the board's family, with the partition table; nocryboot is the nocry project's open replacement, fetched from its releases"));
         form->addRow(tr("Boot loader"), loader);
         l->addLayout(form);
@@ -1511,7 +1682,7 @@ public:
         connect(developer, &QCheckBox::clicked, this, [this](bool on) { wantDeveloper = on; });
         // a tweak, less faithful than the printer (off unless chosen, every time): the first-start pages and the
         // calibration written as done (`create`'s skip_setup=on; the Tweaks tab has it afterwards)
-        skipSetup = new QCheckBox(tr("Skip the first-start pages and calibration (a tweak: less faithful)"));
+        skipSetup = new QCheckBox(tr("Skip the first-start pages and calibration (a tweak: less faithful; changes files on the printer's disk)"));
         l->addWidget(skipSetup);
         skipSetupNote = new QLabel;
         skipSetupNote->setWordWrap(true);
@@ -1522,14 +1693,14 @@ public:
         log->setMaximumBlockCount(500);
         log->setFixedHeight(120);
         log->hide();
-        l->addWidget(log);
+        whole->addWidget(log);
         bar = new QProgressBar;
         bar->setRange(0, 0);
         bar->hide();
-        l->addWidget(bar);
+        whole->addWidget(bar);
         buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
         make = buttons->addButton(tr("Make it"), QDialogButtonBox::AcceptRole);
-        l->addWidget(buttons);
+        whole->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(make, &QPushButton::clicked, this, [this] { go(); });
         connect(models, &QListWidget::currentRowChanged, this, [this](int row) { pick(row); });
@@ -1701,6 +1872,7 @@ private:
             lines->addItem(o["state"].toString() == "works" ? what : tr("%1 - untested").arg(what), o["id"].toString());
         }
         lines->setCurrentIndex(qMax(0, lines->findData(m["id"].toString())));
+        lines->view()->setMinimumWidth(lines->sizeHint().width());
         lines->setEnabled(lines->count() > 1 && fresh);
         // its boot loaders, the usual one first (none: the firmware brings its own)
         const QString hadLoader = loader->currentData().toString();
@@ -1771,9 +1943,23 @@ private:
         skipSetupNote->setText(!can ? QString()
                                : !skip["can"].toBool() ? skip["why"].toString()
                                : !fresh ? tr("For a new printer from the firmware only.")
-                               : tr("Skips %1.").arg(skip["skips"].toString()));
+                               : skip["writes"].toString().isEmpty() ? tr("Skips %1.").arg(skip["skips"].toString())
+                               : tr("Skips %1. Written on the printer's disk: %2.").arg(skip["skips"].toString(), skip["writes"].toString()));
         skipSetupNote->setEnabled(skipCan);
         skipSetupNote->setVisible(!skipSetupNote->text().isEmpty());
+        fit();
+    }
+
+    // As high as the choices need, up to what the screen has (then they scroll); never smaller by itself.
+    void fit()
+    {
+        QTimer::singleShot(0, this, [this] {
+            const int most = screen() ? screen()->availableGeometry().height() - 60 : 2000;
+            const int want = qMin(most, sizeHint().height());
+            const int wide = qMax(width(), minimumSizeHint().width());
+            if (want > height() || height() > most || wide > width())
+                resize(wide, qMax(want, qMin(most, height())));
+        });
     }
 
     static void line(const char *text, void *user)
@@ -1897,6 +2083,7 @@ private:
         source->setCurrentIndex(0);
     }
     QPlainTextEdit *log;
+    FitScrollArea *scroll;
     QProgressBar *bar;
     QDialogButtonBox *buttons;
     QPushButton *make;
@@ -2104,19 +2291,16 @@ public:
         newAct->setShortcut(QKeySequence::New);
         newAct->setToolTip(tr("Make a printer"));
         startAct = new QAction(themed("media-playback-start", QStyle::SP_MediaPlay), tr("&Start"), this);
+        startAct->setShortcut(QKeySequence(tr("Ctrl+R")));
         showAct = new QAction(themed("video-display", QStyle::SP_ComputerIcon), tr("S&how"), this);
-        showAct->setToolTip(tr("Open the running printer's window"));
+        showAct->setShortcut(QKeySequence(tr("Ctrl+O")));
+        showAct->setToolTip(tr("Open the printer's window (also while it is off: for what is done for its next start)"));
         offAct = new QAction(themed("system-shutdown", QStyle::SP_MediaStop), tr("Power &off"), this);
         removeAct = new QAction(themed("edit-delete", QStyle::SP_TrashIcon), tr("&Remove…"), this);
         connect(newAct, &QAction::triggered, this, [this] { newPrinter(); });
         connect(startAct, &QAction::triggered, this, [this] { start(); });
         connect(showAct, &QAction::triggered, this, [this] { openWindow(current); });
-        connect(offAct, &QAction::triggered, this, [this] {
-            if (current.isEmpty() || QMessageBox::question(this, windowTitle(), tr("Pull the plug of \"%1\"? A print in progress is lost, as on a real printer.").arg(currentName), QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok)
-                return;
-            QByteArray i = current.toUtf8();
-            async(this, [i] { return take(nvm_stop_json(i.constData())); }, [this](const QJsonObject &r) { complain(this, r); refreshList(); });
-        });
+        connect(offAct, &QAction::triggered, this, [this] { powerOff(); });
         connect(removeAct, &QAction::triggered, this, [this] { removePrinter(); });
 
         auto *file = menuBar()->addMenu(tr("&File"));
@@ -2144,10 +2328,10 @@ public:
         aboutAct->setMenuRole(QAction::AboutRole);
         connect(aboutAct, &QAction::triggered, this, [this] {
             QMessageBox::about(this, tr("About scribbler"),
-                               tr("<h3>scribbler %1</h3><p>Emulated Creality printers: the board with its screen and Klipper, the printer's microcontrollers running Creality's own firmware, and a simulated machine for them to move.</p>"
+                               tr("<h3>scribbler %1</h3><p>Emulated 3D printers (Creality, Sovol, Snapmaker, FlashForge): the board with its screen and Klipper, the printer's microcontrollers running their maker's own firmware, and a simulated machine for them to move.</p>"
                                   "<p>The emulators are QEMU with this project's machines. Printers are kept in<br>%2</p>"
                                   "<p>Named after Tom Stanton's description of a 3D printer scribbling one layer and moving up; called nocry-vm until December 2026.</p>"
-                                  "<p>GPL-2.0-or-later. Not affiliated with Creality.</p>")
+                                  "<p>GPL-2.0-or-later. Not affiliated with Creality or any other maker.</p>")
                                    .arg(QApplication::applicationVersion(), work.toHtmlEscaped()));
         });
         // how exact this computer's waits are and what the emulators make of them, measured from here (timing.h)
@@ -2171,7 +2355,34 @@ public:
         list->setIconSize(QSize(14, 14));
         list->setMinimumWidth(200);
         list->setUniformItemSizes(true);
-        split->addWidget(list);
+        // a field over the list: only the printers whose name or model has the text (Ctrl+F)
+        filter = new QLineEdit;
+        filter->setPlaceholderText(tr("Filter the printers…"));
+        filter->setClearButtonEnabled(true);
+        connect(filter, &QLineEdit::textChanged, this, [this] { applyFilter(); });
+        auto *find = new QShortcut(QKeySequence::Find, this);
+        connect(find, &QShortcut::activated, this, [this] { filter->setFocus(); filter->selectAll(); });
+        auto *listSide = new QWidget;
+        auto *lsl = new QVBoxLayout(listSide);
+        lsl->setContentsMargins(0, 0, 0, 0);
+        lsl->setSpacing(2);
+        lsl->addWidget(filter);
+        lsl->addWidget(list, 1);
+        split->addWidget(listSide);
+        // the keyboard on the list: Enter starts the printer or shows its window, Delete asks to remove it
+        for (int key : {int(Qt::Key_Return), int(Qt::Key_Enter)}) {
+            auto *k = new QShortcut(QKeySequence(key), list);
+            k->setContext(Qt::WidgetShortcut);
+            connect(k, &QShortcut::activated, this, [this] { runningNow ? (void)openWindow(current) : start(); });
+        }
+        auto *del = new QShortcut(QKeySequence(Qt::Key_Delete), list);
+        del->setContext(Qt::WidgetShortcut);
+        connect(del, &QShortcut::activated, this, [this] { if (removeAct->isEnabled()) removePrinter(); });
+        // ... and a right click on it: the toolbar's actions
+        auto *sep = new QAction(this);
+        sep->setSeparator(true);
+        list->addActions({startAct, showAct, offAct, sep, removeAct});
+        list->setContextMenuPolicy(Qt::ActionsContextMenu);
         stack = new QStackedWidget;
         auto *empty = new QLabel(tr("<h2>No printers yet</h2><p>Make one from a firmware: it starts as the printer left the factory,<br>and can then be changed the way people change real ones.</p>"));
         empty->setAlignment(Qt::AlignCenter);
@@ -2317,7 +2528,8 @@ private:
                 const QJsonObject m = ms[i].toObject();
                 bool on = m["running"].toBool();
                 runningCount += on;
-                QString text = tr("%1\n%2, %3").arg(m["name"].toString(), m["model_name"].toString(), on ? tr("running") : tr("off"));
+                QString text = tr("%1\n%2, %3").arg(m["name"].toString(), m["model_name"].toString(),
+                                                    on ? tr("running") : starting && m["id"].toString() == startingId ? tr("starting…") : tr("off"));
                 QListWidgetItem *it = same ? list->item(i) : new QListWidgetItem(list);
                 if (it->text() != text)
                     it->setText(text);
@@ -2332,6 +2544,7 @@ private:
                 row = 0;
             list->setCurrentRow(row);
             block.unblock();
+            applyFilter();
             QString id = row >= 0 ? list->item(row)->data(Qt::UserRole).toString() : QString();
             if (id != current)
                 select(id);
@@ -2340,13 +2553,21 @@ private:
         });
     }
 
+    // The filter over the list: rows without the text are hidden (the marked printer stays marked)
+    void applyFilter()
+    {
+        const QString want = filter->text().trimmed();
+        for (int i = 0; i < list->count(); i++)
+            list->item(i)->setHidden(!want.isEmpty() && !list->item(i)->text().contains(want, Qt::CaseInsensitive));
+    }
+
     void setRunning(bool on)
     {
         bool had = runningNow;
         runningNow = on;
         bool some = !current.isEmpty();
         startAct->setEnabled(some && !on && !starting);
-        showAct->setEnabled(some && on);
+        showAct->setEnabled(some);      // (also while off: USB sticks, probes, chips and tweaks "for its next start" are in that window)
         offAct->setEnabled(some && on);
         removeAct->setEnabled(some && !on);
         if (had != on) {
@@ -2370,6 +2591,12 @@ private:
         }
         status = QJsonObject();
         loaded.clear();
+        // (the Mods page: nothing of the printer marked before stays to be read)
+        modsData = QJsonObject();
+        modTree->clear();
+        modText->clear();
+        modNote->clear();
+        showMod();
         QListWidgetItem *it = list->currentItem();
         runningNow = !it || !it->data(Qt::UserRole + 1).toBool();     // force setRunning to see a change
         setRunning(it && it->data(Qt::UserRole + 1).toBool());
@@ -2404,6 +2631,7 @@ private:
         left->addWidget(ovTitle);
         auto *g1 = new QGroupBox(tr("General"));
         ovGeneral = new QFormLayout(g1);
+        ovGeneral->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);     // (its values take the room there is, whatever the style's habit)
         left->addWidget(g1);
         auto *g2 = new QGroupBox(tr("Now"));
         ovNow = new QFormLayout(g2);
@@ -2415,15 +2643,24 @@ private:
         g3l->addWidget(ovMods);
         left->addWidget(g3);
         left->addStretch(1);
-        l->addLayout(left, 3);
+        // (in a scroll area: a window too small for the column scrolls it, it does not draw its rows over each other)
+        auto *leftSide = new QWidget;
+        leftSide->setLayout(left);
+        left->setContentsMargins(0, 0, 0, 0);
+        auto *leftScroll = new FitScrollArea;      // (never narrower than the column: it scrolls up and down only)
+        leftScroll->setWidget(leftSide);
+        l->addWidget(leftScroll, 3);
         auto *right = new QGroupBox(tr("Screen"));
         previewHolder = new QVBoxLayout(right);
         right->setMinimumWidth(260);
         l->addWidget(right, 2);
         for (const QString &k : {tr("Model"), tr("Firmware"), tr("Made"), tr("Storage"), tr("Network")}) {
+            // one line each, never the column's width: what does not fit is cut, and whole in the tip
             auto *v = new QLabel;
-            v->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            v->setWordWrap(true);
+            v->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+            v->setOpenExternalLinks(true);
+            v->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            v->setMinimumWidth(0);
             ovGeneral->addRow(k, v);
             ovValues << v;
         }
@@ -2444,14 +2681,20 @@ private:
         QString model = s["model_name"].toString();
         if (s["state"].toString() != "works")
             model += tr(" (untested in emulation)");
+        ovValues[0]->setTextFormat(Qt::PlainText);
         ovValues[0]->setText(model);
         ovValues[1]->setText(s["boot_loader"].toString() == "nocryboot" ? tr("%1, started by nocryboot").arg(s["firmware"].toString()) : s["firmware"].toString());
         ovValues[2]->setText(when(s["created"].toDouble()));
-        ovValues[3]->setText(tr("8 GB eMMC, %1 in use on this computer").arg(human(s["disk_bytes"].toDouble())));
+        ovValues[3]->setText(tr("8 GB eMMC, %1 used on this computer").arg(human(s["disk_bytes"].toDouble())));
         QString net = set["network"].toString("none");
         // with both: the one the printer's ports on this computer lead to now
         const QString netShown = net == "both" && !s["net_via"].toString().isEmpty() ? tr("%1, now through %2").arg(networkName(net), networkName(s["net_via"].toString())) : networkName(net);
-        ovValues[4]->setText(net == "none" ? tr("None") : s["net_port"].toInt() ? tr("%1; its web page is at http://127.0.0.1:%2/ while it runs").arg(netShown).arg(s["net_port"].toInt()) : networkName(net));
+        // (the address first reads short and is a link; where it leads only while the printer runs is in the tip)
+        ovValues[4]->setTextFormat(Qt::RichText);
+        ovValues[4]->setText(net == "none" ? tr("None") : s["net_port"].toInt() ? tr("%1 · <a href=\"http://127.0.0.1:%2/\">http://127.0.0.1:%2/</a>").arg(netShown.toHtmlEscaped()).arg(s["net_port"].toInt()) : networkName(net));
+        for (int i = 0; i < 5; i++)
+            ovValues[i]->setToolTip(i == 4 && net != "none" && s["net_port"].toInt() ? tr("%1; its web page is at http://127.0.0.1:%2/ while it runs").arg(netShown).arg(s["net_port"].toInt())
+                                                                                   : ovValues[i]->text());
         bool on = s["running"].toBool();
         ovValues[5]->setText(!on ? tr("Off") : s["paused"].toBool() ? tr("Paused") : tr("Running since %1").arg(when(s["started"].toDouble())));
         ovValues[6]->setText(on && !p.isEmpty() ? tr("%1 °C").arg(p["hotend"].toDouble(), 0, 'f', 1) : "-");
@@ -2709,16 +2952,35 @@ private:
             s->setRange(0, max);
             s->setSingleStep(0.5);
             s->setDecimals(1);
-            s->setSpecialValueText(tr("as usual"));       // lag: 20 times; the others: not slowed
+            s->setSpecialValueText(tr("as usual"));       // (20 times)
             s->setSuffix(tr(" times"));
             s->setToolTip(tip);
             form->addRow(label, s);
             return s;
         };
-        setBusy = spin(tr("Slower while the accelerometer measures"), 10, tr("Time already slows by itself while the board is too busy to keep up. This is a floor for a computer too slow even for that: if input shaping still ends with \"Move queue overflow\", time passes at least this many times slower while the accelerometer measures. Off unless set."));
-        setProbe = spin(tr("Slower while a probe on another chip probes"), 10, tr("Time already slows by itself as Klipper's deadlines between two chips come near. This is a floor for a computer too slow even for that: if homing or probing still ends in \"Communication timeout during homing\", try 3 times. Off unless set."));
+        // Time slows by itself where it must (the dynamic control); only how far it may go is a setting here.
+        // A fixed slow-down (slow, busy_slow, probe_slow) is not offered: it can be given by hand on the
+        // command line to finish a run, and is then said here, with a button to take it away again.
         setLag = spin(tr("At most this much slower on a busy computer"), 50, tr("Time slows for the whole printer, as far as it takes, when a chip's emulator falls behind, the board's processors are too busy, or one of Klipper's deadlines comes near; Klipper sees no clock bend. Usual: at most 20 times; 1: never."));
-        setSlow = spin(tr("Everything slower, always"), 10, tr("Usual: not at all (time slows by itself where needed). A floor for a computer too slow even for that."));
+        setFixed = new QLabel;
+        setFixed->setWordWrap(true);
+        setFixedClear = new QPushButton(tr("Take it away"));
+        setFixedClear->setToolTip(tr("Removes the fixed slow-down set by hand: time then slows only where it must, by itself"));
+        auto *fixedRow = new QHBoxLayout;
+        fixedRow->addWidget(setFixed, 1);
+        fixedRow->addWidget(setFixedClear);
+        form->addRow(QString(), fixedRow);
+        connect(setFixedClear, &QPushButton::clicked, this, [this] {
+            const QJsonObject o{{"busy_slow", QJsonValue()}, {"probe_slow", QJsonValue()}, {"slow", QJsonValue()}};
+            QByteArray i = current.toUtf8(), v = QJsonDocument(o).toJson(QJsonDocument::Compact);
+            async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this](const QJsonObject &r) {
+                complain(this, r);
+                loaded.remove("settings");
+                status = QJsonObject();
+                refreshStatus();
+                loadTab();
+            });
+        });
         outer->addLayout(form);
         auto *row = new QHBoxLayout;
         auto *save = new QPushButton(tr("Save"));
@@ -2730,9 +2992,7 @@ private:
         outer->addStretch(1);
         connect(save, &QPushButton::clicked, this, [this] {
             QJsonObject o{{"name", setName->text()}, {"network", setNet->currentData().toString()}};
-            const QPair<const char *, QDoubleSpinBox *> spins[] = {{"busy_slow", setBusy}, {"probe_slow", setProbe}, {"lag_slow", setLag}, {"slow", setSlow}};
-            for (const auto &s : spins)
-                o[s.first] = s.second->value() > 0 ? QJsonValue(s.second->value()) : QJsonValue();
+            o["lag_slow"] = setLag->value() > 0 ? QJsonValue(setLag->value()) : QJsonValue();
             QByteArray i = current.toUtf8(), v = QJsonDocument(o).toJson(QJsonDocument::Compact);
             async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this](const QJsonObject &r) {
                 complain(this, r);
@@ -2764,10 +3024,15 @@ private:
         setNet->setCurrentIndex(qMax(0, at));
         b.unblock();
         emit setNet->currentIndexChanged(setNet->currentIndex());
-        setBusy->setValue(set["busy_slow"].toDouble());
-        setProbe->setValue(set["probe_slow"].toDouble());
         setLag->setValue(set["lag_slow"].toDouble());
-        setSlow->setValue(set["slow"].toDouble());
+        // a fixed slow-down given by hand on the command line: said, never offered
+        QStringList fixed;
+        for (const char *k : {"slow", "busy_slow", "probe_slow"})
+            if (set[k].toDouble() > 0)
+                fixed << QStringLiteral("%1=%2").arg(QLatin1String(k)).arg(set[k].toDouble());
+        setFixed->setText(fixed.isEmpty() ? QString() : tr("A fixed slow-down was set by hand on the command line: %1.").arg(fixed.join(", ")));
+        setFixed->setVisible(!fixed.isEmpty());
+        setFixedClear->setVisible(!fixed.isEmpty());
         setSaved->setText(tr("In force from the printer's next start."));
     }
 
@@ -2841,8 +3106,10 @@ private:
         if (current.isEmpty() || starting)
             return;
         starting = true;
+        startingId = current;
         startAct->setEnabled(false);
         statusBar()->showMessage(tr("Starting \"%1\"…").arg(currentName));
+        refreshList();      // (its row says "starting…")
         QByteArray i = current.toUtf8();
         QString id = current;
         async(this, [i] { return take(nvm_start_json(i.constData())); }, [this, id](const QJsonObject &r) {
@@ -2858,15 +3125,35 @@ private:
         });
     }
 
+    // Power off: asked only where a print would be lost (what the printer's network says of its job),
+    // or where that cannot be told
+    void powerOff()
+    {
+        if (current.isEmpty() || !runningNow)
+            return;
+        const QString id = current, name = currentName;
+        auto go = [this, id] {
+            QByteArray i = id.toUtf8();
+            async(this, [i] { return take(nvm_stop_json(i.constData())); }, [this](const QJsonObject &r) { complain(this, r); refreshList(); });
+        };
+        if (status["services"].toObject()["job"].toString().isEmpty()) {     // nothing to ask the job of
+            if (sureToCut(this, windowTitle(), name, QString(), false))
+                go();
+            return;
+        }
+        QByteArray i = id.toUtf8();
+        async(this, [i] { return take(nvm_lan_json(i.constData(), "status", "")); }, [this, name, go](const QJsonObject &r) {
+            if (sureToCut(this, windowTitle(), name, r["ok"].toBool() ? r["job"].toObject()["state"].toString() : QString(), false))
+                go();
+        });
+    }
+
     void removePrinter()
     {
-        if (current.isEmpty())
+        if (current.isEmpty() || runningNow)
             return;
-        QMessageBox box(QMessageBox::Warning, windowTitle(), tr("Remove \"%1\"?").arg(currentName), QMessageBox::Cancel, this);
-        box.setInformativeText(tr("The printer is deleted with its storage and everything on it. This cannot be undone."));
-        auto *yes = box.addButton(tr("Remove"), QMessageBox::DestructiveRole);
-        box.exec();
-        if (box.clickedButton() != yes)
+        if (!sure(this, windowTitle(), tr("Remove \"%1\"?").arg(currentName),
+                  tr("The printer is deleted with its storage and everything on it. This cannot be undone."), tr("Remove the printer")))
             return;
         if (PrinterWindow *w = windows.take(current)) {
             w->quiet = true;
@@ -2882,7 +3169,8 @@ private:
     QStackedWidget *stack;
     QTabWidget *tabs;
     QHash<QString, PrinterWindow *> windows;
-    QString work, current, currentName, wanted;
+    QString work, current, currentName, wanted, startingId;
+    QLineEdit *filter;
     QJsonObject status, modsData;
     QSet<QString> loaded;
     int runningCount = 0;
@@ -2901,7 +3189,9 @@ private:
     QCheckBox *logFollow;
     QPlainTextEdit *logText;
     QLineEdit *setName;
-    QDoubleSpinBox *setBusy, *setProbe, *setLag, *setSlow;
+    QDoubleSpinBox *setLag;
+    QLabel *setFixed;               // a fixed slow-down set on the command line, said (never offered here)
+    QPushButton *setFixedClear;
 };
 
 // ---------------------------------------------------------------------------------------------
