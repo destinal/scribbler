@@ -104,6 +104,27 @@ char *nvm_hw_view_json(const char *id);
 char *nvm_hw_change_json(const char *id, const char *op_json);
 char *nvm_hw_config_json(const char *id, const char *what);
 
+/* A printer on its own hardware file (format 3; `scribbler hw ID ...`), for the Hardware page.
+ * nvm_hw_file_json: {"ok", "running", "adopted" (it runs from a hardware file of its own),
+ *   "template" (its model's, or null: adopt can be offered where there is one), "kept" (a file of
+ *   its own from before an unadopt is beside it), and, adopted: "hardware_file" (what
+ *   `scribbler hw ID --json` prints: boards, chips, parts and disabled ones with their params,
+ *   off, changes, acknowledged, config_check), "choices": {"types": [{id, name, kind, about,
+ *   plugs, signals, params}] (the part types such a machine can have), "connectors": [{where
+ *   ("main.X_MOTOR"), board, name, type, chip, pins, part (what is plugged in, or null),
+ *   part_enabled}], "pins": [{board, chip, family, free: [{pin, analog}]}]}}.
+ * nvm_hw_do_json: op {"op": "set", "part", "values": {key: text}} | {"op": "plug", "part", "to"}
+ *   | {"op": "add", "name", "type", "on", "values"} | {"op": "remove", "part"} | {"op":
+ *   "rename", "part", "to"} | {"op": "disable"|"enable", "what": part, board or board.chip} |
+ *   {"op": "run", "chip": name or "all", "kind": "emulated"|"simulated", "unproven"} | {"op":
+ *   "undo"} | {"op": "history"} | {"op": "revert", "to": stamp or "template"} | {"op": "lint",
+ *   "all"} (printer.cfg read anew; adds "report") | {"op": "ack"|"unack", "key"} | {"op": "fix",
+ *   "key" (absent: all the config can cure)} | {"op": "adopt", "dry_run"} (adds "identical",
+ *   "switched") | {"op": "unadopt"} -> {"ok", "lines": [what the command says]}; a refusal is
+ *   {"ok": false, "error"}. Nothing here writes the printer's printer.cfg. */
+char *nvm_hw_file_json(const char *id);
+char *nvm_hw_do_json(const char *id, const char *op_json);
+
 /* {"ok":true,"mods":[{"id","name","group","summary","simulated","available":bool,"why_not",
  * "params":[{"key","label","kind":"pin|int|choice",...}],"installed":bool,"values":{}}],
  * "free_pins":[...],"free_analogue_pins":[...],"config_own":bool} */

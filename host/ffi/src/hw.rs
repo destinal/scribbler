@@ -26,3 +26,155 @@ pub unsafe extern "C" fn nvm_hw_config_json(id: *const c_char, what: *const c_ch
     let (id, what) = (text(id), text(what));
     guarded(move || hw::config::action(&Machine::open(&id)?, &what))
 }
+
+// ---- a printer on its own hardware file (hw-netlist-design.md, format 3): what the window's
+// Hardware page reads, and the editing commands of `scribbler hw ID ...` for it
+
+use scribbler_core::hw::netlist;
+use serde_json::{json, Value};
+
+/// "mcu.PC2" -> ("mcu", "PC2")
+fn chip_pin(text: &str) -> Option<(&str, &str)> {
+    text.split_once('.')
+}
+
+/// What an Add or a Move dialog offers: the part types a format 3 machine can have, each
+/// board's connectors with what is plugged into them, and each chip's pins with nothing on them.
+fn choices(m: &Machine, file: &Value) -> Value {
+    let defs = netlist::defs_of(&m.dir);
+    let types: Vec<Value> = hw::library::list("devices").into_iter().filter(|(_, d)| d["netlist"]["rule"].is_string()).map(|(id, d)| {
+        json!({"id": id, "name": d["name"], "kind": d["kind"], "about": d["about"], "plugs": d["netlist"]["plugs"],
+               "signals": d["netlist"]["signals"], "params": d["netlist"]["params"]})
+    }).collect();
+    // where each part is: a connector ("main.X_MOTOR"), or pins ("main.mcu.PA8", or signal by signal)
+    let mut plugged: Vec<(String, String, bool)> = Vec::new();
+    for (id, p) in file["parts"].as_object().into_iter().flatten() {
+        let on = p["enabled"] != false;
+        match &p["on"] {
+            Value::String(s) => plugged.push((s.clone(), id.clone(), on)),
+            Value::Object(o) => plugged.extend(o.values().filter_map(Value::as_str).map(|s| (s.to_string(), id.clone(), on))),
+            _ => {}
+        }
+    }
+    let (mut connectors, mut pins) = (Vec::new(), Vec::new());
+    for (board, b) in file["boards"].as_object().into_iter().flatten() {
+        let Some(def) = defs.get("boards", b["is"].as_str().unwrap_or("")) else { continue };
+        let mut used: Vec<String> = Vec::new();     // "mcu.PC2": pins a connector, a driver or a part has
+        for d in def["onboard"].as_object().into_iter().flatten() {
+            used.extend(d.1["pins"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str()).map(str::to_string));
+        }
+        for (name, c) in def["connectors"].as_object().into_iter().flatten() {
+            // its lines: its own signals, or those of the on-board driver it comes from ("drv_x.motor")
+            let from = c["from"].as_str().and_then(|f| f.split_once('.')).map(|(d, _)| &def["onboard"][d]["pins"]);
+            let signals: Vec<(String, String)> = c["signals"].as_object().or(from.and_then(Value::as_object)).into_iter().flatten()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+            used.extend(signals.iter().map(|(_, p)| p.clone()));
+            let wh = format!("{board}.{name}");
+            let part = plugged.iter().find(|(w, _, _)| *w == wh);
+            connectors.push(json!({"where": wh, "board": board, "name": name, "type": c["type"],
+                "chip": signals.iter().find_map(|(_, p)| chip_pin(p).map(|(c, _)| c.to_string())),
+                "pins": signals.iter().filter(|(k, _)| k != "en").map(|(k, p)| format!("{k} {}", chip_pin(p).map(|(_, p)| p).unwrap_or(p))).collect::<Vec<_>>(),
+                "part": part.map(|(_, id, _)| id.clone()), "part_enabled": part.map(|(_, _, on)| *on)}));
+        }
+        for chip in def["chips"].as_array().into_iter().flatten() {
+            let (Some(cid), Some(family)) = (chip["id"].as_str(), chip["family"].as_str()) else { continue };
+            let Some(cdef) = hw::library::chip(family) else { continue };
+            let (Some(ports), per) = (cdef["ports"].as_str(), cdef["pins_per_port"].as_u64().unwrap_or(16)) else { continue };
+            let (first, last) = (ports.chars().next().unwrap_or('A'), ports.chars().last().unwrap_or('A'));
+            let mut free = Vec::new();
+            for port in first..=last {
+                for n in 0..per {
+                    let pin = format!("P{port}{n}");
+                    let (on_board, as_part) = (format!("{cid}.{pin}"), format!("{board}.{cid}.{pin}"));
+                    if used.contains(&on_board) || plugged.iter().any(|(w, _, on)| *on && *w == as_part) || !def["unmodelled"][&on_board].is_null() {
+                        continue;
+                    }
+                    free.push(json!({"pin": pin, "analog": !cdef["adc"][&pin].is_null()}));
+                }
+            }
+            pins.push(json!({"board": board, "chip": cid, "family": family, "free": free}));
+        }
+    }
+    json!({"types": types, "connectors": connectors, "pins": pins})
+}
+
+/// The printer's hardware for the window's page: {"running", "adopted" (it runs from a hardware
+/// file of its own), "hardware_file" (`scribbler hw ID --json`), "choices" (what can be added
+/// and where), "template" (the model's, if it has one: `adopt` can be offered), "kept" (a file
+/// of its own from before `unadopt` is beside it)}.
+#[no_mangle]
+pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
+    let id = text(id);
+    guarded(move || {
+        let m = Machine::open(&id)?;
+        let adopted = netlist::adopted(&m.dir);
+        let mut out = json!({"running": m.running(), "adopted": adopted,
+            "template": m.model()["id"].as_str().and_then(netlist::adopt::template_for).map(|(t, _)| t),
+            "kept": m.dir.join(netlist::KEPT).is_file()});
+        if adopted {
+            out["hardware_file"] = netlist::status(&m).unwrap_or(Value::Null);
+            let file = std::fs::read_to_string(m.dir.join(hw::FILE)).ok().and_then(|t| netlist::jsonc::parse(&t).ok()).map(|d| d.value).unwrap_or_default();
+            out["choices"] = choices(&m, &file);
+        }
+        Ok(out)
+    })
+}
+
+/// One of `scribbler hw ID ...`'s commands on the printer's hardware file: {"op": "set", "part",
+/// "values": {key: text}} | "plug" (part, to) | "add" (name, type, on, values) | "remove" (part)
+/// | "rename" (part, to) | "disable" / "enable" (what: a part, a board, board.chip) | "run"
+/// (chip or "all", kind) | "undo" | "history" | "revert" (to: a stamp or "template") | "lint"
+/// (read anew) | "ack" / "unack" / "fix" (key; fix without one: all from the config) | "adopt"
+/// (dry_run) | "unadopt". The answer: {"lines": what the command says}; adopt adds "identical"
+/// and "switched", lint "report". A refusal is {"ok": false, "error"}.
+#[no_mangle]
+pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) -> *mut c_char {
+    let (id, op) = (text(id), text(op));
+    guarded(move || {
+        let op: Value = serde_json::from_str(&op)?;
+        let mut m = Machine::open(&id)?;
+        let word = |k: &str| op[k].as_str().unwrap_or("").to_string();
+        let pairs = || -> Vec<(String, String)> {
+            op["values"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()
+        };
+        let mut out = json!({});
+        let lines = match op["op"].as_str().unwrap_or("") {
+            "set" => netlist::edit::set(&m, &word("part"), &pairs())?,
+            "plug" => netlist::edit::plug(&m, &word("part"), &word("to"))?,
+            "add" => {
+                let mut words = vec![word("name"), "=".to_string(), word("type"), "on".to_string(), word("on")];
+                words.extend(pairs().into_iter().map(|(k, v)| format!("{k}={v}")));
+                netlist::edit::add(&m, &words)?
+            }
+            "remove" => netlist::edit::remove(&m, &word("part"))?,
+            "rename" => netlist::edit::rename(&m, &word("part"), &word("to"))?,
+            o @ ("disable" | "enable") => netlist::run::enable(&m, &word("what"), o == "enable")?,
+            "run" => {
+                let kind = netlist::run::kind_of(&op["kind"]).ok_or_else(|| anyhow::anyhow!("a chip runs emulated or simulated"))?;
+                let chip = word("chip");
+                netlist::run::set(&m, (chip != "all").then_some(chip.as_str()), kind, op["unproven"] == true)?
+            }
+            "undo" => netlist::edit::undo(&m)?,
+            "history" => netlist::edit::history(&m)?,
+            "revert" => netlist::edit::revert(&m, &word("to"))?,
+            "lint" => {
+                let report = netlist::lint::of_printer(&m, true)?;
+                out["report"] = report.json(&m.id);
+                report.lines(&m.name(), &m.id, op["all"] == true)
+            }
+            "ack" => netlist::lint::ack(&m, &word("key"))?,
+            "unack" => netlist::lint::unack(&m, &word("key"))?,
+            "fix" => netlist::lint::fix(&m, op["key"].as_str())?,
+            "adopt" => {
+                let done = netlist::adopt::adopt(&mut m, op["dry_run"] == true)?;
+                out["identical"] = json!(done.identical);
+                out["switched"] = json!(done.switched);
+                done.lines
+            }
+            "unadopt" => netlist::adopt::unadopt(&mut m)?,
+            other => anyhow::bail!("nvm_hw_do_json: no such op \"{other}\""),
+        };
+        out["lines"] = json!(lines);
+        Ok(out)
+    })
+}
