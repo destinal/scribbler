@@ -145,6 +145,43 @@ fn a_hand_edit_moves_the_hardware_and_comments_are_read_past() {
     assert_eq!(lowered(&by_signal, None).description, stock);
 }
 
+/// A part can stay in the file and not be fitted: `"enabled": false`.
+#[test]
+fn a_disabled_part_stays_in_the_file_and_is_not_built() {
+    let text = ke_text("KE");
+    let stock = lowered(&text, None).description;
+    // said to be fitted: the same machine, byte for byte
+    let said = text.replace("\"is\": \"filament/switch\",", "\"is\": \"filament/switch\", \"enabled\": true,");
+    assert_ne!(said, text);
+    assert_eq!(lowered(&said, None).description, stock);
+    // not fitted: the switch's line is gone from the machine, nothing else changes, and the part is still known by name
+    let off = text.replace("\"is\": \"filament/switch\",", "\"is\": \"filament/switch\", \"enabled\": false,");
+    let (m, issues) = read_text(&off, &Defs::library()).unwrap();
+    assert!(issues.is_empty());
+    assert!(m.part("filament_sensor").is_none() && m.disabled.contains_key("filament_sensor"));
+    let without = lowered(&off, None).description;
+    assert_ne!(without["held_low"], stock["held_low"]);
+    let mut same = without.clone();
+    same["held_low"] = stock["held_low"].clone();
+    assert_eq!(same, stock);
+    // a word that is neither: an error with its line
+    let bad = text.replace("\"is\": \"filament/switch\",", "\"is\": \"filament/switch\", \"enabled\": \"no\",");
+    let e = errors(&bad);
+    assert!(e.len() == 1 && e[0].contains("parts.filament_sensor.enabled: true (the part is fitted"), "{e:?}");
+    // by command: one value written in place, shown, and back; a part the machine cannot be built without is refused
+    let mut m = printer("off", "ender3-v3-ke", json!({}));
+    adopt::at_create(&mut m, None, &|_| {}).unwrap();
+    let before = file(&m);
+    let said = run::enable(&m, "filament_sensor", false).unwrap().join("\n");
+    assert!(said.contains("filament_sensor: disabled") && said.contains("enable filament_sensor"), "{said}");
+    assert!(show(&m).unwrap().iter().any(|l| l.starts_with("  filament_sensor = filament/switch DISABLED")));
+    assert_eq!(status(&m).unwrap()["disabled"][0]["id"], "filament_sensor");
+    run::enable(&m, "filament_sensor", true).unwrap();
+    assert_eq!(file(&m).replace(", \"enabled\": true", "").replace("\"enabled\": true, ", ""), before);
+    assert!(run::enable(&m, "filament_sensor", true).unwrap().join(" ").contains("enabled already"));
+    assert!(run::enable(&m, "nothing", false).unwrap_err().to_string().contains("has no part \"nothing\""));
+}
+
 fn errors(text: &str) -> Vec<String> {
     let doc = jsonc::parse(text).unwrap_or_else(|e| panic!("line {}: {}", e.line, e.what));
     let (m, issues) = read(&doc, &Defs::library());
@@ -416,7 +453,7 @@ fn a_new_printer_of_a_templated_model_is_made_on_the_file_with_its_chips_simulat
     let mut m = printer("new-simulated", "ender3-v3-ke", json!({}));
     adopt::at_create(&mut m, Some("simulated"), &|_| {}).unwrap();
     assert_eq!(run_of(&m), SIMULATED);
-    assert!(adopt::at_create(&mut printer("new-bad", "ender3-v3-ke", json!({})), Some("fast"), &|_| {}).unwrap_err().to_string().contains("run=fast: simulated"));
+    assert!(adopt::at_create(&mut printer("new-bad", "ender3-v3-ke", json!({})), Some("fast"), &|_| {}).unwrap_err().to_string().contains("run=fast: emulated or mixed"));
 
     // a firmware whose configuration the template does not give: the printer stays as it was made, and why is said
     let mut m = printer("new-differs", "ender3-v3-ke", json!({}));
@@ -456,7 +493,7 @@ fn the_settings_and_the_dial_change_the_file_in_place() {
     m.set_settings(&json!({"chips": null})).unwrap();
     only_run_differs(&m, EMULATED);
     assert!(m.set_settings(&json!({"chip.nozzle": "simulated"})).unwrap_err().to_string().contains("this printer's chips are mcu"));
-    assert!(m.set_settings(&json!({"chips": "fast"})).unwrap_err().to_string().contains("simulated (our model"));
+    assert!(m.set_settings(&json!({"chips": "fast"})).unwrap_err().to_string().contains("simulated (our own translation"));
     only_run_differs(&m, EMULATED);
     // the Hardware dial, and its name at `create`
     m.set_settings(&json!({"hardware": "simulated"})).unwrap();

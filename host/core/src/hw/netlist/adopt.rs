@@ -183,7 +183,8 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         format!("Made from the template {id} by {how}. Edit it by hand: it is checked at every start,"),
         "and what is wrong is said with its line. The printer's printer.cfg is not read to build the machine and".into(),
         "nothing writes it. (\"title\" is printer.json's name: change it freely. A chip's \"run\" is how it runs:".into(),
-        "\"emulated\" - its firmware in an emulated processor - or \"simulated\" - our model of it.)".into(),
+        "\"emulated\" - the device's actual firmware in an emulated processor, the most accurate - or \"simulated\" -".into(),
+        "our own translation of the firmware into scribbler's engine, fast and only as accurate as our translation.)".into(),
     ]);
     // the file this printer had before it was taken back to its printer.cfg (`unadopt`), where it still gives the printer; else the template
     let mut candidates = Vec::new();
@@ -357,7 +358,7 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
         None | Some("") => None,
         Some("simulated") => Some(crate::simchips::SIMULATED),
         Some("emulated") | Some("mixed") => Some(crate::simchips::EMULATED),
-        Some(other) => anyhow::bail!("run={other}: simulated (the controller chips as our model of them), emulated or mixed (the chips' firmware in emulated processors); the printer was made, with its chips emulated"),
+        Some(other) => anyhow::bail!("run={other}: emulated or mixed (the chips run the device's actual firmware in emulated processors: most accurate), or simulated (our own translation of the firmware into scribbler's engine: fast, only as accurate as our translation); the printer was made, with its chips emulated"),
     };
     let Some((id, _)) = template_for(&model) else {
         if let Some(kind) = run {
@@ -376,7 +377,7 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
             say(&format!("hardware: the printer has its own {} (format {FORMAT}), a copy of the template {id}: edit it by hand or with `scribbler hw {}`", crate::hw::FILE, m.id));
             say(&format!("chips: {}; the printer's own computer emulated{}. To change: scribbler hw {} run CHIP|all emulated|simulated (or run=emulated when making a printer)",
                          chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", "),
-                         if run.is_none() && all_simulated { " (the default for a new printer: simulated chips are our model of the firmware, not the firmware)" } else { "" }, m.id));
+                         if run.is_none() && all_simulated { " (the default for a new printer. Simulated: our own translation of the firmware's code into scribbler's engine - fast, only as accurate as our translation. Emulated: the device's actual firmware in an emulated processor - the most accurate, about a core per chip)" } else { "" }, m.id));
         }
         Ok(o) => {
             say(&format!("hardware: the template {id} does not give what this firmware's configuration describes, so the printer follows its printer.cfg (Legacy):"));

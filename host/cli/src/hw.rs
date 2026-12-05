@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]|disable PART|enable PART]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -114,9 +114,17 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         let unproven = args[1..].iter().any(|a| a == "--unproven");
         let kind = rest.get(1).and_then(|k| hw::netlist::run::kind_of(&json!(k)));
         let (Some(which), Some(kind), 2) = (rest.first(), kind, rest.len()) else {
-            bail!("hw ID run CHIP|all emulated|simulated [--unproven]  (emulated: the chip's firmware in an emulated processor; simulated: our model of the chip)");
+            bail!("hw ID run CHIP|all emulated|simulated [--unproven]  (emulated: the device's actual firmware in an emulated processor - most accurate, about a core per chip; simulated: our own translation of the firmware into scribbler's engine - fast, only as accurate as our translation)");
         };
         for l in hw::netlist::run::set(m, (*which != "all").then_some(*which), kind, unproven)? {
+            println!("{l}");
+        }
+        return Ok(());
+    }
+    if let Some(op @ ("enable" | "disable")) = args.first().map(String::as_str) {
+        // a part kept in the hardware file but not built into the machine ("enabled": false), and back
+        let (Some(part), 2) = (args.get(1), args.len()) else { bail!("hw ID {op} PART") };
+        for l in hw::netlist::run::enable(m, part, op == "enable")? {
             println!("{l}");
         }
         return Ok(());

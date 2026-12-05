@@ -11967,3 +11967,17 @@ says where this phase went beyond the first phase list). Notes: `~/scribbler-wor
   that is there already; `netlist::status` is where a "config check" count belongs; `ack` needs
   a list in the file, which `set` cannot append to yet (it sets a named value; an array item
   only where it exists).
+- **The words for the run mode** (the owner's, 2026-12-04; use them wherever the choice is shown):
+  *emulated* = the chip runs the device's actual firmware in an emulated processor - the most
+  accurate, about a core of the computer per chip; *simulated* = our own translation of the
+  firmware's code into scribbler's engine - fast, only as accurate as our translation. They are in
+  create's and `hw ID run`'s help and messages, the Hardware page's lead, and behind "What is the
+  difference?" beside the Hardware dial (`PresetDials`, gui/tweaks.h: New printer and the Tweaks
+  page) - a plain message box for now; the redesign's mock-up has it as an expander.
+- **A part can be disabled and stay in the file** (owner, 2026-12-04; the design's Decided block has
+  it, with network devices as parts for phase 6): `"enabled": false` on a part - read since this
+  commit (the part is not built, its pins are free, its name is still known to `senses`/`drives`),
+  `scribbler hw ID disable PART` / `enable PART`, `hw ID` and status (`hardware_file.disabled`).
+  Unit-tested on the KE's filament switch only; NOT seen on a running printer. Not yet: the lint's
+  part (phase 3: a disabled part is absent, reported, never blocking), boards (phase 7), the
+  window's switch (phase 8), and a refusal for parts the printer's computer needs to boot.

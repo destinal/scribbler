@@ -189,9 +189,37 @@ pub fn set(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool) -> a
 
 /// `scribbler set ID chips=...` / `chip.NAME=...` on a printer that runs from its hardware file:
 /// an alias that edits the file (nothing of it goes into machine.json).
+/// `hw ID enable|disable PART`: the part stays in the file, with everything written of it, and is
+/// built into the machine or not (`"enabled"`). Nothing is written unless the file then still
+/// compiles to a machine today's runtime takes (what the printer's firmware then does without the
+/// part - Klipper without a motor or a thermistor - is the printer's, as with the part unplugged).
+pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> {
+    if !adopted(&m.dir) {
+        anyhow::bail!("this printer follows its printer.cfg (Legacy): a part is disabled in a hardware file of its own (`scribbler hw {} adopt`)", m.id);
+    }
+    let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
+    let doc = super::jsonc::parse(&text).map_err(|e| anyhow::anyhow!("hardware.json:{}  {}", e.line, e.what))?;
+    let Some(p) = doc.value["parts"].get(part) else {
+        let names: Vec<String> = doc.value["parts"].as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default();
+        anyhow::bail!("the hardware file has no part \"{part}\": {}", names.join(", "));
+    };
+    if p["enabled"].as_bool().unwrap_or(true) == on {
+        return Ok(vec![format!("{part}: {} already", if on { "enabled" } else { "disabled" })]);
+    }
+    let new = super::jsonc::set(&text, &format!("parts.{part}.enabled"), &Value::Bool(on)).map_err(|e| anyhow::anyhow!("hardware.json: {e}"))?;
+    // (what is written must still be a machine that can run)
+    if let Err(e) = super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &new) {
+        anyhow::bail!("{part} was NOT {}: the machine could not be built without it - {e:#}", if on { "enabled" } else { "disabled" });
+    }
+    save(&m.dir, &new)?;
+    Ok(vec![if on { format!("{part}: enabled - built into the machine again, as written") }
+            else { format!("{part}: disabled - it stays in the file with all that is written of it, and is not built into the machine (as if not fitted); back with `scribbler hw {} enable {part}`", m.id) },
+            if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id) } else { "from the printer's next start".to_string() }])
+}
+
 pub fn set_by_setting(m: &Machine, key: &str, value: &Value) -> anyhow::Result<Vec<String>> {
     let Some(kind) = kind_of(value) else {
-        anyhow::bail!("{key}: simulated (our model of the chip speaks Klipper's protocol) or emulated (the chip's firmware in an emulated processor)");
+        anyhow::bail!("{key}: emulated (the device's actual firmware in an emulated processor: the most accurate, about a core per chip) or simulated (our own translation of the firmware into scribbler's engine: fast, only as accurate as our translation)");
     };
     let which = key.strip_prefix("chip.");
     if which.is_none() && key != "chips" {

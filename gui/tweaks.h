@@ -518,7 +518,23 @@ public:
         print = new QComboBox;
         hardware = new QComboBox;
         form->addRow(tr("Print experience:"), print);
-        form->addRow(tr("Hardware:"), hardware);
+        // beside the choice: what it is a choice between (the owner's words: accuracy, not only speed)
+        auto *hardwareRow = new QHBoxLayout;
+        hardwareRow->addWidget(hardware);
+        auto *difference = new QLabel(QStringLiteral("<a href=\"#\">%1</a>").arg(tr("What is the difference?")));
+        difference->setToolTip(tr("Emulated or simulated controller chips"));
+        connect(difference, &QLabel::linkActivated, this, [this] {
+            QMessageBox::information(this, tr("Emulated or simulated"),
+                tr("<p><b>Emulated</b>: the chip runs the device's actual firmware in an emulated processor. The most accurate; "
+                   "it costs about a processor core of this computer for each chip.</p>"
+                   "<p><b>Simulated</b>: our own translation of the firmware's code into scribbler's engine. Fast; only as "
+                   "accurate as our translation.</p>"
+                   "<p>The printer's own computer (Linux, Klipper, the screen) is always emulated. The choice can be changed "
+                   "later for each chip, from the printer's next start.</p>"));
+        });
+        hardwareRow->addWidget(difference);
+        hardwareRow->addStretch(1);
+        form->addRow(tr("Hardware:"), hardwareRow);
         l->addLayout(form);
         about = new QLabel;
         about->setWordWrap(true);

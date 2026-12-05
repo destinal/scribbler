@@ -224,8 +224,10 @@ and `hardware.format1.json` (the file the printer had before it was adopted).
   Printers made by recipes (`golden make`) and from snapshots (`create NAME from=...`) are what
   they were: nothing changes them behind the user's back.
 - **Each controller chip's run mode is the file's**: `"boards": {"main": {"chips": {"mcu":
-  {"run": "simulated"}}}}` - `"emulated"` (its firmware in an emulated processor; also when
-  nothing is said) or `"simulated"` (our model of it, `simchips`). The host board has none: it is
+  {"run": "simulated"}}}}` - `"emulated"` (the device's actual firmware in an emulated processor:
+  the most accurate, about a core of the computer per chip; also when nothing is said) or
+  `"simulated"` (our own translation of the firmware's code into scribbler's engine, `simchips`:
+  fast, only as accurate as our translation). The host board has none: it is
   always emulated. machine.json keeps no `chips=` / `chip.NAME=` for such a printer
   (`netlist::run::settings` is what everything reads). A new template printer gets every chip
   simulated where that is proven (`simchips` PROVEN), unless `run=emulated|mixed` is given.
@@ -234,6 +236,11 @@ and `hardware.format1.json` (the file the printer had before it was adopted).
   `scribbler set ID chips=...` / `chip.NAME=...` / `run=simulated|emulated|mixed`, the Hardware
   dial - all of which rewrite that one value in place (`jsonc::set`): comments, spacing and order
   stay, byte for byte. Each text the file had is kept in `hw-history/` (the newest 20).
+- **A part can be disabled and stay in the file**: `"enabled": false` on it (true when nothing
+  is said; tools leave it out when true). It keeps its entry, connections and settings and is
+  not built into the machine at the next start, as if not fitted; its pins are free. `scribbler
+  hw ID disable PART` / `enable PART` write that one value in place; `hw ID` shows it as
+  `PART = TYPE DISABLED`. What the firmware does without the part is the firmware's.
 - **`scribbler hw ID unadopt`**: back to following printer.cfg. The format 3 file and its lock
   are kept as `hardware.format3.json` and `hardware.format3.lock.json`; a later `adopt` takes
   them up again if they still give the printer's printer.json.

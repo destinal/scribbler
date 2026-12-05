@@ -230,6 +230,9 @@ pub struct Machine {
     pub notes: Vec<String>,
     /// the definitions it uses (kind/id), for the lock file
     pub uses: Vec<String>,
+    /// the parts the file keeps but says are not fitted (`"enabled": false`), as written: id -> part.
+    /// They are not built into the machine; what refers to one by name still finds its name.
+    pub disabled: IndexMap<String, Value>,
 }
 
 impl Machine {
@@ -239,7 +242,7 @@ impl Machine {
 }
 
 const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "notes", "note", "draft"];
-const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "shared", "model", "kit"];
+const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "shared", "model", "kit", "enabled"];
 
 fn is_id(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
@@ -408,7 +411,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 }
                 other => {
                     let hint = other.as_str().map(|o| meant(o, [crate::simchips::EMULATED.to_string(), crate::simchips::SIMULATED.to_string()].iter())).unwrap_or_default();
-                    r.error(&format!("{cpath}.run"), format!("a controller chip runs \"emulated\" (its firmware in an emulated processor) or \"simulated\" (our model of it), not {other}{hint}"));
+                    r.error(&format!("{cpath}.run"), format!("a controller chip runs \"emulated\" (the device's actual firmware in an emulated processor: the most accurate) or \"simulated\" (our own translation of the firmware into scribbler's engine: fast, only as accurate as our translation), not {other}{hint}"));
                 }
             }
             match &c["unproven"] {
@@ -484,11 +487,24 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     let mut parts: Vec<Part> = Vec::new();
     // which part is on a pin already: (chip, pin) -> (part, whether it says "shared")
     let mut taken: IndexMap<(usize, String), (String, bool)> = IndexMap::new();
+    let mut disabled: IndexMap<String, Value> = IndexMap::new();
     for (id, p) in v["parts"].as_object().into_iter().flatten() {
         let path = format!("parts.{id}");
         if !is_id(id) {
             r.error(&path, format!("a part's name is lower-case letters, digits and _: not \"{id}\""));
             continue;
+        }
+        // a part that stays in the file but is not fitted: nothing of it is built, its pins are free
+        match &p["enabled"] {
+            Value::Null | Value::Bool(true) => {}
+            Value::Bool(false) => {
+                disabled.insert(id.clone(), p.clone());
+                continue;
+            }
+            other => {
+                r.error(&format!("{path}.enabled"), format!("true (the part is fitted; also when nothing is said) or false (kept in the file, not built into the machine), not {}", jsonc::compact(other)));
+                continue;
+            }
         }
         for (key, _) in p.as_object().into_iter().flatten() {
             if !PART_KEYS.contains(&key.as_str()) {
@@ -821,6 +837,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     let machine = Machine {
         title: v["title"].as_str().unwrap_or("").to_string(),
         chips: r.chips,
+        disabled,
         parts,
         mechanics: mech.clone(),
         notes: v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect(),
@@ -874,8 +891,13 @@ pub struct Compiled {
 /// can run as the file says (`compile` asks it; `run::set` must be able to mend a file that fails it).
 pub(crate) fn lowered(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
     let text = std::fs::read_to_string(dir.join(super::FILE)).map_err(|e| anyhow::anyhow!("{}: {e}", dir.join(super::FILE).display()))?;
+    lowered_text(dir, config, &text)
+}
+
+/// The same for a text the file does not have yet (what a command is about to write).
+pub(crate) fn lowered_text(dir: &Path, config: &Path, text: &str) -> anyhow::Result<Compiled> {
     let defs = defs_of(dir);
-    let (machine, issues) = read_text(&text, &defs)?;
+    let (machine, issues) = read_text(text, &defs)?;
     let file = config.join("printer.cfg");
     let cfg = file.is_file().then(|| crate::cfg::read(&file)).filter(|c| !c.is_empty());
     let out = bridge::lower(&machine, &defs, Some(&dir.join("fw")), cfg.as_ref()).map_err(|refused| {
@@ -1015,6 +1037,9 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
                              if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) { " (unproven on this model, asked for)" } else { "" }));
         }
     }
+    for (id, p) in &c.machine.disabled {
+        out.push(format!("  {id} = {} DISABLED (kept in the file, not built into the machine: \"enabled\": false)", p["is"].as_str().unwrap_or("?")));
+    }
     for p in &c.machine.parts {
         let on = match &p.raw["on"] {
             Value::String(s) => s.clone(),
@@ -1075,6 +1100,7 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
             s["chips"] = c.machine.chips.iter().map(|c| json!({"name": c.id, "board": c.board, "family": c.family, "serial": c.serial, "run": c.run})).collect();
             s["parts"] = c.machine.parts.iter().map(|p| json!({"id": p.id, "is": p.is, "on": p.raw["on"],
                 "pins": p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>()})).collect();
+            s["disabled"] = c.machine.disabled.iter().map(|(id, p)| json!({"id": id, "is": p["is"], "on": p["on"]})).collect();
             s["not_carried"] = json!(c.out.report);
         }
         Err(e) => s["error"] = json!(format!("{e:#}")),

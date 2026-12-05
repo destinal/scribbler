@@ -145,7 +145,9 @@ private:
                 chips << QStringLiteral("%1 %2").arg(c.toObject()["name"].toString(), c.toObject()["run"].toString());
             const int changes = own3["changes"].toArray().size();
             t = tr("This printer runs from its own hardware file (hardware.json, format 3), made from the template %1 (rev %2), %3. "
-                   "Controller chips: %4; its own computer is always emulated. Shown below is the machine as the simulator has it, read only: "
+                   "Controller chips: %4 (emulated: the chip's actual firmware in an emulated processor, the most accurate; simulated: our own "
+                   "translation of the firmware into scribbler's engine, fast and only as accurate as our translation); its own computer is "
+                   "always emulated. Shown below is the machine as the simulator has it, read only: "
                    "the file is edited by hand (checked at each start) and its chips on the Tweaks page of its window or with `scribbler hw %5 run`.")
                     .arg(own3["template"].toString(tr("none")), QString::number(own3["template_rev"].toInt()),
                          changes ? tr("%n change(s) from it", nullptr, changes) : tr("unchanged"), chips.join(", "), id);

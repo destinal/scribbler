@@ -22,11 +22,14 @@ const USAGE: &str = "usage: scribbler <command>
   create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
                                      make a printer (from MODEL's firmware, or a copy of the eMMC image IMAGE).
                                      run=simulated|emulated|mixed: how its controller chips run. A model with a hardware
-                                     template (the Ender-3 V3 KE) is made on its own hardware.json, and - unless run= says
-                                     otherwise - with its chips SIMULATED (our model of the chip, not its firmware; where
-                                     that has been seen through a print); the printer's own computer is always emulated.
-                                     run=emulated (or mixed) makes it with the chips' real firmware. Changed later with
-                                     `hw ID run`. Other models: emulated unless run= or hardware= is given, as before.
+                                     emulated: the chip runs the device's actual firmware in an emulated processor - the
+                                     most accurate, about a core of this computer per chip. simulated: our own translation
+                                     of the firmware's code into scribbler's engine - fast, only as accurate as our
+                                     translation. mixed: the Hardware dial's word, chips emulated. A model with a hardware
+                                     template (the Ender-3 V3 KE) is made on its own hardware.json and - unless run= says
+                                     otherwise - with its chips SIMULATED (where that has been seen through a print); the
+                                     printer's own computer is always emulated. Changed later with `hw ID run`. Other
+                                     models: emulated unless run= or hardware= is given, as before.
                                      A printer with several firmware lines has a MODEL for each (see models).
                                      boot: the boot loader of a new Ingenic printer (the Nebula Pad's and the K1's
                                      families) - factory: Creality's, with the partition table from a factory package
@@ -441,7 +444,10 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      (--dry-run: say whether, switch nothing). `hw ID` then shows the template and its
                                      revision, the boards, each chip and how it runs, each part with its connector or
                                      pin, and the lock. unadopt: back to following printer.cfg (the file is kept beside
-                                     and taken up again by a later adopt). run: how a chip runs, written into
+                                     and taken up again by a later adopt). run: how a chip runs - emulated (the device's
+                                     actual firmware in an emulated processor: most accurate, about a core per chip) or
+                                     simulated (our own translation of the firmware into scribbler's engine: fast, only
+                                     as accurate as our translation) - written into
                                      hardware.json in place (comments and layout stay); `set ID chips=...`,
                                      `chip.NAME=...`, `run=simulated|emulated|mixed` and the Hardware dial do the same
                                      on such a printer. From the next whole start. --unproven: simulated on a model
