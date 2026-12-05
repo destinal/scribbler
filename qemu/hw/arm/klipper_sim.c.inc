@@ -350,6 +350,12 @@ struct KSim {
     KsObj **oid;
     int noid;
     int moves, move_count;              /* places of the move queue taken; how many there are */
+    /*
+     * the move queue's use as Creality's later firmware counts it (klipper_sim_moveq.c.inc): queue_step commands taken
+     * and step moves given back since the queue was last made empty, how often it was made empty, the most places taken
+     * since, the places taken when move_queue_status last said so, how many of those were sent
+     */
+    uint32_t step_taken, step_given, move_epoch, move_peak, move_said, move_seq;
     uint8_t pin_level[256];             /* what each pin was last driven to */
     /* the pins by name, as the dictionary lists them ("PA0": from 0 on, 16 of them), and those the firmware sets as it starts */
     struct {
@@ -662,6 +668,9 @@ static int ks_string_id(KSim *k, const char *text)
 
 static void ks_obj_stop(KSim *k, KsObj *o);
 static void ks_families_shutdown(KSim *k);
+static void ks_moveq_taken(KSim *k);
+static void ks_moveq_empty(KSim *k);
+static int64_t ks_moveq_config_count(KSim *k);
 static int ks_own_pin(KSim *k, int pin);
 static void ks_families_homing(KSim *k, bool on);
 
@@ -685,6 +694,7 @@ static void ks_shutdown(KSim *k, const char *why)
         }
     }
     k->moves = 0;
+    ks_moveq_empty(k);
     ks_families_shutdown(k);
     KS_SEND(k, KR_SHUTDOWN, (uint32_t)k->now, k->shutdown_id);
     ks_release(k);
@@ -797,6 +807,7 @@ static void ks_stepper_halt(KSim *k, KsObj *o)
 {
     ks_timer_del(k, &o->tm);
     k->moves -= o->u.st.qlen;
+    k->step_given += o->u.st.qlen;
     o->u.st.qlen = o->u.st.qhead = 0;
     o->u.st.left = 0;
 }
@@ -892,7 +903,7 @@ static void ks_get_clock(KSim *k, const int64_t *a, const uint8_t *data, int dle
 
 static void ks_get_config(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    KS_SEND(k, KR_CONFIG, k->configured, k->crc, k->shutdown, k->configured ? k->move_count : 0);
+    KS_SEND(k, KR_CONFIG, k->configured, k->crc, k->shutdown, ks_moveq_config_count(k));
 }
 
 static void ks_allocate_oids(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -914,6 +925,7 @@ static void ks_finalize_config(KSim *k, const int64_t *a, const uint8_t *data, i
     k->configured = true;
     k->crc = a[0];
     k->move_count = k->move_count_fw;
+    ks_moveq_empty(k);
 }
 
 static void ks_clear_shutdown(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -1072,6 +1084,7 @@ static void ks_queue_digital_out(KSim *k, const int64_t *a, const uint8_t *data,
         ks_shutdown(k, "Move queue overflow");
         return;
     }
+    ks_moveq_taken(k);
     if (o->u.dout.qlen == o->u.dout.qcap) {
         o->u.dout.qcap = o->u.dout.qcap ? 2 * o->u.dout.qcap : 8;
         o->u.dout.q = realloc(o->u.dout.q, o->u.dout.qcap * sizeof(KsQueued));
@@ -1131,6 +1144,7 @@ static bool ks_step_load(KSim *k, KsObj *o)
     o->u.st.qhead = (o->u.st.qhead + 1) % o->u.st.qcap;
     o->u.st.qlen--;
     k->moves--;
+    k->step_given++;
     o->u.st.interval = m->interval;
     o->u.st.add = m->add;
     o->u.st.left = m->count;
@@ -1187,6 +1201,9 @@ static void ks_queue_step(KSim *k, const int64_t *a, const uint8_t *data, int dl
         return;
     }
     if (o->u.st.need_reset) {
+        /* (taken and given back at once, as far as the firmware's counts go) */
+        k->step_taken++;
+        k->step_given++;
         return;
     }
     m.dir = o->u.st.next_dir;
@@ -1194,6 +1211,8 @@ static void ks_queue_step(KSim *k, const int64_t *a, const uint8_t *data, int dl
         ks_shutdown(k, "Move queue overflow");
         return;
     }
+    k->step_taken++;
+    ks_moveq_taken(k);
     if (o->u.st.qlen == o->u.st.qcap) {
         int cap = o->u.st.qcap ? 2 * o->u.st.qcap : 64, i;
         KsMove *q = malloc(cap * sizeof(*q));
@@ -2097,6 +2116,7 @@ static void ks_clear(KSim *k)
     k->crc = 0;
     k->moves = 0;
     k->move_count = 0;
+    k->step_taken = k->step_given = k->move_epoch = k->move_peak = k->move_said = k->move_seq = 0;
     k->rx_len = 0;
     k->held = false;
     k->seq = 0;

@@ -567,6 +567,10 @@ static int sim_move_count(const char *mcu, const char *version, const char *chip
     static const struct { const char *version, *chip; int moves; } per_chip[] = {
         { "v0.12.0-4-g3bfe0b7-dirty-20250722_062209-SPI-XI", "mcu", 948 },
         { "v0.12.0-4-g3bfe0b7-dirty-20250722_062209-SPI-XI", "extra_mcu", 1032 },
+        /* the SPARKX i7's three (firmware 1.1.5.10), as its emulated chips say them: move_queue_status's total for the two that have it */
+        { "F022_1.1.2.1-184-g83aad515a-dirty-20260831_112343-darwin-virtual-machine", "mcu", 2958 },
+        { "F022_1.1.2.1-184-g83aad515a-dirty-20260831_112452-darwin-virtual-machine", "nozzle", 1708 },
+        { "d35385ee-dirty-20250529_003135-ubuntu", "bed", 1581 },
     };
     bool kalico = version[0] == 'v' && version[1] >= '0' && version[1] <= '9';
     unsigned i;

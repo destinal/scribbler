@@ -183,6 +183,8 @@ static int t_cmd_number(int n)
 }
 
 /* a dictionary of every command and response that is registered, numbered as they stand in the families' tables, and one command none has */
+static bool t_moveq;                    /* the made-up firmware has Creality's move_queue_status (klipper_sim_moveq_test.c.inc) */
+
 static char *t_dictionary(bool stock)
 {
     char *d = malloc(32768), *p = d;
@@ -195,6 +197,9 @@ static char *t_dictionary(bool stock)
     }
     p += sprintf(p, "\"config_thermocouple oid=%%c spi_oid=%%c thermocouple_type=%%c\":%d},\"responses\":{", t_cmd_number(t_ncmds()));
     for (i = 0; ks_rsp_at(i); i++) {
+        if (!t_moveq && !strncmp(ks_rsp_at(i)->format, "move_queue_status ", 18)) {
+            continue;
+        }
         p += sprintf(p, "%s\"%s\":%d", i ? "," : "", ks_rsp_at(i)->format, ks_rsp_at(i) == KR_IDENTIFY ? 0 : -(i + 1));
     }
     T.output_id = 120;
@@ -1026,6 +1031,8 @@ static void test_prtouch3(void)
 #include "klipper_sim_zalign_test.c.inc"
 #include "klipper_sim_transparent_test.c.inc"
 #include "klipper_sim_lis2dw_test.c.inc"
+#include "klipper_sim_limitpos_test.c.inc"
+#include "klipper_sim_moveq_test.c.inc"
 
 /* ---- I2C and the LDC1612 (klipper_sim_ldc1612.c.inc): the sensor model the board has, on gpio20/21 at 0x2a ---- */
 
@@ -1159,6 +1166,8 @@ int main(void)
     test_transparent();
     test_lis2dw();
     test_lis2dw_bulk();
+    test_limitpos();
+    test_moveq();
     ksim_free(T.k);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;

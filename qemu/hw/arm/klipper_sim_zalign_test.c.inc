@@ -420,6 +420,23 @@ static void test_apax(void)
         }
         CHECK(i == 64);
     }
+    /*
+     * a stream (min_hold equal to max_hold, the SPARKX i7's "dynamic detection"): the readings go out as they come,
+     * a message when its two lists pass 41 bytes; nothing is tested - a press does not pull the swap pin
+     */
+    n = t_count(KR_PR3_PRES);
+    i = TZ.n;
+    TZ.from = i + 100;
+    TZ.slope = 7000;
+    CMD(2000000, "start_prtouch_pres", L(4), L(60), L(781), L(0), L(0), L(0), L(128), L(128), L(0), L(128));
+    t_run(2000000 + 400 * 781);
+    m = t_last(KR_PR3_PRES);
+    CHECK(T.pin[TZ_SWAP] == 1 && TZ.n - i >= 370 && t_count(KR_PR3_PRES) - n >= 30 && t_count(KR_PR3_PRES) - n <= 100);
+    CHECK(m->v[0] == 4 && m->v[2] == 63 && m->v[3] == 0 && m->v[4] == 0 && m->v[5] == 0 && tz_unpack(m->data, m->dlen, v) >= 4);
+    CMD(2400000, "stop_prtouch_pres", L(4), L(1));
+    n = t_count(KR_PR3_PRES);
+    t_run(2500000);
+    CHECK(t_count(KR_PR3_PRES) == n && !T.k->shutdown);
 
     /* ---- the CFS-C line's dictionary (it has the tunes): the gauges are the board's whole converters, as before ---- */
     tz_new(false);

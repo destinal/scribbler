@@ -18,7 +18,7 @@ trivial command without writing any C.
 | `klipper_sim_devices.c.inc` | Mainline Klipper's buses and sensors: tmcuart, SPI, ADXL345, buttons, counters, light strips. |
 | `klipper_sim_canbus.c.inc` | The two commands a chip on CAN is asked. |
 | `klipper_sim_creality.c.inc` | Creality's fan check. |
-| `klipper_sim_prtouch.c.inc`, `_nebula`, `_prtouch3` | Creality's nozzle-pressure probes. |
+| `klipper_sim_prtouch.c.inc`, `_nebula`, `_prtouch3` | Creality's nozzle-pressure probes. prtouch_v3 of the Hi's generation also as a stream of readings (a start with `min_hold` equal to `max_hold`: the i7's check of its strain gauge). |
 | `klipper_sim_kalico.c.inc` | Kalico's load cell probe and its names for Klipper's commands. |
 | `klipper_sim_c5.c.inc` | The FlashForge Creator 5's chips. |
 | `klipper_sim_lis2dw.c.inc` | The LIS2DW12 as Klipper's first firmware for it reads it (`lis2dw_data`): the Hi's and the K2 family's accelerometers. And as the later firmware reads it (`sensor_bulk_data`, `query_lis2dw oid rest_ticks`): the U1's first tool head. |
@@ -27,6 +27,8 @@ trivial command without writing any C.
 | `klipper_sim_zalign.c.inc` | Creality's Hi and K2 family: `z_align` (two Z motors levelled against their switches; the K2's form with `safeDist`), `z_align_up`, `ioRemap` (one pin copied to another), `query_gpio_status`, the K2's `query_finetuning` (stand-alone test only). Not modelled: `query_z_align2`. |
 | `klipper_sim_apax.c.inc` | Creality's `prtouch_apax`: the nozzle's pressure sensor and the extruder's speed streamed to Klipper. |
 | `klipper_sim_transparent.c.inc` | Creality's K2 family: `transparent_send`, frames passed to the extruder's closed-loop drive on the chip's second serial port (`KsHw.behind`). |
+| `klipper_sim_moveq.c.inc` | Creality's firmware of the SPARKX i7's generation: `get_move_queue_status`, the move queue's use told to Klipper (which holds steps back by it), and `get_config`'s count as that firmware says it. The counts themselves are the engine's. |
+| `klipper_sim_limitpos.c.inc` | Creality's `limit_pos_detect` (the i7's cutter calibration): one motor stepped by the chip until a pin changes. |
 | `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |
 
 Two files are about how bytes travel, not about commands, and register nothing:

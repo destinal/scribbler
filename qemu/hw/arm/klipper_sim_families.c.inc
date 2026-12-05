@@ -21,6 +21,8 @@
 #include "klipper_sim_zalign.c.inc"     /* Creality, the Hi and the K2 family: z_align, ioRemap, query_gpio_status */
 #include "klipper_sim_apax.c.inc"       /* Creality, the same: the pressure sensor's stream (prtouch_apax) */
 #include "klipper_sim_transparent.c.inc" /* Creality, the K2 family: the pass-through to the extruder's closed-loop drive */
+#include "klipper_sim_moveq.c.inc"      /* Creality, the i7's generation: the move queue's use, told to Klipper (get_move_queue_status) */
+#include "klipper_sim_limitpos.c.inc"   /* Creality, the i7's generation: a motor stepped by the chip until a pin changes (limit_pos_detect) */
 
 static KsFamily *const ks_families[] = {
     &ks_family_klipper,                 /* klipper_sim.c.inc itself: what is timed to the clock */
@@ -37,6 +39,8 @@ static KsFamily *const ks_families[] = {
     &ks_family_zalign,
     &ks_family_apax,
     &ks_family_transparent,
+    &ks_family_moveq,
+    &ks_family_limitpos,
 };
 #define KS_NFAMILIES    ((int)(sizeof(ks_families) / sizeof(ks_families[0])))
 

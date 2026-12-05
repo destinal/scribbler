@@ -40,6 +40,10 @@
  * (they give a reading too), seven bits of command (0x65 write, 0x56 read) put on the line by
  * the chip, a pulse, the eight bits either way, a pulse - with 120 ms in place of the 5.
  * Looked at every KS_PR3_LOOK_US here (the firmware: every pass of its main loop).
+ *   A start with min_hold equal to max_hold is a stream (read in the SPARKX i7's noz0_110_G30-noz0_026; its Klipper
+ * starts one after homing X and Y, "strain gauge dynamic detection", and with the nozzle's wipe): nothing is filtered,
+ * kept or tested; each reading and its clock go into a packed list, and when the two lists come to more than 41 bytes
+ * they are sent as resault_prtouch_pres with buf_len 63 and idx and len 0 - nine readings a message on the i7.
  *
  * None of this firmware is published as source.  Creality's Klipper releases for the Hi and the
  * K2 family (github.com/CrealityOfficial/Hi_Klipper and K2_Series_Klipper) have it compiled -
@@ -68,6 +72,14 @@ KS_RESPONSE(KR_PR3_STEP_CNT, "resault_prtouch_step_cnt oid=%c cnt_x=%i cnt_y=%i 
 #define KS_PR3_LOOK_US  43
 #define KS_PR3_VERSION_HI 0x47          /* ... and the Hi's generation's */
 
+/* a packed list as it is made (ks_pack_add(), ks_pack_out()) */
+typedef struct KsPack {
+    int32_t last;
+    int n, used, size;                  /* values; bytes of differences; what it comes to (the message's length) */
+    uint8_t lens[KS_PR3_LEN / 4 + 1];
+    uint8_t data[KS_PR3_LEN * 4];
+} KsPack;
+
 struct KsPr3 {
     /* the gauges' half */
     int nch, swap_pin;
@@ -81,6 +93,7 @@ struct KsPr3 {
         uint64_t last_read, not_before;
         uint8_t readback;               /* by_pins: the converter's setting as last read back; */
         uint32_t tries;                 /* ... how many accesses the handshake has had */
+        KsPack st, sd;                  /* a stream's message as it fills: the readings' clocks, the readings */
     } ch[4];
     bool run;
     bool by_pins;                       /* the Hi's generation: a CS1237 read pulse by pulse (ks_pr3_cs1237()) */
@@ -117,13 +130,6 @@ static void ks_pr3_ack(KSim *k, int oid, int64_t expar0, int64_t expar1)
 }
 
 /* ---- packing ---- */
-
-typedef struct KsPack {
-    int32_t last;
-    int n, used, size;                  /* values; bytes of differences; what it comes to (the message's length) */
-    uint8_t lens[KS_PR3_LEN / 4 + 1];
-    uint8_t data[KS_PR3_LEN * 4];
-} KsPack;
 
 static void ks_pack_add(KsPack *p, int32_t v)
 {
@@ -415,6 +421,20 @@ static void ks_pr3_event(KSim *k, KsTimer *tm)
             int32_t v;
 
             if (!ks_pr3_look(k, p, c, p->cfg_regs, &v)) {
+                continue;
+            }
+            if (p->min_hold == p->max_hold) {
+                /* a stream: the reading and its clock into the message that is filling; sent when it is full */
+                ks_pack_add(&p->ch[c].st, (int32_t)(uint32_t)k->now);
+                ks_pack_add(&p->ch[c].sd, v);
+                if (p->ch[c].st.size + p->ch[c].sd.size > 41) {
+                    uint8_t t[sizeof(p->ch[c].st.data) + 20], d[sizeof(p->ch[c].sd.data) + 20];
+                    int tl = ks_pack_out(&p->ch[c].st, t), dl = ks_pack_out(&p->ch[c].sd, d);
+
+                    ks_pr3_send(k, KR_PR3_PRES, (const int64_t[]){ o->oid, p->tri_chxs, KS_PR3_LEN - 1, c, 0, 0, 0, 1 }, t, tl, d, dl);
+                    memset(&p->ch[c].st, 0, sizeof(p->ch[c].st));
+                    memset(&p->ch[c].sd, 0, sizeof(p->ch[c].sd));
+                }
                 continue;
             }
             p->tri_chxs = 0;

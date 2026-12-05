@@ -857,7 +857,8 @@ int main(int argc, char **argv)
             /* the recorded chip's own count of moves and how much of the dictionary it holds are its build's: taken over */
             for (i = 0; i < R.nrec; i++) {
                 if (R.rec[i].which == KS_SLOT(KR_CONFIG) && r_val(&R.rec[i], "is_config")) {
-                    R.k->move_count_fw = r_val(&R.rec[i], "move_count");
+                    /* (a firmware with move_queue_status says ten fewer than it has: klipper_sim_moveq.c.inc) */
+                    R.k->move_count_fw = r_val(&R.rec[i], "move_count") + (ks_have(R.k, KR_MOVEQ_STATUS) ? 10 : 0);
                 }
             }
             for (i = 0; i < R.nrec; i++) {
