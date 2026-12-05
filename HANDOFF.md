@@ -12041,3 +12041,68 @@ Install: 41fc53e is installed; 550d979 needs qemu-system-mipsel, a82741a qemu-sy
 the CLI and GUI; printers restarted whole. Checks: PRINTER_BOARDS_TEST 110/0, KLIPPER_SIM_TEST 261/0, USB 59/0,
 CAN 9/0, SCRIBBLER_UVC_TEST; arm and mipsel built from the committed files; GUI + host library built. cargo test in host/ passes (core 263). Not run: describe-all, chip-check (no description or chip model changed: the watch, a
 camera string, a help string).
+
+## The printer's window as views, stage 2 of the interface redesign (2026-12-04, night)
+
+Commits e957e3f, aef4f33, ff6bf14, 6e49829 (GUI only; no host change). The design and its stages:
+`~/scribbler-work/src/ui-redesign/work/plan.md`; the mock-up: `mock/Window.dc.html` there.
+
+- **One kind of thing.** `PrinterWindow` (gui/main.cpp) has no central widget any more. Screen,
+  Klipper, Serial console, Shell, adb (and each further "adb N"), Files, USB, Tweaks, Machine, Graphs,
+  Bed, At the printer and Command are each a `QDockWidget` (`addPage()` for the first eight, by name in
+  `byName`; `panels` for the five others). Nested and tabbed docks, grouped dragging, tabs on top.
+  A view that is one of a group of tabs has no title bar of its own (`tidyTitles()`): it is dragged
+  by its tab and closed by its button in the row; alone or floating it has Qt's title bar.
+- **The two rows at the top** are tool bars holding one widget each. First: name, state pill
+  (`shell::describe`, the manager's words), temperatures, speed against a real printer, the job line;
+  the layouts (`shell::ChipRow`, which puts what does not fit under "More" and keeps the chosen one in
+  the row; `fitTop()` gives it the room left beside the name and figures); Start/Pause/Restart/Power
+  off. Second: a toggle button for every view. View > Layout and View > Views have the same.
+- **Layouts.** `applyLayout("screen"|"watch"|"debug")` builds the three that come with the program;
+  `chooseLayout(key)` also takes "custom" and "named:NAME". Anything moved by hand (`changedByHand()`:
+  a view shown, hidden, floated, docked elsewhere, or a boundary dragged - `event()` compares the
+  views' sizes at mouse press and release) makes the choice "Custom". Saved under a name
+  (`saveLayoutAs()`), a layout is in QSettings `layouts/NAME` (a `saveState(2)`), for every printer's
+  window; right click on its button: Rename, Delete (through `sure()`). Per printer: the file
+  `window-layout.json` in the printer's folder on this computer (layout chosen, the Custom
+  arrangement, the window's geometry), written when the window closes. A view a saved layout names
+  that a window has not is passed over by Qt's `restoreState`.
+- **Screen:** fits its pane keeping its proportions (zoom 0, the default now); View has "Screen at
+  exact 1:1 pixels" and 150/200/300 %, inside a scroll area. The window no longer resizes itself to
+  the screen (the knob printers' branch of `fitToScreen` is as before, not seen: no SV08 here).
+- **gui/graphs.h** (`RunGraphs`): one sample a second from the status poll (which runs also while the
+  window is hidden), begun again when the status' `started` changes. Marks: Start; Print start / paused
+  / end (the job's state); "Nozzle to N", "Bed to N", heater off (the job's targets); "USB stick in"
+  (the count of plugged sticks). Marks at the same moment are one mark. A chamber line is drawn only
+  if the status' `printer` has `chamber` - it has none today (the K1C's Klipper shows one).
+- **gui/bedpanel.h** (`BedPanel`): `terms()` is the table {status key, control word, label, height
+  function}; a new shape from the bed surface model is one line there. A key in the status'
+  `bed_shape` that is not in the table gets a slider named after it (control word `bed_` + key) and is
+  left out of the picture, with a sentence saying so. Sliders +-1.5 mm in 0.01, "exaggerated" above 0.5.
+- **Selftest words** (`SCRIBBLER_TERM_PLAY`, `PrinterWindow::play`): `layout NAME|save NAME`,
+  `panel NAME on|off|float|dock|tab OTHER`, `zoom N`, `bedshape WORDS`, `keep`; `SCRIBBLER_LAYOUT`.
+
+**Seen** (private build of the committed tree, own X display, Qt 6.12 xcb, a K1C from golden
+k1c-simpleaf, no speed-ups; pictures `w*.png` in `~/scribbler-work/src/ui-redesign/shots`): the three
+layouts at 1366x768 and at 2200x1300; a heating test print with the marks and the speed's dips; the
+Machine view pulled out as a window by its button, hidden and shown again with its row button; the
+Klipper tab dragged out with the mouse to a pane beside the screen; the Bed tab dragged with the mouse
+among the main tabs; a boundary dragged -> Custom, kept, and restored at the next opening; a layout
+saved under a name, its right-click menu, and the same layout chosen in another printer's window;
+a 1000-pixel-wide window (both rows overflow into "More"); the light theme; 1:1 pixels.
+
+**Not seen:** dragging on Wayland (pictures are X11 only) and on Windows/macOS; Rename and Delete of
+a saved layout carried through (the menu is seen); the "USB stick in" mark; a chamber line; a knob
+printer's window; the extra "adb N" views; typing into the Shell/console terminals as docks (they
+show their logs; focus goes to the terminal when its view comes to the front, as before).
+
+**Known oddities.** (1) With the Machine view (the 3D picture, a QOpenGLWidget) in a group of tabs,
+dragging ANOTHER tab out of that group pulled the Machine out instead, twice in two tries; dragging
+tabs out of groups without it worked every time. The built-in layouts therefore never put Machine in
+a tab group; a user can. (2) `d->setFloating(true)` from code right after the window opened left the
+view unmapped; the title bar's button and a drag work. (3) `splitDockWidget` next to a view that is
+already one of a group of tabs lost both views from sight - `applyLayout` splits before it tabifies.
+(4) The manager's Screen tab is as stage 1 left it (the live screen alone): `PrinterWindow`'s views
+are built inside its constructor around its own state, so they do not fall out for the manager.
+(5) The Tweaks page's own sentence about chips (gui/tweaks.h, another job's file) still has its older
+wording; the Overview's is updated.
