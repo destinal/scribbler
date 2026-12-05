@@ -11,7 +11,7 @@ use indexmap::IndexMap;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Of a started printer with a network, reachable on this computer at net_port, +1, ...: its web
@@ -202,7 +202,9 @@ pub fn list() -> Vec<Machine> {
 
 /// What ties a started printer to the program that started it (`Machine::start_tied`): the
 /// writing end of a pipe the printer's `scribbler run` reads. Dropped - or the program gone
-/// by a crash or a kill - the printer is switched off; `keep` lets it run on by itself.
+/// by a crash or a kill - the printer is switched off; `keep` lets it run on by itself. Only
+/// for a program whose user asked that its printers never outlive it (the launcher with
+/// "Stop them" chosen for its quit); every other start is untied.
 pub struct Tie(std::process::ChildStdin);
 
 impl Tie {
@@ -813,25 +815,16 @@ impl Machine {
             use std::io::Write;
             writeln!(log, "{n}")?;
         }
-        let mut cmd = Command::new(paths::cli());
-        cmd.arg("run").arg(&self.id).stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).current_dir(&self.dir);
+        // detached from this program and from anything that ends this program's group of processes (`detach`)
+        let mut cmd = crate::detach::command(&paths::cli(), &["run", &self.id], &format!("scribbler printer {}", self.id));
+        cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).current_dir(&self.dir);
         if tied {
             // the tie: `scribbler run`'s standard input is a pipe whose other end this program holds (runner::tied)
             cmd.stdin(Stdio::piped()).env("SCRIBBLER_TIED", "1");
         } else {
             cmd.env_remove("SCRIBBLER_TIED");
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            cmd.process_group(0);
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000 | 0x0000_0200); // no console window; a process group of its own
-        }
-        let mut child = cmd.spawn().with_context(|| format!("starting {}", paths::cli().display()))?;
+        let mut child = crate::detach::spawn(&mut cmd).with_context(|| format!("starting {}", paths::cli().display()))?;
         let tie = child.stdin.take().map(Tie);
         let until = Instant::now() + Duration::from_secs(60);
         // (started once its board's emulator answers: the run's lock alone is taken before any emulator is)

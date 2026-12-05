@@ -367,29 +367,35 @@ fn wait_for(what: &str, secs: u64, child: &mut Child, mut ready: impl FnMut() ->
     Ok(())
 }
 
-/// A printer started by a program that stays (the launcher: `Machine::start_tied`) reads its
-/// standard input, a pipe from that program. The letter "k" means: keep running whatever
-/// becomes of me. The pipe's end without that letter means the program crashed or was
-/// killed: the printer is switched off, so that no emulators are left behind unasked.
+/// A printer started tied (`Machine::start_tied`: the launcher, where its user chose that its
+/// printers are stopped when it quits) reads its standard input, a pipe from that program. The
+/// letter "k" means: keep running whatever becomes of me. The pipe's end without that letter
+/// means the program crashed or was killed: the printer is switched off, as that program's user
+/// asked of a quit, and the reason is the last line of its launch.log. Untied starts - the
+/// launcher's otherwise, `scribbler start` - have nothing on their standard input to watch.
 fn tied() {
     if std::env::var_os("SCRIBBLER_TIED").is_none() {
         return;
     }
     std::thread::spawn(|| {
-        let mut kept = false;
-        let mut b = [0u8; 1];
-        loop {
-            match std::io::stdin().read(&mut b) {
-                Ok(1) => kept = kept || b[0] == b'k',
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                _ => break,
-            }
-        }
-        if !kept {
+        if !kept(std::io::stdin()) {
             eprintln!("the program that started this printer is gone without saying to keep it running (a crash, a kill): switching the printer off");
             STOP.store(true, Ordering::SeqCst);
         }
     });
+}
+
+/// Whether the tie's pipe said "k" before it ended (`tied`).
+fn kept(mut from: impl Read) -> bool {
+    let mut kept = false;
+    let mut b = [0u8; 1];
+    loop {
+        match from.read(&mut b) {
+            Ok(1) => kept = kept || b[0] == b'k',
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            _ => return kept,
+        }
+    }
 }
 
 /// Starts the printer's emulators and waits until the board's ends (it is switched off).
@@ -1397,6 +1403,16 @@ mod tests {
 
     fn line(args: &[OsString]) -> String {
         args.iter().map(|a| a.to_string_lossy().to_string()).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The tie: "k" anywhere before the pipe's end keeps the printer; an end without it (the
+    /// launcher crashed or was killed) switches it off.
+    #[test]
+    fn a_tie_keeps_only_with_its_letter() {
+        assert!(kept(&b"k"[..]));
+        assert!(kept(&b"xxk"[..]));
+        assert!(!kept(&b""[..]));
+        assert!(!kept(&b"x"[..]));
     }
 
     #[test]

@@ -201,11 +201,18 @@ fn nocry_core_events(say: impl Fn(&str) + Send + Sync + 'static) {
 pub unsafe extern "C" fn nvm_start_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || {
-        // tied to this program: a crash or kill of it switches the printer off (nvm_keep_running unties)
-        let (note, tie) = Machine::open(&id)?.start_tied()?;
-        if let Some(tie) = tie {
-            TIES.lock().unwrap().insert(id.clone(), tie);
-        }
+        // tied to this program only where its user asked for it (nvm_tie_starts): a crash or kill of
+        // it then switches the printer off (nvm_keep_running unties); else it runs on by itself
+        let mut m = Machine::open(&id)?;
+        let note = if TIE_STARTS.load(std::sync::atomic::Ordering::SeqCst) {
+            let (note, tie) = m.start_tied()?;
+            if let Some(tie) = tie {
+                TIES.lock().unwrap().insert(id.clone(), tie);
+            }
+            note
+        } else {
+            m.start()?
+        };
         Ok(match note {
             Some(n) => json!({ "note": n }),
             None => json!({}),
@@ -215,12 +222,24 @@ pub unsafe extern "C" fn nvm_start_json(id: *const c_char) -> *mut c_char {
 
 static TIES: std::sync::Mutex<std::collections::BTreeMap<String, machine::Tie>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
 
+static TIE_STARTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Lets every printer this program started run on without it. To be called before the program
 /// ends in an orderly way, whatever the reason: only a crash or a kill should switch printers off.
 #[no_mangle]
 pub extern "C" fn nvm_keep_running() {
     for (_, tie) in std::mem::take(&mut *TIES.lock().unwrap()) {
         tie.keep();
+    }
+}
+
+/// Whether printers started from now on are tied to this program (on: its user asked that they
+/// be stopped when it quits). Off unties the ones tied so far.
+#[no_mangle]
+pub extern "C" fn nvm_tie_starts(on: c_int) {
+    TIE_STARTS.store(on != 0, std::sync::atomic::Ordering::SeqCst);
+    if on == 0 {
+        nvm_keep_running();
     }
 }
 

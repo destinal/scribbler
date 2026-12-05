@@ -25,6 +25,7 @@
 #include "graphs.h"
 #include "bedpanel.h"
 #include "chips.h"
+#include "quit.h"
 
 static QString human(double bytes)
 {
@@ -3121,6 +3122,25 @@ public:
         connect(soundOn, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("preferences/printer-sounds", on); });
         connect(soundVolume, &QSlider::valueChanged, this, [](int v) { QSettings().setValue("preferences/printer-sounds-volume", v); });
 
+        // what becomes of the running printers when the launcher quits (quit.h); "Do this every time" in its question sets it too
+        auto *quit = section(l, tr("Quitting the launcher"));
+        auto *onQuit = new QComboBox;
+        onQuit->setObjectName("on-quit");
+        onQuit->addItem(tr("Ask"), int(quitting::Choice::Ask));
+        onQuit->addItem(tr("Leave them running"), int(quitting::Choice::Leave));
+        onQuit->addItem(tr("Stop them"), int(quitting::Choice::Stop));
+        onQuit->setCurrentIndex(qMax(0, onQuit->findData(int(quitting::remembered()))));
+        quit->addRow(tr("Printers still running:"), onQuit);
+        auto *qnote = new QLabel(tr("Asked only when printers are running. When the launcher ends with nobody to ask - the session ends, or it is told "
+                                    "to end (SIGTERM: a service's restart, a kill) - nothing is asked: this choice is followed, and with Ask the "
+                                    "printers are left running, since a lost print is the worse mistake. Printers left running are in the list "
+                                    "again the next time the launcher opens; scribbler stop ID switches one off. With Stop, a printer the launcher "
+                                    "starts is also stopped should the launcher crash or be killed."));
+        qnote->setWordWrap(true);
+        qnote->setEnabled(false);
+        quit->addRow(qnote);
+        connect(onQuit, &QComboBox::currentIndexChanged, this, [onQuit] { quitting::remember(quitting::Choice(onQuit->currentData().toInt())); });
+
         l->addStretch(1);
         scroll->setWidget(content);
         outer->addWidget(scroll, 1);
@@ -3449,22 +3469,8 @@ protected:
     void closeEvent(QCloseEvent *e) override
     {
         QSettings().setValue("manager/geometry", saveGeometry());
-        if (runningCount > 0 && !quiet) {
-            QMessageBox box(QMessageBox::Question, windowTitle(), runningCount == 1 ? tr("Close the launcher? 1 printer is still running.") : tr("Close the launcher? %1 printers are still running.").arg(runningCount), QMessageBox::NoButton, this);
-            box.setInformativeText(tr("Printers can go on running without the launcher; they are in the list again the next time it is opened."));
-            auto *keep = box.addButton(tr("Close, keep them running"), QMessageBox::AcceptRole);
-            auto *off = box.addButton(tr("Power all off and close"), QMessageBox::DestructiveRole);
-            box.addButton(QMessageBox::Cancel);
-            box.setDefaultButton(keep);
-            box.exec();
-            if (box.clickedButton() == off) {
-                for (int i = 0; i < list->count(); i++)
-                    if (list->item(i)->data(Qt::UserRole + 1).toBool())     // (the rows of running printers; headings are rows too)
-                        take(nvm_stop_json(list->item(i)->data(Qt::UserRole).toString().toUtf8().constData()));
-            } else if (box.clickedButton() != keep) {
-                return e->ignore();
-            }
-        }
+        if (!settleQuit(QString()))
+            return e->ignore();
         for (PrinterWindow *w : std::as_const(windows)) {
             w->quiet = true;
             w->close();
@@ -3474,7 +3480,45 @@ protected:
     }
 
 public:
+    // What becomes of the running printers as the launcher quits (quit.h). `unattended`: why it
+    // ends with nobody to ask (a signal, the session's end) - the kept choice is followed, and
+    // with none they are left running; empty: a person closed it - asked, unless a choice is kept.
+    // false: the person cancelled.
+    bool settleQuit(const QString &unattended)
+    {
+        if (quiet || quitSettled)
+            return true;
+        const QList<quitting::Printer> on = quitting::runningNow();
+        quitting::Choice c = unattended.isEmpty() ? quitting::remembered() : quitting::unattended();
+        if (!on.isEmpty() && c == quitting::Choice::Ask) {
+            quitting::QuitDialog d(on, this);
+            if (d.exec() != QDialog::Accepted)
+                return false;
+            c = d.choice();
+            if (d.everyTime())
+                quitting::remember(c);
+        }
+        quitSettled = true;
+        if (!unattended.isEmpty())
+            fprintf(stderr, "scribbler: ending (%s) with %d printer(s) running: %s\n", qPrintable(unattended), int(on.size()),
+                    on.isEmpty() ? "nothing to do" : c == quitting::Choice::Stop ? "stopping them, as Preferences say" : "leaving them running");
+        if (!on.isEmpty() && c == quitting::Choice::Stop)
+            // (unattended: within a service manager's patience - systemd's is 10 s for a desktop's app; the stops go on in the runs)
+            quitting::stopAll(on, unattended.isEmpty() ? 60000 : 7000, unattended.isEmpty() ? this : nullptr);
+        else
+            nvm_keep_running();
+        return true;
+    }
+
     bool quiet = false;
+
+    // The launcher ends with nobody to ask (SIGTERM / SIGINT / SIGHUP, the session's end): no question
+    void endUnattended(const QString &why)
+    {
+        settleQuit(why);
+        close();
+        QApplication::quit();
+    }
 
 private:
     void refreshList()
@@ -4444,6 +4488,7 @@ private:
     QSet<QString> loaded;
     int runningCount = 0;
     bool runningNow = false, starting = false, listBusy = false, statusBusy = false, logBusy = false;
+    bool quitSettled = false;       // what becomes of the running printers is settled (settleQuit)
 
     QVBoxLayout *previewHolder;
     PrinterWindow *inTab = nullptr;     // the Screen tab's content: the printer's window's views, embedded
@@ -4569,7 +4614,7 @@ int main(int argc, char **argv)
             box.setIcon(QMessageBox::Warning);
             box.setText(QObject::tr("A launcher is already open for these printers (process %1), but it does not answer.").arg(pid));
             box.setInformativeText(QObject::tr("Its window may be hidden, or it hangs (%1). If it does not come back, end that process and start the launcher again. %2").arg(other,
-                known ? QObject::tr("Printers it started are switched off when it is ended that way (not when it is closed with \"keep them running\").")
+                known ? QObject::tr("Printers it started go on running when it is ended that way (unless its Preferences say to stop them when it quits); the new launcher lists them.")
                       : QObject::tr("Printers started by a launcher that old go on running when it is ended; the new launcher lists them.")));
             again = box.addButton(QObject::tr("Try again"), QMessageBox::ActionRole);
         }
@@ -4605,6 +4650,17 @@ int main(int argc, char **argv)
     });
 
     Manager m;
+    // Printers this launcher starts are tied to it only where its user chose to stop them when it
+    // quits (a crash or kill then stops them too); a --view window ties nothing (quit.h)
+    nvm_tie_starts(!viewer && quitting::remembered() == quitting::Choice::Stop ? 1 : 0);
+#ifdef Q_OS_UNIX
+    // SIGTERM (a service's restart, a kill), SIGINT, SIGHUP: an orderly end with nobody to ask
+    quitting::EndSignals endSignals([&m](int s) { m.endUnattended(QString::fromLatin1(quitting::EndSignals::name(s))); }, &m);
+#endif
+#ifndef QT_NO_SESSIONMANAGER
+    // the session ends (a logout, the computer shutting down): nothing asked either
+    QObject::connect(&app, &QGuiApplication::commitDataRequest, &m, [&m](QSessionManager &) { m.settleQuit(QStringLiteral("the session ends")); });
+#endif
     if (viewer) {
         m.quiet = true;
         QApplication::setQuitOnLastWindowClosed(true);
@@ -4667,7 +4723,8 @@ int main(int argc, char **argv)
     }
 
     // For tests of the launcher itself: SCRIBBLER_MANAGER_PLAY="SECONDS WHAT ARG|...": select ID, start,
-    // off (the marked printer's Power off), show ID, grab FILE.png, press BUTTON (of the question in front)
+    // off (the marked printer's Power off), show ID, grab FILE.png, press BUTTON (of the question in front),
+    // close (the launcher's window), grabmodal FILE.png (the question in front)
     for (const QString &step : envValue("MANAGER_PLAY").split('|', Qt::SkipEmptyParts))
         QTimer::singleShot(int(step.section(' ', 0, 0).toDouble() * 1000), &m, [&m, step] {
             const QString what = step.section(' ', 1, 1), arg = step.section(' ', 2);
@@ -4691,7 +4748,12 @@ int main(int argc, char **argv)
                 m.playSettings(arg.section(' ', 0, 0), arg.section(' ', 1));
             else if (what == "hw")          // "hw select KEY", "hw click BUTTON", "hw field KEY VALUE", "hw more KEY", "hw reload" (hardware.h)
                 m.playHardware(arg.section(' ', 0, 0), arg.section(' ', 1));
-            else if (what == "press") {     // the question in front: its button of that name
+            else if (what == "close")       // the launcher's window closed, as by its close button (quit.h: the question, if any)
+                m.close();
+            else if (what == "grabmodal") {     // the question in front, its picture
+                if (QWidget *d = QApplication::activeModalWidget())
+                    d->grab().save(arg);
+            } else if (what == "press") {     // the question in front: its button of that name
                 if (QWidget *d = QApplication::activeModalWidget())
                     for (QAbstractButton *b : d->findChildren<QAbstractButton *>())
                         if (QString(b->text()).remove('&') == arg) {

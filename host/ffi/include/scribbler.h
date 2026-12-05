@@ -66,14 +66,16 @@ char *nvm_update_file_json(const char *model, const char *file);
  * {"ok":true,"firmware":"file name","firmware_version":"...","firmware_says":"..." or null} */
 char *nvm_install_update_json(const char *id, const char *file, nvm_line_cb cb, void *user);
 
-/* Switches it on (it runs in processes of its own) and waits until its board's emulator
- * answers. "note": something the user should know, or absent. The printer is tied to this
- * program: if the program goes without nvm_keep_running - it crashed, it was killed - the
- * printer is switched off, so that no emulators are left behind unasked. nvm_keep_running
- * unties every printer this program started: they run on without it. Call it wherever the
- * program ends in an orderly way. (`scribbler start` from a terminal ties nothing.) */
+/* Switches it on (it runs in processes of its own, which outlive this program: host/core
+ * detach.rs) and waits until its board's emulator answers. "note": something the user should
+ * know, or absent. With nvm_tie_starts(1) (the user chose that the launcher's printers are
+ * stopped when it quits) the printer is tied to this program: if the program goes without
+ * nvm_keep_running - it crashed, it was killed - the printer is switched off. Untied by default.
+ * nvm_keep_running unties every printer this program started: they run on without it. Call it
+ * wherever the program ends in an orderly way. (`scribbler start` from a terminal ties nothing.) */
 char *nvm_start_json(const char *id);
 void nvm_keep_running(void);
+void nvm_tie_starts(int on);
 /* Pulls the plug. */
 char *nvm_stop_json(const char *id);
 /* Holds its emulators still (on=1) or lets them go on. */
