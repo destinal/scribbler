@@ -13429,3 +13429,48 @@ Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.
 - **Test** `a_template_s_correction_is_taken_where_the_value_was_the_template_s`: a Hi made on the old template ->
   800 W with a history save; undo -> 300, and it stays 300 at the next start; a user's 350 W stays and is reported.
 - **Built, tests green; NOT yet seen on a running printer.**
+
+## The temperatures shown are the printer's; the thermistor's is a detail (2026-12-05, job temp; the owner's decision)
+
+- **Why.** The bed job found the SPARKX i7's status "bed 69.5" while its Klipper and screen said 58.7: the
+  status and every window showed the simulator's temperature at the thermistor, and Creality's firmware reads
+  the i7's bed through a table of its own (`temp_offset_flag`, `adc_temp_list` 25,40,55,80,100,110 ->
+  `actual_temp_list` 25,38,50,65,80,110: "60" is the thermistor at 71.7 °C). It looked like a 9 °C overshoot.
+- **Status JSON.** `printer.hotend`, `.bed`, `.chamber`, `.heaters` keep their meaning (at the thermistors;
+  nothing in recipes, run-test or the jobs' helpers reads them). New: `printer.shown` = {"from", "hotend",
+  "bed", "chamber", "heaters": [{name, temp}]} - what the printer shows:
+  - `"from": "klipper"`: Klipper's own, asked through Moonraker (`heaters.available_sensors`, then
+    `NAME=temperature`), at most once a second a printer, 3 s wait (answers took up to 1.2 s at load 14);
+  - `"from": "configuration"`: where Moonraker does not answer (no Moonraker on the stock K1 family, KE,
+    CR-10 SE; any printer before Klipper is up, or a query that timed out) - worked out in
+    host/core/src/shown.rs from cfg-now (the configuration the last start read): the simulator's answer
+    (EPCOS 100K / 4.7 k, or the description's thermistor_tables / a further heater's sensor) as a 12-bit
+    reading, read back on the configured sensor_type's curve (Klipper's own types or a [thermistor]),
+    pull-up and inline resistor, then through Creality's table where temp_offset_flag is set
+    (adc_temperature.py adc_callback: the same code in F009, F022, F027, F030 and the Hi's firmware).
+    Checked against Klipper on the running i7: thermistor 209.3 / 71.2 -> computed 199.98 / 59.71, Klipper
+    199.98 / 59.69..59.71.
+- **Displays** (shell::temp / tempText): the manager's header, rows and Overview, the printer window's status
+  bar (with a tooltip saying where the figures come from), its Graphs (the printer's figure as the line, the
+  thermistor's as a faint dashed line where the two differ). The thermistor's figure is added in brackets,
+  "(71.6 °C at the thermistor)", where they differ by 1.5 °C or more (Klipper's own figure also lags a heater
+  that climbs fast), "(computed; ...)" where the printer's figure was worked out. The bed panel's "Now: bed"
+  says "at the thermistor" (the warm shape follows the bed itself). Attached boards' heaters (attach.h) are
+  still their emulators' own.
+- **Goldens surveyed** (their cfg-now): standard thermistors, nothing changes - K1, K1C, K1 SE, K1 Max, KE and
+  CR-10 SE (KE and CR-10 SE set temp_offset_flag with Creality's default lists, which map a figure to itself).
+  Differ: the i7 and the Hi (bed table), the K2, K2 Pro and K3 (thermistor sections of their own), the U1
+  (NTC_100K_3950_PRECISE), the i7's hot end after its first start (my_thermistor). The SV08's tables are the
+  simulator's too (no difference).
+- **Found on the way (not changed):** the i7's hot end held at 200 shown is 209.3 °C at the simulated
+  thermistor: the simulator answers its `my_thermistor` on the EPCOS curve (cfg.rs leaves the K2s', K3's and
+  i7's tables so). Whether the real i7's thermistor follows my_thermistor - then the simulated nozzle runs
+  9 °C hotter than the real one at the same setting - is cfg.rs's open point, not this job's.
+- **SEEN** (private manager on a private Xvfb, own work and settings folders, WITH FAST HEATING; the host at
+  load 9..23): test-temp-i7 from sparkx-i7-stock, M140 S60: Klipper 59.95, the manager "bed 60 °C (71.6 °C at
+  the thermistor)", M104 S200: "Nozzle 200 °C (209.4 °C at the thermistor)"; status falling back to
+  "configuration" for one sample gave 58.76 between Klipper's 58.43 and 58.87. test-temp-k1c from k1c-stock
+  (no Moonraker): "from": "configuration", within 0.05 °C of the thermistor's, displays unchanged ("Nozzle 202 °C
+  · bed 60 °C", its own screen 202 / 60). Pictures: ~/scribbler-work/src/ui-redesign/shots/temp-*.png.
+  Tests: shown.rs (the i7's 71.67 -> 60, the table's stretches and past its end, standard thermistors read
+  as they are, Creality's default lists, Klipper's names to the status's words).

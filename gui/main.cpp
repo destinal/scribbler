@@ -2166,8 +2166,17 @@ private:
             pr = p["probe"].toBool() ? tr("closed") : tr("open");
         }
         probe->setText(pr.isEmpty() ? tr("in the bed or nozzle") : pr);
-        tempLabel->setText(tr("Nozzle %1 °C%3 · bed %2 °C%4").arg(p["hotend"].toDouble(), 0, 'f', 0).arg(p["bed"].toDouble(), 0, 'f', 0)
+        // what the printer shows (Klipper's), the thermistor's beside it where the two differ (shell::temp)
+        const shell::Temp nozzleT = shell::temp(p, "hotend"), bedT = shell::temp(p, "bed"), chamberT = shell::temp(p, "chamber");
+        tempLabel->setText(tr("Nozzle %1%3 · bed %2%4").arg(shell::tempText(p, "hotend"), shell::tempText(p, "bed"))
                                .arg(heating[0].toInt() ? tr(" (heating)") : QString(), heating[1].toInt() ? tr(" (heating)") : QString()));
+        const QJsonObject shownBy = p["shown"].toObject();
+        const bool known = shownBy.contains("hotend") || shownBy.contains("bed"), differ = !std::isnan(nozzleT.at) || !std::isnan(bedT.at);
+        tempLabel->setToolTip(!known ? tr("The temperatures at the emulated thermistors (the printer's own figures are not known: a thermistor of a kind this program does not know)")
+                              : (shownBy["from"].toString() == "klipper" ? tr("The temperatures the printer shows: its Klipper's, read through Moonraker.")
+                                                                          : tr("The temperatures the printer shows, computed: worked out from the printer's configuration (its thermistors' curves and tables), as its Klipper reads them - Moonraker does not answer."))
+                                    + (differ ? tr("\nIn brackets the emulated thermistor's own, where the two differ: this firmware reads that thermistor through a table of its own (or Klipper lags a heater that climbs fast).")
+                                              : QString()));
         double slow = p["slow"].toDouble(1);
         QString why = p["slow_for"].toString();
         // speed as emulators show it (Dolphin's "Speed: 91%"): the printer's time against real time,
@@ -2176,8 +2185,8 @@ private:
         timeLabel->setText(paused ? tr("paused") : slow > 1.01 ? tr("%1 % of real speed%2").arg(speed).arg(why.isEmpty() ? QString() : tr(" (%1)").arg(why)) : tr("real speed"));
         if (!paused) {
             const bool first = graphs->isEmpty();
-            graphs->add(QDateTime::currentMSecsSinceEpoch() / 1000.0, p["hotend"].toDouble(), p["bed"].toDouble(),
-                        p["chamber"].isDouble() ? p["chamber"].toDouble() : std::nan(""), slow > 0 ? 100.0 / slow : 100);
+            graphs->add(QDateTime::currentMSecsSinceEpoch() / 1000.0, nozzleT.shown, bedT.shown,
+                        p["chamber"].isDouble() ? chamberT.shown : std::nan(""), slow > 0 ? 100.0 / slow : 100, nozzleT.at, bedT.at, chamberT.at, nozzleT.computed || bedT.computed);
             if (first)
                 graphs->mark(tr("Start"));
             // a USB stick put into its socket

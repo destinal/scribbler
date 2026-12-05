@@ -1752,6 +1752,20 @@ faster while the chamber's fans run; every chamber sensor (`[temperature_sensor 
 a chamber `[temperature_fan]`, a chamber heater's own) reads it. The K2 Pro's and K2 Plus's
 `chamber_heater` heats; the K3's `[heater_chamber]` names no heater pin and is not simulated.
 
+**The temperatures shown are the printer's.** The simulator answers every thermistor on Klipper's
+EPCOS 100K curve against 4.7 kOhm (or the description's own table); the firmware may read it through
+a table of its own - Creality's `temp_offset_flag` with `adc_temp_list` -> `actual_temp_list` (the
+SPARKX i7's bed: "60" is the thermistor at 71.7 °C; the Hi's bed), or a `[thermistor]` curve that
+is not that one (the K2s', the K3's and the i7's hot end, the U1's). The launcher, the printer's
+window (its status bar and Graphs) and `scribbler status ID` show what the printer shows:
+`printer.shown` - Klipper's own figures, asked through Moonraker where it answers (`"from":
+"klipper"`), else worked out from the configuration the last start read and the same curves and
+table (`"from": "configuration"`; the stock K1 family, the KE and the CR-10 SE have no Moonraker -
+their thermistors are standard, and the figure is the thermistor's). `printer.hotend`, `.bed`,
+`.chamber` and `.heaters` stay the temperatures at the thermistors; the windows give that one in
+brackets, "(71.7 °C at the thermistor)", where the two differ by 1.5 °C or more (Klipper's own
+figure also lags a heater that climbs fast), and "computed" where the printer's figure was worked out.
+
 `run-machine.sh` starts the emulators and joins the serial lines (the pad's UART1, 230400 baud).
 The mainboard's clock is the count of executed instructions held to real time
 (`-icount shift=3,sleep=on,align=on`), 120.0 MHz as Klipper measures it. What passes on the line is

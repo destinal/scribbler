@@ -5,6 +5,7 @@
 // green, amber and grey of a state) are this program's own, in a dark and a light set.
 #pragma once
 #include <QtWidgets>
+#include <cmath>
 #include <functional>
 
 namespace shell {
@@ -147,13 +148,46 @@ inline QString whenShort(double unixSeconds)
     return unixSeconds > 0 ? QLocale().toString(QDateTime::fromSecsSinceEpoch(qint64(unixSeconds)), QLocale::ShortFormat) : QString();
 }
 
+// A heater's temperature as the printer itself shows it - the status's printer.shown: Klipper's, where
+// it answers through Moonraker, else worked out from the printer's configuration ("computed") - and the
+// temperature at its thermistor (the simulated sensor's own: printer.hotend, .bed, .chamber). The two
+// differ where the firmware reads the thermistor through a table of its own (the SPARKX i7's bed: "60"
+// is the thermistor at 71.7 C). p: the status's "printer"; key: "hotend", "bed" or "chamber". shown: the
+// printer's figure, the thermistor's where the printer's is not known (0 where neither is; the host has
+// one for every thermistor of a kind it knows); at: the thermistor's where it differs from the printer's
+// by 1.5 C or more (Klipper's own figure also lags a heater that climbs fast), else NaN; computed: the
+// printer's figure was worked out, not read from Klipper.
+struct Temp {
+    double shown, at;
+    bool computed;
+};
+inline Temp temp(const QJsonObject &p, const char *key)
+{
+    const QJsonValue raw = p.value(QLatin1String(key)), printer = p.value(QLatin1String("shown")).toObject().value(QLatin1String(key));
+    if (!printer.isDouble())
+        return {raw.toDouble(), std::nan(""), false};
+    const double shown = printer.toDouble(), at = raw.toDouble();
+    const bool computed = p.value(QLatin1String("shown")).toObject().value(QLatin1String("from")).toString() == QLatin1String("configuration");
+    return {shown, raw.isDouble() && std::fabs(at - shown) >= 1.5 ? at : std::nan(""), computed};
+}
+// "60 °C", or where the two differ "60 °C (71.7 °C at the thermistor)" - "(computed; ...)" where
+// the printer's figure was worked out from its configuration
+inline QString tempText(const QJsonObject &p, const char *key)
+{
+    const Temp t = temp(p, key);
+    const QString shown = QObject::tr("%1 °C").arg(t.shown, 0, 'f', 0);
+    if (std::isnan(t.at))
+        return shown;
+    return (t.computed ? QObject::tr("%1 (computed; %2 °C at the thermistor)") : QObject::tr("%1 (%2 °C at the thermistor)")).arg(shown).arg(t.at, 0, 'f', 1);
+}
+
 // status: nvm_status_json's answer; job: nvm_lan_json "status"'s (empty: not asked or no answer);
 // starting: its Start was just pressed and the emulators are not up yet
 inline State describe(const QJsonObject &status, const QJsonObject &job, bool starting)
 {
     State st;
     const QJsonObject p = status["printer"].toObject(), svc = status["services"].toObject();
-    const QString temps = p.isEmpty() ? QString() : QObject::tr("Nozzle %1 °C · bed %2 °C").arg(p["hotend"].toDouble(), 0, 'f', 0).arg(p["bed"].toDouble(), 0, 'f', 0);
+    const QString temps = p.isEmpty() ? QString() : QObject::tr("Nozzle %1 · bed %2").arg(tempText(p, "hotend"), tempText(p, "bed"));
     if (!status["running"].toBool()) {
         if (starting) {
             st.kind = State::Wait;

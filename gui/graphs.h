@@ -1,5 +1,7 @@
 // The printer window's Graphs panel: the temperatures, and the printer's speed against a real
-// one (100 %: its time runs as fast as real time), over the whole run. The last ten minutes are
+// one (100 %: its time runs as fast as real time), over the whole run. The temperatures are those
+// the printer shows (shell::temp); where the thermistor's own differs (a firmware with a table of
+// its own), that is a faint line beside it and in the words above. The last ten minutes are
 // shown and followed; the bar under the graphs goes back, and the span can be the whole run.
 // What happened is marked on both (the start, a print's start and end, a heater's new target,
 // a USB stick put in).
@@ -28,6 +30,7 @@ public:
         two->setSpacing(4);
         tempWords = new QLabel;
         tempWords->setTextFormat(Qt::RichText);
+        tempWords->setWordWrap(true);       // (with the thermistors' figures beside the printer's it may need two lines)
         one->addWidget(tempWords);
         temps = new Plot(this, false);
         one->addWidget(temps, 1);
@@ -65,12 +68,15 @@ public:
     }
 
     // one reading: at (seconds, this computer's clock); chamber: NaN where the printer has none;
-    // speed: per cent of real time
-    void add(double at, double nozzle, double bed, double chamber, double speed)
+    // speed: per cent of real time; ...At: the thermistors' where they differ from what the
+    // printer shows (shell::Temp's "at"), else NaN
+    // printer, computed: shell::Temp's "computed" (the printer's figures worked out from its configuration)
+    void add(double at, double nozzle, double bed, double chamber, double speed,
+             double nozzleAt = std::nan(""), double bedAt = std::nan(""), double chamberAt = std::nan(""), bool computed = false)
     {
         if (!rows.isEmpty() && at - rows.last().at < 0.9)
             return;     // (one a second is enough for a run of hours)
-        rows.append({at, float(nozzle), float(bed), float(chamber), float(speed)});
+        rows.append({at, float(nozzle), float(bed), float(chamber), float(speed), float(nozzleAt), float(bedAt), float(chamberAt), computed});
         lowest = rows.size() == 1 ? speed : qMin(lowest, speed);
         words();
         place();
@@ -115,6 +121,8 @@ private:
     struct Row {
         double at;
         float nozzle, bed, chamber, speed;
+        float nozzleAt, bedAt, chamberAt;       // at the thermistors, where they differ (NaN where not)
+        bool computed;                          // the printer's figures worked out, not Klipper's
     };
     struct Mark {
         double at;
@@ -159,9 +167,14 @@ private:
         QString s = QStringLiteral("<b>%1</b>").arg(tr("Speed against a real printer"));
         if (!rows.isEmpty()) {
             const Row &r = rows.last();
-            t += gap + part(nozzleColor, tr("Nozzle %1 °C").arg(r.nozzle, 0, 'f', 0)) + gap + part(bedColor, tr("Bed %1 °C").arg(r.bed, 0, 'f', 0));
+            // (where the thermistor's differs: beside it)
+            auto at = [&](float v) {
+                return std::isnan(v) ? QString() : (r.computed ? tr(" (computed; %1 at the thermistor)") : tr(" (%1 at the thermistor)")).arg(double(v), 0, 'f', 1);
+            };
+            t += gap + part(nozzleColor, tr("Nozzle %1 °C").arg(r.nozzle, 0, 'f', 0) + at(r.nozzleAt))
+                 + gap + part(bedColor, tr("Bed %1 °C").arg(r.bed, 0, 'f', 0) + at(r.bedAt));
             if (!std::isnan(r.chamber))
-                t += gap + part(chamberColor, tr("Chamber %1 °C").arg(r.chamber, 0, 'f', 0));
+                t += gap + part(chamberColor, tr("Chamber %1 °C").arg(r.chamber, 0, 'f', 0) + at(r.chamberAt));
             s += gap + part(speedColor, tr("%1 % now").arg(r.speed, 0, 'f', 0)) + gap + part(l.soft, tr("lowest %1 %").arg(lowest, 0, 'f', 0));
         }
         tempWords->setText(t);
@@ -206,7 +219,9 @@ private:
             double top = 100;
             if (!speed) {
                 for (qsizetype i = a; i < b; i++)
-                    top = qMax(top, double(qMax(rows[i].nozzle, rows[i].bed)));
+                    for (float v : {rows[i].nozzle, rows[i].bed, rows[i].nozzleAt, rows[i].bedAt})
+                        if (!std::isnan(v))
+                            top = qMax(top, double(v));
                 top = std::ceil((top + 10) / 50) * 50;
             } else {
                 for (qsizetype i = a; i < b; i++)
@@ -270,9 +285,32 @@ private:
                 else
                     p.drawPolyline(pts);
             };
+            // the thermistors' where they differ: faint, broken where they agree
+            auto faint = [&](float Row::*field, QColor c) {
+                const qsizetype step = qMax<qsizetype>(1, (b - a) / qMax(1, int(r.width() * 2)));
+                c.setAlphaF(0.4);
+                p.setPen(QPen(c, 1.2, Qt::DashLine, Qt::RoundCap, Qt::RoundJoin));
+                QPolygonF pts;
+                auto draw = [&] {
+                    if (pts.size() > 1)
+                        p.drawPolyline(pts);
+                    pts.clear();
+                };
+                for (qsizetype i = a; i < b; i += step) {
+                    const float v = rows[i].*field;
+                    if (std::isnan(v))
+                        draw();
+                    else
+                        pts << QPointF(x(rows[i].at), y(v));
+                }
+                draw();
+            };
             if (speed) {
                 line(&Row::speed, g->speedColor, 1.8, true);
             } else {
+                faint(&Row::chamberAt, g->chamberColor);
+                faint(&Row::bedAt, g->bedColor);
+                faint(&Row::nozzleAt, g->nozzleColor);
                 line(&Row::chamber, g->chamberColor, 1.4, false);
                 line(&Row::bed, g->bedColor, 1.8, false);
                 line(&Row::nozzle, g->nozzleColor, 1.8, false);

@@ -183,7 +183,8 @@ public:
         setting = false;
         const QJsonObject now = shape["now"].toObject();
         warmth = now["warmth"].toDouble();
-        nowLabel->setText(now.isEmpty() ? QString() : tr("Now: bed %1 °C, %2 % of warm").arg(now["bed"].toDouble(), 0, 'f', 0).arg(warmth * 100, 0, 'f', 0));
+        // (the bed's own temperature, at its thermistor, which the warm shape follows - not what the printer shows: shell::temp)
+        nowLabel->setText(now.isEmpty() ? QString() : tr("Now: bed %1 °C at the thermistor, %2 % of warm").arg(now["bed"].toDouble(), 0, 'f', 0).arg(warmth * 100, 0, 'f', 0));
         nowLabel->setVisible(!now.isEmpty());
         // the machine's own picture of it
         machineGrid.clear();

@@ -935,6 +935,70 @@ impl Machine {
                "running": self.running(), "mods": self.meta["mods"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()})
     }
 
+    /// The temperatures the running printer shows (`shown`): Klipper's, where it answers through
+    /// Moonraker (`services` found it); else worked out from the configuration the last start read
+    /// (cfg-now) and the description ("from": "configuration") - the stock K1 family, the KE and the
+    /// CR-10 SE have no Moonraker, and a printer's Moonraker answers only once it is up. Klipper is
+    /// asked at most once a second for a printer (once in 2 s while it does not answer; its answer
+    /// can take more than a second on a busy computer); its sensors' names are learnt, and the
+    /// configuration read, once a run.
+    fn shown_temperatures(&self, printer: &Value, services: &Value) -> Option<Value> {
+        struct Asked {
+            id: String,
+            started: Value,
+            at: Instant,
+            names: Vec<String>,
+            temps: Option<serde_json::Map<String, Value>>,
+            readings: Option<crate::shown::Readings>,
+        }
+        static ASKED: std::sync::Mutex<Vec<Asked>> = std::sync::Mutex::new(Vec::new());
+        let started = self.meta["started"].clone();
+        let port = services["moonraker_port"].as_u64().map(|p| p as u16);
+        let (names, readings) = {
+            let asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+            match asked.iter().find(|a| a.id == self.id && a.started == started) {
+                Some(a) if a.temps.is_some() && port.is_some() && a.at.elapsed() < Duration::from_secs(1) => {
+                    return a.temps.as_ref().map(|t| crate::shown::from_klipper(t, printer));
+                }
+                Some(a) if (a.temps.is_none() || port.is_none()) && a.at.elapsed() < Duration::from_secs(2) => {
+                    return a.readings.as_ref().map(|r| r.shown(printer));
+                }
+                Some(a) => (a.names.clone(), a.readings.clone()),
+                None => (Vec::new(), None),
+            }
+        };
+        let mut names = names;
+        let temps = port.and_then(|port| {
+            let mk = crate::moonraker::Moonraker::at(port);
+            let wait = Duration::from_secs(3);
+            if names.is_empty() {
+                names = mk.sensor_names(wait).unwrap_or_default();
+            }
+            let temps = if names.is_empty() { None } else { mk.temperatures(&names, wait).ok() };
+            // (none of them there: a restart changed its configuration - the names are learnt again)
+            if temps.as_ref().is_some_and(|t| t.is_empty()) {
+                names.clear();
+            }
+            temps.filter(|t| !t.is_empty())
+        });
+        let readings = readings.or_else(|| {
+            let now = self.dir.join("cfg-now");
+            let config = match std::fs::read_to_string(now.join(AS_ON_PRINTER)) {
+                Ok(t) => cfg::parse(&t, &now),
+                Err(_) => cfg::read(&now.join("printer.cfg")),
+            };
+            (!config.is_empty()).then(|| crate::shown::Readings::of(&config, &self.desc()))
+        });
+        let shown = match &temps {
+            Some(t) => Some(crate::shown::from_klipper(t, printer)),
+            None => readings.as_ref().map(|r| r.shown(printer)),
+        };
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        asked.retain(|a| a.id != self.id);
+        asked.push(Asked { id: self.id.clone(), started, at: Instant::now(), names, temps, readings });
+        shown
+    }
+
     /// What it is and, when it runs, what the simulated machine is doing.
     pub fn status(&self) -> Value {
         let model = self.model();
@@ -1044,6 +1108,10 @@ impl Machine {
                 .ok()
                 .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                 .unwrap_or(Value::Null);
+            // beside the temperatures at the thermistors, what the printer itself shows (Klipper's)
+            if let Some(shown) = s["printer"].is_object().then(|| self.shown_temperatures(&s["printer"], &s["services"])).flatten() {
+                s["printer"]["shown"] = shown;
+            }
             // the board's LED strip and its CAN bus, on a board that has them (the SPARKX i7):
             // the strip's colours as they were last sent, and what passed on the bus
             if let (Ok(b), Some(pad)) = (self.board(), self.endpoints().find("pad-qmp")) {

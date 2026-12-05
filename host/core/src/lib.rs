@@ -56,6 +56,7 @@ pub mod snapmaker;
 pub mod snapshot;
 pub mod sound;
 pub mod services;
+pub mod shown;
 pub mod simchips;
 pub mod sovol;
 pub mod term;

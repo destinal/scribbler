@@ -194,6 +194,22 @@ impl Moonraker {
         }
         self.post("/printer/gcode/script", Some(json!({"script": script})), wait).map(drop)
     }
+
+    /// Klipper's heaters and temperature sensors, by the names of its objects ("extruder",
+    /// "heater_bed", "temperature_sensor chamber_temp" ...: its `heaters` object's
+    /// available_sensors, which has the heaters too), in its configuration's order.
+    pub fn sensor_names(&self, wait: Duration) -> Result<Vec<String>> {
+        let o = self.get("/printer/objects/query?heaters", wait)?["status"].clone();
+        let names = o["heaters"]["available_sensors"].as_array().ok_or_else(|| anyhow!("Klipper has no heaters object"))?;
+        Ok(names.iter().filter_map(|n| n.as_str().map(str::to_string)).collect())
+    }
+
+    /// What Klipper reads now from each of `names` (`sensor_names`): {name: degrees}.
+    pub fn temperatures(&self, names: &[String], wait: Duration) -> Result<serde_json::Map<String, Value>> {
+        let ask: Vec<String> = names.iter().map(|n| format!("{}=temperature", query(n))).collect();
+        let o = self.get(&format!("/printer/objects/query?{}", ask.join("&")), wait)?["status"].clone();
+        Ok(names.iter().filter_map(|n| Some((n.clone(), json!(o[n.as_str()]["temperature"].as_f64()?)))).collect())
+    }
 }
 
 /// A file name as a URL's query value.
