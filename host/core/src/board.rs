@@ -66,6 +66,10 @@
 //!   "dfu" - the chips on USB have their ROM's DFU loader, which the board's emulator plays when
 //!   the board holds a chip's BOOT0 high at power-up (the U1's updater; usb_chip_link.c): what
 //!   it takes is kept and run from then on, as "writable"'s.
+//!   "loader" - the chips have a loader of their own that the printer's system writes a new
+//!   program through, played in the chips' emulators (the Creator 5: the GD32H737's ROM loader on
+//!   its USART, FlashForge's boot stage in the three Nations boards): what it takes is kept and
+//!   run from then on, as "writable"'s.
 //! - "options": machine options naming a file in the printer's directory.
 //! - "usb": {"stick": {"bus"}} - the host controller's bus a user's USB stick is plugged into
 //!   (`usb`: the printer's socket for one); "option": the machine option that makes the
@@ -342,6 +346,10 @@ impl Board {
 
     pub fn chips_dfu(&self) -> bool {
         self.v["chips"]["dfu"] == true
+    }
+
+    pub fn chips_loader(&self) -> bool {
+        self.v["chips"]["loader"] == true
     }
 
     pub fn chips_line_rate(&self) -> bool {

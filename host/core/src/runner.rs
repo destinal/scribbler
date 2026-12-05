@@ -608,8 +608,9 @@ pub fn chip_flash(board: &Board, dir: &Path, c: &Chip) -> Option<ChipFlash> {
     if c.stand_in_as.is_some() {
         return None;
     }
-    if board.chips_dfu() && !board.chips_writable() {
-        // a chip re-flashed through its ROM's USB loader (the U1's: usb_chip_link.c's DFU, played on the board's side)
+    if (board.chips_dfu() || board.chips_loader()) && !board.chips_writable() {
+        // a chip re-flashed through its ROM's USB loader (the U1's: usb_chip_link.c's DFU, played on the board's side),
+        // or through a loader played in its own emulator (the Creator 5's: gd32h737.c, n32g4xx.c)
         let flash = dir.join(CHIP_FLASH);
         std::fs::create_dir_all(&flash).ok()?;
         let file = flash.join(format!("{}.bin", c.name));
@@ -1070,7 +1071,8 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     // Nothing of this printer runs (see `run`): only then may the files its emulators share be
     // made anew. An emulator keeps the clock file it opened; a new one under it and the two
     // would no longer slow down together.
-    for f in ["world", "clock", "motion.log", crate::cfs::LINK, crate::adblink::STATE_FILE, STOPPING] {
+    // ("world.lines": a chip's reset and boot pin as the board drives them, scribbler_chip_lines.h)
+    for f in ["world", "world.lines", "clock", "motion.log", crate::cfs::LINK, crate::adblink::STATE_FILE, STOPPING] {
         let _ = std::fs::remove_file(run.join(f));
     }
     // ... and the last run's sounds
@@ -1486,6 +1488,14 @@ mod tests {
         let chips = [chip(0, "eboard", 5), chip(1, "mcu", 2), chip(2, "eheaterboard", 4), chip(3, "levelboard", 7)];
         assert!(line(&chip_args(&c5, &Value::Null, &chips[1], Path::new("/m/fw/mainBoardGD.hex"), &mut ends))
                 .contains("-M printer-boards,desc=printer.json,chip=1,world=world -kernel /m/fw/mainBoardGD.hex "));
+        // its chips' loaders (the GD32's ROM loader, FlashForge's boot stage, played in the chips' emulators): what
+        // they take is kept in chip-flash and run from then on
+        let d = std::env::temp_dir().join(format!("scribbler-c5-loader-{}", std::process::id()));
+        let flash = chip_flash(&c5, &d, &chips[1]).expect("a Creator 5's chip keeps a program its loader takes");
+        assert_eq!(flash.file, d.join(CHIP_FLASH).join("mcu.bin"));
+        assert!(line(&chip_args_with(&c5, &Value::Null, &chips[1], &flash.file, &mut ends, Some(&flash)))
+                .contains(&format!("chip=1,world=world,boot-flash={} -kernel {} ", flash.file.display(), flash.file.display())));
+        let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "ethernet", "adb": true});
         let (machine, args) = board_args(&c5, &BoardStart { name: "C5", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
                                                             net_port: Some(8405), net_more: &[], adb_port: Some(5560), chips: &chips, unwired: &[] }, &mut ends);

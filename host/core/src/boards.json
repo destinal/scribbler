@@ -105,6 +105,6 @@
   "usb": {"hub": "usb2", "stick": {"bus": "usb-bus.0"}, "composite": ["camera", "storage"]},
   "shell": null,
   "adb": {"network": true, "guest_port": 5555, "arch": "mips"},
-  "chips": {}
+  "chips": {"loader": true}
  }
 }
