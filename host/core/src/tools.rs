@@ -943,6 +943,8 @@ struct StartLook {
     /// the printer is doing something or cannot be asked: Klipper running commands or not ready,
     /// a heater with a target, Creality's service with a job that is not idle
     active: bool,
+    /// Klipper in shutdown or error, or the printer off: states it does not leave by itself
+    failed: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -951,6 +953,9 @@ enum StartStep {
     Wait,
     /// nothing came of the start: it may be sent anew
     Again,
+    /// Klipper has been in shutdown or error (or the printer off) for the whole grace time: no
+    /// print will begin; the wait for the print's end says why
+    Failed,
 }
 
 /// Watches a sent start: `Again` only once the printer has done nothing for `quiet` seconds on
@@ -962,11 +967,15 @@ enum StartStep {
 struct StartWatch {
     quiet_since: f64,
     acknowledged: bool,
+    /// since when Klipper has been failed, and how long that must last to count (it restarts
+    /// itself now and then), in seconds
+    failing_since: Option<f64>,
+    grace: f64,
 }
 
 impl StartWatch {
     fn new(now: f64, acknowledged: bool) -> Self {
-        Self { quiet_since: now, acknowledged }
+        Self { quiet_since: now, acknowledged, failing_since: None, grace: Waiting::default().grace.as_secs_f64() }
     }
 
     /// `now` and `quiet` in seconds.
@@ -975,6 +984,13 @@ impl StartWatch {
         if look.begun {
             return StartStep::Begun;
         }
+        if look.failed {
+            // (before all else: a job the service acknowledged does not begin either on a Klipper in shutdown)
+            let since = *self.failing_since.get_or_insert(now);
+            self.quiet_since = now;
+            return if now - since >= self.grace { StartStep::Failed } else { StartStep::Wait };
+        }
+        self.failing_since = None;
         if look.active || self.acknowledged {
             self.quiet_since = now;
             return StartStep::Wait;
@@ -1082,7 +1098,7 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
         let klipper = |s: &Seen| {
             let changed = s.print != before.print || s.file != before.file || s.total_duration != before.total_duration;
             let begun = s.print_in(&["printing", "paused"]) || (changed && s.print_in(&ENDED));
-            (begun, s.busy || s.klippy.as_deref() != Some("ready"))
+            (begun, s.busy || s.klippy.as_deref() != Some("ready"), !s.running || s.klippy_failed().is_some())
         };
         match moonraker(&m).filter(|_| before.via == "moonraker") {
             Some(mk) => {
@@ -1092,13 +1108,14 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
                 // whose motors are still being set up after its start): the print stays at
                 // standby with Klipper idle. Then it is started again, a few times
                 let mut watch = StartWatch::new(now(), false);
+                watch.grace = grace.as_secs_f64();
                 let mut tries = 1;
                 while began.elapsed() < timeout {
                     let s = look(&m);
-                    let (begun, active) = klipper(&s);
+                    let (begun, active, failed) = klipper(&s);
                     let slow = slow_now(&m);
-                    match watch.step(now(), StartLook { begun, acknowledged: false, active }, START_WAIT.as_secs_f64() / 2.0 * slow) {
-                        StartStep::Begun => break,
+                    match watch.step(now(), StartLook { begun, acknowledged: false, active, failed }, START_WAIT.as_secs_f64() / 2.0 * slow) {
+                        StartStep::Begun | StartStep::Failed => break,
                         StartStep::Wait => std::thread::sleep(Duration::from_secs(2)),
                         StartStep::Again if tries >= START_TRIES => bail!("Klipper did not begin the print: started {tries} times, it stayed idle at standby each time"),
                         StartStep::Again => {
@@ -1120,14 +1137,15 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
                 // printer the service began the print later than a fixed minute
                 let stored = sent["name"].as_str().unwrap_or(&name).rsplit('/').next().unwrap_or(&name).to_string();
                 let mut watch = StartWatch::new(now(), sent["ack"]["acknowledged"] == true);
+                watch.grace = grace.as_secs_f64();
                 while began.elapsed() < timeout {
                     let s = look(&m);
-                    let (begun, busy) = klipper(&s);
+                    let (begun, busy, failed) = klipper(&s);
                     let (running, at_work) = creality_job(&m).unwrap_or((false, true));
                     let slow = slow_now(&m);
                     let quiet = START_WAIT.as_secs_f64() * slow;
-                    match watch.step(now(), StartLook { begun, acknowledged: running, active: busy || at_work }, quiet) {
-                        StartStep::Begun => break,
+                    match watch.step(now(), StartLook { begun, acknowledged: running, active: busy || at_work, failed }, quiet) {
+                        StartStep::Begun | StartStep::Failed => break,
                         StartStep::Wait => std::thread::sleep(Duration::from_secs(2)),
                         StartStep::Again => {
                             say(&format!("Creality's service has done nothing with the job for {quiet:.0} s (no job, no heating, Klipper idle): SDCARD_PRINT_FILE FILENAME=\"{stored}\""));
@@ -1300,6 +1318,26 @@ mod tests {
         let mut w = StartWatch::new(0.0, false);
         assert_eq!(w.step(5.0, StartLook { acknowledged: true, ..quiet }, 60.0), StartStep::Wait);
         assert_eq!(w.step(10_000.0, quiet, 60.0), StartStep::Wait);
+        // Klipper in shutdown (or the printer off): no waiting on and on - not for an idle
+        // printer, not for a job the service acknowledged; a restart Klipper comes back from
+        // within the grace time is waited out, and the quiet time starts over after it
+        let failed = StartLook { failed: true, active: true, ..quiet };
+        for acknowledged in [false, true] {
+            let mut w = StartWatch::new(0.0, acknowledged);
+            w.grace = 30.0;
+            assert_eq!(w.step(10.0, failed, 60.0), StartStep::Wait);
+            assert_eq!(w.step(39.0, failed, 60.0), StartStep::Wait);
+            assert_eq!(w.step(40.0, failed, 60.0), StartStep::Failed);
+        }
+        let mut w = StartWatch::new(0.0, false);
+        w.grace = 30.0;
+        assert_eq!(w.step(50.0, failed, 60.0), StartStep::Wait);
+        assert_eq!(w.step(70.0, quiet, 60.0), StartStep::Wait);
+        assert_eq!(w.step(100.0, failed, 60.0), StartStep::Wait);
+        assert_eq!(w.step(129.0, failed, 60.0), StartStep::Wait);
+        assert_eq!(w.step(131.0, quiet, 60.0), StartStep::Wait);
+        assert_eq!(w.step(188.0, quiet, 60.0), StartStep::Wait);
+        assert_eq!(w.step(189.0, quiet, 60.0), StartStep::Again);
         // sent anew (Moonraker's way): the next one a whole quiet time later
         let mut w = StartWatch::new(0.0, false);
         assert_eq!(w.step(30.0, quiet, 30.0), StartStep::Again);
