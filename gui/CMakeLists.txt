@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(scribbler-gui VERSION 0.1.9 LANGUAGES CXX)
+project(scribbler-gui VERSION 0.1.10 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTORCC ON)
@@ -44,6 +44,11 @@ endif()
 qt_add_executable(scribbler-gui WIN32 MACOSX_BUNDLE ${SOURCES})
 add_dependencies(scribbler-gui nvm_ffi_build)
 target_compile_definitions(scribbler-gui PRIVATE SCRIBBLER_VERSION="${PROJECT_VERSION}")
+# the packages are built with other compilers than a developer's (MSVC on Windows, an older GCC on Linux), as C++17:
+# what only C++20 allows is an error here too, not first in the release build
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(scribbler-gui PRIVATE -Wpedantic -Werror=c++20-extensions)
+endif()
 target_include_directories(scribbler-gui PRIVATE ${NVM_HOST}/ffi/include)
 target_link_libraries(scribbler-gui PRIVATE Qt6::Widgets Qt6::Concurrent Qt6::OpenGLWidgets ${NVM_FFI_LIB})
 if(TARGET Qt6::Multimedia)

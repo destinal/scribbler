@@ -2522,7 +2522,7 @@ private:
         buttons->button(QDialogButtonBox::Ok)->setText(tr("Add"));
         l->addWidget(buttons);
         auto values = std::make_shared<QHash<QString, std::function<QString()>>>();
-        auto follow = [=, this] {
+        auto follow = [=] {
             const QJsonObject t = typeOf(type->currentData().toString());
             about->setText(t["about"].toString());
             fillPlaces(where, t, QString());
@@ -2665,7 +2665,7 @@ private:
                 if (!m.hasMatch())
                     continue;
                 QDateTime t = QDateTime::fromString(m.captured(2) + ' ' + m.captured(3), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-                t.setTimeZone(QTimeZone::UTC);
+                t.setTimeZone(QTimeZone::utc());
                 QString what = m.captured(4);
                 what.replace(QStringLiteral("changed: "), QString());
                 auto *it = new QTreeWidgetItem({QLocale().toString(t.toLocalTime(), QLocale::ShortFormat), m.captured(5).isEmpty() ? what : tr("%1   (the file now)").arg(what)});
