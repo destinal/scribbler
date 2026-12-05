@@ -105,8 +105,11 @@ its label, names the files in its description, and is listed under "Tweaks on" w
 | `camera_conf` | Creator 5 (Pro) | `/usr/prog/mjpg-streamer` made (empty) and `streamer: ustreamer` in `/usr/data/opencreator/klipper/config/camera.conf`. Before each start, where the eMMC has no FlashForge mjpg_streamer. |
 
 A Creator 5 made before the last two were settings keeps them on (it is recorded in its settings
-at its next start, so it shows) until they are switched off. Developer access (`adb=on`, chosen
-when a printer is made) puts nocry-adbd on the printer; on a Creator 5 that includes one line in
+at its next start, so it shows) until they are switched off. adb is the one change to the disk that is on by default: every new printer gets it unless made
+with `adb=off`, it can only be chosen when the printer is made, and it is listed under "Tweaks
+on". It puts nocry-adbd and what starts it at boot on the printer's disk (`/usr/bin/nocry-adbd`
+with an init script of its own on Creality's printers and the U1 - there also Snapmaker's debug
+switch `/oem/.debug` -, `/usr/local/sbin/nocry-adbd` with a unit on the SV08); on a Creator 5 that includes one line in
 its early hook `/usr/prog/module/driver.sh`, put back before a start where an installer rewrote
 the file.
 

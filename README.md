@@ -180,9 +180,13 @@ the window is closed.
   port when its tab is first opened and keeps it until it is closed, and whoever comes second
   is told who has it. Printers started before this was there get it at their next start.
   A printer made with **developer access** - the "Developer access (adb and a root shell)"
-  box of the New printer dialog (off unless ticked; the launcher's Preferences keep the last
-  choice), or `create NAME MODEL adb=on shell=on` - has our adb service and that Shell. It
-  can only be chosen when the printer is made. The box is greyed, with the reason, for a
+  box of the New printer dialog (ticked unless switched off; the launcher's Preferences keep
+  the last choice), or `create NAME MODEL shell=on` - has our adb service and that Shell. adb
+  is on for every new printer unless it is made with `adb=off`: scribbler's small adb service
+  (nocry-adbd) and what starts it at boot are installed on the printer's disk, and the status
+  lists it under "Tweaks on" as a change to the disk. It
+  can only be chosen when the printer is made (`set ID adb=...` is refused); a printer made
+  with `adb=off` has nothing of ours on its disk. The box is greyed, with the reason, for a
   model that cannot have it, and says what it changes besides: on the Snapmaker U1 it turns
   on Snapmaker's debug mode (an IP address and a status line on the screen, and changes to
   the system persist); on the Wi-Fi printers adb comes over the serial line at once, and
