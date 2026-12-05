@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "accel/adxl345",
+  "rev": 1,
   "kind": "accel",
   "name": "Analog Devices ADXL345",
   "machine_kinds": ["accelerometer"],
@@ -23,5 +24,16 @@
     "map": "which chip axis is the printer's x, y, z"
   },
   "interface": "spi",
-  "sources": ["ADXL345 datasheet", "host/core/src/cfg.rs [adxl345]", "qemu/hw/arm/printer_boards.c ADXL345"]
+  "sources": ["ADXL345 datasheet", "host/core/src/cfg.rs [adxl345]", "qemu/hw/arm/printer_boards.c ADXL345"],
+  "netlist": {
+    "plugs": "spi-soft",
+    "signals": ["cs", "clk", "mosi", "miso"],
+    "rule": "accel",
+    "params": {
+      "axes_map": {
+        "default": "x,y,z",
+        "about": "how the chip sits on its board: which of the chip's axes (x, y, z, with - for the other way) is the printer's X, its Y, its Z - written as Klipper's axes_map"
+      }
+    }
+  }
 }

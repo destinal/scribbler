@@ -301,3 +301,26 @@ and in `status` (`hardware_file.config_check`).
   The host board cannot be (an error with its line). With every chip disabled the printer's
   own computer runs alone (`"controllers": "absent"`) and Klipper says it cannot reach its chip.
   Enabling again takes the flag out, so the file is what it was.
+
+### Since phase 5: the K1C, the second template (`printers/creality/k1c.json`)
+
+What the K1 family's boards and the bridge gained for it (each a rule of `bridge.rs`, gated by
+`desc-k1c.json` and `full-k1c-stock.json` byte for byte):
+
+- **Several chip boards**: `k1-mainboard` (mcu), `k1-nozzle-board` (nozzle), `k1-bed-board` (bed),
+  each with its `HOST` connector joined to a UART connector of the host board `k1-x2000`. The
+  connectors are the K1C's; where a sibling differs it is said on the connector (`note`).
+- **A line between two chips is a net** of two connectors of type `"line"`
+  (`{"join": ["main.PROBE_SYNC", "bed.PROBE_SYNC"]}`): the description's `"wire"`. One today.
+- **A joint the frame stops**: `"hard_stops": true`, its `"range"` where the frame is - an X or Y
+  joint like that with no end switch is the description's `"travel"` and `"sensorless"`.
+- **A thermistor that senses no heater**: the chamber's with `"mount": {"body": "chamber"}`, else
+  one of `"thermistors"` (it feels the room), named by the last word of its `"cfg"`.
+- **Load cells under the bed**: `"mount": {"body": "bed", "at": [x, y, 0]}` gives each its place.
+- **`fan/fan-tach`** on a connector of type `"fan-tach"` (gate, tach): a `"fans"` entry.
+  **`accel/adxl345`** on one of type `"spi-soft"` (cs, clk, mosi, miso), its parameter `axes_map`
+  in Klipper's wording. **`driver/tmc2209`** on board, with `uart_tx` where the UART has two pins.
+- **The "guesses"** follow the machine: frame stops, the file's `"notes"`, gauges, fans' signals.
+- **The config check's table** (`lint-klipper.json`) gained `multi_pin`, `temperature_sensor`,
+  `adxl345` (with `axes_map`), Creality's `fan_feedback` and all of `prtouch_v2` (four gauges, the
+  line's two ends), the check `sensorless`, and `"not_compared"` (printed by `hw ID lint --all`).

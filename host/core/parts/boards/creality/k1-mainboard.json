@@ -1,12 +1,16 @@
 {
   "schema": "board",
   "id": "creality/k1-mainboard",
+  "rev": 1,
   "name": "K1 family mainboard chip (CR4CU220812S12 board)",
   "about": "The K1 family's motion chip on the mainboard with the X2000E: drivers on UART, bed heater, fans.",
   "chips": [
     {
       "id": "mcu",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "mcu0_"
+      }
     }
   ],
   "fits": [
@@ -35,7 +39,133 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PC2",
+        "dir": "mcu.PB9",
+        "en": "mcu.PC3",
+        "uart": "mcu.PA9",
+        "diag": "mcu.PB12"
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB7",
+        "en": "mcu.PC3",
+        "uart": "mcu.PA10",
+        "diag": "mcu.PB13"
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB6",
+        "dir": "mcu.PB5",
+        "en": "mcu.PC3",
+        "uart": "mcu.PA11",
+        "diag": "mcu.PB14"
+      }
+    }
+  },
+  "shared": {
+    "mcu.PC3": "one enable line for the three drivers"
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB10"
+      },
+      "volts": 24,
+      "note": "the K1's, K1C's and K1 SE's; the K1 Max's configuration switches its bed by PC8 (a part on the raw pin main.mcu.PC8 until that board has a definition of its own)",
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH_CHAMBER": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC5"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC15"
+      },
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "mcu.PB2",
+        "tach": "mcu.PC6"
+      },
+      "volts": 24,
+      "note": "Creality's printer_params.cfg calls its speed signal the \"backplane fan\"'s; switched together with the hot end's fan ([multi_pin heater_fans])",
+      "label": "functional"
+    },
+    "FAN_CHAMBER": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC0"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_AUX": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB1"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "PROBE_SYNC": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PC10"
+      },
+      "note": "one end of the line to the bed board that Creality's prtouch tests and times its probing by ([prtouch_v2] step_swap_pin)",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {
+    "mcu.PB0": "the case light ([output_pin LED])"
+  },
   "pins": {
     "PA9": {
       "uses": [
@@ -147,6 +277,7 @@
     "pins and what is on them: Creality's printer.cfg K1_MAX_CR4CU220812S12, K1 firmware 1.3.3.5",
     "pins and what is on them: Creality's printer.cfg k1max-x2000-cfs-c (golden printer k1max-cfsc-stock)",
     "pins and what is on them: Creality's printer.cfg of the K1 SE (golden printer k1-se-stock)",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "connectors: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's (Creality's printer.cfg K1C_CR4CU220812S12, K1 firmware 1.3.3.5); which fan is which: that file's section names and printer_params.cfg's comments; the pins of the line to the SoC are not known"
   ]
 }

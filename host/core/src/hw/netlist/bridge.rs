@@ -8,7 +8,8 @@
 //!   already) - the rules below insert in any order and `ordered` sorts by it;
 //! - **the order inside the arrays**: axes X, Y, Z, E by the kinematics' motors; drivers in the
 //!   axes' order; everything else in the file's order of parts; chips in the file's order of
-//!   boards;
+//!   boards; the "guesses" in the order cfg.rs says them (where the frame stops X and Y, the
+//!   machine's notes, the gauges under the bed, each fan's speed signal);
 //! - **the arithmetic and the number forms**: steps per mm as (steps a turn x microsteps) / mm a
 //!   turn in that order of operations; lengths as floating point ("stop_at": -12.0) except the
 //!   places where cfg.rs writes a whole number (an axis without a switch: "stop_at": 0; "travel"
@@ -77,6 +78,29 @@ fn imposed(part: &Part, name: &str, key: &str, cfg: Option<&Config>) -> (f64, St
     }
 }
 
+/// An accelerometer's "axes_map" (Klipper's: which of the chip's axes is the printer's x, y, z) the way the
+/// simulator wants it: for each of the chip's axes, which of the printer's it is (1, 2, 3; negative: the other way).
+fn axes_map(text: &str) -> Option<[i64; 3]> {
+    let mut map = [0i64; 3];
+    let words: Vec<&str> = text.split(',').map(str::trim).collect();
+    if words.len() != 3 {
+        return None;
+    }
+    for (printer_axis, w) in words.iter().enumerate() {
+        let chip_axis = match w.trim_start_matches('-') {
+            "x" => 0,
+            "y" => 1,
+            "z" => 2,
+            _ => return None,
+        };
+        if map[chip_axis] != 0 {
+            return None;
+        }
+        map[chip_axis] = if w.starts_with('-') { -(printer_axis as i64 + 1) } else { printer_axis as i64 + 1 };
+    }
+    Some(map)
+}
+
 /// Lowers a machine. `fw`: the folder with the chips' firmware files (None: no "firmware" in
 /// the chips' entries, as cfg.rs without one). `cfg`: the firmware's configuration as it is now,
 /// read ONLY for the values the firmware imposes on hardware (hw-netlist-design.md 5.5).
@@ -119,6 +143,11 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
     // ---- the axes X, Y, Z, E and their drivers
     let mut axes = Vec::new();
     let mut drivers: Vec<Value> = Vec::new();
+    // where the frame stops X and Y: for a joint that says "hard_stops" and has no end switch (its axis homes by
+    // running against the frame: "sensorless") - cfg.rs's "travel", and its guess
+    let mut travel = vec![json!([0, 0]), json!([0, 0])];
+    let mut sensorless = false;
+    let mut frame_guesses = Vec::new();
     for (i, axis) in ["x", "y", "z", "e"].iter().enumerate() {
         let motor = mech["kinematics"]["motors"][*axis].as_str().and_then(|id| m.part(id));
         let joint = &mech["joints"][*axis];
@@ -145,6 +174,11 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
             Some((s, pin)) => (json!(pin.text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high"),
             None => (Value::Null, json!(0), false),
         };
+        if let (true, None, true, Some(lo), Some(hi)) = (i < 2, switch, joint["hard_stops"] == true, joint["range"][0].as_f64(), joint["range"][1].as_f64()) {
+            sensorless = true;
+            travel[i] = json!([lo, hi]);
+            frame_guesses.push(format!("where the frame stops {}: [{lo}, {hi}]", p.cfg));
+        }
         let mut driver = -1i64;
         if let (Some(dr), Some(uart)) = (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart")) {
             driver = drivers.len() as i64;
@@ -164,9 +198,8 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
     }
     d.insert("axes".into(), Value::Array(axes));
     d.insert("drivers".into(), Value::Array(drivers));
-    // (no joint of these machines runs against the frame to home: that rule comes with the first model that does)
-    d.insert("travel".into(), json!([[0, 0], [0, 0]]));
-    d.insert("sensorless".into(), json!(false));
+    d.insert("travel".into(), Value::Array(travel));
+    d.insert("sensorless".into(), json!(sensorless));
 
     // ---- the figures of the mechanics
     let size = &mech["bodies"]["bed"]["size"];
@@ -179,6 +212,9 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
 
     // ---- the parts, each by its rule, in the file's order
     let mut gauges = Vec::new();
+    let mut thermistors = Vec::new();
+    let mut fans = Vec::new();
+    let mut fan_guesses = Vec::new();
     let mut low = Map::new();
     let mut low_parts = 0;
     for p in &m.parts {
@@ -213,10 +249,23 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                     _ => out.report.push(format!("{} ({}): no thermistor senses it (\"senses\": \"{}\" on a thermistor): today's runtime needs both - left out", p.id, p.is, p.id)),
                 }
             }
+            "thermistor" if p.raw["senses"].is_null() => {
+                // a thermistor on no heater: the first one in the chamber (its "mount" says so) feels the enclosure's
+                // air, any other the room - by the name of its section, as cfg.rs has them
+                let adc = p.signals.get("signal").and_then(|pin| Some((pin.chip, crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin)?)));
+                match adc {
+                    Some((chip, channel)) if p.raw["mount"]["body"] == "chamber" && !d.contains_key("chamber") => {
+                        d.insert("chamber".into(), json!({"mcu": chip, "channel": channel}));
+                    }
+                    Some((chip, channel)) => thermistors.push(json!({"mcu": chip, "channel": channel, "name": p.cfg.split_whitespace().last().unwrap_or(&p.cfg)})),
+                    None => refused.push(format!("parts.{}: its pin has no analogue input", p.id)),
+                }
+            }
             "thermistor" => {
                 let heater = p.raw["senses"].as_str().and_then(|h| m.part(h));
                 if !heater.is_some_and(|h| h.rule == "hotend" || h.rule == "bed") {
-                    refused.push(format!("parts.{}: a thermistor that senses no heater - this version's bridge has no rule for it yet", p.id));
+                    refused.push(format!("parts.{}: a thermistor that senses \"{}\", which is not a heater fitted in this machine - this version's bridge has no rule for it (take \"senses\" out: it then feels the room, or the chamber with \"mount\": {{\"body\": \"chamber\"}})",
+                                         p.id, p.raw["senses"].as_str().unwrap_or("?")));
                 }
             }
             "touch" => match (p.signals.get("control"), p.signals.get("signal")) {
@@ -230,8 +279,10 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                     if gauges.is_empty() {
                         d.insert("gauge_per_mm".into(), par(&p.params, "counts_per_mm").clone());
                     }
-                    // (one gauge: under the nozzle; several at the bed's corners come with the model that has them)
-                    gauges.push(json!({"clock": ck.text(), "data": da.text(), "x": 0.0, "y": 0.0}));
+                    // where it carries the bed ("mount": {"body": "bed", "at": [x, y, z]}); one in the tool head: 0, 0
+                    let at = &p.raw["mount"]["at"];
+                    let (x, y) = if p.raw["mount"]["body"] == "bed" && at.is_array() { (f(&at[0]), f(&at[1])) } else { (0.0, 0.0) };
+                    gauges.push(json!({"clock": ck.text(), "data": da.text(), "x": x, "y": y}));
                 }
             }
             "filament-switch" => {
@@ -244,15 +295,44 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                     out.report.push(format!("{} ({}): a switch that is high with filament in it needs nothing held - not in the description", p.id, p.is));
                 }
             }
+            "fan" if p.signals.contains_key("tach") => {
+                // a fan with a speed signal: the firmware checks that it turns
+                if let (Some(gate), Some(tach)) = (p.signals.get("gate"), p.signals.get("tach")) {
+                    fan_guesses.push(format!("speed signal {} belongs to the fan switched by {}", tach.text(), gate.text()));
+                    fans.push(json!({"drive0": gate.text(), "drive1": Value::Null, "tach": tach.text(), "drive_low": p.connector["active"] == "low"}));
+                }
+            }
+            "accel" => {
+                let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+                match axes_map(par(&p.params, "axes_map").as_str().unwrap_or("")) {
+                    Some(map) if !d.contains_key("accel") => {
+                        d.insert("accel".into(), json!({"cs": pin("cs"), "clk": pin("clk"), "mosi": pin("mosi"), "miso": pin("miso"), "map": map}));
+                    }
+                    Some(_) => refused.push(format!("parts.{}: a second accelerometer on a chip's pins - today's runtime has one of this kind", p.id)),
+                    None => refused.push(format!("parts.{}.set.axes_map: {} is not three of x, y, z (each once, with - for the other way), such as \"x,-z,y\"", p.id, par(&p.params, "axes_map"))),
+                }
+            }
             "fan" => out.report.push(format!("{} ({}, [{}]): a fan without a speed signal - today's runtime carries only fans the firmware checks the speed of - left out", p.id, p.is, p.cfg)),
             other => refused.push(format!("parts.{}: this version's bridge has no rule for a {} (\"{other}\")", p.id, p.is)),
         }
     }
-    d.insert("thermistors".into(), json!([]));
+    let mut gauge_guess = Vec::new();
+    if gauges.len() > 1 {
+        gauge_guess.push(format!("{} gauges under the bed, at its corners in the order given; how stiff the bed is", gauges.len()));
+    }
+    // a line between two chips: the trace Creality's prtouch tests and times its probing by
+    match &m.wires[..] {
+        [] => {}
+        [w] => {
+            d.insert("wire".into(), json!({"0": w.a.text(), "1": w.b.text()}));
+        }
+        more => refused.push(format!("nets: {} lines between chips - today's runtime has one (the probe's)", more.len())),
+    }
+    d.insert("thermistors".into(), Value::Array(thermistors));
     d.insert("gauges".into(), Value::Array(gauges));
     d.insert("leds".into(), json!([]));
     d.insert("held_low".into(), Value::Object(low));
-    d.insert("fans".into(), json!([]));
+    d.insert("fans".into(), Value::Array(fans));
 
     // ---- the runtime's fixed tables
     for (key, most, what) in LIMITS {
@@ -269,6 +349,7 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
         return Err(refused);
     }
     out.description = ordered(d);
-    out.guesses = m.notes.clone();
+    // cfg.rs's order of saying them
+    out.guesses = frame_guesses.into_iter().chain(m.notes.iter().cloned()).chain(gauge_guess).chain(fan_guesses).collect();
     Ok(out)
 }

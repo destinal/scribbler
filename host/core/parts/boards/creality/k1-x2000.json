@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "creality/k1-x2000",
+  "rev": 1,
   "name": "K1 family mainboard SoC (Ingenic X2000E)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {
@@ -34,7 +35,30 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "UART7": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS7",
+      "label": "functional"
+    },
+    "UART1": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS1",
+      "label": "functional"
+    },
+    "UART9": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS9",
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["host/core/src/boards.json \"k1\"", "host/core/src/models.json pad/variant"]
+  "sources": [
+    "host/core/src/boards.json \"k1\"",
+    "host/core/src/models.json pad/variant",
+    "UART7, UART1, UART9: the K1 family's printer.cfg ([mcu] serial: /dev/ttyS7, [mcu nozzle_mcu] /dev/ttyS1, [mcu leveling_mcu] /dev/ttyS9)"
+  ]
 }

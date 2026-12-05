@@ -245,6 +245,17 @@ pub struct Machine {
     pub disabled: IndexMap<String, Value>,
     /// the boards and chips the file keeps but says are not fitted, each with what went with it
     pub off: Vec<Off>,
+    /// plain lines between two chips (a net that joins two "line" connectors), each with its two ends as written
+    pub wires: Vec<Wire>,
+}
+
+/// A line between two chips' pins: a net of the file that joins two connectors of type "line".
+#[derive(Debug, Clone, PartialEq)]
+pub struct Wire {
+    pub a: Pin,
+    pub b: Pin,
+    /// its ends as the file writes them ("main.PROBE_SYNC", "bed.PROBE_SYNC")
+    pub ends: [String; 2],
 }
 
 /// A board or a chip with `"enabled": false`: it stays in the file with everything plugged into
@@ -329,6 +340,7 @@ struct Reading<'a> {
     boards: IndexMap<String, (String, &'a Value)>,
     chips: Vec<Chip>,
     uses: Vec<String>,
+    wires: Vec<Wire>,
 }
 
 impl<'a> Reading<'a> {
@@ -433,6 +445,13 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             pin.chip -= gone.iter().filter(|g| **g < pin.chip).count();
         }
     }
+    // (a line to a chip that is not built ends nowhere: it goes with the chip)
+    m.wires.retain(|w| !gone.contains(&w.a.chip) && !gone.contains(&w.b.chip));
+    for w in &mut m.wires {
+        for pin in [&mut w.a, &mut w.b] {
+            pin.chip -= gone.iter().filter(|g| **g < pin.chip).count();
+        }
+    }
     let mut i = 0;
     m.chips.retain(|_| {
         i += 1;
@@ -445,7 +464,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
 /// `read` for a file in which every board and chip is fitted.
 fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     let v = &doc.value;
-    let mut r = Reading { doc, issues: Vec::new(), boards: IndexMap::new(), chips: Vec::new(), uses: Vec::new() };
+    let mut r = Reading { doc, issues: Vec::new(), boards: IndexMap::new(), chips: Vec::new(), uses: Vec::new(), wires: Vec::new() };
     if !v.is_object() {
         r.error("", "the file is not an object ({ ... })".into());
         return (None, r.issues);
@@ -572,6 +591,15 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             found.push((board.to_string(), c));
         }
         if let [(ba, a), (bb, b)] = &found[..] {
+            if a["type"] == "line" && b["type"] == "line" {
+                // a plain line between two chips (the trace Creality's prtouch tests): its two pins
+                let pins: Vec<Option<Pin>> = [(ba, a), (bb, b)].iter().map(|(board, c)| c["signals"]["signal"].as_str().and_then(|t| r.board_pin(board, t))).collect();
+                match (&pins[0], &pins[1]) {
+                    (Some(pa), Some(pb)) => r.wires.push(Wire { a: pa.clone(), b: pb.clone(), ends: [ends[0].to_string(), ends[1].to_string()] }),
+                    _ => r.error(&path, "a board's definition gives one of these \"line\" connectors no pin of a chip of its own (\"signals\": {\"signal\": \"mcu.PC10\"})".into()),
+                }
+                continue;
+            }
             if a["type"] != b["type"] {
                 r.error(&path, format!("{} is a {} connector and {} a {}: they cannot be joined", ends[0], a["type"].as_str().unwrap_or("?"), ends[1], b["type"].as_str().unwrap_or("?")));
                 continue;
@@ -954,6 +982,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         notes: v["notes"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect(),
         uses: r.uses,
         off: Vec::new(),
+        wires: r.wires,
     };
     ((!failed).then_some(machine), r.issues)
 }
@@ -1192,6 +1221,10 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         }
         let pins: Vec<String> = p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect();
         out.push(format!("{line:78} [{}]", pins.join(", ")));
+    }
+    for w in &c.machine.wires {
+        out.push(format!("  line {} - {}{:>pad$}[{} {}, {} {}]", w.ends[0], w.ends[1], "", c.machine.chips[w.a.chip].id, w.a.pin, c.machine.chips[w.b.chip].id, w.b.pin,
+                         pad = 78usize.saturating_sub(10 + w.ends[0].len() + w.ends[1].len()).max(1)));
     }
     let locked: Vec<String> = defs.locked.iter().map(|(k, d)| format!("{k} rev {}", d["rev"].as_u64().unwrap_or(0))).collect();
     out.push(if locked.is_empty() { format!("lock: no {LOCK} (the next start writes it from the library as it is then)") } else { format!("lock ({LOCK}): {}", locked.join(", ")) });

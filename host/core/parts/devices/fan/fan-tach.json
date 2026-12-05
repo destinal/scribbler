@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "fan/fan-tach",
+  "rev": 1,
   "kind": "fan",
   "name": "Fan with a speed signal",
   "machine_kinds": ["fan"],
@@ -20,5 +21,11 @@
     "ppr": 2,
     "rpm": 4800
   },
-  "sources": ["qemu/hw/arm/printer_boards.c FAN_RPM", "host/core/src/cfg.rs [fan_feedback]"]
+  "sources": ["qemu/hw/arm/printer_boards.c FAN_RPM", "host/core/src/cfg.rs [fan_feedback]"],
+  "netlist": {
+    "plugs": "fan-tach",
+    "signals": ["gate", "tach"],
+    "rule": "fan",
+    "params": {}
+  }
 }

@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "driver/tmc2209",
+  "rev": 1,
   "kind": "driver",
   "name": "Trinamic TMC2209 (UART)",
   "machine_kinds": ["stepper-driver"],
@@ -24,5 +25,20 @@
     "TMC2209 datasheet (IOIN version 0x21)",
     "qemu/hw/arm/printer_boards.c the TMC UART model",
     "host/core/src/cfg.rs [tmc2209 NAME]"
-  ]
+  ],
+  "netlist": {
+    "rule": "driver",
+    "interface": "uart",
+    "params": {
+      "microsteps": {
+        "default": 16,
+        "set_by": "firmware",
+        "klipper": {
+          "section": "motor",
+          "key": "microsteps"
+        },
+        "about": "Klipper writes it into the driver at run time; taken from the firmware's configuration at each start until the runtime reads the driver's register (hw-netlist-design.md 5.5)"
+      }
+    }
+  }
 }

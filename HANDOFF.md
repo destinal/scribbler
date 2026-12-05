@@ -12278,3 +12278,70 @@ job that wrote it. Shots: the redesign's `shots/s3-*.png`.
   chamber, slow-down, one line a second) that the window reads when it opens, or - temperatures
   only, twenty minutes, Moonraker printers only - Moonraker's temperature store through a new
   `lan` action.
+
+## Hardware as a netlist, phase 5 (2026-12-05): the K1C, the second template
+
+- **What a user can do now.** `scribbler hw ID adopt` moves a stock K1C to its own format 3
+  `hardware.json` (template `creality/k1c`: four boards - the SoC, the mainboard's chip, the tool
+  head's, the one under the bed - 21 parts, one line between two chips), only when that gives its
+  printer.json byte for byte; `unadopt` takes it back. Everything of phases 2-4 then works on it:
+  `hw ID run`, `lint` / `ack` / `fix`, `set`, `plug`, `disable` (a part, a board, a chip), `undo`.
+  `scribbler create NAME k1c` makes a NEW K1C on its file with its chips simulated (phase 2's rule;
+  the K1C is in simchips' PROVEN). Recipes and goldens are untouched.
+- **Data** (host/core/parts): connectors, on-board TMC2209s and firmware prefixes on
+  `k1-mainboard`, `k1-nozzle-board`, `k1-bed-board`; three UART connectors on `k1-x2000`; netlist
+  blocks on `driver/tmc2209`, `fan/fan-tach`, `accel/adxl345`; `printers/creality/k1c.json`. Every
+  pin is from Creality's printer.cfg K1C_CR4CU220812S12 (K1 firmware 1.3.3.5) and its
+  printer_params.cfg; guesses (frame stops, gauge places, heater powers) are cfg.rs's own and said
+  in the template's `sources`. Not known and said so: the pins of the three lines to the SoC, what
+  the tool head's PB6 switches. The connectors are the K1C's: the K1 Max differs in two places
+  (bed heater on PC8; the gauges numbered the other way round), noted on the connectors.
+- **Bridge rules added** (bridge.rs): several chip boards; a net of two `"line"` connectors ->
+  `"wire"`; a joint with `"hard_stops": true` and no switch -> `"travel"`, `"sensorless"`; a
+  thermistor on no heater -> `"chamber"` (mounted on the body "chamber") or `"thermistors"`; load
+  cells placed by their mount; fans with a speed signal -> `"fans"`; the ADXL345 -> `"accel"`;
+  the "guesses" made in cfg.rs's order. `Machine.wires`; a disabled board takes its line with it.
+- **The config check** (lint.rs, lint-klipper.json): `multi_pin`, `temperature_sensor`, `adxl345`
+  with `axes_map`, Creality's `fan_feedback`, all of `prtouch_v2` (four gauges, both ends of the
+  line), `sensorless`; "chip: PIN" with a space read as one pin; `"not_compared"` printed by
+  `hw ID lint --all`. The K1C template against Creality's stock K1C configuration (printer.cfg and
+  3 included files): clean, 75 pins and figures agree, no note.
+- **The gate, and how it was compared.** Unit tests: bridge(template) equals
+  `testdata/hw/desc-k1c.json` and `full-k1c-stock.json` byte for byte. On a printer
+  (test-netlist5-k1c, made with the installed CLI from the golden k1c-stock, so Legacy):
+  `hw ID adopt --dry-run` writes printer.json the legacy way, as a start would, and compares the
+  bytes with the bridge's - identical with the chips emulated, all simulated, and mixed (mcu and bed
+  simulated, nozzle emulated), and mixed with fast heating on (3562 / 3614 bytes); the run mode is
+  not in printer.json, it goes into each chip's `"run"`. After the real adoption printer.json's
+  SHA-256 was the same after every start (emulated and simulated).
+- **SEEN** (test-netlist5-k1c, adopted, started with this job's private CLI and the INSTALLED
+  emulators, one view window; fast heating on, no other speed-up):
+  - chips emulated: Klipper ready (85 s), G28 (homed xyz, 60 s), BED_MESH_CALIBRATE
+    PROBE_COUNT=3,3 (a 3 x 3 mesh, 114 s).
+  - chips simulated (all three): Klipper ready, the three chips "configured". G28 simulated was
+    NOT run: the installed emulators have a known regression with the K1's gauges (main's word).
+  - `hw ID disable chamber_temp`: lint 2 DISABLED (both sections that read PC5, each with its
+    fix); the start says "config check: 2 disabled"; printer.json has no "chamber"; Klipper ready,
+    chamber_temp reads 17332.83 (a pin with nothing on it reads low) and the chamber fan runs at
+    full speed. Enabled again: the file byte for byte what it was, the sensor reads 23.98.
+  - `hw ID set stepper_x sense=1`: lint 1 WRONG ([stepper_x] dir_pin, with its fix); the start
+    says "config check: 1 problem"; after G28 X Klipper believes X 219 while the simulated head
+    stands at X 106.5, Y 9.3 (it ran along Y into the frame). `undo`: the file as adopted.
+  - `unadopt`: the format 1 file is hardware.json again, the settings as before, and printer.json
+    made the legacy way has the SHA-256 it had before the adoption. (unadopt's own comparison
+    line said "NOT what the hardware file gave": it compares with the printer.json of the last
+    start, which was the one with the motor reversed - true, and confusing.) A legacy START after
+    unadopt was not made.
+- **Unit-tested only:** each rule taken away or changed (`the_k1c_s_parts_drive_the_description`:
+  a gauge, a fan, the accelerometer, the line, a board disabled - chips renumbered), the lint's
+  K1C findings (`what_differs_on_a_k1c_is_named`), a new K1C made by `create` (not tried on a
+  printer). No K1C print was made from an adopted printer.
+- **Decisions of this job** (design: "Amendments from phase 5"): the wire as a net; `hard_stops`;
+  the chamber by its mount; `axes_map` in Klipper's wording; guesses made by the bridge; shared
+  K1 boards with the K1C's connectors.
+- **Found, not mine:** the phase 4 amendment block in `~/scribbler-work/src/hw-netlist-design.md`
+  has `\1` where its code words were (the .html has the text right).
+- **Next:** the K1, K1 SE and K1 Max on the same boards (K1: 72 mm a turn; K1 SE: no chamber
+  parts; K1 Max: bed on PC8, 300 mm, gauges in the other order) - each a template and a fixture
+  check, no new rule expected; then the CR-10 SE + Nebula Pad (boards cr10se-mainboard,
+  cr10se-toolhead exist; needs its fixture's keys checked against the rules above).

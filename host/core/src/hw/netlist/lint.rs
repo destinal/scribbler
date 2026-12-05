@@ -321,6 +321,10 @@ impl Report {
         for k in &self.stale {
             out.push(format!("note: \"{k}\" is acknowledged in the hardware file and no longer found (`scribbler hw {id} unack {}` takes it out)", arg(k)));
         }
+        if all {
+            let not: Vec<&str> = table()["not_compared"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+            out.push(format!("not compared: {}", not.join("; ")));
+        }
         if n > 0 {
             out.push(format!("known and meant? `scribbler hw {id} ack KEY` (or its number, or all) keeps it in the hardware file and it is not reported again. scribbler never changes printer.cfg."));
         }
@@ -369,6 +373,9 @@ struct PinRef {
 }
 
 fn pin_refs(value: &str) -> Vec<PinRef> {
+    // ("nozzle_mcu: PB8", as Creality's files write some: the chip and its pin are one word)
+    static COLON: OnceLock<regex::Regex> = OnceLock::new();
+    let value = COLON.get_or_init(|| regex::Regex::new(r":\s+").expect("a pattern")).replace_all(value, ":");
     value.split([',', ' ', '\t', '\n']).filter(|w| !w.is_empty()).map(|word| {
         let bare = word.trim_start_matches(['^', '~', '!']);
         let inverted = word[..word.len() - bare.len()].contains('!');
@@ -461,6 +468,8 @@ struct Check<'a> {
     ghost_on: HashMap<(usize, String), Vec<(usize, String)>>,
     /// pins a board says are wired to something the runtime does not model
     unmodelled: HashMap<(usize, String), String>,
+    /// the ends of the plain lines between chips (`Machine::wires`): a pin -> the line's other end
+    lines: HashMap<(usize, String), (usize, String)>,
     /// pins some section mentions
     mentioned: HashSet<(usize, String)>,
     out: Report,
@@ -566,6 +575,24 @@ impl Check<'_> {
         };
         let (rule, signal) = (spec["rule"].as_str().unwrap_or(""), spec["signal"].as_str().unwrap_or(""));
         let direction = spec["dir"].as_str().unwrap_or("");
+        if rule == "line" {
+            // one end of a line to another chip: is there such a net, and does it end where the section's other key says?
+            let other_key = spec["other"].as_str().unwrap_or("");
+            let partner = self.cfg.get(section, other_key).and_then(|v| pin_refs(&v.text).into_iter().next()).and_then(|o| Some(((*self.mcus.get(&o.chip)?)?, o.pin)));
+            match (self.lines.get(&at).cloned(), partner) {
+                (Some(far), Some(p)) if far != p => {
+                    self.find(Class::Wrong, tail, says, Some(val), format!("the firmware takes this line to end on {} of chip {} ([{section}] {other_key}); in the hardware file it ends on {} of chip {} (\"nets\"): the firmware's test of the line will fail",
+                                                                           p.1, self.chip_text(p.0), far.1, self.chip_text(far.0)), None);
+                }
+                (Some(_), _) => self.out.ok += 1,
+                (None, _) if self.unmodelled.contains_key(&at) => self.out.ok += 1,
+                (None, _) => {
+                    self.find(Class::Nothing, tail, says, Some(val), format!("expects a line from {} of chip {} to another chip; the hardware file has no such net (\"nets\": a join of two \"line\" connectors): the firmware's test of the line will fail",
+                                                                             r.pin, self.chip_text(chip)), None);
+                }
+            }
+            return;
+        }
         let mine: Vec<usize> = self.m.parts.iter().enumerate().filter(|(_, p)| p.cfg == owner && p.rule == rule).map(|(i, _)| i).collect();
         let fits: Vec<&(usize, String)> = here.iter().filter(|(i, s)| self.m.parts[*i].rule == rule && s == signal).collect();
         let right = fits.iter().find(|(i, _)| mine.contains(i)).or_else(|| fits.first().filter(|_| mine.is_empty())).map(|(i, _)| *i);
@@ -718,6 +745,31 @@ impl Check<'_> {
                 }
             }
         }
+        if let (true, Some(j), Some(val)) = (checks.contains(&"sensorless"), joint.as_ref().filter(|j| *j == "x" || *j == "y"), cfg.get(section, "endstop_pin")) {
+            // homing against the frame (endstop_pin: tmc2209_stepper_x:virtual_endstop): the joint must have a frame to meet
+            let stall = pin_refs(&val.text).iter().any(|r| r.chip.starts_with("tmc") && r.pin.contains("virtual_endstop"));
+            if stall && self.m.mechanics["joints"][j]["hard_stops"] != true {
+                let f = self.find(Class::Wrong, format!("{section}.endstop_pin={}", val.text.trim()), format!("[{section}] endstop_pin {}", val.text.trim()), Some(val),
+                                  format!("the firmware homes this axis by running it against the frame until its driver says \"stalled\"; the hardware file's {j} joint has no frame to meet (no \"hard_stops\": true with the range the frame allows): the homing will not end"), None);
+                f.fix = Some(Fix { say: format!("gives the {j} joint hard stops at the ends of its range"), edits: vec![(format!("mechanics.joints.{j}.hard_stops"), json!(true))] });
+            } else if stall {
+                self.out.ok += 1;
+            }
+        }
+        if let (true, Some(a)) = (checks.contains(&"axes_map"), part(self, "accel")) {
+            // how the accelerometer sits: Klipper's axes_map against the part's
+            let sec = &cfg.sections[section];
+            let at = cfg.get(section, "axes_map").cloned().unwrap_or(Val { text: "x,y,z".into(), file: sec.file.clone(), line: sec.line });
+            let plain = |t: &str| t.split(',').map(str::trim).collect::<Vec<_>>().join(",");
+            let (theirs, ours) = (plain(&at.text), plain(a.params.get("axes_map").and_then(Value::as_str).unwrap_or("x,y,z")));
+            if theirs == ours {
+                self.out.ok += 1;
+            } else {
+                let f = self.find(Class::Wrong, format!("{section}.axes_map={theirs}"), format!("[{section}] axes_map {theirs}"), Some(&at),
+                                  format!("the firmware takes the chip to sit as \"{theirs}\"; the hardware file's {} sits as \"{ours}\" (its axes_map): the firmware will take one axis's shaking for another's", a.id), Some((&a, false)));
+                f.fix = Some(Fix { say: format!("sets {}'s axes_map to {theirs}", a.id), edits: vec![(format!("parts.{}.set.axes_map", a.id), json!(theirs))] });
+            }
+        }
         if let (true, Some(p)) = (checks.contains(&"driver"), &motor) {
             let (kind, _) = kind_of(section);
             let expected: Vec<&str> = table()["drivers"][kind].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -746,12 +798,16 @@ fn is_host(cfg: &Cfg, section: &str) -> bool {
 
 /// The check: a machine (with the parts its file keeps disabled, `ghosts`) against a configuration.
 pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &Cfg, source: &str) -> Report {
-    let mut c = Check { m, doc, defs, cfg, ghosts, mcus: IndexMap::new(), on: HashMap::new(), ghost_on: HashMap::new(), unmodelled: HashMap::new(), mentioned: HashSet::new(),
+    let mut c = Check { m, doc, defs, cfg, ghosts, mcus: IndexMap::new(), on: HashMap::new(), ghost_on: HashMap::new(), unmodelled: HashMap::new(), lines: HashMap::new(), mentioned: HashSet::new(),
                         out: Report { source: source.to_string(), files: cfg.files.clone(), ..Report::default() } };
     for (i, p) in m.parts.iter().enumerate() {
         for (signal, pin) in &p.signals {
             c.on.entry((pin.chip, pin.pin.clone())).or_default().push((i, signal.clone()));
         }
+    }
+    for w in &m.wires {
+        c.lines.insert((w.a.chip, w.a.pin.clone()), (w.b.chip, w.b.pin.clone()));
+        c.lines.insert((w.b.chip, w.b.pin.clone()), (w.a.chip, w.a.pin.clone()));
     }
     for (i, p) in ghosts.iter().enumerate() {
         for (signal, pin) in p.signals.iter().filter(|(s, _)| *s != "en") {
@@ -850,6 +906,15 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
             let form = c.form(p, false);
             let f = c.find(Class::Unused, p.id.clone(), String::new(), None, format!("{} is fitted, and no section of the configuration mentions {}: the firmware does not know it", p.id, names.join(" or ")), Some((p, false)));
             f.part_form = Some(form);
+        }
+    }
+
+    // ... and lines between chips that no section mentions
+    for w in &m.wires {
+        if !c.mentioned.contains(&(w.a.chip, w.a.pin.clone())) && !c.mentioned.contains(&(w.b.chip, w.b.pin.clone())) {
+            let form = format!("line {} - {}", w.ends[0], w.ends[1]);
+            let what = format!("a line joins {} of chip {} and {} of chip {}, and no section of the configuration mentions either pin: the firmware does not know it", w.a.pin, m.chips[w.a.chip].id, w.b.pin, m.chips[w.b.chip].id);
+            c.find(Class::Unused, format!("line.{}.{}", m.chips[w.a.chip].id, w.a.pin), String::new(), None, what, None).part_form = Some(form);
         }
     }
 

@@ -1,5 +1,5 @@
 {
-  "about": "The config check's table (hw-netlist-design.md section 5): for each kind of printer.cfg section, what each pin key expects to find on its pin - a part of which rule (the part types' netlist.rule), on which of its signals - and which figures of the section are compared with the machine. One table for all part types, here and not in the types, because a printer's lock file pins its types whole: a table kept in them would be frozen in every printer. \"family\": mainline Klipper, or the firmware that adds the section. \"of\": \"rest\" - the section belongs to the part named by the rest of its name ([tmc2208 stepper_x] is stepper_x's). \"inverted\": the key's \"!\" must agree with a parameter of the part (\"param\") or with what its connector says (\"connector\"); \"else\" is the parameter's other value, for a fix. \"any\": the key may as well drive a part of another kind (an [output_pin] is whatever is on it).",
+  "about": "The config check's table (hw-netlist-design.md section 5): for each kind of printer.cfg section, what each pin key expects to find on its pin - a part of which rule (the part types' netlist.rule), on which of its signals - and which figures of the section are compared with the machine. One table for all part types, here and not in the types, because a printer's lock file pins its types whole: a table kept in them would be frozen in every printer. \"family\": mainline Klipper, or the firmware that adds the section. \"of\": \"rest\" - the section belongs to the part named by the rest of its name ([tmc2208 stepper_x] is stepper_x's). \"inverted\": the key's \"!\" must agree with a parameter of the part (\"param\") or with what its connector says (\"connector\"); \"else\" is the parameter's other value, for a fix. \"any\": the key may as well drive a part of another kind (an [output_pin] is whatever is on it). A key of \"rule\": \"line\" is one end of a plain line between two chips (a net of two \"line\" connectors); \"other\" names the section's key for its far end. \"checks\": \"sensorless\" - an X or Y axis homed against the frame needs a joint with hard stops; \"axes_map\" - how an accelerometer sits. \"not_compared\": what the check leaves alone although the section is in the table.",
   "quiet": ["gcode_macro", "delayed_gcode", "gcode_button_macro", "include", "board_pins", "duplicate_pin_override"],
   "sections": [
     {
@@ -16,7 +16,7 @@
                        "inverted": {"connector": "active", "is": "low", "means": "the heater would be on while the firmware has it off"}},
         "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in"}
       },
-      "checks": ["steps", "endstop", "range", "sensor_type"]
+      "checks": ["steps", "endstop", "range", "sensor_type", "sensorless"]
     },
     {
       "kind": ["heater_bed"],
@@ -60,7 +60,45 @@
       "family": "klipper",
       "keys": {
         "pin": {"rule": "fan", "signal": "gate", "dir": "out",
-                "inverted": {"connector": "active", "is": "low", "means": "the fan would run while the firmware has it off"}}
+                "inverted": {"connector": "active", "is": "low", "means": "the fan would run while the firmware has it off"}},
+        "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in"}
+      }
+    },
+    {
+      "kind": ["multi_pin"],
+      "family": "klipper",
+      "keys": {
+        "pins": {"rule": "fan", "signal": "gate", "dir": "out", "any": true}
+      }
+    },
+    {
+      "kind": ["temperature_sensor"],
+      "family": "klipper",
+      "keys": {
+        "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in"}
+      },
+      "checks": ["sensor_type"]
+    },
+    {
+      "kind": ["adxl345"],
+      "family": "klipper",
+      "keys": {
+        "cs_pin": {"rule": "accel", "signal": "cs", "dir": "out"},
+        "spi_software_sclk_pin": {"rule": "accel", "signal": "clk", "dir": "out"},
+        "spi_software_mosi_pin": {"rule": "accel", "signal": "mosi", "dir": "out"},
+        "spi_software_miso_pin": {"rule": "accel", "signal": "miso", "dir": "in"}
+      },
+      "checks": ["axes_map"]
+    },
+    {
+      "kind": ["fan_feedback"],
+      "family": "creality",
+      "keys": {
+        "fan0_pin": {"rule": "fan", "signal": "tach", "dir": "in"},
+        "fan1_pin": {"rule": "fan", "signal": "tach", "dir": "in"},
+        "fan2_pin": {"rule": "fan", "signal": "tach", "dir": "in"},
+        "fan3_pin": {"rule": "fan", "signal": "tach", "dir": "in"},
+        "fan4_pin": {"rule": "fan", "signal": "tach", "dir": "in"}
       }
     },
     {
@@ -76,7 +114,15 @@
       "family": "creality",
       "keys": {
         "pres0_clk_pins": {"rule": "gauge", "signal": "clock", "dir": "out"},
-        "pres0_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"}
+        "pres0_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"},
+        "pres1_clk_pins": {"rule": "gauge", "signal": "clock", "dir": "out"},
+        "pres1_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"},
+        "pres2_clk_pins": {"rule": "gauge", "signal": "clock", "dir": "out"},
+        "pres2_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"},
+        "pres3_clk_pins": {"rule": "gauge", "signal": "clock", "dir": "out"},
+        "pres3_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"},
+        "step_swap_pin": {"rule": "line", "signal": "end", "dir": "both", "other": "pres_swap_pin"},
+        "pres_swap_pin": {"rule": "line", "signal": "end", "dir": "both", "other": "step_swap_pin"}
       }
     }
   ],
@@ -99,6 +145,17 @@
     "touch": "a touch probe",
     "filament-switch": "a filament switch",
     "fan": "a fan",
-    "gauge": "a load cell"
-  }
+    "gauge": "a load cell",
+    "accel": "an accelerometer",
+    "line": "a line between two chips"
+  },
+  "not_compared": [
+    "pull-ups (\"^\") and baud rates",
+    "heater and PID figures, currents, speeds",
+    "microsteps (the firmware's to set: taken from the configuration at each start)",
+    "a Z axis homed by its driver's stall line ([stepper_z] endstop_pin: tmc2209_stepper_z:virtual_endstop, the K1 family: Z is found by the bed's gauges)",
+    "which gauge is where under the bed ([prtouch_v2] pres0..3 against each gauge's mount)",
+    "a fan's pulses a turn, and which fan the firmware checks a [fan_feedback] signal for",
+    "an accelerometer's kind and rate; one on the printer's own computer (cs_pin: rpi:None)"
+  ]
 }

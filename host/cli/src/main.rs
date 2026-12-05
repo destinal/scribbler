@@ -26,7 +26,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      most accurate, about a core of this computer per chip. simulated: our own translation
                                      of the firmware's code into scribbler's engine - fast, only as accurate as our
                                      translation. mixed: the Hardware dial's word, chips emulated. A model with a hardware
-                                     template (the Ender-3 V3 KE) is made on its own hardware.json and - unless run= says
+                                     template (the Ender-3 V3 KE, the K1C) is made on its own hardware.json and - unless run= says
                                      otherwise - with its chips SIMULATED (where that has been seen through a print); the
                                      printer's own computer is always emulated. Changed later with `hw ID run`. Other
                                      models: emulated unless run= or hardware= is given, as before.

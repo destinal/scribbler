@@ -102,4 +102,5 @@ const FILES: &[(&str, &str)] = &[
     ("devices/unit/creality-cfs.json", include_str!("../../parts/devices/unit/creality-cfs.json")),
     ("devices/unit/creality-feed-unit.json", include_str!("../../parts/devices/unit/creality-feed-unit.json")),
     ("printers/creality/ender3-v3-ke.json", include_str!("../../parts/printers/creality/ender3-v3-ke.json")),
+    ("printers/creality/k1c.json", include_str!("../../parts/printers/creality/k1c.json")),
 ];

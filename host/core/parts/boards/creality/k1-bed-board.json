@@ -1,12 +1,16 @@
 {
   "schema": "board",
   "id": "creality/k1-bed-board",
+  "rev": 1,
   "name": "K1 family bed board (load cells)",
   "about": "The K1 family's board under the bed: a GD32E230 reading the four strain gauges.",
   "chips": [
     {
       "id": "bed",
-      "family": "gd32e230"
+      "family": "gd32e230",
+      "firmware": {
+        "stock": "bed0_"
+      }
     }
   ],
   "fits": [
@@ -35,7 +39,54 @@
       "chip": "bed"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "STRAIN0": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA5",
+        "data": "bed.PA1"
+      },
+      "label": "functional"
+    },
+    "STRAIN1": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA2",
+        "data": "bed.PA0"
+      },
+      "label": "functional"
+    },
+    "STRAIN2": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA6",
+        "data": "bed.PA3"
+      },
+      "label": "functional"
+    },
+    "STRAIN3": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA7",
+        "data": "bed.PA4"
+      },
+      "label": "functional"
+    },
+    "PROBE_SYNC": {
+      "type": "line",
+      "signals": {
+        "signal": "bed.PB1"
+      },
+      "note": "the other end of the mainboard's PROBE_SYNC ([prtouch_v2] pres_swap_pin)",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA0": {
       "uses": ["gauges[1].data (k1, k1c, k1-se, k1max-cfsc)", "gauges[2].data (k1-max)"]
@@ -73,6 +124,7 @@
     "pins and what is on them: Creality's printer.cfg K1_MAX_CR4CU220812S12, K1 firmware 1.3.3.5",
     "pins and what is on them: Creality's printer.cfg k1max-x2000-cfs-c (golden printer k1max-cfsc-stock)",
     "pins and what is on them: Creality's printer.cfg of the K1 SE (golden printer k1-se-stock)",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "connectors: functional names of ours (hw-netlist-design.md 12.1), numbered as the K1C's [prtouch_v2] numbers its gauges (pres0..pres3; the K1 Max's configuration numbers the same four pairs the other way round); pins: Creality's printer.cfg K1C_CR4CU220812S12, K1 firmware 1.3.3.5"
   ]
 }

@@ -392,9 +392,195 @@ fn the_ke_template_against_a_real_configuration() {
         return;
     };
     let files: IndexMap<String, String> = crate::cfg::matching(&dir, "*.cfg").into_iter().map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read_to_string(&p).unwrap_or_default())).collect();
-    let (defs, text) = (Defs::library(), ke());
+    // (SCRIBBLER_LINT_TEMPLATE: another template than the KE's, such as creality/k1c)
+    let id = std::env::var("SCRIBBLER_LINT_TEMPLATE").unwrap_or_else(|_| KE.to_string());
+    let t = crate::hw::library::get("printers", &id).expect("the template");
+    let (defs, text) = (Defs::library(), adopt::text_of(&adopt::machine_from(&id, t, None), &[]));
     let doc = jsonc::parse(&text).unwrap();
     let (m, _) = read_text(&text, &defs).unwrap();
     let r = check(&m, &doc, &defs, &ghosts(&doc, &defs), &Cfg::read(&files), "a folder");
-    println!("{}", r.lines("the KE's template", "ID", true).join("\n"));
+    println!("{}", r.lines(&format!("the template {id}"), "ID", true).join("\n"));
+    println!("ok: {}, host pins: {}", r.ok, r.host);
+}
+
+// ---- phase 5: the K1C
+
+const K1C: &str = "creality/k1c";
+
+/// The stock K1C's hardware sections (pins, figures, polarities as Creality's K1C_CR4CU220812S12 has them, with
+/// its ways of writing: "nozzle_mcu: PB8", a multi_pin, two sections on one pin), written here: the maker's file
+/// is not in the repository.
+const K1C_CFG: &str = "\
+[include macros.cfg]
+[mcu]
+serial: /dev/ttyS7
+[mcu nozzle_mcu]
+serial: /dev/ttyS1
+[mcu leveling_mcu]
+serial: /dev/ttyS9
+[mcu rpi]
+serial: /tmp/klipper_host_mcu
+[temperature_sensor mcu_temp]
+sensor_type: temperature_mcu
+[temperature_sensor chamber_temp]
+sensor_type: EPCOS 100K B57560G104F
+sensor_pin: PC5
+[duplicate_pin_override]
+pins: PC0, PC5
+[temperature_fan chamber_fan]
+pin: PC0
+sensor_type: EPCOS 100K B57560G104F
+sensor_pin: PC5
+[stepper_x]
+step_pin: PC2
+dir_pin: !PB9
+enable_pin: !PC3
+microsteps: 32
+rotation_distance: 40
+endstop_pin: tmc2209_stepper_x:virtual_endstop
+position_endstop: 229
+position_min: -5
+position_max: 229
+[tmc2209 stepper_x]
+uart_pin:PA9
+diag_pin: ^PB12
+[stepper_y]
+step_pin: PB8
+dir_pin: !PB7
+enable_pin: !PC3
+microsteps: 32
+rotation_distance: 40
+endstop_pin: tmc2209_stepper_y:virtual_endstop
+position_endstop: -0.5
+position_min: -0.5
+position_max: 227
+[tmc2209 stepper_y]
+uart_pin:PA10
+diag_pin: ^PB13
+[stepper_z]
+step_pin: PB6
+dir_pin: !PB5
+enable_pin: !PC3
+microsteps: 16
+rotation_distance:8
+gear_ratio: 64:20
+endstop_pin: tmc2209_stepper_z:virtual_endstop# PA15   #probe:z_virtual_endstop
+position_endstop: 0
+position_max: 255
+position_min: -5
+[tmc2209 stepper_z]
+uart_pin: PA11
+diag_pin: ^PB14
+[extruder]
+step_pin: nozzle_mcu:PB1
+dir_pin: nozzle_mcu:PB0
+enable_pin: !nozzle_mcu:PB2
+microsteps: 16
+rotation_distance: 6.9
+heater_pin: nozzle_mcu:PB7
+sensor_type: EPCOS 100K B57560G104F
+sensor_pin: nozzle_mcu:PA0
+[tmc2209 extruder]
+uart_pin: nozzle_mcu:PB11
+tx_pin: nozzle_mcu:PB10
+[heater_bed]
+heater_pin: PB10
+sensor_type: EPCOS 100K B57560G104F
+sensor_pin: PC4
+[filament_switch_sensor filament_sensor]
+switch_pin: !PC15
+[filament_switch_sensor filament_sensor_2]
+switch_pin: !nozzle_mcu:PA10
+[multi_pin heater_fans]
+pins:nozzle_mcu:PB5,PB2
+[heater_fan hotend_fan]
+pin: multi_pin:heater_fans
+[static_digital_output my_fan_output_pins]
+pins: nozzle_mcu: PB6
+[output_pin fan0]
+pin: !nozzle_mcu: PB8
+[output_pin fan1]
+pin: PC0
+[output_pin fan2]
+pin: PB1
+[output_pin LED]
+pin:PB0
+[adxl345]
+cs_pin: nozzle_mcu:PA4
+axes_map: x,-z,y
+spi_software_sclk_pin: nozzle_mcu:PA5
+spi_software_mosi_pin: nozzle_mcu:PA7
+spi_software_miso_pin: nozzle_mcu:PA6
+[prtouch_v2]  # K1
+pres_cnt: 4
+pres0_clk_pins: leveling_mcu:PA5
+pres0_sdo_pins: leveling_mcu:PA1
+pres1_clk_pins: leveling_mcu:PA2
+pres1_sdo_pins: leveling_mcu:PA0
+pres2_clk_pins: leveling_mcu:PA6
+pres2_sdo_pins: leveling_mcu:PA3
+pres3_clk_pins: leveling_mcu:PA7
+pres3_sdo_pins: leveling_mcu:PA4
+step_swap_pin: PC10
+pres_swap_pin: leveling_mcu:PB1
+[fan_feedback]
+# fan0_pin: nozzle_mcu:PB3 # model fan
+fan0_pin: nozzle_mcu:PB4 # throat fan
+fan1_pin: PC6 # backplane fan
+[printer]
+kinematics: corexy
+";
+
+fn k1c() -> String {
+    let t = library::get("printers", K1C).expect("the K1C's template");
+    adopt::text_of(&adopt::machine_from(K1C, t, Some("K1C")), &[])
+}
+
+#[test]
+fn the_stock_k1c_checks_clean() {
+    let r = lint(&k1c(), K1C_CFG);
+    assert!(keys(&r).is_empty(), "{:#?}", r.lines("K1C", "k1c", true));
+    // the three chips' lines, every pin of the sections above (the case light's and the line held high: known to
+    // the boards, not modelled), the figures, both sensorless axes, the accelerometer's axes
+    assert_eq!((r.ok, r.host, r.count(Class::Note)), (75, 0, 0), "{:#?}", r.lines("K1C", "k1c", true));
+    assert!(r.lines("K1C", "k1c", true).last().unwrap().starts_with("not compared: pull-ups"));
+}
+
+#[test]
+fn what_differs_on_a_k1c_is_named() {
+    let hw = k1c();
+    // "nozzle_mcu: PB8" is the tool head's PB8, not the mainboard's
+    let r = lint(&hw, &K1C_CFG.replace("pin: !nozzle_mcu: PB8", "pin: nozzle_mcu: PB8"));
+    let f = one(&r);
+    assert_eq!((f.class, f.key.as_str()), (Class::Wrong, "wrong:output_pin/fan0.pin:nozzle.PB8:polarity"));
+    // a speed signal expected on another pin: the fan's own is named
+    let r = lint(&hw, &K1C_CFG.replace("fan1_pin: PC6", "fan1_pin: PC7"));
+    assert_eq!(keys(&r), ["nothing:fan_feedback.fan1_pin:mcu.PC7"]);
+    // the accelerometer turned in the configuration: one step takes it
+    let r = lint(&hw, &K1C_CFG.replace("axes_map: x,-z,y", "axes_map: x, y, z"));
+    let f = one(&r);
+    assert_eq!((f.class, f.key.as_str(), f.fix.as_ref().map(|x| x.edits.clone())), (Class::Wrong, "wrong:adxl345.axes_map=x,y,z", Some(vec![("parts.accel.set.axes_map".to_string(), json!("x,y,z"))])));
+    // a joint without a frame to meet, under a firmware that homes against it
+    let r = lint(&hw.replace("\"range\": [-5.5, 229.2], \"hard_stops\": true", "\"range\": [-5.5, 229.2]"), K1C_CFG);
+    let f = one(&r);
+    assert_eq!((f.class, f.key.as_str()), (Class::Wrong, "wrong:stepper_x.endstop_pin=tmc2209_stepper_x:virtual_endstop"));
+    assert_eq!(f.fix.as_ref().map(|x| x.edits.clone()), Some(vec![("mechanics.joints.x.hard_stops".to_string(), json!(true))]));
+    // the firmware allowed further than the frame
+    let r = lint(&hw, &K1C_CFG.replace("position_max: 229\n", "position_max: 235\n"));
+    assert_eq!(keys(&r), ["wrong:stepper_x.position_max=235"]);
+    // the line to the bed board: taken out of the file, or expected to end elsewhere
+    let r = lint(&hw.replace(", {\"join\": [\"main.PROBE_SYNC\", \"bed.PROBE_SYNC\"]}", ""), K1C_CFG);
+    assert_eq!(keys(&r), ["nothing:prtouch_v2.step_swap_pin:mcu.PC10", "nothing:prtouch_v2.pres_swap_pin:bed.PB1"]);
+    let r = lint(&hw, &K1C_CFG.replace("pres_swap_pin: leveling_mcu:PB1", "pres_swap_pin: leveling_mcu:PB0"));
+    assert_eq!(keys(&r), ["wrong:prtouch_v2.step_swap_pin:mcu.PC10", "nothing:prtouch_v2.pres_swap_pin:bed.PB0"]);
+    // the chamber's thermistor disabled: both sections that read it say so; a fan with a speed signal disabled: three
+    let line = |id: &str| hw.lines().find(|l| l.trim_start().starts_with(&format!("\"{id}\":"))).unwrap().to_string();
+    let off = |id: &str| hw.replace(&line(id), &line(id).replacen('{', "{\"enabled\": false, ", 1));
+    let r = lint(&off("chamber_temp"), K1C_CFG);
+    assert_eq!(keys(&r), ["disabled:temperature_sensor/chamber_temp.sensor_pin:mcu.PC5", "disabled:temperature_fan/chamber_fan.sensor_pin:mcu.PC5"]);
+    let r = lint(&off("board_fan"), K1C_CFG);
+    assert_eq!(keys(&r), ["disabled:multi_pin/heater_fans.pins:mcu.PB2", "disabled:fan_feedback.fan1_pin:mcu.PC6"]);
+    // the bed board disabled: its chip is what the configuration misses (the pins on it are not gone over one by one)
+    let r = lint(&hw.replace("\"bed\": {\"is\": \"creality/k1-bed-board\"", "\"bed\": {\"enabled\": false, \"is\": \"creality/k1-bed-board\""), K1C_CFG);
+    assert_eq!(keys(&r), ["disabled:mcu/leveling_mcu.serial=/dev/ttyS9", "nothing:prtouch_v2.step_swap_pin:mcu.PC10"]);
 }

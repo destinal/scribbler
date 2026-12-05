@@ -1,12 +1,16 @@
 {
   "schema": "board",
   "id": "creality/k1-nozzle-board",
+  "rev": 1,
   "name": "K1 family tool-head board",
   "about": "The K1 family's tool-head board: extruder driver, hot end, fans, ADXL345.",
   "chips": [
     {
       "id": "nozzle",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
     }
   ],
   "fits": [
@@ -35,7 +39,89 @@
       "chip": "nozzle"
     }
   ],
-  "connectors": {},
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "nozzle.PB1",
+        "dir": "nozzle.PB0",
+        "en": "nozzle.PB2",
+        "uart": "nozzle.PB11",
+        "uart_tx": "nozzle.PB10"
+      },
+      "note": "its UART on two pins (uart_pin PB11, tx_pin PB10); no DIAG line in the configuration"
+    }
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB7"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PA10"
+      },
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PB5",
+        "tach": "nozzle.PB4"
+      },
+      "volts": 24,
+      "note": "Creality's printer_params.cfg calls its speed signal the \"throat fan\"'s",
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "note": "the ADXL345 is soldered onto this board; a connector of ours so that it is a part like any other",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {
+    "nozzle.PB6": "a line the configuration holds high ([static_digital_output my_fan_output_pins]); what it switches is not known",
+    "nozzle.PB3": "the model fan's speed signal, commented out in Creality's printer_params.cfg (# fan0_pin: nozzle_mcu:PB3 # model fan)"
+  },
   "pins": {
     "PA0": {
       "uses": ["hotend thermistor/analogue in (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
@@ -103,6 +189,7 @@
     "pins and what is on them: Creality's printer.cfg K1_MAX_CR4CU220812S12, K1 firmware 1.3.3.5",
     "pins and what is on them: Creality's printer.cfg k1max-x2000-cfs-c (golden printer k1max-cfsc-stock)",
     "pins and what is on them: Creality's printer.cfg of the K1 SE (golden printer k1-se-stock)",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "connectors: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's (Creality's printer.cfg K1C_CR4CU220812S12, K1 firmware 1.3.3.5); the pins of the line to the SoC are not known"
   ]
 }
