@@ -37,8 +37,9 @@
  * says "nothing valid", query_power_loss_stepper_info no entries.  The main chip (AT32F403A)
  * measures the mains signal's duty instead: not modelled yet, its status says "unknown".
  *
- * The heads' accelerometers (config_sc7a20, config_lis2dw oid spi_oid) are taken as Klipper
- * configures them; their queries have no model (the emulated heads' sensors do not answer either).
+ * The heads' accelerometers (config_sc7a20 here; config_lis2dw oid spi_oid in klipper_sim_lis2dw.c.inc,
+ * whose firmware has that form) are taken as Klipper configures them; their queries have no
+ * model (the emulated heads' sensors do not answer either).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -553,7 +554,6 @@ static const KsCmd ks_snapmaker_cmds[] = {
     { "query_power_loss_flash_valid oid=%c", ks_sm_power_flash },
     { "query_power_loss_stepper_info oid=%c type=%u index=%u", ks_sm_power_stepper },
     { "config_sc7a20 oid=%c spi_oid=%c", ks_sm_config_accel },
-    { "config_lis2dw oid=%c spi_oid=%c", ks_sm_config_accel },
     { NULL }
 };
 

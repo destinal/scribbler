@@ -944,8 +944,14 @@ static void ks_query_lis2dw(KSim *k, const int64_t *a, const uint8_t *data, int 
 
 static void ks_query_lis2dw_status(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    KsObj *o = ks_obj(k, a[0], KO_LIS2DW);
+    KsObj *o;
 
+    if (a[0] >= 0 && a[0] < k->noid && k->oid[a[0]] && k->oid[a[0]]->kind == KO_LIS2DW_FIRST) {
+        /* the command has this form in Klipper's first firmware for the chip too (klipper_sim_lis2dw.c.inc): that kind's answer */
+        ks_query_lis2dw_status_first(k, a, data, dlen);
+        return;
+    }
+    o = ks_obj(k, a[0], KO_LIS2DW);
     if (o) {
         ks_lis_fill(k, o);
         /* (the two bytes' transfer at 4 MHz: some 5 us) */

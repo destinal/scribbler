@@ -15,6 +15,8 @@
  * recorded report says it read; a stepper driver answers what it answered; an end switch
  * closes when the recorded chip said its trsync triggered for it.  Gauges, fans' speed
  * signals, buttons and the accelerometer are not played: their messages are counted only.
+ * (An LIS2DW12 is there lying still, measuring at its rate - r_spi() - so that its stream's
+ * messages can be counted against the recording's.)
  *
  * "Equivalent" is: the same messages - for those that repeat by the clock, as many within 2 %
  * and 3; the others exactly as many - and, in their order for each oid:
@@ -406,6 +408,73 @@ static bool r_gauge(void *o, int clk, int sda, int32_t *value)
     return ready;
 }
 
+/*
+ * An LIS2DW12 lying still, behind the select pin on which Klipper asked "who are you" as that chip is asked (0x8F):
+ * 0x44; a register reads what was written to it; once its queue is switched on (0x2E) it measures at the rate of
+ * CTRL1 (0x20), holds 32 and says how many wait (0x2F: bit 6 that some were lost).  Every measurement is 1 g on z.
+ * Any other select pin: nothing answers, as before.
+ */
+static bool r_spi(void *o, int cs, const uint8_t *out, uint8_t *in, int len)
+{
+    static const double rate[16] = { 0, 12.5, 12.5, 25, 50, 100, 200, 400, 800, 1600 };
+    static struct {
+        bool is;
+        uint8_t reg[64];
+        uint64_t since;                 /* the queue was switched on, or last found full */
+        uint32_t taken;
+        bool lost;
+    } chip[256], *c;
+    double hz;
+    uint32_t made, wait = 0;
+    int i;
+
+    if (cs < 0 || cs > 255 || len < 1) {
+        return false;
+    }
+    c = &chip[cs];
+    if (len == 2 && out[0] == 0x8f) {
+        c->is = true;
+    }
+    if (!c->is) {
+        return false;
+    }
+    hz = rate[c->reg[0x20] >> 4];
+    if ((c->reg[0x2e] & 0xe0) && hz > 0) {
+        made = (uint32_t)((R.k->now - c->since) * hz / R.k->freq);
+        wait = made - c->taken;
+        if (wait > 32) {
+            c->lost = true;
+            c->since = R.k->now - (uint64_t)(32 * R.k->freq / hz);
+            c->taken = 0;
+            wait = 32;
+        }
+    }
+    memset(in, 0, len);
+    if (!(out[0] & 0x80)) {
+        if (len >= 2 && out[0] < 64) {
+            if (out[0] == 0x2e && (out[1] & 0xe0) && !(c->reg[0x2e] & 0xe0)) {
+                c->since = R.k->now;
+                c->taken = 0;
+                c->lost = false;
+            }
+            c->reg[out[0]] = out[1];
+        }
+        return true;
+    }
+    for (i = 1; i < len; i++) {
+        int reg = (out[0] & 0x7f) + i - 1;
+
+        in[i] = reg == 0x0f ? 0x44 : reg == 0x2f ? (wait & 0x3f) | (c->lost ? 0x40 : 0) : reg == 0x2d ? 0x08 : reg < 64 && (reg < 0x28 || reg > 0x2d) ? c->reg[reg] : 0;
+        if (reg == 0x2f) {
+            c->lost = false;
+        }
+    }
+    if ((out[0] & 0x7f) == 0x28 && len >= 7 && wait) {
+        c->taken++;
+    }
+    return true;
+}
+
 static void r_restart(void *o)
 {
     R.restart = true;
@@ -597,11 +666,11 @@ static const RMsg *r_nth(const RMsg *list, int count, int id, int oid, int n)
 
 static void r_compare(void)
 {
-    static const char *by_clock[] = { "analog_in_state", "stats", "trsync_state", "clock", "uptime", "buttons_state", "counter_state", "adxl345_data", NULL };
+    static const char *by_clock[] = { "analog_in_state", "stats", "trsync_state", "clock", "uptime", "buttons_state", "counter_state", "adxl345_data", "lis2dw_data", NULL };
     static const char *not_played[] = { "result_read_pres_prtouch", "result_run_pres_prtouch", "result_run_step_prtouch", "result_deal_avgs_prtouch",
                                         "fan_status", "buttons_state", "adxl345_data", "adxl345_status", "debug_prtouch", "result_read_swap_prtouch",
                                         "counter_state", "endstop_state", "spi_transfer_response", "starting",
-                                        "sensor_bulk_data", "sensor_bulk_status", NULL };
+                                        "sensor_bulk_data", "sensor_bulk_status", "lis2dw_data", "lis2dw_status", NULL };
     int id, oid, i;
 
     printf("%-34s %9s %9s\n", "message", "recorded", "replayed");
@@ -749,7 +818,7 @@ static char *r_read_file(const char *path, size_t *len)
 int main(int argc, char **argv)
 {
     static const uint8_t blob[32768];    /* identify's data is the firmware's: not what is compared (its offsets are) */
-    KsHw hw = { NULL, r_send, r_wake_at, r_pin_out, r_pin_input, r_pin_in, r_adc, r_tmc, NULL, r_gauge, NULL, r_restart, r_say,
+    KsHw hw = { NULL, r_send, r_wake_at, r_pin_out, r_pin_input, r_pin_in, r_adc, r_tmc, r_spi, r_gauge, NULL, r_restart, r_say,
                 NULL, r_tmc_bus, NULL, r_peek };
     uint8_t buf[2][8192];
     int len[2] = { 0, 0 }, pass, moves = 1024, blob_len = sizeof(blob);

@@ -21,6 +21,7 @@ trivial command without writing any C.
 | `klipper_sim_prtouch.c.inc`, `_nebula`, `_prtouch3` | Creality's nozzle-pressure probes. |
 | `klipper_sim_kalico.c.inc` | Kalico's load cell probe and its names for Klipper's commands. |
 | `klipper_sim_c5.c.inc` | The FlashForge Creator 5's chips. |
+| `klipper_sim_lis2dw.c.inc` | The LIS2DW12 as Klipper's first firmware for it reads it (`lis2dw_data`): the Hi's and the K2 family's accelerometers. |
 | `klipper_sim_ldc1612.c.inc` | I2C and the LDC1612 (the BTT Eddy). |
 | `klipper_sim_snapmaker.c.inc` | Snapmaker's additions (the U1's tool heads): the nozzle coil and its level an end switch homes on, the power-loss watch, its forms of `config_endstop`, `config_stepper` and `queue_step`. |
 | `klipper_sim_zalign.c.inc` | Creality's Hi and K2 family: `z_align` (two Z motors levelled against their switches; the K2's form with `safeDist`), `z_align_up`, `ioRemap` (one pin copied to another), `query_gpio_status`, the K2's `query_finetuning` (stand-alone test only). Not modelled: `query_z_align2`. |
