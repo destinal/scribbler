@@ -18,6 +18,213 @@
 #include "shell.h"
 #include "settings.h"
 
+// A splitter of the Hardware page: its handles a little wider, and shown as a line under the mouse
+inline void hwSplitterLook(QSplitter *s)
+{
+    const shell::Look l = shell::look();
+    s->setHandleWidth(9);
+    s->setStyleSheet(QStringLiteral("QSplitter::handle:vertical { background: transparent; margin: 3px 40%; border-radius: 1px; }"
+                                    "QSplitter::handle:vertical:hover, QSplitter::handle:vertical:pressed { background: %1; }")
+                         .arg(shell::blend(l.line, l.text, 0.35).name()));
+}
+
+// What the check of a machine file found (hw::check: {level, at, what}), as one line - "2 problems
+// and 1 warning with this hardware description" - with Show / Hide over a list in plain sentences,
+// grouped: a chip family the library lacks once, with the pins it leaves unchecked counted under
+// it; the pins a family does not have, the pins several parts share, by family; anything else by
+// its sentence. Closed, it is one line high; open, as high as the splitter it sits in gives it.
+class HwFindings : public QFrame
+{
+public:
+    std::function<void(bool)> onToggle;     // opened (true) or closed by its Show / Hide
+
+    explicit HwFindings(QWidget *parent = nullptr) : QFrame(parent)
+    {
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(0, 4, 0, 0);
+        v->setSpacing(4);
+        auto *h = new QHBoxLayout;
+        h->setSpacing(8);
+        dot = new QLabel;
+        dot->setFixedSize(10, 10);
+        h->addWidget(dot);
+        summary = new QLabel;
+        summary->setTextFormat(Qt::PlainText);
+        h->addWidget(summary, 1);
+        toggle = new QPushButton;
+        toggle->setProperty("shell", "link");
+        toggle->setCursor(Qt::PointingHandCursor);
+        toggle->setFlat(true);
+        connect(toggle, &QPushButton::clicked, this, [this] {
+            setOpen(!open);
+            if (onToggle)
+                onToggle(open);
+        });
+        h->addWidget(toggle);
+        v->addLayout(h);
+        list = new QTreeWidget;
+        list->setHeaderHidden(true);
+        list->setColumnCount(1);
+        list->setWordWrap(true);
+        list->setUniformRowHeights(false);
+        list->setSelectionMode(QAbstractItemView::NoSelection);
+        list->setFocusPolicy(Qt::NoFocus);
+        list->setMinimumHeight(0);
+        v->addWidget(list, 1);
+        setOpen(false);
+    }
+
+    bool isOpen() const { return open; }
+    int count() const { return groups; }
+    // the height of its one line (closed)
+    int lineHeight() const { return qMax(toggle->sizeHint().height(), summary->sizeHint().height()) + 6; }
+    // the height that shows the whole list as it is opened now (its line, then every row)
+    int wholeHeight() const
+    {
+        int rows = 0;
+        for (QTreeWidgetItemIterator it(list); *it; ++it)
+            if (!(*it)->parent() || (*it)->parent()->isExpanded())
+                rows++;
+        const int row = rows ? qMax(list->sizeHintForRow(0), fontMetrics().height() + 4) : 0;
+        return lineHeight() + 4 + rows * row + 2 * list->frameWidth() + 6;
+    }
+
+    void setOpen(bool o)
+    {
+        open = o;
+        list->setVisible(o);
+        toggle->setText(o ? tr("Hide") : tr("Show"));
+        toggle->setAccessibleName(o ? tr("Hide the problems with the hardware description") : tr("Show the problems with the hardware description"));
+        setMaximumHeight(o ? QWIDGETSIZE_MAX : lineHeight());
+        setMinimumHeight(o ? lineHeight() + 2 * fontMetrics().height() : lineHeight());
+    }
+
+    // the check's findings, as nvm_hw_view_json's "issues" has them
+    void setIssues(const QJsonArray &issues)
+    {
+        struct Group {
+            QString level, title, tip;
+            QStringList lines;
+            bool placeInTitle = false;  // one place, said in the title already
+        };
+        QList<Group> out;
+        QMap<QString, int> at;      // a group's key -> its place in out
+        auto group = [&](const QString &key, const QString &level) -> Group & {
+            if (!at.contains(key)) {
+                at[key] = int(out.size());
+                out.append(Group{level, QString(), QString(), {}, false});
+            }
+            Group &g = out[at[key]];
+            if (level == "error")
+                g.level = level;
+            return g;
+        };
+        // "parts.docks.heads[0].dock_pin" -> "docks (heads[0].dock_pin)"
+        auto where = [](const QString &a) {
+            if (!a.startsWith(QStringLiteral("parts.")))
+                return a;
+            const QString rest = a.mid(6);
+            const int dotAt = rest.indexOf('.');
+            return dotAt < 0 ? rest : QStringLiteral("%1 (%2)").arg(rest.left(dotAt), rest.mid(dotAt + 1));
+        };
+        static const QRegularExpression family(QStringLiteral("^chip \"([^\"]+)\": family \"([^\"]+)\" is not in the library$"));
+        static const QRegularExpression noPin(QStringLiteral("^\"([^\":]+):([^\"]+)\": a (\\S+) has no pin (\\S+)$"));
+        static const QRegularExpression notAdc(QStringLiteral("^\"([^\":]+):([^\"]+)\": (\\S+) is not an analogue input of a (\\S+)$"));
+        static const QRegularExpression shared(QStringLiteral("^used by (.+): shared on purpose"));
+        // first the families the library lacks: the pins on their chips are then not checked, not wrong
+        QMap<QString, QStringList> missing;     // family -> its chips
+        for (const auto &v : issues) {
+            const auto m = family.match(v.toObject()["what"].toString());
+            if (m.hasMatch())
+                missing[m.captured(2)] << m.captured(1);
+        }
+        for (auto it = missing.begin(); it != missing.end(); ++it)
+            group(QStringLiteral("family:") + it.key(), QStringLiteral("error"));
+        QMap<QString, int> unchecked;
+        for (const auto &v : issues) {
+            const QJsonObject o = v.toObject();
+            const QString what = o["what"].toString(), level = o["level"].toString(), a = o["at"].toString();
+            QRegularExpressionMatch m;
+            if ((m = family.match(what)).hasMatch())
+                continue;
+            if ((m = noPin.match(what)).hasMatch()) {
+                const QString fam = m.captured(3), ref = m.captured(1) + ":" + m.captured(2);
+                if (missing.contains(fam)) {
+                    group(QStringLiteral("family:") + fam, level).lines << tr("%1 on %2").arg(where(a), ref);
+                    unchecked[fam]++;
+                } else {
+                    Group &g = group(QStringLiteral("nopin:") + fam, level);
+                    g.lines << tr("%1 on %2").arg(where(a), ref);
+                    g.title = g.lines.size() == 1 ? tr("1 part on a pin a %1 does not have").arg(fam.toUpper())
+                                                   : tr("%1 parts on pins a %2 does not have").arg(g.lines.size()).arg(fam.toUpper());
+                    g.tip = tr("The parts library describes the %1's pins; these are not among them.").arg(fam.toUpper());
+                }
+            } else if ((m = notAdc.match(what)).hasMatch()) {
+                const QString fam = m.captured(4);
+                Group &g = group(QStringLiteral("adc:") + fam, level);
+                g.lines << tr("%1 on %2:%3").arg(where(a), m.captured(1), m.captured(2));
+                g.title = g.lines.size() == 1 ? tr("1 analogue input on a pin that is not one on a %1").arg(fam.toUpper())
+                                               : tr("%1 analogue inputs on pins that are not ones on a %2").arg(g.lines.size()).arg(fam.toUpper());
+            } else if ((m = shared.match(what)).hasMatch()) {
+                Group &g = group(QStringLiteral("shared"), level);
+                g.lines << tr("%1: %2").arg(a, m.captured(1));
+                g.title = g.lines.size() == 1 ? tr("1 pin used by several parts") : tr("%1 pins used by several parts").arg(g.lines.size());
+                g.tip = tr("Shared on purpose (one wire for several drivers, a test trace) - or two parts on one pin by mistake.");
+            } else {
+                Group &g = group(QStringLiteral("what:") + what, level);
+                g.lines << where(a);
+                const QString s = what.isEmpty() ? what : what.left(1).toUpper() + what.mid(1);
+                g.placeInTitle = g.lines.size() == 1;
+                g.title = g.placeInTitle ? tr("%1 (%2)").arg(s, where(a)) : tr("%1 (%2 places)").arg(s).arg(g.lines.size());
+            }
+        }
+        for (auto it = missing.begin(); it != missing.end(); ++it) {
+            Group &g = group(QStringLiteral("family:") + it.key(), QStringLiteral("error"));
+            const int n = unchecked.value(it.key());
+            g.title = n ? tr("Chip family %1 is not in the parts library (%2): %3 on %4 could not be checked")
+                              .arg(it.key().toUpper(), it.value().join(", "), n == 1 ? tr("1 pin") : tr("%1 pins").arg(n), it.value().size() == 1 ? tr("it") : tr("them"))
+                        : tr("Chip family %1 is not in the parts library (%2)").arg(it.key().toUpper(), it.value().join(", "));
+            g.tip = tr("Without the family, scribbler does not know the chip's pins: every pin on it is reported as unknown.");
+        }
+        list->clear();
+        int errors = 0, warnings = 0, lines = 0;
+        for (const Group &g : std::as_const(out))
+            lines += g.placeInTitle ? 0 : int(g.lines.size());
+        const shell::Look l = shell::look();
+        for (const Group &g : std::as_const(out)) {
+            (g.level == "error" ? errors : warnings)++;
+            auto *it = new QTreeWidgetItem(list, {g.title});
+            it->setToolTip(0, g.tip.isEmpty() ? g.title : g.title + "\n" + g.tip);
+            it->setForeground(0, g.level == "error" ? l.text : l.soft);
+            if (!g.placeInTitle)
+                for (const QString &line : g.lines) {
+                    auto *c = new QTreeWidgetItem(it, {line});
+                    c->setForeground(0, l.soft);
+                }
+            // (a short list open at once; a long one by its groups)
+            it->setExpanded(lines <= 8);
+        }
+        groups = errors + warnings;
+        const QString pr = errors == 1 ? tr("1 problem") : tr("%1 problems").arg(errors), w = warnings == 1 ? tr("1 warning") : tr("%1 warnings").arg(warnings);
+        const QString s = errors && warnings ? tr("%1 and %2 with this hardware description").arg(pr, w)
+                          : errors           ? tr("%1 with this hardware description").arg(pr)
+                                             : tr("%1 about this hardware description").arg(w);
+        summary->setText(s);
+        QPalette p = summary->palette();
+        p.setColor(QPalette::WindowText, errors ? l.waitText : l.soft);
+        summary->setPalette(p);
+        dot->setStyleSheet(QStringLiteral("background: %1; border-radius: 5px;").arg((errors ? l.dotWait : l.softer).name()));
+        setVisible(groups > 0);
+    }
+
+private:
+    QLabel *dot, *summary;
+    QPushButton *toggle;
+    QTreeWidget *list;
+    bool open = false;
+    int groups = 0;
+};
+
 // The earlier page, for a printer that follows its printer.cfg: the machine as its description
 // has it - boards, their chips, the parts on each chip's pins - and a pin table per chip, with
 // Add part, Take out and the export of config lines for its format 1 machine file.
@@ -31,13 +238,22 @@ public:
         lead = new QLabel;
         lead->setWordWrap(true);
         l->addWidget(lead);
-        auto *split = new QSplitter(Qt::Vertical);
+        // the parts tree (with what acts on it), the pin table and the findings, one above the other: the
+        // user drags their shares (kept in the settings); the tree has the most and never fewer than five rows
+        split = new QSplitter(Qt::Vertical);
+        split->setChildrenCollapsible(false);
+        hwSplitterLook(split);
+        auto *treeBox = new QWidget;
+        auto *tl = new QVBoxLayout(treeBox);
+        tl->setContentsMargins(0, 0, 0, 0);
         tree = new QTreeWidget;
         tree->setHeaderLabels({tr("Part"), tr("What"), tr("Wired to")});
         tree->setRootIsDecorated(true);
         tree->setAlternatingRowColors(true);
         tree->header()->setStretchLastSection(true);
-        split->addWidget(tree);
+        tree->setMinimumHeight(tree->header()->sizeHint().height() + 5 * (fontMetrics().height() + 8) + 4);
+        tl->addWidget(tree, 1);
+        split->addWidget(treeBox);
         pins = new QTreeWidget;
         pins->setHeaderLabels({tr("Pin"), tr("Can be"), tr("In printer.cfg"), tr("On it")});
         pins->setRootIsDecorated(true);
@@ -50,8 +266,27 @@ public:
         freeOnly = new QCheckBox(tr("Free pins only"));
         pl->addWidget(freeOnly);
         pl->addWidget(pins, 1);
+        pins->setMinimumHeight(pins->header()->sizeHint().height() + (fontMetrics().height() + 8) + 4);
         split->addWidget(pinBox);
-        split->setSizes({360, 240});
+        findings = new HwFindings;
+        findings->hide();
+        split->addWidget(findings);
+        split->setStretchFactor(0, 3);
+        split->setStretchFactor(1, 2);
+        split->setStretchFactor(2, 0);
+        split->setSizes({420, 220, findings->lineHeight()});
+        split->restoreState(QSettings().value(QStringLiteral("hardware/legacy/split")).toByteArray());
+        findings->setOpen(QSettings().value(QStringLiteral("hardware/legacy/findings-open"), false).toBool());
+        findings->onToggle = [this](bool open) {
+            QSettings().setValue(QStringLiteral("hardware/legacy/findings-open"), open);
+            fitFindings();
+        };
+        connect(split, &QSplitter::splitterMoved, this, [this] {
+            QSettings s;
+            s.setValue(QStringLiteral("hardware/legacy/split"), split->saveState());
+            if (findings->isOpen())
+                s.setValue(QStringLiteral("hardware/legacy/findings-height"), split->sizes().value(2));
+        });
         l->addWidget(split, 1);
         auto *row = new QHBoxLayout;
         addB = new QPushButton(themed("list-add", QStyle::SP_FileDialogNewFolder), tr("Add part…"));
@@ -64,7 +299,7 @@ public:
         row->addWidget(removeB);
         row->addStretch(1);
         row->addWidget(cfgB);
-        l->addLayout(row);
+        tl->addLayout(row);
         said = new QLabel;
         said->setWordWrap(true);
         said->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -96,6 +331,27 @@ public:
     }
 
 private:
+    // the findings' share of the splitter after Show / Hide or new findings: open, the height it had (a few
+    // lines at first), taken from the tree; closed, its one line, the rest back to the tree
+    void fitFindings()
+    {
+        QList<int> s = split->sizes();
+        if (s.size() < 3)
+            return;
+        const int now = s[2];
+        int want = findings->lineHeight();
+        if (findings->isOpen() && findings->count() > 0) {
+            // (what the user dragged it to, else a few lines; no more than its list needs)
+            const int dragged = QSettings().value(QStringLiteral("hardware/legacy/findings-height"), 0).toInt();
+            want = qMin(findings->wholeHeight(), dragged > 0 ? dragged : findings->lineHeight() + 6 * fontMetrics().height());
+        }
+        if (findings->isHidden())
+            want = 0;
+        s[0] += now - want;
+        s[2] = want;
+        split->setSizes(s);
+    }
+
     static QFont bold(QFont f)
     {
         f.setBold(true);
@@ -143,6 +399,7 @@ private:
         tree->clear();
         if (!r["ok"].toBool()) {
             lead->setText(r["error"].toString());
+            findings->setIssues(QJsonArray());
             pins->clear();
             enable();
             return;
@@ -262,9 +519,6 @@ private:
             }
             g->setExpanded(false);
         }
-        QStringList issues;
-        for (const auto &v : r["issues"].toArray())
-            issues << QStringLiteral("%1: %2: %3").arg(v.toObject()["level"].toString(), v.toObject()["at"].toString(), v.toObject()["what"].toString());
         for (int i = 0; i < tree->topLevelItemCount(); i++) {
             auto *top = tree->topLevelItem(i);
             if (top->text(0) != tr("Guessed, because no file says")) {
@@ -275,8 +529,8 @@ private:
         }
         tree->resizeColumnToContents(0);
         tree->resizeColumnToContents(1);
-        if (!issues.isEmpty())
-            said->setText(issues.join("\n"));
+        findings->setIssues(r["issues"].toArray());
+        fitFindings();
         showPins();
         enable();
     }
@@ -286,7 +540,8 @@ private:
         pins->clear();
         for (const auto &cv : data["pins"].toArray()) {
             const QJsonObject c = cv.toObject();
-            auto *ci = new QTreeWidgetItem(pins, {tr("Chip %1").arg(c["chip"].toString()), QStringLiteral("%1 on %2").arg(c["family"].toString().toUpper(), c["board"].toString()),
+            const QString fam = c["family"].toString().toUpper(), board = c["board"].toString();
+            auto *ci = new QTreeWidgetItem(pins, {tr("Chip %1").arg(c["chip"].toString()), board.isEmpty() ? fam : QStringLiteral("%1 on %2").arg(fam, board),
                                                   tr("as %1").arg(c["cfg_name"].toString())});
             ci->setFont(0, bold(ci->font(0)));
             for (const auto &pv : c["pins"].toArray()) {
@@ -555,6 +810,8 @@ private:
     QJsonObject data;
     bool busy = false;
     QLabel *lead, *said;
+    QSplitter *split;
+    HwFindings *findings;
     QTreeWidget *tree, *pins;
     QCheckBox *freeOnly;
     QPushButton *addB, *removeB, *cfgB;
@@ -689,11 +946,36 @@ public:
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(6, 6, 6, 4);
         v->setSpacing(10);
+        // the config check's card above, everything else below, in a splitter the user can drag: a long list of
+        // findings scrolls in its share (at most about half the page at first; what the user drags it to is kept)
+        // and the tree below keeps several rows
+        pageSplit = new QSplitter(Qt::Vertical);
+        pageSplit->setChildrenCollapsible(false);
+        hwSplitterLook(pageSplit);
+        checkArea = bareScroll();
+        auto *checkBox = new QWidget;
+        checkLay = new QVBoxLayout(checkBox);
+        checkLay->setContentsMargins(0, 0, 0, 0);
+        checkLay->setSpacing(10);
+        checkArea->setWidget(checkBox);
+        checkArea->hide();
+        pageSplit->addWidget(checkArea);
+        auto *lower = new QWidget;
+        auto *lv = new QVBoxLayout(lower);
+        lv->setContentsMargins(0, 0, 0, 0);
+        lv->setSpacing(10);
         top = new QVBoxLayout;
         top->setSpacing(10);
-        v->addLayout(top);
+        lv->addLayout(top);
         body = new QStackedWidget;
-        v->addWidget(body, 1);
+        lv->addWidget(body, 1);
+        pageSplit->addWidget(lower);
+        pageSplit->setStretchFactor(0, 0);
+        pageSplit->setStretchFactor(1, 1);
+        connect(pageSplit, &QSplitter::splitterMoved, this, [this] {
+            QSettings().setValue(QStringLiteral("hardware/editable/findings-height"), pageSplit->sizes().value(0));
+        });
+        v->addWidget(pageSplit, 1);
         // the editable view: the tree and the chosen thing's detail
         auto *edit = new QWidget;
         auto *h = new QHBoxLayout(edit);
@@ -728,8 +1010,9 @@ public:
         said->setFixed(true);
         said->hide();
         v->addWidget(said);
-        treeArea->setMinimumHeight(90);
-        detailArea->setMinimumHeight(90);
+        // (six rows of the tree at the least)
+        treeArea->setMinimumHeight(6 * qMax(28, fontMetrics().height() + 10) + 2);
+        detailArea->setMinimumHeight(6 * qMax(28, fontMetrics().height() + 10) + 2);
         timer = new QTimer(this);
         connect(timer, &QTimer::timeout, this, [this] { fetch(false); });
         timer->start(4000);
@@ -801,6 +1084,34 @@ protected:
 private:
     // ---- small things
 
+    // the config check's share of the page: all of it when it fits, at most what the user dragged it to (else
+    // about half the page), and never so much that the tree has fewer than its rows
+    void fitCheck()
+    {
+        if (checkArea->isHidden())
+            return;
+        QWidget *inner = checkArea->widget();
+        const int w = checkArea->viewport()->width();
+        const int want = (inner->hasHeightForWidth() ? inner->heightForWidth(w) : inner->sizeHint().height()) + 2;
+        const int total = pageSplit->height();
+        if (total <= 0)
+            return;
+        const int lowMin = pageSplit->widget(1)->minimumSizeHint().height();
+        const int dragged = QSettings().value(QStringLiteral("hardware/editable/findings-height"), 0).toInt();
+        int h = qMin(want, dragged > 0 ? dragged : total * 45 / 100);
+        h = qMax(qMin(h, total - lowMin - pageSplit->handleWidth()), qMin(want, 48));
+        if (pageSplit->sizes().value(0) != h)
+            pageSplit->setSizes({h, total - h - pageSplit->handleWidth()});
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QWidget::resizeEvent(e);
+        QTimer::singleShot(0, this, [this] { fitCheck(); });
+    }
+
+private:
     static QScrollArea *bareScroll()
     {
         auto *a = new QScrollArea;
@@ -1121,6 +1432,8 @@ private:
     void build()
     {
         clear(top);
+        clear(checkLay);
+        checkArea->setVisible(adopted() && data["ok"].toBool());
         if (data.isEmpty()) {
             body->setVisible(false);
             if (!id.isEmpty())
@@ -1389,7 +1702,7 @@ private:
             auto *e = words(f["error"].toString(), l.noteText);
             e->setTextInteractionFlags(Qt::TextSelectableByMouse);
             nl->addWidget(e);
-            top->addWidget(note);
+            checkLay->addWidget(note);
         }
         auto *row = new QHBoxLayout;
         row->setSpacing(12);
@@ -1450,8 +1763,9 @@ private:
             for (const auto &v : findings())
                 if (v.toObject()["acknowledged"].toBool())
                     cv->addLayout(findingLine(v.toObject(), true));
-        top->addWidget(checkCard);
+        checkLay->addWidget(checkCard);
         delete row;
+        QTimer::singleShot(0, this, [this] { fitCheck(); });
 
         // how the chips run, and what can be done to the whole file
         auto *acts = new QHBoxLayout;
@@ -2331,7 +2645,9 @@ private:
     QSet<QString> openMore;
     bool asking = false, again = false, busy = false, changedWhileRunning = false;
     int changes = 0;                // counts up when a command starts and when it ends: what was read across one is read again
-    QVBoxLayout *top, *rows;
+    QVBoxLayout *top, *rows, *checkLay;
+    QSplitter *pageSplit;
+    QScrollArea *checkArea;
     QStackedWidget *body;
     QScrollArea *treeArea, *detailArea;
     QList<hwui::Row *> rowList;
