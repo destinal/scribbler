@@ -309,7 +309,17 @@ const USAGE: &str = "usage: scribbler <command>
                                      printer.cfg names them. A printer that has a probe attached refuses another unless
                                      replace (it comes off) or also (a second one); built-in probes stay. From the next
                                      start; `attach ID` shows the printer.cfg lines. Not built yet (said when asked):
-                                     btt-eddy-duo, btt-eddy, cartographer
+                                     btt-eddy-duo, cartographer; beacon is not emulated (proprietary firmware)
+  attach ID btt-eddy [x_offset=MM] [y_offset=MM] [z=MM] [name=NAME] [kind=firmware|simulated] [replace|also]
+                                     a BTT Eddy (USB): a bed probe that is a Klipper chip of its own, an RP2040 in the
+                                     printer's USB socket (/dev/serial/by-id/usb-Klipper_rp2040_...-if00) with an LDC1612
+                                     reading a coil z= mm over the nozzle's tip (2.5) at x_offset/y_offset (SimpleAF's
+                                     Default K1 mount: -23, 0). kind=firmware: an emulated RP2040 running SimpleAF's
+                                     btteddy.uf2 (tools/fetch-btt-eddy.sh fetches it once); kind=simulated: our model of
+                                     its Klipper, the file read for its dictionary only (eddy-ng's commands are not in
+                                     it); not given: as the printer's `chips` setting says. One at a time; needs Klipper
+                                     with [probe_eddy_current] and cdc_acm in the printer's kernel. From the next start;
+                                     `attach ID` shows the printer.cfg lines
   attach ID webcam [name=NAME] [pos=X,Y,Z] [look=X,Y,Z] [fov=DEG] [res=WxH] [fps=N] [transfer=bulk|iso]
             [on=frame|head|bed] [render=auto|software] [identity=generic|creality|flashforge] [force]
                                      a USB webcam (UVC; MJPEG and YUYV, 640x480 to 1920x1080, fps= and the usual lower

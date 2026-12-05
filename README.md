@@ -615,13 +615,13 @@ scribbler detach ID bltouch
   SAVE_CONFIG block, which Klipper then refuses ("Option 'sensor_type' ... must be specified"):
   delete those lines, and set `[bltouch] z_offset` to the probe's `z`.
 - **Not built yet**: BTT Eddy Duo / Eddy Coil, Cartographer - see HANDOFF.md, "Bed probes".
-  Beacon's firmware is proprietary: not emulated.
+  Beacon's firmware is proprietary: not emulated. The BTT Eddy on USB is built: next section.
 
 ### BTT Eddy (USB): a probe that is a Klipper chip of its own
 
 ```
 tools/fetch-btt-eddy.sh             # once: the firmware it runs (SimpleAF's btteddy.uf2, fetched and checked)
-scribbler attach ID btt-eddy [x_offset=MM] [y_offset=MM] [z=MM] [name=NAME] [replace|also]
+scribbler attach ID btt-eddy [x_offset=MM] [y_offset=MM] [z=MM] [name=NAME] [kind=firmware|simulated] [replace|also]
 ```
 
 An emulated **RP2040** running the firmware SimpleAF flashes onto a real Eddy, with TI's LDC1612
@@ -645,6 +645,12 @@ default; BTT: 2-3 mm); the offsets default to SimpleAF's Default K1 mount (x -23
   and `BED_MESH_CALIBRATE` scans (`rapid_scan`).
 - Its temperature is a guess (the room's, warmed by a hot bed the nearer it is); the coil's own
   drift with temperature is off, so temperature compensation calibrates against a flat curve.
+- `kind=simulated` runs our model of the Eddy's Klipper in place of the emulated RP2040 (as
+  `chips=simulated` does for a printer's own chips; the same coil, noise and conversion timing;
+  seen equal to the emulated one on a SimpleAF K1C: calibration, G28, PROBE_ACCURACY, a rapid
+  scan). `kind=firmware` is the emulated chip; without `kind=` the printer's `chips` setting
+  decides. To switch: `detach`, then `attach` with the other kind. eddy-ng's commands are not
+  in the simulated one (its chip stops with an error naming them): use `kind=firmware` for eddy-ng.
 - Not modelled: the RP2040's USB boot mode (BOOTSEL: SimpleAF's re-flash from the printer), DMA,
   PIO (the Eddy Duo's CAN mode), the second core.
 

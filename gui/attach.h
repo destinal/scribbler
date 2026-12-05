@@ -33,7 +33,7 @@ public:
         remove = new QPushButton(themed("list-remove", QStyle::SP_DialogCloseButton), tr("Remove"));
         remove->setToolTip(tr("Take the chosen adapter (with its units) or unit away"));
         addProbe = new QPushButton(themed("list-add", QStyle::SP_FileDialogNewFolder), tr("Fit a probe…"));
-        addProbe->setToolTip(tr("A bed probe on the tool head (BLTouch, CR-Touch, inductive, Tap), wired to the printer's pins: from the next start"));
+        addProbe->setToolTip(tr("A bed probe on the tool head: BLTouch, CR-Touch, inductive, Tap (wired to the printer's pins), or a BTT Eddy (in the USB socket). From the next start"));
         row->addWidget(addAdapter);
         row->addWidget(addUnit);
         row->addWidget(addProbe);
@@ -377,19 +377,41 @@ private:
         auto *x = new QLineEdit, *y = new QLineEdit, *z = new QLineEdit;
         x->setPlaceholderText(tr("the port's, else 0"));
         y->setPlaceholderText(tr("the port's, else 0"));
-        z->setToolTip(tr("The nozzle's height over the bed under the probe when it triggers: Klipper's z_offset. Below 0 for a Tap (its pre-travel)."));
+        z->setToolTip(tr("The nozzle's height over the bed under the probe when it triggers: Klipper's z_offset. Below 0 for a Tap (its pre-travel). "
+                         "For an eddy probe on USB: how high its coil sits over the nozzle's tip."));
+        // an eddy probe that is a chip of its own (the BTT Eddy): in the USB socket, no pins; how its chip runs
+        auto *runs = new QComboBox;
+        runs->addItem(tr("As the printer's chips setting says"), QString());
+        runs->addItem(tr("Its firmware in an emulated chip"), "firmware");
+        runs->addItem(tr("Simulated (our model of its Klipper)"), "simulated");
+        runs->setToolTip(tr("Simulated takes far less of this computer; eddy-ng's commands are only in the emulated chip. To change it later: take the probe off and fit it again."));
         f->addRow(tr("Probe"), type);
         f->addRow(tr("Wired to"), on);
         f->addRow(tr("Pins"), pins);
         f->addRow(tr("X offset from the nozzle, mm"), x);
         f->addRow(tr("Y offset from the nozzle, mm"), y);
         f->addRow(tr("Triggers at, mm"), z);
+        f->addRow(tr("Its chip runs"), runs);
+        auto isEddy = [&] { return types[type->currentData().toString()].toObject()["kind"].toString() == "eddy"; };
         auto shape = [&] {
-            const bool free = on->currentData().toString().isEmpty();
+            const QJsonObject t = types[type->currentData().toString()].toObject();
+            const bool eddy = isEddy(), free = !eddy && on->currentData().toString().isEmpty();
+            const bool kinds = eddy && t["kinds"].toArray().contains("simulated");
+            on->setVisible(!eddy);
+            if (auto *l = f->labelForField(on))
+                l->setVisible(!eddy);
             pins->setVisible(free);
             if (auto *l = f->labelForField(pins))
                 l->setVisible(free);
-            z->setPlaceholderText(QString::number(types[type->currentData().toString()].toObject()["z"].toDouble()));
+            runs->setVisible(kinds);
+            if (auto *l = f->labelForField(runs))
+                l->setVisible(kinds);
+            if (auto *l = qobject_cast<QLabel *>(f->labelForField(z)))
+                l->setText(eddy ? tr("Coil over the nozzle's tip, mm") : tr("Triggers at, mm"));
+            const QJsonObject off = t["offset"].toObject();
+            x->setPlaceholderText(eddy ? QString::number(off["x"].toDouble()) : tr("the port's, else 0"));
+            y->setPlaceholderText(eddy ? QString::number(off["y"].toDouble()) : tr("the port's, else 0"));
+            z->setPlaceholderText(QString::number(t["z"].toDouble()));
         };
         connect(on, &QComboBox::currentIndexChanged, &d, shape);
         connect(type, &QComboBox::currentIndexChanged, &d, shape);
@@ -407,7 +429,10 @@ private:
         if (d.exec() != QDialog::Accepted)
             return;
         QStringList words;
-        words << "on=" + (on->currentData().toString().isEmpty() ? pins->text().remove(' ') : on->currentData().toString());
+        if (!isEddy())
+            words << "on=" + (on->currentData().toString().isEmpty() ? pins->text().remove(' ') : on->currentData().toString());
+        else if (!runs->isHidden() && !runs->currentData().toString().isEmpty())
+            words << "kind=" + runs->currentData().toString();
         if (!x->text().trimmed().isEmpty())
             words << "x_offset=" + x->text().trimmed();
         if (!y->text().trimmed().isEmpty())
