@@ -95,6 +95,187 @@ static double gantry_height(const double x[NZMOTOR], const double y[NZMOTOR], co
 }
 
 /*
+ * The bed's surface: how far it is from flat, as the person at the printer set it ("control",
+ * the words bed_...).  Every amount is 0 unless set, the shapes add up, and bed_surface() is
+ * the one place that says how high the bed's top is at a spot - every probe reads it through
+ * height_beside().  u and v run from -1 (left, front) to 1 (right, back) across the bed; x
+ * and y are the same spot in millimetres.
+ *   tilt_x, tilt_y   mm higher at the right edge / at the back edge (and as much lower opposite)
+ *   bow              mm higher in the middle than at the middle of an edge (negative: a bowl)
+ *   twist            a saddle: mm higher at the back right and front left corners, as much
+ *                    lower at the other two
+ *   corner[4]        one corner higher by so many mm (front left, front right, back left,
+ *                    back right), falling to nothing along the two edges that leave it
+ *   bump, bump_x/_y/_width   a local bump (negative: a dent) of that height at x, y - debris
+ *                    under the plate; the width is across it at half its height
+ *   wave, wave_length   waviness of a magnetic sheet: +-mm, crest to crest in mm, both ways
+ *   warm_bow, warm_gain, warm_temp   what the bed's heat does: so many mm more bow, and the
+ *                    plate's own shape (bow, twist, waviness) that many times as large, at
+ *                    warm_temp; in proportion between the room's temperature and there (and
+ *                    on past it, to twice)
+ *   noise, noise_seed   how well a probe repeats: each descent finds the bed off by an error
+ *                    of that standard deviation, mm (bed_noise_error()); 0: none
+ * Amounts up to 0.5 mm are what real beds show; up to 1.5 mm is taken (BED_AMOUNT_MAX).
+ */
+#define BED_AMOUNT_MAX      1.5
+#define BED_NOISE_MAX       0.5
+#define BED_BUMP_WIDTH      30.0    /* a bump's width and a wave's length where none is given, mm */
+#define BED_WAVE_LENGTH     60.0
+#define BED_WARM_TEMP       60.0
+#define BED_NOISE_STEP      0.05    /* the nozzle goes this far up after coming down: a descent is over */
+
+typedef struct BedMore {
+    float twist, corner[4];
+    float bump, bump_x, bump_y, bump_width;
+    float wave, wave_length;
+    float warm_bow, warm_gain, warm_temp;
+    float noise;
+    uint32_t noise_seed;
+    /* the descents counted (bed_noise_error()): where the nozzle last turned, whether it is coming down, how many */
+    float turn_z;
+    int32_t falling;
+    uint32_t descents;
+} BedMore;
+
+/* how far the bed's heat has taken its shape: 0 at the room's temperature, 1 at warm_temp */
+static double bed_warmth(const BedMore *m, double bed_temp, double room)
+{
+    double at = m->warm_temp > room + 1 ? m->warm_temp : BED_WARM_TEMP;
+
+    return MIN(MAX((bed_temp - room) / (at - room), 0), 2);
+}
+
+/* the bed's top at a spot, mm above where a flat bed's is */
+static double bed_surface(const float tilt[2], double bow, const BedMore *m, double u, double v, double x, double y, double warmth)
+{
+    double own, z = tilt[0] * u + tilt[1] * v;
+
+    /* the plate's own shape, which heat makes larger */
+    own = bow * (1 - (u * u + v * v) / 2) + m->twist * u * v;
+    if (m->wave) {
+        double len = m->wave_length > 0 ? m->wave_length : BED_WAVE_LENGTH;
+
+        own += m->wave * sin(2 * M_PI * x / len) * sin(2 * M_PI * y / len);
+    }
+    if (m->warm_gain > 0) {
+        own *= 1 + (m->warm_gain - 1) * warmth;
+    }
+    z += own + m->warm_bow * warmth * (1 - (u * u + v * v) / 2);
+    /* how it is mounted and what lies under it */
+    z += (m->corner[0] * (1 - u) * (1 - v) + m->corner[1] * (1 + u) * (1 - v) +
+          m->corner[2] * (1 - u) * (1 + v) + m->corner[3] * (1 + u) * (1 + v)) / 4;
+    if (m->bump) {
+        double width = m->bump_width > 0 ? m->bump_width : BED_BUMP_WIDTH;
+        double dx = x - m->bump_x, dy = y - m->bump_y;
+
+        z += m->bump * exp(-M_LN2 * 4 * (dx * dx + dy * dy) / (width * width));
+    }
+    return z;
+}
+
+static bool bed_is_flat(const float tilt[2], double bow, const BedMore *m)
+{
+    return !tilt[0] && !tilt[1] && !bow && !m->twist && !m->corner[0] && !m->corner[1] && !m->corner[2] &&
+           !m->corner[3] && !m->bump && !m->wave && !m->warm_bow;
+}
+
+/*
+ * A probe's repeatability.  A real probe does not find the same height twice; here each
+ * descent of the nozzle has one error, the same for every chip's emulator and every sensor
+ * that looks during it, drawn from the seed and the descent's number - so a run can be had
+ * again.  z is the Z axis' own place: a descent is over when the nozzle has gone
+ * BED_NOISE_STEP up again.  Roughly normal (four uniform numbers added), never past 3.5 sd.
+ */
+static double bed_noise_error(BedMore *m, double z)
+{
+    uint32_t h;
+    double sum = 0;
+    int i;
+
+    if (!(m->noise > 0)) {
+        return 0;
+    }
+    if (z < m->turn_z - BED_NOISE_STEP) {
+        m->falling = 1;
+        m->turn_z = z;
+    } else if (z > m->turn_z + BED_NOISE_STEP) {
+        if (m->falling) {
+            m->falling = 0;
+            m->descents++;
+        }
+        m->turn_z = z;
+    }
+    h = m->noise_seed * 2654435761u + m->descents;
+    for (i = 0; i < 4; i++) {
+        h ^= h >> 16;
+        h *= 0x7feb352du;
+        h ^= h >> 15;
+        h *= 0x846ca68bu;
+        h ^= h >> 16;
+        sum += h / 4294967296.0 - 0.5;
+        h += 0x9e3779b9u;
+    }
+    return m->noise * sum * sqrt(3.0);    /* four of variance 1/12 each: 1/3 together */
+}
+
+/*
+ * One word of the bed's shape beyond tilt and bow: its name without "bed_", its value.
+ * Returns NULL when taken, else what is wrong with it; a name that is none of these: "".
+ */
+static const char *bed_more_set(BedMore *m, const char *name, double value)
+{
+    static const char *const corners[4] = { "corner_fl", "corner_fr", "corner_bl", "corner_br" };
+    float *amount = NULL;
+    int i;
+
+    for (i = 0; i < 4; i++) {
+        if (!strcmp(name, corners[i])) {
+            amount = &m->corner[i];
+        }
+    }
+    amount = !strcmp(name, "twist") ? &m->twist : !strcmp(name, "bump") ? &m->bump : !strcmp(name, "wave") ? &m->wave :
+             !strcmp(name, "warm_bow") ? &m->warm_bow : amount;
+    if (amount) {
+        if (!(fabs(value) <= BED_AMOUNT_MAX)) {
+            return "an amount is between -1.5 and 1.5 mm";
+        }
+        *amount = value;
+    } else if (!strcmp(name, "bump_x") || !strcmp(name, "bump_y")) {
+        if (!(fabs(value) <= 2000)) {
+            return "a place on the bed, in mm";
+        }
+        *(name[5] == 'x' ? &m->bump_x : &m->bump_y) = value;
+    } else if (!strcmp(name, "bump_width") || !strcmp(name, "wave_length")) {
+        /* 0: as it is when not given */
+        if (value && !(value >= 2 && value <= 2000)) {
+            return "a width or length is between 2 and 2000 mm (0: the usual one)";
+        }
+        *(name[0] == 'b' ? &m->bump_width : &m->wave_length) = value;
+    } else if (!strcmp(name, "warm_gain")) {
+        if (!(value >= 0 && value <= 5)) {
+            return "how many times as large the warm bed's shape is: 0 to 5 (0 and 1: as when cold)";
+        }
+        m->warm_gain = value;
+    } else if (!strcmp(name, "warm_temp")) {
+        if (value && !(value >= 30 && value <= 150)) {
+            return "the bed's temperature at which the warm shape is reached: 30 to 150 (0: 60)";
+        }
+        m->warm_temp = value;
+    } else if (!strcmp(name, "noise")) {
+        if (!(value >= 0 && value <= BED_NOISE_MAX)) {
+            return "the probe's scatter is a standard deviation of 0 to 0.5 mm";
+        }
+        m->noise = value;
+    } else if (!strcmp(name, "noise_seed")) {
+        m->noise_seed = (uint32_t)value;
+        m->descents = 0;
+    } else {
+        return "";
+    }
+    return NULL;
+}
+
+/*
  * A thermistor by three points (degrees C, ohms), as Klipper's [thermistor] takes them:
  * the Steinhart-Hart coefficients through them, and the resistance at a temperature.
  */
@@ -1981,6 +2162,109 @@ int main(void)
     double z[4], range = 0, zpad, zprobe, c[3], lo, hi;
     int i, round;
 
+    /* the bed's surface: every shape by itself, their sum, the warm bed, a probe's scatter, the words */
+    {
+        static const float flat[2], tilt[2] = { 0.3f, -0.2f };
+        BedMore m = { 0 }, z = { 0 };
+        double sum = 0, sq = 0, e[400], lo = 0, hi = 0, first;
+        int same = 0;
+
+        CHECK(bed_is_flat(flat, 0, &m) && bed_surface(flat, 0, &m, 0.3, -0.7, 150, 40, 1) == 0, "bed: nothing set is flat everywhere");
+        CHECK(fabs(bed_surface(tilt, 0.15, &m, 1, 0, 300, 150, 0) - (0.3 + 0.075)) < 1e-6 && fabs(bed_surface(tilt, 0.15, &m, 0, 0, 150, 150, 0) - 0.15) < 1e-6 &&
+              fabs(bed_surface(tilt, 0.15, &m, -1, 1, 0, 300, 0) - (-0.3 - 0.2)) < 1e-6, "bed: tilt and bow are what they were (edge %g, middle %g)",
+              bed_surface(tilt, 0.15, &m, 1, 0, 300, 150, 0), bed_surface(tilt, 0.15, &m, 0, 0, 150, 150, 0));
+        m = z;
+        m.twist = 0.4f;
+        CHECK(fabs(bed_surface(flat, 0, &m, 1, 1, 300, 300, 0) - 0.4) < 1e-6 && fabs(bed_surface(flat, 0, &m, -1, -1, 0, 0, 0) - 0.4) < 1e-6 &&
+              fabs(bed_surface(flat, 0, &m, 1, -1, 300, 0, 0) + 0.4) < 1e-6 && bed_surface(flat, 0, &m, 0, 0.6, 150, 240, 0) == 0 && !bed_is_flat(flat, 0, &m),
+              "bed: a twist lifts two opposite corners, lowers the others and leaves the middle lines alone");
+        m = z;
+        m.corner[1] = 0.5f;
+        CHECK(fabs(bed_surface(flat, 0, &m, 1, -1, 300, 0, 0) - 0.5) < 1e-6 && bed_surface(flat, 0, &m, -1, -1, 0, 0, 0) == 0 && bed_surface(flat, 0, &m, 1, 1, 300, 300, 0) == 0 &&
+              bed_surface(flat, 0, &m, -1, 1, 0, 300, 0) == 0 && fabs(bed_surface(flat, 0, &m, 0, 0, 150, 150, 0) - 0.125) < 1e-6,
+              "bed: one corner high (front right): the other three stay, the middle a quarter (%g)", bed_surface(flat, 0, &m, 0, 0, 150, 150, 0));
+        m = z;
+        m.bump = -0.3f;
+        m.bump_x = 80;
+        m.bump_y = 120;
+        m.bump_width = 40;
+        CHECK(fabs(bed_surface(flat, 0, &m, 0, 0, 80, 120, 0) + 0.3) < 1e-6 && fabs(bed_surface(flat, 0, &m, 0, 0, 100, 120, 0) + 0.15) < 1e-6 &&
+              fabs(bed_surface(flat, 0, &m, 0, 0, 80, 100, 0) + 0.15) < 1e-6 && fabs(bed_surface(flat, 0, &m, 0, 0, 180, 120, 0)) < 1e-6,
+              "bed: a dent is as deep as set at its place, half as deep half its width away, gone far off (%g)", bed_surface(flat, 0, &m, 0, 0, 180, 120, 0));
+        m.bump_width = 0;
+        CHECK(fabs(bed_surface(flat, 0, &m, 0, 0, 95, 120, 0) + 0.15) < 1e-6, "bed: a bump without a width is 30 mm across");
+        m = z;
+        m.wave = 0.1f;
+        m.wave_length = 80;
+        CHECK(fabs(bed_surface(flat, 0, &m, 0, 0, 20, 20, 0) - 0.1) < 1e-6 && fabs(bed_surface(flat, 0, &m, 0, 0, 60, 20, 0) + 0.1) < 1e-6 &&
+              fabs(bed_surface(flat, 0, &m, 0, 0, 100, 100, 0) - 0.1) < 1e-6 && fabs(bed_surface(flat, 0, &m, 0, 0, 40, 33, 0)) < 1e-6,
+              "bed: waviness: a crest, a trough half a length on, the next crest a length on, nothing on the lines between");
+        /* they add up */
+        m.twist = 0.4f;
+        m.corner[1] = 0.5f;
+        m.bump = -0.3f;
+        m.bump_x = 300;
+        m.bump_y = 0;
+        CHECK(fabs(bed_surface(tilt, 0.15, &m, 1, -1, 300, 0, 0) - (0.3 + 0.2 + 0 - 0.4 + 0.5 - 0.3 + 0.1 * sin(2 * M_PI * 300 / 80) * 0)) < 1e-6,
+              "bed: the shapes add up (%g at the front right corner)", bed_surface(tilt, 0.15, &m, 1, -1, 300, 0, 0));
+        /* the warm bed */
+        m = z;
+        m.warm_bow = 0.2f;
+        CHECK(bed_warmth(&m, 24, 24) == 0 && fabs(bed_warmth(&m, 60, 24) - 1) < 1e-9 && fabs(bed_warmth(&m, 42, 24) - 0.5) < 1e-9 &&
+              bed_warmth(&m, 20, 24) == 0 && bed_warmth(&m, 200, 24) == 2, "bed: warmth is 0 at the room's temperature, 1 at 60 where none is set, a half half way");
+        m.warm_temp = 100;
+        CHECK(fabs(bed_warmth(&m, 62, 24) - 0.5) < 1e-9 && bed_surface(flat, 0, &m, 0, 0, 150, 150, 0) == 0 &&
+              fabs(bed_surface(flat, 0, &m, 0, 0, 150, 150, 0.5) - 0.1) < 1e-6 && fabs(bed_surface(flat, 0, &m, 0, 0, 150, 150, 1) - 0.2) < 1e-6,
+              "bed: flat when cold, bowed by as much as set at the temperature set, half of it half way");
+        m.warm_bow = 0;
+        m.warm_gain = 2;
+        m.twist = 0.2f;
+        CHECK(fabs(bed_surface(tilt, 0.1, &m, 1, 1, 300, 300, 1) - (0.3 - 0.2 + 2 * (0 + 0.2))) < 1e-6 &&
+              fabs(bed_surface(tilt, 0.1, &m, 0, 0, 150, 150, 0.5) - 0.15) < 1e-6 && fabs(bed_surface(tilt, 0.1, &m, 0, 0, 150, 150, 0) - 0.1) < 1e-6,
+              "bed: a gain of 2 doubles the plate's own shape when warm (bow, twist), not the tilt");
+        /* a probe's scatter */
+        m = z;
+        CHECK(bed_noise_error(&m, 5) == 0 && bed_noise_error(&m, 0) == 0 && m.descents == 0, "bed: no scatter unless set");
+        m.noise = 0.02f;
+        m.noise_seed = 7;
+        for (i = 0; i < 400; i++) {
+            double zz, at = 0;
+
+            for (zz = 5; zz >= 0; zz -= 0.01) {         /* down ... */
+                double now = bed_noise_error(&m, zz);
+
+                same += zz < 4.9 && zz > 0.01 && at != 0 && now != at;
+                at = now;
+            }
+            e[i] = at;
+            for (zz = 0; zz <= 5; zz += 0.01) {         /* ... and up again */
+                bed_noise_error(&m, zz);
+            }
+            sum += e[i];
+            sq += e[i] * e[i];
+            lo = MIN(lo, e[i]);
+            hi = MAX(hi, e[i]);
+        }
+        CHECK(m.descents == 400 && same == 0, "bed: one error for each descent, the same all the way down (%u descents)", m.descents);
+        CHECK(fabs(sum / 400) < 0.004 && fabs(sqrt(sq / 400) - 0.02) < 0.003 && lo > -0.071 && hi < 0.071 && lo < -0.03 && hi > 0.03,
+              "bed: the errors' mean is 0 and their deviation as set (mean %.4f, sd %.4f, %.3f to %.3f)", sum / 400, sqrt(sq / 400), lo, hi);
+        first = e[0];
+        CHECK(!bed_more_set(&m, "noise_seed", 7) && m.descents == 0 && (bed_noise_error(&m, 5), bed_noise_error(&m, 0)) == first,
+              "bed: the same seed gives the same errors again");
+        CHECK(!bed_more_set(&m, "noise_seed", 8) && (bed_noise_error(&m, 5), bed_noise_error(&m, 0)) != first, "bed: another seed, other errors");
+        /* the words */
+        m = z;
+        CHECK(!bed_more_set(&m, "twist", -0.25) && m.twist == -0.25f && !bed_more_set(&m, "corner_bl", 1.5) && m.corner[2] == 1.5f &&
+              !bed_more_set(&m, "bump", 0.3) && !bed_more_set(&m, "bump_x", 80) && !bed_more_set(&m, "bump_y", 120) && !bed_more_set(&m, "bump_width", 25) &&
+              m.bump_x == 80 && m.bump_y == 120 && m.bump_width == 25 && !bed_more_set(&m, "wave", 0.05) && !bed_more_set(&m, "wave_length", 70) &&
+              m.wave_length == 70 && !bed_more_set(&m, "warm_bow", 0.2) && !bed_more_set(&m, "warm_gain", 1.5) && !bed_more_set(&m, "warm_temp", 80) &&
+              m.warm_temp == 80 && !bed_more_set(&m, "noise", 0.01), "bed: every word is taken");
+        CHECK(bed_more_set(&m, "twist", 1.6) && *bed_more_set(&m, "twist", 1.6) && m.twist == -0.25f && bed_more_set(&m, "bump", -2) &&
+              bed_more_set(&m, "noise", 0.6) && bed_more_set(&m, "noise", -0.1) && bed_more_set(&m, "wave_length", 1) && bed_more_set(&m, "warm_temp", 20) &&
+              bed_more_set(&m, "warm_gain", 9) && bed_more_set(&m, "twist", NAN), "bed: more than 1.5 mm, and other values out of range, are refused and change nothing");
+        CHECK(bed_more_set(&m, "wobble", 1) && !*bed_more_set(&m, "wobble", 1), "bed: a word that is none of them is said to be none");
+    }
+
     /* the geometry by itself */
     {
         double h[4] = { 1, 2, 4, 3 };
@@ -3564,6 +3848,7 @@ typedef struct World {
     int32_t beat_late_us[NMCU];
     int32_t door_open;              /* bit 0 the front door, bit 1 the lid: opened by hand (control door=, lid=; see doors_pins()) */
     int32_t lag_floor_us[NMCU];     /* how far each chip's emulator is behind, as it lasts (lag_floor_add()) */
+    BedMore bed_more;               /* the bed's shape beyond tilt and bow (bed_surface()), and a probe's scatter */
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -3842,8 +4127,8 @@ static double coordinate(BoardState *s, int axis)
 
 /*
  * How high the nozzle is over the bed under it.  The bed is flat unless the person at the
- * printer says otherwise ("control": bed_tilt_x, bed_tilt_y, bed_bow - mm at the edge and in
- * the middle); then probes find it where it is, and a mesh shows its shape.
+ * printer says otherwise ("control": bed_tilt_x, bed_tilt_y, bed_bow and the further words of
+ * bed_surface()); then probes find it where it is, and a mesh shows its shape.
  */
 /* (the same for something beside the nozzle - a probe - that many millimetres off in X and Y) */
 static double height_beside(BoardState *s, double off_x, double off_y)
@@ -3863,10 +4148,14 @@ static double height_beside(BoardState *s, double off_x, double off_y)
         }
         z = gantry_height(d->zmotor_x, d->zmotor_y, h, coordinate(s, AXIS_X) + off_x, coordinate(s, AXIS_Y) + off_y);
     }
-    if (w->bed_tilt[0] || w->bed_tilt[1] || w->bed_bow) {
-        double u = (coordinate(s, AXIS_X) + off_x) / (s->d->bed_size[0] / 2) - 1, v = (coordinate(s, AXIS_Y) + off_y) / (s->d->bed_size[1] / 2) - 1;
+    if (!bed_is_flat(w->bed_tilt, w->bed_bow, &w->bed_more)) {
+        double x = coordinate(s, AXIS_X) + off_x, y = coordinate(s, AXIS_Y) + off_y;
 
-        z -= w->bed_tilt[0] * u + w->bed_tilt[1] * v + w->bed_bow * (1 - (u * u + v * v) / 2);
+        z -= bed_surface(w->bed_tilt, w->bed_bow, &w->bed_more, x / (d->bed_size[0] / 2) - 1, y / (d->bed_size[1] / 2) - 1, x, y,
+                         bed_warmth(&w->bed_more, w->temp[1], s->room));
+    }
+    if (w->bed_more.noise > 0) {
+        z -= bed_noise_error(&w->bed_more, coordinate(s, AXIS_Z));
     }
     return z;
 }
@@ -8110,6 +8399,7 @@ static void board_init(BoardState *s)
         s->w->heat_on = s->w->fan_run = s->w->probe_hit = 0;
         s->w->filament_out = s->w->fan_blocked = s->w->therm_open = s->w->heater_dead = 0;
         s->w->bed_tilt[0] = s->w->bed_tilt[1] = s->w->bed_bow = 0;
+        memset(&s->w->bed_more, 0, sizeof(s->w->bed_more));
         for (i = 0; i < NPLACE; i++) {
             s->w->hotend_at[i] = i == d->changer.in_head ? NPLACE : i;
         }
@@ -9753,7 +10043,9 @@ static char *boards_get_state(Object *obj, Error **errp)
  * between.  filament0=out|in (the first filament switch, 1 the second ...), fan0=blocked|ok,
  * hotend_sensor=open|ok and bed_sensor (the thermistor unplugged), hotend_heater=dead|ok and
  * bed_heater, bed_tilt_x= bed_tilt_y= bed_bow= (mm: the bed higher at the right, at the back,
- * in the middle), bed_weight= (grams put on the middle of the bed; 0 takes it away).  Given to any of the printer's emulators; all of them hear of it.
+ * in the middle) and the rest of the bed's shape (bed_surface(): bed_twist, bed_corner_fl/_fr/_bl/_br,
+ * bed_bump with bed_bump_x/_y/_width, bed_wave with bed_wave_length, bed_warm_bow, bed_warm_gain,
+ * bed_warm_temp, bed_noise with bed_noise_seed; bed=flat takes all of the shape away), bed_weight= (grams put on the middle of the bed; 0 takes it away).  Given to any of the printer's emulators; all of them hear of it.
  */
 static void boards_set_control(Object *obj, const char *value, Error **errp)
 {
@@ -9833,6 +10125,32 @@ static void boards_set_control(Object *obj, const char *value, Error **errp)
             w->bed_tilt[1] = g_ascii_strtod(v, NULL);
         } else if (!strcmp(words[i], "bed_bow")) {
             w->bed_bow = g_ascii_strtod(v, NULL);
+        } else if (!strcmp(words[i], "bed")) {
+            /* bed=flat: all of its shape taken away (the probe's scatter is not its shape, and stays) */
+            float noise = w->bed_more.noise;
+            uint32_t seed = w->bed_more.noise_seed;
+
+            if (strcmp(v, "flat")) {
+                error_setg(errp, "control: bed=flat makes the bed flat again; its shape is set by bed_tilt_x, bed_bow, bed_twist ...");
+                return;
+            }
+            w->bed_tilt[0] = w->bed_tilt[1] = w->bed_bow = 0;
+            memset(&w->bed_more, 0, sizeof(w->bed_more));
+            w->bed_more.noise = noise;
+            w->bed_more.noise_seed = seed;
+        } else if (g_str_has_prefix(words[i], "bed_") && strcmp(words[i], "bed_weight") &&
+                   strcmp(words[i], "bed_sensor") && strcmp(words[i], "bed_heater")) {
+            /* the rest of the bed's shape, and a probe's scatter */
+            const char *wrong = bed_more_set(&w->bed_more, words[i] + 4, g_ascii_strtod(v, NULL));
+
+            if (wrong) {
+                if (*wrong) {
+                    error_setg(errp, "control: %s=%s: %s", words[i], v, wrong);
+                } else {
+                    error_setg(errp, "control: \"%s\" is not something that can be done to the printer", words[i]);
+                }
+                return;
+            }
         } else if (!strcmp(words[i], "bed_weight")) {
             w->bed_load = MAX(g_ascii_strtod(v, NULL), 0);    /* grams on the bed's middle; 0 or "off": taken away */
         } else {
@@ -9923,10 +10241,47 @@ static char *boards_get_status(Object *obj, Error **errp)
         }
     }
     g_string_append_printf(o, "], \"sensors_open\": [%s, %s], \"heaters_dead\": [%s, %s], "
-                           "\"bed_shape\": {\"tilt_x\": %g, \"tilt_y\": %g, \"bow\": %g}",
+                           "\"bed_shape\": {\"tilt_x\": %g, \"tilt_y\": %g, \"bow\": %g",
                            w->therm_open & 1 ? "true" : "false", w->therm_open & 2 ? "true" : "false",
                            w->heater_dead & 1 ? "true" : "false", w->heater_dead & 2 ? "true" : "false",
                            w->bed_tilt[0], w->bed_tilt[1], w->bed_bow);
+    {
+        /*
+         * The rest of the bed's shape (bed_surface()).  Numbers of bed_shape itself are heights in mm, each set
+         * by the control word "bed_" + its name; "more" has what is not a height (places, widths, the warm bed,
+         * a probe's scatter), set the same way; "now" the bed's temperature and how far it has taken the warm
+         * shape (0 to 1, to 2 past warm_temp).  When the bed is not flat, "grid" is its top as it is now, at
+         * the bed's temperature: BED_GRID rows from the front to the back, each from the left to the right,
+         * the bed's edges included, mm above a flat bed's.
+         */
+        enum { BED_GRID = 9 };
+        const BedMore *m = &w->bed_more;
+        double warmth = bed_warmth(m, w->temp[1], s->room);
+
+        g_string_append_printf(o, ", \"twist\": %g, \"corner_fl\": %g, \"corner_fr\": %g, \"corner_bl\": %g, \"corner_br\": %g, "
+                               "\"bump\": %g, \"wave\": %g, \"warm_bow\": %g, \"more\": {\"bump_x\": %g, \"bump_y\": %g, "
+                               "\"bump_width\": %g, \"wave_length\": %g, \"warm_gain\": %g, \"warm_temp\": %g, \"noise\": %g, "
+                               "\"noise_seed\": %u}, \"now\": {\"bed\": %.1f, \"warmth\": %.3f}",
+                               m->twist, m->corner[0], m->corner[1], m->corner[2], m->corner[3], m->bump, m->wave, m->warm_bow,
+                               m->bump_x, m->bump_y, m->bump_width > 0 ? m->bump_width : BED_BUMP_WIDTH,
+                               m->wave_length > 0 ? m->wave_length : BED_WAVE_LENGTH, m->warm_gain > 0 ? m->warm_gain : 1,
+                               m->warm_temp > s->room + 1 ? m->warm_temp : BED_WARM_TEMP, m->noise, m->noise_seed, w->temp[1], warmth);
+        if (!bed_is_flat(w->bed_tilt, w->bed_bow, m)) {
+            g_string_append(o, ", \"grid\": [");
+            for (i = 0; i < BED_GRID; i++) {
+                g_string_append(o, i ? ", [" : "[");
+                for (k = 0; k < BED_GRID; k++) {
+                    double u = k * 2.0 / (BED_GRID - 1) - 1, v = i * 2.0 / (BED_GRID - 1) - 1;
+
+                    g_string_append_printf(o, "%s%.4f", k ? ", " : "", bed_surface(w->bed_tilt, w->bed_bow, m, u, v, (u + 1) * d->bed_size[0] / 2,
+                                                                                    (v + 1) * d->bed_size[1] / 2, warmth));
+                }
+                g_string_append(o, "]");
+            }
+            g_string_append(o, "]");
+        }
+        g_string_append(o, "}");
+    }
     if (d->heat_boost > 1 || d->heat_scale > 1) {
         /* fast heating: as the printer was started with (the heaters' own state is in each one's emulator) */
         g_string_append_printf(o, ", \"heat\": {\"fast\": %g, \"scale\": %g}", d->heat_boost, d->heat_scale);
@@ -10170,7 +10525,7 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "status", "The simulated printer at this moment, as JSON");
     object_class_property_add_str(oc, "control", NULL, boards_set_control);
     object_class_property_set_description(oc, "control", "What the person at the printer does to it: filament0=out, fan0=blocked, "
-                                          "hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=0.2 ...");
+                                          "hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=0.2, bed_twist=0.2, bed_bump=0.3 bed_bump_x=80 bed_bump_y=120, bed=flat ...");
     object_class_property_add_str(oc, "sim", boards_get_sim, boards_set_sim);
     object_class_property_set_description(oc, "sim", "The chip is simulated: this is its firmware file, read for its dictionary and not run (no -kernel)");
     object_class_property_add_str(oc, "can", boards_get_can, boards_set_can);

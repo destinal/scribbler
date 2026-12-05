@@ -88,6 +88,10 @@ const USAGE: &str = "usage: scribbler <command>
   thaw ID                            resume a frozen printer (its virtual clock advances again)
   control ID WORDS                   do something to the machine by hand: filament0=out, fan0=blocked,
                                      hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=-0.2,
+                                     the rest of the bed's shape, in mm up to 1.5: bed_twist=, bed_corner_fl= (_fr, _bl, _br),
+                                     bed_bump= with bed_bump_x= bed_bump_y= bed_bump_width=, bed_wave= with bed_wave_length=,
+                                     bed_warm_bow= bed_warm_gain= bed_warm_temp= (the warm bed), bed_noise= bed_noise_seed=
+                                     (a probe that does not repeat), bed=flat (README: A bed that is not flat),
                                      bed_weight=6000 (grams put on the middle of a bed with load cells; 0 takes it off) ...
                                      and to a Snapmaker U1's tool heads and docks (the carriage fetches and returns them by itself):
                                      tool=0 (that head, 0 to 3, put onto the carriage by hand; tool=none: all in their docks, as at

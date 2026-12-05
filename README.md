@@ -580,11 +580,48 @@ Things found on the way, which a real board would meet too:
   firmware drives the board on a USB-CAN adapter (its startup sets can0 to 1 Mbit/s: attach
   the adapter with `bitrate=1000000` and build the board for 1000000).
 
+## A bed that is not flat
+
+The simulated bed is flat unless you say otherwise, and the printer finds out the way a real
+one does: by probing. `scribbler control ID WORDS` (or the Bed panel of the printer's window)
+sets its shape while the printer runs; the shapes add up, every probe - strain gauges,
+CR-Touch, eddy coils, a probe you fitted - reads the same surface, and `scribbler status ID`
+shows it (`printer.bed_shape`: the amounts, `more` for what is not a height, and `grid`, 9 x 9
+heights of the bed as it is now, front row first). Heights are in mm; up to 0.5 mm is what
+real beds show, up to 1.5 mm is taken.
+
+| word | unit, range | what it is |
+|---|---|---|
+| `bed_tilt_x`, `bed_tilt_y` | mm | higher at the right edge / at the back edge, as much lower opposite |
+| `bed_bow` | mm | higher in the middle than at the middle of an edge: a dome; negative: a bowl |
+| `bed_twist` | mm, -1.5 to 1.5 | a saddle: the back right and front left corners higher, the other two as much lower |
+| `bed_corner_fl`, `_fr`, `_bl`, `_br` | mm, -1.5 to 1.5 | that corner alone higher (front left, front right, back left, back right) |
+| `bed_bump` | mm, -1.5 to 1.5 | a local bump, or a dent when negative - debris under the plate |
+| `bed_bump_x`, `bed_bump_y` | mm | where it is, in the bed's coordinates |
+| `bed_bump_width` | mm, 2 to 2000 (0: 30) | how wide it is at half its height |
+| `bed_wave` | mm, -1.5 to 1.5 | waviness as of a magnetic sheet: up and down by so much, both ways across the bed |
+| `bed_wave_length` | mm, 2 to 2000 (0: 60) | from one crest to the next |
+| `bed_warm_bow` | mm, -1.5 to 1.5 | the bed bows by so much more when it is as warm as `bed_warm_temp` |
+| `bed_warm_gain` | 0 to 5 (0 and 1: off) | the plate's own shape (bow, twist, waviness) is so many times as large when warm |
+| `bed_warm_temp` | degrees C, 30 to 150 (0: 60) | where "warm" is: the shape grows in proportion from room temperature to there, and on past it up to twice |
+| `bed_noise` | mm, 0 to 0.5 | a probe that does not repeat: each descent finds the bed off by an error with this standard deviation. Off (0) unless set |
+| `bed_noise_seed` | a number | which sequence of errors; the same seed gives the same run again |
+| `bed=flat` | | all of the shape away again (the probe's scatter stays as set) |
+
+```
+scribbler control my-k1c bed_twist=0.3 bed_bump=0.25 bed_bump_x=60 bed_bump_y=150 bed_bump_width=50
+scribbler control my-k1c bed_warm_bow=0.2 bed_warm_temp=60     # flat when cold, a dome at 60 degrees
+scribbler control my-k1c bed=flat
+```
+
+Like everything done with `control`, the shape is a state of the running machine: a printer
+that is switched off and on again has a flat bed.
+
 ## Bed probes you can fit
 
 A probe on the tool head that the printer was not sold with, wired to its pins. The simulated
 machine knows where it sits beside the nozzle and makes it feel the simulated bed under it -
-tilt and bow included (`scribbler control ID bed_tilt_x=0.4 bed_tilt_y=-0.2 bed_bow=0.15`) -
+its shape included (`scribbler control ID bed_tilt_x=0.4 bed_tilt_y=-0.2 bed_bow=0.15`, see above) -
 with a small repeatable scatter. What Klipper is told stays yours: `scribbler attach ID` shows
 the printer.cfg lines that go with it.
 
