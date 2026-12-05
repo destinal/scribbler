@@ -13163,3 +13163,83 @@ all three files - `cc -DT113_RS485_TEST -o t t113_rs485.c creality_cfs.c crealit
 the shorter commands further up in this file (in the CFS sections) no longer link.
 
 Notes, scripts and raw runs: `~/scribbler-work/src/scatter-work/` (NOTES.md, bin/, runs/).
+
+## The Snapmaker U1 with all five chips simulated: the main chip, the heads' accelerometer stream, DFU (u1sim, 2026-12-05)
+
+The U1's main chip (AT32F403A, Klipper's `[mcu]` on the board's UART6) had no simulated model, so
+"all simulated" could not be chosen on a U1. Now all five chips can be, and the U1 is in `PROVEN`.
+Scratch: ~/scribbler-work/src/u1sim-work (NOTES.md; runs/ has every run's logs, recordings and
+firmware copies; out/replay-*.txt).
+
+- **The main chip needed little of its own.** Every command its printer.cfg makes Klipper send
+  was already modelled (a recorded run: 36 kinds) except the mains form of Snapmaker's
+  power-loss watch. What was missing was around it:
+  - `klipper_sim_snapmaker.c.inc`: `config_power_loss_check` on the main chip (the dictionary's
+    MCU is "stm32f103xe") is the mains watch of Snapmaker's `src/stm32/power_loss_check.c`
+    (github.com/Snapmaker/u1-klipper, 7ac453b): a 10 kHz count between the edges of PB7, the
+    voltage type from the high time, PA15 and the save pins when the signal stays away during
+    a print. It reports high_level=69 low_level=29 voltage_type=1 on the simulated mains, the
+    emulated chip's numbers. Not modelled: the record written to the chip's flash;
+    `query_power_loss_stepper_info` with a type other than 255 stops the chip by name.
+  - `klipper_sim_u1_board.c.inc` (new, included by klipper_sim_board.c.inc): the TMC2240s on
+    SPI (`driver_spi_byte()`), and the chip's USB port.
+  - **The USB port stays Klipper's USB-to-CAN bridge** (`klipper_sim_usb.c.inc`, `KsUsb.bridge`):
+    S60klipper waits for that device (1d50:606f) and `systemUpgrade.sh check-restore` reads the
+    firmware's version off its product string; without it the printer would flash the chip at
+    every start. Descriptors come from the firmware file, requests are answered as
+    `src/generic/usb_canbus.c` answers them, frames are echoed. Not modelled: the chip's own
+    CAN node (admin id 0x3f0) and a bus that takes no frames.
+  - `gd32f303.c`: a "whole" chip that is simulated hands its UART's bytes to the model, paced
+    as any simulated chip's.
+  - `simchips.rs`: `can_simulate` takes an at32f403a on a ttyS line.
+- **The heads' accelerometer:** `query_lis2dw oid rest_ticks` is mainline's later form
+  (`sensor_bulk_data`, eight samples a message; `src/sensor_lis2dw.c` of the same source), now
+  in `klipper_sim_lis2dw.c.inc` beside the first form. `query_sc7a20` (the head's other
+  possible sensor) has no model.
+- **DFU for simulated chips:** the board's end of the cable plays the ROM loader as before; a
+  simulated chip now takes what it sends (`KsUsbHw.program`, `sim_usb_program()`): the program
+  goes to chip-flash/<chip>.bin in one step (.new, then renamed), the chip starts again, and
+  both the model and its USB device are made from the new program (`sim_usb_reload()` for a
+  head, `sim_u1_restart()` for the main chip's bridge).
+- **SEEN** (two printers from the golden u1-stock, fast heating on, a private arm build of
+  these sources and a private CLI, host load 8 to 13; both deleted). All five chips simulated:
+  the board binds gs_usb to the bridge, the start script's version check passes with no
+  re-flash, Klipper ready 76 s after the start; G28 75 s (coil probe z=284.040 to 284.045);
+  T1, T2, T3, T0 with each head let go and latched; SHAPER_CALIBRATE 377 s: mzv 53.6 Hz on X,
+  mzv 44.2 Hz on Y; the two-tool test print (its own G28 and 7 x 7 mesh, T0 to T1) complete,
+  print_duration 72.0 s; the main chip 6.57 M steps, none late, no chip stopped. The emulated
+  twin on the same build: ready 105 s, G28 97 s (z=284.050 to 284.052), the same tool
+  changes, SHAPER_CALIBRATE 404 s with the same two shapers; accelerometer messages 38579
+  emulated, 38513 simulated. The emulated twin's PRINT did not end in two tries on this build:
+  its main chip stopped with "Timer too close" while the host's load was 11 and 34 (the first
+  time my own cargo test added to it). The earlier emulated print of this file is 3eaac7b's
+  (72.0 s).
+- **DFU, SEEN** on the all-simulated printer with the printer's own tool
+  (`systemUpgrade.sh upgrade mcu0|head0|head1 FILE` with the files it carries, Klipper
+  stopped by hand): dfu-util "File downloaded successfully" for each, chip-flash/mcu.bin,
+  e0.bin, e1.bin equal to the firmware files, no .new or .partial left, a history made;
+  `show-status` all five online with the version, `check` "All passed"; Klipper started
+  afterwards connects to and configures all five chips. A whole restart from the flashed
+  files: ready, G28, T1. In all three tries the Klipper I started by hand did not stay up:
+  the printer's own supervision starts a second one beside it some 35 s later ("Device or
+  resource busy" on a GPIO line of the tag reader, once "Timer too close") - my procedure's
+  doing, the stock start (S60klipper at boot) is not affected. Not seen: a flash to a
+  DIFFERENT firmware version on simulated chips (the screen's update with the extended
+  firmware, as the DFU section above did on emulated chips).
+- **Replay** (tools/simchip-replay.py on the emulated twin's recordings): heads e1 to e3,
+  683 s: every count as recorded but `stats` (76 recorded, 85 replayed). Head e0 with both
+  accelerometer runs: sensor_bulk_data 38465 recorded, 38522 replayed; three analog_in
+  reports where the emulated head was late. The main chip up to the end of the tool changes
+  (215 s): every count as recorded; 16 differences, all trsync triggers of the sensorless
+  homing over several chips (the replay's known limit). The whole main-chip recording does
+  not replay: the tool does not come to an end on it (HEAD's engine the same; the earlier
+  note says its replays stop in the shaper's sweep). The tool does not count Snapmaker's
+  power-loss reports; on the printers both chips say 69 / 29 / type 1.
+- **Checks:** stand-alone tests sim 433 (was 407), printer boards 142, USB 80 (was 59),
+  CAN 9, chip loaders pass; the whole `cargo test` in host/. Only qemu-system-arm was built
+  by this job (the other three emulators were not).
+- **Left:** the parts library still says `"simulated": false` for at32f403a and at32f415
+  (and stm32f103, rp2040), which hw/check.rs would hold against a U1 with a hardware.json -
+  told to the netlist job. The Chips view's "run this one now" on the U1's main chip changes
+  the model but not the bridge's version string until the chip's next flash or the printer's
+  next start. The replay tool on a whole main-chip recording.
