@@ -11981,3 +11981,63 @@ says where this phase went beyond the first phase list). Notes: `~/scribbler-wor
   Unit-tested on the KE's filament switch only; NOT seen on a running printer. Not yet: the lint's
   part (phase 3: a disabled part is absent, reported, never blocking), boards (phase 7), the
   window's switch (phase 8), and a refusal for parts the printer's computer needs to boot.
+
+## Emulator fixes: free-running HX711s, the Creality camera's maker, the dictionary's five seconds, the Eddy's help (2026-12-04, night)
+
+Work folder ~/scribbler-work/src/emufix-work (NOTES.md: the layout, every run, and STARTING NOTES for the two
+items not begun; bin/: mesh.sh, analyse.py, sq-trial.sh, emufix-commit.sh; runs/: logs and results).
+
+**HX711s on their own clocks - 41fc53e** (printer_boards.c). An emulated HX711 began its next conversion when
+it was read, so gauges read in one pass of the firmware's loop converted together for ever; the CFS-C bed
+firmware loses a gauge's touch to another gauge's reading in the same pass. Now each converts about 80 times a
+second by its own clock (each a little off, within 1.5 % of each other - a model choice - and a quarter of a
+conversion apart at power-on); a conversion in the middle of a read is lost, a read given up holds off one only.
+SEEN, emulated chips, K1 Max CFS-C from k1max-cfsc-stock, stock 7 x 7 mesh on a flat bed, fast heating on, no
+saved mesh, no probing speed-up:
+
+| | before (same tree without it) | after (my build) | after (installed 21:40) | installed, slow=3 by hand |
+|---|---|---|---|---|
+| extra probe descents (of 49 points) | 28 | 1 | 5 | 4 |
+| mesh, wall time | 1312 s | 867 s | 1173 s | 1251 s |
+| mesh sd / range, mm (flat bed: all of it is error) | 0.047 / 0.216 | 0.050 / 0.227 | 0.050 / 0.224 | 0.033 / 0.145 |
+| host load | 5-11 | 8-12 | 12-26 | 25, then 10 |
+
+So the lockstep made the repeats, not the scatter. **The scatter**: three runs at the printer's own speed give sd 0.047-0.050 at host loads from 5 to 26, so it is not
+the host's load as such; the one run held at a third of real time (`set slow=3`, by hand, a diagnostic - no
+default was changed) gives 0.033 / 0.145, and the eddy job's run of the afternoon, when the lag control still
+slowed a probing printer (about 10 on average), 0.026. One run each: it points at the timing between the two
+chips' emulators while probing at speed 1 (the probe goes down at 5 mm/s: 10 ms between the bed chip's gauge
+clock and the mainboard chip's step clock is 0.05 mm), which the board watch no longer slows for since
+fd86378/35059a0/7a3354f - for the dynamic control to answer (a probing whose two halves are on different
+chips wants their clocks close, not only its renewals on time), not for a fixed factor. Not fixed here.
+
+**The camera - 550d979** (scribbler_uvc.c). Not a USB id: the KE's cam_util (1.1.0.12) takes a firmware string
+only where its table has the maker - unit 3 control 12: JHTG-66K1; unit 6 control 15: CCX2F3299/CCX2F3298; unit
+3 control 23: STsmart - else tries a Sonix chip ("Could not find/open sonix device"). identity=creality said
+CCX2F3299 on unit 3; it says JHTG-66K1 now. SEEN on stock KE and stock K1C (emulated): /tmp/.cam_version
+written, "start cam_app service for main-video-4 : OK"; cam_app then ends at "failed to decode jpeg" on both -
+the board's JPEG decoder (felix/helix path), the gap that is left for the stock camera page. The Hi: not run.
+
+**The serialqueue-None shutdown - a82741a** (printer_boards.c, the board watch). Creality's serialhdl gives a
+chip 5 s for its dictionary, then disconnects while its own identify request still retries: the retry finds
+serialqueue None, "Unhandled exception during run", shutdown. Emulated, the dictionary takes 1.3-2.4 s with
+the host free and over 5 s with the board starved; the watch slowed a starved board only once a dictionary was
+known. Now the asking counts as time-critical (identify and identify_response, 5 s after the last). SEEN: a
+stock KE with all its emulators on one host CPU (taskset), three whole starts each: 5.8 / 3.6 / 5.5 s before,
+2.3 / 1.8 / 2.3 s after. The crash itself did not come in those six starts.
+
+**The Eddy's loose ends - 2f3bad9**: `scribbler help` has `attach ID btt-eddy ... [kind=firmware|simulated]`;
+README; the window's Fit a probe dialog no longer sends pins for it and offers how its chip runs (built, not
+looked at). Left: the attached Eddy's chip is not in `status`'s chips (simchips.rs status() walks the
+printer's own "mcus" only).
+
+**Found on the way**: the K1 Max CFS-C golden's klippy hung once more at check_fw "Resetting MCU..." at a start
+(installed emulators; `/usr/apps/etc/init.d/CS55klipper_service restart` over adb, as before) - not chased.
+
+**Not begun** (starting notes in NOTES.md): SimpleAF flashing the KE's chip (#20: the KE has the K1's loader
+scheme - mcu_util on /dev/ttyS1, fw F005 - and boards.json "nebula" simply lacks "chips": bootloader/writable);
+the bed surface model (twist, corner, bump, waviness, growth with temperature, probe noise).
+Install: 41fc53e is installed; 550d979 needs qemu-system-mipsel, a82741a qemu-system-arm and -aarch64, 2f3bad9
+the CLI and GUI; printers restarted whole. Checks: PRINTER_BOARDS_TEST 110/0, KLIPPER_SIM_TEST 261/0, USB 59/0,
+CAN 9/0, SCRIBBLER_UVC_TEST; arm and mipsel built from the committed files; GUI + host library built. cargo test in host/ passes (core 263). Not run: describe-all, chip-check (no description or chip model changed: the watch, a
+camera string, a help string).
