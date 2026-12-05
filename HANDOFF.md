@@ -11883,3 +11883,37 @@ recommended; it replaces hw-model-design.md). Notes of the job: `~/scribbler-wor
   print" (no print was run), the USB adapter message, the Add part pin check.
 - **Left from the audit's "do first" list:** snapshots as "Start from", running printers first /
   sorting / duplicate / rename, the banner, removing the Mods tab, the Settings page's Save model.
+
+## The manager window's new frame, stage 1 of the interface redesign (2026-12-04)
+
+- **Commits:** 1a6a93e (gui/shell.h, gui/overview.h), 3d3f16b (gui/main.cpp: the manager uses them).
+  GUI only.
+- **The model (the owner's):** a manager window - the printers on the left, and for the marked one
+  the tabs Overview, Screen, Hardware, Settings, Files, Logs - plus each printer's own window,
+  opened by a double click, Enter or "Open screen" (as before: the printer is started first if
+  it is off). The Screen tab and the printer's window are to show the same content.
+- **Built:** the list (a field to find a printer, New, the groups Running and Off, two-line rows
+  with a state dot; Enter, Delete, Ctrl+F and the right-click menu as before); the header (name,
+  state pill, model and firmware, Start / Open screen, Power off, "···" with Mods…, Open its
+  folder, Remove…); the Overview (a note saying what the printer waits for; Now, Reach it, What
+  it is, How it differs from the real printer). `shell::describe` (shell.h) is the one place
+  that puts a printer's state into words, for the row, the pill and the Overview; the job is
+  asked of the printer's own service every 1.5 s while the manager is visible.
+- **Stand-ins until later stages:** the Screen tab is the live, touchable screen and a button for
+  the printer's window; "Change them" (the tweaks) and "See the Klipper log" open the printer's
+  window on its Tweaks / Klipper page; Hardware, Settings, Files, Logs are the old pages inside
+  the frame (`shell::framed`; `shell::inner` gives the page back to `loadTab`); Mods is a dialog
+  behind "···".
+- **For pictures:** `--selftest OUT.png ID TAB` takes a tab's name; `SCRIBBLER_SELFTEST_SECONDS`
+  keeps the window up longer; `SCRIBBLER_MANAGER_PLAY` knows `tab NAME`. The tabs' numbers
+  changed (Overview 0, Screen 1, Hardware 2, Settings 3, Files 4, Logs 5).
+- **Seen** (pictures in the job's folder, src/ui-redesign/shots; dark Breeze and light Fusion, 1366 x
+  768 and 2200 x 1300): off, starting with the note, ready, printing with the bar (a K1C from
+  k1c-simpleaf with simulated chips, no speed-ups), the find field, both menus, the Mods dialog,
+  the five other tabs. **Built only:** the note's Klipper cases (connecting, stopped) and its log
+  link, Paused, a failed print, Copy, the links, Delete / Enter on the list, macOS and Windows.
+- **Next** (src/ui-redesign/work/plan.md): 2 the printer's window modernized from today's (dock
+  panels Machine, Graphs, At the printer, Command; status beside the name) and the same Screen
+  content in the manager's tab; 3 the Settings page with the tweaks; 4 Files and Logs; 5 the
+  list's extras (rename, duplicate, snapshot, sorting). Hardware and New printer belong to the
+  hardware-design job.
