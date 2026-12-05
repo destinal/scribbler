@@ -97,6 +97,8 @@ jobs:
           (cd host && cargo build --release)
           cmake -S gui -B gui/build -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build gui/build
+          # "Follow the system" asks the desktop portal for dark or light through Qt D-Bus (this Qt has no other way)
+          grep -q SCRIBBLER_DBUS gui/build/build.ninja || { echo "::error::Qt D-Bus not found: the window could not follow the desktop's dark mode"; exit 1; }
       - name: Package
         run: |
           V=${GITHUB_REF_NAME#v}; [[ "$GITHUB_REF" == refs/tags/* ]] || V=dev
@@ -145,6 +147,7 @@ jobs:
           timeout 60 ./scribbler-*.AppImage --selftest "$PWD/shot.png"
           ls -l shot.png
           ./scribbler-*.AppImage --appimage-extract >/dev/null
+          find squashfs-root -name 'libQt6DBus.so*' | grep -q . || { echo "::error::libQt6DBus is not in the package"; exit 1; }
           squashfs-root/usr/bin/qemu/qemu-system-arm -M help | grep printer-boards
           # this computer's USB devices for a printer: the emulators have usb-host, and libusb came along
           for e in mipsel arm aarch64; do squashfs-root/usr/bin/qemu/qemu-system-$e -device help | grep '"usb-host"'; done
