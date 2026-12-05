@@ -1,15 +1,19 @@
-// The printer window's Tweaks tab (the tweaks engine, host/core tweaks.rs): each tweak for the
-// printer's firmware with its state as read from the printer or its settings and its control;
-// those that cannot be changed now, disabled with the reason; "takes effect at the next start"
-// for the emulator's; a staged Klipper restart with "Restart now" (not while printing), and
-// whether Klipper came back ready. Every value is a saved per-printer setting. Also the create
-// dialog's two preset dials (PresetDials), with an Advanced box that shows each setting.
+// The printer window's Tweaks view (the tweaks engine, host/core tweaks.rs): what is changed
+// while the printer runs. The controller chips, each emulated or simulated (here until the
+// Hardware page has them); the tweaks Klipper is given live (SimpleAF's heat soak), each with its
+// state as read from the printer; a staged Klipper restart with "Restart now" (not while
+// printing), and whether Klipper came back ready. Everything else that is set for a printer is
+// on the manager's Settings page (settings.h), which a link here opens. Every value is a saved
+// per-printer setting. Also the create dialog's two preset dials (PresetDials), with an Advanced
+// box that shows each setting.
 #pragma once
 #include "widgets.h"
 
 class TweaksPage : public QWidget
 {
 public:
+    std::function<void()> onSettings;       // the link to all of the printer's settings (the manager's page)
+
     explicit TweaksPage(const QString &printer, QWidget *parent = nullptr) : QWidget(parent), id(printer)
     {
         auto *outer = new QVBoxLayout(this);
@@ -18,10 +22,13 @@ public:
         head = new QLabel;
         head->setWordWrap(true);
         top->addWidget(head, 1);
-        advanced = new QCheckBox(tr("Advanced"));
-        advanced->setToolTip(tr("Also the settings for special cases (heat scale)"));
-        advanced->setChecked(QSettings().value("tweaks/advanced", false).toBool());
-        top->addWidget(advanced);
+        auto *all = new QPushButton(tr("All settings…"));
+        all->setToolTip(tr("Fast heating, what is written to the printer's disk, its network and name: the Settings page of this printer in the manager"));
+        connect(all, &QPushButton::clicked, this, [this] { if (onSettings) onSettings(); });
+        top->addWidget(all, 0, Qt::AlignTop);
+        advanced = new QCheckBox(tr("Advanced"), this);       // (no live tweak is one for special cases today: not shown)
+        advanced->setChecked(true);
+        advanced->hide();
         outer->addLayout(top);
         auto *scroll = new QScrollArea;
         scroll->setWidgetResizable(true);
@@ -124,20 +131,16 @@ private:
                                                        : tr("Running; Moonraker does not answer (not up yet, or this firmware has none): live tweaks go through it"))
                             : tr("Switched off");
         h += tr(" · %1 (found %2)").arg(fw(r["firmware"].toString()), r["firmware_how"].toString() == "klipper" ? tr("by asking Klipper") : tr("by its configuration files"));
-        const QJsonObject dials = r["dials"].toObject(), presets = r["presets"].toObject();
-        auto dialName = [&](const QString &dial) {
-            const QString k = dials[dial].toString();
-            return k == "custom" ? tr("Custom") : presets[dial].toObject()[k].toObject()["label"].toString(k);
-        };
-        h += "<br>" + tr("Print experience: <b>%1</b> · Hardware: <b>%2</b>").arg(dialName("print"), dialName("hardware"));
+        const QJsonObject presets = r["presets"].toObject();
         head->setText(h);
         head->setToolTip(presets["chips_note"].toString());
         showChips(r["chips"].toArray(), running);
 
         // the rows: built anew when the tweaks shown change, else only their values
+        // (only what Klipper is given while it runs: the rest is on the Settings page)
         QStringList ids;
         for (const auto &v : r["tweaks"].toArray())
-            if (advanced->isChecked() || !v.toObject()["advanced"].toBool())
+            if (v.toObject()["layer"].toString() == "live")
                 ids << v.toObject()["id"].toString();
         if (ids != shownIds) {
             while (QLayoutItem *it = grid->takeAt(0)) {
@@ -164,8 +167,8 @@ private:
             if (rows.contains(t["id"].toString()))
                 refreshRow(rows[t["id"].toString()], t);
         }
-        if (ids.isEmpty())
-            note->setText(tr("No tweaks for this printer's firmware."));
+        if (ids.isEmpty() && note->text().isEmpty())
+            note->setText(tr("This printer's firmware has nothing that is changed while it runs. Everything else: All settings."));
 
         // the staged restart
         const QJsonObject rs = r["restart"].toObject(), lastRestart = rs["last"].toObject();
@@ -221,9 +224,9 @@ private:
                 chipGrid->addWidget(lab, line, 0);
                 auto *group = new QButtonGroup(chipGrid);
                 w.emulated = new QRadioButton(tr("Emulated"));
-                w.emulated->setToolTip(tr("The chip's own firmware in an emulated processor"));
+                w.emulated->setToolTip(tr("Runs the device's actual firmware in an emulated processor: the most accurate"));
                 w.simulated = new QRadioButton(tr("Simulated"));
-                w.simulated->setToolTip(tr("Our model of the chip: Klipper's protocol, no emulated processor, far less of this computer"));
+                w.simulated->setToolTip(tr("Our own translation of the firmware's code into scribbler's engine: fast; only as accurate as our translation"));
                 group->addButton(w.emulated);
                 group->addButton(w.simulated);
                 chipGrid->addWidget(w.emulated, line, 1);
@@ -303,7 +306,8 @@ private:
         }
         if (chipsWhy)
             chipsWhy->setVisible(oneReason);
-        chipsHead->setText(tr("Each chip runs as its real firmware in an emulated processor, or as our model of it. "
+        chipsHead->setText(tr("<b>Emulated</b>: runs the device's actual firmware in an emulated processor (most accurate). "
+                              "<b>Simulated</b>: our own translation of the firmware's code into scribbler's engine (fast; only as accurate as our translation). "
                               "A change takes effect at the printer's next start%1.")
                                .arg(running ? tr(" (switch it off and on again)") : QString()));
         chipsHead->setToolTip(last["presets"].toObject()["chips_note"].toString());

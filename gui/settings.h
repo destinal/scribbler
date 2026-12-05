@@ -1,0 +1,722 @@
+// The manager's Settings page: everything that is set for one printer, in one place. Groups:
+// "Faster, less faithful" (the tweaks of our own code and Klipper's: fast heating ...),
+// "Changes to the printer's own disk" (the few things written there, each named), "Network",
+// "This printer" (its name, how far it may slow down, its sounds). Each setting is one line and
+// a switch; the long explanation is behind "More". At the top: how many things differ from the
+// real printer. A change is kept at once (there is no Save) and takes effect at the printer's
+// next start, unless its line says otherwise.
+// The tweaks come from the core's catalogue (nvm_tweaks_json: host/core tweaks.json), so a new
+// one appears here without a change to this file; the rest from the printer's status.
+// The controller chips' run mode (emulated or simulated) is not set here: it belongs to Hardware.
+#pragma once
+#include "widgets.h"
+#include "shell.h"
+#include "sound.h"
+
+// A switch, as on a phone: on at the right. Amber when what it switches on makes the printer
+// less like the real one.
+class Switch : public QAbstractButton
+{
+public:
+    explicit Switch(QWidget *parent = nullptr) : QAbstractButton(parent)
+    {
+        setCheckable(true);
+        setCursor(Qt::PointingHandCursor);
+        setFocusPolicy(Qt::StrongFocus);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    }
+    void setWarn(bool on)
+    {
+        if (warn != on) {
+            warn = on;
+            update();
+        }
+    }
+    QSize sizeHint() const override { return {46, 26}; }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const shell::Look l = shell::look();
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        if (!isEnabled())
+            p.setOpacity(0.55);
+        const QRectF r = QRectF(rect()).adjusted(1, 1, -1, -1);
+        const QColor off = l.dark ? QColor(0x43, 0x4b, 0x59) : QColor(0xb4, 0xba, 0xc4);
+        p.setPen(Qt::NoPen);
+        p.setBrush(!isChecked() ? off : warn ? QColor(0xc9, 0x8a, 0x2b) : l.accent);
+        p.drawRoundedRect(r, r.height() / 2, r.height() / 2);
+        const double d = r.height() - 6;
+        p.setBrush(Qt::white);
+        p.drawEllipse(QRectF(isChecked() ? r.right() - 3 - d : r.left() + 3, r.top() + 3, d, d));
+        if (hasFocus()) {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(l.mark, 1.5));
+            p.drawRoundedRect(r.adjusted(-0.25, -0.25, 0.25, 0.25), r.height() / 2, r.height() / 2);
+        }
+    }
+
+private:
+    bool warn = false;
+};
+
+class SettingsPage : public QScrollArea
+{
+public:
+    std::function<void()> onChanged;        // something of the printer was changed (its name: the list follows)
+    std::function<void()> onChips;          // where the chips' run mode is set
+
+    SettingsPage()
+    {
+        const shell::Look l = shell::look();
+        setWidgetResizable(true);
+        setFrameShape(QFrame::NoFrame);
+        setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto *page = new QWidget;
+        page->setStyleSheet(shell::sheet(l));
+        auto *outer = new QHBoxLayout(page);
+        outer->setContentsMargins(28, 18, 28, 22);
+        auto *column = new QWidget;
+        column->setMaximumWidth(880);
+        outer->addWidget(column, 1);
+        outer->addStretch(0);
+        auto *v = new QVBoxLayout(column);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(18);
+        // how far from the real printer
+        auto *top = new QHBoxLayout;
+        summary = new QLabel;
+        summary->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        top->addWidget(summary);
+        top->addStretch(1);
+        v->addLayout(top);
+        // Klipper waits for a restart (a change that was staged)
+        restartNote = new QFrame;
+        restartNote->setObjectName(QStringLiteral("shellNote"));
+        auto *rl = new QHBoxLayout(restartNote);
+        rl->setContentsMargins(16, 10, 16, 10);
+        restartText = words(QString(), l.noteText);
+        rl->addWidget(restartText, 1);
+        restartButton = new QPushButton(tr("Restart Klipper now"));
+        restartButton->setProperty("shell", "notelink");
+        restartButton->setCursor(Qt::PointingHandCursor);
+        connect(restartButton, &QPushButton::clicked, this, [this] { restartNow(); });
+        rl->addWidget(restartButton);
+        restartNote->hide();
+        v->addWidget(restartNote);
+        groups = new QVBoxLayout;
+        groups->setSpacing(22);
+        v->addLayout(groups);
+        said = words(QString(), l.soft);
+        said->hide();
+        v->addWidget(said);
+        foot = words(QString(), l.softer);
+        v->addWidget(foot);
+        v->addStretch(1);
+        setWidget(page);
+        timer = new QTimer(this);
+        connect(timer, &QTimer::timeout, this, [this] { fetch(); });
+        timer->start(3000);
+    }
+
+    // the printer the page is of
+    void setPrinter(const QString &printer)
+    {
+        if (printer == id)
+            return;
+        id = printer;
+        tweaks = status = QJsonObject();
+        shown.clear();
+        open.clear();
+        advanced = false;
+        said->hide();
+        rebuild();
+        fetch();
+    }
+    void refresh() { fetch(); }
+
+    // For pictures and tests: "more ID" (a setting's long text opened or closed), "advanced",
+    // "set ID VALUE" (a tweak's value as JSON or a word)
+    void play(const QString &what, const QString &arg)
+    {
+        if (what == "more") {
+            open.contains(arg) ? (void)open.remove(arg) : (void)open.insert(arg);
+            refreshItems();
+        } else if (what == "advanced") {
+            advanced = !advanced;
+            shown.clear();
+            rebuild();
+        } else if (what == "set") {
+            setTweak(arg.section(' ', 0, 0), arg.section(' ', 1).toUtf8());
+        }
+    }
+
+protected:
+    void showEvent(QShowEvent *e) override
+    {
+        QScrollArea::showEvent(e);
+        fetch();
+    }
+
+private:
+    struct Item {
+        QString key;
+        QWidget *box = nullptr;
+        QLabel *name = nullptr, *line = nullptr, *tag = nullptr, *detail = nullptr;
+        QPushButton *more = nullptr;
+        Switch *onOff = nullptr;
+        QSpinBox *spin = nullptr;
+        QDoubleSpinBox *real = nullptr;
+        QComboBox *choice = nullptr;
+        QLineEdit *edit = nullptr;
+        QPushButton *button = nullptr;
+    };
+
+    QLabel *words(const QString &text, const QColor &color, int weight = QFont::Normal, double scale = 1)
+    {
+        auto *w = new QLabel(text);
+        w->setWordWrap(true);
+        w->setTextFormat(Qt::PlainText);
+        QPalette p = w->palette();
+        p.setColor(QPalette::WindowText, color);
+        w->setPalette(p);
+        QFont f = w->font();
+        f.setWeight(QFont::Weight(weight));
+        if (scale != 1)
+            f.setPixelSize(qRound(shell::look().base * scale));
+        w->setFont(f);
+        return w;
+    }
+
+    void fetch()
+    {
+        if (asking || id.isEmpty() || !isVisible() || !window()->isVisible())
+            return;
+        asking = true;
+        const QByteArray i = id.toUtf8();
+        const QString asked = id;
+        async(this, [i] { return QJsonObject{{"tweaks", take(nvm_tweaks_json(i.constData()))}, {"status", take(nvm_status_json(i.constData()))}}; },
+              [this, asked](const QJsonObject &r) {
+            asking = false;
+            if (asked != id)
+                return fetch();
+            if (r["tweaks"].toObject()["ok"].toBool())
+                tweaks = r["tweaks"].toObject();
+            if (r["status"].toObject()["ok"].toBool())
+                status = r["status"].toObject();
+            rebuild();
+        });
+    }
+
+    // ---- what there is
+
+    static bool isOn(const QJsonValue &saved) { return saved.isString() ? saved.toString() != "off" : saved.isBool() ? saved.toBool() : saved.toDouble() > 1; }
+
+    // away from what the real printer does
+    static bool differs(const QJsonObject &t)
+    {
+        if (t.contains("differs"))
+            return t["differs"].toBool();
+        const QJsonObject val = t["value"].toObject();
+        const QString kind = val["kind"].toString();
+        if (kind == "number")
+            return t["saved"].toDouble(1) != val["default"].toDouble(1);
+        return isOn(t["saved"]) != isOn(val["default"]);
+    }
+    static QString nameOf(const QJsonObject &t) { return t["short"].toString(t["label"].toString()); }
+    static QString lineOf(const QJsonObject &t)
+    {
+        if (!t["line"].toString().isEmpty())
+            return t["line"].toString();
+        const QString d = t["description"].toString();       // (a core without the short lines: the first sentence)
+        const int stop = d.indexOf(QStringLiteral(". "));
+        return stop > 0 ? d.left(stop + 1) : d;
+    }
+    QJsonObject tweak(const QString &tid) const
+    {
+        for (const auto &v : tweaks["tweaks"].toArray())
+            if (v.toObject()["id"].toString() == tid)
+                return v.toObject();
+        return {};
+    }
+    int simulatedChips() const
+    {
+        int n = 0;
+        for (const auto &v : tweaks["chips"].toArray())
+            n += v.toObject()["kind"].toString() == "simulated";
+        return n;
+    }
+
+    // The page made again when what it lists changed (another printer, a tweak more), else only
+    // its values
+    void rebuild()
+    {
+        QStringList fast, disk;
+        bool hidden = false;
+        for (const auto &v : tweaks["tweaks"].toArray()) {
+            const QJsonObject t = v.toObject();
+            const QString layer = t["layer"].toString();
+            if (t["advanced"].toBool() && !advanced && !differs(t)) {
+                hidden = true;
+                continue;
+            }
+            (layer == "image" || layer == "disk" ? disk : fast) << QStringLiteral("tweak:") + t["id"].toString();
+        }
+        if (!tweaks["chips"].toArray().isEmpty())
+            fast << QStringLiteral("chips");
+        QStringList net, own;
+        if (!status.isEmpty()) {
+            net << QStringLiteral("network");
+            own << QStringLiteral("name") << QStringLiteral("lag");
+            bool fixed = false;
+            for (const char *k : {"slow", "busy_slow", "probe_slow"})
+                fixed = fixed || status["settings"].toObject()[k].toDouble() > 0;
+            if (fixed)
+                own << QStringLiteral("fixed");
+            own << QStringLiteral("sound");
+        }
+        const QStringList all = QStringList() << fast << QStringLiteral("|") << disk << QStringLiteral("|") << net << QStringLiteral("|") << own << (hidden ? "h" : "");
+        if (all != shown || id.isEmpty()) {
+            shown = all;
+            items.clear();
+            while (QLayoutItem *it = groups->takeAt(0)) {
+                if (it->widget())
+                    it->widget()->deleteLater();
+                delete it;
+            }
+            if (!id.isEmpty()) {
+                group(tr("Faster, less faithful"), tr("Each of these makes the printer behave less like the real one. All are off unless you choose them."), fast,
+                      hidden || advanced ? (advanced ? tr("Fewer") : tr("Show the settings for special cases")) : QString());
+                group(tr("Changes to the printer's own disk"), tr("scribbler leaves the printer's disk alone. These are the exceptions, and each names what it writes."), disk, QString());
+                group(tr("Network"), tr("How the printer sees the outside world."), net, QString());
+                group(tr("This printer"), tr("On this computer only: nothing here is written to the printer."), own, QString());
+            }
+        }
+        refreshItems();
+    }
+
+    // a titled group: its sentence, and a box with a row for each setting
+    void group(const QString &title, const QString &lead, const QStringList &keys, const QString &footLink)
+    {
+        if (keys.isEmpty())
+            return;
+        const shell::Look l = shell::look();
+        auto *g = new QWidget;
+        auto *v = new QVBoxLayout(g);
+        v->setContentsMargins(0, 0, 0, 0);
+        v->setSpacing(4);
+        v->addWidget(words(title, l.text, QFont::DemiBold, 1.15));
+        v->addWidget(words(lead, l.soft));
+        v->addSpacing(4);
+        auto *card = new QFrame;
+        card->setObjectName(QStringLiteral("shellCard"));
+        auto *cl = new QVBoxLayout(card);
+        cl->setContentsMargins(1, 1, 1, 1);
+        cl->setSpacing(0);
+        for (const QString &key : keys) {
+            if (cl->count()) {
+                auto *rule = new QFrame;
+                rule->setFixedHeight(1);
+                rule->setStyleSheet(QStringLiteral("background: %1;").arg(shell::blend(l.card, l.line, 0.7).name()));
+                cl->addWidget(rule);
+            }
+            cl->addWidget(row(key));
+        }
+        v->addWidget(card);
+        if (!footLink.isEmpty()) {
+            auto *b = new QPushButton(footLink);
+            b->setProperty("shell", "link");
+            b->setCursor(Qt::PointingHandCursor);
+            connect(b, &QPushButton::clicked, this, [this] {
+                advanced = !advanced;
+                QTimer::singleShot(0, this, [this] { rebuild(); });
+            });
+            v->addWidget(b, 0, Qt::AlignLeft);
+        }
+        groups->addWidget(g);
+    }
+
+    // one setting: its name and one line; "More"; what it is set with
+    QWidget *row(const QString &key)
+    {
+        const shell::Look l = shell::look();
+        Item it;
+        it.key = key;
+        it.box = new QWidget;
+        auto *v = new QVBoxLayout(it.box);
+        v->setContentsMargins(16, 10, 14, 10);
+        v->setSpacing(6);
+        auto *h = new QHBoxLayout;
+        h->setSpacing(12);
+        auto *texts = new QVBoxLayout;
+        texts->setSpacing(2);
+        it.name = words(QString(), l.text, QFont::Medium);
+        it.line = words(QString(), l.soft);
+        texts->addWidget(it.name);
+        texts->addWidget(it.line);
+        h->addLayout(texts, 1);
+        it.tag = new QLabel;
+        QFont tf = it.tag->font();
+        tf.setPixelSize(l.small());
+        it.tag->setFont(tf);
+        h->addWidget(it.tag);
+        it.more = new QPushButton(tr("More"));
+        it.more->setProperty("shell", "link");
+        it.more->setStyleSheet(QStringLiteral("QPushButton { padding: 6px 4px; }"));
+        it.more->setCursor(Qt::PointingHandCursor);
+        connect(it.more, &QPushButton::clicked, this, [this, key] {
+            open.contains(key) ? (void)open.remove(key) : (void)open.insert(key);
+            refreshItems();
+        });
+        h->addWidget(it.more);
+        // what it is set with
+        if (key.startsWith("tweak:")) {
+            const QString tid = key.mid(6);
+            const QJsonObject val = tweak(tid)["value"].toObject();
+            const QString kind = val["kind"].toString();
+            if (kind == "factor" || kind == "number") {
+                it.spin = new QSpinBox;
+                it.spin->setRange(val["min"].toInt(1), val["ui_max"].toInt(val["max"].toInt(10)));
+                it.spin->setSuffix(tr(" times"));
+                it.spin->setAccessibleName(tr("%1: how many times").arg(nameOf(tweak(tid))));
+                h->addWidget(it.spin);
+                QSpinBox *spin = it.spin;
+                connect(spin, &QSpinBox::editingFinished, this, [this, tid, kind, spin] {
+                    const QJsonObject t = tweak(tid);
+                    const int n = spin->value();
+                    if (kind == "number")
+                        setTweak(tid, QByteArray::number(n));
+                    else if (isOn(t["saved"]))
+                        setTweak(tid, n == t["value"].toObject()["on"].toInt(20) ? QByteArray("\"on\"") : QByteArray::number(n));
+                });
+            }
+            if (kind != "number") {
+                it.onOff = new Switch;
+                h->addWidget(it.onOff);
+                QSpinBox *spin = it.spin;
+                connect(it.onOff, &QAbstractButton::clicked, this, [this, tid, kind, spin](bool on) {
+                    const int usual = tweak(tid)["value"].toObject()["on"].toInt(20);
+                    setTweak(tid, !on ? QByteArray("\"off\"") : kind == "factor" && spin && spin->value() != usual && spin->value() > 1 ? QByteArray::number(spin->value()) : QByteArray("\"on\""));
+                });
+            }
+            const QJsonObject act = tweak(tid)["action"].toObject();
+            if (!act.isEmpty()) {
+                it.button = new QPushButton(act["label"].toString());
+                it.button->setProperty("shell", "small");
+                connect(it.button, &QPushButton::clicked, this, [this, tid] { prepare(tid); });
+                h->insertWidget(h->count() - 1, it.button);
+            }
+        } else if (key == "chips") {
+            it.button = new QPushButton(tr("Change…"));
+            it.button->setProperty("shell", "small");
+            it.button->setToolTip(tr("Each chip's choice is in the printer's own window, under Tweaks, until the Hardware page has it"));
+            connect(it.button, &QPushButton::clicked, this, [this] { if (onChips) onChips(); });
+            h->addWidget(it.button);
+        } else if (key == "network") {
+            it.choice = new QComboBox;
+            it.choice->setAccessibleName(tr("Network"));
+            QComboBox *c = it.choice;
+            connect(c, &QComboBox::activated, this, [this, c] { setSettings(QJsonObject{{"network", c->currentData().toString()}}, tr("Network")); });
+            h->addWidget(it.choice);
+        } else if (key == "name") {
+            it.edit = new QLineEdit;
+            it.edit->setMaxLength(60);
+            it.edit->setMinimumWidth(240);
+            it.edit->setAccessibleName(tr("Name"));
+            QLineEdit *e = it.edit;
+            connect(e, &QLineEdit::editingFinished, this, [this, e] {
+                const QString to = e->text().trimmed();
+                if (!to.isEmpty() && to != status["name"].toString())
+                    setSettings(QJsonObject{{"name", to}}, tr("Name"));
+            });
+            h->addWidget(it.edit);
+        } else if (key == "lag") {
+            it.real = new QDoubleSpinBox;
+            it.real->setRange(0, 50);
+            it.real->setSingleStep(0.5);
+            it.real->setDecimals(1);
+            it.real->setSpecialValueText(tr("as usual (20 times)"));
+            it.real->setSuffix(tr(" times"));
+            it.real->setAccessibleName(tr("At most this much slower"));
+            QDoubleSpinBox *s = it.real;
+            connect(s, &QDoubleSpinBox::editingFinished, this, [this, s] {
+                if (s->value() != status["settings"].toObject()["lag_slow"].toDouble())
+                    setSettings(QJsonObject{{"lag_slow", s->value() > 0 ? QJsonValue(s->value()) : QJsonValue()}}, tr("Slow-down limit"));
+            });
+            h->addWidget(it.real);
+        } else if (key == "fixed") {
+            it.button = new QPushButton(tr("Take it away"));
+            it.button->setProperty("shell", "small");
+            connect(it.button, &QPushButton::clicked, this, [this] {
+                setSettings(QJsonObject{{"busy_slow", QJsonValue()}, {"probe_slow", QJsonValue()}, {"slow", QJsonValue()}}, tr("Fixed slow-down"));
+            });
+            h->addWidget(it.button);
+        } else if (key == "sound") {
+            it.onOff = new Switch;
+            connect(it.onOff, &QAbstractButton::clicked, this, [this](bool on) { setSettings(QJsonObject{{"sound", on ? "on" : "off"}}, tr("Sounds")); });
+            h->addWidget(it.onOff);
+        }
+        v->addLayout(h);
+        it.detail = words(QString(), l.soft);
+        it.detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        it.detail->hide();
+        // (not as wide as the row: easier to read; a margin, since a label held to a width of its own is cut at its last line)
+        auto *dl = new QHBoxLayout;
+        dl->setContentsMargins(0, 0, 0, 0);
+        dl->addWidget(it.detail, 1);
+        dl->addSpacing(150);
+        v->addLayout(dl);
+        if (it.onOff)
+            it.onOff->setAccessibleName(key);
+        items.insert(key, it);
+        return it.box;
+    }
+
+    // ---- the values
+
+    void refreshItems()
+    {
+        const shell::Look l = shell::look();
+        const bool running = tweaks["running"].toBool();
+        const QJsonObject set = status["settings"].toObject();
+        int n = 0;
+        for (const auto &v : tweaks["tweaks"].toArray())
+            n += differs(v.toObject());
+        const int sim = simulatedChips();
+        n += sim > 0;
+        summary->setText(tweaks.isEmpty() ? QString() : n == 0 ? tr("As the real printer: nothing switched on") : n == 1 ? tr("1 thing differs from the real printer") : tr("%1 things differ from the real printer").arg(n));
+        summary->setVisible(!tweaks.isEmpty());
+        summary->setStyleSheet(QStringLiteral("background: %1; color: %2; border-radius: 8px; padding: 7px 14px; font-weight: 500;")
+                                   .arg((n ? l.noteBack : l.okBack).name(), (n ? l.waitText : l.okText).name()));
+        for (Item &it : items) {
+            QString name, line, detail, tag, tagTip;
+            bool amber = false;
+            if (it.key.startsWith("tweak:")) {
+                const QString tid = it.key.mid(6);
+                const QJsonObject t = tweak(tid), val = t["value"].toObject();
+                const QString kind = val["kind"].toString(), layer = t["layer"].toString();
+                const bool busy = pending.contains(tid), can = t["enabled"].toBool() && !busy, away = differs(t);
+                const QJsonValue saved = t["saved"];
+                name = nameOf(t);
+                line = lineOf(t);
+                detail = t["description"].toString();
+                if (!t["warning"].toString().isEmpty())
+                    detail += QStringLiteral("\n\n") + t["warning"].toString();
+                if (!t["state"].toString().isEmpty())
+                    detail += QStringLiteral("\n\n") + tr("Now: %1.").arg(t["state"].toString());
+                if (!t["enabled"].toBool() && !t["why_not"].toString().isEmpty())
+                    detail += QStringLiteral("\n") + t["why_not"].toString();
+                if (it.onOff) {
+                    it.onOff->setChecked(isOn(saved));
+                    it.onOff->setEnabled(can);
+                    it.onOff->setWarn(away);
+                    it.onOff->setAccessibleName(name);
+                    it.onOff->setToolTip(t["enabled"].toBool() ? QString() : t["why_not"].toString());
+                }
+                if (it.spin && !it.spin->hasFocus()) {
+                    QSignalBlocker b(it.spin);
+                    const int v = kind == "factor" ? (saved.isDouble() ? saved.toInt() : val["on"].toInt(20)) : int(saved.toDouble(1));
+                    if (v > it.spin->maximum())     // (set higher on the command line: shown as it is)
+                        it.spin->setMaximum(v);
+                    it.spin->setValue(v);
+                    it.spin->setEnabled(can);
+                    it.spin->setVisible(kind == "number" || isOn(saved));
+                    it.spin->setToolTip(t["warning"].toString());
+                }
+                if (it.button) {
+                    const QJsonObject a = t["action"].toObject();
+                    it.button->setEnabled(a["enabled"].toBool() && !busy);
+                    it.button->setToolTip(a["enabled"].toBool() ? QString() : a["why_not"].toString());
+                }
+                if (busy) {
+                    tag = tr("working…");
+                } else if (t["pending"].toBool()) {
+                    tag = tr("from the next start");
+                    amber = true;
+                } else if (!t["enabled"].toBool() && tid == "adb") {
+                    tag = tr("chosen when it was made");
+                } else if (!t["enabled"].toBool()) {
+                    tag = layer == "image" && running ? tr("only while it is off") : layer == "live" && !running ? tr("applied while it runs") : tr("not now");
+                    tagTip = t["why_not"].toString();
+                } else if (away && it.onOff && !it.onOff->isChecked()) {
+                    tag = tr("differs");        // (something the real printer does is switched off)
+                    amber = true;
+                } else if (layer == "live" && running) {
+                    tag = tr("at once");
+                }
+            } else if (it.key == "chips") {
+                const int all = int(tweaks["chips"].toArray().size());
+                name = tr("Controller chips");
+                line = sim == 0 ? tr("All %1 emulated: each runs the device's actual firmware.").arg(all)
+                                : tr("%1 of %2 simulated: our own translation of the firmware's code, fast, only as accurate as our translation.").arg(sim).arg(all);
+                detail = tr("Emulated: the chip runs the device's actual firmware in an emulated processor (most accurate). "
+                            "Simulated: our own translation of the firmware's code into scribbler's engine (fast; only as accurate as our translation). "
+                            "The choice is made for each chip; it will move to the Hardware page.");
+                if (sim) {
+                    tag = tr("differs");
+                    amber = true;
+                }
+            } else if (it.key == "network") {
+                const QString netNow = set["network"].toString("none");
+                if (!it.choice->view()->isVisible()) {
+                    QSignalBlocker b(it.choice);
+                    it.choice->clear();
+                    for (const auto &v : status["networks"].toArray())
+                        it.choice->addItem(netName(v.toString()), v.toString());
+                    it.choice->setCurrentIndex(qMax(0, it.choice->findData(netNow)));
+                }
+                name = tr("Connection");
+                line = netNow == "ethernet" ? tr("A cable into the emulator's own little network.")
+                       : netNow == "wifi" ? tr("The emulated Wi-Fi chip: the printer joins \"scribbler-open\" or \"scribbler\" from its own screen.")
+                       : netNow == "both" ? tr("A cable and the Wi-Fi chip at once.")
+                                          : tr("Nothing plugged in: no web page, no slicer, no job service.");
+                detail = tr("With a cable the printer gets an address by itself, and its web page and Creality's LAN protocol are reachable on this computer (127.0.0.1). "
+                            "On Wi-Fi it finds the networks \"scribbler\" (password \"scribbler\") and \"scribbler-open\", to join from its own screen. "
+                            "With both, as on a real K1 Max, this computer follows whichever is in use: Ethernet first, Wi-Fi once Ethernet goes.");
+            } else if (it.key == "name") {
+                name = tr("Name");
+                line = tr("Shown in the list and on its window.");
+                if (!it.edit->hasFocus())
+                    it.edit->setText(status["name"].toString());
+            } else if (it.key == "lag") {
+                name = tr("Slow-down limit");
+                line = tr("How many times slower than real time it may run when this computer is busy.");
+                detail = tr("Time slows for the whole printer, as far as it takes, when a chip's emulator falls behind, the board's processors are too busy, "
+                            "or one of Klipper's deadlines comes near; Klipper sees no clock bend. Usual: at most 20 times; 1: never.");
+                if (!it.real->hasFocus()) {
+                    QSignalBlocker b(it.real);
+                    it.real->setValue(set["lag_slow"].toDouble());
+                }
+            } else if (it.key == "fixed") {
+                QStringList fixed;
+                for (const char *k : {"slow", "busy_slow", "probe_slow"})
+                    if (set[k].toDouble() > 0)
+                        fixed << QStringLiteral("%1=%2").arg(QLatin1String(k)).arg(set[k].toDouble());
+                name = tr("Fixed slow-down, set by hand");
+                line = tr("Set on the command line: %1. Without it, time slows only where it must, by itself.").arg(fixed.join(", "));
+                tag = tr("differs");
+                amber = true;
+            } else if (it.key == "sound") {
+                const QJsonValue s = set["sound"];
+                name = tr("Its beeps on this computer");
+                line = s.isString() ? tr("Set for this printer.") : tr("As Preferences says for every printer, until set here.");
+                detail = tr("The printer's buzzer is heard while its window is open. The speaker button at the bottom of that window is the same switch, and has the volume.");
+                it.onOff->setChecked(s.isString() ? s.toString() == "on" : soundDefaultOn());
+                it.onOff->setAccessibleName(name);
+            }
+            it.name->setText(name);
+            it.line->setText(line);
+            it.detail->setText(detail);
+            it.more->setVisible(!detail.isEmpty());
+            const bool opened = open.contains(it.key) && !detail.isEmpty();
+            it.more->setText(opened ? tr("Less") : tr("More"));
+            it.more->setAccessibleName(opened ? tr("Less about %1").arg(name) : tr("More about %1").arg(name));
+            it.detail->setVisible(opened);
+            it.tag->setText(tag);
+            it.tag->setToolTip(tagTip);
+            it.tag->setVisible(!tag.isEmpty());
+            QPalette p = it.tag->palette();
+            p.setColor(QPalette::WindowText, amber ? l.waitText : l.softer);
+            it.tag->setPalette(p);
+        }
+        // the staged restart
+        const QJsonObject rs = tweaks["restart"].toObject();
+        QStringList what;
+        for (const auto &w : rs["items"].toArray())
+            what << w.toObject()["what"].toString();
+        restartNote->setVisible(restarting || (running && rs["needed"].toBool()));
+        restartText->setText(restarting ? tr("Restarting Klipper… (waiting until it is back)")
+                             : tr("Klipper needs a restart for: %1.").arg(what.join("; ")) + (rs["allowed"].toBool() ? QString() : QStringLiteral(" ") + rs["why"].toString()));
+        restartButton->setVisible(!restarting);
+        restartButton->setEnabled(rs["allowed"].toBool());
+        foot->setText(id.isEmpty() ? QString() : tr("Changes take effect at the printer's next start%1. The same settings from the command line: scribbler set %2 NAME=VALUE (scribbler tweaks %2 lists them).")
+                                                     .arg(running ? tr(" (power it off and start it again)") : QString(), id));
+    }
+
+    static QString netName(const QString &key)
+    {
+        return key == "ethernet" ? tr("Ethernet cable") : key == "wifi" ? tr("Wi-Fi") : key == "both" ? tr("Ethernet and Wi-Fi") : key == "none" ? tr("None") : key;
+    }
+
+    // ---- changes
+
+    void say(const QString &text, bool bad = false)
+    {
+        QPalette p = said->palette();
+        p.setColor(QPalette::WindowText, bad ? shell::look().waitText : shell::look().soft);
+        said->setPalette(p);
+        said->setText(text);
+        said->setVisible(!text.isEmpty());
+    }
+
+    void setTweak(const QString &tid, const QByteArray &value)
+    {
+        pending.insert(tid);
+        const QByteArray i = id.toUtf8(), t = tid.toUtf8();
+        const QString name = nameOf(tweak(tid));
+        async(this, [i, t, value] { return take(nvm_tweak_set_json(i.constData(), t.constData(), value.constData())); }, [this, tid, name](const QJsonObject &r) {
+            pending.remove(tid);
+            QStringList notes;
+            for (const auto &n : r["notes"].toArray())
+                notes << n.toString();
+            say(r["ok"].toBool() ? tr("%1: %2.").arg(name, notes.join("; ")) : r["error"].toString(), !r["ok"].toBool());
+            fetch();
+            if (onChanged)
+                onChanged();
+        });
+        refreshItems();
+    }
+
+    void setSettings(const QJsonObject &o, const QString &name)
+    {
+        const QByteArray i = id.toUtf8(), v = QJsonDocument(o).toJson(QJsonDocument::Compact);
+        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, name](const QJsonObject &r) {
+            say(r["ok"].toBool() ? tr("%1: kept.").arg(name) : r["error"].toString(), !r["ok"].toBool());
+            fetch();
+            if (onChanged)
+                onChanged();
+        });
+    }
+
+    void prepare(const QString &tid)
+    {
+        pending.insert(tid);
+        const QString name = nameOf(tweak(tid));
+        say(tr("%1: working (this can take a few minutes)…").arg(name));
+        const QByteArray i = id.toUtf8(), t = tid.toUtf8();
+        async(this, [i, t] { return take(nvm_tweak_prepare_json(i.constData(), t.constData())); }, [this, tid, name](const QJsonObject &r) {
+            pending.remove(tid);
+            say(r["ok"].toBool() ? tr("%1: done%2.").arg(name, r["staged"].toBool() ? tr("; it needs a Klipper restart to be kept") : QString()) : r["error"].toString(), !r["ok"].toBool());
+            fetch();
+        });
+        refreshItems();
+    }
+
+    void restartNow()
+    {
+        restarting = true;
+        refreshItems();
+        const QByteArray i = id.toUtf8();
+        async(this, [i] { return take(nvm_tweaks_restart_json(i.constData())); }, [this](const QJsonObject &r) {
+            restarting = false;
+            say(!r["ok"].toBool() ? r["error"].toString()
+                : r["ready"].toBool() ? tr("Klipper came back ready (%1 s).").arg(r["seconds"].toDouble())
+                                      : tr("Klipper did not come back ready: %1 %2").arg(r["state"].toString(), r["message"].toString()),
+                !r["ok"].toBool() || !r["ready"].toBool());
+            fetch();
+        });
+    }
+
+    QString id;
+    QJsonObject tweaks, status;
+    QStringList shown;              // what the page lists, as it was built
+    QHash<QString, Item> items;
+    QSet<QString> open, pending;
+    bool advanced = false, asking = false, restarting = false;
+    QLabel *summary, *restartText, *said, *foot;
+    QFrame *restartNote;
+    QPushButton *restartButton;
+    QVBoxLayout *groups;
+    QTimer *timer;
+};

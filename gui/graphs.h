@@ -239,7 +239,7 @@ private:
                 p.drawLine(QPointF(x(m.at), r.top()), QPointF(x(m.at), r.bottom()));
                 if (!speed) {
                     // its words beside its line, a line lower where the one before is in the way
-                    const QString t = fm.elidedText(m.what, Qt::ElideRight, 220);
+                    const QString t = fm.elidedText(m.what, Qt::ElideRight, int(qBound(160.0, r.width() * 0.4, 460.0)));     // (whole in the tool tip)
                     const double w = fm.horizontalAdvance(t) + 6;
                     const double at = qMin(x(m.at) + 3, r.right() - w);
                     int row = 0;

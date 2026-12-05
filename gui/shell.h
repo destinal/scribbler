@@ -333,6 +333,7 @@ class PrinterSide : public QWidget
 public:
     QLineEdit *filter;
     QListWidget *list;
+    QString sortBy = QStringLiteral("name");        // "name", or "used": the one started last first
 
     explicit PrinterSide(QAction *newAct)
     {
@@ -405,6 +406,17 @@ public:
             running += m["running"].toBool();
             (m["running"].toBool() || m["id"].toString() == startingId ? on : off) << m;
         }
+        // each group in the order chosen: by name, or the one started last first (never started: when it was made)
+        for (QList<QJsonObject> *group : {&on, &off}) {
+            if (sortBy == "used")
+                std::stable_sort(group->begin(), group->end(), [](const QJsonObject &a, const QJsonObject &b) {
+                    return qMax(a["started"].toDouble(), a["created"].toDouble()) > qMax(b["started"].toDouble(), b["created"].toDouble());
+                });
+            else
+                std::stable_sort(group->begin(), group->end(), [](const QJsonObject &a, const QJsonObject &b) {
+                    return QString::localeAwareCompare(a["name"].toString().toLower(), b["name"].toString().toLower()) < 0;
+                });
+        }
         QStringList order;
         if (!on.isEmpty())
             order << QStringLiteral("#on");
@@ -464,6 +476,16 @@ public:
     }
 
     QString currentId() const { return list->currentItem() ? list->currentItem()->data(IdRole).toString() : QString(); }
+
+    // the printers that run, as the rows have them
+    QStringList runningIds() const
+    {
+        QStringList ids;
+        for (int i = 0; i < list->count(); i++)
+            if (list->item(i)->data(OnRole).toBool())
+                ids << list->item(i)->data(IdRole).toString();
+        return ids;
+    }
 
     // What is known of one printer beyond "running" (the marked one's: ready, printing 42 %)
     void say(const QString &id, const State &st)
