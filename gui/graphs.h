@@ -194,7 +194,8 @@ private:
             p.setPen(Qt::NoPen);
             p.setBrush(l.dark ? shell::blend(l.window, Qt::black, 0.25) : shell::blend(l.window, Qt::white, 0.6));
             p.drawRoundedRect(r, 4, 4);
-            const auto [from, to] = g->shown();
+            const QPair<double, double> span = g->shown();
+            const double from = span.first, to = span.second;      // (not a structured binding: a lambda below captures them, which C++17 does not allow)
             const auto &rows = g->rows;
             // the rows in the time shown
             qsizetype a = 0, b = rows.size();
