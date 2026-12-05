@@ -138,7 +138,8 @@ public:
             setWindowFlags(Qt::Widget);
         setAttribute(Qt::WA_DeleteOnClose, false);
         // Everything in the window is a panel that can be dragged by its title to another place,
-        // pulled out as a window of its own, closed and brought back (View, or the Panels row):
+        // pulled out as a window of its own, closed and brought back (View > Views, or a right
+        // click on a group of tabs or a panel's title):
         // the pages in the middle as tabs of one group, the others around them. There is no
         // fixed middle; boundaries between panels are dragged.
         setDockOptions(QMainWindow::AnimatedDocks | QMainWindow::AllowNestedDocks | QMainWindow::AllowTabbedDocks | QMainWindow::GroupedDragging);
@@ -281,22 +282,7 @@ public:
         al->addWidget(nameLabel);
         pill = new QLabel;
         al->addWidget(pill);
-        timeLabel = new QLabel;
-        tempLabel = new QLabel;
-        // (the job's line is the first to give way in a narrow window: cut with "…", whole in its tip)
-        jobLabel = new shell::OneLine;
-        jobLabel->setColor(look.soft);
-        for (QLabel *l : {tempLabel, timeLabel}) {
-            QPalette lp = l->palette();
-            lp.setColor(QPalette::WindowText, look.soft);
-            l->setPalette(lp);
-        }
-        // (in a very narrow window the figures are cut short rather than the buttons pushed out)
-        tempLabel->setMinimumWidth(1);
-        timeLabel->setMinimumWidth(1);
-        al->addWidget(tempLabel);
-        al->addWidget(timeLabel);
-        al->addWidget(jobLabel, 1);
+        al->addStretch(1);
         tl->addWidget(about, 1);
         auto small = [look](const QString &text) {
             auto *l = new QLabel(text);
@@ -322,7 +308,7 @@ public:
         layoutMenu->installEventFilter(this);       // (a right click on a saved layout: Rename, Delete)
         view->addMenu(layoutMenu);
         tl->addWidget(layoutRow);
-        panelMenu = new QMenu(tr("&Views"), this);      // (the panels and the tabs, each with a tick; the panels are the second row's buttons too)
+        panelMenu = new QMenu(tr("&Views"), this);      // (the panels and the tabs, each with a tick; also a right click's menu: createPopupMenu)
         panelMenu->setToolTipsVisible(true);
         view->addMenu(panelMenu);
         tl->addSpacing(6);
@@ -341,22 +327,6 @@ public:
         topRow = top;
         aboutBox = about;
         bar->addWidget(top);
-        // -- under it: the panels, a round button each, pressed while the panel is shown
-        addToolBarBreak();
-        auto *bar2 = addToolBar(tr("Panels"));
-        bar2->setObjectName("panels");
-        bar2->setMovable(false);
-        bar2->setStyleSheet(shell::sheet(look));
-        auto *second = new QWidget;
-        auto *sl = new QHBoxLayout(second);
-        sl->setContentsMargins(8, 0, 10, 2);
-        sl->setSpacing(8);
-        sl->addWidget(small(tr("Views")));
-        panelRow = new shell::ChipRow;
-        panelRow->setToolTip(tr("Show or hide a view. Drag one by its title or its tab to put it elsewhere - beside another, as a tab with another - or to pull it out as a window; a double click on its title puts it back."));
-        sl->addWidget(panelRow, 1);
-        second->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
-        bar2->addWidget(second);
 
         // -- at the printer
         handsDock = new QDockWidget(tr("At the printer"), this);
@@ -506,24 +476,35 @@ public:
         commandDock->setWidget(cw);
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
 
-        // the views in View's menu and in the row of buttons
+        // the views in View's menu (and a right click's)
         panels = {machineDock, graphsDock, bedDock, handsDock, commandDock};
         // (the tabs first, as they stand in the window, then the panels - all one kind of thing)
         QList<QDockWidget *> every = centre;
         every << panels;
         for (QDockWidget *d : std::as_const(every)) {
             panelMenu->addAction(d->toggleViewAction());
-            viewActs << d->toggleViewAction();
             watch(d);
         }
-        panelRow->setActions(viewActs);
         if (envSet("SELFTEST_HANDS"))       // the other panel in front, for its picture
             QTimer::singleShot(1200, handsDock, [this] { handsDock->show(); handsDock->raise(); });
 
+        // what the printer is doing (the job's line): at the left of the status line, as wide as it
+        // leaves; cut with "…" only where even that is too short (whole in its tip). A passing
+        // message (Starting…) is shown over it for its time.
+        jobLabel = new shell::OneLine;
+        statusBar()->addWidget(jobLabel, 1);
         // the tweaks that are on (less faithful than the printer, or speed-ups): shown while they are
         tweakLabel = new QLabel;
         tweakLabel->setTextFormat(Qt::RichText);
         statusBar()->addPermanentWidget(tweakLabel);
+        // the temperatures, and the emulation's speed against a real printer's
+        tempLabel = new QLabel;
+        timeLabel = new QLabel;
+        // (in a very narrow window they are cut short rather than the window kept wider)
+        tempLabel->setMinimumWidth(1);
+        timeLabel->setMinimumWidth(1);
+        statusBar()->addPermanentWidget(tempLabel);
+        statusBar()->addPermanentWidget(timeLabel);
         // the printer's speaker: its buzzer on this computer's sound card (sound.h)
         // (heard through the printer's own window, not through the manager's tab)
         if (!embedded) {
@@ -548,7 +529,7 @@ public:
         // printer's own arrangement ("Custom"). Kept with the printer, in its folder on this
         // computer (never on the printer's disk); without it, as for watching a print.
         if (embedded) {
-            embed(bar, bar2);
+            embed(bar);
             return;
         }
         layoutFile = take(nvm_status_json(id.toUtf8().constData()))["dir"].toString();
@@ -570,11 +551,10 @@ public:
     // menus, no rows of buttons, no shortcuts of its own (they would act in the manager's window);
     // the views that are the printer's own window's alone are there but never shown, and the
     // pictures of the machine do not follow the printer.
-    void embed(QToolBar *bar, QToolBar *bar2)
+    void embed(QToolBar *bar)
     {
         menuBar()->hide();
         bar->hide();
-        bar2->hide();
         statusBar()->hide();        // (the manager's header and Settings say what its line would)
         for (QAction *a : findChildren<QAction *>())
             a->setShortcut(QKeySequence());
@@ -634,9 +614,8 @@ public:
         }
     }
 
-    // The top row in the width there is: the name and the figures whole, and as many of the
-    // layouts' buttons as there is room for beside them (the rest under "More"); only when
-    // even that is too wide are the figures cut short.
+    // The top row in the width there is: the name and its state whole, and as many of the
+    // layouts' buttons as there is room for beside them (the rest under "More").
     void fitTop()
     {
         if (!topRow)
@@ -652,13 +631,12 @@ public:
                 used += it->sizeHint().width();
         }
         used += tl->spacing() * qMax(0, n - 1);
-        // (of the job's line, room for its first words is kept)
-        const int jobAll = jobLabel->text().isEmpty() ? 0 : jobLabel->sizeHint().width();
-        // (its own width is not in the box's: it takes what is left over)
-        const int room = topRow->width() - used - (aboutBox->sizeHint().width() + qMin(jobAll, 170));
+        const int room = topRow->width() - used - aboutBox->sizeHint().width();
         const int w = qBound(layoutRow->minimumSizeHint().width(), room, qMax(layoutRow->minimumSizeHint().width(), layoutRow->sizeHint().width()));
-        if (w != layoutRow->width() || layoutRow->minimumWidth() != w)
-            layoutRow->setFixedWidth(w);
+        // (at most that wide, not fixed at it: else the window could not be made narrower than
+        // the row is now, and the row would never be asked to give way)
+        if (w != layoutRow->maximumWidth())
+            layoutRow->setMaximumWidth(w);
     }
 
     // The layouts' menu, made again when the saved ones change: the chosen one ticked
@@ -731,7 +709,7 @@ public:
     }
 
     // A view that is one of a group of tabs has its tab for a title, and no title bar under the
-    // tabs as well; it is dragged by its tab, and closed by its button in the row. Alone in its
+    // tabs as well; it is dragged by its tab, and closed in View or a right click's menu. Alone in its
     // place, or a window of its own, it has the title bar (with the buttons to pull it out and to
     // close it; a double click on it puts a window back).
     void tidyTitles()
@@ -766,43 +744,67 @@ public:
         connect(d, &QDockWidget::topLevelChanged, this, [this] { changedByHand(); tidySoon(); });
         connect(d, &QDockWidget::dockLocationChanged, this, [this] { changedByHand(); tidySoon(); });
         connect(d, &QDockWidget::visibilityChanged, this, [this] { tidySoon(); });
-        // shown from the menu: into a place of its own, not behind or over another panel
+        // shown from View: back where it was when it was hidden (Qt keeps its place), and in
+        // front there if that is a group of tabs
         connect(d->toggleViewAction(), &QAction::triggered, this, [this, d](bool on) {
             if (on)
-                placeFree(d);
+                QTimer::singleShot(0, d, [d] { d->raise(); });
             changedByHand();
         });
         // (closed by its own button)
         connect(d->toggleViewAction(), &QAction::toggled, this, [this] { changedByHand(); });
+        d->installEventFilter(this);        // (a right click on its title: viewsMenu)
     }
 
-    // A panel shown again comes back where it was, unless that is a group of tabs with other
-    // panels in it: then it goes to a side of the window that has nothing, or under the panels
-    // at the right. A page of the middle goes back among the tabs.
-    void placeFree(QDockWidget *d)
+    // The view a right click at `at` (the window's own coordinates) is on: a tab of a group of
+    // tabs, or the group's strip beside its tabs (then the tab in front)
+    QDockWidget *tabGroupAt(const QPoint &at)
     {
-        if (d->isFloating() || centre.contains(d))
-            return;
-        bool shared = false;
-        for (QDockWidget *o : tabifiedDockWidgets(d))
-            shared = shared || o->toggleViewAction()->isChecked();
-        if (!shared)
-            return;
-        QSet<int> used;
-        QList<QDockWidget *> every = panels;
-        every << centre;
-        for (QDockWidget *o : std::as_const(every))
-            if (o != d && o->toggleViewAction()->isChecked() && !o->isFloating())
-                used.insert(int(dockWidgetArea(o)));
-        Qt::DockWidgetArea to = Qt::RightDockWidgetArea;
-        for (Qt::DockWidgetArea a : {Qt::RightDockWidgetArea, Qt::BottomDockWidgetArea, Qt::TopDockWidgetArea})
-            if (!used.contains(int(a))) {
-                to = a;
-                break;
-            }
-        removeDockWidget(d);
-        addDockWidget(to, d);
-        d->show();
+        auto *bar = qobject_cast<QTabBar *>(childAt(at));
+        if (!bar || bar->parentWidget() != this || bar->count() == 0)
+            return nullptr;
+        int i = bar->tabAt(bar->mapFrom(this, at));
+        if (i < 0)
+            i = bar->currentIndex();
+        // (Qt keeps each tab's panel in its data; else it is known by its title)
+        const quintptr data = bar->tabData(i).value<quintptr>();
+        for (QDockWidget *d : findChildren<QDockWidget *>())
+            if (quintptr(d) == data)
+                return d;
+        for (QDockWidget *d : findChildren<QDockWidget *>())
+            if (d->windowTitle() == bar->tabText(i) && !d->isFloating() && d->toggleViewAction()->isChecked())
+                return d;
+        return nullptr;
+    }
+
+    // A right click on a group of tabs (on a tab or beside them) or on a panel's title: every
+    // view with a tick where it is shown. Ticked here, a hidden view comes in as one more tab of
+    // that group (beside that panel); one shown elsewhere stays where it is, and unticked it is
+    // hidden, as in View.
+    void viewsMenu(QDockWidget *group, const QPoint &at)
+    {
+        QMenu m(this);
+        m.setToolTipsVisible(true);
+        QList<QDockWidget *> every = centre;
+        every << panels;
+        for (QDockWidget *d : std::as_const(every)) {
+            QAction *a = m.addAction(d->windowTitle());
+            a->setCheckable(true);
+            a->setChecked(d->toggleViewAction()->isChecked());
+            a->setToolTip(d->toggleViewAction()->toolTip());
+            connect(a, &QAction::triggered, this, [this, d, group](bool on) {
+                if (!on || group->isFloating()) {
+                    d->toggleViewAction()->trigger();       // (hidden; or, beside a window of its own, back where it was)
+                    return;
+                }
+                d->setFloating(false);
+                tabifyDockWidget(group, d);
+                d->show();
+                QTimer::singleShot(0, d, [d] { d->raise(); });
+                changedByHand();
+            });
+        }
+        m.exec(at);
     }
 
     // A view pulled out as a window of its own, or put back, from code. (A view that is a tab
@@ -1070,6 +1072,15 @@ protected:
         }
         if (o == topRow && e->type() == QEvent::Resize)
             fitTop();
+        // a right click on a panel's title (docked, or a window of its own), not on what is in it
+        if (e->type() == QEvent::ContextMenu && !embedded)
+            if (auto *d = qobject_cast<QDockWidget *>(o); d && d->widget()) {
+                auto *c = static_cast<QContextMenuEvent *>(e);
+                if (!d->widget()->geometry().contains(c->pos())) {
+                    viewsMenu(d, c->globalPos());
+                    return true;
+                }
+            }
         if ((o == layoutMenu || o == layoutRow->more) && (e->type() == QEvent::MouseButtonRelease || e->type() == QEvent::MouseButtonPress)) {
             auto *m = static_cast<QMouseEvent *>(e);
             if (m->button() == Qt::RightButton) {
@@ -1079,6 +1090,27 @@ protected:
             }
         }
         return QMainWindow::eventFilter(o, e);
+    }
+
+    // A right click on a group of tabs: the views, to add one there or take one away (viewsMenu)
+    void contextMenuEvent(QContextMenuEvent *e) override
+    {
+        if (QDockWidget *d = embedded ? nullptr : tabGroupAt(e->pos())) {
+            viewsMenu(d, e->globalPos());
+            e->accept();
+            return;
+        }
+        QMainWindow::contextMenuEvent(e);
+    }
+    // ... elsewhere on the window's frame (the top row): View's list of the views
+    QMenu *createPopupMenu() override
+    {
+        if (embedded)
+            return nullptr;
+        auto *m = new QMenu(this);
+        m->setToolTipsVisible(true);
+        m->addActions(panelMenu->actions());
+        return m;
     }
 
     // A boundary between panels dragged (the mouse pressed on the window itself and let go with
@@ -1201,11 +1233,9 @@ public:
         const QString name = QStringLiteral("adb%1").arg(++shellTabs + 1);
         QDockWidget *d = addPage(name, tr("adb %1").arg(shellTabs + 1), p, tr("One more shell through the printer's adb service"));
         termOf.insert(name, p->terminal);
-        // (a view like the others: in the row and in View, hidden and shown again with its shell)
+        // (a view like the others: in View after the other tabs, hidden and shown again with its shell)
         watch(d);
-        panelMenu->addAction(d->toggleViewAction());
-        viewActs << d->toggleViewAction();
-        panelRow->setActions(viewActs);
+        panelMenu->insertAction(machineDock->toggleViewAction(), d->toggleViewAction());
         d->show();
         QTimer::singleShot(0, d, [d, p] {
             d->raise();
@@ -1805,7 +1835,7 @@ private:
                 pill->setStyleSheet(css);
             pill->setText(st.pill);
         }
-        QTimer::singleShot(0, this, [this] { fitTop(); });      // (once the figures below are in)
+        QTimer::singleShot(0, this, [this] { fitTop(); });      // (once the name and its state below are in)
         // a new run: the graphs begin again
         if (running && s["started"].toDouble() != runStarted) {
             runStarted = s["started"].toDouble();
@@ -2051,7 +2081,7 @@ private:
         // speed as emulators show it (Dolphin's "Speed: 91%"): the printer's time against real time,
         // 100 % = real time; one figure reads the same for slowing down and, later, fast-forward
         const int speed = slow > 0 ? int(100.0 / slow + 0.5) : 100;
-        timeLabel->setText(paused ? tr("· paused") : slow > 1.01 ? tr("· %1 % of real speed%2").arg(speed).arg(why.isEmpty() ? QString() : tr(" (%1)").arg(why)) : tr("· real speed"));
+        timeLabel->setText(paused ? tr("paused") : slow > 1.01 ? tr("%1 % of real speed%2").arg(speed).arg(why.isEmpty() ? QString() : tr(" (%1)").arg(why)) : tr("real speed"));
         if (!paused) {
             const bool first = graphs->isEmpty();
             graphs->add(QDateTime::currentMSecsSinceEpoch() / 1000.0, p["hotend"].toDouble(), p["bed"].toDouble(),
@@ -2126,14 +2156,13 @@ private:
     QHash<QString, TerminalView *> termOf;      // ... and its terminal, where it is one
     QString front = QStringLiteral("screen");   // the page last come to the front
     QDockWidget *machineDock = nullptr, *graphsDock = nullptr, *bedDock = nullptr, *handsDock = nullptr, *commandDock = nullptr;
-    shell::ChipRow *layoutRow = nullptr, *panelRow = nullptr;
-    QWidget *topRow = nullptr, *aboutBox = nullptr;     // the top row, and in it the name with the figures
+    shell::ChipRow *layoutRow = nullptr;
+    QWidget *topRow = nullptr, *aboutBox = nullptr;     // the top row, and in it the name with its state
     QMenu *layoutMenu = nullptr, *panelMenu = nullptr;
     QString layout;                     // the layout chosen: "screen", "watch", "debug", "custom", or "named:NAME"
     QByteArray custom;                  // this printer's own arrangement (saveState), kept with the printer
     QString layoutFile;                 // ... in this file of its folder
     QList<QSize> sizesAtPress;
-    QList<QAction *> viewActs;          // the views' buttons in the row
     bool tidying = false;
     bool settled = false;               // the panels are where they are to be (not while a layout places them)
     RunGraphs *graphs = nullptr;
@@ -2157,7 +2186,7 @@ private:
     Machine3D *solid;
     QMenu *hands, *network, *job;
     QAction *jobNote;
-    shell::OneLine *jobLabel;           // the job's line beside the figures
+    shell::OneLine *jobLabel;           // the job's line, at the left of the status line
     QLabel *tweakLabel;
     QString lastGcode;
     QLineEdit *gcodeLine = nullptr;
