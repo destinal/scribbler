@@ -232,8 +232,8 @@ fn has_dictionary(file: &std::path::Path) -> bool {
 
 /// For the window's list of chips: `status`'s entries, each with whether it can be switched to
 /// simulated now ("can_simulate") and why not ("why_not": no model of the chip's kind, no
-/// firmware file, no dictionary in it, or simulated chips not tried on this model yet - the
-/// last can still be set by hand), and its Klipper name.
+/// firmware file, no dictionary in it), "unproven" where simulated chips have not been seen
+/// through a print on this model (the choice stays; the window says it), and its Klipper name.
 pub fn window(m: &Machine) -> Value {
     let desc = m.desc();
     let model = m.model();
@@ -247,11 +247,15 @@ pub fn window(m: &Machine) -> Value {
             match firmware_file(&m.dir, &chip) {
                 None => Some(format!("chip \"{name}\": its firmware file is not in the printer's folder (fw/{})", chip["firmware"].as_str().unwrap_or("?"))),
                 Some(f) if !has_dictionary(&f) => Some(format!("chip \"{name}\": no Klipper dictionary was found in its firmware file, and a simulated chip gives out the firmware's own")),
-                Some(_) if !proven(&model) => Some(format!("simulated chips have not been tried on the {} yet (so far: {}); to try one: scribbler set {} chip.{name}=simulated",
-                                                           model["name"].as_str().unwrap_or("this model"), proven_names(), m.id)),
                 Some(_) => None,
             }
         };
+        // a chip that has a model can be chosen on any printer; where simulated chips have not been seen through a
+        // print on the model the window says so beside the choice, it does not take the choice away
+        if why.is_none() && !proven(&model) {
+            e["unproven"] = json!(format!("Simulated chips have not been seen through a whole print on the {} yet (so far: {}). If one stops at a command it has no model of, \
+                                           Klipper names the command; set that chip back to emulated then.", model["name"].as_str().unwrap_or("this model"), proven_names()));
+        }
         e["can_simulate"] = json!(why.is_none());
         e["why_not"] = json!(why);
         e["klipper"] = json!(match name.as_str() { "mcu" => "mcu".to_string(), "bed" => "leveling_mcu".to_string(), n => format!("{n}_mcu") });

@@ -1401,6 +1401,24 @@ private:
         });
     }
 
+    // "All simulated" on a printer where some chips have no simulated model: the ones that have are set in one go
+    void setRunSome(const QStringList &chips, const QStringList &stay)
+    {
+        QJsonObject o;
+        for (const QString &c : chips)
+            o["chip." + c] = QStringLiteral("simulated");
+        const QByteArray i = id.toUtf8(), v = QJsonDocument(o).toJson(QJsonDocument::Compact);
+        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chips, stay](const QJsonObject &r) {
+            say(r["ok"].toBool() ? tr("%1: simulated from the printer's next start. %2 stays emulated: it has no simulated model yet.").arg(chips.join(QStringLiteral(", ")), stay.join(QStringLiteral(", ")))
+                                 : r["error"].toString(), !r["ok"].toBool());
+            if (r["ok"].toBool() && running())
+                changedWhileRunning = true;
+            fetch(true);
+            if (onChanged)
+                onChanged();
+        });
+    }
+
     void setRun(const QString &chip, const QString &kind)
     {
         if (adopted())
@@ -1491,7 +1509,24 @@ private:
         s->setToolTip(hwui::simulatedMeans());
         e->setToolTip(hwui::emulatedMeans());
         s->setEnabled(canAll || sim > 0);
-        connect(s, &QPushButton::clicked, this, [this] { setRun(QStringLiteral("all"), QStringLiteral("simulated")); });
+        // (chips without a simulated model stay emulated: the others are set, and the line says which stayed)
+        QStringList can, cannot;
+        QString unproven;
+        for (const Chip &c : list) {
+            const QJsonObject t = tweakChip(c.name);
+            (t.isEmpty() || t["can_simulate"].toBool() ? can : cannot) << c.name;
+            if (unproven.isEmpty())
+                unproven = t["unproven"].toString();
+        }
+        if (!cannot.isEmpty() && !can.isEmpty())
+            s->setToolTip(tr("Sets %1 to simulated. %2 has no simulated model yet and stays emulated.").arg(can.join(QStringLiteral(", ")), cannot.join(QStringLiteral(", "))));
+        else if (!unproven.isEmpty())
+            s->setToolTip(unproven);
+        connect(s, &QPushButton::clicked, this, [this, can, cannot] {
+            if (cannot.isEmpty() || can.isEmpty() || adopted())
+                return setRun(QStringLiteral("all"), QStringLiteral("simulated"));
+            setRunSome(can, cannot);
+        });
         connect(e, &QPushButton::clicked, this, [this] { setRun(QStringLiteral("all"), QStringLiteral("emulated")); });
         h->addWidget(s);
         h->addWidget(e);
@@ -1591,6 +1626,8 @@ private:
         s->setEnabled(c.run == "simulated" || t.isEmpty() || t["can_simulate"].toBool());
         if (!s->isEnabled())
             s->setToolTip(tr("Cannot be simulated here: %1").arg(t["why_not"].toString()));
+        else if (t["unproven"].isString())
+            s->setToolTip(t["unproven"].toString());
         const QString name = c.name;
         connect(s, &QPushButton::clicked, this, [this, name] { setRun(name, QStringLiteral("simulated")); });
         connect(e, &QPushButton::clicked, this, [this, name] { setRun(name, QStringLiteral("emulated")); });
