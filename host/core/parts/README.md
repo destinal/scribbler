@@ -417,3 +417,20 @@ Pro's `[fan_feedback] fan0_pin` with two pins. The check's table gained `prtouch
 `motor_control`, `z_align`, keys that hold several pins (`"each"`) and keys the table names
 although they do not end in "pin"; `io_remap` is not checked. Gates: `desc-hicfs.json`,
 `desc-k2-stock.json`, `desc-k2pro-stock.json` (stock printers' own printer.json).
+
+### The SPARKX i7 (`printers/creality/sparkx-i7.json`)
+
+Its four board files (`i7-t113`, `i7-mainboard`, `i7-toolhead`, `i7-bed-board`) gained
+connectors and on-board drivers from Creality's stock configuration. Two things are new:
+
+- **The X switch is on the tool head and copied by that chip's own firmware** onto the line to
+  the mainboard, as on the Hi (`"via": "head.SWAP"`) - but today's runtime puts the i7's switch
+  at the switch itself and lets the firmware carry it across: `"set": {"via_read": "switch"}`
+  (the default, `"line"`, is the Hi's: read at the line's far end).
+- **The cutter's lever is found by the X driver's DIAG output** (`[limit_pos_detect]`): the
+  `filament/cutter-lever` part is on `main.X_DIAG`, the same pin as the driver's `diag`
+  (`"shared"` on the motor and the cutter), with `said_by` "driver".
+
+Acknowledged in the template: `[heater_fan hotend_fan]` is written inverted, and cfg.rs
+describes that fan as on with the pin high; the template says what a printer following its
+printer.cfg gets today. Gate: `desc-i7-stock.json` (a stock printer's own printer.json).

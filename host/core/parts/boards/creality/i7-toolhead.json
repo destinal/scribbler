@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "nozzle",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,104 @@
       "chip": "nozzle"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PB3"
+      },
+      "pull": "up",
+      "note": "the chip's firmware copies this input onto SWAP while X is homed ([io_remap] src_pin, remap_pin)",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "cs1237",
+      "signals": {
+        "clock": "nozzle.PB13",
+        "data": "nozzle.PB14"
+      },
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PA1"
+      },
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA9",
+        "tach": "nozzle.PA8"
+      },
+      "volts": 24,
+      "note": "[heater_fan hotend_fan] pin is written inverted (\"!\") and has an enable_pin (PB7, \"unmodelled\"); written here the way cfg.rs describes the fan today (on with the pin high)",
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA11",
+        "tach": "nozzle.PB9"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    },
+    "FAN_E": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PA10"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA0": {
       "uses": ["hotend thermistor/analogue in"]
@@ -88,6 +188,24 @@
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F022_CR3CN250101C13",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F022 (SPARKX i7, the firmware of the golden printer sparkx-i7-stock) with its box.cfg and printer_params.cfg: every pin here"
+  ],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2",
+        "uart": "nozzle.PB11",
+        "uart_tx": "nozzle.PB10"
+      }
+    }
+  },
+  "unmodelled": {
+    "nozzle.PB1": "the switch at the filament cutter ([box] switch_pin): simulated with the filament box, not a part yet",
+    "nozzle.PB6": "[output_pin fanp0]: what it switches is not known",
+    "nozzle.PB7": "[heater_fan hotend_fan] enable_pin: the hot-end fan's supply switch"
+  }
 }

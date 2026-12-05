@@ -147,6 +147,13 @@
       }
     },
     {
+      "kind": ["limit_pos_detect"],
+      "family": "creality",
+      "keys": {
+        "endstop_pin": {"rule": "cutter", "signal": "stalled", "dir": "in"}
+      }
+    },
+    {
       "kind": ["z_align"],
       "family": "creality",
       "keys": {

@@ -13062,3 +13062,34 @@ the simulated chips' side of "another program at once" is the scatter job's 5d42
 - A 4 s power cycle that Klipper seemed not to notice once (it still said "connected" 12 s
   later) did not happen again: repeated on the emulated K1C, Klipper said "Lost communication
   with MCU 'nozzle_mcu'" within 5 s of the supply's return. The first time was not looked into.
+
+## Hardware as a netlist, phase 5 continued: the SPARKX i7 (2026-12-05, job netlist7)
+
+**In.** Template `printers/creality/sparkx-i7.json`; the four `i7-*` board files gained
+connectors and on-board drivers (stock configuration F022 of the golden printer
+sparkx-i7-stock). New in the format: `via_read` on an end switch with `"via"` (`"switch"`:
+today's runtime puts the switch where it is and the chip's own firmware carries it across -
+the i7; default `"line"` - the Hi); a driver's pin shared with a part (the X driver's DIAG
+output is the cutter's line, `[limit_pos_detect]`). README section and the design's block.
+
+**Gates.** `the_i7_template_gives_cfg_rs_s_printer_json_byte_for_byte` (new
+desc-i7-stock.json, a stock printer's own printer.json; desc-i7.json differs from it only in
+its title and in having no guesses). The check against the stock configuration: clean, 70
+agree, 1 acknowledged. `adopt --dry-run`: byte for byte with chips emulated, simulated, mixed
+and mixed with fast heating. describe-all identical.
+
+**Open point for cfg.rs (not changed here).** `[heater_fan hotend_fan] pin: !nozzle_mcu:PA9`
+is inverted in the i7's configuration, and cfg.rs describes the fan as on with the pin HIGH
+(it takes the "!" only on the path where the model's `fans` hint says whose signal is whose;
+the i7 has no such hint). The template follows cfg.rs and acknowledges the check's finding.
+If cfg.rs is corrected, the board's `FAN_HOTEND` gets `"active": "low"` and the `"ack"` goes.
+
+**New printers.** The i7 is not in simchips' PROVEN: `create` leaves it Legacy, chips emulated.
+
+**Not done in this family, and why.** Ender-3 V4 and SPARKX i8: no golden printer to prove
+them on (the V4 would also need `held_high`; the i8 `core`, `selector`). K3: has a golden;
+needs `i2c`, `changer`, `x_stop`, `eddy` in the bridge. Nothing was started for them.
+
+**SEEN: not yet when this was committed** (the host's gate: one printer of mine at a time, and
+at most three others); the runs of the Hi, the K2, the K2 Pro and the i7 are reported in the
+section after this one.

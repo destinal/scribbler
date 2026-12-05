@@ -127,6 +127,7 @@ const FILES: &[(&str, &str)] = &[
     ("printers/creality/k1c.json", include_str!("../../parts/printers/creality/k1c.json")),
     ("printers/creality/k2-pro.json", include_str!("../../parts/printers/creality/k2-pro.json")),
     ("printers/creality/k2.json", include_str!("../../parts/printers/creality/k2.json")),
+    ("printers/creality/sparkx-i7.json", include_str!("../../parts/printers/creality/sparkx-i7.json")),
     ("printers/flashforge/creator5-pro.json", include_str!("../../parts/printers/flashforge/creator5-pro.json")),
     ("printers/flashforge/creator5.json", include_str!("../../parts/printers/flashforge/creator5.json")),
 ];

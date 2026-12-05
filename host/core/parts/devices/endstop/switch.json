@@ -14,6 +14,11 @@
         "default": "low",
         "values": ["low", "high"],
         "about": "the level of its line while pressed (low: it closes to ground against a pull-up)"
+      },
+      "via_read": {
+        "default": "line",
+        "values": ["line", "switch"],
+        "about": "for a switch with \"via\" (its chip copies it onto a line to another chip): where today's runtime puts it - at the line's far end, where the firmware reads it (the Hi), or at the switch itself, the chip's own firmware carrying it across (the SPARKX i7)"
       }
     }
   },

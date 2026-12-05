@@ -1057,6 +1057,33 @@ fn the_k2_templates_give_cfg_rs_s_printer_json_byte_for_byte() {
     }
 }
 
+fn i7_fw() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-i7-fw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["mcu0_110_G31-mcu0_028_000.bin", "noz0_110_G30-noz0_026_000.bin", "bed0_110_G21-bed0_017_000.bin"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    dir
+}
+
+#[test]
+fn the_i7_template_gives_cfg_rs_s_printer_json_byte_for_byte() {
+    // the fixture: a stock SPARKX i7's whole printer.json (without the heating's speed, which a start adds)
+    let text = template_text("creality/sparkx-i7", "Creality printer, from cfg-now/printer.cfg");
+    let out = lowered_with(&text, None, &i7_fw());
+    assert!(printer_json(&out, false) == data("hw", "desc-i7-stock.json").trim_end(), "the i7's printer.json differs from desc-i7-stock.json");
+    assert_eq!(adopt::template_for("sparkx-i7").map(|(id, _)| id).as_deref(), Some("creality/sparkx-i7"));
+    // the X switch is on the tool head, whose chip's own firmware copies it onto the line to the mainboard: today's
+    // runtime puts it at the switch ("via_read": "switch"); read at the line's far end without that, as the Hi's
+    let d = |t: &str| lowered_with(t, None, &i7_fw());
+    assert_eq!(out.description["axes"][0]["stop"], json!("1:PB3"));
+    let far = d(&text.replace(", \"via_read\": \"switch\"", "").replace("\"via_read\": \"switch\"", "\"pressed\": \"high\""));
+    assert_eq!(far.description["axes"][0]["stop"], json!("0:PC7"));
+    assert!(!far.guesses.iter().any(|g| g.starts_with("the X end switch is on the tool head")));
+    // the cutter's lever is found by the X driver's DIAG output, which is the driver's own pin as well
+    assert_eq!((&out.description["cutter"]["stalled"], &out.description["drivers"][0]["diag"]), (&json!("0:PA8"), &json!("0:PA8")));
+}
+
 #[test]
 fn the_k2_s_parts_drive_the_description() {
     let d = |t: &str| lowered_with(t, None, &k2_fw()).description;

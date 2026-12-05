@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "bed",
-      "family": "gd32e230"
+      "family": "gd32e230",
+      "firmware": {
+        "stock": "bed0_"
+      }
     }
   ],
   "fits": [
@@ -23,7 +26,24 @@
       "chip": "bed"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "bed.PA4",
+        "clk": "bed.PA5",
+        "mosi": "bed.PA7",
+        "miso": "bed.PA6"
+      },
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA4": {
       "uses": ["accels[1].cs (sparkx-i7, sparkx-i8)", "accels[0].cs (sparkx-i8-own)"]
@@ -44,6 +64,7 @@
     "pins and what is on them: Creality's printer.cfg F022_CR3CN250101C13",
     "pins and what is on them: Creality's printer.cfg F030_CR3CN250101C13_1",
     "pins and what is on them: Creality's printer.cfg F030_CR3SUF030C10_i",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F022 (SPARKX i7, the firmware of the golden printer sparkx-i7-stock) with its box.cfg and printer_params.cfg: every pin here (the i7's use of this board: the accelerometer; the i8's is not written here yet)"
   ]
 }

@@ -120,7 +120,7 @@ fn heater_default_watts(rule: &str) -> f64 {
 }
 
 /// The parameters each rule below reads (a part's own, or its driver's).
-const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense", "ohm", "henry", "volt_per_rad_s", "behind"]), ("driver", &["microsteps"]), ("endstop", &["pressed"]),
+const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense", "ohm", "henry", "volt_per_rad_s", "behind"]), ("driver", &["microsteps"]), ("endstop", &["pressed", "via_read"]),
                                    ("filament-switch", &["present"]), ("hotend", &["watts"]), ("bed", &["watts"]),
                                    ("gauge", &["counts_per_mm", "read_as"]), ("cutter", &["at", "below", "end", "said_by"]), ("z-limit", &["blocked"]), ("accel", &["axes_map", "feels", "resonance_hz"]),
                                    ("heater", &["role", "watts", "k_per_watt", "joule_per_k"]), ("monitor", &["reads"]), ("switch", &["closed"]),
@@ -259,7 +259,13 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 if via.is_some() && far.is_none() {
                     refused.push(format!("parts.{}.via: {} is not an end of a line between two chips (\"nets\": a join of two \"line\" connectors)", s.id, s.raw["via"]));
                 }
-                (json!(far.unwrap_or(pin).text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high")
+                // ... or it is put where it is and the chip's own firmware carries it across (via_read "switch": the i7)
+                let at_switch = far.is_some() && par(&s.params, "via_read") == "switch";
+                if at_switch {
+                    guesses.push((41, format!("the X end switch is on the tool head ({}), copied to the mainboard by the tool head's chip; it reads {} when pressed",
+                                              pin.text(), if par(&s.params, "pressed") == "high" { "high" } else { "low" })));
+                }
+                (json!(if at_switch { pin } else { far.unwrap_or(pin) }.text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high")
             }
             None => (Value::Null, json!(0), false),
         };
