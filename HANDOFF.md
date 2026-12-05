@@ -12616,3 +12616,58 @@ New printer dialog is 1148 pixels tall with a K1C chosen (not looked at on a 768
 The Hardware page says "Checked against it as the printer's last start read it" for a printer
 that never started. The row of chips' "More" is not marked when a shape inside it is on. On a
 K1C with simulated chips the Graphs view showed the speed's lowest 5 % dipping during G28.
+
+## Simulated chips for the Hi, K2 and K2 Pro (2026-12-05)
+
+Commits 1f523e6 (the Hi's generation) and f9c93e8 (the K2's pass-through). Not in `PROVEN`
+(`host/core/src/simchips.rs`): see "Not done".
+
+**What was missing.** The Hi stopped at G28 with "config_z_align: no model", the K2 at connect.
+The models are three family files, each with its sources and what it leaves out at its top:
+
+- `klipper_sim_zalign.c.inc`: `z_align` (the Hi's form and the K2's with `safeDist`),
+  `z_align_up`, `ioRemap`, `query_gpio_status`. Models, not stubs: the Z motors are stepped on
+  their pins against their switches. Not modelled: `query_z_align2`, `query_finetuning`.
+- `klipper_sim_apax.c.inc`: `prtouch_apax`, the pressure stream of the K2's nozzle wipe.
+- `klipper_sim_transparent.c.inc`: `transparent_send`, the K2's pass-through to the extruder's
+  closed-loop drive. The drive is the board's (`KsHw.behind`, `gd32_behind_frame()`): the same
+  model the emulated chip's USART2 speaks to.
+- `klipper_sim_prtouch3.c.inc`: chip firmware of the Hi's generation (dictionary: has
+  `config_prtouch_apax`, has no `control_step_freq`) reads a CS1237 pulse by pulse at the gauge's
+  pins, which is how the board models it; its acks say version 71; `cont_prtouch_step` answers
+  the steps left in the move, and Klipper waits for 0 before it probes.
+
+Facts are from the chips' compiled firmware read as data, the emulated chips' recorded lines, and
+Creality's `z_align.py` and `io_remap.py` on the printer. Nothing of it is published as source.
+
+**SEEN**, each printer made from its golden with every chip simulated, fast heating on, a private
+build of the emulator from this job's tree (the Hi and K2 Pro on the committed models; the K2 the
+same but for a comment):
+
+| | G28 | mesh | test square (run-test) | late |
+|---|---|---|---|---|
+| Hi | 88 s | 327 s | complete, 172 s | 0 |
+| K2 | 48 s | 354 s | complete, 191 s | 0 |
+| K2 Pro | 47 s | 243 s | complete, 146 s | 0 |
+
+Emulated twins (an earlier job's, at a load of 10 to 20, so not a clean comparison of times): Hi
+G28 143 s, mesh 859 s, square 330 s; K2 square 283 s; K2 Pro square 574 s. The emulated K2s'
+G28 and mesh were not timed. Probe heights: Hi mean -0.006 mm simulated, +0.006 mm emulated; K2
+-0.007 / -0.015; K2 Pro -0.009 / -0.016 (different sets of points: the simulated runs include
+the mesh). The Hi's `z_align` ends with `deltaError1` -1 on both. The K2s' five start-up frames
+to the extruder's drive are answered with the bytes of the emulated recording.
+
+**Differences that remain.** The simulated gauge gives a reading every 800 us on average, the
+emulated chip every 818 us (2 % more readings). Replays (`tools/simchip-replay.py`) of the
+emulated recordings stop at no command; they differ where the printer behind the chip is not
+played: `z_align_status` (no switches), `resault_prtouch_apax` (no gauge), `transparent_response`
+(no drive).
+
+**Not done.** The K2's form of `query_z_align` is never sent by a K2 here: stand-alone test
+only. `config_lis2dw` and its queries (the Hi's bed chip, input shaping) have no model: not sent
+in these runs; SHAPER_CALIBRATE on a simulated Hi or K2 has not been tried and would stop a chip
+if it sends them. No emulated K2 twin was run by this job. Not added to `PROVEN`, though each
+printer has homed, meshed and printed all-simulated: left to be decided with the lis2dw gap in
+view, and after a run on the installed emulators once they have these commits. The committed tree
+was built and a K2 on it reached ready and homed (G28 55 s). One Hi probe in the first run read -0.231 mm while the machine's time stalled (0.69 s of
+chip time in 5.3 s, about 03:33:20 local); Creality's code probed the point again.
