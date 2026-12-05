@@ -12766,3 +12766,38 @@ commands by a finer clock than get_clock's; not done.
 
 **Not done.** `query_z_align2` and `query_finetuning` are still unseen on a printer (stand-alone
 tests only). The K2 Plus has no snapshot here and was not run.
+
+## The Hardware page's findings, and the Creator 5's chips in the parts library (2026-12-05, 9b1fcf1, e7d4586)
+
+**What the owner saw.** On a Creator 5 / 5 Pro the read-only Hardware page listed 38 lines of
+"error: ... is not in the library / has no pin" under the buttons; the label made the window
+taller than the screen and the parts tree two rows high, with nothing to drag.
+
+**The cause, fixed (9b1fcf1).** The parts library had no N32G455 (eBoard, heaterBoard) and no
+N32G430 (levelBoard). `host/core/parts/chips/n32g455.json` and `n32g430.json` now have their
+pins and functions from Nations' datasheets (N32G455 V2.2.0, N32G430 V1.0, Table 3-1 in each),
+read with their cell rectangles so each function stays on its pin; the sources are in the files.
+- N32G455: ports A-E, PG0 as a virtual port (the eBoard firmware's eddy probe output), the
+  analogue inputs exactly as cfg.rs's N32G455_ADC numbers them (checked against the datasheet),
+  shown as "ADC2 IN1" (new key `adc_unit_base`).
+- N32G430: only the 48-pin package's 40 pins (new key `port_pins`: port C 13-15, port D 0, 12-15);
+  no analogue input because the simulator gives it none (the datasheet's inputs are in its note).
+- check.rs: a Creator 5's GD32H737 set to "simulated" is no longer an error (simchips runs it).
+- Now every Creator 5 printer here checks with 0 errors and 2 warnings: PB10 and PB11 on the
+  eBoard are shared by the four TMC2209s (one UART wire, real). describe-all is identical, and
+  "hw check / pins / json" are identical for every printer that is not a Creator 5.
+
+**The page (e7d4586, gui/hardware.h).**
+- Read-only page: tree (with Add part / Take out / Export), pin table and findings in a vertical
+  splitter; the tree never under five rows; shares, open/closed and height in the settings
+  (`hardware/legacy/split`, `findings-open`, `findings-height`).
+- Findings (`HwFindings`): one line ("2 problems and 1 warning with this hardware description",
+  Show / Hide) over a grouped list in plain sentences - a missing family once with the pins it
+  leaves unchecked, unknown pins and non-analogue inputs per family, shared pins in one group.
+- Editable page: its config-check card is the top of a splitter, as high as it needs up to about
+  half the page or what the user dragged (`hardware/editable/findings-height`); tree and detail
+  keep six rows.
+
+**Not done.** At 1366x768 with the editable page's findings opened, the lower part is already at
+its minimum, so the card can be dragged smaller but not bigger. The splitter handles are not
+drawn until hovered (they show a short line then; not seen in a screenshot under Xvfb).
