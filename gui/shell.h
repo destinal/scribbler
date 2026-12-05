@@ -1,0 +1,664 @@
+// The manager window's frame: the list of printers on the left (a field to find one, New, the
+// groups Running and Off), the marked printer's header (name, state, what can be done with it)
+// and the look of the tab row under it. What the tabs hold is elsewhere (overview.h, main.cpp).
+// The colours come from the user's theme; only the accents (the blue of the main button, the
+// green, amber and grey of a state) are this program's own, in a dark and a light set.
+#pragma once
+#include <QtWidgets>
+#include <functional>
+
+namespace shell {
+
+struct Look {
+    bool dark;
+    QColor window, side, card, line, text, soft, softer;
+    QColor accent, accentOver, link, mark, picked, over;
+    QColor okBack, okText, waitBack, waitText, offBack, offText;
+    QColor noteBack, noteLine, noteTitle, noteText;
+    QColor dotOn, dotWait, dotOff;
+    int base;       // the theme's text size in pixels; the other sizes are told from it
+    int small() const { return qMax(10, qRound(base * 0.87)); }
+};
+
+inline QColor blend(const QColor &a, const QColor &b, double t)
+{
+    return QColor(qRound(a.red() + (b.red() - a.red()) * t), qRound(a.green() + (b.green() - a.green()) * t), qRound(a.blue() + (b.blue() - a.blue()) * t));
+}
+
+inline Look look()
+{
+    const QPalette p = QApplication::palette();
+    Look l;
+    l.window = p.color(QPalette::Window);
+    l.text = p.color(QPalette::WindowText);
+    l.dark = l.window.lightness() < 128;
+    l.side = l.dark ? blend(l.window, Qt::white, 0.03) : blend(l.window, Qt::black, 0.04);
+    l.card = l.dark ? blend(l.window, Qt::white, 0.05) : blend(l.window, Qt::white, 0.75);
+    l.line = blend(l.window, l.text, l.dark ? 0.16 : 0.20);
+    l.soft = blend(l.text, l.window, 0.22);
+    l.softer = blend(l.text, l.window, 0.36);
+    l.accent = QColor(0x2f, 0x6f, 0xd0);
+    l.accentOver = QColor(0x3d, 0x7f, 0xe0);
+    l.link = l.dark ? QColor(0x7d, 0xb8, 0xff) : QColor(0x1d, 0x58, 0xb0);
+    l.mark = l.dark ? QColor(0x5a, 0xa9, 0xff) : l.accent;
+    l.picked = l.dark ? blend(l.window, QColor(0x3a, 0x6d, 0xb5), 0.38) : blend(l.window, l.accent, 0.20);
+    l.over = blend(l.side, l.text, 0.06);
+    l.okBack = l.dark ? QColor(0x17, 0x32, 0x24) : QColor(0xd7, 0xf0, 0xe0);
+    l.okText = l.dark ? QColor(0x7f, 0xe0, 0xa4) : QColor(0x14, 0x5a, 0x34);
+    l.waitBack = l.dark ? QColor(0x3a, 0x2f, 0x16) : QColor(0xfa, 0xe9, 0xc4);
+    l.waitText = l.dark ? QColor(0xf4, 0xc5, 0x73) : QColor(0x6e, 0x49, 0x00);
+    l.offBack = l.dark ? blend(l.window, Qt::white, 0.09) : blend(l.window, Qt::black, 0.09);
+    l.offText = l.soft;
+    l.noteBack = l.dark ? QColor(0x2b, 0x24, 0x16) : QColor(0xfd, 0xf3, 0xda);
+    l.noteLine = l.dark ? QColor(0x6b, 0x54, 0x20) : QColor(0xe0, 0xc0, 0x74);
+    l.noteTitle = l.waitText;
+    l.noteText = l.dark ? QColor(0xd9, 0xc9, 0xa3) : QColor(0x57, 0x45, 0x18);
+    l.dotOn = l.dark ? QColor(0x5f, 0xd0, 0x8a) : QColor(0x2a, 0xa3, 0x5e);
+    l.dotWait = l.dark ? QColor(0xf0, 0xb4, 0x5a) : QColor(0xd8, 0x92, 0x22);
+    l.dotOff = l.dark ? QColor(0x5b, 0x64, 0x72) : QColor(0x9a, 0xa1, 0xab);
+    l.base = QFontInfo(QApplication::font()).pixelSize();
+    return l;
+}
+
+// The style sheet of this frame's own buttons, fields and boxes. Every rule names a property
+// or an object name of ours, so the pages inside the tabs keep the theme's look.
+inline QString sheet(const Look &l)
+{
+    QString s = QStringLiteral(
+        "QPushButton[shell=\"main\"] { background: %1; color: #ffffff; border: 0; border-radius: 6px; padding: 0 18px; min-height: 36px; font-weight: 500; }"
+        "QPushButton[shell=\"main\"]:hover, QPushButton[shell=\"main\"]:focus { background: %2; }"
+        "QPushButton[shell=\"main\"]:disabled { background: %3; color: %4; }"
+        "QPushButton[shell=\"plain\"], QToolButton[shell=\"plain\"] { background: transparent; color: %5; border: 1px solid %6; border-radius: 6px; padding: 0 14px; min-height: 34px; }"
+        "QPushButton[shell=\"plain\"]:hover, QToolButton[shell=\"plain\"]:hover, QPushButton[shell=\"plain\"]:focus, QToolButton[shell=\"plain\"]:focus { border-color: %7; }"
+        "QPushButton[shell=\"plain\"]:disabled { color: %4; border-color: %3; }"
+        "QToolButton[shell=\"plain\"]::menu-indicator { image: none; }"
+        "QPushButton[shell=\"small\"] { background: transparent; color: %8; border: 1px solid %3; border-radius: 6px; padding: 0 10px; min-height: 26px; }"
+        "QPushButton[shell=\"small\"]:hover, QPushButton[shell=\"small\"]:focus { border-color: %7; }"
+        "QPushButton[shell=\"link\"] { background: transparent; color: %8; border: 0; padding: 6px 0 0 0; text-align: left; font-weight: 500; }"
+        "QPushButton[shell=\"link\"]:hover, QPushButton[shell=\"link\"]:focus { text-decoration: underline; }"
+        "QPushButton[shell=\"notelink\"] { background: transparent; color: %9; border: 0; padding: 6px 0; font-weight: 500; }"
+        "QPushButton[shell=\"notelink\"]:hover, QPushButton[shell=\"notelink\"]:focus { text-decoration: underline; }")
+        .arg(l.accent.name(), l.accentOver.name(), l.line.name(), l.softer.name(), l.text.name(), blend(l.line, l.text, 0.25).name(), l.mark.name(), l.link.name(), l.noteTitle.name());
+    s += QStringLiteral(
+        "QLineEdit[shell=\"find\"] { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 0 8px; min-height: 32px; }"
+        "QLineEdit[shell=\"find\"]:focus { border-color: %4; }"
+        "QFrame#shellCard { background: %5; border: 1px solid %3; border-radius: 8px; }"
+        "QFrame#shellNote { background: %6; border: 1px solid %7; border-radius: 8px; }")
+        .arg(l.window.name(), l.text.name(), l.line.name(), l.mark.name(), l.card.name(), l.noteBack.name(), l.noteLine.name());
+    return s;
+}
+
+// A label of one line that is cut with "…" where it does not fit; the whole text is its tip then
+class OneLine : public QWidget
+{
+public:
+    explicit OneLine(const QString &text = QString()) : words(text) { setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed); }
+    void setText(const QString &t)
+    {
+        if (t == words)
+            return;
+        words = t;
+        updateGeometry();
+        update();
+    }
+    QString text() const { return words; }
+    void setColor(const QColor &c) { color = c; update(); }
+    void setFixed(bool on) { fixed = on; }      // (the text's own tip is kept: the caller sets one)
+    QSize sizeHint() const override { return QSize(fontMetrics().horizontalAdvance(words) + 2, fontMetrics().height() + 2); }
+    QSize minimumSizeHint() const override { return QSize(20, fontMetrics().height() + 2); }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setPen(color.isValid() ? color : palette().color(QPalette::WindowText));
+        const QString shown = fontMetrics().elidedText(words, Qt::ElideRight, width());
+        p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter, shown);
+        if (!fixed)
+            setToolTip(shown == words ? QString() : words);
+    }
+
+private:
+    QString words;
+    QColor color;
+    bool fixed = false;
+};
+
+// What a printer is doing, in the words the list, the header and the Overview all use
+struct State {
+    enum Kind { Off, Wait, On } kind = Off;
+    QString pill;           // "Running · ready"
+    QString words;          // the list row's: "ready", "printing 42 %"
+    QString now, more;      // the Overview's Now card
+    QString speed;          // "Runs at 40 % of real speed (probing)", or nothing
+    QString wait, waitMore; // the banner's, while it waits for something
+    bool waitLog = false;   // the banner offers Klipper's log
+    double progress = -1;   // of a print, 0 to 100
+};
+
+inline QString whenShort(double unixSeconds)
+{
+    return unixSeconds > 0 ? QLocale().toString(QDateTime::fromSecsSinceEpoch(qint64(unixSeconds)), QLocale::ShortFormat) : QString();
+}
+
+// status: nvm_status_json's answer; job: nvm_lan_json "status"'s (empty: not asked or no answer);
+// starting: its Start was just pressed and the emulators are not up yet
+inline State describe(const QJsonObject &status, const QJsonObject &job, bool starting)
+{
+    State st;
+    const QJsonObject p = status["printer"].toObject(), svc = status["services"].toObject();
+    const QString temps = p.isEmpty() ? QString() : QObject::tr("Nozzle %1 °C · bed %2 °C").arg(p["hotend"].toDouble(), 0, 'f', 0).arg(p["bed"].toDouble(), 0, 'f', 0);
+    if (!status["running"].toBool()) {
+        if (starting) {
+            st.kind = State::Wait;
+            st.pill = QObject::tr("Starting");
+            st.words = QObject::tr("starting");
+            st.now = QObject::tr("Starting up");
+            st.more = QObject::tr("Its emulators are being started");
+        } else {
+            st.pill = QObject::tr("Off");
+            st.now = QObject::tr("Switched off");
+            const QString last = whenShort(status["started"].toDouble());
+            st.more = last.isEmpty() ? QObject::tr("Not started yet") : QObject::tr("Last started %1").arg(last);
+        }
+        return st;
+    }
+    st.kind = State::On;
+    st.pill = QObject::tr("Running");
+    st.words = QObject::tr("running");
+    st.now = QObject::tr("Running");
+    st.more = temps;
+    const double slow = p["slow"].toDouble();
+    if (slow > 1.02) {
+        st.speed = QObject::tr("Runs at %1 % of real speed").arg(100 / slow, 0, 'f', 0);
+        if (!p["slow_for"].toString().isEmpty())
+            st.speed += QStringLiteral(" (%1)").arg(p["slow_for"].toString());
+    }
+    if (status["paused"].toBool()) {
+        st.kind = State::Wait;
+        st.pill = st.now = QObject::tr("Paused");
+        st.words = QObject::tr("paused");
+        return st;
+    }
+    const QString net = status["settings"].toObject()["network"].toString("none");
+    if (net == "none")
+        return st;      // (nothing to ask: what it does is on its screen)
+    const double age = QDateTime::currentSecsSinceEpoch() - status["started"].toDouble();
+    const QString service = svc["job"].toString();
+    if (service.isEmpty()) {
+        // nothing answers on its network yet
+        const bool wifi = net == "wifi" || (net == "both" && status["net_via"].toString() != "ethernet");
+        st.wait = QObject::tr("Waiting for the printer to answer on its network");
+        if (age < 180) {
+            st.kind = State::Wait;
+            st.pill = QObject::tr("Starting");
+            st.words = QObject::tr("starting");
+            st.now = QObject::tr("Starting up");
+            st.waitMore = wifi ? QObject::tr("Usual in the first minutes after power-on. On Wi-Fi it must have joined \"scribbler-open\" on its own screen.")
+                               : QObject::tr("Usual in the first minutes after power-on. Nothing to do yet.");
+        } else {
+            st.waitMore = wifi ? QObject::tr("It is on Wi-Fi: join the network \"scribbler-open\" on the printer's own screen.")
+                               : QObject::tr("Started %1 minutes ago, longer than usual. Its screen may say why.").arg(int(age / 60));
+        }
+        return st;
+    }
+    const QString klippy = svc["klippy"].toString();
+    if (job.isEmpty() && service == "moonraker" && klippy != "ready") {
+        st.kind = State::Wait;
+        st.waitLog = true;
+        if (klippy == "error" || klippy == "shutdown") {
+            st.pill = QObject::tr("Running · Klipper stopped");
+            st.words = QObject::tr("Klipper stopped");
+            st.now = QObject::tr("Klipper stopped");
+            st.wait = klippy == "shutdown" ? QObject::tr("Klipper shut down") : QObject::tr("Klipper stopped with an error");
+            st.waitMore = QObject::tr("Its log says why. The printer does nothing until Klipper is restarted.");
+        } else {
+            st.pill = QObject::tr("Starting");
+            st.words = QObject::tr("starting");
+            st.now = QObject::tr("Starting up");
+            st.more = QObject::tr("Linux is up; Klipper is connecting");
+            st.wait = QObject::tr("Waiting for Klipper to connect to its chips");
+            st.waitMore = QObject::tr("Usual at this point. Nothing to do yet.");
+        }
+        return st;
+    }
+    if (job.isEmpty())
+        return st;
+    const QString js = job["state"].toString(), file = job["file"].toString();
+    const double done = job["progress"].toDouble();
+    auto with = [&](const QString &more) { return temps.isEmpty() ? more : more.isEmpty() ? temps : temps + QStringLiteral(" · ") + more; };
+    if (js == "printing" || js == "paused") {
+        const bool paused = js == "paused";
+        st.pill = paused ? QObject::tr("Running · print paused") : QObject::tr("Running · printing");
+        st.words = paused ? QObject::tr("print paused, %1 %").arg(done, 0, 'f', 0) : QObject::tr("printing %1 %").arg(done, 0, 'f', 0);
+        st.now = (paused ? QObject::tr("Paused in %1, %2 %") : QObject::tr("Printing %1, %2 %")).arg(file.isEmpty() ? QObject::tr("a file") : file).arg(done, 0, 'f', 0);
+        const double left = job["seconds_left"].toDouble();
+        st.more = with(left > 0 && !paused ? QObject::tr("about %1 minutes left").arg(qMax(1.0, left / 60), 0, 'f', 0) : QString());
+        st.progress = done;
+    } else if (js == "failed") {
+        st.pill = QObject::tr("Running · print failed");
+        st.words = QObject::tr("print failed");
+        st.now = file.isEmpty() ? QObject::tr("The print failed") : QObject::tr("The print of %1 failed").arg(file);
+        st.more = with(job["message"].toString());
+    } else {
+        st.pill = QObject::tr("Running · ready");
+        st.words = QObject::tr("ready");
+        st.now = js == "finished" && !file.isEmpty() ? QObject::tr("Finished %1").arg(file) : QObject::tr("Ready to print");
+    }
+    return st;
+}
+
+// A firmware's name as short as it can be said: its version where the name has one
+inline QString firmwareShort(const QString &firmware)
+{
+    static const QRegularExpression version(QStringLiteral("(?<![0-9.])(\\d+\\.\\d+\\.\\d+(?:\\.\\d+)?)(?![0-9])"));
+    const auto m = version.match(firmware);
+    if (m.hasMatch() && !firmware.contains(' '))
+        return QObject::tr("firmware %1").arg(m.captured(1));
+    return firmware;
+}
+
+// ---------------------------------------------------------------------------------------------
+// The list
+
+enum Role { IdRole = Qt::UserRole, OnRole, NameRole, ModelRole, WordsRole, KindRole, HeadingRole };
+
+class RowPainter : public QStyledItemDelegate
+{
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    QSize sizeHint(const QStyleOptionViewItem &o, const QModelIndex &i) const override
+    {
+        const int line = o.fontMetrics.height();
+        if (i.data(HeadingRole).toBool())
+            return QSize(100, line + (i.row() ? 18 : 6));
+        return QSize(100, qMax(48, 2 * line + 16));
+    }
+    void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override
+    {
+        const Look l = look();
+        p->save();
+        p->setRenderHint(QPainter::Antialiasing);
+        QFont small = o.font;
+        small.setPixelSize(l.small());
+        if (i.data(HeadingRole).toBool()) {
+            small.setWeight(QFont::Medium);
+            p->setFont(small);
+            p->setPen(l.softer);
+            p->drawText(o.rect.adjusted(8, 0, -8, -4), Qt::AlignLeft | Qt::AlignBottom, i.data(NameRole).toString());
+            p->restore();
+            return;
+        }
+        const QRectF r = QRectF(o.rect).adjusted(0, 1, -4, -1);
+        const bool picked = o.state & QStyle::State_Selected;
+        if (picked || (o.state & QStyle::State_MouseOver)) {
+            p->setPen(Qt::NoPen);
+            p->setBrush(picked ? l.picked : l.over);
+            p->drawRoundedRect(r, 6, 6);
+        }
+        if (picked && (o.state & QStyle::State_HasFocus)) {      // (the keyboard is here)
+            p->setPen(QPen(l.mark, 1));
+            p->setBrush(Qt::NoBrush);
+            p->drawRoundedRect(r.adjusted(0.5, 0.5, -0.5, -0.5), 6, 6);
+        }
+        const int kind = i.data(KindRole).toInt();
+        p->setPen(Qt::NoPen);
+        p->setBrush(kind == State::On ? l.dotOn : kind == State::Wait ? l.dotWait : l.dotOff);
+        p->drawEllipse(QPointF(r.left() + 13, r.center().y()), 5, 5);
+        const int x = int(r.left()) + 28, w = int(r.width()) - 36;
+        const int h1 = o.fontMetrics.height(), h2 = QFontMetrics(small).height();
+        const int top = int(r.top() + (r.height() - h1 - h2 - 2) / 2);
+        QFont name = o.font;
+        name.setWeight(QFont::Medium);
+        p->setFont(name);
+        p->setPen(l.text);
+        p->drawText(QRect(x, top, w, h1), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(name).elidedText(i.data(NameRole).toString(), Qt::ElideRight, w));
+        p->setFont(small);
+        p->setPen(l.softer);
+        const QString words = i.data(WordsRole).toString();
+        const QString second = words.isEmpty() ? i.data(ModelRole).toString() : i.data(ModelRole).toString() + QStringLiteral(" · ") + words;
+        p->drawText(QRect(x, top + h1 + 2, w, h2), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(small).elidedText(second, Qt::ElideRight, w));
+        p->restore();
+    }
+};
+
+// The left side: the field, New, and the printers under the headings Running and Off
+class PrinterSide : public QWidget
+{
+public:
+    QLineEdit *filter;
+    QListWidget *list;
+
+    explicit PrinterSide(QAction *newAct)
+    {
+        const Look l = look();
+        setAutoFillBackground(true);
+        QPalette pal = palette();
+        pal.setColor(QPalette::Window, l.side);
+        setPalette(pal);
+        setStyleSheet(sheet(l));
+        auto *v = new QVBoxLayout(this);
+        v->setContentsMargins(12, 14, 12, 8);
+        v->setSpacing(12);
+        auto *top = new QHBoxLayout;
+        top->setSpacing(8);
+        filter = new QLineEdit;
+        filter->setProperty("shell", "find");
+        filter->setPlaceholderText(tr("Find a printer"));
+        filter->setAccessibleName(tr("Find a printer"));
+        filter->setClearButtonEnabled(true);
+        top->addWidget(filter, 1);
+        auto *add = new QPushButton(tr("New"));
+        add->setProperty("shell", "main");
+        add->setToolTip(newAct->toolTip());
+        add->setCursor(Qt::PointingHandCursor);
+        connect(add, &QPushButton::clicked, newAct, &QAction::trigger);
+        top->addWidget(add);
+        v->addLayout(top);
+        list = new QListWidget;
+        list->setFrameShape(QFrame::NoFrame);
+        list->setItemDelegate(new RowPainter(list));
+        list->setMouseTracking(true);
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        list->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+        list->setAccessibleName(tr("Printers"));
+        QPalette lp = list->palette();
+        lp.setColor(QPalette::Base, l.side);
+        list->setPalette(lp);
+        list->viewport()->setAutoFillBackground(false);
+        list->setMinimumWidth(190);
+        // (a slim bar of its own: the theme's draws a ruled strip beside a list without a frame)
+        list->verticalScrollBar()->setStyleSheet(QStringLiteral(
+            "QScrollBar:vertical { background: transparent; width: 8px; margin: 0; border: 0; }"
+            "QScrollBar::handle:vertical { background: %1; border-radius: 4px; min-height: 28px; }"
+            "QScrollBar::handle:vertical:hover { background: %2; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+            "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }")
+            .arg(blend(l.side, l.text, 0.22).name(), blend(l.side, l.text, 0.38).name()));
+        v->addWidget(list, 1);
+        none = new QLabel(tr("No printer matches."));
+        none->setContentsMargins(8, 0, 8, 0);
+        QPalette np = none->palette();
+        np.setColor(QPalette::WindowText, l.softer);
+        none->setPalette(np);
+        none->hide();
+        v->insertWidget(1, none);
+        connect(filter, &QLineEdit::textChanged, this, [this] { applyFilter(); });
+        // Down from the field goes into the list
+        filter->installEventFilter(this);
+    }
+
+    // The printers as the core lists them, those that run (or are being started) first. Rows are
+    // made again only when their order changed; the marked printer stays marked (`keep`).
+    // Signals are not sent: the caller reads currentId() afterwards. Returns how many run.
+    int setMachines(const QJsonArray &ms, const QString &startingId, const QString &keep)
+    {
+        QList<QJsonObject> on, off;
+        int running = 0;
+        for (const auto &v : ms) {
+            const QJsonObject m = v.toObject();
+            running += m["running"].toBool();
+            (m["running"].toBool() || m["id"].toString() == startingId ? on : off) << m;
+        }
+        QStringList order;
+        if (!on.isEmpty())
+            order << QStringLiteral("#on");
+        for (const QJsonObject &m : std::as_const(on))
+            order << m["id"].toString();
+        if (!off.isEmpty())
+            order << QStringLiteral("#off");
+        for (const QJsonObject &m : std::as_const(off))
+            order << m["id"].toString();
+        QSignalBlocker block(list);
+        const int at = list->verticalScrollBar()->value();
+        const bool same = order == shown;
+        if (!same) {
+            list->clear();
+            shown = order;
+            for (const QString &k : std::as_const(order)) {
+                auto *it = new QListWidgetItem(list);
+                if (k.startsWith('#')) {
+                    it->setFlags(Qt::NoItemFlags);
+                    it->setData(HeadingRole, true);
+                    it->setData(NameRole, k == "#on" ? tr("Running") : tr("Off"));
+                }
+            }
+        }
+        int row = -1, first = -1, i = 0;
+        for (const QList<QJsonObject> *group : {&on, &off}) {
+            if (!group->isEmpty())
+                i++;        // (its heading)
+            for (const QJsonObject &m : *group) {
+                QListWidgetItem *it = list->item(i);
+                const QString id = m["id"].toString();
+                const bool run = m["running"].toBool();
+                if (!run)
+                    said.remove(id);
+                const QPair<int, QString> told = said.value(id, {run ? int(State::On) : int(State::Off), run ? tr("running") : QString()});
+                set(it, IdRole, id);
+                set(it, OnRole, run);
+                set(it, NameRole, m["name"].toString());
+                set(it, ModelRole, m["model_name"].toString());
+                set(it, KindRole, group == &on && !run ? int(State::Wait) : told.first);
+                set(it, WordsRole, group == &on && !run ? tr("starting") : told.second);
+                it->setData(Qt::AccessibleTextRole, QStringLiteral("%1, %2, %3").arg(m["name"].toString(), m["model_name"].toString(), run ? tr("running") : tr("off")));
+                it->setToolTip(m["name"].toString());
+                if (id == keep)
+                    row = i;
+                if (first < 0)
+                    first = i;
+                i++;
+            }
+        }
+        list->setCurrentRow(row >= 0 ? row : first);
+        if (!same)
+            list->verticalScrollBar()->setValue(at);
+        block.unblock();
+        applyFilter();
+        return running;
+    }
+
+    QString currentId() const { return list->currentItem() ? list->currentItem()->data(IdRole).toString() : QString(); }
+
+    // What is known of one printer beyond "running" (the marked one's: ready, printing 42 %)
+    void say(const QString &id, const State &st)
+    {
+        if (st.kind == State::Off)
+            said.remove(id);
+        else
+            said.insert(id, {int(st.kind), st.words});
+        for (int i = 0; i < list->count(); i++)
+            if (list->item(i)->data(IdRole).toString() == id && list->item(i)->data(OnRole).toBool() && st.kind != State::Off) {
+                set(list->item(i), KindRole, int(st.kind));
+                set(list->item(i), WordsRole, st.words);
+            }
+    }
+
+    // Only the printers whose name or model has the field's text; a heading with none goes too
+    void applyFilter()
+    {
+        const QString want = filter->text().trimmed();
+        int seen = 0, printers = 0;
+        QListWidgetItem *heading = nullptr;
+        int under = 0;
+        auto close = [&] {
+            if (heading)
+                heading->setHidden(!under);
+        };
+        for (int i = 0; i < list->count(); i++) {
+            QListWidgetItem *it = list->item(i);
+            if (it->data(HeadingRole).toBool()) {
+                close();
+                heading = it;
+                under = 0;
+                continue;
+            }
+            printers++;
+            const bool hide = !want.isEmpty() && !(it->data(NameRole).toString() + ' ' + it->data(ModelRole).toString()).contains(want, Qt::CaseInsensitive);
+            it->setHidden(hide);
+            under += !hide;
+            seen += !hide;
+        }
+        close();
+        none->setVisible(printers > 0 && !seen);
+    }
+
+protected:
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (o == filter && e->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(e)->key() == Qt::Key_Down) {
+            list->setFocus();
+            return true;
+        }
+        return QWidget::eventFilter(o, e);
+    }
+
+private:
+    static void set(QListWidgetItem *it, int role, const QVariant &v)
+    {
+        if (it->data(role) != v)
+            it->setData(role, v);
+    }
+    QLabel *none;
+    QStringList shown;                              // the rows as they are: "#on", ids, "#off", ids
+    QHash<QString, QPair<int, QString>> said;       // say()'s, for the rows made again
+};
+
+// ---------------------------------------------------------------------------------------------
+// The marked printer's header
+
+class PrinterHeader : public QWidget
+{
+public:
+    QMenu *menu;        // behind "···": the caller fills it
+
+    // start: switches it on; open: its own window; off: power off
+    PrinterHeader(QAction *start, QAction *open, QAction *off) : startAct(start), openAct(open), offAct(off)
+    {
+        const Look l = look();
+        setStyleSheet(sheet(l));
+        auto *h = new QHBoxLayout(this);
+        h->setContentsMargins(28, 18, 28, 10);
+        h->setSpacing(8);
+        auto *v = new QVBoxLayout;
+        v->setSpacing(6);
+        name = new OneLine;
+        QFont f = font();
+        f.setPixelSize(qRound(l.base * 1.7));
+        f.setWeight(QFont::DemiBold);
+        name->setFont(f);
+        v->addWidget(name);
+        auto *row = new QHBoxLayout;
+        row->setSpacing(10);
+        pill = new QLabel;
+        pill->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        row->addWidget(pill);
+        sub = new OneLine;
+        sub->setColor(l.softer);
+        row->addWidget(sub, 1);
+        v->addLayout(row);
+        h->addLayout(v, 1);
+        h->addSpacing(8);
+        main = new QPushButton;
+        main->setProperty("shell", "main");
+        main->setCursor(Qt::PointingHandCursor);
+        connect(main, &QPushButton::clicked, this, [this] { (on ? openAct : startAct)->trigger(); });
+        h->addWidget(main, 0, Qt::AlignVCenter);
+        power = new QPushButton(tr("Power off"));
+        power->setProperty("shell", "plain");
+        connect(power, &QPushButton::clicked, offAct, &QAction::trigger);
+        h->addWidget(power, 0, Qt::AlignVCenter);
+        auto *more = new QToolButton;
+        more->setProperty("shell", "plain");
+        more->setText(QStringLiteral("···"));
+        more->setAccessibleName(tr("More actions"));
+        more->setToolTip(tr("More actions"));
+        more->setPopupMode(QToolButton::InstantPopup);
+        menu = new QMenu(more);
+        more->setMenu(menu);
+        h->addWidget(more, 0, Qt::AlignVCenter);
+        for (QAction *a : {startAct, openAct, offAct})
+            connect(a, &QAction::changed, this, [this] { follow(); });
+        follow();
+    }
+
+    // model: "K1C · firmware 1.3.3.5"; whole: the same unshortened, for the tip
+    void show(const QString &title, const State &st, const QString &model, const QString &whole)
+    {
+        const Look l = look();
+        name->setText(title);
+        const QColor back = st.kind == State::On ? l.okBack : st.kind == State::Wait ? l.waitBack : l.offBack;
+        const QColor text = st.kind == State::On ? l.okText : st.kind == State::Wait ? l.waitText : l.offText;
+        const QString css = QStringLiteral("background: %1; color: %2; border-radius: 10px; padding: 3px 10px; font-size: %3px; font-weight: 600;").arg(back.name(), text.name()).arg(l.small());
+        if (css != pill->styleSheet())
+            pill->setStyleSheet(css);
+        pill->setText(st.pill);
+        pill->setVisible(!st.pill.isEmpty());
+        sub->setText(model);
+        sub->setFixed(true);
+        sub->setToolTip(whole);
+        on = st.kind != State::Off;
+        follow();
+    }
+
+private:
+    void follow()
+    {
+        main->setText(on ? tr("Open screen") : tr("Start"));
+        main->setToolTip(on ? tr("This printer's own window: its screen and what can be done at the printer") : tr("Switch the printer on"));
+        main->setEnabled((on ? openAct : startAct)->isEnabled());
+        power->setVisible(on);
+        power->setEnabled(offAct->isEnabled());
+    }
+    QAction *startAct, *openAct, *offAct;
+    OneLine *name, *sub;
+    QLabel *pill;
+    QPushButton *main, *power;
+    bool on = false;
+};
+
+// The tab row under the header: words with a line under the one in front
+inline void styleTabs(QTabWidget *tabs)
+{
+    const Look l = look();
+    tabs->setObjectName(QStringLiteral("shellTabs"));
+    tabs->setDocumentMode(true);
+    tabs->setStyleSheet(QStringLiteral(
+        "#shellTabs::tab-bar { left: 20px; }"
+        "#shellTabs::pane { border: 0; border-top: 1px solid %1; }"
+        "#shellTabs > QTabBar::tab { background: transparent; color: %2; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; margin: 0; }"
+        "#shellTabs > QTabBar::tab:hover { color: %3; }"
+        "#shellTabs > QTabBar::tab:selected { color: %3; border-bottom: 2px solid %4; }"
+        "#shellTabs > QTabBar::tab:focus { color: %3; border-bottom: 2px solid %5; }"
+        "#shellTabs > QTabBar::tab:selected:focus { border-bottom: 2px solid %4; }")
+        .arg(l.line.name(), l.soft.name(), l.text.name(), l.mark.name(), l.line.name()));
+}
+
+// A page of the older kind as a tab: inside the frame's margins; with `scroll`, a page too high
+// for the window scrolls rather than make the window higher than the screen
+inline QWidget *framed(QWidget *page, bool scroll = false)
+{
+    auto *box = new QWidget;
+    auto *l = new QVBoxLayout(box);
+    l->setContentsMargins(22, 12, 22, 12);
+    if (scroll) {
+        auto *area = new QScrollArea;
+        area->setWidgetResizable(true);
+        area->setFrameShape(QFrame::NoFrame);
+        area->setWidget(page);
+        l->addWidget(area);
+    } else {
+        l->addWidget(page);
+    }
+    box->setProperty("shellInner", QVariant::fromValue<QWidget *>(page));
+    return box;
+}
+
+// the page framed() was given (or the tab itself)
+inline QWidget *inner(QWidget *tab)
+{
+    QWidget *page = tab ? tab->property("shellInner").value<QWidget *>() : nullptr;
+    return page ? page : tab;
+}
+
+} // namespace shell
