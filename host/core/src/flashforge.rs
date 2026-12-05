@@ -292,7 +292,7 @@ pub fn config(model: &Value, image: &Path, cfg: &Path, say: &dyn Fn(&str)) -> Re
 /// A new printer's directory: its eMMC (`disk.img`) from the dumps or the image `source`, the
 /// chips' firmware (`chips`, or the image's) and the configuration. Returns the firmware's
 /// name for the printer's record.
-pub fn new_printer(model: &Value, source: &Path, chips: Option<&Path>, dir: &Path, say: &dyn Fn(&str)) -> Result<String> {
+pub fn new_printer(model: &Value, source: &Path, chips: Option<&Path>, dir: &Path, keep_machine_line: bool, say: &dyn Fn(&str)) -> Result<String> {
     let image = dir.join("disk.img");
     let from = if is_dumps(source) {
         say(&format!("putting the eMMC together from the dumps in {}", source.display()));
@@ -309,10 +309,14 @@ pub fn new_printer(model: &Value, source: &Path, chips: Option<&Path>, dir: &Pat
     };
     check_image(&image)?;
     let name = model["name"].as_str().unwrap_or("Creator 5");
-    // OpenCreator chooses its Klipper configuration by the start-up's MACHINE= at every boot
-    match keep_machine(&image, model)? {
-        Some(was) => say(&format!("the image's start-up said MACHINE={was}: set to {} for a {name} (usershare /app_startup.sh, that line only; \
+    // OpenCreator chooses its Klipper configuration by the start-up's MACHINE= at every boot. That
+    // line is the printer's: changed only where asked (`KEEP_MACHINE`), else said where it differs.
+    match if keep_machine_line { keep_machine(&image, model)? } else { machine_differs(&image, model) } {
+        Some(was) if keep_machine_line => say(&format!("the image's start-up said MACHINE={was}: set to {} for a {name} (usershare /app_startup.sh, that line only; \
                                    the file as it was kept as app_startup.sh.scribbler-orig)", machine_value(model))),
+        Some(was) => say(&format!("note: the image's start-up says MACHINE={was}, and this printer is made as a {name} ({}): OpenCreator follows the start-up, the simulated machine \
+                                   the model chosen. Nothing was changed on the printer's disk; {KEEP_MACHINE}=on (at create, or set ID {KEEP_MACHINE}=on, or the Tweaks tab) \
+                                   changes that line of /usr/prog/app_startup.sh", machine_value(model))),
         None if machine_of(&image).is_none_or(|m| m.is_empty()) => {
             say(&format!("note: the image's start-up names no MACHINE=: OpenCreator keeps the Klipper configuration it has (the Pro's where it has none), the simulated machine is the {name}"))
         }
@@ -505,6 +509,16 @@ fn with_machine(text: &str, machine: &str) -> Option<String> {
     done.then_some(out)
 }
 
+/// What FlashForge's start-up names where it is not the model chosen (read only: nothing is
+/// written, no journal replayed); None where it names it, or has no MACHINE= line.
+pub fn machine_differs(image: &Path, model: &Value) -> Option<String> {
+    let fs = disk::Fs::open(image, "usershare")?;
+    let text = String::from_utf8_lossy(&fs.read(STARTUP)).to_string();
+    with_machine(&text, machine_value(model))?;
+    Some(text.lines().find_map(|l| l.trim().strip_prefix("MACHINE=")).map(|m| m.chars().take_while(|c| c.is_ascii_alphanumeric()).collect()).unwrap_or_default())
+}
+
+/// Only with the setting `KEEP_MACHINE` on (off unless chosen: it changes a file of the printer's).
 /// At `create` and before each start (while it is off): the MACHINE= line of FlashForge's
 /// start-up set to the model chosen. Every eMMC comes from a printer, and OpenCreator follows
 /// what its start-up says: a Creator 5 Pro's image made into a Creator 5 would otherwise boot
@@ -571,32 +585,238 @@ fn with_ustreamer(text: &str) -> Option<String> {
 /// set to ustreamer, which OpenCreator then fetches (its pinned build) and starts with
 /// --allow-origin='*' for Fluidd. Before each start, while off. What was done, in words.
 pub fn camera_without_mjpg(image: &Path) -> Result<Option<String>> {
+    camera_fix(image, true)
+}
+
+/// `camera_without_mjpg`; with `write` false nothing is written (and no journal replayed): what
+/// would be done, in the same words.
+fn camera_fix(image: &Path, write: bool) -> Result<Option<String>> {
     let Some(data) = disk::Fs::open(image, "userdata") else { return Ok(None) };
-    data.settle()?;
+    if write {
+        data.settle()?;
+    }
     let conf_dir = CAMERA_CONF.rsplit_once('/').map(|(d, _)| d).unwrap_or("/");
     if !data.list(conf_dir).iter().any(|e| e.name == "printer.cfg") {
         return Ok(None); // OpenCreator is not installed
     }
     let prog = disk::Fs::open(image, "usershare").ok_or_else(|| anyhow!("the eMMC has no usershare partition"))?;
-    prog.settle()?;
+    if write {
+        prog.settle()?;
+    }
     if prog.list(MJPG_DIR).iter().any(|e| e.name == "mjpg_streamer") {
         return Ok(None);
     }
     let mut did = Vec::new();
     if !prog.list("/").iter().any(|e| e.name == MJPG_DIR.trim_start_matches('/') && e.dir) {
-        prog.mkdirs(MJPG_DIR)?;
+        if write {
+            prog.mkdirs(MJPG_DIR)?;
+        }
         did.push("/usr/prog/mjpg-streamer made (empty: OpenCreator's camera start-up goes into it first)");
     }
     if let Some(text) = with_ustreamer(&String::from_utf8_lossy(&data.read(CAMERA_CONF))) {
-        put_text(&data, CAMERA_CONF, &text, "0100644")?;
+        if write {
+            put_text(&data, CAMERA_CONF, &text, "0100644")?;
+        }
         did.push("camera.conf: streamer ustreamer (OpenCreator fetches it at boot)");
     }
     Ok((!did.is_empty()).then(|| format!("camera: this eMMC has no FlashForge mjpg_streamer - {}", did.join("; "))))
 }
 
+// ---- what is changed on the printer's disk before a start: each a setting, off unless chosen
+//
+// The standing rule is that nothing but nocry-adbd is put on a printer's disk. Two things this
+// file did before every start of a Creator 5 changed files of the printer's own: they are
+// settings now (`scribbler set ID NAME=on`, the Tweaks tab), off for a new printer, shown in the
+// printer's window and in `status` ("tweaks_on") while on. With one off, the same check is made
+// read only and what differs is said, with the setting's name.
+// - adb's line in the early hook belongs to nocry-adbd and follows the printer's adb setting
+//   (chosen when it is made): with adb it is kept, as before; without, the hook is only read.
+
+/// The setting: FlashForge's start-up (usershare /app_startup.sh) names the model chosen (`keep_machine`).
+pub const KEEP_MACHINE: &str = "keep_machine";
+/// The setting: OpenCreator's camera.conf chooses ustreamer where the eMMC has no FlashForge
+/// mjpg_streamer, and /usr/prog/mjpg-streamer is made (`camera_without_mjpg`).
+pub const CAMERA_FIX: &str = "camera_conf";
+/// In a printer's record (machine.json): made since these became settings ("opt-in"), or made
+/// before and taken over with both on ("kept: made before they became settings"). A Creator 5
+/// whose record has no such entry was made before: see `record_older`.
+pub const CHOICES: &str = "disk_writes";
+
+pub fn is_setting(key: &str) -> bool {
+    key == KEEP_MACHINE || key == CAMERA_FIX
+}
+
+fn is_ours(m: &crate::machine::Machine) -> bool {
+    m.board().is_ok_and(|b| b.image_kind() == KIND)
+}
+
+/// A value for one of the settings, in its saved form ("on" / "off"); only on a Creator 5.
+pub fn check_setting(m: &crate::machine::Machine, key: &str, v: &Value) -> Result<Value> {
+    if !is_ours(m) {
+        bail!("{key}: only on a FlashForge Creator 5 (it changes a file on that printer's disk)");
+    }
+    crate::tweaks::check_setting(key, v).map_err(|e| anyhow!(e))
+}
+
+/// A new printer's record: made with the settings as choices; those given at `create`
+/// (`keep_machine=on`, `camera_conf=on`) on, the others not set (off).
+pub fn new_record(meta: &mut Value, options: &Value) -> Result<()> {
+    meta[CHOICES] = Value::from("opt-in");
+    for k in [KEEP_MACHINE, CAMERA_FIX] {
+        if !options[k].is_null() && crate::tweaks::check_setting(k, &options[k]).map_err(|e| anyhow!(e))? == "on" {
+            meta["settings"][k] = Value::from("on");
+        }
+    }
+    Ok(())
+}
+
+/// Whether the record (machine.json) is of a printer made before these were settings: it has
+/// no `CHOICES` entry (every Creator 5 made since has one, written when it is made).
+pub fn made_before(meta: &Value) -> bool {
+    meta[CHOICES].is_null()
+}
+
+/// Whether a setting is on for the printer: as set; where it was never set, on for a printer
+/// made before it was a setting (it goes on behaving as it did), off for every other.
+pub fn setting_on(meta: &Value, key: &str) -> bool {
+    match &meta["settings"][key] {
+        Value::Null => made_before(meta),
+        v => v == "on" || *v == Value::Bool(true),
+    }
+}
+
+/// A Creator 5 made before these were settings, at its first start since: both written into its
+/// settings as "on" - what it did all along, now said in its window and `status`, and to be
+/// switched off there - and its record marked, so that this is done once. True when changed
+/// (the caller saves the record).
+pub fn record_older(meta: &mut Value) -> bool {
+    if !made_before(meta) {
+        return false;
+    }
+    for k in [KEEP_MACHINE, CAMERA_FIX] {
+        if meta["settings"][k].is_null() {
+            meta["settings"][k] = Value::from("on");
+        }
+    }
+    meta[CHOICES] = Value::from("kept: made before they became settings");
+    true
+}
+
+/// `record_older` for a printer about to start (nothing for any other board).
+pub fn before_start_record(m: &mut crate::machine::Machine) {
+    if is_ours(m) && record_older(&mut m.meta) {
+        println!("this Creator 5 was made before {KEEP_MACHINE} and {CAMERA_FIX} were settings: both are on for it, as it behaved before \
+                  (they change files on the printer's disk; set {} {KEEP_MACHINE}=off / {CAMERA_FIX}=off switches them off)", m.id);
+    }
+}
+
+/// Whether the early hook has adb's line (read only).
+fn has_adb_line(image: &Path) -> bool {
+    disk::Fs::open(image, "usershare").is_some_and(|fs| String::from_utf8_lossy(&fs.read(ADB_HOOK)).contains(ADB_HOOK_LINE))
+}
+
+/// For the Tweaks tab and `tweaks ID`: what the setting would change, or changes, on this printer now (read only).
+pub fn setting_state(m: &crate::machine::Machine, key: &str) -> String {
+    let on = setting_on(&m.meta, key);
+    let found = if !is_ours(m) || m.running() {
+        None
+    } else if key == KEEP_MACHINE {
+        machine_differs(&m.image(), &m.model()).map(|was| format!("the start-up says MACHINE={was}, this printer is a {}", machine_value(&m.model())))
+    } else {
+        camera_fix(&m.image(), false).ok().flatten().map(|_| "this eMMC has no FlashForge mjpg_streamer".to_string())
+    };
+    match (on, found) {
+        (true, Some(f)) => format!("on: {f} - changed on its disk before the next start"),
+        (true, None) => "on: checked before each start; nothing to change now".to_string(),
+        (false, Some(f)) => format!("off: {f}; nothing is changed on its disk"),
+        (false, None) => "off".to_string(),
+    }
+}
+
+/// Before each start of a Creator 5, while it is off (`Machine::prepare`). adb's line in the early
+/// hook is kept for a printer made with adb; the model's name in FlashForge's start-up and the
+/// camera streamer's set-up are changed only with their settings on - otherwise read, and said
+/// where they differ. What was done or found is printed.
+pub fn before_start(m: &crate::machine::Machine) {
+    if !is_ours(m) || m.running() {
+        return;
+    }
+    let (image, model, id) = (m.image(), m.model(), &m.id);
+    let name = model["name"].as_str().unwrap_or("Creator 5");
+    // made with adb: its early hook's adb line put back where OpenCreator's installer or an update
+    // of it wrote its own driver.sh. That line is what starts nocry-adbd - the printer's adb setting.
+    if m.meta["settings"]["adb"] == true {
+        match keep_adb(&image) {
+            Ok(true) => println!("adb: the line that starts it was gone from the early hook (/usr/prog/module/driver.sh, rewritten by OpenCreator's installer or an update): put back"),
+            Ok(false) => {}
+            Err(e) => eprintln!("adb: the early hook could not be checked ({e:#}): adb may not start"),
+        }
+    } else if has_adb_line(&image) {
+        println!("adb: this printer has no adb (it was made without), but the early hook on its disk (/usr/prog/module/driver.sh) has the line that starts one: left as it is");
+    }
+    // FlashForge's start-up names the model, and OpenCreator picks its Klipper configuration by it at each boot
+    if setting_on(&m.meta, KEEP_MACHINE) {
+        match keep_machine(&image, &model) {
+            Ok(Some(was)) => println!("model: FlashForge's start-up said MACHINE={was}; set to {} for a {name} (usershare /app_startup.sh, that line only; \
+                                       the file as it was kept as app_startup.sh.scribbler-orig) - {KEEP_MACHINE} is on", machine_value(&model)),
+            Ok(None) => {}
+            Err(e) => eprintln!("model: FlashForge's start-up could not be checked ({e:#}): OpenCreator follows what it says"),
+        }
+    } else if let Some(was) = machine_differs(&image, &model) {
+        println!("model: FlashForge's start-up says MACHINE={was}, and this printer is a {name} ({}): OpenCreator follows the start-up, the simulated machine the model. \
+                  Nothing was changed on the printer's disk; set {id} {KEEP_MACHINE}=on changes that line of /usr/prog/app_startup.sh before each start", machine_value(&model));
+    }
+    // OpenCreator's camera where the eMMC has no FlashForge mjpg_streamer
+    match camera_fix(&image, setting_on(&m.meta, CAMERA_FIX)) {
+        Ok(Some(said)) if setting_on(&m.meta, CAMERA_FIX) => println!("{said} - {CAMERA_FIX} is on"),
+        Ok(Some(said)) => println!("{said}: NOT done, nothing was changed on the printer's disk (OpenCreator's camera start-up ends without it); set {id} {CAMERA_FIX}=on does it before each start"),
+        Ok(None) => {}
+        Err(e) => eprintln!("camera: OpenCreator's streamer set-up could not be checked ({e:#})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_changes_are_choices() {
+        use serde_json::json;
+        // a new printer: its record says so, and nothing is on unless given when it is made
+        let mut new = json!({"settings": {"network": "wifi"}});
+        new_record(&mut new, &json!({})).unwrap();
+        assert_eq!(new[CHOICES], "opt-in");
+        assert!(!made_before(&new) && !setting_on(&new, KEEP_MACHINE) && !setting_on(&new, CAMERA_FIX));
+        assert!(new["settings"][KEEP_MACHINE].is_null() && new["settings"][CAMERA_FIX].is_null());
+        assert!(!record_older(&mut new), "a new printer is never taken for an older one");
+        let mut asked = json!({"settings": {}});
+        new_record(&mut asked, &json!({"keep_machine": "on", "camera_conf": "off"})).unwrap();
+        assert!(setting_on(&asked, KEEP_MACHINE) && !setting_on(&asked, CAMERA_FIX));
+        assert!(new_record(&mut json!({"settings": {}}), &json!({"keep_machine": "perhaps"})).is_err());
+        // a printer made before (its record has no entry): both on as it behaved, already before
+        // its first start; then written into its settings, once
+        let mut old = json!({"name": "c5", "created": 1796000000.0, "settings": {"network": "wifi", "adb": true}});
+        assert!(made_before(&old) && setting_on(&old, KEEP_MACHINE) && setting_on(&old, CAMERA_FIX));
+        assert!(record_older(&mut old));
+        assert_eq!((old["settings"][KEEP_MACHINE].clone(), old["settings"][CAMERA_FIX].clone()), (json!("on"), json!("on")));
+        assert!(!made_before(&old) && !record_older(&mut old));
+        // switched off afterwards: stays off, also when the setting is taken away altogether
+        old["settings"][KEEP_MACHINE] = json!("off");
+        assert!(!setting_on(&old, KEEP_MACHINE) && setting_on(&old, CAMERA_FIX));
+        old["settings"].as_object_mut().unwrap().remove(CAMERA_FIX);
+        assert!(!setting_on(&old, CAMERA_FIX));
+        // an older printer that had one set by hand before its first start since: kept as set
+        let mut set = json!({"settings": {"keep_machine": "off"}});
+        assert!(!setting_on(&set, KEEP_MACHINE) && setting_on(&set, CAMERA_FIX));
+        record_older(&mut set);
+        assert_eq!((set["settings"][KEEP_MACHINE].clone(), set["settings"][CAMERA_FIX].clone()), (json!("off"), json!("on")));
+        // the catalogue has both, off by default, and says which file each changes
+        for (k, file) in [(KEEP_MACHINE, "app_startup.sh"), (CAMERA_FIX, "camera.conf")] {
+            let t = crate::tweaks::by_id(k).unwrap();
+            assert_eq!(t["value"]["default"], "off", "{k}");
+            assert!(t["label"].as_str().unwrap().contains("disk") && t["description"].as_str().unwrap().contains(file), "{k}");
+        }
+    }
 
     /// A disk of `sectors` with a GPT of two partitions, its primary header and entries in `head`.
     fn head(sectors: u64) -> Vec<u8> {

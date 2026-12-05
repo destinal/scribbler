@@ -6,6 +6,8 @@
 //!
 //! - `emulator`: our own code, from the printer's next start (fast_heat, heat_scale: machine.rs
 //!   `check_heat_setting`, the description's "heat");
+//! - `disk`: a file on the printer's disk changed before each start, only while the setting is on
+//!   (off unless chosen; the Creator 5's keep_machine and camera_conf, `flashforge`);
 //! - `image`: written into the printer's storage while it is off (skip_setup: the first-start
 //!   pages and calibration as done, `first_start`; also a choice of the New printer dialog);
 //! - `live`: Klipper's own commands over Moonraker while the printer runs (SimpleAF's heat soak,
@@ -454,6 +456,10 @@ pub fn list(m: &Machine) -> Value {
                 });
                 e["pending"] = json!(running && (now - wanted).abs() > 1e-9);
             }
+            Some("disk") => {
+                // a file on the printer's disk changed before each start, only while this is on (`flashforge`)
+                e["state"] = json!(crate::flashforge::setting_state(m, id));
+            }
             Some("image") => {
                 // written into the printer's storage while it is off (`first_start`)
                 let done = m.meta["first_start"]["written"].as_array().map(Vec::len).unwrap_or(0) > 0;
@@ -516,6 +522,8 @@ pub fn set(m: &mut Machine, id: &str, value: &Value) -> Result<Value> {
     let mut applied = false;
     match t["layer"].as_str() {
         Some("emulator") => notes.push(if m.running() { "takes effect at the printer's next start" } else { "from the next start" }.to_string()),
+        Some("disk") => notes.push(if value_in(t, &m.meta["settings"]) == "on" { "on: the printer's disk is changed where needed before each start, from the next" }
+                                   else { "off: nothing is changed on the printer's disk (what was changed before stays as it is)" }.to_string()),
         Some("image") => {
             let lines: Vec<String> = m.meta["first_start"]["written"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
             notes.push(if lines.is_empty() { "undone in the printer's storage: the next start shows its first-start pages".to_string() }
@@ -717,7 +725,7 @@ mod tests {
         for t in all() {
             let id = t["id"].as_str().unwrap();
             assert!(t["label"].is_string() && t["description"].is_string(), "{id}");
-            assert!(matches!(t["layer"].as_str(), Some("emulator" | "live" | "image")), "{id}");
+            assert!(matches!(t["layer"].as_str(), Some("emulator" | "live" | "image" | "disk")), "{id}");
             assert!(matches!(t["after"].as_str(), Some("nothing" | "next-start" | "klipper-restart")), "{id}");
             assert!(t["applies"]["firmware"].is_array() && t["value"]["kind"].is_string() && t["read"].is_object(), "{id}");
             assert!(t["apply"].is_object() || t["needs_agent"].is_string(), "{id}");
@@ -725,6 +733,21 @@ mod tests {
         }
         for id in ["fast_heat", "heat_scale", "heat_soak", "skip_setup"] {
             assert!(by_id(id).is_some());
+        }
+        // whatever changes files on the printer's disk: off unless chosen, said so in its label, with the
+        // files in its description, and set by no preset or dial
+        for t in all().iter().filter(|t| matches!(t["layer"].as_str(), Some("image" | "disk"))) {
+            let id = t["id"].as_str().unwrap();
+            assert_eq!(t["value"]["default"], "off", "{id}");
+            assert!(t["label"].as_str().unwrap().contains("the printer's disk"), "{id}: the label says it changes the printer's disk");
+            assert!(t["description"].as_str().unwrap().contains('/'), "{id}: the description names the files");
+            for dial in ["print", "hardware"] {
+                for (name, p) in presets()[dial].as_object().unwrap() {
+                    assert!(p["settings"][id].is_null(), "{id} is set by the preset {dial}={name}");
+                }
+            }
+            assert!(active(&json!({})).as_array().unwrap().iter().all(|a| a["id"] != id), "{id} is on with nothing set");
+            assert!(active(&json!({ id: "on" })).as_array().unwrap().iter().any(|a| a["id"] == id), "{id}: shown while on");
         }
         // the Instant tweaks were removed (they needed a Klipper hook): not in the shipped set
         for id in ["fake_shaper", "fake_mesh", "skip_bed_mesh"] {

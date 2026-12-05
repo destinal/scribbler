@@ -125,7 +125,9 @@ pub fn access(model: &Value) -> Value {
         }
     }
     if adb && board.image_kind() == crate::flashforge::KIND {
-        notes.push("adb goes onto the copy of the printer's eMMC made here (usershare), over its USB network; the dumps or image it is made from stay as they are.".into());
+        notes.push("adb goes onto the copy of the printer's eMMC made here (usershare: the daemon and its start script in /usr/prog/scribbler), over its USB network; \
+                    the dumps or image it is made from stay as they are. One line that starts it is added as the second line of the printer's early hook, /usr/prog/module/driver.sh \
+                    (\"[ -x /usr/prog/scribbler/adb.sh ] && /usr/prog/scribbler/adb.sh start\"), and put back before a start where OpenCreator's installer or an update rewrote that file.".into());
     }
     json!({"can": true, "adb": adb, "shell": shell, "copy": nand || board.image_kind() == crate::sovol::KIND || board.image_kind() == crate::flashforge::KIND,
            "why": "", "note": notes.join(" ")})

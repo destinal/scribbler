@@ -95,7 +95,22 @@ labelled as less faithful, listed under "Tweaks on" in the status, and switchabl
 | `heat_soak` off | SimpleAF's heat soak | (a SimpleAF setting, live) |
 | `usb_composite` (experimental) | the USB hub on the Creator 5's camera port | the camera and the USB socket as one device; about 30 % of a core saved while the camera streams |
 
-These shortcuts never touch the emulated printer's own configuration: scribbler keeps the
+Three settings change files on the printer's disk. Each is **off unless chosen**, says so in
+its label, names the files in its description, and is listed under "Tweaks on" while on:
+
+| Setting | Printer | Files on the printer's disk |
+|---|---|---|
+| `skip_setup` | Snapmaker U1; K1C, K1 SE | U1: `/oem/printer_data/config/gui_config.json` and `snapmaker/{extruder_base_position,bed_mesh_default,input_shaper}.json`; K1C, K1 SE: `/usr/data/creality/userdata/config/system_config.json` (and a file system on a blank `/usr/data`). Once, when it is switched on. |
+| `keep_machine` | Creator 5 (Pro) | the `MACHINE=` line of `/usr/prog/app_startup.sh` (the file as it was kept as `app_startup.sh.scribbler-orig`). Before each start, where it names another model. |
+| `camera_conf` | Creator 5 (Pro) | `/usr/prog/mjpg-streamer` made (empty) and `streamer: ustreamer` in `/usr/data/opencreator/klipper/config/camera.conf`. Before each start, where the eMMC has no FlashForge mjpg_streamer. |
+
+A Creator 5 made before the last two were settings keeps them on (it is recorded in its settings
+at its next start, so it shows) until they are switched off. Developer access (`adb=on`, chosen
+when a printer is made) puts nocry-adbd on the printer; on a Creator 5 that includes one line in
+its early hook `/usr/prog/module/driver.sh`, put back before a start where an installer rewrote
+the file.
+
+Apart from these, the shortcuts never touch the emulated printer's own configuration: scribbler keeps the
 guest vanilla (it changes nothing on the printer's disk except putting down nocry-adbd), so
 people can develop against the real system. A shortcut that would need to run code inside
 Klipper is **not** shipped as a tweak for that reason. Instead, the instant input-shaping and

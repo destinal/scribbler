@@ -1,5 +1,5 @@
 {
-  "about": "The tweaks engine's catalogue (tweaks.rs): settings a user changes in the printer window's Tweaks tab, with `scribbler tweak ID NAME=VALUE` or `scribbler set`, saved per printer (machine.json's settings, kept across restarts and snapshots). Layers: emulator (our own code, from the printer's next start), image (written into the printer's storage while it is off: skip_setup, first_start.rs), live (Klipper's own commands over Moonraker while the printer runs), agent (a small program on the printer that edits its files the firmware's own way: step 2, not built). Each tweak says which firmware it applies to (stock, simpleaf - SimpleAF with Kalico, found by asking Klipper for SimpleAF's macros, else by its files in printer_data/config), its value, how its state is read, how it is applied and undone, and what it needs afterwards (nothing, next-start, klipper-restart).",
+  "about": "The tweaks engine's catalogue (tweaks.rs): settings a user changes in the printer window's Tweaks tab, with `scribbler tweak ID NAME=VALUE` or `scribbler set`, saved per printer (machine.json's settings, kept across restarts and snapshots). Layers: emulator (our own code, from the printer's next start), image (written into the printer's storage while it is off: skip_setup, first_start.rs), disk (a file on the printer's disk changed before each start while the setting is on, off unless chosen: the Creator 5's keep_machine and camera_conf, flashforge.rs), live (Klipper's own commands over Moonraker while the printer runs), agent (a small program on the printer that edits its files the firmware's own way: step 2, not built). Each tweak says which firmware it applies to (stock, simpleaf - SimpleAF with Kalico, found by asking Klipper for SimpleAF's macros, else by its files in printer_data/config), its value, how its state is read, how it is applied and undone, and what it needs afterwards (nothing, next-start, klipper-restart).",
   "tweaks": [
     {
       "id": "fast_heat",
@@ -47,8 +47,8 @@
     },
     {
       "id": "skip_setup",
-      "label": "Skip the first-start pages and calibration",
-      "description": "The printer starts at its home screen, ready, instead of with its first-start pages and device calibration: what they leave in its storage when they end is written there while it is off (the screen's state, and the calibration results that calibration measures on this simulated printer: on the U1 nozzle offsets, a flat bed mesh, vibration compensation; the K1C's and K1 SE's self-check keeps none). Off again: removed, as the printer's own factory reset removes them.",
+      "label": "Skip the first-start pages and calibration (changes files on the printer's disk)",
+      "description": "The printer starts at its home screen, ready, instead of with its first-start pages and device calibration: what they leave in its storage when they end is written there while it is off (the screen's state, and the calibration results that calibration measures on this simulated printer: on the U1 nozzle offsets, a flat bed mesh, vibration compensation; the K1C's and K1 SE's self-check keeps none). Off again: removed, as the printer's own factory reset removes them. Files written on the printer's disk - Snapmaker U1, in /oem/printer_data/config: gui_config.json, snapmaker/extruder_base_position.json, snapmaker/bed_mesh_default.json, snapmaker/input_shaper.json. K1C and K1 SE: /usr/data/creality/userdata/config/system_config.json (three values of user_info); a printer never started has no file system on /usr/data yet, so one is made first, as its firmware would at its first start.",
       "warning": "Less faithful than the printer: a new printer asks for both. Leave it off to test the first start, the guide or the calibrations.",
       "layer": "image",
       "applies": {"firmware": ["stock"], "models": ["snapmaker-u1", "k1c", "k1-se"]},
@@ -59,6 +59,34 @@
       "after": "next-start",
       "create": true,
       "speedup": true
+    },
+    {
+      "id": "keep_machine",
+      "label": "Start-up names this model (changes a file on the printer's disk)",
+      "description": "A Creator 5's eMMC comes from a printer, and OpenCreator picks its Klipper configuration at every boot by the MACHINE= line of FlashForge's start-up script: a Creator 5 Pro's image made into a Creator 5 boots with the Pro's chamber heater and fans in Klipper (and the other way round). On: before each start, while the printer is off, that one line of /usr/prog/app_startup.sh (usershare: /app_startup.sh) is set to the model this printer was made as - MACHINE=Creator5 or MACHINE=Creator5Pro; the file as it was first is kept beside it as app_startup.sh.scribbler-orig. Off: the file is only read, and a start says where it names another model.",
+      "warning": "Changes a file of the printer's own. Off unless chosen; a Creator 5 made before this was a setting has it on, as it behaved, until switched off here.",
+      "layer": "disk",
+      "applies": {"firmware": ["any"], "models": ["flashforge-creator5", "flashforge-creator5-pro"]},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "keep_machine"},
+      "apply": {"setting": "keep_machine"},
+      "undo": {"setting": "keep_machine", "value": "off"},
+      "after": "next-start",
+      "create": true
+    },
+    {
+      "id": "camera_conf",
+      "label": "Camera streamer set to ustreamer (changes files on the printer's disk)",
+      "description": "For an eMMC without FlashForge's camera streamer (one put together from public parts; a printer that ran FlashForge's firmware has it): OpenCreator's camera start-up goes into /usr/prog/mjpg-streamer first and ends where that folder is missing. On: before each start, while the printer is off, and only where OpenCreator is installed and /usr/prog/mjpg-streamer/mjpg_streamer is missing - the folder /usr/prog/mjpg-streamer is made (empty) and /usr/data/opencreator/klipper/config/camera.conf gets the line \"streamer: ustreamer\", which OpenCreator then fetches and starts. Off: both are only read, and a start says what is missing.",
+      "warning": "Changes files of the printer's own. Off unless chosen; a Creator 5 made before this was a setting has it on, as it behaved, until switched off here.",
+      "layer": "disk",
+      "applies": {"firmware": ["any"], "models": ["flashforge-creator5", "flashforge-creator5-pro"]},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "camera_conf"},
+      "apply": {"setting": "camera_conf"},
+      "undo": {"setting": "camera_conf", "value": "off"},
+      "after": "next-start",
+      "create": true
     },
     {
       "id": "usb_composite",

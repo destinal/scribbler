@@ -596,33 +596,10 @@ impl Machine {
     /// Before a start: the configuration as the printer has it (read, never written), with the
     /// lines of fitted parts added on this computer only; the description made from it. Returns something the user should know, if anything.
     pub fn prepare(&self) -> Result<Option<String>> {
-        // a Creator 5 made with adb: its early hook's adb line put back where OpenCreator's
-        // installer or an update of it wrote its own driver.sh (only while it is off: before it boots)
-        if self.meta["settings"]["adb"] == true && self.board().is_ok_and(|b| b.image_kind() == crate::flashforge::KIND) && !self.running() {
-            match crate::flashforge::keep_adb(&self.image()) {
-                Ok(true) => println!("adb: the line that starts it was gone from the early hook (/usr/prog/module/driver.sh, rewritten by OpenCreator's installer or an update): put back"),
-                Ok(false) => {}
-                Err(e) => eprintln!("adb: the early hook could not be checked ({e:#}): adb may not start"),
-            }
-        }
-        // a Creator 5 (Pro): FlashForge's start-up names the model chosen here, as OpenCreator
-        // picks its Klipper configuration by it at each boot; OpenCreator's camera where the eMMC
-        // has no FlashForge mjpg_streamer (`flashforge`; only while it is off: before it boots)
-        if self.board().is_ok_and(|b| b.image_kind() == crate::flashforge::KIND) && !self.running() {
-            let model = self.model();
-            match crate::flashforge::keep_machine(&self.image(), &model) {
-                Ok(Some(was)) => println!("model: FlashForge's start-up said MACHINE={was}; set to {} for a {} (usershare /app_startup.sh, that line only; \
-                                           the file as it was kept as app_startup.sh.scribbler-orig)",
-                                          crate::flashforge::machine_value(&model), model["name"].as_str().unwrap_or("Creator 5")),
-                Ok(None) => {}
-                Err(e) => eprintln!("model: FlashForge's start-up could not be checked ({e:#}): OpenCreator follows what it says"),
-            }
-            match crate::flashforge::camera_without_mjpg(&self.image()) {
-                Ok(Some(said)) => println!("{said}"),
-                Ok(None) => {}
-                Err(e) => eprintln!("camera: OpenCreator's streamer set-up could not be checked ({e:#})"),
-            }
-        }
+        // a Creator 5, while it is off: adb's line in its early hook kept (a printer made with adb); its
+        // start-up's model name and its camera streamer's set-up changed only with their settings on,
+        // else read and said (`flashforge::before_start`)
+        crate::flashforge::before_start(self);
         if self.config_volume().is_none() && !self.running() {
             // printer.cfg as the printer left it: what it saved last may be only in the journal
             // of a file system it did not unmount (`disk::Fs::settle`; a failure there stops
@@ -820,6 +797,8 @@ impl Machine {
         self.quit_emulators();
         // (a run just stopped by other means than `stop` may still be removing its sockets)
         crate::runner::wait_gone(&self.dir, Duration::from_secs(10));
+        // (a Creator 5 made before its changes to the printer's disk became settings: recorded as on, once)
+        crate::flashforge::before_start_record(self);
         let note = self.prepare()?;
         self.allocate_ports();
         self.meta["started"] = json!(now());
@@ -1208,6 +1187,10 @@ impl Machine {
                 for note in crate::tweaks::set_dial(self, dial, &preset)? {
                     eprintln!("{note}");
                 }
+            } else if crate::flashforge::is_setting(k) && !v.is_null() {
+                // a Creator 5's files changed before each start (its start-up's model name, its camera streamer): off unless chosen
+                let checked = crate::flashforge::check_setting(self, k, v)?;
+                self.meta["settings"][k] = checked;
             } else if k == crate::first_start::KEY {
                 // the first-start pages and calibration skipped: written into the printer's storage now (`first_start`)
                 let on = !v.is_null() && crate::first_start::check(v)?;
@@ -1891,8 +1874,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         }
     }
     for k in options.as_object().into_iter().flatten().map(|(k, _)| k) {
-        if !matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY) {
-            bail!("unknown option \"{k}\" (shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on)");
+        if !matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY) && !(flashforge && crate::flashforge::is_setting(k)) {
+            bail!("unknown option \"{k}\" (shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on)");
         }
     }
     // the first-start pages and calibration skipped (`first_start`): said now, before minutes of making an image
@@ -1939,7 +1922,10 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         if let (true, Some(src)) = (flashforge, source) {
             // the Creator 5: the owner's eMMC, the chips' firmware, the configuration out of it (`flashforge`)
             let chips = options["chips"].as_str().filter(|c| !c.is_empty()).map(Path::new);
-            let made = crate::flashforge::new_printer(&m, src, chips, &dir, say)?;
+            // (its start-up's MACHINE= line is changed only with keep_machine=on: off unless chosen)
+            let keep_machine = !options[crate::flashforge::KEEP_MACHINE].is_null()
+                               && crate::tweaks::check_setting(crate::flashforge::KEEP_MACHINE, &options[crate::flashforge::KEEP_MACHINE]).map_err(|e| anyhow!(e))? == "on";
+            let made = crate::flashforge::new_printer(&m, src, chips, &dir, keep_machine, say)?;
             if let Some(adbd) = &dev.adb {
                 crate::flashforge::add_adb(&dir.join("disk.img"), adbd, say)?;
             }
@@ -1952,6 +1938,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             if dev.adb.is_some() {
                 meta["settings"]["adb"] = json!(true);
             }
+            // what may change files on its disk before a start: settings, on only as given now (`flashforge`)
+            crate::flashforge::new_record(&mut meta, options)?;
             // its built-in camera, plugged in as the printer has it (`webcam::builtin`; `detach ID cam` takes it out)
             if let Some(cam) = crate::webcam::builtin(model_id) {
                 meta["attachments"] = json!({"cameras": [cam]});

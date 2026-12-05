@@ -74,8 +74,10 @@ pub fn supported(model: &Value) -> bool {
 /// model, and what it skips.
 pub fn offer(model: &Value) -> Value {
     match kind(model) {
-        Some(Kind::SnapmakerU1) => json!({"can": true, "skips": "the first-start pages (language, region, terms, network, account) and the Device Calibration (nozzle cleaning, tool head offsets, bed leveling, vibration compensation)"}),
-        Some(Kind::K1) => json!({"can": true, "skips": "the first-start pages (language, shipping screws, welcome, privacy policy, network, time zone, Creality Cloud) and the self-check (nozzle and bed heating, fans, input shaping)"}),
+        Some(Kind::SnapmakerU1) => json!({"can": true, "skips": "the first-start pages (language, region, terms, network, account) and the Device Calibration (nozzle cleaning, tool head offsets, bed leveling, vibration compensation)",
+                                          "writes": "gui_config.json and snapmaker/extruder_base_position.json, bed_mesh_default.json, input_shaper.json in /oem/printer_data/config"}),
+        Some(Kind::K1) => json!({"can": true, "skips": "the first-start pages (language, shipping screws, welcome, privacy policy, network, time zone, Creality Cloud) and the self-check (nozzle and bed heating, fans, input shaping)",
+                                 "writes": "/usr/data/creality/userdata/config/system_config.json (a new printer's /usr/data is blank: a file system is made on it first, as the firmware would)"}),
         None => json!({"can": false, "why": "Not worked out for this printer yet."}),
     }
 }
@@ -378,5 +380,9 @@ mod tests {
         assert!(supported(&json!({"id": "snapmaker-u1"})) && !supported(&json!({"id": "k3"})));
         assert!(supported(&json!({"id": "k1c"})) && !supported(&json!({"id": "k1c-cfsc", "line_of": "k1c", "development": "initramfs"})) && !supported(&json!({"id": "k1-max"})));
         assert!(check(&json!("on")).unwrap() && !check(&json!("off")).unwrap() && check(&json!("maybe")).is_err());
+        // what is offered says which files it writes on the printer's disk, by the paths used here
+        let (u1, k1) = (offer(&json!({"id": "snapmaker-u1"})), offer(&json!({"id": "k1c"})));
+        assert!(u1["writes"].as_str().unwrap().contains("gui_config.json") && U1_RESULTS.iter().all(|f| u1["writes"].as_str().unwrap().contains(f)));
+        assert!(k1["writes"].as_str().unwrap().contains("system_config.json") && offer(&json!({"id": "k3"}))["writes"].is_null());
     }
 }

@@ -45,12 +45,18 @@ const USAGE: &str = "usage: scribbler <command>
                                      (mmcblk0-first8M.img, mmcblk0p1.img ... p7), with chips=DIR: a folder with
                                      mainBoardGD.hex, eBoard.hex, heaterBoard.hex, levelBoard.hex (OpenCreator's Kalico
                                      builds or FlashForge's own; without it, FlashForge's from the image if it has
-                                     them). adb=on: nocry-adbd on usershare, over its USB network (port 5555).
+                                     them). adb=on: nocry-adbd on usershare, over its USB network (port 5555); one line
+                                     that starts it goes into the printer's early hook (/usr/prog/module/driver.sh) and is
+                                     put back before a start where an installer rewrote that file.
+                                     keep_machine=on, camera_conf=on (a Creator 5; off unless chosen: each changes files
+                                     on the printer's disk before a start - see set).
                                      skip_setup=on (a tweak, less faithful than the printer; off unless chosen): the
                                      printer starts at its home screen, ready - what its first-start pages and device
                                      calibration leave in its storage is written there (the calibration results as that
                                      calibration measures the simulated printer). The Snapmaker U1, K1C and K1 SE so far. Shown in the
                                      printer's window and among run-test's speed-ups; set ID skip_setup=off removes it.
+                                     It changes files on the printer's disk: the U1's gui_config.json and three result
+                                     files under /oem/printer_data/config; the K1C's and K1 SE's system_config.json.
   where [--tools]                    the folder the printers are kept in; --tools: also the emulators, debugfs and the
                                      adb daemons this program would use, and where it looks for them
   timing [--emulators] [--seconds N]  how exact this computer's waits are and what a message between emulators costs;
@@ -140,6 +146,13 @@ const USAGE: &str = "usage: scribbler <command>
                                      heat_soak (on|off: SimpleAF's heat soak in START_PRINT; live): see tweak.
                                      skip_setup (on|off, while the printer is off: its first start written as done into its
                                      storage, or removed again as its factory reset removes it; see create)
+                                     keep_machine, camera_conf (on|off; a Creator 5; off unless chosen, shown under
+                                     \"Tweaks on\" while on: each changes files on the printer's disk before every start,
+                                     while it is off. keep_machine: the MACHINE= line of /usr/prog/app_startup.sh set to
+                                     the model the printer was made as (the file as it was kept beside it). camera_conf:
+                                     where the eMMC has no FlashForge mjpg_streamer, /usr/prog/mjpg-streamer made and
+                                     camera.conf set to ustreamer. Off: only read, and a start says what differs. A
+                                     Creator 5 made before these were settings has both on until switched off.)
                                      chips (simulated|emulated: every controller chip of the printer as our own model of
                                      its Klipper firmware - no emulated processor, far less of this computer - or as its
                                      real firmware in emulation, the default), chip.NAME (the same for one chip: mcu,
