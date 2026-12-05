@@ -1197,6 +1197,59 @@ static int lag_want_pct(int cur, int floor_us, int *hold, int max_pct)
 }
 
 /*
+ * A shortfall answered by its size (lag_rise_add()).  The lasting lag above is slow on purpose,
+ * and a chip whose emulator suddenly needs far more of the host than it gets - the K1 Max's
+ * mainboard chip for as long as Z comes down to a probe's touch: measured, three times what
+ * the host ran in real time - was 25 to 50 ms behind
+ * before 3 % a millisecond had brought the factor to what sufficed, the factor then ran on
+ * past it while the lag drained, fell, and the lag built up again: through every descent the
+ * chip's clock stood now 2 and now 20 ms from the others', and what crosses between the chips
+ * was off by as much (a probe's touch by up to 0.1 mm).  But an emulator that cannot keep up
+ * says how much it lacks: each millisecond of its own time it is further behind than at the
+ * one before, by what the millisecond took too long.  With every one of the last
+ * LAG_RISE_TICKS reports at least LAG_RISE_US further behind than the one before, the factor
+ * at which it would have kept up is the one then in force times (1 ms + the rise) / 1 ms, the
+ * mean over those reports - and the control goes there at once and holds LAG_NEED_HOLD ticks
+ * (lag_tick()).  An emulator the host woke late is behind in one report and nearer in the
+ * next: no rise.  One short by less than a tenth is left to the lasting lag.
+ */
+#define LAG_RISE_TICKS  4
+#define LAG_RISE_US     100
+#define LAG_NEED_HOLD   20
+
+typedef struct LagRise {
+    int32_t lag[LAG_RISE_TICKS + 1], pct[LAG_RISE_TICKS + 1];   /* the last reports, and the factor in force at each */
+    int n;
+} LagRise;
+
+/* this report; the factor at which the emulator would have kept up, per cent - 0: it is not falling behind steadily */
+static int lag_rise_add(LagRise *r, int lag_us, int pct)
+{
+    int64_t sum = 0;
+    int i;
+
+    for (i = 0; i < LAG_RISE_TICKS; i++) {
+        r->lag[i] = r->lag[i + 1];
+        r->pct[i] = r->pct[i + 1];
+    }
+    r->lag[LAG_RISE_TICKS] = lag_us;
+    r->pct[LAG_RISE_TICKS] = MAX(pct, 100);
+    if (r->n < LAG_RISE_TICKS) {
+        r->n++;
+        return 0;
+    }
+    for (i = 1; i <= LAG_RISE_TICKS; i++) {
+        int rise = r->lag[i] - r->lag[i - 1];
+
+        if (rise < LAG_RISE_US) {
+            return 0;
+        }
+        sum += (int64_t)r->pct[i] * (1000 + rise) / 1000;
+    }
+    return sum / LAG_RISE_TICKS;
+}
+
+/*
  * The stall watch's judgement (stall_pct()): which other chip's emulator has stopped, if any.
  * A chip shows that it runs in two ways: its beat thread writes the host's time every
  * millisecond (beat_rt, stall_beat()), and its processor's millisecond tick does (run_rt,
@@ -3077,6 +3130,32 @@ int main(void)
             }
         }
         {
+            /* a steady shortfall (lag_rise_add()): an emulator that runs a third of what its time asks, one woken late, one a little short */
+            LagRise rise = { .n = 0 }, late = { .n = 0 }, little = { .n = 0 }, held = { .n = 0 };
+            static const int woken[] = { 0, 0, 3000, 2100, 1100, 200, 0, 0, 2900, 1800, 900, 0 };
+            int k, need = 0, first = 0, lag = 0, worst_late = 0, worst_little = 0, pct = 100, peak = 0, at_end;
+
+            for (k = 0; k < 12; k++) {
+                lag += 2000;                                    /* each millisecond takes three */
+                need = lag_rise_add(&rise, lag, 100);
+                first = first ? first : need ? k + 1 : 0;
+                worst_late = MAX(worst_late, lag_rise_add(&late, woken[k], 100));
+                worst_little = MAX(worst_little, lag_rise_add(&little, 60 * k, 100));
+            }
+            CHECK(need == 300 && first == LAG_RISE_TICKS + 1 && !worst_late && !worst_little,
+                  "lag: an emulator that manages a third is told so after %d reports (%d %%); one woken late, or short by 6 %%, is not falling behind steadily", first, need);
+            /* ... and with the control going there at once it is never more than a few milliseconds behind */
+            for (k = 0, lag = 0; k < 400; k++) {
+                lag = MAX(0, lag + 1000 * 300 / pct - 1000);
+                peak = MAX(peak, lag);
+                need = lag_rise_add(&held, lag, pct);
+                pct = need > pct ? need : pct;
+            }
+            at_end = pct;
+            CHECK(peak <= 2000 * (LAG_RISE_TICKS + 1) && at_end >= 295 && at_end <= 305,
+                  "lag: gone to what it lacks at once, it is at most %.0f ms behind, at %.2f", peak / 1e3, at_end / 100.0);
+        }
+        {
             /* Z by the stepping chip's time (zh_at()), and the trace's edges by theirs (wire_next()) */
             static ZHistory zh;
             static WireEvents ev;
@@ -4100,6 +4179,7 @@ typedef struct World {
     BedMore bed_more;               /* the bed's shape beyond tilt and bow (bed_surface()), and a probe's scatter */
     ZHistory zh;                    /* where Z was, by the stepping chip's time, for readers on other chips (zh_at()) */
     WireEvents wire_ev[2];          /* the trace's edges at each end, with their times (wire_next()) */
+    int32_t lag_need[NMCU];         /* the factor at which each chip's emulator would keep up, while it falls behind steadily (lag_rise_add()); else 0 */
     WireEvents touch_ev;            /* the CR-Touch's signal as the Z motor's chip makes it for the probe's chip, with the times (touch_update()) */
 } World;
 
@@ -4223,6 +4303,7 @@ struct BoardState {
     int lag_quiet[NMCU], lag_peak_pct, lag_peak_us, lag_worst;
     int64_t lag_since;
     LagFloor lag_floor;                 /* this chip's lasting lag (lag_floor_add()) */
+    LagRise lag_rise;                   /* ... and whether it falls behind steadily (lag_rise_add()) */
     int lag_hold;                       /* chip 0: ticks the factor holds after a rise (lag_want_pct()) */
     /* the mains watch's signal: see mains_tick() */
     QEMUTimer *mains_timer;
@@ -6326,6 +6407,17 @@ static void feeder_wheels(BoardState *s)
 #define MS_GRID_NEXT(now)   ((now) - (now) % SCALE_MS + SCALE_MS)
 #define LAG_GONE_TICKS  500
 
+/* SCRIBBLER_LAG_RISE=0: a steady shortfall is left to the lasting lag alone, as until 2026-12-05 */
+static bool lag_rise_on(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        on = !scribbler_getenv("LAG_RISE") || atoi(scribbler_getenv("LAG_RISE"));
+    }
+    return on;
+}
+
 static void lag_tick(void *opaque)
 {
     BoardState *s = opaque;
@@ -6336,6 +6428,7 @@ static void lag_tick(void *opaque)
 
     w->lag_us[s->chip] = MAX(lag, 0);
     qatomic_set(&w->lag_floor_us[s->chip], lag_floor_add(&s->lag_floor, MAX(lag, 0)));
+    qatomic_set(&w->lag_need[s->chip], lag_rise_add(&s->lag_rise, MAX(lag, 0), cpu_clock_slow_pct));
     w->lag_seq[s->chip]++;
     qatomic_set(&w->run_rt[s->chip], get_clock_realtime());
     clock_epoch_look();
@@ -6347,7 +6440,7 @@ static void lag_tick(void *opaque)
     mains_lines(s);
     feeder_wheels(s);
     if (s->chip == 0) {
-        int max_pct = slow_factor_pct("LAG_SLOW", 2000), worst = 0, worst_chip = 0, want, cur = MAX(w->lag_pct, 100);
+        int max_pct = slow_factor_pct("LAG_SLOW", 2000), worst = 0, worst_chip = 0, want, cur = MAX(w->lag_pct, 100), need = 0;
 
         for (i = 0; i < s->d->nmcu; i++) {
             uint32_t seq = w->lag_seq[i];
@@ -6358,8 +6451,19 @@ static void lag_tick(void *opaque)
                 worst = qatomic_read(&w->lag_floor_us[i]);
                 worst_chip = i;
             }
+            if (!s->lag_quiet[i] && qatomic_read(&w->lag_need[i]) > need) {     /* (a report made since the last look) */
+                need = qatomic_read(&w->lag_need[i]);
+                if (need > cur && worst < LAG_FREE_US) {
+                    worst_chip = i;
+                }
+            }
         }
         want = lag_want_pct(cur, worst, &s->lag_hold, max_pct);
+        if (lag_rise_on() && need > want) {
+            /* a chip falling behind steadily: to what it lacks at once (lag_rise_add()) */
+            want = MIN(max_pct, need);
+            s->lag_hold = MAX(s->lag_hold, LAG_NEED_HOLD);
+        }
         if (want != cur) {
             qatomic_set(&w->lag_pct, want > 100 ? want : 0);
             board_slow_apply(s);
