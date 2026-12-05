@@ -153,7 +153,7 @@ static int ks_pres_touched(KsObj *o)
         return 0;
     }
     for (ch = 0; ch < ks_pres(o)->n; ch++) {
-        double f[KS_PR_RING], sign = ks_pres(o)->tri_dir ? -1 : 1;
+        double f[KS_PR_RING] = { 0 }, sign = ks_pres(o)->tri_dir ? -1 : 1;
         int len = ks_pres(o)->ring_n < KS_PR_RING ? ks_pres(o)->ring_n : KS_PR_RING;
         bool hit;
 
