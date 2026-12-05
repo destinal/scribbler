@@ -199,6 +199,39 @@ fn analogue_inputs_by_pin() {
     assert!(library::chip_has_pin("gd32h737", "PJ4"));
     assert!(!library::chip_has_pin("gd32e230", "PD2"));
     assert!(library::chip_has_pin("at32f415", "PF4"));
+    // the Creator 5's Nations chips: an N32G455's four converters (cfg.rs N32G455_ADC), its ports A to E and the
+    // eBoard firmware's virtual PG0; an N32G430's ports C and D with only some of their pins
+    assert_eq!(library::adc_channel("n32g455", "PA4"), Some(33));
+    assert_eq!(library::adc_channel("n32g455", "PB11"), Some(65));
+    assert_eq!(library::adc_channel("n32g455", "PD9"), Some(109));
+    assert_eq!(library::adc_channel("n32g455", "PA8"), None);
+    assert!(library::chip_has_pin("n32g455", "PE15") && library::chip_has_pin("n32g455", "PG0"));
+    assert!(!library::chip_has_pin("n32g455", "PF2"));
+    assert!(library::chip_has_pin("n32g430", "PC14") && library::chip_has_pin("n32g430", "PD0") && library::chip_has_pin("n32g430", "PB15"));
+    assert!(!library::chip_has_pin("n32g430", "PC5") && !library::chip_has_pin("n32g430", "PD2") && !library::chip_has_pin("n32g430", "PE0"));
+    let f = crate::hw::show::functions("n32g455", "PB10");
+    assert!(f.contains(&"USART3 TX".to_string()) && f.contains(&"I2C2 SCL".to_string()), "{f:?}");
+    assert!(crate::hw::show::functions("n32g455", "PA4").contains(&"ADC2 IN1".to_string()));
+}
+
+#[test]
+fn creator5_pins_are_known() {
+    // the Creator 5 Pro's machine (its description, as a printer of the model made it): every chip's family is in the
+    // library, so no pin on its N32G455s and N32G430 is unknown
+    let (_, d) = fixture("desc-c5pro.json");
+    let hw = machine_file(&d, "flashforge-creator5-pro", &json!({}), &json!({}));
+    let issues = check::check(&hw);
+    let bad: Vec<String> = issues.iter().filter(|i| i.what.contains("not in the library") || i.what.contains("has no pin")).map(|i| format!("{}: {}", i.at, i.what)).collect();
+    assert!(bad.is_empty(), "{bad:#?}");
+    // all four simulated: the mainboard's GD32H737 too (the Creator 5's has a simulated engine)
+    let mut hw = hw;
+    for b in hw["boards"].as_array_mut().unwrap() {
+        for c in b["chips"].as_array_mut().into_iter().flatten() {
+            c["run"] = json!("simulated");
+        }
+    }
+    let errors: Vec<String> = check::check(&hw).iter().filter(|i| i.level == "error").map(|i| format!("{}: {}", i.at, i.what)).collect();
+    assert!(errors.is_empty(), "{errors:#?}");
 }
 
 #[test]

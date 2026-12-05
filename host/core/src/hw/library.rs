@@ -110,7 +110,12 @@ pub fn chip_has_pin(family: &str, pin: &str) -> bool {
         None => part.len() == 1 && part.starts_with(port),
     });
     let per_port = c["pins_per_port"].as_u64().unwrap_or(16) as u32;
-    (has(ports) || c["virtual_ports"].as_str().is_some_and(has)) && n < per_port
+    // a port that has only some of its pins ("port_pins": {"C": [13, 14, 15]}, an N32G430's)
+    let bonded = match c["port_pins"][port.to_string()].as_array() {
+        Some(list) => list.iter().any(|x| x.as_u64() == Some(n as u64)),
+        None => true,
+    };
+    (has(ports) && bonded || c["virtual_ports"].as_str().is_some_and(has)) && n < per_port
 }
 
 fn need(v: &Value, key: &str, what: &str, errs: &mut Vec<String>, path: &str) {

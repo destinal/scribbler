@@ -1,0 +1,71 @@
+{
+  "schema": "chip",
+  "id": "n32g430",
+  "name": "Nations N32G430",
+  "core": "cortex-m4f",
+  "clock_hz": 128000000,
+  "ports": "A-D",
+  "pins_per_port": 16,
+  "port_pins": {
+    "C": [13, 14, 15],
+    "D": [0, 12, 13, 14, 15]
+  },
+  "port_pins_note": "Ports C and D have only these pins (PC13-PC15, PD0 = BOOT0, PD12-PD15): 40 in all, the 48-pin package's. The Creator 5's levelBoard has the 20-pin N32G430F8S7, which has PA0-PA7, PA9, PA10, PB1 and PD0 (Kalico's n32g430f8s7_gpio.c).",
+  "adc": {},
+  "adc_note": "Empty: the simulator gives an N32G430 no analogue input (qemu/hw/arm/klipper_sim_c5_board.c.inc: only its temperature sensor), so no pin of it can be a thermistor's here. The chip's one converter's inputs, as the datasheet has them: IN1 PA0, IN2 PA1, IN3 PA2, IN4 PA3, IN5 PA4, IN6 PA5, IN7 PA6, IN8 PA7, IN9 PB0, IN10 PB1, IN11 PB2, IN12 PB10, IN13 PB11, IN14 PB12, IN15 PB13, IN16 PB14 (the datasheet writes PA1's as ADC1_IN2, the others ADC_INx: it has one converter).",
+  "peripherals": {
+    "usart1": {
+      "tx": ["PA4", "PA9", "PB6", "PB8"],
+      "rx": ["PA5", "PA10", "PB7"]
+    },
+    "usart2": {
+      "tx": ["PA2", "PA6", "PB4", "PD14"],
+      "rx": ["PA3", "PA7", "PB5", "PD15"]
+    },
+    "uart3": {
+      "tx": ["PB4", "PB8", "PB10"],
+      "rx": ["PB5", "PB9", "PB11"]
+    },
+    "uart4": {
+      "tx": ["PA0", "PB0", "PB14", "PD13"],
+      "rx": ["PB1", "PB15", "PD12"]
+    },
+    "i2c1": {
+      "scl": ["PA4", "PA15", "PB6", "PB8", "PD13"],
+      "sda": ["PA5", "PA14", "PB7", "PB9", "PD12"]
+    },
+    "i2c2": {
+      "sda": ["PA2", "PA8", "PA10", "PB11", "PB14", "PD14"],
+      "scl": ["PA3", "PA9", "PB10", "PB13", "PD15"]
+    },
+    "spi1": {
+      "miso": ["PA0", "PA6", "PB4"],
+      "sck": ["PA5", "PA10", "PB1", "PB3"],
+      "mosi": ["PA7", "PB5"]
+    },
+    "spi2": {
+      "miso": ["PA9", "PA11", "PA13", "PB7", "PB14"],
+      "sck": ["PA10", "PB6", "PB13", "PD12"],
+      "mosi": ["PA12", "PA14", "PB1", "PB15"]
+    },
+    "can": {
+      "rx": ["PA4", "PA11", "PB6", "PB8"],
+      "tx": ["PA5", "PA12", "PB7", "PB9"]
+    }
+  },
+  "peripherals_note": "Every pin a signal can be put on (the N32G430 chooses a pin's function by its alternate-function number, AF0-AF15); the datasheet's CAN_RX/CAN_TX and PA12's CAN1_TX are its one CAN.",
+  "emulator": {
+    "program": "qemu-system-arm",
+    "machine": "printer-boards",
+    "family": "n32g430",
+    "model": "qemu/hw/arm/n32g4xx.c on the F303 (gd32f303.c)"
+  },
+  "simulated": true,
+  "klipper_mcu": ["n32g430*"],
+  "about": "The FlashForge Creator 5's levelBoard (the bed's eddy probe).",
+  "sources": [
+    "Nations N32G430x6/x8 datasheet V1.0 (2022-04-21, in Chinese), Table 3-1 '管脚定义' (pins, alternate functions, ADC inputs)",
+    "qemu/hw/arm/n32g4xx.c, n32g4xx.h (GD32_N32G430: ports A to D), qemu/hw/arm/klipper_sim_c5_board.c.inc",
+    "Kalico's src/stm32/n32g430f8s7_gpio.c (the levelBoard's package), serial.c (USART1 on PA9/PA10, AF5)"
+  ]
+}

@@ -1,0 +1,381 @@
+{
+  "name": "Creality printer, from cfg-now/printer.cfg",
+  "kinematics": "corexy",
+  "corexy": true,
+  "mcus": [
+    {
+      "name": "eboard",
+      "family": "n32g455",
+      "serial": "/dev/ttyS5",
+      "firmware": "eBoard.hex"
+    },
+    {
+      "name": "mcu",
+      "family": "gd32h737",
+      "serial": "/dev/ttyS2",
+      "firmware": "mainBoardGD.hex",
+      "board": "creator5"
+    },
+    {
+      "name": "eheaterboard",
+      "family": "n32g455",
+      "serial": "/dev/ttyS4",
+      "firmware": "heaterBoard.hex"
+    },
+    {
+      "name": "levelboard",
+      "family": "n32g430",
+      "serial": "/dev/ttyS7",
+      "firmware": "levelBoard.hex"
+    }
+  ],
+  "absent": [],
+  "axes": [
+    {
+      "step": "1:PJ4",
+      "dir": "1:PJ5",
+      "stop": "1:PA15",
+      "dir_low_is_up": false,
+      "steps_per_mm": 79.20792079207921,
+      "driver": -1,
+      "stop_at": 0.0,
+      "stop_high": false,
+      "in_chip": true,
+      "enable": "1:PJ6",
+      "enable_low": true,
+      "stall": null,
+      "motor": {
+        "ohm": 1.7,
+        "henry": 0.0026,
+        "volt_per_rad_s": 0.1729,
+        "full_steps": 200.0,
+        "microsteps": 16.0,
+        "amps": 1.8,
+        "sense_volt_per_amp": 0.75
+      }
+    },
+    {
+      "step": "1:PJ0",
+      "dir": "1:PJ1",
+      "stop": "0:PA15",
+      "dir_low_is_up": true,
+      "steps_per_mm": 79.20792079207921,
+      "driver": -1,
+      "stop_at": 0.0,
+      "stop_high": false,
+      "in_chip": true,
+      "enable": "1:PJ2",
+      "enable_low": true,
+      "stall": null,
+      "motor": {
+        "ohm": 1.7,
+        "henry": 0.0026,
+        "volt_per_rad_s": 0.1729,
+        "full_steps": 200.0,
+        "microsteps": 16.0,
+        "amps": 1.8,
+        "sense_volt_per_amp": 0.75
+      }
+    },
+    {
+      "step": "1:PJ8",
+      "dir": "1:PJ9",
+      "stop": null,
+      "dir_low_is_up": false,
+      "steps_per_mm": 960.0,
+      "driver": -1,
+      "stop_at": 0,
+      "stop_high": false,
+      "in_chip": true,
+      "enable": "1:PJ10",
+      "enable_low": true,
+      "stall": null,
+      "motor": {
+        "ohm": 1.7,
+        "henry": 0.0026,
+        "volt_per_rad_s": 0.1729,
+        "full_steps": 200.0,
+        "microsteps": 16.0,
+        "amps": 1.3,
+        "sense_volt_per_amp": 0.75
+      }
+    },
+    {
+      "step": "0:PB14",
+      "dir": "0:PB15",
+      "stop": null,
+      "dir_low_is_up": false,
+      "steps_per_mm": 1086.1618798955615,
+      "driver": 0,
+      "stop_at": 0,
+      "stop_high": false
+    }
+  ],
+  "drivers": [
+    {
+      "tx": "0:PB10",
+      "rx": "0:PB11",
+      "diag": null,
+      "version": 33
+    },
+    {
+      "tx": "0:PB10",
+      "rx": "0:PB11",
+      "diag": null,
+      "version": 33
+    },
+    {
+      "tx": "0:PB10",
+      "rx": "0:PB11",
+      "diag": null,
+      "version": 33
+    },
+    {
+      "tx": "0:PB10",
+      "rx": "0:PB11",
+      "diag": null,
+      "version": 33
+    }
+  ],
+  "travel": [
+    [
+      -2.5,
+      310.5
+    ],
+    [
+      -5.5,
+      260.5
+    ]
+  ],
+  "frame_give": [
+    0.5,
+    0.7
+  ],
+  "sensorless": false,
+  "bed_size": [
+    250.0,
+    250.0
+  ],
+  "height": 270.0,
+  "start": [
+    125.0,
+    125.0,
+    20
+  ],
+  "hotend": {
+    "pin": "2:PC6",
+    "adc_mcu": 2,
+    "adc_channel": 38
+  },
+  "bed": {
+    "pin": "1:PD2",
+    "adc_mcu": 1,
+    "adc_channel": 65
+  },
+  "hotends": [
+    {
+      "pin": "2:PC7",
+      "adc_mcu": 2,
+      "adc_channel": 33
+    },
+    {
+      "pin": "2:PC8",
+      "adc_mcu": 2,
+      "adc_channel": 34
+    },
+    {
+      "pin": "2:PC9",
+      "adc_mcu": 2,
+      "adc_channel": 36
+    }
+  ],
+  "c5_sense": {
+    "board_fan": "1:PD14",
+    "lock_position": {
+      "mcu": 0,
+      "channel": 1
+    },
+    "lock_current": {
+      "mcu": 0,
+      "channel": 2
+    },
+    "heater_current": {
+      "mcu": 2,
+      "channel": 39
+    },
+    "lock_enable": "0:PA3",
+    "lock_enable_low": true,
+    "lock_vref": "0:PB0"
+  },
+  "thermistors": [],
+  "heaters": [
+    {
+      "name": "chamber_heater",
+      "section": "heater_generic chamber_heater",
+      "pin": "1:PE13",
+      "adc_mcu": 1,
+      "adc_channel": 75,
+      "sensor": {
+        "points": [
+          [
+            25.0,
+            100000.0
+          ],
+          [
+            150.0,
+            1770.0
+          ],
+          [
+            250.0,
+            230.0
+          ]
+        ],
+        "pullup": 4700.0
+      },
+      "role": "chamber",
+      "watts": 200.0,
+      "k_per_watt": 0.5,
+      "joule_per_k": 100.0
+    }
+  ],
+  "docks": {
+    "heads": [
+      {
+        "x": 298.219,
+        "y": 56.472,
+        "latch": 0,
+        "offset": [
+          0.0,
+          0.0,
+          -2.538
+        ],
+        "dock_pin": "2:PC12",
+        "dock_low": true,
+        "grab_pin": "2:PC10",
+        "grab_low": true
+      },
+      {
+        "x": 298.605,
+        "y": 107.1,
+        "latch": 0,
+        "offset": [
+          -0.02,
+          0.0,
+          -2.545
+        ],
+        "dock_pin": "2:PC4",
+        "dock_low": true,
+        "grab_pin": "2:PB6",
+        "grab_low": true
+      },
+      {
+        "x": 298.2,
+        "y": 156.92,
+        "latch": 0,
+        "offset": [
+          0.25,
+          -0.805,
+          -2.484
+        ],
+        "dock_pin": "2:PB14",
+        "dock_low": true,
+        "grab_pin": "2:PD2",
+        "grab_low": true
+      },
+      {
+        "x": 298.238,
+        "y": 207.14,
+        "latch": 0,
+        "offset": [
+          -0.064,
+          -0.06,
+          -2.515
+        ],
+        "dock_pin": "2:PC5",
+        "dock_low": true,
+        "grab_pin": "2:PA12",
+        "grab_low": true
+      }
+    ],
+    "plate": 1.0,
+    "lock": {
+      "step": "0:PC14",
+      "dir": "0:PA2",
+      "dir_low_is_up": false,
+      "stop": "0:PC15",
+      "stop_low": true,
+      "steps_per_mm": 148257.2819807173,
+      "holds": 0.035,
+      "stroke": 0.12
+    }
+  },
+  "doors": {
+    "lid": {
+      "pin": "2:PC2",
+      "closed_low": true
+    },
+    "door": {
+      "pin": "1:PE0",
+      "closed_low": true
+    }
+  },
+  "gauges": [],
+  "probe": {
+    "pin": "0:PG0",
+    "invert": true,
+    "z": 0.0,
+    "coil": {
+      "pin": "0:PA12",
+      "hz": 2000000.0,
+      "hz_per_mm": 60000.0
+    }
+  },
+  "probe_offset": [
+    -13.015,
+    0.183
+  ],
+  "fixture": {
+    "pin": "3:PA0",
+    "hz": 2200000.0,
+    "hz_per_mm": 60000.0,
+    "x": 15.8,
+    "y": 215.28,
+    "radius": 4.0,
+    "depth": 1.0
+  },
+  "leds": [],
+  "held_low": {},
+  "fans": [],
+  "accels": [
+    {
+      "type": "lis2dw",
+      "cs": "0:PA4",
+      "bus": 1,
+      "map": [
+        -1,
+        3,
+        2
+      ],
+      "feels": "xy",
+      "hz": [
+        50,
+        40
+      ]
+    }
+  ],
+  "guesses": [
+    "where the frame stops stepper_x: [-2.5, 310.5]",
+    "where the frame stops stepper_y: [-5.5, 260.5]",
+    "3 motors are driven by the mainboard's chip itself: their coils are simulated from the [mclib] figures, without load or inertia; an axis is where the steps the firmware counts put it, the frame apart",
+    "how far the belts give when the carriage stands against the frame: 0.5 mm in X, 0.7 mm in Y",
+    "heaters: 60 W hotend, 300 W bed",
+    "the chips' own temperatures: the mainboard's the room + 18 C, + 4.5 C an ampere in its motors' coils, the rise up to half less with its fan (2 min); an N32G455 the air around it + 12 C (90 s); motor_value the tool lock motor's sense voltage (its VREF / 8 while enabled), extruder_servo_value the lock's position (0.3 V open to 3.0 V closed), adc_current_value the heaterBoard's heaters' current (0.1 V an ampere over 0.02 V) - not measured",
+    "further heaters ([heater_generic], [heater_chamber]): a chamber heater 200 W (a PTC element with its fan, 100 J/K, 100 C above the air at full power), a heater of anything else 40 W on a lump of 150 J/K (80 C above the room)",
+    "the chamber: its air and what warms with it 4000 J/K, 4 W/K through the walls to the room, 0.7 W/K from the bed, 0.05 W/K from each hot end, 12 W/K more with all its fans running (moving air out)",
+    "the tool lock on the carriage holds a head once turned 0.035 from its open end (half the firmware's first turn), 0.12 at most",
+    "4 tool heads in holders at the right: the carriage is at a holder within 2 mm of its Y and 1 mm of its X; the build plate 1 mm thick - guesses",
+    "the probe is a pin on the carriage, sensed by a coil the eboard chip counts: 2 MHz with the pin free, 60 kHz more for each millimetre it is pushed in (the firmware triggers at a 20-count change: about 0.019 mm); it sits at [-13.015, 0.183] mm from the carriage's place (the factory calibration's figures) - not measured",
+    "the levelboard's cup in the bed under the build plate, at X 15.8 Y 215.28 (T0's factory calibration): 4 mm for a tip's middle to move in it, its bottom 1 mm under the bed's top, on a spring sensed by a coil (2.2 MHz, 60 kHz for each millimetre it is pressed) - not measured",
+    "accelerometer [lis2dw]: the carriage it rides on resonates at 50 Hz in X and 40 Hz in Y (not measured on a real printer)"
+  ]
+}

@@ -78,6 +78,8 @@ pub fn check(hw: &Value) -> Vec<Issue> {
             match c["run"].as_str() {
                 Some("emulated" | "absent") => {}
                 Some("simulated") if library::chip(fam).is_some_and(|f| f["simulated"] == true) => {}
+                // the Creator 5's GD32H737 mainboard chip has one (simchips::can_simulate), the K3's has not
+                Some("simulated") if fam == "gd32h737" && c["extra"]["board"] == "creator5" => {}
                 Some("simulated") => issue(&mut out, "error", &at, format!("chip \"{cid}\": no simulated engine for a {fam}")),
                 other => issue(&mut out, "error", &at, format!("chip \"{cid}\": run {other:?} (emulated, simulated or absent)")),
             }

@@ -43,6 +43,8 @@ const FILES: &[(&str, &str)] = &[
     ("chips/gd32e230.json", include_str!("../../parts/chips/gd32e230.json")),
     ("chips/gd32f303.json", include_str!("../../parts/chips/gd32f303.json")),
     ("chips/gd32h737.json", include_str!("../../parts/chips/gd32h737.json")),
+    ("chips/n32g430.json", include_str!("../../parts/chips/n32g430.json")),
+    ("chips/n32g455.json", include_str!("../../parts/chips/n32g455.json")),
     ("chips/rp2040.json", include_str!("../../parts/chips/rp2040.json")),
     ("chips/stm32f103.json", include_str!("../../parts/chips/stm32f103.json")),
     ("chips/sun8iw20p1.json", include_str!("../../parts/chips/sun8iw20p1.json")),

@@ -144,7 +144,11 @@ pub fn functions(family: &str, pin: &str) -> Vec<String> {
         }
     }
     if let Some(ch) = super::library::adc_channel(family, pin) {
-        out.push(format!("ADC IN{ch}"));
+        // a chip whose channels are 32 x converter + input, its converters named from "adc_unit_base" (an N32G455's ADC1 to ADC4)
+        match c["adc_unit_base"].as_i64() {
+            Some(base) => out.push(format!("ADC{} IN{}", ch / 32 + base, ch % 32)),
+            None => out.push(format!("ADC IN{ch}")),
+        }
     }
     out
 }
