@@ -59,6 +59,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ("sv08-stock.json", include_str!("../recipes/sv08-stock.json")),
     ("ke-stock.json", include_str!("../recipes/ke-stock.json")),
     ("k2-stock.json", include_str!("../recipes/k2-stock.json")),
+    ("cr10se-stock.json", include_str!("../recipes/cr10se-stock.json")),
 ];
 
 /// The kinds of step.
