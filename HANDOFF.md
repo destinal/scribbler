@@ -11917,3 +11917,53 @@ recommended; it replaces hw-model-design.md). Notes of the job: `~/scribbler-wor
   content in the manager's tab; 3 the Settings page with the tweaks; 4 Files and Logs; 5 the
   list's extras (rename, duplicate, snapshot, sorting). Hardware and New printer belong to the
   hardware-design job.
+
+## Hardware as a netlist, phase 2 (2026-12-04): the file owns each chip's run mode
+
+Design: `~/scribbler-work/src/hw-netlist-design.md` (its "Amendments from phase 2" block at the top
+says where this phase went beyond the first phase list). Notes: `~/scribbler-work/src/netlist-work/NOTES.md`.
+
+- **What a user gets.**
+  - `scribbler create NAME ender3-v3-ke [run=simulated|emulated|mixed]` (and the window's New
+    printer): a model with a template is made on its own format 3 `hardware.json`, its chips
+    SIMULATED unless told otherwise (the default for new printers, said in create's output; the
+    printer's own computer is always emulated). Through `adopt`'s gate: a firmware whose
+    configuration the template does not reproduce byte for byte stays Legacy, with the reason.
+  - `scribbler hw ID run CHIP|all emulated|simulated [--unproven]`; `set ID chips=...`,
+    `chip.NAME=...`, `run=...` and the Hardware dial are aliases on such a printer. All rewrite
+    the one value in the file in place; a hand edit of `"run"` does the same. From the next whole
+    start. Nothing of it is in machine.json (`hw::netlist::run::settings` is what `simchips`,
+    the runner and the dials read).
+  - `scribbler hw ID adopt` now compares with what a start would write now (made anew), and
+    carries `chips=` / `chip.NAME=` into the file; `scribbler hw ID unadopt` goes back (file and
+    lock kept as `hardware.format3*.json`, taken up again by the next adopt).
+  - `scribbler hw ID` / `status`' `"hardware_file"`: template and revision, changes from it,
+    boards with revisions, each chip's run mode, parts with connector or pin, the lock.
+  - Window: the Hardware page of such a printer says so and is read only; the New printer
+    dialog preselects Hardware "Simulated" for a templated model (its own preference key,
+    `new-printer-hardware-template`, so "Mixed" used on other models does not undo it).
+- **Recipes and goldens: nothing changes.** `machine::create_with` (what recipes call) and
+  `create NAME from=SNAPSHOT` do not put a printer on the file; a golden keeps the run mode it has.
+  Only the CLI's `create NAME MODEL` and the window's New printer do (`adopt::at_create`).
+- **Rules to keep.** Simulated only where `simchips::can_simulate` says so; on a model not in
+  PROVEN only with `--unproven` (the file then says `"unproven": true`; a start refuses a
+  hand-written one without it, with its line). `"run"` absent = emulated. `jsonc::set` changes ONE
+  value; adding parts, undo and revert are phase 4 (the history folder `hw-history/` exists).
+- **Seen** (private CLI build, a view window, fast heating on, no saved mesh): a NEW KE made with
+  the default ran its chip simulated - ready in 47 s, G28, BED_MESH_CALIBRATE (25 points, 71 s), a
+  20 mm two-layer square by G-code (Klipper's API socket through our adb: a new stock KE is on no
+  network), 0 late commands, no "Timer too close"; set emulated by command, by hand, and back by
+  hand and by `set ID chips=simulated` - after each whole restart it ran as the file said and
+  homed, the hand-written comment still there; a KE from golden ke-stock: adopt (after a setting
+  changed since its start) -> unadopt -> adopt (with `chips=simulated` set in between: carried
+  into the file) with printer.json's SHA-256 the same after every step and start; the guest's
+  printer.cfg hash the same throughout on both printers. Both printers deleted.
+  **Built and unit-tested only:** the "unproven" gate (no unproven model has a template), a template
+  that does not fit (unit test with a SimpleAF KE's printer.json), the window's two changes
+  (pictures on a private display; not clicked through to a made printer).
+- **For phase 3 (the lint):** `netlist::lowered()` gives machine + description without the
+  run-mode checks; `Chip` has `run`, `unproven`, `path()`; `jsonc::Doc` has `spans` and `members`
+  (byte ranges) beside `lines`, and `jsonc::set` is the writer `fix` needs for a pin or a figure
+  that is there already; `netlist::status` is where a "config check" count belongs; `ack` needs
+  a list in the file, which `set` cannot append to yet (it sets a named value; an array item
+  only where it exists).

@@ -17,12 +17,17 @@
 //! A printer whose hardware.json is not format 3 is not touched by any of this: it follows its
 //! printer.cfg through cfg.rs as before ("Legacy").
 //!
-//! Not here yet (later phases of the design): the config check (lint), the chips' run mode in
-//! the file, save history and the in-place writer, kits, the editor's commands.
+//! - `run`: each controller chip's run mode ("run": emulated | simulated), which the file owns
+//!   (phase 2): read at a start, changed in place by `hw ID run`, `set ID chips=` and the
+//!   Hardware dial, with nothing of it kept in machine.json.
+//!
+//! Not here yet (later phases of the design): the config check (lint), undo and revert, the
+//! general in-place editor (`jsonc::set` changes one value), kits, the editor's commands.
 
 pub mod adopt;
 pub mod bridge;
 pub mod jsonc;
+pub mod run;
 
 use super::library;
 use indexmap::IndexMap;
@@ -38,6 +43,14 @@ pub const LOCK: &str = "hardware.lock.json";
 
 /// The format 1 file a printer had before it was adopted, kept beside the new one.
 pub const BEFORE: &str = "hardware.format1.json";
+
+/// A format 3 file and its lock, kept when a printer is taken back to its printer.cfg
+/// (`adopt::unadopt`): a later `adopt` takes the file up again if it still gives the printer.
+pub const KEPT: &str = "hardware.format3.json";
+pub const KEPT_LOCK: &str = "hardware.format3.lock.json";
+
+/// Earlier saves of the file, the newest 20 (`run::save`).
+pub const HISTORY: &str = "hw-history";
 
 /// Does this printer run from a format 3 hardware file? (Also true for one whose file cannot be
 /// read any more but whose lock file is there: its start must say what is wrong with the file,
@@ -160,6 +173,18 @@ pub struct Chip {
     pub firmware: Option<String>,
     /// the host's device its line ends on ("/dev/ttyS1"), from the nets
     pub serial: Option<String>,
+    /// how it runs: "emulated" (its firmware in an emulated processor; also when the file says
+    /// nothing) or "simulated" (our model of it)
+    pub run: String,
+    /// the file says "unproven": true beside it: simulated although not seen through a print on this model
+    pub unproven: bool,
+}
+
+impl Chip {
+    /// where the file has it: "boards.main.chips.mcu"
+    pub fn path(&self) -> String {
+        format!("boards.{}.chips.{}", self.board, self.id)
+    }
 }
 
 /// A stepper driver soldered onto a board, as a motor plugged into its socket sees it.
@@ -359,7 +384,8 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             r.used("chips", family);
             r.chips.push(Chip { board: id.clone(), id: cid.to_string(), family: family.to_string(),
-                                firmware: c["firmware"]["stock"].as_str().map(str::to_string), serial: None });
+                                firmware: c["firmware"]["stock"].as_str().map(str::to_string), serial: None,
+                                run: crate::simchips::EMULATED.to_string(), unproven: false });
         }
         for (cid, c) in b["chips"].as_object().into_iter().flatten() {
             let cpath = format!("{path}.chips.{cid}");
@@ -367,8 +393,32 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 let names: Vec<String> = def["chips"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
                 r.error(&cpath, format!("board \"{id}\" ({is}) has no chip {cid}{}", meant(cid, names.iter())));
             }
-            if !c["run"].is_null() {
-                r.say(Level::Warning, &format!("{cpath}.run"), "a chip's run mode is still the printer's setting (`scribbler set ID chips=...`) in this version: not used".into());
+            for (key, _) in c.as_object().into_iter().flatten() {
+                if !["run", "unproven", "firmware", "note"].contains(&key.as_str()) {
+                    r.say(Level::Warning, &format!("{cpath}.{key}"), format!("\"{key}\" is not a key of a chip this version knows: kept, not used"));
+                }
+            }
+            // how it runs: the file's to say (absent: emulated, as every printer was)
+            match &c["run"] {
+                Value::Null => {}
+                Value::String(s) if s == crate::simchips::EMULATED || s == crate::simchips::SIMULATED => {
+                    if let Some(i) = r.chip_index(id, cid) {
+                        r.chips[i].run = s.clone();
+                    }
+                }
+                other => {
+                    let hint = other.as_str().map(|o| meant(o, [crate::simchips::EMULATED.to_string(), crate::simchips::SIMULATED.to_string()].iter())).unwrap_or_default();
+                    r.error(&format!("{cpath}.run"), format!("a controller chip runs \"emulated\" (its firmware in an emulated processor) or \"simulated\" (our model of it), not {other}{hint}"));
+                }
+            }
+            match &c["unproven"] {
+                Value::Null => {}
+                Value::Bool(b) => {
+                    if let Some(i) = r.chip_index(id, cid) {
+                        r.chips[i].unproven = *b;
+                    }
+                }
+                other => r.error(&format!("{cpath}.unproven"), format!("\"unproven\" is true or false, not {other}")),
             }
             if c["firmware"].as_str().is_some_and(|f| f != "stock") {
                 r.error(&format!("{cpath}.firmware"), format!("only \"stock\" firmware (the printer's own fw/ folder) in this version, not {}", c["firmware"]));
@@ -813,17 +863,16 @@ fn keep_lock(dir: &Path, defs: &Defs, machine: &Machine) -> anyhow::Result<bool>
 }
 
 /// Everything a start, `hw ID` and `adopt` want of a printer's hardware file at once.
+#[derive(Debug)]
 pub struct Compiled {
     pub machine: Machine,
     pub issues: Vec<Issue>,
     pub out: bridge::Output,
 }
 
-/// A printer's hardware file compiled as a start would: read, checked, lowered to the
-/// description cfg.rs would have made (the "config" stage of printer.json). `config`: the
-/// folder with the printer's configuration as it is now (cfg-now), for the few values the
-/// firmware imposes on hardware; it may lack a printer.cfg.
-pub fn compile(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
+/// A printer's hardware file read, checked and lowered - before the question whether its chips
+/// can run as the file says (`compile` asks it; `run::set` must be able to mend a file that fails it).
+pub(crate) fn lowered(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
     let text = std::fs::read_to_string(dir.join(super::FILE)).map_err(|e| anyhow::anyhow!("{}: {e}", dir.join(super::FILE).display()))?;
     let defs = defs_of(dir);
     let (machine, issues) = read_text(&text, &defs)?;
@@ -835,11 +884,55 @@ pub fn compile(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
     Ok(Compiled { machine, issues, out })
 }
 
+/// A printer's hardware file compiled as a start would: read, checked, lowered to the
+/// description cfg.rs would have made (the "config" stage of printer.json). `config`: the
+/// folder with the printer's configuration as it is now (cfg-now), for the few values the
+/// firmware imposes on hardware; it may lack a printer.cfg.
+pub fn compile(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
+    let Compiled { machine, issues, out } = lowered(dir, config)?;
+    let text = std::fs::read_to_string(dir.join(super::FILE))?;
+    // a chip set to simulated that cannot be: said with its line, and the machine does not start so
+    let doc = jsonc::parse(&text).unwrap_or_default();
+    let mut cannot = Vec::new();
+    for c in machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED) {
+        let entry = out.description["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
+        if let Err(why) = crate::simchips::can_simulate(&entry) {
+            let path = format!("{}.run", c.path());
+            cannot.push(Issue { level: Level::Error, line: doc.line(&path), path, what: format!("{why}; use \"emulated\"") }.say());
+        }
+    }
+    if !cannot.is_empty() {
+        anyhow::bail!("the hardware file has {} error(s); nothing was changed:\n{}", cannot.len(), cannot.join("\n"));
+    }
+    Ok(Compiled { machine, issues, out })
+}
+
+/// `compile` for a printer, with what only the printer's model can say: a chip set to simulated
+/// on a model where simulated chips have not been seen through a print needs "unproven": true
+/// beside it (the owner's rule: never unproven without being asked for).
+pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Compiled> {
+    let c = compile(&m.dir, config)?;
+    let model = m.model();
+    if !crate::simchips::proven(&model) {
+        let doc = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).unwrap_or_default();
+        let unasked: Vec<String> = c.machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED && !c.unproven).map(|c| {
+            let path = format!("{}.run", c.path());
+            Issue { level: Level::Error, line: doc.line(&path), path, what: format!("simulated chips have not been seen through a print on the {} yet: write \"unproven\": true beside it to try one all the same (`scribbler hw {} run {} simulated --unproven`), or use \"emulated\"",
+                                                                                   model["name"].as_str().unwrap_or("this model"), m.id, c.id) }.say()
+        }).collect();
+        if !unasked.is_empty() {
+            anyhow::bail!("the hardware file has {} error(s); nothing was changed:\n{}", unasked.len(), unasked.join("\n"));
+        }
+    }
+    Ok(c)
+}
+
 /// At a start of a printer that runs from its hardware file: the description and the notes that
 /// `prepare` goes on with, made from the file alone. A file that does not validate, or a machine
 /// beyond today's runtime, stops the start with the file, the line and the reason.
 pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(Value, Vec<String>)> {
-    let c = compile(&m.dir, config)?;
+    let c = checked(m, config)?;
+    run::notice_hand_edit(&m.dir);
     for i in c.issues.iter().filter(|i| i.level == Level::Warning) {
         eprintln!("warning: {}", i.say());
     }
@@ -855,23 +948,77 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
     Ok((c.out.description, c.out.guesses))
 }
 
-/// What `scribbler hw ID` says of a printer that runs from its hardware file: the machine in the
-/// one-line form, then the file's warnings, what the firmware's configuration set, and the
-/// bridge's report.
+/// "rev 2" of a definition this printer uses (its lock's, else the library's).
+fn rev_of(defs: &Defs, kind: &str, id: &str) -> String {
+    defs.get(kind, id).and_then(|d| d["rev"].as_u64()).map(|r| format!("rev {r}")).unwrap_or_else(|| "no rev".into())
+}
+
+/// What the printer's own file has that its template's machine has not, by name ("parts.x_stop",
+/// "boards.main", "mechanics"); the title and the chips' run mode are the printer's own and not counted.
+pub fn changes_from_template(file: &Value, defs: &Defs) -> Option<Vec<String>> {
+    let t = &defs.get("printers", file["from"].as_str()?)?["machine"];
+    let plain = |v: &Value| {
+        let mut v = v.clone();
+        for c in v["chips"].as_object_mut().into_iter().flatten() {
+            if let Some(o) = c.1.as_object_mut() {
+                o.remove("run");
+                o.remove("unproven");
+            }
+        }
+        v
+    };
+    let mut out = Vec::new();
+    for group in ["boards", "parts"] {
+        let (mine, theirs) = (file[group].as_object().cloned().unwrap_or_default(), t[group].as_object().cloned().unwrap_or_default());
+        for (k, v) in &mine {
+            if theirs.get(k).map(&plain) != Some(plain(v)) {
+                out.push(format!("{group}.{k}"));
+            }
+        }
+        out.extend(theirs.keys().filter(|k| !mine.contains_key(*k)).map(|k| format!("{group}.{k} (removed)")));
+    }
+    for key in ["nets", "mechanics", "notes"] {
+        if file[key] != t[key] {
+            out.push(key.to_string());
+        }
+    }
+    Some(out)
+}
+
+/// What `scribbler hw ID` says of a printer that runs from its hardware file: a first line with
+/// the template and what was changed from it, then the machine in the one-line form - the boards
+/// with their definitions' revisions, each chip with how it runs, each part with its connector or
+/// pin - then the file's warnings, what the firmware's configuration set, and the bridge's report.
 pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
-    let c = compile(&m.dir, &m.dir.join("cfg-now"))?;
+    let c = checked(m, &m.dir.join("cfg-now"))?;
     let text = std::fs::read_to_string(m.dir.join(super::FILE))?;
     let v = jsonc::parse(&text).map(|d| d.value).unwrap_or_default();
-    let mut out = vec![format!("{} - runs from its {} (format {FORMAT}{})", c.machine.title, super::FILE,
-                               v["from"].as_str().map(|f| format!(", made from the template {f}")).unwrap_or_default())];
+    let defs = defs_of(&m.dir);
+    let from = match v["from"].as_str() {
+        Some(f) => format!("template {f} ({}), {}", rev_of(&defs, "printers", f), match changes_from_template(&v, &defs) {
+            Some(ch) if ch.is_empty() => "unchanged".to_string(),
+            Some(ch) => format!("{} change(s): {}", ch.len(), ch.join(", ")),
+            None => "the template is not in the lock or the library any more".to_string(),
+        }),
+        None => "no template".to_string(),
+    };
+    let mut out = vec![format!("{} - runs from its {} (format {FORMAT}); {from}", c.machine.title, super::FILE)];
     for (id, b) in v["boards"].as_object().into_iter().flatten() {
-        let chips: Vec<String> = c.machine.chips.iter().filter(|c| &c.board == id).map(|c| format!("{} ({}, on {})", c.id, c.family, c.serial.as_deref().unwrap_or("?"))).collect();
-        out.push(format!("  board {id} = {}{}", b["is"].as_str().unwrap_or("?"), if chips.is_empty() { String::new() } else { format!("   chips: {}", chips.join(", ")) }));
+        let is = b["is"].as_str().unwrap_or("?");
+        let chips: Vec<&Chip> = c.machine.chips.iter().filter(|c| &c.board == id).collect();
+        out.push(format!("  board {id} = {is} ({}){}", rev_of(&defs, "boards", is),
+                         if chips.is_empty() { "   the printer's own computer: always emulated" } else { "" }));
+        for chip in chips {
+            let firmware = c.out.description["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str())
+                .and_then(|e| e["firmware"].as_str()).map(|f| format!(" firmware={f}")).unwrap_or_default();
+            out.push(format!("    chip {} = {} on {} run={}{}{firmware}", chip.id, chip.family, chip.serial.as_deref().unwrap_or("?"), chip.run,
+                             if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) { " (unproven on this model, asked for)" } else { "" }));
+        }
     }
     for p in &c.machine.parts {
         let on = match &p.raw["on"] {
             Value::String(s) => s.clone(),
-            other => other.to_string(),
+            other => jsonc::compact(other),
         };
         let mut line = format!("  {} = {} on {on}", p.id, p.is);
         if let Some(d) = &p.driver {
@@ -888,6 +1035,8 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         let pins: Vec<String> = p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect();
         out.push(format!("{line:78} [{}]", pins.join(", ")));
     }
+    let locked: Vec<String> = defs.locked.iter().map(|(k, d)| format!("{k} rev {}", d["rev"].as_u64().unwrap_or(0))).collect();
+    out.push(if locked.is_empty() { format!("lock: no {LOCK} (the next start writes it from the library as it is then)") } else { format!("lock ({LOCK}): {}", locked.join(", ")) });
     for i in &c.issues {
         out.push(format!("{}: {}", if i.level == Level::Warning { "warning" } else { "note" }, i.say()));
     }
@@ -897,10 +1046,43 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     for r in &c.out.report {
         out.push(format!("not carried: {r}"));
     }
-    for (key, mine, lib) in defs_of(&m.dir).newer_in_library() {
+    for (key, mine, lib) in defs.newer_in_library() {
         out.push(format!("note: the library has a newer {key} (rev {lib}, this printer uses rev {mine}); the printer keeps its own until it is taken (a later version's `hw ID library`)"));
     }
     Ok(out)
+}
+
+/// For `status` and the window, of a printer that runs from its hardware file (None: it does
+/// not): the format, the template with its revision and what was changed from it, the boards,
+/// each chip with how the file says it runs, the parts with where they are plugged, the lock's
+/// revisions, and `hw ID`'s lines. A file that does not read: "error".
+pub fn status(m: &crate::machine::Machine) -> Option<Value> {
+    if !adopted(&m.dir) {
+        return None;
+    }
+    let mut s = json!({"format": FORMAT, "file": m.dir.join(super::FILE).display().to_string()});
+    let defs = defs_of(&m.dir);
+    s["lock"] = Value::Object(defs.locked.iter().map(|(k, d)| (k.clone(), json!(d["rev"].as_u64().unwrap_or(0)))).collect());
+    let v = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).map(|d| d.value).unwrap_or_default();
+    if let Some(f) = v["from"].as_str() {
+        s["template"] = json!(f);
+        s["template_rev"] = json!(defs.get("printers", f).and_then(|d| d["rev"].as_u64()));
+        s["changes"] = json!(changes_from_template(&v, &defs));
+    }
+    match checked(m, &m.dir.join("cfg-now")) {
+        Ok(c) => {
+            s["boards"] = Value::Object(v["boards"].as_object().into_iter().flatten().map(|(id, b)| (id.clone(), json!({"is": b["is"], "rev": defs.get("boards", b["is"].as_str().unwrap_or("")).and_then(|d| d["rev"].as_u64())}))).collect());
+            s["chips"] = c.machine.chips.iter().map(|c| json!({"name": c.id, "board": c.board, "family": c.family, "serial": c.serial, "run": c.run})).collect();
+            s["parts"] = c.machine.parts.iter().map(|p| json!({"id": p.id, "is": p.is, "on": p.raw["on"],
+                "pins": p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>()})).collect();
+            s["not_carried"] = json!(c.out.report);
+        }
+        Err(e) => s["error"] = json!(format!("{e:#}")),
+    }
+    if let Ok(lines) = show(m) {
+        s["lines"] = json!(lines);
+    }
+    Some(s)
 }
 
 #[cfg(test)]

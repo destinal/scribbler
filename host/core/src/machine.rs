@@ -906,6 +906,10 @@ impl Machine {
                            "disk_bytes": disk_usage(&self.image())});
         // the controller chips, each simulated or emulated (`simchips`)
         s["chips"] = crate::simchips::status(self);
+        // a printer that runs from its hardware file (`hw::netlist`): the template, the boards, the parts, the lock
+        if let Some(h) = crate::hw::netlist::status(self) {
+            s["hardware_file"] = h;
+        }
         // the tweaks that make it less faithful than the printer, on now: for the window to show (`tweaks::active`)
         s["tweaks_on"] = crate::tweaks::active(&self.meta["settings"]);
         if self.meta["first_start"].is_object() {
@@ -1207,6 +1211,18 @@ impl Machine {
                     self.meta["settings"][k] = json!("on");
                 } else {
                     self.meta["settings"].as_object_mut().unwrap().remove(k);
+                }
+            } else if k == "run" {
+                // the Hardware dial under the name `create` takes it by (run=simulated|emulated|mixed)
+                let Some((dial, preset)) = crate::tweaks::dial_of("hardware", v) else { bail!("run: simulated, emulated or mixed") };
+                for note in crate::tweaks::set_dial(self, dial, &preset)? {
+                    eprintln!("{note}");
+                }
+            } else if crate::simchips::is_setting(k) && crate::hw::netlist::adopted(&self.dir) {
+                // a printer that runs from its hardware file: the file says how each chip runs, and the
+                // setting is a way to change it there (`hw::netlist::run`); nothing of it is kept here
+                for line in crate::hw::netlist::run::set_by_setting(self, k, v)? {
+                    eprintln!("{line}");
                 }
             } else if v.is_null() {
                 self.meta["settings"].as_object_mut().unwrap().remove(k);

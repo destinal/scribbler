@@ -215,3 +215,31 @@ What the library gained for it (so far for the Ender-3 V3 KE only):
 Beside a format 3 `hardware.json`: `hardware.lock.json` (written by tools: every definition the
 machine uses, whole, with its rev - the printer runs from these, not from the library of the day)
 and `hardware.format1.json` (the file the printer had before it was adopted).
+
+### Since phase 2: who is on a format 3 file, and how its chips run
+
+- **A new printer of a model with a template** (`scribbler create`, the window's New printer) is
+  made on a format 3 file at once - through the same gate as `adopt`: only if the template gives
+  byte for byte what the firmware's configuration describes; else it stays as before and says why.
+  Printers made by recipes (`golden make`) and from snapshots (`create NAME from=...`) are what
+  they were: nothing changes them behind the user's back.
+- **Each controller chip's run mode is the file's**: `"boards": {"main": {"chips": {"mcu":
+  {"run": "simulated"}}}}` - `"emulated"` (its firmware in an emulated processor; also when
+  nothing is said) or `"simulated"` (our model of it, `simchips`). The host board has none: it is
+  always emulated. machine.json keeps no `chips=` / `chip.NAME=` for such a printer
+  (`netlist::run::settings` is what everything reads). A new template printer gets every chip
+  simulated where that is proven (`simchips` PROVEN), unless `run=emulated|mixed` is given.
+  Simulated on a model that is not proven needs `"unproven": true` beside it.
+- **Changing it**: by hand, or `scribbler hw ID run CHIP|all emulated|simulated [--unproven]`,
+  `scribbler set ID chips=...` / `chip.NAME=...` / `run=simulated|emulated|mixed`, the Hardware
+  dial - all of which rewrite that one value in place (`jsonc::set`): comments, spacing and order
+  stay, byte for byte. Each text the file had is kept in `hw-history/` (the newest 20).
+- **`scribbler hw ID unadopt`**: back to following printer.cfg. The format 3 file and its lock
+  are kept as `hardware.format3.json` and `hardware.format3.lock.json`; a later `adopt` takes
+  them up again if they still give the printer's printer.json.
+- **`adopt`** compares with the description a start would write now (made anew while the
+  printer is off), so settings changed since the last start do not get in the way.
+- `scribbler hw ID` on such a printer: the template with its revision and what was changed from
+  it, each board with its definition's revision, each chip with how it runs and its firmware,
+  each part with its connector or pin and its pins, the lock's revisions. `status` has the same
+  under `"hardware_file"`.

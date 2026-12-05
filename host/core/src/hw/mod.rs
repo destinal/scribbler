@@ -156,7 +156,8 @@ pub fn of_printer(m: &crate::machine::Machine) -> anyhow::Result<(Value, bool)> 
     if d.is_null() {
         anyhow::bail!("this printer has neither a machine file nor a description (printer.json) yet: start it once");
     }
-    let cx = import::Context { model: m.model(), settings: m.meta["settings"].clone(), attachments: m.meta["attachments"].clone() };
+    // (how each chip runs: a printer on a format 3 file has that in the file, not in its settings - `netlist::run`)
+    let cx = import::Context { model: m.model(), settings: netlist::run::settings(m), attachments: m.meta["attachments"].clone() };
     let mut hw = import::from_description(&d, &cx)?;
     import::settings(&mut hw, &cx.settings, &cx.model);
     import::attachments(&mut hw, &cx.attachments);

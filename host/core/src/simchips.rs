@@ -148,7 +148,8 @@ pub fn simulated(settings: &Value, name: &str) -> bool {
 /// commands and steps so far, the error it stopped with).
 pub fn status(m: &Machine) -> Value {
     let desc = m.desc();
-    let settings = &m.meta["settings"];
+    // (a printer that runs from its hardware file: how each chip runs is the file's to say - `hw::netlist::run`)
+    let settings = &crate::hw::netlist::run::settings(m);
     let running = m.running();
     let ends = Endpoints::load(&m.run_dir());
     let mut list = Vec::new();

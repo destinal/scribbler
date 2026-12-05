@@ -290,3 +290,338 @@ fn the_machine_file_as_written_reads_as_the_template() {
     assert_eq!(adopt::template_for("ender3-v3-ke").map(|(id, _)| id).as_deref(), Some(KE));
     assert!(adopt::template_for("k1c").is_none());
 }
+
+// ---- phase 2: the file owns each chip's run mode
+
+use crate::machine::Machine as Printer;
+use crate::simchips::{EMULATED, SIMULATED};
+
+/// A printer's folder as `create` leaves a KE's, as far as this module reads it: the chip's
+/// firmware by name, the configuration as it is now (its microsteps), and the printer.json a
+/// start wrote (a real KE's, fast heating on). No image: nothing here starts it.
+fn printer(name: &str, model: &str, settings: Value) -> Printer {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("fw")).unwrap();
+    std::fs::create_dir_all(dir.join("cfg-now")).unwrap();
+    std::fs::write(dir.join("fw").join(KE_FIRMWARE), b"").unwrap();
+    std::fs::write(dir.join("cfg-now/printer.cfg"), "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n").unwrap();
+    std::fs::write(dir.join("printer.json"), data("netlist", "ke-stock.printer.json")).unwrap();
+    let mut s = json!({"fast_heat": "on"});
+    for (k, v) in settings.as_object().into_iter().flatten() {
+        s[k] = v.clone();
+    }
+    let m = Printer { id: format!("netlist-test-{name}"), dir, meta: json!({"name": name, "model": model, "settings": s}) };
+    m.save().unwrap();
+    m
+}
+
+fn file(m: &Printer) -> String {
+    std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap()
+}
+
+fn run_of(m: &Printer) -> String {
+    run::chips(&m.dir).unwrap()[0].run.clone()
+}
+
+/// machine.json as it is on disk: what a later `Machine::open` would read.
+fn stored_settings(m: &Printer) -> Value {
+    serde_json::from_slice::<Value>(&std::fs::read(m.dir.join("machine.json")).unwrap()).unwrap()["settings"].clone()
+}
+
+#[test]
+fn the_writer_changes_one_value_and_keeps_every_other_byte() {
+    let text = "// the machine\n{\n  \"format\": 3,   // do not change\n  \"boards\": {\n    \"host\": {\"is\": \"creality/nebula-pad\"},\n    \"main\": {\"is\": \"creality/ke-mainboard\", \"chips\": {\"mcu\": {\"run\": \"emulated\", \"firmware\": \"stock\"}}}   // the chip\n  },\n  \"odd\":   [ 1,2 ,3 ]\n}\n// the end\n";
+    // a value that is there: replaced where it stands
+    let new = jsonc::set(text, "boards.main.chips.mcu.run", &json!("simulated")).unwrap();
+    assert_eq!(new, text.replace("\"run\": \"emulated\"", "\"run\": \"simulated\""));
+    assert_eq!(new.len(), text.len() + 1);
+    // a value that is not: the last member of its object, before the comment that ends the line
+    let new = jsonc::set(text, "boards.main.chips.mcu.unproven", &json!(true)).unwrap();
+    assert_eq!(new, text.replace("\"firmware\": \"stock\"}", "\"firmware\": \"stock\", \"unproven\": true}"));
+    // objects on the way that are missing are made with it; an empty one is filled
+    let new = jsonc::set(text, "boards.host.chips.soc.run", &json!("emulated")).unwrap();
+    assert_eq!(new, text.replace("{\"is\": \"creality/nebula-pad\"}", "{\"is\": \"creality/nebula-pad\", \"chips\": {\"soc\": {\"run\": \"emulated\"}}}"));
+    let empty = "{\"a\": {}, // x\n \"b\": 1}";
+    assert_eq!(jsonc::set(empty, "a.k", &json!(2)).unwrap(), "{\"a\": {\"k\": 2}, // x\n \"b\": 1}");
+    assert_eq!(jsonc::set(empty, "c", &json!([1, "x"])).unwrap(), "{\"a\": {}, // x\n \"b\": 1, \"c\": [1, \"x\"]}");
+    // every line but the one changed is the same line
+    let new = jsonc::set(text, "boards.main.chips.mcu.run", &json!("simulated")).unwrap();
+    let differing: Vec<usize> = text.lines().zip(new.lines()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i + 1).collect();
+    assert_eq!(differing, [6]);
+    // what cannot be done is refused, and nothing comes back
+    assert!(jsonc::set(text, "format.x", &json!(1)).unwrap_err().contains("not an object"));
+    assert!(jsonc::set(text, "odd[1]", &json!(1)).is_ok(), "an item that is there can be replaced");
+    assert!(jsonc::set(text, "odd[7]", &json!(1)).is_err());
+    assert!(jsonc::set("{ \"a\": ", "a", &json!(1)).unwrap_err().starts_with("line 1"));
+}
+
+#[test]
+fn the_file_says_how_each_chip_runs() {
+    let defs = Defs::library();
+    let text = ke_text("KE");
+    // nothing said: emulated, as every printer was
+    let (m, issues) = read_text(&text, &defs).unwrap();
+    assert!(issues.is_empty());
+    assert_eq!((m.chips[0].id.as_str(), m.chips[0].run.as_str(), m.chips[0].path().as_str()), ("mcu", EMULATED, "boards.main.chips.mcu"));
+    // said: read, without a word (phase 1 warned that it was not used)
+    let sim = jsonc::set(&text, "boards.main.chips.mcu.run", &json!("simulated")).unwrap();
+    let (m, issues) = read_text(&sim, &defs).unwrap();
+    assert!(issues.is_empty(), "{:?}", issues.iter().map(Issue::say).collect::<Vec<_>>());
+    assert_eq!(m.chips[0].run, SIMULATED);
+    // the run mode is not in the description: printer.json stays what it is, byte for byte
+    let sim = jsonc::set(&ke_text("Creality printer, from cfg-now/printer.cfg"), "boards.main.chips.mcu.run", &json!("simulated")).unwrap();
+    assert_eq!(printer_json(&lowered(&sim, Some(&stock_cfg())), true), data("netlist", "ke-stock.printer.json"));
+    // something else: an error on its line, with the nearest word
+    let bad = jsonc::set(&text, "boards.main.chips.mcu.run", &json!("simulatd")).unwrap();
+    let e = errors(&bad);
+    assert_eq!(e.len(), 1);
+    assert!(e[0].starts_with(&format!("hardware.json:{}  boards.main.chips.mcu.run: a controller chip runs \"emulated\"", line_of(&bad, "\"main\": {"))), "{}", e[0]);
+    assert!(e[0].ends_with("not \"simulatd\" (did you mean simulated?)"), "{}", e[0]);
+    assert!(errors(&jsonc::set(&text, "boards.main.chips.mcu.run", &json!(true)).unwrap())[0].contains("not true"));
+    assert!(errors(&jsonc::set(&text, "boards.main.chips.mcu.unproven", &json!("yes")).unwrap())[0].contains("\"unproven\" is true or false"));
+}
+
+#[test]
+fn a_new_printer_of_a_templated_model_is_made_on_the_file_with_its_chips_simulated() {
+    // the default: every chip simulated where that is proven (the KE is), said
+    let mut m = printer("new-default", "ender3-v3-ke", json!({}));
+    let said = std::cell::RefCell::new(Vec::new());
+    adopt::at_create(&mut m, None, &|l| said.borrow_mut().push(l.to_string())).unwrap();
+    assert!(adopted(&m.dir) && m.dir.join(LOCK).is_file());
+    assert_eq!(run_of(&m), SIMULATED);
+    assert!(file(&m).contains("\"chips\": {\"mcu\": {\"firmware\": \"stock\", \"run\": \"simulated\"}}"), "{}", file(&m));
+    assert!(file(&m).starts_with("// The hardware of this printer") && file(&m).contains("by `scribbler create`"));
+    let said = said.into_inner().join("\n");
+    assert!(said.contains("chips: mcu simulated; the printer's own computer emulated (the default for a new printer") && said.contains("run CHIP|all emulated|simulated"), "{said}");
+    // nothing of it in machine.json; the dial shows it
+    assert!(stored_settings(&m).as_object().unwrap().keys().all(|k| !crate::simchips::is_setting(k)), "{}", stored_settings(&m));
+    assert_eq!(run::settings(&m)["chips"], SIMULATED);
+    assert_eq!(crate::tweaks::dials(&m.model(), &run::settings(&m))["hardware"], "simulated");
+    // what its start writes is what it was made with
+    let c = checked(&m, &m.dir.join("cfg-now")).unwrap();
+    let (mut d, mut g) = (c.out.description.clone(), c.out.guesses.clone());
+    m.describe_rest(&mut d, &mut g);
+    assert_eq!(String::from_utf8(serde_json::to_vec_pretty(&d).unwrap()).unwrap(), data("netlist", "ke-stock.printer.json"));
+
+    // the choice: run=emulated (and the dial's word for the chips' firmware, mixed)
+    for word in ["emulated", "mixed", " Emulated "] {
+        let mut m = printer("new-emulated", "ender3-v3-ke", json!({}));
+        adopt::at_create(&mut m, Some(word), &|_| {}).unwrap();
+        assert!(adopted(&m.dir));
+        assert_eq!(run_of(&m), EMULATED, "{word}");
+        assert!(file(&m).contains("\"run\": \"emulated\""));
+        assert_eq!(crate::tweaks::dials(&m.model(), &run::settings(&m))["hardware"], "emulated");
+    }
+    let mut m = printer("new-simulated", "ender3-v3-ke", json!({}));
+    adopt::at_create(&mut m, Some("simulated"), &|_| {}).unwrap();
+    assert_eq!(run_of(&m), SIMULATED);
+    assert!(adopt::at_create(&mut printer("new-bad", "ender3-v3-ke", json!({})), Some("fast"), &|_| {}).unwrap_err().to_string().contains("run=fast: simulated"));
+
+    // a firmware whose configuration the template does not give: the printer stays as it was made, and why is said
+    let mut m = printer("new-differs", "ender3-v3-ke", json!({}));
+    std::fs::write(m.dir.join("printer.json"), data("netlist", "ke-simpleaf.printer.json")).unwrap();
+    let said = std::cell::RefCell::new(Vec::new());
+    adopt::at_create(&mut m, None, &|l| said.borrow_mut().push(l.to_string())).unwrap();
+    assert!(!adopted(&m.dir) && !m.dir.join(crate::hw::FILE).exists() && !m.dir.join(LOCK).exists());
+    let said = said.into_inner().join("\n");
+    assert!(said.contains("follows its printer.cfg (Legacy)") && said.contains("height"), "{said}");
+    assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
+
+    // a model without a template: nothing is done to it
+    let mut m = printer("new-k1c", "k1c", json!({}));
+    adopt::at_create(&mut m, None, &|l| panic!("nothing to say: {l}")).unwrap();
+    assert!(!adopted(&m.dir) && !m.dir.join(crate::hw::FILE).exists());
+    assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
+}
+
+#[test]
+fn the_settings_and_the_dial_change_the_file_in_place() {
+    let mut m = printer("presets", "ender3-v3-ke", json!({}));
+    adopt::at_create(&mut m, None, &|_| {}).unwrap();
+    // a file with a hand's marks in it
+    let by_hand = file(&m).replace("\"main\": {", "\"main\":   {").replace("\"stepper_x\"", "// my X motor\n    \"stepper_x\"") + "// the end\n";
+    std::fs::write(m.dir.join(crate::hw::FILE), &by_hand).unwrap();
+    let only_run_differs = |m: &Printer, kind: &str| {
+        assert_eq!(file(m), by_hand.replace("\"run\": \"simulated\"", &format!("\"run\": \"{kind}\"")));
+        assert_eq!(run_of(m), kind);
+        assert!(stored_settings(m).as_object().unwrap().keys().all(|k| !crate::simchips::is_setting(k)), "{}", stored_settings(m));
+    };
+    // chips= and chip.NAME= (by the printer's name for it, or Klipper's)
+    m.set_settings(&json!({"chips": "emulated"})).unwrap();
+    only_run_differs(&m, EMULATED);
+    m.set_settings(&json!({"chip.mcu": "simulated"})).unwrap();
+    only_run_differs(&m, SIMULATED);
+    // taken away: emulated, what a chip is when nothing is said - the value stays in the file
+    m.set_settings(&json!({"chips": null})).unwrap();
+    only_run_differs(&m, EMULATED);
+    assert!(m.set_settings(&json!({"chip.nozzle": "simulated"})).unwrap_err().to_string().contains("this printer's chips are mcu"));
+    assert!(m.set_settings(&json!({"chips": "fast"})).unwrap_err().to_string().contains("simulated (our model"));
+    only_run_differs(&m, EMULATED);
+    // the Hardware dial, and its name at `create`
+    m.set_settings(&json!({"hardware": "simulated"})).unwrap();
+    only_run_differs(&m, SIMULATED);
+    assert_eq!(crate::tweaks::dials(&m.model(), &run::settings(&m))["hardware"], "simulated");
+    m.set_settings(&json!({"run": "emulated"})).unwrap();
+    only_run_differs(&m, EMULATED);
+    assert_eq!(crate::tweaks::dials(&m.model(), &run::settings(&m))["hardware"], "emulated");
+    m.set_settings(&json!({"run": "mixed"})).unwrap();
+    only_run_differs(&m, EMULATED);
+    assert_eq!(crate::tweaks::dials(&m.model(), &run::settings(&m))["hardware"], "mixed");
+    assert!(m.set_settings(&json!({"run": "fast"})).is_err());
+    // `hw ID run`
+    let said = run::set(&m, Some("mcu"), SIMULATED, false).unwrap();
+    assert!(said[0].starts_with("chip mcu: simulated (it was emulated) (hardware.json:") && said[1] == "from the printer's next start", "{said:?}");
+    only_run_differs(&m, SIMULATED);
+    assert_eq!(run::set(&m, None, SIMULATED, false).unwrap(), [format!("chip mcu: simulated already (hardware.json:{})", line_of(&file(&m), "\"main\":   {"))]);
+    // what machine.json may still say of the chips (written there by an older version, or by hand) is not read
+    m.meta["settings"]["chips"] = json!("emulated");
+    m.meta["settings"]["chip.mcu"] = json!("emulated");
+    m.save().unwrap();
+    assert_eq!(run::settings(&m)["chips"], SIMULATED);
+    assert!(run::settings(&m)["chip.mcu"].is_null());
+    assert!(crate::simchips::simulated(&run::settings(&m), "mcu"));
+    // every text the file had is kept, the newest last
+    let kept: Vec<String> = std::fs::read_dir(m.dir.join(HISTORY)).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap()).collect();
+    assert!(kept.len() >= 4 && kept.len() <= 20 && kept.contains(&by_hand) && kept.contains(&file(&m)), "{}", kept.len());
+
+    // a printer that follows its printer.cfg: its settings are what they are, and the old way is untouched
+    let legacy = printer("presets-legacy", "ender3-v3-ke", json!({"chips": "simulated"}));
+    assert_eq!(run::settings(&legacy), legacy.meta["settings"]);
+    assert!(run::set(&legacy, None, EMULATED, false).unwrap_err().to_string().contains("follows its printer.cfg"));
+}
+
+#[test]
+fn a_chip_is_simulated_only_where_it_can_be_and_unproven_only_when_asked() {
+    let defs = Defs::library();
+    let text = ke_text("KE");
+    let (machine, _) = read_text(&text, &defs).unwrap();
+    let mcus = lowered(&text, Some(&stock_cfg())).description["mcus"].clone();
+    // a model on which simulated chips were not seen through a print: only when asked for, and the file says so
+    let e = run::set_in_text(&text, &machine.chips, &mcus, None, SIMULATED, false, false, "scribbler hw x run all simulated --unproven").unwrap_err().to_string();
+    assert!(e.contains("not been seen through a print") && e.ends_with("scribbler hw x run all simulated --unproven"), "{e}");
+    let (asked, _) = run::set_in_text(&text, &machine.chips, &mcus, None, SIMULATED, false, true, "").unwrap();
+    assert!(asked.contains("{\"firmware\": \"stock\", \"run\": \"simulated\", \"unproven\": true}"), "{asked}");
+    // ... emulated needs no asking; a proven model writes no mark
+    assert!(run::set_in_text(&text, &machine.chips, &mcus, None, EMULATED, false, false, "").is_ok());
+    assert!(!run::set_in_text(&text, &machine.chips, &mcus, None, SIMULATED, true, false, "").unwrap().0.contains("unproven"));
+    // at a start, a hand-written "simulated" on such a model without the mark is refused with its line
+    let mut m = printer("unproven", "ender3-v3-ke", json!({}));
+    adopt::at_create(&mut m, None, &|_| {}).unwrap();
+    m.meta["model"] = json!("hi");
+    let e = checked(&m, &m.dir.join("cfg-now")).unwrap_err().to_string();
+    assert!(e.contains(&format!("hardware.json:{}  boards.main.chips.mcu.run: simulated chips have not", line_of(&file(&m), "\"main\": {"))) && e.contains("simulated chips have not been seen through a print on the") && e.contains("\"unproven\": true"), "{e}");
+    std::fs::write(m.dir.join(crate::hw::FILE), jsonc::set(&file(&m), "boards.main.chips.mcu.unproven", &json!(true)).unwrap()).unwrap();
+    assert!(checked(&m, &m.dir.join("cfg-now")).is_ok());
+    assert!(show(&m).unwrap().iter().any(|l| l.contains("run=simulated (unproven on this model, asked for)")));
+    // a chip that cannot be simulated at all (no model of its family): refused whoever asks, and it can always be set emulated
+    let other = json!([{"name": "mcu", "family": "at32f403a", "serial": "/dev/ttyS1", "firmware": "a.bin"}]);
+    assert!(run::set_in_text(&text, &machine.chips, &other, None, SIMULATED, true, true, "").unwrap_err().to_string().contains("no simulated model"));
+    assert!(run::set_in_text(&text, &machine.chips, &other, Some("mcu"), EMULATED, true, false, "").is_ok());
+    assert!(run::set_in_text(&text, &machine.chips, &mcus, Some("nozzle_mcu"), EMULATED, true, false, "").unwrap_err().to_string().contains("this printer's chips are mcu"));
+}
+
+#[test]
+fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
+    let mut m = printer("show", "ender3-v3-ke", json!({}));
+    adopt::at_create(&mut m, None, &|_| {}).unwrap();
+    let lines = show(&m).unwrap();
+    assert_eq!(lines[0], "Creality printer, from cfg-now/printer.cfg - runs from its hardware.json (format 3); template creality/ender3-v3-ke (rev 1), unchanged");
+    assert_eq!(lines[1], "  board host = creality/nebula-pad (rev 1)   the printer's own computer: always emulated");
+    assert_eq!(lines[2], "  board main = creality/ke-mainboard (rev 1)");
+    assert_eq!(lines[3], format!("    chip mcu = gd32f303 on /dev/ttyS1 run=simulated firmware={KE_FIRMWARE}"));
+    assert!(lines[4].starts_with("  stepper_x = motor/stepper on main.X_MOTOR (driver/tmc2208 drv_x) drives=x sense=-1") && lines[4].ends_with("[step PC2, dir PB9, uart PB12]"), "{}", lines[4]);
+    assert!(lines.iter().any(|l| l.starts_with("lock (hardware.lock.json): printers/creality/ender3-v3-ke rev 1, boards/creality/nebula-pad rev 1, ")), "{lines:?}");
+    // a part moved to a raw pin by hand: shown with its pin, and counted as a change from the template
+    std::fs::write(m.dir.join(crate::hw::FILE), file(&m).replace("\"on\": \"main.FILAMENT\"", "\"on\": \"main.mcu.PA7\"")).unwrap();
+    let lines = show(&m).unwrap();
+    assert!(lines[0].ends_with("template creality/ender3-v3-ke (rev 1), 1 change(s): parts.filament_sensor"), "{}", lines[0]);
+    assert!(lines.iter().any(|l| l.starts_with("  filament_sensor = filament/switch on main.mcu.PA7") && l.ends_with("[signal PA7]")), "{lines:?}");
+    let s = status(&m).unwrap();
+    assert_eq!((s["format"].as_u64(), s["template"].as_str(), s["template_rev"].as_u64()), (Some(3), Some("creality/ender3-v3-ke"), Some(1)));
+    assert_eq!(s["chips"], json!([{"name": "mcu", "board": "main", "family": "gd32f303", "serial": "/dev/ttyS1", "run": "simulated"}]));
+    assert_eq!(s["changes"], json!(["parts.filament_sensor"]));
+    assert_eq!(s["boards"]["main"], json!({"is": "creality/ke-mainboard", "rev": 1}));
+    assert_eq!(s["lock"]["boards/creality/ke-mainboard"], 1);
+    assert!(s["parts"].as_array().unwrap().iter().any(|p| p["id"] == "filament_sensor" && p["on"] == "main.mcu.PA7" && p["pins"] == json!(["signal PA7"])));
+    // a printer that follows its printer.cfg has no such entry
+    assert!(status(&printer("show-legacy", "ender3-v3-ke", json!({}))).is_none());
+}
+
+#[test]
+fn a_printer_that_cannot_go_back_stays_on_its_file() {
+    // (no configuration in this folder: the old way cannot describe the printer)
+    let mut m = printer("unadopt-refused", "ender3-v3-ke", json!({}));
+    assert!(adopt::unadopt(&mut m).unwrap_err().to_string().contains("follows its printer.cfg already"));
+    std::fs::write(m.dir.join(crate::hw::FILE), "{\"format\": 1, \"boards\": []}").unwrap();
+    adopt::at_create(&mut m, None, &|_| {}).unwrap();
+    let before: Vec<(String, Vec<u8>)> = [crate::hw::FILE, LOCK, BEFORE, "printer.json", "machine.json"].iter().map(|f| (f.to_string(), std::fs::read(m.dir.join(f)).unwrap())).collect();
+    let e = adopt::unadopt(&mut m).unwrap_err().to_string();
+    assert!(e.starts_with("NOT taken back: the printer cannot be described from its printer.cfg") && e.ends_with("It stays on its hardware.json."), "{e}");
+    for (f, bytes) in &before {
+        assert_eq!(&std::fs::read(m.dir.join(f)).unwrap(), bytes, "{f}");
+    }
+    assert!(adopted(&m.dir) && !m.dir.join(KEPT).exists() && !m.dir.join(KEPT_LOCK).exists());
+    assert_eq!(run_of(&m), SIMULATED);
+}
+
+/// adopt -> unadopt -> adopt on a real configuration, each step compared with what a start
+/// writes: needs a KE's stock configuration folder, which is the maker's and not in the
+/// repository, and its chip's firmware file (cfg.rs reads the chip's kind out of it).
+/// SCRIBBLER_NETLIST_KE names a KE printer's folder (its cfg/ and fw/ are copied; nothing is
+/// written there); `cargo test -- --ignored adopt_unadopt`.
+#[test]
+#[ignore]
+fn adopt_unadopt_adopt_on_a_real_configuration() {
+    let Some(ke) = std::env::var_os("SCRIBBLER_NETLIST_KE").map(std::path::PathBuf::from) else {
+        eprintln!("SCRIBBLER_NETLIST_KE is not set: nothing to adopt");
+        return;
+    };
+    let mut m = printer("real", "ender3-v3-ke", json!({"chips": "simulated"}));
+    std::fs::create_dir_all(m.dir.join("cfg")).unwrap();
+    std::fs::remove_file(m.dir.join("fw").join(KE_FIRMWARE)).unwrap();
+    for (folder, kind) in [("cfg", "cfg"), ("fw", "bin")] {
+        for f in std::fs::read_dir(ke.join(folder)).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|e| e == kind)) {
+            std::fs::copy(f.path(), m.dir.join(folder).join(f.file_name())).unwrap();
+        }
+    }
+    let json = |m: &Printer| std::fs::read(m.dir.join("printer.json")).unwrap();
+    // the old way, as a start writes it; then a setting changed since that "start" (phase 1 refused such a printer)
+    m.meta["started"] = json!(1.0);
+    m.prepare().unwrap();
+    let with_fast_heat = json(&m);
+    m.set_settings(&json!({"fast_heat": "off"})).unwrap();
+    let done = adopt::adopt(&mut m, true).unwrap();
+    assert!(done.identical && !done.switched && !adopted(&m.dir), "{:?}", done.lines);
+    let legacy = json(&m);
+    assert_ne!(legacy, with_fast_heat, "the dry run compared with a description made anew");
+    // adopt: byte for byte; the chips go on as they ran, and machine.json says nothing of them any more
+    let done = adopt::adopt(&mut m, false).unwrap();
+    assert!(done.identical && done.switched && adopted(&m.dir), "{:?}", done.lines);
+    assert_eq!(run_of(&m), SIMULATED);
+    assert!(stored_settings(&m)["chips"].is_null());
+    std::fs::remove_file(m.dir.join("printer.json")).unwrap();
+    m.prepare().unwrap();
+    assert_eq!(json(&m), legacy);
+    // a comment by hand, and the chip set emulated in the file
+    std::fs::write(m.dir.join(crate::hw::FILE), file(&m).replace("\"stepper_x\"", "// mine\n    \"stepper_x\"")).unwrap();
+    m.set_settings(&json!({"chip.mcu": "emulated"})).unwrap();
+    let mine = file(&m);
+    // unadopt: the old way again, byte for byte, the chips as the file had them
+    let said = adopt::unadopt(&mut m).unwrap();
+    assert!(!adopted(&m.dir) && said.iter().any(|l| l.starts_with("printer.json is byte for byte")), "{said:?}");
+    assert_eq!(json(&m), legacy);
+    assert_eq!(crate::simchips::kind(&stored_settings(&m), "mcu"), EMULATED);
+    assert_eq!(std::fs::read_to_string(m.dir.join(KEPT)).unwrap(), mine);
+    m.set_settings(&json!({"chips": "simulated"})).unwrap();
+    std::fs::remove_file(m.dir.join("printer.json")).unwrap();
+    m.prepare().unwrap();
+    assert_eq!(json(&m), legacy);
+    // adopt again: the kept file is taken up, with the comment; the chips as the settings have them now
+    let done = adopt::adopt(&mut m, false).unwrap();
+    assert!(done.identical && done.switched, "{:?}", done.lines);
+    assert_eq!(file(&m), mine.replace("\"run\": \"emulated\"", "\"run\": \"simulated\""));
+    assert!(!m.dir.join(KEPT).exists() && stored_settings(&m)["chips"].is_null());
+    m.prepare().unwrap();
+    assert_eq!(json(&m), legacy);
+}

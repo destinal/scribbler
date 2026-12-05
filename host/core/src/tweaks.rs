@@ -248,7 +248,10 @@ pub fn model_view(model: &Value, settings: &Value) -> Value {
         }
         ps[format!("{dial}_order")] = presets()[format!("{dial}_order")].clone();
     }
-    json!({"settings": list, "presets": ps, "dials": dials(model, settings), "chips_note": presets()["chips_note"]})
+    // a model that is made on a hardware file of its own (one with a template, `hw::netlist`): its new printers start
+    // with their controller chips simulated where that is proven - the dial the New printer dialog preselects
+    let default_hardware = (crate::simchips::proven(model) && model["id"].as_str().is_some_and(|id| crate::hw::netlist::adopt::template_for(id).is_some())).then_some("simulated");
+    json!({"settings": list, "presets": ps, "dials": dials(model, settings), "chips_note": presets()["chips_note"], "default_hardware": default_hardware})
 }
 
 /// What the create dialog chose, onto a new printer: the dials, then each setting given (the
@@ -266,7 +269,7 @@ pub fn apply_choice(m: &mut Machine, choice: &Value) -> Result<Value> {
         }
     }
     notes.dedup();
-    Ok(json!({"notes": notes, "dials": dials(&m.model(), &m.meta["settings"])}))
+    Ok(json!({"notes": notes, "dials": dials(&m.model(), &crate::hw::netlist::run::settings(m))}))
 }
 
 // ---- the printer as it is
@@ -422,7 +425,9 @@ pub fn list(m: &Machine) -> Value {
     let running = m.running();
     let l = live(m, running);
     let (fw, how) = firmware(m, &l);
-    let settings = &m.meta["settings"];
+    // (the chips' run mode among them is the hardware file's, on a printer that runs from one - `hw::netlist::run`)
+    let effective = crate::hw::netlist::run::settings(m);
+    let settings = &effective;
     let run_heat = if running { read_json(&m.run_dir().join("printer.json"))["heat"].clone() } else { Value::Null };
     let restart = restart_state(m, &l);
     let mut out = Vec::new();

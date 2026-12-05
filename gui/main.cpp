@@ -1557,6 +1557,20 @@ static QString newPrinterPreset(const QString &dial)
     return QSettings().value("preferences/new-printer-" + dial, dial == "print" ? "accurate" : "mixed").toString();
 }
 
+// The Hardware dial of a new printer of this model. A model that is made on a hardware file of
+// its own (one with a template: the core says "default_hardware") starts with its controller
+// chips simulated - the visible, preselected choice - unless another was made for such a model
+// before; that choice has a key of its own, so that "Mixed" used last on other models does not
+// undo it. (key, preset)
+static QPair<QString, QString> newPrinterHardware(const QString &model)
+{
+    const QString d = take(nvm_tweaks_model_json(model.toUtf8().constData(), "{}"))["default_hardware"].toString();
+    if (d.isEmpty())
+        return {QStringLiteral("preferences/new-printer-hardware"), newPrinterPreset("hardware")};
+    const QString key = QStringLiteral("preferences/new-printer-hardware-template");
+    return {key, QSettings().value(key, d).toString()};
+}
+
 // Developer access (our adb service and a root shell) for a new printer: off unless chosen, the
 // last choice kept in the launcher's Preferences
 static bool newPrinterDeveloper()
@@ -1915,7 +1929,9 @@ private:
         loader->setEnabled(loader->isEnabled() && can);
         if (m["id"].toString() != dialsModel) {
             dialsModel = m["id"].toString();
-            dials->setModel(dialsModel, newPrinterPreset("print"), newPrinterPreset("hardware"));
+            const auto hardware = newPrinterHardware(dialsModel);
+            hardwareKey = hardware.first;
+            dials->setModel(dialsModel, newPrinterPreset("print"), hardware.second);
         }
         dials->setEnabled(can);
         // developer access: what this model can have of it (greyed with the reason where it
@@ -2013,7 +2029,7 @@ private:
         if (dials->printPreset() != "custom")
             QSettings().setValue("preferences/new-printer-print", dials->printPreset());
         if (dials->hardwarePreset() != "custom")
-            QSettings().setValue("preferences/new-printer-hardware", dials->hardwarePreset());
+            QSettings().setValue(hardwareKey, dials->hardwarePreset());
         buttons->button(QDialogButtonBox::Cancel)->setEnabled(false);
         log->show();
         bar->show();
@@ -2094,6 +2110,7 @@ private:
     bool wantDeveloper = false;     // as chosen (a model that cannot have it shows it off)
     PresetDials *dials;
     QString dialsModel;
+    QString hardwareKey = QStringLiteral("preferences/new-printer-hardware");   // where this model's Hardware dial is kept (newPrinterHardware)
     QJsonArray all, list;       // every model; those shown: for each row, the firmware line that is chosen
     QList<QJsonArray> groups;   // for each row, the printer's firmware lines that are shown
     QString firmwareDir;

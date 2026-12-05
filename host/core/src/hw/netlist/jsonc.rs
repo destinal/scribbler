@@ -11,6 +11,11 @@ use std::collections::HashMap;
 pub struct Doc {
     pub value: Value,
     pub lines: HashMap<String, usize>,
+    /// where every value is in the text: path -> its first byte and the byte after its last
+    pub spans: HashMap<String, (usize, usize)>,
+    /// for every object: path -> where a further member would go (the byte after its last
+    /// member's value, or after its `{`), and whether it has none yet
+    pub members: HashMap<String, (usize, bool)>,
 }
 
 impl Doc {
@@ -38,10 +43,12 @@ struct Reader<'a> {
     s: &'a [u8],
     at: usize,
     lines: HashMap<String, usize>,
+    spans: HashMap<String, (usize, usize)>,
+    members: HashMap<String, (usize, bool)>,
 }
 
 pub fn parse(text: &str) -> Result<Doc, SyntaxError> {
-    let mut r = Reader { s: text.as_bytes(), at: 0, lines: HashMap::new() };
+    let mut r = Reader { s: text.as_bytes(), at: 0, lines: HashMap::new(), spans: HashMap::new(), members: HashMap::new() };
     r.space();
     r.lines.insert(String::new(), r.line());
     let value = r.value("")?;
@@ -49,7 +56,7 @@ pub fn parse(text: &str) -> Result<Doc, SyntaxError> {
     if r.at < r.s.len() {
         return Err(r.error("something after the end of the file's value"));
     }
-    Ok(Doc { value, lines: r.lines })
+    Ok(Doc { value, lines: r.lines, spans: r.spans, members: r.members })
 }
 
 impl Reader<'_> {
@@ -107,11 +114,19 @@ impl Reader<'_> {
 
     fn value(&mut self, path: &str) -> Result<Value, SyntaxError> {
         self.space();
+        let start = self.at;
+        let v = self.value_at(path)?;
+        self.spans.insert(path.to_string(), (start, self.at));
+        Ok(v)
+    }
+
+    fn value_at(&mut self, path: &str) -> Result<Value, SyntaxError> {
         match self.peek() {
             None => Err(self.error("the file ends where a value should be")),
             Some(b'{') => {
                 self.at += 1;
                 let mut o = Map::new();
+                self.members.insert(path.to_string(), (self.at, true));
                 loop {
                     self.space();
                     match self.peek() {
@@ -137,6 +152,7 @@ impl Reader<'_> {
                     self.at += 1;
                     let v = self.value(&sub)?;
                     o.insert(key, v);
+                    self.members.insert(path.to_string(), (self.at, false));
                     self.space();
                     match self.peek() {
                         Some(b',') => self.at += 1,
@@ -181,5 +197,68 @@ impl Reader<'_> {
                 }
             }
         }
+    }
+}
+
+/// One value on one line: `{"is": "motor/stepper", "on": "main.X_MOTOR"}`.
+pub fn compact(v: &Value) -> String {
+    match v {
+        Value::Array(a) => format!("[{}]", a.iter().map(compact).collect::<Vec<_>>().join(", ")),
+        Value::Object(o) => format!("{{{}}}", o.iter().map(|(k, x)| format!("{}: {}", Value::String(k.clone()), compact(x))).collect::<Vec<_>>().join(", ")),
+        other => other.to_string(),
+    }
+}
+
+/// The value at a path of a file's value ("boards.main.chips.mcu.run", "nets[0].join[1]"); Null where there is none.
+pub fn at<'a>(value: &'a Value, path: &str) -> &'a Value {
+    static NONE: Value = Value::Null;
+    let mut v = value;
+    for word in path.split('.').filter(|k| !k.is_empty()) {
+        let mut parts = word.split('[');
+        let name = parts.next().unwrap_or("");
+        if !name.is_empty() {
+            v = match v.get(name) {
+                Some(x) => x,
+                None => return &NONE,
+            };
+        }
+        for index in parts {
+            v = match index.trim_end_matches(']').parse::<usize>().ok().and_then(|i| v.get(i)) {
+                Some(x) => x,
+                None => return &NONE,
+            };
+        }
+    }
+    v
+}
+
+/// The text with ONE value changed in place: every other byte - comments, spacing, the order -
+/// stays as it was written. A value that is there is replaced where it stands; one that is not
+/// is added as the last member of the object it belongs in (after that object's last value, so
+/// before a comment that ends its line), and objects on the way that are missing are made with
+/// it. Err: why not (the text does not read, or something on the way is not an object).
+pub fn set(text: &str, path: &str, value: &Value) -> Result<String, String> {
+    let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let out = if let Some((from, to)) = doc.spans.get(path) {
+        format!("{}{}{}", &text[..*from], compact(value), &text[*to..])
+    } else {
+        let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
+        if key.is_empty() || key.contains('[') {
+            return Err(format!("\"{path}\" is not the path of a named value"));
+        }
+        match doc.members.get(parent) {
+            Some((pos, empty)) => format!("{}{}{}: {}{}", &text[..*pos], if *empty { "" } else { ", " }, Value::String(key.to_string()), compact(value), &text[*pos..]),
+            None if doc.spans.contains_key(parent) || parent.is_empty() => return Err(format!("\"{parent}\" is not an object ({{ ... }}): \"{key}\" cannot be set in it")),
+            None => {
+                let mut o = Map::new();
+                o.insert(key.to_string(), value.clone());
+                return set(text, parent, &Value::Object(o));
+            }
+        }
+    };
+    // (never hand back a text that does not read, or reads as something else)
+    match parse(&out) {
+        Ok(d) if at(&d.value, path) == value => Ok(out),
+        _ => Err(format!("\"{path}\" could not be set in place")),
     }
 }

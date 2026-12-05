@@ -19,8 +19,14 @@ const USAGE: &str = "usage: scribbler <command>
   list                               the printers
   models [--all]                     the printers that can be made and have been seen to work; --all: also the
                                      untested ones, and those the emulator cannot run yet, with the reason
-  create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [skip_setup=on]
+  create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
                                      make a printer (from MODEL's firmware, or a copy of the eMMC image IMAGE).
+                                     run=simulated|emulated|mixed: how its controller chips run. A model with a hardware
+                                     template (the Ender-3 V3 KE) is made on its own hardware.json, and - unless run= says
+                                     otherwise - with its chips SIMULATED (our model of the chip, not its firmware; where
+                                     that has been seen through a print); the printer's own computer is always emulated.
+                                     run=emulated (or mixed) makes it with the chips' real firmware. Changed later with
+                                     `hw ID run`. Other models: emulated unless run= or hardware= is given, as before.
                                      A printer with several firmware lines has a MODEL for each (see models).
                                      boot: the boot loader of a new Ingenic printer (the Nebula Pad's and the K1's
                                      families) - factory: Creality's, with the partition table from a factory package
@@ -418,6 +424,18 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      scribbler never writes the printer's configuration or Klipper's files. `hw ID`
                                      notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
                                      files); `hw ID backups`: the files as they were, kept on this computer
+  hw ID adopt [--dry-run] | unadopt | run CHIP|all emulated|simulated [--unproven]
+                                     adopt: move a printer from following its printer.cfg to a hardware.json of its own
+                                     (format 3: boards, parts on connectors or pins, a lock file), made from its model's
+                                     template - only if that gives byte for byte the printer.json a start writes now
+                                     (--dry-run: say whether, switch nothing). `hw ID` then shows the template and its
+                                     revision, the boards, each chip and how it runs, each part with its connector or
+                                     pin, and the lock. unadopt: back to following printer.cfg (the file is kept beside
+                                     and taken up again by a later adopt). run: how a chip runs, written into
+                                     hardware.json in place (comments and layout stay); `set ID chips=...`,
+                                     `chip.NAME=...`, `run=simulated|emulated|mixed` and the Hardware dial do the same
+                                     on such a printer. From the next whole start. --unproven: simulated on a model
+                                     where simulated chips have not been seen through a print yet
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file
@@ -530,20 +548,26 @@ fn go(args: &[String]) -> Result<()> {
         }
         "create" if args.iter().skip(2).any(|a| a.starts_with("from=")) => jobs::create_from(args, pairs)?,
         "create" => {
-            let (Some(name), Some(model)) = (args.get(1), args.get(2)) else { bail!("create NAME MODEL [IMAGE|DUMPS] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR]") };
+            let (Some(name), Some(model)) = (args.get(1), args.get(2)) else { bail!("create NAME MODEL [IMAGE|DUMPS] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [run=simulated|emulated|mixed]") };
             let (options, image): (Vec<String>, Vec<String>) = args[3..].iter().cloned().partition(|a| a.contains('=') && !Path::new(a).exists());
             let mut chosen = serde_json::json!({});
             // the two dials (print=accurate|balanced|fast, hardware=emulated|mixed|simulated): set once it is made
             let mut dials = serde_json::json!({});
+            // run=simulated|emulated|mixed: how the controller chips run (not given: a model with a hardware template gets
+            // its chips simulated where that is proven - `hw::netlist::adopt::at_create`; other models as before)
+            let mut run = None;
             for o in &options {
                 let (k, v) = o.split_once('=').unwrap();
-                if scribbler_core::tweaks::dial_of(k, &serde_json::json!(v)).is_some() {
+                if k == "run" {
+                    run = Some(v.to_string());
+                } else if scribbler_core::tweaks::dial_of(k, &serde_json::json!(v)).is_some() {
                     dials[k] = serde_json::json!(v);
                 } else {
                     chosen[k] = serde_json::json!(v);
                 }
             }
             let id = machine::create_with(name, model, image.first().map(Path::new), &chosen, &|l| println!("{l}"))?;
+            scribbler_core::hw::netlist::adopt::at_create(&mut Machine::open(&id)?, run.as_deref(), &|l| println!("{l}"))?;
             if dials.as_object().is_some_and(|d| !d.is_empty()) {
                 Machine::open(&id)?.set_settings(&dials)?;
             }

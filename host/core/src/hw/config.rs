@@ -590,6 +590,9 @@ pub fn view(m: &Machine) -> Result<Value> {
     Ok(json!({"own": own, "running": running, "file": hw, "tree": super::show::tree(&hw), "pins": pins,
               "templates": super::edit::templates_json(), "thermistor_types": super::edit::thermistor_types(),
               "follows": super::switched_on(&m.meta["settings"]),
+              // a printer that runs from a format 3 hardware.json (`netlist`): the template, the boards, how each chip
+              // runs, the parts with their connector or pin, the lock - and `hw ID`'s lines; null for any other printer
+              "hardware_file": super::netlist::status(m),
               "notices": notices(m),
               "issues": super::check::check(&hw).iter().filter(|i| i.level != "info").map(|i| i.json()).collect::<Vec<_>>()}))
 }

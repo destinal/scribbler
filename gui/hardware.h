@@ -136,6 +136,22 @@ private:
                                       : tr("This printer has no machine file yet: what is shown is made from its description. The first change makes its own.");
         t += " " + (r["follows"].toBool() ? tr("The simulated printer is built from it at each start.")
                                           : tr("The simulated printer is still built from printer.cfg; a change here switches it to the machine file."));
+        // a printer that runs from a hardware.json of its own (format 3): read only here until its editing page
+        // is there; what is shown is the machine as the simulator has it
+        const QJsonObject own3 = r["hardware_file"].toObject();
+        if (!own3.isEmpty()) {
+            QStringList chips;
+            for (const auto &c : own3["chips"].toArray())
+                chips << QStringLiteral("%1 %2").arg(c.toObject()["name"].toString(), c.toObject()["run"].toString());
+            const int changes = own3["changes"].toArray().size();
+            t = tr("This printer runs from its own hardware file (hardware.json, format 3), made from the template %1 (rev %2), %3. "
+                   "Controller chips: %4; its own computer is always emulated. Shown below is the machine as the simulator has it, read only: "
+                   "the file is edited by hand (checked at each start) and its chips on the Tweaks page of its window or with `scribbler hw %5 run`.")
+                    .arg(own3["template"].toString(tr("none")), QString::number(own3["template_rev"].toInt()),
+                         changes ? tr("%n change(s) from it", nullptr, changes) : tr("unchanged"), chips.join(", "), id);
+            if (!own3["error"].toString().isEmpty())
+                t += "\n" + own3["error"].toString();
+        }
         if (running)
             t += " " + tr("It is running: a change is in the simulated printer from its next start.");
         // fitted parts printer.cfg does not have; what earlier versions wrote into it
@@ -275,9 +291,11 @@ private:
     void enable()
     {
         const bool ok = data["ok"].toBool() && !busy;
-        addB->setEnabled(ok);
-        cfgB->setEnabled(ok);
-        removeB->setEnabled(ok && !chosenPart().isEmpty());
+        // (a printer on a format 3 hardware.json: the editing commands for it are not there yet)
+        const bool own3 = data["hardware_file"].isObject();
+        addB->setEnabled(ok && !own3);
+        cfgB->setEnabled(ok && !own3);
+        removeB->setEnabled(ok && !own3 && !chosenPart().isEmpty());
     }
 
     // The free pins, as printer.cfg writes them, for a field: (text, shown as)

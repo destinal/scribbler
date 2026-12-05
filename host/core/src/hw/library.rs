@@ -232,7 +232,7 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
             }
             // the machine itself must read without an error or a warning, and today's runtime must run it
             let machine = super::netlist::adopt::machine_from(rest, v, None);
-            let doc = super::netlist::jsonc::Doc { value: machine, lines: Default::default() };
+            let doc = super::netlist::jsonc::Doc { value: machine, ..Default::default() };
             let defs = super::netlist::Defs::library();
             let (m, issues) = super::netlist::read(&doc, &defs);
             errs.extend(issues.iter().map(|i| format!("{path}: machine: {}: {}", i.path, i.what)));

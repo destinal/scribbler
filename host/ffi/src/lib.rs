@@ -100,6 +100,8 @@ pub unsafe extern "C" fn nvm_create_json(name: *const c_char, model: *const c_ch
         let say2 = say.clone();
         nocry_core_events(move |l| say2(l));
         let id = machine::create(&name, &model, (!source.is_empty()).then(|| Path::new(&source)), &say)?;
+        // a model with a hardware template: the printer on its own hardware.json, its chips simulated where proven
+        scribbler_core::hw::netlist::adopt::at_create(&mut Machine::open(&id)?, None, &say)?;
         Ok(json!({ "id": id }))
     })
 }
@@ -118,8 +120,12 @@ pub unsafe extern "C" fn nvm_create_with_json(name: *const c_char, model: *const
         };
         let say2 = say.clone();
         nocry_core_events(move |l| say2(l));
-        let options: serde_json::Value = if options.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(&options)? };
+        let mut options: serde_json::Value = if options.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(&options)? };
+        // "run": how the controller chips run (simulated|emulated|mixed) - not one of create_with's options
+        let run = options.as_object_mut().and_then(|o| o.remove("run")).and_then(|r| r.as_str().map(str::to_string));
         let id = machine::create_with(&name, &model, (!source.is_empty()).then(|| Path::new(&source)), &options, &say)?;
+        // a model with a hardware template: the printer on its own hardware.json, its chips as chosen (not chosen: simulated where proven)
+        scribbler_core::hw::netlist::adopt::at_create(&mut Machine::open(&id)?, run.as_deref(), &say)?;
         Ok(json!({ "id": id }))
     })
 }

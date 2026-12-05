@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -98,6 +98,29 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         }
         return Ok(());
     }
+    if args.first().map(String::as_str) == Some("unadopt") {
+        // back to following its printer.cfg, as before `adopt`; its hardware file is kept beside
+        if let Some(other) = args.get(1) {
+            bail!("hw ID unadopt: not \"{other}\"");
+        }
+        for l in hw::netlist::adopt::unadopt(m)? {
+            println!("{l}");
+        }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("run") {
+        // how a controller chip runs, written into the printer's hardware file in place
+        let rest: Vec<&str> = args[1..].iter().map(String::as_str).filter(|a| *a != "--unproven").collect();
+        let unproven = args[1..].iter().any(|a| a == "--unproven");
+        let kind = rest.get(1).and_then(|k| hw::netlist::run::kind_of(&json!(k)));
+        let (Some(which), Some(kind), 2) = (rest.first(), kind, rest.len()) else {
+            bail!("hw ID run CHIP|all emulated|simulated [--unproven]  (emulated: the chip's firmware in an emulated processor; simulated: our model of the chip)");
+        };
+        for l in hw::netlist::run::set(m, (*which != "all").then_some(*which), kind, unproven)? {
+            println!("{l}");
+        }
+        return Ok(());
+    }
     if hw::netlist::adopted(&m.dir) {
         // a printer that runs from its hardware file (hw-netlist-design.md, format 3)
         return match args.first().map(String::as_str) {
@@ -109,7 +132,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             }
             Some("json") => {
                 // the description its file gives (printer.json before what a start adds from the settings)
-                show(&hw::netlist::compile(&m.dir, &m.dir.join("cfg-now"))?.out.description);
+                show(&hw::netlist::checked(m, &m.dir.join("cfg-now"))?.out.description);
                 Ok(())
             }
             Some(other) => bail!("`hw ID {other}` is not there yet for a printer that runs from its hardware.json (format 3): edit the file by hand \
