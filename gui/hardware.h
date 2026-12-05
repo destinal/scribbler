@@ -930,31 +930,12 @@ private:
     }
     QString chipName(const QString &, const QString &c) const { return tr("Controller chip %1").arg(c); }
 
-    // A part's plain name: "X motor", "Hotend heater", "Bed thermistor", "Model fan"
+    // A part's plain name: the core's "label" - the file's own where it gives one, else made there from
+    // what the part is and does ("X motor", "Hot end heater", "Bed thermistor")
     QString partName(const QJsonObject &p) const
     {
-        const QString pid = p["id"].toString(), kind = p["kind"].toString(), is = p["is"].toString();
-        if (kind == "motor" && p["drives"].isString()) {
-            const QString d = p["drives"].toString();
-            return d == "e" ? tr("Extruder motor") : tr("%1 motor").arg(d.toUpper());
-        }
-        static const QRegularExpression stop(QStringLiteral("^([a-z])_stop$"));
-        if (kind == "endstop" && stop.match(pid).hasMatch())
-            return tr("%1 end switch").arg(stop.match(pid).captured(1).toUpper());
-        if (is == "heater/hotend")
-            return tr("Hotend heater");
-        if (is == "heater/bed")
-            return tr("Bed heater");
-        if (kind == "thermistor" && p["senses"].isString()) {
-            const QJsonObject of = part(p["senses"].toString());
-            QString n = of.isEmpty() ? hwui::human(p["senses"].toString()) : partName(of);
-            n.remove(tr(" heater"));
-            return tr("%1 thermistor").arg(n);
-        }
-        int same = 0;
-        for (const QJsonObject &o : parts())
-            same += o["is"].toString() == is;
-        return same == 1 && p["name"].isString() ? hwui::bare(p["name"].toString()) : hwui::human(pid);
+        const QString label = p["label"].toString().trimmed();
+        return label.isEmpty() ? hwui::human(p["id"].toString()) : label;
     }
 
     // the connectors and free pins, as the core lists them
@@ -1068,17 +1049,27 @@ private:
     // ---- changing
 
     // One command on the hardware file; what it says is shown under the page
-    void run(const QJsonObject &op, std::function<void(const QJsonObject &)> then = nullptr)
+    // (field, typed: the command sets that one value of the part shown - a refusal is then said under its
+    // field, which keeps what was typed, and no box comes up)
+    void run(const QJsonObject &op, std::function<void(const QJsonObject &)> then = nullptr, const QString &field = QString(), const QString &typed = QString())
     {
         if (busy)
             return;
         busy = true;
         changes++;
         const QByteArray i = id.toUtf8(), o = QJsonDocument(op).toJson(QJsonDocument::Compact);
-        async(this, [i, o] { return take(nvm_hw_do_json(i.constData(), o.constData())); }, [this, then](const QJsonObject &r) {
+        const QString shown = picked;
+        async(this, [i, o] { return take(nvm_hw_do_json(i.constData(), o.constData())); }, [this, then, field, typed, shown](const QJsonObject &r) {
             busy = false;
             changes++;
-            if (!r["ok"].toBool()) {
+            refusedField.clear();
+            if (!r["ok"].toBool() && !field.isEmpty() && shown == picked) {
+                say(r["error"].toString(), true);
+                refusedField = field;
+                refusedTyped = typed;
+                refusedWhy = r["error"].toString();
+                buildDetail();
+            } else if (!r["ok"].toBool()) {
                 // a refusal: nothing was changed, and why is said whole
                 say(r["error"].toString(), true);
                 QMessageBox::warning(this, tr("Hardware"), tr("Nothing was changed.\n\n%1").arg(r["error"].toString()));
@@ -1117,6 +1108,8 @@ private:
 
     void pick(const QString &key)
     {
+        if (key != picked)
+            refusedField.clear();
         picked = key;
         for (hwui::Row *r : std::as_const(rowList))
             r->setChecked(r->key == key);
@@ -1898,7 +1891,8 @@ private:
         grid->setColumnStretch(0, 1);
         grid->setColumnStretch(1, 1);
         int n = 0;
-        auto field = [&](const QString &label, QWidget *editor, const QString &hint) {
+        // (caution: said under the field in amber - a value the machine does not use, a value that was refused)
+        auto field = [&](const QString &label, QWidget *editor, const QString &hint, const QString &caution = QString()) {
             auto *f = new QVBoxLayout;
             f->setSpacing(4);
             f->addWidget(smallWords(label, l.softer));
@@ -1908,10 +1902,35 @@ private:
             auto *hl = words(hint, l.softer, QFont::Normal, 0.87);
             hl->setVisible(!hint.isEmpty());
             f->addWidget(hl);
+            if (!caution.isEmpty()) {
+                auto *cl = words(caution, l.waitText, QFont::Normal, 0.87);
+                cl->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                f->addWidget(cl);
+            }
             f->addStretch(1);
             grid->addLayout(f, n / 2, n % 2);
             n++;
         };
+        // what was refused of this part's values: the sentence without the command's first line where it has two
+        auto refusal = [this](const QString &key) {
+            if (refusedField != key)
+                return QString();
+            QString why = refusedWhy.trimmed();
+            if (why.contains('\n') && why.section('\n', 0, 0).contains(QStringLiteral("nothing was changed")))
+                why = why.section('\n', 1).trimmed();
+            return tr("Not changed: %1").arg(why);
+        };
+        // its name: the file's "label"; empty gives it back the name made from what it is
+        auto *name = new QLineEdit(refusedField == "label" ? refusedTyped : partName(p));
+        name->setObjectName(QStringLiteral("hwField:label"));
+        name->setMaxLength(60);
+        const QString named = partName(p);
+        connect(name, &QLineEdit::editingFinished, this, [this, name, pid, named] {
+            const QString t = name->text().trimmed();
+            if (t != named)
+                run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{"label", t}}}}, nullptr, QStringLiteral("label"), t);
+        });
+        field(tr("Name"), name, tr("Yours to choose; in the file it stays %1. Empty: named after what it is.").arg(pid), refusal(QStringLiteral("label")));
         auto *where = new QLineEdit(whereWords(p["on"]));
         where->setReadOnly(true);
         where->setCursorPosition(0);
@@ -1933,7 +1952,15 @@ private:
                 hint << tr("the part's type has %1").arg(text(d["default"]));
             QWidget *editor;
             const QString label = hwui::human(key);
-            auto send = [this, pid, key](const QString &value) { run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{key, value}}}}); };
+            auto send = [this, pid, key](const QString &value) { run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{key, value}}}}, nullptr, key, value); };
+            const bool refused = refusedField == key;
+            QStringList caution;
+            if (refused)
+                caution << refusal(key);
+            // (the core names the values today's simulated machine has no use for, each with why)
+            const QString unused = p["not_used"].toObject()[key].toString();
+            if (!unused.isEmpty())
+                caution << tr("Saved, but today's simulated machine does not use this value: %1.").arg(unused);
             if (!values.isEmpty()) {
                 auto *c = new QComboBox;
                 for (const auto &x : values)
@@ -1946,20 +1973,27 @@ private:
                 editor = c;
             } else if (d["default"].isDouble()) {
                 auto *s = new QDoubleSpinBox;
-                const bool whole = d["default"].toDouble() == std::floor(d["default"].toDouble()) && now.toDouble() == std::floor(now.toDouble());
+                const double typed = refused ? refusedTyped.toDouble() : now.toDouble();
+                const bool whole = d["default"].toDouble() == std::floor(d["default"].toDouble()) && typed == std::floor(typed);
                 s->setDecimals(whole ? 0 : 3);
-                s->setRange(range.size() == 2 ? range[0].toDouble() : -1e9, range.size() == 2 ? range[1].toDouble() : 1e9);
-                s->setValue(now.toDouble());
+                // (not held to the range: a number outside it would become another one without a word. It is
+                // sent as typed; the core refuses it with the range, which is then said under the field)
+                s->setRange(-1e9, 1e9);
+                s->setValue(typed);
                 if (!unit.isEmpty())
                     s->setSuffix(QStringLiteral(" ") + unit);
                 s->setKeyboardTracking(false);
-                connect(s, &QDoubleSpinBox::editingFinished, this, [s, send, now] {
-                    if (s->value() != now.toDouble())
+                connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, send, now, refused] {
+                    if (s->value() != now.toDouble()) {
                         send(num(s->value()));
+                    } else if (refused) {       // (back at the value it has: the refusal goes)
+                        refusedField.clear();
+                        QTimer::singleShot(0, this, [this] { buildDetail(); });
+                    }
                 });
                 editor = s;
             } else {
-                auto *e = new QLineEdit(text(now));
+                auto *e = new QLineEdit(refused ? refusedTyped : text(now));
                 connect(e, &QLineEdit::editingFinished, this, [e, send, now, text] {
                     if (e->text().trimmed() != text(now) && !e->text().trimmed().isEmpty())
                         send(e->text().trimmed());
@@ -1968,7 +2002,7 @@ private:
             }
             editor->setObjectName(QStringLiteral("hwField:") + key);
             editor->setEnabled(!off);
-            field(label, editor, hint.join(QStringLiteral("; ")));
+            field(label, editor, hint.join(QStringLiteral("; ")), caution.join(QStringLiteral("\n")));
         }
         auto *note = new QLineEdit(p["note"].toString());
         note->setObjectName(QStringLiteral("hwField:note"));
@@ -2292,6 +2326,7 @@ private:
     }
 
     QString id, picked, legacyFor;
+    QString refusedField, refusedTyped, refusedWhy;     // the value of the part shown that the core refused last: its key, what was typed, why
     QJsonObject data, chips;        // nvm_hw_file_json's and nvm_tweaks_json's answers
     QSet<QString> openMore;
     bool asking = false, again = false, busy = false, changedWhileRunning = false;
