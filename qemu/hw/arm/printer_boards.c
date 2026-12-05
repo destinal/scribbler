@@ -107,7 +107,8 @@ static double gantry_height(const double x[NZMOTOR], const double y[NZMOTOR], co
  *   corner[4]        one corner higher by so many mm (front left, front right, back left,
  *                    back right), falling to nothing along the two edges that leave it
  *   bump, bump_x/_y/_width   a local bump (negative: a dent) of that height at x, y - debris
- *                    under the plate; the width is across it at half its height
+ *                    under the plate; the width is across it at half its height.  With no
+ *                    place ever given it is in the middle of the bed (bed_bump_place())
  *   wave, wave_length   waviness of a magnetic sheet: +-mm, crest to crest in mm, both ways
  *   warm_bow, warm_gain, warm_temp   what the bed's heat does: so many mm more bow, and the
  *                    plate's own shape (bow, twist, waviness) that many times as large, at
@@ -135,6 +136,7 @@ typedef struct BedMore {
     float turn_z;
     int32_t falling;
     uint32_t descents;
+    int32_t bump_placed;            /* bit 0: bump_x was given, bit 1: bump_y (0 given is the bed's edge, not "nowhere") */
 } BedMore;
 
 /* how far the bed's heat has taken its shape: 0 at the room's temperature, 1 at warm_temp */
@@ -171,6 +173,21 @@ static double bed_surface(const float tilt[2], double bow, const BedMore *m, dou
         z += m->bump * exp(-M_LN2 * 4 * (dx * dx + dy * dy) / (width * width));
     }
     return z;
+}
+
+/*
+ * Where the bump is when nobody has said: the middle of the bed, each way by itself.  (A bump
+ * set without a place lay at 0, 0 - the front left corner, where no mesh shows more than its
+ * edge.)  A place that was given stays, 0 too.
+ */
+static void bed_bump_place(BedMore *m, double size_x, double size_y)
+{
+    if (!(m->bump_placed & 1) && !m->bump_x) {
+        m->bump_x = size_x / 2;
+    }
+    if (!(m->bump_placed & 2) && !m->bump_y) {
+        m->bump_y = size_y / 2;
+    }
 }
 
 static bool bed_is_flat(const float tilt[2], double bow, const BedMore *m)
@@ -245,6 +262,7 @@ static const char *bed_more_set(BedMore *m, const char *name, double value)
             return "a place on the bed, in mm";
         }
         *(name[5] == 'x' ? &m->bump_x : &m->bump_y) = value;
+        m->bump_placed |= name[5] == 'x' ? 1 : 2;
     } else if (!strcmp(name, "bump_width") || !strcmp(name, "wave_length")) {
         /* 0: as it is when not given */
         if (value && !(value >= 2 && value <= 2000)) {
@@ -2263,6 +2281,16 @@ int main(void)
               bed_more_set(&m, "noise", 0.6) && bed_more_set(&m, "noise", -0.1) && bed_more_set(&m, "wave_length", 1) && bed_more_set(&m, "warm_temp", 20) &&
               bed_more_set(&m, "warm_gain", 9) && bed_more_set(&m, "twist", NAN), "bed: more than 1.5 mm, and other values out of range, are refused and change nothing");
         CHECK(bed_more_set(&m, "wobble", 1) && !*bed_more_set(&m, "wobble", 1), "bed: a word that is none of them is said to be none");
+        /* a bump with no place given */
+        m = z;
+        bed_more_set(&m, "bump", 0.3);
+        bed_bump_place(&m, 220, 300);
+        CHECK(m.bump_x == 110 && m.bump_y == 150 && fabs(bed_surface(flat, 0, &m, 0, 0, 110, 150, 0) - 0.3) < 1e-6 &&
+              fabs(bed_surface(flat, 0, &m, -1, -1, 0, 0, 0)) < 1e-6, "bed: a bump with no place given is in the middle of the bed (%g, %g)", m.bump_x, m.bump_y);
+        bed_more_set(&m, "bump_x", 0);
+        bed_bump_place(&m, 220, 300);
+        CHECK(m.bump_x == 0 && m.bump_y == 150 && !bed_more_set(&m, "bump_y", 0) && (bed_bump_place(&m, 220, 300), m.bump_y) == 0 &&
+              fabs(bed_surface(flat, 0, &m, -1, -1, 0, 0, 0) - 0.3) < 1e-6, "bed: a place that was given stays, the corner at 0, 0 too");
     }
 
     /* the geometry by itself */
@@ -10138,10 +10166,13 @@ static void boards_set_control(Object *obj, const char *value, Error **errp)
             memset(&w->bed_more, 0, sizeof(w->bed_more));
             w->bed_more.noise = noise;
             w->bed_more.noise_seed = seed;
+            bed_bump_place(&w->bed_more, s->d->bed_size[0], s->d->bed_size[1]);
         } else if (g_str_has_prefix(words[i], "bed_") && strcmp(words[i], "bed_weight") &&
                    strcmp(words[i], "bed_sensor") && strcmp(words[i], "bed_heater")) {
             /* the rest of the bed's shape, and a probe's scatter */
             const char *wrong = bed_more_set(&w->bed_more, words[i] + 4, g_ascii_strtod(v, NULL));
+
+            bed_bump_place(&w->bed_more, s->d->bed_size[0], s->d->bed_size[1]);     /* (a bump with no place given: the middle) */
 
             if (wrong) {
                 if (*wrong) {
@@ -10257,6 +10288,8 @@ static char *boards_get_status(Object *obj, Error **errp)
         enum { BED_GRID = 9 };
         const BedMore *m = &w->bed_more;
         double warmth = bed_warmth(m, w->temp[1], s->room);
+
+        bed_bump_place(&w->bed_more, d->bed_size[0], d->bed_size[1]);       /* (the place it is at, said or not) */
 
         g_string_append_printf(o, ", \"twist\": %g, \"corner_fl\": %g, \"corner_fr\": %g, \"corner_bl\": %g, \"corner_br\": %g, "
                                "\"bump\": %g, \"wave\": %g, \"warm_bow\": %g, \"more\": {\"bump_x\": %g, \"bump_y\": %g, "

@@ -597,7 +597,7 @@ real beds show, up to 1.5 mm is taken.
 | `bed_twist` | mm, -1.5 to 1.5 | a saddle: the back right and front left corners higher, the other two as much lower |
 | `bed_corner_fl`, `_fr`, `_bl`, `_br` | mm, -1.5 to 1.5 | that corner alone higher (front left, front right, back left, back right) |
 | `bed_bump` | mm, -1.5 to 1.5 | a local bump, or a dent when negative - debris under the plate |
-| `bed_bump_x`, `bed_bump_y` | mm | where it is, in the bed's coordinates |
+| `bed_bump_x`, `bed_bump_y` | mm | where it is, in the bed's coordinates; never given: the middle of the bed (0 is the bed's edge, and `status` says the place in use) |
 | `bed_bump_width` | mm, 2 to 2000 (0: 30) | how wide it is at half its height |
 | `bed_wave` | mm, -1.5 to 1.5 | waviness as of a magnetic sheet: up and down by so much, both ways across the bed |
 | `bed_wave_length` | mm, 2 to 2000 (0: 60) | from one crest to the next |
