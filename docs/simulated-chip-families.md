@@ -23,7 +23,7 @@ trivial command without writing any C.
 | `klipper_sim_c5.c.inc` | The FlashForge Creator 5's chips. |
 | `klipper_sim_ldc1612.c.inc` | I2C and the LDC1612 (the BTT Eddy). |
 | `klipper_sim_snapmaker.c.inc` | Snapmaker's additions (the U1's tool heads): the nozzle coil and its level an end switch homes on, the power-loss watch, its forms of `config_endstop`, `config_stepper` and `queue_step`. |
-| `klipper_sim_zalign.c.inc` | Creality's Hi and K2 family: `z_align` (two Z motors levelled against their switches; the K2's form with `safeDist`), `z_align_up`, `ioRemap` (one pin copied to another), `query_gpio_status`. Not modelled: `query_z_align2`, `query_finetuning`. |
+| `klipper_sim_zalign.c.inc` | Creality's Hi and K2 family: `z_align` (two Z motors levelled against their switches; the K2's form with `safeDist`), `z_align_up`, `ioRemap` (one pin copied to another), `query_gpio_status`, the K2's `query_finetuning` (stand-alone test only). Not modelled: `query_z_align2`. |
 | `klipper_sim_apax.c.inc` | Creality's `prtouch_apax`: the nozzle's pressure sensor and the extruder's speed streamed to Klipper. |
 | `klipper_sim_transparent.c.inc` | Creality's K2 family: `transparent_send`, frames passed to the extruder's closed-loop drive on the chip's second serial port (`KsHw.behind`). |
 | `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |

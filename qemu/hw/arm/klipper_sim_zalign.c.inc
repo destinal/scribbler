@@ -4,11 +4,19 @@
  * (ioRemap) and says what it drives a pin to (query_gpio_status).  For the simulated chip
  * (klipper_sim.c.inc).
  *
- * None of the firmware's source is published.  Written from: what the printers' own Klipper
- * sends and how it reads the answers (klippy/extras/z_align.py and io_remap.py on the printers'
- * images, plain Python), what the emulated chips said on their lines, and the compiled firmware
- * read as data (the Hi's mcu0_110_G32 and noz0_110_G30, the K2's mcu0_110_G32 1.1.0.48: the
- * handlers and the two tasks behind them).  No code of theirs is in here.
+ * Creality's Klipper releases for these printers (github.com/CrealityOfficial/Hi_Klipper and
+ * K2_Series_Klipper) have this code compiled, not as source: src/z_align.o, src/z_upsafe.o and
+ * src/remap_io.o (ARM object files that keep their names and debug information; the Hi's
+ * repository's z_align.o is the K2's), each beside a stub that only declares the commands
+ * (src/z_align_compile.c, z_upsafe_compile.c, remap_io_compile.c).  What IS published as
+ * source is Klipper's side: klippy/extras/z_align.py and io_remap.py in both repositories.
+ * Written from: those two files as they are on the printers' images (what Klipper sends and
+ * how it reads the answers), what the emulated chips said on their lines, and the compiled
+ * firmware read as data (the Hi's mcu0_110_G32 and noz0_110_G30, the K2's mcu0_110_G32
+ * 1.1.0.48: the handlers and the two tasks behind them).  query_finetuning was read in the
+ * K2's shipped firmware and in the published z_align.o (which names its functions and its
+ * structure's members); the two do the same.  The other published objects were not compared
+ * with the models.  No code of theirs is in here.
  *
  * z_align.  config_z_align makes the oid, config_z_align_add names a motor of it: its step and
  * direction pins (the same pins Klipper's stepper has), the direction pin's level that moves
@@ -36,8 +44,12 @@
  *     recorded runs; the stand-alone test is all that tries it.
  * z_align_up (the Hi only; UP_SAFE_Z): towards the switches at quickSpeed for risingDist steps
  *   or until a switch triggers, then flag 1.
- * Not modelled: query_z_align2 (the Hi's firmware steps without end in it: a factory command),
- *   query_finetuning (the K2's; its Klipper never sent it in the recorded runs).
+ * query_finetuning (the K2's firmware; Creality's GET_MAX_Z): see ks_query_finetuning().  NOT
+ *   SEEN on a printer: the stand-alone test is all that tries it.
+ * Not modelled: query_z_align2 (the Hi's shipped firmware only; neither repository's z_align.py
+ *   sends it): its handler sets the direction pins to "away" and then toggles the step pins
+ *   in a loop it never leaves - the chip answers nothing more.  A command of the factory's, as
+ *   it seems; here it has no model, and a chip sent it says so and stops.
  *
  * ioRemap (the Hi's tool head: the X end switch on PB0 shown on the wire the mainboard reads,
  * PA15).  config_ioRemap: the source pin as an input, the copy's pin driven to remap_def.
@@ -57,9 +69,10 @@
 KS_RESPONSE(KR_ZA_STATUS, "z_align_status oid=%c flag=%i deltaError1=%i");
 KS_RESPONSE(KR_IOREMAP, "query_ioRemap oid=%c sta=%c");
 KS_RESPONSE(KR_GPIO_STATUS, "gpio_status oid=%c status=%c");
+KS_RESPONSE(KR_FINE_STATUS, "finetuning_status oid=%c flag=%i steps=%u");
 
 #define KS_ZA_MOTORS    4
-enum { KS_ZA_RUN = 1, KS_ZA_RISE = 2, KS_ZA_QUICK = 4 };        /* the firmware's own bits */
+enum { KS_ZA_RUN = 1, KS_ZA_RISE = 2, KS_ZA_QUICK = 4, KS_ZA_FINE = 8 };        /* the firmware's own bits */
 
 typedef struct KsZaMotor {
     int step_pin, dir_pin, switch_pin;
@@ -276,12 +289,52 @@ static void ks_za_say(KSim *k, KsObj *o)
     KS_SEND(k, KR_ZA_STATUS, o->oid, ks_za(o)->done, ks_za(o)->delta[1]);
 }
 
+/*
+ * query_finetuning's step (the K2's firmware): the motors in their order - one that has made maxDist steps ends it
+ * with flag 2; one whose switch is free steps; one whose switch has read triggered filterCnt times running ends it
+ * with flag 1 and its count of steps.  The direction pins then go back to what they were.
+ */
+static void ks_za_fine(KSim *k, KsObj *o)
+{
+    KsZa *z = ks_za(o);
+    uint32_t i, steps = 0;
+    int flag = 0;
+
+    for (i = 0; i < z->n && !flag; i++) {
+        KsZaMotor *m = &z->m[i];
+
+        if (m->count >= z->rising) {
+            flag = 2;
+        } else if (!ks_za_triggered(k, m)) {
+            ks_za_step(k, m);
+            m->filter = 0;
+        } else if (++m->filter >= z->filter_need) {
+            steps = m->count;
+            flag = 1;
+        }
+    }
+    if (flag) {
+        ks_za_dirs(k, z, KS_ZA_KEPT, false);
+        z->flags = 0;
+    }
+    if (k->now > z->report || flag) {
+        z->report = k->now + (uint64_t)(k->freq / 2);
+        KS_SEND(k, KR_FINE_STATUS, o->oid, flag, steps);
+    }
+}
+
 static void ks_za_event(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
     KsZa *z = ks_za(o);
 
     if (!(z->flags & KS_ZA_RUN)) {
+        if (z->flags & KS_ZA_FINE) {
+            ks_za_fine(k, o);
+            if (z->flags & KS_ZA_FINE) {
+                ks_timer_set(k, tm, tm->t + z->interval);
+            }
+        }
         return;
     }
     if (z->up) {
@@ -423,6 +476,60 @@ static void ks_query_z_align_k2(KSim *k, const int64_t *a, const uint8_t *data, 
     ks_za_query(k, a, true);
 }
 
+/*
+ * query_finetuning oid enable speed maxDist filterCnt (the K2's firmware; Creality's GET_MAX_Z sends it after a G28 to
+ * measure how far the bed can go down): towards the switches, an edge on every motor's step pin each `speed` ticks,
+ * until a switch has read triggered filterCnt times running - finetuning_status flag 1 with that motor's steps - or a
+ * motor has made maxDist steps - flag 2, steps 0.  Answered at once with flag 0, and every half second while it runs.
+ * A switch that reads triggered at the start: flag 1, steps 0, and nothing is moved.  enable not 1: stopped, flag 0.
+ */
+static void ks_query_finetuning(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_ZA);
+    KsZa *z;
+    uint32_t i;
+    bool triggered = false;
+
+    if (!o) {
+        return;
+    }
+    z = ks_za(o);
+    ks_timer_del(k, &o->tm);
+    if (!(uint32_t)a[2] || !(uint32_t)a[3] || !(uint32_t)a[4]) {
+        ks_shutdown(k, "query_finetuning speed and distance are invalid");
+        return;
+    }
+    z->flags &= ~KS_ZA_RUN;
+    z->slow = a[2];
+    if (a[1] != 1) {
+        z->flags = 0;
+        KS_SEND(k, KR_FINE_STATUS, o->oid, 0, 0);
+        return;
+    }
+    z->rising = a[3];
+    z->filter_need = a[4];
+    z->flags |= KS_ZA_FINE;
+    for (i = 0; i < z->n; i++) {
+        triggered |= ks_za_triggered(k, &z->m[i]);
+    }
+    if (triggered) {
+        /* (the firmware starts no timer here: nothing more comes) */
+        KS_SEND(k, KR_FINE_STATUS, o->oid, 1, 0);
+        return;
+    }
+    for (i = 0; i < z->n; i++) {
+        KsZaMotor *m = &z->m[i];
+
+        m->kept_dir = k->pin_level[m->dir_pin & 0xff];
+        ks_pin_out(k, m->dir_pin, !m->away);
+        m->count = 0;
+    }
+    z->interval = z->slow;
+    z->report = k->now + z->interval + (uint64_t)(k->freq / 2);
+    ks_timer_set(k, &o->tm, k->now + z->interval);
+    KS_SEND(k, KR_FINE_STATUS, o->oid, 0, 0);
+}
+
 static void ks_z_align_force_stop(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsObj *o = ks_obj(k, a[0], KO_ZA);
@@ -536,7 +643,7 @@ static void ks_query_gpio_status(KSim *k, const int64_t *a, const uint8_t *data,
     KS_SEND(k, KR_GPIO_STATUS, a[0], k->pin_level[a[1] & 0xff]);
 }
 
-static KsRsp *const ks_zalign_rsps[] = { KR_ZA_STATUS, KR_IOREMAP, KR_GPIO_STATUS, NULL };
+static KsRsp *const ks_zalign_rsps[] = { KR_ZA_STATUS, KR_IOREMAP, KR_GPIO_STATUS, KR_FINE_STATUS, NULL };
 
 #define KS_ZA_ADD   "oid=%c z_indx=%c zs_pin=%c zd_pin=%c zd_up=%c zes_pin=%c zes_untrig=%c"
 #define KS_ZA_QUERY "oid=%c enable=%c quickSpeed=%u slowSpeed=%u risingDist=%u filterCnt=%c"
@@ -547,6 +654,7 @@ static const KsCmd ks_zalign_cmds[] = {
     { "query_z_align " KS_ZA_QUERY, ks_query_z_align },
     { "query_z_align " KS_ZA_QUERY " safeDist=%u", ks_query_z_align_k2 },
     { "z_align_force_stop oid=%c", ks_z_align_force_stop },
+    { "query_finetuning oid=%c enable=%c speed=%u maxDist=%u filterCnt=%c", ks_query_finetuning },
     { "config_z_align_up oid=%c", ks_config_z_align_up },
     { "config_z_align_up_add " KS_ZA_ADD, ks_config_z_align_add },
     { "query_z_align_up " KS_ZA_QUERY, ks_query_z_align },

@@ -254,6 +254,41 @@ static void test_zalign(void)
     t_run(11000000);
     CHECK(TZ.steps[0] == i && t_count(KR_ZA_STATUS) == n && !T.k->shutdown);
 
+    /* ---- the K2's query_finetuning: towards the switch until it holds, the steps counted ---- */
+    TZ.pos[0] = 0;
+    i = TZ.steps[0];
+    n = T.pin[TZ_DIR0];
+    CMD(12000000, "query_finetuning", L(1), L(1), L(1000), L(5000), L(3));
+    m = t_last(KR_FINE_STATUS);
+    CHECK(t_count(KR_FINE_STATUS) == 1 && m->v[0] == 1 && m->v[1] == 0 && m->v[2] == 0);
+    t_run(12000000 + 999 * 1000 + 500);
+    CHECK(TZ.steps[0] - i == 999 && T.pin[TZ_DIR0] == 1 && t_count(KR_FINE_STATUS) == 2 && t_last(KR_FINE_STATUS)->v[1] == 0);
+    /* (the thousandth step reaches the switch; the third reading of it after that ends the run) */
+    t_run(12000000 + 1003 * 1000 + 500);
+    m = t_last(KR_FINE_STATUS);
+    CHECK(TZ.steps[0] - i == 1000 && t_count(KR_FINE_STATUS) == 3 && m->v[1] == 1 && m->v[2] == 1000 && T.pin[TZ_DIR0] == n);
+    t_run(14000000);
+    CHECK(TZ.steps[0] - i == 1000 && t_count(KR_FINE_STATUS) == 3);
+    /* at the switch already: said at once, nothing moved */
+    CMD(14000001, "query_finetuning", L(1), L(1), L(1000), L(5000), L(3));
+    m = t_last(KR_FINE_STATUS);
+    t_run(15000000);
+    CHECK(TZ.steps[0] - i == 1000 && t_count(KR_FINE_STATUS) == 4 && m->v[1] == 1 && m->v[2] == 0);
+    /* no switch within maxDist: flag 2 */
+    TZ.pos[0] = 0;
+    CMD(15000001, "query_finetuning", L(1), L(1), L(1000), L(300), L(3));
+    t_run(16000000);
+    m = t_last(KR_FINE_STATUS);
+    CHECK(TZ.steps[0] - i == 1300 && m->v[1] == 2 && m->v[2] == 0 && T.pin[TZ_DIR0] == n);
+    /* stopped by enable 0; a speed of 0 stops the chip */
+    CMD(16000001, "query_finetuning", L(1), L(1), L(1000), L(5000), L(3));
+    t_run(16100500);
+    CMD(16100600, "query_finetuning", L(1), L(0), L(1000), L(5000), L(3));
+    t_run(17000000);
+    CHECK(TZ.steps[0] - i == 1400 && t_last(KR_FINE_STATUS)->v[1] == 0 && !T.k->shutdown);
+    CMD(17000001, "query_finetuning", L(1), L(1), L(0), L(5000), L(3));
+    CHECK(T.k->shutdown && !strcmp(T.k->error, "query_finetuning speed and distance are invalid"));
+
     /* ---- ioRemap: pin 16 (resting high) copied to pin 15 (resting high) ---- */
     tz_new(true);
     t_configure(4);
