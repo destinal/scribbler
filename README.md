@@ -661,7 +661,7 @@ scribbler attach ID webcam                        # where the model's own camera
 scribbler attach ID webcam pos=245,-45,30 look=110,110,-60 fov=70 res=1280x720 fps=15
 scribbler attach ID webcam name=cam pos=...       # move or turn it (the picture follows at once)
 scribbler attach ID webcam on=head pos=30,-20,10 look=0,0,0      # a nozzle camera
-scribbler attach ID webcam identity=creality      # the K1 family's stock camera service takes it
+scribbler attach ID webcam identity=creality      # the K1 family's and the KE's stock camera service takes it
 scribbler attach ID webcam identity=flashforge    # named as the Creator 5's camera ("Integrated Camera")
 scribbler attach ID                               # streaming or not, frames, drawn by GPU or software
 scribbler detach ID cam
@@ -681,8 +681,9 @@ scribbler detach ID cam
   (`render=software` or `SCRIBBLER_CAMERA_SOFTWARE=1` force it). `attach ID` says which.
 - `transfer=bulk` (default) or `iso` (isochronous, as most webcams); hot-plugged into a running
   printer; kept with the printer and its snapshots.
-- **Stock firmware**: the K1 family's camera service (auto_uvc.sh, cam_app) takes only
-  Creality's camera modules; `identity=creality` makes the camera answer as one. SimpleAF's
+- **Stock firmware**: the camera service of the K1 family and the Ender-3 V3 KE (auto_uvc.sh,
+  cam_app) takes only Creality's camera modules; `identity=creality` makes the camera answer as
+  one (a JHTG-66K1, which both lines' tools accept). SimpleAF's
   ustreamer and other mainline set-ups (crowsnest, mjpg-streamer) take any UVC camera. The
   Snapmaker U1's stock camera service uses its built-in camera only.
 - **Creator 5 and Creator 5 Pro**: made with their own camera (`create` plugs it in: 1280x720 at

@@ -224,7 +224,7 @@ static int uvc_vc_descs(uint8_t *buf, int *at, int *n, bool xu)
 }
 
 /*
- * identity=creality: what the K1 family's stock camera service asks of its camera (Creality's
+ * identity=creality: what the stock camera service of the K1 family and the KE asks of its camera (Creality's
  * firmware read, not copied: auto_uvc.sh, cam_util, cam_app of the K1 line's 1.3.x).
  * - cam_util -g asks the extension unit 3, control 12 (else unit 6, control 15) for 60 bytes with
  *   UVCIOC_CTRL_QUERY GET_CUR and prints them as "FwVersion: %s".
@@ -232,11 +232,18 @@ static int uvc_vc_descs(uint8_t *buf, int *at, int *n, bool xu)
  *   as its firmware version, and writes them to /tmp/.cam_version; without it cam_app ends.
  * - cam_app streams only from a maker in its list: STsmart_-, STJC-000I, JHTG-66K1, CCX2F3299,
  *   CCX2F3298; auto_uvc.sh offers a firmware update to the first two (from /usr/share/uvc/fw).
+ * - The Ender-3 V3 KE's cam_util (1.1.0.12; the Hi's has the same makers) is stricter: it takes
+ *   an answer only where its table has that maker - unit 3 control 12 with JHTG-66K1 at
+ *   characters 15..23, unit 6 control 15 with CCX2F3299 or CCX2F3298 there, unit 3 control 23
+ *   (11 bytes) beginning STsmart - and otherwise tries a Sonix chip's own way and ends with
+ *   "Could not find/open sonix device".  No USB id is looked at by any of them.
  * What real modules report there is known only from a real module: this camera says it is a
- * CCX2F3299 (one of the accepted ones that is never offered an update) with version 000100, the
- * first fifteen characters naming the emulator.
+ * JHTG-66K1 - the maker that answers on unit 3 control 12 by the KE's table, accepted by every
+ * cam_app and never offered an update - with version 000100, the first fifteen characters naming
+ * the emulator.  (Until 2026-12-04 it said CCX2F3299 on unit 3, which the K1's tool took and the
+ * KE's did not.)
  */
-static const char uvc_creality_fw[] = "SCRIBBLER_UVC__" "CCX2F3299" "_" "000100";
+static const char uvc_creality_fw[] = "SCRIBBLER_UVC__" "JHTG-66K1" "_" "000100";
 
 /* A request to the extension unit: the bytes answered into data (at most len), or -1 (a stall). */
 static int uvc_xu_request(int req, int selector, uint8_t *data, int len)
@@ -1252,7 +1259,7 @@ int main(void)
         CHECK(uvc_xu_request(UVC_GET_CUR, 12, v, 60) == 60);
         memcpy(fw, v, 60);
         /* what auto_uvc.sh cuts out of it: the maker at 15 (9), the version at 25 (6) */
-        CHECK(!strncmp(fw + 15, "CCX2F3299", 9) && !strncmp(fw + 25, "000100", 6) && !strchr(fw, ' ') && strlen(fw) == 31);
+        CHECK(!strncmp(fw + 15, "JHTG-66K1", 9) && !strncmp(fw + 25, "000100", 6) && !strchr(fw, ' ') && strlen(fw) == 31);
         CHECK(uvc_xu_request(UVC_GET_CUR, 15, v, 60) == -1);
     }
     uvc_conf_make(&c, NULL, 15, false, err, sizeof(err));
