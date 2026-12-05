@@ -580,7 +580,8 @@ fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
     assert_eq!((s["format"].as_u64(), s["template"].as_str(), s["template_rev"].as_u64()), (Some(3), Some("creality/ender3-v3-ke"), Some(1)));
     assert_eq!(s["chips"], json!([{"name": "mcu", "board": "main", "family": "gd32f303", "serial": "/dev/ttyS1", "run": "simulated"}]));
     assert_eq!(s["changes"], json!(["parts.filament_sensor"]));
-    assert_eq!(s["boards"]["main"], json!({"is": "creality/ke-mainboard", "rev": 1}));
+    // (phase 4: with the board's plain name, for a hardware page)
+    assert_eq!(s["boards"]["main"], json!({"is": "creality/ke-mainboard", "rev": 1, "name": "Ender-3 V3 KE mainboard (CR4NS200320C13)"}));
     assert_eq!(s["lock"]["boards/creality/ke-mainboard"], 1);
     assert!(s["parts"].as_array().unwrap().iter().any(|p| p["id"] == "filament_sensor" && p["on"] == "main.mcu.PA7" && p["pins"] == json!(["signal PA7"])));
     // a printer that follows its printer.cfg has no such entry

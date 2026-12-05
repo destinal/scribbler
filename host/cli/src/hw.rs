@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|history|undo|revert STAMP|template|--json]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -122,8 +122,9 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         return Ok(());
     }
     if let Some(op @ ("enable" | "disable")) = args.first().map(String::as_str) {
-        // a part kept in the hardware file but not built into the machine ("enabled": false), and back
-        let (Some(part), 2) = (args.get(1), args.len()) else { bail!("hw ID {op} PART") };
+        // a part - or a board, or one chip of a board, with everything on it - kept in the hardware file but not
+        // built into the machine ("enabled": false), and back
+        let (Some(part), 2) = (args.get(1), args.len()) else { bail!("hw ID {op} PART|BOARD|BOARD.CHIP   (a board or a chip takes everything on it with it; the printer's own computer cannot be disabled)") };
         for l in hw::netlist::run::enable(m, part, op == "enable")? {
             println!("{l}");
         }
@@ -184,8 +185,41 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 show(&hw::netlist::checked(m, &m.dir.join("cfg-now"))?.out.description);
                 Ok(())
             }
-            Some(other) => bail!("`hw ID {other}` is not there yet for a printer that runs from its hardware.json (format 3): edit the file by hand \
-                                  (checked at each start, and by `scribbler hw ID check`); `hw ID` shows the machine, `hw ID json` what it compiles to"),
+            // the machine as the window's Hardware page reads it: boards, chips, parts with their values, the config check
+            Some("--json") => {
+                show(&hw::netlist::status(m).unwrap_or(Value::Null));
+                Ok(())
+            }
+            // editing the file by command, in place (comments and layout stay); each change is kept in the history
+            Some(op @ ("set" | "plug" | "add" | "remove" | "rename" | "history" | "undo" | "revert")) => {
+                use hw::netlist::edit;
+                let rest = &args[1..];
+                let lines = match (op, rest.len()) {
+                    ("set", n) if n >= 2 && rest[1..].iter().all(|a| a.contains('=')) => {
+                        let pairs: Vec<(String, String)> = rest[1..].iter().filter_map(|a| a.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+                        edit::set(m, &rest[0], &pairs)?
+                    }
+                    ("set", _) => bail!("hw ID set PART key=value ...   (a parameter of the part's type, on=WHERE, drives=, senses=, cfg=\"KLIPPER SECTION\", note=, at=JOINT:POS; key= with nothing after it takes the key out)"),
+                    ("plug", 2) => edit::plug(m, &rest[0], &rest[1])?,
+                    ("plug", _) => bail!("hw ID plug PART WHERE   (WHERE: board.CONNECTOR, board.chip.PIN, or signal=pin,signal=pin)"),
+                    ("add", _) => edit::add(m, rest)?,
+                    ("remove", 1) => edit::remove(m, &rest[0])?,
+                    ("remove", _) => bail!("hw ID remove PART"),
+                    ("rename", 2) => edit::rename(m, &rest[0], &rest[1])?,
+                    ("rename", _) => bail!("hw ID rename PART NEWNAME"),
+                    ("history", 0) => edit::history(m)?,
+                    ("undo", 0) => edit::undo(m)?,
+                    ("revert", 1) => edit::revert(m, &rest[0])?,
+                    ("revert", _) => bail!("hw ID revert STAMP|template   (`scribbler hw ID history` lists the saves)"),
+                    _ => bail!("hw ID {op}: nothing more is taken after it"),
+                };
+                for l in lines {
+                    println!("{l}");
+                }
+                Ok(())
+            }
+            Some(other) => bail!("`hw ID {other}` is not there for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
+                                  lint, ack, unack, fix, set, plug, add, remove, rename, disable, enable, run, history, undo, revert, unadopt; or edit the file by hand (checked at each start)"),
         };
     }
     if args.first().map(String::as_str) == Some("export-config") {

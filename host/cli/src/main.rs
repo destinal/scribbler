@@ -472,6 +472,25 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      at each start and says one line; it never stops a start unless asked: `start ID
                                      --strict`, or the setting lint=strict (lint=report: back). --strict here: exit 1 on
                                      a NO START or WRONG finding that is not acknowledged; --all: the acknowledged too
+  hw ID set PART key=value ... | plug PART WHERE | add NAME = TYPE on WHERE [key=value ...] | remove PART | rename PART NEW
+  hw ID disable|enable PART|BOARD|BOARD.CHIP | history | undo | revert STAMP|template | --json
+                                     editing a printer's own hardware.json by command, in place: comments, spacing and
+                                     order of a hand-written file stay. Nothing is written unless the file then still
+                                     reads and the machine can run; each change is kept (hw-history/, the newest 20)
+                                     and the config check's line is said after it. printer.cfg is never touched.
+                                     set: a parameter of the part's type (hw ID --json lists them), on=, drives=,
+                                     senses=, cfg=\"KLIPPER SECTION\", note=, at=JOINT:POS; key= takes a key out.
+                                     plug: to another connector (main.TH0), a raw pin (main.mcu.PA8) or signal by signal
+                                     (step=main.mcu.PA1,dir=main.mcu.PA2). add: a part in the one-line form, e.g.
+                                     add case_fan = fan/fan on main.mcu.PA8 cfg=\"fan_generic case\". remove: out of
+                                     the file (refused while something refers to it). rename: the name, and what refers
+                                     to it; Klipper's section stays. disable: kept in the file, not built into the
+                                     machine, as if unplugged - a part; or a board or one chip of a board, which takes
+                                     its chips and every part on it with it (Klipper then finds no chip there and says
+                                     so); the printer's own computer cannot be disabled. history / undo / revert: the
+                                     saves, back one save (again: one further), the file as a save or as the model's
+                                     template has it. --json: the machine for a hardware page - boards, chips, parts
+                                     with their values and what they may be, what is disabled, the config check
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file

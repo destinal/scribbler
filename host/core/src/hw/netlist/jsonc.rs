@@ -18,6 +18,8 @@ pub struct Doc {
     pub members: HashMap<String, (usize, bool)>,
     /// the same for every array: where a further item would go, and whether it has none yet
     pub arrays: HashMap<String, (usize, bool)>,
+    /// where every member's name is in the text: path -> the first byte of its quoted key and the byte after it
+    pub keys: HashMap<String, (usize, usize)>,
 }
 
 impl Doc {
@@ -48,10 +50,11 @@ struct Reader<'a> {
     spans: HashMap<String, (usize, usize)>,
     members: HashMap<String, (usize, bool)>,
     arrays: HashMap<String, (usize, bool)>,
+    keys: HashMap<String, (usize, usize)>,
 }
 
 pub fn parse(text: &str) -> Result<Doc, SyntaxError> {
-    let mut r = Reader { s: text.as_bytes(), at: 0, lines: HashMap::new(), spans: HashMap::new(), members: HashMap::new(), arrays: HashMap::new() };
+    let mut r = Reader { s: text.as_bytes(), at: 0, lines: HashMap::new(), spans: HashMap::new(), members: HashMap::new(), arrays: HashMap::new(), keys: HashMap::new() };
     r.space();
     r.lines.insert(String::new(), r.line());
     let value = r.value("")?;
@@ -59,7 +62,7 @@ pub fn parse(text: &str) -> Result<Doc, SyntaxError> {
     if r.at < r.s.len() {
         return Err(r.error("something after the end of the file's value"));
     }
-    Ok(Doc { value, lines: r.lines, spans: r.spans, members: r.members, arrays: r.arrays })
+    Ok(Doc { value, lines: r.lines, spans: r.spans, members: r.members, arrays: r.arrays, keys: r.keys })
 }
 
 impl Reader<'_> {
@@ -142,8 +145,10 @@ impl Reader<'_> {
                         _ => return Err(self.error("a name in quotes or } should be here")),
                     }
                     let line = self.line();
+                    let key_from = self.at;
                     let key = self.string()?;
                     let sub = if path.is_empty() { key.clone() } else { format!("{path}.{key}") };
+                    self.keys.insert(sub.clone(), (key_from, self.at));
                     if o.contains_key(&key) {
                         return Err(SyntaxError { line, what: format!("\"{key}\" is there twice") });
                     }
@@ -309,25 +314,7 @@ pub fn append(text: &str, path: &str, value: &Value) -> Result<String, String> {
             }
         }
         None if doc.spans.contains_key(path) => return Err(format!("\"{path}\" is not a list ([ ... ])")),
-        None => {
-            let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
-            let list = Value::Array(vec![value.clone()]);
-            match doc.members.get(parent) {
-                // a member on a line of its own, where the object's last member begins its line
-                Some((pos, false)) => {
-                    let last = at(&doc.value, parent).as_object().and_then(|o| o.keys().last().cloned()).unwrap_or_default();
-                    let last_path = if parent.is_empty() { last } else { format!("{parent}.{last}") };
-                    let (from, _) = doc.spans.get(&last_path).copied().unwrap_or((*pos, *pos));
-                    let line_start = text[..from].rfind('\n').map(|i| i + 1).unwrap_or(0);
-                    if line_start > 0 && text[line_start..from].trim_start().starts_with('"') && text[..line_start].contains('{') {
-                        on_next_line(text, *pos, indent_at(text, from), &format!("{}: {}", Value::String(key.to_string()), compact(&list)))
-                    } else {
-                        return set(text, path, &list);
-                    }
-                }
-                _ => return set(text, path, &list),
-            }
-        }
+        None => return add_member(text, path, &Value::Array(vec![value.clone()])),
     };
     match parse(&out) {
         Ok(d) if at(&d.value, path).as_array().and_then(|a| a.last()) == Some(value) => Ok(out),
@@ -347,18 +334,8 @@ pub fn remove_item(text: &str, path: &str) -> Result<String, String> {
         let (next, _) = doc.spans[&format!("{list}[{}]", index + 1)];
         format!("{}{}", &text[..from], &text[next..])
     } else if index > 0 {
-        // the last one: the comma after the item before goes, and the item - with its line, where it had one
-        // (a comment that ends the line of the item before stays with that item)
         let (_, before) = doc.spans[&format!("{list}[{}]", index - 1)];
-        let between = &text[before..from];
-        match between.find(',') {
-            Some(_) if between.trim() == "," => format!("{}{}", &text[..before], &text[to..]),
-            Some(comma) => {
-                let line = text[..from].rfind('\n').filter(|nl| text[nl + 1..from].trim().is_empty() && *nl > before + comma).unwrap_or(from);
-                format!("{}{}{}", &text[..before + comma], &text[before + comma + 1..line], &text[to..])
-            }
-            None => format!("{}{}", &text[..before], &text[to..]),
-        }
+        without_last(text, before, from, to)
     } else {
         format!("{}{}", &text[..from], &text[to..])
     };
@@ -368,4 +345,84 @@ pub fn remove_item(text: &str, path: &str) -> Result<String, String> {
         Ok(d) if at(&d.value, list).as_array() == Some(&want) => Ok(out),
         _ => Err(format!("\"{path}\" could not be removed in place")),
     }
+}
+
+/// The text with a member that is not there yet (`path`: "parts.case_fan"), in place: on a line
+/// of its own, after the object's last member, where that one begins its line; else as `set`
+/// adds one. Objects on the way that are missing are made. Err where it is there already.
+pub fn add_member(text: &str, path: &str, value: &Value) -> Result<String, String> {
+    let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    if doc.spans.contains_key(path) {
+        return Err(format!("\"{path}\" is there already"));
+    }
+    let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
+    let last = at(&doc.value, parent).as_object().and_then(|o| o.keys().last().cloned());
+    let (Some((pos, false)), Some(last)) = (doc.members.get(parent), last) else { return set(text, path, value) };
+    let last_path = if parent.is_empty() { last } else { format!("{parent}.{last}") };
+    let Some((from, _)) = doc.keys.get(&last_path).copied() else { return set(text, path, value) };
+    let line_start = text[..from].rfind('\n').map(|i| i + 1).unwrap_or(0);
+    if line_start == 0 || !text[line_start..from].trim().is_empty() {
+        return set(text, path, value);
+    }
+    let out = on_next_line(text, *pos, indent_at(text, from), &format!("{}: {}", Value::String(key.to_string()), compact(value)));
+    match parse(&out) {
+        Ok(d) if at(&d.value, path) == value => Ok(out),
+        _ => Err(format!("\"{path}\" could not be added in place")),
+    }
+}
+
+/// What is removed with the last of several items or members: the comma after the one before
+/// (`before`: where that one ends), and the thing itself (`from..to`) - with its line where it
+/// has one. A comment that ends the line of the one before stays with it.
+fn without_last(text: &str, before: usize, from: usize, to: usize) -> String {
+    let between = &text[before..from];
+    match between.find(',') {
+        Some(_) if between.trim() == "," => format!("{}{}", &text[..before], &text[to..]),
+        Some(comma) => {
+            let line = text[..from].rfind('\n').filter(|nl| text[nl + 1..from].trim().is_empty() && *nl > before + comma).unwrap_or(from);
+            format!("{}{}{}", &text[..before + comma], &text[before + comma + 1..line], &text[to..])
+        }
+        None => format!("{}{}", &text[..before], &text[to..]),
+    }
+}
+
+/// The text without one member ("parts.case_fan"), in place: it goes with its comma and, where
+/// it had a line of its own, with that line; every other byte stays.
+pub fn remove_member(text: &str, path: &str) -> Result<String, String> {
+    let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
+    let (Some((from, _)), Some((_, to))) = (doc.keys.get(path).copied(), doc.spans.get(path).copied()) else { return Err(format!("\"{path}\" is not there")) };
+    let names: Vec<String> = at(&doc.value, parent).as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+    let index = names.iter().position(|k| k == key).ok_or_else(|| format!("\"{path}\" is not there"))?;
+    let sub = |k: &str| if parent.is_empty() { k.to_string() } else { format!("{parent}.{k}") };
+    let out = if index + 1 < names.len() {
+        // up to where the next member begins; a member with a line of its own goes with its line
+        let (next, _) = doc.keys[&sub(&names[index + 1])];
+        format!("{}{}", &text[..from], &text[next..])
+    } else if index > 0 {
+        let (_, before) = doc.spans[&sub(&names[index - 1])];
+        without_last(text, before, from, to)
+    } else {
+        format!("{}{}", &text[..from], &text[to..])
+    };
+    let mut want = at(&doc.value, parent).clone();
+    if let Some(o) = want.as_object_mut() {
+        o.shift_remove(key);
+    }
+    match parse(&out) {
+        Ok(d) if at(&d.value, parent) == &want => Ok(out),
+        _ => Err(format!("\"{path}\" could not be removed in place")),
+    }
+}
+
+/// The text with one member's name changed, in place: its value and its place stay.
+pub fn rename_member(text: &str, path: &str, new: &str) -> Result<String, String> {
+    let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
+    let (parent, _) = path.rsplit_once('.').unwrap_or(("", path));
+    let Some((from, to)) = doc.keys.get(path).copied() else { return Err(format!("\"{path}\" is not there")) };
+    if at(&doc.value, parent).get(new).is_some() {
+        return Err(format!("\"{new}\" is there already"));
+    }
+    let out = format!("{}{}{}", &text[..from], Value::String(new.to_string()), &text[to..]);
+    parse(&out).map(|_| out).map_err(|e| format!("line {}: {}", e.line, e.what))
 }

@@ -12177,3 +12177,47 @@ block. Notes of the job: `~/scribbler-work/src/netlist3-work/NOTES.md`. Code:
   section describes (needs the general writer); pull-ups, baud rates and heater figures are not
   compared; tables for other firmware families' sections come with their templates (K1 family
   next: `nozzle_mcu`, `leveling_mcu` are already mapped to chips by name).
+
+## Hardware as a netlist, phase 4 (2026-12-05): editing by command, history, undo, boards disabled
+
+Design: `~/scribbler-work/src/hw-netlist-design.md` 9.1 and "Amendments from phase 4". Code:
+`host/core/src/hw/netlist/edit.rs` (+ `edit/tests.rs`), `jsonc.rs` (the general in-place
+writer), `mod.rs` (`read`: boards and chips with `"enabled": false`), `run.rs` (`enable`),
+`host/cli/src/hw.rs`; parts/README.md, "Since phase 4".
+
+- **What a user gets** (a printer on its own hardware.json):
+  - `scribbler hw ID set PART key=value ...`, `plug PART WHERE`, `add NAME = TYPE on WHERE
+    [key=value ...]`, `remove PART`, `rename PART NEW`: the file changed in place - comments,
+    spacing and order stay - and only if it then still reads and the machine can run; otherwise
+    "NOT done" with the file's line. After each change: when it takes effect, how to undo it,
+    and the config check's line (so one sees at once whether printer.cfg still agrees).
+  - `hw ID history`, `undo` (one save back each time), `revert STAMP`, `revert template`.
+  - `hw ID disable|enable BOARD` and `BOARD.CHIP`: a board, or one chip of it, is kept in the
+    file and not built - with its chips and every part on it, which the command lists. The
+    printer's own computer (the host board) is refused with a plain sentence. Enabling a thing
+    again removes the flag: the file is byte for byte what it was.
+  - `hw ID --json`: `status`' `hardware_file` alone (what a hardware page reads).
+- **What disabling a board or a chip does** (the owner's question): everything on it goes with
+  it - on the KE's mainboard its one chip and all its parts. The firmware is not told. SEEN:
+  the pad boots, Klipper logs "mcu 'mcu': Wait for identify_response" every five seconds and
+  then shuts down with "Lost communication with MCU 'mcu'" (Creality's key560), as with the
+  board's cable pulled. With no chip left, the printer's computer runs alone (the description
+  is `{"mcus": [], "controllers": "absent"}`, the path models without emulated controllers
+  use). Enabled again and restarted whole: Klipper ready, G28 homed.
+- **Seen** on "test - netlist3 ke" (as in phase 3; private CLI, fast heating on): a comment
+  written by hand, then `set hotend watts=50` - one value changed, the comment and every other
+  byte kept (diff of one line); `add case_fan = fan/fan on main.mcu.PA8 cfg=fan_generic case`
+  -> a line of its own, the check says UNUSED, `ack`; refusals with their lines (`watts=900`
+  outside 10-150; `remove bed_heater` while its thermistor senses it; `disable host`); `undo`
+  twice; `history`; the board disabled and enabled as above; the guest's printer.cfg hash the
+  same throughout. **Unit-tested only**: `rename`, `revert STAMP|template`, one chip of a board
+  disabled, `plug` with signal=pin pairs.
+- **For the window's Hardware page**: every action of the mock-up now has a command -
+  editable fields: `hw ID set PART key=value` (the fields and what they may be:
+  `hardware_file.parts[].params`); "Disable, but keep it here": `disable` / `enable` (parts,
+  boards, chips; `hardware_file.off` lists what went with a board or chip, `boards[id].host`
+  marks the one that cannot be); run mode: `run`; move: `plug`; add / remove; undo. All return
+  plain lines to show; a refusal is exit 1 with the sentence.
+- **Not done**: `replace` and `board` (swap a board), `export-config` on a format 3 file
+  (phase 7); `hw ID edit` (open an editor); setting mechanics by command (joints, bodies:
+  by hand, or through `fix`).

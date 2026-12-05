@@ -402,6 +402,15 @@ fn chip_named(m: &Machine, name: &str) -> Option<usize> {
     m.chips.iter().position(|c| c.id == name).or_else(|| m.chips.iter().position(|c| c.id == short))
 }
 
+/// Is a configuration's chip name one of these chips' ("nozzle_mcu" for "nozzle")?
+fn chip_in(chips: &[String], name: &str) -> bool {
+    let short = match name {
+        "leveling_mcu" | "bed_mcu" => "bed",
+        n => n.strip_suffix("_mcu").unwrap_or(n),
+    };
+    chips.iter().any(|c| c == name || c == short)
+}
+
 /// One part on one line, as `hw ID` shows it and as `hw ID add` will take it.
 pub fn part_form(p: &Part) -> String {
     let on = match &p.raw["on"] {
@@ -780,6 +789,13 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
                            format!("the hardware file has chip {} on {has} (its board's line to the host board, \"nets\"): Klipper will not reach it on {}", m.chips[i].id, val.text.trim()), None);
                 }
             }
+            (None, Some(val)) if m.off.iter().any(|o| chip_in(&o.chips, name)) => {
+                let o = m.off.iter().find(|o| chip_in(&o.chips, name)).unwrap();
+                let line = doc.line(&o.path).map(|l| format!(", {}:{l}", crate::hw::FILE)).unwrap_or_default();
+                c.find(Class::Disabled, format!("{section}.serial={}", val.text.trim()), format!("[{section}] serial {}", val.text.trim()), Some(val),
+                       format!("needs chip {name}, and {} is disabled in the hardware file (\"enabled\": false{line}) with the {} part(s) on it: Klipper will wait for the chip and stop", o.name(), o.parts.len()), None)
+                    .fix = Some(Fix { say: format!("enables {} again", o.name()), edits: vec![(o.path.clone(), json!(true))] });
+            }
             (None, Some(val)) if !is_host(cfg, section) => {
                 let chips: Vec<String> = m.chips.iter().map(|c| format!("{} on {}", c.id, c.serial.as_deref().unwrap_or("?"))).collect();
                 c.find(Class::NoStart, format!("{section}.serial={}", val.text.trim()), format!("[{section}] serial {}", val.text.trim()), Some(val),
@@ -957,6 +973,10 @@ pub fn unack(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<Stri
     }
     if out.is_empty() {
         anyhow::bail!("the hardware file's \"ack\" list has no \"{word}\"");
+    }
+    // (an empty list is no list: the file is what it was before the first ack)
+    if jsonc::parse(&text).is_ok_and(|d| d.value["ack"].as_array().is_some_and(Vec::is_empty)) {
+        text = jsonc::remove_member(&text, "ack").map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
     }
     super::read_text(&text, &super::defs_of(&m.dir))?;
     super::run::save(&m.dir, &text)?;

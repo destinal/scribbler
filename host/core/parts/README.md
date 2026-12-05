@@ -278,3 +278,26 @@ and in `status` (`hardware_file.config_check`).
   and WRONG findings that are not acknowledged refuse the start; a disabled part never does.
 - A driver's microsteps are the one value taken from printer.cfg (`set_by: firmware`) and are
   not judged.
+
+### Since phase 4: editing by command, the history, boards and chips disabled
+
+- **In place, always** (`src/hw/netlist/jsonc.rs`): `set` (one value), `append` / `remove_item`
+  (a list), `add_member` (a new member on a line of its own where its object's members have
+  theirs), `remove_member` (with its comma and its line), `rename_member`. Comments, spacing and
+  order of a hand-written file stay; a comment that ends a line stays with what it was written
+  beside.
+- **Commands** (`src/hw/netlist/edit.rs`): `hw ID set PART key=value ...` (a parameter of the
+  type goes under `"set"`; `on`, `drives`, `senses`, `cfg`, `note`, `at=JOINT:POS` are the
+  part's own; `key=` takes a key out), `plug PART WHERE`, `add NAME = TYPE on WHERE
+  [key=value ...]` (the one-line form), `remove PART`, `rename PART NEW` (references follow;
+  `"cfg"` keeps Klipper's section). Nothing is written unless the file then reads and today's
+  runtime can run the machine; the refusal names the line.
+- **History** (`hw-history/`, the newest 20 saves; a hand edit is noticed at a start and by
+  `history`): `hw ID history`, `undo` (one save back each time; what was undone goes to
+  `hw-history/undone/`), `revert STAMP`, `revert template` (the chips' run modes stay).
+- **`"enabled": false` on a board or on a chip** (`boards.main.enabled`,
+  `boards.main.chips.mcu.enabled`; `hw ID disable|enable BOARD` or `BOARD.CHIP`): read with the
+  rest, then taken out of the machine with every part that has a line on it - as if unplugged.
+  The host board cannot be (an error with its line). With every chip disabled the printer's
+  own computer runs alone (`"controllers": "absent"`) and Klipper says it cannot reach its chip.
+  Enabling again takes the flag out, so the file is what it was.
