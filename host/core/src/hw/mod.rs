@@ -19,8 +19,9 @@
 //!
 //! After phase 1 (2026-12-04): the machine file drives the printer - `edit` adds, takes out and
 //! changes parts (`scribbler hw ID add|remove|set`), `klipper` says them in printer.cfg (everything
-//! understood updated, the rest listed), `config` asks, backs up and writes it through adb or into
-//! the switched-off printer's storage (design 2.5).
+//! understood, the rest listed), `config` exports those lines to this computer for the user to
+//! apply (`hw ID export-config`). Nothing writes the printer's configuration (the owner's rule of
+//! 2026-12-04; ~/scribbler-work/src/hw-model-design.md, decision 1).
 //!
 //! The simulator's tables (BoardDesc, World in printer_boards.c) are not changed here: each part
 //! keeps, under "sim", the fields the simulator reads today - with pins written as "chip:PIN"
@@ -118,7 +119,7 @@ pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>) -> 
         let mut keys: Vec<&str> = made.as_object().into_iter().flatten().filter(|(k, v)| d.get(k.as_str()) != Some(*v)).map(|(k, _)| k.as_str()).collect();
         keys.extend(d.as_object().into_iter().flatten().filter(|(k, _)| made.get(k.as_str()).is_none()).map(|(k, _)| k.as_str()));
         eprintln!("note: printer.json is made from the machine file (hardware.json), which differs from what printer.cfg says now ({}): the machine file is what counts \
-                   (`scribbler hw ID config` shows what printer.cfg would need)", keys.join(", "));
+                   (`scribbler hw ID export-config` gives the lines printer.cfg would need)", keys.join(", "));
     }
     let notes = hw["notes"].as_array().into_iter().flatten().filter_map(|g| g.as_str().map(str::to_string)).collect();
     Ok((made, notes))

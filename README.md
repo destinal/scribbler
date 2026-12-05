@@ -151,12 +151,16 @@ where it is installed. `gui/build/scribbler-gui --selftest out.png [printer [tab
 `run` is what a started printer is, in a process of its own, so printers go on running when
 the window is closed.
 
-- **A printer is the firmware's printer until parts are fitted.** A mod is what it is on a
-  real machine: a part on a free pin, and lines in the printer's `printer.cfg` (between two
-  marker comments, removable). There now: a NeoPixel strip (its colours are decoded from the
-  pin's signal and shown), a second runout switch, an extra thermistor. Listed with the
-  reason they are not there yet: CR-Touch on a printer not built for one, switch probes,
-  Cartographer/Beacon, a USB camera.
+- **A printer is the firmware's printer until parts are fitted.** A fitted part is what it is
+  on a real machine: a part on a free pin, and lines in the printer's `printer.cfg`. scribbler
+  does the first (the part is on the simulated board from the next start); the lines are yours
+  to add: `scribbler hw ID export-config [--out FILE] [--diff]` (the Hardware tab's "Export the
+  config lines…") gives them, on this computer, to paste or to apply with `patch`. scribbler
+  never writes the printer's configuration or Klipper's files, so until you add the lines the
+  firmware does not know the part (status and the window say so). There now: a NeoPixel strip
+  (its colours are decoded from the pin's signal and shown), a second runout switch, an extra
+  thermistor. Listed with the reason they are not there yet: CR-Touch on a printer not built
+  for one, switch probes, Cartographer/Beacon, a USB camera.
 - **Things one can do to a running printer** (the window's "At the printer" menu and panel):
   take the filament out, hold a fan, unplug a thermistor, break a heater, tilt or bow the
   bed. The firmware answers as it would: with the nozzle's thermistor unplugged the KE shows
@@ -984,7 +988,7 @@ Seen in runs through the launcher (2026-11-30):
   (no mkfs.ubifs): what the printer last wrote is read from the journal, as the printer's
   kernel would at its next start. `create ... adb=ADBD` puts the adb service into its overlay,
   as on the eMMC printers (`adb_via=stick`: on a USB stick the firmware runs a script from,
-  the way K3s made before 2026-12-01 have it); mods go into its printer.cfg in UDISK.
+  the way K3s made before 2026-12-01 have it). Its printer.cfg in UDISK is read, never written.
 - The interface (a different program from the K2's) appears about two minutes after
   power-on; touch works.
 - Wi-Fi: the Realtek RTL8189FS, a chip whose driver does the 802.11 conversation itself, so

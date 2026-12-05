@@ -38,6 +38,18 @@ const MORE_PORTS_FROM: u64 = 8701;
 /// The stock configuration and its mods, which the machine is described from with setting
 /// hardware=stock (`Machine::hardware_config`).
 pub const HARDWARE_CFG: &str = "cfg-hw";
+/// In cfg-now, where fitted parts' lines were added to the description's copy of printer.cfg:
+/// printer.cfg as the printer itself has it (not a .cfg: nothing that reads the folder's
+/// configuration files takes it).
+pub const AS_ON_PRINTER: &str = "printer.cfg.as-on-printer";
+/// In cfg-now: the names of the files in the printer's configuration folder at the last start.
+pub const NAMES: &str = "names.txt";
+
+/// The one line said where fitted parts are not in the printer's own configuration.
+pub fn fitted_notice(id: &str, parts: &[String]) -> String {
+    format!("Fitted on the simulated printer, not in the printer's printer.cfg: {}. The firmware's configuration does not mention {} until you add the exported lines yourself (scribbler hw {id} export-config); scribbler does not write the printer's configuration.",
+            parts.join(", "), if parts.len() == 1 { "it" } else { "them" })
+}
 
 pub fn models() -> Value {
     serde_json::from_str(include_str!("models.json")).expect("models.json")
@@ -401,53 +413,42 @@ impl Machine {
         (files, own)
     }
 
-    pub(crate) fn write_config(&self, name: &str, text: &str) -> Result<()> {
-        if let Some((volume, dir)) = self.config_volume() {
-            // a UBIFS volume (NAND): written anew, with what its journal holds
-            return crate::nand::write_files(&self.image(), &volume, &[(format!("{dir}/{name}"), text.as_bytes().to_vec(), 0o644)]);
-        }
+    /// The names of everything in the printer's configuration folder as its storage has it now
+    /// (read only; for a printer that is off): to report files left there by earlier versions
+    /// of this program (`hw::config::leftovers`). Empty where the folder cannot be read.
+    pub fn config_names(&self) -> Vec<String> {
         let image = self.data_image();
-        let fs = self.data_fs(&image).ok_or_else(|| anyhow!("the printer's storage has no data partition"))?;
-        self.may_write(&fs)?;
-        let tmp = self.dir.join("cfg-write.tmp");
-        std::fs::write(&tmp, text)?;
-        let r = fs.write(&format!("{}/printer_data/config/{name}", self.data_dir()), &tmp);
-        let _ = std::fs::remove_file(tmp);
-        r
+        let (store, dir): (Option<Box<dyn disk::Files>>, String) = match self.config_volume() {
+            Some((volume, dir)) => (crate::nand::UbifsVolume::open(&self.image(), &volume).map(|v| Box::new(v) as Box<dyn disk::Files>), dir),
+            None => (self.data_fs(&image).map(|f| Box::new(f) as Box<dyn disk::Files + '_>), format!("{}/printer_data/config", self.data_dir())),
+        };
+        store.map(|fs| fs.list(&dir).into_iter().filter(|e| !e.dir).map(|e| e.name).collect()).unwrap_or_default()
     }
 
-    /// Klipper modules a mod needs and the firmware lacks, into the printer's overlay over its system.
-    fn add_klippy_files(&self, files: &[(&str, &str)]) -> Result<()> {
-        if let Some(volume) = self.board().ok().and_then(|b| b.overlay_volume().map(str::to_string)) {
-            // the overlay is a UBIFS volume (NAND)
-            let dir = "/upper/usr/share/klipper/klippy/extras";
-            let Some(fs) = crate::nand::UbifsVolume::open(&self.image(), &volume) else { return Ok(()) };
-            let there: Vec<String> = disk::Files::list(&fs, dir).into_iter().map(|e| e.name).collect();
-            let mut new = Vec::new();
-            for (name, url) in files.iter().filter(|(n, _)| !there.iter().any(|t| t == n)) {
-                let src = firmware::fetched(name, url).with_context(|| format!("Klipper's {name} is needed for this mod"))?;
-                new.push((format!("{dir}/{name}"), std::fs::read(&src)?, 0o644));
-            }
-            return if new.is_empty() { Ok(()) } else { crate::nand::write_files(&self.image(), &volume, &new) };
+    /// The printer's configuration as the last start read it off the printer (`prepare` keeps it
+    /// in cfg-now): the files, printer.cfg as the printer has it - without the lines of fitted
+    /// parts that `prepare` adds on this computer only for the simulated machine's description.
+    pub fn config_last_seen(&self) -> IndexMap<String, String> {
+        let now = self.dir.join("cfg-now");
+        let mut files: IndexMap<String, String> = cfg::matching(&now, "*.cfg").into_iter()
+            .map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read_to_string(&p).unwrap_or_default())).collect();
+        if let Ok(t) = std::fs::read_to_string(now.join(AS_ON_PRINTER)) {
+            files.insert("printer.cfg".into(), t);
         }
-        let image = self.image();
-        let overlay = self.board().map(|b| b.overlay_partition().to_string()).unwrap_or_else(|_| "rootfs_data".into());
-        let Some(fs) = disk::Fs::open(&image, &overlay) else { return Ok(()) };
-        let dir = "/upper/usr/share/klipper/klippy/extras";
-        if !files.is_empty() {
-            // (what is there is read from the file system as the printer left it)
-            self.may_write(&fs)?;
+        files
+    }
+
+    /// Fitted parts (machine.json's "mods") whose lines the printer's printer.cfg, as last seen
+    /// at a start, does not have: they are on the simulated printer only, until the user adds the
+    /// exported lines (`hw ID export-config`). Nothing of this program writes them.
+    pub fn fitted_not_in_config(&self) -> Vec<String> {
+        let want = self.meta["mods"].as_object().cloned().unwrap_or_default();
+        if want.is_empty() {
+            return Vec::new();
         }
-        let there: Vec<String> = fs.list(dir).into_iter().map(|e| e.name).collect();
-        for (name, url) in files {
-            if there.iter().any(|n| n == name) {
-                continue;
-            }
-            let src = firmware::fetched(name, url).with_context(|| format!("Klipper's {name} is needed for this mod"))?;
-            fs.mkdirs(dir)?;
-            fs.write(&format!("{dir}/{name}"), &src)?;
-        }
-        Ok(())
+        let text = self.config_last_seen().get("printer.cfg").cloned().unwrap_or_default();
+        want.iter().filter(|(id, values)| mods::by_id(id).filter(|m| m.available()).is_some_and(|m| text.is_empty() || m.apply(&text, values) != text))
+            .map(|(id, _)| id.clone()).collect()
     }
 
     /// For mods: each chip with the pins its firmware keeps for itself and what its firmware can do.
@@ -592,8 +593,8 @@ impl Machine {
         Ok(Some(dir.join("printer.cfg")))
     }
 
-    /// Before a start: the configuration with its mods, into the printer if it changed; the
-    /// description. Returns something the user should know, if anything.
+    /// Before a start: the configuration as the printer has it (read, never written), with the
+    /// lines of fitted parts added on this computer only; the description made from it. Returns something the user should know, if anything.
     pub fn prepare(&self) -> Result<Option<String>> {
         // a Creator 5 made with adb: its early hook's adb line put back where OpenCreator's
         // installer or an update of it wrote its own driver.sh (only while it is off: before it boots)
@@ -631,35 +632,33 @@ impl Machine {
                 let _ = fs.settle();
             }
         }
-        let (mut files, own) = self.read_config();
+        let (mut files, _) = self.read_config();
         let text = files.get("printer.cfg").cloned().unwrap_or_default();
         if text.is_empty() {
             bail!("this printer has no printer.cfg");
         }
+        // Fitted parts (machine.json's "mods"): their lines go into the copy of printer.cfg the
+        // simulated machine is described from, on this computer only. Nothing is written into
+        // the printer: its printer.cfg and its Klipper stay as they are (the user adds the
+        // exported lines themselves: `hw ID export-config`). Lines an earlier version of this
+        // program wrote there are left alone too (reported by `hw ID`).
         let want = self.meta["mods"].as_object().cloned().unwrap_or_default();
         let mut new = text.clone();
-        for id in mods::installed(&text) {
-            if !want.contains_key(&id) {
-                new = mods::strip(&new, &id);
-            }
-        }
+        let mut missing = Vec::new();
         for (id, values) in &want {
             if let Some(m) = mods::by_id(id).filter(|m| m.available()) {
-                new = m.apply(&new, values);
-                if own {
-                    self.add_klippy_files(m.klippy_files)?;
+                let with = m.apply(&new, values);
+                if with != new {
+                    missing.push(id.clone());
                 }
+                new = with;
             }
         }
         let mut note = None;
-        if new != text {
-            if own {
-                self.write_config("printer.cfg", &new)?;
-            } else {
-                note = Some("This printer has not been started yet, so it has no configuration of its own to put the mods into: start it once, power it off, and start it again.".to_string());
-                new = text;
-            }
+        if !missing.is_empty() {
+            note = Some(fitted_notice(&self.id, &missing));
         }
+        let differs = new != text;
         files.insert("printer.cfg".into(), new);
         let now = self.dir.join("cfg-now");
         let _ = std::fs::remove_dir_all(&now);
@@ -667,6 +666,12 @@ impl Machine {
         for (n, t) in &files {
             std::fs::write(now.join(n), t)?;
         }
+        if differs {
+            // printer.cfg as the printer has it (`config_last_seen`)
+            std::fs::write(now.join(AS_ON_PRINTER), &text)?;
+        }
+        // (the folder's names, for `hw::config::leftovers` while the printer runs)
+        let _ = std::fs::write(now.join(NAMES), self.config_names().join("\n"));
         if self.model()["controllers"] == "absent" {
             // a printer whose controller chips are not emulated yet: its board runs alone, the
             // serial lines to the chips silent, and there is no simulated machine to describe
@@ -947,6 +952,11 @@ impl Machine {
         if let Some(l) = self.desc()["leds"].as_array().filter(|l| !l.is_empty()) {
             s["led_strips"] = json!(l.iter().map(|x| json!({"name": x["name"], "order": x["order"]})).collect::<Vec<_>>());
         }
+        // fitted parts the printer's own printer.cfg does not have (nothing of this program writes them there)
+        let lacks = self.fitted_not_in_config();
+        if !lacks.is_empty() {
+            s["config_note"] = json!(fitted_notice(&self.id, &lacks));
+        }
         // the printer's own web page, by name, where it is a Klipper one (Mainsail on the SV08): at net_port
         if let Some(w) = model["web_ui"].as_str() {
             s["web_ui"] = json!(w);
@@ -1136,10 +1146,14 @@ impl Machine {
             })
             .collect();
         let analogue: Vec<&String> = free.iter().filter(|p| mods::analogue(p)).collect();
-        json!({"mods": list, "free_pins": free, "free_analogue_pins": analogue, "config_own": own, "in_config": mods::installed(&text)})
+        let lacks = self.fitted_not_in_config();
+        let note = if lacks.is_empty() { Value::Null } else { json!(fitted_notice(&self.id, &lacks)) };
+        json!({"mods": list, "free_pins": free, "free_analogue_pins": analogue, "config_own": own, "in_config": mods::installed(&text),
+               "not_in_config": lacks, "note": note})
     }
 
-    /// Fits a part (`values`: its parameters) or takes it off. It is in the configuration from the next start.
+    /// Fits a part (`values`: its parameters) or takes it off: on the simulated printer from the next
+    /// start. The printer's printer.cfg is not written (`hw ID export-config` gives its lines).
     pub fn set_mod(&mut self, id: &str, install: bool, values: Value) -> Result<()> {
         let m = mods::by_id(id).filter(|m| m.available()).ok_or_else(|| anyhow!("no such mod"))?;
         if !self.meta["mods"].is_object() {

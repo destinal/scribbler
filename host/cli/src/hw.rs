@@ -1,13 +1,16 @@
 //! `scribbler hw ID ...`: a printer's machine file (printers from parts) - shown, checked, and
-//! changed; and its printer.cfg made to follow it (asked, backed up, through adb or offline).
+//! changed; and the lines its printer.cfg would need, exported to this computer for the user to
+//! apply (nothing here writes the printer's configuration).
 
 use anyhow::{bail, Result};
 use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
-use std::io::{BufRead, IsTerminal, Write};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|config [apply]|backups|restore-config [BACKUP]] [--config yes|no]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups]";
+
+const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
+                        `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
 
 fn show(v: &Value) {
     println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
@@ -18,80 +21,71 @@ fn words(args: &[String]) -> serde_json::Map<String, Value> {
     args.iter().filter_map(|a| a.split_once('=')).map(|(k, v)| (k.to_string(), json!(v))).collect()
 }
 
-/// What updating printer.cfg would do, in lines.
-fn say_plan(p: &Value) {
+/// What printer.cfg would need, in words (the export's summary).
+fn say_export(m: &Machine, p: &Value) {
+    if let Some(w) = p["why_not"].as_str() {
+        println!("printer.cfg could not be read to say what it would need: {w}");
+        return;
+    }
     let changes: Vec<&str> = p["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if changes.is_empty() {
-        println!("printer.cfg: says what the machine file says already");
+        println!("printer.cfg: says what the hardware says already");
     } else {
-        println!("printer.cfg would change:");
+        println!("printer.cfg does not say this yet (scribbler does not write it):");
         for c in &changes {
             println!("  {c}");
         }
-        for (file, lines) in p["difference"].as_object().into_iter().flatten() {
-            println!("  {file}:");
-            for l in lines.as_array().into_iter().flatten().filter_map(Value::as_str) {
-                println!("    {l}");
-            }
-        }
+        println!("the lines to apply yourself: scribbler hw {} export-config [--out FILE] [--diff]", m.id);
     }
     let left: Vec<&str> = p["left"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if !left.is_empty() {
-        println!("left as they are ({}): {}", left.len(), left.join("; "));
-    }
-    if let Some(w) = p["why_not"].as_str() {
-        println!("it cannot be written now: {w}");
+        println!("nothing exported for ({}): {}", left.len(), left.join("; "));
     }
 }
 
-/// Asks (on a terminal) or takes --config yes|no; then writes or says how to.
-fn maybe_apply(m: &Machine, p: &Value, answer: Option<&str>) -> Result<()> {
-    if p["changes"].as_array().is_none_or(Vec::is_empty) || !p["why_not"].is_null() {
-        return Ok(());
-    }
-    let yes = match answer {
-        Some("yes") => true,
-        Some("no") => false,
-        Some(other) => bail!("--config {other}: yes or no"),
-        None if std::io::stdin().is_terminal() => {
-            print!("Update printer.cfg {} (the old one is backed up beside it)? [y/N] ",
-                   if p["via"] == "adb" { "in the running printer, through adb" } else { "in the printer's storage" });
-            std::io::stdout().flush()?;
-            let mut line = String::new();
-            std::io::stdin().lock().read_line(&mut line)?;
-            matches!(line.trim(), "y" | "Y" | "yes")
+/// `hw ID export-config [--out FILE] [--diff]`: the lines (or a unified diff against the
+/// configuration as it is) to a file on this computer, or to the screen.
+fn export_config(m: &Machine, args: &[String]) -> Result<()> {
+    let mut out = None;
+    let mut diff = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--diff" => diff = true,
+            "--out" => {
+                i += 1;
+                out = Some(args.get(i).cloned().ok_or_else(|| anyhow::anyhow!("--out FILE"))?);
+            }
+            other => bail!("hw ID export-config [--out FILE] [--diff]: not \"{other}\""),
         }
-        None => false,
-    };
-    if !yes {
-        println!("printer.cfg not changed (`scribbler hw {} config apply` writes it)", m.id);
-        return Ok(());
+        i += 1;
     }
-    let plan = hw::config::plan(m, &hw::of_printer(m)?.0)?;
-    let r = hw::config::apply(m, &plan)?;
-    say_applied(&r);
+    let e = hw::config::export(m)?;
+    let title = hw::config::printer_title(m);
+    let text = if diff { e.diff(&title) } else { e.lines(&title) };
+    match out {
+        Some(file) => {
+            std::fs::write(&file, &text).map_err(|err| anyhow::anyhow!("{file}: {err}"))?;
+            eprintln!("{}: {} ({} change(s) in {}; configuration {})", file, if diff { "a unified diff" } else { "the lines" }, e.changes.len(),
+                      if e.is_empty() { "no file".to_string() } else { e.after.keys().cloned().collect::<Vec<_>>().join(", ") }, e.source);
+            eprintln!("written on this computer only: nothing was changed on the printer");
+        }
+        None => print!("{text}"),
+    }
     Ok(())
 }
 
-fn say_applied(r: &Value) {
-    let written: Vec<&str> = r["written"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if !written.is_empty() {
-        println!("written: {} ({}); backups beside them: {}", written.join(", "), r["via"].as_str().unwrap_or(""),
-                 r["backups"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "));
-        println!("a copy kept in {}", r["kept_in"].as_str().unwrap_or(""));
-    }
-    if let Some(n) = r["note"].as_str() {
-        println!("{n}");
-    }
-}
-
 pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
-    // --config yes|no: the answer to "update printer.cfg?", asked on a terminal otherwise
+    // (--config yes|no was the answer to "update printer.cfg?" until 2026-12-04)
     let mut args: Vec<String> = args.to_vec();
-    let mut answer = None;
     if let Some(i) = args.iter().position(|a| a == "--config") {
-        answer = args.get(i + 1).cloned();
+        if args.get(i + 1).map(String::as_str) != Some("no") {
+            bail!("--config: {NO_WRITE}");
+        }
         args.drain(i..(i + 2).min(args.len()));
+    }
+    if args.first().map(String::as_str) == Some("export-config") {
+        return export_config(m, &args[1..]);
     }
     let (file, own) = hw::of_printer(m)?;
     match args.first().map(String::as_str) {
@@ -101,6 +95,9 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             }
             for l in hw::show::tree(&file) {
                 println!("{l}");
+            }
+            for n in hw::config::notices(m) {
+                println!("note: {n}");
             }
         }
         Some("check") => {
@@ -167,34 +164,25 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             for i in r["issues"].as_array().into_iter().flatten() {
                 println!("{}: {}: {}", i["level"].as_str().unwrap_or(""), i["at"].as_str().unwrap_or(""), i["what"].as_str().unwrap_or(""));
             }
-            say_plan(&r["printer_cfg"]);
-            maybe_apply(m, &r["printer_cfg"], answer.as_deref())?;
+            say_export(m, &r["printer_cfg"]);
         }
         Some("config") => {
-            let plan = hw::config::plan(m, &file)?;
-            let p = plan.json();
-            say_plan(&p);
-            if args.get(1).map(String::as_str) == Some("apply") {
-                if let hw::config::Via::No(why) = &plan.via {
-                    bail!("{why}");
-                }
-                say_applied(&hw::config::apply(m, &plan)?);
-            } else {
-                maybe_apply(m, &p, answer.as_deref())?;
+            if args.get(1).is_some() {
+                bail!("{NO_WRITE}");
             }
+            let e = hw::config::export(m)?;
+            say_export(m, &e.json(&hw::config::printer_title(m)));
         }
         Some("backups") => {
+            // the files as they were before each write of an earlier version, kept on this computer
             for b in hw::config::backups(m) {
-                println!("{}  {}  ({})", b["backup"].as_str().unwrap_or(""),
+                println!("{}  {}  ({})  {}", b["backup"].as_str().unwrap_or(""),
                          b["files"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
-                         b["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; "));
+                         b["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; "),
+                         b["folder"].as_str().unwrap_or(""));
             }
         }
-        Some("restore-config") => {
-            let r = hw::config::restore(m, args.get(1).map(String::as_str))?;
-            println!("backup {}", r["restored"].as_str().unwrap_or(""));
-            say_applied(&r);
-        }
+        Some("restore-config") => bail!("restore-config is gone: {NO_WRITE}. The files as they were before earlier versions wrote them are on this computer (`scribbler hw ID backups` names the folders): put them back yourself"),
         Some(other) => bail!("{USAGE}: not \"{other}\""),
     }
     Ok(())

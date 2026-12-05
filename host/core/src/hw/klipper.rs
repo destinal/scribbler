@@ -1,6 +1,7 @@
-//! Klipper's printer.cfg from the machine file (design 2.5): what the parts say, as printer.cfg's
-//! sections and keys, and a printer's configuration files updated to say it - everything
-//! understood, nothing else touched, what was left listed.
+//! Klipper's printer.cfg from the machine file: what the parts say, as printer.cfg's sections
+//! and keys, and the text of a printer's configuration files as they would be to say it -
+//! everything understood, nothing else touched, what was left listed. Text only: it is exported
+//! for the user to apply (config.rs `export`); nothing of this program writes a printer's files.
 //!
 //! - Parts added with `hw add` carry their section (`"klipper": {"section": ..., keys}`): the
 //!   whole section is written, into a block of its own at the end of printer.cfg (ahead of
@@ -19,7 +20,7 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 /// The block of printer.cfg that holds the sections of added parts.
-pub const BEGIN: &str = "# >>> scribbler hardware (hardware.json; `scribbler hw ID config` writes it)";
+pub const BEGIN: &str = "# >>> scribbler hardware (parts added in hardware.json; lines from `scribbler hw ID export-config`)";
 pub const END: &str = "# <<< scribbler hardware";
 /// A line of a section commented out because its part was taken out.
 pub const OFF_TAG: &str = "#scribbler:hw:";

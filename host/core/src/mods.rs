@@ -1,13 +1,15 @@
-//! Hardware mods: what a person adds to a stock printer.
+//! Fitted parts ("mods" in machine.json): what a person adds to a stock printer. To be folded
+//! into kits and ordinary parts of the machine file (hw-model-design.md, decision 14).
 //!
-//! A printer is its firmware's printer as long as nothing is installed here. A mod is two things
-//! at once, as on a real machine: a part wired to a free pin, and the lines in printer.cfg that
-//! tell Klipper about it. The simulator builds its printer from printer.cfg (`cfg::describe`),
-//! so the part appears on the simulated board because the configuration names it.
+//! A fitted part is two things at once, as on a real machine: a part wired to a free pin, and the
+//! lines in printer.cfg that tell Klipper about it. This program does the first only: at a start
+//! the part's lines go into the copy of printer.cfg that the simulated machine is described from
+//! (`Machine::prepare`, on this computer), so the part is on the simulated board. The second is
+//! the user's: `scribbler hw ID export-config` gives the lines, and the printer's own printer.cfg
+//! does not mention the part until they add them. Nothing here is written into the printer.
 //!
-//! Each mod's lines go into printer.cfg between two marker comments, ahead of Klipper's
-//! SAVE_CONFIG block, and can be taken out again; lines of the stock configuration that a mod
-//! replaces are kept as comments with the mod's name and come back when it is removed.
+//! Each part's lines stand between two marker comments, ahead of Klipper's SAVE_CONFIG block;
+//! lines of the stock configuration that a part replaces are kept as comments with its name.
 
 use regex::Regex;
 use serde_json::{json, Value};
@@ -144,7 +146,28 @@ impl Mod {
         self.why_not.is_empty()
     }
 
+    /// Does this text carry the part's lines, as they would be for these values?
+    pub fn carried(&self, text: &str, values: &Value) -> bool {
+        let body = (self.config)(values);
+        let (mut inside, mut found, mut lines) = (false, false, Vec::new());
+        for line in text.split('\n') {
+            if begins(line, self.id) {
+                inside = true;
+                found = true;
+            } else if ends(line, self.id) {
+                inside = false;
+            } else if inside {
+                lines.push(line);
+            }
+        }
+        found && lines.join("\n") == body.trim_matches('\n')
+    }
+
+    /// The text with the part's lines (as it is where it carries them already).
     pub fn apply(&self, text: &str, values: &Value) -> String {
+        if self.carried(text, values) {
+            return text.to_string();
+        }
         add_block(&strip(text, self.id), self.id, &(self.config)(values))
     }
 }
@@ -196,7 +219,7 @@ pub static MODS: &[Mod] = &[
         id: "neopixel",
         name: "NeoPixel light strip",
         group: "Lights",
-        summary: "A strip of WS2812 lights on a free pin, as people fit for case or nozzle lighting. Creality's Klipper has the neopixel module but not the \"led\" module it needs, so that is added to the printer as well (from Klipper 0.11), as one has to on a real one.",
+        summary: "A strip of WS2812 lights on a free pin, as people fit for case or nozzle lighting. Creality's Klipper has the neopixel module but not the \"led\" module it needs: as on a real one, that file (Klipper 0.11's led.py) has to be put on the printer by you, with the exported lines.",
         needs: &["neopixel_update"],
         why_not: "",
         simulated: "The strip is decoded from the pin's signal and shown with its colours.",

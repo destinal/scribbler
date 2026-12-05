@@ -2542,8 +2542,9 @@ private:
         }
         modTree->expandAll();
         modTree->setCurrentItem(sel);
-        modNote->setText(runningNow ? tr("The printer is running: what is fitted or taken off now is there after the next start.")
-                         : !r["config_own"].toBool() && !status["mods"].toObject().isEmpty() ? tr("This printer has not been started yet, so it has no configuration of its own to put mods into: they take effect from its second start.") : QString());
+        // (the printer's printer.cfg is never written: fitted parts it does not have are said, with where their lines come from)
+        modNote->setText(QStringList{runningNow ? tr("The printer is running: what is fitted or taken off now is on the simulated printer after the next start.") : QString(),
+                                     r["note"].toString()}.filter(QRegularExpression(QStringLiteral("."))).join("\n"));
         showMod();
     }
 

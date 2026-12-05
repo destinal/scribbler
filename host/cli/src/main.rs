@@ -84,7 +84,8 @@ const USAGE: &str = "usage: scribbler <command>
                                      =jam, =clog (blocked beyond the unit), =ok; nano=off (its cable pulled), =on; a K3's spool tags: tag_a=off (not
                                      read), =on, tag_a=pla/FF0000/80 (another spool), tags=off (the readers' cable pulled), =on
   mods ID                            the parts that can be fitted, and the free pins
-  mod ID MOD [key=value ...]         fit a part;  unmod ID MOD  takes it off
+  mod ID MOD [key=value ...]         fit a part;  unmod ID MOD  takes it off (on the simulated printer, from the next start;
+                                     its printer.cfg lines: hw ID export-config - the printer's configuration is not written)
   set ID key=value ...               settings: name, network (none|wifi|ethernet|both; both: Ethernet and Wi-Fi at once, on
                                      the K1 Max - two networks of the emulator's, 10.0.2.0/24 and 10.0.3.0/24; the
                                      printer's ports here follow the one in use, status's net_via), rotate, lag_slow (time slows by itself up to
@@ -388,20 +389,22 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      shows one made from its printer.json (not saved). At a start printer.json is made
                                      from the machine file instead of printer.cfg with SCRIBBLER_MACHINE_FILE=1 or
                                      `set ID machine_file=on` (otherwise as before)
-  hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ... [--config yes|no]
+  hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ...
                                      change the hardware: add a part (templates: temperature_sensor, heater_generic,
                                      fan_generic; pins as printer.cfg writes them, e.g. `hw ID add heater_generic
                                      name=dryer heater_pin=nozzle_mcu:PB9 sensor_pin=nozzle_mcu:PC0`), take one out, change
                                      a pin or figure. The printer then follows its machine file (machine_file=on); the
-                                     simulated hardware changes at its next start. Then printer.cfg: what it would change
-                                     is shown and asked (--config yes|no answers): everything this program understands is
-                                     updated - sections of added parts in a block of their own, pins of the stock parts in
-                                     place, sections of parts taken out commented out - and the rest listed as left. The old
-                                     files are backed up beside them (printer.cfg.hw-STAMP) and in the printer's folder
-                                     (hw-backups/). Written through adb while the printer is on, into its storage while off
-  hw ID config [apply] | backups | restore-config [BACKUP]
-                                     printer.cfg against the machine file: what would change (apply: write it); the
-                                     backups made; put the newest (or that) backup back
+                                     simulated hardware changes at its next start. The printer's printer.cfg is NOT
+                                     written: what it does not say yet is listed, and export-config gives the lines
+  hw ID export-config [--out FILE] [--diff]
+                                     the lines the printer's printer.cfg would need to say what the hardware says -
+                                     sections of added parts, pins of stock parts that moved, sections of parts taken
+                                     out, the lines of fitted parts (mod) - to FILE on this computer or the screen, for
+                                     you to apply (the Files page, Mainsail/Fluidd, adb push); --diff: as a unified
+                                     diff against the configuration as it is (`patch -p1` in its folder). Read only:
+                                     scribbler never writes the printer's configuration or Klipper's files. `hw ID`
+                                     notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
+                                     files); `hw ID backups`: the files as they were, kept on this computer
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file

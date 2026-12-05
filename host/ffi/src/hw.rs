@@ -1,5 +1,5 @@
 //! The window's Hardware page: a printer's machine file (printers from parts), its changes, and
-//! printer.cfg made to follow it (scribbler_core::hw::config).
+//! the lines its printer.cfg would need, exported (scribbler_core::hw::config; read only).
 
 use super::{guarded, text};
 use scribbler_core::hw;

@@ -45,8 +45,8 @@ public:
         addB->setToolTip(tr("A thermistor, a further heater or a fan on free pins: wired in the simulated printer from its next start"));
         removeB = new QPushButton(themed("list-remove", QStyle::SP_DialogCloseButton), tr("Take out"));
         removeB->setToolTip(tr("Take the chosen part out of the printer"));
-        cfgB = new QPushButton(tr("printer.cfg…"));
-        cfgB->setToolTip(tr("What printer.cfg says against the hardware: update it, or put a backup back"));
+        cfgB = new QPushButton(tr("Export the config lines…"));
+        cfgB->setToolTip(tr("The lines the printer's printer.cfg would need to say what this hardware says: saved to a file on this computer or copied, for you to apply. The printer's configuration is never written from here."));
         row->addWidget(addB);
         row->addWidget(removeB);
         row->addStretch(1);
@@ -138,6 +138,9 @@ private:
                                           : tr("The simulated printer is still built from printer.cfg; a change here switches it to the machine file."));
         if (running)
             t += " " + tr("It is running: a change is in the simulated printer from its next start.");
+        // fitted parts printer.cfg does not have; what earlier versions wrote into it
+        for (const auto &n : r["notices"].toArray())
+            t += "\n" + n.toString();
         lead->setText(t);
         const QJsonObject f = r["file"].toObject();
         const QJsonArray parts = f["parts"].toArray();
@@ -394,137 +397,80 @@ private:
                 t << n.toString();
             said->setText(t.join("\n"));
             load(id);
-            ask(r["printer_cfg"].toObject(), t.join("\n"), false);
+            exportDialog(r["printer_cfg"].toObject(), t.join("\n"));
         });
     }
 
-    // The design's question: printer.cfg updated to say what the hardware says?
-    void ask(const QJsonObject &plan, const QString &did, bool offerBackups)
+    // The lines printer.cfg would need (nothing is written to the printer): shown, to save to a
+    // file on this computer or to copy. `did`: what was just changed, if this follows a change.
+    void exportDialog(const QJsonObject &e, const QString &did)
     {
-        QDialog d(this);
-        d.setWindowTitle(tr("printer.cfg"));
-        auto *l = new QVBoxLayout(&d);
         QStringList changes;
-        for (const auto &c : plan["changes"].toArray())
+        for (const auto &c : e["changes"].toArray())
             changes << c.toString();
-        d.resize(720, changes.isEmpty() ? 160 : 520);
+        const bool unread = e["why_not"].isString();
+        if (!did.isEmpty() && changes.isEmpty() && !unread)
+            return; // (a change printer.cfg need not follow: said in the page's line)
+        QDialog d(this);
+        d.setWindowTitle(tr("Export the config lines"));
+        auto *l = new QVBoxLayout(&d);
+        d.resize(760, changes.isEmpty() ? 200 : 560);
         QString head = did.isEmpty() ? QString() : did.toHtmlEscaped().replace("\n", "<br>") + "<br><br>";
-        const bool can = plan["why_not"].isNull() || plan["why_not"].isUndefined();
-        if (changes.isEmpty())
-            head += tr("printer.cfg says what the hardware says already.");
-        else if (!can)
-            head += tr("printer.cfg would have to change, and it cannot be written now: %1<br>These are the changes to make by hand:").arg(plan["why_not"].toString().toHtmlEscaped());
+        if (unread)
+            head += tr("The printer's configuration could not be read to say what it would need: %1").arg(e["why_not"].toString().toHtmlEscaped());
+        else if (changes.isEmpty())
+            head += tr("printer.cfg says what the hardware says already: there is nothing to add or change.");
         else
-            head += tr("Update printer.cfg for this? Everything this program understands is updated; the old files are backed up beside them first. It is written %1.")
-                        .arg(plan["via"].toString() == "adb" ? tr("into the running printer, through adb") : tr("into the printer's storage"));
+            head += tr("The printer's printer.cfg does not say this yet. These are the lines it needs: save them to a file on this computer or copy them, "
+                       "and apply them yourself (the Files tab, Mainsail or Fluidd, adb). Nothing is written to the printer from here. Configuration %1.")
+                        .arg(e["source"].toString().toHtmlEscaped());
         auto *h = new QLabel(head);
         h->setWordWrap(true);
         h->setTextFormat(Qt::RichText);
         l->addWidget(h);
+        QPlainTextEdit *text = nullptr;
+        QCheckBox *asDiff = nullptr;
         if (!changes.isEmpty()) {
-            auto *text = new QPlainTextEdit;
+            asDiff = new QCheckBox(tr("As a diff against the configuration as it is (for patch -p1)"));
+            l->addWidget(asDiff);
+            text = new QPlainTextEdit;
             text->setReadOnly(true);
+            text->setLineWrapMode(QPlainTextEdit::NoWrap);
             text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            QStringList body = changes;
-            const QJsonObject diff = plan["difference"].toObject();
-            for (auto it = diff.begin(); it != diff.end(); ++it) {
-                body << QString() << it.key() + ":";
-                for (const auto &x : it.value().toArray())
-                    body << "  " + x.toString();
-            }
-            text->setPlainText(body.join("\n"));
+            text->setPlainText(e["lines"].toString());
             l->addWidget(text, 1);
+            connect(asDiff, &QCheckBox::toggled, text, [text, e](bool on) { text->setPlainText(e[on ? "diff" : "lines"].toString()); });
         }
-        const QJsonArray left = plan["left"].toArray();
-        if (!left.isEmpty()) {
-            QStringList ls;
-            for (const auto &x : left)
-                ls << x.toString();
-            auto *lb = new QLabel(tr("Left as they are: %n part(s) whose printer.cfg section this program does not know.", nullptr, left.size()));
-            lb->setToolTip(ls.join("\n"));
-            lb->setWordWrap(true);
-            l->addWidget(lb);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        if (text) {
+            auto *save = buttons->addButton(tr("Save to a file…"), QDialogButtonBox::ActionRole);
+            auto *copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+            connect(copy, &QPushButton::clicked, &d, [text] { QGuiApplication::clipboard()->setText(text->toPlainText()); });
+            connect(save, &QPushButton::clicked, &d, [this, &d, text, asDiff] {
+                const QString name = QStringLiteral("%1-config-lines.%2").arg(id, asDiff->isChecked() ? "diff" : "cfg");
+                const QString file = QFileDialog::getSaveFileName(&d, tr("Save the config lines"), QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).filePath(name));
+                if (file.isEmpty())
+                    return;
+                QFile f(file);
+                if (!f.open(QIODevice::WriteOnly) || f.write(text->toPlainText().toUtf8()) < 0)
+                    return (void)QMessageBox::warning(&d, tr("Export the config lines"), tr("%1 could not be written: %2").arg(file, f.errorString()));
+                said->setText(tr("The config lines are in %1 (on this computer; nothing was changed on the printer).").arg(file));
+            });
         }
-        auto *buttons = new QDialogButtonBox;
-        QPushButton *yes = nullptr, *back = nullptr;
-        if (!changes.isEmpty() && can) {
-            yes = buttons->addButton(tr("Update printer.cfg"), QDialogButtonBox::AcceptRole);
-            buttons->addButton(tr("Not now"), QDialogButtonBox::RejectRole);
-        } else {
-            buttons->addButton(QDialogButtonBox::Close);
-        }
-        if (offerBackups)
-            back = buttons->addButton(tr("Put a backup back…"), QDialogButtonBox::ActionRole);
-        connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-        bool restore = false;
-        if (back)
-            connect(back, &QPushButton::clicked, &d, [&] { restore = true; d.reject(); });
         l->addWidget(buttons);
-        const bool go = d.exec() == QDialog::Accepted && yes;
-        if (restore)
-            return backups();
-        if (go)
-            act("apply");
+        d.exec();
     }
 
     void config()
     {
         QByteArray i = id.toUtf8();
         said->setText(tr("Reading printer.cfg…"));
-        async(this, [i] { return take(nvm_hw_config_json(i.constData(), "plan")); }, [this](const QJsonObject &r) {
+        async(this, [i] { return take(nvm_hw_config_json(i.constData(), "export")); }, [this](const QJsonObject &r) {
             said->clear();
             if (!r["ok"].toBool())
-                return (void)QMessageBox::warning(this, tr("printer.cfg"), r["error"].toString());
-            ask(r, QString(), true);
-        });
-    }
-
-    void backups()
-    {
-        QByteArray i = id.toUtf8();
-        async(this, [i] { return take(nvm_hw_config_json(i.constData(), "backups")); }, [this](const QJsonObject &r) {
-            QStringList items, stamps;
-            for (const auto &v : r["backups"].toArray()) {
-                const QJsonObject b = v.toObject();
-                QStringList ch;
-                for (const auto &c : b["changes"].toArray())
-                    ch << c.toString();
-                items << QStringLiteral("%1 - before: %2").arg(b["backup"].toString(), ch.join("; "));
-                stamps << b["backup"].toString();
-            }
-            if (items.isEmpty())
-                return (void)QMessageBox::information(this, tr("printer.cfg"), tr("No backups of printer.cfg made here yet."));
-            bool ok = false;
-            const QString got = QInputDialog::getItem(this, tr("Put a backup back"), tr("printer.cfg as it was before:"), items, 0, false, &ok);
-            if (ok)
-                act("restore:" + stamps.value(items.indexOf(got)));
-        });
-    }
-
-    void act(const QString &what)
-    {
-        QByteArray i = id.toUtf8(), w = what.toUtf8();
-        busy = true;
-        enable();
-        said->setText(tr("Writing printer.cfg…"));
-        async(this, [i, w] { return take(nvm_hw_config_json(i.constData(), w.constData())); }, [this](const QJsonObject &r) {
-            busy = false;
-            if (!r["ok"].toBool()) {
-                said->setText(r["error"].toString());
-                QMessageBox::warning(this, tr("printer.cfg"), r["error"].toString());
-            } else {
-                QStringList written, backs;
-                for (const auto &x : r["written"].toArray())
-                    written << x.toString();
-                for (const auto &x : r["backups"].toArray())
-                    backs << x.toString();
-                said->setText(written.isEmpty() ? r["note"].toString()
-                                                : tr("Written: %1 (backed up beside it: %2) - %3.").arg(written.join(", "), backs.join(", "), r["note"].toString()));
-                // (which pins printer.cfg uses now)
-                load(id);
-            }
-            enable();
+                return (void)QMessageBox::warning(this, tr("Export the config lines"), r["error"].toString());
+            exportDialog(r, QString());
         });
     }
 
