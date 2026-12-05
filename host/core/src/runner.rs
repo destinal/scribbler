@@ -1432,9 +1432,21 @@ mod tests {
         let nebula = Board::by_id("nebula").unwrap();
         let chips = [chip(0, "mcu", 1)];
         assert_eq!(line(&chip_args(&nebula, &Value::Null, &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends)),
-                   "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=0,world=world -kernel /m/fw/mcu.bin \
+                   "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=0,world=world,bootloader=on -kernel /m/fw/mcu.bin \
                     -serial unix:mcu.sock,server=on,wait=off -serial unix:motion.sock,server=on,wait=off \
                     -monitor unix:mcu-mon.sock,server=on,wait=off -qmp unix:mcu-qmp.sock,server=on,wait=off");
+        // the KE's chip starts in Creality's loader too (the K1's scheme: mcu_util on /dev/ttyS1), and the loader takes a
+        // new program - SimpleAF's Kalico - under the hardware name the firmware file's own name begins with
+        assert!(nebula.chips_bootloader() && nebula.chips_writable() && !nebula.chips_line_rate());
+        let d = std::env::temp_dir().join(format!("scribbler-ke-flash-{}", std::process::id()));
+        let ke = Chip { firmware: "mcu0_001_G32-mcu0_005_000.bin".into(), ..chip(0, "mcu", 1) };
+        let flash = chip_flash(&nebula, &d, &ke).expect("the KE's chip keeps a program its loader takes");
+        assert_eq!((flash.hw.as_str(), flash.file.as_path()), ("mcu0_001_G32", d.join(CHIP_FLASH).join("mcu.bin").as_path()));
+        assert!(line(&chip_args_with(&nebula, &Value::Null, &ke, &flash.file, &mut ends, Some(&flash)))
+                .contains(&format!("chip=0,world=world,bootloader=on,boot-hw=mcu0_001_G32,boot-flash={} -kernel {} ", flash.file.display(), flash.file.display())));
+        // (a chip whose firmware file has no such name - a board of the user's own on the pad - gets the loader, and keeps nothing)
+        assert!(chip_flash(&nebula, &d, &chips[0]).is_none());
+        let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "wifi"});
         let (machine, args) = board_args(&nebula, &BoardStart { name: "My KE, the first", dir: Path::new("/m"), image: Path::new("/m/disk,1.img"), settings: &settings,
                                                                 net_port: Some(8401), net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);

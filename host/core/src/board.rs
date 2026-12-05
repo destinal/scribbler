@@ -57,7 +57,9 @@
 //!   machine as "option"=chip. "networks": the kinds of network a printer then has, where the
 //!   board's own "networks" has none of that kind (the K3, whose chip is left out unless asked for).
 //! - "chips": "bootloader" - the microcontrollers start in Creality's boot loader, which the
-//!   printer talks to before Klipper does; "reconnect_ms" - the board takes up a chip's serial
+//!   printer talks to before Klipper does (the K1 family, and the Nebula Pad's printers: the KE's
+//!   chip on /dev/ttyS1; bytes that are not the loader's start the program, so a system that
+//!   never asks loses nothing); "reconnect_ms" - the board takes up a chip's serial
 //!   line again by itself (a chip's emulator can then be started anew under a running board).
 //!   "line_rate" - bytes reach a chip no faster than the baud rate carries them (Klipper
 //!   reckons its clocks by that; without it a busy line bends them). "writable" - the boot
