@@ -413,6 +413,48 @@ pub fn create_from(name: &str, snapshot: &str, settings: &Value, say: &dyn Fn(&s
     Ok(id)
 }
 
+/// A second printer like this one: its storage, flash, configuration and settings copied
+/// (copy-on-write where the file system can), under a name, an id and ports of its own. Only
+/// while the printer is off. Its id.
+pub fn duplicate(m: &Machine, name: &str, say: &dyn Fn(&str)) -> Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        bail!("the printer needs a name");
+    }
+    if m.running() {
+        bail!("Switch the printer off first: a copy is made of a printer that is off (scribbler stop {}).", m.id);
+    }
+    if !crate::runner::wait_gone(&m.dir, Duration::from_secs(10)) {
+        bail!("The printer's run has not ended yet; try again in a moment.");
+    }
+    let taken: Value = serde_json::from_slice(&std::fs::read(m.dir.join("machine.json"))?).context("its machine.json")?;
+    let id = machine::slug(name);
+    let dir = paths::machines().join(&id);
+    let partial = paths::machines().join(format!(".{id}.partial"));
+    let _ = std::fs::remove_dir_all(&partial);
+    let mut c = Copied::default();
+    let made = (|| -> Result<()> {
+        say(&format!("a copy of {}", m.name()));
+        copy_tree(&m.dir, &partial, true, &mut c, say)?;
+        let mut meta = fresh_meta(taken);
+        meta["name"] = json!(name);
+        meta["created"] = json!(now());
+        meta["copy_of"] = json!({"printer": m.id, "name": m.name()});
+        std::fs::write(partial.join("machine.json"), serde_json::to_vec_pretty(&meta)?)?;
+        Ok(())
+    })();
+    if let Err(e) = made {
+        let _ = std::fs::remove_dir_all(&partial);
+        return Err(e);
+    }
+    std::fs::rename(&partial, &dir)?;
+    say(&format!("{} ({})", c.how(), human_bytes(c.bytes)));
+    let mut copy = Machine::open(&id)?;
+    copy.allocate_ports();
+    copy.save()?;
+    Ok(id)
+}
+
 /// Puts a printer back to a snapshot of the same model: its storage, flash, configuration and
 /// settings become the snapshot's; its name and ports stay its own. Only while it is off.
 pub fn restore(m: &Machine, snapshot: &str, say: &dyn Fn(&str)) -> Result<()> {

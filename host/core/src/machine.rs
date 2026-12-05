@@ -886,6 +886,8 @@ impl Machine {
     pub fn summary(&self) -> Value {
         let model = self.model();
         json!({"id": self.id, "name": self.name(), "model": self.meta["model"], "model_name": model["name"],
+               // (when it was made and last started: a list sorted by "last used")
+               "created": self.meta["created"], "started": self.meta["started"],
                "running": self.running(), "mods": self.meta["mods"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()})
     }
 

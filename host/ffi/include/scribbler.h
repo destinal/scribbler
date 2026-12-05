@@ -41,6 +41,16 @@ char *nvm_create_json(const char *name, const char *model, const char *source_im
  * {"boot":"nocryboot"} (the boot loader of a new image, one of the model's "boot_loaders"). */
 char *nvm_create_with_json(const char *name, const char *model, const char *source_image, const char *options_json, nvm_line_cb cb, void *user);
 
+/* The snapshots there are: {"ok":true,"snapshots":[{"name","model","model_name","date","note",
+ * "printer_name","took","bytes",...}]} (each one's snapshot.json). */
+char *nvm_snapshots_json(void);
+/* A printer from a snapshot, a copy of a printer, a snapshot of a printer; lines go to cb on the
+ * calling thread. what "from": of = the snapshot, name = the new printer's -> {"id"};
+ * "copy": of = a printer's id (it must be off), name = the new printer's -> {"id"};
+ * "take": of = a printer's id (off), name = the snapshot's (lower-case letters, digits, - _ .),
+ * note = what it is, or "" -> {"snapshot":{...}}. */
+char *nvm_snapshot_do_json(const char *what, const char *of, const char *name, const char *note, nvm_line_cb cb, void *user);
+
 /* What a firmware update file given for a model is, before a printer is made from it or it is
  * installed (the Snapmaker U1, which is made from update files):
  * {"ok":true,"update":true,"maker":"Snapmaker","says":"what the firmware calls itself","base":"the

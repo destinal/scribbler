@@ -130,6 +130,39 @@ pub unsafe extern "C" fn nvm_create_with_json(name: *const c_char, model: *const
     })
 }
 
+/// The snapshots there are (`snapshot::list`: each one's snapshot.json), for "a printer from a snapshot".
+#[no_mangle]
+pub extern "C" fn nvm_snapshots_json() -> *mut c_char {
+    guarded(|| Ok(json!({"snapshots": scribbler_core::snapshot::list()})))
+}
+
+/// A new printer from a snapshot (`snapshot::create_from`; the command line's create NAME from=SNAPSHOT),
+/// a copy of a printer that is off (`snapshot::duplicate`), a snapshot taken of a printer that is
+/// off (`snapshot::take`). what: "from" (of: the snapshot), "copy" (of: the printer's id),
+/// "take" (of: the printer's id; name: the snapshot's; note: what it is). Lines go to cb.
+#[no_mangle]
+pub unsafe extern "C" fn nvm_snapshot_do_json(what: *const c_char, of: *const c_char, name: *const c_char, note: *const c_char, cb: LineCb, user: *mut c_void) -> *mut c_char {
+    let (what, of, name, note) = (text(what), text(of), text(name), text(note));
+    let user = user as usize;
+    guarded(move || {
+        let say = move |line: &str| {
+            if let (Some(cb), Ok(c)) = (cb, CString::new(line.replace('\0', ""))) {
+                unsafe { cb(c.as_ptr(), user as *mut c_void) };
+            }
+        };
+        use scribbler_core::snapshot;
+        match what.as_str() {
+            "from" => Ok(json!({ "id": snapshot::create_from(&name, &of, &Value::Null, &say)? })),
+            "copy" => Ok(json!({ "id": snapshot::duplicate(&Machine::open(&of)?, &name, &say)? })),
+            "take" => {
+                let t = snapshot::Taking { note: (!note.trim().is_empty()).then(|| note.clone()), ..Default::default() };
+                Ok(json!({ "snapshot": snapshot::take(&Machine::open(&of)?, &name, &t, &say)? }))
+            }
+            _ => Err(anyhow::anyhow!("no such thing to do with a snapshot: {what}")),
+        }
+    })
+}
+
 /// What a firmware update file given for a model is (`machine::update_file_info`), for a dialog
 /// before it makes a printer from the file or installs it: "warning" is the line to show when
 /// the file is not the maker's own build (absent for the maker's) - the same line
