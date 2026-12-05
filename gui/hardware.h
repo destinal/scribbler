@@ -1528,8 +1528,12 @@ private:
             connect(each, &QPushButton::clicked, this, [this] { play(QStringLiteral("more"), QStringLiteral("chips")); });
             h->addWidget(each);
             if (opened)
-                for (const Chip &c : list)
+                for (const Chip &c : list) {
                     v->addLayout(chipLine(c));
+                    flashLine(v, c.name);
+                }
+        } else if (!adopted() && list.size() == 1) {
+            flashLine(v, list[0].name);
         }
         delete foot;
         if (!canAll && sim == 0 && !list.isEmpty()) {
@@ -2119,6 +2123,7 @@ private:
             if (r.toObject()["board"].toString() == b && r.toObject()["name"].toString() == c)
                 serial = r.toObject()["serial"].toString();
         foot(v, tr("Firmware"), t["firmware"].toString(tr("as shipped with this printer")), serial.isEmpty() ? QString() : tr("Line to the printer's computer"), serial);
+        flashLine(v, c);
         if (!under.isEmpty())
             return;
         auto *buttons = new QHBoxLayout;
@@ -2576,6 +2581,67 @@ private:
         });
         if (!part(name->text()).isEmpty() || d.result() == QDialog::Accepted)
             picked = QStringLiteral("part:") + name->text();
+    }
+
+    // the programs flashed into the chip by software on the printer (flashhist.rs, `scribbler chips ID history`): one line, a small dialog
+    void flashLine(QVBoxLayout *v, const QString &c)
+    {
+        const QByteArray i = id.toUtf8();
+        const QJsonObject r = take(nvm_chip_flash_json(i.constData(), "{\"op\":\"history\"}"));
+        for (const auto &x : r["chips"].toArray()) {
+            const QJsonObject h = x.toObject();
+            if (h["chip"].toString() != c)
+                continue;
+            auto *row = new QHBoxLayout;
+            const QString when = QLocale().toString(QDateTime::fromSecsSinceEpoch(qint64(h["time"].toDouble())), QLocale::ShortFormat);
+            row->addWidget(words(tr("Program: %1, %2 %3 (%4 versions)").arg(h["program"].toString(), h["how"].toString(), when).arg(h["versions"].toInt()), shell::look().soft), 1);
+            auto *more = button(tr("History"), "link");
+            connect(more, &QPushButton::clicked, this, [this, c, list = h["entries"].toArray(), running = r["running"].toBool()] { flashHistory(c, list, running); });
+            row->addWidget(more);
+            v->addLayout(row);
+        }
+    }
+
+    void flashHistory(const QString &c, const QJsonArray &entries, bool running)
+    {
+        QDialog d(this);
+        d.setWindowTitle(tr("Programs of chip %1").arg(c));
+        d.resize(720, 340);
+        auto *l = new QVBoxLayout(&d);
+        l->addWidget(words(tr("Each distinct program flashed into the chip by software on the printer, newest first; the last is the factory's. "
+                              "The newest is what the chip runs. Kept in the printer's folder: chip-flash/history/%1.").arg(c), shell::look().soft));
+        auto *list = new QTreeWidget;
+        list->setHeaderLabels({tr("When"), tr("Program"), tr("How"), tr("Size"), tr("SHA-256")});
+        list->setRootIsDecorated(false);
+        for (const auto &x : entries) {
+            const QJsonObject e = x.toObject();
+            auto *it = new QTreeWidgetItem({QLocale().toString(QDateTime::fromSecsSinceEpoch(qint64(e["time"].toDouble())), QLocale::ShortFormat),
+                                            e["current"].toBool() ? tr("%1   (runs now)").arg(e["label"].toString()) : e["label"].toString(),
+                                            e["how"].toString(), QLocale().formattedDataSize(e["size"].toInteger()), e["sha256"].toString().left(12)});
+            it->setData(0, Qt::UserRole, e["stamp"].toString());
+            it->setData(0, Qt::UserRole + 1, e["current"].toBool() || e["gone"].toBool());
+            it->setToolTip(1, e["reports"].toString());
+            list->addTopLevelItem(it);
+        }
+        for (int i = 0; i < 4; i++)
+            list->resizeColumnToContents(i);
+        l->addWidget(list, 1);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        auto *use = buttons->addButton(tr("Use this one"), QDialogButtonBox::ActionRole);
+        use->setEnabled(false);
+        use->setToolTip(running ? tr("Switch the printer off first: the chip runs it from its next start") : tr("The chip runs it from its next start"));
+        connect(list, &QTreeWidget::currentItemChanged, &d, [use, running](QTreeWidgetItem *it) { use->setEnabled(!running && it && !it->data(0, Qt::UserRole + 1).toBool()); });
+        connect(use, &QPushButton::clicked, &d, [this, &d, list, c] {
+            const QByteArray i = id.toUtf8(), o = QJsonDocument(QJsonObject{{"op", "use"}, {"chip", c}, {"which", list->currentItem()->data(0, Qt::UserRole).toString()}}).toJson(QJsonDocument::Compact);
+            d.accept();
+            async(this, [i, o] { return take(nvm_chip_flash_json(i.constData(), o.constData())); }, [this](const QJsonObject &r) {
+                say(r["ok"].toBool() ? r["lines"].toArray().first().toString() : r["error"].toString(), !r["ok"].toBool());
+                fetch(true);
+            });
+        });
+        connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+        l->addWidget(buttons);
+        d.exec();
     }
 
     // the saves of the hardware file, newest first, and going back to one
