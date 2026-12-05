@@ -28,6 +28,17 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+/* the responses this family sends, as the firmware's dictionary has them */
+KS_RESPONSE(KR_DEBUG_PRTOUCH, "debug_prtouch oid=%c version=%u arg[0]=%u arg[1]=%u arg[2]=%u arg[3]=%u arg[4]=%u arg[5]=%u");
+KS_RESPONSE(KR_WRITE_SWAP, "resault_write_swap_prtouch oid=%c");
+KS_RESPONSE(KR_READ_SWAP, "result_read_swap_prtouch oid=%c sta=%c");
+KS_RESPONSE(KR_DEAL_AVGS, "result_deal_avgs_prtouch oid=%c ch0=%i ch1=%i ch2=%i ch3=%i");
+KS_RESPONSE(KR_READ_PRES, "result_read_pres_prtouch oid=%c tick=%u ch0=%i ch1=%i ch2=%i ch3=%i");
+KS_RESPONSE(KR_RUN_PRES, "result_run_pres_prtouch oid=%c index=%c tri_time=%u tri_chs=%c buf_cnt=%u tick_0=%u ch0_0=%i ch1_0=%i ch2_0=%i ch3_0=%i tick_1=%u ch0_1=%i ch1_1=%i ch2_1=%i ch3_1=%i");
+KS_RESPONSE(KR_RUN_STEP, "result_run_step_prtouch oid=%c index=%c tri_time=%u tick0=%u tick1=%u tick2=%u tick3=%u step0=%u step1=%u step2=%u step3=%u");
+KS_RESPONSE(KR_MANUAL_PRES, "resault_manual_get_pres oid=%c index=%c tri_time=%u tri_chs=%c buf_cnt=%u tick_0=%u ch0_0=%i ch1_0=%i ch2_0=%i ch3_0=%i tick_1=%u ch0_1=%i ch1_1=%i ch2_1=%i ch3_1=%i");
+KS_RESPONSE(KR_MANUAL_STEPS, "result_manual_get_steps oid=%c index=%c tri_time=%u tick0=%u tick1=%u tick2=%u tick3=%u step0=%u step1=%u step2=%u step3=%u");
+
 #define KS_PR_VERSION   307             /* what this firmware's probe code says of itself in its debug lines */
 #define KS_PR_RING      32
 
@@ -45,7 +56,7 @@ static uint32_t ks_pr_tick(KSim *k, uint32_t tick_ticks)
 
 static void ks_pr_debug(KSim *k, int oid, int64_t a1, int64_t a2, int64_t a3, int64_t a4, int64_t a5)
 {
-    if (k->rsp[KR_DEBUG_PRTOUCH].have) {
+    if (ks_have(k, KR_DEBUG_PRTOUCH)) {
         KS_SEND(k, KR_DEBUG_PRTOUCH, oid, KS_PR_VERSION, oid, a1, a2, a3, a4, a5);
     }
 }
@@ -122,7 +133,7 @@ static int ks_pres_touched(KsObj *o)
     return n;
 }
 
-static void ks_pres_send_pair(KSim *k, KsObj *o, int which, int index)
+static void ks_pres_send_pair(KSim *k, KsObj *o, const KsRsp *which, int index)
 {
     int64_t v[15] = { o->oid, index, o->u.pres.tri_time, o->u.pres.tri_chs, o->u.pres.buf_cnt };
     int len = o->u.pres.ring_n < KS_PR_RING ? o->u.pres.ring_n : KS_PR_RING, i, c;
@@ -369,7 +380,7 @@ static void ks_zs_note(KSim *k, KsObj *o)
     o->u.zs.ring_n++;
 }
 
-static void ks_zs_send_four(KSim *k, KsObj *o, int which, int index)
+static void ks_zs_send_four(KSim *k, KsObj *o, const KsRsp *which, int index)
 {
     int64_t v[11] = { o->oid, index, o->u.zs.tri_time };
     int len = o->u.zs.ring_n < KS_PR_RING ? o->u.zs.ring_n : KS_PR_RING, i;
@@ -530,19 +541,31 @@ static void ks_manual_get_steps(KSim *k, const int64_t *a, const uint8_t *data, 
     }
 }
 
-#define KS_PRTOUCH_COMMANDS \
-    { "config_pres_prtouch", "oid use_adc pres_cnt swap_pin sys_time_duty", ks_config_pres_prtouch }, \
-    { "add_pres_prtouch", "oid index clk_pin sda_pin", ks_add_pres_prtouch }, \
-    { "write_swap_prtouch", "oid sta", ks_write_swap_prtouch }, \
-    { "deal_avgs_prtouch", "oid base_cnt", ks_deal_avgs_prtouch }, \
-    { "read_pres_prtouch", "oid acq_ms cnt", ks_read_pres_prtouch }, \
-    { "start_pres_prtouch", "oid tri_dir acq_ms send_ms need_cnt tri_hftr_cut tri_lftr_k1 min_hold max_hold", ks_start_pres_prtouch }, \
-    { "manual_get_pres", "oid index", ks_manual_get_pres }, \
-    { "config_step_prtouch", "oid step_cnt swap_pin sys_time_duty", ks_config_step_prtouch }, \
-    { "add_step_prtouch", "oid index dir_pin step_pin dir_invert step_invert", ks_add_step_prtouch }, \
-    { "read_swap_prtouch", "oid", ks_read_swap_prtouch }, \
-    { "start_step_prtouch", "oid dir send_ms step_cnt step_us acc_ctl_cnt low_spd_nul send_step_duty auto_rtn", ks_start_step_prtouch }, \
-    { "manual_get_steps", "oid index", ks_manual_get_steps },
+/* ---- what this family registers ---- */
+
+static KsRsp *const ks_prtouch_rsps[] = {
+    KR_DEBUG_PRTOUCH, KR_WRITE_SWAP, KR_READ_SWAP, KR_DEAL_AVGS, KR_READ_PRES, KR_RUN_PRES, KR_RUN_STEP,
+    KR_MANUAL_PRES, KR_MANUAL_STEPS,
+    NULL
+};
+
+static const KsCmd ks_prtouch_cmds[] = {
+    { "config_pres_prtouch oid=%c use_adc=%c pres_cnt=%c swap_pin=%u sys_time_duty=%u", ks_config_pres_prtouch },
+    { "add_pres_prtouch oid=%c index=%c clk_pin=%u sda_pin=%u", ks_add_pres_prtouch },
+    { "write_swap_prtouch oid=%c sta=%c", ks_write_swap_prtouch },
+    { "deal_avgs_prtouch oid=%c base_cnt=%c", ks_deal_avgs_prtouch },
+    { "read_pres_prtouch oid=%c acq_ms=%u cnt=%u", ks_read_pres_prtouch },
+    { "start_pres_prtouch oid=%c tri_dir=%c acq_ms=%c send_ms=%c need_cnt=%c tri_hftr_cut=%u tri_lftr_k1=%u min_hold=%u max_hold=%u", ks_start_pres_prtouch },
+    { "manual_get_pres oid=%c index=%c", ks_manual_get_pres },
+    { "config_step_prtouch oid=%c step_cnt=%c swap_pin=%u sys_time_duty=%u", ks_config_step_prtouch },
+    { "add_step_prtouch oid=%c index=%c dir_pin=%u step_pin=%u dir_invert=%c step_invert=%c", ks_add_step_prtouch },
+    { "read_swap_prtouch oid=%c", ks_read_swap_prtouch },
+    { "start_step_prtouch oid=%c dir=%c send_ms=%c step_cnt=%u step_us=%u acc_ctl_cnt=%u low_spd_nul=%c send_step_duty=%c auto_rtn=%c", ks_start_step_prtouch },
+    { "manual_get_steps oid=%c index=%c", ks_manual_get_steps },
+    { NULL }
+};
+
+KSIM_REGISTER(prtouch, ks_prtouch_cmds, ks_prtouch_rsps, NULL);
 
 /* the CFS-C line's probe (prtouch_v3) and the tunes its chips play on the motors */
 #include "klipper_sim_prtouch3.c.inc"

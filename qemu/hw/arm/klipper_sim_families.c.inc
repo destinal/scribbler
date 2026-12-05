@@ -1,0 +1,25 @@
+/*
+ * The families of firmware a simulated chip (klipper_sim.c.inc) can stand in for: each file
+ * registers its commands and responses with KSIM_REGISTER(); a new family is a file of its
+ * own, a line here to include it and a line in the list.  docs/simulated-chip-families.md
+ * says how one is written.
+ *
+ * The list's order is the order a command is looked up in: a later family's entry for a
+ * command is taken only if no earlier family has that command with the same arguments.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "klipper_sim_prtouch.c.inc"    /* Creality: the nozzle-pressure probe (prtouch_v2, its analogue form, prtouch_v3) */
+#include "klipper_sim_kalico.c.inc"     /* Kalico: its load cell probe, its names for Klipper's commands */
+#include "klipper_sim_c5.c.inc"         /* FlashForge: the Creator 5's chips */
+#include "klipper_sim_ldc1612.c.inc"    /* Klipper: I2C and the LDC1612 (the BTT Eddy) */
+
+static const KsFamily *const ks_families[] = {
+    &ks_family_klipper,                 /* klipper_sim.c.inc itself */
+    &ks_family_prtouch,
+    &ks_family_kalico,
+    &ks_family_prtouch3,
+    &ks_family_c5,
+    &ks_family_ldc1612,
+};
+#define KS_NFAMILIES    ((int)(sizeof(ks_families) / sizeof(ks_families[0])))

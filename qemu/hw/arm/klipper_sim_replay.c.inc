@@ -34,7 +34,7 @@
 typedef struct RMsg {
     double t;                           /* the recording's seconds (a replayed one: of the command it followed) */
     uint64_t clock;                     /* the simulated chip's clock when it sent it */
-    int which, id;                      /* KR_... (-1: another), the number on the line */
+    int which, id;                      /* a KR_...'s slot less 1 (-1: another), the number on the line */
     int64_t v[KS_ARGS];                 /* by the dictionary's order */
     uint8_t data[64];
     int dlen, nargs;
@@ -152,8 +152,8 @@ static void r_decode(const uint8_t *b, int len, double t, uint64_t clock, RMsg *
                 return;
             }
         }
-        for (w = 0; w < KR_N; w++) {
-            if (!strcmp(ks_rsps[w].name, f->name)) {
+        for (w = 0; ks_rsp_at(w); w++) {
+            if (ks_format_named(ks_rsp_at(w)->format, f->name, strlen(f->name))) {
                 m.which = w;
             }
         }
@@ -207,17 +207,17 @@ static void r_build_map(void)
         const RMsg *m = &R.rec[i];
         uint64_t c;
 
-        if (m->which == KR_UPTIME) {
+        if (m->which == KS_SLOT(KR_UPTIME)) {
             c = (uint64_t)(uint32_t)r_val(m, "high") << 32 | (uint32_t)r_val(m, "clock");
             if (have && c + (uint64_t)R.k->freq < last) {
                 epoch++;                /* the chip had started again */
             }
-        } else if (m->which == KR_CLOCK && have) {
+        } else if (m->which == KS_SLOT(KR_CLOCK) && have) {
             c = last + (uint32_t)((uint32_t)r_val(m, "clock") - (uint32_t)last);
-        } else if (m->which == KR_TRSYNC_STATE && have && (r_val(m, "can_trigger") || r_val(m, "clock"))) {
+        } else if (m->which == KS_SLOT(KR_TRSYNC_STATE) && have && (r_val(m, "can_trigger") || r_val(m, "clock"))) {
             /* a report while it waits, or of its trigger: sent at the clock it says (so what the printer's computer says to a trigger comes after it here too) */
             c = last + (uint32_t)((uint32_t)r_val(m, "clock") - (uint32_t)last);
-        } else if (m->which == KR_ANALOG_IN_STATE && have && r_val(m, "oid") >= 0 && r_val(m, "oid") < KS_OIDS) {
+        } else if (m->which == KS_SLOT(KR_ANALOG_IN_STATE) && have && r_val(m, "oid") >= 0 && r_val(m, "oid") < KS_OIDS) {
             /* a reading's report: sent when its last sample was taken, which is the report before's next_clock and the samples' time on */
             int oid = r_val(m, "oid");
             uint32_t begin = R.adc_next[oid];
@@ -284,24 +284,24 @@ static uint64_t r_clock_at(double t, int epoch)
 /* ---- the board the replayed chip is on: what the recording says of it ---- */
 
 /* the n-th recorded message of this kind for this oid (n from 0) */
-static const RMsg *r_rec_nth(int which, int oid, int n)
+static const RMsg *r_rec_nth(const KsRsp *which, int oid, int n)
 {
     int i;
 
     for (i = 0; i < R.nrec; i++) {
-        if (R.rec[i].which == which && r_val(&R.rec[i], "oid") == oid && n-- == 0) {
+        if (R.rec[i].which == KS_SLOT(which) && r_val(&R.rec[i], "oid") == oid && n-- == 0) {
             return &R.rec[i];
         }
     }
     return NULL;
 }
 
-static int r_sim_count(int which, int oid)
+static int r_sim_count(const KsRsp *which, int oid)
 {
     int i, n = 0;
 
     for (i = 0; i < R.nsim; i++) {
-        n += R.sim[i].which == which && r_val(&R.sim[i], "oid") == oid;
+        n += R.sim[i].which == KS_SLOT(which) && r_val(&R.sim[i], "oid") == oid;
     }
     return n;
 }
@@ -487,7 +487,7 @@ static void r_command(const uint8_t *b, int blen, double t)
             for (j = 0; j < R.nrec && a[3]; j++) {
                 const RMsg *m = &R.rec[j];
 
-                if (m->which == KR_TRSYNC_STATE && m->t >= t && r_val(m, "oid") == a[6] && !r_val(m, "can_trigger")) {
+                if (m->which == KS_SLOT(KR_TRSYNC_STATE) && m->t >= t && r_val(m, "oid") == a[6] && !r_val(m, "can_trigger")) {
                     if (r_val(m, "trigger_reason") == a[7] && R.npins < 4096) {
                         uint64_t at = ks_clock64(R.k, (uint32_t)r_val(m, "clock"));
 
@@ -690,7 +690,7 @@ static void r_compare(void)
     for (i = 0; R.verbose && i < R.nrec + R.nsim; i++) {
         const RMsg *m = i < R.nrec ? &R.rec[i] : &R.sim[i - R.nrec];
 
-        if (m->which == KR_TRSYNC_STATE && !r_val(m, "can_trigger")) {
+        if (m->which == KS_SLOT(KR_TRSYNC_STATE) && !r_val(m, "can_trigger")) {
             printf("    %s at %.3f s: trsync %d reason %d clock %u\n", i < R.nrec ? "recorded" : "replayed", m->t, (int)r_val(m, "oid"), (int)r_val(m, "trigger_reason"), (uint32_t)r_val(m, "clock"));
         }
     }
@@ -702,12 +702,12 @@ static void r_compare(void)
             const RMsg *a = NULL, *b = NULL;
 
             for (; na < R.nrec && !a; na++) {
-                if (R.rec[na].which == KR_TRSYNC_STATE && r_val(&R.rec[na], "oid") == oid && !r_val(&R.rec[na], "can_trigger") && r_val(&R.rec[na], "clock")) {
+                if (R.rec[na].which == KS_SLOT(KR_TRSYNC_STATE) && r_val(&R.rec[na], "oid") == oid && !r_val(&R.rec[na], "can_trigger") && r_val(&R.rec[na], "clock")) {
                     a = &R.rec[na];
                 }
             }
             for (; nb < R.nsim && !b; nb++) {
-                if (R.sim[nb].which == KR_TRSYNC_STATE && r_val(&R.sim[nb], "oid") == oid && !r_val(&R.sim[nb], "can_trigger") && r_val(&R.sim[nb], "clock")) {
+                if (R.sim[nb].which == KS_SLOT(KR_TRSYNC_STATE) && r_val(&R.sim[nb], "oid") == oid && !r_val(&R.sim[nb], "can_trigger") && r_val(&R.sim[nb], "clock")) {
                     b = &R.sim[nb];
                 }
             }
@@ -787,12 +787,12 @@ int main(int argc, char **argv)
             r_build_map();
             /* the recorded chip's own count of moves and how much of the dictionary it holds are its build's: taken over */
             for (i = 0; i < R.nrec; i++) {
-                if (R.rec[i].which == KR_CONFIG && r_val(&R.rec[i], "is_config")) {
+                if (R.rec[i].which == KS_SLOT(KR_CONFIG) && r_val(&R.rec[i], "is_config")) {
                     R.k->move_count_fw = r_val(&R.rec[i], "move_count");
                 }
             }
             for (i = 0; i < R.nrec; i++) {
-                if (R.rec[i].which == KR_IDENTIFY && !R.rec[i].dlen) {
+                if (R.rec[i].which == KS_SLOT(KR_IDENTIFY) && !R.rec[i].dlen) {
                     R.k->blob_len = r_val(&R.rec[i], "offset") < blob_len ? r_val(&R.rec[i], "offset") : blob_len;
                     break;
                 }

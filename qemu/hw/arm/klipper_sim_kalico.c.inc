@@ -35,6 +35,9 @@
  * Not modelled (clear error): the ADS1220 and the single HX71x (no K1 has them), spi_angle.
  */
 
+/* the responses this family sends, as the firmware's dictionary has them */
+KS_RESPONSE(KR_LCP_STATE, "load_cell_probe_state oid=%c is_homing_trigger=%c trigger_ticks=%u");
+
 #define KS_BULK_BYTES   48              /* a sensor_bulk_data's payload: whole samples, at most this */
 
 /* the newer query_adxl345 (oid rest_ticks): no clock - it begins at once */
@@ -297,19 +300,30 @@ static void ks_hx711s_attach(KSim *k, const int64_t *a, const uint8_t *data, int
     }
 }
 
-#define KS_KALICO_COMMANDS \
-    { "spi_set_sw_bus", "oid miso_pin mosi_pin sclk_pin mode pulse_ticks", ks_spi_set_bus }, \
-    { "query_adxl345", "oid rest_ticks", ks_query_adxl345_now }, \
-    { "config_hx711s", "oid sensor_count gain_channel", ks_config_hx711s }, \
-    { "add_hx711s", "oid index dout_pin sclk_pin", ks_add_hx711s }, \
-    { "query_hx711s", "oid rest_ticks", ks_query_hx711s }, \
-    { "query_hx711s_status", "oid", ks_query_hx711s_status }, \
-    { "hx711s_attach_load_cell_probe", "oid load_cell_probe_oid", ks_hx711s_attach }, \
-    { "config_load_cell_probe", "oid sos_filter_oid", ks_config_load_cell_probe }, \
-    { "load_cell_probe_set_range", "oid safety_counts_min safety_counts_max tare_counts trigger_grams grams_per_count", ks_lcp_set_range }, \
-    { "load_cell_probe_home", "oid trsync_oid trigger_reason error_reason clock rest_ticks timeout", ks_lcp_home }, \
-    { "load_cell_probe_query_state", "oid", ks_lcp_query_state }, \
-    { "config_sos_filter", "oid max_sections", ks_config_sos_filter }, \
-    { "sos_filter_set_section", "oid section_idx sos0 sos1 sos2 sos3 sos4", ks_sos_set_section }, \
-    { "sos_filter_set_state", "oid section_idx state0 state1", ks_sos_set_state }, \
-    { "sos_filter_set_active", "oid n_sections coeff_int_bits", ks_sos_set_active },
+/* ---- what this family registers ---- */
+
+static KsRsp *const ks_kalico_rsps[] = {
+    KR_LCP_STATE,
+    NULL
+};
+
+static const KsCmd ks_kalico_cmds[] = {
+    { "spi_set_sw_bus oid=%c miso_pin=%u mosi_pin=%u sclk_pin=%u mode=%u pulse_ticks=%u", ks_spi_set_bus },
+    { "query_adxl345 oid=%c rest_ticks=%u", ks_query_adxl345_now },
+    { "config_hx711s oid=%c sensor_count=%c gain_channel=%c", ks_config_hx711s },
+    { "add_hx711s oid=%c index=%c dout_pin=%u sclk_pin=%u", ks_add_hx711s },
+    { "query_hx711s oid=%c rest_ticks=%u", ks_query_hx711s },
+    { "query_hx711s_status oid=%c", ks_query_hx711s_status },
+    { "hx711s_attach_load_cell_probe oid=%c load_cell_probe_oid=%c", ks_hx711s_attach },
+    { "config_load_cell_probe oid=%c sos_filter_oid=%c", ks_config_load_cell_probe },
+    { "load_cell_probe_set_range oid=%c safety_counts_min=%i safety_counts_max=%i tare_counts=%i trigger_grams=%u grams_per_count=%i", ks_lcp_set_range },
+    { "load_cell_probe_home oid=%c trsync_oid=%c trigger_reason=%c error_reason=%c clock=%u rest_ticks=%u timeout=%u", ks_lcp_home },
+    { "load_cell_probe_query_state oid=%c", ks_lcp_query_state },
+    { "config_sos_filter oid=%c max_sections=%c", ks_config_sos_filter },
+    { "sos_filter_set_section oid=%c section_idx=%c sos0=%i sos1=%i sos2=%i sos3=%i sos4=%i", ks_sos_set_section },
+    { "sos_filter_set_state oid=%c section_idx=%c state0=%i state1=%i", ks_sos_set_state },
+    { "sos_filter_set_active oid=%c n_sections=%c coeff_int_bits=%c", ks_sos_set_active },
+    { NULL }
+};
+
+KSIM_REGISTER(kalico, ks_kalico_cmds, ks_kalico_rsps, NULL);

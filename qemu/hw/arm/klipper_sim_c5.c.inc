@@ -70,6 +70,19 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+/* the responses this family sends, as the firmware's dictionary has them */
+KS_RESPONSE(KR_DEBUG_RESULT, "debug_result val=%u");
+KS_RESPONSE(KR_C5_TMC, "c5_tmc_uart_response bus=%c read=%*s");
+KS_RESPONSE(KR_TRIGGER_THRESHOLD, "trigger_threshold threshold=%i");
+KS_RESPONSE(KR_PARAM_VALUE, "param_value value=%u reserve=%u");
+KS_RESPONSE(KR_PEEL_DATA, "peel_data value=%i");
+KS_RESPONSE(KR_PA_VALUE, "pa_value value=%u");
+KS_RESPONSE(KR_MCLIB_STATUS, "mclib_status oid=%c stall=%c stalls=%u slips=%i slip_total=%u samples=%u tracked=%u torque_min=%i torque_max=%i err_min=%i err_max=%i");
+KS_RESPONSE(KR_MCLIB_SLIP, "mclib_slip_event oid=%c index=%c valid=%c kind=%c source=%c state=%c level=%i segment=%u step_time=%u period=%u error=%i step=%i drift=%i speed=%i omega=%i");
+KS_RESPONSE(KR_MCLIB_TIMING, "mclib_timing oid=%c max=%u total=%u samples=%u d_integral=%u d_samples=%u hold_noise=%u hold_samples=%u");
+KS_RESPONSE(KR_MCLIB_TIMING_RUN, "mclib_timing_run oid=%c run_max=%u run_avg=%u run_samples=%u gap_max=%u missed=%u timer_max=%u own_max=%u serial_max=%u timer_steal=%u tick_steal=%u");
+KS_RESPONSE(KR_MCLIB_QUALITY, "mclib_quality oid=%c ripple=%u ripple_samples=%u");
+
 #ifndef MIN                             /* (QEMU's, in the emulator; the stand-alone test has none) */
 #define MIN(a, b)       ((a) < (b) ? (a) : (b))
 #define MAX(a, b)       ((a) > (b) ? (a) : (b))
@@ -861,32 +874,44 @@ static void ks_query_lis2dw_status(KSim *k, const int64_t *a, const uint8_t *dat
     }
 }
 
-#define KS_C5_COMMANDS \
-    { "debug_read", "order addr", ks_debug_read, KS_IN_SHUTDOWN }, \
-    { "config_pwm_out", "oid pin cycle_ticks value default_value max_duration", ks_config_pwm_out }, \
-    { "queue_pwm_out", "oid clock value", ks_queue_pwm_out }, \
-    { "set_pwm_out", "pin cycle_ticks value", ks_set_pwm_out }, \
-    { "set_trigger_threshold", "threshold", ks_c5_set_threshold }, \
-    { "get_basic_param", "num", ks_c5_basic_param }, \
-    { "remove_peel", "action", ks_c5_remove_peel }, \
-    { "endstop_recover_state", "oid", ks_c5_endstop_recover }, \
-    { "pa_action", "action pc", ks_c5_pa_action }, \
-    { "get_emcu_pa_value", "", ks_c5_pa_value }, \
-    { "c5_tmc_uart_send", "bus write* read", ks_c5_tmc }, \
-    { "config_lis2dw", "oid bus_oid bus_oid_type lis_chip_type", ks_config_lis2dw }, \
-    { "query_lis2dw", "oid rest_ticks", ks_query_lis2dw }, \
-    { "query_lis2dw_status", "oid", ks_query_lis2dw_status }, \
-    { "config_mclib", "oid stepper rs ls km", ks_config_mclib }, \
-    { "mclib_config_microstep", "oid interpolate mstep", ks_mclib_take }, \
-    { "mclib_config_stalldetect", "oid stallthrs", ks_mclib_take }, \
-    { "mclib_set_current", "oid run_current hold_current", ks_mclib_set_current }, \
-    { "mclib_set_resonance_damp", "oid tdx amp phase1 phase2", ks_mclib_take }, \
-    { "mclib_set_vfa_delay", "oid delay", ks_mclib_take }, \
-    { "mclib_config_slip", "oid mode", ks_mclib_take }, \
-    { "mclib_set_feedforward", "oid gain", ks_mclib_take }, \
-    { "mclib_set_pi_scale", "oid percent", ks_mclib_take }, \
-    { "mclib_set_ripple", "oid harmonic dir index count freq amp phase", ks_mclib_take }, \
-    { "mclib_clear_slip_log", "oid", ks_mclib_take }, \
-    { "mclib_query_status", "oid", ks_mclib_status }, \
-    { "mclib_query_slip_event", "oid index", ks_mclib_slip_event }, \
-    { "mclib_query_timing", "oid", ks_mclib_timing },
+/* ---- what this family registers ---- */
+
+static KsRsp *const ks_c5_rsps[] = {
+    KR_DEBUG_RESULT, KR_C5_TMC, KR_TRIGGER_THRESHOLD, KR_PARAM_VALUE, KR_PEEL_DATA, KR_PA_VALUE, KR_MCLIB_STATUS,
+    KR_MCLIB_SLIP, KR_MCLIB_TIMING, KR_MCLIB_TIMING_RUN, KR_MCLIB_QUALITY,
+    NULL
+};
+
+static const KsCmd ks_c5_cmds[] = {
+    { "debug_read order=%c addr=%u", ks_debug_read, KS_IN_SHUTDOWN },
+    { "config_pwm_out oid=%c pin=%u cycle_ticks=%u value=%hu default_value=%hu max_duration=%u", ks_config_pwm_out },
+    { "queue_pwm_out oid=%c clock=%u value=%hu", ks_queue_pwm_out },
+    { "set_pwm_out pin=%u cycle_ticks=%u value=%hu", ks_set_pwm_out },
+    { "set_trigger_threshold threshold=%i", ks_c5_set_threshold },
+    { "get_basic_param num=%u", ks_c5_basic_param },
+    { "remove_peel action=%u", ks_c5_remove_peel },
+    { "endstop_recover_state oid=%c", ks_c5_endstop_recover },
+    { "pa_action action=%u pc=%u", ks_c5_pa_action },
+    { "get_emcu_pa_value", ks_c5_pa_value },
+    { "c5_tmc_uart_send bus=%c write=%*s read=%c", ks_c5_tmc },
+    { "config_lis2dw oid=%c bus_oid=%c bus_oid_type=%c lis_chip_type=%c", ks_config_lis2dw },
+    { "query_lis2dw oid=%c rest_ticks=%u", ks_query_lis2dw },
+    { "query_lis2dw_status oid=%c", ks_query_lis2dw_status },
+    { "config_mclib oid=%c stepper=%u rs=%u ls=%u km=%u", ks_config_mclib },
+    { "mclib_config_microstep oid=%c interpolate=%c mstep=%u", ks_mclib_take },
+    { "mclib_config_stalldetect oid=%c stallthrs=%u", ks_mclib_take },
+    { "mclib_set_current oid=%c run_current=%u hold_current=%u", ks_mclib_set_current },
+    { "mclib_set_resonance_damp oid=%c tdx=%c amp=%u phase1=%u phase2=%u", ks_mclib_take },
+    { "mclib_set_vfa_delay oid=%c delay=%u", ks_mclib_take },
+    { "mclib_config_slip oid=%c mode=%c", ks_mclib_take },
+    { "mclib_set_feedforward oid=%c gain=%u", ks_mclib_take },
+    { "mclib_set_pi_scale oid=%c percent=%u", ks_mclib_take },
+    { "mclib_set_ripple oid=%c harmonic=%c dir=%c index=%c count=%c freq=%u amp=%i phase=%i", ks_mclib_take },
+    { "mclib_clear_slip_log oid=%c", ks_mclib_take },
+    { "mclib_query_status oid=%c", ks_mclib_status },
+    { "mclib_query_slip_event oid=%c index=%c", ks_mclib_slip_event },
+    { "mclib_query_timing oid=%c", ks_mclib_timing },
+    { NULL }
+};
+
+KSIM_REGISTER(c5, ks_c5_cmds, ks_c5_rsps, ks_c5_init);

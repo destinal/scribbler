@@ -32,6 +32,12 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
+/* the responses this family sends, as the firmware's dictionary has them */
+KS_RESPONSE(KR_ACK_PRTOUCH, "ack_prtouch oid=%c err=%c expar0=%u expar1=%u");
+KS_RESPONSE(KR_PR3_PRES, "resault_prtouch_pres oid=%c tri_chxs=%c buf_len=%c ch=%c idx=%c len=%c ticks=%.*s datas=%.*s");
+KS_RESPONSE(KR_PR3_STEP, "resault_prtouch_step oid=%c buf_len=%c idx=%c len=%c ticks=%.*s datas=%.*s");
+KS_RESPONSE(KR_PR3_STEP_CNT, "resault_prtouch_step_cnt oid=%c cnt_x=%i cnt_y=%i cnt_z=%i");
+
 #define KS_PR3_LEN      64
 #define KS_PR3_VERSION  0x54            /* what this firmware's probe code says of itself (stop's expar1) */
 
@@ -124,10 +130,10 @@ static int ks_pack_out(const KsPack *p, uint8_t *out)
     return n + p->used;
 }
 
-/* a response with two strings of bytes (ticks, datas): v[] in ks_rsps' order, the strings' places holding 0 and 1 */
-static void ks_pr3_send(KSim *k, int which, const int64_t *v, const uint8_t *s0, int l0, const uint8_t *s1, int l1)
+/* a response with two strings of bytes (ticks, datas): v[] in the order of its format, the strings' places holding 0 and 1 */
+static void ks_pr3_send(KSim *k, const KsRsp *which, const int64_t *v, const uint8_t *s0, int l0, const uint8_t *s1, int l1)
 {
-    const KsRspSlot *r = &k->rsp[which];
+    const KsRspSlot *r = ks_rsp_slot(k, which);
     uint8_t m[KS_BLOCK_MAX + 16];
     int n, i;
 
@@ -535,7 +541,7 @@ static void ks_set_step_pin_num(KSim *k, const int64_t *a, const uint8_t *data, 
 
 static void ks_add_step_motor(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    if (k->rsp[KR_DEBUG_PRTOUCH].have) {
+    if (ks_have(k, KR_DEBUG_PRTOUCH)) {
         KS_SEND(k, KR_DEBUG_PRTOUCH, a[0], KS_PR3_DEBUG_VERSION, a[0], a[1], a[2], a[3], a[4], a[5]);
     }
 }
@@ -545,7 +551,7 @@ static void ks_add_step_motor(KSim *k, const int64_t *a, const uint8_t *data, in
  * simulated motors make no sound, and the axis does not move. */
 static void ks_control_step_freq(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    if (k->rsp[KR_DEBUG_PRTOUCH].have) {
+    if (ks_have(k, KR_DEBUG_PRTOUCH)) {
         KS_SEND(k, KR_DEBUG_PRTOUCH, a[0], KS_PR3_DEBUG_VERSION, a[0], a[1], a[2], a[3], a[4], a[5]);
     }
 }
@@ -570,17 +576,28 @@ static void ks_get_time_us(KSim *k, const int64_t *a, const uint8_t *data, int d
     ks_send_block(k, m, n);
 }
 
-#define KS_PRTOUCH3_COMMANDS \
-    { "set_step_pin_num", "x y z", ks_set_step_pin_num }, \
-    { "add_step_motor", "index dir_pin step_pin dir_invert step_invert axis_index", ks_add_step_motor }, \
-    { "control_step_freq", "oid dir step_cnt step_us dir_swit axis", ks_control_step_freq }, \
-    { "get_time_us", "oid time_us", ks_get_time_us }, \
-    { "config_prtouch_pres", "oid idx swp_pin clk_pin sdo_pin", ks_config_prtouch_pres }, \
-    { "start_prtouch_pres", "oid cfg_regs acq_tick ned_tftr ned_hftr ned_lftr min_hold max_hold add_hold lmt_dead", ks_start_prtouch_pres }, \
-    { "stop_prtouch_pres", "oid sta_swap", ks_stop_prtouch_pres }, \
-    { "read_prtouch_pres", "oid is_src ch idx len", ks_read_prtouch_pres }, \
-    { "config_prtouch_step", "oid oid_xstp oid_ystp oid_zstp swp_pin", ks_config_prtouch_step }, \
-    { "start_prtouch_step", "oid aqc_tick", ks_start_prtouch_step }, \
-    { "stop_prtouch_step", "oid", ks_stop_prtouch_step }, \
-    { "read_prtouch_step", "oid idx len", ks_read_prtouch_step }, \
-    { "cont_prtouch_step", "oid", ks_cont_prtouch_step },
+/* ---- what this family registers ---- */
+
+static KsRsp *const ks_prtouch3_rsps[] = {
+    KR_ACK_PRTOUCH, KR_PR3_PRES, KR_PR3_STEP, KR_PR3_STEP_CNT,
+    NULL
+};
+
+static const KsCmd ks_prtouch3_cmds[] = {
+    { "set_step_pin_num x=%c y=%c z=%c", ks_set_step_pin_num },
+    { "add_step_motor index=%c dir_pin=%u step_pin=%u dir_invert=%c step_invert=%c axis_index=%u", ks_add_step_motor },
+    { "control_step_freq oid=%c dir=%c step_cnt=%u step_us=%u dir_swit=%u axis=%c", ks_control_step_freq },
+    { "get_time_us oid=%c time_us=%u", ks_get_time_us },
+    { "config_prtouch_pres oid=%c idx=%c swp_pin=%u clk_pin=%u sdo_pin=%u", ks_config_prtouch_pres },
+    { "start_prtouch_pres oid=%c cfg_regs=%c acq_tick=%u ned_tftr=%c ned_hftr=%c ned_lftr=%u min_hold=%i max_hold=%i add_hold=%i lmt_dead=%u", ks_start_prtouch_pres },
+    { "stop_prtouch_pres oid=%c sta_swap=%c", ks_stop_prtouch_pres },
+    { "read_prtouch_pres oid=%c is_src=%c ch=%c idx=%c len=%c", ks_read_prtouch_pres },
+    { "config_prtouch_step oid=%c oid_xstp=%u oid_ystp=%u oid_zstp=%u swp_pin=%u", ks_config_prtouch_step },
+    { "start_prtouch_step oid=%c aqc_tick=%u", ks_start_prtouch_step },
+    { "stop_prtouch_step oid=%c", ks_stop_prtouch_step },
+    { "read_prtouch_step oid=%c idx=%c len=%c", ks_read_prtouch_step },
+    { "cont_prtouch_step oid=%c", ks_cont_prtouch_step },
+    { NULL }
+};
+
+KSIM_REGISTER(prtouch3, ks_prtouch3_cmds, ks_prtouch3_rsps, NULL);

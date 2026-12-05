@@ -100,76 +100,90 @@ typedef struct KsRspSlot {
 
 enum { KS_IN_SHUTDOWN = 1 };
 
-/* the responses the engine sends, by name and by its own order of their arguments ('*': bytes) */
-enum {
+/*
+ * ---- registration: what a family of firmware brings (docs/simulated-chip-families.md) ----
+ *
+ * The engine itself knows no command by name.  Each family - Klipper's own, a vendor's
+ * additions, a fork's - is a file of its own that lists the commands it has a model of and the
+ * responses it sends, each by its format as the firmware's dictionary has it, and registers
+ * the lot under a name:
+ *
+ *     KS_RESPONSE(KR_THING_STATE, "thing_state oid=%c value=%u");
+ *     static KsRsp *const ks_thing_rsps[] = { KR_THING_STATE, NULL };
+ *     static const KsCmd ks_thing_cmds[] = {
+ *         { "config_thing oid=%c pin=%u", ks_config_thing },
+ *         { "query_thing oid=%c", ks_query_thing },
+ *         { NULL }
+ *     };
+ *     KSIM_REGISTER(thing, ks_thing_cmds, ks_thing_rsps, NULL);
+ *
+ * and klipper_sim_families.c.inc includes the file and names the family in its list.  When a
+ * chip is made, every command of its firmware's dictionary is looked up by name in the
+ * families' tables, in the list's order, and bound to the first entry that has the same
+ * arguments by name (their order on the line is the dictionary's; the handler gets them in the
+ * order of its own format).  A command no family has stops the chip with an error that names
+ * it, when it comes.
+ */
+typedef struct KsCmd {
+    const char *format;                 /* "queue_step oid=%c interval=%u count=%hu add=%hi": a[0] is oid, a[1] interval ... */
+    KsHandler *fn;
+    int flags;                          /* KS_IN_SHUTDOWN: also done while the chip is shut down */
+} KsCmd;
+
+typedef struct KsRsp {
+    const char *format;                 /* its arguments in the order KS_SEND() gives them; for bytes ("%*s", "%.*s"): their count */
+    int slot;                           /* its place among all that are registered, from 1 (ks_register()); 0: not registered */
+} KsRsp;
+
+/* a response's handle, by which it is sent: KS_SEND(k, NAME, ...) */
+#define KS_RESPONSE(NAME, FORMAT)   static KsRsp NAME[1] = { { FORMAT, 0 } }
+#define KS_SLOT(R)                  ((R)->slot - 1)     /* its place in a chip's k->rsp[] */
+
+typedef struct KsFamily {
+    const char *name;
+    const KsCmd *commands;              /* ended by { NULL }; NULL: none */
+    KsRsp *const *responses;            /* ended by NULL; NULL: none */
+    void (*init)(KSim *k);              /* a chip is made: its dictionary has been read (NULL: nothing to do) */
+} KsFamily;
+
+#define KSIM_REGISTER(NAME, COMMANDS, RESPONSES, INIT, ...) \
+    static const KsFamily ks_family_##NAME = { #NAME, COMMANDS, RESPONSES, INIT, ##__VA_ARGS__ }
+
+/* the responses of Klipper itself, which the engine sends */
+KS_RESPONSE(KR_IDENTIFY, "identify_response offset=%u data=%.*s");
+KS_RESPONSE(KR_UPTIME, "uptime high=%u clock=%u");
+KS_RESPONSE(KR_CLOCK, "clock clock=%u");
+KS_RESPONSE(KR_CONFIG, "config is_config=%c crc=%u is_shutdown=%c move_count=%hu");
+KS_RESPONSE(KR_PONG, "pong data=%*s");
+KS_RESPONSE(KR_STARTING, "starting");
+KS_RESPONSE(KR_SHUTDOWN, "shutdown clock=%u static_string_id=%hu");
+KS_RESPONSE(KR_IS_SHUTDOWN, "is_shutdown static_string_id=%hu");
+KS_RESPONSE(KR_STATS, "stats count=%u sum=%u sumsq=%u");
+KS_RESPONSE(KR_STEPPER_POSITION, "stepper_position oid=%c pos=%i");
+KS_RESPONSE(KR_ENDSTOP_STATE, "endstop_state oid=%c homing=%c next_clock=%u pin_value=%c");
+KS_RESPONSE(KR_TRSYNC_STATE, "trsync_state oid=%c can_trigger=%c trigger_reason=%c clock=%u");
+KS_RESPONSE(KR_ANALOG_IN_STATE, "analog_in_state oid=%c next_clock=%u value=%hu");
+KS_RESPONSE(KR_TMCUART, "tmcuart_response oid=%c read=%*s");
+KS_RESPONSE(KR_SPI_TRANSFER, "spi_transfer_response oid=%c response=%*s");
+KS_RESPONSE(KR_ADXL_DATA, "adxl345_data oid=%c sequence=%hu data=%*s");
+KS_RESPONSE(KR_ADXL_STATUS, "adxl345_status oid=%c clock=%u query_ticks=%u next_sequence=%hu buffered=%c fifo=%c limit_count=%hu");
+KS_RESPONSE(KR_BUTTONS_STATE, "buttons_state oid=%c ack_count=%c state=%*s");
+KS_RESPONSE(KR_COUNTER_STATE, "counter_state oid=%c next_clock=%u count=%u count_clock=%u");
+KS_RESPONSE(KR_NEOPIXEL_RESULT, "neopixel_result oid=%c success=%c");
+KS_RESPONSE(KR_FAN_STATUS, "fan_status oid=%c fan0_speed=%u fan1_speed=%u fan2_speed=%u fan3_speed=%u fan4_speed=%u");
+KS_RESPONSE(KR_BULK_DATA, "sensor_bulk_data oid=%c sequence=%hu data=%*s");
+KS_RESPONSE(KR_BULK_STATUS, "sensor_bulk_status oid=%c clock=%u query_ticks=%u next_sequence=%hu buffered=%u possible_overflows=%hu");
+KS_RESPONSE(KR_CANBUS_STATUS, "canbus_status rx_error=%u tx_error=%u tx_retries=%u canbus_bus_state=%u");
+KS_RESPONSE(KR_CANBUS_ID, "canbus_id canbus_uuid=%.*s canbus_nodeid=%u");
+
+static KsRsp *const ks_klipper_rsps[] = {
     KR_IDENTIFY, KR_UPTIME, KR_CLOCK, KR_CONFIG, KR_PONG, KR_STARTING, KR_SHUTDOWN, KR_IS_SHUTDOWN, KR_STATS,
     KR_STEPPER_POSITION, KR_ENDSTOP_STATE, KR_TRSYNC_STATE, KR_ANALOG_IN_STATE, KR_TMCUART, KR_SPI_TRANSFER,
-    KR_ADXL_DATA, KR_ADXL_STATUS, KR_BUTTONS_STATE, KR_COUNTER_STATE, KR_NEOPIXEL_RESULT, KR_FAN_STATUS,
-    KR_DEBUG_PRTOUCH, KR_WRITE_SWAP, KR_READ_SWAP, KR_DEAL_AVGS, KR_READ_PRES, KR_RUN_PRES, KR_RUN_STEP,
-    KR_MANUAL_PRES, KR_MANUAL_STEPS,
-    KR_BULK_DATA, KR_BULK_STATUS, KR_LCP_STATE,     /* the newer form of a sensor's stream; Kalico's load cell probe */
-    KR_CANBUS_STATUS, KR_CANBUS_ID,                 /* a chip on CAN (klipper_sim_can.c.inc) */
-    KR_ACK_PRTOUCH, KR_PR3_PRES, KR_PR3_STEP, KR_PR3_STEP_CNT,     /* prtouch_v3 (klipper_sim_prtouch3.c.inc) */
-    KR_DEBUG_RESULT,
-    KR_C5_TMC, KR_TRIGGER_THRESHOLD, KR_PARAM_VALUE, KR_PEEL_DATA, KR_PA_VALUE,      /* klipper_sim_c5.c.inc */
-    KR_MCLIB_STATUS, KR_MCLIB_SLIP, KR_MCLIB_TIMING, KR_MCLIB_TIMING_RUN, KR_MCLIB_QUALITY,
-    KR_I2C_READ, KR_LDC_HOME_STATE,                 /* I2C, the LDC1612 (klipper_sim_ldc1612.c.inc) */
-    KR_N
+    KR_ADXL_DATA, KR_ADXL_STATUS, KR_BUTTONS_STATE, KR_COUNTER_STATE, KR_NEOPIXEL_RESULT, KR_FAN_STATUS, KR_BULK_DATA,
+    KR_BULK_STATUS, KR_CANBUS_STATUS, KR_CANBUS_ID,
+    NULL
 };
-static const struct { const char *name, *args; } ks_rsps[KR_N] = {
-    [KR_IDENTIFY] = { "identify_response", "offset data*" },
-    [KR_UPTIME] = { "uptime", "high clock" },
-    [KR_CLOCK] = { "clock", "clock" },
-    [KR_CONFIG] = { "config", "is_config crc is_shutdown move_count" },
-    [KR_PONG] = { "pong", "data*" },
-    [KR_STARTING] = { "starting", "" },
-    [KR_SHUTDOWN] = { "shutdown", "clock static_string_id" },
-    [KR_IS_SHUTDOWN] = { "is_shutdown", "static_string_id" },
-    [KR_STATS] = { "stats", "count sum sumsq" },
-    [KR_STEPPER_POSITION] = { "stepper_position", "oid pos" },
-    [KR_ENDSTOP_STATE] = { "endstop_state", "oid homing next_clock pin_value" },
-    [KR_TRSYNC_STATE] = { "trsync_state", "oid can_trigger trigger_reason clock" },
-    [KR_ANALOG_IN_STATE] = { "analog_in_state", "oid next_clock value" },
-    [KR_TMCUART] = { "tmcuart_response", "oid read*" },
-    [KR_SPI_TRANSFER] = { "spi_transfer_response", "oid response*" },
-    [KR_ADXL_DATA] = { "adxl345_data", "oid sequence data*" },
-    [KR_ADXL_STATUS] = { "adxl345_status", "oid clock query_ticks next_sequence buffered fifo limit_count" },
-    [KR_BUTTONS_STATE] = { "buttons_state", "oid ack_count state*" },
-    [KR_COUNTER_STATE] = { "counter_state", "oid next_clock count count_clock" },
-    [KR_NEOPIXEL_RESULT] = { "neopixel_result", "oid success" },
-    [KR_FAN_STATUS] = { "fan_status", "oid fan0_speed fan1_speed fan2_speed fan3_speed fan4_speed" },
-    [KR_DEBUG_PRTOUCH] = { "debug_prtouch", "oid version arg[0] arg[1] arg[2] arg[3] arg[4] arg[5]" },
-    [KR_WRITE_SWAP] = { "resault_write_swap_prtouch", "oid" },
-    [KR_READ_SWAP] = { "result_read_swap_prtouch", "oid sta" },
-    [KR_DEAL_AVGS] = { "result_deal_avgs_prtouch", "oid ch0 ch1 ch2 ch3" },
-    [KR_READ_PRES] = { "result_read_pres_prtouch", "oid tick ch0 ch1 ch2 ch3" },
-    [KR_RUN_PRES] = { "result_run_pres_prtouch", "oid index tri_time tri_chs buf_cnt tick_0 ch0_0 ch1_0 ch2_0 ch3_0 tick_1 ch0_1 ch1_1 ch2_1 ch3_1" },
-    [KR_RUN_STEP] = { "result_run_step_prtouch", "oid index tri_time tick0 tick1 tick2 tick3 step0 step1 step2 step3" },
-    [KR_MANUAL_PRES] = { "resault_manual_get_pres", "oid index tri_time tri_chs buf_cnt tick_0 ch0_0 ch1_0 ch2_0 ch3_0 tick_1 ch0_1 ch1_1 ch2_1 ch3_1" },
-    [KR_MANUAL_STEPS] = { "result_manual_get_steps", "oid index tri_time tick0 tick1 tick2 tick3 step0 step1 step2 step3" },
-    [KR_BULK_DATA] = { "sensor_bulk_data", "oid sequence data*" },
-    [KR_BULK_STATUS] = { "sensor_bulk_status", "oid clock query_ticks next_sequence buffered possible_overflows" },
-    [KR_LCP_STATE] = { "load_cell_probe_state", "oid is_homing_trigger trigger_ticks" },
-    [KR_CANBUS_STATUS] = { "canbus_status", "rx_error tx_error tx_retries canbus_bus_state" },
-    [KR_CANBUS_ID] = { "canbus_id", "canbus_uuid* canbus_nodeid" },
-    [KR_ACK_PRTOUCH] = { "ack_prtouch", "oid err expar0 expar1" },
-    [KR_PR3_PRES] = { "resault_prtouch_pres", "oid tri_chxs buf_len ch idx len ticks* datas*" },
-    [KR_PR3_STEP] = { "resault_prtouch_step", "oid buf_len idx len ticks* datas*" },
-    [KR_PR3_STEP_CNT] = { "resault_prtouch_step_cnt", "oid cnt_x cnt_y cnt_z" },
-    [KR_DEBUG_RESULT] = { "debug_result", "val" },
-    [KR_C5_TMC] = { "c5_tmc_uart_response", "bus read*" },
-    [KR_TRIGGER_THRESHOLD] = { "trigger_threshold", "threshold" },
-    [KR_PARAM_VALUE] = { "param_value", "value reserve" },
-    [KR_PEEL_DATA] = { "peel_data", "value" },
-    [KR_PA_VALUE] = { "pa_value", "value" },
-    [KR_MCLIB_STATUS] = { "mclib_status", "oid stall stalls slips slip_total samples tracked torque_min torque_max err_min err_max" },
-    [KR_MCLIB_SLIP] = { "mclib_slip_event", "oid index valid kind source state level segment step_time period error step drift speed omega" },
-    [KR_MCLIB_TIMING] = { "mclib_timing", "oid max total samples d_integral d_samples hold_noise hold_samples" },
-    [KR_MCLIB_TIMING_RUN] = { "mclib_timing_run", "oid run_max run_avg run_samples gap_max missed timer_max own_max serial_max timer_steal tick_steal" },
-    [KR_MCLIB_QUALITY] = { "mclib_quality", "oid ripple ripple_samples" },
-    [KR_I2C_READ] = { "i2c_read_response", "oid response*" },
-    [KR_LDC_HOME_STATE] = { "ldc1612_home_state", "oid homing trigger_clock" },
-};
+
 
 /* ---- what an oid can be ---- */
 
@@ -377,7 +391,7 @@ struct KSim {
     char chip[32];
     /* the dictionary */
     KsCmdSlot cmd[KS_IDS];
-    KsRspSlot rsp[KR_N];
+    KsRspSlot *rsp;                     /* every registered response: by its KsRsp's slot, less 1 */
     KsStr *str;
     int nstr;
     double freq;
@@ -438,7 +452,6 @@ struct KSim {
 static int ks_c5_pin(KSim *k, int pin);                 /* a pin that is the firmware's own (an eddy detector's): its level; -1: a real pin */
 static void ks_c5_endstop_home(KSim *k, bool on);       /* an end switch starts (on) or stops homing */
 static void ks_c5_constant(KSim *k, const char *name);  /* a constant of the dictionary's named C5_... */
-static void ks_c5_init(KSim *k);
 static void ks_c5_start(KSim *k);
 static void ks_c5_shutdown(KSim *k);
 
@@ -659,16 +672,31 @@ static void ks_shutdown(KSim *k, const char *why);
 static void ks_hold(KSim *k);
 static void ks_release(KSim *k);
 
-/* a response: `v` are its arguments in the engine's order (for bytes: their count), `data` its bytes */
-static void ks_send(KSim *k, int which, const int64_t *v, const uint8_t *data, int dlen)
+/* a response's place in this chip's dictionary (one that was never registered: a place that says "not there") */
+static KsRspSlot *ks_rsp_slot(KSim *k, const KsRsp *which)
 {
-    const KsRspSlot *r = &k->rsp[which];
+    static KsRspSlot none;
+
+    return which->slot ? &k->rsp[KS_SLOT(which)] : &none;
+}
+
+/* does this firmware's dictionary have the response? */
+static bool ks_have(KSim *k, const KsRsp *which)
+{
+    return ks_rsp_slot(k, which)->have;
+}
+
+/* a response: `v` are its arguments in the order of its format (for bytes: their count), `data` its bytes */
+static void ks_send(KSim *k, const KsRsp *which, const int64_t *v, const uint8_t *data, int dlen)
+{
+    const KsRspSlot *r = ks_rsp_slot(k, which);
     uint8_t m[KS_BLOCK_MAX + 16];
     int n, i;
 
     if (!r->have) {
         if (which != KR_SHUTDOWN && which != KR_IS_SHUTDOWN && !k->shutdown) {
-            snprintf(k->error, sizeof(k->error), "this firmware's dictionary has no \"%s\" for the simulated chip to answer with", ks_rsps[which].name);
+            snprintf(k->error, sizeof(k->error), "this firmware's dictionary has no \"%.*s\" for the simulated chip to answer with",
+                     (int)strcspn(which->format, " "), which->format);
             ks_say(k, "%s", k->error);
             ks_shutdown(k, "Command request");
         }
@@ -1760,7 +1788,7 @@ static KsObj *ks_adxl_spi(KSim *k, KsObj *o)
 
 static void ks_adxl_report(KSim *k, KsObj *o)
 {
-    ks_send(k, k->rsp[KR_ADXL_DATA].have ? KR_ADXL_DATA : KR_BULK_DATA, (const int64_t[]){ o->oid, o->u.adxl.sequence, o->u.adxl.data_count }, o->u.adxl.data, o->u.adxl.data_count);
+    ks_send(k, ks_have(k, KR_ADXL_DATA) ? KR_ADXL_DATA : KR_BULK_DATA, (const int64_t[]){ o->oid, o->u.adxl.sequence, o->u.adxl.data_count }, o->u.adxl.data, o->u.adxl.data_count);
     o->u.adxl.data_count = 0;
     o->u.adxl.sequence++;
 }
@@ -1834,7 +1862,7 @@ static void ks_adxl_status(KSim *k, KsObj *o)
         ks_spi_do(k, spi, out, in, 2);
     }
     /* the look at the chip took a transfer of two bytes: some tens of microseconds */
-    if (!k->rsp[KR_ADXL_STATUS].have) {
+    if (!ks_have(k, KR_ADXL_STATUS)) {
         /* the newer form: what waits, in bytes - here and in the chip's queue */
         KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ks_us(k, 20), o->u.adxl.sequence,
                 o->u.adxl.data_count + 5 * (in[1] & 0x7f), o->u.adxl.limit_count);
@@ -2178,80 +2206,128 @@ static void ks_query_fancheck(KSim *k, const int64_t *a, const uint8_t *data, in
     ks_timer_set(k, &o->tm, k->now + ks_us(k, 500));
 }
 
-#include "klipper_sim_prtouch.c.inc"
-#include "klipper_sim_kalico.c.inc"
-#include "klipper_sim_c5.c.inc"
-#include "klipper_sim_ldc1612.c.inc"
+/* ---- the commands of Klipper itself that the engine has a model of ---- */
 
-/* ---- the commands the engine has a model of: name, its arguments in the handler's order ('*': bytes, the place holds their count) ---- */
-
-static const struct KsCmd {
-    const char *name, *args;
-    KsHandler *fn;
-    int flags;
-} ks_cmds[] = {
-    { "identify", "offset count", ks_identify, KS_IN_SHUTDOWN },
-    { "get_uptime", "", ks_get_uptime, KS_IN_SHUTDOWN },
-    { "get_clock", "", ks_get_clock, KS_IN_SHUTDOWN },
-    { "get_config", "", ks_get_config, KS_IN_SHUTDOWN },
-    { "get_canbus_status", "", ks_get_canbus_status, KS_IN_SHUTDOWN },
-    { "get_canbus_id", "", ks_get_canbus_id, KS_IN_SHUTDOWN },
-    { "allocate_oids", "count", ks_allocate_oids },
-    { "finalize_config", "crc", ks_finalize_config },
-    { "clear_shutdown", "", ks_clear_shutdown, KS_IN_SHUTDOWN },
-    { "emergency_stop", "", ks_emergency_stop, KS_IN_SHUTDOWN },
-    { "reset", "", ks_reset, KS_IN_SHUTDOWN },
-    { "debug_nop", "", ks_debug_nop, KS_IN_SHUTDOWN },
-    { "debug_ping", "data*", ks_debug_ping, KS_IN_SHUTDOWN },
-    { "config_digital_out", "oid pin value default_value max_duration", ks_config_digital_out },
-    { "set_digital_out", "pin value", ks_set_digital_out },
-    { "set_digital_out_pwm_cycle", "oid cycle_ticks", ks_set_pwm_cycle },
-    { "queue_digital_out", "oid clock on_ticks", ks_queue_digital_out },
-    { "update_digital_out", "oid value", ks_update_digital_out },
-    { "config_stepper", "oid step_pin dir_pin invert_step step_pulse_ticks", ks_config_stepper },
-    { "queue_step", "oid interval count add", ks_queue_step },
-    { "set_next_step_dir", "oid dir", ks_set_next_step_dir },
-    { "reset_step_clock", "oid clock", ks_reset_step_clock },
-    { "stepper_get_position", "oid", ks_stepper_get_position },
-    { "stepper_stop_on_trigger", "oid trsync_oid", ks_stepper_stop_on_trigger },
-    { "config_trsync", "oid", ks_config_trsync },
-    { "trsync_start", "oid report_clock report_ticks expire_reason", ks_trsync_start },
-    { "trsync_set_timeout", "oid clock", ks_trsync_set_timeout },
-    { "trsync_trigger", "oid reason", ks_trsync_trigger },
-    { "config_endstop", "oid pin pull_up", ks_config_endstop },
-    { "endstop_home", "oid clock sample_ticks sample_count rest_ticks pin_value trsync_oid trigger_reason", ks_endstop_home },
-    { "endstop_query_state", "oid", ks_endstop_query_state },
-    { "config_analog_in", "oid pin", ks_config_analog_in },
-    { "query_analog_in", "oid clock sample_ticks sample_count rest_ticks min_value max_value range_check_count", ks_query_analog_in },
-    { "config_tmcuart", "oid rx_pin pull_up tx_pin bit_time", ks_config_tmcuart },
-    { "tmcuart_send", "oid write* read", ks_tmcuart_send },
-    { "config_spi", "oid pin cs_active_high", ks_config_spi },
-    { "config_spi_without_cs", "oid", ks_config_spi_without_cs },
-    { "spi_set_bus", "oid spi_bus mode rate", ks_spi_set_bus },
-    { "spi_set_software_bus", "oid miso_pin mosi_pin sclk_pin mode rate", ks_spi_set_bus },
-    { "spi_transfer", "oid data*", ks_spi_transfer },
-    { "spi_send", "oid data*", ks_spi_send },
-    { "config_adxl345", "oid spi_oid", ks_config_adxl345 },
-    { "query_adxl345", "oid clock rest_ticks", ks_query_adxl345 },
-    { "query_adxl345_status", "oid", ks_query_adxl345_status },
-    { "config_buttons", "oid button_count", ks_config_buttons },
-    { "buttons_add", "oid pos pin pull_up", ks_buttons_add },
-    { "buttons_query", "oid clock rest_ticks retransmit_count invert", ks_buttons_query },
-    { "buttons_ack", "oid count", ks_buttons_ack },
-    { "config_counter", "oid pin pull_up", ks_config_counter },
-    { "query_counter", "oid clock poll_ticks sample_ticks", ks_query_counter },
-    { "config_neopixel", "oid pin data_size bit_max_ticks reset_min_ticks", ks_config_neopixel },
-    { "neopixel_update", "oid pos data*", ks_neopixel_update },
-    { "neopixel_send", "oid", ks_neopixel_send },
-    { "config_fancheck", "oid fan_num fan0_pin pull_up0 fan1_pin pull_up1 fan2_pin pull_up2 fan3_pin pull_up3 fan4_pin pull_up4", ks_config_fancheck },
-    { "query_fancheck", "oid which_fan", ks_query_fancheck },
-    KS_PRTOUCH_COMMANDS
-    KS_KALICO_COMMANDS
-    KS_PRTOUCH3_COMMANDS
-    KS_C5_COMMANDS
-    KS_LDC1612_COMMANDS
+static const KsCmd ks_klipper_cmds[] = {
+    { "identify offset=%u count=%c", ks_identify, KS_IN_SHUTDOWN },
+    { "get_uptime", ks_get_uptime, KS_IN_SHUTDOWN },
+    { "get_clock", ks_get_clock, KS_IN_SHUTDOWN },
+    { "get_config", ks_get_config, KS_IN_SHUTDOWN },
+    { "get_canbus_status", ks_get_canbus_status, KS_IN_SHUTDOWN },
+    { "get_canbus_id", ks_get_canbus_id, KS_IN_SHUTDOWN },
+    { "allocate_oids count=%c", ks_allocate_oids },
+    { "finalize_config crc=%u", ks_finalize_config },
+    { "clear_shutdown", ks_clear_shutdown, KS_IN_SHUTDOWN },
+    { "emergency_stop", ks_emergency_stop, KS_IN_SHUTDOWN },
+    { "reset", ks_reset, KS_IN_SHUTDOWN },
+    { "debug_nop", ks_debug_nop, KS_IN_SHUTDOWN },
+    { "debug_ping data=%*s", ks_debug_ping, KS_IN_SHUTDOWN },
+    { "config_digital_out oid=%c pin=%u value=%c default_value=%c max_duration=%u", ks_config_digital_out },
+    { "set_digital_out pin=%u value=%c", ks_set_digital_out },
+    { "set_digital_out_pwm_cycle oid=%c cycle_ticks=%u", ks_set_pwm_cycle },
+    { "queue_digital_out oid=%c clock=%u on_ticks=%u", ks_queue_digital_out },
+    { "update_digital_out oid=%c value=%c", ks_update_digital_out },
+    { "config_stepper oid=%c step_pin=%c dir_pin=%c invert_step=%c step_pulse_ticks=%u", ks_config_stepper },
+    { "queue_step oid=%c interval=%u count=%hu add=%hi", ks_queue_step },
+    { "set_next_step_dir oid=%c dir=%c", ks_set_next_step_dir },
+    { "reset_step_clock oid=%c clock=%u", ks_reset_step_clock },
+    { "stepper_get_position oid=%c", ks_stepper_get_position },
+    { "stepper_stop_on_trigger oid=%c trsync_oid=%c", ks_stepper_stop_on_trigger },
+    { "config_trsync oid=%c", ks_config_trsync },
+    { "trsync_start oid=%c report_clock=%u report_ticks=%u expire_reason=%c", ks_trsync_start },
+    { "trsync_set_timeout oid=%c clock=%u", ks_trsync_set_timeout },
+    { "trsync_trigger oid=%c reason=%c", ks_trsync_trigger },
+    { "config_endstop oid=%c pin=%c pull_up=%c", ks_config_endstop },
+    { "endstop_home oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u pin_value=%c trsync_oid=%c trigger_reason=%c", ks_endstop_home },
+    { "endstop_query_state oid=%c", ks_endstop_query_state },
+    { "config_analog_in oid=%c pin=%u", ks_config_analog_in },
+    { "query_analog_in oid=%c clock=%u sample_ticks=%u sample_count=%c rest_ticks=%u min_value=%hu max_value=%hu range_check_count=%c", ks_query_analog_in },
+    { "config_tmcuart oid=%c rx_pin=%u pull_up=%c tx_pin=%u bit_time=%u", ks_config_tmcuart },
+    { "tmcuart_send oid=%c write=%*s read=%c", ks_tmcuart_send },
+    { "config_spi oid=%c pin=%u cs_active_high=%c", ks_config_spi },
+    { "config_spi_without_cs oid=%c", ks_config_spi_without_cs },
+    { "spi_set_bus oid=%c spi_bus=%u mode=%u rate=%u", ks_spi_set_bus },
+    { "spi_set_software_bus oid=%c miso_pin=%u mosi_pin=%u sclk_pin=%u mode=%u rate=%u", ks_spi_set_bus },
+    { "spi_transfer oid=%c data=%*s", ks_spi_transfer },
+    { "spi_send oid=%c data=%*s", ks_spi_send },
+    { "config_adxl345 oid=%c spi_oid=%c", ks_config_adxl345 },
+    { "query_adxl345 oid=%c clock=%u rest_ticks=%u", ks_query_adxl345 },
+    { "query_adxl345_status oid=%c", ks_query_adxl345_status },
+    { "config_buttons oid=%c button_count=%c", ks_config_buttons },
+    { "buttons_add oid=%c pos=%c pin=%u pull_up=%c", ks_buttons_add },
+    { "buttons_query oid=%c clock=%u rest_ticks=%u retransmit_count=%c invert=%c", ks_buttons_query },
+    { "buttons_ack oid=%c count=%c", ks_buttons_ack },
+    { "config_counter oid=%c pin=%u pull_up=%c", ks_config_counter },
+    { "query_counter oid=%c clock=%u poll_ticks=%u sample_ticks=%u", ks_query_counter },
+    { "config_neopixel oid=%c pin=%u data_size=%hu bit_max_ticks=%u reset_min_ticks=%u", ks_config_neopixel },
+    { "neopixel_update oid=%c pos=%hu data=%*s", ks_neopixel_update },
+    { "neopixel_send oid=%c", ks_neopixel_send },
+    { "config_fancheck oid=%c fan_num=%c fan0_pin=%c pull_up0=%c fan1_pin=%c pull_up1=%c fan2_pin=%c pull_up2=%c fan3_pin=%c pull_up3=%c fan4_pin=%c pull_up4=%c", ks_config_fancheck },
+    { "query_fancheck oid=%c which_fan=%c", ks_query_fancheck },
+    { NULL }
 };
-#define KS_NCMDS    ((int)(sizeof(ks_cmds) / sizeof(ks_cmds[0])))
+
+KSIM_REGISTER(klipper, ks_klipper_cmds, ks_klipper_rsps, NULL);
+
+/* ---- the other families, and the list of them all ---- */
+
+#include "klipper_sim_families.c.inc"
+
+/* every registered response is given its slot; done once, whatever the number of chips */
+static int ks_nrsp;
+
+static void ks_register(void)
+{
+    int f, n = 0;
+
+    if (ks_nrsp) {
+        return;
+    }
+    for (f = 0; f < KS_NFAMILIES; f++) {
+        KsRsp *const *r = ks_families[f]->responses;
+
+        for (; r && *r; r++) {
+            (*r)->slot = ++n;
+        }
+    }
+    ks_nrsp = n;
+}
+
+#if defined(KLIPPER_SIM_TEST) || defined(KLIPPER_SIM_REPLAY) || defined(KLIPPER_SIM_INSPECT)
+/* for the tests: the n-th registered command and response (from 0), the families' one after another; NULL past the last */
+static const KsCmd *ks_cmd_at(int n)
+{
+    int f;
+
+    for (f = 0; f < KS_NFAMILIES; f++) {
+        const KsCmd *c = ks_families[f]->commands;
+
+        for (; c && c->format; c++) {
+            if (n-- == 0) {
+                return c;
+            }
+        }
+    }
+    return NULL;
+}
+
+static const KsRsp *ks_rsp_at(int n)
+{
+    int f;
+
+    for (f = 0; f < KS_NFAMILIES; f++) {
+        KsRsp *const *r = ks_families[f]->responses;
+
+        for (; r && *r; r++) {
+            if (n-- == 0) {
+                return *r;
+            }
+        }
+    }
+    return NULL;
+}
+#endif
+
 
 /* ---- the dictionary ---- */
 
@@ -2428,79 +2504,63 @@ static int ks_format_args(const char *f, char names[KS_ARGS][KS_NAME], char *typ
     return n;
 }
 
-/* which of the names in `list` ("a b c*") is `name`; -1: none */
-static int ks_list_index(const char *list, const char *name)
+/* which of `n` names is `name`; -1: none */
+static int ks_name_index(char names[KS_ARGS][KS_NAME], int n, const char *name)
 {
-    size_t len = strlen(name);
-    int i = 0;
+    int i;
 
-    while (*list) {
-        size_t l = strcspn(list, " ");
-        size_t bare = l && list[l - 1] == '*' ? l - 1 : l;
-
-        if (bare == len && !strncmp(list, name, len)) {
+    for (i = 0; i < n; i++) {
+        if (!strcmp(names[i], name)) {
             return i;
         }
-        i++;
-        list += l;
-        list += *list == ' ';
     }
     return -1;
 }
 
-static int ks_list_count(const char *list)
+/* is `format`'s name (up to its first space) this one of `len` characters? */
+static bool ks_format_named(const char *format, const char *name, size_t len)
 {
-    int n = 0;
-
-    while (*list) {
-        n++;
-        list += strcspn(list, " ");
-        list += *list == ' ';
-    }
-    return n;
-}
-
-static const struct KsCmd *ks_cmd_find(const char *format)
-{
-    size_t len = strcspn(format, " ");
-    int i;
-
-    for (i = 0; i < KS_NCMDS; i++) {
-        if (strlen(ks_cmds[i].name) == len && !strncmp(ks_cmds[i].name, format, len)) {
-            return &ks_cmds[i];
-        }
-    }
-    return NULL;
+    return strcspn(format, " ") == len && !strncmp(format, name, len);
 }
 
 /* the command's slot filled from its format; false: the engine has no model of it as this firmware has it */
 static bool ks_cmd_bind(KsCmdSlot *slot, const char *format)
 {
-    const struct KsCmd *c = ks_cmd_find(format);
-    char names[KS_ARGS][KS_NAME];
-    int i;
+    char names[KS_ARGS][KS_NAME], own[KS_ARGS][KS_NAME], type[KS_ARGS];
+    size_t len = strcspn(format, " ");
+    int f, i;
 
     memset(slot, 0, sizeof(*slot));
     slot->known = 1;
-    snprintf(slot->name, sizeof(slot->name), "%.*s", (int)strcspn(format, " "), format);
+    snprintf(slot->name, sizeof(slot->name), "%.*s", (int)len, format);
     slot->nargs = ks_format_args(format, names, slot->type);
-    /* (a command may stand in the table more than once, one form a line: Kalico's query_adxl345 has no clock) */
-    for (; c && c < ks_cmds + KS_NCMDS; c++) {
-        if (strcmp(c->name, slot->name) || slot->nargs != ks_list_count(c->args)) {
-            continue;
-        }
-        for (i = 0; i < slot->nargs; i++) {
-            slot->to[i] = ks_list_index(c->args, names[i]);
-            if (slot->to[i] < 0) {
-                break;
+    /* (a command may be registered more than once, one form an entry: Kalico's query_adxl345 has no clock) */
+    for (f = 0; f < KS_NFAMILIES; f++) {
+        const KsCmd *c = ks_families[f]->commands;
+
+        for (; c && c->format; c++) {
+            int nown;
+
+            if (!ks_format_named(c->format, format, len)) {
+                continue;
             }
+            nown = ks_format_args(c->format, own, type);
+            if (nown != slot->nargs) {
+                continue;
+            }
+            for (i = 0; i < slot->nargs; i++) {
+                slot->to[i] = ks_name_index(own, nown, names[i]);
+                if (slot->to[i] < 0) {
+                    break;
+                }
+            }
+            if (i < slot->nargs) {
+                continue;
+            }
+            slot->fn = c->fn;
+            slot->flags = c->flags;
+            return true;
         }
-        if (i < slot->nargs) {
-            continue;
-        }
-        slot->fn = c->fn;
-        slot->flags = c->flags;
-        return true;
     }
     return false;
 }
@@ -2517,7 +2577,7 @@ static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, cons
             ks_cmd_bind(&k->cmd[KS_ID(id)], key[1]);
         }
     } else if (depth == 2 && (!strcmp(key[0], "responses") || !strcmp(key[0], "output")) && !is_string) {
-        int id = atoi(text), i, j;
+        int id = atoi(text), f, j;
         size_t len = strcspn(key[1], " ");
 
         if (!strcmp(key[0], "output")) {
@@ -2531,16 +2591,21 @@ static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, cons
             }
             return;
         }
-        for (i = 0; i < KR_N; i++) {
-            if (strlen(ks_rsps[i].name) == len && !strncmp(ks_rsps[i].name, key[1], len)) {
-                KsRspSlot *r = &k->rsp[i];
-                char names[KS_ARGS][KS_NAME];
+        for (f = 0; f < KS_NFAMILIES; f++) {
+            KsRsp *const *w = ks_families[f]->responses;
 
-                r->id = id;
-                r->nargs = ks_format_args(key[1], names, r->type);
-                r->have = true;
-                for (j = 0; j < r->nargs; j++) {
-                    r->from[j] = ks_list_index(ks_rsps[i].args, names[j]);
+            for (; w && *w; w++) {
+                if (ks_format_named((*w)->format, key[1], len)) {
+                    KsRspSlot *r = &k->rsp[KS_SLOT(*w)];
+                    char names[KS_ARGS][KS_NAME], own[KS_ARGS][KS_NAME], type[KS_ARGS];
+                    int nown = ks_format_args((*w)->format, own, type);
+
+                    r->id = id;
+                    r->nargs = ks_format_args(key[1], names, r->type);
+                    r->have = true;
+                    for (j = 0; j < r->nargs; j++) {
+                        r->from[j] = ks_name_index(own, nown, names[j]);
+                    }
                 }
             }
         }
@@ -2691,7 +2756,10 @@ static KSim *ksim_new(const KsHw *hw, const char *chip, const char *json, size_t
 {
     KSim *k = calloc(1, sizeof(*k));
     KsJson j = { .p = json, .end = json + len, .leaf = ks_dict_leaf, .ctx = k };
+    int f;
 
+    ks_register();
+    k->rsp = calloc(ks_nrsp, sizeof(*k->rsp));
     k->hw = *hw;
     snprintf(k->chip, sizeof(k->chip), "%s", chip);
     k->blob = blob;
@@ -2699,13 +2767,18 @@ static KSim *ksim_new(const KsHw *hw, const char *chip, const char *json, size_t
     k->move_count_fw = move_count;
     k->adc_max = 4095;
     ks_json_value(&j, 0, -1);
-    if (j.bad || k->freq <= 0 || !k->rsp[KR_IDENTIFY].have) {
+    if (j.bad || k->freq <= 0 || !ks_have(k, KR_IDENTIFY)) {
+        free(k->rsp);
         free(k);
         return NULL;
     }
     k->stats_tm.fn = ks_stats_event;
     k->late_tm.fn = ks_late_event;
-    ks_c5_init(k);
+    for (f = 0; f < KS_NFAMILIES; f++) {
+        if (ks_families[f]->init) {
+            ks_families[f]->init(k);
+        }
+    }
     return k;
 }
 
@@ -2735,10 +2808,10 @@ static void ksim_restart(KSim *k, uint64_t now)
             p += *p == ',';
         }
     }
-    if (k->rsp[KR_STARTING].have) {
+    if (ks_have(k, KR_STARTING)) {
         KS_SEND(k, KR_STARTING, 0);
     }
-    if (k->rsp[KR_STATS].have) {
+    if (ks_have(k, KR_STATS)) {
         ks_timer_set(k, &k->stats_tm, now + ks_us(k, 5e6));
     }
     ks_c5_start(k);

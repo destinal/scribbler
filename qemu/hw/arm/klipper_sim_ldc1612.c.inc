@@ -40,6 +40,10 @@
  * Not modelled (the chip stops with an error naming the command): eddy-ng's *_ng commands.
  */
 
+/* the responses this family sends, as the firmware's dictionary has them */
+KS_RESPONSE(KR_I2C_READ, "i2c_read_response oid=%c response=%*s");
+KS_RESPONSE(KR_LDC_HOME_STATE, "ldc1612_home_state oid=%c homing=%c trigger_clock=%u");
+
 #define KS_LDC_STATUS       0x18
 #define KS_LDC_UNREADCONV0  0x08
 #define KS_LDC_SAMPLE       4
@@ -325,15 +329,26 @@ static void ks_query_ldc1612_home_state(KSim *k, const int64_t *a, const uint8_t
     }
 }
 
-#define KS_LDC1612_COMMANDS \
-    { "config_i2c", "oid", ks_config_i2c }, \
-    { "i2c_set_bus", "oid i2c_bus rate address", ks_i2c_set_bus }, \
-    { "i2c_set_sw_bus", "oid scl_pin sda_pin pulse_ticks address", ks_i2c_set_sw_bus }, \
-    { "i2c_write", "oid data*", ks_i2c_write }, \
-    { "i2c_read", "oid reg* read_len", ks_i2c_read }, \
-    { "config_ldc1612", "oid i2c_oid", ks_config_ldc1612 }, \
-    { "config_ldc1612_with_intb", "oid i2c_oid intb_pin", ks_config_ldc1612 }, \
-    { "query_ldc1612", "oid rest_ticks", ks_query_ldc1612 }, \
-    { "query_status_ldc1612", "oid", ks_query_status_ldc1612 }, \
-    { "ldc1612_setup_home", "oid clock threshold trsync_oid trigger_reason error_reason", ks_ldc1612_setup_home }, \
-    { "query_ldc1612_home_state", "oid", ks_query_ldc1612_home_state },
+/* ---- what this family registers ---- */
+
+static KsRsp *const ks_ldc1612_rsps[] = {
+    KR_I2C_READ, KR_LDC_HOME_STATE,
+    NULL
+};
+
+static const KsCmd ks_ldc1612_cmds[] = {
+    { "config_i2c oid=%c", ks_config_i2c },
+    { "i2c_set_bus oid=%c i2c_bus=%u rate=%u address=%u", ks_i2c_set_bus },
+    { "i2c_set_sw_bus oid=%c scl_pin=%u sda_pin=%u pulse_ticks=%u address=%u", ks_i2c_set_sw_bus },
+    { "i2c_write oid=%c data=%*s", ks_i2c_write },
+    { "i2c_read oid=%c reg=%*s read_len=%u", ks_i2c_read },
+    { "config_ldc1612 oid=%c i2c_oid=%c", ks_config_ldc1612 },
+    { "config_ldc1612_with_intb oid=%c i2c_oid=%c intb_pin=%c", ks_config_ldc1612 },
+    { "query_ldc1612 oid=%c rest_ticks=%u", ks_query_ldc1612 },
+    { "query_status_ldc1612 oid=%c", ks_query_status_ldc1612 },
+    { "ldc1612_setup_home oid=%c clock=%u threshold=%u trsync_oid=%c trigger_reason=%c error_reason=%c", ks_ldc1612_setup_home },
+    { "query_ldc1612_home_state oid=%c", ks_query_ldc1612_home_state },
+    { NULL }
+};
+
+KSIM_REGISTER(ldc1612, ks_ldc1612_cmds, ks_ldc1612_rsps, NULL);

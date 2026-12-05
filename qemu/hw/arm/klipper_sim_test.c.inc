@@ -9,7 +9,7 @@
 #define T_FREQ      1000000.0           /* a chip of 1 MHz: a tick is a microsecond */
 
 typedef struct TMsg {
-    int which;                          /* KR_..., or -1: a line the firmware prints; -2: an empty block */
+    int which;                          /* a KR_...'s slot less 1, or -1: a line the firmware prints; -2: an empty block */
     int64_t v[KS_ARGS];
     uint8_t data[64];
     int dlen;
@@ -63,7 +63,7 @@ static void t_send(void *o, const uint8_t *b, int len)
         memset(m, 0, sizeof(*m));
         ks_get_vlq(b, len - 3, &i, &id);
         m->which = -1;
-        for (w = 0; w < KR_N; w++) {
+        for (w = 0; w < ks_nrsp; w++) {
             if (T.k->rsp[w].have && T.k->rsp[w].id == id) {
                 m->which = w;
             }
@@ -165,47 +165,37 @@ static void t_say(void *o, const char *text)
 static const char *t_both_edge = "STEPPER_BOTH_EDGE";     /* the dictionary's name for stepping on both edges */
 static const char *t_too_close = "Timer too close";       /* the firmware's line for a late timer (not stock) */
 
-/* command n's number (from 0; KS_NCMDS: the one without a model): 1 on, and past 127 below the responses' numbers */
-static int t_cmd_number(int n)
+/* how many commands are registered */
+static int t_ncmds(void)
 {
-    return n + 1 <= 127 ? n + 1 : -(KR_N + 1 + (n + 1 - 127));
+    int n = 0;
+
+    while (ks_cmd_at(n)) {
+        n++;
+    }
+    return n;
 }
 
-/* a dictionary of every command and response the engine knows, numbered as they stand in its tables, and one command it does not */
+/* command n's number (from 0; t_ncmds(): the one without a model): 1 on, and past 127 below the responses' numbers */
+static int t_cmd_number(int n)
+{
+    return n + 1 <= 127 ? n + 1 : -(ks_nrsp + 1 + (n + 1 - 127));
+}
+
+/* a dictionary of every command and response that is registered, numbered as they stand in the families' tables, and one command none has */
 static char *t_dictionary(bool stock)
 {
     char *d = malloc(32768), *p = d;
     int i;
 
+    ks_register();
     p += sprintf(p, "{\"version\":\"made-up\",\"commands\":{");
-    for (i = 0; i < KS_NCMDS; i++) {
-        const char *a = ks_cmds[i].args;
-
-        p += sprintf(p, "\"%s", ks_cmds[i].name);
-        while (*a) {
-            size_t l = strcspn(a, " ");
-            bool bytes = a[l - 1] == '*';
-
-            p += sprintf(p, " %.*s=%s", (int)(bytes ? l - 1 : l), a, bytes ? "%*s" : !strncmp(a, "add", 3) ? "%hi" : "%u");
-            a += l;
-            a += *a == ' ';
-        }
-        p += sprintf(p, "\":%d,", t_cmd_number(i));
+    for (i = 0; ks_cmd_at(i); i++) {
+        p += sprintf(p, "\"%s\":%d,", ks_cmd_at(i)->format, t_cmd_number(i));
     }
-    p += sprintf(p, "\"config_thermocouple oid=%%c spi_oid=%%c thermocouple_type=%%c\":%d},\"responses\":{", t_cmd_number(KS_NCMDS));
-    for (i = 0; i < KR_N; i++) {
-        const char *a = ks_rsps[i].args;
-
-        p += sprintf(p, "%s\"%s", i ? "," : "", ks_rsps[i].name);
-        while (*a) {
-            size_t l = strcspn(a, " ");
-            bool bytes = a[l - 1] == '*';
-
-            p += sprintf(p, " %.*s=%s", (int)(bytes ? l - 1 : l), a, bytes ? "%*s" : "%u");
-            a += l;
-            a += *a == ' ';
-        }
-        p += sprintf(p, "\":%d", i == KR_IDENTIFY ? 0 : -(i + 1));
+    p += sprintf(p, "\"config_thermocouple oid=%%c spi_oid=%%c thermocouple_type=%%c\":%d},\"responses\":{", t_cmd_number(t_ncmds()));
+    for (i = 0; ks_rsp_at(i); i++) {
+        p += sprintf(p, "%s\"%s\":%d", i ? "," : "", ks_rsp_at(i)->format, ks_rsp_at(i) == KR_IDENTIFY ? 0 : -(i + 1));
     }
     T.output_id = 120;
     p += sprintf(p, "},\"output\":{%s%s%s},", stock ? "" : "\"", stock ? "" : t_too_close, stock ? "" : "\":120");
@@ -238,12 +228,12 @@ static int t_cmd_id(const char *name)
 {
     int i;
 
-    for (i = 0; i < KS_NCMDS; i++) {
-        if (!strcmp(ks_cmds[i].name, name)) {
+    for (i = 0; ks_cmd_at(i); i++) {
+        if (ks_format_named(ks_cmd_at(i)->format, name, strlen(name))) {
             return t_cmd_number(i);
         }
     }
-    return t_cmd_number(KS_NCMDS);
+    return t_cmd_number(i);
 }
 
 static void t_run(uint64_t until)
@@ -288,24 +278,27 @@ static void t_cmd_data(uint64_t now, const char *name, const uint8_t *data, int 
 #define CMD(now, name, ...) t_cmd_data(now, name, NULL, 0, -1, (int)(sizeof((int64_t[]){ 0, ##__VA_ARGS__ }) / sizeof(int64_t)) - 1, ##__VA_ARGS__)
 #define L(x) ((int64_t)(x))
 
-static TMsg *t_last(int which)
+/* what is not a response, for t_count(): a line the firmware prints (which -1), an empty block (-2) */
+static const KsRsp T_PRINTED[1] = { { "", 0 } }, T_ACK[1] = { { "", -1 } };
+
+static TMsg *t_last(const KsRsp *which)
 {
     int i;
 
     for (i = T.nmsg - 1; i >= 0; i--) {
-        if (T.msg[i].which == which) {
+        if (T.msg[i].which == KS_SLOT(which)) {
             return &T.msg[i];
         }
     }
     return NULL;
 }
 
-static int t_count(int which)
+static int t_count(const KsRsp *which)
 {
     int i, n = 0;
 
     for (i = 0; i < T.nmsg; i++) {
-        n += T.msg[i].which == which;
+        n += T.msg[i].which == KS_SLOT(which);
     }
     return n;
 }
@@ -387,10 +380,10 @@ static void test_line(void)
 
     t_new(false);
     CMD(10, "get_clock");
-    before = t_count(-2);
+    before = t_count(T_ACK);
     /* a block whose check is wrong is not run, and the chip says where it is */
     ksim_rx(T.k, bad, sizeof(bad), 20);
-    CHECK(t_count(-2) == before + 1 && t_count(KR_CLOCK) == 1);
+    CHECK(t_count(T_ACK) == before + 1 && t_count(KR_CLOCK) == 1);
     /* a block sent again (its number already seen) is acknowledged and not run again */
     T.seq--;
     CMD(30, "get_clock");
@@ -529,7 +522,7 @@ static void test_late_and_full(void)
     CMD(120, "finalize_config", L(1));
     T.edges[20] = 0;
     CMD(5000, "queue_step", L(0), L(100), L(2), L(0));
-    CHECK(!T.k->shutdown && T.k->too_close == 1 && t_count(-1) == 1);
+    CHECK(!T.k->shutdown && T.k->too_close == 1 && t_count(T_PRINTED) == 1);
     t_run(6000);
     CHECK(T.edges[20] == 2);
     /* the queue of moves has 16 places: the 17th waiting move is one too many */
@@ -559,17 +552,17 @@ static void test_late_and_full(void)
     CMD(120, "finalize_config", L(1));
     T.edges[20] = 0;
     CMD(5000, "queue_step", L(0), L(100), L(2), L(0));
-    CHECK(!T.k->shutdown && T.k->late_count == 1 && t_count(-1) == 0);
+    CHECK(!T.k->shutdown && T.k->late_count == 1 && t_count(T_PRINTED) == 0);
     t_run(999999);
-    CHECK(T.edges[20] == 2 && t_count(-1) == 0);
+    CHECK(T.edges[20] == 2 && t_count(T_PRINTED) == 0);
     t_run(1000000);
-    CHECK(t_count(-1) == 1 && T.k->late_count == 0 && !T.k->shutdown);
+    CHECK(t_count(T_PRINTED) == 1 && T.k->late_count == 0 && !T.k->shutdown);
     CMD(1000001, "queue_step", L(0), L(1), L(2), L(0));
     CHECK(T.k->late_count == 1);
     t_run(1500000);
-    CHECK(t_count(-1) == 1 && T.edges[20] == 4);
+    CHECK(t_count(T_PRINTED) == 1 && T.edges[20] == 4);
     t_run(2000000);
-    CHECK(t_count(-1) == 2 && T.k->late_count == 0 && !T.k->shutdown);
+    CHECK(t_count(T_PRINTED) == 2 && T.k->late_count == 0 && !T.k->shutdown);
     t_too_close = "Timer too close";
 }
 
@@ -809,13 +802,13 @@ static void test_probe(void)
     }
     {
         /* the averaging holds the line: no acknowledgement, and the next command not run, until its answer is out */
-        int acks = t_count(-2);
+        int acks = t_count(T_ACK);
 
         CMD(1000, "deal_avgs_prtouch", L(0), L(8));
         CMD(1001, "get_clock");
-        CHECK(t_count(-2) == acks && t_count(KR_CLOCK) == 0);
+        CHECK(t_count(T_ACK) == acks && t_count(KR_CLOCK) == 0);
         t_run(20000);
-        CHECK(t_count(-2) == acks + 2 && t_count(KR_CLOCK) == 1 && t_last(KR_CLOCK)->v[0] > 8000);
+        CHECK(t_count(T_ACK) == acks + 2 && t_count(KR_CLOCK) == 1 && t_last(KR_CLOCK)->v[0] > 8000);
     }
     m = t_last(KR_DEAL_AVGS);
     CHECK(m && m->v[1] == 83000 && m->v[4] == 83003);
