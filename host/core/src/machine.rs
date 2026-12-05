@@ -52,7 +52,20 @@ pub fn fitted_notice(id: &str, parts: &[String]) -> String {
 }
 
 pub fn models() -> Value {
-    serde_json::from_str(include_str!("models.json")).expect("models.json")
+    let mut all: Value = serde_json::from_str(include_str!("models.json")).expect("models.json");
+    // a variant ("variant_of": the Creator 5 made from an OCFS package, `ocfs`) is its base model under an id,
+    // a name, a firmware and words of its own: listed as a model, and the printer made of it is the base model
+    let bases = all.as_array().cloned().unwrap_or_default();
+    for m in all.as_array_mut().into_iter().flatten() {
+        if let Some(base) = m["variant_of"].as_str().and_then(|b| bases.iter().find(|o| o["id"] == b && o["variant_of"].is_null())) {
+            let mut whole = base.clone();
+            for (k, v) in m.as_object().into_iter().flatten() {
+                whole[k.as_str()] = v.clone();
+            }
+            *m = whole;
+        }
+    }
+    all
 }
 
 pub fn model(id: &str) -> Option<Value> {
@@ -69,7 +82,7 @@ pub fn models_listed() -> Value {
         // whether a printer of it can be made at all (a model the emulator cannot run yet says why not in "why")
         m["can_make"] = json!(m["state"] != "not yet" && m["pad"].is_string());
         if let Some(b) = Board::of_model(m) {
-            if b.image_kind() == crate::flashforge::KIND {
+            if b.image_kind() == crate::flashforge::KIND && !crate::ocfs::is_variant(m) {
                 // made from an owner's eMMC (a folder of dumps or an image) and a folder of the chips' firmware: chosen in the dialog
                 m["source_needed"] = json!(["dumps", "image"]);
                 m["chips_folder"] = json!(true);
@@ -2083,7 +2096,14 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     let snapmaker = board.image_kind() == crate::snapmaker::KIND;
     // FlashForge's Creator 5: an owner's eMMC (a folder of dumps or an image), the chips' firmware from a folder (`flashforge`)
     let flashforge = board.image_kind() == crate::flashforge::KIND;
-    if flashforge && source.is_none() {
+    // ... or, with no FlashForge firmware at all, from an OpenCreator from Scratch package onto an erased eMMC, its chips
+    // erased (`ocfs`): a variant in models.json; the printer made is its base model
+    let ocfs = crate::ocfs::is_variant(&m);
+    let model_id = if ocfs { m["variant_of"].as_str().unwrap_or(model_id) } else { model_id };
+    if ocfs && options["chips"].is_string() {
+        bail!("chips=DIR: the chips of a printer made from an OCFS package start erased, and OCFS's first start flashes them; there is no firmware to give");
+    }
+    if flashforge && !ocfs && source.is_none() {
         bail!("the {} is made from a printer's eMMC: give a folder of its dumps (with {}) or an eMMC image, and chips=DIR with the chips' firmware \
                unless the image has FlashForge's", m["name"].as_str().unwrap_or("model"), crate::flashforge::DUMP_HEAD);
     }
@@ -2107,6 +2127,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         shell: chosen(&options["shell"]),
         // (on unless adb=off: a new printer has adb by default, and only its making chooses)
         adb: match crate::developer::adb_option(&options["adb"], &m, &board)? {
+            // (a printer from an OCFS package: its usershare has no file system yet, so the daemon goes on before its second start)
+            None if options["adb"].is_null() && ocfs => crate::developer::daemon(board.adb_arch().unwrap_or("mips")),
             None if options["adb"].is_null() => crate::developer::adb_default(&m, source.is_some(), say),
             given => given,
         },
@@ -2181,6 +2203,38 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     let dir = paths::machines().join(&id);
     std::fs::create_dir_all(&dir)?;
     let made = (|| -> Result<()> {
+        if ocfs {
+            // an erased eMMC with the package on it, erased chips, no configuration: the machine is the model's template (`ocfs`)
+            let package = match source {
+                Some(file) => file.to_path_buf(),
+                None => crate::ocfs::package_for(&m, say)?,
+            };
+            let made = crate::ocfs::new_printer(&m, &package, &dir, say)?;
+            let network = m["network"].as_str().unwrap_or("none");
+            let mut meta = json!({"name": name, "model": model_id, "created": now(), "firmware": made.firmware, "ocfs": made.record,
+                                  "mods": {}, "settings": {"network": network}});
+            if network == "ethernet" {
+                say("network: a USB Ethernet adapter plugged into the printer's USB port (an accessory; the printer's own network is Wi-Fi, which an erased printer \
+                     has no stored network for). `set ID network=wifi` takes the adapter out");
+            }
+            if dev.adb.is_some() {
+                meta["settings"]["adb"] = json!(true);
+                say("adb: on from the printer's second start - its first start formats the partition the daemon goes on (nocry-adbd, put there while the printer is off); adb=off: never");
+            }
+            crate::flashforge::new_record(&mut meta, options)?;
+            if let Some(cam) = crate::webcam::builtin(model_id) {
+                meta["attachments"] = json!({"cameras": [cam]});
+                say("a camera: the printer's own, plugged in at each start (`detach ID cam` takes it out)");
+            }
+            let mut mach = Machine { id: id.clone(), dir: dir.clone(), meta };
+            mach.save()?;
+            crate::hw::netlist::adopt::from_template(&mut mach, say)?;
+            if let Some(note) = mach.prepare()? {
+                say(&note);
+            }
+            say("ready");
+            return Ok(());
+        }
         if let (true, Some(src)) = (flashforge, source) {
             // the Creator 5: the owner's eMMC, the chips' firmware, the configuration out of it (`flashforge`)
             let chips = options["chips"].as_str().filter(|c| !c.is_empty()).map(Path::new);

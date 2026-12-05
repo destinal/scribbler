@@ -61,6 +61,8 @@ const SHIPPED: &[(&str, &str)] = &[
     ("k2-stock.json", include_str!("../recipes/k2-stock.json")),
     ("cr10se-stock.json", include_str!("../recipes/cr10se-stock.json")),
     ("sparkx-stock.json", include_str!("../recipes/sparkx-stock.json")),
+    ("creator5-ocfs.json", include_str!("../recipes/creator5-ocfs.json")),
+    ("creator5-pro-ocfs.json", include_str!("../recipes/creator5-pro-ocfs.json")),
 ];
 
 /// The kinds of step.
@@ -74,6 +76,9 @@ const COMMON: &[&str] = &[
     "say", "timeout", "tries", "optional", "if", "when", "within", "expect", "capture", "until", "every", "settle", "grace", "log", "to", "ref", "origin",
     "match", "screen", "connect", "comment", "back", "file", "sha256", "size", "local",
 ];
+
+/// A log's path that begins so is a file this computer keeps of the printer (`Run::host_log`).
+const HOST_LOG: &str = "host:";
 
 const TOP: &[&str] = &["id", "title", "about", "models", "firmware", "from", "settings", "speedups", "params", "logs", "screen", "steps", "result", "comment"];
 
@@ -437,8 +442,27 @@ impl<'a> Run<'a> {
         self.r.v["logs"][name].as_str().map(str::to_string).ok_or_else(|| anyhow!("the recipe has no log \"{name}\""))
     }
 
+    /// A log that is on this computer, not on the printer ("logs": {"console": "host:console"}): the
+    /// board's serial console as its run keeps it (`machine::Machine::log_file`'s "console"), read
+    /// without adb - for a first start that has none yet. Whole lines, as the printer's logs.
+    fn host_log(&self, name: &str) -> Result<Option<Vec<String>>> {
+        let p = self.log_path(name)?;
+        let Some(which) = p.strip_prefix(HOST_LOG) else { return Ok(None) };
+        if which != "console" {
+            bail!("the recipe's log \"{name}\": {HOST_LOG}{which} is not a log this computer keeps of a printer ({HOST_LOG}console)");
+        }
+        let bytes = std::fs::read(self.m()?.run_dir().join("console.log")).unwrap_or_default();
+        let text = String::from_utf8_lossy(&bytes);
+        // (only whole lines: what follows the last line end is still being written)
+        let whole = text.rfind('\n').map(|e| &text[..e]).unwrap_or("");
+        Ok(Some(if whole.is_empty() { Vec::new() } else { whole.split('\n').map(|l| l.trim_end_matches('\r').to_string()).collect() }))
+    }
+
     /// How many whole lines the log has now (0: not there yet).
     fn log_lines(&self, name: &str) -> Result<u64> {
+        if let Some(lines) = self.host_log(name)? {
+            return Ok(lines.len() as u64);
+        }
         let p = self.log_path(name)?;
         let out = self.sh(&format!("if [ -f {p} ]; then wc -l < {p}; else echo 0; fi"), Duration::from_secs(30), Duration::from_secs(600))?;
         Ok(out.trim().parse().unwrap_or(0))
@@ -491,6 +515,12 @@ impl<'a> Run<'a> {
     fn log_new(&mut self, name: &str) -> Result<Vec<String>> {
         let p = self.log_path(name)?;
         let at = *self.cursors.get(name).unwrap_or(&0);
+        if let Some(lines) = self.host_log(name)? {
+            // (a console log shorter than the cursor: the printer was started anew, and so was its log)
+            let from = if (lines.len() as u64) < at { 0 } else { at as usize };
+            self.cursors.insert(name.to_string(), lines.len() as u64);
+            return Ok(lines[from..].to_vec());
+        }
         let n = self.log_lines(name)?;
         if n < at {
             // begun anew (a log that was cleared): from its start
@@ -749,6 +779,11 @@ impl<'a> Run<'a> {
         let note = m.start()?;
         if self.o.show {
             show_in_launcher(&self.id);
+        }
+        // (the board's console as this computer keeps it begins anew with each start: read from its first line)
+        let host: Vec<String> = self.r.v["logs"].as_object().into_iter().flatten().filter(|(_, p)| p.as_str().is_some_and(|p| p.starts_with(HOST_LOG))).map(|(k, _)| k.clone()).collect();
+        for n in host {
+            self.cursors.insert(n, 0);
         }
         // a log's lines are counted afresh: an earlier run's tail is no news
         Ok(note.unwrap_or_default())
@@ -1040,7 +1075,8 @@ pub struct Done {
 pub fn run_on(id: &str, r: &Recipe, o: &Options, say: &dyn Fn(&str)) -> Result<Done> {
     let mut m = Machine::open(id)?;
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
-    if !r.models().contains(&model) {
+    // (a recipe for a variant of a model - the Creator 5 from an OCFS package - runs on the printer made of it, which is the base model)
+    if !r.models().iter().any(|x| *x == model || machine::model(x).is_some_and(|v| v["variant_of"] == model.as_str())) {
         bail!("the recipe {} is for {}, not for this printer's model ({model})", r.id, r.models().join(", "));
     }
     let fw = m.meta["firmware"].as_str().unwrap_or("").to_string();

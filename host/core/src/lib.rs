@@ -16,6 +16,7 @@ pub mod composite;
 pub mod detach;
 pub mod developer;
 pub mod nano;
+pub mod ocfs;
 pub mod units;
 pub mod usb;
 pub mod usbhost;

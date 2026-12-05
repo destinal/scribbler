@@ -1,0 +1,51 @@
+{
+  "id": "creator5-ocfs",
+  "title": "Creator 5 from OpenCreator from Scratch: the first start",
+  "about": "A new Creator 5 made from an OpenCreator from Scratch (OCFS) package - no FlashForge firmware: an erased eMMC with the package on it, the four controller chips erased - taken through its first start. OCFS flashes the four chips with its own Kalico builds through their loaders, formats the data partitions, asks the model on the touchscreen (it offers the models in turn; answered here as a person would: a touch while the right one is on show, a second touch to confirm), installs Klipper (Kalico) and its screen, and fetches Moonraker, the web interfaces and Entware over the network. Every wait is for a line OCFS writes on the board's console (read on this computer: a first start has no adb) or for Klipper's own state; nothing waits a fixed time but the second before each of the two touches (OCFS takes a touch from 0.2 s after its page appeared). The printer has a network from the moment it is switched on - a USB Ethernet adapter plugged into its USB port (an accessory; the printer's own network is Wi-Fi, for which an erased printer has no stored network) - and making this golden printer needs the internet: what OCFS's first start installs is fetched. The chips are emulated while OCFS flashes them and are then switched to simulated chips, started once more and seen ready, so printers made from the golden printer start on simulated chips (scribbler hw ID run all emulated switches back). OCFS has not yet been tested on a physical printer; scribbler starts its kernel directly and does not run the boot ROM, SPL or U-Boot, so a printer working here does not show the package boots on real hardware.",
+  "models": [
+    "flashforge-creator5-ocfs"
+  ],
+  "firmware": [
+    "OpenCreator from Scratch*"
+  ],
+  "from": {
+    "new": {
+      "adb": true
+    }
+  },
+  "settings": {
+    "network": "ethernet"
+  },
+  "speedups": {
+    "fast_heat": "on"
+  },
+  "logs": {
+    "console": "host:console"
+  },
+  "screen": [
+    800,
+    480
+  ],
+  "steps": [
+    {"start": true, "say": "switch it on: the first start of a board that was never programmed"},
+    {"wait_log": "console", "match": "ocfs first boot: the printer's model is not known: it is asked on the touchscreen", "timeout": "30m", "say": "OCFS asks which model the printer is"},
+    {"wait_log": "console", "match": "ocfs-ask-model: offering Creator5$", "timeout": "5m", "say": "the model question offers the models in turn: wait for the Creator 5"},
+    {"sleep": "1s", "say": "a touch counts from 0.2 s after the page appeared"},
+    {"tap": [400, 240], "say": "the model question: a touch while the Creator 5 is on show", "expect": {"log": "console", "match": "ocfs-ask-model: confirm Creator5$"}, "within": "8s", "tries": 1},
+    {"sleep": "1s", "say": "the confirmation page is drawn"},
+    {"tap": [400, 240], "say": "the model question: a second touch confirms", "expect": {"log": "console", "match": "ocfs-ask-model: chosen Creator5$"}, "within": "9s", "tries": 1},
+    {"wait_log": "console", "match": "ocfs chips: all chips are on OCFS's Kalico ([0-9a-f]+)", "capture": "kalico", "back": 2000, "timeout": "30m", "say": "the four chips are flashed with OCFS's Kalico builds"},
+    {"wait_log": "console", "match": "ocfs first boot: done", "timeout": "60m", "say": "OCFS's first start installs Klipper and the screen, and finishes"},
+    {"wait_log": "console", "match": "ocfs network steps: done", "timeout": "120m", "say": "Moonraker, the web interface, the timelapse and Entware are fetched over the network"},
+    {"wait": "ready", "timeout": "30m", "say": "Klipper ready on the four chips (asked through Moonraker)"},
+    {"stop": true, "say": "switch it off"},
+    {"set": {"chips": "simulated"}, "say": "the four chips simulated from the next start (they hold OCFS's Kalico builds now)"},
+    {"start": true, "say": "the second start, on simulated chips"},
+    {"wait": "ready", "timeout": "30m", "say": "Klipper ready on the four simulated chips"},
+    {"stop": true}
+  ],
+  "result": {
+    "snapshot": "creator5-ocfs",
+    "note": "Creator 5 from an OpenCreator from Scratch package, no FlashForge firmware: after its first start (chips flashed by OCFS with Kalico ${kalico}, model Creator5 chosen on the touchscreen, Moonraker, Fluidd, Mainsail and Entware fetched over the network), Klipper ready. Chips simulated (hw ID run all emulated switches back). Network: a USB Ethernet adapter in the printer's USB port (an accessory), not the printer's Wi-Fi. adb (nocry-adbd) from its second start. Took ${took} by the recipe."
+  }
+}

@@ -45,18 +45,18 @@ pub fn is_dumps(p: &Path) -> bool {
     p.is_dir() && p.join(DUMP_HEAD).is_file()
 }
 
-struct Gpt {
+pub(crate) struct Gpt {
     header: Vec<u8>,
-    alt_lba: u64,
+    pub(crate) alt_lba: u64,
     count: u32,
     size: u32,
-    entries: Vec<u8>,
+    pub(crate) entries: Vec<u8>,
     /// (number from 1, first sector, last sector, name), in the order of their first sectors
     parts: Vec<(u32, u64, u64, String)>,
 }
 
 /// The GPT of the start of a disk (`head`: at least the primary header and its entries).
-fn gpt(head: &[u8]) -> Result<Gpt> {
+pub(crate) fn gpt(head: &[u8]) -> Result<Gpt> {
     let s = SECTOR as usize;
     if head.len() < s + 92 || &head[s..s + 8] != b"EFI PART" {
         bail!("no GPT at the start of the eMMC dump: not a dump of a Creator 5's eMMC?");
@@ -96,7 +96,7 @@ fn gpt(head: &[u8]) -> Result<Gpt> {
 }
 
 /// The backup header (at alt_lba) and where its entries go (just before it).
-fn backup_gpt(g: &Gpt) -> (u64, Vec<u8>) {
+pub(crate) fn backup_gpt(g: &Gpt) -> (u64, Vec<u8>) {
     let entries_sectors = (g.count as u64 * g.size as u64).div_ceil(SECTOR);
     let entries_lba = g.alt_lba - entries_sectors;
     let mut b = g.header.clone();
@@ -728,6 +728,11 @@ pub fn before_start_record(m: &mut crate::machine::Machine) {
     }
 }
 
+/// Whether usershare has a file system and no adb start-up script of ours on it (read only).
+fn adb_missing(image: &Path) -> bool {
+    disk::Fs::open(image, "usershare").is_some_and(|fs| !fs.list("/").is_empty() && fs.read(&format!("{ADB_DIR}/adb.sh")).is_empty())
+}
+
 /// Whether the early hook has adb's line (read only).
 fn has_adb_line(image: &Path) -> bool {
     disk::Fs::open(image, "usershare").is_some_and(|fs| String::from_utf8_lossy(&fs.read(ADB_HOOK)).contains(ADB_HOOK_LINE))
@@ -766,6 +771,15 @@ pub fn before_start(m: &crate::machine::Machine) {
     if m.meta["settings"]["adb"] == true {
         match keep_adb(&image) {
             Ok(true) => println!("adb: the line that starts it was gone from the early hook (/usr/prog/module/driver.sh, rewritten by OpenCreator's installer or an update): put back"),
+            // a printer made from an OCFS package (`ocfs`): its usershare had no file system when it was made; the daemon
+            // goes on once the first start has formatted it
+            Ok(false) if m.meta["ocfs"].is_object() && adb_missing(&image) => match crate::developer::daemon("mips") {
+                Some(adbd) => match add_adb(&image, &adbd, &|l| println!("{l}")) {
+                    Ok(()) => {}
+                    Err(e) => eprintln!("adb: could not be put on the printer ({e:#})"),
+                },
+                None => eprintln!("adb: not put on this printer: no adb daemon for its processor was found (scribbler where --tools)"),
+            },
             Ok(false) => {}
             Err(e) => eprintln!("adb: the early hook could not be checked ({e:#}): adb may not start"),
         }

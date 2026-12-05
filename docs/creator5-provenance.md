@@ -292,3 +292,42 @@ hand before the boards were woken, put Kalico back and Klipper was ready.
 
 Tests: `cc -DCHIP_LOADERS_TEST -x c qemu/hw/arm/chip_loaders.c.inc` (the vectors of OCFS's
 CR4 and CR5 and AN3155's byte sequences).
+
+## Later: a Creator 5 with no FlashForge file at all - from an OpenCreator from Scratch package (2026-12-05)
+
+`scribbler create NAME flashforge-creator5-ocfs` (and `-pro-ocfs`) makes a Creator 5 from an
+OpenCreator from Scratch (OCFS) package, github.com/destinal/OpenCreator-from-Scratch: boot area,
+kernel and root file system built from public source. What is in such a printer's folder when it
+is made, and where each file comes from:
+
+| File | What it is | From |
+|---|---|---|
+| `disk.img` | the eMMC: zeros, the package's images at the offsets the package states, the backup of the package's own partition table | the OCFS package (data: nothing of it is run on this computer) |
+| `fw/mainBoardGD.hex`, `eBoard.hex`, `heaterBoard.hex`, `levelBoard.hex` | an erased chip each: Intel HEX of one 0xFF byte at the chip's program start (0x08000000; 0x08010000; 0x08010000; 0x08004000) | scribbler's own text (`ocfs.rs` `erased_hex`); the names are the ones the hardware template knows its chips' files by |
+| `hardware.json`, `hardware.lock.json` | the machine | the shipped template `printers/flashforge/creator5[-pro]` |
+| `machine.json`, `printer.json`, `cfg-now/` | the printer's record, the description, an empty configuration | written by scribbler |
+
+No file of FlashForge's is read, copied or needed: no eMMC dump, no FlashForge chip firmware, no
+Klipper configuration from a printer. The test `a_printer_made_from_a_package_holds_the_package_
+and_our_own_files_only` (ocfs.rs) asserts the folder's file list and every byte of it for both
+models. The package's own provenance is OCFS's to state (its docs/provenance-audit.md).
+
+The four chips start erased and are flashed by OCFS's first start through the loaders described
+above (L1-L3): the Nations boards' boot stage and the GD32H737's ROM loader are scribbler's models
+written from the documents named there - on a real printer the boot stage is FlashForge's code in
+the chips and the ROM loader GigaDevice's. What the loaders take is kept in `chip-flash/`; deleting
+a chip's file there returns it to erased.
+
+The eMMC is written by scribbler's own reading of the package (`ocfs.rs` `write_emmc`), from the
+form OCFS documents in its docs/ingenic-format.md (a zip; `configs/platforms.cfg` names the burn
+configuration, whose `[policyN]` sections give each image's offset). OCFS's own tool for this,
+`ingenic/pack.py apply`, was used only to compare: the image scribbler writes from a package is
+byte for byte the image that tool writes (2026-12-05, package of 84 MB).
+
+The packages used so far are OCFS development builds (0.0.0-dev), not releases: OCFS has published
+none yet, so no address or hash is pinned in `models.json` and `create` takes the file it is given
+(or one in the work folder's `firmware/`).
+
+scribbler starts the package's kernel directly, as it does FlashForge's: the boot ROM, the SPL in
+the package's boot area and U-Boot are not run. A printer that works here does not show that the
+package boots on a real board.

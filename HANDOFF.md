@@ -13525,3 +13525,71 @@ Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.
 - **Built and tested; NOT seen on a running printer** (the host was held for another job): `adopt --dry-run`
   of test-netlist8-k1maxcfsc (from the golden, never started) is byte for byte emulated / simulated / mixed. Queued: a
   start, G28, a mesh, a print.
+
+## ocfsprn: a Creator 5 from an OpenCreator from Scratch package - no FlashForge file (2026-12-05)
+
+**What it is.** Two models of their own in `models.json`, `flashforge-creator5-ocfs` and
+`flashforge-creator5-pro-ocfs` ("Creator 5 (OpenCreator from Scratch)", "... Pro ..."): variants
+(`"variant_of"`, `"package": "ocfs"`) of the Creator 5 models. `machine::models()` gives a variant
+its base's fields; the printer made is a printer OF THE BASE MODEL (templates, simulated-chip
+proofs, the 3D view all apply unchanged) with an `"ocfs"` record in machine.json (file, version,
+sha256, known, chips) and the firmware string "OpenCreator from Scratch <version> (package
+<12 hex>)". The existing Creator 5 paths (a printer's eMMC, public parts) are untouched.
+
+**Making one** (`ocfs.rs`; called from `machine::create_with`):
+- the package: the file given to `create`, else one in the firmware folder
+  (`OCFS-creator5-*.ingenic`), else fetched and checked against the SHA-256 in the model's
+  `firmware.fetch` - there is NO fetch entry yet: OCFS has no release (the owner: none until its
+  toolchain is built from source). Add `fetch: {url, file, size, sha256}` when there is one; a
+  package whose hash is not the pinned one is still taken when given as a file (`known: false`).
+- `ocfs::read` + `write_emmc`: scribbler's own reading of the package (OCFS docs/ingenic-format.md)
+  - a zip, `configs/platforms.cfg`, the burn configuration's `[policyN]` offsets; refuses what
+  does not make sense (tests). The image is byte for byte what OCFS's `ingenic/pack.py apply`
+  writes (compared once, by hand, on an 84 MB package). Nothing of the package is run on the host.
+- the four chips ERASED: `fw/<the template's file name>` is our own Intel HEX of one 0xFF byte at
+  the chip's program start (THE representation of an erased chip, agreed with main: the bridge
+  wants a file per chip; chip-flash/ stays empty until a loader writes; deleting chip-flash/<chip>.bin
+  returns the chip to erased). Test `a_printer_made_from_a_package_holds_the_package_and_our_own_
+  files_only` asserts the folder's whole content.
+- no Klipper configuration: `hw::netlist::adopt::from_template` (netlist8's commit 0670aee) puts
+  the printer on its model's template at once; chips emulated (an erased chip has no program to
+  simulate). The template's calibration figures stand until the system has a configuration.
+- network default "ethernet" = a USB Ethernet adapter in the printer's USB port (an accessory; the
+  printer's own network is Wi-Fi) - OCFS's first start needs a network and an erased printer has
+  no stored Wi-Fi. adb: none at the first start (usershare has no file system yet);
+  `flashforge::before_start` puts it on from the second.
+
+**First start = recipes** `creator5-ocfs`, `creator5-pro-ocfs` (shipped): wait on the lines OCFS
+writes on the console (new log source `"logs": {"console": "host:console"}` - the host's
+`run/console.log`, since there is no adb), answer the model question (coordinate-free form of
+OCFS b10+: wait "ocfs-ask-model: offering <model>", touch, "confirm", touch, "chosen"), wait for
+the chips flashed, "first boot: done", "network steps: done", ready; then chips simulated, a
+second start, ready. `recipe run` accepts a printer of the variant's base model.
+
+**Seen (2026-12-05; installed emulators, fast heating on, one printer at a time).** On OCFS
+DEVELOPMENT packages 0.0.0-dev (not releases; b9 4b9896e10784, b10 8eca5fac929d):
+- a printer made by `create` from the package: its eMMC equal to `pack.py apply`'s; first start:
+  the erased GD32H737 "dead" -> OCFS's BOOT0 + reset -> ROM loader -> flashed; the three Nations
+  boards flashed from the boot stage at the first try; model question answered by the recipe;
+  first boot done; network steps done over the USB Ethernet adapter (40 min, Entware's server is
+  slow); ready; chips simulated; second start ready, adb answering.
+- `golden make creator5-pro-ocfs` (b10): 16/16 steps, 58 min. A printer made from that golden
+  printer with the installed CLI and window: ready, G28, OCFS's tests/CR3-print two-tool print
+  complete - on simulated chips.
+- NOT seen: the plain Creator 5's golden printer (run under way when this was written; OCFS had an
+  open "Missing dock confirmation" question on that model); Wi-Fi (joining from the screen); the
+  camera; a macOS build (the Windows target checks; nothing here is platform-specific).
+
+**To do next.**
+- OCFS's package changed shape after b10 (b11+): it no longer contains OpenCreator or Kalico; the
+  first boot fetches two pinned commits over the network, restarts the printer by itself and
+  installs at the next boot. That is the form that will be released: the two recipes must be
+  moved to it (new lines in OCFS's docs/console-lines.md, a self-restart in the middle) and the
+  golden printers made again. Until then the shipped recipes fit b10 only.
+- `firmware.fetch` for the two models once OCFS has a release; then "proven" and "where" texts.
+- The New printer dialog: the variants appear in the model list with their about/details texts;
+  "an OCFS package file..." as a source in the dialog is not built (words agreed with main first).
+- `set chips=simulated` on such a printer leaves machine.json "preset_hardware": "emulated" (the
+  chips do run simulated; `hw ID` is right) - for whoever has hw/netlist next.
+- A development package may lie in the work folder's firmware/ as OCFS-creator5-0.0.0-dev.ingenic
+  (OCFS's own build, no FlashForge file); `create` and `golden make` take it from there.
