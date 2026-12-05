@@ -1571,11 +1571,12 @@ static QPair<QString, QString> newPrinterHardware(const QString &model)
     return {key, QSettings().value(key, d).toString()};
 }
 
-// Developer access (our adb service and a root shell) for a new printer: off unless chosen, the
-// last choice kept in the launcher's Preferences
+// Developer access (our adb service and a root shell) for a new printer: on unless switched off, the
+// last choice kept in the launcher's Preferences (under a key of its own: the earlier one was
+// written "off" by every printer made while off was the default)
 static bool newPrinterDeveloper()
 {
-    return QSettings().value("preferences/new-printer-developer", false).toBool();
+    return QSettings().value("preferences/new-printer-adb", true).toBool();
 }
 
 // A scroll area that asks for the room its content needs (a plain one asks for little): a dialog
@@ -1945,7 +1946,7 @@ private:
         const QString devNote = !can ? QString()
                                 : !dev["can"].toBool() ? dev["why"].toString()
                                 : !devCan ? tr("Goes into a new printer's storage only, not into a copy of an existing image.")
-                                : dev["note"].toString();
+                                : (tr("Can only be chosen now. Installs scribbler's small adb service (nocry-adbd) on the printer's disk.") + " " + dev["note"].toString()).trimmed();
         developerNote->setText(devNote);
         developerNote->setEnabled(devCan);
         developerNote->setVisible(!devNote.isEmpty());
@@ -2009,7 +2010,9 @@ private:
                 chosen["adb"] = "on";
             if (developer->isChecked() && dev["shell"].toBool())
                 chosen["shell"] = "on";
-            QSettings().setValue("preferences/new-printer-developer", developer->isChecked());     // (the next new printer's)
+            if (!developer->isChecked())
+                chosen["adb"] = "off";      // (said: a printer made without a word on adb has it)
+            QSettings().setValue("preferences/new-printer-adb", developer->isChecked());     // (the next new printer's)
         }
         developer->setEnabled(false);
         if (skipSetup->isEnabled() && skipSetup->isChecked())
@@ -2237,7 +2240,7 @@ public:
         fdev->setToolTip(tr("New printers get an adb service without password and a root shell on a spare serial port, where the model can have them"));
         fdev->setChecked(newPrinterDeveloper());
         fresh->addRow(fdev);
-        connect(fdev, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("preferences/new-printer-developer", on); });
+        connect(fdev, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("preferences/new-printer-adb", on); });
         auto *fnote = new QLabel(tr("The dials the create dialog starts with; it keeps the last ones used. Each printer's own settings stay editable in its window's Tweaks tab. %1")
                                      .arg(k1c["chips_note"].toString()));
         fnote->setWordWrap(true);
@@ -2947,6 +2950,11 @@ private:
         setNetHint->setWordWrap(true);
         setNetHint->setEnabled(false);
         form->addRow(QString(), setNetHint);
+        // adb: what the printer was made with, shown only (it is on its disk: chosen when it is made)
+        setAdb = new QLabel;
+        setAdb->setToolTip(tr("scribbler's small adb service (nocry-adbd) is installed on a new printer's disk unless it is made without. "
+                              "It can only be chosen when the printer is made."));
+        form->addRow(tr("adb"), setAdb);
         auto spin = [&](const QString &label, double max, const QString &tip) {
             auto *s = new QDoubleSpinBox;
             s->setRange(0, max);
@@ -3025,6 +3033,8 @@ private:
         b.unblock();
         emit setNet->currentIndexChanged(setNet->currentIndex());
         setLag->setValue(set["lag_slow"].toDouble());
+        setAdb->setText(set["adb"].toBool() ? tr("On: nocry-adbd is on the printer's disk. Chosen when the printer was made.")
+                                            : tr("Off: made without nocry-adbd. Chosen when the printer was made."));
         // a fixed slow-down given by hand on the command line: said, never offered
         QStringList fixed;
         for (const char *k : {"slow", "busy_slow", "probe_slow"})
@@ -3201,6 +3211,7 @@ private:
     QPlainTextEdit *logText;
     QLineEdit *setName;
     QDoubleSpinBox *setLag;
+    QLabel *setAdb;                 // adb as the printer was made (shown, not offered)
     QLabel *setFixed;               // a fixed slow-down set on the command line, said (never offered here)
     QPushButton *setFixedClear;
 };
