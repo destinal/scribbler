@@ -19,7 +19,7 @@ const USAGE: &str = "usage: scribbler <command>
   list                               the printers
   models [--all]                     the printers that can be made and have been seen to work; --all: also the
                                      untested ones, and those the emulator cannot run yet, with the reason
-  create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
+  create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
                                      make a printer (from MODEL's firmware, or a copy of the eMMC image IMAGE).
                                      run=simulated|emulated|mixed: how its controller chips run. A model with a hardware
                                      emulated: the chip runs the device's actual firmware in an emulated processor - the
@@ -38,7 +38,10 @@ const USAGE: &str = "usage: scribbler <command>
                                      For development, on boards that have it (the Hi, K2, i7, K3; the Ingenic printers):
                                      a shell on the spare UART (the socket \"shell\" of the running printer), the adb
                                      daemon put on it (adb connect 127.0.0.1:PORT, see status; no password or key),
-                                     start-up links switched off. adb=on: the daemon that comes with this program for
+                                     start-up links switched off. adb is ON unless adb=off is given, and only chosen
+                                     here, when the printer is made (`set` refuses it): it installs nocry-adbd on the
+                                     printer's disk - the daemon and what starts it at boot - shown under \"Tweaks on\";
+                                     adb=off: nothing of ours on the disk. adb=on: the daemon that comes with this program for
                                      the model's processor (nocry-adbd, in the packages' tools folder; `where --tools`
                                      lists them); adb=ADBD: a build of one's own (tools/hi/build-adbd.sh - with --mips
                                      for the Ingenic printers, --aarch64 for the SV08 and U1 - from the nocry

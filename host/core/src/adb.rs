@@ -369,7 +369,7 @@ impl Connection {
     /// Of a printer: its forwarded port, if it was made with the adb service.
     fn over_network(m: &Machine) -> Result<Connection> {
         let via = |p: u16| Connection::connect_as(p, VIA_NETWORK, None, Duration::from_secs(6));
-        let p = port(m).ok_or_else(|| anyhow!("this printer has no adb service (it is put on a printer when it is made: create NAME MODEL adb=ADBD, on boards that can have it)"))?;
+        let p = port(m).ok_or_else(|| anyhow!("this printer has no adb service (a printer gets it when it is made, unless made with adb=off or on a board that cannot have it; it cannot be added later)"))?;
         // where adb goes over the printer's own network (the Ingenic boards), that network has to be there
         if m.board().is_ok_and(|b| b.adb_on_network()) {
             let network = m.meta["settings"]["network"].as_str().unwrap_or("none");

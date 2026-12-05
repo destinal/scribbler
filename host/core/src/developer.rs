@@ -90,6 +90,28 @@ pub fn adb_option(v: &Value, model: &Value, board: &Board) -> Result<Option<Path
     Ok(v.as_str().filter(|a| !a.is_empty() && !matches!(*a, "off" | "false" | "no" | "0")).map(PathBuf::from))
 }
 
+/// adb for a new printer whose making was given no "adb" at all: on by default - the daemon that
+/// comes with this program, wherever the model can have it (`access`). None, with a line saying
+/// so, where it cannot: no daemon for its processor at hand, or a copy of an existing image of a
+/// model whose services go into a new image only. (adb=off: nothing of ours on the printer's disk.)
+pub fn adb_default(model: &Value, copy: bool, say: &dyn Fn(&str)) -> Option<PathBuf> {
+    let board = Board::of_model(model).filter(|b| b.has_adb() && model["state"] != "not yet" && model["pad"].is_string())?;
+    if copy && access(model)["copy"] != true {
+        say("adb: not put on this printer (its services go into a new image only, not into a copy of an existing one)");
+        return None;
+    }
+    match daemon(arch_of(&board)) {
+        Some(d) => {
+            say("adb: on, as every new printer has it unless made with adb=off - nocry-adbd is put on the printer's disk; it can only be chosen now");
+            Some(d)
+        }
+        None => {
+            say(&format!("adb: not put on this printer: no adb daemon for its processor ({}) was found (scribbler where --tools); adb=off says so without this line", names(arch_of(&board))[0]));
+            None
+        }
+    }
+}
+
 /// What the window's "Developer access" choice is for a model (`machine::models_listed`'s
 /// "developer"): "adb", "shell" - what it would switch on (create's adb=on, shell=on); "can";
 /// "why" it cannot; "copy" - also into a copy of an existing image; "note" - what it changes
@@ -179,6 +201,39 @@ mod tests {
         // (no .exe on Windows: these are the printers' programs)
         assert!(ARCHS.iter().all(|(arch, file, _)| names(arch)[0] == *file));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn adb_is_on_for_a_new_printer_unless_said_off() {
+        let all = crate::machine::models();
+        let of = |id: &str| all.as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
+        let said = std::cell::RefCell::new(Vec::<String>::new());
+        let say = |s: &str| said.borrow_mut().push(s.to_string());
+        for id in ["k1c", "hi", "k3", "sovol-sv08", "snapmaker-u1", "flashforge-creator5", "ender3-v3-ke"] {
+            let (m, board) = (of(id), Board::of_model(&of(id)).unwrap());
+            // "off" is said: no daemon, and the default is not asked (machine::create_with asks it only for no "adb" at all)
+            assert_eq!(adb_option(&json!("off"), &m, &board).unwrap(), None, "{id}");
+            assert!(!json!("off").is_null());
+            // nothing said: the shipped daemon where one is at hand for the processor, else a line that says why not
+            said.borrow_mut().clear();
+            let got = adb_default(&m, false, &say);
+            assert_eq!(got, daemon(arch_of(&board)), "{id}");
+            assert_eq!(said.borrow().len(), 1, "{id}");
+            assert!(said.borrow()[0].contains(if got.is_some() { "can only be chosen now" } else { "not put on this printer" }), "{id}: {:?}", said.borrow());
+        }
+        // a copy of an existing image of a model whose services go into a new image only: none, and said
+        said.borrow_mut().clear();
+        assert_eq!(adb_default(&of("k1c"), true, &say), None);
+        assert!(said.borrow()[0].contains("new image only"));
+        // a model that cannot be made: none, nothing said
+        said.borrow_mut().clear();
+        assert_eq!(adb_default(&of("ender3-v3-mega"), false, &say), None);
+        assert!(said.borrow().is_empty());
+        // shown as a change to the printer's disk while on, with the files named
+        let t = crate::tweaks::by_id("adb").unwrap();
+        assert!(t["layer"] == "disk" && t["label"].as_str().unwrap().contains("the printer's disk") && t["description"].as_str().unwrap().contains("/usr/bin/nocry-adbd"));
+        assert_eq!(crate::tweaks::active(&json!({"adb": true}))[0]["id"], "adb");
+        assert!(crate::tweaks::active(&json!({"network": "wifi"})).as_array().unwrap().is_empty());
     }
 
     #[test]

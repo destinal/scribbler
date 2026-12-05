@@ -463,7 +463,14 @@ pub fn list(m: &Machine) -> Value {
             }
             Some("disk") => {
                 // a file on the printer's disk changed before each start, only while this is on (`flashforge`)
-                e["state"] = json!(crate::flashforge::setting_state(m, id));
+                if id == "adb" {
+                    // chosen when the printer is made, never afterwards: shown, not offered
+                    e["state"] = json!(if m.meta["settings"]["adb"] == true { "on: nocry-adbd is on the printer's disk (chosen when it was made)" } else { "off: the printer was made without it" });
+                    e["enabled"] = json!(false);
+                    e["why_not"] = json!("Can only be chosen when the printer is made: it installs nocry-adbd on the printer's disk.");
+                } else {
+                    e["state"] = json!(crate::flashforge::setting_state(m, id));
+                }
             }
             Some("image") => {
                 // written into the printer's storage while it is off (`first_start`)

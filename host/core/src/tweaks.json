@@ -89,6 +89,20 @@
       "create": true
     },
     {
+      "id": "adb",
+      "label": "adb: nocry-adbd installed (changes files on the printer's disk)",
+      "description": "Development access, on for every new printer unless it is made with adb=off; it can only be chosen when the printer is made. scribbler's small adb service (nocry-adbd, the nocry project's daemon: no authentication, a root shell) is put on the printer's disk with what starts it at boot, and this computer reaches it on the printer's adb port. Written: the daemon - /usr/bin/nocry-adbd on Creality's printers and the Snapmaker U1, /usr/local/sbin/nocry-adbd on the SV08, /usr/prog/scribbler/nocry-adbd on a Creator 5 - and a start-up script or unit of its own beside the system's; on a Creator 5 one line in /usr/prog/module/driver.sh (put back before a start where an installer rewrote that file); on a U1 also Snapmaker's debug switch /oem/.debug; on a K3 made with adb_via=stick a script on its USB stick instead of the system.",
+      "warning": "Files of scribbler's own on the printer's disk, and a root shell without a password on the printer's adb port (reachable from this computer only). A printer made with adb=off has neither.",
+      "layer": "disk",
+      "applies": {"firmware": ["any"]},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "adb"},
+      "apply": {"setting": "adb"},
+      "undo": {"setting": "adb", "value": "off"},
+      "after": "next-start",
+      "create": true
+    },
+    {
       "id": "usb_composite",
       "label": "EXPERIMENTAL: camera and USB socket as one device (no hub)",
       "description": "The board's camera and its USB socket become ONE USB device on the controller's root port, with bulk endpoints only, in place of the board's USB 2.0 hub with the camera and the sticks behind it. The hub's status endpoint keeps Linux's DWC2 driver taking a start-of-frame interrupt every 125 us; without the hub it stays off: with the camera streaming, about 90 USB interrupts a second instead of 7000, and the board's emulator about a third of a core lighter (Creator 5 Pro, 2026-12-04); on a K1C or K1 Max under SimpleAF with its webcam streaming at 15 fps, 47 a second instead of 5000-7300, the board's emulator 15-25 points of a core lighter (2026-12-04). A USB stick plugged in goes into the device's card reader, one at a time.",

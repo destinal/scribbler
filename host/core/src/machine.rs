@@ -1183,7 +1183,9 @@ impl Machine {
                     bail!("adb_path: auto (the serial line, the network for large transfers when it is there), serial or network");
                 }
                 self.meta["settings"]["adb_path"] = v.clone();
-            } else if matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "adb_uart") {
+            } else if k == "adb" {
+                bail!("adb is chosen when the printer is made: it installs nocry-adbd on the printer's disk (on unless made with adb=off). Make a new printer to change it.");
+            } else if matches!(k.as_str(), "shell" | "without" | "adb_via" | "adb_uart") {
                 // they are services in the printer's storage, not switches of the emulator
                 bail!("\"{k}\" is chosen when a printer is made (create NAME MODEL {k}=...): its storage is not changed afterwards");
             } else if let Some((dial, preset)) = crate::tweaks::dial_of(k, v) {
@@ -1863,7 +1865,11 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         model: m["identity"]["model"].as_str().unwrap_or("").to_string(),
         board: m["identity"]["board"].as_str().unwrap_or("").to_string(),
         shell: chosen(&options["shell"]),
-        adb: crate::developer::adb_option(&options["adb"], &m, &board)?,
+        // (on unless adb=off: a new printer has adb by default, and only its making chooses)
+        adb: match crate::developer::adb_option(&options["adb"], &m, &board)? {
+            None if options["adb"].is_null() => crate::developer::adb_default(&m, source.is_some(), say),
+            given => given,
+        },
         adb_uart: None,
         adb_keep: false,
         adb_uart_node: None,
