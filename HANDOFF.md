@@ -13012,3 +13012,53 @@ i7 and i8: not started.
 **SEEN: not yet when this was committed** - the adopted Hi (all chips simulated) waits for the
 host's gate (four other printers were running); the run's result is added below this section
 when it has been seen. Until then the three models are proven by the gates above only.
+
+## The Chips view: each controller chip, its program and state; reset, power cycle, boot loader, another program at once (chipsview, 2026-12-05)
+
+Commits: cf49b54 (emulator: chip-ctl), 9865cc2 (core, FFI, CLI, README), fa53a3e (GUI),
+53d1515 (the Creator 5's mainboard chip after its boot loader; small fixes to the view);
+the simulated chips' side of "another program at once" is the scatter job's 5d42fb0.
+
+- **One call:** `scribbler_core::chipsview::status(&Machine)` (FFI `nvm_chips_json(id, op)`,
+  CLI `scribbler chips ID [status [CHIP]] [--json]`; `history`, `use`, `forget` stay
+  flashhist's). Per chip: what it is, how it runs, its program (file, size, SHA-256, version
+  from the dictionary, Creality's loader name, where it came from - read from flashhist's
+  store, nothing kept twice), and while the printer runs its state, Klipper's view (Moonraker's
+  `mcu` and `webhooks` objects), baud, clock, behind-by, resets and the last one's cause, bytes.
+  A field that cannot be known is `{"unknown": why}`; nothing is filled in.
+- **chip-ctl:** a property of the chip's machine (`/machine`, added in `gd32_init()`, so every
+  family but the RP2040). Read: `power= loader= resets= rx= tx= baud= hz= load=` (and
+  `loadfail=1`). Written: `off`, `on`, `boot`, `load=FILE`. The reset button is the monitor's
+  `system_reset`. An emulator without the property: the fields say "not reported by this
+  emulator build", Reset works, the rest is grey with that reason.
+- **Actions:** `chips ID reset|power-cycle [--off-ms N]|boot CHIP` and
+  `chips ID use CHIP STAMP|factory --now` (flashhist's `use_version`, then `load=FILE`).
+  Each is written to the printer's `chip-actions.log` and, for the run, `chip-actions.json`
+  (the last reset's cause comes from there). launch.log is the runner's own output and cannot
+  be added to from outside.
+- **Not modelled, and said so:** no power net - a power cycle takes the one chip, and what
+  shares its supply on the real board is only told (a K1's PB28). What a real net needs is in
+  the job's design.md ("Follow-up: a real power net").
+- **Cannot be done in place, said before the press:** a simulated chip on USB or CAN (its
+  port is made once from the dictionary), an RP2040 (its own init, no chip-ctl: reset only),
+  a program without a Klipper dictionary for a simulated chip (refused; nothing changed).
+- **GUI:** gui/chips.h, a view of the printer's window (View > Views); the Hardware page's
+  chip detail links to it ("Details"). Test command for `--selftest-window`:
+  `chips show [NAME]`, `chips reset|power-cycle|boot NAME`, `chips use NAME STAMP`.
+- **SEEN** (private CLI, GUI and emulators, fast heating on; printers deleted):
+  K1C with SimpleAF, chips emulated and then simulated - the status; reset of the nozzle chip
+  ("Lost communication with MCU 'nozzle_mcu'", FIRMWARE_RESTART: ready); power cycle; the
+  nozzle chip to Creality's program at once (it reports 1.3.0.40; Kalico's host then says
+  "MCU Protocol error", as it must) and back to Kalico, Klipper ready; the same through the
+  view's own "Run this one now". Creator 5 Pro, four chips emulated - the status; Boot loader
+  on the mainboard chip (ROM loader) and on a board's N32 (FlashForge's boot stage); Reset,
+  FIRMWARE_RESTART: the printer's wake script lets the board go, Klipper ready.
+  Pictures: ui-redesign/shots/chips-*.png (1366 x 768, dark and light).
+- **Built, not seen:** a Creator 5 chip switched to another program (the image made from
+  public parts holds no FlashForge flasher, so its chips have no history to switch within);
+  the ROM loader left by a flasher's Go after `boot`; the refusals for simulated USB and CAN
+  chips and the RP2040; `loadfail=1`; the question asked while a print runs; the Hardware
+  page's "Details" link (compiles); the colour set switched while the view is open.
+- A 4 s power cycle that Klipper seemed not to notice once (it still said "connected" 12 s
+  later) did not happen again: repeated on the emulated K1C, Klipper said "Lost communication
+  with MCU 'nozzle_mcu'" within 5 s of the supply's return. The first time was not looked into.
