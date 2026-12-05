@@ -12567,3 +12567,52 @@ queries on the heads (neither was asked for in the runs above); the command mode
 K2, K2 Pro (and K3); proofs for the Ender-3 V4 and SPARKX i7 / i8 once such printers can be made
 without their screen. Not run in this job: `cargo test` after 23afb78 (no host change since),
 describe-all, chip-check.
+
+## The redesigned GUI's loose ends (12db046, 8e25574, 661ab23, 7fe8acb, 71fc525)
+
+**Bed view (12db046), SEEN** on a K1C from golden k1c-stock (fast heating on), at 1366x768 and
+2200x1300, dark and light. One line a shape (name, slider, value; the long words are the tool
+tips), the names in one column; the wheel moves a slider only when it has the focus (a wheel over
+the view used to change a shape); a Bump with no place set is sent the bed's middle (the machine's
+own default is the front left corner); above 0.5 mm the value is amber and one line says
+"Exaggerated: ..."; the machine's refusal (beyond 1.5 mm) is shown whole under the row of chips
+("Not changed: ...") and the slider goes back. Several shapes at once, "Flat again", the picture
+from the status' 9x9 grid, the read-back of `scribbler control`. A 5x5 bed mesh found tilt + twist
++ bump as set. The Files view's least height is 220 now (it made the "Test and debug" layout
+taller than a 768-pixel screen). Play word `sizes` prints every view's least size and whether it
+floats.
+
+**Hardware page (8e25574), SEEN.** Names are the core's `parts[].label` (the GUI's own naming is
+gone); a "Name" field sets `label`; `not_used` is said under the field ("Saved, but today's
+simulated machine does not use this value: ..."); a value the core refuses stays as typed with the
+core's sentence under the field (no box, no silent clamp; the range is in the hint). Clicked
+through for the first time: Move, "Take what printer.cfg says", History and "Go back to this one",
+"Back to the template", the Settings row's "Change...", the Tweaks view's button (both land on the
+Hardware tab), and an adopted K1C set to "All simulated" and started from the page (Klipper ready,
+G28). A K1C from plain `scribbler create NAME k1c` shows all three chips simulated, the computer
+emulated. 661ab23: the words under the New printer dialog's Hardware choice (tweaks.json) no
+longer say that chips are emulated unless set otherwise.
+
+**Screen tab and Logs tab (7fe8acb, 71fc525), SEEN at 1366x768.** The embedded window's shares
+are asked for again at every resize (`shareEmbedded()`): the screen has 61 % of the tab's height
+(it had 46 %: the views under it kept the pixels given while the embedded window still had a
+window's own size); a boundary dragged by hand is kept as a share. With something in the find
+field the log is read whole - `Machine::log` gives up to 8 MB instead of the last 200 kB when more
+than 2000 lines are asked (the GUI asks 60000) - and the count says in how many lines; emptied,
+the last 400 again. The lines in which Creality's Klipper writes down every question it is asked
+(`webhooks:_handle_query`, with "shutdown" and "error" among the object names) are no longer
+marked as trouble.
+
+**Dragging on Wayland, SEEN** in a nested `kwin_wayland --virtual` of the job's own (own runtime
+folder and session bus; pointer events through KWin's fake-input protocol from a small program in
+the job's work folder - nothing installed, the desktop's own session not touched): with Machine
+and Graphs in one group of tabs, the Graphs tab dragged out came out itself and the Machine stayed,
+twice in two tries. Oddity (1) of the redesign's section did not show there; it was seen on X11
+only. On Wayland a view pulled out does not follow the pointer (it appears where the compositor
+puts it), and a short quick drag did nothing - the pointer has to rest a moment before the release.
+
+**Not done / noticed.** The CLI's help and the README still call mixed "the model's default". The
+New printer dialog is 1148 pixels tall with a K1C chosen (not looked at on a 768-pixel screen).
+The Hardware page says "Checked against it as the printer's last start read it" for a printer
+that never started. The row of chips' "More" is not marked when a shape inside it is on. On a
+K1C with simulated chips the Graphs view showed the speed's lowest 5 % dipping during G28.
