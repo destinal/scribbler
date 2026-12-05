@@ -38,6 +38,7 @@ pub mod edit;
 pub mod jsonc;
 pub mod lint;
 pub mod run;
+pub mod update;
 
 use super::library;
 use indexmap::IndexMap;
@@ -1201,6 +1202,10 @@ pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Com
 /// `prepare` goes on with, made from the file alone. A file that does not validate, or a machine
 /// beyond today's runtime, stops the start with the file, the line and the reason.
 pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(Value, Vec<String>)> {
+    // what its template has had corrected since the printer took it: taken where the value was the template's
+    for l in update::at_start(&m.dir, config) {
+        eprintln!("{}", l.replace("hw ID ", &format!("hw {} ", m.id)));
+    }
     let c = checked(m, config)?;
     run::notice_hand_edit(&m.dir);
     for i in c.issues.iter().filter(|i| i.level == Level::Warning) {
@@ -1344,6 +1349,7 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     for f in &c.out.calibration {
         out.push(format!("calibration: {f}"));
     }
+    out.extend(update::lines(&m.dir).iter().map(|l| l.replace("hw ID ", &format!("hw {} ", m.id))));
     for r in &c.out.report {
         out.push(format!("not carried: {r}"));
     }

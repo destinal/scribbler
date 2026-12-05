@@ -191,6 +191,14 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 Ok(())
             }
             // editing the file by command, in place (comments and layout stay); each change is kept in the history
+            // the template's corrected value, where the printer's own was left at a start (`hw::netlist::update`)
+            Some("update") => {
+                let Some(word) = args.get(1).filter(|_| args.len() == 2) else { bail!("hw ID update PATH|all   (`scribbler hw ID` lists the template corrections that were left)") };
+                for l in hw::netlist::update::update(m, word)? {
+                    println!("{l}");
+                }
+                Ok(())
+            }
             Some(op @ ("set" | "plug" | "add" | "remove" | "rename" | "history" | "undo" | "revert")) => {
                 use hw::netlist::edit;
                 let rest = &args[1..];
@@ -219,7 +227,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 Ok(())
             }
             Some(other) => bail!("`hw ID {other}` is not there for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
-                                  lint, ack, unack, fix, set, plug, add, remove, rename, disable, enable, run, history, undo, revert, unadopt; or edit the file by hand (checked at each start)"),
+                                  lint, ack, unack, fix, set, plug, add, remove, rename, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
         };
     }
     if args.first().map(String::as_str) == Some("export-config") {

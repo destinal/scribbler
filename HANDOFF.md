@@ -13413,3 +13413,19 @@ Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.
 - **Calibration block SEEN** (commit f02ed92): test-netlist8-c5pro, made on the template (22 calibration figures
   read from its configuration), four chips simulated, WITH FAST HEATING: ready 140 s, G28 27 s (homed xyz), a 3x3
   mesh 34 s within 0.007 mm, config check clean, un-adopt byte for byte (9063 bytes). Load 9.6 at the start.
+
+## A template's correction is taken by the printers made from it (2026-12-05, job netlist8; the owner: "update it, and say so")
+
+- **Why.** The bed job's 800 W (cb1b8cb) changed the Hi, K2 and SPARKX i7 templates; printers already adopted
+  kept 300 W in their hardware.json and so kept the M190 stall the change cures.
+- **The rule** (`host/core/src/hw/netlist/update.rs`, called first in `netlist::at_start`): the locked template
+  against the library's, value by value. The file's value equals the locked one: the corrected value is taken in
+  place (history save, a start line, a line in `hw ID`, `hw ID undo`). It differs: the user's, never touched,
+  reported, `hw ID update PATH|all` takes it. The lock then holds the newer template, so an undone correction
+  is not taken again. What happened is kept in `hardware.updates.json` (newest ten).
+- **Only at a real start**: `hw ID`, lint, check and `adopt --dry-run` do not take anything.
+- **Only templates**; a newer board or device definition is still only noted.
+- **Revisions**: hi, k2, sparkx-i7 are rev 2. Raise a template's `rev` with every change of its meaning.
+- **Test** `a_template_s_correction_is_taken_where_the_value_was_the_template_s`: a Hi made on the old template ->
+  800 W with a history save; undo -> 300, and it stays 300 at the next start; a user's 350 W stays and is reported.
+- **Built, tests green; NOT yet seen on a running printer.**

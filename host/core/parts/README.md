@@ -420,6 +420,27 @@ in the file, with where the configuration has it:
   `/usr/data/firmwareRes/config/extruder.json` on the printer, not into `[creator5_toolchanger]`
   (whose figures are its defaults); that file is not read, here or by cfg.rs.
 
+### A template's correction reaches the printers made from it (`src/hw/netlist/update.rs`)
+
+A printer's lock keeps its template as it was when the printer took it. Where the library's
+template says something else since - a figure corrected - then at the printer's next start:
+
+- a value of the file that still **equals the locked template's** is the template's, not the
+  user's: the corrected value is taken in place, with a save in the history, a line at the start
+  (`template correction taken (creality/hi rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800`)
+  and in `scribbler hw ID`; `hw ID undo` takes it back;
+- a value **the user set himself** (it differs from the locked template's) is never touched: it
+  is reported (`... yours, 350, stays; the template now says 800`), and
+  `scribbler hw ID update PATH|all` takes the template's when the user wants it;
+- the lock then holds the newer template, so each correction is judged once: one that was undone
+  is the user's value from then on and is not taken again.
+
+What was taken and left is kept in `hardware.updates.json` beside the file (the newest ten
+starts that found any). A correction with which the file would not read or run is not taken,
+and said. A template whose meaning changes gets its `rev` raised; the comparison itself is by
+content. Only templates are followed so; a board's or a device's newer definition is still only
+noted. First use: the Hi's, the K2's and the SPARKX i7's bed, 800 W (rev 2).
+
 ### The T113 family, first part: the Hi, the K2 and the K2 Pro (`printers/creality/hi.json`, `k2.json`, `k2-pro.json`)
 
 Their board files (`hi-t113`, `hi-mainboard`, `hi-toolhead`, `hi-bed-board`; `k2-t113`,

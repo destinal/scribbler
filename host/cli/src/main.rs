@@ -499,6 +499,10 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      saves, back one save (again: one further), the file as a save or as the model's
                                      template has it. --json: the machine for a hardware page - boards, chips, parts
                                      with their values and what they may be, what is disabled, the config check
+  hw ID update PATH|all              a correction of the model's template is taken at the printer's next start where
+                                     the value was still the template's (said at the start and by `hw ID`; `undo`
+                                     takes it back, and it is not taken again). A value you set yourself stays and is
+                                     reported: update takes the template's for it.
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file

@@ -232,6 +232,9 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         if !m.meta["attachments"]["probes"].as_array().is_none_or(Vec::is_empty) || !has_value["probes"].is_null() {
             lines.push("  (attached probes are added while the printer runs; parts for them come in a later version)".into());
         }
+        if m.running() {
+            lines.push("  (the printer is running: this is the printer.json of its start. Started by an older version of this program, it can lack what this version describes - a bed's power, say. Stop it, then adopt it: it is then compared with a description made anew)".into());
+        }
         if has_value["heat"] != c.made["heat"] {
             lines.push("  (\"heat\" comes from the settings fast_heat and heat_scale: they were changed since the running printer's start. Stop it, then adopt it)".into());
         }

@@ -1217,3 +1217,75 @@ fn the_k2_s_parts_drive_the_description() {
     let t = pro.replace("\"chamber_heater\": {", "\"chamber_heater\": {\"enabled\": false, ").replace("\"chamber_heater_temp\": {", "\"chamber_heater_temp\": {\"enabled\": false, ");
     assert_eq!((d(&t).get("chamber_fans"), d(&t).get("heaters"), &d(&t)["chamber"]), (None, None, &json!({"mcu": 0, "channel": 15})));
 }
+
+/// A template's correction reaches the printers made from it: a value that is still the template's is taken at
+/// the next start, said, kept in the history; a value the user set stays and is reported; a correction undone
+/// is the user's choice and is not taken again.
+#[test]
+fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
+    use super::update;
+    let lib = library::get("printers", HI).unwrap();
+    // the Hi's template as it was: the bed a 300 W guess
+    let mut old = lib.clone();
+    old["rev"] = json!(1);
+    old["machine"]["parts"]["bed_heater"]["set"]["watts"] = json!(300);
+    old["machine"]["parts"]["bed_heater"]["marks"]["watts"] = json!("guessed");
+    old["machine"]["notes"] = json!(["heaters: 60 W hotend, 300 W bed"]);
+    assert_ne!(old["machine"], lib["machine"], "the Hi's template says 800 W now");
+    let made = |name: &str, change: &dyn Fn(String) -> String| {
+        let m = printer(name, "hi", json!({}));
+        for f in std::fs::read_dir(hi_fw(&[])).unwrap().flatten() {
+            std::fs::copy(f.path(), m.dir.join("fw").join(f.file_name())).unwrap();
+        }
+        std::fs::write(m.dir.join("cfg-now/printer.cfg"), "[stepper_z]\nmicrosteps: 32\n[stepper_z1]\nmicrosteps: 32\n").unwrap();
+        let text = change(adopt::text_of(&adopt::machine_from(HI, &old, Some("Hi")), &["a comment that stays".to_string()]));
+        let (read, _) = read_text(&text, &Defs::library()).unwrap();
+        let mut lock = Defs::library().lock(&read.uses);
+        lock["definitions"][format!("printers/{HI}")] = json!({"rev": 1, "definition": old});
+        std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
+        std::fs::write(m.dir.join(crate::hw::FILE), &text).unwrap();
+        m
+    };
+    let watts = |m: &Printer| jsonc::parse(&file(m)).unwrap().value["parts"]["bed_heater"]["set"]["watts"].clone();
+    let saves = |m: &Printer| std::fs::read_dir(m.dir.join(HISTORY)).map(|d| d.flatten().filter(|e| e.path().is_file()).count()).unwrap_or(0);
+
+    // a printer made on the old template, never edited: its start takes the correction, in place
+    let m = made("corr", &|t| t);
+    let before = file(&m);
+    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    assert_eq!(watts(&m), json!(800));
+    assert!(said.iter().any(|l| l.starts_with("template correction taken (creality/hi rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800")), "{said:?}");
+    assert_eq!((said.len(), saves(&m)), (3, 2), "the watts, their mark, the note; the text before and the text now: {said:?}");
+    assert!(file(&m).starts_with("// a comment that stays\n") && file(&m).len() == before.len() + "inferred".len() - "guessed".len() + "800 W mains bed on 220 V".len() - "300 W bed".len());
+    assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["bed"]["watts"], json!(800.0));
+    assert!(update::lines(&m.dir)[0].starts_with("template correction taken at a start (creality/hi rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800"));
+    // the next start has nothing to take; the lock holds the template as it is now
+    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
+    assert_eq!(defs_of(&m.dir).get("printers", HI).unwrap()["rev"], json!(2));
+    // undone: 300 again, and it stays - an undone correction is the user's choice
+    edit::undo(&m).unwrap();
+    assert_eq!((file(&m), watts(&m)), (before, json!(300)));
+    assert!(update::lines(&m.dir).is_empty(), "taken back: `hw ID` no longer says it was taken");
+    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
+    assert_eq!(watts(&m), json!(300));
+
+    // a printer whose user set the bed's power himself: never touched, reported, and taken only when he says so
+    let m = made("corr-own", &|t| t.replace("\"watts\": 300", "\"watts\": 350"));
+    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    assert_eq!(watts(&m), json!(350));
+    assert!(said.iter().any(|l| l.starts_with("template correction NOT taken: parts.bed_heater.set.watts - yours, 350, stays; the template now says 800 (it said 300)")), "{said:?}");
+    assert!(said.iter().any(|l| l.starts_with("template correction taken") && l.contains("parts.bed_heater.marks.watts")), "what was the template's is taken beside it: {said:?}");
+    assert!(update::lines(&m.dir).iter().any(|l| l.contains("yours, 350, stays")));
+    assert!(update::update(&m, "parts.nothing").unwrap_err().to_string().starts_with("no such correction: parts.nothing. There are: parts.bed_heater.set.watts"));
+    update::update(&m, "all").unwrap();
+    assert_eq!(watts(&m), json!(800));
+    assert!(!update::lines(&m.dir).iter().any(|l| l.contains("stays")) && update::update(&m, "all").is_err());
+
+    // a printer made on the template as it is: nothing to say
+    let m = made("corr-new", &|t| t);
+    std::fs::write(m.dir.join(crate::hw::FILE), adopt::text_of(&adopt::machine_from(HI, lib, Some("Hi")), &[])).unwrap();
+    let mut lock: Value = serde_json::from_str(&std::fs::read_to_string(m.dir.join(LOCK)).unwrap()).unwrap();
+    lock["definitions"][format!("printers/{HI}")] = json!({"rev": 2, "definition": lib});
+    std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
+    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty() && !m.dir.join(update::RECORD).exists());
+}
