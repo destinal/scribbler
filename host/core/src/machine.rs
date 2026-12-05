@@ -1431,6 +1431,9 @@ impl Machine {
     }
 
     pub fn log(&self, which: &str, lines: usize) -> String {
+        // (the last lines to read along come from the file's end; a caller that asks for thousands - a search
+        // through the log - is given up to 8 MB of it)
+        let whole = lines > 2000;
         let run = self.run_dir();
         let chips = self.chip_names();
         let path = match which {
@@ -1440,7 +1443,7 @@ impl Machine {
             "unit" => run.join("unit.err"),
             "unit-console" => {
                 // as the program writes it for a terminal: without the colours
-                let text = String::from_utf8_lossy(&tail(&run.join(nano::UNIT_CONSOLE), 400_000)).replace('\r', "");
+                let text = String::from_utf8_lossy(&tail(&run.join(nano::UNIT_CONSOLE), if whole { 8_000_000 } else { 400_000 })).replace('\r', "");
                 let mut plain = String::new();
                 let mut chars = text.chars();
                 while let Some(c) = chars.next() {
@@ -1466,7 +1469,7 @@ impl Machine {
                     // klippy.log there one back to this place)
                     data = fs.read(&format!("{}/klippylogs/klippy.log", self.data_dir()));
                 }
-                let text = String::from_utf8_lossy(&data[data.len().saturating_sub(400_000)..]).to_string();
+                let text = String::from_utf8_lossy(&data[data.len().saturating_sub(if whole { 8_000_000 } else { 400_000 })..]).to_string();
                 let keep: Vec<&str> = text.lines().filter(|l| !l.starts_with("Stats ") && !l.starts_with("Receive: ") && !l.starts_with("Sent ") && !l.get(..90).unwrap_or(l).contains("Stats ") && !l.contains("Resetting prediction variance")).collect();
                 return keep[keep.len().saturating_sub(lines)..].join("\n");
             }
@@ -1474,7 +1477,7 @@ impl Machine {
             w if chips.iter().any(|c| c == w) => run.join(format!("{w}.err")),
             _ => return String::new(),
         };
-        last_lines(&String::from_utf8_lossy(&tail(&path, 200_000)).replace('\r', ""), lines)
+        last_lines(&String::from_utf8_lossy(&tail(&path, if whole { 8_000_000 } else { 200_000 })).replace('\r', ""), lines)
     }
 
     /// The last messages between Klipper and a chip, decoded.
