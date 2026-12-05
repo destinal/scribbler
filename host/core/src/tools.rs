@@ -924,9 +924,85 @@ pub fn speedups(m: &Machine) -> Vec<String> {
     out
 }
 
-/// How long a print sent through Creality's service may take to begin before Klipper is told
-/// to print it itself.
+/// How long the printer must have been doing nothing at all after a start was sent - at its own
+/// pace: times its slow-down - before the start is taken as not acted on (and sent anew, to
+/// Klipper itself where it went through Creality's service).
 const START_WAIT: Duration = Duration::from_secs(60);
+
+/// How often a start is sent again through Moonraker to a Klipper that left the print at standby
+/// (a K2 right after its start: "The motor parameters are initializing, Please try again later...").
+const START_TRIES: u32 = 4;
+
+/// One look at a printer a start was sent to.
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct StartLook {
+    /// Klipper prints the file, or has ended with it
+    begun: bool,
+    /// the service that was told reported the job as running
+    acknowledged: bool,
+    /// the printer is doing something or cannot be asked: Klipper running commands or not ready,
+    /// a heater with a target, Creality's service with a job that is not idle
+    active: bool,
+}
+
+#[derive(Debug, PartialEq)]
+enum StartStep {
+    Begun,
+    Wait,
+    /// nothing came of the start: it may be sent anew
+    Again,
+}
+
+/// Watches a sent start: `Again` only once the printer has done nothing for `quiet` seconds on
+/// end since the start or since it was last seen doing something, and never after the service
+/// has acknowledged the job - a second start beside a job the service is preparing (it heats,
+/// homes, and only then tells Klipper to print) breaks that job: "SD busy", then a print
+/// without its preparation ("Extrude below minimum temp").
+#[derive(Debug, Default)]
+struct StartWatch {
+    quiet_since: f64,
+    acknowledged: bool,
+}
+
+impl StartWatch {
+    fn new(now: f64, acknowledged: bool) -> Self {
+        Self { quiet_since: now, acknowledged }
+    }
+
+    /// `now` and `quiet` in seconds.
+    fn step(&mut self, now: f64, look: StartLook, quiet: f64) -> StartStep {
+        self.acknowledged |= look.acknowledged;
+        if look.begun {
+            return StartStep::Begun;
+        }
+        if look.active || self.acknowledged {
+            self.quiet_since = now;
+            return StartStep::Wait;
+        }
+        if now - self.quiet_since >= quiet { StartStep::Again } else { StartStep::Wait }
+    }
+
+    /// After a start sent anew: the quiet time counts from here.
+    fn sent_again(&mut self, now: f64) {
+        self.quiet_since = now;
+    }
+}
+
+/// The printer's slow-down now (1: none), as its emulators say.
+fn slow_now(m: &Machine) -> f64 {
+    m.status()["printer"]["slow"].as_f64().filter(|s| s.is_finite() && *s > 1.0).unwrap_or(1.0)
+}
+
+/// Creality's service on the job: (it reports it running, it or a heater is busy with something).
+/// None: it does not answer.
+fn creality_job(m: &Machine) -> Option<(bool, bool)> {
+    let port = m.meta["net_port"].as_u64().filter(|_| m.meta["settings"]["network"].as_str().unwrap_or("none") != "none")?;
+    let p = crate::lan::Printer::connect(port as u16 + 1, port as u16).ok()?;
+    let j = p.summary();
+    let state = j["state"].as_str().unwrap_or("idle");
+    let heating = j["nozzle_target"].as_f64().unwrap_or(0.0) > 0.0 || j["bed_target"].as_f64().unwrap_or(0.0) > 0.0;
+    Some((state == "printing", heating || !matches!(state, "idle" | "unknown")))
+}
 
 /// Uploads a G-code file, starts it, waits until it has ended and, with `logs`, collects the
 /// logs there: {"state": complete|cancelled|error|klipper-error|off|timeout|not-ready|refused,
@@ -1001,31 +1077,66 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
             m.gcode(g)?;
         }
         say(&format!("uploading and starting {name}"));
+        let now = || began.elapsed().as_secs_f64();
+        // Klipper's word on the print, and whether it is busy or cannot be asked
+        let klipper = |s: &Seen| {
+            let changed = s.print != before.print || s.file != before.file || s.total_duration != before.total_duration;
+            let begun = s.print_in(&["printing", "paused"]) || (changed && s.print_in(&ENDED));
+            (begun, s.busy || s.klippy.as_deref() != Some("ready"))
+        };
         match moonraker(&m).filter(|_| before.via == "moonraker") {
             Some(mk) => {
                 let stored = mk.upload(&upload, false)?;
-                mk.start(&stored)
+                mk.start(&stored)?;
+                // Moonraker answers ok also when Klipper refused the start with a word only (a K2
+                // whose motors are still being set up after its start): the print stays at
+                // standby with Klipper idle. Then it is started again, a few times
+                let mut watch = StartWatch::new(now(), false);
+                let mut tries = 1;
+                while began.elapsed() < timeout {
+                    let s = look(&m);
+                    let (begun, active) = klipper(&s);
+                    let slow = slow_now(&m);
+                    match watch.step(now(), StartLook { begun, acknowledged: false, active }, START_WAIT.as_secs_f64() / 2.0 * slow) {
+                        StartStep::Begun => break,
+                        StartStep::Wait => std::thread::sleep(Duration::from_secs(2)),
+                        StartStep::Again if tries >= START_TRIES => bail!("Klipper did not begin the print: started {tries} times, it stayed idle at standby each time"),
+                        StartStep::Again => {
+                            tries += 1;
+                            say(&format!("Klipper idle and the print not begun: starting {stored} again ({tries} of {START_TRIES})"));
+                            mk.start(&stored)?;
+                            watch.sent_again(now());
+                        }
+                    }
+                }
+                Ok(())
             }
             None => {
                 let sent = m.lan("send", &upload.to_string_lossy())?;
                 // Creality's service hands the print to the screen app, which does not start it
                 // while its first-start pages are not done (a fresh K1 stayed at standby): then
-                // Klipper is told itself, as `gcode SDCARD_PRINT_FILE` does
+                // Klipper is told itself, as `gcode SDCARD_PRINT_FILE` does - but only once the
+                // printer has plainly done nothing with the job (`StartWatch`): on a slowed
+                // printer the service began the print later than a fixed minute
                 let stored = sent["name"].as_str().unwrap_or(&name).rsplit('/').next().unwrap_or(&name).to_string();
-                let until = Instant::now() + START_WAIT;
-                loop {
+                let mut watch = StartWatch::new(now(), sent["ack"]["acknowledged"] == true);
+                while began.elapsed() < timeout {
                     let s = look(&m);
-                    let changed = s.print != before.print || s.file != before.file || s.total_duration != before.total_duration;
-                    if s.print_in(&["printing", "paused"]) || (changed && s.print_in(&ENDED)) {
-                        return Ok(());
+                    let (begun, busy) = klipper(&s);
+                    let (running, at_work) = creality_job(&m).unwrap_or((false, true));
+                    let slow = slow_now(&m);
+                    let quiet = START_WAIT.as_secs_f64() * slow;
+                    match watch.step(now(), StartLook { begun, acknowledged: running, active: busy || at_work }, quiet) {
+                        StartStep::Begun => break,
+                        StartStep::Wait => std::thread::sleep(Duration::from_secs(2)),
+                        StartStep::Again => {
+                            say(&format!("Creality's service has done nothing with the job for {quiet:.0} s (no job, no heating, Klipper idle): SDCARD_PRINT_FILE FILENAME=\"{stored}\""));
+                            m.gcode(&format!("SDCARD_PRINT_FILE FILENAME=\"{stored}\""))?;
+                            break;
+                        }
                     }
-                    if Instant::now() >= until {
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_secs(2));
                 }
-                say(&format!("not begun through Creality's service within {} s: SDCARD_PRINT_FILE FILENAME=\"{stored}\"", START_WAIT.as_secs()));
-                m.gcode(&format!("SDCARD_PRINT_FILE FILENAME=\"{stored}\"")).map(drop)
+                Ok(())
             }
         }
     })();
@@ -1162,6 +1273,41 @@ pub fn frozen_until(m: &Machine) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_start_is_sent_anew_only_to_a_printer_that_did_nothing() {
+        let quiet = StartLook::default();
+        let active = StartLook { active: true, ..quiet };
+        // nothing at all for the whole time: anew, and not before
+        let mut w = StartWatch::new(0.0, false);
+        assert_eq!(w.step(30.0, quiet, 60.0), StartStep::Wait);
+        assert_eq!(w.step(59.9, quiet, 60.0), StartStep::Wait);
+        assert_eq!(w.step(60.0, quiet, 60.0), StartStep::Again);
+        // the service preparing the job (heating, homing) later than that time: the quiet time
+        // starts over each time it is seen at work, and the print it then begins is taken
+        let mut w = StartWatch::new(0.0, false);
+        assert_eq!(w.step(50.0, active, 60.0), StartStep::Wait);
+        assert_eq!(w.step(100.0, quiet, 60.0), StartStep::Wait);
+        assert_eq!(w.step(105.0, active, 60.0), StartStep::Wait);
+        assert_eq!(w.step(160.0, quiet, 60.0), StartStep::Wait);
+        assert_eq!(w.step(161.0, StartLook { begun: true, ..quiet }, 60.0), StartStep::Begun);
+        // a slowed printer: the time is its own (three times slower, three times as long)
+        let mut w = StartWatch::new(0.0, false);
+        assert_eq!(w.step(170.0, quiet, 180.0), StartStep::Wait);
+        assert_eq!(w.step(180.0, quiet, 180.0), StartStep::Again);
+        // acknowledged by the service, at the send or at any look after: never a second start
+        let mut w = StartWatch::new(0.0, true);
+        assert_eq!(w.step(10_000.0, quiet, 60.0), StartStep::Wait);
+        let mut w = StartWatch::new(0.0, false);
+        assert_eq!(w.step(5.0, StartLook { acknowledged: true, ..quiet }, 60.0), StartStep::Wait);
+        assert_eq!(w.step(10_000.0, quiet, 60.0), StartStep::Wait);
+        // sent anew (Moonraker's way): the next one a whole quiet time later
+        let mut w = StartWatch::new(0.0, false);
+        assert_eq!(w.step(30.0, quiet, 30.0), StartStep::Again);
+        w.sent_again(30.0);
+        assert_eq!(w.step(45.0, quiet, 30.0), StartStep::Wait);
+        assert_eq!(w.step(60.0, quiet, 30.0), StartStep::Again);
+    }
+
     use super::*;
 
     fn seen(klippy: &str, print: &str) -> Seen {
