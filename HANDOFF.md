@@ -12801,3 +12801,66 @@ read with their cell rectangles so each function stays on its pin; the sources a
 **Not done.** At 1366x768 with the editable page's findings opened, the lower part is already at
 its minimum, so the card can be dragged smaller but not bigger. The splitter handles are not
 drawn until hovered (they show a short line then; not seen in a screenshot under Xvfb).
+
+## The chips' flashed programs: a history per chip (flashhist, 2026-12-05)
+
+When software in a printer reflashes a controller chip through its loader (SimpleAF's mcu
+update, a vendor's own update, DFU, the Creator 5's boot stages, Katapult ...), the program
+lands in `chip-flash/<chip>.bin` and the chip runs it from then on. Each chip now also keeps
+every distinct program it was given (commits bd31ff1 core, 1e7ec14 loaders, d719cbc CLI and
+README, eea5c35 FFI, 64feefd GUI).
+
+**Layout** (README, "The programs flashed into the chips, and their history"):
+- `chip-flash/history/<chip>/history.json`: one entry per DISTINCT program, oldest first -
+  stamp, time, SHA-256, size, "version" (the program's Klipper dictionary: "Kalico
+  v2026.08.00-19-g03eaee5c"), "reports" (what Creality's loader says with it:
+  "mcu0_001_G32-mcu0_110_000"), "how" (factory | flashed | found | use), "run", and "file" (a
+  copy here) or "ref" (a file of the printer's folder).
+- `chip-flash/history/<chip>/<UTC stamp>_<sha8>.bin`: one copy of each program.
+- The first entry is the factory's program BY REFERENCE (`fw/<file>` with its SHA-256, no
+  copy); `install-update` copies referenced programs in before it replaces the package's files
+  (`flashhist::keep_factory`). An Intel HEX package is hashed as its binary image, so the same
+  program flashed is one program. A program already in the history is named again, not copied.
+- The history is part of the printer's folder: snapshots, goldens, copies take it; delete
+  removes it. Printers from before: their flashed files become "found" entries at the next start.
+
+**The rule and the loader contract.** `flashhist::look`: when `<chip>.bin` is complete - there,
+and no `<chip>.bin.partial` beside it - and its SHA-256 is not the newest entry's, it becomes an
+entry; no history before a chip's first flash. The runner looks at the start, every second while
+the printer runs and at the end (`flashhist::Watch`, three small hunks in runner.rs). So every
+loader model, present and future (flashall), must: write `<chip>.bin` in ONE step when a flash
+completes (g_file_set_contents or temp + rename), and keep an empty `<chip>.bin.partial` beside
+it while the file or the chip holds no whole program (made BEFORE a partial image is written,
+removed AFTER a whole one). gd32f303.c (Creality's serial loader) already did; 1e7ec14 adds it to
+n32g4xx.c (an upload that broke off) and gd32h737.c (the 2 s idle keep; Go or a reset = whole);
+stm32_usbfs.c (DFU) writes only whole programs. Nothing else is asked of a loader.
+
+**Limit: what flashed a program is not recorded** - the loaders take a program from anyone and
+the host cannot tell SimpleAF from a vendor's updater or a hand-run flasher; an entry says only
+"flashed" and the run it happened in.
+
+**Changing it.** `scribbler chips ID history [CHIP] [--json] | use CHIP STAMP|factory | forget
+CHIP STAMP...|old` (use: that program from the chip's next start, itself an entry if it differs;
+factory: the chip-flash file goes and the package's program runs; forget never the newest; use
+and forget only while the printer is off). FFI `nvm_chip_flash_json` ({"op": "history"} |
+{"op": "use", "chip", "which"}). GUI: the Hardware page's chip line "Program: ..., flashed ...
+(N versions)" with a History dialog and "Use this one" (printer off).
+
+**SEEN** (private CLI and qemu-system-arm of HEAD + these commits, one --view window each):
+- KE from golden ke-simpleaf (fast heating on, nothing heated): SimpleAF's first-start flash
+  -> factory reference + Kalico; a power cycle adds nothing; `use mcu factory` -> the stock
+  firmware ran (mcu_update.log "get_version mcu0_001_G32-mcu0_005_000 ... old version") and
+  SimpleAF flashed Kalico again -> an entry naming the same copy; `use` back to Kalico while off
+  -> no reflash, Klipper "Loaded MCU 'mcu' ... Kalico v2026.08.00-19-g03eaee5c"; forget.
+- Creator 5 Pro (c5-emmc.img + OpenCreator's chip builds, emulated chips, no heating):
+  OpenCreator's oc-mcu-flash with FlashForge's IAPCommand/ISPCommand flashed FlashForge's chip
+  firmware into all four -> four histories; Kalico flashed back to the mainboard -> an entry with
+  the factory's SHA-256, by reference; the N32 boards could not be flashed back (FlashForge's
+  firmware has no C5_MCU_BOOTLOADER), `use ... factory` on them -> all four d949eb53 again.
+- GUI on a private build under Xvfb: the four Program lines and the History dialog.
+
+**Built, not seen:** the `.partial` path with a real broken-off upload on the Creator 5's
+loaders (the OCFS job proves it: a flasher killed mid-upload); the GUI's "Use this one" click
+(the CLI's `use` is the same call); `keep_factory` at an install-update (unit-tested); the U1's
+heads. "Run this one" live on a running printer is the Chips view job's (chipsview), on top of
+this store: see ~/scribbler-work/src/flashhist-work/NOTES.md for the calls to use.
