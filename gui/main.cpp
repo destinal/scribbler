@@ -18,6 +18,8 @@
 #include "attach.h"
 #include "hardware.h"
 #include "sound.h"
+#include "shell.h"
+#include "overview.h"
 
 static QString human(double bytes)
 {
@@ -2292,7 +2294,7 @@ public:
         newAct->setToolTip(tr("Make a printer"));
         startAct = new QAction(themed("media-playback-start", QStyle::SP_MediaPlay), tr("&Start"), this);
         startAct->setShortcut(QKeySequence(tr("Ctrl+R")));
-        showAct = new QAction(themed("video-display", QStyle::SP_ComputerIcon), tr("S&how"), this);
+        showAct = new QAction(themed("video-display", QStyle::SP_ComputerIcon), tr("&Open screen"), this);
         showAct->setShortcut(QKeySequence(tr("Ctrl+O")));
         showAct->setToolTip(tr("Open the printer's window (also while it is off: for what is done for its next start)"));
         offAct = new QAction(themed("system-shutdown", QStyle::SP_MediaStop), tr("Power &off"), this);
@@ -2341,34 +2343,14 @@ public:
             d->show();
         });
 
-        auto *bar = addToolBar(tr("Printers"));
-        bar->setObjectName("main");
-        bar->setMovable(false);
-        bar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
-        bar->setIconSize(QSize(28, 28));
-        bar->addActions({newAct, startAct, showAct, offAct});
-        bar->addSeparator();
-        bar->addAction(removeAct);
-
         auto *split = new QSplitter;
-        list = new QListWidget;
-        list->setIconSize(QSize(14, 14));
-        list->setMinimumWidth(200);
-        list->setUniformItemSizes(true);
-        // a field over the list: only the printers whose name or model has the text (Ctrl+F)
-        filter = new QLineEdit;
-        filter->setPlaceholderText(tr("Filter the printers…"));
-        filter->setClearButtonEnabled(true);
-        connect(filter, &QLineEdit::textChanged, this, [this] { applyFilter(); });
+        // the left side: a field to find a printer, New, the printers under Running and Off (shell.h)
+        side = new shell::PrinterSide(newAct);
+        list = side->list;
+        filter = side->filter;
         auto *find = new QShortcut(QKeySequence::Find, this);
         connect(find, &QShortcut::activated, this, [this] { filter->setFocus(); filter->selectAll(); });
-        auto *listSide = new QWidget;
-        auto *lsl = new QVBoxLayout(listSide);
-        lsl->setContentsMargins(0, 0, 0, 0);
-        lsl->setSpacing(2);
-        lsl->addWidget(filter);
-        lsl->addWidget(list, 1);
-        split->addWidget(listSide);
+        split->addWidget(side);
         // the keyboard on the list: Enter starts the printer or shows its window, Delete asks to remove it
         for (int key : {int(Qt::Key_Return), int(Qt::Key_Enter)}) {
             auto *k = new QShortcut(QKeySequence(key), list);
@@ -2395,20 +2377,40 @@ public:
         el->addWidget(nb, 0, Qt::AlignHCenter);
         el->addStretch(3);
         stack->addWidget(emptyPage);
+        // the marked printer: its header with what can be done with it, and the tabs under it
+        header = new shell::PrinterHeader(startAct, showAct, offAct);
         tabs = new QTabWidget;
-        tabs->setDocumentMode(true);
-        stack->addWidget(tabs);
+        shell::styleTabs(tabs);
+        auto *printerSide = new QWidget;
+        auto *psl = new QVBoxLayout(printerSide);
+        psl->setContentsMargins(0, 0, 0, 0);
+        psl->setSpacing(0);
+        psl->addWidget(header);
+        psl->addWidget(tabs, 1);
+        stack->addWidget(printerSide);
         split->addWidget(stack);
         split->setStretchFactor(1, 1);
-        split->setSizes({240, 800});
+        split->setHandleWidth(1);
+        split->setChildrenCollapsible(false);
+        split->setSizes({270, 800});
         setCentralWidget(split);
 
         buildOverview();
+        buildScreen();
         buildHardware();
-        buildMods();
+        buildSettings();
         buildFiles();
         buildLogs();
-        buildSettings();
+        buildMods();
+        // behind the header's "···": what is not asked for every day
+        header->menu->addAction(showAct);
+        connect(header->menu->addAction(tr("&Mods…")), &QAction::triggered, this, [this] { openMods(); });
+        connect(header->menu->addAction(tr("Open its &folder")), &QAction::triggered, this, [this] {
+            if (!status["dir"].toString().isEmpty())
+                QDesktopServices::openUrl(QUrl::fromLocalFile(status["dir"].toString()));
+        });
+        header->menu->addSeparator();
+        header->menu->addAction(removeAct);
 
         connect(list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *it) { select(it ? it->data(Qt::UserRole).toString() : QString()); });
         connect(list, &QListWidget::itemDoubleClicked, this, [this] {
@@ -2421,7 +2423,7 @@ public:
 
         work = take(nvm_about_json())["work"].toString();
         auto *t = new QTimer(this);
-        connect(t, &QTimer::timeout, this, [this] { refreshList(); refreshStatus(); });
+        connect(t, &QTimer::timeout, this, [this] { refreshList(); refreshStatus(); refreshJob(); });
         t->start(1500);
         refreshList();
         select(QString());
@@ -2430,6 +2432,12 @@ public:
 
     void selectId(const QString &id) { wanted = id; refreshList(); }
     void showTab(int i) { tabs->setCurrentIndex(i); }
+    void showTab(const QString &name)       // (by its name, whatever the tabs' order)
+    {
+        for (int i = 0; i < tabs->count(); i++)
+            if (!tabs->tabText(i).compare(name, Qt::CaseInsensitive))
+                tabs->setCurrentIndex(i);
+    }
     void startSelected() { start(); }
     void powerOffSelected() { offAct->trigger(); }      // (the tests' hook)
     PrinterWindow *windowOf(const QString &id) { return windows.value(id); }
@@ -2476,7 +2484,8 @@ protected:
             box.exec();
             if (box.clickedButton() == off) {
                 for (int i = 0; i < list->count(); i++)
-                    take(nvm_stop_json(list->item(i)->data(Qt::UserRole).toString().toUtf8().constData()));
+                    if (list->item(i)->data(Qt::UserRole + 1).toBool())     // (the rows of running printers; headings are rows too)
+                        take(nvm_stop_json(list->item(i)->data(Qt::UserRole).toString().toUtf8().constData()));
             } else if (box.clickedButton() != keep) {
                 return e->ignore();
             }
@@ -2493,18 +2502,6 @@ public:
     bool quiet = false;
 
 private:
-    static QIcon dot(bool on)
-    {
-        QPixmap pm(28, 28);
-        pm.fill(Qt::transparent);
-        QPainter p(&pm);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setPen(on ? QPen(QColor(40, 140, 80), 2) : QPen(QColor(140, 140, 145), 2));
-        p.setBrush(on ? QColor(70, 190, 110) : Qt::transparent);
-        p.drawEllipse(QRectF(5, 5, 18, 18));
-        return QIcon(pm);
-    }
-
     void refreshList()
     {
         if (listBusy)
@@ -2515,37 +2512,10 @@ private:
             const QJsonArray ms = r["machines"].toArray();
             QString keep = wanted.isEmpty() ? current : wanted;
             wanted.clear();
-            QSignalBlocker block(list);
-            // the same printers in the same order: only their state may have changed
-            bool same = list->count() == ms.size();
-            for (int i = 0; same && i < ms.size(); i++)
-                same = list->item(i)->data(Qt::UserRole).toString() == ms[i].toObject()["id"].toString();
-            if (!same)
-                list->clear();
-            runningCount = 0;
-            int row = -1;
-            for (int i = 0; i < ms.size(); i++) {
-                const QJsonObject m = ms[i].toObject();
-                bool on = m["running"].toBool();
-                runningCount += on;
-                QString text = tr("%1\n%2, %3").arg(m["name"].toString(), m["model_name"].toString(),
-                                                    on ? tr("running") : starting && m["id"].toString() == startingId ? tr("starting…") : tr("off"));
-                QListWidgetItem *it = same ? list->item(i) : new QListWidgetItem(list);
-                if (it->text() != text)
-                    it->setText(text);
-                if (it->data(Qt::UserRole + 1).toBool() != on || !same)
-                    it->setIcon(dot(on));
-                it->setData(Qt::UserRole, m["id"].toString());
-                it->setData(Qt::UserRole + 1, on);
-                if (m["id"].toString() == keep)
-                    row = i;
-            }
-            if (row < 0 && ms.size())
-                row = 0;
-            list->setCurrentRow(row);
-            block.unblock();
-            applyFilter();
-            QString id = row >= 0 ? list->item(row)->data(Qt::UserRole).toString() : QString();
+            // (the rows, running printers first: shell.h)
+            runningCount = side->setMachines(ms, starting ? startingId : QString(), keep);
+            const int row = list->currentRow();
+            const QString id = side->currentId();
             if (id != current)
                 select(id);
             else if (row >= 0)
@@ -2556,9 +2526,7 @@ private:
     // The filter over the list: rows without the text are hidden (the marked printer stays marked)
     void applyFilter()
     {
-        const QString want = filter->text().trimmed();
-        for (int i = 0; i < list->count(); i++)
-            list->item(i)->setHidden(!want.isEmpty() && !list->item(i)->text().contains(want, Qt::CaseInsensitive));
+        side->applyFilter();
     }
 
     void setRunning(bool on)
@@ -2582,15 +2550,12 @@ private:
         stack->setCurrentIndex(id.isEmpty() ? 0 : 1);
         delete preview;
         preview = nullptr;
-        if (!id.isEmpty()) {
-            preview = new ScreenView(id);
-            preview->setZoom(0);
-            preview->setInteractive(false);
-            preview->setCursor(Qt::ArrowCursor);
-            previewHolder->addWidget(preview);
-        }
         status = QJsonObject();
+        job = QJsonObject();
         loaded.clear();
+        showOverview();
+        if (modsDialog && modsDialog->isVisible())
+            modsDialog->close();
         // (the Mods page: nothing of the printer marked before stays to be read)
         modsData = QJsonObject();
         modTree->clear();
@@ -2618,94 +2583,86 @@ private:
         });
     }
 
+    // What the printer's own services say of its job, for the header, its row and the Overview
+    void refreshJob()
+    {
+        const bool ask = runningNow && !status["services"].toObject()["job"].toString().isEmpty();
+        if (!ask && !job.isEmpty()) {
+            job = QJsonObject();
+            showOverview();
+        }
+        if (!ask || jobBusy || !isVisible() || isMinimized())
+            return;
+        jobBusy = true;
+        QByteArray i = current.toUtf8();
+        QString asked = current;
+        async(this, [i] { return take(nvm_lan_json(i.constData(), "status", "")); }, [this, asked](const QJsonObject &r) {
+            jobBusy = false;
+            if (asked != current)
+                return;
+            job = r["ok"].toBool() ? r["job"].toObject() : QJsonObject();
+            showOverview();
+        });
+    }
+
     // ---- Overview
 
     void buildOverview()
     {
-        auto *page = new QWidget;
-        auto *l = new QHBoxLayout(page);
-        auto *left = new QVBoxLayout;
-        ovTitle = new QLabel;
-        ovTitle->setTextFormat(Qt::RichText);
-        ovTitle->setWordWrap(true);
-        left->addWidget(ovTitle);
-        auto *g1 = new QGroupBox(tr("General"));
-        ovGeneral = new QFormLayout(g1);
-        ovGeneral->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);     // (its values take the room there is, whatever the style's habit)
-        left->addWidget(g1);
-        auto *g2 = new QGroupBox(tr("Now"));
-        ovNow = new QFormLayout(g2);
-        left->addWidget(g2);
-        auto *g3 = new QGroupBox(tr("Fitted since the factory"));
-        auto *g3l = new QVBoxLayout(g3);
-        ovMods = new QLabel;
-        ovMods->setWordWrap(true);
-        g3l->addWidget(ovMods);
-        left->addWidget(g3);
-        left->addStretch(1);
-        // (in a scroll area: a window too small for the column scrolls it, it does not draw its rows over each other)
-        auto *leftSide = new QWidget;
-        leftSide->setLayout(left);
-        left->setContentsMargins(0, 0, 0, 0);
-        auto *leftScroll = new FitScrollArea;      // (never narrower than the column: it scrolls up and down only)
-        leftScroll->setWidget(leftSide);
-        l->addWidget(leftScroll, 3);
-        auto *right = new QGroupBox(tr("Screen"));
-        previewHolder = new QVBoxLayout(right);
-        right->setMinimumWidth(260);
-        l->addWidget(right, 2);
-        for (const QString &k : {tr("Model"), tr("Firmware"), tr("Made"), tr("Storage"), tr("Network")}) {
-            // one line each, never the column's width: what does not fit is cut, and whole in the tip
-            auto *v = new QLabel;
-            v->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
-            v->setOpenExternalLinks(true);
-            v->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-            v->setMinimumWidth(0);
-            ovGeneral->addRow(k, v);
-            ovValues << v;
-        }
-        for (const QString &k : {tr("State"), tr("Nozzle"), tr("Bed"), tr("Head")}) {
-            auto *v = new QLabel;
-            ovNow->addRow(k, v);
-            ovValues << v;
-        }
-        tabs->addTab(page, tr("Overview"));
+        overview = new OverviewPage;
+        overview->onHardware = [this] { showTab(tr("Hardware")); };
+        // (until the Settings page has them: the tweaks are in the printer's own window; Klipper's log too)
+        overview->onDiffers = [this] { if (PrinterWindow *w = openWindow(current)) w->showPage("tweaks"); };
+        overview->onLog = [this] { if (PrinterWindow *w = openWindow(current)) w->showPage("klipper"); };
+        tabs->addTab(overview, tr("Overview"));
     }
 
+    // the header, the marked row's second line and the Overview page, from the status and the job
     void showOverview()
     {
         const QJsonObject s = status;
-        currentName = s["name"].toString();
-        const QJsonObject set = s["settings"].toObject(), p = s["printer"].toObject();
-        ovTitle->setText(tr("<h2>%1</h2><p>%2</p>").arg(s["name"].toString().toHtmlEscaped(), s["about"].toString().toHtmlEscaped()));
-        QString model = s["model_name"].toString();
-        if (s["state"].toString() != "works")
-            model += tr(" (untested in emulation)");
-        ovValues[0]->setTextFormat(Qt::PlainText);
-        ovValues[0]->setText(model);
-        ovValues[1]->setText(s["boot_loader"].toString() == "nocryboot" ? tr("%1, started by nocryboot").arg(s["firmware"].toString()) : s["firmware"].toString());
-        ovValues[2]->setText(when(s["created"].toDouble()));
-        ovValues[3]->setText(tr("8 GB eMMC, %1 used on this computer").arg(human(s["disk_bytes"].toDouble())));
-        QString net = set["network"].toString("none");
-        // with both: the one the printer's ports on this computer lead to now
-        const QString netShown = net == "both" && !s["net_via"].toString().isEmpty() ? tr("%1, now through %2").arg(networkName(net), networkName(s["net_via"].toString())) : networkName(net);
-        // (the address first reads short and is a link; where it leads only while the printer runs is in the tip)
-        ovValues[4]->setTextFormat(Qt::RichText);
-        ovValues[4]->setText(net == "none" ? tr("None") : s["net_port"].toInt() ? tr("%1 · <a href=\"http://127.0.0.1:%2/\">http://127.0.0.1:%2/</a>").arg(netShown.toHtmlEscaped()).arg(s["net_port"].toInt()) : networkName(net));
-        for (int i = 0; i < 5; i++)
-            ovValues[i]->setToolTip(i == 4 && net != "none" && s["net_port"].toInt() ? tr("%1; its web page is at http://127.0.0.1:%2/ while it runs").arg(netShown).arg(s["net_port"].toInt())
-                                                                                   : ovValues[i]->text());
-        bool on = s["running"].toBool();
-        ovValues[5]->setText(!on ? tr("Off") : s["paused"].toBool() ? tr("Paused") : tr("Running since %1").arg(when(s["started"].toDouble())));
-        ovValues[6]->setText(on && !p.isEmpty() ? tr("%1 °C").arg(p["hotend"].toDouble(), 0, 'f', 1) : "-");
-        ovValues[7]->setText(on && !p.isEmpty() ? tr("%1 °C").arg(p["bed"].toDouble(), 0, 'f', 1) : "-");
-        ovValues[8]->setText(on && !p.isEmpty() ? tr("X %1   Y %2   Z %3").arg(p["x"].toDouble(), 0, 'f', 1).arg(p["y"].toDouble(), 0, 'f', 1).arg(p["z"].toDouble(), 0, 'f', 2) : "-");
-        const QStringList mods = s["mods"].toObject().keys();
-        ovMods->setText(mods.isEmpty() ? tr("Nothing: this is the printer as it left the factory.") : mods.join(", "));
+        if (!s.isEmpty())
+            currentName = s["name"].toString();
+        const QListWidgetItem *it = list->currentItem();
+        const bool on = s.isEmpty() ? it && it->data(Qt::UserRole + 1).toBool() : s["running"].toBool();
+        QJsonObject known = s;
+        if (s.isEmpty())
+            known["running"] = on;
+        const shell::State st = shell::describe(known, job, starting && current == startingId);
+        const QString name = s.isEmpty() ? (it ? it->data(shell::NameRole).toString() : QString()) : s["name"].toString();
+        const QString model = s.isEmpty() ? (it ? it->data(shell::ModelRole).toString() : QString()) : s["model_name"].toString();
+        const QString firmware = s["firmware"].toString();
+        header->show(name, st, firmware.isEmpty() ? model : QStringLiteral("%1 · %2").arg(model, shell::firmwareShort(firmware)),
+                     firmware.isEmpty() ? model : QStringLiteral("%1 · %2").arg(model, firmware));
+        if (!s.isEmpty())
+            side->say(current, st);
+        overview->show(s, st);
         if (preview) {
             const QJsonArray sc = s["screen"].toArray();
             preview->setFallbackSize(QSize(sc[0].toInt(480), sc[1].toInt(272)));
         }
+    }
+
+    // ---- Screen
+
+    // The printer's screen, live, as in its own window (stage 1: the screen alone; what can be done
+    // at the printer and its logs are in that window)
+    void buildScreen()
+    {
+        screenPage = new QWidget;
+        auto *l = new QVBoxLayout(screenPage);
+        l->setContentsMargins(28, 18, 28, 18);
+        auto *row = new QHBoxLayout;
+        auto *lead = new QLabel(tr("The printer's own screen: it can be touched here. USB sticks, filament, the door and the logs are in its window."));
+        lead->setWordWrap(true);
+        row->addWidget(lead, 1);
+        auto *own = new QPushButton(tr("Open its window"));
+        connect(own, &QPushButton::clicked, showAct, &QAction::trigger);
+        row->addWidget(own);
+        l->addLayout(row);
+        previewHolder = new QVBoxLayout;
+        l->addLayout(previewHolder, 1);
+        tabs->addTab(screenPage, tr("Screen"));
     }
 
     // ---- Hardware
@@ -2714,7 +2671,7 @@ private:
     void buildHardware()
     {
         hwPage = new HardwarePage;
-        tabs->addTab(hwPage, tr("Hardware"));
+        tabs->addTab(shell::framed(hwPage, true), tr("Hardware"));
     }
 
     // ---- Mods
@@ -2755,7 +2712,33 @@ private:
         connect(modTree, &QTreeWidget::currentItemChanged, this, [this] { showMod(); });
         connect(modFit, &QPushButton::clicked, this, [this] { setMod(true); });
         connect(modRemove, &QPushButton::clicked, this, [this] { setMod(false); });
-        tabs->addTab(page, tr("Mods"));
+        modsPage = page;        // (not a tab any more: behind the header's "···" until Hardware has all of it)
+    }
+
+    void loadMods()
+    {
+        QByteArray i = current.toUtf8();
+        QString asked = current;
+        async(this, [i] { return take(nvm_mods_json(i.constData())); }, [this, asked](const QJsonObject &r) { if (asked == current) showMods(r); });
+    }
+
+    void openMods()
+    {
+        if (current.isEmpty())
+            return;
+        if (!modsDialog) {
+            modsDialog = new QDialog(this);
+            auto *l = new QVBoxLayout(modsDialog);
+            l->addWidget(modsPage);
+            auto *close = new QDialogButtonBox(QDialogButtonBox::Close);
+            connect(close, &QDialogButtonBox::rejected, modsDialog, &QDialog::close);
+            l->addWidget(close);
+            modsDialog->resize(820, 520);
+        }
+        modsDialog->setWindowTitle(tr("Mods of \"%1\"").arg(currentName));
+        loadMods();
+        modsDialog->show();
+        modsDialog->raise();
     }
 
     void showMods(const QJsonObject &r)
@@ -2834,9 +2817,9 @@ private:
         QByteArray i = current.toUtf8(), mod = m["id"].toString().toUtf8(), v = QJsonDocument(values).toJson(QJsonDocument::Compact);
         async(this, [i, mod, install, v] { return take(nvm_set_mod_json(i.constData(), mod.constData(), install, v.constData())); }, [this](const QJsonObject &r) {
             complain(this, r);
-            loaded.remove("mods");
             loaded.remove("hardware");
             refreshStatus();
+            loadMods();
             loadTab();
         });
     }
@@ -2869,7 +2852,7 @@ private:
                 loadTab();
             });
         });
-        tabs->addTab(page, tr("Files"));
+        tabs->addTab(shell::framed(page), tr("Files"));
     }
 
     // ---- Logs
@@ -2900,11 +2883,11 @@ private:
         connect(again, &QPushButton::clicked, this, [this] { readLog(); });
         auto *t = new QTimer(this);
         connect(t, &QTimer::timeout, this, [this] {
-            if (tabs->currentWidget() == logText->parentWidget() && logFollow->isChecked() && runningNow && isVisible())
+            if (shell::inner(tabs->currentWidget()) == logText->parentWidget() && logFollow->isChecked() && runningNow && isVisible())
                 readLog();
         });
         t->start(2500);
-        tabs->addTab(page, tr("Logs"));
+        tabs->addTab(shell::framed(page), tr("Logs"));
     }
 
     void readLog()
@@ -3009,7 +2992,7 @@ private:
                                 : n == "wifi" ? tr("The emulated Wi-Fi chip. The printer finds the networks \"scribbler\" (password \"scribbler\") and \"scribbler-open\" to join from its own screen.")
                                 : tr("Nothing plugged in."));
         });
-        tabs->addTab(page, tr("Settings"));
+        tabs->addTab(shell::framed(page), tr("Settings"));
     }
 
     void showSettings()
@@ -3043,17 +3026,25 @@ private:
             return;
         QByteArray i = current.toUtf8();
         QString asked = current;
-        QWidget *w = tabs->currentWidget();
+        QWidget *w = shell::inner(tabs->currentWidget());
         auto fresh = [this, asked](const QString &what) {
             if (loaded.contains(what))
                 return false;
             loaded.insert(what);
             return true;
         };
+        if (w == screenPage && !preview) {      // (the live screen only while its tab is in front)
+            preview = new ScreenView(current);
+            preview->setZoom(0);
+            const QJsonArray sc = status["screen"].toArray();
+            preview->setFallbackSize(QSize(sc[0].toInt(480), sc[1].toInt(272)));
+            previewHolder->addWidget(preview);
+        } else if (w != screenPage && preview) {
+            delete preview;
+            preview = nullptr;
+        }
         if (w == hwPage && fresh("hardware")) {
             hwPage->load(current);
-        } else if (w == modTree->parentWidget()->parentWidget() && fresh("mods")) {
-            async(this, [i] { return take(nvm_mods_json(i.constData())); }, [this, asked](const QJsonObject &r) { if (asked == current) showMods(r); });
         } else if (w == files->parentWidget() && fresh("files")) {
             filesLead->setText(runningNow ? tr("The printer is running: files can be put on its own storage here only while it is off. A USB stick can be plugged in while it runs: the USB page of the printer's window.") : tr("Files put here are on the printer's own storage when it starts, as if copied from a USB stick."));
             addFile->setEnabled(!runningNow);
@@ -3171,14 +3162,17 @@ private:
     QHash<QString, PrinterWindow *> windows;
     QString work, current, currentName, wanted, startingId;
     QLineEdit *filter;
-    QJsonObject status, modsData;
+    shell::PrinterSide *side;
+    shell::PrinterHeader *header;
+    OverviewPage *overview;
+    QWidget *screenPage, *modsPage;
+    QDialog *modsDialog = nullptr;
+    QJsonObject status, modsData, job;
+    bool jobBusy = false;
     QSet<QString> loaded;
     int runningCount = 0;
     bool runningNow = false, starting = false, listBusy = false, statusBusy = false, logBusy = false;
 
-    QLabel *ovTitle, *ovMods;
-    QFormLayout *ovGeneral, *ovNow;
-    QList<QLabel *> ovValues;
     QVBoxLayout *previewHolder;
     ScreenView *preview = nullptr;
     HardwarePage *hwPage;
@@ -3406,6 +3400,8 @@ int main(int argc, char **argv)
                 m.openWindow(arg);
             else if (what == "grab")
                 m.grab().save(arg);
+            else if (what == "tab")
+                m.showTab(arg);
             else if (what == "press") {     // the question in front: its button of that name
                 if (QWidget *d = QApplication::activeModalWidget())
                     for (QAbstractButton *b : d->findChildren<QAbstractButton *>())
@@ -3434,7 +3430,8 @@ int main(int argc, char **argv)
     // --show PRINTER: with that printer's window open (a printer started from the command line
     // has no window of its own);  --start PRINTER: switch it on first, as the Start button does;
     // --close PRINTER: close (hide) that printer's window, the printer left as it is (running or off)
-    // --selftest OUT.png [PRINTER [TAB]]: the manager's picture
+    // --selftest OUT.png [PRINTER [TAB]]: the manager's picture (after SCRIBBLER_SELFTEST_SECONDS, else 3.5;
+    // TAB: its number or its name)
     // --selftest-window PRINTER OUT.png [SECONDS [X Y]]: a printer's window (the printer is not started)
     const QStringList args = app.arguments();
     if ((args.value(1) == "--show" || args.value(1) == "--start" || args.value(1) == "--close") && args.size() >= 3) {
@@ -3443,8 +3440,12 @@ int main(int argc, char **argv)
         m.quiet = true;
         if (args.size() >= 4)
             m.selectId(args[3]);
-        QTimer::singleShot(900, [&] { m.showTab(args.value(4).toInt()); });
-        QTimer::singleShot(3500, [&] { QApplication::exit(m.grab().save(args[2]) ? 0 : 1); });
+        QTimer::singleShot(900, [&] {
+            bool number = false;
+            const int tab = args.value(4, "0").toInt(&number);
+            number ? m.showTab(tab) : m.showTab(args.value(4));
+        });
+        QTimer::singleShot(envSet("SELFTEST_SECONDS") ? int(envValue("SELFTEST_SECONDS").toDouble() * 1000) : 3500, [&] { QApplication::exit(m.grab().save(args[2]) ? 0 : 1); });
     } else if (args.value(1) == "--selftest-new" && args.size() >= 3) {      // the dialog for a new printer
         auto *d = new NewPrinterDialog(&m);
         d->show();
