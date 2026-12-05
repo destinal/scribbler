@@ -11680,3 +11680,54 @@ Owner decisions recorded at the top of OCFS docs/plan.md.
 - **Improve the GUI's configuration options** — that part of the GUI (the Hardware/config pane)
   is a mess and needs reworking.
 - **A UX review of scribbler's GUI overall**, with prioritized improvement suggestions.
+
+## 2026-12-04 - Creator 5: the chips' boot loaders (job c5boot)
+
+Commits f070390 (emulators), 1306881 (host), 6734f25 (docs). Not pushed. NOT installed:
+main must build and install `qemu-system-arm` and `qemu-system-mipsel` and the CLI/GUI (the
+board option "loader"); printers then need a whole restart.
+
+- **What is played.** The GD32H737's ROM loader on USART0 (`qemu/hw/arm/chip_loaders.c.inc`
+  RomIsp, `gd32h737.c`; ST AN3155's commands; Creator 5 only, the K3's chip is untouched) and
+  the upload of FlashForge's boot stage on the three N32 boards (FfStage, `n32g4xx.c`; `C`,
+  1030-byte frames, EOT; answers 1 ms after the request). BOOT0 and reset reach the mainboard
+  chip from the X2600's PB18 / PB17 through a 12-byte file both emulators share
+  (`run/world.lines`, `qemu/hw/misc/scribbler_chip_lines.h`), which the chip looks at every
+  20 ms. What a loader writes is kept in `<printer>/chip-flash/<chip>.bin` (boards.json
+  `"chips": {"loader": true}`) and is the chip's program at later starts.
+- **X2600 GPIO** (`x2000_soc.c`, X2600 only): an input nothing drives reads its pull (PxPU
+  0x80 / PxPD 0x90; port E 0x80 & 0x90); the quick configuration registers 0x200 / 0x204 /
+  0x208 work (the devmem test of `c5-emulator-gaps-from-ocfs.md` passes, `cmd_gpio set_func
+  PB00 output1` reads back `output1`). Register 0x12200FE0 was already a plain read/write
+  register (reset value 0; the real value is not known). NOT done: a PWM pin's level on the pin.
+- **Our own choices, not facts** (GigaDevice's "GD ISP PROTOCAL-USART" could not be fetched):
+  the ROM loader's version byte 0x31, product id 04 37, Extended Erase (0x44), 4 KiB pages.
+  The boot stage's inside (erase at the first frame, 0x15 for a bad frame, time-outs) follows
+  the MODEL CHOICE lines of the dirty room's description.
+- **SEEN** (printers "test - c5boot" and "test - c5boot sim", made from an OpenCreator eMMC
+  image with OpenCreator's Kalico chip builds, private emulators and CLI, no speed-up switched
+  on, both deleted): emulated chips - OpenCreator's `oc-mcu-flash` with FlashForge's
+  `IAPCommand` / `ISPCommand` flashed all four chips in 59 s, the four kept files equal the
+  .hex files' bytes, Klipper ready, the same after a whole restart (chips started from
+  chip-flash); FlashForge's own chip firmware flashed the same way, the chips then reported
+  FlashForge's versions (Klipper: protocol error, as it must); after a whole restart the two
+  flashers run by hand before the boards were woken put Kalico back, Klipper ready.
+  Simulated chips - the mainboard is flashed through the ROM loader and connects again; the
+  three N32 boards are not: `c5_reset_bootloader` has no model in a simulated chip (shutdown,
+  as before), so they never return to the boot stage.
+- **For the sim engine** (klipper_sim files were locked, nothing changed there): a simulated
+  Creator 5 N32 board should go back to its boot stage at `c5_reset_bootloader`
+  (`n32_line_open` true again, the banner) instead of shutting down; and a simulated chip
+  could re-read its dictionary from the flash after an upload or a ROM flash, not only at the
+  next whole start.
+- **Tests.** `cc -DCHIP_LOADERS_TEST -Wall -x c -o t chip_loaders.c.inc && ./t` in
+  `qemu/hw/arm` (CR4's and CR5's vectors, AN3155's sequences). Regression: PRINTER_BOARDS_TEST
+  103/103, T113_RS485, UNIT_BUS, BXCAN pass; n32-vectors 46/46; describe-all byte-identical
+  with the installed CLI (24 files); cargo test passes; chip-check basics PASS on the K1C's
+  GD32F303 and the Creator 5's H737 and heaterBoard (the SV08 description at hand fails the
+  same with the installed emulator: clock 0.2, not from this work).
+- **Not done / open.** OCFS's own CR4/CR5 flashers on the printer (optional). Answers of the
+  ROM loader take about 50-180 ms each as the flasher sees them (a mainboard flash 40 s to
+  3 min under load); not chased. The X2600 pads' pulls at reset are not known (all off here);
+  stock's `GPIO-POWER0: disabling` at 30 s is unchanged. Notes: `~/scribbler-work/src/c5boot-work/NOTES.md`,
+  evidence in its `proof/`.
