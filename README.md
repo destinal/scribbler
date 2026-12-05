@@ -856,6 +856,15 @@ changed; without `--now` the program runs from the printer's next start. With a 
 the window asks first. Every action is written to the printer's `chip-actions.log`.
 Emulators built before this view report less (the fields say so) and can only reset.
 
+Seen working: a K1C with SimpleAF, its chips emulated and simulated - the status, reset and
+power cycle of the nozzle chip, the nozzle chip switched between Kalico and Creality's program
+while the printer ran; a Creator 5 Pro with its four chips emulated - the status, the boot
+stage of an N32 board and the mainboard chip's ROM loader, and back. Not seen: a Creator 5
+chip switched to another program from its history (the image made from public parts holds no
+FlashForge flasher, so nothing could be flashed into its chips to switch between); the
+refusals of simulated USB and CAN chips and of the RP2040; the question asked while a print
+runs.
+
 ## Golden printers and recipes
 
 A **golden printer** is a switched-off printer kept as a snapshot in a useful state: first-start

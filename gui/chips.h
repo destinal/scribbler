@@ -204,6 +204,9 @@ private:
         w->setTextFormat(Qt::RichText);
         w->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
         w->setMinimumWidth(60);
+        QSizePolicy sp(QSizePolicy::Preferred, QSizePolicy::Minimum);   // a wrapped line is never cut off: the row grows
+        sp.setHeightForWidth(true);
+        w->setSizePolicy(sp);
         return w;
     }
     QPushButton *button(const QString &text)
@@ -334,6 +337,7 @@ private:
 
     void fill()
     {
+        look = shell::look();       // the colour set may have been switched while the window is open
         filling = true;
         if (chosen.isEmpty() && !chips.isEmpty())
             chosen = chips[0].toObject()["name"].toString();
@@ -350,7 +354,7 @@ private:
             const QString kind = c["run"].toObject()[on ? QStringLiteral("now") : QStringLiteral("set")].toString();
             QString second = versionShort(c);
             if (live["state"].isString() && live["state"].toString() != "running")
-                second = live["state_words"].toString().section(':', 0, 0).section(';', 0, 0) + " · " + second;
+                second = live["state_words"].toString().section(':', 0, 0).section(';', 0, 0).section(" (", 0, 0) + " · " + second;
             it->setText(QStringLiteral("%1  ·  %2\n%3").arg(c["name"].toString(), kind == "simulated" ? tr("simulated") : tr("emulated"), second));
             it->setIcon(QIcon(disc(dotColor(c), 24)));
             it->setToolTip(live["state"].isString() ? live["state_words"].toString() : tr("The printer is off"));
@@ -431,7 +435,7 @@ private:
         klipper->setText(!alive ? say(off) : k["state"].isString()
                              ? tr("%1; it read %2 and wrote %3 bytes, %4 sent again").arg(k["state"].toString().toHtmlEscaped(), say(k["bytes_read"]), say(k["bytes_write"]), say(k["bytes_retransmit"]))
                              : say(live["klipper"]));
-        line->setText(!alive ? say(off) : tr("%1 baud").arg(say(live["baud"])));
+        line->setText(!alive ? say(off) : live["baud"].isObject() ? say(live["baud"]) : tr("%1 baud").arg(say(live["baud"])));
         clock->setText(!alive ? say(off) : tr("%1 Hz · behind real time by %2 ms%3").arg(say(live["clock_hz"]), say(live["behind_ms"]),
             live["time_slowed"].toDouble() > 1.005 ? tr(" · time slowed %1x (%2)").arg(live["time_slowed"].toDouble(), 0, 'f', 2).arg(live["slowed_for"].toString()) : QString()));
         const QJsonObject lr = live["last_reset"].toObject();

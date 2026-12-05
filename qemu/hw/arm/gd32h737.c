@@ -199,7 +199,6 @@ struct GD32H7 {
     bool held;                      /* the reset line is low: the chip does nothing */
     bool rom;                       /* the ROM loader runs: it has USART0 */
     bool boot0_once;                /* BOOT0 is found high at the next reset whatever the board drives (gd32h737_boot0_once()) */
-    bool boot0_now;                 /* ... and was at the last one: until the reset after it */
     bool rom_dirty;                 /* it changed the flash, and the printer's file has not got that yet */
     QEMUTimer *rom_keep_timer;
     RomIsp *isp;
@@ -1022,7 +1021,7 @@ static void h7_boot_vectors(GD32H7 *h)
 {
     ARMCPU *cpu = h->chip->armv7m.cpu;
 
-    cpu->init_svtor = cpu->init_nsvtor = h7_lines_low(h) || h7_lines_boot0(h) || h->boot0_once || h->boot0_now ? SYSMEM_BASE : FLASH_BASE;
+    cpu->init_svtor = cpu->init_nsvtor = h7_lines_low(h) || h7_lines_boot0(h) || h->boot0_once ? SYSMEM_BASE : FLASH_BASE;
 }
 
 /*
@@ -1267,9 +1266,10 @@ void gd32h737_reset(GD32State *s)
 
     if (h->lines) {
         h->held = h7_lines_low(h);
-        h->boot0_now = h->boot0_once;
+        /* (the processor took its vectors before this, from where h7_boot_vectors() last pointed: the forced
+         * BOOT0 is used up here, and the next reset starts as the lines say) */
+        h->rom = !h->held && (h7_lines_boot0(h) || h->boot0_once);
         h->boot0_once = false;
-        h->rom = !h->held && (h7_lines_boot0(h) || h->boot0_now);
         h->lines_pulses = qatomic_read(&h->lines->pulses);
         rom_isp_reset(h->isp);
         h7_boot_vectors(h);
