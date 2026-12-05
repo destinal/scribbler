@@ -12497,3 +12497,73 @@ netlist6; no code change for it - commit 7f9fc43's bridge; what was seen: `netli
   "Heater extruder not heating at expected rate" (key564): 40 W settles near 276 C. Set back to 60:
   the file byte for byte as adopted.
   `status`: parts' `label` ("X motor", "Hot end heater", "Second part fan" from the file).
+
+## 2026-12-05 - Simulated chips, next round (the "sim2" job): the Creator 5's boot stage and flashed programs, engine-ready proofs, the U1's heads
+
+Commits fe97f2d, 23afb78, 3eaac7b. Work folder ~/scribbler-work/src/sim2-work (NOTES.md; runs/ holds
+every run's evidence; bin/sim2-tapcmds.py lists the commands of a recorded run that no family has,
+bin/sim2-tapdump.py prints a recording's messages by name).
+
+**The Creator 5 (fe97f2d, 23afb78), SEEN** on a simulated Creator 5 Pro (c5-emmc.img + Kalico's
+builds, no speed-ups): Kalico's `c5_reset_bootloader` returns a simulated N32 board to
+FlashForge's boot stage (KsHw.restart_loader; the backup flag cleared on the N32G455 as the
+firmware does it); a simulated chip looks at its chip-flash file at every restart and takes a
+newly written program's dictionary (a chip on USB or CAN, or a file without a dictionary: the old
+model stays and status says `flashed: waits for a whole restart`). OpenCreator's oc-mcu-flash
+flashed all four chips (42-60 s), Klipper came back ready, G28 and PROBE worked; FlashForge's own
+firmware flashed the same way and Kalico put back. KsFamily has `.free` now and the stand-alone
+test frees its chips (ASan clean).
+
+**Engine-ready proofs** (fast_heat on in all; one or two printers of mine at a time):
+
+| Model | Simulated | Emulated | Result |
+|---|---|---|---|
+| CR-10 SE (cr10se-stock) | G28 79 s, mesh 319 s (100 probes), square complete, print 51.8 s, 0 late | G28 147 s, mesh 447 s, complete, 51.6 s | SEEN both (installed 415ccba); already in PROVEN |
+| Hi (hi-cfs-stock) | stops at G28: `config_z_align: no model` | G28 143 s, mesh 859 s, square 330 s | needs command models |
+| K2 (k2-stock) | shuts down at connect: `config_z_align: no model` | square with its G28 283 s | needs command models |
+| K2 Pro (k2-pro-stock) | as the K2 | square 574 s | needs command models |
+| K3 (k3-stock) | refused: its main chip is a GD32H737 that is not the Creator 5's | not recorded | needs the chip accepted, then very probably the K2's list |
+| Ender-3 V4, SPARKX i7, i8 | - | - | not made: `create ... skip_setup=on` is "not worked out yet" for them, each needs its first start by the screen |
+| CAN toolhead | - | - | the earlier SEEN (above, "SEEN, the CAN toolhead") stands; not run again |
+
+What Klipper sends that no family has (from the emulated recordings):
+- Hi: mcu `config_z_align`, `config_z_align_add`, `config_z_align_up`, `config_z_align_up_add`,
+  `query_z_align`, `query_z_align_up`; nozzle `config_ioRemap`, `operation_ioRemap`,
+  `config_prtouch_apax`; nozzle and bed `config_lis2dw oid spi_oid` (3eaac7b takes the
+  configuration; its queries have no model).
+- K2 and K2 Pro: mcu `config_z_align`, `config_z_align_add`, `query_gpio_status` (answer
+  `gpio_status oid status`); nozzle `config_prtouch_apax`, `start_prtouch_apax oid cfg_regs
+  acq_tick`, `stop_prtouch_apax` (the stream `resault_prtouch_apax oid ch len ticks datas espds`,
+  some 80 messages a second while it runs), `config_transparent`, `transparent_send oid write
+  timeout_ms` (answer `transparent_response oid read`: the pass-through to the closed-loop motors'
+  line - it needs the board's motor model behind a KsHw hook, printer_boards.c).
+  None of these has published source: they are to be worked out from the recordings and the
+  printer's own Klipper host code. Not started.
+- A K2's G28 within some 15 s of "ready" is refused ("The motor parameters are initializing");
+  a test must try again.
+
+**The U1's tool heads (3eaac7b), SEEN.** Family file klipper_sim_snapmaker.c.inc, from Snapmaker's
+published source: the coil (inductance_coil_config; cal_mode 1 is what the U1 configures - the
+time of 200 swings, five summed) and its level an end switch homes on (config_endstop's
+is_pulse_gpio; virtual_gpio_trigger and _with_timer, absolute or relative to the frequency now),
+the frequency stream and query_inductance_coil_config_info; the power-loss watch (PB8 high while a
+print is marked -> the flag and the save pins; nothing saved to flash, "nothing valid" at start);
+Snapmaker's config_stepper (type, index) and queue_step (line); config_sc7a20 and config_lis2dw
+taken, not read. The board gives an AT32 chip KsHw.count_hz. Choices of the model: the measurement
+is the frequency of the moment it is asked (the firmware's window sum trails 0.7 ms).
+On a U1 from u1-stock, heads e0-e3 simulated, main chip emulated, fast_heat on: Klipper ready, G28
+69 s with the coil as the Z probe ("Result is z=284.048333"; emulated twin 72 s, 284.051667), the
+two-tool square (u1-perf-job's u1-square-2.gcode) complete in 368 s, print_duration 71.9 s
+(emulated 351 s, 72.0 s), extruder -> extruder1 change, e0 34571 steps, e1 19811, 0 late.
+Stand-alone: sim 300 checks (34 new), pb 133, usb 59, can 9. A recorded head replays with all
+counts equal and its homing triggers within 1.3 us, except where the host's trsync_trigger and
+the head's own trigger share a millisecond of the recording: the replay then orders them the
+other way and pairs every later trigger wrongly - a limit of the replay with homing over several
+chips, not looked into further.
+
+**Left:** the U1's main chip (AT32F403A on a serial port; the CAN bridge; its power-loss watch
+measures the mains signal's duty - not modelled), the TMC2240 on SPI and the accelerometers'
+queries on the heads (neither was asked for in the runs above); the command models for the Hi,
+K2, K2 Pro (and K3); proofs for the Ender-3 V4 and SPARKX i7 / i8 once such printers can be made
+without their screen. Not run in this job: `cargo test` after 23afb78 (no host change since),
+describe-all, chip-check.
