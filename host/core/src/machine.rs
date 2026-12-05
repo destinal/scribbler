@@ -147,6 +147,22 @@ fn last_lines(text: &str, n: usize) -> String {
 /// Fast heating's default: a heater at full power heats this many times faster.
 pub const FAST_HEAT: f64 = 20.0;
 
+/// A setting FOR TESTS ONLY, in no window: the boot stage of the Creator 5's Nations chips (eBoard, heater board, level
+/// board) starts the application by itself when nobody has come for this many seconds of the chip's time after its
+/// reset. FlashForge's real boot stage is not known to do this - what it does unwoken was never read, and the model
+/// waits for ever (0, the default). It exists so that a recovery can be shown to hold either way (n32g4xx.c n32_leave()).
+pub const N32_STAGE_TIMEOUT: &str = "n32_stage_timeout";
+
+/// `n32_stage_timeout`, checked: whole seconds, 0 (never) to 3600.
+pub fn check_stage_timeout(v: &Value) -> Result<Value> {
+    let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n <= 3600);
+    let Some(n) = n else {
+        bail!("n32_stage_timeout (for tests only): seconds after which a Nations chip's boot stage starts the application by itself, \
+               0..3600; 0 = it waits for ever, as modelled. FlashForge's real boot stage is not known to do this")
+    };
+    Ok(json!(n))
+}
+
 /// The settings of the simulated heaters, checked: fast_heat (on|off, or how many times faster
 /// a heater heats while Klipper holds it at full power, 2..100; on: FAST_HEAT) and heat_scale
 /// (1..10: the whole heating and cooling curve that many times faster).
@@ -1532,6 +1548,9 @@ impl Machine {
                 let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n <= 100);
                 let Some(n) = n else { bail!("sound_volume: 0..100 (not set: as the launcher's Preferences say)") };
                 self.meta["settings"][k] = json!(n);
+            } else if k == N32_STAGE_TIMEOUT {
+                // for tests only (see the constant): from the next start
+                self.meta["settings"][k] = check_stage_timeout(v)?;
             } else if k == "fast_heat" || k == "heat_scale" {
                 // the simulated heaters (heat_description): from the next start
                 self.meta["settings"][k] = check_heat_setting(k, v)?;
@@ -2450,6 +2469,15 @@ mod update_file_tests {
 #[cfg(test)]
 mod heat_tests {
     use super::*;
+
+    #[test]
+    fn the_test_setting_for_the_nations_boot_stage() {
+        assert_eq!(check_stage_timeout(&json!("10")).unwrap(), json!(10));
+        assert_eq!(check_stage_timeout(&json!(0)).unwrap(), json!(0));
+        let why = check_stage_timeout(&json!("soon")).unwrap_err().to_string();
+        assert!(why.contains("for tests only") && why.contains("not known to do this"), "{why}");
+        assert!(check_stage_timeout(&json!(4000)).is_err());
+    }
 
     #[test]
     fn fast_heat_settings() {

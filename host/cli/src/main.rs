@@ -185,6 +185,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      error naming the command when Klipper sends one it has no model of (set that chip
                                      back to emulated). From the next start
                                      print=accurate|balanced|fast, hardware=emulated|mixed|simulated: the presets (below)
+                                     For tests only, in no window: n32_stage_timeout=N - the boot stage of the Creator 5's
+                                     Nations chips starts the application by itself when nobody has come for N seconds of
+                                     the chip's time after its reset (0, the default: it waits for ever, as modelled).
+                                     FlashForge's real boot stage is not known to do this; it is there to try a recovery
+                                     under both possibilities. From the next start
   tweaks ID [--json]                 the printer's tweaks: each with its state (read from Klipper or the settings), whether
                                      it can be changed now and why not, what it needs afterwards; a staged Klipper restart
   tweak ID NAME=VALUE ...            change a tweak's saved setting (VALUE default: back to its default) and apply it where

@@ -1078,7 +1078,10 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     // "busy_slow" (while an accelerometer measures) and "probe_slow" (while probing on another
     // chip) stay as floors for a computer too slow even for that.
     let slow = [("SCRIBBLER_SLOW", setting("slow", "1")), ("SCRIBBLER_BUSY_SLOW", setting("busy_slow", "1")),
-                ("SCRIBBLER_PROBE_SLOW", setting("probe_slow", "1")), ("SCRIBBLER_LAG_SLOW", setting("lag_slow", "20"))];
+                ("SCRIBBLER_PROBE_SLOW", setting("probe_slow", "1")), ("SCRIBBLER_LAG_SLOW", setting("lag_slow", "20")),
+                // for tests only (`set ID n32_stage_timeout=N`, n32g4xx.c n32_leave()): a Nations chip's boot stage starts
+                // the application by itself after N seconds; "0": it waits for ever, as modelled
+                ("SCRIBBLER_N32_STAGE_TIMEOUT", setting(crate::machine::N32_STAGE_TIMEOUT, "0"))];
     // Nothing of this printer runs (see `run`): only then may the files its emulators share be
     // made anew. An emulator keeps the clock file it opened; a new one under it and the two
     // would no longer slow down together.

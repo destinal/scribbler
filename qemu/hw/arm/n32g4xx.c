@@ -182,6 +182,8 @@ struct N32 {
     QEMUTimer *banner_timer;
     FfStage up;                             /* a new application coming in through the boot stage */
     QEMUTimer *up_timer;                    /* the line quiet for too long: within a frame, between frames */
+    QEMUTimer *leave_timer;                 /* for tests only (n32_leave()): the stage leaves for the application by itself */
+    uint32_t leave_s;                       /* ... after so many seconds; 0: never, as modelled */
     QEMUTimer *answer_timer, *start_timer;
     uint8_t answer;                         /* the answer on its way (answer_timer) */
     bool answer_ends;                       /* ... the one to the upload's end: the new application starts after it */
@@ -222,6 +224,43 @@ static void n32_banner(void *opaque)
     }
     qemu_chr_fe_write(&s->chr, (const uint8_t *)BANNER, strlen(BANNER));
     timer_mod(n->banner_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + BANNER_NS);
+}
+
+static void n32_jump(CPUState *cs, run_on_cpu_data data);
+
+/*
+ * For tests only (SCRIBBLER_N32_STAGE_TIMEOUT=N, the launcher's printer setting n32_stage_timeout): what
+ * FlashForge's boot stage does when nobody wakes it is not known - it was never read - and here it waits
+ * for ever.  A recovery that must hold either way is tried under the other possibility with this: N
+ * seconds of the chip's own time after its reset with no flasher's byte and no wake, the stage starts the
+ * application, whatever the flash holds there (a part of a program faults: a dead chip, armv7m_nvic.c).
+ * A flasher's first byte ends the wait; an upload that broke off begins it anew.  FlashForge's real boot
+ * stage is not known to do this.
+ */
+static void n32_leave_arm(GD32State *s)
+{
+    N32 *n = s->n32;
+
+    timer_del(n->leave_timer);
+    if (n->leave_s && n->resident) {
+        timer_mod(n->leave_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)n->leave_s * NANOSECONDS_PER_SECOND);
+    }
+}
+
+static void n32_leave(void *opaque)
+{
+    GD32State *s = opaque;
+    N32 *n = s->n32;
+
+    if (!n->resident || n->up.upload) {
+        return;
+    }
+    info_report("boot stage (test setting): nobody came for %u s: the application is started", n->leave_s);
+    n->resident = false;
+    timer_del(n->banner_timer);
+    timer_del(n->up_timer);
+    ff_stage_reset(&n->up);
+    async_run_on_cpu(CPU(s->armv7m.cpu), n32_jump, RUN_ON_CPU_HOST_PTR(s));
 }
 
 static void n32_jump(CPUState *cs, run_on_cpu_data data)
@@ -377,6 +416,7 @@ static void n32_up_quiet(void *opaque)
     n32_up_keep(s, false);
     ff_stage_reset(&n->up);
     timer_mod(n->banner_timer, now);
+    n32_leave_arm(s);
 }
 
 bool n32_line_byte(GD32State *s, uint8_t b)
@@ -390,6 +430,7 @@ bool n32_line_byte(GD32State *s, uint8_t b)
     switch (ff_stage_byte(&n->up, b)) {
     case FF_START:
         n->resident = false;
+        timer_del(n->leave_timer);
         timer_del(n->banner_timer);
         timer_del(n->up_timer);
         qemu_chr_fe_write(&s->chr, &ack, 1);
@@ -408,6 +449,7 @@ bool n32_line_byte(GD32State *s, uint8_t b)
         return true;
     }
     if (n->up.upload) {
+        timer_del(n->leave_timer);          /* (the test setting: a flasher has come, the stage stays for its upload) */
         timer_del(n->banner_timer);         /* the flasher takes the next byte for the answer: no "Ready" in front of it */
         timer_mod(n->up_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (n->up.got ? FRAME_QUIET_NS : UPLOAD_QUIET_NS));
     }
@@ -1245,6 +1287,7 @@ void n32_reset(GD32State *s)
     if (n->resident) {
         timer_mod(n->banner_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 10 * SCALE_MS);
     }
+    n32_leave_arm(s);
 }
 
 void n32_map(GD32State *s, Object *owner, const char *name)
@@ -1297,6 +1340,8 @@ void n32_map(GD32State *s, Object *owner, const char *name)
         n->tim[i].timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_tim_expired, &n->tim[i]);
     }
     n->banner_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_banner, s);
+    n->leave_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_leave, s);
+    n->leave_s = scribbler_getenv("N32_STAGE_TIMEOUT") ? strtoul(scribbler_getenv("N32_STAGE_TIMEOUT"), NULL, 10) : 0;
     n->up.chip = s;
     n->up.erase = n32_up_erase;
     n->up.write = n32_up_write;
