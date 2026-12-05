@@ -13,7 +13,7 @@
     "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here: pins, travel, rotation distances, the end switches' positions",
     "bed size 260 x 260: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
     "where the cutter's lever stands (X 283.85: 1.15 mm before the end of X) and where the Z barriers switch (300: 10 mm before the end of Z): cfg.rs's guesses",
-    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "heater powers: the hot end's a guess (cfg.rs's own 60 W); the bed a mains (AC) heater on 220 V, 800 W - inferred from the firmware's own mains check ([heater_bed] power_calibration_*, heater_bed.py BED_HEADER_POWER_CALIBRATION), cfg.rs AC_BED_WATTS",
     "acknowledged (\"ack\"): the stock configuration's [filament_switch_sensor filament_sensor_3..5] name the Y switch's pin and the two Z barriers' pins (sections of the filament box's that the firmware reads all the same); filament_sensor_2's pin (PB12) is the mainboard's \"unmodelled\"",
     "gate: the bridge's output equals src/testdata/hw/desc-hicfs.json"
   ],
@@ -142,10 +142,10 @@
         },
         "cfg": "heater_bed",
         "set": {
-          "watts": 300
+          "watts": 800
         },
         "marks": {
-          "watts": "guessed"
+          "watts": "inferred"
         }
       },
       "bed_temp": {
@@ -310,7 +310,7 @@
         }
       ]
     },
-    "notes": ["heaters: 60 W hotend, 300 W bed"],
+    "notes": ["heaters: 60 W hotend, 800 W mains bed on 220 V"],
     "ack": [
       "wrong:filament_switch_sensor/filament_sensor_3.switch_pin:mcu.PB13",
       "wrong:filament_switch_sensor/filament_sensor_4.switch_pin:mcu.PB14",

@@ -242,6 +242,28 @@ fn num(s: Option<&Section>, key: &str, default: f64) -> f64 {
     s.and_then(|s| s.get(key)).and_then(|v| v.trim().parse().ok()).unwrap_or(default)
 }
 
+/// A Creality mains (AC) bed's heater on 220 V, in watts. INFERRED, not a maker's figure: the
+/// firmware of such a bed (heater_bed.py BED_HEADER_POWER_CALIBRATION) tells 110 V from 220 V
+/// mains by how fast it heats, so one element serves both and has four times the power on
+/// 220 V (P = V^2 / R). The SPARKX i7's split (0.25 C/s shown at half power, thermistor 34-39
+/// C) put in the middle (geometrically) of the two, for the simulator's bed lump (550 J/K, 0.45
+/// K/W; printer_boards.c bed_default), gives some 800 W on 220 V and 200 W on 110 V. It agrees
+/// with the K2's split (0.35 C/s at full power: 0.31 on 110 V, 1.40 on 220 V), the Ender-3
+/// V4's (0.85), the K2's two factory PIDs for 110 V and 220 V (Kp 52.98 / 18.58 at max_power 1
+/// / 0.5: about 2.9 times the power), and Creality's factory bed PID (Kp 20, Ki 0.1: holding
+/// "60" needs 13 % of 800 W, closed within its M190 check; the 300 W lump needed 35 % and failed
+/// it: key565, SEEN). The emulated printers are on 220 V mains, as their firmware (CN) is.
+pub const AC_BED_WATTS: f64 = 800.0;
+
+/// The bed is a mains heater: its [heater_bed] has Creality's mains check
+/// (power_calibration_power_220: the K2, Hi, Ender-3 V4, SPARKX i7 and i8) and is not a 24 V one
+/// (bed_power_type: DC, the SPARKX i8's own board; AC is heater_bed.py's default).
+fn mains_bed(s: Option<&Section>) -> bool {
+    let Some(s) = s else { return false };
+    let dc = s.get("bed_power_type").is_some_and(|v| v.split('#').next().unwrap_or("").trim().eq_ignore_ascii_case("dc"));
+    s.get("power_calibration_power_220").is_some() && !dc
+}
+
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
@@ -688,6 +710,9 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 // "!nozzle_mcu:PB8" (the SPARKX i8's own board): it heats with its pin low
                 h["heat_low"] = json!(true);
             }
+            if key == "bed" && mains_bed(s) {
+                h["watts"] = json!(AC_BED_WATTS);
+            }
             d.insert(key.into(), h);
         }
     }
@@ -702,7 +727,11 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
     if !more.is_empty() {
         d.insert("hotends".into(), Value::Array(more));
     }
-    guesses.push("heaters: 60 W hotend, 300 W bed".into());
+    guesses.push(if d.get("bed").is_some_and(|b| b.get("watts").is_some()) {
+        format!("heaters: 60 W hotend, {AC_BED_WATTS} W mains bed on 220 V")
+    } else {
+        "heaters: 60 W hotend, 300 W bed".into()
+    });
     let c5_inputs = c5_sense(&p, &mut d, &mut guesses);
     let mut thermistors = Vec::new();
     for (name, s) in cfg.iter() {
@@ -2311,5 +2340,17 @@ cut_pos_max:-10
         let (d, _) = describe_with(&path, Some(&fw), &hints).unwrap();
         assert_eq!(d.get("doors"), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bed with Creality's mains check ([heater_bed] power_calibration_power_220) is a mains heater of
+    /// AC_BED_WATTS; one said to be DC, or without the check, keeps the simulator's own figure.
+    #[test]
+    fn a_mains_bed_has_its_watts() {
+        let cfg = |more: &str| parse(&format!("[heater_bed]\nheater_pin: PC8\nsensor_pin: PC4\n{more}"), Path::new("."));
+        let bed = |more: &str| mains_bed(cfg(more).get("heater_bed"));
+        assert!(bed("power_calibration_power_220:0.75 # 220V\n"));
+        assert!(bed("bed_power_type: AC\npower_calibration_power_220: 0.75\n"));
+        assert!(!bed("bed_power_type:DC\npower_calibration_power_220: 0.75\n"));
+        assert!(!bed("pid_kp: 37\n"));
     }
 }

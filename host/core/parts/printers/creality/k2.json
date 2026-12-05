@@ -13,7 +13,7 @@
     "Creality's printer.cfg F021, firmware 1.1.7.1, with its motor_control.cfg and box.cfg: pins, travel, rotation distances, the end switches' positions, the wiper's strip ([box] clean_pos_*)",
     "bed size 260 x 260: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
     "where the cutter's lever stands (the middle of [box] check_cut_pos_x_min..max, less [motor_control] cut_pos_offset, less the 1.5 mm the homing shifts the head), where the Z barrier switches (10 mm before the end of Z), how hard the wiper pushes (twice the firmware's threshold): cfg.rs's guesses",
-    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "heater powers: the hot end's a guess (cfg.rs's own 60 W); the bed a mains (AC) heater on 220 V, 800 W - inferred from the firmware's own mains check ([heater_bed] power_calibration_*, heater_bed.py BED_HEADER_POWER_CALIBRATION), cfg.rs AC_BED_WATTS",
     "acknowledged (\"ack\"): the stock configuration reads the hot end's and the bed's thermistors through tables of its own ([thermistor my_thermistor], [thermistor custom_bed_thermistor]); today's runtime simulates both with its built-in curve, as it does for a printer that follows its printer.cfg",
     "gate: the bridge's output equals what cfg.rs makes of the stock configuration (the tests' description of a stock printer)"
   ],
@@ -144,10 +144,10 @@
         },
         "cfg": "heater_bed",
         "set": {
-          "watts": 300
+          "watts": 800
         },
         "marks": {
-          "watts": "guessed"
+          "watts": "inferred"
         }
       },
       "bed_temp": {
@@ -315,7 +315,7 @@
         "counts": 30000
       }
     },
-    "notes": ["heaters: 60 W hotend, 300 W bed"],
+    "notes": ["heaters: 60 W hotend, 800 W mains bed on 220 V"],
     "ack": ["wrong:extruder.sensor_type=my_thermistor", "wrong:heater_bed.sensor_type=custom_bed_thermistor"]
   }
 }

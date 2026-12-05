@@ -1819,6 +1819,10 @@ static int tmc_take(TmcLine *l, uint64_t now, uint64_t min_bt, uint64_t max_bt, 
  * its target, upset by a fan, goes to full power long after.
  * The constants are from the stand-alone test below: the K1's and the SV08's PIDs reach their
  * target 4 to 6 times sooner and overshoot by no more than 1 C more than real.
+ * No stretch climbs faster than HEAT_FIRST_RATE: Klipper hears of a climb up to some 0.6 s late
+ * (a reading each 0.3 s, the new duty 0.3 s after it), and a PID with a small derivative term
+ * (Creality's factory bed PID, Kd 0.06) backs off only a few degrees short of its target - a
+ * mains bed boosted 20 times (22 C/s) went 5 C past where the real one stops.
  */
 #define HEAT_FULL_NS    350000000LL
 #define HEAT_REARM_UP   10.0
@@ -1826,6 +1830,7 @@ static int tmc_take(TmcLine *l, uint64_t now, uint64_t min_bt, uint64_t max_bt, 
 #define HEAT_RESUME_NS  (4 * 1000000000LL)
 #define HEAT_RESUME_DROP 1.0
 #define HEAT_RESUME_RATE 8.0            /* C/s */
+#define HEAT_FIRST_RATE 12.0           /* C/s */
 
 typedef struct HeatRun {
     double boost, scale;        /* how much faster: at full power, and the whole curve; 1: real */
@@ -1896,9 +1901,9 @@ static double heat_advance(HeatRun *r, double temp, double room, double settle, 
             r->boosting = r->on && r->full && !r->spent && r->boost > r->scale;
             if (r->boosting) {
                 rate = r->boost;
-                if (r->resumed && settle > temp) {
-                    /* not the first stretch: no steeper than HEAT_RESUME_RATE, it may be near the target */
-                    rate = MAX(r->scale, MIN(rate, HEAT_RESUME_RATE * tau / (settle - temp)));
+                if (settle > temp) {
+                    /* no steeper than HEAT_FIRST_RATE; a later stretch than HEAT_RESUME_RATE, it may be near the target */
+                    rate = MAX(r->scale, MIN(rate, (r->resumed ? HEAT_RESUME_RATE : HEAT_FIRST_RATE) * tau / (settle - temp)));
                 }
             }
             temp = settle + (temp - settle) * exp(-(until - from) / 1e9 * rate / tau);
@@ -2214,6 +2219,8 @@ typedef struct KHeat {
     double old_temp, prev_cr, coff;
     int cnt_temp;
     double hottest, reached;    /* the highest temperature; when it first came within 2 C of the target */
+    const double *map_adc, *map_act;    /* Creality's adc_temp_list / actual_temp_list (temp_offset_flag): what Klipper is shown */
+    double smoothed;            /* heaters.py's smoothed_temp (smooth_time 1 s), of what it is shown */
 } KHeat;
 
 static void kh_init(KHeat *k, int control, double watts, double k_per_watt, double joule_per_k, double boost, double scale)
@@ -2228,6 +2235,20 @@ static void kh_init(KHeat *k, int control, double watts, double k_per_watt, doub
     k->pwm_next_at = INT64_MAX;
     k->reached = -1;
     k->coff = 1;
+    k->smoothed = k->temp;
+}
+
+/* the temperature Klipper is shown: Creality's adc_temperature.py with temp_offset_flag, piecewise between six points */
+static double kh_shown(const KHeat *k, double temp)
+{
+    int i;
+
+    if (!k->map_adc || temp <= k->map_adc[0]) {
+        return temp;
+    }
+    for (i = 0; i < 4 && temp >= k->map_adc[i + 1]; i++) {
+    }
+    return k->map_act[i] + (temp - k->map_adc[i]) * (k->map_act[i + 1] - k->map_act[i]) / (k->map_adc[i + 1] - k->map_adc[i]);
 }
 
 static void kh_set_pwm(KHeat *k, double read_time, double value)
@@ -2396,9 +2417,35 @@ static void kh_run(KHeat *k, double until)
             if (k->reached < 0 && k->target > 0 && k->temp >= (k->control == KH_AUTOTUNE ? k->cal_temp : k->target) - 2) {
                 k->reached = t / 1e9;
             }
-            kh_control(k, t / 1e9, k->temp);
+            kh_control(k, t / 1e9, kh_shown(k, k->temp));
+            k->smoothed += (kh_shown(k, k->temp) - k->smoothed) * 0.3;
         }
     }
+}
+
+/*
+ * M190 as Creality's heaters.py waits for it (_wait_for_temperature): once a second while the
+ * heater is busy (ControlPID.check_busy: its smoothed temperature more than 2 C from the target,
+ * or moving faster than 0.5 C/s), a round is counted while within 10 C of it (TEMP_TOLERANCE);
+ * at max_error rounds (120: no [heaters] section sets it) "Heater ... not heating at expected
+ * rate" (key564, key565 for the bed) and the print PAUSEs.  Returns when the wait ended, in
+ * seconds; -1: that error.
+ */
+static double kh_m190(KHeat *k, int max_error, double until)
+{
+    int rounds = 0;
+
+    while (k->at < until * 1e9) {
+        kh_run(k, k->at / 1e9 + 1);
+        if (fabs(k->target - k->smoothed) <= 2 && fabs(k->prev_deriv) <= 0.5) {
+            return k->at / 1e9;
+        }
+        rounds = fabs(k->target - k->smoothed) < 10 ? rounds + 1 : 0;
+        if (rounds >= max_error) {
+            return -1;
+        }
+    }
+    return -1;
 }
 
 /* the buzzer's pin, as a chip's firmware drives it: what the watch tells of it */
@@ -3445,6 +3492,109 @@ int main(void)
                m_real.reached, m_fast.reached, m_real.hottest, m_fast.hottest);
         CHECK(m_fast.reached > 0 && m_fast.reached < m_real.reached / 3 && m_fast.hottest <= MAX(m_real.hottest, 220) + 3,
               "fast heating: a heater with max_power 0.8 is boosted too");
+
+        /*
+         * A Creality mains (AC) bed on 220 V under the factory PID its firmware ships (the SPARKX
+         * i7's and the Hi's: Kp 20, Ki 0.1, Kd 0.06; max_power 0.75, what the self-check's
+         * BED_HEADER_POWER_CALIBRATION sets on 220 V), Klipper shown the i7's C13 table
+         * (thermistor 71.7 C is "60"): M190 S60 ends without key565 and the bed then holds
+         * within 1 C for 5 minutes, real and with fast heating; S100 and the K2's (Kp 18.578,
+         * Ki 0.152, Kd 298.489, max_power 0.5, no table) S60 within 2 C (the PID's own droop and
+         * overshoot), and fast heating no more than 3 C hotter than real.  The bed is cfg.rs's AC_BED_WATTS (800 W);
+         * the 300 W lump every bed had before stalls 2 C short at "60" and the wait fails, as
+         * SEEN on an i7 (bed 57.9 of 60, key565).
+         */
+        {
+            static const double i7_adc[6] = { 25, 40, 55, 80, 100, 110 }, i7_act[6] = { 25, 38, 50, 65, 80, 110 };
+            static const struct { const char *what; double watts, boost, target, kp, ki, kd, max_power; bool table; } run[] = {
+                { "i7 bed, 300 W (before)", 300, 1, 60, 20, 0.1, 0.06, 0.75, true },
+                { "i7 bed", 800, 1, 60, 20, 0.1, 0.06, 0.75, true },
+                { "i7 bed", 800, 20, 60, 20, 0.1, 0.06, 0.75, true },
+                { "i7 bed", 800, 1, 100, 20, 0.1, 0.06, 0.75, true },
+                { "i7 bed", 800, 20, 100, 20, 0.1, 0.06, 0.75, true },
+                { "K2 bed", 800, 1, 60, 18.578, 0.152, 298.489, 0.5, false },
+                { "K2 bed", 800, 20, 60, 18.578, 0.152, 298.489, 0.5, false },
+            };
+            double done[(sizeof(run) / sizeof(run[0]))], hottest[(sizeof(run) / sizeof(run[0]))];
+
+            for (i = 0; i < (int)(sizeof(run) / sizeof(run[0])); i++) {
+                KHeat k;
+                double end, top = 0;
+
+                kh_init(&k, KH_PID, run[i].watts, 0.45, 550, run[i].boost, 1);
+                k.kp = run[i].kp, k.ki = run[i].ki, k.kd = run[i].kd, k.max_power = run[i].max_power, k.target = run[i].target;
+                if (run[i].table) {
+                    k.map_adc = i7_adc, k.map_act = i7_act;
+                }
+                done[i] = kh_m190(&k, 120, 1200);
+                /* then 5 minutes from when it is within 1 C (M190 ends 2 C short) */
+                while (done[i] >= 0 && fabs(kh_shown(&k, k.temp) - k.target) > 1 && k.at < (done[i] + 180) * 1e9) {
+                    kh_run(&k, k.at / 1e9 + 1);
+                }
+                lo = 999, hi = 0;
+                for (end = k.at / 1e9 + 300; done[i] >= 0 && k.at < end * 1e9; ) {
+                    kh_run(&k, k.at / 1e9 + 1);
+                    lo = MIN(lo, kh_shown(&k, k.temp)), hi = MAX(hi, kh_shown(&k, k.temp));
+                }
+                top = kh_shown(&k, k.hottest);
+                hottest[i] = k.hottest;
+                printf("       %s at max_power %g, M190 S%g%s: %s %.0f s, then held at %.1f..%.1f (hottest shown %.1f, thermistor %.1f)\n",
+                       run[i].what, run[i].max_power, run[i].target, run[i].boost > 1 ? " with fast heating" : "",
+                       done[i] < 0 ? "key565 (not heating at expected rate) at" : "done in", done[i] < 0 ? k.at / 1e9 : done[i],
+                       lo, hi, top, k.hottest);
+                if (i == 0) {
+                    CHECK(done[i] < 0, "the 300 W bed under the i7's PID at max_power 0.75 fails Creality's M190 check (the fault SEEN)");
+                } else {
+                    double within = run[i].table && run[i].target == 60 ? 1 : 2;
+
+                    CHECK(done[i] > 0 && lo >= run[i].target - within && hi <= run[i].target + within &&
+                          (run[i].boost == 1 || k.hottest <= hottest[i - 1] + 3),
+                          "%s at max_power %g: M190 S%g ends without key565 and holds within %g C for 5 minutes%s",
+                          run[i].what, run[i].max_power, run[i].target, within,
+                          run[i].boost > 1 ? " (fast heating: no more than 3 C hotter than real)" : "");
+                }
+            }
+            CHECK(done[2] < done[1] && done[4] < done[3] && done[6] < done[5], "fast heating: these beds get there sooner (%.0f/%.0f, %.0f/%.0f, %.0f/%.0f s)",
+                  done[2], done[1], done[4], done[3], done[6], done[5]);
+        }
+
+        /*
+         * The self-check's mains test (heater_bed.py BED_HEADER_POWER_CALIBRATION, if_power_is_220v):
+         * from the room to 30 C over it at power_calibration_detection_power (the i7: 0.5), the
+         * slope of what Klipper is shown, sampled each 0.1 s from 10 C over the start to 15 C short
+         * of the target; over 0.25 C/s (the i7's power_calibration_full_power_110_220_slop_divide)
+         * is 220 V (max_power 0.75), else 110 V (1.0).  The 800 W bed is 220 V real and with fast
+         * heating (a speed-up must not change what the self-check concludes); the 300 W lump was
+         * 110 V real and 220 V only with fast heating (SEEN: 0.18 C/s real, 4.19 boosted).
+         */
+        {
+            static const double i7_adc[6] = { 25, 40, 55, 80, 100, 110 }, i7_act[6] = { 25, 38, 50, 65, 80, 110 };
+            double slope[4];
+
+            for (i = 0; i < 4; i++) {
+                KHeat k;
+                double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0, start, t = 0;
+
+                kh_init(&k, KH_PID, i < 2 ? 800 : 300, 0.45, 550, i % 2 ? 20 : 1, 1);
+                k.map_adc = i7_adc, k.map_act = i7_act;
+                k.kp = 20, k.ki = 0.1, k.kd = 0.06, k.max_power = 0.5;
+                start = kh_shown(&k, k.temp);
+                k.target = start + 30;
+                while (kh_shown(&k, k.temp) < k.target - 15 && t < 600) {
+                    double v = kh_shown(&k, k.temp);
+
+                    if (v > start + 10) {
+                        n++, sx += t, sy += v, sxx += t * t, sxy += t * v;
+                    }
+                    kh_run(&k, t += 0.1);
+                }
+                slope[i] = n > 2 ? (n * sxy - sx * sy) / (n * sxx - sx * sx) : 1e9;
+            }
+            printf("       the self-check's mains test (0.5 duty): 800 W %.2f C/s real, %.2f fast_heat; 300 W %.2f real, %.2f fast_heat (220 V over 0.25)\n",
+                   slope[0], slope[1], slope[2], slope[3]);
+            CHECK(slope[0] > 0.25 && slope[1] > 0.25 && slope[2] <= 0.25,
+                  "the i7's self-check finds 220 V on the 800 W bed, real and with fast heating (the 300 W lump was 110 V real)");
+        }
 
         /* PID_CALIBRATE at 220: the same result with the boost as without */
         /*

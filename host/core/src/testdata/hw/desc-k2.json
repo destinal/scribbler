@@ -96,7 +96,8 @@
   "bed": {
     "pin": "0:PC8",
     "adc_mcu": 0,
-    "adc_channel": 14
+    "adc_channel": 14,
+    "watts": 800.0
   },
   "chamber": {
     "mcu": 0,

@@ -122,7 +122,8 @@
   "bed": {
     "pin": "0:PC8",
     "adc_mcu": 0,
-    "adc_channel": 14
+    "adc_channel": 14,
+    "watts": 800.0
   },
   "thermistors": [],
   "gauge_per_mm": 450000,
@@ -191,7 +192,7 @@
     }
   ],
   "guesses": [
-    "heaters: 60 W hotend, 300 W bed",
+    "heaters: 60 W hotend, 800 W mains bed on 220 V",
     "how stiff the nozzle's pressure sensor is: 450000 per mm",
     "the X end switch is on the tool head (1:PB3), copied to the mainboard by the tool head's chip; it reads high when pressed",
     "where the filament cutter's lever stands: X -12.9 mm (the X driver says \"stalled\" there)",

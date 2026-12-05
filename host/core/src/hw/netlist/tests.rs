@@ -1052,7 +1052,7 @@ fn the_hi_template_gives_cfg_rs_s_description_and_guesses() {
     let out = lowered_with(&template_text(HI, "Creality printer, from cfg/printer.cfg"), Some(&hi_cfg()), &hi_fw(&[]));
     assert!(serde_json::to_string_pretty(&out.description).unwrap() == data("hw", "desc-hicfs.json").trim_end(), "the Hi's description differs from desc-hicfs.json");
     // what a stock Hi's printer.json says is guessed, in cfg.rs's order
-    assert_eq!(out.guesses, ["chip \"bed_mcu\" has no firmware in the package: the firmware of \"nozzle_mcu\" runs in its place", "heaters: 60 W hotend, 300 W bed",
+    assert_eq!(out.guesses, ["chip \"bed_mcu\" has no firmware in the package: the firmware of \"nozzle_mcu\" runs in its place", "heaters: 60 W hotend, 800 W mains bed on 220 V",
                              "how stiff the nozzle's pressure sensor is: 450000 per mm", "where the filament cutter's lever stands: X 283.85 mm", "where the Z limit switches trip: 300 mm",
                              "speed signal 1:PA9 belongs to the fan switched by 1:PB7", "speed signal 1:PA10 belongs to the fan switched by 1:PA11", "speed signal 1:PB9 belongs to the fan switched by 1:PA11",
                              "accelerometer [lis2dw x] rides on the tool head: it feels the travel in X only", "accelerometer [lis2dw y] rides on the bed: it feels the travel in Y only"]);
