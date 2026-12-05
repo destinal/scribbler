@@ -1059,14 +1059,47 @@ static double gauge_share(int n, const double *gx, const double *gy, int me, dou
  * rising clock edge the next bit, top bit first; after the 24th the line goes high, and stays
  * high until the next conversion - a 25th to 27th pulse only chooses the next one's input.
  * Pulses while no conversion waits change nothing.  hx711_rise() is the line's level after a
- * rising edge (-1: unchanged); `converting` is set when the read is over - the caller then
- * starts the next conversion - and hx711_ready() is that conversion done.
+ * rising edge (-1: unchanged); `converting` is set when the read is over: the line is high
+ * until the converter's next conversion.
+ *   The converter runs on its own oscillator, whatever the reads: 80 conversions a second
+ * (RATE high, as these boards wire it), each HX711 a little off that and each at its own moment
+ * - hx711_period_ns().  hx711_convert() is a conversion done: its value waits to be read (the
+ * line low), in place of one that was never read.  One that comes in the middle of a read is
+ * lost - the bits going out stay those of one conversion (-1: the line is left alone) - unless
+ * that read has stood since the conversion before: a read given up half way does not hold the
+ * converter for ever.
+ *   (Until 2026-12-04 the next conversion was started by the end of the read.  Gauges read one
+ * after the other in a pass of the firmware's loop then converted together ever after, which
+ * four real ones under a bed do not - and the K1 family's CFS-C firmware loses a gauge's touch
+ * to another gauge's reading in the same pass.)
  */
+#define HX711_HZ    80
+
 typedef struct HX711Line {
     uint32_t value;                 /* the conversion being clocked out, 24 bits */
     int bit;                        /* rising edges of this read so far */
     bool converting;                /* no conversion waits: the line is high */
+    bool held;                      /* a conversion was lost to the read under way */
 } HX711Line;
+
+/*
+ * The time one conversion takes on the `index`-th converter of a board.  The data sheet gives
+ * the internal oscillator's rate as typical only; how far real ones are apart is a MODEL
+ * CHOICE here: within 1.5 % of each other's, fixed for a converter.
+ */
+static int64_t hx711_period_ns(int index)
+{
+    static const int ppm[4] = { -7000, 3000, 8000, -4000 };
+
+    return (int64_t)(1000000000 / HX711_HZ) * (1000000 + ppm[index & 3]) / 1000000;
+}
+
+/* how long after its power-on the `index`-th converter's first conversion is done: the four
+ * are spread over a conversion's time, and drift from there */
+static int64_t hx711_first_ns(int index)
+{
+    return hx711_period_ns(index) + (index & 3) * (int64_t)(1000000000 / HX711_HZ / 4);
+}
 
 static int hx711_rise(HX711Line *h)
 {
@@ -1078,6 +1111,7 @@ static int hx711_rise(HX711Line *h)
         return h->value >> (24 - h->bit) & 1;
     }
     h->converting = true;
+    h->held = false;
     return 1;
 }
 
@@ -1086,7 +1120,17 @@ static int hx711_ready(HX711Line *h, int32_t value)
     h->value = (uint32_t)value & 0xffffff;
     h->bit = 0;
     h->converting = false;
+    h->held = false;
     return 0;
+}
+
+static int hx711_convert(HX711Line *h, int32_t value)
+{
+    if (!h->converting && h->bit > 0 && !h->held) {
+        h->held = true;
+        return -1;
+    }
+    return hx711_ready(h, value);
 }
 
 /*
@@ -2332,16 +2376,17 @@ int main(void)
          * line), read as its bed chip's firmware reads them (bed0_110_G21): per gauge, clock
          * low and look at the data line; low: 24 rising edges, each bit taken after the
          * falling edge, and a 25th; high: not ready, next pass.  The nozzle goes down at
-         * 5 mm/s at (60, 150), touching at t = 0.5 s; the gauges convert 80 times a second.
+         * 5 mm/s at (60, 150), touching at t = 1 s; the gauges convert about 80 times a second.
          */
         const double gx[4] = { 15, 205, 15, 205 }, gy[4] = { 15, 15, 205, 205 }, per_mm = 450000;
-        const int64_t conv = 12500000, pass = 2000000;
+        const int64_t pass = 1000000;
         HX711Line h[4] = { 0 };
         int64_t ready_at[4], t;
         int32_t first[4] = { 0 }, last[4] = { 0 };
         double sum = 0, at_mid = 0, z = 0;
         int32_t want[4] = { 0 };
         int i, reads[4] = { 0 }, busy_reads = 0, n_read, bad_end = 0, bad_value = 0;
+        int model, together[2] = { 0, 0 }, passes[2] = { 0, 0 };
 
         for (i = 0; i < 4; i++) {
             sum += gauge_share(4, gx, gy, i, 60, 150);
@@ -2349,51 +2394,109 @@ int main(void)
         }
         CHECK(fabs(sum - 1) < 1e-12 && at_mid < 1e-12 && gauge_share(4, gx, gy, 0, 15, 15) == 1 && gauge_share(4, gx, gy, 3, 15, 15) == 0,
               "four gauges: the shares add up to 1 (%.6f), a quarter each in the middle, all on the corner pressed", sum);
-        for (i = 0; i < 4; i++) {
-            h[i].converting = true;
-            ready_at[i] = conv + i * 1000000;
-        }
-        for (t = 0; t < 1000000000; t += pass) {
-            z = 2.5 - 5 * t / 1e9;                       /* the nozzle's height over the bed */
+        /*
+         * model 1: the converters run on their own clocks (what the boards do).  model 0: the
+         * next conversion started by the read, as the boards had it until 2026-12-04 - kept
+         * here to show what it did: the firmware begins 30 ms after the converters, reads all
+         * four in its first pass, and from then on always all four in one pass.
+         */
+        for (model = 0; model < 2; model++) {
+            memset(h, 0, sizeof(h));
+            memset(reads, 0, sizeof(reads));
+            busy_reads = bad_end = bad_value = 0;
             for (i = 0; i < 4; i++) {
-                int line = 1, b;
-                uint32_t v = 0;
-
-                if (h[i].converting && t >= ready_at[i]) {
-                    want[i] = 83000 + (int32_t)(z < 0 ? -z * per_mm * gauge_share(4, gx, gy, i, 60, 150) : 0);
-                    line = hx711_ready(&h[i], want[i]);
-                } else if (!h[i].converting) {
-                    line = 0;
-                }
-                if (line) {
-                    /* not ready: the firmware clocks nothing; a clock now would change nothing */
-                    busy_reads += hx711_rise(&h[i]) == -1;
-                    continue;
-                }
-                for (b = 0, n_read = 0; b < 25; b++) {
-                    int l = hx711_rise(&h[i]);
-
-                    line = l < 0 ? line : l;
-                    if (b < 24) {
-                        v = v << 1 | line;
-                        n_read++;
-                    }
-                }
-                ready_at[i] = t + conv;
-                last[i] = (int32_t)(v << 8) >> 8;
-                if (!reads[i]++) {
-                    first[i] = last[i];
-                }
-                bad_end += n_read != 24 || line != 1 || !h[i].converting;
-                bad_value += last[i] != want[i];
+                h[i].converting = true;
+                ready_at[i] = model ? hx711_first_ns(i) : 12500000 + i * 1000000;
             }
+            for (t = 0; t < 2000000000; t += pass) {
+                int in_pass = 0;
+
+                z = 5 - 5 * t / 1e9;                     /* the nozzle's height over the bed */
+                for (i = 0; i < 4; i++) {
+                    int line, b;
+                    uint32_t v = 0;
+
+                    while (t >= ready_at[i] && (model || h[i].converting)) {
+                        want[i] = 83000 + (int32_t)(z < 0 ? -z * per_mm * gauge_share(4, gx, gy, i, 60, 150) : 0);
+                        hx711_convert(&h[i], want[i]);
+                        ready_at[i] += model ? hx711_period_ns(i) : INT64_MAX / 4;
+                    }
+                    line = h[i].converting;
+                    if (line || t < 30000000) {
+                        /* not ready: the firmware clocks nothing; a clock now would change nothing */
+                        busy_reads += line && hx711_rise(&h[i]) == -1;
+                        continue;
+                    }
+                    for (b = 0, n_read = 0; b < 25; b++) {
+                        int l = hx711_rise(&h[i]);
+
+                        line = l < 0 ? line : l;
+                        if (b < 24) {
+                            v = v << 1 | line;
+                            n_read++;
+                        }
+                    }
+                    if (!model) {
+                        ready_at[i] = t + 12500000;
+                    }
+                    in_pass++;
+                    last[i] = (int32_t)(v << 8) >> 8;
+                    if (!reads[i]++) {
+                        first[i] = last[i];
+                    }
+                    bad_end += n_read != 24 || line != 1 || !h[i].converting;
+                    bad_value += last[i] != want[i];
+                }
+                passes[model] += in_pass > 0;
+                together[model] += in_pass > 1;
+            }
+        }
+        CHECK(together[0] == passes[0] && passes[0] > 150,
+              "HX711s whose conversions the reads start (the old model): %d of %d passes that read, read several gauges", together[0], passes[0]);
+        CHECK(together[1] * 4 < passes[1] && reads[0] > reads[2] && reads[0] >= 158 && reads[2] <= 160 && passes[1] > 500,
+              "HX711s on their own clocks: %d of %d passes read several gauges; %d %d %d %d reads in 2 s, each at its own rate",
+              together[1], passes[1], reads[0], reads[1], reads[2], reads[3]);
+        {
+            /* a conversion in the middle of a read is lost, the read's bits are of one conversion;
+             * a read given up half way holds off one conversion only; one never read is replaced */
+            HX711Line x = { 0 };
+            uint32_t v = 0;
+            int b, r1, r2, r3;
+
+            hx711_ready(&x, 0x123456);
+            for (b = 0; b < 10; b++) {
+                v = v << 1 | hx711_rise(&x);
+            }
+            r1 = hx711_convert(&x, 0xabcdef);
+            for (; b < 24; b++) {
+                v = v << 1 | hx711_rise(&x);
+            }
+            CHECK(r1 == -1 && v == 0x123456 && hx711_rise(&x) == 1 && x.converting && hx711_rise(&x) == -1,
+                  "HX711: a conversion done in the middle of a read is lost: the read is 0x%06x, then the line is high", v);
+            r1 = hx711_convert(&x, 0x111111);
+            hx711_rise(&x);
+            hx711_rise(&x);
+            r2 = hx711_convert(&x, 0x222222);
+            r3 = hx711_convert(&x, 0x333333);
+            for (b = 0, v = 0; b < 24; b++) {
+                v = v << 1 | hx711_rise(&x);
+            }
+            CHECK(r1 == 0 && r2 == -1 && r3 == 0 && v == 0x333333,
+                  "HX711: a read given up half way holds off one conversion, the next is read whole (0x%06x)", v);
+            hx711_rise(&x);
+            r1 = hx711_convert(&x, 0x444444);
+            r2 = hx711_convert(&x, 0x555555);
+            for (b = 0, v = 0; b < 24; b++) {
+                v = v << 1 | hx711_rise(&x);
+            }
+            CHECK(r1 == 0 && r2 == 0 && v == 0x555555, "HX711: a conversion never read is replaced by the next (0x%06x)", v);
         }
         for (i = 0, sum = 0; i < 4; i++) {
             sum += last[i] - 83000;
         }
         CHECK(!bad_end && !bad_value, "HX711: every read gives the conversion's value, and leaves the line high, a conversion under way");
-        CHECK(first[0] == 83000 && first[3] == 83000 && reads[0] >= 70 && reads[0] <= 80 && busy_reads > 0,
-              "HX711: rest reads 83000; %d reads a second, the clock ignored while converting (%d times)", reads[0], busy_reads);
+        CHECK(first[0] == 83000 && first[3] == 83000 && busy_reads > 0,
+              "HX711: rest reads 83000; the clock ignored while converting (%d times)", busy_reads);
         CHECK(last[2] > last[0] && last[0] > last[3] && last[2] > last[1] && fabs(sum - -z * per_mm) < 0.03 * -z * per_mm,
               "four gauges: pressed %.3f mm at (60, 150): %d %d %d %d over rest, the nearest corner most, %.0f together",
               -z, last[0] - 83000, last[1] - 83000, last[2] - 83000, last[3] - 83000, sum);
@@ -3168,6 +3271,7 @@ typedef struct Gauge {
     double z[2];                    /* the bed's height at the last two conversions */
     int64_t z_at;
     HX711Line hx;                   /* an HX711's (gauge_clock()) */
+    int64_t due;                    /* ... and when its conversion under way is done */
 } Gauge;
 
 /*
@@ -4941,7 +5045,8 @@ static void touch_control(BoardState *s, int level)
 /*
  * HX711: the data line goes low when a conversion is ready; 24 clock pulses bring it out,
  * top bit first, and one to three more choose the next conversion's input.  Then the line is
- * high until the next conversion, 1/80 s on.
+ * high until the next conversion - which comes by the converter's own clock, each gauge's a
+ * little different and at its own moment (hx711_period_ns()), not by when it was read.
  *
  * One gauge (the KE) carries the nozzle and reads all of the force.  Several (the K1) sit
  * under the bed and share it by how near the nozzle is to each.
@@ -4954,6 +5059,11 @@ static void gauge_ready(void *opaque)
     double height = nozzle_height(s), share = 1;
     int32_t v = GAUGE_REST;
 
+    if (!d->gauge[g->index].cs1237) {
+        /* an HX711 goes on converting, read or not */
+        g->due += hx711_period_ns(g->index);
+        timer_mod(g->timer, g->due);
+    }
     s->gauge_noise = s->gauge_noise * 1103515245 + 12345;
     v += (int)(s->gauge_noise >> 16 & 63) - 32;
     if (d->ngauge > 1) {
@@ -5012,8 +5122,10 @@ static void gauge_ready(void *opaque)
         pin_set(s, d->gauge[g->index].data_pin, 0);
         return;
     }
-    g->value = v & 0xffffff;
-    pin_set(s, d->gauge[g->index].data_pin, hx711_ready(&g->hx, v));
+    if (hx711_convert(&g->hx, v) == 0) {
+        g->value = v & 0xffffff;
+        pin_set(s, d->gauge[g->index].data_pin, 0);
+    }
 }
 
 /*
@@ -5083,9 +5195,6 @@ static void gauge_clock(Gauge *g, int level)
     }
     if (level > 0 && !g->hx.converting) {
         pin_set(s, data, hx711_rise(&g->hx));
-        if (g->hx.converting) {
-            timer_mod(g->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / GAUGE_HZ);
-        }
     }
 }
 
@@ -8088,7 +8197,12 @@ static void board_init(BoardState *s)
         g->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gauge_ready, g);
         g->hx.converting = true;                /* the first conversion is under way */
         pin_set(s, d->gauge[i].data_pin, 1);
-        timer_mod(g->timer, now + NANOSECONDS_PER_SECOND / GAUGE_HZ + i * SCALE_MS);
+        if (d->gauge[i].cs1237) {
+            timer_mod(g->timer, now + NANOSECONDS_PER_SECOND / GAUGE_HZ + i * SCALE_MS);
+        } else {
+            g->due = now + hx711_first_ns(i);
+            timer_mod(g->timer, g->due);
+        }
     }
     if (d->sel.npos && pin_here(s, d->sel.motor[0])) {
         /* the selector's motor stands until the chip drives it; its light barriers show where the disc is */
