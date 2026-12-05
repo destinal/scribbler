@@ -13093,3 +13093,73 @@ needs `i2c`, `changer`, `x_stop`, `eddy` in the bridge. Nothing was started for 
 **SEEN: not yet when this was committed** (the host's gate: one printer of mine at a time, and
 at most three others); the runs of the Hi, the K2, the K2 Pro and the i7 are reported in the
 section after this one.
+
+## Bed probing across two chips: time-stamped Z and wire edges, the lag control's rise - what was measured (2026-12-05, b69d1ac, 2533645, 447b64e)
+
+**What the commits do** (`qemu/hw/arm/printer_boards.c`). A printer's chips each run in an
+emulator of their own, each a few milliseconds ahead of or behind the others. Creality's
+nozzle-pressure probe ties its two halves (gauges on one chip, the Z motor on another) by the
+edge on the wire between them, not by Klipper's clock sync, so the emulators' time difference
+became height error: speed x difference.
+- 2533645: the chip that steps Z keeps a short history of Z by its own time (`World.zh`); a
+  reader on another chip takes Z at its own time (`z_count()`); the wire's edges and the
+  CR-Touch's signal carry their times and are taken by the far chip at its own same time
+  (`wire_put()`, `wire_next()`). `SCRIBBLER_Z_STAMPED=0` gives the earlier behaviour.
+- 447b64e: the dynamic lag control answers a steady shortfall of a chip's emulator by its
+  measured rate instead of waiting for the lasting lag. `SCRIBBLER_LAG_RISE=0` switches it off.
+- b69d1ac: `bed_bump=` without a place lands at the bed's centre.
+
+**SEEN** (flat bed, fast heating on in every run; "old way" = the same build with both
+switches off; installed emulators 013c11a unless said):
+
+| printer | measure | with the commits | old way |
+|---|---|---|---|
+| K1 Max, CFS-C firmware, emulated chips (private build) | 18 PROBEs, 3 runs pooled | sd 0.021 without 1 "no touch" probe (0.032 with it), 152 s | sd 0.053, 275 s |
+| the same | stock 7 x 7 mesh | sd 0.019-0.023, 454-510 s | sd 0.033-0.041, 840-848 s |
+| the same | 40 PROBEs at 20,20 | sd 0.0195 without 2 "no touch" probes, 429 s | sd 0.051 without 1, 685 s |
+| K1C, emulated chips | stock 5 x 5 mesh | sd 0.0109, 0.0114; 218, 232 s | sd 0.0142; 231 s |
+| K1C, simulated chips (private build of 27826e4) | stock 5 x 5 mesh | sd 0.0100, 0.0096; 213, 209 s | sd 0.0110; 224 s |
+| CR-10 SE, emulated chips | stock 7 x 7 mesh | sd 0.0059, range 0.022; 672 s with one retried probe | sd 0.0081, range 0.034; 514 s |
+
+**The mesh's mean and G28's Z reference on the K1C.** A mesh's mean moves by a few hundredths
+from one session to the next. It is not the build: it is where G28 put Z=0.
+- The emulator knows the true nozzle height (`status`, `printer.z`). True height minus
+  Klipper's Z = where Klipper's Z=0 lies against the true surface ("home").
+- Simulated K1C, G28 then 10 x `G28 Z` in one session: with the commits home mean -0.1605,
+  sd 0.017 (-0.188 to -0.136); the old way mean -0.1626, sd 0.020 (-0.184 to -0.128).
+- Mesh mean + home was +0.06 to +0.07 in all ten meshes (simulated and emulated, both ways,
+  the build installed before). Of that, 0.06 is Creality's own `noz_ex_com = 0.06` in the stock
+  printer.cfg (`[prtouch_v2]`): stored mesh value minus the module's raw result
+  (`OUT_RES_Z` in klippy.log) was 0.0608, 0.0603, 0.0610. The probe itself reads the flat bed
+  0.002-0.009 mm above the true surface.
+- The homing's spread is the firmware's method: G28 Z touches at 5 mm/s, the gauges convert at
+  80 Hz, one sample is 0.0625 mm of travel, and 0.0625 / sqrt(12) = 0.018. Arithmetic, not
+  measured on a real printer.
+- G28 lifting Z by 0.1 mm instead of 3 mm at its start is the printer's `_IF_HOME_Z` macro
+  taking its other branch.
+
+**Open, not from these commits:**
+- **"No touch" probes on the K1 Max (CFS-C):** 3 in 80 PROBEs, both ways. The result is the
+  place where the descent stopped (about -0.2). Creality's host code analyses only the gauges
+  that the bed chip's firmware names in `tri_chxs`; in these probes it named none, though the
+  waves look like any other probe's. Why the firmware names none is not known.
+- **CR-10 SE, `Z_OFFSET_AUTO`:** one run in two gave a wrong offset, both ways (with the
+  commits 0.951 and 1.723; the old way 1.197 and 1.737; about 1.74 is right). The routine
+  touches the bed with the nozzle five times at each of two places and takes the middle value.
+  In 9 of 40 touches with the commits and 15 of 40 the old way, the pressure record was at full
+  scale (4096) from its first sample while the nozzle was still millimetres up, so the touch
+  was taken 0.5-4.9 mm above the bed; three such touches in one set of five shift the result.
+  That record's ticks are seconds older than the motor's: it looks like the previous touch's
+  record. Not looked into further; host load was 5-17.
+- **CR-10 SE, G28 at default settings** (no `probe_slow`): 1 in 6 failed with "Communication
+  timeout during homing z" (the first after a start, slowed x12.8 on average while probing);
+  one mesh probe timed out and Creality's code retried it.
+- Under a confined load (4 emulators and 5 busy loops on 4 CPUs) a K1 Max mesh was too slow to
+  finish; height at the trigger sd 0.029 over 38 touches.
+
+**Tests that need no printer**, on 5d42fb0's tree: PRINTER_BOARDS_TEST 142 checks,
+KLIPPER_SIM_TEST 407 checks, RS-485 564 checks, unit_bus and bxCAN pass. The RS-485 test needs
+all three files - `cc -DT113_RS485_TEST -o t t113_rs485.c creality_cfs.c creality_nano.c -lm` -
+the shorter commands further up in this file (in the CFS sections) no longer link.
+
+Notes, scripts and raw runs: `~/scribbler-work/src/scatter-work/` (NOTES.md, bin/, runs/).
