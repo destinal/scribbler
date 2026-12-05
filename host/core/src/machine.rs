@@ -2207,6 +2207,8 @@ pub fn install_update(m: &mut Machine, update: &Path, say: &dyn Fn(&str)) -> Res
         bail!("The printer's run has not ended yet; try again in a moment.");
     }
     say(&format!("firmware: {}", update.file_name().unwrap_or_default().to_string_lossy()));
+    // the chips' histories keep the programs of the package files about to be replaced (flashhist.rs; the history folder stays below)
+    crate::flashhist::keep_factory(&m.dir);
     let made = crate::snapmaker::install_update(update, &m.dir, say)?;
     // the chips run the update's files now, not what their loader took before (as the printer re-flashes them at its next start)
     if let Ok(d) = std::fs::read_dir(m.dir.join(crate::runner::CHIP_FLASH)) {

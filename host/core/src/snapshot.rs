@@ -541,6 +541,9 @@ mod tests {
         std::fs::create_dir_all(src.join("chip-flash")).unwrap();
         std::fs::write(src.join("machine.json"), r#"{"name":"A","model":"k1c","net_port":8401,"net_more":{"4409":8701},"adb_port":5555,"started":1,"settings":{"network":"ethernet"}}"#).unwrap();
         std::fs::write(src.join("chip-flash/mcu.bin"), b"flash").unwrap();
+        // the chips' program histories travel with the printer (flashhist.rs)
+        std::fs::create_dir_all(src.join("chip-flash/history/mcu")).unwrap();
+        std::fs::write(src.join("chip-flash/history/mcu/history.json"), b"{}").unwrap();
         std::fs::write(src.join("run/console.log"), b"x").unwrap();
         std::fs::write(src.join("shell.hold"), b"").unwrap();
         // an image with a hole, larger than the sparse copy's threshold
@@ -553,11 +556,11 @@ mod tests {
         drop(f);
         let mut c = Copied::default();
         copy_tree(&src, &t.join("q"), true, &mut c, &|_| {}).unwrap();
-        assert!(t.join("q/chip-flash/mcu.bin").is_file() && !t.join("q/run").exists() && !t.join("q/shell.hold").exists());
+        assert!(t.join("q/chip-flash/mcu.bin").is_file() && t.join("q/chip-flash/history/mcu/history.json").is_file() && !t.join("q/run").exists() && !t.join("q/shell.hold").exists());
         let img = std::fs::read(t.join("q/disk.img")).unwrap();
         assert_eq!(img.len(), 20 << 20);
         assert_eq!(&img[5 << 20..(5 << 20) + 4], b"data");
-        assert_eq!(c.cloned + c.copied, 3);
+        assert_eq!(c.cloned + c.copied, 4);
         let m = fresh_meta(serde_json::from_slice(&std::fs::read(t.join("q/machine.json")).unwrap()).unwrap());
         assert!(m["net_port"].is_null() && m["net_more"].is_null() && m["adb_port"].is_null() && m["started"].is_null());
         assert_eq!(m["settings"]["network"], "ethernet");

@@ -593,6 +593,9 @@ fn tidy(dir: &Path, run: &Path, mine: &str) {
 /// Where the programs written into the chips through their boot loader are kept, in the
 /// printer's directory: CHIP_FLASH/<chip>.bin (as SimpleAF's S13mcu_update writes its Kalico
 /// builds). A chip whose file is there runs it from then on, not its firmware package's.
+/// A loader's model writes the file in one step when a flash completes (temporary file, rename)
+/// and keeps `<chip>.bin.partial` beside it while the file or the chip holds no whole program:
+/// each completed program then goes into the chip's history (flashhist.rs), whatever wrote it.
 pub const CHIP_FLASH: &str = "chip-flash";
 
 /// A chip's boot loader that takes a new program: its own half of the version it says
@@ -1083,6 +1086,8 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         }
     }
 
+    // the programs flashed into the chips through their loaders: a history of each (flashhist.rs)
+    let mut flashes = crate::flashhist::Watch::new(&m.dir, chips.iter().filter_map(|c| chip_flash(&board, &m.dir, c).map(|f| (c.name.clone(), fw.join(&c.firmware), f.hw))).collect());
     for c in chips {
         let kernel = match &c.stand_in_as {
             // the boot loader says the file's name: the stand-in under a name of the chip's own
@@ -1378,6 +1383,7 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
                 return Err(anyhow!(why)); // into the run's log, by the caller
             }
         }
+        flashes.tick();
         std::thread::sleep(Duration::from_millis(200));
     }
 }
