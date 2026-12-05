@@ -372,7 +372,14 @@ static bool sim_i2c(void *opaque, int sda_pin, int scl_pin, int address, const u
     return true;
 }
 
-/* an HX711: is a conversion ready; and (value != NULL) it is read, which starts the next */
+/*
+ * An HX711: is a conversion ready; and (value != NULL) it is read.  The converter goes on by
+ * itself (gauge_ready(), every hx711_period_ns()): a read only says that this value is taken,
+ * and the next conversion makes it ready again.  (Re-arming its timer here as well, as before the
+ * converters ran free, gave two conversions moments apart, and the bed's inertia term - a second
+ * difference over that moment - threw readings of millions: Creality's prtouch then never found
+ * the bed, "G28 Z try probe out of times".)
+ */
 static bool sim_gauge(void *opaque, int clk_pin, int data_pin, int32_t *value)
 {
     SimChip *c = opaque;
@@ -385,14 +392,11 @@ static bool sim_gauge(void *opaque, int clk_pin, int data_pin, int32_t *value)
         if (!g->timer || s->d->gauge[i].cs1237 || s->d->gauge[i].clock_pin != (s->chip << 8 | clk_pin)) {
             continue;
         }
-        if (g->hx.converting) {
+        if (!hx711_take(&g->hx, value)) {
             return false;
         }
         if (value) {
-            *value = (int32_t)(g->hx.value << 8) >> 8;
-            g->hx.converting = true;
             pin_set(s, s->d->gauge[i].data_pin, 1);
-            timer_mod(g->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NANOSECONDS_PER_SECOND / GAUGE_HZ);
         }
         return true;
     }

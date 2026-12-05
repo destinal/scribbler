@@ -1152,6 +1152,41 @@ static int hx711_convert(HX711Line *h, int32_t value)
 }
 
 /*
+ * A read all at once, as a simulated chip makes it (klipper_sim_board.c.inc, no clock pulses):
+ * false while no conversion waits; else the value, signed, and the line is high until the
+ * converter's next conversion.  A read starts nothing: the converter keeps its own time.
+ */
+static bool hx711_take(HX711Line *h, int32_t *value)
+{
+    if (h->converting) {
+        return false;
+    }
+    if (value) {
+        *value = (int32_t)(h->value << 8) >> 8;
+        h->converting = true;
+        h->held = false;
+        h->bit = 0;
+    }
+    return true;
+}
+
+/*
+ * The bed's acceleration under the gauges (mm/s^2), from its height at three moments: now, dt
+ * seconds ago (z0) and dt_before seconds before that (z1) - the second difference where the
+ * moments are evenly apart, and right where they are not: a bed moving steadily has none,
+ * however unevenly it is looked at.  (As a plain second difference over the last interval's
+ * square, two looks a moment apart made millions of counts of it - see sim_gauge().)  Nothing
+ * for moments less than a microsecond or more than a tenth of a second apart.
+ */
+static double bed_acceleration(double height, double z0, double z1, double dt, double dt_before)
+{
+    if (!(dt >= 1e-6 && dt_before >= 1e-6 && dt < 0.1 && dt_before < 0.1)) {
+        return 0;
+    }
+    return 2 * ((height - z0) / dt - (z0 - z1) / dt_before) / (dt + dt_before);
+}
+
+/*
  * A stepper driver's serial line as its receiver takes it (Trinamic's one-wire UART; the
  * driver model is the emulator's, below).  The line is the chip's edges, in its CPU cycles.
  * A datagram begins with a fall; its first byte's low half, the sync nibble 0101 after the
@@ -2516,6 +2551,39 @@ int main(void)
                 v = v << 1 | hx711_rise(&x);
             }
             CHECK(r1 == 0 && r2 == 0 && v == 0x555555, "HX711: a conversion never read is replaced by the next (0x%06x)", v);
+            /* a simulated chip's read (hx711_take): it starts no conversion, and a bed moving steadily weighs the same however it is looked at */
+            {
+                HX711Line y = { .converting = true };
+                int32_t got = 0, again = 77;
+                bool none = hx711_take(&y, &got), first, second, third;
+                double steady, worst = 0, t_before = 0.0125, z0 = 5, z1 = 5 + 2.1 * 0.0125, tt;
+                int k;
+
+                hx711_convert(&y, 0xfffff0);
+                first = hx711_take(&y, NULL) && !y.converting;          /* asked whether ready: still ready */
+                second = hx711_take(&y, &got);
+                third = hx711_take(&y, &again) || hx711_take(&y, NULL);  /* read twice in quick succession */
+                CHECK(!none && first && second && got == -16 && !third && again == 77 && y.converting,
+                      "HX711, a simulated chip's read: the value once (%d), then nothing waits - a second read starts no conversion", got);
+                hx711_convert(&y, 0x000123);
+                CHECK(hx711_take(&y, &got) && got == 0x123 && !hx711_take(&y, NULL), "HX711, a simulated chip's read: ready again at the converter's own next conversion");
+                /* the bed coming up at 2.1 mm/s, looked at every 12.5 ms and now and then a moment after a look (the old sim_gauge) */
+                for (k = 0, tt = 0; k < 400; k++) {
+                    double dt = k % 5 == 4 ? 0.0001 : 0.0125, h_now = z0 - 2.1 * dt, a = bed_acceleration(h_now, z0, z1, dt, t_before);
+
+                    worst = MAX(worst, fabs(a));
+                    z1 = z0;
+                    z0 = h_now;
+                    t_before = dt;
+                    tt += dt;
+                }
+                steady = fabs(-(4.0 - 2 * (4.0 + 2.1 * 0.0001) + (4.0 + 2.1 * 0.0126)) / (0.0001 * 0.0001));    /* what the plain second difference made of one such look */
+                CHECK(worst * 1.5 < 1 && steady * 1.5 > 1e6, "gauges: a bed moving steadily has no inertia, looked at evenly or not (worst %.2g counts; the plain second difference: %.3g)",
+                      worst * 1.5, steady * 1.5);
+                CHECK(fabs(bed_acceleration(1 - 0.5 * 300 * 0.025 * 0.025, 1 - 0.5 * 300 * 0.0125 * 0.0125, 1, 0.0125, 0.0125) + 300) < 1e-6 &&
+                      bed_acceleration(1, 2, 3, 0, 0.0125) == 0 && bed_acceleration(1, 2, 3, 0.0125, 0.2) == 0 && bed_acceleration(4, 4, 4, 1e-4, 0.0125) == 0,
+                      "gauges: evenly looked at it is the second difference (-300 mm/s^2); nothing over no time or a long one; a still bed has none");
+            }
         }
         for (i = 0, sum = 0; i < 4; i++) {
             sum += last[i] - 83000;
@@ -3296,6 +3364,7 @@ typedef struct Gauge {
     uint8_t command, shift, config; /* the register access under way; the configuration register */
     double z[2];                    /* the bed's height at the last two conversions */
     int64_t z_at;
+    double z_dt;                    /* ... and the time between those two, s (0: there was but one) */
     HX711Line hx;                   /* an HX711's (gauge_clock()) */
     int64_t due;                    /* ... and when its conversion under way is done */
 } Gauge;
@@ -5128,9 +5197,11 @@ static void gauge_ready(void *opaque)
         double dt = (now - g->z_at) / 1e9;
 
         if (g->z_at && dt < 0.1) {
-            v += -(height - 2 * g->z[0] + g->z[1]) / (dt * dt) * GAUGE_BED_INERTIA;
+            v += -bed_acceleration(height, g->z[0], g->z[1], dt, g->z_dt > 0 ? g->z_dt : dt) * GAUGE_BED_INERTIA;
+            g->z_dt = dt;
         } else {
             g->z[0] = height;
+            g->z_dt = 0;
         }
         g->z[1] = g->z[0];
         g->z[0] = height;
