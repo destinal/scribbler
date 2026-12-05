@@ -35,6 +35,10 @@ void n32_set_app(GD32State *s, uint32_t app, bool stage);
 /* the boot stage has the serial line; a byte from the printer for it (true: taken) */
 bool n32_line_open(GD32State *s);
 bool n32_line_byte(GD32State *s, uint8_t b);
+/* the chip lost its power: the backup domain's registers are gone (the next reset finds no word of the firmware's); false: no boot stage */
+bool n32_power_lost(GD32State *s);
+/* another application was put into the flash (gd32_load_image()'s answer): the boot stage stays as it was */
+void n32_new_app(GD32State *s, uint32_t app);
 /* what the board says on an N32G455's USART2 or USART3 (UART 2, 3): into its receiver */
 void n32_uart_in(GD32State *s, int uart, const uint8_t *buf, int len);
 void n32_uart_clear(GD32State *s, int uart);

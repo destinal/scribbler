@@ -21,6 +21,7 @@
 #include "qemu/log.h"
 #include "qemu/timer.h"
 #include "qapi/error.h"
+#include "qapi/visitor.h"
 #include "qemu/error-report.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/core/qdev-clock.h"
@@ -1000,6 +1001,10 @@ void gd32_line_rate(GD32State *s, bool on)
 /* bytes from the other end reach the USART */
 static void usart_take(GD32State *s, const uint8_t *buf, int size)
 {
+    if (s->ctl_off) {
+        return;                     /* a chip without power hears nothing */
+    }
+    s->ctl_rx += size;
     if (s->line_bytes) {
         s->line_bytes(s->board, true, buf, size);
     }
@@ -1245,6 +1250,9 @@ static gboolean usart_tx_ready(void *do_not_use, GIOCondition cond, void *opaque
 
 static void usart_tx_flush(GD32State *s)
 {
+    if (s->ctl_off) {
+        s->us_tx_len = 0;           /* a chip without power says nothing */
+    }
     while (s->us_tx_len) {
         int n = qemu_chr_fe_write(&s->chr, s->us_tx, s->us_tx_len);
 
@@ -1257,6 +1265,7 @@ static void usart_tx_flush(GD32State *s)
             }
             return;
         }
+        s->ctl_tx += n;
         s->us_tx_len -= n;
         memmove(s->us_tx, s->us_tx + n, s->us_tx_len);
     }
@@ -1273,7 +1282,7 @@ static void usart_tx_bh(void *opaque)
 
 static void usart_send(GD32State *s, uint8_t ch)
 {
-    if (s->boot || s->us_cut) {
+    if (s->boot || s->us_cut || s->ctl_off) {     /* (ctl_off: the chip is without power) */
         return;                     /* the boot loader has the line; or the cable is out */
     }
     if (s->us_ctl[0] & (1 << 3)) {
@@ -1313,7 +1322,7 @@ void gd32_sim_baud(GD32State *s, uint32_t baud)
 /* what the model says to the printer's computer */
 void gd32_sim_send(GD32State *s, const uint8_t *buf, int len)
 {
-    if (s->boot || s->us_cut) {
+    if (s->boot || s->us_cut || s->ctl_off) {     /* (ctl_off: the chip is without power) */
         return;                     /* the boot loader has the line; or the cable is out */
     }
     if (s->us_tx_len + len <= sizeof(s->us_tx)) {
@@ -2462,10 +2471,190 @@ static const MemoryRegionOps periph_ops = {
     .impl.min_access_size = 4, .impl.max_access_size = 4,
 };
 
+/*
+ * ---- a hand at the board ----
+ * The machine's property "chip-ctl" (qom-get / qom-set /machine chip-ctl; the launcher's Chips
+ * view and `scribbler chips`): what somebody at the printer's board could do to this chip
+ * beyond its reset button (which is the monitor's system_reset), and what the chip has seen.
+ *
+ * Read: "power=on|off|held loader=none|listening|rom|stage resets=N rx=N tx=N baud=N hz=N load=flash|model|flash-file|no" -
+ * held: the printer's board holds the reset line low (the Creator 5's mainboard chip);
+ * loader: Creality's answers on the line until Klipper's first message (listening), the chip's
+ * ROM loader runs, FlashForge's boot stage has the line; resets: so far, the start among them;
+ * rx, tx: bytes of the serial line (a line on USB or CAN is not counted); baud: as the program
+ * set it, 0 before it has; load: whether load=FILE works (flash: the flash is replaced; model:
+ * a simulated chip's model is made anew; flash-file: only from its own flash file, at a reset;
+ * no); loadfail=1: a simulated chip was given a program without a Klipper dictionary and goes
+ * on as before.
+ *
+ * Written:
+ *   off   the chip's supply is taken away: a reset that leaves the processor off - every pin
+ *         let go (heaters off, as at any reset), the line deaf and mute;
+ *   on    and given back: the memory is not what it was (cleared here), an N32's backup
+ *         domain is lost (its boot stage stays), the program starts from nothing;
+ *   boot  a reset into the boot loader: BOOT0 held high for this reset (the Creator 5's
+ *         mainboard chip: its ROM loader), an N32 with its backup domain's word wiped (the
+ *         boot stage stays, "Ready"), Creality's loader answering first as at the start.
+ *   load=FILE  another program into the chip's flash, and a reset: the chip held, its flash
+ *         replaced by the file's program - read as the program was at the machine's start
+ *         (the application behind Creality's loader or FlashForge's boot stage, a whole
+ *         image) - and let go.  A chip without a program (simulated): its model reads the
+ *         file's dictionary at this reset (sim_flash_look()).
+ * No power net is modelled: nothing else on the chip's supply goes with it.
+ */
+static void gd32_ctl_load_now(CPUState *cpu, run_on_cpu_data data)
+{
+    GD32State *s = data.host_ptr;
+    uint8_t *flash = memory_region_get_ram_ptr(&s->flash);
+    uint64_t size = memory_region_size(&s->flash), from;
+    g_autofree char *file = g_steal_pointer(&s->ctl_prog);
+
+    if (!file) {
+        return;
+    }
+    switch (s->prog_kind) {
+    case 1:
+        memset(flash + GD32_APP_OFFSET, 0xff, size - GD32_APP_OFFSET);
+        gd32_load_app(s, file);
+        break;
+    case 2:
+        from = s->prog_at >= FLASH_BASE && s->prog_at - FLASH_BASE < size ? s->prog_at - FLASH_BASE : 0;
+        memset(flash + from, 0xff, size - from);
+        {
+            uint32_t app = gd32_load_image(s, file, s->prog_at);
+
+            if (s->n32) {
+                n32_new_app(s, app);
+            }
+        }
+        break;
+    case 3:
+        stm32_load(s, file);
+        break;
+    }
+    s->boot_new = false;            /* (a program a loader was about to start is not the chip's any more) */
+    tb_flush__exclusive_or_serial();
+    info_report("chip-ctl: the chip's flash holds the program of %s now; it starts", file);
+    qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
+}
+
+static void gd32_ctl_get(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    GD32State *s = opaque;
+    uint32_t div = s->us_baud & 0xffff;
+    g_autofree char *text = g_strdup_printf("power=%s loader=%s resets=%u rx=%" PRIu64 " tx=%" PRIu64 " baud=%u hz=%u load=%s%s",
+        s->ctl_off ? "off" : s->h7 && gd32h737_held(s) ? "held" : "on",
+        s->ctl_off ? "none" : s->h7 && gd32h737_in_rom(s) ? "rom" : s->n32 && n32_line_open(s) ? "stage" :
+        s->boot_have && s->boot ? "listening" : "none",
+        s->ctl_resets, s->ctl_rx, s->ctl_tx, div && s->us_clk ? (s->us_clk + div / 2) / div : 0, s->hz,
+        s->sim_rx ? (s->ctl_sim_load ? "model" : "flash-file") : s->prog_kind ? "flash" : "no",
+        s->ctl_load_failed ? " loadfail=1" : "");
+    char *p = text;
+
+    visit_type_str(v, name, &p, errp);
+}
+
+static void gd32_ctl_set(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    GD32State *s = opaque;
+    CPUState *cs = CPU(s->armv7m.cpu);
+    g_autofree char *what = NULL;
+
+    if (!visit_type_str(v, name, &what, errp)) {
+        return;
+    }
+    if (!strcmp(what, "off")) {
+        if (!s->ctl_off) {
+            s->ctl_cpu_off = cs->start_powered_off;
+        }
+        s->ctl_off = true;
+        cs->start_powered_off = true;
+        s->hq_len = 0;
+        info_report("chip-ctl: the chip's power is off");
+    } else if (!strcmp(what, "on")) {
+        if (!s->ctl_off) {
+            error_setg(errp, "chip-ctl: the chip has power");
+            return;
+        }
+        s->ctl_off = false;
+        cs->start_powered_off = s->ctl_cpu_off;         /* (a chip without a program has no processor to start) */
+        if (s->sram.ram_block) {
+            memset(memory_region_get_ram_ptr(&s->sram), 0, memory_region_size(&s->sram));
+        }
+        if (s->n32) {
+            n32_power_lost(s);
+        }
+        if (s->boot_have) {
+            s->boot = true;                             /* Creality's loader answers first, as at the start */
+            s->boot_cmd = -1;
+        }
+        info_report("chip-ctl: the chip's power is on again");
+    } else if (!strcmp(what, "boot")) {
+        if (s->ctl_off) {
+            error_setg(errp, "chip-ctl: the chip is without power");
+            return;
+        }
+        if (s->h7 && gd32h737_boot0_once(s)) {
+            info_report("chip-ctl: a reset with BOOT0 high");
+        } else if (s->n32 && n32_power_lost(s)) {
+            info_report("chip-ctl: a reset into FlashForge's boot stage");
+        } else if (s->boot_have) {
+            s->boot = true;
+            s->boot_cmd = -1;
+        } else {
+            error_setg(errp, "chip-ctl: this chip has no boot loader that a reset could start it into");
+            return;
+        }
+    } else if (g_str_has_prefix(what, "load=")) {
+        const char *file = what + 5;
+        g_autofree char *data = NULL;
+        gsize len = 0;
+
+        if (s->ctl_off) {
+            error_setg(errp, "chip-ctl: the chip is without power");
+            return;
+        }
+        if (!g_file_get_contents(file, &data, &len, NULL) || len < 8) {
+            error_setg(errp, "chip-ctl: no program in %s", file);
+            return;
+        }
+        if (s->sim_rx) {
+            if (!s->ctl_sim_load) {
+                error_setg(errp, "chip-ctl: this simulated chip takes a program only from its own flash file, at a reset");
+                return;
+            }
+        } else if (!s->prog_kind) {
+            error_setg(errp, "chip-ctl: this chip was started without a program file: none can be put in its place");
+            return;
+        } else if (s->prog_kind == 1 && (g_str_has_suffix(file, ".hex") || len > memory_region_size(&s->flash) - GD32_APP_OFFSET)) {
+            error_setg(errp, "chip-ctl: %s is not an application for behind this chip's boot loader", file);
+            return;
+        } else if (s->prog_kind == 3 && len > s->flash_size) {
+            error_setg(errp, "chip-ctl: %s is larger than this chip's flash", file);
+            return;
+        }
+        g_free(s->ctl_prog);
+        s->ctl_prog = g_strdup(file);
+        if (s->boot_have) {
+            s->boot = true;                             /* Creality's loader answers first, as at the start */
+            s->boot_cmd = -1;
+        }
+        if (!s->sim_rx) {
+            async_safe_run_on_cpu(cs, gd32_ctl_load_now, RUN_ON_CPU_HOST_PTR(s));
+            return;
+        }
+    } else {
+        error_setg(errp, "chip-ctl: off, on, boot or load=FILE (not \"%s\")", what);
+        return;
+    }
+    qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
+}
+
 void gd32_reset(GD32State *s)
 {
     int n;
 
+    s->ctl_resets++;
     s->st_ctrl = s->st_load = 0;
     s->st_armed = false;
     timer_del(s->st_timer);
@@ -2536,6 +2725,7 @@ void gd32_load_app(GD32State *s, const char *file)
      */
     memcpy(flash + GD32_APP_OFFSET, data, len);
     memcpy(flash, data, 8);
+    s->prog_kind = 1;
 }
 
 uint32_t gd32_load_image(GD32State *s, const char *file, uint32_t raw_at)
@@ -2547,6 +2737,8 @@ uint32_t gd32_load_image(GD32State *s, const char *file, uint32_t raw_at)
     uint32_t base = 0, lowest = UINT32_MAX;
     char **lines, **l;
 
+    s->prog_kind = 2;
+    s->prog_at = raw_at;
     if (!g_file_get_contents(file, &data, &len, NULL)) {
         error_report("gd32: cannot read the firmware %s", file);
         exit(1);
@@ -2746,4 +2938,9 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     s->hq_off = g_strcmp0(scribbler_getenv("LINE_HOLD"), "0") == 0;
     s->us_rt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_rt_expired, s);
     qemu_chr_fe_set_handlers(&s->chr, usart_can_receive, usart_receive, NULL, NULL, s, NULL, true);
+    if (!object_property_find(owner, "chip-ctl")) {
+        object_property_add(owner, "chip-ctl", "str", gd32_ctl_get, gd32_ctl_set, NULL, s);
+        object_property_set_description(owner, "chip-ctl", "What the chip has seen (power, loader, resets, bytes, baud); "
+                                        "written: off, on (its power), boot (a reset into its boot loader)");
+    }
 }

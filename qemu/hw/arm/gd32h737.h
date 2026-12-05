@@ -30,5 +30,10 @@ void gd32h737_reset(GD32State *s);
  */
 bool gd32h737_rom_open(GD32State *s);
 bool gd32h737_rom_byte(GD32State *s, uint8_t b);
+/* the reset line is held low by the printer's board; the ROM loader runs */
+bool gd32h737_held(GD32State *s);
+bool gd32h737_in_rom(GD32State *s);
+/* the next reset finds BOOT0 high, whatever the board drives (a hand at the pin: chip-ctl "boot"); false: no lines here */
+bool gd32h737_boot0_once(GD32State *s);
 
 #endif

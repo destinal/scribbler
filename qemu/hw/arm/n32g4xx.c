@@ -238,6 +238,17 @@ bool n32_line_open(GD32State *s)
     return s->n32->resident;
 }
 
+void n32_new_app(GD32State *s, uint32_t app)
+{
+    n32_set_app(s, app, s->n32->stage);
+}
+
+bool n32_power_lost(GD32State *s)
+{
+    s->n32->bkp_dr1 = 0;
+    return s->n32->stage;
+}
+
 /* ---- a new application through the boot stage ---- */
 
 static void n32_up_erase(void *chip)

@@ -209,6 +209,17 @@ struct GD32State {
     bool h7_creator5;
     char *h7_lines_path;            /* ... its reset and BOOT0 lines from the printer's board: the file they come through (NULL: none) */
     struct N32 *n32;                /* N32G455, N32G430: the rest of the chip (n32g4xx.c) */
+    /* a hand at the board (the machine's "chip-ctl", gd32_ctl_set()): the chip's power taken away; what the chip has seen */
+    bool ctl_off;                   /* without power: the processor off, every pin let go, the line deaf and mute */
+    bool ctl_cpu_off;               /* ... whether the processor was off before (a chip without a program's is) */
+    uint32_t ctl_resets;            /* resets so far, the machine's start among them */
+    uint64_t ctl_rx, ctl_tx;        /* bytes its serial line has brought and taken away */
+    /* ... another program put into its flash while the printer runs (chip-ctl "load=FILE"): how the program was loaded at the start */
+    int prog_kind;                  /* 0: none (a chip without a program), 1: gd32_load_app(), 2: gd32_load_image(), 3: stm32_load() */
+    uint32_t prog_at;               /* gd32_load_image()'s address for a file that names none */
+    char *ctl_prog;                 /* the file to take at the coming reset; a simulated chip's model reads its dictionary (sim_flash_look()) */
+    bool ctl_sim_load;              /* a chip without a program: its model takes ctl_prog (set by the model) */
+    bool ctl_load_failed;           /* ... and could not: the chosen program has no dictionary to speak by; it goes on as before (set by the model) */
     /* a byte the chip sent on a second serial port (an N32G455's USART2 or USART3: its stepper driver; n32g4xx.c) */
     void (*uart_out)(void *board, int uart, uint8_t byte);
 };

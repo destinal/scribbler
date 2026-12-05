@@ -634,4 +634,5 @@ void stm32_load(GD32State *s, const char *file)
     /* the file is the chip's flash from its start: Sovol's chips have no boot loader */
     memset(gd32_flash(s), 0xff, s->flash_size);
     memcpy(gd32_flash(s), data, len);
+    s->prog_kind = 3;
 }
