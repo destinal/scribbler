@@ -12711,3 +12711,58 @@ not send it.
 compared function by function with the models made from the shipped firmware (only
 `query_finetuning` was). The shipped K2 firmware (1.1.0.48) is a different build from the
 published `z_align.o`: the bytes differ, what was read of them does the same.
+
+## Simulated chips for the Hi, K2 and K2 Pro: the accelerometer, input shaping, proven (2026-12-05)
+
+Commits 5263bc1 (the LIS2DW12's model), 27826e4 (the Hi in `PROVEN`), 8f4d4c1 (the K2), ec1720a
+(the K2 Pro), 23ead3d (two tests that still took the Hi for a model not proven: `cargo test` in
+host/ failed from 27826e4 until then). This closes the first section's "Not done" on
+`config_lis2dw`, and the three printers are in `PROVEN` now.
+
+**The accelerometer.** `klipper_sim_lis2dw.c.inc` (family `lis2dw`, with a stand-alone test):
+`config_lis2dw`, `query_lis2dw`, `query_lis2dw_status`, the stream `lis2dw_data` / `lis2dw_status`,
+from Klipper's `sensor_lis2dw.c` (Creality publishes it unchanged in both repositories) and the
+emulated chips' recordings. The Snapmaker family had a stub `config_lis2dw` that swallowed the
+Hi's configuration (why an earlier simulated Hi reached ready without a model): removed there.
+
+**The firmware's fetch loop is the reverse of its comment.** `if (!fifo_empty && !fifo_disable)`
+wakes the task again at once, but `fifo_empty` holds the COUNT of queued measurements. So the chip
+fetches again at once while its queue is empty, and rests `rest_ticks` while some wait: one
+measurement per look, about 392 a second at the Hi's and K2's 2.5 ms, the queue always full and
+`limit_count` one up every 24 looks or so. The emulated recordings show exactly that. A model that
+drains the queue (this job's first version, and what `~/scribbler-work/src/hi-lis2dw.md` says the
+firmware does) sends four times the messages.
+
+**SEEN**: every chip simulated, made from the stock snapshots (hi-cfs-stock, k2-stock,
+k2-pro-stock), fast heating on, a private build of the emulator from the committed engine. The
+emulated twins are from the same snapshots, on the same build, G28 and INPUTSHAPER only:
+
+| | G28 | mesh | INPUTSHAPER | x | y | test square (run-test) | late |
+|---|---|---|---|---|---|---|---|
+| Hi | 89 s | 9 x 9, 289 s | 491 s | zv 52.4 | mzv 44.0 | complete, 184 s | 1 (mainboard, load > 11) |
+| Hi, emulated | 91 s | - | 492 s | zv 52.2 | mzv 44.0 | - | - |
+| K2 | 47 s | 11 x 11, 353 s | 472 s | zv 52.4 | zv 43.4 | complete, 190 s | 0 |
+| K2, emulated | 60 s | - | 474 s | zv 52.4 | zv 43.4 | - | - |
+| K2 Pro | 92 s | 9 x 9, 367 s | 677 s | zv 52.4 | zv 43.4 | complete, 231 s | 1 (mainboard, 409 ms, load near 19) |
+| K2 Pro, emulated | 74 s | - | 647 s | zv 52.4 | zv 43.4 | - | - |
+
+The mzv and ei fits agree to 0.2 Hz or better on each pair (the K2 Pro's all the same). The K2 Pro
+ran while other jobs loaded the host to 11 to 20, hence its times. Every mesh lies within 6
+microns of flat.
+
+**Replays** (`tools/simchip-replay.py`) of the emulated recordings, the accelerometer's stream
+counted against a resting LIS2DW12 in the replay: Hi tool head `lis2dw_data` 4205 recorded /
+4210 replayed, bed chip 4204 / 4226, `lis2dw_status` the same; K2 tool head 9877 / 9890, status
+1776 both; K2 Pro tool head 9892 / 9905, status 1764 both. The K2's and K2 Pro's mainboard
+replays stop with "Move queue overflow" in the input-shaping sweep, the same on the engine before
+these commits (51291c7). The replay hands each command over at a clock read off the recording's
+get_clock answers, about one a second, and the emulated chip's pace varies between them, so some
+commands arrive early while Klipper keeps the move queue full to its last place. In a debug copy
+that hands every command over later, the K2's replay is equivalent at +20 ms, except for the
+`stats` count (81 / 92, as on every replay). The K2 Pro's runs through at +60 ms and then differs
+in one homing's second trigger report (trsync 11) and one `tmcuart_response` more; the trigger
+difference is there on the old engine too and was not looked into. The replay tool could map
+commands by a finer clock than get_clock's; not done.
+
+**Not done.** `query_z_align2` and `query_finetuning` are still unseen on a printer (stand-alone
+tests only). The K2 Plus has no snapshot here and was not run.
