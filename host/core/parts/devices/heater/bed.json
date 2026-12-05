@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "heater/bed",
+  "rev": 1,
   "kind": "heater",
   "name": "Heated bed with its thermistor",
   "machine_kinds": ["heater"],
@@ -15,6 +16,18 @@
   },
   "params": {
     "watts": 300
+  },
+  "netlist": {
+    "plugs": "power",
+    "signals": ["gate"],
+    "rule": "bed",
+    "params": {
+      "watts": {
+        "default": 300,
+        "unit": "W",
+        "range": [50, 2000]
+      }
+    }
   },
   "sources": ["qemu/hw/arm/printer_boards.c heater model", "host/core/src/cfg.rs heaters"]
 }

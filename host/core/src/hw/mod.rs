@@ -37,6 +37,7 @@ pub mod edit;
 pub mod import;
 pub mod klipper;
 pub mod library;
+pub mod netlist;
 pub mod show;
 
 use serde_json::Value;
@@ -63,10 +64,12 @@ pub fn switched_on(settings: &Value) -> bool {
     (env || set) && !off
 }
 
-/// A printer's machine file, if it has one.
+/// A printer's machine file of this module's format (1), if it has one. A printer that runs
+/// from a format 3 file (`netlist`) has none for this module: what reads here then shows the
+/// machine as printer.json has it, and nothing here writes over its file (`config::change`).
 pub fn load(dir: &Path) -> anyhow::Result<Option<Value>> {
     let f = dir.join(FILE);
-    if !f.is_file() {
+    if !f.is_file() || netlist::adopted(dir) {
         return Ok(None);
     }
     // (written by hand too: `//` comments are read past)
@@ -90,6 +93,10 @@ pub fn save(dir: &Path, hw: &Value) -> anyhow::Result<()> {
 /// With the switch off nothing here can stop a start: a machine file that cannot be written is a
 /// warning, and the description is cfg.rs's.
 pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>) -> anyhow::Result<(Value, Vec<String>)> {
+    if netlist::adopted(&m.dir) {
+        // its description is its format 3 file's already (`netlist::at_start`, in `prepare`)
+        return Ok((d, guesses));
+    }
     let settings = &m.meta["settings"];
     let on = switched_on(settings);
     let missing = !m.dir.join(FILE).is_file();

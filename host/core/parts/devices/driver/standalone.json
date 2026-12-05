@@ -1,0 +1,19 @@
+{
+  "schema": "device",
+  "id": "driver/standalone",
+  "rev": 1,
+  "kind": "driver",
+  "name": "Stepper driver without a bus (step, dir, enable only)",
+  "about": "A driver the firmware cannot talk to: its microsteps are set by the board (pins or resistors), so they are hardware.",
+  "netlist": {
+    "rule": "driver",
+    "interface": "none",
+    "params": {
+      "microsteps": {
+        "default": 16,
+        "about": "set on the board"
+      }
+    }
+  },
+  "sources": ["hw-netlist-design.md (format 3)", "the KE's extruder driver: no [tmc...] section in its printer.cfg"]
+}

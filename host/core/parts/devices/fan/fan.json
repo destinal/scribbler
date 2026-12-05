@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "fan/fan",
+  "rev": 1,
   "kind": "fan",
   "name": "Fan (on/off by its pin)",
   "machine_kinds": ["fan"],
@@ -12,6 +13,12 @@
     "drive1": {
       "dir": "out"
     }
+  },
+  "netlist": {
+    "plugs": "power",
+    "signals": ["gate"],
+    "rule": "fan",
+    "params": {}
   },
   "sources": ["host/core/src/cfg.rs fans", "qemu/hw/arm/printer_boards.c fans"]
 }

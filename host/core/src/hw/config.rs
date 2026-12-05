@@ -517,6 +517,10 @@ pub fn leftovers(m: &Machine) -> Vec<String> {
 /// saved, the printer switched to its machine file (machine_file=on); returns the part, what
 /// `check` says, and the export (the lines printer.cfg would need; nothing is written).
 pub fn change(m: &mut Machine, op: &Value) -> Result<Value> {
+    if super::netlist::adopted(&m.dir) {
+        anyhow::bail!("this printer runs from its {} (format {}): edit that file by hand - it is checked at the next start, and now by `scribbler hw {} check`. \
+                       The editing commands for it come in a later version", super::FILE, super::netlist::FORMAT, m.id);
+    }
     let (mut hw, own) = super::of_printer(m)?;
     // the configuration, for the chips' names and the pins it uses (with the fitted parts' lines:
     // their pins are taken on the simulated printer)

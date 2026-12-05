@@ -1,0 +1,230 @@
+{
+  "schema": "printer",
+  "id": "creality/ender3-v3-ke",
+  "rev": 1,
+  "name": "Ender-3 V3 KE",
+  "about": "The stock Ender-3 V3 KE as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
+  "fits": [
+    {
+      "model": "ender3-v3-ke"
+    }
+  ],
+  "machine": {
+    "format": 3,
+    "title": "Ender-3 V3 KE",
+    "boards": {
+      "host": {
+        "is": "creality/nebula-pad"
+      },
+      "main": {
+        "is": "creality/ke-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART1", "main.HOST"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/stepper",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_y": {
+        "is": "motor/stepper",
+        "on": "main.Y_MOTOR",
+        "drives": "y"
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z",
+        "set": {
+          "sense": -1
+        }
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "main.E_MOTOR",
+        "drives": "e"
+      },
+      "x_stop": {
+        "is": "endstop/switch",
+        "on": "main.X_STOP",
+        "at": {
+          "joint": "x",
+          "pos": -12
+        },
+        "cfg": "stepper_x"
+      },
+      "y_stop": {
+        "is": "endstop/switch",
+        "on": "main.Y_STOP",
+        "at": {
+          "joint": "y",
+          "pos": -20
+        },
+        "cfg": "stepper_y"
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "main.HEATER0",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "bltouch": {
+        "is": "probe/crtouch-builtin",
+        "on": "main.PROBE",
+        "mount": {
+          "body": "head",
+          "at": [0, 27, 0]
+        }
+      },
+      "nozzle_gauge": {
+        "is": "load-cell/hx711",
+        "on": "main.STRAIN",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "prtouch_v2",
+        "set": {
+          "counts_per_mm": 150000
+        }
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "main.FILAMENT",
+        "cfg": "filament_switch_sensor filament_sensor"
+      },
+      "model_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_MODEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin fan0"
+      },
+      "nozzle_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_HOTEND",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan nozzle_fan"
+      },
+      "board_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_BOARD",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "output_pin MainBoardFan"
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "cartesian",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [220, 225]
+        }
+      },
+      "joints": {
+        "z": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "z",
+          "range": [-5, 246],
+          "mm_per_rev": 8
+        },
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-12, 221],
+          "mm_per_rev": 40
+        },
+        "y": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "y",
+          "range": [-20, 223],
+          "mm_per_rev": 60
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 7.53
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        }
+      ]
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"]
+  },
+  "sources": [
+    "Creality's printer.cfg F005, Ender-3 V3 KE firmware 1.1.0.12: pins, travel, rotation distances, the end switches' positions",
+    "bed size 220 x 225: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "gate: the bridge's output equals src/testdata/hw/desc-ke.json byte for byte (hw/netlist/tests.rs)"
+  ]
+}

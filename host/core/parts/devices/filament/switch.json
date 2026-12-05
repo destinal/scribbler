@@ -1,0 +1,24 @@
+{
+  "schema": "device",
+  "id": "filament/switch",
+  "rev": 1,
+  "kind": "filament",
+  "name": "Filament switch",
+  "about": "A switch in the filament's path that says \"filament is there\".",
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "filament-switch",
+    "params": {
+      "present": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line with filament in it"
+      }
+    }
+  },
+  "sources": [
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs: [filament_switch_sensor] switch_pin (held_low)"
+  ]
+}

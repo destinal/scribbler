@@ -1,0 +1,21 @@
+{
+  "schema": "device",
+  "id": "endstop/switch",
+  "rev": 1,
+  "kind": "endstop",
+  "name": "End switch of an axis",
+  "about": "A switch the carriage presses at one end of a joint (\"at\": the joint and the position).",
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "endstop",
+    "params": {
+      "pressed": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line while pressed (low: it closes to ground against a pull-up)"
+      }
+    }
+  },
+  "sources": ["hw-netlist-design.md (format 3)", "host/core/src/cfg.rs: endstop_pin, position_endstop"]
+}

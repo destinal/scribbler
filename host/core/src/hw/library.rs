@@ -10,8 +10,8 @@ use std::sync::OnceLock;
 
 include!("library_files.rs");
 
-/// The three kinds of library file, by their folder.
-pub const KINDS: [&str; 3] = ["chips", "boards", "devices"];
+/// The kinds of library file, by their folder ("printers": the templates of hw/netlist).
+pub const KINDS: [&str; 4] = ["chips", "boards", "devices", "printers"];
 
 pub struct Library {
     /// "chips/gd32f303" ... -> the file
@@ -208,7 +208,8 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
             if v["kind"].as_str() != Some(kind) {
                 errs.push(format!("{path}: \"kind\" must be \"{kind}\" (its folder)"));
             }
-            if v["machine_kinds"].as_array().is_none_or(Vec::is_empty) {
+            // (a type that only format 3 machines use says its ports and parameters under "netlist" instead)
+            if v["machine_kinds"].as_array().is_none_or(Vec::is_empty) && !v["netlist"].is_object() {
                 errs.push(format!("{path}: no \"machine_kinds\" (the machine file's part kinds it can be)"));
             }
             for k in v["machine_kinds"].as_array().into_iter().flatten() {
@@ -220,6 +221,23 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
                 if p["dir"].as_str().is_none_or(|d| !["out", "in", "analog", "bidir", "bus"].contains(&d)) {
                     errs.push(format!("{path}: pin {role}: \"dir\" must be out, in, analog, bidir or bus"));
                 }
+            }
+        }
+        "printers" => {
+            if v["schema"] != "printer" {
+                errs.push(format!("{path}: \"schema\" must be \"printer\""));
+            }
+            if v["fits"].as_array().is_none_or(Vec::is_empty) {
+                errs.push(format!("{path}: no \"fits\" (the models it is the template of)"));
+            }
+            // the machine itself must read without an error or a warning, and today's runtime must run it
+            let machine = super::netlist::adopt::machine_from(rest, v, None);
+            let doc = super::netlist::jsonc::Doc { value: machine, lines: Default::default() };
+            let defs = super::netlist::Defs::library();
+            let (m, issues) = super::netlist::read(&doc, &defs);
+            errs.extend(issues.iter().map(|i| format!("{path}: machine: {}: {}", i.path, i.what)));
+            if let Some(Err(refused)) = m.map(|m| super::netlist::bridge::lower(&m, &defs, None, None)) {
+                errs.extend(refused.iter().map(|r| format!("{path}: machine: {r}")));
             }
         }
         _ => errs.push(format!("{path}: \"{folder}\" is not a kind of the library ({})", KINDS.join(", "))),

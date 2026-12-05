@@ -634,7 +634,9 @@ impl Machine {
         }
         let (mut files, _) = self.read_config();
         let text = files.get("printer.cfg").cloned().unwrap_or_default();
-        if text.is_empty() {
+        // (a printer that runs from its hardware file - hw/netlist, format 3 - starts without one)
+        let adopted = crate::hw::netlist::adopted(&self.dir);
+        if text.is_empty() && !adopted {
             bail!("this printer has no printer.cfg");
         }
         // Fitted parts (machine.json's "mods"): their lines go into the copy of printer.cfg the
@@ -680,10 +682,11 @@ impl Machine {
         }
         // chips whose firmware is a file of the maker's beside the image (the SV08's): into the printer's directory
         crate::sovol::chip_firmware(&self.model(), &self.dir.join("fw"))?;
-        let hardware = self.hardware_config(&want)?.unwrap_or_else(|| now.join("printer.cfg"));
+        let hardware = if adopted { now.join("printer.cfg") } else { self.hardware_config(&want)?.unwrap_or_else(|| now.join("printer.cfg")) };
         let mut hints = cfg::Hints::of_model(&self.model());
         hints.elsewhere = attached_chips(&self.meta["attachments"]);
-        let (d, guesses) = cfg::describe_with(&hardware, Some(&self.dir.join("fw")), &hints)?;
+        // (its hardware file is the machine: printer.cfg is not read to build it, only for what the firmware imposes)
+        let (d, guesses) = if adopted { crate::hw::netlist::at_start(self, &now)? } else { cfg::describe_with(&hardware, Some(&self.dir.join("fw")), &hints)? };
         let mut d = d;
         // boards that hang behind one of the chips (the board's "behind"): into that chip's entry
         for (chip, boards) in self.board().map(|b| b.behind()).unwrap_or_default() {
@@ -697,12 +700,8 @@ impl Machine {
         // the printer's machine file (hw.rs, printers from parts): made for a new printer; with the switch
         // on (SCRIBBLER_MACHINE_FILE=1, or machine_file=on) the description is made from it instead
         let (mut d, guesses) = crate::hw::at_start(self, d, guesses)?;
-        // fitted hardware the configuration does not know (the K1 CFS kit's head: hardware_mods.rs)
         let mut guesses = guesses;
-        guesses.extend(crate::hardware_mods::describe(&mut d, &self.model(), &self.meta["settings"]));
-        if let Some(b) = self.box_member_in(&d) {
-            d["box"] = b;
-        }
+        self.describe_rest(&mut d, &mut guesses);
         // chips of the configuration left out for want of firmware: Klipper will not reach them (cfg.rs no_firmware)
         let left_out: Vec<&String> = guesses.iter().filter(|g| g.contains(cfg::LEFT_OUT)).collect();
         if !left_out.is_empty() {
@@ -712,12 +711,23 @@ impl Machine {
                 None => said,
             });
         }
+        std::fs::write(self.dir.join("printer.json"), serde_json::to_vec_pretty(&d)?)?;
+        Ok(note)
+    }
+
+    /// What `prepare` adds to the description after the configuration's part of it (cfg.rs's, or
+    /// the printer's hardware file's): the fitted kit, the coupling to the filament boxes, the
+    /// guesses, and "heat" from the settings. (`hw ID adopt` compares with exactly this.)
+    pub(crate) fn describe_rest(&self, d: &mut Value, guesses: &mut Vec<String>) {
+        // fitted hardware the configuration does not know (the K1 CFS kit's head: hardware_mods.rs)
+        guesses.extend(crate::hardware_mods::describe(d, &self.model(), &self.meta["settings"]));
+        if let Some(b) = self.box_member_in(d) {
+            d["box"] = b;
+        }
         d["guesses"] = json!(guesses);
         if let Some(h) = heat_description(&self.meta["settings"]) {
             d["heat"] = h;
         }
-        std::fs::write(self.dir.join("printer.json"), serde_json::to_vec_pretty(&d)?)?;
-        Ok(note)
     }
 
     // ---- running it

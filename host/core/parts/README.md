@@ -186,3 +186,32 @@ taken out commented out (`#scribbler:hw:`); the rest is listed as left. The old 
 beside them (`printer.cfg.hw-YYYYMMDD_HHMMSS`, not a .cfg) and in the printer's folder
 (`hw-backups/STAMP/`), then written through adb while the printer is on, into its storage while
 it is off; where neither can be done, why. `hw ID backups`, `hw ID restore-config [STAMP]`.
+
+## Format 3: the hardware as a netlist (`src/hw/netlist/`, phase 1 of hw-netlist-design.md)
+
+A printer that has been **adopted** (`scribbler hw ID adopt [--dry-run]`) runs from a
+`hardware.json` of `"format": 3`: its boards (library definitions, by id), the parts plugged into
+their connectors or raw pins, the mechanics. printer.cfg is not read to build the machine (only
+for the values the firmware imposes on hardware: a UART driver's microsteps) and never written.
+Everything above this section describes format 1, which printers that are not adopted keep.
+
+What the library gained for it (so far for the Ender-3 V3 KE only):
+
+- every file used by a format 3 machine has `"rev"`: a whole number raised when its meaning changes;
+- **boards**: `"onboard"` (parts soldered on: the stepper drivers with all their pins, written
+  `chip.PIN`), `"connectors"` (name -> `type`, and either `signals` (name -> `chip.PIN`) or, for a
+  motor socket, `from` an on-board driver; `label`: `printed` or `functional` - a name of ours),
+  `"shared"`, `"unmodelled"`; a chip's `"firmware": {"stock": "mcu0_"}` (how its files begin in
+  the printer's fw/); a host board's connector has `role: controller` and the `device` its line
+  is in Linux;
+- **devices**: a `"netlist"` block - `plugs` (the connector type it goes into), `signals` (their
+  names, for raw pins), `rule` (which of the bridge's rules lowers it), `params` (name ->
+  `default`, and `unit`, `range`, `values`, `set_by: firmware` where they apply). (A block of its
+  own while format 1's free-form `pins`/`params` are still read.)
+- **printers**: `printers/<maker>/<model>.json`, a template: `fits` (the models) and `machine`
+  (a whole format 3 machine, which a printer made from it gets a copy of). A test holds each to
+  "reads without a word, and today's runtime can run it".
+
+Beside a format 3 `hardware.json`: `hardware.lock.json` (written by tools: every definition the
+machine uses, whole, with its rev - the printer runs from these, not from the library of the day)
+and `hardware.format1.json` (the file the printer had before it was adopted).

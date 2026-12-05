@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "thermistor/ntc-100k",
+  "rev": 1,
   "kind": "thermistor",
   "name": "NTC 100K thermistor (EPCOS B57560G104F curve)",
   "machine_kinds": ["thermistor"],
@@ -13,6 +14,12 @@
   "params": {
     "pullup_ohm": 4700,
     "beta": "EPCOS 100K B57560G104F"
+  },
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "thermistor",
+    "params": {}
   },
   "sources": ["qemu/hw/arm/printer_boards.c thermistor curve", "EPCOS B57560G104F datasheet"]
 }

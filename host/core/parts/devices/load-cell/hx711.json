@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "load-cell/hx711",
+  "rev": 1,
   "kind": "load-cell",
   "name": "Strain gauge on an HX711",
   "machine_kinds": ["load-cell"],
@@ -11,6 +12,17 @@
     },
     "data": {
       "dir": "in"
+    }
+  },
+  "netlist": {
+    "plugs": "hx711",
+    "signals": ["clock", "data"],
+    "rule": "gauge",
+    "params": {
+      "counts_per_mm": {
+        "default": 150000,
+        "about": "how much the reading rises for a millimetre pressed in"
+      }
     }
   },
   "sources": [

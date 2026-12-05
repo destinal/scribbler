@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "heater/hotend",
+  "rev": 1,
   "kind": "heater",
   "name": "Hot-end heater with its thermistor",
   "machine_kinds": ["heater"],
@@ -18,6 +19,18 @@
   "params": {
     "watts": 60,
     "heat_low": "heats with its pin low"
+  },
+  "netlist": {
+    "plugs": "power",
+    "signals": ["gate"],
+    "rule": "hotend",
+    "params": {
+      "watts": {
+        "default": 60,
+        "unit": "W",
+        "range": [10, 150]
+      }
+    }
   },
   "sources": ["qemu/hw/arm/printer_boards.c heater model (defaults 60 W / 300 W)", "host/core/src/cfg.rs heaters"]
 }

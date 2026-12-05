@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "driver/tmc2208",
+  "rev": 1,
   "kind": "driver",
   "name": "Trinamic TMC2208 (UART)",
   "machine_kinds": ["stepper-driver"],
@@ -20,5 +21,20 @@
     "version": 32
   },
   "interface": "uart",
+  "netlist": {
+    "rule": "driver",
+    "interface": "uart",
+    "params": {
+      "microsteps": {
+        "default": 16,
+        "set_by": "firmware",
+        "klipper": {
+          "section": "motor",
+          "key": "microsteps"
+        },
+        "about": "Klipper writes it into the driver at run time; taken from the firmware's configuration at each start until the runtime reads the driver's register (hw-netlist-design.md 5.5)"
+      }
+    }
+  },
   "sources": ["TMC2208 datasheet (IOIN version 0x20)", "host/core/src/cfg.rs [tmc2208 NAME]"]
 }

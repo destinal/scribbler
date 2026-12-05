@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -83,6 +83,38 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             bail!("--config: {NO_WRITE}");
         }
         args.drain(i..(i + 2).min(args.len()));
+    }
+    if args.first().map(String::as_str) == Some("adopt") {
+        // to its model's template (a format 3 hardware.json), only if printer.json then stays byte for byte what it is
+        if let Some(other) = args[1..].iter().find(|a| *a != "--dry-run") {
+            bail!("hw ID adopt [--dry-run]: not \"{other}\"");
+        }
+        let done = hw::netlist::adopt::adopt(m, args.len() > 1)?;
+        for l in &done.lines {
+            println!("{l}");
+        }
+        if !done.identical {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if hw::netlist::adopted(&m.dir) {
+        // a printer that runs from its hardware file (hw-netlist-design.md, format 3)
+        return match args.first().map(String::as_str) {
+            None | Some("check") => {
+                for l in hw::netlist::show(m)? {
+                    println!("{l}");
+                }
+                Ok(())
+            }
+            Some("json") => {
+                // the description its file gives (printer.json before what a start adds from the settings)
+                show(&hw::netlist::compile(&m.dir, &m.dir.join("cfg-now"))?.out.description);
+                Ok(())
+            }
+            Some(other) => bail!("`hw ID {other}` is not there yet for a printer that runs from its hardware.json (format 3): edit the file by hand \
+                                  (checked at each start, and by `scribbler hw ID check`); `hw ID` shows the machine, `hw ID json` what it compiles to"),
+        };
     }
     if args.first().map(String::as_str) == Some("export-config") {
         return export_config(m, &args[1..]);

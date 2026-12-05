@@ -11828,3 +11828,38 @@ are NOT started; what they need is listed below.
   the image from chip-flash, find its dictionary and replace `c->k` before `ksim_restart()`.
   The engine has no `ksim_free()` yet (a chip lived as long as its emulator): add one that
   frees the oids, strings, responses and the families' state.
+
+## Hardware as a netlist, phase 1 (2026-12-04): one KE on a template, through the bridge
+
+Design: `~/scribbler-work/src/hw-netlist-design.md` (accepted 2026-12-04, all 14 decisions as
+recommended; it replaces hw-model-design.md). Notes of the job: `~/scribbler-work/src/netlist-work/NOTES.md`.
+
+- **What there is.** `host/core/src/hw/netlist/`: the format 3 `hardware.json` (boards by library
+  id, parts plugged into connectors or raw pins, mechanics; `//` comments), read with the line of
+  every value (`jsonc.rs`) and validated with line-numbered messages (`mod.rs`); the **bridge**
+  (`bridge.rs`) from such a machine to today's printer.json; `scribbler hw ID adopt [--dry-run]`
+  (`adopt.rs`), which switches a printer to its model's template only when the bridge then gives
+  its printer.json byte for byte, and otherwise changes nothing and says what differs. The
+  library gained connectors and on-board drivers for the KE's mainboard, a UART connector on the
+  Nebula Pad, a `netlist` block on the part types the KE uses, three new part types, and the
+  first template: `host/core/parts/printers/creality/ender3-v3-ke.json` (parts/README.md,
+  "Format 3").
+- **An adopted printer** has `hardware.json` (format 3), `hardware.lock.json` (the definitions it
+  uses, whole: it runs from these) and `hardware.format1.json` (its file from before). Its start
+  (`prepare`) makes the description from the file; printer.cfg is read only for the UART
+  drivers' microsteps (the design's decision 6) and may be missing. `hw ID` shows the machine in
+  the one-line form with what the bridge leaves out; the editing commands and `export-config`
+  refuse on it (later phases) - edit the file by hand. The setting `hardware=stock` is ignored
+  on it with a note. Way back by hand: delete `hardware.json` and `hardware.lock.json`, rename
+  `hardware.format1.json` back.
+- **Printers not adopted** are untouched (their whole path; describe-all identical).
+- **The bridge's verdict.** Byte-identical for the KE with no runtime-shaped field in the
+  template. What mirrors cfg.rs is all in `bridge.rs`: the order of keys (the `ORDER` table of
+  hw/mod.rs, which the format 1 compiler keeps already), the order inside arrays, the number
+  forms (`"stop_at": 0` without a switch and `-12.0` with one), the steps-per-mm arithmetic.
+  printer.json's `name` (cfg.rs's "Creality printer, from cfg-now/printer.cfg") is kept as the
+  machine's `title` at adoption.
+- **Not done (later phases):** the config check, the chips' run mode in the file, history and the
+  in-place writer, new printers made on the new file at creation, templates for other models,
+  kits, the window. `adopt` compares with printer.json on disk: a printer whose settings changed
+  since its last start is refused until started once.

@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "motor/stepper",
+  "rev": 1,
   "kind": "motor",
   "name": "Stepper motor (step/dir, through a driver)",
   "machine_kinds": ["stepper", "z-motor"],
@@ -21,5 +22,21 @@
     "steps_per_mm": "full steps x microsteps x gear ratio / rotation distance (from printer.cfg)"
   },
   "drive": "driver",
+  "netlist": {
+    "plugs": "coils",
+    "rule": "motor",
+    "params": {
+      "steps_per_rev": {
+        "default": 200,
+        "unit": "steps",
+        "about": "full steps a turn"
+      },
+      "sense": {
+        "default": 1,
+        "values": [1, -1],
+        "about": "-1: the motor turns its joint the negative way with the direction line high (the wiring; printer.cfg's \"!\" on dir_pin is the firmware's matching belief)"
+      }
+    }
+  },
   "sources": ["host/core/src/cfg.rs describe_with: the axes", "qemu/hw/arm/printer_boards.c axis_step"]
 }
