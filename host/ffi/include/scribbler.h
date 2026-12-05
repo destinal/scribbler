@@ -125,6 +125,13 @@ char *nvm_hw_config_json(const char *id, const char *what);
 char *nvm_hw_file_json(const char *id);
 char *nvm_hw_do_json(const char *id, const char *op_json);
 
+/* The programs flashed into the printer's chips, a history of each (`scribbler chips ID ...`):
+ * op {"op": "history"} -> {"ok", "running", "chips": [{"chip", "program" (the newest entry's
+ *   version), "date", "time", "how", "versions", "entries": [newest first: {"stamp", "date",
+ *   "time", "sha256", "size", "version", "reports", "label", "how", "current", "gone"}]}]} |
+ * {"op": "use", "chip", "which": a stamp or "factory"} (printer off) -> {"ok", "lines"}. */
+char *nvm_chip_flash_json(const char *id, const char *op_json);
+
 /* {"ok":true,"mods":[{"id","name","group","summary","simulated","available":bool,"why_not",
  * "params":[{"key","label","kind":"pin|int|choice",...}],"installed":bool,"values":{}}],
  * "free_pins":[...],"free_analogue_pins":[...],"config_own":bool} */
