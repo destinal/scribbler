@@ -84,7 +84,8 @@
         "tach": "nozzle.PA8"
       },
       "volts": 24,
-      "note": "[heater_fan hotend_fan] pin is written inverted (\"!\") and has an enable_pin (PB7, \"unmodelled\"); written here the way cfg.rs describes the fan today (on with the pin high)",
+      "active": "low",
+      "note": "[heater_fan hotend_fan] pin is written inverted (\"!nozzle_mcu:PA9\"): the fan runs with the pin low; it has an enable_pin as well (PB7, \"unmodelled\")",
       "label": "functional"
     },
     "FAN_MODEL": {

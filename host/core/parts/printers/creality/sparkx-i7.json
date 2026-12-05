@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/sparkx-i7",
-  "rev": 2,
+  "rev": 3,
   "name": "SPARKX i7",
   "about": "The stock SPARKX i7 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [
@@ -15,8 +15,8 @@
     "where the cutter's lever stands (X -12.9: the middle of [limit_pos_detect] cut_pos_min and cut_pos_max, less cut_pos_offset): cfg.rs's guess",
     "the X switch: on the tool head ([io_remap] src_pin), which level it gives when pressed is taken to be what the mainboard's pin is read for (cfg.rs; seen with the i7's firmware)",
     "heater powers: the hot end's a guess (cfg.rs's own 60 W); the bed a mains (AC) heater on 220 V, 800 W - inferred from the firmware's own mains check ([heater_bed] power_calibration_*, heater_bed.py BED_HEADER_POWER_CALIBRATION), cfg.rs AC_BED_WATTS",
-    "acknowledged (\"ack\"): [heater_fan hotend_fan] pin is written inverted (\"!nozzle_mcu:PA9\"), and cfg.rs describes this fan as on with the pin high (it reads the \"!\" only where the model says whose speed signal is whose); the template says what a printer that follows its printer.cfg gets today, so that the two stay the same machine - an open point of cfg.rs's, not a fact about the board",
-    "acknowledged as well: [extruder] sensor_type my_thermistor - the printer's own first start rewrites its printer.cfg to read the hot end through a table of its own ([thermistor my_thermistor]); today's runtime simulates it with its built-in curve, as for a printer that follows its printer.cfg (the K2's case)",
+    "the hot-end fan ([heater_fan hotend_fan] pin \"!nozzle_mcu:PA9\") runs with its pin low, as its configuration writes it (the tool head board's FAN_HOTEND is active low); cfg.rs reads that \"!\" on every path since 2026-12-05",
+    "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - the printer's own first start rewrites its printer.cfg to read the hot end through a table of its own ([thermistor my_thermistor]); today's runtime simulates it with its built-in curve, as for a printer that follows its printer.cfg (the K2's case)",
     "gate: the bridge's output equals src/testdata/hw/desc-i7-stock.json"
   ],
   "machine": {
@@ -296,6 +296,6 @@
       ]
     },
     "notes": ["heaters: 60 W hotend, 800 W mains bed on 220 V"],
-    "ack": ["wrong:heater_fan/hotend_fan.pin:nozzle.PA9:polarity", "wrong:extruder.sensor_type=my_thermistor"]
+    "ack": ["wrong:extruder.sensor_type=my_thermistor"]
   }
 }

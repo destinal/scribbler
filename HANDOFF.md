@@ -13491,3 +13491,17 @@ Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.
   copies of four Creator 5 printers that have the file with factory figures: 22 figures read from it, `adopt --dry-run`
   byte for byte as before, the folders untouched.
 - **Seen on a running printer:** see the next section of this job (the run was at the load gate when this was committed).
+
+## Chips' "simulated" from simchips; a hot-end fan written "!" (2026-12-05, job netlist8)
+
+- **Chips.** `simchips::family_simulated` is the one list of chip families with a simulated model; `hw::library` sets
+  each chip file's `"simulated"` from it at load and a test holds the files' text to it (commit 23638a3). The GD32H737
+  is false at family level (only the Creator 5's has a model; check.rs has that case).
+- **Fans.** cfg.rs read the "!" of `[heater_fan hotend_fan] pin` only on the model-hints path; now on the by-order
+  path too, for the hot-end fan's own pin. Real effect: the SPARKX i7 (the one model with such a pin and no
+  `fan_signals`); the K2 Pro, K3, i8 have hints already, the V4 as well in its model. Every other key the golden
+  configurations write with "!" was checked: read with its polarity (list in the commit message). i7: the tool
+  head board's FAN_HOTEND is active low, the template's ack is gone (rev 3), desc-i7-stock.json follows.
+- **Not changed, on purpose:** a `[heater_fan]` other than the hot-end fan that meets a speed signal only by order
+  (bare K2 Pro / K3 configurations described without their model): the pairing is the guess there.
+- **Built and tested; the i7 was NOT yet seen running with it when this was committed** - see this job's next section.

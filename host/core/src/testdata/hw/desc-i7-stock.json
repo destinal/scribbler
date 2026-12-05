@@ -154,7 +154,7 @@
       "drive0": "1:PA9",
       "drive1": null,
       "tach": "1:PA8",
-      "drive_low": false
+      "drive_low": true
     },
     {
       "drive0": "1:PA11",

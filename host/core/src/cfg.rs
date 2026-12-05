@@ -1287,7 +1287,18 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         }
         text.split(',').filter_map(|part| p.pin(Some(&re(&COLON, r":\s+").replace_all(part.trim(), ":").to_string()))).collect()
     };
-    let drives: Vec<String> = cfg.iter().filter(|(n, _)| n.starts_with("heater_fan")).flat_map(|(_, s)| pins_of(s.get("pin"))).collect();
+    // a fan's pin(s) with how each is written: "!" - the fan runs with the pin low (a multi_pin's members each as written)
+    let driven = |text: Option<&String>| -> Vec<(String, bool)> {
+        let mut text = text.map(|t| t.trim().to_string()).unwrap_or_default();
+        if let Some(name) = text.strip_prefix("multi_pin:") {
+            text = cfg.get(&format!("multi_pin {}", name.trim())).and_then(|s| s.get("pins")).cloned().unwrap_or_default();
+        }
+        text.split(',').filter_map(|part| {
+            let part = re(&COLON, r":\s+").replace_all(part.trim(), ":").to_string();
+            p.pin(Some(&part)).map(|pin| (pin, p.inverted(Some(&part))))
+        }).collect()
+    };
+    let drives: Vec<(String, bool)> = cfg.iter().filter(|(n, _)| n.starts_with("heater_fan")).flat_map(|(_, s)| driven(s.get("pin"))).collect();
     let mut tachs: Vec<(String, String)> = Vec::new();
     for s in cfg.values() {
         for (k, v) in s {
@@ -1303,12 +1314,18 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
     // Where there are more speed signals than hot-end fans (the Hi: one hot-end fan, then
     // the model fan), the next signal is the model fan's: [output_pin fan0], else [fan].
     let model = cfg.get("output_pin fan0").or(cfg.get("fan")).and_then(|s| s.get("pin"));
-    let hotend = cfg.get("heater_fan hotend_fan").and_then(|s| pins_of(s.get("pin")).into_iter().next()).or(drives.first().cloned());
+    let hotend = cfg.get("heater_fan hotend_fan").and_then(|s| pins_of(s.get("pin")).into_iter().next()).or(drives.first().map(|d| d.0.clone()));
     // the hot-end fan's own pin as written, for its "!" (the Ender-3 V4's: !nozzle_mcu:PA9, on
     // with the pin low; the K2's and K3's multi_pin is not inverted)
     let hotend_text = cfg.get("heater_fan hotend_fan").or(cfg.iter().find(|(n, _)| n.starts_with("heater_fan")).map(|(_, s)| s)).and_then(|s| s.get("pin"));
     for (i, (key, tach)) in tachs.iter().take(3).enumerate() {
-        let (mut drive, mut low) = (drives.get(i).cloned(), false);
+        // by order: the i-th [heater_fan]. The hot-end fan's own pin runs the fan with the pin low where it is
+        // written "!" (the i7's, the V4's). Another [heater_fan] that only falls to a speed signal by its place in
+        // the file (the K2 Pro's chamber fan !PB14, the K3's outer_loop_fan1 !PB13, each against a signal of the
+        // tool head) stays as it was: that pairing is itself the guess, and with the pin's true level the signal
+        // would be silent while the fan it really belongs to runs - a model's "fan_signals" is what settles it.
+        let own = |d: &(String, bool)| d.1 && Some(&d.0) == hotend.as_ref();
+        let (mut drive, mut low) = (drives.get(i).map(|d| d.0.clone()), drives.get(i).is_some_and(own));
         if let Some(whose) = hints.fans.get(key) {
             // the model says whose signal this is
             (drive, low) = match whose.as_str() {
@@ -1322,7 +1339,8 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 low = p.inverted(model);
                 drive = Some(pin);
             } else {
-                drive = drives.first().cloned();
+                drive = drives.first().map(|d| d.0.clone());
+                low = drives.first().is_some_and(own);
             }
         }
         guesses.push(format!("speed signal {tach} belongs to the fan switched by {}", drive.as_deref().unwrap_or("nothing")));
@@ -2019,13 +2037,13 @@ cut_pos_max:-10
         std::fs::write(&path, format!("{I7_LIKE}{}", switch.replace("nozzle_mcu:PA1", "!nozzle_mcu:PA1"))).unwrap();
         let (d, _) = describe(&path, None).unwrap();
         assert_eq!((&d["held_low"], d.get("held_high")), (&json!({"0": "1:PA1"}), None));
-        // the hot-end fan on an inverted pin (the V4's, the i7's): by order it is taken as on with
-        // the pin high (as before); the model's "hotend" says it runs with the pin low
+        // the hot-end fan on an inverted pin (the V4's, the i7's) runs with the pin low: by order as
+        // by the model's "hotend"
         let fans = "[heater_fan hotend_fan]\npin: !nozzle_mcu:PA9\nenable_pin: nozzle_mcu:PB7\n[output_pin fan0]\npin: !nozzle_mcu:PA11\n\
                     [fan_feedback]\nfan0_pin: ^nozzle_mcu:PA8\nfan1_pin: ^nozzle_mcu:PB9\n";
         std::fs::write(&path, format!("{I7_LIKE}{fans}")).unwrap();
         let (d, _) = describe(&path, None).unwrap();
-        assert_eq!(d["fans"][0], json!({"drive0": "1:PA9", "drive1": null, "tach": "1:PA8", "drive_low": false}));
+        assert_eq!(d["fans"][0], json!({"drive0": "1:PA9", "drive1": null, "tach": "1:PA8", "drive_low": true}));
         let hints = Hints { fans: [("fan0_pin", "hotend"), ("fan1_pin", "model")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(), ..Default::default() };
         let (d, _) = describe_with(&path, None, &hints).unwrap();
         assert_eq!(d["fans"], json!([{"drive0": "1:PA9", "drive1": null, "tach": "1:PA8", "drive_low": true},
