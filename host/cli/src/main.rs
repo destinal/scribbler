@@ -15,6 +15,7 @@ mod attach;
 mod can;
 mod hw;
 mod chips;
+mod chipsview;
 
 const USAGE: &str = "usage: scribbler <command>
   list                               the printers
@@ -501,6 +502,25 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file
+  chips ID [status [CHIP]] [--json] | reset CHIP | power-cycle CHIP [--off-ms N] | boot CHIP
+                                     the printer's controller chips one by one (the window's Chips view): what each is and
+                                     how it is connected, emulated or simulated, the program it runs (file, size, SHA-256,
+                                     the version in it, where it came from: the firmware package's own, or flashed on a
+                                     date), and while the printer runs its state (running, in its boot loader, without
+                                     power, shut down and why), Klipper's view of it, baud, clock, last reset and its
+                                     cause, bytes. What cannot be known is said with the reason. The actions are a hand's
+                                     at the board, faithful - Klipper loses the chip and says so (FIRMWARE_RESTART brings
+                                     it back): reset (its reset button), power-cycle (off for a second, on: memory lost;
+                                     no power net is modelled, so only this chip goes - what shares its supply on the
+                                     real board is said), boot (reset into its boot loader where it has one that stays).
+                                     Each is written to the printer's chip-actions.log.
+  chips ID use CHIP STAMP|factory --now
+                                     the chosen program of the chip's history at once, while the printer runs: the chip
+                                     is held, its flash replaced, and let go - it starts that program; Klipper loses the
+                                     chip and says so, FIRMWARE_RESTART brings it back on it. For emulated chips, and
+                                     simulated ones on a serial line (their model is made anew from the program's
+                                     dictionary); where a chip cannot (status says which, beforehand), it says so and
+                                     nothing is changed: without --now the program runs from the printer's next start.
   chips ID history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old
                                      the programs flashed into the printer's controller chips (by whatever software on
                                      the printer flashed them: SimpleAF's mcu update, a vendor's, DFU, a loader ...): one

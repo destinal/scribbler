@@ -826,6 +826,36 @@ loader keeps `<chip>.bin.partial` beside it and nothing is recorded. The history
 the printer's folder: snapshots, golden printers and copies take it along, and deleting the
 printer deletes it.
 
+## The chips, one by one
+
+The printer window's **Chips** view (View > Views, a right click on the tabs, or "Details" at a
+chip on the Hardware page) and `scribbler chips ID` show each controller chip: what it is and
+how it is connected, whether it runs emulated or simulated, the program it runs - the version
+in it (Klipper's or Kalico's, from the dictionary; Creality's loader name), its file, size and
+SHA-256, and where it came from (the firmware package's own, or flashed on a date: the history
+above) - and, while the printer runs, its state (running, in its boot loader, without power,
+shut down with Klipper's reason), the version it reported to Klipper, baud, clock, how far
+behind real time it is, its last reset and the cause, bytes in and out. What cannot be known is
+said with the reason, never filled in.
+
+    scribbler chips ID [status [CHIP]] [--json]
+    scribbler chips ID reset CHIP              # its reset button
+    scribbler chips ID power-cycle CHIP        # off for a second (--off-ms N), on: memory lost
+    scribbler chips ID boot CHIP               # reset into its boot loader, where one stays
+    scribbler chips ID use CHIP STAMP|factory --now   # that program at once, the printer running
+
+These are a hand's actions at the board, and faithful: Klipper loses the chip and says so
+("Lost communication with MCU ..."), and FIRMWARE_RESTART brings it back. No power net is
+modelled, so a power cycle takes this chip alone; what shares its supply on the real board is
+said where it is known (a K1's three chips and its Ethernet PHY hang on one switched supply).
+`use ... --now` holds the chip, replaces its flash with the chosen program and lets it go: an
+emulated chip runs that program, a simulated one on a serial line speaks by its dictionary
+(a program without one cannot be chosen for a simulated chip). Chips that cannot take a
+program while running - simulated ones on USB or CAN, an RP2040 - say so before anything is
+changed; without `--now` the program runs from the printer's next start. With a print running
+the window asks first. Every action is written to the printer's `chip-actions.log`.
+Emulators built before this view report less (the fields say so) and can only reset.
+
 ## Golden printers and recipes
 
 A **golden printer** is a switched-off printer kept as a snapshot in a useful state: first-start

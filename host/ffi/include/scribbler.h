@@ -131,6 +131,9 @@ char *nvm_hw_do_json(const char *id, const char *op_json);
  *   "time", "sha256", "size", "version", "reports", "label", "how", "current", "gone"}]}]} |
  * {"op": "use", "chip", "which": a stamp or "factory"} (printer off) -> {"ok", "lines"}. */
 char *nvm_chip_flash_json(const char *id, const char *op_json);
+/* The Chips view: {"op": "status"} -> {"running", "chips": [each chip: identity, program, origin, live state, what
+ * can be done to it, "text"]}; {"op": "reset" | "power-cycle" | "boot", "chip"} -> {"lines"} (scribbler_core::chipsview). */
+char *nvm_chips_json(const char *id, const char *op_json);
 
 /* {"ok":true,"mods":[{"id","name","group","summary","simulated","available":bool,"why_not",
  * "params":[{"key","label","kind":"pin|int|choice",...}],"installed":bool,"values":{}}],

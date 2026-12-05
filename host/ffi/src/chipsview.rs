@@ -1,0 +1,39 @@
+//! The window's Chips view: each controller chip of a printer - what it is, the program it
+//! runs and where that came from, what it is doing - and a hand's actions at its board
+//! (scribbler_core::chipsview, `scribbler chips ID ...`).
+
+use super::{guarded, text};
+use scribbler_core::chipsview;
+use scribbler_core::machine::Machine;
+use serde_json::{json, Value};
+use std::ffi::c_char;
+
+/// {"op": "status"} -> chipsview::status, with "text" (the whole as text, for "Copy all": no
+/// path outside the printer's folder in it) | {"op": "reset" | "power-cycle" | "boot", "chip",
+/// "off_ms" (power-cycle; 1000)} | {"op": "use", "chip", "which" (a stamp, "factory"), "now": true (in place while
+/// the printer runs, where the chip's "can"."use"."now" says so)} -> {"lines": [what was done]}.
+#[no_mangle]
+pub unsafe extern "C" fn nvm_chips_json(id: *const c_char, op: *const c_char) -> *mut c_char {
+    let (id, op) = (text(id), text(op));
+    guarded(move || {
+        let op: Value = serde_json::from_str(&op)?;
+        let m = Machine::open(&id)?;
+        let chip = op["chip"].as_str().unwrap_or("").to_string();
+        match op["op"].as_str().unwrap_or("status") {
+            "status" => {
+                let mut s = chipsview::status(&m);
+                let texts: Vec<Value> = s["chips"].as_array().into_iter().flatten()
+                    .map(|c| json!(chipsview::text(&s, c["name"].as_str()))).collect();
+                for (c, t) in s["chips"].as_array_mut().into_iter().flatten().zip(texts) {
+                    c["text"] = t;
+                }
+                Ok(s)
+            }
+            "reset" => Ok(json!({"lines": [chipsview::reset(&m, &chip)?]})),
+            "power-cycle" => Ok(json!({"lines": [chipsview::power_cycle(&m, &chip, std::time::Duration::from_millis(op["off_ms"].as_u64().unwrap_or(1000)))?]})),
+            "boot" => Ok(json!({"lines": [chipsview::boot_loader(&m, &chip)?]})),
+            "use" => Ok(json!({"lines": [chipsview::use_program(&m, &chip, op["which"].as_str().unwrap_or(""), op["now"] == true)?]})),
+            o => anyhow::bail!("no such chips operation \"{o}\""),
+        }
+    })
+}

@@ -7,7 +7,11 @@ use scribbler_core::machine::Machine;
 
 pub fn run(m: &Machine, args: &[String]) -> Result<()> {
     let json = args.iter().any(|a| a == "--json");
-    let words: Vec<&String> = args.iter().filter(|a| *a != "--json").collect();
+    let words: Vec<&String> = args.iter().filter(|a| *a != "--json" && *a != "--now").collect();
+    // (the chips themselves - status, reset, power-cycle, boot: chipsview.rs; no word: the status)
+    if words.first().is_none_or(|w| crate::chipsview::is(w)) {
+        return crate::chipsview::run(m, &words, json);
+    }
     match words.first().map(|s| s.as_str()).unwrap_or("history") {
         "history" => {
             let all = flashhist::summary(&m.dir);
@@ -38,7 +42,8 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
         }
         "use" => {
             let (Some(chip), Some(which)) = (words.get(1), words.get(2)) else { bail!("chips ID use CHIP STAMP|factory") };
-            println!("{}", flashhist::use_on(m, chip, which)?);
+            // (--now: in place while the printer runs, where the chip can - chipsview.rs)
+            println!("{}", scribbler_core::chipsview::use_program(m, chip, which, args.iter().any(|a| a == "--now"))?);
         }
         "forget" => {
             let (Some(chip), true) = (words.get(1), words.len() > 2) else { bail!("chips ID forget CHIP STAMP...|old") };
@@ -46,7 +51,7 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
             let gone = flashhist::forget_on(m, chip, &which)?;
             println!("forgotten: {}", if gone.is_empty() { "nothing".to_string() } else { gone.join(", ") });
         }
-        w => bail!("chips ID history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old (not \"{w}\")"),
+        w => bail!("chips ID [status [CHIP]] [--json] | reset CHIP | power-cycle CHIP | boot CHIP | history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old (not \"{w}\")"),
     }
     Ok(())
 }
