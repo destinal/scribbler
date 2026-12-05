@@ -11863,3 +11863,23 @@ recommended; it replaces hw-model-design.md). Notes of the job: `~/scribbler-wor
   in-place writer, new printers made on the new file at creation, templates for other models,
   kits, the window. `adopt` compares with printer.json on disk: a printer whose settings changed
   since its last start is refused until started once.
+
+## Interface audit: the small fixes, and the Creator 5's disk changes as settings (2026-12-04)
+
+- **Commits:** d205f4f (GUI fixes), 07897b3 (Add part: heater pins), 0f89f58 (K1C / K1 SE "works",
+  USB adapter message), b4b12ac (Creator 5 disk changes as settings). CLI and GUI only: no emulator
+  change.
+- **Questions that lose something** go through `sure()` in gui/main.cpp: Qt's own box (KDE's native
+  one took the buttons but not the default: Delete, Enter removed a printer - seen), Cancel default,
+  the action's name on the button. Use it for any new one.
+- **Creator 5:** `keep_machine` and `camera_conf` are tweaks of the layer "disk" (tweaks.json), off
+  for a new printer; with one off `flashforge::before_start` only reads and says what it found. A
+  Creator 5 whose machine.json has no `disk_writes` entry was made before: both count as on and are
+  recorded at its next start (`before_start_record` in `start_with`). The adb line of driver.sh
+  follows adb=on. No New-printer checkbox for the two yet (create option and Tweaks tab only).
+- **Seen:** the pictures in the job's work folder (src/uxfix-work/shots); a fresh K1C without
+  skip_setup has an untouched (all-zero) userdata partition after create, with it system_config.json.
+  **Not seen, built only:** the Creator 5 settings on a Creator 5 (unit test only), "Stopping the
+  print" (no print was run), the USB adapter message, the Add part pin check.
+- **Left from the audit's "do first" list:** snapshots as "Start from", running printers first /
+  sorting / duplicate / rename, the banner, removing the Mods tab, the Settings page's Save model.
