@@ -571,6 +571,11 @@ impl Check<'_> {
         let written = format!("{}{}", if r.inverted { "!" } else { "" }, if r.chip == "mcu" { r.pin.clone() } else { format!("{}:{}", r.chip, r.pin) });
         let says = format!("[{section}] {key} {written}");
         let tail = format!("{section}.{key}:{}.{}", self.chip_text(chip), r.pin);
+        // (Creality's [creality_extra_endstop] takes the word None for "no further end switch": the CFS-C line's
+        // stock configuration has three, and the printer starts)
+        if r.pin == "None" && section == "creality_extra_endstop" {
+            return;
+        }
         if !library::chip_has_pin(&family, &r.pin) {
             self.find(Class::NoStart, tail, says, Some(val), format!("a {family} has no pin {}: Klipper will stop with an error at its start", r.pin), None);
             return;

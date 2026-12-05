@@ -13505,3 +13505,23 @@ Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.
 - **Not changed, on purpose:** a `[heater_fan]` other than the hot-end fan that meets a speed signal only by order
   (bare K2 Pro / K3 configurations described without their model): the pairing is the guess there.
 - **Built and tested; the i7 was NOT yet seen running with it when this was committed** - see this job's next section.
+
+## The K1 Max on the CFS-C line has a template (2026-12-05, job netlist8)
+
+- `host/core/parts/printers/creality/k1max-cfsc.json` (made by the job's tools/n8-data-cfsc.py from k1-max.json),
+  the default for a new k1max-cfsc printer. Gate: desc-k1maxcfsc.json byte for byte; config check against the golden
+  printer k1max-cfsc-stock clean.
+- **`"driver"` on a motor part** (mod.rs, where an on-board driver's pins are taken): `{LINE: "board.chip.PIN" | null}`.
+  Used for `[tmc2209 extruder] diag_pin: ^PB12` (no chip named = the mainboard's PB12, the X driver's DIAG: Creality's
+  configuration, likely their mistake; cfg.rs is right to read it so and was not changed) and the one-wire UART.
+- **Two configurations.** The firmware ships printer.cfg (X/Y 40 mm a turn) and printer0.cfg (72) and changes the
+  active one itself (golden: described at 40, 72 in its storage after that run). X's and Y's mm a turn are therefore
+  in the template's `"calibration"` block: read from the configuration at each start. NOT yet looked at on a running
+  printer: which one a start finds, and whether it flips again.
+- **A dry run reads the storage settled, on a copy** (commit ccf89a9): found here - read past the journal, the dry run
+  compared with the older configuration.
+- lint: `[creality_extra_endstop] ... None` is no pin.
+- **k1c-cfsc: no template** - there is no golden printer or configuration of it (asked of the recipes job).
+- **Built and tested; NOT seen on a running printer** (the host was held for another job): `adopt --dry-run`
+  of test-netlist8-k1maxcfsc (from the golden, never started) is byte for byte emulated / simulated / mixed. Queued: a
+  start, G28, a mesh, a print.

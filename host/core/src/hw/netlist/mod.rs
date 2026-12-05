@@ -322,7 +322,7 @@ impl Machine {
 }
 
 const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "calibration", "notes", "note", "draft", "ack"];
-const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled", "via"];
+const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled", "via", "driver"];
 
 /// A part's plain name, for a report or a window: the file's own `"label"` where it gives one, else made from what
 /// the part is and does ("X motor", "Hot end heater", "Bed thermistor", "X end switch"), else its id in words.
@@ -872,6 +872,41 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                             }
                             driver = Some(Driver { id: did.to_string(), is: dis.to_string(), interface: dty["netlist"]["interface"].as_str().unwrap_or("none").to_string(),
                                                    params: dparams, by_firmware, cfg: d["cfg"].as_str().map(str::to_string) });
+                            // The part's own word on a line of its on-board driver ("driver": {"diag": "main.mcu.PB12",
+                            // "uart_tx": null}): where THIS printer's firmware is configured to use the driver's lines
+                            // otherwise than the board file has them - a raw pin of any chip of the machine (board.chip.PIN),
+                            // or null for a line it does not use. The board file stays the board; the difference is the
+                            // printer's (its firmware's configuration), written where it can be seen and changed.
+                            let lines: Vec<String> = dty["netlist"]["signals"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string))
+                                .chain(d["pins"].as_object().into_iter().flatten().map(|(k, _)| k.clone())).chain(["diag".to_string(), "uart_tx".to_string()]).collect();
+                            for (signal, target) in p["driver"].as_object().into_iter().flatten() {
+                                let spath = format!("parts.{id}.driver.{signal}");
+                                if !lines.contains(signal) {
+                                    r.error(&spath, format!("{did} (a {dis}) has no line \"{signal}\""));
+                                    ok = false;
+                                    continue;
+                                }
+                                match target {
+                                    Value::Null => {
+                                        signals.shift_remove(signal);
+                                    }
+                                    Value::String(text) => match r.raw_pin(&spath, text) {
+                                        Some(pin) => {
+                                            signals.insert(signal.clone(), pin);
+                                        }
+                                        None => {
+                                            if !r.issues.last().is_some_and(|i| i.path == spath) {
+                                                r.error(&spath, format!("\"{text}\": a raw pin is written board.chip.PIN"));
+                                            }
+                                            ok = false;
+                                        }
+                                    },
+                                    _ => {
+                                        r.error(&spath, "a raw pin (board.chip.PIN) or null".to_string());
+                                        ok = false;
+                                    }
+                                }
+                            }
                         } else {
                             for (signal, text) in c["signals"].as_object().into_iter().flatten() {
                                 match text.as_str().and_then(|t| r.board_pin(board, t)) {

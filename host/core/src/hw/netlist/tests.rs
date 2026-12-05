@@ -340,8 +340,8 @@ fn the_machine_file_as_written_reads_as_the_template() {
     for (model, id) in [("k1", "creality/k1"), ("k1-se", "creality/k1-se"), ("k1-max", "creality/k1-max")] {
         assert_eq!(adopt::template_for(model).map(|(id, _)| id).as_deref(), Some(id));
     }
-    // (the CFS-C firmware's K1s are other machines to their firmware: no template yet)
-    assert!(adopt::template_for("k1max-cfsc").is_none());
+    // (the CFS-C firmware's K1s are other machines to their firmware: templates of their own)
+    assert_eq!(adopt::template_for("k1max-cfsc").map(|(id, _)| id).as_deref(), Some("creality/k1max-cfsc"));
 }
 
 // ---- phase 2: the file owns each chip's run mode
@@ -1331,4 +1331,36 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     lock["definitions"][format!("printers/{HI}")] = json!({"rev": 2, "definition": lib});
     std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
     assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty() && !m.dir.join(update::RECORD).exists());
+}
+
+/// The K1 Max on the CFS-C firmware line: the K1 Max's boards, configured otherwise by that firmware. Its
+/// extruder's driver is configured with a DIAG line on the MAINBOARD's PB12 (a pin without a chip's name - the X
+/// driver's DIAG): the part's own word on its on-board driver's lines ("driver"), both parts "shared".
+#[test]
+fn the_k1_max_cfs_c_template_gives_cfg_rs_s_description_byte_for_byte() {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-cfsc-fw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["mcu0_120_G32.bin", "noz0_120_G30.bin", "bed0_110_G21.bin"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    let cfg = crate::cfg::parse("[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n", std::path::Path::new("."));
+    let text = template_text("creality/k1max-cfsc", "Creality printer, from cfg/printer.cfg");
+    let out = lowered_with(&text, Some(&cfg), &dir);
+    assert_eq!(serde_json::to_string_pretty(&out.description).unwrap(), data("hw", "desc-k1maxcfsc.json").trim_end());
+    // the extruder's driver: one wire on the tool head's PB11, its DIAG the mainboard's PB12 - the X driver's
+    assert_eq!(out.description["drivers"][3], json!({"tx": "1:PB11", "rx": "1:PB11", "diag": "0:PB12", "version": 33}));
+    assert_eq!(out.description["drivers"][0]["diag"], json!("0:PB12"));
+    // X's and Y's mm a turn are the configuration's at each start: the firmware keeps two configurations (40 and
+    // 72 mm a turn) and changes the active one itself
+    let other = crate::cfg::parse("[stepper_x]\nmicrosteps: 32\nrotation_distance: 72\n[stepper_y]\nmicrosteps: 32\nrotation_distance: 72\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n", std::path::Path::new("."));
+    let d = lowered_with(&text, Some(&other), &dir).description;
+    assert_eq!((d["axes"][0]["steps_per_mm"].as_f64().map(|v| (v * 1000.0).round()), d["axes"][1]["steps_per_mm"].as_f64().map(|v| (v * 1000.0).round())), (Some(88889.0), Some(88889.0)));
+    // without "shared" on both parts the one pin under two parts is an error, as anywhere
+    let alone = errors(&text.replacen("\"shared\": true", "\"shared\": false", 1));
+    assert!(alone.iter().any(|e| e.contains("main.mcu.PB12 is already used by part")), "{alone:?}");
+    // the word on the driver's lines is checked: a line the driver has not, a pin that is none
+    let wrong = errors(&text.replace("\"diag\": \"main.mcu.PB12\"", "\"diagx\": \"main.mcu.PB12\""));
+    assert!(wrong.iter().any(|e| e.contains("has no line \"diagx\"")), "{wrong:?}");
+    let wrong = errors(&text.replace("\"diag\": \"main.mcu.PB12\"", "\"diag\": \"main.PB12\""));
+    assert!(wrong.iter().any(|e| e.contains("a raw pin is written board.chip.PIN")), "{wrong:?}");
 }

@@ -504,3 +504,35 @@ connectors and on-board drivers from Creality's stock configuration. Two things 
 Acknowledged in the template: `[heater_fan hotend_fan]` is written inverted, and cfg.rs
 describes that fan as on with the pin high; the template says what a printer following its
 printer.cfg gets today. Gate: `desc-i7-stock.json` (a stock printer's own printer.json).
+
+### The K1 Max on the CFS-C firmware line (`printers/creality/k1max-cfsc.json`) and a part's word on its driver's lines (`"driver"`)
+
+The CFS-C line (1.1.0.27) is another firmware on the K1 Max's three boards, so its template uses the
+K1 Max's board files and differs in the parts and mechanics: X and Y at 40 mm a turn, X from -9.5,
+`[prtouch_v3]` reading the bed's four HX711s (`load-cell/cs1237` with `"read_as": "hx711"`, on raw
+pins of the bed's chip, numbered the other way round), a nozzle wiper, `[temperature_sensor chassis]`
+on the chamber socket, no fan with a speed signal, the mainboard's fan switched with the hot-end fan.
+It is the default for a new `k1max-cfsc` printer (the owner's decision).
+
+X's and Y's mm a turn are in the template's `"calibration"` block (read from `[stepper_x]` /
+`[stepper_y] rotation_distance` at each start; 40 is the fallback): this firmware ships two
+configurations, printer.cfg at 40 mm a turn and printer0.cfg at 72, and changes the active one
+itself - the golden printer was described at 40 at its last start and has 72 in its storage since.
+The block's name is narrower than its use: it is for any figure the printer's own configuration
+decides and a start must follow.
+
+**`"driver"` on a motor part** is the part's own word on a line of its on-board driver, where this
+printer's firmware is configured to use the driver otherwise than the board file has it:
+`"driver": {"diag": "main.mcu.PB12", "uart_tx": null}` - a raw pin of any chip of the machine
+(`board.chip.PIN`), or `null` for a line it does not use. The board file stays the board. Here:
+`[tmc2209 extruder]` has `uart_pin: nozzle_mcu:PB11` alone (one wire) and `diag_pin: ^PB12` with
+no chip named, which Klipper reads as the **mainboard's** PB12 - the X driver's DIAG line. That
+is Creality's configuration as shipped, likely their mistake; cfg.rs reads it faithfully and the
+template says the same, with `"shared": true` on the extruder and on stepper_x (one pin under two
+parts is an error otherwise). A line the driver has not, or a pin that is none, is an error.
+
+The config check: Creality's `[creality_extra_endstop]` takes the word `None` for "no further end
+switch"; that is not reported as a pin the chip lacks. Against the golden printer k1max-cfsc-stock
+the template is clean (73 pins and figures agree). The K1C on this line (`k1c-cfsc`) has no
+template yet: there is no golden printer or configuration of it to hold one against.
+

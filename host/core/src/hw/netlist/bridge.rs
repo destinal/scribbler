@@ -173,7 +173,10 @@ pub fn calibration_line(said: &[String]) -> Option<String> {
         n if n == said.len() - own => format!("read from the printer's saved calibration ({})", crate::cfg::CALIBRATION_ON_PRINTER),
         n => format!("read from the printer's saved calibration ({}; {n} of them) and its configuration", crate::cfg::CALIBRATION_ON_PRINTER),
     };
-    Some(format!("{} calibration figure{} (tool holders' places, offsets: what a calibration finds) {whence}, as at each start{}",
+    // (a joint's mm a turn, where a firmware keeps several configurations and changes the active one itself: the K1 Max on the CFS-C line)
+    let what = if said.iter().all(|s| s.starts_with("mechanics.joints.")) { "(mm a turn of a motor: the firmware's configuration decides them)" }
+               else { "(tool holders' places, offsets: what a calibration finds)" };
+    Some(format!("{} calibration figure{} {what} {whence}, as at each start{}",
                  said.len() - own, if said.len() - own == 1 { "" } else { "s" },
                  if own > 0 { format!("; {own} the configuration does not have: the hardware file's own figure") } else { String::new() }))
 }
