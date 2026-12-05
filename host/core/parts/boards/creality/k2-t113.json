@@ -14,7 +14,24 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "UART2": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS2",
+      "label": "functional"
+    },
+    "UART3": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS3",
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["host/core/src/boards.json \"t113\" variant \"k2\"", "host/core/src/models.json pad/variant"]
+  "sources": [
+    "host/core/src/boards.json \"t113\" variant \"k2\"",
+    "host/core/src/models.json pad/variant",
+    "Creality's printer.cfg F021 (K2) and F012 (K2 Pro), firmware 1.1.7.1, with their motor_control.cfg, box.cfg and printer_params.cfg: every pin here ([mcu], [mcu nozzle_mcu] serial)"
+  ]
 }

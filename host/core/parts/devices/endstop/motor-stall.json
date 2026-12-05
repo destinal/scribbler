@@ -1,0 +1,24 @@
+{
+  "schema": "device",
+  "id": "endstop/motor-stall",
+  "rev": 1,
+  "name": "A motor's \"stalled\" line as the end switch",
+  "kind": "endstop",
+  "about": "No switch: the axis's motor has a controller of its own (Creality's closed-loop motors) that says \"stalled\" on a line when the carriage meets the frame, and the firmware homes the axis by it (\"at\": the joint and the position where that is).",
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "endstop",
+    "stall_line": true,
+    "params": {
+      "pressed": {
+        "default": "high",
+        "values": ["low", "high"],
+        "about": "the level of the line while the motor is held"
+      }
+    }
+  },
+  "sources": [
+    "[motor_control] motor_x_stall / motor_y_stall being [stepper_x] / [stepper_y] endstop_pin (K2, K2 Pro), as cfg.rs reads them"
+  ]
+}

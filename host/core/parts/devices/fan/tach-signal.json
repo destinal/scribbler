@@ -1,0 +1,15 @@
+{
+  "schema": "device",
+  "id": "fan/tach-signal",
+  "rev": 1,
+  "name": "A fan's speed signal alone",
+  "kind": "fan",
+  "about": "A speed signal the firmware checks ([fan_feedback]) of a fan that no pin of a chip switches - or whose switching pin is not known. The simulator gives the signal as of a fan that runs.",
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["tach"],
+    "rule": "fan",
+    "params": {}
+  },
+  "sources": ["cfg.rs's fan signals: a [fan_feedback] pin with no fan found for it (the K2's fan0_pin PC6)"]
+}

@@ -14,5 +14,25 @@
     }
   },
   "drive": "closed-loop",
-  "sources": ["qemu/hw/arm/t113_rs485.c", "tools/rs485-boards.py", "host/core/src/boards.json (data_options, behind)"]
+  "sources": ["qemu/hw/arm/t113_rs485.c", "tools/rs485-boards.py", "host/core/src/boards.json (data_options, behind)"],
+  "netlist": {
+    "plugs": "coils",
+    "rule": "motor",
+    "params": {
+      "steps_per_rev": {
+        "default": 200,
+        "unit": "steps",
+        "about": "full steps a turn"
+      },
+      "sense": {
+        "default": 1,
+        "values": [1, -1],
+        "about": "-1: the motor turns its joint the negative way with the direction line high (the wiring; printer.cfg's \"!\" on dir_pin is the firmware's matching belief)"
+      },
+      "behind": {
+        "default": null,
+        "about": "the file of its controller's parameters (rs485-*.txt), where the controller hangs on a line behind the chip that steps the motor (the K2's extruder, behind the tool head's chip) and not on the printer computer's own RS-485 line: that chip's emulator then answers for it"
+      }
+    }
+  }
 }

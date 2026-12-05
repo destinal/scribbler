@@ -185,6 +185,10 @@ pub struct Chip {
     pub firmware_file: Option<String>,
     /// the wiring of the board around it that the chip's emulator knows by name (the description's "board": "creator5")
     pub wiring: Option<String>,
+    /// the chip of the machine whose firmware runs in this one where the package has none of its own (the board's
+    /// "stand_in": {"of": "nozzle", "cfg_name": "bed_mcu"} - the Hi's chip under the bed), and what the
+    /// configuration calls this chip
+    pub stand_in: Option<(String, String)>,
     /// the host's device its line ends on ("/dev/ttyS1"), from the nets
     pub serial: Option<String>,
     /// how it runs: "emulated" (its firmware in an emulated processor; also when the file says
@@ -297,7 +301,7 @@ impl Machine {
 }
 
 const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "notes", "note", "draft", "ack"];
-const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled"];
+const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled", "via"];
 
 /// A part's plain name, for a report or a window: the file's own `"label"` where it gives one, else made from what
 /// the part is and does ("X motor", "Hot end heater", "Bed thermistor", "X end switch"), else its id in words.
@@ -559,7 +563,8 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             r.used("chips", family);
             r.chips.push(Chip { board: id.clone(), id: cid.to_string(), family: family.to_string(),
                                 firmware: c["firmware"]["stock"].as_str().map(str::to_string),
-                                firmware_file: c["firmware"]["file"].as_str().map(str::to_string), wiring: c["wiring"].as_str().map(str::to_string), serial: None,
+                                firmware_file: c["firmware"]["file"].as_str().map(str::to_string), wiring: c["wiring"].as_str().map(str::to_string),
+                                stand_in: c["stand_in"]["of"].as_str().map(|of| (of.to_string(), c["stand_in"]["cfg_name"].as_str().unwrap_or(cid).to_string())), serial: None,
                                 run: crate::simchips::EMULATED.to_string(), unproven: false });
         }
         for (cid, c) in b["chips"].as_object().into_iter().flatten() {

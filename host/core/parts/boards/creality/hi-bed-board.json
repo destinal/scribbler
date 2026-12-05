@@ -6,7 +6,14 @@
   "chips": [
     {
       "id": "bed",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "bed0_"
+      },
+      "stand_in": {
+        "of": "nozzle",
+        "cfg_name": "bed_mcu"
+      }
     }
   ],
   "fits": [
@@ -19,7 +26,24 @@
       "chip": "bed"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "bed.PA4",
+        "clk": "bed.PA5",
+        "mosi": "bed.PA7",
+        "miso": "bed.PA6"
+      },
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA4": {
       "uses": ["accels[1].cs (hi, ender3-v4)"]
@@ -39,6 +63,7 @@
   "sources": [
     "pins and what is on them: Creality's printer.cfg F009_CR4NU200360C20",
     "pins and what is on them: Creality's printer.cfg F018_CR4NU200360C20, Hi firmware 1.1.0.79",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here; models.json's \"stand_in\": Creality ships no firmware for this chip, the tool head's runs in it"
   ]
 }

@@ -470,6 +470,8 @@ struct Check<'a> {
     unmodelled: HashMap<(usize, String), String>,
     /// the ends of the plain lines between chips (`Machine::wires`): a pin -> the line's other end
     lines: HashMap<(usize, String), (usize, String)>,
+    /// parts read at the far end of a line ("via"): the part -> that pin
+    via: HashMap<usize, (usize, String)>,
     /// pins some section mentions
     mentioned: HashSet<(usize, String)>,
     /// the configuration's own names for pins ([board_pins NAME] aliases: Z_STEP=PJ8): (Klipper's chip name, alias) -> the pin
@@ -808,7 +810,7 @@ fn is_host(cfg: &Cfg, section: &str) -> bool {
 
 /// The check: a machine (with the parts its file keeps disabled, `ghosts`) against a configuration.
 pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &Cfg, source: &str) -> Report {
-    let mut c = Check { m, doc, defs, cfg, ghosts, mcus: IndexMap::new(), on: HashMap::new(), ghost_on: HashMap::new(), unmodelled: HashMap::new(), lines: HashMap::new(), mentioned: HashSet::new(), aliases: HashMap::new(),
+    let mut c = Check { m, doc, defs, cfg, ghosts, mcus: IndexMap::new(), on: HashMap::new(), ghost_on: HashMap::new(), unmodelled: HashMap::new(), lines: HashMap::new(), mentioned: HashSet::new(), aliases: HashMap::new(), via: HashMap::new(),
                         out: Report { source: source.to_string(), files: cfg.files.clone(), ..Report::default() } };
     for (i, p) in m.parts.iter().enumerate() {
         for (signal, pin) in &p.signals {
@@ -818,6 +820,16 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
     for w in &m.wires {
         c.lines.insert((w.a.chip, w.a.pin.clone()), (w.b.chip, w.b.pin.clone()));
         c.lines.insert((w.b.chip, w.b.pin.clone()), (w.a.chip, w.a.pin.clone()));
+        // a part its chip copies onto a line ("via": that end of the line - the Hi's X switch on the tool head): the
+        // firmware reads it at the line's other end
+        for (i, p) in m.parts.iter().enumerate() {
+            for (near, far) in [(0, &w.b), (1, &w.a)] {
+                if p.raw["via"] == json!(w.ends[near]) {
+                    c.on.entry((far.chip, far.pin.clone())).or_default().push((i, "signal".to_string()));
+                    c.via.insert(i, (far.chip, far.pin.clone()));
+                }
+            }
+        }
     }
     for (i, p) in ghosts.iter().enumerate() {
         for (signal, pin) in p.signals.iter().filter(|(s, _)| *s != "en") {
@@ -903,11 +915,14 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         let owner = if spec.is_some_and(|s| s["of"] == "rest") { rest } else { section.as_str() };
         let mut untabled = Vec::new();
         for (key, val) in &sec.keys {
-            if !(key.ends_with("pin") || key.ends_with("pins")) || key.starts_with("variable_") {
+            // (a key that does not end in "pin" is one where the table says it holds a pin: [motor_control] motor_x_stall)
+            let key_spec = spec.map(|s| &s["keys"][key]).filter(|k| k.is_object());
+            if !(key.ends_with("pin") || key.ends_with("pins") || key_spec.is_some()) || key.starts_with("variable_") {
                 continue;
             }
-            let key_spec = spec.map(|s| &s["keys"][key]).filter(|k| k.is_object());
-            for mut r in pin_refs(&val.text) {
+            for (n, mut r) in pin_refs(&val.text).into_iter().enumerate() {
+                // (a key with several pins, each another signal - "each": [prtouch_v3] pres_cs0_pin: clock, data)
+                let key_spec = key_spec.map(|k| if k["each"].is_array() { &k["each"][n] } else { k }).filter(|k| k.is_object());
                 if let Some(pin) = c.aliases.get(&(r.chip.clone(), r.pin.clone())) {
                     r.pin = pin.clone();
                 }
@@ -926,7 +941,10 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
     }
 
     // ---- parts no section mentions
-    for p in &m.parts {
+    for (i, p) in m.parts.iter().enumerate() {
+        if c.via.get(&i).is_some_and(|far| c.mentioned.contains(far)) {
+            continue;
+        }
         let pins: Vec<&super::Pin> = p.signals.iter().filter(|(s, _)| *s != "en").map(|(_, pin)| pin).collect();
         // (a part another finding is about already - moved, say - is not reported a second time)
         // (nor one whose own section is there and is of a kind that names no pin - the table's "pins_in_code": the firmware has that pin in its code - the

@@ -1,0 +1,22 @@
+{
+  "schema": "device",
+  "id": "thermistor/ntc-100k-mgb18",
+  "rev": 1,
+  "name": "NTC 100K MGB18-104F39050L32",
+  "kind": "thermistor",
+  "about": "A 100 kilohm NTC with the curve Klipper calls \"NTC 100K MGB18-104F39050L32\": three (degrees C, ohms) points of that curve, read against the connector's pull-up.",
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "thermistor",
+    "params": {},
+    "points": [
+      [25, 100000],
+      [100, 6304.359],
+      [200, 618.184]
+    ]
+  },
+  "sources": [
+    "Klipper's thermistor table of that name (beta 3950 from 25 C / 100 k), as cfg.rs's thermistor_points gives it"
+  ]
+}

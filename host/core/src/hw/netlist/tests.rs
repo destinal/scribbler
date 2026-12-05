@@ -974,3 +974,109 @@ fn the_creator_5_s_parts_drive_the_description() {
     let (m, _) = read_text(&t, &Defs::library()).unwrap();
     assert!(bridge::lower(&m, &Defs::library(), None, None).err().is_some_and(|r| r[0].starts_with("mechanics.changer.model: \"magnets\"")));
 }
+
+// ---- the T113 family: the Hi
+
+const HI: &str = "creality/hi";
+
+/// A folder as a Hi's fw/: the mainboard's and the tool head's firmware, none for the chip under the bed.
+fn hi_fw(more: &[&str]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-hi-fw-{}-{}", more.len(), std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["mcu0_110_G32-mcu0_020_000.bin", "noz0_110_G30-noz0_019_000.bin"].iter().chain(more) {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    dir
+}
+
+/// The stock Hi's configuration as far as the bridge reads one: Z's microsteps.
+fn hi_cfg() -> crate::cfg::Config {
+    crate::cfg::parse("[stepper_z]\nmicrosteps: 32\n[stepper_z1]\nmicrosteps: 32\n", std::path::Path::new("."))
+}
+
+#[test]
+fn the_hi_template_gives_cfg_rs_s_description_and_guesses() {
+    let out = lowered_with(&template_text(HI, "Creality printer, from cfg/printer.cfg"), Some(&hi_cfg()), &hi_fw(&[]));
+    assert!(serde_json::to_string_pretty(&out.description).unwrap() == data("hw", "desc-hicfs.json").trim_end(), "the Hi's description differs from desc-hicfs.json");
+    // what a stock Hi's printer.json says is guessed, in cfg.rs's order
+    assert_eq!(out.guesses, ["chip \"bed_mcu\" has no firmware in the package: the firmware of \"nozzle_mcu\" runs in its place", "heaters: 60 W hotend, 300 W bed",
+                             "how stiff the nozzle's pressure sensor is: 450000 per mm", "where the filament cutter's lever stands: X 283.85 mm", "where the Z limit switches trip: 300 mm",
+                             "speed signal 1:PA9 belongs to the fan switched by 1:PB7", "speed signal 1:PA10 belongs to the fan switched by 1:PA11", "speed signal 1:PB9 belongs to the fan switched by 1:PA11",
+                             "accelerometer [lis2dw x] rides on the tool head: it feels the travel in X only", "accelerometer [lis2dw y] rides on the bed: it feels the travel in Y only"]);
+    assert_eq!(adopt::template_for("hi").map(|(id, _)| id).as_deref(), Some(HI));
+    // not carried: the second Z motor (its driver answers; one motor moves the joint), the mainboard's fan (no speed signal)
+    assert_eq!(out.report.len(), 2, "{:?}", out.report);
+}
+
+#[test]
+fn the_hi_s_parts_drive_the_description() {
+    let text = template_text(HI, "Hi");
+    let d = |t: &str| lowered_with(t, Some(&hi_cfg()), &hi_fw(&[])).description;
+    let stock = d(&text);
+    // the X switch is on the tool head and read at the mainboard's end of the line the head copies it onto
+    assert_eq!((&stock["axes"][0]["stop"], &stock["wire"]), (&json!("0:PC7"), &json!({"0": "0:PC7", "1": "1:PA15"})));
+    // ... plugged without "via" it is read where it is; a "via" that is no line's end is refused
+    assert_eq!(d(&text.replace("\"via\": \"head.SWAP\"", "\"note\": \"read directly\""))["axes"][0]["stop"], json!("1:PB0"));
+    let (m, _) = read_text(&text.replace("\"via\": \"head.SWAP\"", "\"via\": \"head.TH0\""), &Defs::library()).unwrap();
+    assert!(bridge::lower(&m, &Defs::library(), None, None).err().is_some_and(|r| r[0].starts_with("parts.x_stop.via: \"head.TH0\"")));
+    // the chip under the bed with a firmware of its own in the package is no stand-in
+    let with_own = lowered_with(&text, Some(&hi_cfg()), &hi_fw(&["bed0_110_G30-bed0_001_000.bin"]));
+    assert_eq!((with_own.description["mcus"][2].get("stand_in"), &with_own.description["mcus"][2]["firmware"], with_own.guesses.len()), (None, &json!("bed0_110_G30-bed0_001_000.bin"), 9));
+    // the cutter's lever moved
+    assert_eq!(d(&text.replace("\"at\": 283.85", "\"at\": 280"))["cutter"], json!({"stalled": "0:PA8", "at": 280.0}));
+    // one Z barrier disabled: the other is the first
+    let t = text.replace("\"z_limit\": {", "\"z_limit\": {\"enabled\": false, ");
+    assert_eq!(d(&t)["z_limits"], json!({"0": "0:PB14", "at": 300.0, "high": true}));
+    // the nozzle's sensor read as an HX711; the second model fan's signal gone
+    let t = text.replace("\"cfg\": \"prtouch_v3\"", "\"cfg\": \"prtouch_v3\", \"set\": {\"read_as\": \"hx711\"}").replace("\"model_fan2\": {", "\"model_fan2\": {\"enabled\": false, ");
+    assert_eq!((&d(&t)["gauges"][0]["cs1237"], d(&t)["fans"].as_array().unwrap().len()), (&json!(false), 2));
+}
+
+// ---- the T113 family: the K2 and the K2 Pro
+
+/// A folder as a K2's fw/.
+fn k2_fw() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-k2-fw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["mcu0_120_G32-mcu0_001_000.bin", "noz0_130_G30-noz0_021_000.bin"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    dir
+}
+
+#[test]
+fn the_k2_templates_give_cfg_rs_s_printer_json_byte_for_byte() {
+    // each fixture: a stock printer's whole printer.json (firmware 1.1.7.1; without what a start adds, the heating's
+    // speed - and without the text of the extruder's controller behind the tool head's chip, checked here)
+    for (id, model, fixture) in [("creality/k2", "k2", "desc-k2-stock.json"), ("creality/k2-pro", "k2-pro", "desc-k2pro-stock.json")] {
+        let mut out = lowered_with(&template_text(id, "Creality printer, from cfg-now/printer.cfg"), None, &k2_fw());
+        let behind = out.description["mcus"][1].as_object_mut().unwrap().remove("behind");
+        assert_eq!(behind.as_ref().and_then(Value::as_str), crate::board::data_file("rs485-k2-extruder.txt"));
+        assert!(printer_json(&out, false) == data("hw", fixture).trim_end(), "the {model}'s printer.json differs from {fixture}");
+        assert_eq!(adopt::template_for(model).map(|(id, _)| id).as_deref(), Some(id));
+    }
+}
+
+#[test]
+fn the_k2_s_parts_drive_the_description() {
+    let d = |t: &str| lowered_with(t, None, &k2_fw()).description;
+    let (k2, pro) = (template_text("creality/k2", "K2"), template_text("creality/k2-pro", "K2 Pro"));
+    // X is homed by its motor's "stalled" line, which also finds the cutter's lever at the other end
+    let stock = d(&k2);
+    assert_eq!((&stock["axes"][0]["stop"], &stock["cutter"]), (&json!("0:PB11"), &json!({"stalled": "0:PB11", "at": -9.4, "below": true, "end": 262.0})));
+    // a speed signal with no fan's pin known; without the part the other two stay
+    assert_eq!(stock["fans"][0], json!({"drive0": null, "drive1": null, "tach": "0:PC6", "drive_low": false}));
+    assert_eq!(d(&k2.replace("\"fan_speed0\": {", "\"fan_speed0\": {\"enabled\": false, "))["fans"].as_array().unwrap().len(), 2);
+    // the wiper's strip moved and made softer
+    let t = k2.replace("\"y\": 291.5", "\"y\": 290").replace("\"counts\": 30000", "\"counts\": 20000");
+    assert_eq!(d(&t)["wiper"], json!({"x0": 141.0, "x1": 159.0, "y": 290.0, "reach": 4.0, "counts": 20000.0}));
+    // the K2's chamber fans are fans like any other (no chamber heater); the K2 Pro's move the chamber's air out
+    assert_eq!((stock.get("chamber_fans"), stock.get("heaters")), (None, None));
+    let p = d(&pro);
+    assert_eq!(p["chamber_fans"], json!([{"name": "chamber_fan", "pin": "0:PB1", "low": false}, {"name": "chamber_fan", "pin": "0:PB3", "low": false}]));
+    // the K2 Pro's chamber thermistor is read twice: as its chamber heater's (with that type's curve) and as the chamber's
+    assert_eq!((&p["chamber"], &p["heaters"][0]["adc_channel"], &p["heaters"][0]["sensor"]["points"][1]), (&json!({"mcu": 0, "channel": 15}), &json!(15), &json!([100.0, 6304.359])));
+    // ... without the heater: a thermistor in the chamber, and fans like any other
+    let t = pro.replace("\"chamber_heater\": {", "\"chamber_heater\": {\"enabled\": false, ").replace("\"chamber_heater_temp\": {", "\"chamber_heater_temp\": {\"enabled\": false, ");
+    assert_eq!((d(&t).get("chamber_fans"), d(&t).get("heaters"), &d(&t)["chamber"]), (None, None, &json!({"mcu": 0, "channel": 15})));
+}

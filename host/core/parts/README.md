@@ -380,3 +380,40 @@ The check's table gained `[board_pins]` aliases (a pin written by the configurat
 `heater_generic`, `probe`, `gcode_button`, `hd_home`, `lis2dw`, `heater_fan_throttled`; a part
 whose own section names no pin (the firmware has the pin in its code) is not reported as unused.
 Gates: `desc-c5pro.json`, `desc-c5.json`.
+
+### The T113 family, first part: the Hi, the K2 and the K2 Pro (`printers/creality/hi.json`, `k2.json`, `k2-pro.json`)
+
+Their board files (`hi-t113`, `hi-mainboard`, `hi-toolhead`, `hi-bed-board`; `k2-t113`,
+`k2-pro-t113`, `k2-mainboard`, `k2-toolhead`) gained connectors, on-board drivers and what is
+known but not modelled, from Creality's stock configurations. What these machines needed:
+
+- **A chip with no firmware of its own** (the Hi's chip under the bed): the board's chip says
+  `"stand_in": {"of": "nozzle", "cfg_name": "bed_mcu"}`; where the package has no file for it,
+  that chip's firmware runs in it (`"stand_in"`, `"cfg_name"` and the guess, as cfg.rs).
+- **Motors with a controller of their own** are `motor/closed-loop` on a `driver/standalone`
+  socket (steps and a direction; no driver chip of the board's). One whose controller hangs
+  behind the chip that steps it (the K2's extruder) names its parameter file (`"behind"`), which
+  becomes that chip's `"behind"`. The controllers on the printer computer's own RS-485 line and
+  the filament boxes are not parts yet (phase 7).
+- **A motor's "stalled" line as the end switch** (`endstop/motor-stall`, the K2's X and Y) and
+  **the filament cutter's lever** found by such a line (`filament/cutter-lever`: `at`, and with
+  the lever at the low end `below`, `end`) - on the K2 both on the same connector (`"shared"`).
+- **A switch read through a line** (`"via": "head.SWAP"` on the part): the Hi's X switch is on
+  the tool head, whose chip copies it onto the trace to the mainboard while X is homed
+  (`[io_remap]`); the firmware, and today's runtime, read it at the trace's other end.
+- **A CS1237 gauge** (`load-cell/cs1237`, `[prtouch_v3]`; `read_as` "hx711" where the firmware
+  reads it so), **Z limit barriers** (`sensor/z-limit`, `[z_align]`), **a speed signal with no
+  fan's pin known** (`fan/tach-signal`), **the nozzle wiper** (`mechanics.wiper`), **chamber
+  fans** (a `[temperature_fan]` fan mounted in the chamber, on a machine with a chamber heater),
+  **an LIS2DW12 on a software bus** (`accel/lis2dw-soft`).
+- The K2 Pro's one chamber thermistor is two parts on one socket (`"shared"`), because the
+  configuration reads it twice with two curves: `chamber_temp` (the chamber's) and
+  `chamber_heater_temp` (the chamber heater's, `thermistor/ntc-100k-mgb18`).
+
+Acknowledged in the templates (`"ack"`, each with its reason in `"sources"`): the Hi's three
+`[filament_switch_sensor filament_sensor_3..5]` on pins that are other things; the K2s' own
+thermistor tables for the hot end and the bed (today's runtime uses its built-in curve); the K2
+Pro's `[fan_feedback] fan0_pin` with two pins. The check's table gained `prtouch_v3`,
+`motor_control`, `z_align`, keys that hold several pins (`"each"`) and keys the table names
+although they do not end in "pin"; `io_remap` is not checked. Gates: `desc-hicfs.json`,
+`desc-k2-stock.json`, `desc-k2pro-stock.json` (stock printers' own printer.json).

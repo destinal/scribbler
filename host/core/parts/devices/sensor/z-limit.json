@@ -1,0 +1,23 @@
+{
+  "schema": "device",
+  "id": "sensor/z-limit",
+  "rev": 1,
+  "name": "Z limit barrier",
+  "kind": "sensor",
+  "about": "A light barrier at the far end of Z, one for each Z motor, by which Creality's [z_align] levels the gantry. \"at\": where on the joint it switches.",
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "z-limit",
+    "params": {
+      "blocked": {
+        "default": "high",
+        "values": ["high", "low"],
+        "about": "the level of its line while the gantry stands in it"
+      }
+    }
+  },
+  "sources": [
+    "[z_align] endstop_pin_z, endstop_pin_z1, zes_untrig, as cfg.rs reads them; where they switch (10 mm before the end of Z) is cfg.rs's guess"
+  ]
+}

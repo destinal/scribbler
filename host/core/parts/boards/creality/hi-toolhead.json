@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "nozzle",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
     }
   ],
   "fits": [
@@ -19,7 +22,106 @@
       "chip": "nozzle"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PB0"
+      },
+      "pull": "up",
+      "note": "the chip's firmware copies this input onto SWAP while X is homed ([io_remap] src_pin, remap_pin): a switch here is read by the mainboard, at the line's other end (\"via\")",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "cs1237",
+      "signals": {
+        "clock": "nozzle.PB13",
+        "data": "nozzle.PB14"
+      },
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PB15"
+      },
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PB7",
+        "tach": "nozzle.PA9"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA11",
+        "tach": "nozzle.PA10"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    },
+    "FAN_MODEL2": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA11",
+        "tach": "nozzle.PB9"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "a second speed signal for the same switched output ([fan_feedback] fan2_pin); which fan gives it is not known",
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA0": {
       "uses": ["hotend thermistor/analogue in (hi, ender3-v4)"]
@@ -110,6 +212,24 @@
   "sources": [
     "pins and what is on them: Creality's printer.cfg F009_CR4NU200360C20",
     "pins and what is on them: Creality's printer.cfg F018_CR4NU200360C20, Hi firmware 1.1.0.79",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here (connectors, the driver and the unmodelled pins are the Hi's; the Ender-3 V4's use of this board is not written here yet)"
+  ],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2",
+        "uart": "nozzle.PB11",
+        "uart_tx": "nozzle.PB10"
+      }
+    }
+  },
+  "unmodelled": {
+    "nozzle.PB1": "the switch at the filament cutter ([box] switch_pin): simulated with the filament box, not a part yet",
+    "nozzle.PB6": "[output_pin fanp0]: what it switches is not known",
+    "nozzle.PB12": "the tool head's light ([output_pin LED])"
+  }
 }

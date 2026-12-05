@@ -10,5 +10,32 @@
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/cfg.rs [motor_control] cutter"]
+  "sources": ["host/core/src/cfg.rs [motor_control] cutter"],
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["stalled"],
+    "rule": "cutter",
+    "params": {
+      "at": {
+        "default": null,
+        "unit": "mm",
+        "about": "where on X the lever stands - a guess where the configuration has no figure"
+      },
+      "below": {
+        "default": null,
+        "values": [null, true, false],
+        "about": "true: the lever is at the low end of X (the K2); not said where the firmware's search does not need it (the Hi)"
+      },
+      "end": {
+        "default": null,
+        "unit": "mm",
+        "about": "where the same line finds the frame at the other end of X, where the firmware homes X by it"
+      },
+      "said_by": {
+        "default": "motor",
+        "values": ["motor", "driver"],
+        "about": "who says \"stalled\": the motor's own controller, or the X driver's DIAG output"
+      }
+    }
+  }
 }

@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "mcu",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "mcu0_"
+      }
     }
   ],
   "fits": [
@@ -19,7 +22,134 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "X_STALL": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB11",
+        "stalled": "mcu.PB11"
+      },
+      "note": "the X motor's controller says \"stalled\" here ([motor_control] motor_x_stall): the firmware homes X by it ([stepper_x] endstop_pin) and finds the filament cutter's lever by it",
+      "label": "functional"
+    },
+    "Y_STALL": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB12"
+      },
+      "note": "the Y motor's \"stalled\" line ([motor_control] motor_y_stall; [stepper_y] endstop_pin)",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PC7"
+      },
+      "note": "the trace to the tool head that the probe tests ([prtouch_v3] step_swap_pin)",
+      "label": "functional"
+    },
+    "Z_LIMIT0": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA15"
+      },
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH_CHAMBER": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC5"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "HEATER_CHAMBER": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC12"
+      },
+      "volts": 24,
+      "note": "the K2 Pro's chamber heater ([heater_generic chamber_heater]); free on the K2",
+      "label": "functional"
+    },
+    "FAN_SPEED0": {
+      "type": "gpio",
+      "signals": {
+        "tach": "mcu.PC6"
+      },
+      "note": "a fan's speed signal ([fan_feedback] fan0_pin); which fan gives it is not known",
+      "label": "functional"
+    },
+    "FAN_CHAMBER0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB1"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_CHAMBER1": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB3"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_AUX": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB4"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA0"
+      },
+      "volts": 24,
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA15": {
       "uses": ["z_limits.0 (k2, k2-pro)"]
@@ -88,6 +218,51 @@
   "sources": [
     "pins and what is on them: Creality's printer.cfg F012_CR0CN200400C10",
     "pins and what is on them: Creality's printer.cfg F021_CR0CN200400C10",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F021 (K2) and F012 (K2 Pro), firmware 1.1.7.1, with their motor_control.cfg, box.cfg and printer_params.cfg: every pin here"
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/standalone",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB7",
+        "en": "mcu.PA9"
+      },
+      "set": {
+        "microsteps": 16
+      },
+      "note": "not a driver on this board: the motor (motor/closed-loop) has a controller of its own on the RS-485 line and takes steps and a direction from here; its microsteps are the stock configuration's"
+    },
+    "drv_y": {
+      "is": "driver/standalone",
+      "pins": {
+        "step": "mcu.PB10",
+        "dir": "mcu.PB9",
+        "en": "mcu.PA8"
+      },
+      "set": {
+        "microsteps": 16
+      },
+      "note": "not a driver on this board: the motor (motor/closed-loop) has a controller of its own on the RS-485 line and takes steps and a direction from here; its microsteps are the stock configuration's"
+    },
+    "drv_z": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PB6",
+        "dir": "mcu.PB5",
+        "en": "mcu.PA10",
+        "uart": "mcu.PC1"
+      }
+    }
+  },
+  "unmodelled": {
+    "mcu.PA5": "[filament_rack] not_pin",
+    "mcu.PC9": "[output_pin power]: what it switches is not known",
+    "mcu.PB2": "[output_pin ptc_power]; the K2 Pro's [heater_fan chamber_fan] enable_pin",
+    "mcu.PB0": "the case light ([multi_pin LED_pin])",
+    "mcu.PA12": "the case light ([multi_pin LED_pin])",
+    "mcu.PB14": "the K2 Pro's [heater_fan chamber_fan] pin",
+    "mcu.PC2": "the K2 Pro's second [fan_feedback] fan0_pin"
+  }
 }

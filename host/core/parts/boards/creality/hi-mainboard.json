@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "mcu",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "mcu0_"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,97 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "Z1_MOTOR": {
+      "type": "coils",
+      "from": "drv_z1.motor",
+      "label": "functional"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB13"
+      },
+      "pull": "up",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PC7"
+      },
+      "note": "the trace to the tool head that the probe tests ([prtouch_v3] step_swap_pin) and over which the tool head's chip sends the X switch while X is homed ([io_remap]; [stepper_x] endstop_pin)",
+      "label": "functional"
+    },
+    "X_STALL": {
+      "type": "gpio",
+      "signals": {
+        "stalled": "mcu.PA8"
+      },
+      "note": "the X motor's controller says \"stalled\" here ([motor_control] motor_x_stall)",
+      "label": "functional"
+    },
+    "Z_LIMIT0": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB15"
+      },
+      "label": "functional"
+    },
+    "Z_LIMIT1": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB14"
+      },
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA0"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA4": {
       "uses": ["drivers[2].tx", "drivers[2].rx"]
@@ -88,6 +181,55 @@
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F018_CR4NU200360C20, Hi firmware 1.1.0.79",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here"
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/standalone",
+      "pins": {
+        "step": "mcu.PB10",
+        "dir": "mcu.PB9",
+        "en": "mcu.PA11"
+      },
+      "set": {
+        "microsteps": 16
+      },
+      "note": "not a driver on this board: the X motor (motor/closed-loop) has a controller of its own on the RS-485 line and takes steps and a direction from here; its microsteps are the stock configuration's [stepper_x]"
+    },
+    "drv_y": {
+      "is": "driver/standalone",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB7",
+        "en": "mcu.PA11"
+      },
+      "set": {
+        "microsteps": 16
+      },
+      "note": "as drv_x: the Y motor's own controller"
+    },
+    "drv_z": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PB4",
+        "dir": "mcu.PA5",
+        "en": "mcu.PA11",
+        "uart": "mcu.PC2"
+      }
+    },
+    "drv_z1": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PB6",
+        "dir": "mcu.PB5",
+        "en": "mcu.PA11",
+        "uart": "mcu.PA4"
+      }
+    }
+  },
+  "unmodelled": {
+    "mcu.PA6": "the Y motor's \"stalled\" line ([motor_control] motor_y_stall)",
+    "mcu.PB12": "[filament_switch_sensor filament_sensor_2] switch_pin: what is on it is not known"
+  }
 }

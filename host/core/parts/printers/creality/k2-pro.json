@@ -1,0 +1,341 @@
+{
+  "schema": "printer",
+  "id": "creality/k2-pro",
+  "rev": 1,
+  "name": "K2 Pro",
+  "about": "The stock K2 Pro as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
+  "fits": [
+    {
+      "model": "k2-pro"
+    }
+  ],
+  "sources": [
+    "Creality's printer.cfg F012, firmware 1.1.7.1, with its motor_control.cfg and box.cfg: pins, travel, rotation distances, the end switches' positions, the wiper's strip ([box] clean_pos_*)",
+    "bed size 300 x 300: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
+    "where the cutter's lever stands (the middle of [box] check_cut_pos_x_min..max, less [motor_control] cut_pos_offset, less the 1.5 mm the homing shifts the head), where the Z barrier switches (10 mm before the end of Z), how hard the wiper pushes (twice the firmware's threshold): cfg.rs's guesses",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "acknowledged (\"ack\"): the stock configuration reads the hot end's and the bed's thermistors through tables of its own ([thermistor my_thermistor], [thermistor custom_bed_thermistor]); today's runtime simulates both with its built-in curve, as it does for a printer that follows its printer.cfg; [fan_feedback] fan0_pin names two pins (PC6, PC2), which today's runtime does not take for a speed signal",
+    "gate: the bridge's output equals what cfg.rs makes of the stock configuration (the tests' description of a stock printer)"
+  ],
+  "machine": {
+    "format": 3,
+    "title": "K2 Pro",
+    "boards": {
+      "host": {
+        "is": "creality/k2-pro-t113"
+      },
+      "main": {
+        "is": "creality/k2-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "head": {
+        "is": "creality/k2-toolhead",
+        "chips": {
+          "nozzle": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART2", "main.HOST"]
+      },
+      {
+        "join": ["host.UART3", "head.HOST"]
+      },
+      {
+        "join": ["main.SWAP", "head.SWAP"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/closed-loop",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_y": {
+        "is": "motor/closed-loop",
+        "on": "main.Y_MOTOR",
+        "drives": "y"
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z",
+        "set": {
+          "sense": -1
+        }
+      },
+      "extruder": {
+        "is": "motor/closed-loop",
+        "on": "head.E_MOTOR",
+        "drives": "e",
+        "set": {
+          "sense": -1,
+          "behind": "rs485-k2-extruder.txt"
+        }
+      },
+      "x_stop": {
+        "is": "endstop/motor-stall",
+        "on": "main.X_STALL",
+        "at": {
+          "joint": "x",
+          "pos": 302
+        },
+        "cfg": "stepper_x",
+        "shared": true
+      },
+      "cutter": {
+        "is": "filament/cutter-lever",
+        "on": "main.X_STALL",
+        "cfg": "motor_control",
+        "set": {
+          "at": -10.15,
+          "below": true,
+          "end": 302
+        },
+        "marks": {
+          "at": "guessed"
+        },
+        "shared": true
+      },
+      "y_stop": {
+        "is": "endstop/motor-stall",
+        "on": "main.Y_STALL",
+        "at": {
+          "joint": "y",
+          "pos": -6.5
+        },
+        "cfg": "stepper_y"
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "head.HEATER0",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "head.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "chamber_heater": {
+        "is": "heater/generic",
+        "on": "main.HEATER_CHAMBER",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "heater_generic chamber_heater",
+        "set": {
+          "role": "chamber"
+        }
+      },
+      "chamber_heater_temp": {
+        "is": "thermistor/ntc-100k-mgb18",
+        "on": "main.TH_CHAMBER",
+        "senses": "chamber_heater",
+        "cfg": "heater_generic chamber_heater",
+        "shared": true,
+        "note": "the chamber's one thermistor as [heater_generic chamber_heater] reads it; chamber_temp is the same one as [temperature_sensor chamber_temp] and [temperature_fan chamber_fan] read it (another type's curve)"
+      },
+      "chamber_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_CHAMBER",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "temperature_sensor chamber_temp",
+        "shared": true
+      },
+      "nozzle_gauge": {
+        "is": "load-cell/cs1237",
+        "on": "head.STRAIN",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "prtouch_v3"
+      },
+      "z_limit": {
+        "is": "sensor/z-limit",
+        "on": "main.Z_LIMIT0",
+        "at": {
+          "joint": "z",
+          "pos": 293
+        },
+        "cfg": "z_align",
+        "set": {
+          "blocked": "low"
+        }
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "head.FILAMENT",
+        "cfg": "filament_switch_sensor filament_sensor"
+      },
+      "hotend_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_HOTEND",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan hotend_fan"
+      },
+      "model_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_MODEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin fan0"
+      },
+      "chamber_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_CHAMBER0",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "temperature_fan chamber_fan"
+      },
+      "chamber_fan1": {
+        "is": "fan/fan",
+        "on": "main.FAN_CHAMBER1",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "temperature_fan chamber_fan"
+      },
+      "aux_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_AUX",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "output_pin fan2"
+      },
+      "board_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_BOARD",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "output_pin board_dissipation_fan"
+      },
+      "accel": {
+        "is": "accel/lis2dw-soft",
+        "on": "head.ACCEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "lis2dw",
+        "set": {
+          "axes_map": "x,z,y"
+        }
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "corexy",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [300, 300]
+        },
+        "chamber": {}
+      },
+      "joints": {
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-13, 302],
+          "mm_per_rev": 40
+        },
+        "y": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "y",
+          "range": [-6.5, 332],
+          "mm_per_rev": 40
+        },
+        "z": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "z",
+          "range": [-10, 303],
+          "mm_per_rev": 2.5
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 6.9
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        }
+      ],
+      "wiper": {
+        "x": [157, 167],
+        "y": 327,
+        "reach": 4,
+        "counts": 30000
+      }
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"],
+    "ack": [
+      "wrong:extruder.sensor_type=my_thermistor",
+      "wrong:heater_bed.sensor_type=custom_bed_thermistor",
+      "nothing:fan_feedback.fan0_pin:mcu.PC6"
+    ]
+  }
+}

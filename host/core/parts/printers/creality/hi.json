@@ -1,0 +1,320 @@
+{
+  "schema": "printer",
+  "id": "creality/hi",
+  "rev": 1,
+  "name": "Hi",
+  "about": "The stock Hi as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
+  "fits": [
+    {
+      "model": "hi"
+    }
+  ],
+  "sources": [
+    "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here: pins, travel, rotation distances, the end switches' positions",
+    "bed size 260 x 260: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
+    "where the cutter's lever stands (X 283.85: 1.15 mm before the end of X) and where the Z barriers switch (300: 10 mm before the end of Z): cfg.rs's guesses",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "acknowledged (\"ack\"): the stock configuration's [filament_switch_sensor filament_sensor_3..5] name the Y switch's pin and the two Z barriers' pins (sections of the filament box's that the firmware reads all the same); filament_sensor_2's pin (PB12) is the mainboard's \"unmodelled\"",
+    "gate: the bridge's output equals src/testdata/hw/desc-hicfs.json"
+  ],
+  "machine": {
+    "format": 3,
+    "title": "Hi",
+    "boards": {
+      "host": {
+        "is": "creality/hi-t113"
+      },
+      "main": {
+        "is": "creality/hi-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "head": {
+        "is": "creality/hi-toolhead",
+        "chips": {
+          "nozzle": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "bed": {
+        "is": "creality/hi-bed-board",
+        "chips": {
+          "bed": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART2", "main.HOST"]
+      },
+      {
+        "join": ["host.UART3", "head.HOST"]
+      },
+      {
+        "join": ["host.UART4", "bed.HOST"]
+      },
+      {
+        "join": ["main.SWAP", "head.SWAP"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/closed-loop",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_y": {
+        "is": "motor/closed-loop",
+        "on": "main.Y_MOTOR",
+        "drives": "y"
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z"
+      },
+      "stepper_z1": {
+        "is": "motor/stepper",
+        "on": "main.Z1_MOTOR",
+        "drives": "z"
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "head.E_MOTOR",
+        "drives": "e"
+      },
+      "x_stop": {
+        "is": "endstop/switch",
+        "on": "head.X_STOP",
+        "at": {
+          "joint": "x",
+          "pos": -19
+        },
+        "cfg": "stepper_x",
+        "via": "head.SWAP"
+      },
+      "y_stop": {
+        "is": "endstop/switch",
+        "on": "main.Y_STOP",
+        "at": {
+          "joint": "y",
+          "pos": -7
+        },
+        "cfg": "stepper_y",
+        "set": {
+          "pressed": "high"
+        }
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "head.HEATER0",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "head.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "nozzle_gauge": {
+        "is": "load-cell/cs1237",
+        "on": "head.STRAIN",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "prtouch_v3"
+      },
+      "cutter": {
+        "is": "filament/cutter-lever",
+        "on": "main.X_STALL",
+        "cfg": "motor_control",
+        "set": {
+          "at": 283.85
+        },
+        "marks": {
+          "at": "guessed"
+        }
+      },
+      "z_limit": {
+        "is": "sensor/z-limit",
+        "on": "main.Z_LIMIT0",
+        "at": {
+          "joint": "z",
+          "pos": 300
+        },
+        "cfg": "z_align"
+      },
+      "z_limit1": {
+        "is": "sensor/z-limit",
+        "on": "main.Z_LIMIT1",
+        "at": {
+          "joint": "z",
+          "pos": 300
+        },
+        "cfg": "z_align"
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "head.FILAMENT",
+        "cfg": "filament_switch_sensor filament_sensor"
+      },
+      "hotend_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_HOTEND",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan hotend_fan"
+      },
+      "model_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_MODEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin fan0",
+        "shared": true
+      },
+      "model_fan2": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_MODEL2",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin fan0",
+        "shared": true
+      },
+      "board_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_BOARD",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "output_pin board_fan"
+      },
+      "accel_x": {
+        "is": "accel/lis2dw-soft",
+        "on": "head.ACCEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "lis2dw x",
+        "set": {
+          "axes_map": "x,z,y",
+          "feels": "x"
+        }
+      },
+      "accel_y": {
+        "is": "accel/lis2dw-soft",
+        "on": "bed.ACCEL",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "lis2dw y",
+        "set": {
+          "axes_map": "y,x,z",
+          "feels": "y"
+        }
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "cartesian",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [260, 260]
+        }
+      },
+      "joints": {
+        "z": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "z",
+          "range": [-5, 310],
+          "mm_per_rev": 8
+        },
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-19, 285],
+          "mm_per_rev": 40
+        },
+        "y": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "y",
+          "range": [-7, 273],
+          "mm_per_rev": 40
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 6.9
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        }
+      ]
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"],
+    "ack": [
+      "wrong:filament_switch_sensor/filament_sensor_3.switch_pin:mcu.PB13",
+      "wrong:filament_switch_sensor/filament_sensor_4.switch_pin:mcu.PB14",
+      "wrong:filament_switch_sensor/filament_sensor_5.switch_pin:mcu.PB15"
+    ]
+  }
+}

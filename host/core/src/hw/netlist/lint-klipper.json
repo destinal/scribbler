@@ -1,6 +1,6 @@
 {
   "about": "The config check's table (hw-netlist-design.md section 5): for each kind of printer.cfg section, what each pin key expects to find on its pin - a part of which rule (the part types' netlist.rule), on which of its signals - and which figures of the section are compared with the machine. One table for all part types, here and not in the types, because a printer's lock file pins its types whole: a table kept in them would be frozen in every printer. \"family\": mainline Klipper, or the firmware that adds the section. \"of\": \"rest\" - the section belongs to the part named by the rest of its name ([tmc2208 stepper_x] is stepper_x's). \"inverted\": the key's \"!\" must agree with a parameter of the part (\"param\") or with what its connector says (\"connector\"); \"else\" is the parameter's other value, for a fix. \"any\": the key may as well drive a part of another kind (an [output_pin] is whatever is on it). A key of \"rule\": \"line\" is one end of a plain line between two chips (a net of two \"line\" connectors); \"other\" names the section's key for its far end. \"checks\": \"sensorless\" - an X or Y axis homed against the frame needs a joint with hard stops; \"axes_map\" - how an accelerometer sits. \"not_compared\": what the check leaves alone although the section is in the table.",
-  "quiet": ["gcode_macro", "delayed_gcode", "gcode_button_macro", "include", "board_pins", "duplicate_pin_override"],
+  "quiet": ["gcode_macro", "delayed_gcode", "gcode_button_macro", "include", "board_pins", "duplicate_pin_override", "io_remap"],
   "sections": [
     {
       "kind": ["stepper_*", "extruder*", "manual_stepper"],
@@ -128,6 +128,33 @@
       }
     },
     {
+      "kind": ["prtouch_v3"],
+      "family": "creality",
+      "keys": {
+        "pres_cs0_pin": {"each": [{"rule": "gauge", "signal": "clock", "dir": "out"}, {"rule": "gauge", "signal": "data", "dir": "in"}]},
+        "pres_cs1_pin": {"each": [{"rule": "gauge", "signal": "clock", "dir": "out"}, {"rule": "gauge", "signal": "data", "dir": "in"}]},
+        "pres_cs2_pin": {"each": [{"rule": "gauge", "signal": "clock", "dir": "out"}, {"rule": "gauge", "signal": "data", "dir": "in"}]},
+        "pres_cs3_pin": {"each": [{"rule": "gauge", "signal": "clock", "dir": "out"}, {"rule": "gauge", "signal": "data", "dir": "in"}]},
+        "step_swap_pin": {"rule": "line", "signal": "end", "dir": "both", "other": "pres_swap_pin"},
+        "pres_swap_pin": {"rule": "line", "signal": "end", "dir": "both", "other": "step_swap_pin"}
+      }
+    },
+    {
+      "kind": ["motor_control"],
+      "family": "creality",
+      "keys": {
+        "motor_x_stall": {"rule": "cutter", "signal": "stalled", "dir": "in"}
+      }
+    },
+    {
+      "kind": ["z_align"],
+      "family": "creality",
+      "keys": {
+        "endstop_pin_z": {"rule": "z-limit", "signal": "signal", "dir": "in"},
+        "endstop_pin_z1": {"rule": "z-limit", "signal": "signal", "dir": "in"}
+      }
+    },
+    {
       "kind": ["ff_eddy"],
       "family": "kalico (OpenCreator)",
       "pins_in_code": true,
@@ -208,7 +235,9 @@
     "probe": "a probe",
     "switch": "a switch",
     "monitor": "an analogue monitor",
-    "fixture": "a calibration cup"
+    "fixture": "a calibration cup",
+    "cutter": "the filament cutter's lever",
+    "z-limit": "a Z limit barrier"
   },
   "not_compared": [
     "pull-ups (\"^\") and baud rates",

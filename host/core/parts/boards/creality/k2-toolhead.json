@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "nozzle",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
     }
   ],
   "fits": [
@@ -19,7 +22,87 @@
       "chip": "nozzle"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "cs1237",
+      "signals": {
+        "clock": "nozzle.PB13",
+        "data": "nozzle.PB14"
+      },
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PA11"
+      },
+      "pull": "up",
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PB7",
+        "tach": "nozzle.PA12"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PB15",
+        "tach": "nozzle.PC13"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA0": {
       "uses": ["hotend thermistor/analogue in (k2, k2-pro)"]
@@ -75,6 +158,27 @@
   "sources": [
     "pins and what is on them: Creality's printer.cfg F012_CR0CN200400C10",
     "pins and what is on them: Creality's printer.cfg F021_CR0CN200400C10",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F021 (K2) and F012 (K2 Pro), firmware 1.1.7.1, with their motor_control.cfg, box.cfg and printer_params.cfg: every pin here"
+  ],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/standalone",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2"
+      },
+      "set": {
+        "microsteps": 16
+      },
+      "note": "not a driver on this board: the motor (motor/closed-loop) has a controller of its own on the RS-485 line and takes steps and a direction from here; its microsteps are the stock configuration's"
+    }
+  },
+  "unmodelled": {
+    "nozzle.PB9": "the switch at the filament cutter ([box] switch_pin): simulated with the filament box, not a part yet",
+    "nozzle.PB6": "[output_pin fan0_en]",
+    "nozzle.PB1": "[output_pin extruder_fan]",
+    "nozzle.PB12": "the extruder motor's \"stalled\" line ([motor_control] motor_e_stall)"
+  }
 }

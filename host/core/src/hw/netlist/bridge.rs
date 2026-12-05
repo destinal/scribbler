@@ -120,9 +120,9 @@ fn heater_default_watts(rule: &str) -> f64 {
 }
 
 /// The parameters each rule below reads (a part's own, or its driver's).
-const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense", "ohm", "henry", "volt_per_rad_s"]), ("driver", &["microsteps"]), ("endstop", &["pressed"]),
+const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense", "ohm", "henry", "volt_per_rad_s", "behind"]), ("driver", &["microsteps"]), ("endstop", &["pressed"]),
                                    ("filament-switch", &["present"]), ("hotend", &["watts"]), ("bed", &["watts"]),
-                                   ("gauge", &["counts_per_mm"]), ("accel", &["axes_map", "feels", "resonance_hz"]),
+                                   ("gauge", &["counts_per_mm", "read_as"]), ("cutter", &["at", "below", "end", "said_by"]), ("z-limit", &["blocked"]), ("accel", &["axes_map", "feels", "resonance_hz"]),
                                    ("heater", &["role", "watts", "k_per_watt", "joule_per_k"]), ("monitor", &["reads"]), ("switch", &["closed"]),
                                    ("probe", &["triggered", "hz", "hz_per_mm"]), ("fixture", &["hz", "hz_per_mm", "radius", "depth"])];
 
@@ -159,6 +159,8 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     d.insert("kinematics".into(), json!(kin));
     d.insert("corexy".into(), json!(kin == "corexy"));
 
+    // what is guessed, each with its place in cfg.rs's order of saying them
+    let mut guesses: Vec<(u32, String)> = Vec::new();
     // ---- the chips
     let mut chips = Vec::new();
     for c in &m.chips {
@@ -169,10 +171,22 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         if let Some(fw) = fw {
             // its firmware: the one file its board names (a chip whose builds do not say what they are for), or
             // the newest of those that begin as the board says
-            let found = match &c.firmware_file {
+            let mut found = match &c.firmware_file {
                 Some(file) => fw.join(file).is_file().then(|| fw.join(file)),
                 None => c.firmware.as_deref().and_then(|prefix| crate::cfg::newest_firmware(fw, prefix)),
             };
+            // nothing for this chip in the package: another chip's firmware in its place, where its board says whose
+            if let (None, Some((of, cfg_name)), Some(prefix)) = (&found, &c.stand_in, &c.firmware) {
+                let donor = m.chips.iter().find(|x| &x.id == of).and_then(|x| Some((x, x.firmware.as_deref()?)));
+                if let Some((donor, donor_prefix, file)) = donor.and_then(|(x, dp)| Some((x, dp, crate::cfg::newest_firmware(fw, dp)?))) {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    e.insert("stand_in".into(), json!({"of": donor.id, "as": crate::cfg::stand_in_name(&name, donor_prefix, prefix)}));
+                    e.insert("cfg_name".into(), json!(cfg_name));
+                    let donor_name = if donor.id == "mcu" { "mcu".to_string() } else { format!("{}_mcu", donor.id) };
+                    guesses.push((5, format!("chip \"{cfg_name}\" has no firmware in the package: the firmware of \"{donor_name}\" runs in its place")));
+                    found = Some(file);
+                }
+            }
             match found {
                 Some(file) => {
                     e.insert("firmware".into(), json!(file.file_name().unwrap_or_default().to_string_lossy()));
@@ -187,6 +201,17 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         }
         chips.push(Value::Object(e));
     }
+    // a motor whose own controller hangs on a line behind the chip that steps it (motor/closed-loop with "behind":
+    // the file of that controller's parameters - the K2's extruder behind its tool head's chip): the chip's "behind"
+    for p in m.parts.iter().filter(|p| p.rule == "motor") {
+        let Some(file) = par(&p.params, "behind").as_str() else { continue };
+        match (crate::board::data_file(file), p.signals.get("step")) {
+            (Some(text), Some(step)) => {
+                chips[step.chip]["behind"] = json!(text);
+            }
+            _ => refused.push(format!("parts.{}.set.behind: \"{file}\" is not a file of controller parameters this version has (rs485-k2-extruder.txt)", p.id)),
+        }
+    }
     d.insert("mcus".into(), Value::Array(chips));
     d.insert("absent".into(), json!([]));
 
@@ -198,8 +223,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let mut travel = vec![json!([0, 0]), json!([0, 0])];
     let mut sensorless = false;
     // what is guessed, each with its place in cfg.rs's order of saying them
-    let mut guesses: Vec<(u32, String)> = Vec::new();
-    // motors the chip drives with its own H-bridges (no driver chip: "in-chip")
+        // motors the chip drives with its own H-bridges (no driver chip: "in-chip")
     let mut in_chip_motors = 0;
     for (i, axis) in ["x", "y", "z", "e"].iter().enumerate() {
         let motor = mech["kinematics"]["motors"][*axis].as_str().and_then(|id| m.part(id));
@@ -227,7 +251,16 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         // the joint's end switch (X, Y, Z; not the filament's)
         let switch = m.parts.iter().find(|s| s.rule == "endstop" && s.raw["at"]["joint"] == *axis).filter(|_| i < 3);
         let (stop, stop_at, stop_high) = match switch.and_then(|s| Some((s, s.signals.get("signal")?))) {
-            Some((s, pin)) => (json!(pin.text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high"),
+            Some((s, pin)) => {
+                // a switch its chip copies onto a line to another chip ("via": that end of the line - the Hi's X switch
+                // on the tool head, [io_remap]): the firmware reads it at the line's other end, and so does the runtime
+                let via = s.raw["via"].as_str();
+                let far = m.wires.iter().find_map(|w| if via == Some(&w.ends[0]) { Some(&w.b) } else if via == Some(&w.ends[1]) { Some(&w.a) } else { None });
+                if via.is_some() && far.is_none() {
+                    refused.push(format!("parts.{}.via: {} is not an end of a line between two chips (\"nets\": a join of two \"line\" connectors)", s.id, s.raw["via"]));
+                }
+                (json!(far.unwrap_or(pin).text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high")
+            }
             None => (Value::Null, json!(0), false),
         };
         // (with an end switch as well - the Creator 5's X and Y - the frame is there all the same, and the axis is
@@ -245,8 +278,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         }
         let mut a = json!({"step": pin("step"), "dir": pin("dir"), "stop": stop, "dir_low_is_up": f(par(&p.params, "sense")) < 0.0,
                            "steps_per_mm": steps, "driver": driver, "stop_at": stop_at, "stop_high": stop_high});
-        // a switch at the high end of X or Y: pressed at and above its place
-        if let (true, Some(s), Some(lo), Some(hi)) = (i < 2, switch, joint["range"][0].as_f64(), joint["range"][1].as_f64()) {
+        // a switch at the high end of X or Y: pressed at and above its place - not a motor's "stalled" line that the
+        // axis is homed by (endstop/motor-stall, the K2's X: that line is the cutter's as well, below)
+        let stall_line = switch.is_some_and(|s| defs.get("devices", &s.is).is_some_and(|ty| ty["netlist"]["stall_line"] == true));
+        if let (true, Some(s), Some(lo), Some(hi)) = (i < 2 && !stall_line, switch, joint["range"][0].as_f64(), joint["range"][1].as_f64()) {
             let home = f(&s.raw["at"]["pos"]);
             if (home - hi).abs() < (home - lo).abs() {
                 a["stop_above"] = json!(true);
@@ -306,7 +341,11 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let mut fans = Vec::new();
     let mut low = Map::new();
     let mut low_parts = 0;
+    let mut z_limits = Map::new();
+    let mut chamber_fans: Vec<(Value, String)> = Vec::new();
     let mut analogue_guess = None;
+    // CS1237s ([prtouch_v3]): Some(read as CS1237s, not as HX711s)
+    let mut cs1237: Option<bool> = None;
     let mut hotends = Vec::new();
     let mut heaters = Vec::new();
     let mut accels = Vec::new();
@@ -476,6 +515,11 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 let (x, y) = if p.raw["mount"]["body"] == "bed" && at.is_array() { (f(&at[0]), f(&at[1])) } else { (0.0, 0.0) };
                 // read by an HX711 the chip clocks, or - its amplifier's voltage - by the chip's own analogue input
                 let entry = match (p.signals.get("clock"), p.signals.get("data"), p.signals.get("signal")) {
+                    // (a CS1237, [prtouch_v3]'s: said so - "read_as": "hx711" where the firmware reads it as one)
+                    (Some(ck), Some(da), _) if p.is.ends_with("/cs1237") => {
+                        cs1237 = Some(par(&p.params, "read_as") != "hx711");
+                        Some(json!({"clock": ck.text(), "data": da.text(), "cs1237": par(&p.params, "read_as") != "hx711", "x": x, "y": y}))
+                    }
                     (Some(ck), Some(da), _) => Some(json!({"clock": ck.text(), "data": da.text(), "x": x, "y": y})),
                     (_, _, Some(pin)) => match crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin) {
                         Some(channel) => {
@@ -508,15 +552,23 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             }
             "fan" if p.signals.contains_key("tach") => {
                 // a fan with a speed signal: the firmware checks that it turns
-                if let (Some(gate), Some(tach)) = (p.signals.get("gate"), p.signals.get("tach")) {
-                    guesses.push((60, format!("speed signal {} belongs to the fan switched by {}", tach.text(), gate.text())));
-                    fans.push(json!({"drive0": gate.text(), "drive1": Value::Null, "tach": tach.text(), "drive_low": p.connector["active"] == "low"}));
+                match (p.signals.get("gate"), p.signals.get("tach")) {
+                    (Some(gate), Some(tach)) => {
+                        guesses.push((60, format!("speed signal {} belongs to the fan switched by {}", tach.text(), gate.text())));
+                        fans.push(json!({"drive0": gate.text(), "drive1": Value::Null, "tach": tach.text(), "drive_low": p.connector["active"] == "low"}));
+                    }
+                    // a speed signal the firmware checks, of a fan no pin of a chip switches (fan/tach-signal: the K2's)
+                    (None, Some(tach)) => {
+                        guesses.push((60, format!("speed signal {} belongs to the fan switched by nothing", tach.text())));
+                        fans.push(json!({"drive0": Value::Null, "drive1": Value::Null, "tach": tach.text(), "drive_low": false}));
+                    }
+                    _ => {}
                 }
             }
             "accel" if !p.is.ends_with("/adxl345") => {
                 // an LIS2DW12 (or the K3's LSM6DSO) on a software bus of its chip's pins, or on a hardware bus the
                 // chip's firmware names by number: what it rides on, and how that rings where the machine says
-                let kind = p.is.rsplit('/').next().unwrap_or("");
+                let kind = p.is.rsplit('/').next().unwrap_or("").trim_end_matches("-soft");
                 let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
                 let Some(map) = axes_map(par(&p.params, "axes_map").as_str().unwrap_or("")) else {
                     refused.push(format!("parts.{}.set.axes_map: {} is not three of x, y, z (each once, with - for the other way), such as \"x,-z,y\"", p.id, par(&p.params, "axes_map")));
@@ -546,12 +598,58 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     None => refused.push(format!("parts.{}.set.axes_map: {} is not three of x, y, z (each once, with - for the other way), such as \"x,-z,y\"", p.id, par(&p.params, "axes_map"))),
                 }
             }
+            // the filament cutter's lever, found by a motor's "stalled" line: where it stands (and, with the lever at
+            // the low end, where the same line finds the frame at the other)
+            "cutter" => {
+                if let Some(pin) = p.signals.get("stalled") {
+                    let mut c = Map::new();
+                    c.insert("stalled".into(), json!(pin.text()));
+                    c.insert("at".into(), json!(f(par(&p.params, "at"))));
+                    if !par(&p.params, "below").is_null() {
+                        c.insert("below".into(), par(&p.params, "below").clone());
+                    }
+                    if !par(&p.params, "end").is_null() {
+                        c.insert("end".into(), json!(f(par(&p.params, "end"))));
+                    }
+                    let how = if par(&p.params, "said_by") == "driver" { " (the X driver says \"stalled\" there)" } else { "" };
+                    guesses.push((41, format!("where the filament cutter's lever stands: X {} mm{how}", par(&p.params, "at"))));
+                    if d.insert("cutter".into(), Value::Object(c)).is_some() {
+                        refused.push(format!("parts.{}: a second cutter lever - today's runtime has one", p.id));
+                    }
+                }
+            }
+            // a light barrier at the far end of Z, one for each Z motor ([z_align]): the first two
+            "z-limit" => {
+                if let Some(pin) = p.signals.get("signal") {
+                    let n = z_limits.iter().filter(|(k, _)| k.len() == 1).count();
+                    if n == 0 {
+                        z_limits.insert("0".into(), json!(pin.text()));
+                        z_limits.insert("at".into(), json!(f(&p.raw["at"]["pos"])));
+                        z_limits.insert("high".into(), json!(par(&p.params, "blocked") == "high"));
+                        guesses.push((42, format!("where the Z limit switches trip: {} mm", p.raw["at"]["pos"])));
+                    } else if n == 1 {
+                        z_limits.insert("1".into(), json!(pin.text()));
+                    } else {
+                        refused.push(format!("parts.{}: a third Z limit switch - today's runtime has two", p.id));
+                    }
+                }
+            }
+            // a fan the firmware runs by the chamber's temperature ([temperature_fan NAME], mounted in the chamber): with
+            // a chamber heater it moves the chamber's air out ("chamber_fans"); without one it is a fan like any other
+            "fan" if p.cfg.starts_with("temperature_fan ") && p.raw["mount"]["body"] == "chamber" && p.signals.contains_key("gate") => {
+                chamber_fans.push((json!({"name": p.cfg.split_whitespace().nth(1).unwrap_or(&p.cfg), "pin": p.signals["gate"].text(), "low": p.connector["active"] == "low"}),
+                                   format!("{} ({}, [{}]): a fan without a speed signal - today's runtime carries only fans the firmware checks the speed of - left out", p.id, p.is, p.cfg)));
+            }
             "fan" => out.report.push(format!("{} ({}, [{}]): a fan without a speed signal - today's runtime carries only fans the firmware checks the speed of - left out", p.id, p.is, p.cfg)),
             other => refused.push(format!("parts.{}: this version's bridge has no rule for a {} (\"{other}\")", p.id, p.is)),
         }
     }
-    if gauges.len() > 1 {
-        guesses.push((40, format!("{} gauges under the bed, at its corners in the order given; how stiff the bed is", gauges.len())));
+    match cs1237 {
+        Some(_) if gauges.len() == 1 => guesses.push((40, format!("how stiff the nozzle's pressure sensor is: {} per mm", d["gauge_per_mm"]))),
+        Some(real) if gauges.len() == 4 => guesses.push((40, format!("four pressure sensors ({}) under the bed, at its corners in the order given; how stiff the bed is: {} per mm",
+                                                                    if real { "CS1237" } else { "HX711, as the firmware reads them" }, d["gauge_per_mm"]))),
+        _ if gauges.len() > 1 => guesses.push((40, format!("{} gauges under the bed, at its corners in the order given; how stiff the bed is", gauges.len()))),
+        _ => {}
     }
     guesses.extend(analogue_guess.map(|g| (40, g)));
     if !hotends.is_empty() {
@@ -593,9 +691,21 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         guesses.push((22, "further heaters ([heater_generic], [heater_chamber]): a chamber heater 200 W (a PTC element with its fan, \
                            100 J/K, 100 C above the air at full power), a heater of anything else 40 W on a lump of 150 J/K (80 C above the room)".to_string()));
         if chamber_heater {
+            if !chamber_fans.is_empty() {
+                d.insert("chamber_fans".into(), Value::Array(chamber_fans.drain(..).map(|(fan, _)| fan).collect()));
+            }
             guesses.push((22, "the chamber: its air and what warms with it 4000 J/K, 4 W/K through the walls to the room, 0.7 W/K from the bed, \
                                0.05 W/K from each hot end, 12 W/K more with all its fans running (moving air out)".to_string()));
         }
+    }
+    out.report.extend(chamber_fans.into_iter().map(|(_, left_out)| left_out));
+    // ---- the silicone strip the nozzle is wiped on (mechanics.wiper: {"x": [left, right], "y": its middle line,
+    // "reach": how far about it the strip is felt, "counts": how hard it pushes, in the nozzle sensor's counts)
+    let wiper = &mech["wiper"];
+    if wiper.is_object() {
+        let reach = f(&wiper["reach"]);
+        d.insert("wiper".into(), json!({"x0": f(&wiper["x"][0]) - reach, "x1": f(&wiper["x"][1]) + reach, "y": f(&wiper["y"]), "reach": reach, "counts": f(&wiper["counts"])}));
+        guesses.push((41, format!("how hard the nozzle wiper pushes: {} counts of the nozzle sensor", f(&wiper["counts"]))));
     }
     // ---- the tool changer: holders the carriage comes into, a lock on the carriage that a motor turns
     if changer.is_object() {
@@ -646,6 +756,9 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             d.insert("wire".into(), json!({"0": w.a.text(), "1": w.b.text()}));
         }
         more => refused.push(format!("nets: {} lines between chips - today's runtime has one (the probe's)", more.len())),
+    }
+    if !z_limits.is_empty() {
+        d.insert("z_limits".into(), Value::Object(z_limits));
     }
     d.insert("thermistors".into(), Value::Array(thermistors));
     d.insert("gauges".into(), Value::Array(gauges));

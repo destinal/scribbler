@@ -13,5 +13,21 @@
       "dir": "bidir"
     }
   },
-  "sources": ["CS1237 datasheet", "host/core/src/cfg.rs [prtouch_v3]"]
+  "sources": ["CS1237 datasheet", "host/core/src/cfg.rs [prtouch_v3]"],
+  "netlist": {
+    "plugs": "cs1237",
+    "signals": ["clock", "data"],
+    "rule": "gauge",
+    "params": {
+      "counts_per_mm": {
+        "default": 450000,
+        "about": "how much the reading rises for a millimetre pressed in - a guess (cfg.rs's, from the firmware's thresholds)"
+      },
+      "read_as": {
+        "default": "cs1237",
+        "values": ["cs1237", "hx711"],
+        "about": "how the chip's firmware reads it: with the CS1237's configuration register, or as an HX711 (25 clocks, no register: the K1 family's CFS-C firmware)"
+      }
+    }
+  }
 }

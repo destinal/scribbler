@@ -12967,3 +12967,48 @@ events; while nothing changes nothing is looked at.
   factory reference + "Kalico v2026.08.00-19-g03eaee5c". Restarted under the trace: the runner's
   only statx/openat on chip-flash were at its start (the look); none in the next 106 s, Klipper
   ready, idle. The power cycle added nothing. The fallback message did not appear (unit-tested).
+
+## Hardware as a netlist, phase 5 continued: the Hi, the K2 and the K2 Pro (2026-12-05, job netlist7)
+
+**In.** Templates `printers/creality/hi.json`, `k2.json`, `k2-pro.json`; their eight board files
+gained connectors, on-board drivers and `"unmodelled"`; new devices `sensor/z-limit`,
+`accel/lis2dw-soft`, `fan/tach-signal`, `thermistor/ntc-100k-mgb18`, `endstop/motor-stall`, and
+netlist blocks on the library's `load-cell/cs1237`, `filament/cutter-lever`, `motor/closed-loop`.
+Pins and figures are Creality's stock configurations' (Hi 1.1.0.79, K2 and K2 Pro 1.1.7.1);
+where the cutter's lever stands, where the Z barriers switch and how hard the wiper pushes are
+cfg.rs's guesses, marked so. `host/core/parts/README.md` has the section, the design its
+amendment block.
+
+**What the format, the bridge and the check gained:** see the commit and the README section -
+in short: a board chip's `"stand_in"`; a part read through a line (`"via"`); CS1237 gauges; the
+cutter's lever; Z limit barriers; a motor's "stalled" line as the end switch; a closed-loop
+motor's controller behind its chip (`"behind"`); a speed signal with no fan pin; chamber fans;
+`mechanics.wiper`; the check's `"each"`, table-named keys, parts read through a line.
+
+**Gates.** `the_hi_template_gives_cfg_rs_s_description_and_guesses` (desc-hicfs.json - the
+fixture a real Hi's printer.json equals; desc-hi.json is the variant with the X switch read on
+the tool head, which `"via"` taken out gives), `the_k2_templates_give_cfg_rs_s_printer_json_
+byte_for_byte` (new desc-k2-stock.json, desc-k2pro-stock.json: stock printers' own
+printer.json; the older desc-k2.json and desc-k2pro.json are an earlier firmware's and stay
+the format 1 tests'), and the two "parts drive the description" tests. The check against the
+stock configurations: clean - Hi 74 agree and 3 acknowledged, K2 68 and 2, K2 Pro 73 and 3
+(the acknowledged ones are the template's `"ack"`, each explained in its `"sources"`).
+describe-all: identical for all 24. `hw ID adopt --dry-run` on printers made from the goldens
+hi-cfs-stock, k2-stock, k2-pro-stock: byte for byte with chips emulated, simulated, mixed and
+mixed with fast heating (the Hi with `cfs=on` and with `cfs=off`).
+
+**New printers.** The three models are in simchips' PROVEN, so `create` makes them on their
+file with the chips simulated (the K1 family's rule). Needs an install to take effect.
+
+**Left out, and why.** The RS-485 line of the printer's computer with what hangs on it (the
+closed-loop motors' controllers, the K2's belt modules, the filament boxes) is not in the file:
+it stays the settings and the SoC's emulator (phase 7); only the K2's extruder controller is
+carried, as its motor's `"behind"`, because printer.json has it. The switch at the cutter
+(`[box] switch_pin`) is the boards' `"unmodelled"` (printer.json's "box" is made at the start
+from the setting, as before). Fans without a speed signal are not carried, as today. The K2
+Pro's `[heater_fan chamber_fan]` (PB14, enable PB2) is `"unmodelled"`. K3, Ender-3 V4, SPARKX
+i7 and i8: not started.
+
+**SEEN: not yet when this was committed** - the adopted Hi (all chips simulated) waits for the
+host's gate (four other printers were running); the run's result is added below this section
+when it has been seen. Until then the three models are proven by the gates above only.

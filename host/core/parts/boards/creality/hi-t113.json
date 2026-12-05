@@ -14,7 +14,30 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "UART2": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS2",
+      "label": "functional"
+    },
+    "UART3": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS3",
+      "label": "functional"
+    },
+    "UART4": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS4",
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["host/core/src/boards.json \"t113\" variant \"hi\"", "host/core/src/models.json pad/variant"]
+  "sources": [
+    "host/core/src/boards.json \"t113\" variant \"hi\"",
+    "host/core/src/models.json pad/variant",
+    "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here ([mcu], [mcu nozzle_mcu], [mcu bed_mcu] serial)"
+  ]
 }
