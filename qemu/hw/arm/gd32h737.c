@@ -67,6 +67,7 @@
 #include "target/arm/cpu.h"
 #include "gd32h737.h"
 #include "../misc/scribbler_chip_lines.h"
+#define CHIP_FLASH_FOPEN g_fopen    /* (file names as glib has them, on every system) */
 #include "chip_loaders.c.inc"
 #include <math.h>
 
@@ -1115,6 +1116,10 @@ static bool h7_rom_write(void *chip, uint32_t addr, const uint8_t *data, unsigne
         for (i = 0; i < len; i++) {
             flash[i] &= data[i];            /* programming clears bits; only an erase sets them */
         }
+        /* into the chip's file at once (chip_flash_part()): stopped or killed now, the file is what the chip holds */
+        if (s->boot_flash_path) {
+            chip_flash_part(s->boot_flash_path, addr - FLASH_BASE, flash, len, false);
+        }
         h7_rom_changed(s->h7);
         return true;
     }
@@ -1130,6 +1135,14 @@ static void h7_rom_erase(void *chip, int page)
         memset(flash, 0xff, FLASH_SIZE);
     } else {
         memset(flash + page * ROM_PAGE, 0xff, ROM_PAGE);
+    }
+    /* the file likewise, at once: empty after an erase of everything, the page's bytes erased otherwise */
+    if (s->boot_flash_path) {
+        if (page < 0) {
+            chip_flash_part(s->boot_flash_path, 0, NULL, 0, true);
+        } else {
+            chip_flash_part(s->boot_flash_path, page * ROM_PAGE, flash + page * ROM_PAGE, ROM_PAGE, false);
+        }
     }
     h7_rom_changed(s->h7);
 }

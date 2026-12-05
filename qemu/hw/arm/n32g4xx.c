@@ -87,6 +87,7 @@
 #include "qemu/error-report.h"
 #include <glib/gstdio.h>
 #include "n32g4xx.h"
+#define CHIP_FLASH_FOPEN g_fopen    /* (file names as glib has them, on every system) */
 #include "chip_loaders.c.inc"
 
 #define FLASH_BASE      0x08000000
@@ -270,6 +271,15 @@ static bool n32_up_write(void *chip, uint32_t block, const uint8_t *data)
         return false;
     }
     memcpy((uint8_t *)memory_region_get_ram_ptr(&s->flash) + at, data, FF_BLOCK);
+    /*
+     * ... and into the chip's file at once, the mark beside it (chip_flash_part()): the emulator stopped or killed
+     * after this block leaves what a chip switched off here holds - the blocks acknowledged so far from the
+     * application's start.  What lies behind them on a real chip is inferred, not known: the boot stage erases the
+     * whole application area at the first frame here (n32_up_erase), so the rest is erased - the file ends.
+     */
+    if (s->boot_flash_path && !chip_flash_part(s->boot_flash_path, block * FF_BLOCK, data, FF_BLOCK, block == 0)) {
+        warn_report("boot stage: a block of the new application could not be kept in %s", s->boot_flash_path);
+    }
     return true;
 }
 

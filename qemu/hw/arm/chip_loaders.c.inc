@@ -370,6 +370,62 @@ static inline void rom_isp_byte(RomIsp *r, uint8_t b)
     }
 }
 
+/*
+ * ---- a flash that is being written, kept in its file as it goes ----
+ * A loader that takes a program piece by piece has the chip's flash changed from the first
+ * piece on, and a chip that loses its power in the middle holds exactly that: what was written
+ * so far, not the program it had.  So does the chip's file (the printer's chip-flash/<chip>.bin):
+ * chip_flash_part() puts each piece into the file in place the moment the flash has it, with the
+ * empty mark <file>.partial beside it from before the first piece - an emulator that is stopped
+ * or killed between two pieces leaves the file and the mark as the chip would be.  The mark
+ * goes when the loader has a whole program and has written the file whole, in one step (the
+ * launcher's history of whole programs: runner.rs CHIP_FLASH, flashhist.rs).
+ * fresh: the area was erased before this piece - the file begins anew.  A piece beyond the
+ * file's end is preceded by erased bytes (ff).  Plain C files: nothing here is a database.
+ */
+#ifndef CHIP_FLASH_FOPEN
+#include <stdio.h>
+#define CHIP_FLASH_FOPEN fopen
+#endif
+
+static inline bool chip_flash_part(const char *path, uint32_t at, const uint8_t *data, uint32_t len, bool fresh)
+{
+    char mark[4096];
+    FILE *f;
+    long size;
+    bool ok;
+
+    if (!path || strlen(path) + 9 > sizeof(mark)) {
+        return false;
+    }
+    memcpy(mark, path, strlen(path));
+    memcpy(mark + strlen(path), ".partial", 9);
+    f = CHIP_FLASH_FOPEN(mark, "ab");               /* the mark first: from here on the file is no whole program */
+    if (!f) {
+        return false;
+    }
+    fclose(f);
+    f = fresh ? NULL : CHIP_FLASH_FOPEN(path, "r+b");
+    if (!f) {
+        f = CHIP_FLASH_FOPEN(path, "w+b");
+    }
+    if (!f) {
+        return false;
+    }
+    ok = !fseek(f, 0, SEEK_END) && (size = ftell(f)) >= 0;
+    while (ok && (uint32_t)size < at) {
+        static const uint8_t erased[256] = {
+            [0 ... 255] = 0xff
+        };
+        uint32_t n = at - (uint32_t)size < sizeof(erased) ? at - (uint32_t)size : sizeof(erased);
+
+        ok = fwrite(erased, 1, n, f) == n;
+        size += n;
+    }
+    ok = ok && !fseek(f, at, SEEK_SET) && (!len || fwrite(data, 1, len, f) == len);
+    return !fclose(f) && ok;
+}
+
 /* ---- FfStage ---- */
 
 #define FF_ACK          0x06
@@ -943,8 +999,61 @@ static void test_wrap(void)
     free(f);
 }
 
+static void test_part(void)
+{
+    static const char *path = "./chip-loaders-test-part.bin", *mark = "./chip-loaders-test-part.bin.partial";
+    uint8_t img[3000], back[4096];
+    FILE *f;
+    size_t n;
+    int i;
+
+    for (i = 0; i < (int)sizeof(img); i++) {
+        img[i] = i * 7 + 1;
+    }
+    remove(path);
+    remove(mark);
+    /* an old whole program in the file; a new one comes in blocks of 1 KiB and stops after the second */
+    f = fopen(path, "wb");
+    memset(back, 0x11, sizeof(back));
+    fwrite(back, 1, sizeof(back), f);
+    fclose(f);
+    CHECK(chip_flash_part(path, 0, img, 1024, true), "the first block is kept");
+    f = fopen(mark, "rb");
+    CHECK(f != NULL, "the mark stands from the first block on");
+    if (f) {
+        fclose(f);
+    }
+    CHECK(chip_flash_part(path, 1024, img + 1024, 1024, false), "the second block is kept");
+    f = fopen(path, "rb");
+    n = f ? fread(back, 1, sizeof(back), f) : 0;
+    if (f) {
+        fclose(f);
+    }
+    CHECK(n == 2048 && !memcmp(back, img, 2048), "killed here, the file holds the two blocks and nothing of the old program (%zu bytes)", n);
+    /* a piece further on (a loader that writes by address): erased bytes in between */
+    CHECK(chip_flash_part(path, 2500, img + 2500, 500, false), "a piece beyond the end is kept");
+    f = fopen(path, "rb");
+    n = f ? fread(back, 1, sizeof(back), f) : 0;
+    if (f) {
+        fclose(f);
+    }
+    CHECK(n == 3000 && back[2048] == 0xff && back[2499] == 0xff && !memcmp(back + 2500, img + 2500, 500) && !memcmp(back, img, 2048),
+          "the gap reads erased, the pieces as written (%zu bytes)", n);
+    /* an erase of everything: the file begins anew, empty */
+    CHECK(chip_flash_part(path, 0, NULL, 0, true), "an erased flash is kept");
+    f = fopen(path, "rb");
+    n = f ? fread(back, 1, sizeof(back), f) : 1;
+    if (f) {
+        fclose(f);
+    }
+    CHECK(n == 0, "an erased flash is an empty file");
+    remove(path);
+    remove(mark);
+}
+
 int main(void)
 {
+    test_part();
     test_isp();
     test_stage();
     test_wrap();
