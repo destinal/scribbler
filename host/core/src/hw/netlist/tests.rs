@@ -568,7 +568,7 @@ fn a_chip_is_simulated_only_where_it_can_be_and_unproven_only_when_asked() {
     assert!(checked(&m, &m.dir.join("cfg-now")).is_ok());
     assert!(show(&m).unwrap().iter().any(|l| l.contains("run=simulated (unproven on this model, asked for)")));
     // a chip that cannot be simulated at all (no model of its family): refused whoever asks, and it can always be set emulated
-    let other = json!([{"name": "mcu", "family": "at32f403a", "serial": "/dev/ttyS1", "firmware": "a.bin"}]);
+    let other = json!([{"name": "mcu", "family": "gd32h737", "serial": "/dev/ttyS1", "firmware": "a.bin"}]);
     assert!(run::set_in_text(&text, &machine.chips, &other, None, SIMULATED, true, true, "").unwrap_err().to_string().contains("no simulated model"));
     assert!(run::set_in_text(&text, &machine.chips, &other, Some("mcu"), EMULATED, true, false, "").is_ok());
     assert!(run::set_in_text(&text, &machine.chips, &mcus, Some("nozzle_mcu"), EMULATED, true, false, "").unwrap_err().to_string().contains("this printer's chips are mcu"));

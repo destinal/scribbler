@@ -59,6 +59,13 @@ physical models as level 1.
   homing, moves to the commanded place, probing and a bed mesh, and a print. For example,
   simulated and emulated chips print the same test square to within 0.01 mm. The replay
   tool (`tools/simchip-replay.py`) compares the messages each chip sends.
+- **The Snapmaker U1's main chip** (an AT32F403A on the board's UART) keeps its USB port as
+  the firmware makes it: Klipper's USB-to-CAN bridge, which the printer's start script looks
+  for and reads the firmware's version from. Frames sent through the bridge are echoed as the
+  firmware echoes them. Not modelled: the chip's own node on that CAN bus (nothing on a U1
+  talks to it), and what the power-loss watch writes to the chip's flash when the mains
+  fail. The first head's accelerometer is the LIS2DW12; Snapmaker's alternative sensor
+  (`query_sc7a20`) has no model and stops the head with that name.
 - **Where:** the Hardware dial's "Simulated" switches the chips of proven models
   (`host/core/src/simchips.rs`, `PROVEN`). By hand: `scribbler set ID chips=simulated`, or
   `chip.NAME=simulated` for one chip; any mix runs. It takes effect from the next start.
@@ -126,9 +133,9 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Part | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
 | Main computer (every printer) | always | - | - |
-| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro | default | proven | - |
+| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips) | default | proven | - |
 | Controller chips: Ender-3 V4, SPARKX i7 / i8 | default | the engine handles them; not yet proven | - |
-| Controller chips: K3, Sovol SV08, Snapmaker U1, FlashForge Creator 5 | default | in progress | - |
+| Controller chips: K3, Sovol SV08, FlashForge Creator 5 | default | in progress | - |
 | Klipper CAN toolhead board (STM32F103) | default | in progress | - |
 | BTT Eddy (USB, RP2040) | default | planned | - |
 | CFS (Hi, K2 family), CFS lite (SPARKX i7), K3 feed unit | `firmware` | - (not Klipper) | `model` |
@@ -155,8 +162,11 @@ sits in front of the chip, whether the chip itself is emulated or simulated.
 What a loader writes is kept in the printer's folder (`chip-flash/<chip>.bin`) and is the
 chip's program from then on. An emulated chip runs it at once. A simulated chip has no
 program to run: it keeps the file, and when it next starts (the loader's jump, a reset) it
-speaks by the new program's dictionary. A chip on USB or CAN, and a program without a
-Klipper dictionary, are the exceptions: the chip goes on as before, its status says a new
+speaks by the new program's dictionary. The U1's chips do the same through the ROM's DFU
+loader: the main chip's USB port (Klipper's USB-to-CAN bridge, whose product string names the
+firmware's version to Snapmaker's updater) and a tool head's are made anew from the new
+program. Any other chip on USB or CAN, and a program without a Klipper dictionary, are the
+exceptions: the chip goes on as before, its status says a new
 program was flashed, and the dictionary is taken at the printer's next whole start. Kalico's
 `c5_reset_bootloader` sends a simulated Creator 5 board back to its boot stage as it does an
 emulated one, so all four chips can be flashed on a running printer.

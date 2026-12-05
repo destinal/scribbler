@@ -45,9 +45,13 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// printer's INPUTSHAPER on its two accelerometers (the same shapers as its emulated chips find) and a print.
 /// The K2: 2026-12-05, the stock snapshot's two chips (firmware 1.1.7.1) - G28, an 11 x 11 mesh, the
 /// printer's INPUTSHAPER on the tool head's accelerometer (the same shapers as its emulated chips find) and a print.
-/// The K2 Pro: 2026-12-05, the same from its stock snapshot - G28, a 9 x 9 mesh, INPUTSHAPER and a print.)
+/// The K2 Pro: 2026-12-05, the same from its stock snapshot - G28, a 9 x 9 mesh, INPUTSHAPER and a print.
+/// The U1: 2026-12-05, the stock snapshot's five chips (firmware 2.1.2.159; the main chip on its UART with its USB
+/// port the firmware's CAN bridge, the four heads on USB) - the start script's version check, G28 on the nozzle's coil,
+/// tool changes through all four heads, SHAPER_CALIBRATE on the first head's accelerometer (the same shapers as its
+/// emulated chips find) and a two-tool print with its 7 x 7 mesh.)
 const PROVEN: &[&str] = &["k1c", "k1", "k1-max", "k1-se", "ender3-v3-ke", "cr10-se", "k1c-cfsc", "k1max-cfsc", "sovol-sv08",
-                          "flashforge-creator5-pro", "flashforge-creator5", "hi", "k2", "k2-pro"];
+                          "flashforge-creator5-pro", "flashforge-creator5", "hi", "k2", "k2-pro", "snapmaker-u1"];
 
 pub fn proven(model: &Value) -> bool {
     model["id"].as_str().is_some_and(|id| PROVEN.contains(&id))
@@ -87,8 +91,9 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
         if !on_usb {
             return Err(format!("chip \"{name}\" ({family}) is not on USB: only on its USB port can it be simulated yet"));
         }
-    } else if !matches!(family, "gd32f303" | "gd32e230") && !creator5 {
-        return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, and the STM32F103, AT32F415 and RP2040 on USB"));
+    } else if !matches!(family, "gd32f303" | "gd32e230" | "at32f403a") && !creator5 {
+        // (the AT32F403A: the Snapmaker U1's main chip, on a UART; its USB port stays the firmware's CAN bridge)
+        return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, the U1's AT32F403A, and the STM32F103, AT32F415 and RP2040 on USB"));
     } else if !serial.starts_with("/dev/ttyS") {
         return Err(format!("chip \"{name}\" is not on one of the board's serial ports: only those can be simulated yet"));
     }
@@ -354,8 +359,12 @@ mod tests {
         assert!(check_setting(&sv08, &json!({}), "chip.mcu", &json!("emulated")).is_ok());
         let u1 = json!({"mcus": [{"name": "mcu", "family": "at32f403a", "serial": "/dev/ttyS6", "firmware": "a.bin"},
                                  {"name": "e0", "family": "at32f415", "serial": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.1:1.0", "firmware": "b.bin"}]});
-        assert!(check_setting(&u1, &json!({}), "chips", &json!("simulated")).unwrap_err().contains("no simulated model"));
+        // (the U1: its main chip on the board's UART and its heads on USB, all with a model)
+        assert!(check_setting(&u1, &json!({}), "chips", &json!("simulated")).is_ok());
         assert!(check_setting(&u1, &json!({}), "chip.e0", &json!("simulated")).is_ok());
+        assert!(can_simulate(&json!({"name": "mcu", "family": "at32f403a", "serial": "/dev/ttyACM0", "firmware": "a.bin"})).unwrap_err().contains("serial ports"));
+        let k3 = json!({"mcus": [{"name": "mcu", "family": "gd32h737", "serial": "/dev/ttyS1", "firmware": "a.bin"}]});
+        assert!(check_setting(&k3, &json!({}), "chips", &json!("simulated")).unwrap_err().contains("no simulated model"));
         assert!(can_simulate(&json!({"name": "x", "family": "stm32f103", "serial": "/dev/ttyS3", "firmware": "a.bin"})).unwrap_err().contains("not on USB"));
         let usb = json!({"mcus": [{"name": "mcu", "family": "gd32f303", "serial": "/dev/ttyACM0", "firmware": "a.bin"}]});
         assert!(can_simulate(&usb["mcus"][0]).unwrap_err().contains("serial ports"));
@@ -412,6 +421,6 @@ mod tests {
     fn the_note_names_each_chip() {
         let n = note(&k1(), &json!({"chip.nozzle": "simulated"}));
         assert!(n.contains("mcu emulated, nozzle simulated, bed emulated") && n.contains("chip.NAME=simulated|emulated"));
-        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && proven(&json!({"id": "hi"})) && proven(&json!({"id": "k2"})) && proven(&json!({"id": "k2-pro"})) && !proven(&json!({"id": "k3"})));
+        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && proven(&json!({"id": "hi"})) && proven(&json!({"id": "k2"})) && proven(&json!({"id": "k2-pro"})) && proven(&json!({"id": "snapmaker-u1"})) && !proven(&json!({"id": "k3"})));
     }
 }
