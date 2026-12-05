@@ -6,6 +6,11 @@ set(CMAKE_AUTORCC ON)
 find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent OpenGLWidgets)
 # the printers' sounds (sound.h): with Qt Multimedia where it is there; without it the program is built silent
 find_package(Qt6 QUIET COMPONENTS Multimedia)
+# the desktop's light or dark preference on Linux (appearance.h), asked of the desktop portal: with Qt D-Bus where it is
+# there (Qt Gui itself uses it on Linux, so a package has it already); without it, GTK_THEME only
+if(UNIX AND NOT APPLE)
+  find_package(Qt6 QUIET COMPONENTS DBus)
+endif()
 
 # Qt (up to at least 6.8) links Apple's AGL framework, which current macOS SDKs no longer ship
 if(APPLE AND TARGET WrapOpenGL::WrapOpenGL)
@@ -43,6 +48,7 @@ endif()
 
 qt_add_executable(scribbler-gui WIN32 MACOSX_BUNDLE ${SOURCES})
 add_dependencies(scribbler-gui nvm_ffi_build)
+target_sources(scribbler-gui PRIVATE appearance.h)
 target_compile_definitions(scribbler-gui PRIVATE SCRIBBLER_VERSION="${PROJECT_VERSION}")
 # the packages are built with other compilers than a developer's (MSVC on Windows, an older GCC on Linux), as C++17:
 # what only C++20 allows is an error here too, not first in the release build
@@ -63,6 +69,10 @@ if(TARGET Qt6::Multimedia)
   target_link_libraries(scribbler-gui PRIVATE Qt6::Multimedia)
 else()
   message(STATUS "Qt Multimedia not found: scribbler-gui is built without sound output")
+endif()
+if(TARGET Qt6::DBus)
+  target_compile_definitions(scribbler-gui PRIVATE SCRIBBLER_DBUS)
+  target_link_libraries(scribbler-gui PRIVATE Qt6::DBus)
 endif()
 if(APPLE)
   set_target_properties(scribbler-gui PROPERTIES

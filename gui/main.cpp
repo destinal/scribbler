@@ -16,6 +16,7 @@
 #include "u1hands.h"
 #include "usb.h"
 #include "attach.h"
+#include "appearance.h"
 #include "hardware.h"
 #include "sound.h"
 #include "shell.h"
@@ -3008,7 +3009,43 @@ public:
     explicit PreferencesDialog(QWidget *parent) : QDialog(parent)
     {
         setWindowTitle(tr("Preferences"));
-        auto *l = new QVBoxLayout(this);
+        // (the sections scroll where the screen is not high enough for them all: 768 pixels is)
+        auto *outer = new QVBoxLayout(this);
+        auto *scroll = new FitScrollArea;
+        auto *content = new QWidget;
+        auto *l = new QVBoxLayout(content);
+        l->setContentsMargins(0, 0, 0, 0);
+
+        // light or dark: the desktop's, or a set of the program's own (appearance.h); every open window follows at once
+        auto *looks = section(l, tr("Appearance"));
+        auto *scheme = new QComboBox;
+        scheme->setObjectName("appearance");
+        scheme->addItem(tr("Follow the system"), "system");
+        scheme->addItem(tr("Light"), "light");
+        scheme->addItem(tr("Dark"), "dark");
+        appearance::Controller *ap = appearance::Controller::get();
+        scheme->setCurrentIndex(qMax(0, scheme->findData(appearance::modeName(ap->mode()))));
+        looks->addRow(tr("Colours:"), scheme);
+        auto *shown = new QLabel;
+        shown->setWordWrap(true);
+        shown->setEnabled(false);
+        looks->addRow(shown);
+        auto say = [shown, ap] {
+            QString t = tr("Light and Dark are scribbler's own colours, on every platform. Now: %1.").arg(ap->shownNow());
+            if (!ap->oneOffSource().isEmpty())
+                t += " " + tr("For this run as %1 says; kept: %2. A choice here replaces it and is kept.")
+                                .arg(ap->oneOffSource(), appearance::modeName(ap->keptMode()));
+            shown->setText(t);
+        };
+        say();
+        ap->onApplied = say;
+        connect(this, &QObject::destroyed, ap, [ap] { ap->onApplied = nullptr; });
+        connect(scheme, &QComboBox::currentIndexChanged, this, [scheme, ap, say] {
+            appearance::Mode m = appearance::Mode::System;
+            appearance::parseMode(scheme->currentData().toString(), &m);
+            ap->choose(m);
+            say();
+        });
 
         auto *web = section(l, tr("Printers' web pages"));
         auto *first = new QComboBox;
@@ -3085,9 +3122,11 @@ public:
         connect(soundVolume, &QSlider::valueChanged, this, [](int v) { QSettings().setValue("preferences/printer-sounds-volume", v); });
 
         l->addStretch(1);
+        scroll->setWidget(content);
+        outer->addWidget(scroll, 1);
         auto *bb = new QDialogButtonBox(QDialogButtonBox::Close);
         connect(bb, &QDialogButtonBox::rejected, this, &QDialog::accept);
-        l->addWidget(bb);
+        outer->addWidget(bb);
         setMinimumWidth(480);
     }
 
@@ -4441,10 +4480,13 @@ int main(int argc, char **argv)
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/scribbler.png")));
     QApplication::setDesktopFileName(QStringLiteral("scribbler"));
     QApplication::setQuitOnLastWindowClosed(false);
+    // light, dark or the system's (Preferences; --appearance and SCRIBBLER_APPEARANCE for one run: taken out of the arguments here)
+    QStringList cli = app.arguments();
+    appearance::Controller::get()->start(&cli);
     applyWebUiFirst();      // the launcher's preference, for the core's choice of a printer's web page
     // --timing FILE: only the timing measurement, as this program starts it, written to FILE (timing.h); beside any open launcher
-    if (app.arguments().value(1) == "--timing" && app.arguments().size() >= 3) {
-        TimingDialog d(nullptr, QFileInfo(app.arguments()[2]).absoluteFilePath());
+    if (cli.value(1) == "--timing" && cli.size() >= 3) {
+        TimingDialog d(nullptr, QFileInfo(cli[2]).absoluteFilePath());
         return d.exec();
     }
     // One launcher for a place of printers.  A second start (a shortcut clicked again, or
@@ -4452,7 +4494,7 @@ int main(int argc, char **argv)
     // ends: each launcher opens windows of its own on the same printers, and with several the
     // desk fills with doubles.  The request is a line in a file beside the lock; the open
     // launcher watches the directory.  Not for the picture-taking modes (--selftest...).
-    const QStringList args0 = app.arguments();
+    const QStringList args0 = cli;
     const QString work = take(nvm_about_json())["work"].toString();
     const QString requestFile = work + "/launcher-request";
     // The place may not be there yet (the first start of a package): the lock below is a file
@@ -4658,6 +4700,29 @@ int main(int argc, char **argv)
                         }
             }
         });
+    // SCRIBBLER_APPEARANCE_PLAY="SECONDS WHAT|...", for pictures of a change of appearance with windows open (appearance.h):
+    // light, dark, system (for this run, not kept); menu (the first menu of the window in front, opened); tip TEXT (a tool tip on it);
+    // size WxH (the windows that size)
+    for (const QString &step : envValue("APPEARANCE_PLAY").split('|', Qt::SkipEmptyParts))
+        QTimer::singleShot(int(step.section(' ', 0, 0).toDouble() * 1000), &m, [step] {
+            const QString what = step.section(' ', 1, 1);
+            QMainWindow *front = nullptr;
+            for (QWidget *w : QApplication::topLevelWidgets())
+                if (auto *mw = qobject_cast<QMainWindow *>(w); mw && mw->isVisible())
+                    front = mw;
+            appearance::Mode mode = appearance::Mode::System;
+            if (appearance::parseMode(what, &mode))
+                appearance::Controller::get()->setForRun(mode, QStringLiteral("SCRIBBLER_APPEARANCE_PLAY"));
+            else if (what == "menu" && front && !front->menuBar()->actions().isEmpty())
+                if (QMenu *menu = front->menuBar()->actions().first()->menu())
+                    menu->popup(front->mapToGlobal(QPoint(8, front->menuBar()->height())));
+            if (what == "size")
+                for (QWidget *w : QApplication::topLevelWidgets())
+                    if (qobject_cast<QMainWindow *>(w) && w->isVisible())
+                        w->resize(step.section(' ', 2).section('x', 0, 0).toInt(), step.section(' ', 2).section('x', 1).toInt());
+            if (what == "tip" && front)
+                QToolTip::showText(front->mapToGlobal(QPoint(front->width() / 2, front->height() / 3)), step.section(' ', 2), front);
+        });
     // SCRIBBLER_CLOSE_AFTER="SECONDS BUTTON" closes the launcher's window after
     // that time and presses the button of that name in the question that follows.
     if (envSet("CLOSE_AFTER")) {
@@ -4680,7 +4745,7 @@ int main(int argc, char **argv)
     // --selftest OUT.png [PRINTER [TAB]]: the manager's picture (after SCRIBBLER_SELFTEST_SECONDS, else 3.5;
     // TAB: its number or its name)
     // --selftest-window PRINTER OUT.png [SECONDS [X Y]]: a printer's window (the printer is not started)
-    const QStringList args = app.arguments();
+    const QStringList args = cli;
     if ((args.value(1) == "--show" || args.value(1) == "--start" || args.value(1) == "--close") && args.size() >= 3) {
         request(args[1], args[2]);
     } else if (args.value(1) == "--selftest" && args.size() >= 3) {

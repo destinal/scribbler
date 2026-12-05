@@ -65,7 +65,7 @@ inline Look look()
 inline QString sheet(const Look &l)
 {
     QString s = QStringLiteral(
-        "QPushButton[shell=\"main\"] { background: %1; color: #ffffff; border: 0; border-radius: 6px; padding: 0 18px; min-height: 36px; font-weight: 500; }"
+        "QPushButton[shell=\"main\"] { background: %1; color: white; border: 0; border-radius: 6px; padding: 0 18px; min-height: 36px; font-weight: 500; }"
         "QPushButton[shell=\"main\"]:hover, QPushButton[shell=\"main\"]:focus { background: %2; }"
         "QPushButton[shell=\"main\"]:disabled { background: %3; color: %4; }"
         "QPushButton[shell=\"plain\"], QToolButton[shell=\"plain\"] { background: transparent; color: %5; border: 1px solid %6; border-radius: 6px; padding: 0 14px; min-height: 34px; }"
@@ -108,6 +108,7 @@ public:
     }
     QString text() const { return words; }
     void setColor(const QColor &c) { color = c; update(); }
+    QColor colour() const { return color; }     // (invalid: the palette's text)
     void setFixed(bool on) { fixed = on; }      // (the text's own tip is kept: the caller sets one)
     QSize sizeHint() const override { return QSize(fontMetrics().horizontalAdvance(words) + 2, fontMetrics().height() + 2); }
     QSize minimumSizeHint() const override { return QSize(20, fontMetrics().height() + 2); }

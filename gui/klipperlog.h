@@ -138,7 +138,9 @@ private:
         QScrollBar *bar = text->verticalScrollBar();
         const bool atEnd = bar->value() >= bar->maximum() - 4;
         error = error || message.startsWith("!!");
-        const QString colour = type == "command" ? "#5fa8ff" : error ? "#ff6b6b" : QString();
+        // (light or dark as the field is now: readable in both, 4.5:1 and more)
+        const bool dark = text->palette().color(QPalette::Base).lightness() < 128;
+        const QString colour = type == "command" ? (dark ? "#5fa8ff" : "#1d58b0") : error ? (dark ? "#ff6b6b" : "#c62828") : QString();
         // (web interfaces render a message's own little HTML, as AFC's "<span class=success--text>": here its text)
         QString plain = message;
         plain.remove(QRegularExpression("</?(span|b|i|a|strong|em)\\b[^>]*>"));
@@ -147,7 +149,7 @@ private:
             body = "&gt; " + body;
         if (!colour.isEmpty())
             body = QStringLiteral("<span style=\"color:%1;%2\">%3</span>").arg(colour, error ? "font-weight:bold" : "", body);
-        text->appendHtml(QStringLiteral("<span style=\"color:#7d8590\">%1</span> %2").arg(when.toString("HH:mm:ss"), body));
+        text->appendHtml(QStringLiteral("<span style=\"color:%1\">%2</span> %3").arg(dark ? "#8a919d" : "#646c77", when.toString("HH:mm:ss"), body));
         if (atEnd)
             bar->setValue(bar->maximum());
     }
