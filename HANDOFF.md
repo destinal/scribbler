@@ -11731,3 +11731,100 @@ board option "loader"); printers then need a whole restart.
   3 min under load); not chased. The X2600 pads' pulls at reset are not known (all off here);
   stock's `GPIO-POWER0: disabling` at 30 s is unchanged. Notes: `~/scribbler-work/src/c5boot-work/NOTES.md`,
   evidence in its `proof/`.
+
+## Simulated chips: firmware families register themselves; stubs files (2026-12-04, late)
+
+The simulated-device registration API of `~/scribbler-work/src/simdevice-registration-plan.md`,
+parts 1 and 2. Part 3 (Lua) was not needed. The U1's simulated chips (the job's second half)
+are NOT started; what they need is listed below.
+
+### What changed (b064d6a, 687876e, c4c0ffc, 3a1fd0c, 0193053)
+- `qemu/hw/arm/klipper_sim.c.inc` no longer holds one list of commands, one of responses, one
+  enum of oid kinds and a union member per vendor. Each firmware family is a file that declares
+  its own and registers them: `KSIM_REGISTER(name, commands, responses, init, hooks...)`.
+  - A command entry is the format string **as the firmware's dictionary has it** plus the
+    handler; a response is a handle (`KS_RESPONSE(KR_X, "format")`) sent with `KS_SEND`.
+  - A kind of oid is `KS_KIND(KO_X, stop, free, size)`; the family's state of an oid is at
+    `o->x`, of a chip at `KS_STATE(k, family)`.
+  - Hooks: `init`, `.dict` (every dictionary value), `.start`, `.shutdown`, `.pin` (an end
+    switch's pin the firmware makes itself), `.homing`.
+  - `klipper_sim_families.c.inc` includes the family files and lists the descriptors: an
+    explicit table, no linker sections or constructors, so the same on Linux, macOS, Windows.
+- Families now: `klipper` (the engine's file: what is timed to the clock), `devices`
+  (tmcuart, SPI, ADXL345, buttons, counter, light strips), `canbus`, `creality` (fan check),
+  `prtouch`, `prtouch3`, `kalico`, `c5`, `ldc1612`. The USB and CAN files are transport and
+  register nothing.
+- **Stubs file** (`klipper_sim_stubs.c.inc`): `<firmware file>.stubs.json` beside the firmware
+  a chip is simulated from says "ack" or "answer with this response, these values" for
+  commands no family has. Nothing ships one yet, and the host does not place one: a family
+  that wants to ship a stubs file needs the host to copy it there (or a machine property).
+- `docs/simulated-chip-families.md`: how to add a family, and the stubs format.
+- After pulling: `tools/link-qemu-tree.sh` once for the shared QEMU tree (five new `.c.inc`
+  files); build.sh does it.
+
+### Checked
+- Per commit: KLIPPER_SIM_TEST (233 checks; 261 with the stubs' own), PRINTER_BOARDS_TEST 103,
+  USB 59, CAN 9, output as before; 47 firmware dictionaries collected from earlier jobs bind
+  every command to the same handler with the same argument maps and every response the same
+  (a dump of the bindings, compared); `tools/simchip-replay.py --all` over 13 recorded folders
+  prints byte-identical text; qemu-system-arm built from `git archive HEAD`.
+- At 0193053: the four emulators build (a private build directory); `cargo test` passes (core
+  238). describe-all was not run: nothing in host/ changed.
+- SEEN, simulated chips with a private build of 0193053's qemu-system-arm (the other
+  emulators the installed ones), printers made from golden printers, fast heating on:
+
+| Printer (from) | Homing | Probing | Print |
+|---|---|---|---|
+| K1C (k1c-stock) | G28 60 s | BED_MESH_CALIBRATE 25 points, 226 s | 3-layer square complete (E 49.5) |
+| K1C SimpleAF (k1c-simpleaf), heat soak off | G28 82 s | mesh 25 points 0.072..0.076, 434 s | square complete, layers 0.1/0.3/0.5 |
+| Ender-3 V3 KE (ke-stock) | G28 31 s | mesh 5x5, 65 s | square complete (E 49.5) |
+| Creator 5 Pro (OpenCreator image, as the c5sim job's) | G28 33 s, 27 s | PROBE_ACCURACY 10: range 0.0010, sd 0.0005 | two-tool print complete; T1, T0 |
+| Sovol SV08 (sv08-stock) | G28 36 s | PROBE z 1.0019, 1.0000 | 2-layer square complete (E 32.02, layers 16.01, 16.02) |
+
+  Not run on a printer: the attachable CAN toolhead and the CR-10 SE (their code paths are in
+  the stand-alone tests and the binding comparison only), and no simulated-against-emulated
+  run was repeated: the comparison here is old engine against new on recordings.
+- Not measured: CPU cost. The change adds one pointer load to sending a response and to
+  reading a family's oid state; nothing in the step, trsync or timer paths changed.
+
+### Found on the way
+- `run-test` on a stock Creality printer under load: Creality's service began the print later
+  than run-test's 60 s wait (its own preparation with a bed mesh), run-test then also sent
+  SDCARD_PRINT_FILE ("SD busy"), and the print failed with key111 "Extrude below minimum temp"
+  after the service's preparation had switched the heaters off. The same file started by
+  G-code alone printed. Not a chip matter; run-test should not send its fallback while the
+  service's start is still in progress.
+- A private build directory needs QEMU's keymaps (`pc-bios/keymaps`, built by build.sh's last
+  step): without them a chip with a VNC screen (the SV08's) ends at once.
+
+### Left: the Snapmaker U1's chips as a family (not started)
+- Both U1 dictionaries (heads AT32F415, main AT32F403A) lack the same commands. Needed first,
+  for the heads (`chip.<head>=simulated`, main chip emulated):
+  - three engine commands in Snapmaker's form, as entries of a `snapmaker` family that call
+    the engine's handlers: `config_endstop ... is_pulse_gpio`, `config_stepper ... type index`,
+    `queue_step ... line`;
+  - the inductance coil (`inductance_coil_config`, `inductance_coil_query`,
+    `query_inductance_coil`, `_status`, `_config_info`, `virtual_gpio_trigger`,
+    `_with_timer`): the coil's frequency (`KsHw.count_hz`) against two thresholds is the
+    "virtual gpio" the Z endstop homes on - the family's `.pin` hook;
+  - power loss (`config_power_loss_check`, `enable_power_loss`, `update_report_interval`, three
+    queries, the periodic `report_power_loss_status`): the queries could be a stubs file, the
+    report needs a timer;
+  - `config_sc7a20`, `config_lis2dw oid spi_oid`; the TMC2240s on SPI (board side).
+- Then the main chip: AT32 on a UART in the board glue, and its gs_usb CAN bridge.
+- Notes: `~/scribbler-work/src/simreg-work/NOTES.md`.
+
+### Asked by the boot-loader job, not done (both fit the API)
+- **`c5_reset_bootloader` on a simulated N32 board** (today: no model, the chip shuts down).
+  One entry in the `c5` family's table (`{ "c5_reset_bootloader", ks_c5_reset_bootloader,
+  KS_IN_SHUTDOWN }`) whose handler sets `k->restarting` and calls a new `KsHw` member
+  (`restart_loader`), and in `klipper_sim_c5_board.c.inc` that member: `n32_reset()` WITHOUT
+  the 0x1234 flag `sim_c5_reset_command()` leaves for the boot stage, and `c->stage = true`
+  so the simulated program starts again only when the stage has jumped. To prove: flash an
+  N32 board on a running simulated Creator 5.
+- **A newly flashed firmware's dictionary only at the next whole start.** The engine can make
+  a chip again at any time (`ksim_new_with()` on the new image, the old `KSim` dropped); what
+  is missing is in the glue: after the boot stage or ROM loader has written the flash, read
+  the image from chip-flash, find its dictionary and replace `c->k` before `ksim_restart()`.
+  The engine has no `ksim_free()` yet (a chip lived as long as its emulator): add one that
+  frees the oids, strings, responses and the families' state.
