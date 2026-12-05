@@ -151,9 +151,12 @@ sits in front of the chip, whether the chip itself is emulated or simulated.
 
 What a loader writes is kept in the printer's folder (`chip-flash/<chip>.bin`) and is the
 chip's program from then on. An emulated chip runs it at once. A simulated chip has no
-program to run: it keeps the file and speaks by its dictionary from the next whole start
-(and a simulated Creator 5 board cannot be sent back to its boot stage by Kalico's command:
-only its mainboard is flashed on a running printer).
+program to run: it keeps the file, and when it next starts (the loader's jump, a reset) it
+speaks by the new program's dictionary. A chip on USB or CAN, and a program without a
+Klipper dictionary, are the exceptions: the chip goes on as before, its status says a new
+program was flashed, and the dictionary is taken at the printer's next whole start. Kalico's
+`c5_reset_bootloader` sends a simulated Creator 5 board back to its boot stage as it does an
+emulated one, so all four chips can be flashed on a running printer.
 Not modelled in any loader: read or write protection, option bytes, the time erasing and
 writing take. `docs/creator5-provenance.md` ("the chips' loaders") has the Creator 5's sources
 and which details are our own choices.

@@ -150,6 +150,7 @@ KSIM_REGISTER(thing, ks_thing_cmds, ks_thing_rsps, ks_thing_init,
 | `.shutdown` | when the chip shuts down |
 | `.pin` | when an end switch reads a pin: return its level if the pin is one the firmware makes itself, else -1 |
 | `.homing` | when an end switch starts or stops homing |
+| `.free` | when the chip is no more (a newly flashed program's dictionary takes its place): free what the family's state owns beyond itself |
 
 A family's hooks are called for every simulated chip, so each must first decide whether the
 chip is one of its own (the Creator 5's family looks at the dictionary's constants).

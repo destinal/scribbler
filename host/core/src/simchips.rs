@@ -26,6 +26,11 @@ faults, takes no new program (the boot loader's version handshake is answered, a
 dictionary, but nothing of it runs), and has no processor to be overloaded - \"Timer too close\" comes only from a command that \
 arrives late. A command it has no model of stops it with an error that names the command; set that chip back to emulated then.";
 
+/// Status of a simulated chip whose flash was written through its boot loader while the printer ran, where the
+/// model could not go over to the new program by itself.
+pub const FLASHED: &str = "a new program was written to this chip's flash; the simulated chip goes on as before and speaks by the new \
+program's dictionary from the printer's next whole start (stop, start), if it is Klipper";
+
 /// The models on which simulated chips have been seen to work through a print: the Hardware
 /// dial's "Simulated" turns them on there. Elsewhere `chips=simulated` can be set by hand.
 /// (The Nebula Pad's two: 2026-12-04, from firmware 1.1.0.12 - the KE's one chip, the CR-10 SE's
@@ -172,6 +177,11 @@ pub fn status(m: &Machine) -> Value {
                     }
                     if let Some(err) = said.split("error=\"").nth(1).and_then(|r| r.split('"').next()) {
                         e["error"] = json!(err);
+                    }
+                    // a program flashed since the start whose dictionary the running model could not take
+                    // (klipper_sim_board.c.inc sim_flash_look(): a chip on USB or CAN, or no Klipper dictionary in it)
+                    if said.split_whitespace().any(|w| w == "flash=newer") {
+                        e["flashed"] = json!(FLASHED);
                     }
                 }
                 if now != kind(settings, name) {
