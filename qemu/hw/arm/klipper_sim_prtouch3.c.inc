@@ -29,6 +29,18 @@
  * The records go out packed (pr3_pack: a count, two bits of length per value, then each value's
  * difference from the one before in 1 to 4 bytes), as many as fit in about 41 bytes a message.
  *
+ * The Hi's generation of this code (the Hi, the K2 family: the probe code that says "71" of
+ * itself; known here by its dictionary, which has config_prtouch_apax and none of the CFS-C
+ * line's motor tunes) has one gauge, in the nozzle, on a CS1237 that converts 1280 times a
+ * second, and reads it as fast as it converts.  The board has that converter at its pins only,
+ * so the model reads it as the firmware does, pulse by pulse (hi-prtouch-v3.md, from the Hi's
+ * noz0_110_G30): ready is the data line low with the clock low (after 5 ms it is read anyway);
+ * 27 pulses, the line looked at while the clock is high, the first 24 the reading.  At every
+ * start the setting (cfg_regs) is written and read back until it comes back the same: 29 pulses
+ * (they give a reading too), seven bits of command (0x65 write, 0x56 read) put on the line by
+ * the chip, a pulse, the eight bits either way, a pulse - with 120 ms in place of the 5.
+ * Looked at every KS_PR3_LOOK_US here (the firmware: every pass of its main loop).
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 
@@ -40,6 +52,14 @@ KS_RESPONSE(KR_PR3_STEP_CNT, "resault_prtouch_step_cnt oid=%c cnt_x=%i cnt_y=%i 
 
 #define KS_PR3_LEN      64
 #define KS_PR3_VERSION  0x54            /* what this firmware's probe code says of itself (stop's expar1) */
+/*
+ * How often the gauge is looked at: chosen.  The firmware looks at every pass of its main loop and finds a conversion
+ * some 18 us after it is ready: the emulated chip's records have a reading every 818 us.  Seen with this model on a
+ * K2: a reading every 800 us on average (the board's converter's own pace in the chip's time), 774, 817 or 860 us
+ * apart - 2 % more readings a second than the emulated chip gives.
+ */
+#define KS_PR3_LOOK_US  43
+#define KS_PR3_VERSION_HI 0x47          /* ... and the Hi's generation's */
 
 struct KsPr3 {
     /* the gauges' half */
@@ -52,8 +72,11 @@ struct KsPr3 {
         int32_t sum;
         uint32_t count;
         uint64_t last_read, not_before;
+        uint8_t readback;               /* by_pins: the converter's setting as last read back; */
+        uint32_t tries;                 /* ... how many accesses the handshake has had */
     } ch[4];
     bool run;
+    bool by_pins;                       /* the Hi's generation: a CS1237 read pulse by pulse (ks_pr3_cs1237()) */
     uint8_t cfg_regs, tftr, tri_chxs;
     uint32_t acq, hftr, dead;
     float k;
@@ -205,6 +228,16 @@ static int32_t ks_pr3_nearest(const int32_t *v, int n, int32_t to)
     return best;
 }
 
+/* gauge c's records and state emptied, as a start does (its pins stay) */
+static void ks_pr3_clear(struct KsPr3 *p, int c)
+{
+    int clk = p->ch[c].clk, sdo = p->ch[c].sdo;
+
+    memset(&p->ch[c], 0, sizeof(p->ch[c]));
+    p->ch[c].clk = clk;
+    p->ch[c].sdo = sdo;
+}
+
 /* one reading of gauge c: filtered, kept, tested; true: it says "touched" */
 static bool ks_pr3_reading(KSim *k, struct KsPr3 *p, int c, int32_t v)
 {
@@ -256,6 +289,108 @@ static bool ks_pr3_reading(KSim *k, struct KsPr3 *p, int c, int32_t v)
     return true;
 }
 
+/* ---- the Hi's generation: the CS1237 at the pins ---- */
+
+/* does this firmware have the Hi's generation of the probe code? (its dictionary: config_prtouch_apax, and no control_step_freq) */
+static bool ks_pr3_hi(const KSim *k)
+{
+    bool apax = false, tunes = false;
+    int id;
+
+    for (id = 0; id < KS_IDS; id++) {
+        if (k->cmd[id].known) {
+            apax |= !strcmp(k->cmd[id].name, "config_prtouch_apax");
+            tunes |= !strcmp(k->cmd[id].name, "control_step_freq");
+        }
+    }
+    return apax && !tunes;
+}
+
+/* a clock pulse; the data line as it is while the clock is high, or (after_fall) once it is low again */
+static int ks_pr3_pulse(KSim *k, int clk, int sdo, bool after_fall)
+{
+    int level;
+
+    ks_pin_out(k, clk, 1);
+    level = k->hw.pin_in(k->hw.opaque, sdo) > 0;
+    ks_pin_out(k, clk, 0);
+    return after_fall ? k->hw.pin_in(k->hw.opaque, sdo) > 0 : level;
+}
+
+/* a pulse with the chip's own bit on the data line (the converter takes it as the clock falls) */
+static void ks_pr3_pulse_out(KSim *k, int clk, int sdo, int bit)
+{
+    ks_pin_out(k, clk, 1);
+    ks_pin_out(k, sdo, bit);
+    ks_pin_out(k, clk, 0);
+}
+
+enum { KS_CS_READ, KS_CS_WRITE, KS_CS_READBACK };
+
+/* an access to gauge c's CS1237: false: nothing ready (and no reading); else its reading, and (KS_CS_READBACK) the setting read back */
+static bool ks_pr3_cs1237(KSim *k, struct KsPr3 *p, int c, int what, uint8_t cfg, int32_t *v)
+{
+    __typeof__(p->ch[0]) *g = &p->ch[c];
+    int pulses = what == KS_CS_READ ? 27 : 29, command = what == KS_CS_WRITE ? 0x65 : 0x56, i;
+    uint32_t bits = 0;
+
+    if (k->pin_level[g->clk & 0xff]) {
+        ks_pin_out(k, g->clk, 0);
+    }
+    if (k->hw.pin_in(k->hw.opaque, g->sdo) > 0 && k->now - g->last_read < ks_us(k, what == KS_CS_READ ? 5000 : 120000)) {
+        return false;
+    }
+    g->last_read = k->now;
+    for (i = 0; i < pulses; i++) {
+        bits = bits << 1 | ks_pr3_pulse(k, g->clk, g->sdo, false);
+    }
+    bits = bits >> (pulses - 24) & 0xffffff;
+    *v = (int32_t)(bits ^ 0x800000) - 0x800000;
+    if (what == KS_CS_READ) {
+        return true;
+    }
+    ks_pin_out(k, g->sdo, 0);           /* the line is the chip's */
+    for (i = 6; i >= 0; i--) {
+        ks_pr3_pulse_out(k, g->clk, g->sdo, command >> i & 1);
+    }
+    ks_pr3_pulse(k, g->clk, g->sdo, false);
+    if (what == KS_CS_WRITE) {
+        for (i = 7; i >= 0; i--) {
+            ks_pr3_pulse_out(k, g->clk, g->sdo, cfg >> i & 1);
+        }
+        k->hw.pin_input(k->hw.opaque, g->sdo, 1);
+    } else {
+        k->hw.pin_input(k->hw.opaque, g->sdo, 1);
+        g->readback = 0;
+        for (i = 7; i >= 0; i--) {
+            g->readback |= ks_pr3_pulse(k, g->clk, g->sdo, true) << i;
+        }
+    }
+    ks_pr3_pulse(k, g->clk, g->sdo, false);
+    return true;
+}
+
+/* gauge c looked at once, as a pass of the firmware's main loop does: the handshake's accesses until the setting (cfg) has come back, then plain reads */
+static bool ks_pr3_look(KSim *k, struct KsPr3 *p, int c, uint8_t cfg, int32_t *v)
+{
+    __typeof__(p->ch[0]) *g = &p->ch[c];
+    bool have;
+
+    if (g->readback == cfg) {
+        return ks_pr3_cs1237(k, p, c, KS_CS_READ, cfg, v);
+    }
+    have = ks_pr3_cs1237(k, p, c, g->tries & 1 ? KS_CS_READBACK : KS_CS_WRITE, cfg, v);
+    /*
+     * The firmware counts every pass that gave anything but a reading of exactly 0, "nothing ready" included, and
+     * so writes or reads back as the count happens to stand when a conversion is ready.  Here only the accesses
+     * made are counted: this model looks at a steady pace, 16 looks to a conversion, and would write for ever.
+     */
+    if (have && *v != 0) {
+        g->tries++;
+    }
+    return have;
+}
+
 /* every millisecond while a probing runs: the gauges whose conversion is ready are read */
 static void ks_pr3_event(KSim *k, KsTimer *tm)
 {
@@ -265,6 +400,26 @@ static void ks_pr3_event(KSim *k, KsTimer *tm)
     int c;
 
     if (!p->run) {
+        return;
+    }
+    if (p->by_pins) {
+        ks_timer_set(k, tm, tm->t + ks_us(k, KS_PR3_LOOK_US));
+        for (c = 0; c < p->nch; c++) {
+            int32_t v;
+
+            if (!ks_pr3_look(k, p, c, p->cfg_regs, &v)) {
+                continue;
+            }
+            p->tri_chxs = 0;
+            if (ks_pr3_reading(k, p, c, v)) {
+                p->tri_chxs = 1 << c;
+                hit |= 1 << c;
+            }
+        }
+        if (hit) {
+            p->run = false;
+            ks_pr3_swap(k, o, 0);
+        }
         return;
     }
     ks_timer_set(k, tm, tm->t + ks_us(k, 1000));
@@ -310,8 +465,13 @@ static void ks_config_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *dat
         p->nch = a[1] + 1;
     }
     p->swap_pin = a[2];
+    p->by_pins = ks_pr3_hi(k);
     ks_pr3_swap(k, o, 1);
-    k->hw.pin_out(k->hw.opaque, a[3], 0);
+    if (p->by_pins) {
+        ks_pin_out(k, a[3], 1);         /* (the clock high until the first probing: the converter sleeps) */
+    } else {
+        k->hw.pin_out(k->hw.opaque, a[3], 0);
+    }
     k->hw.pin_input(k->hw.opaque, a[4], 1);
     ks_pr3_ack(k, o->oid, 0, 0);
 }
@@ -337,12 +497,8 @@ static void ks_start_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *data
     p->dead = a[9] < KS_PR3_LEN ? KS_PR3_LEN : a[9];
     p->tri_chxs = 0;
     for (c = 0; c < 4; c++) {
-        int clk = p->ch[c].clk, sdo = p->ch[c].sdo;
-
-        memset(&p->ch[c], 0, sizeof(p->ch[c]));
-        p->ch[c].clk = clk;
-        p->ch[c].sdo = sdo;
-        p->ch[c].last_read = k->now;
+        ks_pr3_clear(p, c);
+        p->ch[c].last_read = p->by_pins ? 0 : k->now;       /* (by_pins: as the firmware's memory is, all 0) */
         /*
          * The gauges' converters run each on its own clock, so their readings come at their own
          * moments, and the firmware reads each as it is ready: rarely two in one pass of its main
@@ -358,7 +514,7 @@ static void ks_start_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *data
     p->run = p->acq != 0;
     ks_pr3_swap(k, o, 1);
     if (p->run) {
-        ks_timer_set(k, &o->tm, k->now + ks_us(k, 1000));
+        ks_timer_set(k, &o->tm, k->now + ks_us(k, p->by_pins ? KS_PR3_LOOK_US : 1000));
     }
     ks_pr3_ack(k, o->oid, KS_PR3_LEN, 0);
 }
@@ -372,7 +528,7 @@ static void ks_stop_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *data,
     }
     ks_pr3(o)->run = false;
     ks_timer_del(k, &o->tm);
-    ks_pr3_ack(k, o->oid, 0, KS_PR3_VERSION);
+    ks_pr3_ack(k, o->oid, 0, ks_pr3(o)->by_pins ? KS_PR3_VERSION_HI : KS_PR3_VERSION);
     ks_pr3_swap(k, o, !!a[1]);
 }
 
@@ -489,7 +645,7 @@ static void ks_stop_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data,
     }
     ks_pr3(o)->srun = false;
     ks_timer_del(k, &o->tm);
-    ks_pr3_ack(k, o->oid, !!k->hw.pin_in(k->hw.opaque, ks_pr3(o)->step_swap), KS_PR3_VERSION);
+    ks_pr3_ack(k, o->oid, !!k->hw.pin_in(k->hw.opaque, ks_pr3(o)->step_swap), ks_pr3_hi(k) ? KS_PR3_VERSION_HI : KS_PR3_VERSION);
 }
 
 static void ks_read_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -523,7 +679,8 @@ static void ks_cont_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data,
         int s = ks_pr3(o)->stepper[i];
 
         if (s >= 0 && s < k->noid && k->oid[s] && k->oid[s]->kind == KO_STEPPER) {
-            cnt[i] = (int32_t)k->oid[s]->u.st.pos;
+            /* the Hi's generation says the steps its stepper's move still has to make (0: it stands; Klipper waits for that) */
+            cnt[i] = ks_pr3_hi(k) ? (int32_t)k->oid[s]->u.st.left : (int32_t)k->oid[s]->u.st.pos;
         }
     }
     KS_SEND(k, KR_PR3_STEP_CNT, o->oid, cnt[0], cnt[1], cnt[2]);

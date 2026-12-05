@@ -17,6 +17,8 @@
 #include "klipper_sim_c5.c.inc"         /* FlashForge: the Creator 5's chips */
 #include "klipper_sim_ldc1612.c.inc"    /* Klipper: I2C and the LDC1612 (the BTT Eddy) */
 #include "klipper_sim_snapmaker.c.inc"  /* Snapmaker: the U1's coil, power-loss watch, its forms of Klipper's commands */
+#include "klipper_sim_zalign.c.inc"     /* Creality, the Hi and the K2 family: z_align, ioRemap, query_gpio_status */
+#include "klipper_sim_apax.c.inc"       /* Creality, the same: the pressure sensor's stream (prtouch_apax) */
 
 static KsFamily *const ks_families[] = {
     &ks_family_klipper,                 /* klipper_sim.c.inc itself: what is timed to the clock */
@@ -29,6 +31,8 @@ static KsFamily *const ks_families[] = {
     &ks_family_c5,
     &ks_family_ldc1612,
     &ks_family_snapmaker,
+    &ks_family_zalign,
+    &ks_family_apax,
 };
 #define KS_NFAMILIES    ((int)(sizeof(ks_families) / sizeof(ks_families[0])))
 
