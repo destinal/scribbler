@@ -310,14 +310,37 @@ private:
         l->addWidget(about);
         auto *formBox = new QWidget;
         l->addWidget(formBox);
+        // (two fields on one pin: said here, and Add waits - not after the dialog has closed and what was typed is gone)
+        auto *clash = new QLabel;
+        clash->setWordWrap(true);
+        clash->hide();
+        l->addWidget(clash);
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         buttons->button(QDialogButtonBox::Ok)->setText(tr("Add"));
         l->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
         QHash<QString, std::function<QString()>> fields;
+        QList<QPair<QString, std::function<QString()>>> pinFields;      // (label, the pin chosen), in the form's order
+        auto check = [&] {
+            QHash<QString, QString> seen;       // pin -> the field that has it
+            QString said;
+            for (const auto &f : std::as_const(pinFields)) {
+                const QString pin = f.second();
+                if (pin.isEmpty())
+                    continue;
+                if (seen.contains(pin) && said.isEmpty())
+                    said = tr("\"%1\" and \"%2\" are both on %3: each needs a pin of its own.").arg(seen[pin], f.first, pin);
+                seen.insert(pin, f.first);
+            }
+            clash->setText(said);
+            clash->setVisible(!said.isEmpty());
+            buttons->button(QDialogButtonBox::Ok)->setEnabled(said.isEmpty());
+        };
         auto build = [&] {
             fields.clear();
+            pinFields.clear();
+            QSet<QString> taken;        // pins the fields above start on
             delete formBox->layout();
             for (auto *w : formBox->findChildren<QWidget *>(QString(), Qt::FindDirectChildrenOnly))
                 delete w;
@@ -337,12 +360,21 @@ private:
                     for (const auto &x : freePins(what == "analog"))
                         c->addItem(x.second, x.first);
                     c->setEditable(true);
+                    // it starts on the first pin that fits and that no field above starts on
+                    for (int i = 0; i < c->count() && what != "pin?"; i++)
+                        if (!c->itemData(i).toString().isEmpty() && !taken.contains(c->itemData(i).toString())) {
+                            c->setCurrentIndex(i);
+                            taken.insert(c->itemData(i).toString());
+                            break;
+                        }
                     form->addRow(p["label"].toString() + ":", c);
                     fields[key] = [c] {
                         // a pin typed by hand, or the one chosen
                         const int i = c->findText(c->currentText());
                         return i >= 0 ? c->itemData(i).toString() : c->currentText().section(QStringLiteral(" · "), 0, 0).trimmed();
                     };
+                    pinFields << qMakePair(p["label"].toString(), fields[key]);
+                    QObject::connect(c, &QComboBox::currentTextChanged, &d, [&] { check(); });
                 } else if (what == "thermistor" || what.contains('|')) {
                     auto *c = new QComboBox;
                     const QJsonArray kinds = data["thermistor_types"].toArray();
@@ -357,6 +389,7 @@ private:
                     fields[key] = [e] { return e->text().trimmed(); };
                 }
             }
+            check();
         };
         connect(which, &QComboBox::currentIndexChanged, &d, [&] { build(); });
         build();
