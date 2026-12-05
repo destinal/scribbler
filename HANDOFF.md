@@ -12345,3 +12345,53 @@ job that wrote it. Shots: the redesign's `shots/s3-*.png`.
   parts; K1 Max: bed on PC8, 300 mm, gauges in the other order) - each a template and a fixture
   check, no new rule expected; then the CR-10 SE + Nebula Pad (boards cr10se-mainboard,
   cr10se-toolhead exist; needs its fixture's keys checked against the rules above).
+
+## The Hardware page of the redesigned window, on the editable hardware file (2026-12-05)
+
+Commits 8117d55 (ffi), 62f2a1e (GUI) and the one after it (the chips' row with three chips). Built privately from the committed tree; not installed by
+the job that wrote it. Notes: the redesign's `work4/NOTES.md`; pictures: its `shots/h4-*.png`.
+
+- **Host, FFI only** (`host/ffi/src/hw.rs`, `scribbler.h`; nothing in `host/core`):
+  `nvm_hw_file_json(id)` = `{running, adopted, template, kept, hardware_file, choices}` -
+  `hardware_file` is `scribbler hw ID --json`; `choices` is what the core did not expose and the
+  Add and Move dialogs need: `types` (the part types with a `netlist.rule`: id, name, kind,
+  about, plugs, signals, params), `connectors` (each board's, with type, chip, pins and the part
+  plugged in) and `pins` (each chip's pins that no connector, on-board driver or fitted part
+  has). `nvm_hw_do_json(id, {"op": ...})` runs one hw command through `netlist::{edit, run,
+  lint, adopt}` and returns its lines; a refusal is `{"ok": false, "error"}`.
+- **The page** (`gui/hardware.h`, `HardwarePage`; the earlier page is `LegacyHardware`, kept
+  whole). A printer on its own hardware file: the config check as a green line or an amber card
+  with one line a finding (its class, its part as a link, the sentence cut to the line, "More",
+  "Take what printer.cfg says" where the core offers a fix, "Acknowledge"; the acknowledged ones
+  behind a link, each with "No longer acknowledge"); a card "Run the controller chip(s) as"
+  with the help "Emulated or simulated: what is the difference?"; Add a part, Undo and a menu
+  (History, Check against printer.cfg now, Show the hardware file, Back to the template, Follow
+  printer.cfg again); one line that says when changes count (amber after a change made while it
+  runs); the tree (boards > chips > parts; a dot on a part a finding names, "disabled" greyed);
+  the detail (name, what it is, where it is plugged, each parameter of its type with unit, range
+  and what the type has, a note, Klipper's section and the pins as a footnote; Move to another
+  connector, "Disable, but keep it here" / "Enable again", Take it out). A board or chip is
+  disabled after a question that lists what goes with it; the printer's own computer has the
+  button greyed with the reason beside it. A refusal of the core is shown whole in a box.
+  A printer that follows its printer.cfg: one card - "Make this printer's hardware editable"
+  with "More" (what it means, that it can be undone), or one line where the model has no
+  template - then the chips' card (each chip behind "Each chip"), then the earlier page.
+- **Plain names are made in the window** (`partName`): the file has only ids ("stepper_x") and
+  the type's name, the same for all four motors. Motors by what they drive ("X motor"), end
+  switches "X end switch", "Hotend heater", "Bed heater", a thermistor by what it senses, a part
+  that is the only one of its type by the type's name, otherwise its id in words. A `"label"`
+  on a part in the file would be better, and belongs to the netlist job.
+- **The chips' run mode lives here.** The Tweaks view of the printer's window shows how each
+  chip runs and has "Change on the Hardware page…" (`PrinterWindow::openHardware` ->
+  `Manager::showHardwareOf`); the Settings page's "Controller chips" row opens the Hardware tab.
+  A printer on its file is set with `hw ID run`, a Legacy one with the settings `chips` /
+  `chip.NAME`, as before.
+- **Test words**: `SCRIBBLER_MANAGER_PLAY="3 hw select part:hotend|4 hw field watts 50|5 hw
+  click Disable, but keep it here|..."` - `select KEY` (board:ID, chip:BOARD.ID, part:ID),
+  `click TEXT` (a button of the page), `field KEY VALUE`, `more KEY`, `reload`, `history`,
+  `unadopt`; `press BUTTON` answers the question in front.
+- **Found while proving it - for the netlist job:** a heater's `watts` is in the file and is
+  NOT carried into today's runtime: `bridge.rs` never reads it, printer.json is the same with
+  60 W and 50 W. The page lets it be set (the core offers it as a parameter with a range) and
+  does not say that it changes nothing. `hardware_file.not_carried` names only the fans; a
+  list of the parameters the runtime ignores would let the page say so beside the field.
