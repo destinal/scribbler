@@ -75,6 +75,9 @@ typedef struct KsHw {
     bool (*i2c)(void *o, int sda_pin, int scl_pin, int address, const uint8_t *out, int outlen, uint8_t *in, int inlen);
     /* the chip resets itself into its boot loader, which then has the line (a family's command); NULL: no such loader, a plain reset */
     void (*restart_loader)(void *o);
+    /* a frame to what hangs on the chip's second serial port (the K2's extruder drive; klipper_sim_transparent.c.inc): its answer's
+     * bytes, at most inmax (0: no answer); NULL: nothing there */
+    int (*behind)(void *o, const uint8_t *out, int outlen, uint8_t *in, int inmax);
 } KsHw;
 
 typedef struct KsTimer KsTimer;

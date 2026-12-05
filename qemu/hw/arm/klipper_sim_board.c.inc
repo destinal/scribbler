@@ -220,6 +220,14 @@ static void sim_pin_input(void *opaque, int pin, int pull)
     gd32_sim_pin(c->mcu, pin, -1, pull);
 }
 
+/* a frame to the boards on the chip's second serial port (the K2's extruder drive; "behind" in the description) */
+static int sim_behind(void *opaque, const uint8_t *out, int outlen, uint8_t *in, int inmax)
+{
+    SimChip *c = opaque;
+
+    return gd32_behind_frame(c->mcu, out, outlen, in, inmax);
+}
+
 static int sim_pin_in(void *opaque, int pin)
 {
     SimChip *c = opaque;
@@ -778,7 +786,7 @@ static void sim_chip_init(BoardState *s)
     static const KsHw hw = {
         .send = sim_send, .wake_at = sim_wake_at, .pin_out = sim_pin_out, .pin_input = sim_pin_input, .pin_in = sim_pin_in,
         .adc = sim_adc, .tmc = sim_tmc, .spi = sim_spi, .gauge = sim_gauge, .leds = sim_leds, .restart = sim_reset_command, .say = sim_say,
-        .i2c = sim_i2c,
+        .i2c = sim_i2c, .behind = sim_behind,
     };
     SimChip *c = g_new0(SimChip, 1);
     const char *name = s->d->mcu_name[s->chip];

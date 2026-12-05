@@ -2210,6 +2210,16 @@ bool gd32_behind(GD32State *s, const char *description, char **bad)
     return s->u2_line != NULL;
 }
 
+int gd32_behind_frame(GD32State *s, const uint8_t *out, int outlen, uint8_t *in, int max)
+{
+    int n = 0, i;
+
+    for (i = 0; s->u2_line && i < outlen && n < max; i++) {
+        n += t113_rs485_line_byte(s->u2_line, out[i], in + n, max - n);
+    }
+    return n;
+}
+
 /* ---- ADC0 ---- */
 
 #define ADC_STAT    (0x00 / 4)

@@ -1024,6 +1024,7 @@ static void test_prtouch3(void)
 #include "klipper_sim_c5_test.c.inc"
 #include "klipper_sim_snapmaker_test.c.inc"
 #include "klipper_sim_zalign_test.c.inc"
+#include "klipper_sim_transparent_test.c.inc"
 
 /* ---- I2C and the LDC1612 (klipper_sim_ldc1612.c.inc): the sensor model the board has, on gpio20/21 at 0x2a ---- */
 
@@ -1153,6 +1154,7 @@ int main(void)
     test_snapmaker();
     test_zalign();
     test_apax();
+    test_transparent();
     ksim_free(T.k);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;

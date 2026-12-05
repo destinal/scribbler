@@ -241,6 +241,8 @@ void gd32_boot_loader(GD32State *s, const char *version);
 void gd32_boot_loader_writable(GD32State *s, const char *hw, const char *flash_path);
 /* what hangs on the chip's USART2: the boards of this description (t113_rs485.h); false if it cannot be read */
 bool gd32_behind(GD32State *s, const char *description, char **bad);
+/* a whole frame to those boards, for a simulated chip (which has no USART2): their answer's bytes, at most MAX (0: none, or no boards) */
+int gd32_behind_frame(GD32State *s, const uint8_t *out, int outlen, uint8_t *in, int max);
 /* bytes come in no faster than the line's baud rate carries them (see usart_rx_timer()) */
 void gd32_line_rate(GD32State *s, bool on);
 uint64_t gd32_cycles(GD32State *s);                     /* CPU cycles since power-on */
