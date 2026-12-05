@@ -938,6 +938,7 @@ class HardwarePage : public QWidget
 {
 public:
     std::function<void()> onChanged;        // something of the printer was changed (the list and the status follow)
+    std::function<void(const QString &)> onChipDetails;     // a chip's "Details": the printer's Chips view on it (set by the window)
 
     explicit HardwarePage(QWidget *parent = nullptr) : QWidget(parent)
     {
@@ -2636,6 +2637,13 @@ private:
             connect(more, &QPushButton::clicked, this, [this, c, list = h["entries"].toArray(), running = r["running"].toBool()] { flashHistory(c, list, running); });
             row->addWidget(more);
             v->addLayout(row);
+        }
+        // the chip itself, in the printer's window: its program and where it came from, its state, reset and power (chips.h)
+        if (onChipDetails) {
+            auto *details = button(tr("Details"), "link");
+            details->setToolTip(tr("This chip in the printer's Chips view: the program it runs and where it came from, its state, Reset, Power cycle, another program"));
+            connect(details, &QPushButton::clicked, this, [this, c] { onChipDetails(c); });
+            v->addWidget(details, 0, Qt::AlignLeft);
         }
     }
 

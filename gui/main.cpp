@@ -23,6 +23,7 @@
 #include "settings.h"
 #include "graphs.h"
 #include "bedpanel.h"
+#include "chips.h"
 
 static QString human(double bytes)
 {
@@ -438,6 +439,15 @@ public:
         addDockWidget(Qt::RightDockWidgetArea, bedDock);
         connect(hands->addAction(tr("Bed flat again")), &QAction::triggered, this, [this] { bedPanel->flat(); });
 
+        // -- the controller chips one by one: program, where it came from, state; reset, power, another program (chips.h)
+        chipsDock = new QDockWidget(tr("Chips"), this);
+        chipsDock->setObjectName("chips");
+        chipsView = new ChipsView(id);
+        chipsView->printing = [this] { return jobState == "printing" || jobState == "paused"; };
+        chipsDock->setWidget(chipsView);
+        addDockWidget(Qt::RightDockWidgetArea, chipsDock);
+        chipsDock->hide();
+
         // -- a line to give Klipper a command on, as on a console; Up brings back the ones sent
         commandDock = new QDockWidget(tr("Command"), this);
         commandDock->setObjectName("command");
@@ -482,7 +492,7 @@ public:
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
 
         // the views in View's menu (and a right click's)
-        panels = {machineDock, graphsDock, bedDock, handsDock, commandDock};
+        panels = {machineDock, graphsDock, bedDock, handsDock, commandDock, chipsDock};
         // (the tabs first, as they stand in the window, then the panels - all one kind of thing)
         QList<QDockWidget *> every = centre;
         every << panels;
@@ -550,6 +560,15 @@ public:
     }
 
     ~PrinterWindow() override { releasePorts(); }
+
+    // the Chips view in front, on this chip (the Hardware page's "Details")
+    void showChip(const QString &name)
+    {
+        chipsDock->show();
+        chipsDock->raise();
+        if (!name.isEmpty())
+            chipsView->choose(name);
+    }
 
     // The manager's Screen tab: the screen with what can be done at the printer beside it and
     // the logs under it (Klipper, the serial console, the shell, adb), each where it is. No
@@ -934,6 +953,9 @@ public:
             addDockWidget(Qt::RightDockWidgetArea, bedDock);
         }
         tabifyDockWidget(bedDock, handsDock);
+        // (the chips: a tab among the pages, wide as they are; not shown by any layout - View > Views, a right click, the Hardware page's "Details")
+        tabifyDockWidget(centre.last(), chipsDock);
+        chipsDock->setVisible(false);
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
         machineDock->setVisible(side);
         graphsDock->setVisible(side);
@@ -1301,6 +1323,12 @@ public:
             } else if (d) {
                 d->setVisible(how != "off");
             }
+        } else if (what == "chips") {       // "chips show [NAME]", "chips reset|power-cycle|boot NAME", "chips use NAME STAMP" (chips.h; no question asked)
+            const QString op = arg.section(' ', 0, 0), chipName = arg.section(' ', 1, 1);
+            if (op == "show")
+                showChip(chipName);
+            else
+                chipsView->command(op, chipName, arg.section(' ', 2, 2));
         } else if (what == "mark") {        // "mark WORDS": something happened now, on the graphs
             graphs->mark(arg);
         } else if (what == "keep") {        // what the window keeps with the printer, written now
@@ -2229,6 +2257,8 @@ private:
     bool settled = false;               // the panels are where they are to be (not while a layout places them)
     RunGraphs *graphs = nullptr;
     BedPanel *bedPanel = nullptr;
+    QDockWidget *chipsDock = nullptr;
+    ChipsView *chipsView = nullptr;
     QJsonObject bedFake;                // (the selftest's "bedsaid")
     QLabel *nameLabel = nullptr, *pill = nullptr;
     QJsonObject jobObj;                 // the job as the printer's service last said it (empty: not known)
@@ -3608,6 +3638,10 @@ private:
     {
         hwPage = new HardwarePage;
         hwPage->onChanged = [this] { refreshStatus(); };
+        hwPage->onChipDetails = [this](const QString &chipName) {
+            if (PrinterWindow *w = openWindow(current))
+                w->showChip(chipName);
+        };
         tabs->addTab(shell::framed(hwPage), tr("Hardware"));
     }
 
