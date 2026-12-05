@@ -1685,9 +1685,9 @@ public:
         l->addWidget(dials);
         // developer access: our adb service and a root shell, put into the new printer's storage
         // (`create`'s adb=on shell=on; the daemon comes with this program). Only now, when it is made.
-        developer = new QCheckBox(tr("Developer access (adb and a root shell)"));
-        developer->setToolTip(tr("Puts an adb service without password (nocry-adbd) and a root shell on a spare serial port into the new printer: "
-                                 "the adb and Shell pages of its window, \"scribbler adb\", and \"adb connect 127.0.0.1:PORT\" from this computer. "
+        developer = new QCheckBox(tr("adb access"));
+        developer->setToolTip(tr("Puts an adb service without password (nocry-adbd) into the new printer: "
+                                 "the adb page of its window, \"scribbler adb\", and \"adb connect 127.0.0.1:PORT\" from this computer. "
                                  "Recipes and golden printers need it. It can only be chosen now, when the printer is made."));
         wantDeveloper = newPrinterDeveloper();
         l->addWidget(developer);
@@ -1697,6 +1697,11 @@ public:
         developerNote->hide();
         l->addWidget(developerNote);
         connect(developer, &QCheckBox::clicked, this, [this](bool on) { wantDeveloper = on; });
+        // the root shell on the board's spare serial port: a box of its own, off unless ticked (`create`'s shell=on)
+        serialShell = new QCheckBox(tr("Root shell on a spare serial port (the Shell page of the printer's window; can only be chosen now)"));
+        serialShell->setToolTip(tr("Puts a start-up script into the new printer that runs a root shell without password on its spare serial port. "
+                                   "It can only be chosen now, when the printer is made."));
+        l->addWidget(serialShell);
         // a tweak, less faithful than the printer (off unless chosen, every time): the first-start pages and the
         // calibration written as done (`create`'s skip_setup=on; the Tweaks tab has it afterwards)
         skipSetup = new QCheckBox(tr("Skip the first-start pages and calibration (a tweak: less faithful; changes files on the printer's disk)"));
@@ -1939,13 +1944,16 @@ private:
         // cannot), and what it changes about this printer besides
         const QJsonObject dev = m["developer"].toObject();
         const bool devCan = can && dev["can"].toBool() && (fresh || dev["copy"].toBool());
-        developer->setEnabled(devCan);
-        developer->setChecked(devCan && wantDeveloper);
-        // (adb's shell is a root shell on every board; one without the daemon gets the serial shell alone)
-        developer->setText(devCan && !dev["adb"].toBool() ? tr("Developer access (a root shell)") : tr("Developer access (adb and a root shell)"));
+        developer->setEnabled(devCan && dev["adb"].toBool());
+        developer->setChecked(developer->isEnabled() && wantDeveloper);
+        // (the serial shell is asked for each time: never on by itself)
+        serialShell->setEnabled(devCan && dev["shell"].toBool());
+        if (!serialShell->isEnabled())
+            serialShell->setChecked(false);
         const QString devNote = !can ? QString()
                                 : !dev["can"].toBool() ? dev["why"].toString()
                                 : !devCan ? tr("Goes into a new printer's storage only, not into a copy of an existing image.")
+                                : !dev["adb"].toBool() ? dev["note"].toString()
                                 : (tr("Can only be chosen now. Installs scribbler's small adb service (nocry-adbd) on the printer's disk.") + " " + dev["note"].toString()).trimmed();
         developerNote->setText(devNote);
         developerNote->setEnabled(devCan);
@@ -2005,16 +2013,13 @@ private:
             chosen["chips"] = chips->currentData().toString();
         // developer access: the adb daemon that comes with this program, and the shell, as the board has them
         if (developer->isEnabled()) {
-            const QJsonObject dev = list.at(models->currentRow()).toObject()["developer"].toObject();
-            if (developer->isChecked() && dev["adb"].toBool())
-                chosen["adb"] = "on";
-            if (developer->isChecked() && dev["shell"].toBool())
-                chosen["shell"] = "on";
-            if (!developer->isChecked())
-                chosen["adb"] = "off";      // (said: a printer made without a word on adb has it)
+            chosen["adb"] = developer->isChecked() ? "on" : "off";      // (said either way: a printer made without a word on adb has it)
             QSettings().setValue("preferences/new-printer-adb", developer->isChecked());     // (the next new printer's)
         }
+        if (serialShell->isEnabled() && serialShell->isChecked())
+            chosen["shell"] = "on";
         developer->setEnabled(false);
+        serialShell->setEnabled(false);
         if (skipSetup->isEnabled() && skipSetup->isChecked())
             chosen["skip_setup"] = "on";
         skipSetup->setEnabled(false);
@@ -2108,7 +2113,7 @@ private:
     QProgressBar *bar;
     QDialogButtonBox *buttons;
     QPushButton *make;
-    QCheckBox *untested, *developer, *skipSetup;
+    QCheckBox *untested, *developer, *serialShell, *skipSetup;
     QLabel *developerNote, *skipSetupNote;
     bool wantDeveloper = false;     // as chosen (a model that cannot have it shows it off)
     PresetDials *dials;
@@ -2235,9 +2240,9 @@ public:
             fresh->addRow(dial == "print" ? tr("Print experience:") : tr("Hardware:"), c);
             connect(c, &QComboBox::currentIndexChanged, this, [c, dial] { QSettings().setValue("preferences/new-printer-" + dial, c->currentData().toString()); });
         }
-        auto *fdev = new QCheckBox(tr("Developer access (adb and a root shell)"));
+        auto *fdev = new QCheckBox(tr("adb access"));
         fdev->setObjectName("new-printer-developer");
-        fdev->setToolTip(tr("New printers get an adb service without password and a root shell on a spare serial port, where the model can have them"));
+        fdev->setToolTip(tr("New printers get an adb service without password (nocry-adbd on the printer's disk), where the model can have it"));
         fdev->setChecked(newPrinterDeveloper());
         fresh->addRow(fdev);
         connect(fdev, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("preferences/new-printer-adb", on); });
