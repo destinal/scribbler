@@ -12464,3 +12464,36 @@ Notes of the job: `~/scribbler-work/src/netlist6-work/NOTES.md` (what was seen: 
   (from the .html); unadopt's line reads "compared: the printer.json of the printer's last start
   from its hardware file, with the one its printer.cfg gives now - byte for byte the same" / "...
   They differ - as they do when the hardware file was edited away from what printer.cfg says".
+
+## Hardware as a netlist: a part the template never had, added and moved by command (2026-12-05)
+
+A first proof that the hardware file drives the emulator in a combination no template has (job
+netlist6; no code change for it - commit 7f9fc43's bridge; what was seen: `netlist6-work/seen/ke-*`).
+
+- **What was done**, on "test - netlist6 ke" (from the golden ke-stock, adopted, chip emulated,
+  fast heating on, this job's private CLI and the installed emulators, one view window): the KE
+  has no fan with a speed signal, so its printer.json never had a "fans" entry.
+  `hw ID add part_fan2 = fan/fan-tach on gate=main.mcu.PC7,tach=main.mcu.PC8 cfg="fan_generic
+  part2" label="Second part fan" mount.body=head` -> one line in hardware.json; started whole:
+  printer.json "fans": [{"drive0": "0:PC7", "tach": "0:PC8", ...}] with its guess line, the
+  simulated machine has one fan (`status` printer.fans, "turning": false), Klipper ready.
+  `hw ID plug part_fan2 gate=main.mcu.PC9,tach=main.mcu.PB15`, started whole: "fans" on 0:PC9 /
+  0:PB15, Klipper ready, G28 homed xyz (30 s). A pin in use is refused with its line
+  ("main.mcu.PC5 is already used by part "hotend_temp""). `remove` and the file is byte for byte
+  the adopted one.
+- **What the check says** while printer.cfg knows nothing of it (each time, and at each start as
+  "config check: 1 unused"): `UNUSED part_fan2 = fan/fan-tach on {...} - part_fan2 is fitted, and
+  no section of the configuration mentions PC9 or PB15: the firmware does not know it`.
+- **NOT shown: Klipper driving the fan and reading its speed.** That needs a `[fan_generic part2]`
+  section (pin, tachometer_pin) in the printer's configuration, and a stock KE's printer.cfg
+  includes no file a user could put it in without editing printer.cfg itself. Nothing of ours
+  writes that file and this job did not either. Question for the owner: may a test add one
+  `[include]` line to its own test printer's printer.cfg as the user would (bytes put back
+  after), or should `export-config` (phase 7) come first and the user's step be shown with it?
+  The pins PC7, PC8, PC9, PB15 are free in the board file and not UART pins; whether the real
+  board brings them out is not known.
+- **A heater's watts, SEEN** on the same printer: `hw ID set hotend watts=40` -> printer.json
+  "hotend": {..., "watts": 40.0}; M104 S295 reached 263.65 C and Klipper shut down with
+  "Heater extruder not heating at expected rate" (key564): 40 W settles near 276 C. Set back to 60:
+  the file byte for byte as adopted.
+  `status`: parts' `label` ("X motor", "Hot end heater", "Second part fan" from the file).
