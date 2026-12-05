@@ -64,7 +64,64 @@ fn section_name(line: &str) -> Option<String> {
 /// continuation, [include other.cfg] from the same directory.
 pub fn read(path: &Path) -> Config {
     let mut seen = HashSet::new();
-    read_into(path, &mut seen)
+    let mut cfg = read_into(path, &mut seen);
+    // a Creator 5's saved calibration, kept beside the configuration's copy at the printer's start
+    if let Ok(text) = std::fs::read_to_string(path.parent().unwrap_or(Path::new(".")).join(CALIBRATION)) {
+        saved_calibration(&mut cfg, &text);
+    }
+    cfg
+}
+
+/// Beside a configuration's copy (cfg-now): the text of the Creator 5's saved calibration, as the start read
+/// it out of the printer's storage (`flashforge::calibration`; read only).
+pub const CALIBRATION: &str = "scribbler-calibration.json";
+/// Where that file is on the printer.
+pub const CALIBRATION_ON_PRINTER: &str = "/usr/data/firmwareRes/config/extruder.json";
+/// Not a section of Klipper's: which keys of [creator5_toolchanger] were taken from the saved calibration
+/// (the section's key -> the file's key), so that what reads them can say where a figure came from.
+pub const CALIBRATION_FROM: &str = "scribbler: saved calibration";
+
+/// The Creator 5's saved calibration over its configuration, as its firmware does it (OpenCreator's
+/// creator5_toolchanger.py `_load_extruder_json`): the figures of [creator5_toolchanger] are defaults, and
+/// the file - what C5_CALIBRATE_OFFSETS and the holder calibration save, and FlashForge's firmware before
+/// it - stands over them, key by key: tN_offset_x/y/z are the tools' measurements, x/y_check_pos[N] the
+/// holders' places, x/y/z_station_pos the cup's. The file is "stock JSON": an object, then perhaps a
+/// comment. Like the firmware: a file that does not read changes nothing; a value that is no finite number
+/// ends the reading there, what was read before it stands.
+/// Returns how many figures the file gave, and how many of them differ from the configuration's.
+pub fn saved_calibration(cfg: &mut Config, text: &str) -> (usize, usize) {
+    const SECTION: &str = "creator5_toolchanger";
+    if !cfg.contains_key(SECTION) {
+        return (0, 0);
+    }
+    let Some(Ok(Value::Object(data))) = serde_json::Deserializer::from_str(text.trim_start()).into_iter::<Value>().next() else { return (0, 0) };
+    let mut differ = 0;
+    let mut keys: Vec<(String, String)> = Vec::new();
+    for tool in 0..4 {
+        for axis in ["x", "y", "z"] {
+            keys.push((format!("t{tool}_offset_{axis}"), format!("t{tool}_measure_{axis}")));
+        }
+        let n = if tool == 0 { String::new() } else { tool.to_string() };
+        keys.push((format!("x_check_pos{n}"), format!("t{tool}_dock_x")));
+        keys.push((format!("y_check_pos{n}"), format!("t{tool}_dock_y")));
+    }
+    for axis in ["x", "y", "z"] {
+        keys.push((format!("{axis}_station_pos"), format!("station_{axis}")));
+    }
+    let mut from = Section::new();
+    for (theirs, ours) in keys {
+        let Some(v) = data.get(&theirs) else { continue };
+        // (Python's float(): a number, or a text that is one)
+        let Some(n) = v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|n: &f64| n.is_finite()) else { break };
+        let was = cfg[SECTION].insert(ours.clone(), format!("{n}"));
+        differ += (was.and_then(|w| w.trim().parse::<f64>().ok()) != Some(n)) as usize;
+        from.insert(ours, theirs);
+    }
+    let taken = from.len();
+    if taken > 0 {
+        cfg.insert(CALIBRATION_FROM.to_string(), from);
+    }
+    (taken, differ)
 }
 
 /// The same for a text, with `dir` where its includes are.
@@ -840,7 +897,7 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
     // grab_buttons); the lock on the carriage ([manual_stepper gear_stepper], its end switch at the open end).
     // Each nozzle against the bare carriage's probe, as the firmware's factory figures put it: Z offset
     // tN_measure_z - station_z below it, X and Y as tN_measure - t0_measure (the firmware sets those as its
-    // G-code offsets). A printer's /usr/data/firmwareRes/config/extruder.json overrides the figures there; not read here.
+    // G-code offsets). A printer's /usr/data/firmwareRes/config/extruder.json stands over the figures, as in the firmware: `saved_calibration`, applied by `read`.
     if let (false, Some(tc)) = (d.contains_key("docks"), p.sec("creator5_toolchanger")) {
         let mut heads = Vec::new();
         let names = |key: &str, stem: &str| -> Vec<String> {

@@ -13474,3 +13474,20 @@ Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.
   · bed 60 °C", its own screen 202 / 60). Pictures: ~/scribbler-work/src/ui-redesign/shots/temp-*.png.
   Tests: shown.rs (the i7's 71.67 -> 60, the table's stretches and past its end, standard thermistors read
   as they are, Creality's default lists, Klipper's names to the status's words).
+
+## The Creator 5's saved calibration is read at each start (2026-12-05, job netlist8; the owner's decision)
+
+- **What.** OpenCreator's firmware saves a calibration into `/usr/data/firmwareRes/config/extruder.json` and reads it
+  over `[creator5_toolchanger]` (its defaults). A start now reads that file out of the eMMC image, read only, while the
+  printer is off (`flashforge::calibration`), keeps its text as `cfg-now/scribbler-calibration.json`, and `cfg::read`
+  lays it over the section as the firmware's `_load_extruder_json` does (`cfg::saved_calibration`). cfg.rs (Legacy)
+  and the bridge's `"calibration"` figures (adopted) get the same numbers. Order: the saved file, the configuration,
+  the hardware file's own figure. The start, `hw ID` and `hw ID lint --all` say which.
+- **Marker.** `cfg::CALIBRATION_FROM` ("scribbler: saved calibration") is a section of the parsed configuration that is
+  not Klipper's: which keys came from the file. Code that walks all sections must not take it for one.
+- **While it runs** a description made for a running printer keeps what its start read; a calibration saved while it
+  runs counts from the next start.
+- **Gates.** Test `a_creator_5_s_saved_calibration_stands_over_its_configuration`; describe-all unchanged by it; on
+  copies of four Creator 5 printers that have the file with factory figures: 22 figures read from it, `adopt --dry-run`
+  byte for byte as before, the folders untouched.
+- **Seen on a running printer:** see the next section of this job (the run was at the load gate when this was committed).

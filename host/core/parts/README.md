@@ -416,9 +416,19 @@ in the file, with where the configuration has it:
   end switch's place, travel, the bed's size, a wiper's or a cutter's place as the maker's
   configuration states them (hardware; compared by the check), and what is in no description at
   all (a probe's z_offset, a bed mesh, input shaper, PID). The other templates have none.
-- Known limit: OpenCreator's own calibration saves into
-  `/usr/data/firmwareRes/config/extruder.json` on the printer, not into `[creator5_toolchanger]`
-  (whose figures are its defaults); that file is not read, here or by cfg.rs.
+- **The Creator 5's saved calibration stands first** (the owner's decision, 2026-12-05): its
+  firmware saves a calibration into `/usr/data/firmwareRes/config/extruder.json` and reads that
+  file over `[creator5_toolchanger]`, whose figures are only its defaults. So does this program,
+  for a printer on its printer.cfg (Legacy) and for one on its hardware file alike: a start reads
+  the file out of the eMMC image **read only**, before the emulator opens it
+  (`flashforge::calibration`: nothing mounted, no journal settled, nothing written), keeps its
+  text beside the configuration's copy (`cfg-now/scribbler-calibration.json`), and `cfg::read`
+  lays it over the section key by key as the firmware's `_load_extruder_json` does
+  (`cfg::saved_calibration`: `tN_offset_x/y/z`, `x/y_check_pos[N]`, `x/y/z_station_pos`). Order of
+  trust: the saved file, else the configuration, else the hardware file's own figure. The start,
+  `hw ID` and `hw ID lint --all` say which each figure came from. A calibration saved while the
+  printer runs is read at its next start (the simulated holders do not move under a running
+  printer). No file, or the factory's figures in it: the description is byte for byte what it was.
 
 ### A template's correction reaches the printers made from it (`src/hw/netlist/update.rs`)
 

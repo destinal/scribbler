@@ -671,10 +671,24 @@ impl Machine {
         let differs = new != text;
         files.insert("printer.cfg".into(), new);
         let now = base.join("cfg-now");
+        // a Creator 5's saved calibration (its firmware reads it over the configuration's figures): out of its
+        // storage, read only, while the emulator does not have the image open; while it runs, as its start read it
+        let calibration = if self.running() { std::fs::read_to_string(self.dir.join("cfg-now").join(cfg::CALIBRATION)).ok() } else { crate::flashforge::calibration(self) };
         let _ = std::fs::remove_dir_all(&now);
         std::fs::create_dir_all(&now)?;
         for (n, t) in &files {
             std::fs::write(now.join(n), t)?;
+        }
+        if let Some(text) = &calibration {
+            std::fs::write(now.join(cfg::CALIBRATION), text)?;
+            let mut with = cfg::read(&now.join("printer.cfg"));
+            with.shift_remove(cfg::CALIBRATION_FROM);
+            let (taken, differ) = cfg::saved_calibration(&mut with, text);
+            if taken > 0 && !dry {
+                println!("calibration: {taken} figures of [creator5_toolchanger] are the printer's saved calibration's ({}, read out of its storage {}; nothing written),                           as its firmware takes them over the configuration's: {}", cfg::CALIBRATION_ON_PRINTER,
+                         if self.running() { "at its last start - it is running" } else { "now, before the start" },
+                         if differ == 0 { "all as the configuration has them".to_string() } else { format!("{differ} differ from the configuration's - the simulated tool holders, nozzles and cup stand by the saved ones") });
+            }
         }
         if differs {
             // printer.cfg as the printer has it (`config_last_seen`)
@@ -696,6 +710,10 @@ impl Machine {
             crate::sovol::chip_firmware(&self.model(), &self.dir.join("fw"))?;
         }
         let hardware = if adopted { now.join("printer.cfg") } else { self.hardware_config(&want, &base)?.unwrap_or_else(|| now.join("printer.cfg")) };
+        if let (Some(text), Some(dir)) = (&calibration, hardware.parent().filter(|d| *d != now)) {
+            // (hardware=stock: the stock configuration's copy; the calibration is the printer's all the same)
+            std::fs::write(dir.join(cfg::CALIBRATION), text)?;
+        }
         let mut hints = cfg::Hints::of_model(&self.model());
         hints.elsewhere = attached_chips(&self.meta["attachments"]);
         // (its hardware file is the machine: printer.cfg is not read to build it, only for what the firmware imposes)

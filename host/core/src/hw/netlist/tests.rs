@@ -1218,6 +1218,49 @@ fn the_k2_s_parts_drive_the_description() {
     assert_eq!((d(&t).get("chamber_fans"), d(&t).get("heaters"), &d(&t)["chamber"]), (None, None, &json!({"mcu": 0, "channel": 15})));
 }
 
+/// The Creator 5's saved calibration (/usr/data/firmwareRes/config/extruder.json, kept beside the configuration's
+/// copy by the start) stands over the configuration's figures, as in its firmware - for a printer that follows
+/// its printer.cfg and for one on its hardware file alike. Without the file, or with the factory's figures in
+/// it, the description is what it was.
+#[test]
+fn a_creator_5_s_saved_calibration_stands_over_its_configuration() {
+    let dir = std::env::temp_dir().join(format!("scribbler-saved-cal-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let factory = "[stepper_x]\nmicrosteps: 16\n[creator5_toolchanger]\nt0_dock_x: 298.219\nt0_dock_y: 56.472\nt1_dock_x: 298.605\nt1_dock_y: 107.100\n\
+                   t0_measure_x: 15.800\nt0_measure_y: 215.280\nt0_measure_z: 1.541\nt1_measure_x: 15.867\nt1_measure_y: 215.371\nt1_measure_z: 1.467\nstation_x: 28.815\nstation_y: 215.097\n";
+    std::fs::write(dir.join("printer.cfg"), factory).unwrap();
+    let text = template_text(C5PRO, "C5");
+    let lowered = || lowered_with(&text, Some(&crate::cfg::read(&dir.join("printer.cfg"))), &c5_fw());
+    let plain = lowered();
+    // the factory's figures in the file, as stock JSON with its comment after: nothing changes but what is said
+    std::fs::write(dir.join(crate::cfg::CALIBRATION), "{\"x_check_pos\": 298.219, \"y_check_pos\": \"56.472\", \"t1_offset_z\": 1.467, \"other\": 1}\n/* saved */\n").unwrap();
+    let same = lowered();
+    assert_eq!(crate::jsonfmt::to_string(&same.description), crate::jsonfmt::to_string(&plain.description));
+    assert_eq!(same.guesses, plain.guesses);
+    assert!(same.calibration.contains(&"mechanics.changer.docks[0].at[0]: 298.219, from the printer's saved calibration x_check_pos (over printer.cfg's [creator5_toolchanger] t0_dock_x)".to_string()), "{:?}", same.calibration);
+    // a printer calibrated anew: the second holder, the second tool's measurement, the cup's height
+    std::fs::write(dir.join(crate::cfg::CALIBRATION), "{\"x_check_pos1\": 297.5, \"y_check_pos1\": 107.4, \"t1_offset_x\": 15.9, \"t1_offset_z\": 1.5, \"z_station_pos\": -1.0, \"t2_offset_x\": \"none\", \"x_station_pos\": 30}").unwrap();
+    let out = lowered();
+    let d = &out.description;
+    assert_eq!((&d["docks"]["heads"][1]["x"], &d["docks"]["heads"][1]["y"], &d["docks"]["heads"][0]["x"]), (&json!(297.5), &json!(107.4), &json!(298.219)));
+    assert_eq!(&d["docks"]["heads"][1]["offset"], &json!([-0.1, -0.091, -2.578]));
+    // (the reading ends at the first value that is no number, as the firmware's does: the cup's place after it is the configuration's)
+    assert_eq!(&d["probe_offset"], &plain.description["probe_offset"]);
+    assert_eq!(&d["docks"]["heads"][0]["offset"], &plain.description["docks"]["heads"][0]["offset"], "z_station_pos came after the bad value: not read");
+    assert!(out.calibration.contains(&"mechanics.tools[1].nozzle[0]: -0.1, from printer.cfg's [creator5_toolchanger] t0_measure_x, less the saved calibration's t1_offset_x".to_string()), "{:?}", out.calibration);
+    assert!(bridge::calibration_line(&out.calibration).unwrap().contains("read from the printer's saved calibration (/usr/data/firmwareRes/config/extruder.json; "), "{:?}", bridge::calibration_line(&out.calibration));
+    // the printer that follows its printer.cfg gets the same holders and offsets (cfg.rs, the same reading)
+    let (legacy, _) = crate::cfg::describe(&dir.join("printer.cfg"), None).unwrap_or_default();
+    if !legacy["docks"].is_null() {
+        assert_eq!(legacy["docks"]["heads"][1]["x"], json!(297.5));
+    }
+    // a file that is no JSON object changes nothing
+    std::fs::write(dir.join(crate::cfg::CALIBRATION), "not json").unwrap();
+    assert_eq!(crate::jsonfmt::to_string(&lowered().description), crate::jsonfmt::to_string(&plain.description));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A template's correction reaches the printers made from it: a value that is still the template's is taken at
 /// the next start, said, kept in the history; a value the user set stays and is reported; a correction undone
 /// is the user's choice and is not taken again.

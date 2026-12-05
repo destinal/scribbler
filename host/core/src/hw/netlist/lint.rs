@@ -323,8 +323,10 @@ impl Report {
                          }));
         if !self.calibration.is_empty() {
             let missing = self.calibration.iter().filter(|c| c.ends_with("the hardware file's own figure is used")).count();
-            out.push(format!("{} calibration figure{} read from the configuration at each start, not compared{}{}", self.calibration.len() - missing,
+            let saved = self.calibration.iter().filter(|c| c.contains("saved calibration")).count();
+            out.push(format!("{} calibration figure{} read {} at each start, not compared{}{}", self.calibration.len() - missing,
                              if self.calibration.len() - missing == 1 { " is" } else { "s are" },
+                             if saved == 0 { "from the configuration".to_string() } else { format!("from the printer's saved calibration ({saved}) and its configuration") },
                              if missing > 0 { format!("; {missing} the configuration does not have (the hardware file's own figure is used)") } else { String::new() },
                              if all { ":" } else { " (`--all` lists them)" }));
             if all {
@@ -1027,7 +1029,25 @@ pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Re
     if !files.get("printer.cfg").is_some_and(|t| !t.trim().is_empty()) {
         return Ok(Report { no_config: Some(if fresh && !source.is_empty() { format!("no printer.cfg: {source}") } else { "this printer has no printer.cfg yet".to_string() }), ..Report::default() });
     }
-    Ok(check(&machine, &doc, &defs, &ghosts(&doc, &defs), &Cfg::read(&files), &source))
+    let mut report = check(&machine, &doc, &defs, &ghosts(&doc, &defs), &Cfg::read(&files), &source);
+    // a Creator 5's saved calibration stands over the configuration's figures (`cfg::saved_calibration`): said so
+    if let Ok(text) = std::fs::read_to_string(m.dir.join("cfg-now").join(crate::cfg::CALIBRATION)) {
+        const SECTION: &str = "creator5_toolchanger";
+        let mut c = crate::cfg::Config::new();
+        c.insert(SECTION.to_string(), crate::cfg::Section::new());
+        crate::cfg::saved_calibration(&mut c, &text);
+        if let Some(from) = c.get(crate::cfg::CALIBRATION_FROM) {
+            for (line, cal) in report.calibration.iter_mut().zip(&machine.calibration).filter(|(_, cal)| cal.section == SECTION) {
+                let keys: Vec<&String> = std::iter::once(&cal.key).chain(&cal.minus).collect();
+                let saved: Vec<String> = keys.iter().filter_map(|k| from.get(*k).map(|t| format!("{t} = {} (for {k})", c[SECTION][*k]))).collect();
+                if !saved.is_empty() {
+                    *line = format!("{}: read from the printer's saved calibration ({}, as its last start read it out of its storage) - {}{}", cal.sets,
+                                    crate::cfg::CALIBRATION_ON_PRINTER, saved.join(", "), if saved.len() < keys.len() { "; the rest from the configuration" } else { "" });
+                }
+            }
+        }
+    }
+    Ok(report)
 }
 
 /// Does this printer's start refuse on findings? (`start --strict` sets the variable for its

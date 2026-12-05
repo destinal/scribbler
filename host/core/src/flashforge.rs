@@ -243,6 +243,20 @@ fn version_key(v: &str) -> Vec<u64> {
     v.split(|c: char| !c.is_ascii_digit()).filter(|s| !s.is_empty()).map(|s| s.parse().unwrap_or(0)).collect()
 }
 
+/// The printer's saved calibration (`cfg::CALIBRATION_ON_PRINTER`; /usr/data is the userdata partition), read
+/// out of its eMMC image while the printer is off. Read only: no journal settled, nothing mounted, nothing written.
+/// None: not a Creator 5 of ours, or the file is not there.
+pub fn calibration(m: &crate::machine::Machine) -> Option<String> {
+    if !is_ours(m) {
+        return None;
+    }
+    let image = m.image();
+    let fs = disk::Fs::open(&image, "userdata")?;
+    let path = crate::cfg::CALIBRATION_ON_PRINTER.strip_prefix("/usr/data")?;
+    let bytes = fs.read(path);
+    (!bytes.is_empty() && bytes.len() <= 1 << 20).then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Where Klipper's configuration is on a Creator 5's eMMC: (partition, directory, whose).
 const CONFIGS: [(&str, &str, &str); 2] = [("userdata", "/opencreator/klipper/config", "OpenCreator's"), ("usershare", "/klipper/runConfig", "FlashForge's")];
 

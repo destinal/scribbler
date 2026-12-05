@@ -136,10 +136,20 @@ fn calibrated(m: &Machine, cfg: Option<&Config>) -> (Machine, Vec<String>) {
             Some(minus) => format!("[{}] {} - {minus}", c.section, c.key),
             None => format!("[{}] {}", c.section, c.key),
         };
+        // a figure the printer's saved calibration stands over (`cfg::saved_calibration`): said by the file's key
+        let saved = cfg.and_then(|cfg| cfg.get(crate::cfg::CALIBRATION_FROM));
+        let theirs = |key: &str| saved.and_then(|s| s.get(key)).cloned();
+        let source = match (theirs(&c.key), c.minus.as_deref().map(|k| (k, theirs(k)))) {
+            (None, None | Some((_, None))) => format!("from printer.cfg's {from}"),
+            (Some(a), None) => format!("{SAVED} {a} (over printer.cfg's {from})"),
+            (Some(a), Some((_, Some(b)))) => format!("{SAVED} {a} - {b} (over printer.cfg's {from})"),
+            (Some(a), Some((k, None))) => format!("{SAVED} {a}, less printer.cfg's [{}] {k}", c.section),
+            (None, Some((_, Some(b)))) => format!("from printer.cfg's [{}] {}, less the saved calibration's {b}", c.section, c.key),
+        };
         match found {
             Some(v) => {
                 *place = json!(v);
-                said.push(format!("{}: {v}, from printer.cfg's {from}", c.sets));
+                said.push(format!("{}: {v}, {source}", c.sets));
             }
             None if cfg.is_some() => said.push(format!("{}: {place}, the hardware file's own figure: printer.cfg has no {from}", c.sets)),
             None => said.push(format!("{}: {place}, the hardware file's own figure: there is no printer.cfg to take it from", c.sets)),
@@ -148,13 +158,22 @@ fn calibrated(m: &Machine, cfg: Option<&Config>) -> (Machine, Vec<String>) {
     (out, said)
 }
 
+/// How a figure of the printer's saved calibration is said.
+const SAVED: &str = "from the printer's saved calibration";
+
 /// The calibration figures in one line (for `adopt` and a start; `scribbler hw ID` lists each).
 pub fn calibration_line(said: &[String]) -> Option<String> {
     if said.is_empty() {
         return None;
     }
     let own = said.iter().filter(|s| s.contains("the hardware file's own figure")).count();
-    Some(format!("{} calibration figure{} (tool holders' places, offsets: what a calibration finds) read from the configuration, as at each start{}",
+    let saved = said.iter().filter(|s| s.contains("saved calibration")).count();
+    let whence = match saved {
+        0 => "read from the configuration".to_string(),
+        n if n == said.len() - own => format!("read from the printer's saved calibration ({})", crate::cfg::CALIBRATION_ON_PRINTER),
+        n => format!("read from the printer's saved calibration ({}; {n} of them) and its configuration", crate::cfg::CALIBRATION_ON_PRINTER),
+    };
+    Some(format!("{} calibration figure{} (tool holders' places, offsets: what a calibration finds) {whence}, as at each start{}",
                  said.len() - own, if said.len() - own == 1 { "" } else { "s" },
                  if own > 0 { format!("; {own} the configuration does not have: the hardware file's own figure") } else { String::new() }))
 }
