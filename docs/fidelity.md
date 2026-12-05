@@ -126,8 +126,8 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Part | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
 | Main computer (every printer) | always | - | - |
-| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C) | default | proven | - |
-| Controller chips: Hi, Ender-3 V4, SPARKX i7 / i8, K2, K2 Pro | default | the engine handles them; not yet proven | - |
+| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi | default | proven | - |
+| Controller chips: Ender-3 V4, SPARKX i7 / i8, K2, K2 Pro | default | the engine handles them; not yet proven | - |
 | Controller chips: K3, Sovol SV08, Snapmaker U1, FlashForge Creator 5 | default | in progress | - |
 | Klipper CAN toolhead board (STM32F103) | default | in progress | - |
 | BTT Eddy (USB, RP2040) | default | planned | - |

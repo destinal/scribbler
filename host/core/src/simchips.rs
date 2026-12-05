@@ -40,9 +40,11 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// image 2.3.3 and chip firmware 7.22, both chips on USB - G28, QUAD_GANTRY_LEVEL, a 9 x 9 mesh and a
 /// print, against the same printer's emulated chips.  The FlashForge Creator 5 Pro and Creator 5:
 /// 2026-12-04, OpenCreator's Kalico d949eb53 in all four chips - G28, PROBE_ACCURACY, tool changes,
-/// a two-tool print; the Pro also SHAPER_CALIBRATE, the levelBoard's offset calibration, FIRMWARE_RESTART.)
+/// a two-tool print; the Pro also SHAPER_CALIBRATE, the levelBoard's offset calibration, FIRMWARE_RESTART.
+/// The Hi: 2026-12-05, the stock snapshot's three chips - G28 with the bed's z_align, a 9 x 9 mesh, the
+/// printer's INPUTSHAPER on its two accelerometers (the same shapers as its emulated chips find) and a print.)
 const PROVEN: &[&str] = &["k1c", "k1", "k1-max", "k1-se", "ender3-v3-ke", "cr10-se", "k1c-cfsc", "k1max-cfsc", "sovol-sv08",
-                          "flashforge-creator5-pro", "flashforge-creator5"];
+                          "flashforge-creator5-pro", "flashforge-creator5", "hi"];
 
 pub fn proven(model: &Value) -> bool {
     model["id"].as_str().is_some_and(|id| PROVEN.contains(&id))
@@ -403,6 +405,6 @@ mod tests {
     fn the_note_names_each_chip() {
         let n = note(&k1(), &json!({"chip.nozzle": "simulated"}));
         assert!(n.contains("mcu emulated, nozzle simulated, bed emulated") && n.contains("chip.NAME=simulated|emulated"));
-        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && !proven(&json!({"id": "hi"})));
+        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && proven(&json!({"id": "hi"})) && !proven(&json!({"id": "k3"})));
     }
 }
