@@ -124,7 +124,8 @@ fn every_model_has_a_machine_file() {
     let described: Vec<&str> = fixtures().iter().map(|f| f.1).collect();
     for m in &models {
         let id = m["id"].as_str().unwrap();
-        if described.contains(&id) {
+        // (a variant - the Creator 5 from an OCFS package - makes a printer of its base model: `machine::models`)
+        if described.contains(&id) || m["variant_of"].is_string() {
             continue;
         }
         if m["pad"].is_string() {

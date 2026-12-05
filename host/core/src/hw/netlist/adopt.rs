@@ -377,6 +377,13 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
 /// printers, every chip simulated where that has been seen through a print, the printer's own
 /// computer emulated as always. A model without a template: nothing is done.
 pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn Fn(&str)) -> anyhow::Result<()> {
+    if super::adopted(&m.dir) {
+        // made on its template already (`from_template`: a printer with no configuration to compare with)
+        if run.is_some_and(|r| !r.trim().is_empty()) {
+            say(&format!("run=: this printer's chips start erased and emulated; once they are flashed: scribbler hw {} run CHIP|all emulated|simulated", m.id));
+        }
+        return Ok(());
+    }
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
     let run = match run.map(|r| r.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") => None,
@@ -414,5 +421,44 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
         }
         Err(e) => say(&format!("hardware: the printer follows its printer.cfg (Legacy); it was not put on the template {id}: {e:#}")),
     }
+    Ok(())
+}
+
+/// For a printer made with no configuration to read - an erased eMMC that holds only a system
+/// which installs Klipper at its first start (`ocfs`): its model's template becomes its own
+/// hardware file at once. There is no printer.json to compare the template with; the template
+/// is the printer. Its chips are emulated: they start erased, and a simulated chip is our model
+/// of a program (`scribbler hw ID run ...` once the printer's system has flashed them).
+pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> anyhow::Result<()> {
+    let model = m.meta["model"].as_str().unwrap_or("").to_string();
+    let Some((id, template)) = template_for(&model) else {
+        anyhow::bail!("there is no hardware template for the model \"{model}\": a printer without a Klipper configuration cannot be made of it");
+    };
+    let mut text = text_of(&machine_from(&id, template, m.meta["name"].as_str()), &[
+        format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
+        format!("Made from the template {id} by `scribbler create`, with no printer.cfg to read: the printer's storage held no"),
+        "Klipper configuration yet. Edit it by hand: it is checked at every start, and what is wrong is said with its line.".into(),
+        "The printer's printer.cfg is not read to build the machine and nothing writes it. (\"title\" is printer.json's name:".into(),
+        "change it freely. A chip's \"run\" is how it runs: \"emulated\" - the device's actual firmware in an emulated processor,".into(),
+        "the most accurate - or \"simulated\" - our own translation of the firmware into scribbler's engine, fast and only as".into(),
+        "accurate as our translation.)".into(),
+    ]);
+    let defs = Defs::library();
+    let (read, _) = super::read_text(&text, &defs)?;
+    for chip in &read.chips {
+        let (new, _) = super::run::set_in_text(&text, std::slice::from_ref(chip), &Value::Null, None, crate::simchips::EMULATED, false, true, "")?;
+        text = new;
+    }
+    let (read, _) = super::read_text(&text, &defs)?;
+    std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&defs.lock(&read.uses)))?;
+    super::run::save(&m.dir, &text)?;
+    if let Some(s) = m.meta["settings"].as_object_mut() {
+        s.retain(|k, _| !crate::simchips::is_setting(k));
+    }
+    m.meta["settings"]["preset_hardware"] = json!("emulated");
+    m.save()?;
+    say(&format!("hardware: the printer has its own {} (format {FORMAT}), a copy of the template {id}: edit it by hand or with `scribbler hw {}`", crate::hw::FILE, m.id));
+    say(&format!("chips: {} emulated (erased until the printer's system flashes them); the printer's own computer emulated. Once flashed: scribbler hw {} run CHIP|all emulated|simulated",
+                 read.chips.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", "), m.id));
     Ok(())
 }

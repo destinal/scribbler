@@ -1364,3 +1364,26 @@ fn the_k1_max_cfs_c_template_gives_cfg_rs_s_description_byte_for_byte() {
     let wrong = errors(&text.replace("\"diag\": \"main.mcu.PB12\"", "\"diag\": \"main.PB12\""));
     assert!(wrong.iter().any(|e| e.contains("a raw pin is written board.chip.PIN")), "{wrong:?}");
 }
+
+/// A printer made with no configuration to read takes its model's template as its hardware file at once
+/// (`adopt::from_template`): every chip emulated, the lock written, and `at_create` then leaves it alone.
+#[test]
+fn a_printer_without_a_configuration_is_made_on_its_template() {
+    let mut m = printer("from-template", "hi", json!({"chips": "simulated"}));
+    let said = std::cell::RefCell::new(Vec::new());
+    adopt::from_template(&mut m, &|l| said.borrow_mut().push(l.to_string())).unwrap();
+    assert!(adopted(&m.dir) && m.dir.join(LOCK).exists());
+    let (read, _) = read_text(&file(&m), &defs_of(&m.dir)).unwrap();
+    assert_eq!(jsonc::parse(&file(&m)).unwrap().value["from"], json!(HI));
+    assert!(!read.chips.is_empty() && read.chips.iter().all(|c| c.run == EMULATED), "{:?}", read.chips.iter().map(|c| (&c.id, &c.run)).collect::<Vec<_>>());
+    assert_eq!((m.meta["settings"].get("chips"), &m.meta["settings"]["preset_hardware"]), (None, &json!("emulated")));
+    assert!(said.borrow().iter().any(|l| l.contains("a copy of the template creality/hi")), "{:?}", said.borrow());
+    // made already: creating it again changes nothing, and a run= is answered
+    let before = file(&m);
+    adopt::at_create(&mut m, Some("simulated"), &|l| said.borrow_mut().push(l.to_string())).unwrap();
+    assert_eq!(file(&m), before);
+    assert!(said.borrow().last().unwrap().starts_with("run=: this printer's chips start erased and emulated"));
+    // a model without a template is refused in words
+    let mut none = printer("from-template-none", "sovol-sv08", json!({}));
+    assert!(adopt::from_template(&mut none, &|_| {}).unwrap_err().to_string().starts_with("there is no hardware template for the model \"sovol-sv08\""));
+}
