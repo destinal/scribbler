@@ -52,6 +52,24 @@ fi
 if ! grep -q "'scribbler_composite.c'" hw/misc/meson.build; then
     echo "system_ss.add(when: ['CONFIG_USB', 'CONFIG_USB_STORAGE_CORE'], if_true: files('scribbler_composite.c'))" >> hw/misc/meson.build
 fi
+# A tree patched before a change to QEMU's own files came: those files - and no others - are
+# put back as the release has them and the patch's sections for them applied.
+#   to_patch MARKER FILE-WITH-THE-MARKER FILES...   (FILES: every file the change touches)
+to_patch() {
+    marker=$1; has=$2; shift 2
+    if grep -q "$marker" "$has"; then return 0; fi
+    echo "bringing $* to this repository's patch ($marker)"
+    includes=""
+    for f in "$@"; do includes="$includes --include=$f"; done
+    if ! git checkout HEAD -- "$@" || ! git apply $includes "$HERE"/patches/qemu-*.patch || ! grep -q "$marker" "$has"; then
+        echo "The QEMU tree in $WORK/qemu could not be brought to this repository's patch ($*)." >&2
+        echo "Run build.sh --clean (it fetches QEMU again and applies the whole patch)." >&2
+        exit 1
+    fi
+}
+# ... before the T113's UARTs got their receive FIFOs (serial_mm_set_rx_fifo)
+to_patch serial_mm_set_rx_fifo hw/char/serial-mm.c \
+    hw/char/serial.c hw/char/serial-mm.c include/hw/char/serial.h include/hw/char/serial-mm.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
