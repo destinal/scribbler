@@ -13243,3 +13243,33 @@ firmware copies; out/replay-*.txt).
   told to the netlist job. The Chips view's "run this one now" on the U1's main chip changes
   the model but not the bridge's version string until the chip's next flash or the printer's
   next start. The replay tool on a whole main-chip recording.
+
+## Hardware as a netlist: the Hi, the K2, the K2 Pro and the i7 SEEN on their templates (2026-12-05, job netlist7)
+
+Each on a printer made from the model's golden, adopted (`hw ID adopt`), started with one
+view window, **fast heating on**, the host busy (1-minute load 9 to 27 during the runs).
+"Mesh": the firmware's own `BED_MESH_CALIBRATE` with its configured count.
+
+| model | chips | Klipper ready | G28 | mesh | after |
+|---|---|---|---|---|---|
+| Hi (cfs=on) | 3 simulated | 165 s | homed xyz, 85-171 s | 81 points, 490 s, within 0.005 mm but one point at -0.119 | check clean on the running printer; un-adopted byte for byte (4224) |
+| K2 | 2 simulated | 213 s | homed xyz, 68 s | 121 points, 627 s, within 0.01 mm | check clean; un-adopted byte for byte (8319) |
+| K2 Pro | 2 simulated | 170 s | homed xyz, 51 s | 81 points, 399 s, within 0.004 mm | check clean; un-adopted byte for byte (9334) |
+| SPARKX i7 | 3 emulated (not among the proven models) | 153 s | homed xyz, 52 s | 81 points, 592 s, -0.027 to 0.004 mm | un-adopted byte for byte (3973); the check on the running printer found one thing more, below |
+
+The i7's first start rewrites its printer.cfg: `[extruder] sensor_type` becomes `my_thermistor`
+(a table of its own, as on the K2s). The check on the started printer reported it; the template
+now acknowledges it as the K2s' do (2 acknowledged, 69 agree), and an i7 adopted after its first
+start checks clean. printer.json is not touched by that change.
+
+Seen on the way, neither the templates' doing:
+- `BED_MESH_CALIBRATE PROBE_COUNT=3,3` (and 4,4) on the Hi ends Klipper with "list index out of
+  range" in Creality's prtouch_v3 wrapper, right after "generated points" and before any probe:
+  this firmware takes no count of its own. Hence the full meshes above.
+- A `G28` sent in the first second after `wait ID ready` is answered "ok" at once and not done
+  (Hi after FIRMWARE_RESTART, K2 after its start); `homed_axes` stays empty. A second one homes.
+- The Hi's guest has neither curl nor wget; Moonraker is asked with the guest's python3.
+
+The printers are deleted. Still open from these sections: the i7's hot-end fan polarity in
+cfg.rs; K3, Ender-3 V4, i8, SV08, the CFS-C line and the U1 have no template yet; calibration
+figures read from the printer's configuration (the owner's decision of 2026-12-05) is not begun.
