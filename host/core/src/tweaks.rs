@@ -439,6 +439,8 @@ pub fn list(m: &Machine) -> Value {
         let id = t["id"].as_str().unwrap_or("");
         let saved = value_in(t, settings);
         let mut e = json!({"id": id, "label": t["label"], "description": t["description"], "warning": t["warning"], "layer": t["layer"],
+                           // (for the launcher's Settings page: a short name, one line, and whether it is away from the real printer)
+                           "short": t["short"], "line": t["line"], "differs": !same_value(t, &saved, &t["value"]["default"]),
                            "advanced": t["advanced"].as_bool().unwrap_or(false), "value": t["value"], "after": t["after"],
                            "saved": saved, "saved_text": say_value(t, &saved), "set": !settings[id].is_null(), "enabled": true, "why_not": "",
                            "needs_agent": t["needs_agent"]});
@@ -737,6 +739,7 @@ mod tests {
         for t in all() {
             let id = t["id"].as_str().unwrap();
             assert!(t["label"].is_string() && t["description"].is_string(), "{id}");
+            assert!(t["short"].is_string() && t["line"].is_string(), "{id}: a short name and one line for the Settings page");
             assert!(matches!(t["layer"].as_str(), Some("emulator" | "live" | "image" | "disk")), "{id}");
             assert!(matches!(t["after"].as_str(), Some("nothing" | "next-start" | "klipper-restart")), "{id}");
             assert!(t["applies"]["firmware"].is_array() && t["value"]["kind"].is_string() && t["read"].is_object(), "{id}");
