@@ -363,8 +363,8 @@ format:
   **A further heater** (`heater/generic`, rule "heater"): `"heaters"`, by its `role`.
 - **A tool changer**: `mechanics.changer` (`"model": "carriage-lock"`, the lock's motor, switch,
   hold and stroke, each holder's place and its two switches) with `mechanics.tools[].nozzle`
-  (each nozzle's offset) gives `"docks"`. The holders' places and the offsets are ONE printer's
-  factory calibration: a printer whose figures differ fails adopt's comparison and stays Legacy.
+  (each nozzle's offset) gives `"docks"`. The holders' places and the offsets are calibration
+  figures (below): read from the configuration at each start.
 - **Switches** (`sensor/switch`, rule "switch": the door and the lid by where they are mounted),
   **analogue monitors** (`sensor/c5-monitor`, rule "monitor": `c5_sense`), **the probe**
   (`probe/c5-pin`, rule "probe", its coil a second signal) and **the calibration cup**
@@ -380,6 +380,45 @@ The check's table gained `[board_pins]` aliases (a pin written by the configurat
 `heater_generic`, `probe`, `gcode_button`, `hd_home`, `lis2dw`, `heater_fan_throttled`; a part
 whose own section names no pin (the firmware has the pin in its code) is not reported as unused.
 Gates: `desc-c5pro.json`, `desc-c5.json`.
+
+### Calibration figures are not hardware (`"calibration"`)
+
+A number that a calibration of the firmware measures on one printer and writes into its
+configuration - a tool holder's place, a nozzle's offset, where the probe and the calibration cup
+are - is not the machine's to fix. The machine file lists each under `"calibration"`, by its path
+in the file, with where the configuration has it:
+
+```json
+"calibration": {
+  "mechanics.changer.docks[1].at[0]": {"section": "creator5_toolchanger", "key": "t1_dock_x"},
+  "mechanics.tools[1].nozzle[0]": {"section": "creator5_toolchanger", "key": "t0_measure_x", "minus": "t1_measure_x"},
+  "mechanics.tools[1].nozzle[2]": {"section": "creator5_toolchanger", "key": "station_z", "or": -1.078, "minus": "t1_measure_z"},
+  "parts.probe.mount.at[0]": {"section": "creator5_toolchanger", "key": "t0_measure_x", "minus": "station_x"}
+}
+```
+
+- The bridge takes each from the printer's configuration **at each start** (and for `adopt`'s
+  comparison), as it takes microsteps: `"minus"` makes it the difference of two keys of the
+  section, rounded to a thousandth; `"or"` is the first key's value where the section lacks it
+  (the firmware's own default). A value is read as cfg.rs reads it.
+- **The number written in the file is the fallback only**: used where the configuration has no
+  such section or key, or there is no configuration - and said so (`scribbler hw ID` lists every
+  figure with where it came from: `calibration: ...`).
+- So a printer calibrated anew is still its template: `adopt --dry-run` compares byte for byte
+  with no list of keys to ignore, because both sides read the same configuration.
+- The config check does not compare them: it says how many are read from the configuration
+  (`hw ID lint --all` lists each with its file and line) and which the configuration lacks.
+- To fix a figure against the configuration, take its line out of `"calibration"`: the file's
+  number then stands. A line whose path is no number of the file is an error with its line.
+- **What counts**: a figure the firmware has a procedure to measure and rewrite, so that two
+  printers of a model rightly differ in it. Today the Creator 5 and Creator 5 Pro's 22 (eight
+  holder coordinates, ten nozzle offsets, the probe's and the cup's two each). Not calibration: an
+  end switch's place, travel, the bed's size, a wiper's or a cutter's place as the maker's
+  configuration states them (hardware; compared by the check), and what is in no description at
+  all (a probe's z_offset, a bed mesh, input shaper, PID). The other templates have none.
+- Known limit: OpenCreator's own calibration saves into
+  `/usr/data/firmwareRes/config/extruder.json` on the printer, not into `[creator5_toolchanger]`
+  (whose figures are its defaults); that file is not read, here or by cfg.rs.
 
 ### The T113 family, first part: the Hi, the K2 and the K2 Pro (`printers/creality/hi.json`, `k2.json`, `k2-pro.json`)
 

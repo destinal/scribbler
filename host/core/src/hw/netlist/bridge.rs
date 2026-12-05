@@ -50,6 +50,8 @@ pub struct Output {
     pub report: Vec<String>,
     /// values taken from the firmware's configuration, because the firmware writes them into hardware at run time
     pub from_firmware: Vec<String>,
+    /// the figures a calibration finds ("calibration" in the file), each with where it was taken from
+    pub calibration: Vec<String>,
 }
 
 fn f(v: &Value) -> f64 {
@@ -88,6 +90,73 @@ fn imposed(part: &Part, name: &str, key: &str, own: bool, cfg: Option<&Config>) 
         None if cfg.is_some() => (default, format!("{}: {name} {default}, the driver's default: printer.cfg's [{section}] has no {key}", part.id)),
         None => (default, format!("{}: {name} {default}, the driver's default: there is no printer.cfg to take it from", part.id)),
     }
+}
+
+/// The number at a path of a value ("changer.docks[0].at[0]"), to write to.
+fn slot<'a>(value: &'a mut Value, path: &str) -> Option<&'a mut Value> {
+    let mut v = value;
+    for word in path.split('.').filter(|k| !k.is_empty()) {
+        let mut parts = word.split('[');
+        let name = parts.next().unwrap_or("");
+        if !name.is_empty() {
+            v = v.get_mut(name)?;
+        }
+        for index in parts {
+            v = v.get_mut(index.trim_end_matches(']').parse::<usize>().ok()?)?;
+        }
+    }
+    Some(v)
+}
+
+/// The machine with its calibration figures as the printer's configuration has them now (the file's
+/// "calibration": hw-netlist-design.md, "Calibration figures are not hardware"), and what was taken
+/// from where. A figure the configuration does not have - no such section or key, a value that is no
+/// number, no configuration at all - stays the one written in the file, and that is said. A value is
+/// read as cfg.rs reads it (the whole of it a number: none with a comment behind it).
+fn calibrated(m: &Machine, cfg: Option<&Config>) -> (Machine, Vec<String>) {
+    let mut out = m.clone();
+    let mut said = Vec::new();
+    for c in &m.calibration {
+        // where the number is: in the mechanics, or in a part as the file writes it (a part that is disabled is not built)
+        let place = match c.sets.split_once('.') {
+            Some(("mechanics", rest)) => slot(&mut out.mechanics, rest),
+            Some(("parts", rest)) => rest.split_once('.').and_then(|(id, rest)| slot(&mut out.parts.iter_mut().find(|p| p.id == id)?.raw, rest)),
+            _ => None,
+        };
+        let Some(place) = place else { continue };
+        let section = cfg.and_then(|cfg| cfg.get(&c.section));
+        let num = |key: &str| section.and_then(|s| s.get(key)).and_then(|v| v.trim().parse::<f64>().ok());
+        let first = num(&c.key).or(c.or.filter(|_| section.is_some()));
+        let found = match (&c.minus, first) {
+            (None, v) => v,
+            (Some(minus), Some(a)) => num(minus).map(|b| ((a - b) * 1000.0).round() / 1000.0),
+            (Some(_), None) => None,
+        };
+        let from = match &c.minus {
+            Some(minus) => format!("[{}] {} - {minus}", c.section, c.key),
+            None => format!("[{}] {}", c.section, c.key),
+        };
+        match found {
+            Some(v) => {
+                *place = json!(v);
+                said.push(format!("{}: {v}, from printer.cfg's {from}", c.sets));
+            }
+            None if cfg.is_some() => said.push(format!("{}: {place}, the hardware file's own figure: printer.cfg has no {from}", c.sets)),
+            None => said.push(format!("{}: {place}, the hardware file's own figure: there is no printer.cfg to take it from", c.sets)),
+        }
+    }
+    (out, said)
+}
+
+/// The calibration figures in one line (for `adopt` and a start; `scribbler hw ID` lists each).
+pub fn calibration_line(said: &[String]) -> Option<String> {
+    if said.is_empty() {
+        return None;
+    }
+    let own = said.iter().filter(|s| s.contains("the hardware file's own figure")).count();
+    Some(format!("{} calibration figure{} (tool holders' places, offsets: what a calibration finds) read from the configuration, as at each start{}",
+                 said.len() - own, if said.len() - own == 1 { "" } else { "s" },
+                 if own > 0 { format!("; {own} the configuration does not have: the hardware file's own figure") } else { String::new() }))
 }
 
 /// An accelerometer's "axes_map" (Klipper's: which of the chip's axes is the printer's x, y, z) the way the
@@ -143,12 +212,17 @@ pub fn not_used(m: &Machine, p: &Part) -> Vec<(String, String)> {
 
 /// Lowers a machine. `fw`: the folder with the chips' firmware files (None: no "firmware" in
 /// the chips' entries, as cfg.rs without one). `cfg`: the firmware's configuration as it is now,
-/// read ONLY for the values the firmware imposes on hardware (hw-netlist-design.md 5.5).
+/// read ONLY for the values the firmware imposes on hardware (hw-netlist-design.md 5.5) and for the
+/// figures a calibration finds (the file's "calibration").
 /// Err: why today's runtime cannot run this machine, one line each.
 pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) -> Result<Output, Vec<String>> {
     let mut refused: Vec<String> = Vec::new();
     let mut out = Output::default();
     let mut d = Map::new();
+    // the figures a calibration finds: the configuration's, as it is now
+    let (with_calibration, said) = calibrated(m, cfg);
+    let m = &with_calibration;
+    out.calibration = said;
     let mech = &m.mechanics;
 
     let kin = mech["kinematics"]["type"].as_str().unwrap_or("cartesian");

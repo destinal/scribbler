@@ -85,6 +85,10 @@ pub fn read(m: &Machine, via: &Via) -> Result<IndexMap<String, String>> {
         }
         Via::Offline => {
             let (files, own) = m.read_config();
+            if !own && m.config_last_seen().contains_key("printer.cfg") {
+                // (it has run: a start read its configuration - the Creator 5 keeps it where this program does not read while it is off)
+                bail!("this printer's configuration is not in the folder this program reads out of its storage while it is off; it can be read while the printer runs");
+            }
             if !own {
                 bail!("this printer has not been started yet, so it has no configuration of its own: start it once (until Klipper is ready), switch it off, and try again");
             }

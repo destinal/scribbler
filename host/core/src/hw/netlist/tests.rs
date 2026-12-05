@@ -975,6 +975,59 @@ fn the_creator_5_s_parts_drive_the_description() {
     assert!(bridge::lower(&m, &Defs::library(), None, None).err().is_some_and(|r| r[0].starts_with("mechanics.changer.model: \"magnets\"")));
 }
 
+/// The figures a calibration finds are not hardware: with a configuration they are the configuration's, read at
+/// each start as cfg.rs reads them; the numbers in the file serve only where the configuration has none.
+#[test]
+fn calibration_figures_are_the_configuration_s_not_the_file_s() {
+    let text = template_text(C5PRO, "C5");
+    // a printer calibrated anew: its second holder moved, every tool measured again, the bare carriage's pin too
+    // (station_z is not written by that firmware: -1.078, as cfg.rs has it)
+    let recalibrated = "[creator5_toolchanger]\nt0_dock_x: 298.219\nt0_dock_y: 56.472\nt1_dock_x: 297.9\nt1_dock_y: 107.35\nt2_dock_x: 298.200\nt2_dock_y: 156.920\n\
+                        t0_measure_x: 15.9\nt0_measure_y: 215.1\nt0_measure_z: 1.5\nt1_measure_x: 15.95\nt1_measure_y: 215.3\nt1_measure_z: 1.467\n\
+                        t2_measure_x: 15.550\nt2_measure_y: 216.085\nt2_measure_z: 1.406\nstation_x: 28.7\nstation_y: 215.0\nt3_dock_x: 299.0\n";
+    let cfg = crate::cfg::parse(&format!("[stepper_x]\nmicrosteps: 16\n{recalibrated}"), std::path::Path::new("."));
+    let out = lowered_with(&text, Some(&cfg), &c5_fw());
+    let d = &out.description;
+    // the holders' places; each nozzle against T0's (t0_measure - tN_measure, station_z - tN_measure_z)
+    assert_eq!((&d["docks"]["heads"][1]["x"], &d["docks"]["heads"][1]["y"], &d["docks"]["heads"][0]["x"]), (&json!(297.9), &json!(107.35), &json!(298.219)));
+    assert_eq!((&d["docks"]["heads"][0]["offset"], &d["docks"]["heads"][1]["offset"], &d["docks"]["heads"][2]["offset"]),
+               (&json!([0.0, 0.0, -2.578]), &json!([-0.05, -0.2, -2.545]), &json!([0.35, -0.985, -2.484])));
+    // where the probe's pin is from the carriage's place (t0_measure - station), and the cup (t0_measure): in the
+    // description and in what is said of them
+    assert_eq!((&d["probe_offset"], &d["fixture"]["x"], &d["fixture"]["y"]), (&json!([-12.8, 0.1]), &json!(15.9), &json!(215.1)));
+    assert!(out.guesses.iter().any(|g| g.contains("it sits at [-12.8, 0.1] mm from the carriage's place")), "{:?}", out.guesses);
+    assert!(out.guesses.iter().any(|g| g.contains("at X 15.9 Y 215.1 (T0's factory calibration)")), "{:?}", out.guesses);
+    // what the configuration lacks stays the file's own figure, and each is said: the fourth holder's Y, and the
+    // fourth tool, which was not measured
+    assert_eq!((&d["docks"]["heads"][3]["x"], &d["docks"]["heads"][3]["y"], &d["docks"]["heads"][3]["offset"]), (&json!(299.0), &json!(207.14), &json!([-0.064, -0.06, -2.515])));
+    assert_eq!(out.calibration.len(), 22, "{:?}", out.calibration);
+    assert!(out.calibration.contains(&"mechanics.changer.docks[1].at[0]: 297.9, from printer.cfg's [creator5_toolchanger] t1_dock_x".to_string()), "{:?}", out.calibration);
+    assert!(out.calibration.contains(&"mechanics.tools[1].nozzle[1]: -0.2, from printer.cfg's [creator5_toolchanger] t0_measure_y - t1_measure_y".to_string()), "{:?}", out.calibration);
+    assert!(out.calibration.contains(&"mechanics.changer.docks[3].at[1]: 207.14, the hardware file's own figure: printer.cfg has no [creator5_toolchanger] t3_dock_y".to_string()), "{:?}", out.calibration);
+    assert_eq!(bridge::calibration_line(&out.calibration).unwrap(),
+               "18 calibration figures (tool holders' places, offsets: what a calibration finds) read from the configuration, as at each start; 4 the configuration does not have: the hardware file's own figure");
+    // a figure whose line is taken out of "calibration" is the file's own again, whatever the configuration says
+    let line = text.lines().find(|l| l.contains("\"mechanics.changer.docks[1].at[0]\"")).expect("a figure a line");
+    let pinned = lowered_with(&text.replace(&format!("{line}\n"), ""), Some(&cfg), &c5_fw());
+    assert_eq!((&pinned.description["docks"]["heads"][1]["x"], &pinned.description["docks"]["heads"][1]["y"], pinned.calibration.len()), (&json!(298.605), &json!(107.35), 21));
+    // without a configuration (and with one that has no such section) the file's own figures stand: the stock printer's
+    let bare = lowered_with(&text, None, &c5_fw());
+    assert_eq!(bare.description["docks"], lowered_with(&text, Some(&c5_cfg()), &c5_fw()).description["docks"]);
+    assert!(bare.calibration.iter().all(|c| c.ends_with("the hardware file's own figure: there is no printer.cfg to take it from")), "{:?}", bare.calibration);
+    // a part that is disabled takes its figures with it
+    let off = lowered_with(&text.replace("\"level_cup\": {", "\"level_cup\": {\"enabled\": false, "), Some(&cfg), &c5_fw());
+    assert_eq!((off.description.get("fixture"), off.calibration.len()), (None, 20));
+    // a figure that names nothing of the file, or does not say where the configuration has it: an error with its line
+    let wrong = errors(&text.replace("\"mechanics.changer.docks[1].at[0]\"", "\"mechanics.changer.docks[7].at[0]\""));
+    assert!(wrong.len() == 1 && wrong[0].contains("calibration") && wrong[0].contains("\"mechanics.changer.docks[7].at[0]\" is not a number of this file's"), "{wrong:?}");
+    let wrong = errors(&text.replace("{\"section\": \"creator5_toolchanger\", \"key\": \"t1_dock_x\"}", "{\"key\": \"t1_dock_x\"}"));
+    assert!(wrong.len() == 1 && wrong[0].contains("a calibration figure says where the configuration has it"), "{wrong:?}");
+    // the other templates have no such figures
+    for id in [KE, K1C, "creality/hi", "creality/k2"] {
+        assert!(library::get("printers", id).unwrap()["machine"].get("calibration").is_none(), "{id}");
+    }
+}
+
 // ---- the T113 family: the Hi
 
 const HI: &str = "creality/hi";

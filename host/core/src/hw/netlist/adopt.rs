@@ -31,7 +31,7 @@ pub fn machine_from(id: &str, template: &Value, title: Option<&str>) -> Value {
 use super::jsonc::compact;
 
 /// The sections of a machine file that are written one entry a line.
-const OPEN: &[&str] = &["boards", "parts", "mechanics", "joints"];
+const OPEN: &[&str] = &["boards", "parts", "mechanics", "joints", "calibration"];
 
 fn entries(o: &Map<String, Value>, level: usize, out: &mut String) {
     let pad = "  ".repeat(level);
@@ -143,6 +143,7 @@ fn candidate(m: &crate::machine::Machine, text: String, defs: Defs) -> anyhow::R
     m.describe_rest(&mut made, &mut guesses);
     let mut notes: Vec<String> = issues.iter().map(|i| format!("note: {}", i.say())).collect();
     notes.extend(out.from_firmware.iter().map(|f| format!("from the firmware: {f}")));
+    notes.extend(bridge::calibration_line(&out.calibration).map(|l| format!("calibration: {l}")));
     notes.extend(out.report.iter().map(|r| format!("not carried (as today): {r}")));
     Ok(Candidate { text, defs, read, made, notes })
 }

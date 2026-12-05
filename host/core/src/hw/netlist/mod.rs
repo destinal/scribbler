@@ -258,6 +258,26 @@ pub struct Machine {
     pub off: Vec<Off>,
     /// plain lines between two chips (a net that joins two "line" connectors), each with its two ends as written
     pub wires: Vec<Wire>,
+    /// the figures a calibration finds, read from the printer's configuration at each start (`"calibration"`)
+    pub calibration: Vec<Calibrated>,
+}
+
+/// A calibration figure: a number of the file that is not hardware but what a calibration of the
+/// firmware measured on this one printer and wrote into its configuration (a tool holder's place, a
+/// nozzle's offset, where the probe and the cup are). The bridge reads it from the configuration at
+/// each start, as it reads the values the firmware imposes on hardware; the number written in the
+/// file is used only where the configuration has none. `"calibration": {"mechanics.changer.docks[0].at[0]":
+/// {"section": "creator5_toolchanger", "key": "t0_dock_x"}}`; with `"minus": KEY` the figure is the
+/// difference of two keys of the section (rounded to a thousandth), with `"or": N` the first key is N
+/// where the section does not have it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Calibrated {
+    /// the number it gives: its path in the file ("mechanics.tools[1].nozzle[0]", "parts.probe.mount.at[0]")
+    pub sets: String,
+    pub section: String,
+    pub key: String,
+    pub minus: Option<String>,
+    pub or: Option<f64>,
 }
 
 /// A line between two chips' pins: a net of the file that joins two connectors of type "line".
@@ -300,7 +320,7 @@ impl Machine {
     }
 }
 
-const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "notes", "note", "draft", "ack"];
+const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "calibration", "notes", "note", "draft", "ack"];
 const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled", "via"];
 
 /// A part's plain name, for a report or a window: the file's own `"label"` where it gives one, else made from what
@@ -1034,6 +1054,30 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         }
     }
 
+    // ---- the figures a calibration finds: each names a number that is in the file
+    let mut calibration = Vec::new();
+    match &v["calibration"] {
+        Value::Null => {}
+        Value::Object(figures) => {
+            for (sets, c) in figures {
+                let (section, key) = (c["section"].as_str(), c["key"].as_str());
+                let known = ["section", "key", "minus", "or", "note"];
+                if !(sets.starts_with("mechanics.") || sets.starts_with("parts.")) || !jsonc::at(v, sets).is_number() {
+                    r.error("calibration", format!("\"{sets}\" is not a number of this file's \"mechanics\" or \"parts\" (a path such as \"mechanics.changer.docks[0].at[0]\" or \"parts.probe.mount.at[1]\"; the number written there is used where the configuration has none)"));
+                } else if section.is_none() || key.is_none() || c.get("minus").is_some_and(|m| !m.is_string()) || c.get("or").is_some_and(|o| !o.is_number()) {
+                    r.error("calibration", format!("\"{sets}\": a calibration figure says where the configuration has it - {{\"section\": \"...\", \"key\": \"...\"}}, and \"minus\": another key of that section, \"or\": the first key's value where the section lacks it"));
+                } else {
+                    if let Some(k) = c.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| !known.contains(&k.as_str())) {
+                        r.say(Level::Warning, "calibration", format!("\"{sets}\": \"{k}\" is not a key this version knows: kept, not used"));
+                    }
+                    calibration.push(Calibrated { sets: sets.clone(), section: section.unwrap_or("").to_string(), key: key.unwrap_or("").to_string(),
+                                                  minus: c["minus"].as_str().map(str::to_string), or: c["or"].as_f64() });
+                }
+            }
+        }
+        _ => r.error("calibration", "\"calibration\" is an object: each figure's path in this file -> {\"section\": ..., \"key\": ...}, where the printer's configuration has it".into()),
+    }
+
     let failed = r.issues.iter().any(|i| i.level == Level::Error);
     let machine = Machine {
         title: v["title"].as_str().unwrap_or("").to_string(),
@@ -1045,6 +1089,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         uses: r.uses,
         off: Vec::new(),
         wires: r.wires,
+        calibration,
     };
     ((!failed).then_some(machine), r.issues)
 }
@@ -1211,7 +1256,7 @@ pub fn changes_from_template(file: &Value, defs: &Defs) -> Option<Vec<String>> {
         }
         out.extend(theirs.keys().filter(|k| !mine.contains_key(*k)).map(|k| format!("{group}.{k} (removed)")));
     }
-    for key in ["nets", "mechanics", "notes"] {
+    for key in ["nets", "mechanics", "calibration", "notes"] {
         if file[key] != t[key] {
             out.push(key.to_string());
         }
@@ -1295,6 +1340,9 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     }
     for f in &c.out.from_firmware {
         out.push(format!("from the firmware: {f}"));
+    }
+    for f in &c.out.calibration {
+        out.push(format!("calibration: {f}"));
     }
     for r in &c.out.report {
         out.push(format!("not carried: {r}"));

@@ -13273,3 +13273,46 @@ Seen on the way, neither the templates' doing:
 The printers are deleted. Still open from these sections: the i7's hot-end fan polarity in
 cfg.rs; K3, Ender-3 V4, i8, SV08, the CFS-C line and the U1 have no template yet; calibration
 figures read from the printer's configuration (the owner's decision of 2026-12-05) is not begun.
+
+## Hardware as a netlist: calibration figures are read from the configuration (2026-12-05, job netlist8)
+
+The owner's decision: what a recalibration changes is not hardware. Design: hw-netlist-design.md, "Amendment:
+calibration figures are not hardware" (after the i7's block); host/core/parts/README.md, "Calibration figures are
+not hardware".
+
+**What was made**
+- A machine file's top-level `"calibration"`: each figure's path in the file (`mechanics.changer.docks[1].at[0]`,
+  `mechanics.tools[1].nozzle[2]`, `parts.probe.mount.at[0]`) -> `{"section", "key"}` in the configuration, with
+  `"minus"` (the difference of two keys, rounded to a thousandth) and `"or"` (the firmware's default for the first
+  key). `netlist/mod.rs` reads and validates it (`Calibrated`; a path that is no number of the file is an error
+  with its line); `bridge.rs` `calibrated()` puts the configuration's figures in before lowering and says where
+  each came from (`Output.calibration`); `adopt` says one line; `hw ID` lists each; the config check
+  (`lint.rs`) lists them as read from the configuration and compares none.
+- The file's own number is the fallback: no configuration, no such section or key. Taking a line out of
+  `"calibration"` fixes that figure at the file's number.
+- `printers/flashforge/creator5.json` and `creator5-pro.json` (rev 2): 22 figures each - eight holder
+  coordinates, ten nozzle offsets, the probe's and the cup's two each. No other template has any (what counts
+  is in the amendment).
+- Small: `hw ID lint` on a stopped Creator 5 no longer words its source as "this printer has not been started
+  yet" (hw/config.rs: a printer with a cfg-now has run; its configuration is not in the folder read out of the
+  storage while it is off).
+
+**Gates**
+- hw tests 78 green (new: `calibration_figures_are_the_configuration_s_not_the_file_s`); the two Creator 5
+  fixtures (desc-c5pro.json, desc-c5.json) byte for byte as before; cargo test --workspace green; describe-all
+  identical (24).
+- Real-config check of the Pro template against a real Creator 5 Pro configuration: clean, 116 agree, 22
+  calibration figures read from the configuration.
+- Dry runs, on reflink COPIES in a work folder of the job's own (SCRIBBLER_WORK; the owner's printers were only
+  read): the owner's four Creator 5 printers pass byte for byte - as they did before this change, their figures
+  being the factory ones. Two copies with ten figures changed in their configuration: before this change NOT
+  adopted (docks, probe_offset, fixture, two guesses differ); now byte for byte in emulated, simulated, mixed
+  and mixed with fast heating (9000 / 9052 bytes the Pro, 8065 the plain one).
+
+**Found, and left**
+- OpenCreator's own calibration saves into /usr/data/firmwareRes/config/extruder.json on the printer, not into
+  [creator5_toolchanger] (whose figures are the defaults without that file). Neither cfg.rs nor the bridge reads
+  it: a Creator 5 recalibrated by its firmware is simulated with the configuration's figures, Legacy and adopted
+  alike. Asked of the owner whether the host should read that file at each start.
+- `hw ID adopt --dry-run` was not read-only (it ran `prepare`, which settles the file system's journal, applies
+  the Creator 5's start-time fixes to the storage and rewrites cfg-now and printer.json): its own commit follows.

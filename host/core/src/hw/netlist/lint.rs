@@ -219,6 +219,9 @@ pub struct Report {
     pub stale: Vec<String>,
     /// the printer has no printer.cfg to check (None: it has)
     pub no_config: Option<String>,
+    /// the figures a calibration finds (the file's "calibration"): where the configuration has each - read from
+    /// it at each start, never compared
+    pub calibration: Vec<String>,
 }
 
 impl Report {
@@ -318,6 +321,16 @@ impl Report {
                              k if all => format!("; {k} acknowledged, shown above"),
                              k => format!("; {k} acknowledged and not shown (`scribbler hw {id} lint --all` shows them)"),
                          }));
+        if !self.calibration.is_empty() {
+            let missing = self.calibration.iter().filter(|c| c.ends_with("the hardware file's own figure is used")).count();
+            out.push(format!("{} calibration figure{} read from the configuration at each start, not compared{}{}", self.calibration.len() - missing,
+                             if self.calibration.len() - missing == 1 { " is" } else { "s are" },
+                             if missing > 0 { format!("; {missing} the configuration does not have (the hardware file's own figure is used)") } else { String::new() },
+                             if all { ":" } else { " (`--all` lists them)" }));
+            if all {
+                out.extend(self.calibration.iter().map(|c| format!("    {c}")));
+            }
+        }
         for k in &self.stale {
             out.push(format!("note: \"{k}\" is acknowledged in the hardware file and no longer found (`scribbler hw {id} unack {}` takes it out)", arg(k)));
         }
@@ -347,6 +360,7 @@ impl Report {
             "notes": self.count(Class::Note),
             "acknowledged": self.acknowledged(),
             "agree": self.ok,
+            "calibration": self.calibration,
             "on_host": self.host,
             "stale_acks": self.stale,
             "findings": self.findings.iter().map(|f| json!({
@@ -965,6 +979,18 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
             let what = format!("a line joins {} of chip {} and {} of chip {}, and no section of the configuration mentions either pin: the firmware does not know it", w.a.pin, m.chips[w.a.chip].id, w.b.pin, m.chips[w.b.chip].id);
             c.find(Class::Unused, format!("line.{}.{}", m.chips[w.a.chip].id, w.a.pin), String::new(), None, what, None).part_form = Some(form);
         }
+    }
+
+    // ---- the figures a calibration finds: where the configuration has each (the bridge reads them at each start)
+    for cal in &m.calibration {
+        let keys: Vec<&String> = std::iter::once(&cal.key).chain(&cal.minus).collect();
+        let at: Vec<String> = keys.iter().filter_map(|k| cfg.get(&cal.section, k).map(|v| format!("[{}] {k} = {} ({}:{})", cal.section, v.text, v.file, v.line))).collect();
+        let complete = at.len() == keys.len() || (cal.or.is_some() && cfg.sections.contains_key(&cal.section) && at.len() + 1 == keys.len() && cfg.get(&cal.section, &cal.key).is_none());
+        c.out.calibration.push(if complete {
+            format!("{}: read from the configuration - {}", cal.sets, at.join(", "))
+        } else {
+            format!("{}: the configuration has no [{}] {}: the hardware file's own figure is used", cal.sets, cal.section, keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" / "))
+        });
     }
 
     // ---- what the file says is known
