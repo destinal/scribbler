@@ -1175,7 +1175,7 @@ private:
         bool canAll = false;
         for (const Chip &c : list)
             canAll = canAll || tweakChip(c.name)["can_simulate"].toBool();
-        h->addWidget(words(list.size() == 1 ? tr("Run the controller chip as") : tr("Run the %1 controller chips as").arg(list.size()), l.text), 1);
+        h->addWidget(words(list.size() == 1 ? tr("Run the controller chip as") : tr("Run the %1 chips as").arg(list.size()), l.text), 1);
         auto *s = button(list.size() == 1 ? tr("Simulated") : tr("All simulated"), "pick", "hw");
         auto *e = button(list.size() == 1 ? tr("Emulated") : tr("All emulated"), "pick", "hw");
         s->setCheckable(true);
@@ -1204,7 +1204,10 @@ private:
             });
             h->addWidget(m);
         }
-        auto *help = button(tr("Emulated or simulated: what is the difference?"), "link");
+        // (with several chips the row is full: the short form here, the whole question on each chip's own page)
+        auto *help = button(list.size() > 1 ? tr("What is the difference?") : tr("Emulated or simulated: what is the difference?"), "link");
+        help->setAccessibleName(tr("Emulated or simulated: what is the difference?"));
+        help->setToolTip(tr("Emulated or simulated: what is the difference?"));
         help->setStyleSheet(QStringLiteral("QPushButton { padding: 0 0 0 6px; }"));
         connect(help, &QPushButton::clicked, this, [this] { hwui::explainRunModes(this); });
         h->addWidget(help);
