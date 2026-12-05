@@ -1,0 +1,132 @@
+{
+  "schema": "board",
+  "id": "flashforge/creator5-eboard",
+  "rev": 1,
+  "name": "Creator 5 eBoard (carriage board, N32G455)",
+  "about": "The Creator 5's board on the carriage, a Nations N32G455 on the SoC's ttyS5: the extruders' step, direction and driver lines, the tool lock's motor and its sensors, the Y end switch, the probe pin's coil, the accelerometer, the model fan.",
+  "chips": [
+    {
+      "id": "eboard",
+      "family": "n32g455",
+      "firmware": {
+        "file": "eBoard.hex"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "flashforge-creator5",
+      "chip": "eboard"
+    },
+    {
+      "model": "flashforge-creator5-pro",
+      "chip": "eboard"
+    }
+  ],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "eboard.PB14",
+        "dir": "eboard.PB15",
+        "en": "eboard.PB12",
+        "uart": "eboard.PB11",
+        "uart_tx": "eboard.PB10"
+      },
+      "note": "the configuration has a [tmc2209] section for each of the four extruders on these same pins, all at address 0: one driver in each tool head, reached through the head on the carriage - or one here; which is not known. Written as one here; each head's motor is a part on its socket (\"shared\")."
+    },
+    "drv_lock": {
+      "is": "driver/a4988",
+      "pins": {
+        "step": "eboard.PC14",
+        "dir": "eboard.PA2",
+        "en": "eboard.PA3",
+        "vref": "eboard.PB0"
+      },
+      "note": "the tool lock's motor ([manual_stepper gear_stepper]); its current is set by a PWM on PB0 ([output_pin A4988_REF])"
+    }
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "LOCK_MOTOR": {
+      "type": "coils",
+      "from": "drv_lock.motor",
+      "label": "functional"
+    },
+    "LOCK_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eboard.PC15"
+      },
+      "note": "the lock's end switch, at its open end",
+      "label": "functional"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eboard.PA15"
+      },
+      "label": "functional"
+    },
+    "PROBE": {
+      "type": "probe-coil",
+      "signals": {
+        "signal": "eboard.PG0",
+        "coil": "eboard.PA12"
+      },
+      "note": "PG0 is no pin of the chip: the firmware's own output of its probe; PA12 is the timer input that counts the coil",
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi",
+      "signals": {
+        "cs": "eboard.PA4"
+      },
+      "bus": 1,
+      "note": "the LIS2DW12 on the chip's SPI1 (clock PA5, MISO PA6, MOSI PA7); soldered on, a connector of ours so that it is a part like any other",
+      "label": "functional"
+    },
+    "LOCK_POSITION": {
+      "type": "analog",
+      "signals": {
+        "signal": "eboard.PA0"
+      },
+      "note": "[temperature_sensor extruder_servo_value]",
+      "label": "functional"
+    },
+    "LOCK_CURRENT": {
+      "type": "analog",
+      "signals": {
+        "signal": "eboard.PA1"
+      },
+      "note": "[temperature_sensor motor_value]",
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "power",
+      "signals": {
+        "gate": "eboard.PB5"
+      },
+      "volts": 24,
+      "note": "[fan_generic fanM106]",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {},
+  "labels_known": false,
+  "sources": [
+    "OpenCreator's Kalico configuration for the Creator 5 Pro (printer.base.cfg, printer.cfg, printer.motor.cfg, printer.pro.cfg, printer.creator5.cfg, printer.vibration.cfg, printer.probe.cfg) as a printer made from an OpenCreator eMMC image has it: every pin",
+    "Kalico's c5_eboard.c: PG0 (the probe's output), PA12 (TIM1's external clock: the coil)",
+    "host/core/src/models.json \"chips\" (the firmware file, the family)",
+    "what is printed on the board is not known: every connector is a name of ours"
+  ]
+}

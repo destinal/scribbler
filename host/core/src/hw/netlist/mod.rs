@@ -181,6 +181,10 @@ pub struct Chip {
     pub family: String,
     /// how its firmware files begin in the printer's fw/ folder ("mcu0_"), where the board says
     pub firmware: Option<String>,
+    /// or the one file its firmware is, by name ("eBoard.hex": a chip whose builds do not name themselves)
+    pub firmware_file: Option<String>,
+    /// the wiring of the board around it that the chip's emulator knows by name (the description's "board": "creator5")
+    pub wiring: Option<String>,
     /// the host's device its line ends on ("/dev/ttyS1"), from the nets
     pub serial: Option<String>,
     /// how it runs: "emulated" (its firmware in an emulated processor; also when the file says
@@ -203,11 +207,14 @@ pub struct Driver {
     /// its name on the board ("drv_x")
     pub id: String,
     pub is: String,
-    /// "uart" or "none"
+    /// "uart", "none", or "in-chip" (the chip's own H-bridges: no driver chip at all)
     pub interface: String,
     pub params: Map<String, Value>,
-    /// the names of its parameters that the firmware sets at run time -> the Klipper key
-    pub by_firmware: Vec<(String, String)>,
+    /// the names of its parameters that the firmware sets at run time -> the Klipper key, and whether the key is
+    /// in the driver's own section (`cfg`) instead of the motor's
+    pub by_firmware: Vec<(String, String, bool)>,
+    /// the section of the firmware's configuration that is about this driver, where the board says ("mclib stepper_y")
+    pub cfg: Option<String>,
 }
 
 /// A part of the machine, resolved: its type's rule, the chip pins of its signals, its values.
@@ -551,7 +558,8 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             r.used("chips", family);
             r.chips.push(Chip { board: id.clone(), id: cid.to_string(), family: family.to_string(),
-                                firmware: c["firmware"]["stock"].as_str().map(str::to_string), serial: None,
+                                firmware: c["firmware"]["stock"].as_str().map(str::to_string),
+                                firmware_file: c["firmware"]["file"].as_str().map(str::to_string), wiring: c["wiring"].as_str().map(str::to_string), serial: None,
                                 run: crate::simchips::EMULATED.to_string(), unproven: false });
         }
         for (cid, c) in b["chips"].as_object().into_iter().flatten() {
@@ -829,7 +837,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                             for (pname, decl) in dty["netlist"]["params"].as_object().into_iter().flatten() {
                                 dparams.insert(pname.clone(), d["set"].get(pname).unwrap_or(&decl["default"]).clone());
                                 if decl["set_by"] == "firmware" {
-                                    by_firmware.push((pname.clone(), decl["klipper"]["key"].as_str().unwrap_or(pname).to_string()));
+                                    by_firmware.push((pname.clone(), decl["klipper"]["key"].as_str().unwrap_or(pname).to_string(), decl["klipper"]["section"] == "driver"));
                                 }
                             }
                             // (a figure of the old part description that the simulator reads: the driver's IOIN version)
@@ -837,7 +845,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                                 dparams.insert("version".into(), json!(version));
                             }
                             driver = Some(Driver { id: did.to_string(), is: dis.to_string(), interface: dty["netlist"]["interface"].as_str().unwrap_or("none").to_string(),
-                                                   params: dparams, by_firmware });
+                                                   params: dparams, by_firmware, cfg: d["cfg"].as_str().map(str::to_string) });
                         } else {
                             for (signal, text) in c["signals"].as_object().into_iter().flatten() {
                                 match text.as_str().and_then(|t| r.board_pin(board, t)) {
@@ -990,6 +998,21 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 Some(_) => {}
                 None if ids.contains(&name.to_string()) => {}
                 None => r.error(&path, format!("the machine has no part \"{name}\"{}", meant(name, ids.iter()))),
+            }
+        }
+        // what a tool changer names: its lock's motor and switch, each holder's two switches, each holder's tool
+        let changer = &mech["changer"];
+        let mut names: Vec<(String, &Value)> = vec![("mechanics.changer.lock.motor".to_string(), &changer["lock"]["motor"]), ("mechanics.changer.lock.stop".to_string(), &changer["lock"]["stop"])];
+        for (n, k) in changer["docks"].as_array().into_iter().flatten().enumerate() {
+            names.push((format!("mechanics.changer.docks[{n}].docked"), &k["docked"]));
+            names.push((format!("mechanics.changer.docks[{n}].grabbed"), &k["grabbed"]));
+            if !mech["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["id"] == k["tool"])) {
+                r.error(&format!("mechanics.changer.docks[{n}].tool"), format!("the machine has no tool {} (\"tools\": [{{\"id\": ...}}])", k["tool"]));
+            }
+        }
+        for (path, name) in names {
+            if let Some(name) = name.as_str().filter(|n| !ids.contains(&n.to_string())) {
+                r.error(&path, format!("the machine has no part \"{name}\"{}", meant(name, ids.iter())));
             }
         }
         for (name, j) in mech["joints"].as_object().into_iter().flatten() {

@@ -1,0 +1,51 @@
+{
+  "schema": "board",
+  "id": "flashforge/creator5-levelboard",
+  "rev": 1,
+  "name": "Creator 5 levelBoard (N32G430)",
+  "about": "The Creator 5's levelBoard under the bed, a Nations N32G430 (the 20-pin N32G430F8S7) on the SoC's ttyS7: the calibration cup's coil.",
+  "chips": [
+    {
+      "id": "levelboard",
+      "family": "n32g430",
+      "firmware": {
+        "file": "levelBoard.hex"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "flashforge-creator5",
+      "chip": "levelboard"
+    },
+    {
+      "model": "flashforge-creator5-pro",
+      "chip": "levelboard"
+    }
+  ],
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "label": "functional"
+    },
+    "CUP": {
+      "type": "coil",
+      "signals": {
+        "coil": "levelboard.PA0"
+      },
+      "note": "the timer input (TIM8's external clock) that counts the cup's coil",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {
+    "levelboard.PD0": "[e_stop X], [e_stop Y], [e_stop Z]: an emergency-stop input of the firmware; what closes it is not known"
+  },
+  "labels_known": false,
+  "sources": [
+    "OpenCreator's Kalico configuration for the Creator 5 Pro (printer.base.cfg, printer.cfg, printer.motor.cfg, printer.pro.cfg, printer.creator5.cfg, printer.vibration.cfg, printer.probe.cfg) as a printer made from an OpenCreator eMMC image has it: [mcu levelboard], [ff_eddy levelboard], [e_stop]",
+    "Kalico's c5_levelboard.c: PA0 (TIM8's external clock: the coil)",
+    "host/core/src/models.json \"chips\" (the firmware file, the family)",
+    "what is printed on the board is not known: every connector is a name of ours"
+  ]
+}

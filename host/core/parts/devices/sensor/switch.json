@@ -1,0 +1,21 @@
+{
+  "schema": "device",
+  "id": "sensor/switch",
+  "rev": 1,
+  "kind": "sensor",
+  "name": "Switch",
+  "about": "A plain switch on a chip's input. What it says is told by what it is fixed to or by what names it: a door's or the lid's (\"mount\": {\"body\": \"door\"} / \"lid\"), a tool holder's (the mechanics' changer names it).",
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "switch",
+    "params": {
+      "closed": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line while it is closed (a door shut, a head in its holder, a head on the carriage)"
+      }
+    }
+  },
+  "sources": ["host/core/src/cfg.rs: [gcode_button] doors, [creator5_toolchanger] dock_buttons and grab_buttons"]
+}

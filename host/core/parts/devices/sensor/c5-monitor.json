@@ -1,0 +1,21 @@
+{
+  "schema": "device",
+  "id": "sensor/c5-monitor",
+  "rev": 1,
+  "kind": "sensor",
+  "name": "Creator 5 analogue monitor",
+  "about": "An analogue input of a Creator 5 board that the firmware reads through a [temperature_sensor] section although it is no thermistor: the tool lock's position, the lock motor's sense voltage, the heaterBoard's heater current. The simulator gives each what it takes it to be on (printer_boards.c c5_sense_read()).",
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "monitor",
+    "params": {
+      "reads": {
+        "default": "lock_position",
+        "values": ["lock_position", "lock_current", "heater_current"],
+        "about": "lock_position: 0.3 V open to 3.0 V closed; lock_current: the lock motor's sense voltage (its VREF / 8 while enabled); heater_current: 0.1 V an ampere over 0.02 V - not measured"
+      }
+    }
+  },
+  "sources": ["host/core/src/cfg.rs c5_sense", "qemu/hw/arm/printer_boards.c c5_sense_read()"]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "device",
+  "id": "driver/gd32-mclib",
+  "rev": 1,
+  "kind": "driver",
+  "name": "The GD32H737's own H-bridges (GigaDevice mclib)",
+  "about": "No driver chip: the mainboard's GD32H737 switches the motor's coils itself (timer PWM into H-bridges, the current sensed by its converters). The firmware steps bits of a port J the chip does not have; the figures the firmware takes for this motor are in a section of its own ([mclib stepper_x] ...), which the board names (\"cfg\").",
+  "netlist": {
+    "rule": "driver",
+    "interface": "in-chip",
+    "params": {
+      "microsteps": {
+        "default": 16,
+        "set_by": "firmware",
+        "klipper": {
+          "section": "motor",
+          "key": "microsteps"
+        },
+        "about": "the firmware's to choose: taken from the firmware's configuration at each start"
+      },
+      "run_current": {
+        "default": 0,
+        "unit": "A",
+        "set_by": "firmware",
+        "klipper": {
+          "section": "driver",
+          "key": "run_current"
+        },
+        "about": "the current the firmware runs the motor at: taken from the driver's own section of the firmware's configuration at each start"
+      },
+      "sense_volt_per_amp": {
+        "default": 0.375,
+        "unit": "V/A",
+        "about": "the current sense: shunt x amplifier gain (the K3: 0.05 ohm x 7.5); the Creator 5's firmware takes 4096 of the converter's 14 bits of 3.3 V for 1.1 A: 0.75"
+      },
+      "enable": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of the enable bit that switches the bridges on"
+      }
+    }
+  },
+  "sources": [
+    "host/core/src/cfg.rs describe_with: a motor the chip drives itself (in_chip), its [mclib] figures",
+    "qemu/hw/arm/gd32h737.c",
+    "qemu/hw/arm/printer_boards.c board_motor_sense",
+    "Kalico's c5_mclib.c c5_mclib_acquire() (the Creator 5's current sense)"
+  ]
+}

@@ -1,0 +1,35 @@
+{
+  "schema": "device",
+  "id": "probe/c5-pin",
+  "rev": 1,
+  "kind": "probe",
+  "name": "Creator 5 probe pin with its coil",
+  "about": "A pin on the carriage that what it touches pushes up, sensed by a coil whose frequency the eBoard's chip counts; the firmware gives the result as a pin of its own (the eBoard's PG0, which the chip does not have). \"mount\": where it sits from the carriage's place.",
+  "netlist": {
+    "plugs": "probe-coil",
+    "signals": ["signal", "coil"],
+    "rule": "probe",
+    "params": {
+      "triggered": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of the probe's line while it is triggered"
+      },
+      "hz": {
+        "default": 2000000,
+        "unit": "Hz",
+        "about": "with the pin free - not measured"
+      },
+      "hz_per_mm": {
+        "default": 60000,
+        "unit": "Hz/mm",
+        "about": "more for each millimetre the pin is pushed in - not measured"
+      }
+    }
+  },
+  "sources": [
+    "host/core/src/cfg.rs creator5_eddy",
+    "Kalico's c5_eboard.c (the N32G455's TIM1 on PA12 counts the coil)",
+    "qemu/hw/arm/printer_boards.c eddy_count_hz()"
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "schema": "device",
+  "id": "driver/a4988",
+  "rev": 1,
+  "kind": "driver",
+  "name": "Allegro A4988 (step/dir, current by a reference voltage)",
+  "about": "A stepper driver with no bus: step, direction, enable, and a reference voltage that sets its current (a PWM of the chip, filtered). Its microsteps are set by its mode pins on the board.",
+  "netlist": {
+    "rule": "driver",
+    "interface": "none",
+    "params": {
+      "microsteps": {
+        "default": 16,
+        "about": "set on the board (its mode pins)"
+      },
+      "enable": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its enable line that switches it on"
+      }
+    }
+  },
+  "sources": [
+    "A4988 datasheet",
+    "host/core/src/cfg.rs: [manual_stepper gear_stepper], [output_pin A4988_REF] (the Creator 5's tool lock)"
+  ]
+}

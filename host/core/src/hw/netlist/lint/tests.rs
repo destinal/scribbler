@@ -584,3 +584,22 @@ fn what_differs_on_a_k1c_is_named() {
     let r = lint(&hw.replace("\"bed\": {\"is\": \"creality/k1-bed-board\"", "\"bed\": {\"enabled\": false, \"is\": \"creality/k1-bed-board\""), K1C_CFG);
     assert_eq!(keys(&r), ["disabled:mcu/leveling_mcu.serial=/dev/ttyS9", "nothing:prtouch_v2.step_swap_pin:mcu.PC10"]);
 }
+
+// ---- phase 5: the Creator 5
+
+/// The Creator 5's X switch: [stepper_x] and [hd_home X] share its pin with opposite polarities, and Kalico reads it
+/// with hd_home's ([duplicate_pin_override]) - that is the one compared. A name of [board_pins] is the pin it stands for.
+#[test]
+fn a_shared_pin_is_read_as_its_first_user_reads_it_and_an_alias_is_its_pin() {
+    let id = "flashforge/creator5-pro";
+    let hardware = adopt::text_of(&adopt::machine_from(id, library::get("printers", id).expect("the template"), Some("C5")), &[]);
+    let cfg = "[mcu]\nserial: /dev/ttyS2\n[mcu eboard]\nserial: /dev/ttyS5\n[board_pins main]\naliases: X_STEP=PJ4, X_DIR=PJ5,\n  X_EN=PJ6\n\
+               [stepper_x]\nstep_pin: X_STEP\ndir_pin: X_DIR\nenable_pin: !X_EN\nendstop_pin: PA15\n[hd_home X]\npin: !PA15\n";
+    let wrong = |r: &Report| keys(r).into_iter().filter(|k| k.starts_with("wrong:") || k.starts_with("nothing:") || k.starts_with("nostart:")).collect::<Vec<_>>();
+    assert_eq!(wrong(&lint(&hardware, &format!("{cfg}[duplicate_pin_override]\npins: PA15\n"))), Vec::<String>::new());
+    // without the override the axis's own key is the firmware's
+    assert_eq!(wrong(&lint(&hardware, cfg)), ["wrong:stepper_x.endstop_pin:mcu.PA15:polarity"]);
+    // the switch the other way round in the file: hd_home's key says so
+    let r = lint(&hardware.replace("\"x_stop\": {", "\"x_stop\": {\"set\": {\"pressed\": \"high\"}, "), &format!("{cfg}[duplicate_pin_override]\npins: PA15\n"));
+    assert_eq!(wrong(&r), ["wrong:hd_home/X.pin:mcu.PA15:polarity"]);
+}

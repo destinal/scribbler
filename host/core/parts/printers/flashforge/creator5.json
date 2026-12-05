@@ -1,0 +1,596 @@
+{
+  "schema": "printer",
+  "id": "flashforge/creator5",
+  "rev": 1,
+  "name": "Creator 5",
+  "about": "The Creator 5 on OpenCreator's firmware as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. Four controller boards behind the X2600: the mainboard's GD32H737, which drives the X, Y and Z motors with its own H-bridges, the eBoard on the carriage, the heaterBoard and the levelBoard. CoreXY; four tool heads in holders at the right, a lock on the carriage; a probe pin and a calibration cup, each sensed by a coil. No chamber heater and no chamber fans.",
+  "fits": [
+    {
+      "model": "flashforge-creator5"
+    }
+  ],
+  "machine": {
+    "format": 3,
+    "title": "Creator 5",
+    "boards": {
+      "host": {
+        "is": "flashforge/creator5-x2600"
+      },
+      "eboard": {
+        "is": "flashforge/creator5-eboard",
+        "chips": {
+          "eboard": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "main": {
+        "is": "flashforge/creator5-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "heater": {
+        "is": "flashforge/creator5-heaterboard",
+        "chips": {
+          "eheaterboard": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "level": {
+        "is": "flashforge/creator5-levelboard",
+        "chips": {
+          "levelboard": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART5", "eboard.HOST"]
+      },
+      {
+        "join": ["host.UART2", "main.HOST"]
+      },
+      {
+        "join": ["host.UART4", "heater.HOST"]
+      },
+      {
+        "join": ["host.UART7", "level.HOST"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/mclib-stepper",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "ohm": 1.7,
+          "henry": 0.0026,
+          "volt_per_rad_s": 0.1729
+        }
+      },
+      "stepper_y": {
+        "is": "motor/mclib-stepper",
+        "on": "main.Y_MOTOR",
+        "drives": "y",
+        "set": {
+          "sense": -1,
+          "ohm": 1.7,
+          "henry": 0.0026,
+          "volt_per_rad_s": 0.1729
+        }
+      },
+      "stepper_z": {
+        "is": "motor/mclib-stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z",
+        "set": {
+          "ohm": 1.7,
+          "henry": 0.0026,
+          "volt_per_rad_s": 0.1729
+        }
+      },
+      "x_stop": {
+        "is": "endstop/switch",
+        "on": "main.X_STOP",
+        "at": {
+          "joint": "x",
+          "pos": 0
+        },
+        "cfg": "stepper_x"
+      },
+      "y_stop": {
+        "is": "endstop/switch",
+        "on": "eboard.Y_STOP",
+        "at": {
+          "joint": "y",
+          "pos": 0
+        },
+        "mount": {
+          "body": "carriage"
+        },
+        "cfg": "stepper_y"
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "eboard.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "t0"
+        },
+        "shared": true
+      },
+      "extruder1": {
+        "is": "motor/stepper",
+        "on": "eboard.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "t1"
+        },
+        "shared": true
+      },
+      "extruder2": {
+        "is": "motor/stepper",
+        "on": "eboard.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "t2"
+        },
+        "shared": true
+      },
+      "extruder3": {
+        "is": "motor/stepper",
+        "on": "eboard.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "t3"
+        },
+        "shared": true
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "heater.HEATER0",
+        "mount": {
+          "body": "t0"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "heater.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "hotend1": {
+        "is": "heater/hotend",
+        "on": "heater.HEATER1",
+        "mount": {
+          "body": "t1"
+        },
+        "cfg": "extruder1",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend1_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "heater.TH1",
+        "senses": "hotend1",
+        "cfg": "extruder1"
+      },
+      "hotend2": {
+        "is": "heater/hotend",
+        "on": "heater.HEATER2",
+        "mount": {
+          "body": "t2"
+        },
+        "cfg": "extruder2",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend2_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "heater.TH2",
+        "senses": "hotend2",
+        "cfg": "extruder2"
+      },
+      "hotend3": {
+        "is": "heater/hotend",
+        "on": "heater.HEATER3",
+        "mount": {
+          "body": "t3"
+        },
+        "cfg": "extruder3",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend3_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "heater.TH3",
+        "senses": "hotend3",
+        "cfg": "extruder3"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "lock_motor": {
+        "is": "motor/stepper",
+        "on": "eboard.LOCK_MOTOR",
+        "drives": "lock",
+        "mount": {
+          "body": "carriage"
+        },
+        "cfg": "manual_stepper gear_stepper",
+        "set": {
+          "steps_per_rev": 20
+        }
+      },
+      "lock_stop": {
+        "is": "endstop/switch",
+        "on": "eboard.LOCK_STOP",
+        "at": {
+          "joint": "lock",
+          "pos": 0
+        },
+        "mount": {
+          "body": "carriage"
+        },
+        "cfg": "manual_stepper gear_stepper"
+      },
+      "lock_position": {
+        "is": "sensor/c5-monitor",
+        "on": "eboard.LOCK_POSITION",
+        "cfg": "temperature_sensor extruder_servo_value",
+        "set": {
+          "reads": "lock_position"
+        }
+      },
+      "lock_current": {
+        "is": "sensor/c5-monitor",
+        "on": "eboard.LOCK_CURRENT",
+        "cfg": "temperature_sensor motor_value",
+        "set": {
+          "reads": "lock_current"
+        }
+      },
+      "heater_current": {
+        "is": "sensor/c5-monitor",
+        "on": "heater.HEATER_CURRENT",
+        "cfg": "temperature_sensor adc_current_value",
+        "set": {
+          "reads": "heater_current"
+        }
+      },
+      "t0_docked": {
+        "is": "sensor/switch",
+        "on": "heater.T0_DOCKED",
+        "cfg": "gcode_button extruder_pos1"
+      },
+      "t0_grabbed": {
+        "is": "sensor/switch",
+        "on": "heater.T0_GRABBED",
+        "cfg": "gcode_button extruder_grab1"
+      },
+      "t1_docked": {
+        "is": "sensor/switch",
+        "on": "heater.T1_DOCKED",
+        "cfg": "gcode_button extruder_pos2"
+      },
+      "t1_grabbed": {
+        "is": "sensor/switch",
+        "on": "heater.T1_GRABBED",
+        "cfg": "gcode_button extruder_grab2"
+      },
+      "t2_docked": {
+        "is": "sensor/switch",
+        "on": "heater.T2_DOCKED",
+        "cfg": "gcode_button extruder_pos3"
+      },
+      "t2_grabbed": {
+        "is": "sensor/switch",
+        "on": "heater.T2_GRABBED",
+        "cfg": "gcode_button extruder_grab3"
+      },
+      "t3_docked": {
+        "is": "sensor/switch",
+        "on": "heater.T3_DOCKED",
+        "cfg": "gcode_button extruder_pos4"
+      },
+      "t3_grabbed": {
+        "is": "sensor/switch",
+        "on": "heater.T3_GRABBED",
+        "cfg": "gcode_button extruder_grab4"
+      },
+      "lid": {
+        "is": "sensor/switch",
+        "on": "heater.LID",
+        "mount": {
+          "body": "lid"
+        },
+        "cfg": "gcode_button topDoor"
+      },
+      "door": {
+        "is": "sensor/switch",
+        "on": "main.DOOR",
+        "mount": {
+          "body": "door"
+        },
+        "cfg": "gcode_button frontDoor"
+      },
+      "probe": {
+        "is": "probe/c5-pin",
+        "on": "eboard.PROBE",
+        "mount": {
+          "body": "carriage",
+          "at": [-13.015, 0.183, 0]
+        },
+        "cfg": "probe",
+        "marks": {
+          "mount": "the factory calibration of the printer this was read from"
+        }
+      },
+      "level_cup": {
+        "is": "probe/c5-level-cup",
+        "on": "level.CUP",
+        "mount": {
+          "body": "bed",
+          "at": [15.8, 215.28, 0]
+        },
+        "cfg": "ff_eddy levelboard",
+        "marks": {
+          "mount": "the factory calibration of the printer this was read from"
+        }
+      },
+      "accel": {
+        "is": "accel/lis2dw",
+        "on": "eboard.ACCEL",
+        "mount": {
+          "body": "carriage"
+        },
+        "cfg": "lis2dw",
+        "set": {
+          "axes_map": "-x,z,y",
+          "resonance_hz": [50, 40]
+        },
+        "marks": {
+          "resonance_hz": "guessed"
+        }
+      },
+      "heat_fan": {
+        "is": "fan/fan",
+        "on": "heater.FAN_HOTEND0",
+        "mount": {
+          "body": "t0"
+        },
+        "cfg": "heater_fan heat_fan"
+      },
+      "heat_fan1": {
+        "is": "fan/fan",
+        "on": "heater.FAN_HOTEND1",
+        "mount": {
+          "body": "t1"
+        },
+        "cfg": "heater_fan heat_fan1"
+      },
+      "heat_fan2": {
+        "is": "fan/fan",
+        "on": "heater.FAN_HOTEND2",
+        "mount": {
+          "body": "t2"
+        },
+        "cfg": "heater_fan heat_fan2"
+      },
+      "heat_fan3": {
+        "is": "fan/fan",
+        "on": "heater.FAN_HOTEND3",
+        "mount": {
+          "body": "t3"
+        },
+        "cfg": "heater_fan heat_fan3"
+      },
+      "model_fan": {
+        "is": "fan/fan",
+        "on": "eboard.FAN_MODEL",
+        "mount": {
+          "body": "carriage"
+        },
+        "cfg": "fan_generic fanM106"
+      },
+      "pcb_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_BOARD",
+        "mount": {
+          "body": "mainboard"
+        },
+        "cfg": "fan_generic pcb_fan"
+      },
+      "heat_ctl_fan": {
+        "is": "fan/fan",
+        "on": "main.mcu.PE14",
+        "cfg": "fan_generic heat_ctl_fan",
+        "note": "what it cools is not known: on a raw pin"
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "corexy",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "carriage": {},
+        "bed": {
+          "size": [250, 250],
+          "plate": 1
+        },
+        "door": {},
+        "lid": {},
+        "mainboard": {},
+        "t0": {},
+        "t1": {},
+        "t2": {},
+        "t3": {}
+      },
+      "joints": {
+        "x": {
+          "moves": "carriage",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-2.5, 310.5],
+          "hard_stops": true,
+          "give": 0.5,
+          "mm_per_rev": 40.4
+        },
+        "y": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "y",
+          "range": [-5.5, 260.5],
+          "hard_stops": true,
+          "give": 0.7,
+          "mm_per_rev": 40.4
+        },
+        "z": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "z",
+          "range": [-10, 270],
+          "mm_per_rev": 3.3333333333333335
+        },
+        "e": {
+          "moves": "filament",
+          "on": "carriage",
+          "mm_per_rev": 2.946153846153846
+        },
+        "lock": {
+          "moves": "lock",
+          "on": "carriage",
+          "mm_per_rev": 0.00215841
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "t0",
+          "nozzle": [0, 0, -2.538],
+          "heater": "hotend",
+          "motor": "extruder"
+        },
+        {
+          "id": 1,
+          "body": "t1",
+          "nozzle": [-0.02, 0, -2.545],
+          "heater": "hotend1",
+          "motor": "extruder1"
+        },
+        {
+          "id": 2,
+          "body": "t2",
+          "nozzle": [0.25, -0.805, -2.484],
+          "heater": "hotend2",
+          "motor": "extruder2"
+        },
+        {
+          "id": 3,
+          "body": "t3",
+          "nozzle": [-0.064, -0.06, -2.515],
+          "heater": "hotend3",
+          "motor": "extruder3"
+        }
+      ],
+      "changer": {
+        "model": "carriage-lock",
+        "carriage": "carriage",
+        "lock": {
+          "motor": "lock_motor",
+          "stop": "lock_stop",
+          "holds": 0.035,
+          "stroke": 0.12
+        },
+        "docks": [
+          {
+            "tool": 0,
+            "at": [298.219, 56.472],
+            "docked": "t0_docked",
+            "grabbed": "t0_grabbed"
+          },
+          {
+            "tool": 1,
+            "at": [298.605, 107.1],
+            "docked": "t1_docked",
+            "grabbed": "t1_grabbed"
+          },
+          {
+            "tool": 2,
+            "at": [298.2, 156.92],
+            "docked": "t2_docked",
+            "grabbed": "t2_grabbed"
+          },
+          {
+            "tool": 3,
+            "at": [298.238, 207.14],
+            "docked": "t3_docked",
+            "grabbed": "t3_grabbed"
+          }
+        ]
+      }
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"]
+  },
+  "sources": [
+    "OpenCreator's Kalico configuration for the Creator 5 Pro (printer.base.cfg, printer.cfg, printer.motor.cfg, printer.pro.cfg, printer.creator5.cfg, printer.vibration.cfg, printer.probe.cfg) as a printer made from an OpenCreator eMMC image has it: every pin, the four serial lines (the boards are in the order the configuration names their chips: eboard, mcu, eheaterboard, levelboard), rotation distances (40.4 mm a turn for both belts; Z 8 mm a turn through 2.4:1; the extruders 19.15 mm through 6.5:1), travel, the accelerometer's axes_map",
+    "the motors' figures (1.7 ohm, 2.6 mH, 0.1729 V/(rad/s)): the configuration's [mclib stepper_x|y|z] motor_rs, motor_ls, motor_km - the same for all three; the current each runs at is the firmware's (run_current, taken from the configuration at each start)",
+    "where the frame stops X and Y (the joints' ranges, hard_stops): a guess, cfg.rs's own - half a millimetre beyond the configuration's travel (-2..310, -5..260); how far the belts give against it (\"give\"): 0.5 and 0.7 mm, the defaults of Creality's accelerometer homing, cfg.rs's own",
+    "the holders' places, the nozzles' offsets, where the probe pin and the calibration cup are: [creator5_toolchanger]'s factory calibration figures of the ONE printer this was read from (tN_dock_x/y; tN_measure against t0_measure and station_z; t0_measure - station; t0_measure) - another printer's own calibration (/usr/data/firmwareRes/config/extruder.json) differs, and a printer whose figures differ is not this template (adopt says so)",
+    "the lock: [manual_stepper gear_stepper] (20 full steps a turn, 0.00215841 a turn); it holds a head from 0.035 and turns 0.12 at most: half and 12/7 of the firmware's first turn (the macro STEPPER_LOCK's MOVE=0.07), cfg.rs's own guess",
+    "the probe's and the cup's coils (2 MHz, 2.2 MHz, 60 kHz a millimetre), the cup's size, the carriage's resonances (50 Hz in X, 40 Hz in Y), heater powers: guesses, cfg.rs's own - none measured on a real printer",
+    "bed size 250 x 250: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it; the build plate 1 mm thick: a guess",
+    "which tool head each extruder, hot end and fan belongs to: the configuration's numbering ([extruder], [extruder1] ...; [heater_fan heat_fan], heat_fan1 ...)",
+    "gate: the bridge's output equals src/testdata/hw/desc-c5.json byte for byte (hw/netlist/tests.rs)"
+  ]
+}

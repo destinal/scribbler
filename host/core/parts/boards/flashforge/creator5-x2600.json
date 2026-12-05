@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "flashforge/creator5-x2600",
+  "rev": 1,
   "name": "Creator 5 mainboard SoC (Ingenic X2600)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {
@@ -18,7 +19,36 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "UART5": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS5",
+      "label": "functional"
+    },
+    "UART2": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS2",
+      "label": "functional"
+    },
+    "UART4": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS4",
+      "label": "functional"
+    },
+    "UART7": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS7",
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["host/core/src/boards.json \"creator5\"", "host/core/src/models.json pad"]
+  "sources": [
+    "host/core/src/boards.json \"creator5\"",
+    "host/core/src/models.json pad",
+    "UART5, UART2, UART4, UART7: the configuration's serial lines ([mcu eboard] /dev/ttyS5, [mcu] /dev/ttyS2, [mcu eheaterboard] /dev/ttyS4, [mcu levelboard] /dev/ttyS7)"
+  ]
 }

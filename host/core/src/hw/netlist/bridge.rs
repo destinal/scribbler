@@ -8,8 +8,9 @@
 //!   already) - the rules below insert in any order and `ordered` sorts by it;
 //! - **the order inside the arrays**: axes X, Y, Z, E by the kinematics' motors; drivers in the
 //!   axes' order; everything else in the file's order of parts; chips in the file's order of
-//!   boards; the "guesses" in the order cfg.rs says them (where the frame stops X and Y, the
-//!   machine's notes, the gauges under the bed, a gauge on an analogue input, each fan's speed signal);
+//!   boards; the "guesses" in the order cfg.rs says them (where the frame stops X and Y, motors the chip
+//!   drives itself, the machine's notes, the Creator 5's inputs, further heaters, the tool changer, the gauges
+//!   under the bed, a gauge on an analogue input, the probe, each fan's speed signal, the accelerometers);
 //! - **the arithmetic and the number forms**: steps per mm as (steps a turn x microsteps) / mm a
 //!   turn in that order of operations; lengths as floating point ("stop_at": -12.0) except the
 //!   places where cfg.rs writes a whole number (an axis without a switch: "stop_at": 0; "travel"
@@ -34,6 +35,8 @@ pub const LIMITS: &[(&str, usize, &str)] = &[
     ("leds", 2, "light strips"),
     ("held_low", 4, "filament switches"),
     ("thermistors", 8, "further thermistors"),
+    ("hotends", 3, "further hot ends"),
+    ("accels", 2, "accelerometers on a bus"),
 ];
 
 /// What the bridge made of a machine.
@@ -59,9 +62,15 @@ fn par<'a>(params: &'a Map<String, Value>, name: &str) -> &'a Value {
     params.get(name).unwrap_or(&NONE)
 }
 
-/// The description's keys in cfg.rs's order (a key the table does not know goes to the end).
-fn ordered(d: Map<String, Value>) -> Value {
-    let place = |k: &str| super::super::ORDER.iter().position(|(key, _)| *key == k).unwrap_or(usize::MAX);
+/// The description's keys in cfg.rs's order (a key the table does not know goes to the end). `after`: keys that
+/// cfg.rs writes right behind another one for this machine (key, the key it follows), in that order - the table has
+/// one place a key, and cfg.rs writes the Creator 5's own keys where it reads their sections.
+fn ordered(d: Map<String, Value>, after: &[(&str, &str)]) -> Value {
+    let table = |k: &str| super::super::ORDER.iter().position(|(key, _)| *key == k).unwrap_or(usize::MAX);
+    let place = |k: &str| match after.iter().position(|(key, _)| *key == k) {
+        Some(n) => (table(after[n].1), n + 1),
+        None => (table(k), 0),
+    };
     let mut items: Vec<(String, Value)> = d.into_iter().collect();
     items.sort_by_key(|(k, _)| place(k));
     Value::Object(items.into_iter().collect())
@@ -69,11 +78,14 @@ fn ordered(d: Map<String, Value>) -> Value {
 
 /// A value the firmware imposes on a driver (its microsteps): from the configuration's section
 /// of the motor where there is one, else the type's default. (value, where it came from)
-fn imposed(part: &Part, name: &str, key: &str, cfg: Option<&Config>) -> (f64, String) {
+fn imposed(part: &Part, name: &str, key: &str, own: bool, cfg: Option<&Config>) -> (f64, String) {
     let default = part.driver.as_ref().map(|d| f(par(&d.params, name))).unwrap_or(0.0);
-    match cfg.and_then(|c| c.get(&part.cfg)).and_then(|s| s.get(key)).and_then(|v| v.trim().parse::<f64>().ok()) {
-        Some(v) => (v, format!("{}: {name} {v}, from printer.cfg's [{}] {key} (the driver is told at run time)", part.id, part.cfg)),
-        None if cfg.is_some() => (default, format!("{}: {name} {default}, the driver's default: printer.cfg's [{}] has no {key}", part.id, part.cfg)),
+    // the motor's section, or the driver's own where its board names one ([mclib stepper_y])
+    let section = part.driver.as_ref().filter(|_| own).and_then(|d| d.cfg.clone()).unwrap_or_else(|| part.cfg.clone());
+    // (a value may have a comment behind it on its line: "run_current: 1.8   # 2max")
+    match cfg.and_then(|c| c.get(&section)).and_then(|s| s.get(key)).and_then(|v| v.split('#').next().unwrap_or("").trim().parse::<f64>().ok()) {
+        Some(v) => (v, format!("{}: {name} {v}, from printer.cfg's [{section}] {key} (the driver is told at run time)", part.id)),
+        None if cfg.is_some() => (default, format!("{}: {name} {default}, the driver's default: printer.cfg's [{section}] has no {key}", part.id)),
         None => (default, format!("{}: {name} {default}, the driver's default: there is no printer.cfg to take it from", part.id)),
     }
 }
@@ -108,9 +120,11 @@ fn heater_default_watts(rule: &str) -> f64 {
 }
 
 /// The parameters each rule below reads (a part's own, or its driver's).
-const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense"]), ("driver", &["microsteps"]), ("endstop", &["pressed"]),
+const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense", "ohm", "henry", "volt_per_rad_s"]), ("driver", &["microsteps"]), ("endstop", &["pressed"]),
                                    ("filament-switch", &["present"]), ("hotend", &["watts"]), ("bed", &["watts"]),
-                                   ("gauge", &["counts_per_mm"]), ("accel", &["axes_map"])];
+                                   ("gauge", &["counts_per_mm"]), ("accel", &["axes_map", "feels", "resonance_hz"]),
+                                   ("heater", &["role", "watts", "k_per_watt", "joule_per_k"]), ("monitor", &["reads"]), ("switch", &["closed"]),
+                                   ("probe", &["triggered", "hz", "hz_per_mm"]), ("fixture", &["hz", "hz_per_mm", "radius", "depth"])];
 
 /// The parameters of a part that today's simulated machine does not use, each with why: (name, why). A value can
 /// be written for them and is kept; nothing of the machine changes with it.
@@ -131,7 +145,7 @@ pub fn not_used(m: &Machine, p: &Part) -> Vec<(String, String)> {
 /// the chips' entries, as cfg.rs without one). `cfg`: the firmware's configuration as it is now,
 /// read ONLY for the values the firmware imposes on hardware (hw-netlist-design.md 5.5).
 /// Err: why today's runtime cannot run this machine, one line each.
-pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) -> Result<Output, Vec<String>> {
+pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) -> Result<Output, Vec<String>> {
     let mut refused: Vec<String> = Vec::new();
     let mut out = Output::default();
     let mut d = Map::new();
@@ -153,12 +167,22 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
         e.insert("family".into(), json!(c.family));
         e.insert("serial".into(), json!(c.serial));
         if let Some(fw) = fw {
-            let found = c.firmware.as_deref().and_then(|prefix| crate::cfg::newest_firmware(fw, prefix));
+            // its firmware: the one file its board names (a chip whose builds do not say what they are for), or
+            // the newest of those that begin as the board says
+            let found = match &c.firmware_file {
+                Some(file) => fw.join(file).is_file().then(|| fw.join(file)),
+                None => c.firmware.as_deref().and_then(|prefix| crate::cfg::newest_firmware(fw, prefix)),
+            };
             match found {
                 Some(file) => {
                     e.insert("firmware".into(), json!(file.file_name().unwrap_or_default().to_string_lossy()));
                 }
-                None => refused.push(format!("boards.{}: chip {} has no firmware ({}*.bin) in {}", c.board, c.id, c.firmware.as_deref().unwrap_or("?"), fw.display())),
+                None => refused.push(format!("boards.{}: chip {} has no firmware ({}) in {}", c.board, c.id,
+                                             c.firmware_file.clone().unwrap_or_else(|| format!("{}*.bin", c.firmware.as_deref().unwrap_or("?"))), fw.display())),
+            }
+            // (cfg.rs says the board's wiring only with the firmware it names)
+            if let Some(wiring) = &c.wiring {
+                e.insert("board".into(), json!(wiring));
             }
         }
         chips.push(Value::Object(e));
@@ -173,7 +197,10 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
     // running against the frame: "sensorless") - cfg.rs's "travel", and its guess
     let mut travel = vec![json!([0, 0]), json!([0, 0])];
     let mut sensorless = false;
-    let mut frame_guesses = Vec::new();
+    // what is guessed, each with its place in cfg.rs's order of saying them
+    let mut guesses: Vec<(u32, String)> = Vec::new();
+    // motors the chip drives with its own H-bridges (no driver chip: "in-chip")
+    let mut in_chip_motors = 0;
     for (i, axis) in ["x", "y", "z", "e"].iter().enumerate() {
         let motor = mech["kinematics"]["motors"][*axis].as_str().and_then(|id| m.part(id));
         let joint = &mech["joints"][*axis];
@@ -184,12 +211,15 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
         let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
         // steps per mm: cfg.rs's full_steps_per_rotation * microsteps * gear / rotation_distance
         let mut microsteps = p.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
+        let mut amps = p.driver.as_ref().map(|dr| f(par(&dr.params, "run_current"))).unwrap_or(0.0);
         if let Some(dr) = &p.driver {
-            for (name, key) in &dr.by_firmware {
-                let (v, said) = imposed(p, name, key, cfg);
+            for (name, key, own) in &dr.by_firmware {
+                let (v, said) = imposed(p, name, key, *own, cfg);
                 out.from_firmware.push(said);
-                if name == "microsteps" {
-                    microsteps = v;
+                match name.as_str() {
+                    "microsteps" => microsteps = v,
+                    "run_current" => amps = v,
+                    _ => {}
                 }
             }
         }
@@ -200,10 +230,12 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
             Some((s, pin)) => (json!(pin.text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high"),
             None => (Value::Null, json!(0), false),
         };
-        if let (true, None, true, Some(lo), Some(hi)) = (i < 2, switch, joint["hard_stops"] == true, joint["range"][0].as_f64(), joint["range"][1].as_f64()) {
-            sensorless = true;
+        // (with an end switch as well - the Creator 5's X and Y - the frame is there all the same, and the axis is
+        // not homed against it)
+        if let (true, true, Some(lo), Some(hi)) = (i < 2, joint["hard_stops"] == true, joint["range"][0].as_f64(), joint["range"][1].as_f64()) {
+            sensorless |= switch.is_none();
             travel[i] = json!([lo, hi]);
-            frame_guesses.push(format!("where the frame stops {}: [{lo}, {hi}]", p.cfg));
+            guesses.push((10, format!("where the frame stops {}: [{lo}, {hi}]", p.cfg)));
         }
         let mut driver = -1i64;
         if let (Some(dr), Some(uart)) = (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart")) {
@@ -220,7 +252,39 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                 a["stop_above"] = json!(true);
             }
         }
+        // a motor the chip drives itself: its step, direction and enable "pins" are bits the firmware sets, its
+        // coils are simulated from the motor's own figures and the current the firmware runs it at
+        if let Some(dr) = p.driver.as_ref().filter(|dr| dr.interface == "in-chip") {
+            a["in_chip"] = json!(true);
+            a["enable"] = pin("en");
+            a["enable_low"] = json!(par(&dr.params, "enable") != "high");
+            a["stall"] = if switch.is_some() { Value::Null } else { pin("stall") };
+            if dr.cfg.is_some() {
+                a["motor"] = json!({"ohm": f(par(&p.params, "ohm")), "henry": f(par(&p.params, "henry")), "volt_per_rad_s": f(par(&p.params, "volt_per_rad_s")),
+                                    "full_steps": f(par(&p.params, "steps_per_rev")), "microsteps": microsteps, "amps": amps,
+                                    "sense_volt_per_amp": f(par(&dr.params, "sense_volt_per_amp"))});
+            }
+            in_chip_motors += 1;
+        }
         axes.push(a);
+    }
+    if in_chip_motors > 0 {
+        guesses.push((11, format!("{in_chip_motors} motors are driven by the mainboard's chip itself: their coils are simulated from the [mclib] \
+                                   figures, without load or inertia; an axis is where the steps the firmware counts put it, the frame apart")));
+        // how far a motor still turns after the carriage has met the frame (the belts give): the joints' "give"
+        let give = [mech["joints"]["x"]["give"].as_f64().unwrap_or(0.5), mech["joints"]["y"]["give"].as_f64().unwrap_or(0.7)];
+        d.insert("frame_give".into(), json!(give));
+        guesses.push((12, format!("how far the belts give when the carriage stands against the frame: {} mm in X, {} mm in Y", give[0], give[1])));
+    }
+    // a further motor of an axis, or a further tool's extruder: it moves nothing of its own in today's runtime,
+    // but its driver chip is there and answers (the firmware asks every one)
+    let changer = &mech["changer"];
+    let moving: Vec<&str> = mech["kinematics"]["motors"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str()).collect();
+    for p in m.parts.iter().filter(|p| p.rule == "motor" && !moving.contains(&p.id.as_str())) {
+        if let (Some(dr), Some(uart)) = (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart")) {
+            let tx = p.signals.get("uart_tx").unwrap_or(uart);
+            drivers.push(json!({"tx": tx.text(), "rx": uart.text(), "diag": p.signals.get("diag").map(|x| json!(x.text())).unwrap_or(Value::Null), "version": par(&dr.params, "version")}));
+        }
     }
     d.insert("axes".into(), Value::Array(axes));
     d.insert("drivers".into(), Value::Array(drivers));
@@ -240,10 +304,18 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
     let mut gauges = Vec::new();
     let mut thermistors = Vec::new();
     let mut fans = Vec::new();
-    let mut fan_guesses = Vec::new();
     let mut low = Map::new();
     let mut low_parts = 0;
     let mut analogue_guess = None;
+    let mut hotends = Vec::new();
+    let mut heaters = Vec::new();
+    let mut accels = Vec::new();
+    let mut doors = Map::new();
+    // the Creator 5's odd analogue inputs, by what each reads
+    let mut monitors: Map<String, Value> = Map::new();
+    // what the tool changer names: its lock's motor and switch, each holder's two switches
+    let named = |key: &str| changer["lock"][key].as_str().map(str::to_string);
+    let dock_switches: Vec<&str> = changer["docks"].as_array().into_iter().flatten().flat_map(|k| [k["docked"].as_str(), k["grabbed"].as_str()]).flatten().collect();
     for p in &m.parts {
         match p.rule.as_str() {
             "motor" | "endstop" => {
@@ -252,15 +324,19 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                 } else {
                     ["x", "y", "z"].contains(&p.raw["at"]["joint"].as_str().unwrap_or(""))
                 };
-                if !used {
+                let of_changer = Some(&p.id) == named(if p.rule == "motor" { "motor" } else { "stop" }).as_ref()
+                    || (p.rule == "motor" && changer.is_object() && p.raw["drives"] == "e");
+                if !used && !of_changer {
                     out.report.push(format!("{} ({}): today's runtime has the motors and end switches of X, Y, Z and E only - left out", p.id, p.is));
                 }
             }
             "hotend" | "bed" => {
                 // a heater with the thermistor that senses it: one entry, the analogue channel from the chip family
                 let key = p.rule.as_str();
-                if d.contains_key(key) {
-                    refused.push(format!("parts.{}: a second {} - today's runtime has one (further hot ends come with the model that has them)", p.id, if key == "bed" { "heated bed" } else { "hot end" }));
+                // a further hot end (a machine with several tools): one of "hotends", in the file's order
+                let further = key == "hotend" && d.contains_key(key);
+                if key == "bed" && d.contains_key(key) {
+                    refused.push(format!("parts.{}: a second heated bed - today's runtime has one", p.id));
                     continue;
                 }
                 let sensor = m.parts.iter().find(|t| t.rule == "thermistor" && t.raw["senses"] == json!(p.id));
@@ -277,7 +353,11 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                         if watts > 0.0 && watts != heater_default_watts(key) {
                             h["watts"] = json!(watts);
                         }
-                        d.insert(key.into(), h);
+                        if further {
+                            hotends.push(h);
+                        } else {
+                            d.insert(key.into(), h);
+                        }
                     }
                     _ => out.report.push(format!("{} ({}): no thermistor senses it (\"senses\": \"{}\" on a thermistor): today's runtime needs both - left out", p.id, p.is, p.id)),
                 }
@@ -296,9 +376,92 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
             }
             "thermistor" => {
                 let heater = p.raw["senses"].as_str().and_then(|h| m.part(h));
-                if !heater.is_some_and(|h| h.rule == "hotend" || h.rule == "bed") {
+                if !heater.is_some_and(|h| h.rule == "hotend" || h.rule == "bed" || h.rule == "heater") {
                     refused.push(format!("parts.{}: a thermistor that senses \"{}\", which is not a heater fitted in this machine - this version's bridge has no rule for it (take \"senses\" out: it then feels the room, or the chamber with \"mount\": {{\"body\": \"chamber\"}})",
                                          p.id, p.raw["senses"].as_str().unwrap_or("?")));
+                }
+            }
+            "heater" => {
+                // a heater besides the hot ends and the bed (Klipper's [heater_generic NAME]): with its thermistor's
+                // own curve and pull-up, and what it heats - the chamber's air or a lump of its own
+                let sensor = m.parts.iter().find(|t| t.rule == "thermistor" && t.raw["senses"] == json!(p.id));
+                let adc = sensor.and_then(|t| t.signals.get("signal")).and_then(|pin| Some((pin.chip, crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin)?)));
+                let points: Option<Vec<Value>> = sensor.and_then(|t| defs.get("devices", &t.is)).and_then(|ty| ty["netlist"]["points"].as_array())
+                    .map(|pts| pts.iter().map(|pt| json!([f(&pt[0]), f(&pt[1])])).collect());
+                match (p.signals.get("gate"), adc, points) {
+                    (Some(gate), Some((chip, channel)), Some(points)) => {
+                        let chamber = par(&p.params, "role") == "chamber";
+                        let (watts, k_per_watt, joule_per_k) = if chamber { (200.0, 0.5, 100.0) } else { (40.0, 2.0, 150.0) };
+                        let or = |name: &str, default: f64| par(&p.params, name).as_f64().unwrap_or(default);
+                        let mut h = json!({"name": p.cfg.split_whitespace().nth(1).unwrap_or(&p.id), "section": p.cfg, "pin": gate.text(), "adc_mcu": chip, "adc_channel": channel,
+                                           "sensor": {"points": points, "pullup": sensor.and_then(|t| t.connector["pullup_ohm"].as_f64()).unwrap_or(4700.0)},
+                                           "role": if chamber { "chamber" } else { "body" }, "watts": or("watts", watts), "k_per_watt": or("k_per_watt", k_per_watt),
+                                           "joule_per_k": or("joule_per_k", joule_per_k)});
+                        if p.connector["active"] == "low" {
+                            h["heat_low"] = json!(true);
+                        }
+                        heaters.push(h);
+                    }
+                    (_, _, None) if sensor.is_some() => refused.push(format!("parts.{}: the type of its thermistor ({}) says no curve (\"points\"): this version's bridge cannot read it for a further heater",
+                                                                           p.id, sensor.map(|t| t.is.as_str()).unwrap_or("?"))),
+                    _ => out.report.push(format!("{} ({}): no thermistor senses it (\"senses\": \"{}\" on a thermistor): today's runtime needs both - left out", p.id, p.is, p.id)),
+                }
+            }
+            "monitor" => {
+                // an analogue input the Creator 5's firmware reads something else than a temperature from
+                match p.signals.get("signal").and_then(|pin| Some((pin.chip, crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin)?))) {
+                    Some((chip, channel)) => {
+                        monitors.insert(par(&p.params, "reads").as_str().unwrap_or("").to_string(), json!({"mcu": chip, "channel": channel}));
+                    }
+                    None => refused.push(format!("parts.{}: its pin has no analogue input", p.id)),
+                }
+            }
+            "switch" => {
+                // a plain switch: a door's or the lid's by what it is fixed to; a tool holder's by the changer naming it
+                let body = p.raw["mount"]["body"].as_str().unwrap_or("");
+                match (p.signals.get("signal"), body) {
+                    (Some(pin), "door" | "lid") => {
+                        if !doors.contains_key(body) {
+                            doors.insert(body.to_string(), json!({"pin": pin.text(), "closed_low": par(&p.params, "closed") != "high"}));
+                        }
+                    }
+                    _ if dock_switches.contains(&p.id.as_str()) => {}
+                    _ => out.report.push(format!("{} ({}): a switch that is neither a door's or the lid's (\"mount\": {{\"body\": \"door\"}}) nor one the tool changer names - left out", p.id, p.is)),
+                }
+            }
+            "probe" => match p.signals.get("signal") {
+                Some(pin) if !d.contains_key("probe") => {
+                    let mut probe = json!({"pin": pin.text(), "invert": par(&p.params, "triggered") != "high", "z": 2.0});
+                    match p.signals.get("coil") {
+                        // a pin on the carriage pushed up by what it touches, sensed by a coil its chip counts
+                        Some(coil) => {
+                            let (hz, hz_per_mm) = (f(par(&p.params, "hz")), f(par(&p.params, "hz_per_mm")));
+                            probe["coil"] = json!({"pin": coil.text(), "hz": hz, "hz_per_mm": hz_per_mm});
+                            probe["z"] = json!(0.0);
+                            let at = &p.raw["mount"]["at"];
+                            let off = [f(&at[0]), f(&at[1])];
+                            d.insert("probe_offset".into(), json!(off));
+                            guesses.push((50, format!("the probe is a pin on the carriage, sensed by a coil the {} chip counts: {} MHz with the pin free, {} kHz more for each \
+                                                       millimetre it is pushed in (the firmware triggers at a 20-count change: about {:.3} mm); it sits at {:?} mm from the \
+                                                       carriage's place (the factory calibration's figures) - not measured", m.chips[pin.chip].id, hz / 1e6,
+                                                      hz_per_mm / 1e3, 20.0 / (144e6 * 500.0 / hz) * hz / hz_per_mm, off)));
+                        }
+                        None => guesses.push((50, "the switch probe closes with the nozzle 2 mm over the bed".to_string())),
+                    }
+                    d.insert("probe".into(), probe);
+                }
+                Some(_) => refused.push(format!("parts.{}: a second probe - today's runtime has one", p.id)),
+                None => {}
+            },
+            "fixture" => {
+                // the cup in the bed that a tool's tip is lowered into: on a spring, sensed by a coil its chip counts
+                if let Some(coil) = p.signals.get("coil").filter(|_| !d.contains_key("fixture")) {
+                    let at = &p.raw["mount"]["at"];
+                    let (hz, hz_per_mm, radius, depth) = (f(par(&p.params, "hz")), f(par(&p.params, "hz_per_mm")), f(par(&p.params, "radius")), f(par(&p.params, "depth")));
+                    d.insert("fixture".into(), json!({"pin": coil.text(), "hz": hz, "hz_per_mm": hz_per_mm, "x": f(&at[0]), "y": f(&at[1]), "radius": radius, "depth": depth}));
+                    guesses.push((51, format!("the {}'s cup in the bed under the build plate, at X {} Y {} (T0's factory calibration): {radius} mm for a tip's \
+                                               middle to move in it, its bottom {depth} mm under the bed's top, on a spring sensed by a coil ({} MHz, {} kHz for each \
+                                               millimetre it is pressed) - not measured", m.chips[coil.chip].id, f(&at[0]), f(&at[1]), hz / 1e6, hz_per_mm / 1e3)));
                 }
             }
             "touch" => match (p.signals.get("control"), p.signals.get("signal")) {
@@ -346,9 +509,32 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
             "fan" if p.signals.contains_key("tach") => {
                 // a fan with a speed signal: the firmware checks that it turns
                 if let (Some(gate), Some(tach)) = (p.signals.get("gate"), p.signals.get("tach")) {
-                    fan_guesses.push(format!("speed signal {} belongs to the fan switched by {}", tach.text(), gate.text()));
+                    guesses.push((60, format!("speed signal {} belongs to the fan switched by {}", tach.text(), gate.text())));
                     fans.push(json!({"drive0": gate.text(), "drive1": Value::Null, "tach": tach.text(), "drive_low": p.connector["active"] == "low"}));
                 }
+            }
+            "accel" if !p.is.ends_with("/adxl345") => {
+                // an LIS2DW12 (or the K3's LSM6DSO) on a software bus of its chip's pins, or on a hardware bus the
+                // chip's firmware names by number: what it rides on, and how that rings where the machine says
+                let kind = p.is.rsplit('/').next().unwrap_or("");
+                let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+                let Some(map) = axes_map(par(&p.params, "axes_map").as_str().unwrap_or("")) else {
+                    refused.push(format!("parts.{}.set.axes_map: {} is not three of x, y, z (each once, with - for the other way), such as \"x,-z,y\"", p.id, par(&p.params, "axes_map")));
+                    continue;
+                };
+                let feels = par(&p.params, "feels").as_str().unwrap_or("xy");
+                if feels != "xy" {
+                    guesses.push((70, format!("accelerometer [{}] rides on the {}: it feels the travel in {} only", p.cfg, if feels == "x" { "tool head" } else { "bed" }, feels.to_uppercase())));
+                }
+                let mut a = match p.signals.get("clk") {
+                    Some(_) => json!({"type": kind, "cs": pin("cs"), "clk": pin("clk"), "mosi": pin("mosi"), "miso": pin("miso"), "map": map, "feels": feels}),
+                    None => json!({"type": kind, "cs": pin("cs"), "bus": p.connector["bus"], "map": map, "feels": feels}),
+                };
+                if let Some(hz) = par(&p.params, "resonance_hz").as_array().filter(|hz| hz.len() == 2) {
+                    a["hz"] = json!(hz);
+                    guesses.push((70, format!("accelerometer [{}]: the carriage it rides on resonates at {} Hz in X and {} Hz in Y (not measured on a real printer)", p.cfg, hz[0], hz[1])));
+                }
+                accels.push(a);
             }
             "accel" => {
                 let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
@@ -364,11 +550,95 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
             other => refused.push(format!("parts.{}: this version's bridge has no rule for a {} (\"{other}\")", p.id, p.is)),
         }
     }
-    let mut gauge_guess = Vec::new();
     if gauges.len() > 1 {
-        gauge_guess.push(format!("{} gauges under the bed, at its corners in the order given; how stiff the bed is", gauges.len()));
+        guesses.push((40, format!("{} gauges under the bed, at its corners in the order given; how stiff the bed is", gauges.len())));
     }
-    gauge_guess.extend(analogue_guess);
+    guesses.extend(analogue_guess.map(|g| (40, g)));
+    if !hotends.is_empty() {
+        d.insert("hotends".into(), Value::Array(hotends));
+    }
+    // ---- the Creator 5's board fan and odd inputs ("c5_sense"; cfg.rs's order of its keys)
+    let c5 = m.chips.iter().any(|c| c.wiring.as_deref() == Some("creator5"));
+    let mut sense = Map::new();
+    if let Some(gate) = m.parts.iter().find(|p| c5 && p.rule == "fan" && p.raw["mount"]["body"] == "mainboard").and_then(|p| p.signals.get("gate")) {
+        sense.insert("board_fan".into(), json!(gate.text()));
+    }
+    for key in ["lock_position", "lock_current", "heater_current"] {
+        if let Some(input) = monitors.get(key) {
+            sense.insert(key.into(), input.clone());
+        }
+    }
+    let lock_motor = named("motor").and_then(|id| m.part(&id).cloned());
+    let lock_stop = named("stop").and_then(|id| m.part(&id).cloned());
+    if let (true, Some(lm)) = (sense.contains_key("lock_current"), &lock_motor) {
+        // the lock motor's sense voltage follows its enable line and the PWM that sets its current
+        if let Some(en) = lm.signals.get("en") {
+            sense.insert("lock_enable".into(), json!(en.text()));
+            sense.insert("lock_enable_low".into(), json!(lm.driver.as_ref().is_none_or(|dr| par(&dr.params, "enable") != "high")));
+        }
+        if let Some(vref) = lm.signals.get("vref") {
+            sense.insert("lock_vref".into(), json!(vref.text()));
+        }
+    }
+    if !sense.is_empty() {
+        guesses.push((21, "the chips' own temperatures: the mainboard's the room + 18 C, + 4.5 C an ampere in its motors' coils, the rise up to \
+                           half less with its fan (2 min); an N32G455 the air around it + 12 C (90 s); motor_value the tool lock motor's sense \
+                           voltage (its VREF / 8 while enabled), extruder_servo_value the lock's position (0.3 V open to 3.0 V closed), \
+                           adc_current_value the heaterBoard's heaters' current (0.1 V an ampere over 0.02 V) - not measured".to_string()));
+        d.insert("c5_sense".into(), Value::Object(sense));
+    }
+    if !heaters.is_empty() {
+        let chamber_heater = heaters.iter().any(|h| h["role"] == "chamber");
+        d.insert("heaters".into(), Value::Array(heaters));
+        guesses.push((22, "further heaters ([heater_generic], [heater_chamber]): a chamber heater 200 W (a PTC element with its fan, \
+                           100 J/K, 100 C above the air at full power), a heater of anything else 40 W on a lump of 150 J/K (80 C above the room)".to_string()));
+        if chamber_heater {
+            guesses.push((22, "the chamber: its air and what warms with it 4000 J/K, 4 W/K through the walls to the room, 0.7 W/K from the bed, \
+                               0.05 W/K from each hot end, 12 W/K more with all its fans running (moving air out)".to_string()));
+        }
+    }
+    // ---- the tool changer: holders the carriage comes into, a lock on the carriage that a motor turns
+    if changer.is_object() {
+        if changer["model"] != "carriage-lock" {
+            refused.push(format!("mechanics.changer.model: {} - this version's bridge knows \"carriage-lock\" (holders at the side, a lock on the carriage that a motor turns: the Creator 5's)", changer["model"]));
+        }
+        let mut heads = Vec::new();
+        for k in changer["docks"].as_array().into_iter().flatten() {
+            let tool = mech["tools"].as_array().into_iter().flatten().find(|t| t["id"] == k["tool"]);
+            let offset = tool.map(|t| &t["nozzle"]).unwrap_or(&Value::Null);
+            let switch = |key: &str| k[key].as_str().and_then(|id| m.part(id));
+            let pin = |s: Option<&Part>| s.and_then(|s| s.signals.get("signal")).map(|x| json!(x.text())).unwrap_or(Value::Null);
+            let low = |s: Option<&Part>| s.is_some_and(|s| par(&s.params, "closed") != "high");
+            heads.push(json!({"x": f(&k["at"][0]), "y": f(&k["at"][1]), "latch": 0, "offset": [f(&offset[0]), f(&offset[1]), f(&offset[2])],
+                              "dock_pin": pin(switch("docked")), "dock_low": low(switch("docked")),
+                              "grab_pin": pin(switch("grabbed")), "grab_low": low(switch("grabbed"))}));
+        }
+        if heads.len() > 4 {
+            refused.push(format!("this machine has {} tool holders; today's runtime carries 4 (it needs the sized runtime, hw-netlist-design.md section 8)", heads.len()));
+        }
+        let n = heads.len();
+        let mut docks = json!({"heads": heads, "plate": mech["bodies"]["bed"]["plate"].as_f64().unwrap_or(1.0)});
+        if let Some(lm) = &lock_motor {
+            let pin = |s: &str| lm.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+            let microsteps = lm.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
+            let steps = f(par(&lm.params, "steps_per_rev")) * microsteps / f(&mech["joints"][lm.raw["drives"].as_str().unwrap_or("")]["mm_per_rev"]);
+            docks["lock"] = json!({"step": pin("step"), "dir": pin("dir"), "dir_low_is_up": f(par(&lm.params, "sense")) < 0.0,
+                                   "stop": lock_stop.as_ref().and_then(|s| s.signals.get("signal")).map(|x| json!(x.text())).unwrap_or(Value::Null),
+                                   "stop_low": lock_stop.as_ref().is_some_and(|s| par(&s.params, "pressed") != "high"), "steps_per_mm": steps,
+                                   "holds": f(&changer["lock"]["holds"]), "stroke": f(&changer["lock"]["stroke"])});
+            guesses.push((30, format!("the tool lock on the carriage holds a head once turned {} from its open end (half the firmware's first turn), \
+                                       {} at most", docks["lock"]["holds"], docks["lock"]["stroke"])));
+        }
+        guesses.push((30, format!("{n} tool heads in holders at the right: the carriage is at a holder within 2 mm of its Y and 1 mm of its X; \
+                                   the build plate 1 mm thick - guesses")));
+        d.insert("docks".into(), docks);
+    }
+    if !doors.is_empty() {
+        d.insert("doors".into(), Value::Object(doors));
+    }
+    if !accels.is_empty() {
+        d.insert("accels".into(), Value::Array(accels));
+    }
     // a line between two chips: the trace Creality's prtouch tests and times its probing by
     match &m.wires[..] {
         [] => {}
@@ -397,8 +667,12 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
     if !refused.is_empty() {
         return Err(refused);
     }
-    out.description = ordered(d);
-    // cfg.rs's order of saying them
-    out.guesses = frame_guesses.into_iter().chain(m.notes.iter().cloned()).chain(gauge_guess).chain(fan_guesses).collect();
+    let after: &[(&str, &str)] = if m.chips.iter().any(|c| c.wiring.as_deref() == Some("creator5")) { &[("c5_sense", "hotends"), ("doors", "docks"), ("probe_offset", "probe"), ("fixture", "probe")] } else { &[] };
+    out.description = ordered(d, after);
+    // cfg.rs's order of saying them: the frame and the motors, the machine's notes, the further heaters, the tool
+    // changer, the gauges, the probe, the fans' speed signals, the accelerometers
+    guesses.extend(m.notes.iter().cloned().map(|n| (20, n)));
+    guesses.sort_by_key(|(place, _)| *place);
+    out.guesses = guesses.into_iter().map(|(_, g)| g).collect();
     Ok(out)
 }

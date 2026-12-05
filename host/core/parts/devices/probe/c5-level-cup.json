@@ -1,0 +1,40 @@
+{
+  "schema": "device",
+  "id": "probe/c5-level-cup",
+  "rev": 1,
+  "kind": "probe",
+  "name": "Creator 5 calibration cup (levelBoard)",
+  "about": "The cup in the bed under the build plate that the tool-offset calibration lowers each tip into: on a spring, sensed by a coil whose frequency the levelBoard's chip counts. \"mount\": where it is on the bed.",
+  "netlist": {
+    "plugs": "coil",
+    "signals": ["coil"],
+    "rule": "fixture",
+    "params": {
+      "hz": {
+        "default": 2200000,
+        "unit": "Hz",
+        "about": "at rest - not measured"
+      },
+      "hz_per_mm": {
+        "default": 60000,
+        "unit": "Hz/mm",
+        "about": "more for each millimetre it is pressed - not measured"
+      },
+      "radius": {
+        "default": 4,
+        "unit": "mm",
+        "about": "how far a tip's middle can move in it - a guess"
+      },
+      "depth": {
+        "default": 1,
+        "unit": "mm",
+        "about": "its bottom under the bed's top - a guess"
+      }
+    }
+  },
+  "sources": [
+    "host/core/src/cfg.rs creator5_eddy",
+    "Kalico's c5_levelboard.c (the N32G430's TIM8 on PA0 counts the coil)",
+    "qemu/hw/arm/printer_boards.c eddy_count_hz()"
+  ]
+}

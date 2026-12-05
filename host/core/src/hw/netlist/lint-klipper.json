@@ -3,7 +3,7 @@
   "quiet": ["gcode_macro", "delayed_gcode", "gcode_button_macro", "include", "board_pins", "duplicate_pin_override"],
   "sections": [
     {
-      "kind": ["stepper_*", "extruder*"],
+      "kind": ["stepper_*", "extruder*", "manual_stepper"],
       "family": "klipper",
       "keys": {
         "step_pin": {"rule": "motor", "signal": "step", "dir": "out"},
@@ -56,7 +56,7 @@
       }
     },
     {
-      "kind": ["fan", "heater_fan", "controller_fan", "fan_generic", "temperature_fan"],
+      "kind": ["fan", "heater_fan", "controller_fan", "fan_generic", "temperature_fan", "heater_fan_throttled"],
       "family": "klipper",
       "keys": {
         "pin": {"rule": "fan", "signal": "gate", "dir": "out",
@@ -75,7 +75,7 @@
       "kind": ["temperature_sensor"],
       "family": "klipper",
       "keys": {
-        "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in"}
+        "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in", "also": ["monitor"]}
       },
       "checks": ["sensor_type"]
     },
@@ -89,6 +89,57 @@
         "spi_software_miso_pin": {"rule": "accel", "signal": "miso", "dir": "in"}
       },
       "checks": ["axes_map"]
+    },
+    {
+      "kind": ["lis2dw", "lsm6dso", "lsm6dsoe"],
+      "family": "klipper",
+      "keys": {
+        "cs_pin": {"rule": "accel", "signal": "cs", "dir": "out"},
+        "spi_software_sclk_pin": {"rule": "accel", "signal": "clk", "dir": "out"},
+        "spi_software_mosi_pin": {"rule": "accel", "signal": "mosi", "dir": "out"},
+        "spi_software_miso_pin": {"rule": "accel", "signal": "miso", "dir": "in"}
+      },
+      "checks": ["axes_map"]
+    },
+    {
+      "kind": ["heater_generic"],
+      "family": "klipper",
+      "keys": {
+        "heater_pin": {"rule": "heater", "signal": "gate", "dir": "out",
+                       "inverted": {"connector": "active", "is": "low", "means": "the heater would be on while the firmware has it off"}},
+        "sensor_pin": {"rule": "thermistor", "signal": "signal", "dir": "in"}
+      },
+      "checks": ["sensor_type"]
+    },
+    {
+      "kind": ["probe"],
+      "family": "klipper",
+      "keys": {
+        "pin": {"rule": "probe", "signal": "signal", "dir": "in",
+                "inverted": {"param": "triggered", "is": "low", "else": "high", "means": "the firmware would see the probe triggered while it is free, and free while triggered"}}
+      }
+    },
+    {
+      "kind": ["gcode_button"],
+      "family": "klipper",
+      "keys": {
+        "pin": {"rule": "switch", "signal": "signal", "dir": "in",
+                "inverted": {"param": "closed", "is": "low", "else": "high", "means": "the firmware would see the switch closed while it is open, and open while closed"}}
+      }
+    },
+    {
+      "kind": ["ff_eddy"],
+      "family": "kalico (OpenCreator)",
+      "pins_in_code": true,
+      "keys": {}
+    },
+    {
+      "kind": ["hd_home"],
+      "family": "kalico (OpenCreator)",
+      "keys": {
+        "pin": {"rule": "endstop", "signal": "signal", "dir": "in",
+                "inverted": {"param": "pressed", "is": "low", "else": "high", "means": "the firmware would see the switch pressed while it is free, and free while pressed"}}
+      }
     },
     {
       "kind": ["fan_feedback"],
@@ -131,7 +182,8 @@
     }
   ],
   "sensor_types": {
-    "thermistor/ntc-100k": ["EPCOS 100K B57560G104F"]
+    "thermistor/ntc-100k": ["EPCOS 100K B57560G104F"],
+    "thermistor/generic-3950": ["Generic 3950"]
   },
   "drivers": {
     "tmc2208": ["driver/tmc2208"],
@@ -151,7 +203,12 @@
     "fan": "a fan",
     "gauge": "a load cell",
     "accel": "an accelerometer",
-    "line": "a line between two chips"
+    "line": "a line between two chips",
+    "heater": "a further heater",
+    "probe": "a probe",
+    "switch": "a switch",
+    "monitor": "an analogue monitor",
+    "fixture": "a calibration cup"
   },
   "not_compared": [
     "pull-ups (\"^\") and baud rates",
@@ -160,6 +217,9 @@
     "a Z axis homed by its driver's stall line ([stepper_z] endstop_pin: tmc2209_stepper_z:virtual_endstop, the K1 family: Z is found by the bed's gauges)",
     "which gauge is where under the bed ([prtouch_v2] pres0..3 against each gauge's mount)",
     "a fan's pulses a turn, and which fan the firmware checks a [fan_feedback] signal for",
-    "an accelerometer's kind and rate; one on the printer's own computer (cs_pin: rpi:None)"
+    "an accelerometer's kind and rate; one on the printer's own computer (cs_pin: rpi:None)",
+    "a hardware bus's number (spi_bus) and a driver's address on a shared line (uart_address)",
+    "where the tool holders, the probe and the calibration cup are, and the nozzles' offsets ([creator5_toolchanger]'s calibration figures against the mechanics)",
+    "the figures the firmware runs a chip-driven motor with ([mclib NAME]: its resistance, inductance, current)"
   ]
 }

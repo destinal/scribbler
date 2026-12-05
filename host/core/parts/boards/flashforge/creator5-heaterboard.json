@@ -1,0 +1,226 @@
+{
+  "schema": "board",
+  "id": "flashforge/creator5-heaterboard",
+  "rev": 1,
+  "name": "Creator 5 heaterBoard (N32G455)",
+  "about": "The Creator 5's heaterBoard, a Nations N32G455 on the SoC's ttyS4: the four hot ends' heaters, thermistors and fans, each tool holder's two switches, the lid's switch, the heaters' current.",
+  "chips": [
+    {
+      "id": "eheaterboard",
+      "family": "n32g455",
+      "firmware": {
+        "file": "heaterBoard.hex"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "flashforge-creator5",
+      "chip": "eheaterboard"
+    },
+    {
+      "model": "flashforge-creator5-pro",
+      "chip": "eheaterboard"
+    }
+  ],
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PC6"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "eheaterboard.PC0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_HOTEND0": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PC11"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "T0_DOCKED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PC12"
+      },
+      "note": "[gcode_button extruder_pos1]: closed while the head is in its holder",
+      "label": "functional"
+    },
+    "T0_GRABBED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PC10"
+      },
+      "note": "[gcode_button extruder_grab1]: closed while the head is on the carriage",
+      "label": "functional"
+    },
+    "HEATER1": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PC7"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH1": {
+      "type": "analog",
+      "signals": {
+        "signal": "eheaterboard.PA4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_HOTEND1": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PA1"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "T1_DOCKED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PC4"
+      },
+      "note": "[gcode_button extruder_pos2]: closed while the head is in its holder",
+      "label": "functional"
+    },
+    "T1_GRABBED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PB6"
+      },
+      "note": "[gcode_button extruder_grab2]: closed while the head is on the carriage",
+      "label": "functional"
+    },
+    "HEATER2": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PC8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH2": {
+      "type": "analog",
+      "signals": {
+        "signal": "eheaterboard.PA5"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_HOTEND2": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PA6"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "T2_DOCKED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PB14"
+      },
+      "note": "[gcode_button extruder_pos3]: closed while the head is in its holder",
+      "label": "functional"
+    },
+    "T2_GRABBED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PD2"
+      },
+      "note": "[gcode_button extruder_grab3]: closed while the head is on the carriage",
+      "label": "functional"
+    },
+    "HEATER3": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PC9"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH3": {
+      "type": "analog",
+      "signals": {
+        "signal": "eheaterboard.PA7"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_HOTEND3": {
+      "type": "power",
+      "signals": {
+        "gate": "eheaterboard.PB10"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "T3_DOCKED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PC5"
+      },
+      "note": "[gcode_button extruder_pos4]: closed while the head is in its holder",
+      "label": "functional"
+    },
+    "T3_GRABBED": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PA12"
+      },
+      "note": "[gcode_button extruder_grab4]: closed while the head is on the carriage",
+      "label": "functional"
+    },
+    "LID": {
+      "type": "gpio",
+      "signals": {
+        "signal": "eheaterboard.PC2"
+      },
+      "note": "[gcode_button topDoor]",
+      "label": "functional"
+    },
+    "HEATER_CURRENT": {
+      "type": "analog",
+      "signals": {
+        "signal": "eheaterboard.PC1"
+      },
+      "note": "[temperature_sensor adc_current_value]",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {
+    "eheaterboard.PA15": "a filament motion sensor ([filament_motion_sensor fm_ex0]): not simulated",
+    "eheaterboard.PB13": "a filament motion sensor ([filament_motion_sensor fm_ex1]): not simulated",
+    "eheaterboard.PB11": "a filament motion sensor ([filament_motion_sensor fm_ex2]): not simulated",
+    "eheaterboard.PB12": "a filament motion sensor ([filament_motion_sensor fm_ex3]): not simulated",
+    "eheaterboard.PC13": "a filament switch at tool 0 ([AFC_extruder extruder0] pin_tool_start): not simulated",
+    "eheaterboard.PC14": "a filament switch at tool 1 ([AFC_extruder extruder1] pin_tool_start): not simulated",
+    "eheaterboard.PC3": "a filament switch at tool 2 ([AFC_extruder extruder2] pin_tool_start): not simulated",
+    "eheaterboard.PA2": "a filament switch at tool 3 ([AFC_extruder extruder3] pin_tool_start): not simulated",
+    "eheaterboard.PA3": "a line the configuration holds high ([static_digital_output DC24V_CTL]): the 24 V supply's switch, by its name"
+  },
+  "labels_known": false,
+  "sources": [
+    "OpenCreator's Kalico configuration for the Creator 5 Pro (printer.base.cfg, printer.cfg, printer.motor.cfg, printer.pro.cfg, printer.creator5.cfg, printer.vibration.cfg, printer.probe.cfg) as a printer made from an OpenCreator eMMC image has it: every pin",
+    "host/core/src/models.json \"chips\" (the firmware file, the family)",
+    "what is printed on the board is not known: every connector is a name of ours"
+  ]
+}

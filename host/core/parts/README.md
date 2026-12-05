@@ -340,3 +340,43 @@ What the K1 family's boards and the bridge gained for it (each a rule of `bridge
   (`load-cell/analog` on a connector of type `"analog"`): a `"gauges"` entry with the chip's
   channel instead of an HX711's two lines, 20000 of 4095 a millimetre, and its guess. The check's
   table gained `[prtouch_v2] pres0..3_adc_pins`. Gate: `desc-cr10se.json`.
+
+### The Creator 5 and Creator 5 Pro (`printers/flashforge/creator5.json`, `creator5-pro.json`)
+
+Four chips on four boards (`boards/flashforge/creator5-mainboard`, `-eboard`, `-heaterboard`,
+`-levelboard`) behind the X2600's UARTs, as OpenCreator's configuration for these printers has
+them (the pins and figures are that configuration's; where a part physically sits is said to be
+unknown in the board's note where it is). The plain Creator 5 is the Pro without the chamber's
+heater, thermistor and fans. What the family needed, each a rule of the bridge or a key of the
+format:
+
+- **A board's chip may name its firmware file and its wiring**: `"firmware": {"file":
+  "eBoard.hex"}` (that file of the printer's `fw/`, not a prefix) and `"wiring": "creator5"`
+  (the description's `"board"`).
+- **Motors the chip drives itself** (`driver/gd32-mclib`, interface `"in-chip"`, the motor a
+  `motor/mclib-stepper` with its resistance, inductance and back-EMF figure): the axis entry's
+  `in_chip`, `enable`, `motor {...}`; the current is the firmware's (`[mclib stepper_x]
+  run_current`, read at each start as microsteps are).
+- **An axis with an end switch and a frame** (`"hard_stops": true` beside an endstop part):
+  `travel` and `frame_give` are carried and the axis is not homed against the frame.
+- **Further hot ends** (a second to fourth `heater/hotend` with its thermistor): `"hotends"`.
+  **A further heater** (`heater/generic`, rule "heater"): `"heaters"`, by its `role`.
+- **A tool changer**: `mechanics.changer` (`"model": "carriage-lock"`, the lock's motor, switch,
+  hold and stroke, each holder's place and its two switches) with `mechanics.tools[].nozzle`
+  (each nozzle's offset) gives `"docks"`. The holders' places and the offsets are ONE printer's
+  factory calibration: a printer whose figures differ fails adopt's comparison and stays Legacy.
+- **Switches** (`sensor/switch`, rule "switch": the door and the lid by where they are mounted),
+  **analogue monitors** (`sensor/c5-monitor`, rule "monitor": `c5_sense`), **the probe**
+  (`probe/c5-pin`, rule "probe", its coil a second signal) and **the calibration cup**
+  (`probe/c5-level-cup`, rule "fixture"), **an accelerometer on a hardware bus** (`accel/lis2dw`:
+  `"accels"`).
+- The four extruders are four motors on ONE driver socket of the eBoard (`"shared": true`): the
+  firmware reaches four TMC2209s on the same step, direction and UART lines; one is the axis,
+  all four are in `"drivers"`.
+- Not carried, and said: the fans (none has a speed signal).
+
+The check's table gained `[board_pins]` aliases (a pin written by the configuration's own name),
+`"also"` (a key content with parts of another rule), and the sections `manual_stepper`,
+`heater_generic`, `probe`, `gcode_button`, `hd_home`, `lis2dw`, `heater_fan_throttled`; a part
+whose own section names no pin (the firmware has the pin in its code) is not reported as unused.
+Gates: `desc-c5pro.json`, `desc-c5.json`.

@@ -282,10 +282,14 @@ fn what_todays_runtime_cannot_run_is_refused_by_name_and_count() {
     // a delta
     let t = text.replace("\"type\": \"cartesian\"", "\"type\": \"delta\"");
     assert_eq!(refused(&t), ["mechanics.kinematics.type: \"delta\" - today's runtime moves cartesian and corexy machines only (it needs the kinematics module)"]);
-    // a second hot end, and a thermistor of its own that heats nothing
+    // a second hot end with its thermistor is a further one (a machine with several tools: the Creator 5's rule,
+    // below); the runtime holds three of those
     let line = text.lines().find(|l| l.contains("\"bed_heater\"")).unwrap();
-    let t = text.replace(line, &format!("    \"hotend2\": {{\"is\": \"heater/hotend\", \"on\": {{\"gate\": \"main.mcu.PD0\"}}}},\n    \"room\": {{\"is\": \"thermistor/ntc-100k\", \"on\": \"main.mcu.PA2\"}},\n{line}"));
-    assert_eq!(refused(&t), ["parts.hotend2: a second hot end - today's runtime has one (further hot ends come with the model that has them)"]);
+    let further = |n: usize| -> String { (0..n).map(|i| format!("    \"hotend{i}\": {{\"is\": \"heater/hotend\", \"on\": {{\"gate\": \"main.mcu.PD{i}\"}}}},\n    \"hotend{i}_temp\": {{\"is\": \"thermistor/ntc-100k\", \"on\": \"main.mcu.{}\", \"senses\": \"hotend{i}\"}},\n", ["PA2", "PA3", "PA7", "PC0"][i])).collect() };
+    let t = text.replace(line, &format!("{}{line}", further(1)));
+    assert_eq!(lowered(&t, None).description["hotends"], json!([{"pin": "0:PD0", "adc_mcu": 0, "adc_channel": 2}]));
+    let t = text.replace(line, &format!("{}{line}", further(4)));
+    assert_eq!(refused(&t), ["this machine has 4 further hot ends; today's runtime carries 3 (it needs the sized runtime, hw-netlist-design.md section 8)"]);
     // (a thermistor that heats nothing feels the room: the K1C's rule, below)
     let t = text.replace(line, &format!("    \"room\": {{\"is\": \"thermistor/ntc-100k\", \"on\": \"main.mcu.PA2\", \"cfg\": \"temperature_sensor room\"}},\n{line}"));
     assert_eq!(lowered(&t, None).description["thermistors"], json!([{"mcu": 0, "channel": 2, "name": "room"}]));
@@ -879,4 +883,94 @@ fn a_part_has_a_plain_name_its_own_or_made_from_what_it_does() {
     assert!(issues.is_empty());
     assert_eq!(m.part("model_fan").map(|p| plain_name(&p.id, &p.rule, &p.raw)).as_deref(), Some("Part cooling fan"));
     assert_eq!(plain_name("x_stop", "endstop", &json!({"at": {"joint": "x", "pos": -12}})), "X end switch");
+}
+
+// ---- the Creator 5 family: four chips, motors the mainboard's chip drives itself, four tool heads in holders
+
+const C5PRO: &str = "flashforge/creator5-pro";
+const C5: &str = "flashforge/creator5";
+
+/// A folder as a Creator 5's fw/: its four chips' firmware by the names the boards give (contents are not read).
+fn c5_fw() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-c5-fw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["eBoard.hex", "mainBoardGD.hex", "heaterBoard.hex", "levelBoard.hex"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    dir
+}
+
+/// OpenCreator's configuration for the Creator 5, as far as the bridge reads one: the microsteps the firmware sets
+/// and the current it runs each of the mainboard chip's motors at (a comment behind the value, as that file has it).
+fn c5_cfg() -> crate::cfg::Config {
+    crate::cfg::parse("[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n\
+                       [mclib stepper_x]\nrun_current: 1.8    # 1.5max\n[mclib stepper_y]\nrun_current: 1.8   # 2max\n[mclib stepper_z]\nrun_current: 1.3  # 1.5max\n", std::path::Path::new("."))
+}
+
+#[test]
+fn the_creator_5_templates_give_cfg_rs_s_printer_json_byte_for_byte() {
+    // the Pro: a printer's whole printer.json (the description and its guesses in cfg.rs's order), as a Creator 5 Pro
+    // made from an OpenCreator image has it
+    let out = lowered_with(&template_text(C5PRO, "Creality printer, from cfg-now/printer.cfg"), Some(&c5_cfg()), &c5_fw());
+    assert!(printer_json(&out, false) == data("hw", "desc-c5pro.json").trim_end(), "the Creator 5 Pro's printer.json differs from desc-c5pro.json");
+    // the plain Creator 5: the same machine without the chamber's heater and fans
+    let plain = lowered_with(&template_text(C5, "Creality printer, from cfg-now/printer.cfg"), Some(&c5_cfg()), &c5_fw());
+    assert!(printer_json(&plain, false) == data("hw", "desc-c5.json").trim_end(), "the Creator 5's printer.json differs from desc-c5.json");
+    assert_eq!((plain.description.get("heaters"), plain.guesses.len() + 2), (None, out.guesses.len()));
+    // not carried: the fans (none has a speed signal) - four hot-end fans, the model fan, the board's two, the Pro's four
+    assert_eq!((out.report.len(), plain.report.len()), (11, 7), "{:?}", out.report);
+    // from the firmware: X, Y and Z's microsteps and currents, the first extruder's microsteps
+    assert_eq!(out.from_firmware.len(), 7, "{:?}", out.from_firmware);
+    assert!(out.from_firmware.contains(&"stepper_x: run_current 1.8, from printer.cfg's [mclib stepper_y] run_current (the driver is told at run time)".to_string()), "{:?}", out.from_firmware);
+    assert_eq!(adopt::template_for("flashforge-creator5-pro").map(|(id, _)| id).as_deref(), Some(C5PRO));
+    assert_eq!(adopt::template_for("flashforge-creator5").map(|(id, _)| id).as_deref(), Some(C5));
+}
+
+#[test]
+fn the_creator_5_s_parts_drive_the_description() {
+    let text = template_text(C5PRO, "C5");
+    let d = |t: &str| lowered_with(t, Some(&c5_cfg()), &c5_fw()).description;
+    let stock = d(&text);
+    // four chips in the file's order of boards, each with the firmware file its board names; the mainboard's wiring by name
+    assert_eq!(stock["mcus"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["eboard", "mcu", "eheaterboard", "levelboard"]);
+    assert_eq!((&stock["mcus"][1]["firmware"], &stock["mcus"][1]["board"], stock["mcus"][0].get("board")), (&json!("mainBoardGD.hex"), &json!("creator5"), None));
+    // a chip whose firmware file is not there is refused by its name
+    let empty = std::env::temp_dir().join(format!("scribbler-netlist-c5-nofw-{}", std::process::id()));
+    std::fs::create_dir_all(&empty).unwrap();
+    let (m, _) = read_text(&text, &Defs::library()).unwrap();
+    let r = bridge::lower(&m, &Defs::library(), Some(&empty), None).err().unwrap();
+    assert!(r[0].starts_with("boards.eboard: chip eboard has no firmware (eBoard.hex) in "), "{r:?}");
+    // the motors the chip drives itself: the current is the firmware's, the motor's figures the part's
+    let t = text.replace("\"ohm\": 1.7", "\"ohm\": 2.5");
+    assert_eq!((&d(&t)["axes"][0]["motor"]["ohm"], &stock["axes"][2]["motor"]["amps"], &stock["axes"][0]["in_chip"]), (&json!(2.5), &json!(1.3), &json!(true)));
+    // without a configuration the current is the driver's default, and said so
+    let bare = lowered_with(&text, None, &c5_fw());
+    assert_eq!(bare.description["axes"][0]["motor"]["amps"], json!(0.0));
+    // an end switch and the frame: the frame is carried, the axis is not homed against it
+    assert_eq!((&stock["travel"], &stock["sensorless"], &stock["frame_give"]), (&json!([[-2.5, 310.5], [-5.5, 260.5]]), &json!(false), &json!([0.5, 0.7])));
+    // the four extruders' drivers answer on the same lines; one motor is the axis
+    assert_eq!((stock["drivers"].as_array().unwrap().len(), &stock["axes"][3]["driver"]), (4, &json!(0)));
+    // a holder moved, a nozzle's offset changed, a holder's switch disabled: the docks follow
+    let t = text.replace("\"at\": [298.605, 107.1]", "\"at\": [297.5, 108]").replace("\"nozzle\": [0.25, -0.805, -2.484]", "\"nozzle\": [0.1, 0, -2.5]")
+        .replace("\"t3_grabbed\": {", "\"t3_grabbed\": {\"enabled\": false, ");
+    let moved = d(&t);
+    assert_eq!((&moved["docks"]["heads"][1]["x"], &moved["docks"]["heads"][2]["offset"], &moved["docks"]["heads"][3]["grab_pin"], &moved["docks"]["heads"][3]["dock_pin"]),
+               (&json!(297.5), &json!([0.1, 0.0, -2.5]), &Value::Null, &json!("2:PC5")));
+    // the chamber's heater disabled: no "heaters", and its thermistor (which senses a part that is still named) goes unread
+    let t = text.replace("\"chamber_heater\": {", "\"chamber_heater\": {\"enabled\": false, ");
+    let (m, _) = read_text(&t, &Defs::library()).unwrap();
+    let r = bridge::lower(&m, &Defs::library(), Some(&c5_fw()), Some(&c5_cfg()));
+    assert!(r.as_ref().err().is_some_and(|r| r[0].starts_with("parts.chamber_temp: a thermistor that senses \"chamber_heater\"")), "{r:?}");
+    let t = t.replace("\"chamber_temp\": {", "\"chamber_temp\": {\"enabled\": false, ");
+    assert_eq!(d(&t).get("heaters"), None);
+    // the lid's switch on another pin, closed high
+    let t = text.replace("\"on\": \"heater.LID\"", "\"on\": \"heater.eheaterboard.PD1\", \"set\": {\"closed\": \"high\"}");
+    assert_eq!(d(&t)["doors"]["lid"], json!({"pin": "2:PD1", "closed_low": false}));
+    // the probe's place and the accelerometer's map are the parts'
+    let t = text.replace("\"at\": [-13.015, 0.183, 0]", "\"at\": [-12, 1, 0]").replace("\"axes_map\": \"-x,z,y\"", "\"axes_map\": \"x,y,z\"");
+    assert_eq!((&d(&t)["probe_offset"], &d(&t)["accels"][0]["map"]), (&json!([-12.0, 1.0]), &json!([1, 2, 3])));
+    // a changer of a kind the bridge does not know is refused by name
+    let t = text.replace("\"model\": \"carriage-lock\"", "\"model\": \"magnets\"");
+    let (m, _) = read_text(&t, &Defs::library()).unwrap();
+    assert!(bridge::lower(&m, &Defs::library(), None, None).err().is_some_and(|r| r[0].starts_with("mechanics.changer.model: \"magnets\"")));
 }

@@ -12864,3 +12864,66 @@ loaders (the OCFS job proves it: a flasher killed mid-upload); the GUI's "Use th
 (the CLI's `use` is the same call); `keep_factory` at an install-update (unit-tested); the U1's
 heads. "Run this one" live on a running printer is the Chips view job's (chipsview), on top of
 this store: see ~/scribbler-work/src/flashhist-work/NOTES.md for the calls to use.
+
+## Hardware as a netlist, phase 5 continued: the Creator 5 and Creator 5 Pro (2026-12-05, job netlist7)
+
+**In.** Templates `printers/flashforge/creator5-pro.json` and `creator5.json` on five board
+files (`boards/flashforge/creator5-x2600`, `-mainboard`, `-eboard`, `-heaterboard`,
+`-levelboard`), with the devices they need (`driver/gd32-mclib`, `driver/a4988`,
+`motor/mclib-stepper`, `heater/generic`, `thermistor/generic-3950`, `sensor/switch`,
+`sensor/c5-monitor`, `probe/c5-pin`, `probe/c5-level-cup`, `accel/lis2dw`). All pins and figures
+are OpenCreator's configuration's; nothing is guessed (where the four extruder drivers sit is
+said to be unknown in the eBoard's note). `host/core/parts/README.md` has the section; the
+design has its amendment block (hw-netlist-design.md and .html).
+
+**What the format and the bridge gained** (`src/hw/netlist/mod.rs`, `bridge.rs`): a board's chip
+may name its firmware file and its wiring; drivers of interface "in-chip" with the current the
+firmware sets (`[mclib NAME] run_current`, read at each start like microsteps); a joint with an
+end switch and a frame; further hot ends (up to three - a second hot end used to be refused);
+rules heater, switch, monitor, probe, fixture; an accelerometer on a hardware bus;
+`mechanics.changer` and `mechanics.tools[].nozzle` -> "docks". The Creator 5's own keys are
+ordered as cfg.rs writes them (`ordered(.., after)`), the guesses by stage.
+
+**The check** (`lint.rs`, `lint-klipper.json`): `[board_pins]` aliases, `"also"`,
+`"pins_in_code"` (`[ff_eddy]`), an end switch whose pin an `[hd_home]` shares
+(`[duplicate_pin_override]`) is compared by hd_home's key, eight more kinds of section.
+
+**Gates.** `the_creator_5_templates_give_cfg_rs_s_printer_json_byte_for_byte` (desc-c5pro.json,
+desc-c5.json - the latter is the Pro's without "heaters" and its two guesses, and equals the
+description of the plain Creator 5 printers on this machine), `the_creator_5_s_parts_drive_the_
+description`, the check's `a_shared_pin_is_read_as_its_first_user_reads_it_and_an_alias_is_its_pin`.
+The check of both templates against a real OpenCreator configuration: clean, nothing
+acknowledged (Pro 116, plain 109 pins and figures agree); the plain template against a Pro's
+configuration names the six chamber pins. describe-all: identical for all 24 models.
+
+**New printers.** Both models are in simchips' PROVEN, so `scribbler create NAME
+flashforge-creator5[-pro] IMAGE chips=DIR` makes them on their file with the chips simulated -
+the K1 family's rule, nothing model-specific. Needs an install of the CLI and the window's
+library to take effect (the installed tools make these models Legacy until then).
+
+**Limits.** The holders' places, the nozzles' offsets and the probe's and the cup's places in the
+templates are one printer's calibration (OpenCreator's image): a printer that has been
+calibrated to other figures fails adopt's comparison and stays Legacy. The fans are not carried
+(none has a speed signal); the filament motion sensors, AFC switches and the 24 V switch are
+the boards' "unmodelled". "chamber_fans" and "unwired_sensors" of cfg.rs are not made by the
+bridge (no templated model has them).
+
+**SEEN** (this job's private CLI, the INSTALLED emulators, one view window per printer, fast
+heating on, no other speed-up; both printers made by the installed CLI from OpenCreator's
+installed image with OpenCreator's chip builds - there is no Creator 5 golden - and deleted
+afterwards):
+- Creator 5 Pro: `hw ID adopt --dry-run` byte for byte with chips emulated, simulated, mixed
+  (mainboard and eBoard simulated) and mixed with fast heating. Adopted, all four chips
+  simulated: Klipper ready 147 s after the start, all four chips "configured"; G28 37 s (homed
+  xyz); BED_MESH_CALIBRATE PROBE_COUNT=3,3 35 s (nine points, -0.007..-0.009); T1 then T0
+  answered ok (9 s together; not looked at further). The check on the adopted printer: clean,
+  116 agree. `unadopt`: byte for byte (9063 bytes).
+- Creator 5 (`keep_machine=on`: this image's start-up says Creator5Pro and OpenCreator would
+  take the Pro's configuration otherwise): the same four dry runs byte for byte. Adopted, all
+  four chips simulated: ready 121 s; G28 homed xyz (a repeat 17 s; the first was not timed - my
+  first two commands, sent in the second Klipper became ready, were not taken); 3 x 3 mesh 33 s
+  (-0.005..-0.007); no chamber heater in Klipper's objects. `unadopt`: byte for byte (8076 bytes).
+- **Built, not seen:** a new printer made by `create` with this CLI (the K1 family's path, unit
+  tested there); the two models with their chips emulated beyond the dry run; a print; heating.
+- Seen in passing, not this job's: `hw ID lint` on a stopped Creator 5 words its source as "this
+  printer has not been started yet" although it has run (the last start's copy is what it reads).

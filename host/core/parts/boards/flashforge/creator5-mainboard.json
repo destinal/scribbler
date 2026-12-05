@@ -1,12 +1,17 @@
 {
   "schema": "board",
   "id": "flashforge/creator5-mainboard",
+  "rev": 1,
   "name": "Creator 5 mainboard chip (mainBoardGD, GD32H737)",
-  "about": "The Creator 5's GD32H737 (qemu/hw/arm/gd32h737.c, board creator5): its motors through its own H-bridges, on the SoC's ttyS2. Its pins are not described here yet.",
+  "about": "The Creator 5's mainboard chip, a GD32H737 (qemu/hw/arm/gd32h737.c, board creator5), on the SoC's ttyS2: the X, Y and Z motors through its own H-bridges, the bed, the chamber's heater and fans (Pro), the front door.",
   "chips": [
     {
       "id": "mcu",
-      "family": "gd32h737"
+      "family": "gd32h737",
+      "firmware": {
+        "file": "mainBoardGD.hex"
+      },
+      "wiring": "creator5"
     }
   ],
   "fits": [
@@ -19,7 +24,136 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_m1.motor",
+      "note": "a CoreXY's two belt motors: named for the configuration's section that steps each",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_m0.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_m2.motor",
+      "label": "functional"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA15"
+      },
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD2"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC3"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD14"
+      },
+      "volts": 24,
+      "note": "[fan_generic pcb_fan]: it cools this board",
+      "label": "functional"
+    },
+    "HEATER_CHAMBER": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PE13"
+      },
+      "note": "the Creator 5 Pro's chamber heater; whether the plain Creator 5's board has the socket is not known",
+      "label": "functional"
+    },
+    "TH_CHAMBER": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC1"
+      },
+      "pullup_ohm": 4700,
+      "note": "the Creator 5 Pro's chamber heater's thermistor",
+      "label": "functional"
+    },
+    "DOOR": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PE0"
+      },
+      "note": "[gcode_button frontDoor]",
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["qemu/hw/arm/gd32h737.c", "host/core/src/models.json \"chips\""]
+  "sources": [
+    "OpenCreator's Kalico configuration for the Creator 5 Pro (printer.base.cfg, printer.cfg, printer.motor.cfg, printer.pro.cfg, printer.creator5.cfg, printer.vibration.cfg, printer.probe.cfg) as a printer made from an OpenCreator eMMC image has it: every pin; [board_pins mc_board] for the motor bits' names",
+    "qemu/hw/arm/gd32h737.c",
+    "host/core/src/models.json \"chips\" (the firmware file, the family, the wiring's name)",
+    "what is printed on the board is not known: every connector is a name of ours"
+  ],
+  "onboard": {
+    "drv_m1": {
+      "is": "driver/gd32-mclib",
+      "pins": {
+        "step": "mcu.PJ4",
+        "dir": "mcu.PJ5",
+        "en": "mcu.PJ6"
+      },
+      "cfg": "mclib stepper_y",
+      "set": {
+        "sense_volt_per_amp": 0.75
+      },
+      "note": "the chip's second motor (bits PJ4-PJ6; the board's own names for them are Y_STEP, Y_DIR, Y_EN): the one the configuration's [stepper_x] steps, with the figures of [mclib stepper_y]"
+    },
+    "drv_m0": {
+      "is": "driver/gd32-mclib",
+      "pins": {
+        "step": "mcu.PJ0",
+        "dir": "mcu.PJ1",
+        "en": "mcu.PJ2"
+      },
+      "cfg": "mclib stepper_x",
+      "set": {
+        "sense_volt_per_amp": 0.75
+      },
+      "note": "the chip's first motor (bits PJ0-PJ2, X_STEP, X_DIR, X_EN): the one [stepper_y] steps, with the figures of [mclib stepper_x]"
+    },
+    "drv_m2": {
+      "is": "driver/gd32-mclib",
+      "pins": {
+        "step": "mcu.PJ8",
+        "dir": "mcu.PJ9",
+        "en": "mcu.PJ10"
+      },
+      "cfg": "mclib stepper_z",
+      "set": {
+        "sense_volt_per_amp": 0.75
+      },
+      "note": "the chip's third motor (bits PJ8-PJ10, Z_STEP, Z_DIR, Z_EN)"
+    }
+  },
+  "unmodelled": {
+    "mcu.PB5": "the chamber light ([led chamber_led] white_pin)",
+    "mcu.PJ11": "the third motor's stall bit (Z_ENDSTOP): the configuration lists it under [duplicate_pin_override]; Z is homed by the probe"
+  }
 }

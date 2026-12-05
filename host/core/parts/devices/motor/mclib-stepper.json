@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "motor/mclib-stepper",
+  "rev": 1,
   "kind": "motor",
   "name": "Stepper driven by the chip's own H-bridges (K3 mclib)",
   "machine_kinds": ["stepper"],
@@ -38,5 +39,36 @@
     "qemu/hw/arm/printer_boards.c board_motor_sense",
     "qemu/hw/arm/gd32h737.c",
     "~/scribbler-work/src/k3-controller.md"
-  ]
+  ],
+  "netlist": {
+    "plugs": "coils",
+    "rule": "motor",
+    "params": {
+      "steps_per_rev": {
+        "default": 200,
+        "unit": "steps",
+        "about": "full steps a turn"
+      },
+      "sense": {
+        "default": 1,
+        "values": [1, -1],
+        "about": "-1: the motor turns its joint the negative way with the direction bit high"
+      },
+      "ohm": {
+        "default": 0,
+        "unit": "ohm",
+        "about": "a coil's resistance ([mclib] motor_rs)"
+      },
+      "henry": {
+        "default": 0,
+        "unit": "H",
+        "about": "a coil's inductance ([mclib] motor_ls)"
+      },
+      "volt_per_rad_s": {
+        "default": 0,
+        "unit": "V/(rad/s)",
+        "about": "the back-EMF and torque constant ([mclib] motor_km)"
+      }
+    }
+  }
 }

@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "heater/generic",
+  "rev": 1,
   "kind": "heater",
   "name": "Further heater with its thermistor (Klipper's heater_generic, heater_chamber)",
   "machine_kinds": ["heater"],
@@ -26,5 +27,32 @@
     "qemu/hw/arm/printer_boards.c generic heaters and the chamber",
     "host/core/src/cfg.rs generic_heaters",
     "Klipper's heater_generic (config reference)"
-  ]
+  ],
+  "netlist": {
+    "plugs": "power",
+    "signals": ["gate"],
+    "rule": "heater",
+    "params": {
+      "role": {
+        "default": "body",
+        "values": ["body", "chamber"],
+        "about": "what it heats: the chamber's air (a PTC element with its fan), or a lump of its own that its thermistor sits on"
+      },
+      "watts": {
+        "default": null,
+        "unit": "W",
+        "about": "200 for a chamber heater, 40 for a body, unless given (guesses)"
+      },
+      "k_per_watt": {
+        "default": null,
+        "unit": "K/W",
+        "about": "0.5 (chamber: to the air), 2 (body: to the room), unless given"
+      },
+      "joule_per_k": {
+        "default": null,
+        "unit": "J/K",
+        "about": "100 (chamber), 150 (body), unless given"
+      }
+    }
+  }
 }

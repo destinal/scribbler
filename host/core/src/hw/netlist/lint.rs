@@ -472,6 +472,8 @@ struct Check<'a> {
     lines: HashMap<(usize, String), (usize, String)>,
     /// pins some section mentions
     mentioned: HashSet<(usize, String)>,
+    /// the configuration's own names for pins ([board_pins NAME] aliases: Z_STEP=PJ8): (Klipper's chip name, alias) -> the pin
+    aliases: HashMap<(String, String), String>,
     out: Report,
 }
 
@@ -593,8 +595,11 @@ impl Check<'_> {
             }
             return;
         }
-        let mine: Vec<usize> = self.m.parts.iter().enumerate().filter(|(_, p)| p.cfg == owner && p.rule == rule).map(|(i, _)| i).collect();
-        let fits: Vec<&(usize, String)> = here.iter().filter(|(i, s)| self.m.parts[*i].rule == rule && s == signal).collect();
+        // (a key may be content with parts of other rules too - "also": a [temperature_sensor] that reads something
+        // else than a thermistor through an analogue input)
+        let is_rule = |p: &Part| p.rule == rule || spec["also"].as_array().is_some_and(|a| a.iter().any(|r| r == p.rule.as_str()));
+        let mine: Vec<usize> = self.m.parts.iter().enumerate().filter(|(_, p)| p.cfg == owner && is_rule(p)).map(|(i, _)| i).collect();
+        let fits: Vec<&(usize, String)> = here.iter().filter(|(i, s)| is_rule(&self.m.parts[*i]) && s == signal).collect();
         let right = fits.iter().find(|(i, _)| mine.contains(i)).or_else(|| fits.first().filter(|_| mine.is_empty())).map(|(i, _)| *i);
         if let Some(i) = right {
             // the right part on the right pin: does the "!" agree?
@@ -605,8 +610,13 @@ impl Check<'_> {
                 (_, Some(c)) => Some(p.connector[c] == inv["is"]),
                 _ => None,
             };
+            // (an end switch whose pin an [hd_home X|Y] shares - [duplicate_pin_override], the Creator 5's X: a shared
+            // pin is read with its first user's polarity, and Kalico sets up hd_home first; that section's own key
+            // is the one compared)
+            let others = key == "endstop_pin" && self.cfg.sections.contains_key("duplicate_pin_override")
+                && self.cfg.sections.iter().any(|(s, sec)| kind_of(s).0 == "hd_home" && sec.keys.get("pin").is_some_and(|v| pin_refs(&v.text).iter().any(|o| o.chip == r.chip && o.pin == r.pin)));
             match machine_inverted {
-                Some(mi) if mi != r.inverted => {
+                Some(mi) if mi != r.inverted && !others => {
                     let means = inv["means"].as_str().unwrap_or("it will act the other way round");
                     let (what, fix) = match inv["param"].as_str() {
                         Some(param) => {
@@ -798,7 +808,7 @@ fn is_host(cfg: &Cfg, section: &str) -> bool {
 
 /// The check: a machine (with the parts its file keeps disabled, `ghosts`) against a configuration.
 pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &Cfg, source: &str) -> Report {
-    let mut c = Check { m, doc, defs, cfg, ghosts, mcus: IndexMap::new(), on: HashMap::new(), ghost_on: HashMap::new(), unmodelled: HashMap::new(), lines: HashMap::new(), mentioned: HashSet::new(),
+    let mut c = Check { m, doc, defs, cfg, ghosts, mcus: IndexMap::new(), on: HashMap::new(), ghost_on: HashMap::new(), unmodelled: HashMap::new(), lines: HashMap::new(), mentioned: HashSet::new(), aliases: HashMap::new(),
                         out: Report { source: source.to_string(), files: cfg.files.clone(), ..Report::default() } };
     for (i, p) in m.parts.iter().enumerate() {
         for (signal, pin) in &p.signals {
@@ -867,6 +877,21 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         }
     }
 
+    // ---- the configuration's own names for pins: [board_pins NAME] "aliases: X_STEP=PJ0, ..." for the chips of "mcu:" (the first, unless given)
+    for (section, sec) in &cfg.sections {
+        if kind_of(section).0 != "board_pins" {
+            continue;
+        }
+        let chips: Vec<String> = sec.keys.get("mcu").map(|v| v.text.split(',').map(|c| c.trim().to_string()).collect()).unwrap_or_else(|| vec!["mcu".to_string()]);
+        for item in sec.keys.get("aliases").map(|v| v.text.as_str()).unwrap_or("").split([',', '\n']) {
+            if let Some((alias, pin)) = item.split_once('=') {
+                for chip in &chips {
+                    c.aliases.insert((chip.clone(), alias.trim().to_string()), pin.trim().to_string());
+                }
+            }
+        }
+    }
+
     // ---- every section's pins, then its figures
     let quiet: Vec<&str> = table()["quiet"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     for (section, sec) in &cfg.sections {
@@ -882,7 +907,10 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
                 continue;
             }
             let key_spec = spec.map(|s| &s["keys"][key]).filter(|k| k.is_object());
-            for r in pin_refs(&val.text) {
+            for mut r in pin_refs(&val.text) {
+                if let Some(pin) = c.aliases.get(&(r.chip.clone(), r.pin.clone())) {
+                    r.pin = pin.clone();
+                }
                 c.pin(section, key, val, &r, key_spec, owner, &mut untabled);
             }
         }
@@ -901,7 +929,10 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
     for p in &m.parts {
         let pins: Vec<&super::Pin> = p.signals.iter().filter(|(s, _)| *s != "en").map(|(_, pin)| pin).collect();
         // (a part another finding is about already - moved, say - is not reported a second time)
-        if !pins.is_empty() && !pins.iter().any(|pin| c.mentioned.contains(&(pin.chip, pin.pin.clone()))) && !c.out.findings.iter().any(|f| f.part.as_deref() == Some(p.id.as_str())) {
+        // (nor one whose own section is there and is of a kind that names no pin - the table's "pins_in_code": the firmware has that pin in its code - the
+        // Creator 5's [ff_eddy levelboard], whose chip counts its coil on a pin of the chip's own choosing)
+        let in_code = cfg.sections.contains_key(&p.cfg) && spec_for(&p.cfg).is_some_and(|s| s["pins_in_code"] == true);
+        if !pins.is_empty() && !in_code && !pins.iter().any(|pin| c.mentioned.contains(&(pin.chip, pin.pin.clone()))) && !c.out.findings.iter().any(|f| f.part.as_deref() == Some(p.id.as_str())) {
             let names: Vec<String> = pins.iter().map(|pin| pin.pin.clone()).collect();
             let form = c.form(p, false);
             let f = c.find(Class::Unused, p.id.clone(), String::new(), None, format!("{} is fitted, and no section of the configuration mentions {}: the firmware does not know it", p.id, names.join(" or ")), Some((p, false)));
