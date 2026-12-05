@@ -21,17 +21,20 @@ trivial command without writing any C.
 | `klipper_sim_prtouch.c.inc`, `_nebula`, `_prtouch3` | Creality's nozzle-pressure probes. |
 | `klipper_sim_kalico.c.inc` | Kalico's load cell probe and its names for Klipper's commands. |
 | `klipper_sim_c5.c.inc` | The FlashForge Creator 5's chips. |
-| `klipper_sim_lis2dw.c.inc` | The LIS2DW12 as Klipper's first firmware for it reads it (`lis2dw_data`): the Hi's and the K2 family's accelerometers. |
+| `klipper_sim_lis2dw.c.inc` | The LIS2DW12 as Klipper's first firmware for it reads it (`lis2dw_data`): the Hi's and the K2 family's accelerometers. And as the later firmware reads it (`sensor_bulk_data`, `query_lis2dw oid rest_ticks`): the U1's first tool head. |
 | `klipper_sim_ldc1612.c.inc` | I2C and the LDC1612 (the BTT Eddy). |
-| `klipper_sim_snapmaker.c.inc` | Snapmaker's additions (the U1's tool heads): the nozzle coil and its level an end switch homes on, the power-loss watch, its forms of `config_endstop`, `config_stepper` and `queue_step`. |
+| `klipper_sim_snapmaker.c.inc` | Snapmaker's additions (the U1's tool heads and its main chip): the nozzle coil and its level an end switch homes on, the power-loss watch (a head's on its supply's voltage, the main chip's on the mains signal), its forms of `config_endstop`, `config_stepper` and `queue_step`. |
 | `klipper_sim_zalign.c.inc` | Creality's Hi and K2 family: `z_align` (two Z motors levelled against their switches; the K2's form with `safeDist`), `z_align_up`, `ioRemap` (one pin copied to another), `query_gpio_status`, the K2's `query_finetuning` (stand-alone test only). Not modelled: `query_z_align2`. |
 | `klipper_sim_apax.c.inc` | Creality's `prtouch_apax`: the nozzle's pressure sensor and the extruder's speed streamed to Klipper. |
 | `klipper_sim_transparent.c.inc` | Creality's K2 family: `transparent_send`, frames passed to the extruder's closed-loop drive on the chip's second serial port (`KsHw.behind`). |
 | `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |
 
 Two files are about how bytes travel, not about commands, and register nothing:
-`klipper_sim_usb.c.inc` (a chip whose line is its USB port) and `klipper_sim_can.c.inc` (a chip
-on CAN).
+`klipper_sim_usb.c.inc` (a chip whose line is its USB port; and the USB port of a chip on a
+UART whose firmware makes it Klipper's USB-to-CAN bridge, the U1's main chip) and
+`klipper_sim_can.c.inc` (a chip on CAN). `klipper_sim_u1_board.c.inc` is the U1's main chip on
+the simulated printer: its TMC2240 drivers on SPI, that bridge device, a program from the ROM's
+DFU loader.
 
 ## A family file
 

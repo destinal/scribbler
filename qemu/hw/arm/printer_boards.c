@@ -10332,7 +10332,7 @@ static void boards_init(MachineState *machine)
         stm32f103(mcu, s->chip, s->sim_fw ? NULL : serial_hd(0));     /* (a simulated chip's device has the cable: sim_chip_init()) */
     } else if (d->at32[s->chip] == AT32_F403A) {
         /* Klipper's line is its UART, the first "serial"; its USB port's cable (a CAN bridge that names the firmware) the third, if any */
-        at32f403a(mcu, s->chip, serial_hd(2));
+        at32f403a(mcu, s->chip, s->sim_fw ? NULL : serial_hd(2));    /* (simulated: the bridge's device has the cable, klipper_sim_u1_board.c.inc) */
     } else if (d->at32[s->chip] == AT32_F415) {
         at32f415(mcu, s->chip, s->sim_fw ? NULL : serial_hd(0));     /* on USB alone, as an STM32F103 */
     }

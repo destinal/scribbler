@@ -15,12 +15,30 @@
  * (hexadecimal, the high half of each byte first): the same number the emulated chip has, so
  * the device's name under /dev/serial/by-id is the same either way.
  *
- * Only a CDC-ACM device is spoken for (Klipper's "USB serial"): the bulk OUT endpoint of the
- * data interface takes the host's bytes, the bulk IN endpoint gives out the chip's, a packet of
- * up to the endpoint's size at a time and no packet of no bytes (as the firmware: a host's
- * transfer of more than a packet completes with the next short one).  The class requests are
- * taken (line coding kept and given back, the control lines); requests the device has no answer
- * for are stalled, as the firmware stalls them.
+ * Two devices are spoken for.  A CDC-ACM device (Klipper's "USB serial"): the bulk OUT endpoint
+ * of the data interface takes the host's bytes, the bulk IN endpoint gives out the chip's, a
+ * packet of up to the endpoint's size at a time and no packet of no bytes (as the firmware: a
+ * host's transfer of more than a packet completes with the next short one).  The class requests
+ * are taken (line coding kept and given back, the control lines); requests the device has no
+ * answer for are stalled, as the firmware stalls them.
+ *
+ * And Klipper's USB-to-CAN bridge (the Snapmaker U1's main chip, whose line to the printer is a
+ * UART: its USB port is this bridge, and its product string is what Snapmaker's updater knows
+ * the chip's firmware by): one interface of the vendor's own class with a bulk OUT and a bulk
+ * IN endpoint, which Linux's gs_usb driver takes for a "candleLight" adapter.  As the firmware
+ * (src/generic/usb_canbus.c of Snapmaker's published source, github.com/Snapmaker/u1-klipper;
+ * Klipper's own file) it answers three standard requests - GET_DESCRIPTOR, SET_ADDRESS,
+ * SET_CONFIGURATION of 1 - and five of the vendor's: the host's byte order (0), the bit timing
+ * (1) and the mode (2) are read and nothing is done with them, the timing's limits (4) and the
+ * device's description (5) are given as the firmware has them; anything else is stalled.  A
+ * frame is 20 bytes on either bulk endpoint (an echo number, the CAN id, the length, three
+ * bytes more, eight of data).  A frame from the host is put on the chip's CAN bus
+ * (KsUsbHw.can) and given back to the host as it came - the echo by which the host knows it
+ * sent; a frame from the bus (ksusb_can_in()) goes to the host with the echo number all ones.
+ * NOT modelled: the chip's own node on that bus (a frame to Klipper's admin id is also the
+ * chip's own to answer - Klipper's protocol over CAN; here it gets no answer), and a bus that
+ * takes no frames (a real one with no other node on it never acknowledges: the firmware's
+ * three mailboxes fill and the fourth frame's echo never comes; here every frame is echoed).
  *
  * The cable (usb_chip_link.h): the chip tells the board beforehand what each endpoint would
  * answer ('E': the bus reset's generation, the count of events for the endpoint so far, OUT
@@ -59,6 +77,14 @@ typedef struct KsUsbHw {
     void *opaque;
     void (*cable)(void *o, const uint8_t *msg, int len);       /* bytes down the cable to the board */
     void (*rx)(void *o, const uint8_t *buf, int len);          /* what the host wrote to the serial port */
+    /* the CAN bridge: a frame from the host for the chip's bus (NULL: no bus; the frame is echoed all the same) */
+    void (*can)(void *o, uint32_t id, const uint8_t *data, int dlc);
+    /*
+     * a new program for the chip, taken by its ROM's DFU loader, which the board's end of the cable plays
+     * (usb_chip_link.h): 'W' a piece (4 bytes of where, then the bytes), 'F' it is whole (4 bytes: its length).
+     * NULL: not taken.
+     */
+    void (*program)(void *o, char type, const uint8_t *body, unsigned len);
 } KsUsbHw;
 
 typedef struct KsUsb {
@@ -74,6 +100,10 @@ typedef struct KsUsb {
     int bulk_in, bulk_out;              /* endpoint numbers of the data interface */
     int bulk_in_size;
     bool found_table;                   /* the firmware's table was read (else the descriptors were found by their shapes) */
+    bool bridge;                        /* not a serial port: Klipper's USB-to-CAN bridge (its interface is of the vendor's class) */
+    uint8_t frame[20];                  /* ... a frame from the host, as its bytes come */
+    int frame_len;
+    uint64_t frames_out, frames_in;
 
     bool alive;                         /* the chip's port: out of reset, plugged in */
     uint8_t gen;
@@ -239,7 +269,7 @@ static bool ku_read_shapes(KsUsb *u, const uint8_t *fw, size_t len)
     return true;
 }
 
-/* the endpoints of the data interface (class 0x0a): its bulk OUT and bulk IN; false if there is none */
+/* the endpoints of the data interface (class 0x0a; the CAN bridge's one interface, class 0xff): its bulk OUT and bulk IN; false if there is none */
 static bool ku_endpoints(KsUsb *u)
 {
     int c = ku_find(u, 0x0200, 0);
@@ -256,7 +286,8 @@ static bool ku_endpoints(KsUsb *u)
     for (at = 0; at + 2 <= total && d[at] >= 2; at += d[at]) {
         if (d[at + 1] == 4 && d[at] >= 9 && at + 9 <= total) {
             cls = d[at + 5];
-        } else if (d[at + 1] == 5 && d[at] >= 7 && at + 7 <= total && cls == 0x0a && (d[at + 3] & 3) == 2) {
+        } else if (d[at + 1] == 5 && d[at] >= 7 && at + 7 <= total && (cls == 0x0a || cls == 0xff) && (d[at + 3] & 3) == 2) {
+            u->bridge = cls == 0xff;
             if (d[at + 2] & 0x80) {
                 u->bulk_in = d[at + 2] & 15;
                 u->bulk_in_size = MIN(d[at + 4] | d[at + 5] << 8, UCL_MAX_PACKET);
@@ -302,7 +333,7 @@ static bool ksusb_init(KsUsb *u, const KsUsbHw *hw, const uint8_t *fw, size_t le
         ku_add(u, 0x0300 | serial, 0x0409, s, sizeof(s));
     }
     if (!ku_endpoints(u)) {
-        snprintf(why, why_len, "the firmware's USB device is not a serial port (no CDC data interface with bulk endpoints): not one a simulated chip can be yet");
+        snprintf(why, why_len, "the firmware's USB device is neither a serial port (a CDC data interface with bulk endpoints) nor Klipper's CAN bridge: not one a simulated chip can be yet");
         return false;
     }
     /* 250000 baud, 1 stop bit, no parity, 8 bits: what a host reads before it has set one */
@@ -386,6 +417,76 @@ static void ku_reply(KsUsb *u, const uint8_t *data, int len)
     u->phase = len || u->ctl_zlp ? KU_DATA_IN : KU_STATUS_OUT;
 }
 
+/* the bridge's device description and its bit timing's limits, as the firmware has them (little-endian words) */
+static const uint8_t ku_gs_config[12] = { 0, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0 };        /* one channel (icount 0), software 2, hardware 1 */
+static const uint8_t ku_gs_bt_const[40] = {
+    0, 0, 0, 0,                 /* no features */
+    0x00, 0x6c, 0xdc, 0x02,     /* the CAN clock: 48 MHz */
+    1, 0, 0, 0, 16, 0, 0, 0,    /* tseg1 1 to 16 */
+    1, 0, 0, 0, 8, 0, 0, 0,     /* tseg2 1 to 8 */
+    4, 0, 0, 0,                 /* sjw up to 4 */
+    1, 0, 0, 0, 0, 4, 0, 0,     /* brp 1 to 1024 */
+    1, 0, 0, 0,                 /* in steps of 1 */
+};
+
+/* a request to the CAN bridge: what its firmware answers, the rest stalled */
+static void ku_setup_bridge(KsUsb *u, int type, int req, int value, int index, int length)
+{
+    if ((type & 0x60) == 0) {
+        int i;
+
+        switch (req) {
+        case 6:                                 /* GET_DESCRIPTOR */
+            i = type == 0x80 ? ku_find(u, value, index) : -1;
+            if (i < 0) {
+                u->phase = KU_STALL;
+            } else if (value == 0x0200) {
+                ku_reply(u, u->desc[i].data, u->desc[i].data[2] | u->desc[i].data[3] << 8);
+            } else {
+                ku_reply(u, u->desc[i].data, u->desc[i].len);
+            }
+            return;
+        case 5:                                 /* SET_ADDRESS */
+            if (type || index || length) {
+                u->phase = KU_STALL;
+            }
+            return;
+        case 9:                                 /* SET_CONFIGURATION: 1, nothing else */
+            if (type || value != 1 || index || length) {
+                u->phase = KU_STALL;
+                return;
+            }
+            u->config = 1;
+            u->offered = 0;
+            u->frame_len = 0;
+            return;
+        }
+        u->phase = KU_STALL;
+        return;
+    }
+    if ((type & 0x60) != 0x40) {
+        u->phase = KU_STALL;
+        return;
+    }
+    switch (req) {
+    case 0:                                     /* the host's byte order: four bytes, read */
+    case 1:                                     /* the bit timing: twenty */
+    case 2:                                     /* the mode: eight */
+        u->ctl_len = req == 0 ? 4 : req == 1 ? 20 : 8;
+        u->phase = KU_DATA_OUT;
+        break;
+    case 4:
+        ku_reply(u, ku_gs_bt_const, sizeof(ku_gs_bt_const));
+        break;
+    case 5:
+        ku_reply(u, ku_gs_config, sizeof(ku_gs_config));
+        break;
+    default:
+        u->phase = KU_STALL;
+        break;
+    }
+}
+
 static void ku_setup(KsUsb *u, const uint8_t *s)
 {
     int type = s[0], req = s[1], value = s[2] | s[3] << 8, index = s[4] | s[5] << 8, length = s[6] | s[7] << 8, i;
@@ -394,6 +495,13 @@ static void ku_setup(KsUsb *u, const uint8_t *s)
     u->setups++;
     u->ctl_at = u->ctl_len = 0;
     u->phase = KU_STATUS_IN;                    /* a request without data: done once the host has its status */
+    if (u->bridge) {
+        ku_setup_bridge(u, type, req, value, index, length);
+        if (u->phase == KU_STALL) {
+            u->stalls++;
+        }
+        return;
+    }
     switch (type << 8 | req) {
     case 0x8006:                                /* GET_DESCRIPTOR */
         i = ku_find(u, value, index);
@@ -456,6 +564,36 @@ static void ku_setup(KsUsb *u, const uint8_t *s)
     }
 }
 
+static void ksusb_send(KsUsb *u, const uint8_t *buf, int len);
+
+/* the CAN bridge: bytes from the host, twenty to a frame - each onto the chip's bus, and back to the host as its echo */
+static void ku_bridge_out(KsUsb *u, const uint8_t *body, unsigned len)
+{
+    unsigned i;
+
+    for (i = 0; i < len; i++) {
+        u->frame[u->frame_len++] = body[i];
+        if (u->frame_len == (int)sizeof(u->frame)) {
+            u->frame_len = 0;
+            u->frames_out++;
+            if (u->hw.can) {
+                u->hw.can(u->hw.opaque, ku_le32(u->frame + 4), u->frame + 12, MIN(u->frame[8], 8));
+            }
+            ksusb_send(u, u->frame, sizeof(u->frame));
+        }
+    }
+}
+
+/* the CAN bridge: a frame from the chip's bus, for the host */
+static __attribute__((unused)) void ksusb_can_in(KsUsb *u, uint32_t id, const uint8_t *data, int dlc)
+{
+    uint8_t f[20] = { 0xff, 0xff, 0xff, 0xff, id, id >> 8, id >> 16, id >> 24, dlc };
+
+    memcpy(f + 12, data, MIN(dlc, 8));
+    u->frames_in++;
+    ksusb_send(u, f, sizeof(f));
+}
+
 static void ku_event(KsUsb *u, char type, unsigned ea, const uint8_t *body, unsigned len)
 {
     if (type == 'R') {
@@ -468,7 +606,7 @@ static void ku_event(KsUsb *u, char type, unsigned ea, const uint8_t *body, unsi
         return;
     }
     if (ea > 15 || (type != 'S' && type != 'O' && type != 'I')) {
-        return;                                 /* ('W', 'F': a program through the board's DFU loader - not taken here) */
+        return;                                 /* ('W', 'F': a program through the board's DFU loader - ksusb_cable_in()) */
     }
     u->seen[ea]++;
     if (ea == 0) {
@@ -489,7 +627,7 @@ static void ku_event(KsUsb *u, char type, unsigned ea, const uint8_t *body, unsi
             memcpy(u->ctl + u->ctl_at, body, n);
             u->ctl_at += n;
             if (u->ctl_at >= u->ctl_len) {
-                if (u->setup[1] == 0x20) {
+                if (u->setup[1] == 0x20 && !u->bridge) {
                     memcpy(u->line_coding, u->ctl, 7);
                 }
                 u->phase = KU_STATUS_IN;
@@ -504,7 +642,9 @@ static void ku_event(KsUsb *u, char type, unsigned ea, const uint8_t *body, unsi
         }
         return;
     }
-    if (type == 'O' && (int)ea == u->bulk_out && u->config) {
+    if (type == 'O' && (int)ea == u->bulk_out && u->config && u->bridge) {
+        ku_bridge_out(u, body, MIN(len, UCL_MAX_PACKET));
+    } else if (type == 'O' && (int)ea == u->bulk_out && u->config) {
         if (len) {
             u->hw.rx(u->hw.opaque, body, MIN(len, UCL_MAX_PACKET));
         }
@@ -522,7 +662,12 @@ static void ksusb_cable_in(KsUsb *u, const uint8_t *buf, int size)
     unsigned body;
 
     while (ucl_parse(&u->parser, &buf, &size, &body)) {
-        if (u->alive) {
+        if (u->parser.buf[0] == 'W' || u->parser.buf[0] == 'F') {
+            /* (the ROM's loader is not the firmware's device: whatever that one's state) */
+            if (u->hw.program) {
+                u->hw.program(u->hw.opaque, u->parser.buf[0], u->parser.buf + UCL_HEADER, body);
+            }
+        } else if (u->alive) {
             ku_event(u, u->parser.buf[0], u->parser.buf[1], u->parser.buf + UCL_HEADER, body);
         }
     }
@@ -542,6 +687,7 @@ static void ksusb_opened(KsUsb *u)
 static void ksusb_plug(KsUsb *u, bool in)
 {
     if (!in) {
+        u->frame_len = 0;
         u->txq_len = u->offered = 0;
         u->config = 0;
         u->phase = KU_IDLE;
@@ -792,6 +938,99 @@ static void t_one(bool table)
     CHECK(u.gen == 2);
 }
 
+/* Klipper's CAN bridge: a made-up image with its kind of device; the requests its firmware answers; frames both ways */
+static struct {
+    uint32_t id;
+    uint8_t data[8];
+    int dlc, n;
+} HC;
+
+static void h_can(void *o, uint32_t id, const uint8_t *data, int dlc)
+{
+    HC.id = id;
+    HC.dlc = dlc;
+    memcpy(HC.data, data, dlc);
+    HC.n++;
+}
+
+static struct {
+    int w, f;
+    uint32_t at, len;
+    uint8_t last;
+} HP;
+
+static void h_program(void *o, char type, const uint8_t *body, unsigned len)
+{
+    if (type == 'W') {
+        HP.w++;
+        HP.at = ku_le32(body);
+        HP.last = body[len - 1];
+    } else {
+        HP.f++;
+        HP.len = ku_le32(body);
+    }
+}
+
+static void t_bridge(void)
+{
+    static KsUsb u;
+    static const uint8_t uid[12] = { 'n', 'o', 'c', 'r', 'y', '-', 'v', 'm', 0, 0, 0, 0 };
+    static const uint8_t dev[18] = { 18, 1, 0, 2, 0, 0, 0, 16, 0x50, 0x1d, 0x6f, 0x60, 0, 0, 1, 2, 3, 1 };
+    static const uint8_t cfg[32] = { 9, 2, 32, 0, 1, 1, 0, 0xc0, 50, 9, 4, 0, 0, 2, 255, 255, 255, 0, 7, 5, 2, 2, 64, 0, 0, 7, 5, 0x81, 2, 64, 0, 0 };
+    const KsUsbHw hw = { NULL, h_cable, h_rx, h_can, h_program };
+    uint8_t fw[0x400] = { 0 }, buf[256], frame[20] = { 7, 0, 0, 0, 0x23, 0x01, 0, 0, 3, 0, 0, 0, 0xaa, 0xbb, 0xcc };
+    char why[200];
+    int n;
+
+    memcpy(fw + 0x100, dev, 18);
+    memcpy(fw + 0x120, cfg, 32);
+    memset(&H, 0, sizeof(H));
+    memset(&HC, 0, sizeof(HC));
+    CHECK(ksusb_init(&u, &hw, fw, sizeof(fw), uid, why, sizeof(why)));
+    CHECK(u.bridge && u.bulk_in == 1 && u.bulk_out == 2 && u.bulk_in_size == 64);
+    ksusb_plug(&u, true);
+    H.gen = 1;
+    h_send(&u, 'R', 0, &H.gen, 1);
+    n = h_control(&u, 0x80, 6, 0x0100, 0, buf, 18, 16);
+    CHECK(n == 18 && buf[10] == 0x6f);
+    CHECK(h_control(&u, 0, 5, 3, 0, NULL, 0, 16) == 0);
+    /* the firmware has no answer for GET_STATUS, nor a configuration but 1 */
+    CHECK(h_control(&u, 0x80, 0, 0, 0, buf, 2, 16) == -1);
+    CHECK(h_control(&u, 0, 9, 0, 0, NULL, 0, 16) == -1 && !u.config);
+    CHECK(h_control(&u, 0, 9, 1, 0, NULL, 0, 16) == 0 && u.config == 1);
+    /* gs_usb's first questions: the byte order told, the description and the timing's limits asked */
+    memcpy(buf, (const uint8_t[]){ 0xef, 0xbe, 0, 0 }, 4);
+    CHECK(h_control(&u, 0x41, 0, 1, 0, buf, 4, 16) == 0);
+    n = h_control(&u, 0xc1, 5, 1, 0, buf, 12, 16);
+    CHECK(n == 12 && buf[3] == 0 && buf[4] == 2 && buf[8] == 1);
+    n = h_control(&u, 0xc1, 4, 0, 0, buf, 40, 16);
+    CHECK(n == 40 && buf[4] == 0x00 && buf[5] == 0x6c && buf[6] == 0xdc && buf[7] == 0x02 && buf[12] == 16 && buf[33] == 4);
+    memset(buf, 0, 20);
+    CHECK(h_control(&u, 0x41, 1, 0, 0, buf, 20, 16) == 0);
+    CHECK(h_control(&u, 0x41, 2, 0, 0, buf, 8, 16) == 0);
+    CHECK(h_control(&u, 0xc1, 7, 0, 0, buf, 4, 16) == -1);                     /* "identify": not this firmware's */
+    CHECK(h_control(&u, 0xa1, 0x21, 0, 0, buf, 7, 16) == -1);                  /* nor a serial port's line coding */
+    /* a frame from the host: onto the bus, and back as its echo; one from the bus: its echo number all ones */
+    h_send(&u, 'O', 2, frame, 12);
+    CHECK(HC.n == 0 && H.ep[1].tx == UCL_NAK);
+    h_send(&u, 'O', 2, frame + 12, 8);
+    CHECK(HC.n == 1 && HC.id == 0x123 && HC.dlc == 3 && HC.data[2] == 0xcc && H.ngot == 0);
+    CHECK(H.ep[1].known && H.ep[1].tx == UCL_VALID && H.ep[1].len == 20 && !memcmp(H.ep[1].data, frame, 20));
+    h_send(&u, 'I', 1, NULL, 0);
+    CHECK(H.ep[1].tx == UCL_NAK);
+    ksusb_can_in(&u, 0x3f1, (const uint8_t[]){ 1, 2, 3, 4, 5, 6, 7, 8 }, 8);
+    CHECK(H.ep[1].tx == UCL_VALID && H.ep[1].len == 20 && H.ep[1].data[0] == 0xff && H.ep[1].data[3] == 0xff && H.ep[1].data[4] == 0xf1 &&
+          H.ep[1].data[5] == 0x03 && H.ep[1].data[8] == 8 && H.ep[1].data[19] == 8);
+    CHECK(u.frames_out == 1 && u.frames_in == 1);
+    /* a program from the board's DFU loader: handed on, also while the device is pulled out */
+    ksusb_plug(&u, false);
+    memcpy(buf, (const uint8_t[]){ 0x40, 0, 0, 0, 1, 2, 3 }, 7);
+    h_send(&u, 'W', 0, buf, 7);
+    memcpy(buf, (const uint8_t[]){ 0x43, 0, 0, 0 }, 4);
+    h_send(&u, 'F', 0, buf, 4);
+    CHECK(HP.w == 1 && HP.f == 1 && HP.at == 0x40 && HP.len == 0x43 && HP.last == 3);
+}
+
 int main(void)
 {
     static KsUsb u;
@@ -801,6 +1040,7 @@ int main(void)
 
     t_one(true);
     t_one(false);
+    t_bridge();
     CHECK(!ksusb_init(&u, &hw, fw, sizeof(fw), fw, why, sizeof(why)) && strstr(why, "no USB descriptors"));
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;

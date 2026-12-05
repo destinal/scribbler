@@ -1153,10 +1153,12 @@ int main(void)
     test_c5();
     test_ldc1612();
     test_snapmaker();
+    test_snapmaker_main();
     test_zalign();
     test_apax();
     test_transparent();
     test_lis2dw();
+    test_lis2dw_bulk();
     ksim_free(T.k);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;

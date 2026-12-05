@@ -926,8 +926,14 @@ static void ks_config_lis2dw(KSim *k, const int64_t *a, const uint8_t *data, int
 
 static void ks_query_lis2dw(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    KsObj *o = ks_obj(k, a[0], KO_LIS2DW);
+    KsObj *o;
 
+    if (a[0] >= 0 && a[0] < k->noid && k->oid[a[0]] && k->oid[a[0]]->kind == KO_LIS2DW_FIRST) {
+        /* a chip configured by Klipper's own "config_lis2dw oid spi_oid" (the Snapmaker U1's heads): that firmware's way of reading (klipper_sim_lis2dw.c.inc) */
+        ks_query_lis2dw_bulk(k, a, data, dlen);
+        return;
+    }
+    o = ks_obj(k, a[0], KO_LIS2DW);
     if (!o) {
         return;
     }

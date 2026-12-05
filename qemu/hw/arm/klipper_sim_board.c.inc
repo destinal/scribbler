@@ -56,6 +56,7 @@ typedef struct SimChip {
     uint64_t flash_sum;
     bool flash_seen;                    /* ... it was looked at once: at the chip's first start, when the model is of that very file */
     bool flash_newer;                   /* ... it holds another program than the one this model speaks for */
+    struct SimU1 *u1;                   /* the Snapmaker U1's main chip: its USB port, a CAN bridge (klipper_sim_u1_board.c.inc) */
 } SimChip;
 
 static uint64_t sim_clock(SimChip *c, int64_t ns)
@@ -69,6 +70,8 @@ static int64_t sim_ns(SimChip *c, uint64_t clock)
 }
 
 static bool sim_c5_stage_open(SimChip *c);
+static void sim_u1_restart(SimChip *c);
+static bool sim_usb_reload(SimChip *c, const char *path, char **why);
 
 static void sim_send(void *opaque, const uint8_t *buf, int len)
 {
@@ -460,6 +463,7 @@ static void sim_restart_now(void *opaque)
     if (c->can) {
         kscan_reset(c->can);                    /* a chip on CAN forgets its node id */
     }
+    sim_u1_restart(c);                          /* (the U1's main chip: its USB port too) */
 }
 
 static void sim_restart(void *opaque)
@@ -587,6 +591,7 @@ static void sim_chip_reset(void *opaque)
 }
 
 #include "klipper_sim_c5_board.c.inc"
+#include "klipper_sim_u1_board.c.inc"
 
 /*
  * A .uf2 file (an RP2040's: the BTT Eddy's firmware) as the flash it writes: its blocks of 512
@@ -788,12 +793,12 @@ static void sim_flash_look(SimChip *c)
         return;
     }
     c->flash_sum = sum;
-    if (c->usb || c->can) {
+    if (c->can || (c->usb && !sim_usb_reload(c, path, &why))) {     /* (a U1 head on USB goes on below, with its new program) */
         c->flash_newer = true;
         warn_report("simulated chip \"%s\": a new program was written to its flash; it speaks by that program's dictionary from the printer's next start", name);
         return;
     }
-    if (!sim_load(c, path, &why, NULL, NULL)) {
+    if (!c->usb && !sim_load(c, path, &why, NULL, NULL)) {
         c->flash_newer = true;
         warn_report("simulated chip \"%s\": a new program was written to its flash, and the chip goes on as before: %s", name, why);
         return;
@@ -821,8 +826,8 @@ static void sim_chip_init(BoardState *s)
     bool on_can = s->can_id && *s->can_id;
     bool on_usb = (s->d->stm32[s->chip] || s->d->at32[s->chip] == AT32_F415 || s->rp) && !on_can;
 
-    if ((s->d->at32[s->chip] && !on_usb) || (s->d->family[s->chip] == GD32_H737 && !s->d->creator5[s->chip])) {
-        error_report("sim: chip \"%s\" is of a kind that has no simulated model yet (the K1 family's chips have, those on USB and the Creator 5's)", name);
+    if ((s->d->at32[s->chip] == AT32_F415 && !on_usb) || (s->d->family[s->chip] == GD32_H737 && !s->d->creator5[s->chip])) {
+        error_report("sim: chip \"%s\" is of a kind that has no simulated model yet (the K1 family's chips have, those on USB, the Creator 5's and the U1's)", name);
         exit(1);
     }
     c->board = s;
@@ -835,6 +840,7 @@ static void sim_chip_init(BoardState *s)
     if (s->d->at32[s->chip]) {
         mine.count_hz = sim_c5_count_hz;        /* a U1 head's coil (klipper_sim_snapmaker.c.inc) */
     }
+    sim_u1_init(c, &mine);                      /* the U1's main chip: its drivers on SPI */
     c->hw = mine;
     if (!sim_load(c, s->sim_fw, &why, &fw, &fw_len)) {
         error_report("sim: %s", why);
@@ -847,7 +853,7 @@ static void sim_chip_init(BoardState *s)
     CPU(c->mcu->armv7m.cpu)->start_powered_off = true;
     if (on_usb) {
         /* the cable to the board is ours (printer_boards.c gave the chip's USB controller none); the device is the firmware's own */
-        static const KsUsbHw usb_hw = { .cable = sim_usb_cable, .rx = sim_usb_rx };
+        static const KsUsbHw usb_hw = { .cable = sim_usb_cable, .rx = sim_usb_rx, .program = sim_usb_program };
         KsUsbHw hw_usb = usb_hw;
         char no_port[200];
 
@@ -891,6 +897,7 @@ static void sim_chip_init(BoardState *s)
         gd32_sim(c->mcu, sim_rx);
         gd32_sim_baud(c->mcu, c->baud);
         c->mcu->ctl_sim_load = true;        /* (chip-ctl "load=FILE", gd32f303.c: sim_flash_look() takes the file) */
+        sim_u1_usb(c, fw, fw_len);              /* the U1's main chip: its USB port, a CAN bridge */
     }
     qemu_register_reset(sim_chip_reset, c);
     info_report("simulated chip \"%s\": Klipper %s for %s at %.0f Hz, from %s%s", name, c->version, c->mcu_name, c->k->freq, s->sim_fw,

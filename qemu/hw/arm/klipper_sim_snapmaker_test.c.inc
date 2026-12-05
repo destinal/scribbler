@@ -167,3 +167,66 @@ static void test_snapmaker(void)
     ts_hz = 12000;
     CHECK(ts_info(202)->v[10] == 1);
 }
+
+/* the mains signal on PB7 (pin 23): high for `high` of every 10 ms, from `from` to `to` (the chip of 1 MHz: a tick is a microsecond) */
+static void ts_mains(uint64_t from, uint64_t to, unsigned high)
+{
+    uint64_t t;
+
+    for (t = from; t < to; t += 100) {
+        T.input[23] = t % 10000 < high;
+        t_run(t + 99);
+    }
+}
+
+/* the main chip's power-loss watch: the mains signal's two times, its kind, the loss */
+static void test_snapmaker_main(void)
+{
+    TMsg *m;
+    int n;
+
+    ts_new();
+    snprintf(T.k->mcu, sizeof(T.k->mcu), "stm32f103xe");
+    t_configure(6);
+    CMD(114, "config_power_loss_check", L(4), L(5000), L(25000), L(1000000), L(600000), L(20), L(3));
+    CMD(120, "finalize_config", L(1));
+    CHECK(!T.k->shutdown && T.pin[15] == 0);
+    /* before the first 20 edges: nothing measured */
+    ts_mains(1000, 60000, 7000);
+    CMD(60001, "query_power_loss_status", L(4));
+    m = t_last(KR_SM_PL_STATUS);
+    CHECK(m && (uint32_t)m->v[1] == 0xffffffff && (uint32_t)m->v[2] == 0xffffffff && m->v[3] == 0xff && m->v[4] == 0 && m->v[5] == 1);
+    /* 7 ms high, 3 ms low: 69 and 29 counts of a 10000th of a second, "230 V" */
+    ts_mains(60100, 300000, 7000);
+    CMD(300001, "query_power_loss_status", L(4));
+    m = t_last(KR_SM_PL_STATUS);
+    CHECK(m->v[1] == 69 && m->v[2] == 29 && m->v[3] == 1 && m->v[4] == 0);
+    /* the report: at its clock and every interval after */
+    ts_mains(300100, 2100000, 7000);
+    CHECK(t_count(KR_SM_PL_REPORT) == 3 && t_last(KR_SM_PL_REPORT)->v[1] == 69 && t_last(KR_SM_PL_REPORT)->v[3] == 1);
+    /* half and half: the other kind */
+    ts_mains(2100000, 2200000, 5000);
+    CMD(2200001, "query_power_loss_status", L(4));
+    m = t_last(KR_SM_PL_STATUS);
+    CHECK(m->v[1] == 49 && m->v[2] == 49 && m->v[3] == 0);
+    /* the signal gone with no print marked: no loss */
+    T.input[23] = 0;
+    t_run(2300000);
+    CMD(2300001, "query_power_loss_status", L(4));
+    CHECK(t_last(KR_SM_PL_STATUS)->v[4] == 0 && T.pin[15] == 0);
+    /* a print marked, the signal there: nothing; gone for 25 ms: the flag, PA15 */
+    CMD(2300002, "enable_power_loss", L(4), L(1), L(77), L(0));
+    ts_mains(2300100, 2400000, 7000);
+    CMD(2400001, "query_power_loss_status", L(4));
+    CHECK(t_last(KR_SM_PL_STATUS)->v[4] == 0);
+    T.input[23] = 0;
+    t_run(2420000);
+    CHECK(T.pin[15] == 0);
+    t_run(2430000);
+    CMD(2430001, "query_power_loss_status", L(4));
+    CHECK(t_last(KR_SM_PL_STATUS)->v[4] == 1 && T.pin[15] == 1 && !T.k->shutdown);
+    /* the steppers as they are now: no model, said by name */
+    n = t_count(KR_SM_PL_STEPPER_RESULT);
+    CMD(2430002, "query_power_loss_stepper_info", L(4), L(0), L(0));
+    CHECK(T.k->shutdown && strstr(T.k->error, "query_power_loss_stepper_info") && t_count(KR_SM_PL_STEPPER_RESULT) == n);
+}

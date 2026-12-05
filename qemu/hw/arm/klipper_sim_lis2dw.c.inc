@@ -2,7 +2,8 @@
  * An LIS2DW12 read as Klipper's first firmware for it reads it ("lis2dw_data" / "lis2dw_status",
  * before the bulk-sensor form the Creator 5's family has in klipper_sim_c5.c.inc).  Creality's
  * Hi and K2 family carry it: the Hi's tool head and bed chips, the K2s' tool head.  For the
- * simulated chip (klipper_sim.c.inc).
+ * simulated chip (klipper_sim.c.inc).  And, further down, the same chip as Klipper's later
+ * firmware reads it (the Snapmaker U1's tool heads): "the later form".
  *
  * The firmware's source is published: src/sensor_lis2dw.c in Creality's releases
  * (github.com/CrealityOfficial/Hi_Klipper and K2_Series_Klipper, the same file in both; it is
@@ -11,7 +12,7 @@
  * copied.
  *
  *   config_lis2dw oid spi_oid       the chip on that SPI oid.  (The Snapmaker U1's heads have this
- *       command too, with the later form of the queries, which has no model for them.)
+ *       command too, with the later form of the queries: below.)
  *   query_lis2dw oid clock rest_ticks
  *       rest_ticks not 0: at `clock` the chip's queue is switched on (0x2E = 0xC0) and the
  *         counts begin at 0; from then on the firmware takes a measurement (seven bytes from
@@ -176,6 +177,7 @@ static void ks_query_lis2dw_first(KSim *k, const int64_t *a, const uint8_t *data
     l->sequence = l->limit_count = 0;
     l->data_count = 0;
     l->begun = false;
+    o->tm.fn = ks_lisq_event;
     /* (the firmware sets its timer to the clock as it is: one in the past is "Timer too close", as with every timer) */
     if (!ks_too_close(k, ks_clock64(k, a[1]))) {
         return;
@@ -183,12 +185,103 @@ static void ks_query_lis2dw_first(KSim *k, const int64_t *a, const uint8_t *data
     ks_timer_set(k, &o->tm, ks_clock64(k, a[1]));
 }
 
-/* (klipper_sim_c5.c.inc's query_lis2dw_status has the same form: it hands an oid of this kind on to here) */
+/*
+ * ---- the later form: Klipper's bulk-sensor firmware for the chip, as the Snapmaker U1's tool heads have it ----
+ *
+ * Written from src/sensor_lis2dw.c and src/sensor_bulk.c of Snapmaker's published firmware source
+ * (github.com/Snapmaker/u1-klipper; Klipper's own files of 2023 by their headings); none of it
+ * copied.  The chip is configured by the command above; the printer itself switches the chip's
+ * queue on and off (spi_send), the firmware only reads:
+ *
+ *   query_lis2dw oid rest_ticks     0: no more is taken.  Else the counts begin at 0 and, rest_ticks
+ *       from now, the firmware takes a measurement (seven bytes from 0x28) and asks how many wait
+ *       (0x2F: bits 5 to 0 the number, bit 6 "some were lost", which adds one to
+ *       possible_overflows).  While some wait it takes the next at once - its task runs again -
+ *       and when none waits it rests rest_ticks.  Eight measurements of six bytes are one
+ *       sensor_bulk_data (the firmware's buffer of 52 bytes has no room for a ninth).
+ *   query_lis2dw_status oid         sensor_bulk_status: the clock, how long asking the chip took,
+ *       the next sensor_bulk_data's number, the bytes held here plus those waiting in the chip (six
+ *       for each, of five bits of the number), possible_overflows.
+ *
+ * The time a transfer takes is reckoned as KS_LISB_BYTE_US a byte (the heads' hardware SPI at
+ * 5 MHz: 1.6 us of clock a byte, and what the firmware does around it), and a task's turn
+ * after the one before as KS_LISB_TURN_US.  (An emulated head's bus takes no time at all: its
+ * query_ticks is 80 or 81, half a microsecond of the firmware's own instructions, where this
+ * model says 576.  The host only uses it as the uncertainty of the status's clock.)
+ * (query_sc7a20, the head's other possible sensor, has no
+ * model: a head asked for it stops with the error that names the command.)
+ */
+#define KS_LISB_BYTE_US     2.0
+#define KS_LISB_TURN_US     10.0
+#define KS_LISB_ROOM        52          /* the firmware's buffer for one sensor_bulk_data */
+
+static void ks_lisb_event(KSim *k, KsTimer *tm)
+{
+    KsObj *o = tm->obj;
+    KsLisq *l = ks_lisq(o);
+    uint8_t out[7] = { KS_LISQ_DATAX0 | KS_LISQ_READ }, in[7], q[2] = { KS_LISQ_FIFO_SAMPLES | KS_LISQ_READ }, r[2];
+
+    ks_lisq_transfer(k, o, out, in, 7);
+    ks_lisq_transfer(k, o, q, r, 2);
+    memcpy(l->data + l->data_count, in + 1, 6);
+    l->data_count += 6;
+    if (l->data_count + 6 > KS_LISB_ROOM) {
+        ks_send(k, KR_BULK_DATA, (const int64_t[]){ o->oid, l->sequence, l->data_count }, l->data, l->data_count);
+        l->data_count = 0;
+        l->sequence++;
+    }
+    if (r[1] & 0x40) {
+        l->limit_count++;
+    }
+    /* some wait: the task's next turn; none: a rest, from the end of these nine bytes */
+    ks_timer_set(k, tm, k->now + ks_us(k, 9 * KS_LISB_BYTE_US) + (r[1] & 0x3f ? ks_us(k, KS_LISB_TURN_US) : l->rest_ticks));
+}
+
+/* (klipper_sim_c5.c.inc has the command in this form for the Creator 5's chips: it hands an oid of this kind on to here) */
+static void ks_query_lis2dw_bulk(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_LIS2DW_FIRST);
+    KsLisq *l;
+
+    if (!o) {
+        return;
+    }
+    l = ks_lisq(o);
+    ks_timer_del(k, &o->tm);
+    l->begun = false;
+    if (!a[1]) {
+        return;
+    }
+    l->rest_ticks = a[1];
+    l->sequence = l->limit_count = 0;
+    l->data_count = 0;
+    o->tm.fn = ks_lisb_event;
+    ks_timer_set(k, &o->tm, k->now + l->rest_ticks);
+}
+
+static void ks_lisb_status(KSim *k, KsObj *o)
+{
+    KsLisq *l = ks_lisq(o);
+    uint8_t q[2] = { KS_LISQ_FIFO_SAMPLES | KS_LISQ_READ }, r[2];
+
+    ks_lisq_transfer(k, o, q, r, 2);
+    KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ks_us(k, 2 * KS_LISB_BYTE_US), l->sequence, l->data_count + (r[1] & 0x1f) * 6,
+            l->limit_count);
+}
+
+/*
+ * (klipper_sim_c5.c.inc's query_lis2dw_status has the same form: it hands an oid of this kind on to here.  Which
+ * firmware this is, the first or the later, its dictionary says: the first has "lis2dw_status" to answer with.)
+ */
 static void ks_query_lis2dw_status_first(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsObj *o = ks_obj(k, a[0], KO_LIS2DW_FIRST);
     uint8_t q[2] = { KS_LISQ_FIFO_SAMPLES | KS_LISQ_READ }, r[2];
 
+    if (o && !ks_have(k, KR_LIS2DW_STATUS)) {
+        ks_lisb_status(k, o);
+        return;
+    }
     if (o) {
         ks_lisq_transfer(k, o, q, r, 2);
         ks_lisq_status(k, o, k->now, (uint32_t)ks_us(k, 2 * KS_LISQ_BYTE_US), r[1]);
@@ -201,6 +294,7 @@ static const KsCmd ks_lis2dw_cmds[] = {
     { "config_lis2dw oid=%c spi_oid=%c", ks_config_lis2dw_first },
     { "query_lis2dw oid=%c clock=%u rest_ticks=%u", ks_query_lis2dw_first },
     { "query_lis2dw_status oid=%c", ks_query_lis2dw_status_first },
+    { "query_lis2dw oid=%c rest_ticks=%u", ks_query_lis2dw_bulk },     /* (the Creator 5's family, listed before this one, has it and hands on) */
     { NULL }
 };
 

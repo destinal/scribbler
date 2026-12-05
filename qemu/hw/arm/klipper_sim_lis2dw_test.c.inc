@@ -138,3 +138,59 @@ static void test_lis2dw(void)
     CHECK(!T.k->shutdown && TL.takes == 0 && t_count(KR_LIS2DW_DATA) == 1 && m->dlen == 18 && m->data[0] == 0xff);
     CHECK(t_last(KR_LIS2DW_STATUS)->v[6] == 3);
 }
+
+/* the later form (the Snapmaker U1's heads): the same command to configure, sensor_bulk_data and sensor_bulk_status */
+static void test_lis2dw_bulk(void)
+{
+    TMsg *m;
+
+    tl_new();
+    ks_rsp_slot(T.k, KR_LIS2DW_STATUS)->have = false;      /* (that firmware's dictionary has no lis2dw_status) */
+    t_configure(4);
+    CMD(110, "config_spi", L(0), L(4), L(0));
+    CMD(111, TL_CONFIG, L(1), L(0));
+    CMD(120, "finalize_config", L(1));
+    /* a start: the first measurement a rest later; while some wait the next at the task's next turn (nine bytes: 18 us, and 10) */
+    TL.fill = 3;
+    CMD(10000, "query_lis2dw oid=%c rest_ticks=%u", L(1), L(2500));
+    t_run(12499);
+    CHECK(TL.takes == 0);
+    t_run(12500);
+    CHECK(TL.takes == 1 && TL.fill == 2);
+    t_run(12527);
+    CHECK(TL.takes == 1);
+    t_run(12528);
+    CHECK(TL.takes == 2);
+    t_run(12556);
+    CHECK(TL.takes == 3 && TL.fill == 0 && TL.asks == 3);
+    /* none waits: a rest (from the end of the nine bytes) */
+    t_run(15073);
+    CHECK(TL.takes == 3);
+    t_run(15074);
+    CHECK(TL.takes == 4);
+    /* how it stands: 24 bytes held and two measurements waiting; the two bytes took 4 us */
+    TL.fill = 2;
+    CMD(15100, "query_lis2dw_status", L(1));
+    m = t_last(KR_BULK_STATUS);
+    CHECK(m && m->v[0] == 1 && m->v[1] == 15100 && m->v[2] == 4 && m->v[3] == 0 && m->v[4] == 24 + 12 && m->v[5] == 0 && t_count(KR_LIS2DW_STATUS) == 0);
+    /* some were lost: counted; the eighth measurement fills a message */
+    TL.fill = 6;
+    TL.lost = true;
+    t_run(20000);
+    CHECK(TL.takes == 10 && t_count(KR_BULK_DATA) == 1 && t_count(KR_LIS2DW_DATA) == 0);
+    m = t_last(KR_BULK_DATA);
+    CHECK(m->v[0] == 1 && m->v[1] == 0 && m->dlen == 48 && m->data[0] == 1 && m->data[47] == 8);
+    CMD(20001, "query_lis2dw_status", L(1));
+    m = t_last(KR_BULK_STATUS);
+    CHECK(m->v[3] == 1 && m->v[4] == 12 && m->v[5] == 1);
+    /* the end: nothing more is taken, nothing sent; a new start counts from 0 */
+    CMD(20100, "query_lis2dw oid=%c rest_ticks=%u", L(1), L(0));
+    t_run(40000);
+    CHECK(TL.takes == 10 && t_count(KR_BULK_DATA) == 1 && !T.k->shutdown);
+    CMD(40001, "query_lis2dw oid=%c rest_ticks=%u", L(1), L(2500));
+    CMD(40002, "query_lis2dw_status", L(1));
+    m = t_last(KR_BULK_STATUS);
+    CHECK(m->v[3] == 0 && m->v[4] == 0 && m->v[5] == 0);
+    t_run(42501);
+    CHECK(TL.takes == 11);
+}

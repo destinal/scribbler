@@ -1,9 +1,10 @@
 /*
- * Snapmaker's additions to Klipper's chip firmware (the U1's tool heads, AT32F415; its main
- * chip's are the same commands), for the simulated chip (klipper_sim.c.inc).  Written from
- * Snapmaker's published firmware source (u1-klipper, GPL: src/stm32/inductance_coil.c,
+ * Snapmaker's additions to Klipper's chip firmware (the U1's tool heads, AT32F415, and its main
+ * chip, AT32F403A: the same commands, the power-loss watch in two forms), for the simulated
+ * chip (klipper_sim.c.inc).  Written from Snapmaker's published firmware source
+ * (github.com/Snapmaker/u1-klipper, GPL: src/stm32/inductance_coil.c,
  * src/stm32/power_loss_check.c, src/endstop.c, src/stepper.c) and from what the emulated
- * heads say on their lines; no code of theirs is in here.
+ * chips say on their lines; no code of theirs is in here.
  *
  * Klipper's commands in Snapmaker's form (the engine's handlers do the work):
  *   config_endstop oid pin pull_up is_pulse_gpio    is_pulse_gpio: the switch is not a pin but the
@@ -33,13 +34,28 @@
  * Power loss.  A line from the board is high when the mains are gone (a head: PB8).  While a
  * print is marked (enable_power_loss) the firmware looks at it every power_loss_trigger_time
  * and, high type_confirm_threshold times running, sets power_loss_flag and its "save" pins
- * (a head: PB3 low, PB0 and PB7 high).  Nothing is saved to flash here: query_power_loss_flash_valid
- * says "nothing valid", query_power_loss_stepper_info no entries.  The main chip (AT32F403A)
- * measures the mains signal's duty instead: not modelled yet, its status says "unknown".
+ * (a head: PB3 low, PB0 and PB7 high).
+ *   The main chip (the build that calls itself "stm32f103xe") watches the mains signal itself, on
+ * PB7: a timer of 10000 counts a second is read and set back to 0 at each edge of the signal -
+ * the count at a rising edge is how long the signal was low (low_level), at a falling edge how
+ * long high (high_level), each one short of the whole number (the count that falls together
+ * with the edge is not in it: the emulated chip says 69 and 29 for 7 ms and 3 ms) - and it runs
+ * over after power_loss_trigger_time without an edge.  The first debounce_threshold edges or
+ * overruns only count.  At a rising edge the mains' kind is reckoned (voltage_type 1 when the
+ * signal was high for more than duty_threshold of the two times together, else 0).  An overrun
+ * while a print is marked is the loss: power_loss_flag, PA15 high, and the save pins (PC8 and
+ * PC9 high; PD4 to PD7 and PE15 low), which the firmware then drives again and again.  (Here the
+ * watch ends with a shutdown, as every timer of the model; the firmware's goes on until the reset.)
+ *   Of both forms NOT modelled: the record in the chip's flash (the steppers' places and lines
+ * at the loss, kept for the next start).  query_power_loss_flash_valid says "nothing valid", as a
+ * chip that never lost power does; query_power_loss_stepper_info with type 255 (the record's
+ * entries: none) ends with its result alone, and with any other type (the steppers as they are
+ * now, with the line of the move being made) stops the chip with the error that names it.
  *
- * The heads' accelerometers (config_sc7a20 here; config_lis2dw oid spi_oid in klipper_sim_lis2dw.c.inc,
- * whose firmware has that form) are taken as Klipper configures them; their queries have no
- * model (the emulated heads' sensors do not answer either).
+ * The heads' accelerometers: config_lis2dw oid spi_oid and its queries are in
+ * klipper_sim_lis2dw.c.inc; config_sc7a20 is taken here, and its queries have no model (the
+ * printer finds which of the two a head has before it asks either; the simulated printer's is
+ * an LIS2DW12).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -80,6 +96,11 @@ typedef struct KsSmPower {
     uint32_t report_ticks, look_ticks;
     uint8_t confirm, highs, flag;
     bool print;
+    /* the main chip's form: the mains signal's two times, its kind; the timer's count, its top; edges and overruns so far */
+    bool mains;
+    uint32_t high_level, low_level, count, top, events, debounce, kind_count;
+    uint8_t kind, level;
+    double duty;
 } KsSmPower;
 
 typedef struct KsSmChip {
@@ -383,9 +404,31 @@ static void ks_sm_query_coil_info(KSim *k, const int64_t *a, const uint8_t *data
 
 /* ---- power loss ---- */
 
+/* the U1's main chip (AT32F403A; Snapmaker's build of Klipper's STM32F1 port names it so), not a head (stm32f105xc) */
+static bool ks_sm_main_chip(KSim *k)
+{
+    return !strcmp(k->mcu, "stm32f103xe");
+}
+
 static int ks_sm_power_pin(KSim *k, const char *name)
 {
     return ks_pin_number(k, name, strlen(name));
+}
+
+/* the save pins, as the firmware sets them once power is lost (and again at every look after) */
+static void ks_sm_power_save_pins(KSim *k, bool mains)
+{
+    static const struct { const char *pin; int level; } head[] = { { "PB3", 0 }, { "PB0", 1 }, { "PB7", 1 } },
+        main_chip[] = { { "PC8", 1 }, { "PC9", 1 }, { "PD4", 0 }, { "PD5", 0 }, { "PD6", 0 }, { "PD7", 0 }, { "PE15", 0 } };
+    unsigned i, n = mains ? sizeof(main_chip) / sizeof(main_chip[0]) : sizeof(head) / sizeof(head[0]);
+
+    for (i = 0; i < n; i++) {
+        int out = ks_sm_power_pin(k, mains ? main_chip[i].pin : head[i].pin);
+
+        if (out >= 0) {
+            ks_pin_out(k, out, mains ? main_chip[i].level : head[i].level);
+        }
+    }
 }
 
 /* the line that is high when the mains are gone: looked at while a print is marked */
@@ -400,17 +443,8 @@ static void ks_sm_power_look(KSim *k, KsTimer *tm)
     }
     if (pin >= 0 && k->hw.pin_in(k->hw.opaque, pin) > 0) {
         if (++p->highs >= p->confirm) {
-            static const struct { const char *pin; int level; } save[] = { { "PB3", 0 }, { "PB0", 1 }, { "PB7", 1 } };
-            unsigned i;
-
             p->flag = 1;
-            for (i = 0; i < sizeof(save) / sizeof(save[0]); i++) {
-                int out = ks_sm_power_pin(k, save[i].pin);
-
-                if (out >= 0) {
-                    ks_pin_out(k, out, save[i].level);
-                }
-            }
+            ks_sm_power_save_pins(k, false);
             return;
         }
     } else {
@@ -419,10 +453,71 @@ static void ks_sm_power_look(KSim *k, KsTimer *tm)
     ks_timer_set(k, tm, tm->t + p->look_ticks);
 }
 
+/*
+ * The main chip's timer, a count at a time (a 10000th of a second): the mains signal looked at, as the
+ * timer's capture at both edges and its overrun see it.
+ */
+static void ks_sm_mains_tick(KSim *k, KsTimer *tm)
+{
+    KsObj *o = tm->obj;
+    KsSmPower *p = ks_sm_power(o);
+    int pin = ks_sm_power_pin(k, "PB7");
+    uint8_t level = pin >= 0 && k->hw.pin_in(k->hw.opaque, pin) > 0;
+    bool edge = level != p->level, over = false;
+
+    p->level = level;
+    if (!edge && ++p->count > p->top) {
+        over = true;
+    }
+    if (edge || over) {
+        if (p->events < p->debounce) {
+            p->events++;
+            p->flag = 0;
+        } else {
+            if (edge && level) {
+                p->low_level = p->count;
+                if (p->high_level != 0xffffffff) {
+                    uint32_t period = p->high_level + p->low_level;
+                    uint8_t kind = p->high_level > (uint32_t)(period * p->duty);
+
+                    if (p->kind == kind) {
+                        p->kind_count++;
+                    } else {
+                        p->kind_count = 0;
+                        p->kind = kind;
+                    }
+                }
+            } else if (edge) {
+                p->high_level = p->count;
+            }
+            if (over && p->flag != 1 && p->print) {
+                int pa15 = ks_sm_power_pin(k, "PA15");
+
+                if (pa15 >= 0) {
+                    ks_pin_out(k, pa15, 1);
+                }
+                p->flag = 1;
+                ks_say(k, "power loss: no edge of the mains signal for %u counts while a print is marked", p->top + 1);
+            }
+            if (p->flag == 1) {
+                ks_sm_power_save_pins(k, true);
+            }
+        }
+        p->count = 0;
+    }
+    ks_timer_set(k, tm, tm->t + p->look_ticks);
+}
+
 static void ks_sm_power_say(KSim *k, KsObj *o, KsRsp *as)
 {
+    KsSmPower *p = ks_sm_power(o);
+
+    if (p->mains) {
+        KS_SEND(k, as, o->oid, p->high_level, p->low_level, p->kind, p->flag, 1);
+        return;
+    }
     /* (a head knows neither the mains signal's times nor its kind: all ones, as its firmware leaves them) */
-    KS_SEND(k, as, o->oid, 0xffffffffLL, 0xffffffffLL, 0xff, ks_sm_power(o)->flag, 1);
+    KS_SEND(k, as, o->oid, 0xffffffffLL, 0xffffffffLL, 0xff, p->flag, 1);
 }
 
 static void ks_sm_power_report(KSim *k, KsTimer *tm)
@@ -451,6 +546,29 @@ static void ks_sm_config_power(KSim *k, const int64_t *a, const uint8_t *data, i
     ks_sm_power(o)->confirm = a[6] ? a[6] : 3;
     o->tm.fn = ks_sm_power_report;
     o->tm2.fn = ks_sm_power_look;
+    if (ks_sm_main_chip(k)) {
+        KsSmPower *p = ks_sm_power(o);
+        int pin = ks_sm_power_pin(k, "PB7"), pa15 = ks_sm_power_pin(k, "PA15");
+
+        /* the mains signal's pin an input pulled down, PA15 low; the timer runs from now on, print or not */
+        p->mains = true;
+        p->high_level = p->low_level = 0xffffffff;
+        p->kind = 0xff;
+        p->duty = (double)a[4] / 1000000;
+        p->debounce = a[5];
+        p->look_ticks = MAX(ks_us(k, 100), 1);
+        /* (the firmware's (uint16_t)(10000 x power_loss_trigger_time - 1), the time a double of the microseconds given) */
+        p->top = (uint16_t)(10000 * ((double)a[2] / 1000000) - 1);
+        if (pin >= 0) {
+            k->hw.pin_input(k->hw.opaque, pin, 0);
+            p->level = k->hw.pin_in(k->hw.opaque, pin) > 0;
+        }
+        if (pa15 >= 0) {
+            ks_pin_out(k, pa15, 0);
+        }
+        o->tm2.fn = ks_sm_mains_tick;
+        ks_timer_set(k, &o->tm2, k->now + p->look_ticks);
+    }
     if (a[3]) {
         ks_timer_set(k, &o->tm, ks_clock64(k, (uint32_t)a[1]));
     }
@@ -489,6 +607,9 @@ static void ks_sm_enable_power(KSim *k, const int64_t *a, const uint8_t *data, i
         return;
     }
     ks_sm_power(o)->print = a[1] != 0;
+    if (ks_sm_power(o)->mains) {
+        return;                         /* (its timer runs all the time) */
+    }
     ks_sm_power(o)->highs = 0;
     ks_timer_del(k, &o->tm2);
     if (ks_sm_power(o)->print && !ks_sm_power(o)->flag) {
@@ -503,6 +624,11 @@ static void ks_sm_power_flash(KSim *k, const int64_t *a, const uint8_t *data, in
 
 static void ks_sm_power_stepper(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
+    if (a[1] != 0xff) {
+        /* the steppers as they are now, each with the line of the move it is making: not kept by this model */
+        ks_no_model(k, "query_power_loss_stepper_info with a type other than 255");
+        return;
+    }
     KS_SEND(k, KR_SM_PL_STEPPER_RESULT, a[0], 1);
 }
 

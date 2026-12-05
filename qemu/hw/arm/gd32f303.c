@@ -946,7 +946,7 @@ static void usart_feed(GD32State *s)
 /* how many bytes the USART can take now */
 static int usart_can_take(GD32State *s)
 {
-    if (s->whole) {
+    if (s->whole && !s->sim_rx) {       /* (simulated: as any chip without a program, below) */
         return sizeof(s->rxq) - s->rxq_len;
     }
     if (s->n32 && n32_line_open(s)) {
@@ -986,7 +986,7 @@ static void usart_rx_timer(void *opaque)
 {
     GD32State *s = opaque;
 
-    if (s->whole) {
+    if (s->whole && !s->sim_rx) {
         usart_feed(s);
         return;
     }
@@ -1014,7 +1014,7 @@ static void usart_take(GD32State *s, const uint8_t *buf, int size)
     if (s->h7 && gd32h737_rom_byte(s, buf[0])) {
         return;
     }
-    if (s->whole) {
+    if (s->whole && !s->sim_rx) {       /* (a whole chip without a program, an AT32F403A simulated: its model takes the bytes, below) */
         int i;
 
         for (i = 0; i < size && !s->us_cut && s->rxq_len < sizeof(s->rxq); i++) {    /* (cut: the cable is out) */
