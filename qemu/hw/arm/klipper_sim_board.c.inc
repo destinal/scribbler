@@ -43,6 +43,7 @@ typedef struct SimChip {
     char version[96], mcu_name[32];
     uint64_t driven[4];                 /* pins the model drives or has made inputs */
     uint64_t runs;
+    unsigned long baud;                 /* the dictionary's SERIAL_BAUD (0: none) */
     /* a chip whose line is its USB port (the SV08's, the U1's heads): its device on the cable (klipper_sim_usb.c.inc) */
     KsUsb *usb;
     CharFrontend usb_chr;
@@ -50,6 +51,11 @@ typedef struct SimChip {
     /* a chip whose line is a CAN bus (an attached toolhead board, can=): Klipper's framing (klipper_sim_can.c.inc) */
     KsCan *can;
     bool stage;                         /* an N32's boot stage has the line until it jumps (klipper_sim_c5_board.c.inc) */
+    KsHw hw;                            /* the printer as the model reaches it: the same for every model this chip is given */
+    /* the file a boot loader keeps the chip's flash in (GD32State.boot_flash_path): its contents when last looked at (sim_flash_look()) */
+    uint64_t flash_sum;
+    bool flash_seen;                    /* ... it was looked at once: at the chip's first start, when the model is of that very file */
+    bool flash_newer;                   /* ... it holds another program than the one this model speaks for */
 } SimChip;
 
 static uint64_t sim_clock(SimChip *c, int64_t ns)
@@ -415,12 +421,15 @@ static void sim_say(void *opaque, const char *text)
     info_report("simulated chip \"%s\": %s", c->board->d->mcu_name[c->board->chip], text);
 }
 
+static void sim_flash_look(SimChip *c);
+
 /* the chip starts again: every pin let go (heaters off), the clock at 0, nothing configured */
 static void sim_restart_now(void *opaque)
 {
     SimChip *c = opaque;
     int pin;
 
+    sim_flash_look(c);                  /* (a new program flashed since: this start is its first) */
     for (pin = 0; pin < 256; pin++) {
         if (c->driven[pin >> 6] >> (pin & 63) & 1) {
             gd32_sim_pin(c->mcu, pin, -1, false);
@@ -611,6 +620,155 @@ static void sim_uf2_image(char **fw, size_t *len)
 }
 
 
+/*
+ * The chip's model made from the firmware file `path`: its dictionary found, the stubs file
+ * beside it read, the engine given both.  It takes the place of the model the chip had, which
+ * is freed.  false: the file cannot be a simulated chip's (why: to free) and nothing changed.
+ * fw_out: the file's bytes as the flash holds them (a .hex or .uf2 as its image), the caller's.
+ */
+static bool sim_load(SimChip *c, const char *path, char **why, char **fw_out, size_t *fw_len_out)
+{
+    BoardState *s = c->board;
+    const char *name = s->d->mcu_name[s->chip];
+    g_autofree char *fw = NULL, *more = NULL, *json = NULL;
+    g_autoptr(GError) err = NULL;
+    size_t fw_len, json_len, at, zlen;
+    char version[96], mcu_name[32];
+    uint8_t *blob;
+    uint32_t blob_len;
+    bool as_firmware = false;
+    int added = 0;
+    KsStubs *stubs = NULL;
+    KSim *k;
+
+    if (!g_file_get_contents(path, &fw, &fw_len, &err)) {
+        *why = g_strdup_printf("the firmware of chip \"%s\", whose dictionary a simulated chip gives out, cannot be read: %s", name, err->message);
+        return false;
+    }
+    sim_c5_firmware(&fw, &fw_len);      /* (a .hex: its image) */
+    sim_uf2_image(&fw, &fw_len);        /* (a .uf2: the flash it writes) */
+    json = sim_find_dictionary((const uint8_t *)fw, fw_len, &json_len, &at, &zlen);
+    if (!json) {
+        *why = g_strdup_printf("no Klipper dictionary in %s: chip \"%s\" cannot be simulated (emulate it)", path, name);
+        return false;
+    }
+    sim_dict_value(json, "version", version, sizeof(version));
+    sim_dict_value(json, "MCU", mcu_name, sizeof(mcu_name));
+    {
+        /* commands said in a file, not modelled in C: "<the firmware file>.stubs.json", if it is there */
+        g_autofree char *stubs_path = g_strconcat(path, ".stubs.json", NULL);
+        g_autofree char *text = NULL;
+        gsize text_len;
+
+        if (g_file_get_contents(stubs_path, &text, &text_len, NULL)) {
+            stubs = ks_stubs_parse(text, text_len);
+            if (stubs->error[0]) {
+                *why = g_strdup_printf("the stubs file %s of chip \"%s\": %s", stubs_path, name, stubs->error);
+                free(stubs);
+                return false;
+            }
+            info_report("simulated chip \"%s\": %d commands are stubs of %s (%s)", name, stubs->n, stubs_path, stubs->family);
+        }
+    }
+    more = ks_dict_augment_with(json, json_len, name, &added, stubs);
+    if (more) {
+        uLongf zcap = compressBound(strlen(more));
+
+        blob = g_malloc(zcap);
+        compress2(blob, &zcap, (const Bytef *)more, strlen(more), 9);
+        blob_len = zcap;
+    } else {
+        blob = g_memdup2(fw + at, zlen);
+        blob_len = zlen;
+        as_firmware = true;
+    }
+    k = ksim_new_with(&c->hw, name, more ?: json, strlen(more ?: json), blob, blob_len,
+                      sim_c5_move_count(mcu_name) ?: sim_move_count(mcu_name, version, name), stubs);
+    if (!k) {
+        *why = g_strdup_printf("the dictionary in %s is not one a simulated chip can speak by (no CLOCK_FREQ, or no identify)", path);
+        g_free(blob);
+        free(stubs);
+        return false;
+    }
+    /* the model the chip had goes; then what the engine left to us of it */
+    ksim_free(c->k);
+    g_free(c->blob);
+    free(c->stubs);
+    c->k = k;
+    c->blob = blob;
+    c->blob_len = blob_len;
+    c->as_firmware = as_firmware;
+    c->added = added;
+    c->stubs = stubs;
+    snprintf(c->version, sizeof(c->version), "%s", version);
+    snprintf(c->mcu_name, sizeof(c->mcu_name), "%s", mcu_name);
+    {
+        /* the line's rate, for when it is paced (line-rate=on): the dictionary's SERIAL_BAUD */
+        const char *b = strstr(json, "\"SERIAL_BAUD\"");
+
+        c->baud = b && strchr(b, ':') ? strtoul(strchr(b, ':') + 1, NULL, 10) : 0;
+    }
+    if (fw_out) {
+        *fw_out = g_steal_pointer(&fw);
+        *fw_len_out = fw_len;
+    }
+    return true;
+}
+
+/* a file's contents in one number (its length and CRC-32; never 0 for a file that is there); 0: no such file */
+static uint64_t sim_file_sum(const char *path)
+{
+    g_autofree char *data = NULL;
+    gsize len;
+
+    if (!path || !g_file_get_contents(path, &data, &len, NULL)) {
+        return 0;
+    }
+    return 1ull << 63 | (uint64_t)len << 32 | crc32(0, (const Bytef *)data, len);
+}
+
+/*
+ * A program written through the chip's boot loader (Creality's serial one, FlashForge's boot
+ * stage, the GD32H737's ROM) is kept in a file, and a simulated chip has nothing to run it
+ * with - but at its next start it speaks as that program would: when the chip starts again
+ * and the file is not what it was, its dictionary is read and the model made anew from it, as
+ * at the printer's start.  A file without a dictionary (a program that is not Klipper, an
+ * upload that broke off) leaves the model as it was - a real chip would be silent or speak
+ * something else - and so does a chip on USB or CAN, whose port is made from the file once:
+ * the status says "flash=newer" then, until the printer is started anew.
+ */
+static void sim_flash_look(SimChip *c)
+{
+    const char *path = c->mcu->boot_flash_path, *name = c->board->d->mcu_name[c->board->chip];
+    g_autofree char *why = NULL;
+    uint64_t sum = sim_file_sum(path);
+
+    if (!c->flash_seen) {
+        /* (the machine's first reset: the file's name is known only now, after sim_chip_init()) */
+        c->flash_seen = true;
+        c->flash_sum = sum;
+        return;
+    }
+    if (!sum || sum == c->flash_sum) {
+        return;
+    }
+    c->flash_sum = sum;
+    if (c->usb || c->can) {
+        c->flash_newer = true;
+        warn_report("simulated chip \"%s\": a new program was written to its flash; it speaks by that program's dictionary from the printer's next start", name);
+        return;
+    }
+    if (!sim_load(c, path, &why, NULL, NULL)) {
+        c->flash_newer = true;
+        warn_report("simulated chip \"%s\": a new program was written to its flash, and the chip goes on as before: %s", name, why);
+        return;
+    }
+    c->flash_newer = false;
+    gd32_sim_baud(c->mcu, c->baud);
+    info_report("simulated chip \"%s\": a new program was written to its flash: Klipper %s for %s at %.0f Hz, from %s%s", name, c->version, c->mcu_name,
+                c->k->freq, path, c->added ? "; commands without a model are named in the dictionary's static strings" : "; the dictionary as the firmware has it");
+}
+
 static void sim_chip_init(BoardState *s)
 {
     static const KsHw hw = {
@@ -620,12 +778,9 @@ static void sim_chip_init(BoardState *s)
     };
     SimChip *c = g_new0(SimChip, 1);
     const char *name = s->d->mcu_name[s->chip];
-    g_autofree char *fw = NULL, *more = NULL;
-    char *json;
-    size_t fw_len, json_len, at, zlen;
-    unsigned long baud;
+    g_autofree char *fw = NULL, *why = NULL;
+    size_t fw_len;
     KsHw mine = hw;
-    GError *err = NULL;
 
     /* a chip whose only line is its USB port (an STM32F103: the SV08's; an AT32F415: a U1 head) is simulated on that port */
     bool on_can = s->can_id && *s->can_id;
@@ -635,64 +790,16 @@ static void sim_chip_init(BoardState *s)
         error_report("sim: chip \"%s\" is of a kind that has no simulated model yet (the K1 family's chips have, those on USB and the Creator 5's)", name);
         exit(1);
     }
-    if (!g_file_get_contents(s->sim_fw, &fw, &fw_len, &err)) {
-        error_report("sim: the firmware of chip \"%s\", whose dictionary a simulated chip gives out, cannot be read: %s", name, err->message);
-        exit(1);
-    }
-    sim_c5_firmware(&fw, &fw_len);      /* (a .hex: its image) */
-    sim_uf2_image(&fw, &fw_len);        /* (a .uf2: the flash it writes) */
-    json = sim_find_dictionary((const uint8_t *)fw, fw_len, &json_len, &at, &zlen);
-    if (!json) {
-        error_report("sim: no Klipper dictionary in %s: chip \"%s\" cannot be simulated (emulate it)", s->sim_fw, name);
-        exit(1);
-    }
     c->board = s;
     c->mcu = &s->mcu[s->chip];
-    sim_dict_value(json, "version", c->version, sizeof(c->version));
-    sim_dict_value(json, "MCU", c->mcu_name, sizeof(c->mcu_name));
-    {
-        /* the line's rate, for when it is paced (line-rate=on): the dictionary's SERIAL_BAUD */
-        const char *b = strstr(json, "\"SERIAL_BAUD\"");
-
-        baud = b && strchr(b, ':') ? strtoul(strchr(b, ':') + 1, NULL, 10) : 0;
-    }
-    {
-        /* commands said in a file, not modelled in C: "<the firmware file>.stubs.json", if it is there */
-        g_autofree char *path = g_strconcat(s->sim_fw, ".stubs.json", NULL);
-        g_autofree char *text = NULL;
-        gsize text_len;
-
-        if (g_file_get_contents(path, &text, &text_len, NULL)) {
-            c->stubs = ks_stubs_parse(text, text_len);
-            if (c->stubs->error[0]) {
-                error_report("sim: the stubs file %s of chip \"%s\": %s", path, name, c->stubs->error);
-                exit(1);
-            }
-            info_report("simulated chip \"%s\": %d commands are stubs of %s (%s)", name, c->stubs->n, path, c->stubs->family);
-        }
-    }
-    more = ks_dict_augment_with(json, json_len, name, &c->added, c->stubs);
-    if (more) {
-        uLongf zcap = compressBound(strlen(more));
-
-        c->blob = g_malloc(zcap);
-        compress2(c->blob, &zcap, (const Bytef *)more, strlen(more), 9);
-        c->blob_len = zcap;
-    } else {
-        c->blob = g_memdup2(fw + at, zlen);
-        c->blob_len = zlen;
-        c->as_firmware = true;
-    }
     mine.opaque = c;
     if (on_can) {
         mine.canbus_id = sim_canbus_id;
     }
     sim_c5_init(c, &mine);
-    c->k = ksim_new_with(&mine, name, more ?: json, strlen(more ?: json), c->blob, c->blob_len,
-                         sim_c5_move_count(c->mcu_name) ?: sim_move_count(c->mcu_name, c->version, name), c->stubs);
-    g_free(json);
-    if (!c->k) {
-        error_report("sim: the dictionary in %s is not one a simulated chip can speak by (no CLOCK_FREQ, or no identify)", s->sim_fw);
+    c->hw = mine;
+    if (!sim_load(c, s->sim_fw, &why, &fw, &fw_len)) {
+        error_report("sim: %s", why);
         exit(1);
     }
     c->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_run, c);
@@ -704,12 +811,12 @@ static void sim_chip_init(BoardState *s)
         /* the cable to the board is ours (printer_boards.c gave the chip's USB controller none); the device is the firmware's own */
         static const KsUsbHw usb_hw = { .cable = sim_usb_cable, .rx = sim_usb_rx };
         KsUsbHw hw_usb = usb_hw;
-        char why[200];
+        char no_port[200];
 
         hw_usb.opaque = c;
         c->usb = g_new0(KsUsb, 1);
-        if (!ksusb_init(c->usb, &hw_usb, (const uint8_t *)fw, fw_len, c->mcu->uid, why, sizeof(why))) {
-            error_report("sim: chip \"%s\" (%s): %s - emulate it", name, s->sim_fw, why);
+        if (!ksusb_init(c->usb, &hw_usb, (const uint8_t *)fw, fw_len, c->mcu->uid, no_port, sizeof(no_port))) {
+            error_report("sim: chip \"%s\" (%s): %s - emulate it", name, s->sim_fw, no_port);
             exit(1);
         }
         if (s->rp) {
@@ -744,7 +851,7 @@ static void sim_chip_init(BoardState *s)
         kscan_init(c->can, &hw_can, c->mcu->uid);
     } else {
         gd32_sim(c->mcu, sim_rx);
-        gd32_sim_baud(c->mcu, baud);
+        gd32_sim_baud(c->mcu, c->baud);
     }
     qemu_register_reset(sim_chip_reset, c);
     info_report("simulated chip \"%s\": Klipper %s for %s at %.0f Hz, from %s%s", name, c->version, c->mcu_name, c->k->freq, s->sim_fw,
@@ -765,11 +872,11 @@ static char *boards_get_sim_state(Object *obj, Error **errp)
         objects += c->k->oid[i] != NULL;
     }
     return g_strdup_printf("simulated state=%s%s%s%s version=%s mcu=%s freq=%.0f objects=%d commands=%" PRIu64 " steps=%" PRIu64
-                           " late=%" PRIu64 " moves=%d/%d wakes=%" PRIu64 " unmodelled=%d%s",
+                           " late=%" PRIu64 " moves=%d/%d wakes=%" PRIu64 " unmodelled=%d%s%s",
                            c->k->shutdown ? "shutdown" : c->k->configured ? "configured" : "waiting",
                            c->k->shutdown ? " error=\"" : "", c->k->shutdown ? c->k->error : "", c->k->shutdown ? "\"" : "",
                            c->version, c->mcu_name, c->k->freq, objects, c->k->commands, c->k->steps, c->k->too_close,
-                           c->k->moves, c->k->move_count, c->runs, c->added,
+                           c->k->moves, c->k->move_count, c->runs, c->added, c->flash_newer ? " flash=newer" : "",
                            !c->usb ? "" : !c->usb->alive ? " usb=off" : c->usb->config ? " usb=configured" : " usb=plugged");
 }
 

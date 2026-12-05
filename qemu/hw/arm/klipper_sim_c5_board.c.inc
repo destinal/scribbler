@@ -14,6 +14,8 @@
  *  - an N32's boot stage (FlashForge's, n32g4xx.c) stays in front of the simulated firmware as
  *    in front of a real one: "Ready" until the printer says 'A'; the model starts then, as the
  *    firmware does after the jump;
+ *    firmware does after the jump; Kalico's c5_reset_bootloader brings the stage back
+ *    (KsHw.restart_loader), so the printer's flasher can upload to a running board;
  *  - the move queues the Creator 5's Kalico builds report.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
@@ -269,6 +271,28 @@ static void sim_c5_reset_command(SimChip *c)
     n32_reset(c->mcu);
 }
 
+/*
+ * Kalico's c5_reset_bootloader on an N32: the reset that leaves the boot stage with the line.  The
+ * eBoard's and heaterBoard's firmware writes 0 where "reset" writes 0x1234 [c5_n32g45x_reset.c];
+ * the levelBoard's only resets [n32g430_reset.c].  The stage then says "Ready" and takes 'A' or an
+ * upload (n32g4xx.c); the model is quiet until the stage has started the program (SimChip.stage).
+ * A board described without a boot stage: a plain reset.
+ */
+static void sim_c5_reset_loader(void *opaque)
+{
+    SimChip *c = opaque;
+    BoardState *s = c->board;
+    uint32_t flag = 0;
+
+    if (c->mcu->n32 && !s->d->no_boot_stage[s->chip]) {
+        if (s->d->family[s->chip] == GD32_N32G455) {
+            address_space_write(CPU(c->mcu->armv7m.cpu)->as, 0x40006c04, MEMTXATTRS_UNSPECIFIED, &flag, 4);
+        }
+        n32_reset(c->mcu);
+    }
+    sim_restart(c);
+}
+
 static void sim_c5_init(SimChip *c, KsHw *hw)
 {
     BoardState *s = c->board;
@@ -290,5 +314,6 @@ static void sim_c5_init(SimChip *c, KsHw *hw)
     if ((family == GD32_N32G455 || family == GD32_N32G430) && !s->d->no_boot_stage[s->chip]) {
         n32_set_app(c->mcu, family == GD32_N32G430 ? N32G430_APP : N32G455_APP, true);
         c->stage = true;
+        hw->restart_loader = sim_c5_reset_loader;
     }
 }

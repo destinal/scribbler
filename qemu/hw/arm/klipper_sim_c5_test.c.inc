@@ -14,7 +14,14 @@ static struct {
     uint64_t pwm_at;
     uint8_t lis_fill;                   /* the accelerometer's queue: measurements */
     int lis_reads;
+    int loader_resets;                  /* the chip was reset into its boot stage */
+    bool no_loader;                     /* the next chip's board has no boot stage to reset into */
 } TC;
+
+static void tc_restart_loader(void *o)
+{
+    TC.loader_resets++;
+}
 
 static double tc_count_hz(void *o, int pin)
 {
@@ -79,9 +86,11 @@ static void tc_new(const char *config, const char *mcu)
     const char *at = strstr(d, "\"MCU\":\"made-up\""), *pins = strstr(d, "\"ADC_TEMPERATURE\":254");
     int added;
 
+    hw.restart_loader = TC.no_loader ? NULL : tc_restart_loader;
     /* the dictionary with the MCU's name and the constants put in, and two more pins */
     sprintf(e, "%.*s\"MCU\":\"%s\"%s,\"PWM_MAX\":256%.*s\"PD0\":48,\"PG0\":96,%s", (int)(at - d), d, mcu, config,
             (int)(pins - (at + strlen("\"MCU\":\"made-up\""))), at + strlen("\"MCU\":\"made-up\""), pins);
+    ksim_free(T.k);
     memset(&T, 0, sizeof(T));
     memset(T.pin, -1, sizeof(T.pin));
     more = ks_dict_augment(e, strlen(e), "eboard", &added);
@@ -185,6 +194,22 @@ static void test_c5_levelboard(void)
     CHECK(tc_pin_now(8000001) == 1 && !ks_c5_chip(T.k)->c5->calibrating && ks_c5_chip(T.k)->c5->baseline >= 25039 && ks_c5_chip(T.k)->c5->baseline <= 25041);
     CMD(8000002, "endstop_recover_state", L(0));
     CHECK(ks_c5_chip(T.k)->c5->calibrating && !T.k->shutdown);
+    /* c5_reset_bootloader: the board is asked for the reset that leaves its boot stage with the line; nothing further is run */
+    TC.loader_resets = 0;
+    CMD(8000003, "c5_reset_bootloader");
+    CHECK(TC.loader_resets == 1 && !T.restart && T.k->restarting && !T.k->shutdown);
+    ksim_restart(T.k, 0);
+    T.seq = 0;
+    CHECK(!T.k->restarting && !T.k->configured && !ks_c5_chip(T.k)->c5->watching);
+    /* ... while shut down too, as "reset" is; a board without a boot stage resets plainly */
+    CMD(10, "emergency_stop");
+    CMD(11, "c5_reset_bootloader");
+    CHECK(TC.loader_resets == 2 && T.k->shutdown);
+    TC.no_loader = true;
+    tc_new("", "n32g430f8s7");
+    TC.no_loader = false;
+    CMD(10, "c5_reset_bootloader");
+    CHECK(TC.loader_resets == 2 && T.restart && T.k->restarting);
 }
 
 static void test_c5_mainboard(void)

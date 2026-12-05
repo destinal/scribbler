@@ -73,6 +73,8 @@ typedef struct KsHw {
     int (*canbus_id)(void *o, uint8_t uuid[6]);                /* a chip on CAN: its canbus_uuid, and its node id (-1: none); NULL: not on CAN */
     /* an I2C transfer to `address` on the bus of these pins: `out` written, then `inlen` bytes read; false: not acknowledged (klipper_sim_ldc1612.c.inc) */
     bool (*i2c)(void *o, int sda_pin, int scl_pin, int address, const uint8_t *out, int outlen, uint8_t *in, int inlen);
+    /* the chip resets itself into its boot loader, which then has the line (a family's command); NULL: no such loader, a plain reset */
+    void (*restart_loader)(void *o);
 } KsHw;
 
 typedef struct KsTimer KsTimer;
@@ -156,6 +158,7 @@ typedef struct KsFamily {
     void (*shutdown)(KSim *k);          /* the chip shuts down (after every oid's stop) */
     int (*pin)(KSim *k, int pin);       /* an end switch's pin that is the firmware's own, not the board's: its level; -1: not one */
     void (*homing)(KSim *k, bool on);   /* an end switch starts or stops homing */
+    void (*free)(KSim *k);              /* the chip is no more: what the family's state owns beyond itself is freed */
     int index;                          /* its place in the list (ks_register()) */
 } KsFamily;
 
@@ -2142,6 +2145,34 @@ static KSim *ksim_new_with(const KsHw *hw, const char *chip, const char *json, s
         }
     }
     return k;
+}
+
+/*
+ * The chip is no more (another dictionary takes its place: a new program was flashed).  Its
+ * oids, its timers, what it read out of the dictionary and every family's state are freed; the
+ * caller's own - identify's data and the stubs file - are the caller's to free, after this.
+ */
+static void ksim_free(KSim *k)
+{
+    int f, i;
+
+    if (!k) {
+        return;
+    }
+    ks_clear(k);
+    for (f = 0; f < KS_NFAMILIES; f++) {
+        if (ks_families[f]->free) {
+            ks_families[f]->free(k);
+        }
+        free(k->state[f]);
+    }
+    for (i = 0; i < k->nstr; i++) {
+        free(k->str[i].text);
+    }
+    free(k->str);
+    free(k->heap);
+    free(k->rsp);
+    free(k);
 }
 
 #if defined(KLIPPER_SIM_TEST) || defined(KLIPPER_SIM_REPLAY) || defined(KLIPPER_SIM_INSPECT)

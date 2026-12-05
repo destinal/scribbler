@@ -215,6 +215,7 @@ static void t_new_with(bool stock, const char *stubs)
     char *d = t_dictionary(stock), *more;
     int added;
 
+    ksim_free(T.k);                     /* (the chip of the test before: everything of it is freed) */
     memset(&T, 0, sizeof(T));
     memset(T.pin, -1, sizeof(T.pin));
     free(s);
@@ -1146,6 +1147,7 @@ int main(void)
     test_prtouch3();
     test_c5();
     test_ldc1612();
+    ksim_free(T.k);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;
 }

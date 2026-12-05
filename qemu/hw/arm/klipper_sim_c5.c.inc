@@ -66,6 +66,8 @@
  *   lock motor current (A4988_REF).
  * debug_read order addr   the chip's memory (KsHw.peek): the mainboard reads its temperature
  *   sensor's calibration words so.
+ * c5_reset_bootloader   an N32 board resets into FlashForge's boot stage (KsHw.restart_loader), which
+ *   keeps the line: the printer's flasher can upload a new program to it.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -596,6 +598,29 @@ static void ks_c5_shutdown(KSim *k)
     }
 }
 
+static void ks_c5_free(KSim *k)
+{
+    free(ks_c5_chip(k)->c5);
+}
+
+/*
+ * c5_reset_bootloader (Kalico's Creator 5 builds, the three N32 boards): the chip resets as at
+ * "reset", but so that FlashForge's boot stage keeps the line afterwards, as after power-on -
+ * the eBoard and heaterBoard by leaving 0 where "reset" leaves 0x1234 for the stage, the
+ * levelBoard by a plain reset (its stage stays after every one) [Kalico's c5_n32g45x_reset.c,
+ * n32g430_reset.c].  The printer's flasher (FlashForge's IAPCommand) can then give the board a
+ * new program without a power cycle.  Taken while shut down too, as "reset" is.
+ */
+static void ks_c5_reset_bootloader(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    k->restarting = true;
+    if (k->hw.restart_loader) {
+        k->hw.restart_loader(k->hw.opaque);
+    } else if (k->hw.restart) {
+        k->hw.restart(k->hw.opaque);
+    }
+}
+
 /* ---- the detectors' commands ---- */
 
 static void ks_c5_set_threshold(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -965,8 +990,9 @@ static const KsCmd ks_c5_cmds[] = {
     { "mclib_query_status oid=%c", ks_mclib_status },
     { "mclib_query_slip_event oid=%c index=%c", ks_mclib_slip_event },
     { "mclib_query_timing oid=%c", ks_mclib_timing },
+    { "c5_reset_bootloader", ks_c5_reset_bootloader, KS_IN_SHUTDOWN },
     { NULL }
 };
 
 KSIM_REGISTER(c5, ks_c5_cmds, ks_c5_rsps, ks_c5_init, .state_size = sizeof(KsC5Chip), .dict = ks_c5_constant,
-              .start = ks_c5_start, .shutdown = ks_c5_shutdown, .pin = ks_c5_pin, .homing = ks_c5_endstop_home);
+              .start = ks_c5_start, .shutdown = ks_c5_shutdown, .pin = ks_c5_pin, .homing = ks_c5_endstop_home, .free = ks_c5_free);
