@@ -13316,3 +13316,81 @@ not hardware".
   alike. Asked of the owner whether the host should read that file at each start.
 - `hw ID adopt --dry-run` was not read-only (it ran `prepare`, which settles the file system's journal, applies
   the Creator 5's start-time fixes to the storage and rewrites cfg-now and printer.json): its own commit follows.
+
+## The CR-10 SE's piezo sensor rests at half scale: Z_OFFSET_AUTO's touches in mid-air were a thermistor reading in the pressure record (2026-12-05, 2af1f12)
+
+Closes the first open point of "Bed probing across two chips" above (Z_OFFSET_AUTO wrong one
+run in two). The record was not stale, and neither the lag control nor the time stamps had a
+part in it.
+
+**PROVEN - what happened** (a tap of the emulated tool head chip's converter in a private
+build: each conversion's start and each read of the result, with the interrupt state):
+- Creality's converter driver for the GD32 (their Klipper's `src/gd32/adc.c`; in the tool head's
+  firmware noz0_005 at 0x080032b0) does not look which input a finished conversion was of:
+  "started and done" is enough for whoever asks.
+- Klipper's thermistor sampling starts the hot end's conversion in the timer handler and fetches
+  the reading 20 us later. When the probe's task asks for the pressure sensor's reading inside
+  those 20 us, it takes the thermistor's.
+- The probe's firmware keeps the last 32 readings, turns the record over (4096 less each) when
+  the last is below the first, smooths it and calls a touch when the last 3 are at or above
+  2500. With the sensor modelled as 0 at rest, one stray reading at the record's old end made
+  the record "fall": the zeros became 4096s - a touch in mid-air.
+- One run on the old model: Z_OFFSET_AUTO 1.739, then 1.326. 8 of 40 descents caught a stray
+  reading (573 591 1289 585 1287 1286 1285 1272 - the thermistor at 185 C and at 140 C), and
+  the 8 bad records began 3523 3505 2807 3511 2809 2810 2811 2824: 4096 less, in the same order.
+- "The record's ticks are seconds older than the motor's" misled: that clock is the
+  probe's own (the firmware starts and stops it), and good touches show the same difference.
+- The real chip has the same 20 us (a conversion takes about 1 us there, at once here), so the
+  chip's emulation was not what was wrong.
+
+**INFERRED - the fix** (`printer_boards.c`: `piezo_reading()`, `PIEZO_REST`): the sensor's
+amplifier rests at half scale, 2048 of 4095, and rises with the force as before (20000 for a
+millimetre). 2048 is the one resting level the firmware's turning over leaves where it was;
+there a lone stray reading of any size, or a count of noise, does nothing. The earlier 0 came
+from "one count of noise was taken for a touch" (2026-11-29) - the same turning over. No real
+printer's readings were at hand: **a real CR-10 SE's raw reading of the tool head's PB1 at rest
+would settle it** (READ_PRES, or the [PRES_CH0] lines of its klippy.log). `SCRIBBLER_PIEZO_REST=0`
+gives the earlier model for comparing. The description's note says "half scale (2048) at rest"
+(cfg.rs, the netlist bridge, tools/printer-desc.py); a printer's description is made anew at
+each start, so nothing stored is compared with the old words.
+
+**SEEN** (a CR-10 SE from the golden printer cr10se-stock, emulated chips, default settings,
+fast heating on, flat bed; private build of the fix with the tap; host load 9-29):
+
+| | old model (rest 0) | half scale |
+|---|---|---|
+| Z_OFFSET_AUTO | 1.739, 1.326 | 1.704, 1.703, 1.709, 1.709 |
+| nozzle touches taken above the bed | 8 of 40 | 0 of 80 |
+| stray thermistor readings in the run | 8 | 25, none taken for a touch |
+| stock 7 x 7 mesh | sd 0.0059-0.0081, range 0.022-0.034 (the runs above) | sd 0.0041, range 0.019, 619 s at load 28 |
+| communication timeouts | - | 0 (G28 135 s, G28 Z 82 s) |
+
+The offset is about 0.03 lower than the old model's good runs (1.72-1.75). Creality's host
+code computes: offset before + the CR-Touch's reading - the nozzle touch - 0.07; the touch is
+now found at the first rising reading, where the old record put it one or two readings into
+the bed. The simulated CR-Touch's true gap is about 1.78; after the calibration `G1 Z1` over
+the bed's middle stands at a true 1.074. Z_OFFSET_AUTO's result is kept across a restart (the
+second run started from the first one's 1.326).
+
+**Not worse elsewhere** (the same build, emulated chips, fast heating on; their gauges are
+HX711s, which the change does not touch): Ender-3 V3 KE from ke-stock: G28 33 s, stock 5 x 5
+mesh 84 s (its CR-Touch: all points 0.000, as before); K1C from k1c-stock: G28 53 s, stock
+5 x 5 mesh sd 0.0078, range 0.029, 230 s (above: 0.0109, 0.0114; 218, 232 s).
+
+**Tests that need no printer**, on 2af1f12's tree: PRINTER_BOARDS_TEST 145 checks (three new:
+the firmware's rule on a descent with a thermistor reading or a count of noise in the record -
+the old model touches in mid-air in 3 of 4, half scale in none), KLIPPER_SIM_TEST 433 checks.
+
+**The two other open points of that section, as they stand:**
+- **CR-10 SE, G28 at default settings** ("Communication timeout during homing z"): left. Not
+  seen in this job's runs (2 homings after a start and 1 `G28 Z`, 82-173 s, load 10-27, beside those inside six Z_OFFSET_AUTO; none failed), so
+  nothing new is known; the leads are those of "Simulated chips, second job, resumed" above
+  (the CR-Touch reading "triggered" when the homing starts on the emulated tool head).
+- **"No touch" probes on the K1 Max (CFS-C)**: left; not the same fault (its gauges are HX711s
+  on pins, no converter is shared). One lead, from the older probe's firmware only
+  (prtouch_v2's `check_pres_tri`): the list of gauges that felt the touch is cleared and built
+  anew at every test, so a test that runs once more after the touch, and no longer holds, would
+  leave it empty. Whether prtouch_v3's firmware does the same is not known.
+
+Notes, scripts, the tap and raw runs: `~/scribbler-work/src/press-work/` (NOTES.md, bin/, runs/;
+`t/gd32f303.trace.c` is the chip emulator with the tap, `bin/press-adc.py` reads its log).
