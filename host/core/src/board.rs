@@ -28,6 +28,8 @@
 //!   SPARKX i7's T113-S4 has 256 in its package).
 //! - "rotate": how far the screen is turned when the printer's settings do not say (null:
 //!   the machine's own default); "tb_size": MiB of translation cache (null: the emulator's).
+//!   "mounts": names for other turns the board's screen is known to be mounted at, by the turn
+//!   ("0": the Nebula Pad in a landscape holder, as SimpleAF's GrumpyScreen wants it).
 //! - "image": how a firmware becomes an eMMC image, "creality-ingenic" (nocry's way) or
 //!   "creality-allwinner" (`allwinner`), or the contents of a SPI-NAND flash chip,
 //!   "creality-allwinner-nand" (`nand`: the image is then given to the emulator as the flash
@@ -231,6 +233,27 @@ impl Board {
 
     pub fn rotate(&self) -> Option<i64> {
         self.v["rotate"].as_i64()
+    }
+
+    /// How the screen is mounted, for the setting "rotate"; `None` where the emulated machine
+    /// cannot turn its picture (the SV08's, the U1's). "as_built": the turn when the settings do
+    /// not say (the board's "rotate", else the emulator's own default for the machine); "panel":
+    /// the panel's own width and height, before the turn; "names": words for the turns a printer
+    /// of this board is known to be mounted at besides ("mounts": the Nebula Pad's landscape holder).
+    pub fn screen_mount(&self) -> Option<Value> {
+        // (the emulator's own defaults and panels: x2000.c's machine classes, x2600.c, t113.c's instance inits)
+        let (own, panel) = match self.machine() {
+            "nebula" => (0, [480, 272]),
+            "k1" => (270, [480, 800]),
+            "creator5" => (90, [480, 800]),
+            "creality-hi" => (270, [240, 320]),
+            "creality-t113" => (0, [480, 800]),
+            _ => return None,
+        };
+        // (a panel the machine is told the size of: "screen=480x640")
+        let told = self.machine_options().split(',').find_map(|o| o.strip_prefix("screen=")?.split_once('x'))
+            .and_then(|(w, h)| Some([w.parse::<u32>().ok()?, h.parse::<u32>().ok()?]));
+        Some(serde_json::json!({"as_built": self.rotate().unwrap_or(own), "panel": told.unwrap_or(panel), "names": self.v["mounts"]}))
     }
 
     pub fn tb_size(&self) -> Option<u64> {
@@ -511,5 +534,26 @@ pub fn data_file(name: &str) -> Option<&'static str> {
         "rs485-k2-belts.txt" => Some(include_str!("rs485-k2-belts.txt")),
         "rs485-k2-extruder.txt" => Some(include_str!("rs485-k2-extruder.txt")),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_mounts() {
+        let at = |pad: &str, variant: Option<&str>| Board::of(pad, variant).unwrap().screen_mount();
+        // the Nebula Pad: portrait as built (its 480 x 272 panel a quarter turn), a landscape holder known
+        let n = at("nebula", None).unwrap();
+        assert_eq!((n["as_built"].as_i64(), n["panel"].clone(), n["names"]["0"].as_str()), (Some(90), serde_json::json!([480, 272]), Some("Landscape holder")));
+        // a board that leaves it to the machine: the emulator's own default
+        assert_eq!(at("k1", None).unwrap()["as_built"], 270);
+        assert_eq!(at("t113", Some("hi")).unwrap()["panel"], serde_json::json!([240, 320]));
+        assert_eq!(at("t113", Some("v4")).unwrap()["as_built"], 90);
+        assert_eq!(at("t113", Some("i7")).unwrap()["panel"], serde_json::json!([480, 640]));
+        assert_eq!(at("creator5", None).unwrap()["as_built"], 90);
+        // machines that cannot turn their picture
+        assert!(at("h616", None).is_none() && at("rk3562", None).is_none());
     }
 }

@@ -1,7 +1,7 @@
 // The manager's Settings page: everything that is set for one printer, in one place. Groups:
 // "Faster, less faithful" (the tweaks of our own code and Klipper's: fast heating ...),
 // "Changes to the printer's own disk" (the few things written there, each named), "Network",
-// "This printer" (its name, how far it may slow down, its sounds). Each setting is one line and
+// "This printer" (its name, how its screen is mounted, how far it may slow down, its sounds). Each setting is one line and
 // a switch; the long explanation is behind "More". At the top: how many things differ from the
 // real printer. A change is kept at once (there is no Save) and takes effect at the printer's
 // next start, unless its line says otherwise.
@@ -60,6 +60,60 @@ protected:
 private:
     bool warn = false;
 };
+
+// How the printer's screen is mounted (the setting "rotate"; the status's "screen_mount": the turn
+// as built, the panel's own size, names of known other mounts, while it runs the turn now). The
+// window shows the picture turned so far clockwise, and the touch follows; the firmware is not
+// told. A mount other than as built is a real thing (the Nebula Pad in a landscape holder, for
+// SimpleAF's GrumpyScreen), so it is shown, not counted among what differs from the real printer.
+// Used by the Settings page and the printer window's View > Screen mounted.
+namespace mount {
+struct Choice {
+    int turn;
+    QString label;
+    bool asBuilt;
+};
+inline bool has(const QJsonObject &s) { return s["screen_mount"].isObject(); }
+inline int asBuilt(const QJsonObject &s) { return s["screen_mount"].toObject()["as_built"].toInt(); }
+// as set, or as built where it is not
+inline int chosen(const QJsonObject &s)
+{
+    const QJsonValue r = s["settings"].toObject()["rotate"];
+    return r.isDouble() ? r.toInt() : asBuilt(s);
+}
+// the turn the running emulator shows now (-1: not running, or not known)
+inline int now(const QJsonObject &s)
+{
+    const QJsonValue n = s["screen_mount"].toObject()["now"];
+    return s["running"].toBool() && n.isDouble() ? n.toInt() : -1;
+}
+inline QString shape(const QJsonObject &s, int turn)
+{
+    const QJsonArray p = s["screen_mount"].toObject()["panel"].toArray();
+    const bool wide = (p.at(0).toInt() > p.at(1).toInt()) != ((turn / 90) % 2 == 1);
+    return wide ? QObject::tr("landscape") : QObject::tr("portrait");
+}
+inline QString name(const QJsonObject &s, int turn) { return s["screen_mount"].toObject()["names"].toObject()[QString::number(turn)].toString(); }
+inline QString label(const QJsonObject &s, int turn)
+{
+    if (turn == asBuilt(s))
+        return QObject::tr("As built (%1, %2°)").arg(shape(s, turn)).arg(turn);
+    if (!name(s, turn).isEmpty())
+        return QObject::tr("%1 (%2, %3°)").arg(name(s, turn), shape(s, turn)).arg(turn);
+    return QObject::tr("%1° (%2)").arg(turn).arg(shape(s, turn));
+}
+// as built first, then the other turns
+inline QList<Choice> choices(const QJsonObject &s)
+{
+    QList<Choice> c{{asBuilt(s), label(s, asBuilt(s)), true}};
+    for (int t : {0, 90, 180, 270})
+        if (t != asBuilt(s))
+            c.append({t, label(s, t), false});
+    return c;
+}
+// the setting for a turn: none for as built
+inline QJsonObject setting(const QJsonObject &s, int turn) { return QJsonObject{{"rotate", turn == asBuilt(s) ? QJsonValue() : QJsonValue(turn)}}; }
+}
 
 class SettingsPage : public QScrollArea
 {
@@ -149,6 +203,18 @@ public:
             rebuild();
         } else if (what == "set") {
             setTweak(arg.section(' ', 0, 0), arg.section(' ', 1).toUtf8());
+        } else if (what == "show" && items.contains(arg)) {        // "show KEY": scrolled to that setting's row
+            ensureWidgetVisible(items[arg].box, 0, 40);
+        } else if (what == "mount" && items.contains("screen")) {      // "mount TURN": chosen in "Screen mounted", as by hand
+            QComboBox *c = items["screen"].choice;
+            c->setCurrentIndex(qMax(0, c->findData(arg.toInt())));
+            emit c->activated(c->currentIndex());
+        } else if (what == "mountlist" && items.contains("screen")) {  // "mountlist FILE.png": its list, open, as a picture
+            QComboBox *c = items["screen"].choice;
+            c->showPopup();
+            QApplication::processEvents();
+            c->view()->window()->grab().save(arg);
+            c->hidePopup();
         }
     }
 
@@ -268,7 +334,10 @@ private:
         QStringList net, own;
         if (!status.isEmpty()) {
             net << QStringLiteral("network");
-            own << QStringLiteral("name") << QStringLiteral("lag");
+            own << QStringLiteral("name");
+            if (mount::has(status))
+                own << QStringLiteral("screen");
+            own << QStringLiteral("lag");
             bool fixed = false;
             for (const char *k : {"slow", "busy_slow", "probe_slow"})
                 fixed = fixed || status["settings"].toObject()[k].toDouble() > 0;
@@ -431,6 +500,15 @@ private:
                     setSettings(QJsonObject{{"name", to}}, tr("Name"));
             });
             h->addWidget(it.edit);
+        } else if (key == "screen") {
+            it.choice = new QComboBox;
+            it.choice->setAccessibleName(tr("Screen mounted"));
+            QComboBox *c = it.choice;
+            connect(c, &QComboBox::activated, this, [this, c] {
+                if (c->currentData().toInt() != mount::chosen(status))
+                    setSettings(mount::setting(status, c->currentData().toInt()), tr("Screen mounted"));
+            });
+            h->addWidget(it.choice);
         } else if (key == "lag") {
             it.real = new QDoubleSpinBox;
             it.real->setRange(0, 50);
@@ -579,6 +657,31 @@ private:
                 line = tr("Shown in the list and on its window.");
                 if (!it.edit->hasFocus())
                     it.edit->setText(status["name"].toString());
+            } else if (it.key == "screen") {
+                const int turn = mount::chosen(status), built = mount::asBuilt(status), shown = mount::now(status);
+                if (!it.choice->view()->isVisible()) {
+                    QSignalBlocker b(it.choice);
+                    it.choice->clear();
+                    for (const mount::Choice &c : mount::choices(status))
+                        it.choice->addItem(c.label, c.turn);
+                    it.choice->setCurrentIndex(qMax(0, it.choice->findData(turn)));
+                }
+                name = tr("Screen mounted");
+                const QString known = mount::name(status, turn);
+                line = turn == built ? tr("As built: %1, as the printer comes.").arg(mount::shape(status, turn))
+                     : known.isEmpty() ? tr("Turned to %1°, %2: not as built, as a remounted screen is.").arg(turn).arg(mount::shape(status, turn))
+                                       : tr("%1: %2°, %3. Not as built, as a remounted screen is.").arg(known).arg(turn).arg(mount::shape(status, turn));
+                detail = tr("How the printer's screen is mounted: the window shows its picture turned so far clockwise, and the touch follows the turn. "
+                            "The firmware is not told: it draws as it always does, so its own screens stand sideways on a turn it was not made for "
+                            "(Creality's on the Nebula Pad at 0°; SimpleAF's GrumpyScreen draws for the landscape holder SimpleAF's guide has the pad put in). "
+                            "A real screen can be mounted so, so this is not counted as a difference from the real printer. "
+                            "A running printer's window turns at once. Command line: scribbler set %1 rotate=0|90|180|270 (null: as built, %2°).").arg(id).arg(built);
+                if (shown >= 0 && shown != turn) {
+                    tag = tr("from the next start");
+                    amber = true;
+                } else if (shown >= 0) {
+                    tag = tr("at once");
+                }
             } else if (it.key == "lag") {
                 name = tr("Slow-down limit");
                 line = tr("How many times slower than real time it may run when this computer is busy.");

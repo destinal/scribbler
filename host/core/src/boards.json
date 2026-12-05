@@ -2,7 +2,7 @@
  "nebula": {
   "name": "Nebula Pad", "soc": "Ingenic X2000E", "family": "ingenic-x2000",
   "emulator": "qemu-system-mipsel", "machine": "nebula",
-  "uarts": 10, "console": 4, "rotate": 90, "tb_size": 1024,
+  "uarts": 10, "console": 4, "rotate": 90, "tb_size": 1024, "mounts": {"0": "Landscape holder"},
   "image": "creality-ingenic",
   "data": {"partition": "userdata", "overlay": "rootfs_data"},
   "networks": {"wifi": {"nic": "user"}, "ethernet": {"nic": "user", "option": "ethernet=on"}},

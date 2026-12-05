@@ -113,7 +113,9 @@ const USAGE: &str = "usage: scribbler <command>
                                      its printer.cfg lines: hw ID export-config - the printer's configuration is not written)
   set ID key=value ...               settings: name, network (none|wifi|ethernet|both; both: Ethernet and Wi-Fi at once, on
                                      the K1 Max - two networks of the emulator's, 10.0.2.0/24 and 10.0.3.0/24; the
-                                     printer's ports here follow the one in use, status's net_via), rotate, lag_slow (time slows by itself up to
+                                     printer's ports here follow the one in use, status's net_via), rotate (how the screen
+                                     is mounted: 0|90|180|270 degrees clockwise, null: as built - the Nebula Pad's 0 is a
+                                     landscape holder; a running printer's window turns at once), lag_slow (time slows by itself up to
                                      this many times, 20; 1: never), slow, busy_slow, probe_slow (floors for a slow computer: throughout,
                                      while an accelerometer measures, while probing on another chip; none unless set),
                                      wifi (the Wi-Fi chip, on boards with a choice: aic8800dc|rtl8189fs|none)

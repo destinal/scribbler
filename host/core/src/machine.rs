@@ -906,6 +906,15 @@ impl Machine {
                            "adb_paths": crate::adb::paths(self), "dir": self.dir.display().to_string(),
                            "board": self.board().map(|b| b.summary()).unwrap_or(Value::Null),
                            "disk_bytes": disk_usage(&self.image())});
+        // how the screen is mounted (the setting "rotate"): as built, the panel, known mounts; while it runs, the turn now
+        if let Some(mut mount) = self.board().ok().and_then(|b| b.screen_mount()) {
+            if running {
+                mount["now"] = self.endpoints().find("pad-qmp")
+                    .and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "rotate"})).ok())
+                    .unwrap_or(Value::Null);
+            }
+            s["screen_mount"] = mount;
+        }
         // the controller chips, each simulated or emulated (`simchips`)
         s["chips"] = crate::simchips::status(self);
         // a printer that runs from its hardware file (`hw::netlist`): the template, the boards, the parts, the lock
@@ -1178,6 +1187,32 @@ impl Machine {
             if k == "name" {
                 if let Some(n) = v.as_str().map(str::trim).filter(|n| !n.is_empty()) {
                     self.meta["name"] = json!(n.chars().take(60).collect::<String>());
+                }
+            } else if k == "rotate" {
+                // how the screen is mounted: the picture, and the touch on it, turned so far clockwise
+                // (null: as built); a running printer's window turns at once (the emulator's "rotate")
+                let Some(mount) = self.board().ok().and_then(|b| b.screen_mount()) else {
+                    bail!("rotate: this printer's screen cannot be turned in the emulator");
+                };
+                let turn = if v.is_null() {
+                    None
+                } else {
+                    let t = v.as_i64().or_else(|| v.as_str()?.trim().trim_end_matches('°').parse().ok()).filter(|t| [0, 90, 180, 270].contains(t));
+                    Some(t.ok_or_else(|| anyhow!("rotate: 0, 90, 180 or 270 (degrees clockwise; null: as built, {})", mount["as_built"]))?)
+                };
+                match turn {
+                    Some(t) => self.meta["settings"][k] = json!(t),
+                    None => {
+                        self.meta["settings"].as_object_mut().unwrap().remove(k);
+                    }
+                }
+                if self.running() {
+                    let now = turn.unwrap_or(mount["as_built"].as_i64().unwrap_or(0));
+                    if let Some(pad) = self.endpoints().find("pad-qmp") {
+                        if let Err(e) = ask(&pad, "qom-set", json!({"path": "/machine", "property": "rotate", "value": now})) {
+                            eprintln!("rotate: from the next start ({e})");
+                        }
+                    }
                 }
             } else if k == "lint" {
                 // the config check of a printer on its hardware file (`hw::netlist::lint`): report only, or refuse a start on problems

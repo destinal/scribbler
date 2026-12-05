@@ -254,6 +254,11 @@ public:
             setWindowFlag(Qt::WindowStaysOnTopHint, on);
             show();
         });
+        // how the printer's screen is mounted (settings.h's mount): a tick at the turn chosen (showMount)
+        mountMenu = view->addMenu(tr("Screen &mounted"));
+        mountMenu->setToolTipsVisible(true);
+        mountMenu->menuAction()->setVisible(false);     // (until the status says its screen can be turned)
+        mountTurns = new QActionGroup(this);
         view->addSeparator();
 
         hands = menuBar()->addMenu(tr("At the &printer"));
@@ -1258,7 +1263,8 @@ public:
     }
     // For the selftest: "sound" click|volume N|say (the speaker button); on the terminal in front: "type" TEXT (with \r for Enter, \e Escape, \cX Ctrl+X),
     // "size" (tell the far end the window's size), "scroll" LINES, "page" NAME, "grab" FILE.png; "attach" /
-    // "detach" (the Console's or Shell's buttons), "closewindow" / "showwindow" (the window closed and opened again).
+    // "detach" (the Console's or Shell's buttons), "closewindow" / "showwindow" (the window closed and opened again);
+    // "mount TURN" (View > Screen mounted), "mountmenu FILE.png" (that menu's picture).
     void play(const QString &what, QString arg)
     {
         // (the page last come to the front, and its terminal if it has one)
@@ -1301,6 +1307,15 @@ public:
             keepLayout();
         } else if (what == "zoom") {        // "zoom 0|1|1.5 ..." (the screen's scale)
             setZoom(arg.toDouble());
+        } else if (what == "mount") {       // "mount TURN": View > Screen mounted, that turn
+            for (QAction *a : mountTurns->actions())
+                if (a->data().toInt() == arg.toInt())
+                    a->trigger();
+        } else if (what == "mountmenu") {   // "mountmenu FILE.png": that menu, open, as a picture
+            mountMenu->popup(mapToGlobal(QPoint(40, 40)));
+            QApplication::processEvents();
+            mountMenu->grab().save(arg);
+            mountMenu->hide();
         } else if (what == "bedshape") {    // "bedshape WORDS" (as the Bed panel sends them)
             control(arg, true);
         } else if (what == "sizes") {       // the least each view asks for, on the standard output (what keeps a window from being made smaller)
@@ -1812,6 +1827,52 @@ private:
         }
     }
 
+    // View > Screen mounted: the turns, as built first, a tick at the one chosen
+    void showMount(const QJsonObject &s)
+    {
+        mountMenu->menuAction()->setVisible(mount::has(s));
+        if (!mount::has(s))
+            return;
+        mountStatus = s;
+        QStringList labels;
+        for (const mount::Choice &c : mount::choices(s))
+            labels << c.label;
+        if (labels != mountLabels) {
+            mountMenu->clear();         // (its actions go, and with them out of the group)
+            for (const mount::Choice &c : mount::choices(s)) {
+                QAction *a = mountMenu->addAction(c.label);
+                a->setCheckable(true);
+                a->setData(c.turn);
+                if (!mount::name(s, c.turn).isEmpty())
+                    a->setToolTip(tr("A real mount of this printer's screen: not counted as a difference from the real printer"));
+                mountTurns->addAction(a);
+                const int turn = c.turn;
+                connect(a, &QAction::triggered, this, [this, turn] { setMount(turn); });
+            }
+            mountLabels = labels;
+        }
+        const int turn = mount::chosen(s);
+        for (QAction *a : mountTurns->actions())
+            a->setChecked(a->data().toInt() == turn);
+    }
+    // ... one chosen: kept, and a running printer's window turns at once (the emulator's "rotate")
+    void setMount(int turn)
+    {
+        if (turn == mount::chosen(mountStatus))
+            return;
+        const QByteArray i = id.toUtf8(), v = QJsonDocument(mount::setting(mountStatus, turn)).toJson(QJsonDocument::Compact);
+        const QString label = mount::label(mountStatus, turn);
+        const bool live = running;
+        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, label, live](const QJsonObject &r) {
+            complain(this, r);
+            if (r["ok"].toBool())
+                statusBar()->showMessage(live ? tr("Screen mounted: %1, turned now").arg(label) : tr("Screen mounted: %1, from the next start").arg(label), 8000);
+            poll();
+            if (changed)
+                changed();
+        });
+    }
+
     void display(const QJsonObject &s)
     {
         title = s["name"].toString();
@@ -1850,6 +1911,7 @@ private:
         offAct->setEnabled(running);
         screen->setInteractive(running && !paused);
         showKnob(s);
+        showMount(s);
         screen->setNote(s["screen_note"].toString());   // (a screen not emulated yet says so)
         const QJsonArray b = s["bed"].toArray();
         if (!sized && b.size() == 3) {
@@ -2185,6 +2247,10 @@ private:
     MachineView *plan;
     Machine3D *solid;
     QMenu *hands, *network, *job;
+    QMenu *mountMenu;                   // View > Screen mounted (showMount)
+    QActionGroup *mountTurns;
+    QStringList mountLabels;
+    QJsonObject mountStatus;            // the status it was made from
     QAction *jobNote;
     shell::OneLine *jobLabel;           // the job's line, at the left of the status line
     QLabel *tweakLabel;
@@ -4545,7 +4611,7 @@ int main(int argc, char **argv)
                 m.playFromSnapshot(arg);
             else if (what == "sort")            // "sort name|used"
                 m.playSort(arg);
-            else if (what == "settings")    // "settings more KEY", "settings advanced", "settings set TWEAK VALUE" (settings.h)
+            else if (what == "settings")    // "settings more KEY", "settings advanced", "settings set TWEAK VALUE", "settings show KEY", "settings mount TURN", "settings mountlist FILE.png" (settings.h)
                 m.playSettings(arg.section(' ', 0, 0), arg.section(' ', 1));
             else if (what == "hw")          // "hw select KEY", "hw click BUTTON", "hw field KEY VALUE", "hw more KEY", "hw reload" (hardware.h)
                 m.playHardware(arg.section(' ', 0, 0), arg.section(' ', 1));
