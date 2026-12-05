@@ -1289,6 +1289,24 @@ void gd32h737_reset(GD32State *s)
         if (h->rom) {
             info_report("gd32h737: BOOT0 is high at the reset: the ROM loader has the serial line");
         }
+        /*
+         * The lines are read twice for one reset - by the look that asked for it (where the processor's vectors
+         * were pointed) and here (who has the serial line) - and the board may have moved them in between: a chip
+         * found held or in its ROM loader whose processor took the firmware's vectors would run the firmware
+         * under the loader, and the other way round a chip would sit in the waiting loop with nobody at the line.
+         * (On the chip alone: BOOT0 raised within the millisecond between the look and the reset - the program's
+         * "starting" and then the loader's 79, 7 of 200 pulses.  A printer at a busy host showed the same, Klipper's
+         * frames among the loader's answers; whether its lines moved like that is not known.)  What was read here
+         * stands: the processor is started again from where that says.
+         */
+        if ((h->held || h->rom) != (s->armv7m.cpu->env.v7m.vecbase[M_REG_NS] == SYSMEM_BASE)) {
+            ARMCPU *cpu = s->armv7m.cpu;
+
+            cpu->init_svtor = cpu->init_nsvtor = h->held || h->rom ? SYSMEM_BASE : FLASH_BASE;
+            info_report("gd32h737: the reset and BOOT0 lines moved while the chip was being reset: started again %s",
+                        h->held ? "held in reset" : h->rom ? "in the ROM loader" : "from the flash");
+            async_safe_run_on_cpu(CPU(cpu), h7_rom_go_now, RUN_ON_CPU_HOST_PTR(h));
+        }
     }
 
     memset(h->rcu, 0, sizeof(h->rcu));

@@ -1254,6 +1254,9 @@ static void usart_tx_flush(GD32State *s)
     if (s->ctl_off) {
         s->us_tx_len = 0;           /* a chip without power says nothing */
     }
+    if (s->h7 && gd32h737_rom_open(s)) {
+        s->us_tx_len = 0;           /* nor does the program of one held in reset or in its ROM loader (which speaks for itself) */
+    }
     while (s->us_tx_len) {
         int n = qemu_chr_fe_write(&s->chr, s->us_tx, s->us_tx_len);
 
@@ -1285,6 +1288,9 @@ static void usart_send(GD32State *s, uint8_t ch)
 {
     if (s->boot || s->us_cut || s->ctl_off) {     /* (ctl_off: the chip is without power) */
         return;                     /* the boot loader has the line; or the cable is out */
+    }
+    if (s->h7 && gd32h737_rom_open(s)) {
+        return;                     /* held in reset, or its ROM loader has the line: a real chip's program does not run then */
     }
     if (s->us_ctl[0] & (1 << 3)) {
         /* sent at once as far as the chip is concerned: the register is free again */
