@@ -12671,3 +12671,43 @@ printer has homed, meshed and printed all-simulated: left to be decided with the
 view, and after a run on the installed emulators once they have these commits. The committed tree
 was built and a K2 on it reached ready and homed (G28 55 s). One Hi probe in the first run read -0.231 mm while the machine's time stalled (0.69 s of
 chip time in 5.3 s, about 03:33:20 local); Creality's code probed the point again.
+
+## Simulated chips for the Hi, K2 and K2 Pro: what Creality publishes, checked (2026-12-05)
+
+Commits 69ee9f6 and a06268d. **A correction to the section above and to commit 1f523e6's
+message**, which say of z_align, ioRemap, prtouch_apax and the pass-through "nothing of it is
+published as source" (the message cannot be changed; this line stands for it): that was written
+without looking. Looked at now - `github.com/CrealityOfficial/K2_Series_Klipper` (at bc0a520,
+2025-10-22) and `Hi_Klipper` (at 646b6aa, 2025-11-07):
+
+| What | Published how | Where |
+|---|---|---|
+| the pass-through (`config_transparent`, `transparent_send`) | **source** | K2: `src/gd32/usart_transparent.c`; the tool head's build (230400 baud) `src/configs/F008_noz0_130_G30_defconfig` |
+| the accelerometer (`config_lis2dw`, `query_lis2dw`) | **source** (Klipper's own file of 2023) | both: `src/sensor_lis2dw.c` |
+| Klipper's side of z_align and ioRemap | **source** | both: `klippy/extras/z_align.py`, `io_remap.py` |
+| z_align, z_align_up, ioRemap, `query_finetuning` (the firmware) | compiled only: ARM object files with names and debug information, beside stubs that declare the commands | `src/z_align.o` (K2's form; the Hi repository's file is the same bytes), Hi: `src/z_upsafe.o`, `src/remap_io.o`, `*_cm23.o`; stubs `src/*_compile.c` |
+| prtouch_v3 with `prtouch_apax` (the firmware) | compiled only, the same way; the stub says version 71 | both: `src/prtouch_v3.o`, `src/prtouch_v3_compile.c` |
+| the closed-loop drive's protocol, prtouch_v3's host side, the RS-485 host side | compiled only (Cython modules) | `klippy/extras/motor_control_wrapper.cpython-39.so`, `prtouch_v3_wrapper...`, `serial_485_wrapper...` |
+| `query_z_align2` | in neither repository | the Hi's shipped firmware only |
+
+The file headings say this now. Nothing published was copied into the repository.
+
+**The pass-through's model against its source.** It agreed, but for one thing: the firmware keeps
+the frame's length (third byte + 3) in one byte, so a length byte of 253 to 255 makes a frame of
+0 to 2 bytes, where the model answered "too long". Now as the firmware has it. Left different, and
+said in the heading: the firmware looks at its port every five bit times (21.7 us), counts the
+timeout from when the last byte is handed to the port, and counts a timeout above 2500 ms in
+whole seconds first.
+
+**`query_finetuning`** (the K2's; Creality's `GET_MAX_Z`) has a model in
+`klipper_sim_zalign.c.inc`, read in the K2's shipped firmware and in the published `z_align.o`
+(they do the same). Stand-alone test only: no printer here has run it.
+
+**`query_z_align2`** stays without a model: its handler in the Hi's shipped firmware sets the
+direction pins and then toggles the step pins in a loop it never leaves; Creality's Klipper does
+not send it.
+
+**Not done:** the published object files of z_align, z_upsafe, remap_io and prtouch_v3 were not
+compared function by function with the models made from the shipped firmware (only
+`query_finetuning` was). The shipped K2 firmware (1.1.0.48) is a different build from the
+published `z_align.o`: the bytes differ, what was read of them does the same.
