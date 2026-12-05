@@ -23,7 +23,12 @@ pub fn library() -> &'static Library {
     L.get_or_init(|| {
         let mut files = IndexMap::new();
         for (path, text) in FILES {
-            let v: Value = serde_json::from_str(text).unwrap_or_else(|e| json!({"error": format!("{path}: {e}")}));
+            let mut v: Value = serde_json::from_str(text).unwrap_or_else(|e| json!({"error": format!("{path}: {e}")}));
+            // a chip family's "simulated" is the simulated chips' own word (`simchips::family_simulated`), not the
+            // file's: one list. (A test holds the files to it, so that they read true as well.)
+            if let Some(family) = path.strip_prefix("chips/").map(|f| f.trim_end_matches(".json")).filter(|_| v.get("simulated").is_some()) {
+                v["simulated"] = json!(crate::simchips::family_simulated(family));
+            }
             files.insert(path.trim_end_matches(".json").to_string(), v);
         }
         Library { files }
@@ -253,4 +258,24 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
 /// Every library file's errors.
 pub fn validate_all() -> Vec<String> {
     library().files.iter().flat_map(|(k, v)| validate(&format!("{k}.json"), v)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A chip file's "simulated" reads as the simulated chips have it (`simchips::family_simulated`): the
+    /// library takes the value from there, and the files are held to it so that nobody reads a stale word.
+    #[test]
+    fn chip_files_say_simulated_as_the_simulated_chips_do() {
+        let mut seen = 0;
+        for (path, text) in FILES.iter().filter(|(p, _)| p.starts_with("chips/")) {
+            let family = path.trim_start_matches("chips/").trim_end_matches(".json");
+            let file: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(file["simulated"], json!(crate::simchips::family_simulated(family)), "{path}: \"simulated\" is not what simchips says of a {family}");
+            assert_eq!(chip(family).unwrap()["simulated"], file["simulated"]);
+            seen += 1;
+        }
+        assert!(seen >= 10 && crate::simchips::family_simulated("at32f403a") && crate::simchips::family_simulated("at32f415") && !crate::simchips::family_simulated("gd32h737"));
+    }
 }

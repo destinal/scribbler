@@ -83,7 +83,7 @@
     "family": "at32f415",
     "model": "qemu/hw/arm/at32.c on the F303"
   },
-  "simulated": false,
+  "simulated": true,
   "klipper_mcu": [],
   "about": "The Snapmaker U1's four tool heads' chips (on USB).",
   "sources": [

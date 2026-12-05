@@ -62,7 +62,7 @@
     "family": "rp2040",
     "model": "qemu/hw/arm/rp2040.c, rp2040_usb.c: one Cortex-M0+, our own boot ROM, XIP flash, TIMER, watchdog, ADC, I2C, USBCTRL device mode; no DMA, PIO, second core"
   },
-  "simulated": false,
+  "simulated": true,
   "klipper_mcu": ["rp2040"],
   "about": "The BTT Eddy USB's chip. Klipper's clock is its 1 us TIMER run at the 12 MHz crystal (CLOCK_FREQ 12000000); ADC input 4 is the chip's own temperature sensor (Klipper's ADC_TEMPERATURE).",
   "sources": [

@@ -83,7 +83,7 @@
     "family": "at32f403a",
     "model": "qemu/hw/arm/at32.c on the F303"
   },
-  "simulated": false,
+  "simulated": true,
   "klipper_mcu": [],
   "about": "The Snapmaker U1's main chip (on a UART, and USB-CAN). Its Klipper build calls itself an STM32: models.json names it.",
   "sources": [

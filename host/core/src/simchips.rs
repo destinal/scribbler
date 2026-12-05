@@ -76,22 +76,35 @@ pub fn chip_named(desc: &Value, name: &str) -> Option<String> {
     names.iter().find(|n| *n == name).or_else(|| names.iter().find(|n| *n == short)).cloned()
 }
 
+/// The chip families the simulated chip has a model of on a serial port of the board.
+const ON_SERIAL: &[&str] = &["gd32f303", "gd32e230", "at32f403a", "n32g455", "n32g430"];
+/// ... and on USB alone (klipper_sim_usb.c.inc).
+const ON_USB: &[&str] = &["stm32f103", "at32f415", "rp2040"];
+
+/// Whether a chip family has a simulated model at all - what the parts library's chip files say as
+/// `"simulated"` (`hw::library` sets it from here, so there is one list). Whether a given chip can be
+/// simulated - its port, its firmware file - is `can_simulate`'s to say. The GD32H737 is not in it: only
+/// the Creator 5's mainboard chip has a model, the K3's has none.
+pub fn family_simulated(family: &str) -> bool {
+    ON_SERIAL.contains(&family) || ON_USB.contains(&family)
+}
+
 /// Whether the chip (an entry of the description's "mcus") can be simulated; why not.
 pub fn can_simulate(chip: &Value) -> Result<(), String> {
     let name = chip["name"].as_str().unwrap_or("?");
     let family = chip["family"].as_str().unwrap_or("");
     let serial = chip["serial"].as_str().unwrap_or("");
     // the Creator 5's four (Kalico's builds): its GD32H737 mainboard, N32G455 eBoard and heaterBoard, N32G430 levelBoard
-    let creator5 = matches!(family, "n32g455" | "n32g430") || (family == "gd32h737" && chip["board"] == "creator5");
+    let creator5 = family == "gd32h737" && chip["board"] == "creator5";
     // chips on USB alone (klipper_sim_usb.c.inc): the SV08's STM32F103s, the U1's AT32F415 heads, the BTT Eddy's RP2040
     // (as runner.rs tells a chip on USB: ttyACM<n>, udev's by-id name, or by the port it is in)
     let on_usb = serial.strip_prefix("/dev/ttyACM").is_some_and(|n| n.parse::<u32>().is_ok()) || serial.starts_with("/dev/serial/by-id/usb-")
         || (serial.starts_with("/dev/serial/by-path/") && serial.contains("-usb-"));
-    if matches!(family, "stm32f103" | "at32f415" | "rp2040") {
+    if ON_USB.contains(&family) {
         if !on_usb {
             return Err(format!("chip \"{name}\" ({family}) is not on USB: only on its USB port can it be simulated yet"));
         }
-    } else if !matches!(family, "gd32f303" | "gd32e230" | "at32f403a") && !creator5 {
+    } else if !ON_SERIAL.contains(&family) && !creator5 {
         // (the AT32F403A: the Snapmaker U1's main chip, on a UART; its USB port stays the firmware's CAN bridge)
         return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, the U1's AT32F403A, and the STM32F103, AT32F415 and RP2040 on USB"));
     } else if !serial.starts_with("/dev/ttyS") {

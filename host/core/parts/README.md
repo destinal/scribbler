@@ -34,7 +34,7 @@ json_files` rewrites it. A machine file may have `//` comments: they are read pa
 | `adc` | `{"PA0": 0, ...}`: each analogue input pin and its channel **as the simulator numbers it** (cfg.rs) | |
 | `peripherals` | `{"usart0": {"tx": ["PA9", "PB6"], "rx": [...]}, "spi0": {...}, "i2c0": ..., "can0": ..., "usbd": ...}`: each signal and the pins it can be on | |
 | `emulator` | `{"program": "qemu-system-arm", "machine": "printer-boards", "family": ..., "model": the C file}` | required |
-| `simulated` | true where the simulated chip (klipper_sim) runs this family | |
+| `simulated` | true where the simulated chip (klipper_sim) has a model of this family. Not kept by hand: `simchips::family_simulated` says it, the library takes it from there when it loads, and a test holds the files to it. Whether one chip can be simulated (its port, its firmware) is `simchips::can_simulate`'s. The GD32H737 is false: only the Creator 5's has a model | |
 | `klipper_mcu` | the firmware dictionary's MCU names that mean this family | |
 | `sources` | datasheets, the code that numbers its pins | required |
 

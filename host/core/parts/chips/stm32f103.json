@@ -83,7 +83,7 @@
     "family": "stm32f103",
     "model": "qemu/hw/arm/stm32_usbfs.c (USB FS, SPI2) on the F303"
   },
-  "simulated": false,
+  "simulated": true,
   "klipper_mcu": ["stm32f103*"],
   "about": "The SV08's two chips (on USB) and the attachable Klipper CAN tool head.",
   "sources": [
