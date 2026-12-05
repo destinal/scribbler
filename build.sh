@@ -70,6 +70,9 @@ to_patch() {
 # ... before the T113's UARTs got their receive FIFOs (serial_mm_set_rx_fifo)
 to_patch serial_mm_set_rx_fifo hw/char/serial-mm.c \
     hw/char/serial.c hw/char/serial-mm.c include/hw/char/serial.h include/hw/char/serial-mm.h
+# ... before a Cortex-M that locks up stopped until its reset instead of ending the emulator (scribbler_lockup_stops)
+to_patch scribbler_lockup_stops hw/intc/armv7m_nvic.c \
+    hw/intc/armv7m_nvic.c include/hw/intc/armv7m_nvic.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

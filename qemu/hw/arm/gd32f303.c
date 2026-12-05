@@ -34,6 +34,7 @@
 #include "hw/core/cpu.h"
 #include "system/cpu-timers.h"
 #include "gd32f303.h"
+#include "hw/intc/armv7m_nvic.h"
 #include "gd32h737.h"
 #include "n32g4xx.h"
 #include "t113_rs485.h"
@@ -2485,7 +2486,9 @@ static const MemoryRegionOps periph_ops = {
  * set it, 0 before it has; load: whether load=FILE works (flash: the flash is replaced; model:
  * a simulated chip's model is made anew; flash-file: only from its own flash file, at a reset;
  * no); loadfail=1: a simulated chip was given a program without a Klipper dictionary and goes
- * on as before.
+ * on as before; dead=lockup pc=0x...: the chip's processor locked up there - its program is
+ * broken (half-written, erased, not this chip's) - and stands still until a reset (the board's
+ * line, BOOT0 read as always, "boot", load=) or off and on.
  *
  * Written:
  *   off   the chip's supply is taken away: a reset that leaves the processor off - every pin
@@ -2550,6 +2553,14 @@ static void gd32_ctl_get(Object *obj, Visitor *v, const char *name, void *opaque
         s->sim_rx ? (s->ctl_sim_load ? "model" : "flash-file") : s->prog_kind ? "flash" : "no",
         s->ctl_load_failed ? " loadfail=1" : "");
     char *p = text;
+
+    if (scribbler_lockup_dead) {
+        /* the processor locked up (armv7m_nvic.c): a broken program; dead until a reset or its power is cycled */
+        g_autofree char *dead = g_strdup_printf("%s dead=lockup pc=%#x", text, scribbler_lockup_pc);
+
+        g_free(text);
+        p = text = g_steal_pointer(&dead);
+    }
 
     visit_type_str(v, name, &p, errp);
 }
@@ -2863,6 +2874,8 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
         s->st_skip = g_strcmp0(scribbler_getenv("SYSTICK_SKIP"), "0") != 0;
     }
 
+    /* a chip whose program is broken is a dead chip in the printer, not the end of its emulator (armv7m_nvic.c) */
+    scribbler_lockup_stops = true;
     object_initialize_child(owner, name, &s->armv7m, TYPE_ARMV7M);
     armv7m = DEVICE(&s->armv7m);
     qdev_prop_set_uint32(armv7m, "num-irq", h737 ? GD32H737_NIRQ : s->at32 ? 96 : n32 ? N32_NIRQ : 68);

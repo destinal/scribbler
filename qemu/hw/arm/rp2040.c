@@ -79,6 +79,7 @@
 #include "qapi/error.h"
 #include "hw/core/irq.h"
 #include "hw/arm/armv7m.h"
+#include "hw/intc/armv7m_nvic.h"
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "system/runstate.h"
@@ -1800,6 +1801,8 @@ Rp2040 *rp2040_init(GD32State *s, Object *owner, const char *name, int index, ui
     memory_region_init_io(&r->sio, owner, &sio_ops, r, "rp2040.sio", 0x180);
     memory_region_add_subregion(&s->mem, SIO_BASE, &r->sio);
 
+    /* a chip whose program is broken is a dead chip in the printer, not the end of its emulator (armv7m_nvic.c) */
+    scribbler_lockup_stops = true;
     object_initialize_child(owner, name, &s->armv7m, TYPE_ARMV7M);
     armv7m = DEVICE(&s->armv7m);
     qdev_prop_set_uint32(armv7m, "num-irq", 32);

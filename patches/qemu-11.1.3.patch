@@ -1540,6 +1540,100 @@ index daa9714..3b21288 100644
      rc->phases.enter = designware_i2c_enter_reset;
      rc->phases.hold = designware_i2c_hold_reset;
  
+diff --git a/hw/intc/armv7m_nvic.c b/hw/intc/armv7m_nvic.c
+index a7651f8..7b3948e 100644
+--- a/hw/intc/armv7m_nvic.c
++++ b/hw/intc/armv7m_nvic.c
+@@ -25,6 +25,8 @@
+ #include "exec/cputlb.h"
+ #include "exec/memop.h"
+ #include "qemu/log.h"
++#include "qemu/error-report.h"
++#include "accel/tcg/cpu-loop.h"
+ #include "qemu/module.h"
+ #include "trace.h"
+ 
+@@ -544,6 +546,42 @@ static void armv7m_nvic_clear_pending(NVICState *s, int irq, bool secure)
+     }
+ }
+ 
++/*
++ * scribbler: Lockup.  A Cortex-M that cannot take the HardFault it must take - a program that
++ * is broken, half-written or not there - locks up: the processor stops and stays stopped until
++ * its reset (ARMv7-M Architecture Reference Manual B1.5.15 "Unrecoverable exception cases":
++ * "the processor enters lockup state ... can only exit by a reset" - NMI and the debugger
++ * aside, which a dead controller chip of a printer does not get).  QEMU does not model it and
++ * ends the whole emulator (cpu_abort).  A machine that sets scribbler_lockup_stops gets the
++ * chip instead: the processor is switched off as an A-profile core is by PSCI, which nothing
++ * but a reset undoes, and where it locked up is kept for the machine's status
++ * (scribbler_lockup_dead, scribbler_lockup_pc; one Cortex-M per emulator).  Not set: as upstream.
++ */
++bool scribbler_lockup_stops;
++bool scribbler_lockup_dead;
++uint32_t scribbler_lockup_pc;
++
++static bool nvic_lockup(NVICState *s, const char *why)
++{
++    CPUState *cs = CPU(s->cpu);
++
++    if (!scribbler_lockup_stops) {
++        return false;
++    }
++    scribbler_lockup_dead = true;
++    scribbler_lockup_pc = s->cpu->env.regs[15];
++    warn_report("the chip's processor locked up at PC %#x (%s): its program is broken; "
++                "the chip is dead until its reset or its power is cycled", scribbler_lockup_pc, why);
++    s->cpu->power_state = PSCI_OFF;     /* (as arm_set_cpu_power_state() does, which is the target's own) */
++    s->cpu->env.halt_reason = HALT_PSCI;
++    cs->halted = 1;
++    cs->exception_index = EXCP_HLT;
++    if (cs == current_cpu && cs->running) {
++        cpu_loop_exit(cs);              /* (out of the exception's entry: nothing of it is gone on with) */
++    }
++    return true;
++}
++
+ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
+                                        bool derived)
+ {
+@@ -602,6 +640,9 @@ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
+              * which saves having to have an extra argument is_terminal
+              * that we'd only use in one place.
+              */
++            if (nvic_lockup(s, "a fault while taking an exception")) {
++                return;
++            }
+             cpu_abort(CPU(s->cpu),
+                       "Lockup: can't take terminal derived exception "
+                       "(original exception priority %d)\n",
+@@ -668,6 +709,9 @@ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
+                  * Lockup condition due to a guest bug. We don't model
+                  * Lockup, so report via cpu_abort() instead.
+                  */
++                if (nvic_lockup(s, "a fault inside the HardFault or NMI handler")) {
++                    return;
++                }
+                 cpu_abort(CPU(s->cpu),
+                           "Lockup: can't escalate %d to HardFault "
+                           "(current priority %d)\n", irq, running);
+@@ -766,6 +810,9 @@ void armv7m_nvic_set_pending_lazyfp(NVICState *s, int irq, bool secure)
+              * We want to escalate to HardFault but the context the
+              * FP state belongs to prevents the exception pre-empting.
+              */
++            if (nvic_lockup(s, "a fault while stacking the FP registers")) {
++                return;
++            }
+             cpu_abort(CPU(s->cpu),
+                       "Lockup: can't escalate to HardFault during "
+                       "lazy FP register stacking\n");
+@@ -2628,6 +2675,7 @@ static void armv7m_nvic_reset(DeviceState *dev)
+     int resetprio;
+     NVICState *s = NVIC(dev);
+ 
++    scribbler_lockup_dead = false;      /* scribbler: a reset ends a lockup */
+     memset(s->vectors, 0, sizeof(s->vectors));
+     memset(s->sec_vectors, 0, sizeof(s->sec_vectors));
+     s->prigroup[M_REG_NS] = 0;
 diff --git a/hw/mips/Kconfig b/hw/mips/Kconfig
 index b59cb2f..e886752 100644
 --- a/hw/mips/Kconfig
@@ -2951,6 +3045,25 @@ index 4d5ff5d..e79f4d6 100644
  
      DesignWareI2CStatus status;
  };
+diff --git a/include/hw/intc/armv7m_nvic.h b/include/hw/intc/armv7m_nvic.h
+index e699546..be3b60f 100644
+--- a/include/hw/intc/armv7m_nvic.h
++++ b/include/hw/intc/armv7m_nvic.h
+@@ -84,6 +84,14 @@ struct NVICState {
+ };
+ 
+ /* Interface between CPU and Interrupt controller.  */
++/*
++ * scribbler: a Cortex-M that locks up stops until its reset instead of ending the emulator
++ * (armv7m_nvic.c, nvic_lockup()), on machines that set scribbler_lockup_stops.
++ */
++extern bool scribbler_lockup_stops;     /* set by the machine: lockup holds the processor */
++extern bool scribbler_lockup_dead;      /* the processor is in lockup now */
++extern uint32_t scribbler_lockup_pc;    /* ... where it locked up */
++
+ /**
+  * armv7m_nvic_set_pending: mark the specified exception as pending
+  * @s: the NVIC
 diff --git a/include/hw/net/npcm_gmac.h b/include/hw/net/npcm_gmac.h
 index 23b9841..eecf204 100644
 --- a/include/hw/net/npcm_gmac.h

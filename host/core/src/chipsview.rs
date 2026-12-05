@@ -189,6 +189,10 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
     l["power"] = word(ctl_text, "power").map(|v| json!(v)).unwrap_or_else(|| unknown(OLD_EMULATOR));
     l["in_loader"] = word(ctl_text, "loader").map(|v| json!(v != "none")).unwrap_or_else(|| unknown(OLD_EMULATOR));
     l["loader"] = word(ctl_text, "loader").map(|v| json!(v)).unwrap_or_else(|| unknown(OLD_EMULATOR));
+    // (the chip's processor locked up - a broken program: "dead=lockup pc=0x08003f10", gd32f303.c's chip-ctl)
+    if let Some(how) = word(ctl_text, "dead") {
+        l["dead"] = json!({"how": how, "pc": word(ctl_text, "pc")});
+    }
     if link(chip)["kind"] == "serial" || ctl.is_none() {
         l["bytes_in"] = get("rx");
         l["bytes_out"] = get("tx");
@@ -269,6 +273,10 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
         ("unpowered", "Without power (switched off from here)".to_string())
     } else if l["power"] == "held" {
         ("held", "Held in reset by the printer's computer".to_string())
+    } else if l["dead"].is_object() && l["in_loader"] != true {
+        ("dead", format!("Dead: its program is broken - the processor locked up{} and stands still until the chip is reset or its power is cycled \
+                          (a flasher gets its boot loader as on the real board; Boot loader and Run this one here do too)",
+                         l["dead"]["pc"].as_str().map(|pc| format!(" at {pc}")).unwrap_or_default()))
     } else if l["in_loader"] == true {
         ("loader", match l["loader"].as_str() {
             Some("rom") => "In the chip's ROM boot loader",
@@ -632,6 +640,9 @@ mod tests {
         let said = "power=on loader=none resets=3 rx=120 tx=4400 baud=230400 hz=72000000";
         assert_eq!((word(said, "power").as_deref(), number(said, "resets"), number(said, "baud")), (Some("on"), Some(3), Some(230400)));
         assert_eq!(number("", "rx"), None);
+        // a chip whose processor locked up (a broken program) says where
+        let said = "power=on loader=none resets=1 rx=0 tx=0 baud=0 hz=600000000 load=flash dead=lockup pc=0x80045c0";
+        assert_eq!((word(said, "dead").as_deref(), word(said, "pc").as_deref()), (Some("lockup"), Some("0x80045c0")));
     }
 
     /// What cannot be known is said with its reason, in the text too; no home path in the text.

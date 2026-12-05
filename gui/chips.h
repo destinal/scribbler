@@ -284,7 +284,7 @@ private:
         const QString st = c["live"].toObject()["state"].toString();
         if (st == "running")
             return look.dotOn;
-        if (st == "shutdown")
+        if (st == "shutdown" || st == "dead")   // (dead: the chip's processor locked up - a broken program)
             return look.dark ? QColor(0xef, 0x6f, 0x6f) : QColor(0xc5, 0x30, 0x30);
         if (st.isEmpty())
             return look.dotOff;
@@ -358,7 +358,7 @@ private:
             it->setText(QStringLiteral("%1  ·  %2\n%3").arg(c["name"].toString(), kind == "simulated" ? tr("simulated") : tr("emulated"), second));
             it->setIcon(QIcon(disc(dotColor(c), 24)));
             it->setToolTip(live["state"].isString() ? live["state_words"].toString() : tr("The printer is off"));
-            if (live["state"].toString() == "shutdown")
+            if (live["state"].toString() == "shutdown" || live["state"].toString() == "dead")
                 it->setForeground(dotColor(c));
             else
                 it->setData(Qt::ForegroundRole, QVariant());
