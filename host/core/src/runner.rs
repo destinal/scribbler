@@ -622,7 +622,9 @@ pub fn chip_flash(board: &Board, dir: &Path, c: &Chip) -> Option<ChipFlash> {
     if !board.chips_writable() {
         return None;
     }
-    let hw = c.firmware.split_once('-')?.0;
+    // (Creality names a chip's file by what its loader says, "mcu0_120_G32-mcu0_004_000.bin"; the K1 CFS-C
+    // firmware's files are the loader's half alone, "mcu0_120_G32.bin", the program's half read at 0x200 by check_fw.py)
+    let hw = c.firmware.split_once('-').map(|(hw, _)| hw).or_else(|| c.firmware.strip_suffix(".bin"))?;
     if hw.len() != 12 || !hw.is_ascii() || hw.contains(['/', '\\', ',']) {
         return None;
     }
@@ -1475,6 +1477,13 @@ mod tests {
         let flash = ChipFlash { hw: "noz0_120_G30".into(), file: Path::new("/m/chip-flash/nozzle.bin").into() };
         assert!(line(&chip_args_with(&k1, &Value::Null, &chips[1], Path::new("/m/chip-flash/nozzle.bin"), &mut ends, Some(&flash)))
                 .contains("chip=1,world=world,bootloader=on,line-rate=on,boot-hw=noz0_120_G30,boot-flash=/m/chip-flash/nozzle.bin -kernel /m/chip-flash/nozzle.bin "));
+        // the K1 CFS-C firmware's files are named by the loader's half alone (check_fw.py flashes them through mcu_util.py)
+        let d = std::env::temp_dir().join(format!("scribbler-k1-flash-{}", std::process::id()));
+        let cfsc = Chip { firmware: "mcu0_120_G32.bin".into(), ..chip(0, "mcu", 1) };
+        let flash = chip_flash(&k1, &d, &cfsc).expect("a CFS-C K1's chip keeps a program its loader takes");
+        assert_eq!((flash.hw.as_str(), flash.file.as_path()), ("mcu0_120_G32", d.join(CHIP_FLASH).join("mcu.bin").as_path()));
+        assert!(chip_flash(&k1, &d, &Chip { firmware: "klipper.bin".into(), ..chip(0, "mcu", 1) }).is_none());
+        let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "none", "tb_size": 512});
         let (machine, args) = board_args(&k1, &BoardStart { name: "K1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
                                                             net_port: None, net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
