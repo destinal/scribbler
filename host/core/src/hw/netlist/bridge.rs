@@ -529,7 +529,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     (Some(ck), Some(da), _) => Some(json!({"clock": ck.text(), "data": da.text(), "x": x, "y": y})),
                     (_, _, Some(pin)) => match crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin) {
                         Some(channel) => {
-                            analogue_guess = Some(format!("the sensor on an analogue input: 0 at rest, rising {} of 4095 per mm pressed", par(&p.params, "counts_per_mm")));
+                            analogue_guess = Some(format!("the sensor on an analogue input: half scale (2048) at rest, rising {} of 4095 per mm pressed", par(&p.params, "counts_per_mm")));
                             Some(json!({"adc_mcu": pin.chip, "adc_channel": channel, "x": x, "y": y}))
                         }
                         None => {

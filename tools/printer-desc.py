@@ -210,7 +210,7 @@ def describe(path, fw=None):
         if analogue:
             # 12 bits instead of 24: full scale after a fifth of a millimetre
             d['gauge_per_mm'] = 20000
-            p.guesses.append('the sensor on an analogue input: 0 at rest, rising 20000 of 4095 per mm pressed')
+            p.guesses.append('the sensor on an analogue input: half scale (2048) at rest, rising 20000 of 4095 per mm pressed')
         a, b = p.pin(t.get('step_swap_pin')), p.pin(t.get('pres_swap_pin'))
         if a and b and a != b:
             d['wire'] = {'0': a, '1': b}

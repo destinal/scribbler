@@ -1324,6 +1324,35 @@ static double gauge_share(int n, const double *gx, const double *gy, int me, dou
 }
 
 /*
+ * A pressure sensor on an analogue input (the CR-10 SE: the "ceramic pressure sensitive" piezo
+ * piece behind the nozzle, its amplifier on the tool head chip's PB1): half of full scale at
+ * rest, more the harder the nozzle is pressed, `per_mm` for a millimetre into the bed.
+ *   INFERRED, the resting level (from the chip's firmware; what would settle it is a real
+ * CR-10 SE's raw reading of that input at rest): Creality's probe code turns its record of the
+ * last 32 readings over (4096 less each) when the last is below the first, and calls a touch
+ * when the last few, smoothed, are all at or above a level (2500 or 2800).  2048 is the one
+ * resting level that the turning over leaves where it was - an amplifier biased at half its
+ * supply, whose signal may go either way.
+ *   PROVEN, why it matters (a tap of the emulated chip's converter, 2026-12-05): the record
+ * holds stray readings.  The firmware's converter driver does not look which input a finished
+ * conversion was of, so now and then the probe takes the hot end thermistor's reading for the
+ * sensor's (8 of 40 descents: Klipper samples the thermistor on the same converter and fetches
+ * each reading 20 us after starting it; the real chip has the same 20 us).  With the sensor at
+ * 0 at rest - the model until then - one such reading at the record's old end made the record
+ * "fall": turned over, its zeros read 4096 and the probe took a touch in mid-air, millimetres
+ * up (Z_OFFSET_AUTO wrong one run in two).  At half scale a lone reading of any size does
+ * nothing, and neither does a count of noise.
+ */
+#define PIEZO_REST      2048
+
+static unsigned piezo_reading(double height, double per_mm, int rest)
+{
+    double v = rest + (height < 0 ? -height * per_mm : 0);
+
+    return v < 4095 ? (unsigned)v : 4095;
+}
+
+/*
  * An HX711's data line (and a CS1237's, read as one: the K1 family's CFS-C line reads its four
  * that way, 25 clocks and no configuration register): low when a conversion is ready; at each
  * rising clock edge the next bit, top bit first; after the 24th the line goes high, and stays
@@ -3208,6 +3237,63 @@ int main(void)
               -z, last[0] - 83000, last[1] - 83000, last[2] - 83000, last[3] - 83000, sum);
     }
     {
+        /*
+         * The CR-10 SE's piezo piece, read as its tool head chip's firmware reads it (noz0_005): a
+         * reading every 0.6 ms into a record of 32; the record turned over (4096 less) when its
+         * last reading is below its first; smoothed (half the new, half the old); a touch when
+         * the last 3 are at or above 2500 (Z_OFFSET_AUTO's; the mesh's: 2 and 2800).  The nozzle
+         * comes down at 5 mm/s from 2 mm up.  One reading, 0.9 mm up, is the hot end
+         * thermistor's instead (the firmware's converter driver: see piezo_reading()) - 580 with
+         * the nozzle at 184 C, 3900 with it cold - or there is a count of noise at rest.
+         */
+        static const int stray[] = { 0, 580, 3900, -1 };       /* none; hot; cold; -1: a count of noise instead */
+        int rest, k, mid_air[2] = { 0, 0 }, late[2] = { 0, 0 }, first_bad = 0;
+        double deepest = 0;
+
+        for (rest = 0; rest <= PIEZO_REST; rest += PIEZO_REST) {
+            for (k = 0; k < 4; k++) {
+                int rec[32] = { 0 }, n = 0, i, touched = 0;
+                unsigned noise = 12345;
+                double z = 2;
+
+                for (; z > -0.5 && !touched; z -= 5 * 0.0006, n++) {
+                    int x[32], hold = 0, v = piezo_reading(z, 20000, rest);
+                    double f = 0;
+
+                    if (stray[k] > 0 && n == 366) {
+                        v = stray[k];
+                    } else if (stray[k] < 0 && z > 0) {
+                        noise = noise * 1103515245 + 12345;
+                        v += (int)(noise >> 16 & 1) - (rest ? (int)(noise >> 17 & 1) : 0);
+                    }
+                    memmove(rec, rec + 1, 31 * sizeof(rec[0]));
+                    rec[31] = v;
+                    for (i = 0; i < 32; i++) {
+                        x[i] = rec[31] < rec[0] ? 4096 - rec[i] : rec[i];
+                        f = i ? 0.5 * x[i] + 0.5 * f : x[i];
+                        hold = i >= 29 && f >= 2500 ? hold + 1 : i >= 29 ? 0 : hold;
+                    }
+                    touched = n >= 31 && hold == 3;
+                    if (touched && z > 0) {
+                        mid_air[rest != 0]++;
+                        first_bad = k == 1 ? x[0] : first_bad;
+                    } else if (touched && rest) {
+                        deepest = MAX(deepest, -z);
+                    }
+                }
+                late[rest != 0] += !touched;
+            }
+        }
+        CHECK(mid_air[0] == 3 && first_bad == 4096 - 580,
+              "the piezo at 0 at rest (the model until 2026-12-05): %d of 4 descents touch in mid-air - a thermistor's reading or a count of noise in the record (it starts %d, then 4096s)",
+              mid_air[0], first_bad);
+        CHECK(mid_air[1] == 0 && late[1] == 0 && deepest > 0 && deepest < 0.06,
+              "the piezo at half scale at rest: %d of 4 touch in mid-air, %d never; the touch at most %.3f mm into the bed", mid_air[1], late[1], deepest);
+        CHECK(piezo_reading(1, 20000, PIEZO_REST) == 2048 && piezo_reading(-0.01, 20000, PIEZO_REST) == 2248 &&
+              piezo_reading(-1, 20000, PIEZO_REST) == 4095 && piezo_reading(-0.1, 20000, 0) == 2000,
+              "the piezo's reading: %u at rest, 200 more for 0.01 mm, never over 4095", piezo_reading(1, 20000, PIEZO_REST));
+    }
+    {
         /* a TMC driver's line: the K1's mainboard chip at 120 MHz, 40000 baud: 3000 cycles a bit */
         static const uint8_t rd[4] = { 0xf5, 0x03, 0x02, 0x25 };          /* read IFCNT of the driver at address 3 */
         static const uint8_t wr[8] = { 0xf5, 0x03, 0x90, 0x00, 0x08, 0x18, 0x10, 0x56 };
@@ -4892,6 +4978,19 @@ static int c5_sense_read(BoardState *s, McuLink *l, int channel)
     return -1;
 }
 
+/* the piezo piece's resting level; SCRIBBLER_PIEZO_REST=0 gives the earlier model (nothing at rest), for comparing */
+static int piezo_rest(void)
+{
+    static int rest = -1;
+
+    if (rest < 0) {
+        const char *env = scribbler_getenv("PIEZO_REST");
+
+        rest = env ? CLAMP(atoi(env), 0, 4095) : PIEZO_REST;
+    }
+    return rest;
+}
+
 static unsigned board_adc_read(void *opaque, int channel)
 {
     McuLink *l = opaque;
@@ -4943,17 +5042,10 @@ static unsigned board_adc_read(void *opaque, int channel)
         return thermistor_adc(chamber_air(s));  /* the chamber's air: chamber_advance() */
     }
     for (i = 0; i < s->d->ngauge; i++) {
-        /*
-         * A sensor on an analogue input (CR-10 SE: the "ceramic pressure sensitive" piece
-         * behind the nozzle).  Nothing at rest, more the harder the nozzle is pressed.  No
-         * noise, no resting level: Creality's probe code calls a change of 2 a touch, and
-         * took one count of noise, and a steady 3500, for one ("mistrigger").
-         */
+        /* a sensor on an analogue input (the CR-10 SE's piezo piece behind the nozzle): piezo_reading() */
         if (s->d->gauge[i].clock_pin == NOPIN && s->d->gauge[i].adc_mcu == l->index &&
             s->d->gauge[i].adc_channel == channel) {
-            double height = nozzle_height(s);
-
-            return height < 0 ? MIN(-height * s->d->gauge_per_mm, 4095) : 0;
+            return piezo_reading(nozzle_height(s), s->d->gauge_per_mm, piezo_rest());
         }
     }
     for (i = 0; i < s->d->nunwired; i++) {

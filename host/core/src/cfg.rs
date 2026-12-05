@@ -932,7 +932,7 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         if analogue {
             // 12 bits instead of 24: full scale after a fifth of a millimetre
             per_mm = 20000;
-            guesses.push("the sensor on an analogue input: 0 at rest, rising 20000 of 4095 per mm pressed".into());
+            guesses.push("the sensor on an analogue input: half scale (2048) at rest, rising 20000 of 4095 per mm pressed".into());
         }
         d.insert("gauge_per_mm".into(), json!(per_mm));
         if let (Some(a), Some(b)) = (p.pin(t.get("step_swap_pin")), p.pin(t.get("pres_swap_pin"))) {

@@ -824,7 +824,7 @@ fn the_cr10_se_template_gives_cfg_rs_s_description_byte_for_byte() {
     assert_eq!(serde_json::to_string_pretty(&out.description).unwrap(), data("hw", "desc-cr10se.json").trim_end());
     // its guesses as cfg.rs says them, in its order (a real CR-10 SE's printer.json has exactly these)
     assert_eq!(out.guesses, ["where the frame stops stepper_x: [-10.7, 243.5]", "where the frame stops stepper_y: [-5.7, 225.5]", "heaters: 60 W hotend, 300 W bed",
-                             "the sensor on an analogue input: 0 at rest, rising 20000 of 4095 per mm pressed"]);
+                             "the sensor on an analogue input: half scale (2048) at rest, rising 20000 of 4095 per mm pressed"]);
     // the three fans (none with a speed signal) are said, not carried; four TMC2209s get the firmware's microsteps
     assert_eq!((out.report.len(), out.from_firmware.len()), (3, 4), "{:?}", out.report);
     assert_eq!(adopt::template_for("cr10-se").map(|(id, _)| id).as_deref(), Some(CR10SE));
@@ -842,7 +842,7 @@ fn the_cr10_se_s_parts_drive_the_description() {
     assert_eq!(d["gauges"], json!([{"adc_mcu": 1, "adc_channel": 1, "x": 0.0, "y": 0.0}]));
     let o = with("\"counts_per_mm\": 20000", "\"counts_per_mm\": 30000");
     assert_eq!(o.description["gauge_per_mm"], json!(30000));
-    assert!(o.guesses.contains(&"the sensor on an analogue input: 0 at rest, rising 30000 of 4095 per mm pressed".to_string()), "{:?}", o.guesses);
+    assert!(o.guesses.contains(&"the sensor on an analogue input: half scale (2048) at rest, rising 30000 of 4095 per mm pressed".to_string()), "{:?}", o.guesses);
     let e = read_text(&text.replace("\"on\": \"nozzle.STRAIN\"", "\"on\": {\"signal\": \"nozzle.nozzle.PB12\"}"), &Defs::library()).unwrap_err().to_string();
     assert!(e.contains("nozzle.nozzle.PB12 has no analogue input"), "{e}");
     // the tool head's board disabled: the mainboard's chip alone - no hot end, probe, gauge, accelerometer or line
