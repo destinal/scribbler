@@ -7,7 +7,7 @@
 // next start, unless its line says otherwise.
 // The tweaks come from the core's catalogue (nvm_tweaks_json: host/core tweaks.json), so a new
 // one appears here without a change to this file; the rest from the printer's status.
-// The controller chips' run mode (emulated or simulated) is not set here: it belongs to Hardware.
+// The controller chips' run mode (emulated or simulated) is not set here: its row opens the Hardware page.
 #pragma once
 #include "widgets.h"
 #include "shell.h"
@@ -410,7 +410,7 @@ private:
         } else if (key == "chips") {
             it.button = new QPushButton(tr("Change…"));
             it.button->setProperty("shell", "small");
-            it.button->setToolTip(tr("Each chip's choice is in the printer's own window, under Tweaks, until the Hardware page has it"));
+            it.button->setToolTip(tr("Each chip's choice is on the Hardware page, with the rest of the printer's hardware"));
             connect(it.button, &QPushButton::clicked, this, [this] { if (onChips) onChips(); });
             h->addWidget(it.button);
         } else if (key == "network") {
@@ -552,7 +552,7 @@ private:
                                 : tr("%1 of %2 simulated: our own translation of the firmware's code, fast, only as accurate as our translation.").arg(sim).arg(all);
                 detail = tr("Emulated: the chip runs the device's actual firmware in an emulated processor (most accurate). "
                             "Simulated: our own translation of the firmware's code into scribbler's engine (fast; only as accurate as our translation). "
-                            "The choice is made for each chip; it will move to the Hardware page.");
+                            "The choice is made for each chip, on the Hardware page.");
                 if (sim) {
                     tag = tr("differs");
                     amber = true;

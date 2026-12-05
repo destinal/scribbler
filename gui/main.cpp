@@ -1166,7 +1166,8 @@ public:
         // the tweaks engine: saved per-printer settings we apply (fast heating, SimpleAF's heat soak, ...)
         tweaksPage = new TweaksPage(id);
         tweaksPage->onSettings = [this] { if (openSettings) openSettings(); };
-        addPage("tweaks", tr("Tweaks"), tweaksPage, tr("What is changed while the printer runs: its controller chips emulated or simulated, and what Klipper is given live. All other settings: the manager's Settings page."));
+        tweaksPage->onHardware = [this] { if (openHardware) openHardware(); };
+        addPage("tweaks", tr("Tweaks"), tweaksPage, tr("What is changed while the printer runs: what Klipper is given live, and how its controller chips run now (the choice is on the manager's Hardware page). All other settings: the manager's Settings page."));
         showPage(QSettings().value("printer-window/page/" + id).toString());
     }
     // One more shell through the adb service, in a tab of its own ("adb 2", "adb 3", ...) that can be
@@ -2082,6 +2083,7 @@ private:
 
 public:
     std::function<void()> openSettings;     // the manager's Settings page for this printer
+    std::function<void()> openHardware;     // the manager's Hardware page for this printer (its chips' run mode)
 
 private:
     QWidget *screenPage = nullptr;      // the screen's page
@@ -3151,6 +3153,7 @@ public:
     void playFromSnapshot(const QString &grab) { newFromSnapshot(grab); }
     void playSort(const QString &by) { side->sortBy = by; refreshList(); }
     void playSettings(const QString &what, const QString &arg) { settingsPage->play(what, arg); }
+    void playHardware(const QString &what, const QString &arg) { hwPage->play(what, arg); }
     void startSelected() { start(); }
     void powerOffSelected() { offAct->trigger(); }      // (the tests' hook)
     PrinterWindow *windowOf(const QString &id) { return windows.value(id); }
@@ -3163,6 +3166,7 @@ public:
         if (!w) {
             w = new PrinterWindow(id, [this] { refreshList(); });
             w->openSettings = [this, id] { showSettingsOf(id); };
+            w->openHardware = [this, id] { showHardwareOf(id); };
             windows.insert(id, w);
         }
         w->show();
@@ -3190,6 +3194,29 @@ public:
         }
         selectId(id);
         showTab(tr("Settings"));
+        showNormal();
+        raise();
+        activateWindow();
+    }
+
+    // A printer's Hardware page (its parts, and how each chip runs): the manager's tab for it;
+    // where the manager's window is not shown, the page in a window of its own
+    void showHardwareOf(const QString &id)
+    {
+        if (!isVisible()) {
+            auto *d = new QDialog(windows.value(id));
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            d->setWindowTitle(tr("Hardware"));
+            auto *l = new QVBoxLayout(d);
+            auto *page = new HardwarePage;
+            l->addWidget(page);
+            d->resize(1040, 660);
+            d->show();
+            page->load(id);
+            return;
+        }
+        selectId(id);
+        showTab(tr("Hardware"));
         showNormal();
         raise();
         activateWindow();
@@ -3447,11 +3474,13 @@ private:
 
     // ---- Hardware
 
-    // the printer's machine file: tree, pin table, Add part / Take out / printer.cfg (hardware.h)
+    // the printer's hardware (hardware.h): boards, chips with how each runs, parts and their values, edited in
+    // its own hardware file; a printer that follows its printer.cfg: read only, and made editable from there
     void buildHardware()
     {
         hwPage = new HardwarePage;
-        tabs->addTab(shell::framed(hwPage, true), tr("Hardware"));
+        hwPage->onChanged = [this] { refreshStatus(); };
+        tabs->addTab(shell::framed(hwPage), tr("Hardware"));
     }
 
     // ---- Mods
@@ -3891,8 +3920,8 @@ private:
             refreshList();
             refreshStatus();
         };
-        // (each chip's run mode: in the printer's own window until the Hardware page has it)
-        settingsPage->onChips = [this] { if (PrinterWindow *w = openWindow(current)) w->showPage("tweaks"); };
+        // (each chip's run mode: on the Hardware page)
+        settingsPage->onChips = [this] { showTab(tr("Hardware")); };
         tabs->addTab(settingsPage, tr("Settings"));
     }
 
@@ -3913,12 +3942,13 @@ private:
         if (w == screenPage && !inTab) {        // (only while its tab is in front)
             inTab = new PrinterWindow(current, [this] { refreshList(); }, true);
             inTab->openSettings = [this] { showTab(tr("Settings")); };
+            inTab->openHardware = [this] { showTab(tr("Hardware")); };
             previewHolder->addWidget(inTab);
         } else if (w != screenPage && inTab) {
             delete inTab;
             inTab = nullptr;
         }
-        if (w == hwPage && fresh("hardware"))
+        if (w == hwPage)
             hwPage->load(current);
         const bool panes = w == filesStack && runningNow && status["settings"].toObject()["adb"].toBool();
         if (panes && !filesPanes) {
@@ -4444,6 +4474,8 @@ int main(int argc, char **argv)
                 m.playSort(arg);
             else if (what == "settings")    // "settings more KEY", "settings advanced", "settings set TWEAK VALUE" (settings.h)
                 m.playSettings(arg.section(' ', 0, 0), arg.section(' ', 1));
+            else if (what == "hw")          // "hw select KEY", "hw click BUTTON", "hw field KEY VALUE", "hw more KEY", "hw reload" (hardware.h)
+                m.playHardware(arg.section(' ', 0, 0), arg.section(' ', 1));
             else if (what == "press") {     // the question in front: its button of that name
                 if (QWidget *d = QApplication::activeModalWidget())
                     for (QAbstractButton *b : d->findChildren<QAbstractButton *>())

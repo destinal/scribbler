@@ -1,6 +1,6 @@
 // The printer window's Tweaks view (the tweaks engine, host/core tweaks.rs): what is changed
-// while the printer runs. The controller chips, each emulated or simulated (here until the
-// Hardware page has them); the tweaks Klipper is given live (SimpleAF's heat soak), each with its
+// while the printer runs. The controller chips, each as it runs now (emulated or simulated: the
+// choice is on the manager's Hardware page, which a button here opens); the tweaks Klipper is given live (SimpleAF's heat soak), each with its
 // state as read from the printer; a staged Klipper restart with "Restart now" (not while
 // printing), and whether Klipper came back ready. Everything else that is set for a printer is
 // on the manager's Settings page (settings.h), which a link here opens. Every value is a saved
@@ -13,6 +13,7 @@ class TweaksPage : public QWidget
 {
 public:
     std::function<void()> onSettings;       // the link to all of the printer's settings (the manager's page)
+    std::function<void()> onHardware;       // where each chip's run mode is chosen (the manager's Hardware page)
 
     explicit TweaksPage(const QString &printer, QWidget *parent = nullptr) : QWidget(parent), id(printer)
     {
@@ -39,9 +40,15 @@ public:
         // the controller chips, each simulated or emulated (host/core simchips.rs)
         chipsBox = new QGroupBox(tr("Controller chips"));
         auto *cbl = new QVBoxLayout(chipsBox);
+        auto *chipsTop = new QHBoxLayout;
         chipsHead = new QLabel;
         chipsHead->setWordWrap(true);
-        cbl->addWidget(chipsHead);
+        chipsTop->addWidget(chipsHead, 1);
+        auto *change = new QPushButton(tr("Change on the Hardware page…"));
+        change->setToolTip(tr("Each chip's choice, emulated or simulated, is with the rest of the printer's hardware: the Hardware page of this printer in the manager"));
+        connect(change, &QPushButton::clicked, this, [this] { if (onHardware) onHardware(); });
+        chipsTop->addWidget(change, 0, Qt::AlignTop);
+        cbl->addLayout(chipsTop);
         chipGrid = new QGridLayout;
         chipGrid->setColumnStretch(3, 1);
         chipGrid->setVerticalSpacing(2);
@@ -192,12 +199,10 @@ private:
         restartBox->setVisible(running && r["klippy"].isString());
     }
 
-    // One line for each controller chip: Emulated / Simulated, what it runs as now, and why it
-    // cannot be simulated where it cannot (greyed). A change is a setting (chip.NAME, as
-    // `scribbler set ID chip.NAME=...`), taken at the printer's next start.
+    // One line for each controller chip: what it is set to and what it runs as now, and why it
+    // cannot be simulated where it cannot (greyed). The choice itself is on the Hardware page.
     QLabel *chipsWhy = nullptr;     // the reason no chip can be simulated, where it is one for all
     struct ChipRow {
-        QRadioButton *emulated = nullptr, *simulated = nullptr;
         QLabel *state = nullptr, *about = nullptr;
     };
 
@@ -222,15 +227,6 @@ private:
                 auto *lab = new QLabel(tr("<b>%1</b> <small>(%2, Klipper's %3)</small>").arg(name.toHtmlEscaped(), c["family"].toString().toUpper(), c["klipper"].toString()));
                 lab->setToolTip(tr("Firmware: %1").arg(c["firmware"].toString()));
                 chipGrid->addWidget(lab, line, 0);
-                auto *group = new QButtonGroup(chipGrid);
-                w.emulated = new QRadioButton(tr("Emulated"));
-                w.emulated->setToolTip(tr("Runs the device's actual firmware in an emulated processor: the most accurate"));
-                w.simulated = new QRadioButton(tr("Simulated"));
-                w.simulated->setToolTip(tr("Our own translation of the firmware's code into scribbler's engine: fast; only as accurate as our translation"));
-                group->addButton(w.emulated);
-                group->addButton(w.simulated);
-                chipGrid->addWidget(w.emulated, line, 1);
-                chipGrid->addWidget(w.simulated, line, 2);
                 w.state = new QLabel;
                 w.state->setTextFormat(Qt::RichText);
                 w.state->setWordWrap(true);
@@ -239,8 +235,6 @@ private:
                 w.about->setWordWrap(true);
                 w.about->setEnabled(false);       // (greyed: the reason)
                 chipGrid->addWidget(w.about, line + 1, 0, 1, 4);
-                connect(w.emulated, &QRadioButton::clicked, this, [this, name] { setChip(name, "emulated"); });
-                connect(w.simulated, &QRadioButton::clicked, this, [this, name] { setChip(name, "simulated"); });
                 chipRows[name] = w;
                 line += 2;
             }
@@ -263,19 +257,12 @@ private:
             const QString name = c["name"].toString(), kind = c["kind"].toString();
             ChipRow &w = chipRows[name];
             const bool busy = chipPending.contains(name);
-            {
-                QSignalBlocker b1(w.emulated), b2(w.simulated);
-                (kind == "simulated" ? w.simulated : w.emulated)->setChecked(true);
-            }
-            w.emulated->setEnabled(!busy);
-            // (a chip set to simulated by hand can always be set back)
-            w.simulated->setEnabled(!busy && (c["can_simulate"].toBool() || kind == "simulated"));
             QString st;
             const QString as = c["running_as"].toString();
             if (busy)
                 st = tr("<i>working…</i>");
             else if (running && !as.isEmpty()) {
-                st = tr("running %1").arg(as);
+                st = as == kind ? tr("running %1").arg(as) : tr("running %1 · %2 from the next start").arg(as, kind);
                 if (as == "simulated") {
                     st += tr(" · %1").arg(c["state"].toString());
                     if (c["commands"].isDouble())
@@ -308,7 +295,7 @@ private:
             chipsWhy->setVisible(oneReason);
         chipsHead->setText(tr("<b>Emulated</b>: runs the device's actual firmware in an emulated processor (most accurate). "
                               "<b>Simulated</b>: our own translation of the firmware's code into scribbler's engine (fast; only as accurate as our translation). "
-                              "A change takes effect at the printer's next start%1.")
+                              "The choice for each chip is on the Hardware page; a change takes effect at the printer's next start%1.")
                                .arg(running ? tr(" (switch it off and on again)") : QString()));
         chipsHead->setToolTip(last["presets"].toObject()["chips_note"].toString());
     }
