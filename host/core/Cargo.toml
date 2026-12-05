@@ -30,6 +30,9 @@ ruzstd = "0.8"
 # firmware packages and the factory's way of writing an eMMC
 # the terminal on a board's serial port: what escape sequences do to a grid of cells (MIT)
 vt100 = "0.18"
+# the operating system's notice of changed files (inotify, FSEvents, ReadDirectoryChangesW): the chips' flashed
+# programs are looked at when chip-flash changes, not every second (`flashhist::Watch`; CC0, its dependencies MIT/Apache/ISC)
+notify = "8"
 nocry-core = { git = "https://github.com/destinal/nocry", rev = "894ac64bc2b4aec2a3f439e9d2267b118acb353d" }
 
 [target.'cfg(unix)'.dependencies]

@@ -13,8 +13,9 @@
 //! `<chip>.bin.partial` beside it - and its SHA-256 is not the newest entry's, an entry is added.
 //! The loaders' models write the file in one step when a flash completes (temporary file and
 //! rename) and keep the `.partial` mark beside it while what is in it is not a whole program, so
-//! the rule does not depend on which tool flashed or how: the runner looks every second while
-//! the printer runs, at its start and at its end (`Watch`).
+//! the rule does not depend on which tool flashed or how: the runner looks at its start, at its
+//! end, and while the printer runs whenever the operating system says something changed in
+//! `chip-flash` (`Watch`).
 //!
 //! The first entry is the factory's program, the one from the printer's firmware package that
 //! the chip ran before its first flash: by reference (the package's file in the printer's `fw`
@@ -455,54 +456,182 @@ pub fn summary(printer: &Path) -> Value {
     json!(out)
 }
 
-/// The runner's watch over a running printer's chips: looks at each one's program at the start,
-/// every second, and at the end (when dropped), adding what is new (`look`).
+/// The runner's watch over a running printer's chips: looks at each one's program at the start
+/// and at the end (when dropped), and in between whenever the operating system reports a change
+/// to a chip's files in `chip-flash` (inotify, FSEvents, ReadDirectoryChangesW: the `notify`
+/// crate), once that chip's changes have settled (`SETTLE`); while nothing changes, nothing is
+/// looked at. The folder is watched, not the files, so a program written as a temporary file
+/// and renamed over the old one is seen like one written in place. Where the system cannot watch
+/// the folder (no watches left, some network file systems) or loses track of it (its queue
+/// overflowed), the watch says so once in the printer's log and looks once a second instead for
+/// the rest of the run, as before.
 pub struct Watch {
     printer: PathBuf,
     chips: Vec<(String, PathBuf, String)>,
     run: f64,
     seen: Vec<Option<(u64, Option<SystemTime>, bool)>>,
-    last: Instant,
+    mode: Mode,
+    /// how often each chip's program was looked at (`look`), for the tests
+    looks: Vec<usize>,
+}
+
+/// A chip's changes have settled when none came for this long (a flash writes a temporary file,
+/// renames it and removes the `.partial` mark: a burst of events, one look).
+const SETTLE: Duration = Duration::from_millis(100);
+
+type Events = std::sync::mpsc::Receiver<notify::Result<notify::Event>>;
+
+enum Mode {
+    /// The system's watch over `chip-flash`: its events, and for each chip when its last one came.
+    Events { _watcher: notify::RecommendedWatcher, events: Events, due: Vec<Option<Instant>> },
+    /// Once a second, each chip's file looked at (size, time, mark); `None`: at once.
+    Poll { last: Option<Instant> },
+}
+
+/// The system's watch over the folder: its events arrive on the receiver.
+fn watch_folder(folder: &Path) -> notify::Result<(notify::RecommendedWatcher, Events)> {
+    use notify::Watcher;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut w = notify::recommended_watcher(move |ev| {
+        let _ = tx.send(ev);
+    })?;
+    w.watch(folder, notify::RecursiveMode::NonRecursive)?;
+    Ok((w, rx))
 }
 
 impl Watch {
     /// `chips`: each chip whose loader takes a program - its name, its firmware package's file,
     /// the half of the version its loader reports ("" where not Creality's).
     pub fn new(printer: &Path, chips: Vec<(String, PathBuf, String)>) -> Watch {
-        let mut w = Watch { printer: printer.to_path_buf(), seen: vec![None; chips.len()], chips, run: now(), last: Instant::now() };
-        w.look_all(HOW_FOUND);
+        Watch::start(printer, chips, watch_folder)
+    }
+
+    fn start(printer: &Path, chips: Vec<(String, PathBuf, String)>, watch: impl FnOnce(&Path) -> notify::Result<(notify::RecommendedWatcher, Events)>) -> Watch {
+        let n = chips.len();
+        let mut w = Watch { printer: printer.to_path_buf(), seen: vec![None; n], chips, run: now(), mode: Mode::Poll { last: Some(Instant::now()) }, looks: vec![0; n] };
+        if n > 0 {
+            // the watch first, then the first look: nothing written in between is missed
+            let folder = flash_dir(printer);
+            match std::fs::create_dir_all(&folder).map_err(notify::Error::io).and_then(|_| watch(&folder)) {
+                Ok((watcher, events)) => w.mode = Mode::Events { _watcher: watcher, events, due: vec![None; n] },
+                Err(e) => w.to_poll(&format!("the system cannot watch it ({e})")),
+            }
+        }
+        w.poll(HOW_FOUND);
         w
     }
 
-    fn look_all(&mut self, how: &str) {
-        for (i, (chip, package, loader)) in self.chips.iter().enumerate() {
-            let (file, partial) = program(&self.printer, chip);
+    fn look_one(&mut self, i: usize, how: &str) {
+        let (chip, package, loader) = &self.chips[i];
+        self.looks[i] += 1;
+        match look(&self.printer, chip, Some(package), loader, how, Some(self.run)) {
+            Ok(Some(e)) => println!("chip \"{chip}\": a new program, {} ({}), kept in its history as {}", label(&e), e["sha256"].as_str().map_or("", |s| &s[..12]), e["stamp"].as_str().unwrap_or("")),
+            Ok(None) => {}
+            Err(e) => eprintln!("chip \"{chip}\": its program's history could not be written: {e:#}"),
+        }
+    }
+
+    /// Each chip whose file, or its mark, changed since the last poll (size, time, mark).
+    fn poll(&mut self, how: &str) {
+        for i in 0..self.chips.len() {
+            let (file, partial) = program(&self.printer, &self.chips[i].0);
             let md = std::fs::metadata(&file).ok();
             let now = (md.as_ref().map_or(0, |m| m.len()), md.and_then(|m| m.modified().ok()), partial.exists());
-            if self.seen[i] == Some(now) {
-                continue;
-            }
-            self.seen[i] = Some(now);
-            match look(&self.printer, chip, Some(package), loader, how, Some(self.run)) {
-                Ok(Some(e)) => println!("chip \"{chip}\": a new program, {} ({}), kept in its history as {}", label(&e), e["sha256"].as_str().map_or("", |s| &s[..12]), e["stamp"].as_str().unwrap_or("")),
-                Ok(None) => {}
-                Err(e) => eprintln!("chip \"{chip}\": its program's history could not be written: {e:#}"),
+            if self.seen[i] != Some(now) {
+                self.seen[i] = Some(now);
+                self.look_one(i, how);
             }
         }
     }
 
-    /// Called often (the runner's loop): looks once a second.
+    /// From now on until the run ends: once a second, starting at once (what changed meanwhile is found).
+    fn to_poll(&mut self, why: &str) {
+        println!("the chips' program history: {} - {why}; looking at it once a second for the rest of this run instead", flash_dir(&self.printer).display());
+        self.seen = vec![None; self.chips.len()];
+        self.mode = Mode::Poll { last: None };
+    }
+
+    /// One event of the system's watch: the chips whose files it names are due for a look once
+    /// their events settle.
+    fn take(&mut self, ev: notify::Result<notify::Event>) {
+        use notify::event::{AccessKind, AccessMode, EventKind, ModifyKind};
+        if !matches!(self.mode, Mode::Events { .. }) {
+            return; // (the rest of a batch after the watch gave up)
+        }
+        let ev = match ev {
+            Ok(ev) if ev.need_rescan() => return self.to_poll("the system lost track of its changes (its queue overflowed)"),
+            Ok(ev) => ev,
+            Err(e) => return self.to_poll(&format!("the system's watch over it failed ({e})")),
+        };
+        // a file opened or read (a look of ours, a chip's emulator loading its program): no change
+        if matches!(ev.kind, EventKind::Access(a) if a != AccessKind::Close(AccessMode::Write)) {
+            return;
+        }
+        let folder = flash_dir(&self.printer);
+        if ev.paths.iter().any(|p| *p == folder) && matches!(ev.kind, EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))) {
+            return self.to_poll("the folder itself was moved or removed");
+        }
+        let Mode::Events { due, .. } = &mut self.mode else { return };
+        let at = Instant::now();
+        for (i, (chip, _, _)) in self.chips.iter().enumerate() {
+            let own = format!("{chip}.bin");
+            // <chip>.bin, <chip>.bin.partial, and the temporary files a program is written as (<chip>.bin.new, .XXXXXX)
+            let named = ev.paths.iter().any(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == own || n.strip_prefix(own.as_str()).is_some_and(|r| r.starts_with('.'))));
+            if named || ev.paths.is_empty() {
+                due[i] = Some(at);
+            }
+        }
+    }
+
+    /// Called often (the runner's loop): takes the system's events and looks at each chip whose
+    /// changes have settled (or, without the system's watch, at all once a second).
     pub fn tick(&mut self) {
-        if self.last.elapsed() >= Duration::from_secs(1) {
-            self.last = Instant::now();
-            self.look_all(HOW_FLASHED);
+        let mut got = Vec::new();
+        let mut ended = false;
+        if let Mode::Events { events, .. } = &self.mode {
+            loop {
+                match events.try_recv() {
+                    Ok(ev) => got.push(ev),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        ended = true;
+                        break;
+                    }
+                }
+            }
+        }
+        for ev in got {
+            self.take(ev);
+        }
+        if ended && matches!(self.mode, Mode::Events { .. }) {
+            self.to_poll("the system's watch over it ended");
+        }
+        match &mut self.mode {
+            Mode::Poll { last } => {
+                if last.is_none_or(|l| l.elapsed() >= Duration::from_secs(1)) {
+                    *last = Some(Instant::now());
+                    self.poll(HOW_FLASHED);
+                }
+            }
+            Mode::Events { due, .. } => {
+                let settled: Vec<usize> = (0..due.len()).filter(|&i| due[i].is_some_and(|t| t.elapsed() >= SETTLE)).collect();
+                for &i in &settled {
+                    due[i] = None;
+                }
+                for i in settled {
+                    self.look_one(i, HOW_FLASHED);
+                }
+            }
         }
     }
 }
 
 impl Drop for Watch {
+    /// The run's end: every chip looked at once more, whatever the watch saw (a safety net).
     fn drop(&mut self) {
-        self.look_all(HOW_FLASHED);
+        for i in 0..self.chips.len() {
+            self.look_one(i, HOW_FLASHED);
+        }
     }
 }
 
@@ -646,6 +775,181 @@ mod tests {
         use_version(&d, "mcu", "factory").unwrap();
         assert!(!d.join("chip-flash/mcu.bin").exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    // --- the watch: real files in a folder, the system's notice of them ---
+
+    fn chip(d: &Path, name: &str) -> (String, PathBuf, String) {
+        let pkg = d.join(format!("fw/{name}.bin"));
+        std::fs::write(&pkg, prog(b"mcu0_005_000")).unwrap();
+        (name.to_string(), pkg, String::new())
+    }
+
+    fn count(d: &Path, chip: &str) -> usize {
+        entries(&read(d, chip)).len()
+    }
+
+    /// The runner's loop, for at most `secs`, until the chip's history has `n` entries.
+    fn until(w: &mut Watch, d: &Path, chip: &str, n: usize, secs: f64) -> bool {
+        let t = Instant::now();
+        while t.elapsed().as_secs_f64() < secs {
+            w.tick();
+            if count(d, chip) == n {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// The runner's loop for a while, whatever happens.
+    fn idle(w: &mut Watch, ms: u64) {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(ms) {
+            w.tick();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// As a loader writes a whole program: a temporary file, renamed over the program's.
+    fn flash_whole(d: &Path, chip: &str, data: &[u8]) {
+        let tmp = d.join(format!("chip-flash/{chip}.bin.Q7XK2Z"));
+        std::fs::write(&tmp, data).unwrap();
+        std::fs::rename(&tmp, d.join(format!("chip-flash/{chip}.bin"))).unwrap();
+    }
+
+    #[test]
+    fn the_watch_sees_a_program_written_whole() {
+        let d = printer("w-whole");
+        // a printer from before the folder existed: the watch makes it
+        std::fs::remove_dir_all(d.join("chip-flash")).unwrap();
+        let mut w = Watch::new(&d, vec![chip(&d, "mcu")]);
+        assert!(matches!(w.mode, Mode::Events { .. }), "the system's watch is set up");
+        assert_eq!(w.looks, [1], "one look at the start");
+        // nothing changes: nothing looked at
+        idle(&mut w, 300);
+        assert_eq!(w.looks, [1]);
+        flash(&d, &prog(b"mcu0_021_000"));
+        let t = Instant::now();
+        assert!(until(&mut w, &d, "mcu", 2, 5.0), "the factory's and the flashed program");
+        assert!(t.elapsed() < Duration::from_millis(1500), "seen within a moment ({:?})", t.elapsed());
+        drop(w);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_watch_waits_for_the_partial_mark_to_go() {
+        let d = printer("w-partial");
+        let mut w = Watch::new(&d, vec![chip(&d, "mcu")]);
+        std::fs::write(d.join("chip-flash/mcu.bin.partial"), b"").unwrap();
+        flash(&d, b"half a program"); // in place
+        idle(&mut w, 400);
+        assert!(w.looks[0] >= 2, "looked at");
+        assert_eq!(count(&d, "mcu"), 0, "a half-written program is no entry");
+        flash_whole(&d, "mcu", &prog(b"mcu0_021_000"));
+        std::fs::remove_file(d.join("chip-flash/mcu.bin.partial")).unwrap();
+        assert!(until(&mut w, &d, "mcu", 2, 5.0));
+        assert_eq!(std::fs::read(entry_file(&d, "mcu", entries(&read(&d, "mcu")).last().unwrap()).unwrap()).unwrap(), prog(b"mcu0_021_000"));
+        drop(w);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_watch_sees_renames_over_and_several_flashes_in_a_run() {
+        let d = printer("w-rename");
+        flash(&d, &prog(b"mcu0_021_000"));
+        // a program there at the start: found
+        let mut w = Watch::new(&d, vec![chip(&d, "mcu")]);
+        assert_eq!(count(&d, "mcu"), 2);
+        assert_eq!(entries(&read(&d, "mcu"))[1]["how"], HOW_FOUND);
+        flash_whole(&d, "mcu", &prog(b"mcu0_022_000"));
+        assert!(until(&mut w, &d, "mcu", 3, 5.0));
+        flash_whole(&d, "mcu", &prog(b"mcu0_023_000"));
+        assert!(until(&mut w, &d, "mcu", 4, 5.0));
+        // as `use` writes it (<chip>.bin.new, renamed): back to the first, naming its copy again
+        let tmp = d.join("chip-flash/mcu.bin.new");
+        std::fs::write(&tmp, prog(b"mcu0_021_000")).unwrap();
+        std::fs::rename(&tmp, d.join("chip-flash/mcu.bin")).unwrap();
+        assert!(until(&mut w, &d, "mcu", 5, 5.0));
+        let index = read(&d, "mcu");
+        assert_eq!(entries(&index)[4]["file"], entries(&index)[1]["file"]);
+        assert!(entries(&index)[2..].iter().all(|e| e["how"] == HOW_FLASHED));
+        drop(w);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_watch_looks_only_at_the_chip_that_changed() {
+        let d = printer("w-two");
+        let mut w = Watch::new(&d, vec![chip(&d, "mcu"), chip(&d, "nozzle_mcu")]);
+        flash_whole(&d, "nozzle_mcu", &prog(b"noz0_021_000"));
+        assert!(until(&mut w, &d, "nozzle_mcu", 2, 5.0));
+        idle(&mut w, 300);
+        assert_eq!(w.looks[0], 1, "mcu's files did not change: not looked at");
+        assert_eq!(count(&d, "mcu"), 0);
+        flash_whole(&d, "mcu", &prog(b"mcu0_021_000"));
+        flash_whole(&d, "nozzle_mcu", &prog(b"noz0_022_000"));
+        assert!(until(&mut w, &d, "mcu", 2, 5.0));
+        assert!(until(&mut w, &d, "nozzle_mcu", 3, 5.0));
+        // a file of another name in the folder: nobody's
+        std::fs::write(d.join("chip-flash/mcu-option-bytes.dat"), b"x").unwrap();
+        let before = w.looks.clone();
+        idle(&mut w, 300);
+        assert_eq!(w.looks, before);
+        drop(w);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_burst_of_events_is_one_look() {
+        let d = printer("w-burst");
+        let mut w = Watch::new(&d, vec![chip(&d, "mcu")]);
+        // a program written in many small pieces into a temporary file, then renamed, then the mark removed
+        std::fs::write(d.join("chip-flash/mcu.bin.partial"), b"").unwrap();
+        let tmp = d.join("chip-flash/mcu.bin.tmp");
+        {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp).unwrap();
+            for piece in prog(b"mcu0_021_000").chunks(16) {
+                f.write_all(piece).unwrap();
+                f.flush().unwrap();
+            }
+        }
+        std::fs::rename(&tmp, d.join("chip-flash/mcu.bin")).unwrap();
+        std::fs::remove_file(d.join("chip-flash/mcu.bin.partial")).unwrap();
+        assert!(until(&mut w, &d, "mcu", 2, 5.0));
+        idle(&mut w, 300);
+        assert_eq!(w.looks, [2], "the start's look and one for the whole burst");
+        drop(w);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn without_the_systems_watch_it_looks_once_a_second() {
+        // the watch cannot be set up (no inotify watches left, a network file system ...)
+        let d = printer("w-poll");
+        let mut w = Watch::start(&d, vec![chip(&d, "mcu")], |_| Err(notify::Error::generic("no watches left")));
+        assert!(matches!(w.mode, Mode::Poll { .. }));
+        flash(&d, &prog(b"mcu0_021_000"));
+        assert!(until(&mut w, &d, "mcu", 2, 5.0));
+        drop(w);
+        // the system loses track of the folder (its queue overflowed) after a change it did not report
+        let d2 = printer("w-overflow");
+        let mut w = Watch::new(&d2, vec![chip(&d2, "mcu")]);
+        assert!(matches!(w.mode, Mode::Events { .. }));
+        w.take(Ok(notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan)));
+        assert!(matches!(w.mode, Mode::Poll { .. }));
+        w.take(Err(notify::Error::generic("and then some"))); // said once: still polling, nothing else
+        flash(&d2, &prog(b"mcu0_021_000"));
+        assert!(until(&mut w, &d2, "mcu", 2, 5.0));
+        drop(w);
+        // and the run's end looks, whatever the watch saw
+        let w = Watch::start(&d2, vec![chip(&d2, "mcu")], |_| Err(notify::Error::generic("no watches left")));
+        flash(&d2, &prog(b"mcu0_022_000"));
+        drop(w);
+        assert_eq!(count(&d2, "mcu"), 3);
+        let _ = std::fs::remove_dir_all(&d);
+        let _ = std::fs::remove_dir_all(&d2);
     }
 
     #[test]
