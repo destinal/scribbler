@@ -608,16 +608,30 @@ public:
         screenDock->setTitleBarWidget(new QWidget(screenDock));     // (the tab says "Screen" already)
         screenDock->show();
         handsDock->show();
+        embedUnder = first;
         // (again once the tab has given it its size: the first time it has the size of a window of its own)
         for (int after : {0, 250})
-            QTimer::singleShot(after, this, [this, screenDock, first] {
-                resizeDocks({screenDock, handsDock}, {width() * 64 / 100, width() * 36 / 100}, Qt::Horizontal);
-                if (first) {
-                    resizeDocks({screenDock, first}, {height() * 60 / 100, height() * 40 / 100}, Qt::Vertical);
+            QTimer::singleShot(after, this, [this, first] {
+                shareEmbedded();
+                if (first)
                     first->raise();
-                }
                 settled = true;
             });
+    }
+
+    // The manager's Screen tab: the screen's share of the height and of the width. Asked for again
+    // whenever the tab's size changes: the views under the screen keep their height in pixels
+    // otherwise, so that sizes given while this still had a window's own size (800 high) left the
+    // screen less than half of a 768-pixel window.
+    void shareEmbedded()
+    {
+        QDockWidget *screenDock = byName["screen"];
+        resizeDocks({screenDock, handsDock}, {width() * 64 / 100, width() * 36 / 100}, Qt::Horizontal);
+        if (embedUnder) {
+            // (two thirds here: with the tabs' row and the manager's line under it, about 60 % of the tab)
+            const int top = int(height() * embedShare);
+            resizeDocks({screenDock, embedUnder}, {top, height() - top}, Qt::Vertical);
+        }
     }
 
     // The top row in the width there is: the name and the figures whole, and as many of the
@@ -1039,6 +1053,8 @@ public:
 
     QString id;
     const bool embedded = false;        // the manager's Screen tab, not a window
+    QDockWidget *embedUnder = nullptr;  // there: the first of the views under the screen
+    double embedShare = 0.67;           // and the screen's share of the height
 
 protected:
     // Up and Down in the command line go through the commands sent before
@@ -1073,10 +1089,15 @@ protected:
             sizesAtPress = panelSizes();
         const bool r = QMainWindow::event(e);
         if (e->type() == QEvent::MouseButtonRelease && !sizesAtPress.isEmpty()) {
-            if (sizesAtPress != panelSizes())
+            if (sizesAtPress != panelSizes()) {
                 changedByHand();
+                if (embedded && height() > 0)       // (the boundary under the screen dragged: kept at that share)
+                    embedShare = qBound(0.2, double(byName["screen"]->height()) / height(), 0.9);
+            }
             sizesAtPress.clear();
         }
+        if (embedded && settled && e->type() == QEvent::Resize)
+            QTimer::singleShot(0, this, [this] { shareEmbedded(); });
         return r;
     }
     QList<QSize> panelSizes() const
@@ -1257,7 +1278,7 @@ public:
             every << panels;
             for (QDockWidget *d : std::as_const(every))
                 if (d->widget())
-                    printf("%-22s %s least %dx%d has %dx%d\n", qPrintable(d->objectName()), d->isVisible() ? "shown " : "hidden", d->widget()->minimumSizeHint().width(),
+                    printf("%-22s %s %s least %dx%d has %dx%d\n", qPrintable(d->objectName()), d->isVisible() ? "shown " : "hidden", d->isFloating() ? "floating" : "docked  ", d->widget()->minimumSizeHint().width(),
                            d->widget()->minimumSizeHint().height(), d->widget()->width(), d->widget()->height());
             printf("window least %dx%d has %dx%d\n", minimumSizeHint().width(), minimumSizeHint().height(), width(), height());
             fflush(stdout);
@@ -3689,8 +3710,9 @@ private:
     {
         static const QRegularExpression bad(QStringLiteral("error|fail|shutdown|panic|cannot|could not|not found|refus|timed? ?out|unable|lost communication|traceback|exception|^!!"),
                                             QRegularExpression::CaseInsensitiveOption);
-        // (Klipper lists the methods it offers, "shutdown_machine" among them: not trouble)
-        return bad.match(line).hasMatch() && !line.contains(QLatin1String("registering remote method"));
+        // (Klipper lists the methods it offers, "shutdown_machine" among them: not trouble; nor are the
+        // questions Creality's Klipper writes down whole, with every object's name in them)
+        return bad.match(line).hasMatch() && !line.contains(QLatin1String("registering remote method")) && !line.contains(QLatin1String("webhooks:_handle_query"));
     }
 
     // In a log: the lines that say something went wrong stand out, the rest is dimmed
@@ -3786,7 +3808,12 @@ private:
         l->addWidget(logText, 1);
         connect(logWhich, &QComboBox::currentIndexChanged, this, [this] { readLog(); });
         connect(again, &QPushButton::clicked, this, [this] { readLog(); });
-        connect(logFind, &QLineEdit::textChanged, this, [this] { findInLog(0); });
+        connect(logFind, &QLineEdit::textChanged, this, [this] {
+            findInLog(0);
+            // (looking for something: in all of the log the library gives, not only the last lines shown otherwise)
+            if (logFind->text().isEmpty() == logDeep)
+                readLog();
+        });
         connect(logFind, &QLineEdit::returnPressed, this, [this] { findInLog(1); });
         auto *t = new QTimer(this);
         connect(t, &QTimer::timeout, this, [this] {
@@ -3815,7 +3842,7 @@ private:
             found << c;
         if (found.isEmpty()) {
             logText->setExtraSelections(marks);
-            logFound->setText(tr("not in this log"));
+            logFound->setText(logDeep ? tr("not in the %1 lines of this log").arg(QLocale().toString(doc->blockCount())) : tr("not in this log"));
             return;
         }
         // (the place: the one at or after the cursor, or the next / the one before it)
@@ -3839,7 +3866,7 @@ private:
         c.setPosition(c.selectionStart());
         logText->setTextCursor(c);
         logText->centerCursor();
-        logFound->setText(tr("%1 of %2").arg(at + 1).arg(found.size()));
+        logFound->setText(logDeep ? tr("%1 of %2 in %3 lines").arg(at + 1).arg(found.size()).arg(QLocale().toString(doc->blockCount())) : tr("%1 of %2").arg(at + 1).arg(found.size()));
     }
 
     // to the line the note at the top spoke of
@@ -3903,11 +3930,14 @@ private:
         logBusy = true;
         logHint->setText(which == "klippy" ? tr("Read from the printer's storage: while it runs, the last lines may be missing.") : QString());
         QByteArray i = current.toUtf8(), w = which.toUtf8();
+        // (the last 400 lines to read along; while something is looked for, as much as the library gives: LOG_ALL lines)
+        const bool deep = !logFind->text().isEmpty();
         QString asked = current + "/" + which;
-        async(this, [i, w] { return take(nvm_log_json(i.constData(), w.constData(), 400)); }, [this, asked](const QJsonObject &r) {
+        async(this, [i, w, deep] { return take(nvm_log_json(i.constData(), w.constData(), deep ? LOG_ALL : 400)); }, [this, asked, deep](const QJsonObject &r) {
             logBusy = false;
-            if (asked != current + "/" + logWhich->currentData().toString())
+            if (asked != current + "/" + logWhich->currentData().toString() || deep != !logFind->text().isEmpty())
                 return readLog();
+            logDeep = deep;
             QString t = r["text"].toString();
             if (t != logText->toPlainText()) {
                 QScrollBar *sb = logText->verticalScrollBar();
@@ -4259,6 +4289,8 @@ private:
     QString logWrongText[2], logJump;       // the lines themselves; the one to go to once its log is read
     QLabel *logFine = nullptr, *logFound = nullptr;
     QLineEdit *logFind = nullptr;
+    bool logDeep = false;                   // the log shown was read whole, for the find field
+    enum { LOG_ALL = 60000 };
     QPushButton *modFit, *modRemove, *addFile;
     QComboBox *logWhich;
     QCheckBox *logFollow;
