@@ -42,6 +42,7 @@ pub mod mods;
 pub mod moonraker;
 pub mod nand;
 pub mod motion;
+pub mod parts;
 pub mod paths;
 pub mod proto;
 pub mod qmp;
