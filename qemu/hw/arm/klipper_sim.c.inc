@@ -2060,10 +2060,13 @@ static char *ks_dict_augment_with(const char *json, size_t len, const char *chip
     return out;
 }
 
+#if defined(KLIPPER_SIM_TEST) || defined(KLIPPER_SIM_REPLAY) || defined(KLIPPER_SIM_INSPECT)
+/* (the tests' and the replay's: no stubs file) */
 static char *ks_dict_augment(const char *json, size_t len, const char *chip, int *added)
 {
     return ks_dict_augment_with(json, len, chip, added, NULL);
 }
+#endif
 
 /* ---- the engine as a whole ---- */
 
@@ -2141,10 +2144,12 @@ static KSim *ksim_new_with(const KsHw *hw, const char *chip, const char *json, s
     return k;
 }
 
+#if defined(KLIPPER_SIM_TEST) || defined(KLIPPER_SIM_REPLAY) || defined(KLIPPER_SIM_INSPECT)
 static KSim *ksim_new(const KsHw *hw, const char *chip, const char *json, size_t len, const uint8_t *blob, uint32_t blob_len, int move_count)
 {
     return ksim_new_with(hw, chip, json, len, blob, blob_len, move_count, NULL);
 }
+#endif
 
 static void ksim_wake(KSim *k)
 {
