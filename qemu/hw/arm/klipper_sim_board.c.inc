@@ -801,6 +801,9 @@ static void sim_chip_init(BoardState *s)
         mine.canbus_id = sim_canbus_id;
     }
     sim_c5_init(c, &mine);
+    if (s->d->at32[s->chip]) {
+        mine.count_hz = sim_c5_count_hz;        /* a U1 head's coil (klipper_sim_snapmaker.c.inc) */
+    }
     c->hw = mine;
     if (!sim_load(c, s->sim_fw, &why, &fw, &fw_len)) {
         error_report("sim: %s", why);

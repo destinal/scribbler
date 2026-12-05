@@ -239,7 +239,8 @@ static int t_cmd_id(const char *name)
     int i;
 
     for (i = 0; ks_cmd_at(i); i++) {
-        if (ks_format_named(ks_cmd_at(i)->format, name, strlen(name))) {
+        /* (a name with its arguments: that form of the command, where families have several) */
+        if (strchr(name, ' ') ? !strcmp(ks_cmd_at(i)->format, name) : ks_format_named(ks_cmd_at(i)->format, name, strlen(name))) {
             return t_cmd_number(i);
         }
     }
@@ -1021,6 +1022,7 @@ static void test_prtouch3(void)
 }
 
 #include "klipper_sim_c5_test.c.inc"
+#include "klipper_sim_snapmaker_test.c.inc"
 
 /* ---- I2C and the LDC1612 (klipper_sim_ldc1612.c.inc): the sensor model the board has, on gpio20/21 at 0x2a ---- */
 
@@ -1147,6 +1149,7 @@ int main(void)
     test_prtouch3();
     test_c5();
     test_ldc1612();
+    test_snapmaker();
     ksim_free(T.k);
     printf("%d checks, %d failed\n", t_checks, t_failed);
     return t_failed != 0;

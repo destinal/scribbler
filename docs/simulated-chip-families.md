@@ -22,6 +22,7 @@ trivial command without writing any C.
 | `klipper_sim_kalico.c.inc` | Kalico's load cell probe and its names for Klipper's commands. |
 | `klipper_sim_c5.c.inc` | The FlashForge Creator 5's chips. |
 | `klipper_sim_ldc1612.c.inc` | I2C and the LDC1612 (the BTT Eddy). |
+| `klipper_sim_snapmaker.c.inc` | Snapmaker's additions (the U1's tool heads): the nozzle coil and its level an end switch homes on, the power-loss watch, its forms of `config_endstop`, `config_stepper` and `queue_step`. |
 | `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |
 
 Two files are about how bytes travel, not about commands, and register nothing:

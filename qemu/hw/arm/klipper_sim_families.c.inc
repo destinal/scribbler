@@ -16,6 +16,7 @@
 #include "klipper_sim_kalico.c.inc"     /* Kalico: its load cell probe, its names for Klipper's commands */
 #include "klipper_sim_c5.c.inc"         /* FlashForge: the Creator 5's chips */
 #include "klipper_sim_ldc1612.c.inc"    /* Klipper: I2C and the LDC1612 (the BTT Eddy) */
+#include "klipper_sim_snapmaker.c.inc"  /* Snapmaker: the U1's coil, power-loss watch, its forms of Klipper's commands */
 
 static KsFamily *const ks_families[] = {
     &ks_family_klipper,                 /* klipper_sim.c.inc itself: what is timed to the clock */
@@ -27,6 +28,7 @@ static KsFamily *const ks_families[] = {
     &ks_family_prtouch3,
     &ks_family_c5,
     &ks_family_ldc1612,
+    &ks_family_snapmaker,
 };
 #define KS_NFAMILIES    ((int)(sizeof(ks_families) / sizeof(ks_families[0])))
 
