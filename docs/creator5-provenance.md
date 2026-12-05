@@ -253,3 +253,42 @@ from:
 What the models leave out (said in the file): the mainboard's motor control - a simulated mainboard
 is a perfect motor controller, each step a microstep of the rotor (no slip, stall or coil current);
 the flow calibration's load comparison (always 0); the LIS3DH and I2C variants.
+
+## Later: the chips' loaders (2026-12-04)
+
+The printer's system writes new firmware into the four chips itself: FlashForge's control
+update and OpenCreator's installer run `ISPCommand` (the mainboard's GD32H737, through the
+chip's ROM loader) and `IAPCommand` (the three Nations boards, through FlashForge's boot
+stage). Both loaders are now played. Neither is a program of the vendor's run here: no image
+of GigaDevice's ROM or of FlashForge's boot stage was used, read or looked for. Nothing of
+Kalico's is involved.
+
+| Item | Class | Where (scribbler) | Facts, and where they came from |
+|---|---|---|---|
+| L1 | A | chip_loaders.c.inc `RomIsp`; gd32h737.c "the ROM loader" | the USART loader's protocol: ST AN3155 Rev 22 (sections 1, 3.1-3.8, 3.10, 3.12), which GigaDevice's ROM follows; that the GD32H7's loader listens on USART0 PA9/PA10: GigaDevice AN126 Rev 1.0, Foreword. GigaDevice's own description of its ISP protocol could not be had, so the version byte (0x31), the product id (04 37, no real chip's), Extended Erase as the erase command and 4 KiB pages are choices; neither flasher depends on them |
+| L2 | B | x2600.c `x2600_chip_lines()`; gd32h737.c; `qemu/hw/misc/scribbler_chip_lines.h` | BOOT0 on the X2600's PB18 (GPIO 50), reset on PB17 (GPIO 49), BOOT0 high and a reset pulse to enter, BOOT0 low and a pulse to leave: OpenCreator `config-docs/CREATOR5_LIVE_MCU_FLASH.md` (MIT), OCFS `cleanroom/CR5-isp.md`. That the nets rest high (reset) and low (BOOT0) while the X2600 does not drive them is inferred |
+| L3 | B | chip_loaders.c.inc `FfStage`; n32g4xx.c "a new application through the boot stage" | `C` answered 0x06, frames of 1030 bytes (01, block number, count, 1024 bytes, CRC-16/XMODEM little-endian), 0x06 a frame, 0x04 at the end, the application at 0x08010000 / 0x08004000: OCFS `cleanroom/CR4-iap.md` amendments A1 and A2 and the OCFS dirty room's description of the wire for this model (facts in its own words, from the printer's side of the link). What the board does inside is not known: the erase at the first frame, 0x15 for a bad frame, the repeated frame, the time-outs and the start 100 ms after the end are this model's choices, each marked in the file |
+| L4 | A | x2000_soc.c: the X2600's pulls and quick pin configuration | PxPU 0x80, PxPD 0x90, port E's PEPE/PEPS; PXSPCFG 0x200, PXSPSEL0 0x204, PXMPCFG0 0x208: Ingenic's X2600 SDK (`pinctrl-ingenic.h`, `soc-x2600/gpio.c`) |
+
+What the loaders write is the chip's flash from then on: kept in the printer's folder
+(`chip-flash/<chip>.bin`) and run at every later start in place of the firmware file the
+printer was made with. Delete the file (printer off) to go back to that one.
+
+**Simulated chips** (`chips=simulated`) have no firmware to replace, but the loaders are in
+front of them all the same. Seen 2026-12-04: the mainboard is flashed through its ROM loader
+and Klipper connects again; what was written is kept in `chip-flash`, and the simulated chip
+speaks by the new file's dictionary only from the printer's next whole start. The three
+Nations boards are NOT flashed on a running printer: Kalico's `c5_reset_bootloader` has no
+model in a simulated chip (it shuts down, as before this work, and a FIRMWARE_RESTART brings
+it back), so the board never returns to its boot stage. Their boot stage takes an upload only
+while the board is still in it after power-on.
+
+Seen with emulated chips, 2026-12-04, on a printer made from an OpenCreator eMMC image (no
+speed-up switched on): OpenCreator's `oc-mcu-flash` with FlashForge's `IAPCommand` and
+`ISPCommand` flashed all four chips (the files kept are the .hex files' bytes), the chips
+started the new firmware and Klipper connected; FlashForge's own chip firmware flashed the
+same way then answered with its own versions; after a whole restart the two flashers, run by
+hand before the boards were woken, put Kalico back and Klipper was ready.
+
+Tests: `cc -DCHIP_LOADERS_TEST -x c qemu/hw/arm/chip_loaders.c.inc` (the vectors of OCFS's
+CR4 and CR5 and AN3155's byte sequences).

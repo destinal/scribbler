@@ -121,6 +121,28 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 Level 2 covers only chips running Klipper or Kalico: the engine speaks Klipper's protocol.
 Devices with a vendor protocol get a level 3 model instead.
 
+### The chips' boot loaders
+
+A printer's system re-programs its controller chips through a loader in each chip. No
+loader's own code is run (none is in any firmware package): each is a level 3 model that
+sits in front of the chip, whether the chip itself is emulated or simulated.
+
+| Loader | Where | What it does |
+|---|---|---|
+| Creality's serial loader (K1 family, Hi, K2, ...) | `gd32f303.c`, the machine's `bootloader=on` | version, start, and - on boards marked "writable" - a new program (`mcu_util -u`, SimpleAF) |
+| The ROM's USB DFU loader (Snapmaker U1) | `usb_chip_link.c`, played on the board's side | BOOT0 at power-up, DfuSe download |
+| The GD32H737's ROM loader on its USART (FlashForge Creator 5 mainboard) | `chip_loaders.c.inc` (RomIsp), `gd32h737.c`, `x2600.c` | BOOT0 and reset from the X2600's pins; the commands of ST's AN3155: erase, write, read back, go |
+| FlashForge's boot stage (Creator 5 eBoard, heaterBoard, levelBoard) | `chip_loaders.c.inc` (FfStage), `n32g4xx.c` | "Ready", `A` to start, `C` and frames to take a new application |
+
+What a loader writes is kept in the printer's folder (`chip-flash/<chip>.bin`) and is the
+chip's program from then on. An emulated chip runs it at once. A simulated chip has no
+program to run: it keeps the file and speaks by its dictionary from the next whole start
+(and a simulated Creator 5 board cannot be sent back to its boot stage by Kalico's command:
+only its mainboard is flashed on a running printer).
+Not modelled in any loader: read or write protection, option bytes, the time erasing and
+writing take. `docs/creator5-provenance.md` ("the chips' loaders") has the Creator 5's sources
+and which details are our own choices.
+
 ## Choosing
 
 - **Testing firmware, an update, or a fault on the real device:** level 1 for the parts
