@@ -38,6 +38,37 @@
 /* the responses this family sends, as the firmware's dictionary has them */
 KS_RESPONSE(KR_LCP_STATE, "load_cell_probe_state oid=%c is_homing_trigger=%c trigger_ticks=%u");
 
+/* what the family keeps of its oids */
+typedef struct KsHx {               /* HX711s read together (klipper_sim_kalico.c.inc) */
+    int n, dout[4], sclk[4], lcp;
+    uint32_t rest_ticks;
+    uint16_t sequence;
+    uint8_t data[48];
+    int data_count;
+} KsHx;
+
+typedef struct KsLcp {               /* the load cell probe */
+    int sos, trsync;
+    bool homing, is_homing_trigger;
+    uint8_t reason, error_reason;
+    uint64_t home_clock;
+    int32_t safety_min, safety_max, tare, grams_per_count;
+    uint32_t trigger_grams, trigger_ticks;
+} KsLcp;
+
+typedef struct KsSos {               /* its filter: second-order sections */
+    int max, n, int_bits;
+    int32_t raw[4][5];
+    double c[4][5], s[4][2];
+} KsSos;
+
+KS_KIND(KO_HX711S, NULL, NULL, sizeof(KsHx));
+KS_KIND(KO_LCP, NULL, NULL, sizeof(KsLcp));
+KS_KIND(KO_SOS, NULL, NULL, sizeof(KsSos));
+#define ks_hx(o)    ((KsHx *)(o)->x)
+#define ks_lcp(o)   ((KsLcp *)(o)->x)
+#define ks_sos(o)   ((KsSos *)(o)->x)
+
 #define KS_BULK_BYTES   48              /* a sensor_bulk_data's payload: whole samples, at most this */
 
 /* the newer query_adxl345 (oid rest_ticks): no clock - it begins at once */
@@ -55,8 +86,8 @@ static double ks_sos_run(KsObj *f, double x)
     if (!f) {
         return x;
     }
-    for (i = 0; i < f->u.sos.n; i++) {
-        double *c = f->u.sos.c[i], *s = f->u.sos.s[i];
+    for (i = 0; i < ks_sos(f)->n; i++) {
+        double *c = ks_sos(f)->c[i], *s = ks_sos(f)->s[i];
         double y = c[0] * x + s[0];
 
         s[0] = c[1] * x - c[3] * y + s[1];
@@ -68,9 +99,9 @@ static double ks_sos_run(KsObj *f, double x)
 
 static void ks_lcp_trigger(KSim *k, KsObj *o, int reason)
 {
-    KsObj *ts = o->u.lcp.trsync >= 0 && o->u.lcp.trsync < k->noid ? k->oid[o->u.lcp.trsync] : NULL;
+    KsObj *ts = ks_lcp(o)->trsync >= 0 && ks_lcp(o)->trsync < k->noid ? k->oid[ks_lcp(o)->trsync] : NULL;
 
-    o->u.lcp.homing = false;
+    ks_lcp(o)->homing = false;
     if (ts && ts->kind == KO_TRSYNC) {
         ks_trsync_trigger_now(k, ts, reason);
     }
@@ -79,21 +110,21 @@ static void ks_lcp_trigger(KSim *k, KsObj *o, int reason)
 /* a sample of the gauges' sum, taken at the chip's clock now */
 static void ks_lcp_sample(KSim *k, KsObj *o, int64_t counts)
 {
-    KsObj *f = o->u.lcp.sos >= 0 && o->u.lcp.sos < k->noid && k->oid[o->u.lcp.sos] && k->oid[o->u.lcp.sos]->kind == KO_SOS ? k->oid[o->u.lcp.sos] : NULL;
+    KsObj *f = ks_lcp(o)->sos >= 0 && ks_lcp(o)->sos < k->noid && k->oid[ks_lcp(o)->sos] && k->oid[ks_lcp(o)->sos]->kind == KO_SOS ? k->oid[ks_lcp(o)->sos] : NULL;
     double force;
 
-    force = ks_sos_run(f, (double)(counts - o->u.lcp.tare)) * o->u.lcp.grams_per_count / (double)(1u << 29);
-    if (!o->u.lcp.homing || k->now < o->u.lcp.home_clock) {
+    force = ks_sos_run(f, (double)(counts - ks_lcp(o)->tare)) * ks_lcp(o)->grams_per_count / (double)(1u << 29);
+    if (!ks_lcp(o)->homing || k->now < ks_lcp(o)->home_clock) {
         return;
     }
-    if (counts < o->u.lcp.safety_min || counts > o->u.lcp.safety_max) {
-        ks_lcp_trigger(k, o, o->u.lcp.error_reason);
+    if (counts < ks_lcp(o)->safety_min || counts > ks_lcp(o)->safety_max) {
+        ks_lcp_trigger(k, o, ks_lcp(o)->error_reason);
         return;
     }
-    if (fabs(force) >= o->u.lcp.trigger_grams) {
-        o->u.lcp.trigger_ticks = (uint32_t)k->now;
-        o->u.lcp.is_homing_trigger = true;
-        ks_lcp_trigger(k, o, o->u.lcp.reason);
+    if (fabs(force) >= ks_lcp(o)->trigger_grams) {
+        ks_lcp(o)->trigger_ticks = (uint32_t)k->now;
+        ks_lcp(o)->is_homing_trigger = true;
+        ks_lcp_trigger(k, o, ks_lcp(o)->reason);
     }
 }
 
@@ -102,10 +133,10 @@ static void ks_config_load_cell_probe(KSim *k, const int64_t *a, const uint8_t *
     KsObj *o = ks_obj_new(k, a[0], KO_LCP);
 
     if (o) {
-        o->u.lcp.sos = a[1];
-        o->u.lcp.trsync = -1;
-        o->u.lcp.safety_min = INT32_MIN;
-        o->u.lcp.safety_max = INT32_MAX;
+        ks_lcp(o)->sos = a[1];
+        ks_lcp(o)->trsync = -1;
+        ks_lcp(o)->safety_min = INT32_MIN;
+        ks_lcp(o)->safety_max = INT32_MAX;
     }
 }
 
@@ -114,11 +145,11 @@ static void ks_lcp_set_range(KSim *k, const int64_t *a, const uint8_t *data, int
     KsObj *o = ks_obj(k, a[0], KO_LCP);
 
     if (o) {
-        o->u.lcp.safety_min = (int32_t)a[1];
-        o->u.lcp.safety_max = (int32_t)a[2];
-        o->u.lcp.tare = (int32_t)a[3];
-        o->u.lcp.trigger_grams = (uint32_t)a[4];
-        o->u.lcp.grams_per_count = (int32_t)a[5];
+        ks_lcp(o)->safety_min = (int32_t)a[1];
+        ks_lcp(o)->safety_max = (int32_t)a[2];
+        ks_lcp(o)->tare = (int32_t)a[3];
+        ks_lcp(o)->trigger_grams = (uint32_t)a[4];
+        ks_lcp(o)->grams_per_count = (int32_t)a[5];
     }
 }
 
@@ -130,16 +161,16 @@ static void ks_lcp_home(KSim *k, const int64_t *a, const uint8_t *data, int dlen
         return;
     }
     if (!a[2]) {
-        o->u.lcp.homing = false;            /* the host's "clear" after it has asked what happened */
+        ks_lcp(o)->homing = false;            /* the host's "clear" after it has asked what happened */
         return;
     }
-    o->u.lcp.trsync = a[1];
-    o->u.lcp.reason = a[2];
-    o->u.lcp.error_reason = a[3];
-    o->u.lcp.home_clock = ks_clock64(k, a[4]);
-    o->u.lcp.is_homing_trigger = false;
-    o->u.lcp.trigger_ticks = 0;
-    o->u.lcp.homing = true;
+    ks_lcp(o)->trsync = a[1];
+    ks_lcp(o)->reason = a[2];
+    ks_lcp(o)->error_reason = a[3];
+    ks_lcp(o)->home_clock = ks_clock64(k, a[4]);
+    ks_lcp(o)->is_homing_trigger = false;
+    ks_lcp(o)->trigger_ticks = 0;
+    ks_lcp(o)->homing = true;
 }
 
 static void ks_lcp_query_state(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -147,7 +178,7 @@ static void ks_lcp_query_state(KSim *k, const int64_t *a, const uint8_t *data, i
     KsObj *o = ks_obj(k, a[0], KO_LCP);
 
     if (o) {
-        KS_SEND(k, KR_LCP_STATE, o->oid, o->u.lcp.is_homing_trigger, o->u.lcp.trigger_ticks);
+        KS_SEND(k, KR_LCP_STATE, o->oid, ks_lcp(o)->is_homing_trigger, ks_lcp(o)->trigger_ticks);
     }
 }
 
@@ -156,8 +187,8 @@ static void ks_config_sos_filter(KSim *k, const int64_t *a, const uint8_t *data,
     KsObj *o = ks_obj_new(k, a[0], KO_SOS);
 
     if (o) {
-        o->u.sos.max = a[1] < 4 ? a[1] : 4;
-        o->u.sos.int_bits = 2;
+        ks_sos(o)->max = a[1] < 4 ? a[1] : 4;
+        ks_sos(o)->int_bits = 2;
     }
 }
 
@@ -166,11 +197,11 @@ static void ks_sos_set_section(KSim *k, const int64_t *a, const uint8_t *data, i
     KsObj *o = ks_obj(k, a[0], KO_SOS);
     int i;
 
-    if (!o || a[1] < 0 || a[1] >= o->u.sos.max) {
+    if (!o || a[1] < 0 || a[1] >= ks_sos(o)->max) {
         return;
     }
     for (i = 0; i < 5; i++) {
-        o->u.sos.raw[a[1]][i] = (int32_t)a[2 + i];
+        ks_sos(o)->raw[a[1]][i] = (int32_t)a[2 + i];
     }
 }
 
@@ -178,9 +209,9 @@ static void ks_sos_set_state(KSim *k, const int64_t *a, const uint8_t *data, int
 {
     KsObj *o = ks_obj(k, a[0], KO_SOS);
 
-    if (o && a[1] >= 0 && a[1] < o->u.sos.max) {
-        o->u.sos.s[a[1]][0] = (int32_t)a[2] / (double)(1u << 15);
-        o->u.sos.s[a[1]][1] = (int32_t)a[3] / (double)(1u << 15);
+    if (o && a[1] >= 0 && a[1] < ks_sos(o)->max) {
+        ks_sos(o)->s[a[1]][0] = (int32_t)a[2] / (double)(1u << 15);
+        ks_sos(o)->s[a[1]][1] = (int32_t)a[3] / (double)(1u << 15);
     }
 }
 
@@ -192,11 +223,11 @@ static void ks_sos_set_active(KSim *k, const int64_t *a, const uint8_t *data, in
     if (!o) {
         return;
     }
-    o->u.sos.n = a[1] < o->u.sos.max ? a[1] : o->u.sos.max;
-    o->u.sos.int_bits = a[2];
-    for (i = 0; i < o->u.sos.n; i++) {
+    ks_sos(o)->n = a[1] < ks_sos(o)->max ? a[1] : ks_sos(o)->max;
+    ks_sos(o)->int_bits = a[2];
+    for (i = 0; i < ks_sos(o)->n; i++) {
         for (j = 0; j < 5; j++) {
-            o->u.sos.c[i][j] = o->u.sos.raw[i][j] / ldexp(1.0, 31 - o->u.sos.int_bits);
+            ks_sos(o)->c[i][j] = ks_sos(o)->raw[i][j] / ldexp(1.0, 31 - ks_sos(o)->int_bits);
         }
     }
 }
@@ -205,9 +236,9 @@ static void ks_sos_set_active(KSim *k, const int64_t *a, const uint8_t *data, in
 
 static void ks_hx_send(KSim *k, KsObj *o)
 {
-    ks_send(k, KR_BULK_DATA, (const int64_t[]){ o->oid, o->u.hx.sequence, o->u.hx.data_count }, o->u.hx.data, o->u.hx.data_count);
-    o->u.hx.data_count = 0;
-    o->u.hx.sequence++;
+    ks_send(k, KR_BULK_DATA, (const int64_t[]){ o->oid, ks_hx(o)->sequence, ks_hx(o)->data_count }, ks_hx(o)->data, ks_hx(o)->data_count);
+    ks_hx(o)->data_count = 0;
+    ks_hx(o)->sequence++;
 }
 
 static void ks_hx_event(KSim *k, KsTimer *tm)
@@ -217,28 +248,28 @@ static void ks_hx_event(KSim *k, KsTimer *tm)
     int64_t sum = 0;
     int i;
 
-    ks_timer_set(k, tm, tm->t + o->u.hx.rest_ticks);
-    if (!k->hw.gauge || !o->u.hx.n) {
+    ks_timer_set(k, tm, tm->t + ks_hx(o)->rest_ticks);
+    if (!k->hw.gauge || !ks_hx(o)->n) {
         return;
     }
-    for (i = 0; i < o->u.hx.n; i++) {
-        if (!k->hw.gauge(k->hw.opaque, o->u.hx.sclk[i], o->u.hx.dout[i], NULL)) {
+    for (i = 0; i < ks_hx(o)->n; i++) {
+        if (!k->hw.gauge(k->hw.opaque, ks_hx(o)->sclk[i], ks_hx(o)->dout[i], NULL)) {
             return;                     /* all are read together, when the last is ready */
         }
     }
-    for (i = 0; i < o->u.hx.n; i++) {
-        k->hw.gauge(k->hw.opaque, o->u.hx.sclk[i], o->u.hx.dout[i], &v[i]);
+    for (i = 0; i < ks_hx(o)->n; i++) {
+        k->hw.gauge(k->hw.opaque, ks_hx(o)->sclk[i], ks_hx(o)->dout[i], &v[i]);
         sum += v[i];
-        o->u.hx.data[o->u.hx.data_count++] = v[i];
-        o->u.hx.data[o->u.hx.data_count++] = v[i] >> 8;
-        o->u.hx.data[o->u.hx.data_count++] = v[i] >> 16;
-        o->u.hx.data[o->u.hx.data_count++] = v[i] >> 24;
+        ks_hx(o)->data[ks_hx(o)->data_count++] = v[i];
+        ks_hx(o)->data[ks_hx(o)->data_count++] = v[i] >> 8;
+        ks_hx(o)->data[ks_hx(o)->data_count++] = v[i] >> 16;
+        ks_hx(o)->data[ks_hx(o)->data_count++] = v[i] >> 24;
     }
-    if (o->u.hx.data_count + 4 * o->u.hx.n > KS_BULK_BYTES) {
+    if (ks_hx(o)->data_count + 4 * ks_hx(o)->n > KS_BULK_BYTES) {
         ks_hx_send(k, o);
     }
-    if (o->u.hx.lcp >= 0 && o->u.hx.lcp < k->noid && k->oid[o->u.hx.lcp] && k->oid[o->u.hx.lcp]->kind == KO_LCP) {
-        ks_lcp_sample(k, k->oid[o->u.hx.lcp], sum);
+    if (ks_hx(o)->lcp >= 0 && ks_hx(o)->lcp < k->noid && k->oid[ks_hx(o)->lcp] && k->oid[ks_hx(o)->lcp]->kind == KO_LCP) {
+        ks_lcp_sample(k, k->oid[ks_hx(o)->lcp], sum);
     }
 }
 
@@ -248,8 +279,8 @@ static void ks_config_hx711s(KSim *k, const int64_t *a, const uint8_t *data, int
 
     if (o) {
         o->tm.fn = ks_hx_event;
-        o->u.hx.n = a[1] > 0 && a[1] <= 4 ? a[1] : 0;
-        o->u.hx.lcp = -1;
+        ks_hx(o)->n = a[1] > 0 && a[1] <= 4 ? a[1] : 0;
+        ks_hx(o)->lcp = -1;
     }
 }
 
@@ -257,11 +288,11 @@ static void ks_add_hx711s(KSim *k, const int64_t *a, const uint8_t *data, int dl
 {
     KsObj *o = ks_obj(k, a[0], KO_HX711S);
 
-    if (!o || a[1] < 0 || a[1] >= o->u.hx.n) {
+    if (!o || a[1] < 0 || a[1] >= ks_hx(o)->n) {
         return;
     }
-    o->u.hx.dout[a[1]] = a[2];
-    o->u.hx.sclk[a[1]] = a[3];
+    ks_hx(o)->dout[a[1]] = a[2];
+    ks_hx(o)->sclk[a[1]] = a[3];
     k->hw.pin_input(k->hw.opaque, a[2], 0);
     ks_pin_out(k, a[3], 0);
 }
@@ -274,9 +305,9 @@ static void ks_query_hx711s(KSim *k, const int64_t *a, const uint8_t *data, int 
         return;
     }
     ks_timer_del(k, &o->tm);
-    o->u.hx.rest_ticks = a[1];
-    o->u.hx.data_count = 0;
-    o->u.hx.sequence = 0;
+    ks_hx(o)->rest_ticks = a[1];
+    ks_hx(o)->data_count = 0;
+    ks_hx(o)->sequence = 0;
     if (a[1]) {
         ks_timer_set(k, &o->tm, k->now + a[1]);
     }
@@ -287,7 +318,7 @@ static void ks_query_hx711s_status(KSim *k, const int64_t *a, const uint8_t *dat
     KsObj *o = ks_obj(k, a[0], KO_HX711S);
 
     if (o) {
-        KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ks_us(k, 20), o->u.hx.sequence, o->u.hx.data_count, 0);
+        KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ks_us(k, 20), ks_hx(o)->sequence, ks_hx(o)->data_count, 0);
     }
 }
 
@@ -296,7 +327,7 @@ static void ks_hx711s_attach(KSim *k, const int64_t *a, const uint8_t *data, int
     KsObj *o = ks_obj(k, a[0], KO_HX711S);
 
     if (o && ks_obj(k, a[1], KO_LCP)) {
-        o->u.hx.lcp = a[1];
+        ks_hx(o)->lcp = a[1];
     }
 }
 

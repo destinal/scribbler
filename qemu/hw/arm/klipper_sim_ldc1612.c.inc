@@ -44,6 +44,39 @@
 KS_RESPONSE(KR_I2C_READ, "i2c_read_response oid=%c response=%*s");
 KS_RESPONSE(KR_LDC_HOME_STATE, "ldc1612_home_state oid=%c homing=%c trigger_clock=%u");
 
+/* what the family keeps of its oids */
+typedef struct KsI2c {               /* a device on an I2C bus (klipper_sim_ldc1612.c.inc) */
+    int sda, scl, address;
+    uint32_t rate;
+} KsI2c;
+
+typedef struct KsLdc {               /* the LDC1612 */
+    int i2c, trsync;
+    uint32_t rest_ticks, threshold, trigger_clock, read;
+    uint64_t home_clock;
+    uint16_t sequence;
+    uint8_t data[48];
+    int count;
+    uint8_t homing, reason, error_reason;
+} KsLdc;
+
+KS_KIND(KO_I2C, NULL, NULL, sizeof(KsI2c));
+KS_KIND(KO_LDC, NULL, NULL, sizeof(KsLdc));
+#define ks_i2c(o)   ((KsI2c *)(o)->x)
+#define ks_ldc(o)   ((KsLdc *)(o)->x)
+
+/* ... and of a chip: its I2C buses by name - the i2c_bus enumeration's value, BUS_PINS_<name> ("gpio20,gpio21": SDA, SCL) */
+typedef struct KsI2cBuses {
+    struct {
+        char name[16], pins[32];
+        int value;
+    } bus[24];
+    int n;
+} KsI2cBuses;
+
+static KsFamily ks_family_ldc1612;
+#define ks_i2c_buses(k)     ((KsI2cBuses *)KS_STATE(k, ldc1612))
+
 #define KS_LDC_STATUS       0x18
 #define KS_LDC_UNREADCONV0  0x08
 #define KS_LDC_SAMPLE       4
@@ -51,9 +84,10 @@ KS_RESPONSE(KR_LDC_HOME_STATE, "ldc1612_home_state oid=%c homing=%c trigger_cloc
 
 /* ---- the I2C buses ---- */
 
-/* the dictionary's i2c_bus enumeration and the config's BUS_PINS_<name>, as ks_dict_leaf() meets them */
-static void ks_i2c_leaf(KSim *k, int depth, char key[4][192], const char *text, bool is_string)
+/* the dictionary's i2c_bus enumeration and the config's BUS_PINS_<name>, as the dictionary is read (the family's dict hook) */
+static void ks_i2c_leaf(KSim *k, int depth, char key[4][192], int index, const char *text, bool is_string)
 {
+    KsI2cBuses *b = ks_i2c_buses(k);
     const char *name;
     int i;
 
@@ -64,21 +98,21 @@ static void ks_i2c_leaf(KSim *k, int depth, char key[4][192], const char *text, 
     } else {
         return;
     }
-    for (i = 0; i < k->ni2c_bus && strcmp(k->i2c_bus[i].name, name); i++) {
+    for (i = 0; i < b->n && strcmp(b->bus[i].name, name); i++) {
     }
-    if (i == k->ni2c_bus) {
-        if (i == (int)(sizeof(k->i2c_bus) / sizeof(k->i2c_bus[0]))) {
+    if (i == b->n) {
+        if (i == (int)(sizeof(b->bus) / sizeof(b->bus[0]))) {
             return;
         }
-        memset(&k->i2c_bus[i], 0, sizeof(k->i2c_bus[i]));
-        snprintf(k->i2c_bus[i].name, sizeof(k->i2c_bus[i].name), "%s", name);
-        k->i2c_bus[i].value = -1;
-        k->ni2c_bus++;
+        memset(&b->bus[i], 0, sizeof(b->bus[i]));
+        snprintf(b->bus[i].name, sizeof(b->bus[i].name), "%s", name);
+        b->bus[i].value = -1;
+        b->n++;
     }
     if (is_string) {
-        snprintf(k->i2c_bus[i].pins, sizeof(k->i2c_bus[i].pins), "%s", text);
+        snprintf(b->bus[i].pins, sizeof(b->bus[i].pins), "%s", text);
     } else {
-        k->i2c_bus[i].value = atoi(text);
+        b->bus[i].value = atoi(text);
     }
 }
 
@@ -87,35 +121,36 @@ static void ks_config_i2c(KSim *k, const int64_t *a, const uint8_t *data, int dl
     KsObj *o = ks_obj_new(k, a[0], KO_I2C);
 
     if (o) {
-        o->u.i2c.sda = o->u.i2c.scl = -1;
-        o->u.i2c.rate = 100000;
+        ks_i2c(o)->sda = ks_i2c(o)->scl = -1;
+        ks_i2c(o)->rate = 100000;
     }
 }
 
 static void ks_i2c_set_bus(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsObj *o = ks_obj(k, a[0], KO_I2C);
+    KsI2cBuses *b = ks_i2c_buses(k);
     int i;
 
     if (!o) {
         return;
     }
-    for (i = 0; i < k->ni2c_bus; i++) {
-        const char *p = k->i2c_bus[i].pins;
+    for (i = 0; i < b->n; i++) {
+        const char *p = b->bus[i].pins;
         size_t l = strcspn(p, ",");
 
-        if (k->i2c_bus[i].value != a[1] || !p[l]) {
+        if (b->bus[i].value != a[1] || !p[l]) {
             continue;
         }
-        o->u.i2c.sda = ks_pin_number(k, p, l);              /* "gpio20,gpio21": SDA, then SCL */
-        o->u.i2c.scl = ks_pin_number(k, p + l + 1, strlen(p + l + 1));
+        ks_i2c(o)->sda = ks_pin_number(k, p, l);              /* "gpio20,gpio21": SDA, then SCL */
+        ks_i2c(o)->scl = ks_pin_number(k, p + l + 1, strlen(p + l + 1));
     }
-    if (o->u.i2c.sda < 0 || o->u.i2c.scl < 0) {
+    if (ks_i2c(o)->sda < 0 || ks_i2c(o)->scl < 0) {
         ks_shutdown(k, "Unsupported i2c bus");
         return;
     }
-    o->u.i2c.rate = a[2] > 0 ? a[2] : 100000;
-    o->u.i2c.address = a[3];
+    ks_i2c(o)->rate = a[2] > 0 ? a[2] : 100000;
+    ks_i2c(o)->address = a[3];
 }
 
 static void ks_i2c_set_sw_bus(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -123,17 +158,17 @@ static void ks_i2c_set_sw_bus(KSim *k, const int64_t *a, const uint8_t *data, in
     KsObj *o = ks_obj(k, a[0], KO_I2C);
 
     if (o) {
-        o->u.i2c.scl = a[1];
-        o->u.i2c.sda = a[2];
-        o->u.i2c.rate = a[3] > 0 ? (uint32_t)(k->freq / (2.0 * a[3])) : 100000;
-        o->u.i2c.address = a[4];
+        ks_i2c(o)->scl = a[1];
+        ks_i2c(o)->sda = a[2];
+        ks_i2c(o)->rate = a[3] > 0 ? (uint32_t)(k->freq / (2.0 * a[3])) : 100000;
+        ks_i2c(o)->address = a[4];
     }
 }
 
 /* a transfer: `out` written, then (inlen > 0) inlen bytes read; false (and the chip shut down) if not acknowledged */
 static bool ks_i2c_do(KSim *k, KsObj *o, const uint8_t *out, int outlen, uint8_t *in, int inlen)
 {
-    if (!k->hw.i2c || o->u.i2c.sda < 0 || !k->hw.i2c(k->hw.opaque, o->u.i2c.sda, o->u.i2c.scl, o->u.i2c.address, out, outlen, in, inlen)) {
+    if (!k->hw.i2c || ks_i2c(o)->sda < 0 || !k->hw.i2c(k->hw.opaque, ks_i2c(o)->sda, ks_i2c(o)->scl, ks_i2c(o)->address, out, outlen, in, inlen)) {
         ks_shutdown(k, "I2C START NACK");
         return false;
     }
@@ -145,7 +180,7 @@ static uint64_t ks_i2c_ticks(KSim *k, KsObj *o, int outlen, int inlen)
 {
     int bits = 9 * (1 + outlen) + (inlen ? 9 * (1 + inlen) : 0) + 2;
 
-    return (uint64_t)(bits * k->freq / o->u.i2c.rate + 0.5);
+    return (uint64_t)(bits * k->freq / ks_i2c(o)->rate + 0.5);
 }
 
 static void ks_i2c_write(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -172,7 +207,7 @@ static void ks_i2c_read(KSim *k, const int64_t *a, const uint8_t *data, int dlen
 
 static KsObj *ks_ldc_bus(KSim *k, KsObj *o)
 {
-    int b = o->u.ldc.i2c;
+    int b = ks_ldc(o)->i2c;
 
     return b >= 0 && b < k->noid && k->oid[b] && k->oid[b]->kind == KO_I2C ? k->oid[b] : NULL;
 }
@@ -191,16 +226,16 @@ static bool ks_ldc_reg(KSim *k, KsObj *o, uint8_t reg, uint8_t out[2], uint64_t 
 
 static void ks_ldc_send(KSim *k, KsObj *o)
 {
-    ks_send(k, KR_BULK_DATA, (const int64_t[]){ o->oid, o->u.ldc.sequence, o->u.ldc.count }, o->u.ldc.data, o->u.ldc.count);
-    o->u.ldc.count = 0;
-    o->u.ldc.sequence++;
+    ks_send(k, KR_BULK_DATA, (const int64_t[]){ o->oid, ks_ldc(o)->sequence, ks_ldc(o)->count }, ks_ldc(o)->data, ks_ldc(o)->count);
+    ks_ldc(o)->count = 0;
+    ks_ldc(o)->sequence++;
 }
 
 static void ks_ldc_trigger(KSim *k, KsObj *o, int reason)
 {
-    int t = o->u.ldc.trsync;
+    int t = ks_ldc(o)->trsync;
 
-    o->u.ldc.homing = 0;
+    ks_ldc(o)->homing = 0;
     if (t >= 0 && t < k->noid && k->oid[t] && k->oid[t]->kind == KO_TRSYNC) {
         ks_trsync_trigger_now(k, k->oid[t], reason);
     }
@@ -209,19 +244,19 @@ static void ks_ldc_trigger(KSim *k, KsObj *o, int reason)
 /* a reading, at the end of the look that read it (now): whether it ends homing */
 static void ks_ldc_home_check(KSim *k, KsObj *o, uint32_t value, uint64_t clock)
 {
-    if (!o->u.ldc.homing) {
+    if (!ks_ldc(o)->homing) {
         return;
     }
     if (value > 0x0fffffff) {
-        ks_ldc_trigger(k, o, o->u.ldc.error_reason);       /* an error bit, or over range */
+        ks_ldc_trigger(k, o, ks_ldc(o)->error_reason);       /* an error bit, or over range */
         return;
     }
-    if (clock < o->u.ldc.home_clock) {
+    if (clock < ks_ldc(o)->home_clock) {
         return;                                             /* not yet: homing begins at its clock */
     }
-    if (value > o->u.ldc.threshold) {
-        o->u.ldc.trigger_clock = (uint32_t)clock;
-        ks_ldc_trigger(k, o, o->u.ldc.reason);
+    if (value > ks_ldc(o)->threshold) {
+        ks_ldc(o)->trigger_clock = (uint32_t)clock;
+        ks_ldc_trigger(k, o, ks_ldc(o)->reason);
     }
 }
 
@@ -232,21 +267,21 @@ static void ks_ldc_event(KSim *k, KsTimer *tm)
     uint8_t st[2], *d;
     uint64_t ticks = 0;
 
-    ks_timer_set(k, tm, tm->t + o->u.ldc.rest_ticks);
+    ks_timer_set(k, tm, tm->t + ks_ldc(o)->rest_ticks);
     if (!ks_ldc_reg(k, o, KS_LDC_STATUS, st, &ticks) || !(st[1] & KS_LDC_UNREADCONV0)) {
         return;
     }
-    d = &o->u.ldc.data[o->u.ldc.count];
+    d = &ks_ldc(o)->data[ks_ldc(o)->count];
     if (!ks_ldc_reg(k, o, 0x00, d, &ticks) || !ks_ldc_reg(k, o, 0x01, d + 2, &ticks)) {
         return;
     }
-    o->u.ldc.count += KS_LDC_SAMPLE;
-    if (o->u.ldc.homing && !o->tm2.at) {
+    ks_ldc(o)->count += KS_LDC_SAMPLE;
+    if (ks_ldc(o)->homing && !o->tm2.at) {
         /* the reading is looked at once its reads are done (a look whose reads outlast the next: that one is not) */
-        o->u.ldc.read = (uint32_t)d[0] << 24 | (uint32_t)d[1] << 16 | d[2] << 8 | d[3];
+        ks_ldc(o)->read = (uint32_t)d[0] << 24 | (uint32_t)d[1] << 16 | d[2] << 8 | d[3];
         ks_timer_set(k, &o->tm2, k->now + ticks);
     }
-    if (o->u.ldc.count + KS_LDC_SAMPLE > KS_LDC_BULK) {
+    if (ks_ldc(o)->count + KS_LDC_SAMPLE > KS_LDC_BULK) {
         ks_ldc_send(k, o);
     }
 }
@@ -255,7 +290,7 @@ static void ks_ldc_looked(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
 
-    ks_ldc_home_check(k, o, o->u.ldc.read, k->now);
+    ks_ldc_home_check(k, o, ks_ldc(o)->read, k->now);
 }
 
 static void ks_config_ldc1612(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -265,8 +300,8 @@ static void ks_config_ldc1612(KSim *k, const int64_t *a, const uint8_t *data, in
     if (o) {
         o->tm.fn = ks_ldc_event;
         o->tm2.fn = ks_ldc_looked;
-        o->u.ldc.i2c = a[1];
-        o->u.ldc.trsync = -1;
+        ks_ldc(o)->i2c = a[1];
+        ks_ldc(o)->trsync = -1;
     }
 }
 
@@ -281,9 +316,9 @@ static void ks_query_ldc1612(KSim *k, const int64_t *a, const uint8_t *data, int
     if (!a[1]) {
         return;
     }
-    o->u.ldc.rest_ticks = a[1];
-    o->u.ldc.count = 0;
-    o->u.ldc.sequence = 0;
+    ks_ldc(o)->rest_ticks = a[1];
+    ks_ldc(o)->count = 0;
+    ks_ldc(o)->sequence = 0;
     ks_timer_set(k, &o->tm, k->now + a[1]);
 }
 
@@ -294,8 +329,8 @@ static void ks_query_status_ldc1612(KSim *k, const int64_t *a, const uint8_t *da
     uint64_t ticks = 0;
 
     if (o && ks_ldc_reg(k, o, KS_LDC_STATUS, st, &ticks)) {
-        KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ticks, o->u.ldc.sequence,
-                o->u.ldc.count + (st[1] & KS_LDC_UNREADCONV0 ? KS_LDC_SAMPLE : 0), 0);
+        KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ticks, ks_ldc(o)->sequence,
+                ks_ldc(o)->count + (st[1] & KS_LDC_UNREADCONV0 ? KS_LDC_SAMPLE : 0), 0);
     }
 }
 
@@ -306,18 +341,18 @@ static void ks_ldc1612_setup_home(KSim *k, const int64_t *a, const uint8_t *data
     if (!o) {
         return;
     }
-    o->u.ldc.threshold = (uint32_t)a[2];
-    if (!o->u.ldc.threshold) {
-        o->u.ldc.trsync = -1;
-        o->u.ldc.homing = 0;
+    ks_ldc(o)->threshold = (uint32_t)a[2];
+    if (!ks_ldc(o)->threshold) {
+        ks_ldc(o)->trsync = -1;
+        ks_ldc(o)->homing = 0;
         return;
     }
-    o->u.ldc.home_clock = ks_clock64(k, (uint32_t)a[1]);
-    o->u.ldc.trigger_clock = (uint32_t)a[1];
-    o->u.ldc.trsync = a[3];
-    o->u.ldc.reason = a[4];
-    o->u.ldc.error_reason = a[5];
-    o->u.ldc.homing = 1;
+    ks_ldc(o)->home_clock = ks_clock64(k, (uint32_t)a[1]);
+    ks_ldc(o)->trigger_clock = (uint32_t)a[1];
+    ks_ldc(o)->trsync = a[3];
+    ks_ldc(o)->reason = a[4];
+    ks_ldc(o)->error_reason = a[5];
+    ks_ldc(o)->homing = 1;
 }
 
 static void ks_query_ldc1612_home_state(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -325,7 +360,7 @@ static void ks_query_ldc1612_home_state(KSim *k, const int64_t *a, const uint8_t
     KsObj *o = ks_obj(k, a[0], KO_LDC);
 
     if (o) {
-        KS_SEND(k, KR_LDC_HOME_STATE, o->oid, o->u.ldc.homing, o->u.ldc.trigger_clock);
+        KS_SEND(k, KR_LDC_HOME_STATE, o->oid, ks_ldc(o)->homing, ks_ldc(o)->trigger_clock);
     }
 }
 
@@ -351,4 +386,4 @@ static const KsCmd ks_ldc1612_cmds[] = {
     { NULL }
 };
 
-KSIM_REGISTER(ldc1612, ks_ldc1612_cmds, ks_ldc1612_rsps, NULL);
+KSIM_REGISTER(ldc1612, ks_ldc1612_cmds, ks_ldc1612_rsps, NULL, .state_size = sizeof(KsI2cBuses), .dict = ks_i2c_leaf);

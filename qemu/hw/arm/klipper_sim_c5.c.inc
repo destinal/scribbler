@@ -83,6 +83,45 @@ KS_RESPONSE(KR_MCLIB_TIMING, "mclib_timing oid=%c max=%u total=%u samples=%u d_i
 KS_RESPONSE(KR_MCLIB_TIMING_RUN, "mclib_timing_run oid=%c run_max=%u run_avg=%u run_samples=%u gap_max=%u missed=%u timer_max=%u own_max=%u serial_max=%u timer_steal=%u tick_steal=%u");
 KS_RESPONSE(KR_MCLIB_QUALITY, "mclib_quality oid=%c ripple=%u ripple_samples=%u");
 
+/* what the family keeps of its oids */
+typedef struct KsPwm {               /* a timer's PWM on a pin (klipper_sim_c5.c.inc) */
+    int pin;
+    uint32_t cycle, value, def, max_duration;
+    uint64_t clock;                     /* of the queued value (pending) */
+    uint32_t next;
+    bool pending;
+} KsPwm;
+
+typedef struct KsLis {               /* an LIS2DW on SPI (klipper_sim_c5.c.inc) */
+    int spi_oid;
+    uint32_t rest_ticks;
+    uint16_t sequence, overflows;
+    int pending;                        /* bytes the chip's queue holds, as last asked */
+} KsLis;
+
+typedef struct KsMclib {               /* a motor the mainboard drives itself (klipper_sim_c5.c.inc) */
+    int stepper;
+    uint32_t run_ma, hold_ma;
+} KsMclib;
+
+static void ks_pwm_stop(KSim *k, KsObj *o);
+
+KS_KIND(KO_PWM, ks_pwm_stop, NULL, sizeof(KsPwm));
+KS_KIND(KO_LIS2DW, NULL, NULL, sizeof(KsLis));
+KS_KIND(KO_MCLIB, NULL, NULL, sizeof(KsMclib));
+#define ks_pwm(o)   ((KsPwm *)(o)->x)
+#define ks_lis(o)   ((KsLis *)(o)->x)
+#define ks_mclib(o) ((KsMclib *)(o)->x)
+
+/* ... and of a chip: which of the Creator 5's chips its dictionary is (KC5_...), and its eddy detector (NULL: it has none) */
+typedef struct KsC5Chip {
+    int kind;
+    struct KsC5 *c5;
+} KsC5Chip;
+
+static KsFamily ks_family_c5;
+#define ks_c5_chip(k)   ((KsC5Chip *)KS_STATE(k, c5))
+
 #ifndef MIN                             /* (QEMU's, in the emulator; the stand-alone test has none) */
 #define MIN(a, b)       ((a) < (b) ? (a) : (b))
 #define MAX(a, b)       ((a) > (b) ? (a) : (b))
@@ -165,7 +204,7 @@ static int kc5_noise_threshold(KSim *k, uint32_t rms, uint32_t mad)
     int t = 3 * (int)MAX(noise, 1u);
 
     t = MIN(MAX(t, 20), 60);
-    return k->c5_kind == KC5_EBOARD ? -t : t;
+    return ks_c5_chip(k)->kind == KC5_EBOARD ? -t : t;
 }
 
 static void kc5_ring_clear(KsC5 *c)
@@ -207,7 +246,7 @@ static void kc5_calibrate_anew(KsC5 *c)
 /* which sample the calibration takes: the sample, or (a moderate change not yet held long) the resting value */
 static uint32_t kc5_pick(KSim *k, KsC5 *c, uint32_t s)
 {
-    bool eb = k->c5_kind == KC5_EBOARD;
+    bool eb = ks_c5_chip(k)->kind == KC5_EBOARD;
     uint32_t d = (uint16_t)kc5_abs(s, c->reference);
     uint32_t limit = (uint32_t)abs(c->threshold);
 
@@ -247,7 +286,7 @@ static void kc5_finish(KSim *k, KsC5 *c, uint32_t median, uint32_t mad, uint32_t
     c->baseline = c->reference = c->average / 4;
     c->threshold = kc5_noise_threshold(k, rms, mad);
     c->calibrating = false;
-    if (k->c5_kind == KC5_EBOARD) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD) {
         kc5_ring_clear(c);
         c->ready = true;
     }
@@ -256,8 +295,8 @@ static void kc5_finish(KSim *k, KsC5 *c, uint32_t median, uint32_t mad, uint32_t
 /* every 500 us: the latest sample, if one came, into the calibration */
 static void kc5_cal_event(KSim *k, KsTimer *tm)
 {
-    KsC5 *c = k->c5;
-    bool eb = k->c5_kind == KC5_EBOARD;
+    KsC5 *c = ks_c5_chip(k)->c5;
+    bool eb = ks_c5_chip(k)->kind == KC5_EBOARD;
     uint32_t median, mad, rms, picked;
 
     ks_timer_set(k, tm, tm->t + ks_us(k, KC5_CAL_US));
@@ -326,7 +365,7 @@ static void kc5_classify(KSim *k, KsC5 *c)
     int32_t metric;
 
     c->at_once = false;
-    if (k->c5_kind == KC5_EBOARD) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD) {
         if (c->sample == 0 || c->sample > 0xffff) {
             return;
         }
@@ -388,7 +427,7 @@ static void kc5_classify(KSim *k, KsC5 *c)
 /* the counter's update: the chip's clock since the last one is the sample */
 static void kc5_count_event(KSim *k, KsTimer *tm)
 {
-    KsC5 *c = k->c5;
+    KsC5 *c = ks_c5_chip(k)->c5;
     double hz = k->hw.count_hz ? k->hw.count_hz(k->hw.opaque, c->coil_pin) : 0;
     uint64_t elapsed = k->now - c->last_count;
 
@@ -404,7 +443,7 @@ static void kc5_count_event(KSim *k, KsTimer *tm)
     }
     ks_timer_set(k, tm, (uint64_t)c->next_count);
     c->last_count = k->now;
-    if (k->c5_kind == KC5_EBOARD) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD) {
         if (!c->counting) {
             return;
         }
@@ -427,12 +466,12 @@ static void kc5_count_event(KSim *k, KsTimer *tm)
 
 static int ks_c5_pin(KSim *k, int pin)
 {
-    KsC5 *c = k->c5;
+    KsC5 *c = ks_c5_chip(k)->c5;
 
     if (!c || pin != c->own_pin || !k->hw.count_hz) {
         return -1;                      /* (no coil to count - the replay comparison: the pin as the board says) */
     }
-    if (k->c5_kind == KC5_EBOARD) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD) {
         if (!c->counting || c->counts < 2) {
             return 0;
         }
@@ -446,18 +485,18 @@ static int ks_c5_pin(KSim *k, int pin)
 
 static void ks_c5_endstop_home(KSim *k, bool on)
 {
-    KsC5 *c = k->c5;
+    KsC5 *c = ks_c5_chip(k)->c5;
 
     if (!c) {
         return;
     }
-    if (k->c5_kind == KC5_EBOARD && on) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD && on) {
         c->low = true;                  /* armed: low until three samples say otherwise */
         c->smooth = 0;
         c->below = c->above = 0;
         c->at_once = false;
         c->change = 0;
-    } else if (k->c5_kind == KC5_LEVELBOARD && !on) {
+    } else if (ks_c5_chip(k)->kind == KC5_LEVELBOARD && !on) {
         c->low = false;
     }
 }
@@ -476,12 +515,17 @@ static bool kc5_has(KSim *k, const char *name)
 }
 
 /* the builds' own constants: C5_MAINBOARD_STEP_BOTH_EDGE (the mainboard's virtual step pins), C5_EBOARD_TMC_UART (the eBoard) */
-static void ks_c5_constant(KSim *k, const char *name)
+static void ks_c5_constant(KSim *k, int depth, char key[4][192], int index, const char *text, bool is_string)
 {
+    const char *name = key[1];
+
+    if (depth != 2 || strcmp(key[0], "config")) {
+        return;
+    }
     if (!strcmp(name, "C5_MAINBOARD_STEP_BOTH_EDGE")) {
-        k->c5_kind = KC5_MAINBOARD;
+        ks_c5_chip(k)->kind = KC5_MAINBOARD;
     } else if (!strcmp(name, "C5_EBOARD_TMC_UART")) {
-        k->c5_kind = KC5_EBOARD;
+        ks_c5_chip(k)->kind = KC5_EBOARD;
     }
 }
 
@@ -489,23 +533,23 @@ static void ks_c5_init(KSim *k)
 {
     KsC5 *c;
 
-    if (k->c5_kind == KC5_MAINBOARD) {
+    if (ks_c5_chip(k)->kind == KC5_MAINBOARD) {
         k->step_pulse = true;
         return;
     }
-    if (k->c5_kind != KC5_EBOARD) {
+    if (ks_c5_chip(k)->kind != KC5_EBOARD) {
         /* the levelBoard says no constant of its own: an N32G430 with the detector's commands */
         if (strncmp(k->mcu, "n32g430", 7) || !kc5_has(k, "get_basic_param")) {
-            k->c5_kind = KC5_NONE;
+            ks_c5_chip(k)->kind = KC5_NONE;
             return;
         }
-        k->c5_kind = KC5_LEVELBOARD;
+        ks_c5_chip(k)->kind = KC5_LEVELBOARD;
     }
-    c = k->c5 = calloc(1, sizeof(*c));
+    c = ks_c5_chip(k)->c5 = calloc(1, sizeof(*c));
     c->count_tm.fn = kc5_count_event;
     c->cal_tm.fn = kc5_cal_event;
     c->count_tm.obj = c->cal_tm.obj = c;
-    if (k->c5_kind == KC5_EBOARD) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD) {
         c->coil_pin = ks_pin_number(k, "PA12", 4);
         c->own_pin = ks_pin_number(k, "PG0", 3);
         c->swings = 500;
@@ -519,7 +563,7 @@ static void ks_c5_init(KSim *k)
 /* the chip starts: its counter and the detector as the firmware sets them up */
 static void ks_c5_start(KSim *k)
 {
-    KsC5 *c = k->c5;
+    KsC5 *c = ks_c5_chip(k)->c5;
 
     if (!c) {
         return;
@@ -532,7 +576,7 @@ static void ks_c5_start(KSim *k)
     c->last_count = k->now;
     c->next_count = (double)k->now;
     c->count_tm.at = c->cal_tm.at = 0;  /* (the heap was emptied) */
-    if (k->c5_kind == KC5_EBOARD) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD) {
         c->threshold = -20;
         c->calibrating = c->primed = false;
         kc5_restream(c, true);
@@ -547,8 +591,8 @@ static void ks_c5_start(KSim *k)
 
 static void ks_c5_shutdown(KSim *k)
 {
-    if (k->c5 && k->c5_kind == KC5_EBOARD) {
-        kc5_restream(k->c5, true);
+    if (ks_c5_chip(k)->c5 && ks_c5_chip(k)->kind == KC5_EBOARD) {
+        kc5_restream(ks_c5_chip(k)->c5, true);
     }
 }
 
@@ -558,20 +602,20 @@ static void ks_c5_set_threshold(KSim *k, const int64_t *a, const uint8_t *data, 
 {
     int32_t t = (int32_t)a[0];
 
-    if (!k->c5) {
+    if (!ks_c5_chip(k)->c5) {
         return;
     }
-    if (k->c5_kind == KC5_EBOARD && (t < -200 || t > 200)) {
+    if (ks_c5_chip(k)->kind == KC5_EBOARD && (t < -200 || t > 200)) {
         ks_shutdown(k, "Invalid trigger threshold");
         return;
     }
-    k->c5->threshold = t;
+    ks_c5_chip(k)->c5->threshold = t;
     KS_SEND(k, KR_TRIGGER_THRESHOLD, t);
 }
 
 static void ks_c5_basic_param(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    KsC5 *c = k->c5;
+    KsC5 *c = ks_c5_chip(k)->c5;
     uint32_t was;
 
     if (!c) {
@@ -584,7 +628,7 @@ static void ks_c5_basic_param(KSim *k, const int64_t *a, const uint8_t *data, in
 
 static void ks_c5_remove_peel(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    KsC5 *c = k->c5;
+    KsC5 *c = ks_c5_chip(k)->c5;
     int32_t change;
 
     if (!c) {
@@ -605,8 +649,8 @@ static void ks_c5_endstop_recover(KSim *k, const int64_t *a, const uint8_t *data
     ks_timer_del(k, &o->tm);
     o->u.es.homing = o->u.es.over = false;
     o->u.es.trsync = -1;
-    if (k->c5_kind == KC5_LEVELBOARD) {
-        kc5_calibrate_anew(k->c5);
+    if (ks_c5_chip(k)->kind == KC5_LEVELBOARD) {
+        kc5_calibrate_anew(ks_c5_chip(k)->c5);
     } else {
         ks_c5_endstop_home(k, true);
     }
@@ -614,8 +658,8 @@ static void ks_c5_endstop_recover(KSim *k, const int64_t *a, const uint8_t *data
 
 static void ks_c5_pa_action(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
-    if (k->c5 && k->c5_kind == KC5_EBOARD) {
-        kc5_restream(k->c5, a[0] != 11);
+    if (ks_c5_chip(k)->c5 && ks_c5_chip(k)->kind == KC5_EBOARD) {
+        kc5_restream(ks_c5_chip(k)->c5, a[0] != 11);
     }
 }
 
@@ -650,9 +694,9 @@ static void ks_c5_tmc(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 
 static void ks_pwm_apply(KSim *k, KsObj *o, uint32_t value)
 {
-    o->u.pwm.value = value;
+    ks_pwm(o)->value = value;
     if (k->hw.pwm) {
-        k->hw.pwm(k->hw.opaque, o->u.pwm.pin, o->u.pwm.cycle, value, k->pwm_max ? k->pwm_max : 255);
+        k->hw.pwm(k->hw.opaque, ks_pwm(o)->pin, ks_pwm(o)->cycle, value, k->pwm_max ? k->pwm_max : 255);
     }
 }
 
@@ -660,15 +704,25 @@ static void ks_pwm_event(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
 
-    if (o->u.pwm.pending) {
-        o->u.pwm.pending = false;
-        ks_pwm_apply(k, o, o->u.pwm.next);
-        if (o->u.pwm.max_duration && o->u.pwm.value != o->u.pwm.def) {
-            ks_timer_set(k, tm, tm->t + o->u.pwm.max_duration);
+    if (ks_pwm(o)->pending) {
+        ks_pwm(o)->pending = false;
+        ks_pwm_apply(k, o, ks_pwm(o)->next);
+        if (ks_pwm(o)->max_duration && ks_pwm(o)->value != ks_pwm(o)->def) {
+            ks_timer_set(k, tm, tm->t + ks_pwm(o)->max_duration);
         }
         return;
     }
     ks_shutdown(k, "Missed scheduling of next hard pwm event");
+}
+
+/* at a shutdown: its default */
+static void ks_pwm_stop(KSim *k, KsObj *o)
+{
+    ks_pwm(o)->pending = false;
+    ks_pwm(o)->value = ks_pwm(o)->def;
+    if (k->hw.pwm) {
+        k->hw.pwm(k->hw.opaque, ks_pwm(o)->pin, ks_pwm(o)->cycle, ks_pwm(o)->def, k->pwm_max);
+    }
 }
 
 static void ks_config_pwm_out(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -679,10 +733,10 @@ static void ks_config_pwm_out(KSim *k, const int64_t *a, const uint8_t *data, in
         return;
     }
     o->tm.fn = ks_pwm_event;
-    o->u.pwm.pin = a[1];
-    o->u.pwm.cycle = a[2];
-    o->u.pwm.def = a[4];
-    o->u.pwm.max_duration = a[5];
+    ks_pwm(o)->pin = a[1];
+    ks_pwm(o)->cycle = a[2];
+    ks_pwm(o)->def = a[4];
+    ks_pwm(o)->max_duration = a[5];
     ks_pwm_apply(k, o, a[3]);
 }
 
@@ -694,9 +748,9 @@ static void ks_queue_pwm_out(KSim *k, const int64_t *a, const uint8_t *data, int
     if (!o || !ks_too_close(k, clock)) {
         return;
     }
-    o->u.pwm.pending = true;
-    o->u.pwm.next = a[2];
-    o->u.pwm.clock = clock;
+    ks_pwm(o)->pending = true;
+    ks_pwm(o)->next = a[2];
+    ks_pwm(o)->clock = clock;
     ks_timer_set(k, &o->tm, clock < k->now ? k->now : clock);
 }
 
@@ -736,7 +790,7 @@ static void ks_config_mclib(KSim *k, const int64_t *a, const uint8_t *data, int 
     }
     o = ks_obj_new(k, a[0], KO_MCLIB);
     if (o) {
-        o->u.mclib.stepper = a[1];
+        ks_mclib(o)->stepper = a[1];
     }
 }
 
@@ -750,8 +804,8 @@ static void ks_mclib_set_current(KSim *k, const int64_t *a, const uint8_t *data,
     KsObj *o = ks_obj(k, a[0], KO_MCLIB);
 
     if (o) {
-        o->u.mclib.run_ma = a[1];
-        o->u.mclib.hold_ma = a[2];
+        ks_mclib(o)->run_ma = a[1];
+        ks_mclib(o)->hold_ma = a[2];
     }
 }
 
@@ -786,7 +840,7 @@ static void ks_mclib_timing(KSim *k, const int64_t *a, const uint8_t *data, int 
 
 static KsObj *ks_lis_spi(KSim *k, KsObj *o)
 {
-    int s = o->u.lis.spi_oid;
+    int s = ks_lis(o)->spi_oid;
 
     return s >= 0 && s < k->noid && k->oid[s] && k->oid[s]->kind == KO_SPI ? k->oid[s] : NULL;
 }
@@ -801,9 +855,9 @@ static void ks_lis_fill(KSim *k, KsObj *o)
         ks_spi_do(k, spi, out, in, 2);
     }
     if (in[1] & 0x40) {
-        o->u.lis.overflows++;
+        ks_lis(o)->overflows++;
     }
-    o->u.lis.pending = (in[1] & 0x3f) * 6;
+    ks_lis(o)->pending = (in[1] & 0x3f) * 6;
 }
 
 static void ks_lis_event(KSim *k, KsTimer *tm)
@@ -811,19 +865,19 @@ static void ks_lis_event(KSim *k, KsTimer *tm)
     KsObj *o = tm->obj;
     KsObj *spi = ks_lis_spi(k, o);
 
-    if (o->u.lis.pending < KS_BULK_BYTES) {
+    if (ks_lis(o)->pending < KS_BULK_BYTES) {
         ks_lis_fill(k, o);
     }
-    if (o->u.lis.pending >= KS_BULK_BYTES && spi) {
+    if (ks_lis(o)->pending >= KS_BULK_BYTES && spi) {
         uint8_t out[KS_BULK_BYTES + 1] = { LIS_OUT_X_L | LIS_READ }, in[KS_BULK_BYTES + 1] = { 0 };
 
         ks_spi_do(k, spi, out, in, sizeof(out));
-        ks_send(k, KR_BULK_DATA, (const int64_t[]){ o->oid, o->u.lis.sequence, KS_BULK_BYTES }, in + 1, KS_BULK_BYTES);
-        o->u.lis.sequence++;
-        o->u.lis.pending -= KS_BULK_BYTES;
+        ks_send(k, KR_BULK_DATA, (const int64_t[]){ o->oid, ks_lis(o)->sequence, KS_BULK_BYTES }, in + 1, KS_BULK_BYTES);
+        ks_lis(o)->sequence++;
+        ks_lis(o)->pending -= KS_BULK_BYTES;
     }
     /* more waiting: at once (the firmware's task runs again); else after rest_ticks */
-    ks_timer_set(k, tm, o->u.lis.pending >= KS_BULK_BYTES ? k->now + ks_us(k, 50) : k->now + o->u.lis.rest_ticks);
+    ks_timer_set(k, tm, ks_lis(o)->pending >= KS_BULK_BYTES ? k->now + ks_us(k, 50) : k->now + ks_lis(o)->rest_ticks);
 }
 
 static void ks_config_lis2dw(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -841,7 +895,7 @@ static void ks_config_lis2dw(KSim *k, const int64_t *a, const uint8_t *data, int
     o = ks_obj_new(k, a[0], KO_LIS2DW);
     if (o) {
         o->tm.fn = ks_lis_event;
-        o->u.lis.spi_oid = a[1];
+        ks_lis(o)->spi_oid = a[1];
     }
 }
 
@@ -856,10 +910,10 @@ static void ks_query_lis2dw(KSim *k, const int64_t *a, const uint8_t *data, int 
     if (!a[1]) {
         return;
     }
-    o->u.lis.rest_ticks = a[1];
-    o->u.lis.pending = 0;
-    o->u.lis.sequence = 0;
-    o->u.lis.overflows = 0;
+    ks_lis(o)->rest_ticks = a[1];
+    ks_lis(o)->pending = 0;
+    ks_lis(o)->sequence = 0;
+    ks_lis(o)->overflows = 0;
     ks_timer_set(k, &o->tm, k->now + a[1]);
 }
 
@@ -870,7 +924,7 @@ static void ks_query_lis2dw_status(KSim *k, const int64_t *a, const uint8_t *dat
     if (o) {
         ks_lis_fill(k, o);
         /* (the two bytes' transfer at 4 MHz: some 5 us) */
-        KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ks_us(k, 5), o->u.lis.sequence, o->u.lis.pending, o->u.lis.overflows);
+        KS_SEND(k, KR_BULK_STATUS, o->oid, (uint32_t)k->now, (uint32_t)ks_us(k, 5), ks_lis(o)->sequence, ks_lis(o)->pending, ks_lis(o)->overflows);
     }
 }
 
@@ -914,4 +968,5 @@ static const KsCmd ks_c5_cmds[] = {
     { NULL }
 };
 
-KSIM_REGISTER(c5, ks_c5_cmds, ks_c5_rsps, ks_c5_init);
+KSIM_REGISTER(c5, ks_c5_cmds, ks_c5_rsps, ks_c5_init, .state_size = sizeof(KsC5Chip), .dict = ks_c5_constant,
+              .start = ks_c5_start, .shutdown = ks_c5_shutdown, .pin = ks_c5_pin, .homing = ks_c5_endstop_home);

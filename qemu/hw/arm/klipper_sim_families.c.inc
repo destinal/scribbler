@@ -14,7 +14,7 @@
 #include "klipper_sim_c5.c.inc"         /* FlashForge: the Creator 5's chips */
 #include "klipper_sim_ldc1612.c.inc"    /* Klipper: I2C and the LDC1612 (the BTT Eddy) */
 
-static const KsFamily *const ks_families[] = {
+static KsFamily *const ks_families[] = {
     &ks_family_klipper,                 /* klipper_sim.c.inc itself */
     &ks_family_prtouch,
     &ks_family_kalico,
@@ -23,3 +23,6 @@ static const KsFamily *const ks_families[] = {
     &ks_family_ldc1612,
 };
 #define KS_NFAMILIES    ((int)(sizeof(ks_families) / sizeof(ks_families[0])))
+
+/* (KSim keeps a place for each family's state of a chip: raise KS_FAMILIES_MAX when the list outgrows it) */
+typedef char KsFamiliesFit[KS_NFAMILIES <= KS_FAMILIES_MAX ? 1 : -1];

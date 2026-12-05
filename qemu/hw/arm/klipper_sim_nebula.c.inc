@@ -24,14 +24,14 @@ static bool ks_pres_adc_take(KSim *k, KsObj *o, int32_t v[4])
 {
     int i;
 
-    if (o->u.pres.adc_wait > 1) {
-        o->u.pres.adc_wait--;
+    if (ks_pres(o)->adc_wait > 1) {
+        ks_pres(o)->adc_wait--;
         return false;
     }
-    o->u.pres.adc_wait = o->u.pres.adc_every > 0 ? o->u.pres.adc_every : 1;
+    ks_pres(o)->adc_wait = ks_pres(o)->adc_every > 0 ? ks_pres(o)->adc_every : 1;
     memset(v, 0, 4 * sizeof(v[0]));
-    for (i = 0; i < o->u.pres.n; i++) {
-        v[i] = k->hw.adc ? (int32_t)k->hw.adc(k->hw.opaque, o->u.pres.clk[i]) : 0;
+    for (i = 0; i < ks_pres(o)->n; i++) {
+        v[i] = k->hw.adc ? (int32_t)k->hw.adc(k->hw.opaque, ks_pres(o)->clk[i]) : 0;
     }
     return true;
 }
@@ -39,20 +39,20 @@ static bool ks_pres_adc_take(KSim *k, KsObj *o, int32_t v[4])
 /* how many inputs say "touched" (and which, in tri_chs) */
 static int ks_pres_adc_touched(KsObj *o)
 {
-    double k1 = o->u.pres.lftr_k1 > 0 && o->u.pres.lftr_k1 <= 1000 ? o->u.pres.lftr_k1 / 1000.0 : 1;
-    int ch, i, n = 0, hold = o->u.pres.min_hold < KS_PR_RING ? (int)o->u.pres.min_hold : KS_PR_RING;
+    double k1 = ks_pres(o)->lftr_k1 > 0 && ks_pres(o)->lftr_k1 <= 1000 ? ks_pres(o)->lftr_k1 / 1000.0 : 1;
+    int ch, i, n = 0, hold = ks_pres(o)->min_hold < KS_PR_RING ? (int)ks_pres(o)->min_hold : KS_PR_RING;
 
-    o->u.pres.tri_chs = 0;
-    for (ch = 0; ch < o->u.pres.n; ch++) {
+    ks_pres(o)->tri_chs = 0;
+    for (ch = 0; ch < ks_pres(o)->n; ch++) {
         double f[KS_PR_RING];
         int32_t x[KS_PR_RING];
         int above = 0;
 
         /* oldest first; before the record is full, what is not there yet counts as 0 */
         for (i = 0; i < KS_PR_RING; i++) {
-            int at = o->u.pres.ring_n - KS_PR_RING + i;
+            int at = ks_pres(o)->ring_n - KS_PR_RING + i;
 
-            x[i] = at >= 0 ? o->u.pres.ring[at % KS_PR_RING][ch] : 0;
+            x[i] = at >= 0 ? ks_pres(o)->ring[at % KS_PR_RING][ch] : 0;
         }
         if (x[KS_PR_RING - 1] < x[0]) {
             for (i = 0; i < KS_PR_RING; i++) {
@@ -63,10 +63,10 @@ static int ks_pres_adc_touched(KsObj *o)
             f[i] = i ? k1 * x[i] + (1 - k1) * f[i - 1] : x[i];
         }
         for (i = KS_PR_RING - hold; i < KS_PR_RING; i++) {
-            above += f[i] >= o->u.pres.max_hold;
+            above += f[i] >= ks_pres(o)->max_hold;
         }
         if (above == hold) {
-            o->u.pres.tri_chs |= 1 << ch;
+            ks_pres(o)->tri_chs |= 1 << ch;
             n++;
         }
     }
@@ -76,17 +76,17 @@ static int ks_pres_adc_touched(KsObj *o)
 /* after a touch: the record as it was tested - turned over where it fell (the firmware sends it so) */
 static void ks_pres_adc_settle(KsObj *o)
 {
-    int ch, i, len = o->u.pres.ring_n < KS_PR_RING ? o->u.pres.ring_n : KS_PR_RING;
-    int first = (o->u.pres.ring_n - len) % KS_PR_RING, last = (o->u.pres.ring_n - 1) % KS_PR_RING;
+    int ch, i, len = ks_pres(o)->ring_n < KS_PR_RING ? ks_pres(o)->ring_n : KS_PR_RING;
+    int first = (ks_pres(o)->ring_n - len) % KS_PR_RING, last = (ks_pres(o)->ring_n - 1) % KS_PR_RING;
 
-    for (ch = 0; ch < o->u.pres.n && len > 0; ch++) {
-        if (o->u.pres.ring[last][ch] < (len == KS_PR_RING ? o->u.pres.ring[first][ch] : 0)) {
+    for (ch = 0; ch < ks_pres(o)->n && len > 0; ch++) {
+        if (ks_pres(o)->ring[last][ch] < (len == KS_PR_RING ? ks_pres(o)->ring[first][ch] : 0)) {
             for (i = 0; i < len; i++) {
-                int32_t *v = &o->u.pres.ring[(o->u.pres.ring_n - len + i) % KS_PR_RING][ch];
+                int32_t *v = &ks_pres(o)->ring[(ks_pres(o)->ring_n - len + i) % KS_PR_RING][ch];
 
                 *v = 4096 - *v;
             }
         }
     }
-    o->u.pres.buf_cnt = 0;
+    ks_pres(o)->buf_cnt = 0;
 }

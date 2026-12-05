@@ -39,6 +39,50 @@ KS_RESPONSE(KR_RUN_STEP, "result_run_step_prtouch oid=%c index=%c tri_time=%u ti
 KS_RESPONSE(KR_MANUAL_PRES, "resault_manual_get_pres oid=%c index=%c tri_time=%u tri_chs=%c buf_cnt=%u tick_0=%u ch0_0=%i ch1_0=%i ch2_0=%i ch3_0=%i tick_1=%u ch0_1=%i ch1_1=%i ch2_1=%i ch3_1=%i");
 KS_RESPONSE(KR_MANUAL_STEPS, "result_manual_get_steps oid=%c index=%c tri_time=%u tick0=%u tick1=%u tick2=%u tick3=%u step0=%u step1=%u step2=%u step3=%u");
 
+/* what the family keeps of its oids */
+typedef struct KsPres {               /* the gauges' side of Creality's nozzle-pressure probe */
+    int n, clk[4], sda[4], swap_pin;
+    bool use_adc;                       /* inputs on the converter (clk: the input), klipper_sim_nebula.c.inc */
+    int adc_every, adc_wait;            /* ... read every adc_every ms (acq_ms) */
+    uint32_t tick_ticks;                /* the chip's clock ticks to one of the probe's (sys_time_duty us) */
+    int32_t base[4];
+    /* averaging (deal_avgs) */
+    int avg_left, avg_n;
+    int64_t avg_sum[4];
+    /* streaming (read_pres) */
+    uint32_t acq_ticks;
+    int read_left;
+    /* running (start_pres) */
+    bool run, sending;
+    uint8_t tri_dir, need_cnt, send_ms;
+    uint32_t min_hold, max_hold, hftr_cut, lftr_k1;
+    uint32_t ring_tick[32];
+    int32_t ring[32][4];
+    int ring_n, send_at, over_cnt;
+    uint32_t buf_cnt, tri_time;
+    uint8_t tri_chs;
+} KsPres;
+
+typedef struct KsZs {               /* the motor's side of it: Z stepped by the chip itself */
+    int n, dir[4], step[4], swap_pin;
+    uint8_t dir_inv[4], step_inv[4], level[4];
+    uint32_t tick_ticks;
+    bool run, sending;
+    uint8_t dir_now, send_ms, duty, low_spd_nul;
+    uint32_t step_cnt, done, step_us, acc_cnt, cur_us;
+    uint32_t ring_tick[32], ring_step[32];
+    int ring_n, send_at;
+    uint32_t tri_time;
+} KsZs;
+
+static void ks_pres_stop(KSim *k, KsObj *o);
+static void ks_zs_stop(KSim *k, KsObj *o);
+
+KS_KIND(KO_PRES, ks_pres_stop, NULL, sizeof(KsPres));
+KS_KIND(KO_ZSTEP, ks_zs_stop, NULL, sizeof(KsZs));
+#define ks_pres(o)  ((KsPres *)(o)->x)
+#define ks_zs(o)    ((KsZs *)(o)->x)
+
 #define KS_PR_VERSION   307             /* what this firmware's probe code says of itself in its debug lines */
 #define KS_PR_RING      32
 
@@ -67,33 +111,33 @@ static bool ks_pres_take(KSim *k, KsObj *o, int32_t v[4])
 {
     int i;
 
-    if (o->u.pres.use_adc) {
+    if (ks_pres(o)->use_adc) {
         return ks_pres_adc_take(k, o, v);
     }
     if (!k->hw.gauge) {
         return false;
     }
-    for (i = 0; i < o->u.pres.n; i++) {
-        if (!k->hw.gauge(k->hw.opaque, o->u.pres.clk[i], o->u.pres.sda[i], NULL)) {
+    for (i = 0; i < ks_pres(o)->n; i++) {
+        if (!k->hw.gauge(k->hw.opaque, ks_pres(o)->clk[i], ks_pres(o)->sda[i], NULL)) {
             return false;               /* all are read together, when the last is ready */
         }
     }
     memset(v, 0, 4 * sizeof(v[0]));
-    for (i = 0; i < o->u.pres.n; i++) {
-        k->hw.gauge(k->hw.opaque, o->u.pres.clk[i], o->u.pres.sda[i], &v[i]);
+    for (i = 0; i < ks_pres(o)->n; i++) {
+        k->hw.gauge(k->hw.opaque, ks_pres(o)->clk[i], ks_pres(o)->sda[i], &v[i]);
     }
     return true;
 }
 
 static void ks_pres_swap(KSim *k, KsObj *o, int level)
 {
-    k->hw.pin_out(k->hw.opaque, o->u.pres.swap_pin, level);
+    k->hw.pin_out(k->hw.opaque, ks_pres(o)->swap_pin, level);
 }
 
 static void ks_pres_stop(KSim *k, KsObj *o)
 {
-    o->u.pres.run = o->u.pres.sending = false;
-    o->u.pres.read_left = o->u.pres.avg_left = 0;
+    ks_pres(o)->run = ks_pres(o)->sending = false;
+    ks_pres(o)->read_left = ks_pres(o)->avg_left = 0;
     ks_timer_del(k, &o->tm);
     ks_timer_del(k, &o->tm2);
 }
@@ -102,31 +146,31 @@ static void ks_pres_stop(KSim *k, KsObj *o)
 static int ks_pres_touched(KsObj *o)
 {
     int ch, i, n = 0;
-    double k1 = o->u.pres.lftr_k1 > 0 && o->u.pres.lftr_k1 <= 1000 ? o->u.pres.lftr_k1 / 1000.0 : 1;
+    double k1 = ks_pres(o)->lftr_k1 > 0 && ks_pres(o)->lftr_k1 <= 1000 ? ks_pres(o)->lftr_k1 / 1000.0 : 1;
 
-    o->u.pres.tri_chs = 0;
-    if (o->u.pres.ring_n < 3) {
+    ks_pres(o)->tri_chs = 0;
+    if (ks_pres(o)->ring_n < 3) {
         return 0;
     }
-    for (ch = 0; ch < o->u.pres.n; ch++) {
-        double f[KS_PR_RING], sign = o->u.pres.tri_dir ? -1 : 1;
-        int len = o->u.pres.ring_n < KS_PR_RING ? o->u.pres.ring_n : KS_PR_RING;
+    for (ch = 0; ch < ks_pres(o)->n; ch++) {
+        double f[KS_PR_RING], sign = ks_pres(o)->tri_dir ? -1 : 1;
+        int len = ks_pres(o)->ring_n < KS_PR_RING ? ks_pres(o)->ring_n : KS_PR_RING;
         bool hit;
 
         for (i = 0; i < len; i++) {
-            double x = sign * o->u.pres.ring[(o->u.pres.ring_n - len + i) % KS_PR_RING][ch];
+            double x = sign * ks_pres(o)->ring[(ks_pres(o)->ring_n - len + i) % KS_PR_RING][ch];
 
             f[i] = i ? k1 * x + (1 - k1) * f[i - 1] : x;
         }
-        hit = f[len - 1] > o->u.pres.max_hold && f[len - 2] > o->u.pres.max_hold / 2 && f[len - 3] > o->u.pres.max_hold / 3;
-        if (!hit && len == KS_PR_RING && f[len - 1] > f[len - 2] && f[len - 2] > f[len - 3] && f[len - 1] >= o->u.pres.min_hold) {
+        hit = f[len - 1] > ks_pres(o)->max_hold && f[len - 2] > ks_pres(o)->max_hold / 2 && f[len - 3] > ks_pres(o)->max_hold / 3;
+        if (!hit && len == KS_PR_RING && f[len - 1] > f[len - 2] && f[len - 2] > f[len - 3] && f[len - 1] >= ks_pres(o)->min_hold) {
             hit = true;
             for (i = 0; i < len - 3; i++) {
                 hit = hit && f[i] < f[len - 3];
             }
         }
         if (hit) {
-            o->u.pres.tri_chs |= 1 << ch;
+            ks_pres(o)->tri_chs |= 1 << ch;
             n++;
         }
     }
@@ -135,16 +179,16 @@ static int ks_pres_touched(KsObj *o)
 
 static void ks_pres_send_pair(KSim *k, KsObj *o, const KsRsp *which, int index)
 {
-    int64_t v[15] = { o->oid, index, o->u.pres.tri_time, o->u.pres.tri_chs, o->u.pres.buf_cnt };
-    int len = o->u.pres.ring_n < KS_PR_RING ? o->u.pres.ring_n : KS_PR_RING, i, c;
+    int64_t v[15] = { o->oid, index, ks_pres(o)->tri_time, ks_pres(o)->tri_chs, ks_pres(o)->buf_cnt };
+    int len = ks_pres(o)->ring_n < KS_PR_RING ? ks_pres(o)->ring_n : KS_PR_RING, i, c;
 
     for (i = 0; i < 2; i++) {
-        int at = (o->u.pres.ring_n - len + index + i) % KS_PR_RING;
+        int at = (ks_pres(o)->ring_n - len + index + i) % KS_PR_RING;
 
         if (index + i < len) {
-            v[5 + 5 * i] = o->u.pres.ring_tick[at];
+            v[5 + 5 * i] = ks_pres(o)->ring_tick[at];
             for (c = 0; c < 4; c++) {
-                v[6 + 5 * i + c] = o->u.pres.ring[at][c];
+                v[6 + 5 * i + c] = ks_pres(o)->ring[at][c];
             }
         }
     }
@@ -158,51 +202,51 @@ static void ks_pres_event(KSim *k, KsTimer *tm)
     int32_t v[4];
     int i;
 
-    if (!o->u.pres.run && !o->u.pres.read_left && !o->u.pres.avg_left) {
+    if (!ks_pres(o)->run && !ks_pres(o)->read_left && !ks_pres(o)->avg_left) {
         return;
     }
     ks_timer_set(k, tm, tm->t + ks_us(k, 1000));
     if (!ks_pres_take(k, o, v)) {
         return;
     }
-    if (o->u.pres.avg_left) {
+    if (ks_pres(o)->avg_left) {
         for (i = 0; i < 4; i++) {
-            o->u.pres.avg_sum[i] += v[i];
+            ks_pres(o)->avg_sum[i] += v[i];
         }
-        o->u.pres.avg_n++;
-        if (!--o->u.pres.avg_left) {
+        ks_pres(o)->avg_n++;
+        if (!--ks_pres(o)->avg_left) {
             for (i = 0; i < 4; i++) {
-                o->u.pres.base[i] = o->u.pres.avg_sum[i] / o->u.pres.avg_n;
+                ks_pres(o)->base[i] = ks_pres(o)->avg_sum[i] / ks_pres(o)->avg_n;
             }
-            KS_SEND(k, KR_DEAL_AVGS, o->oid, o->u.pres.base[0], o->u.pres.base[1], o->u.pres.base[2], o->u.pres.base[3]);
+            KS_SEND(k, KR_DEAL_AVGS, o->oid, ks_pres(o)->base[0], ks_pres(o)->base[1], ks_pres(o)->base[2], ks_pres(o)->base[3]);
             ks_release(k);
         }
         return;
     }
-    for (i = 0; i < 4 && !o->u.pres.use_adc; i++) {
-        v[i] -= o->u.pres.base[i];         /* (an analogue input's readings are kept as they are) */
+    for (i = 0; i < 4 && !ks_pres(o)->use_adc; i++) {
+        v[i] -= ks_pres(o)->base[i];         /* (an analogue input's readings are kept as they are) */
     }
-    if (o->u.pres.read_left) {
-        KS_SEND(k, KR_READ_PRES, o->oid, ks_pr_tick(k, o->u.pres.tick_ticks), v[0], v[1], v[2], v[3]);
-        o->u.pres.read_left--;
+    if (ks_pres(o)->read_left) {
+        KS_SEND(k, KR_READ_PRES, o->oid, ks_pr_tick(k, ks_pres(o)->tick_ticks), v[0], v[1], v[2], v[3]);
+        ks_pres(o)->read_left--;
         return;
     }
     /* a probing runs */
-    memcpy(o->u.pres.ring[o->u.pres.ring_n % KS_PR_RING], v, sizeof(v));
-    o->u.pres.ring_tick[o->u.pres.ring_n % KS_PR_RING] = ks_pr_tick(k, o->u.pres.tick_ticks);
-    o->u.pres.ring_n++;
-    o->u.pres.buf_cnt++;
-    if ((o->u.pres.use_adc ? ks_pres_adc_touched(o) : ks_pres_touched(o)) >= (o->u.pres.need_cnt ? o->u.pres.need_cnt : 1)) {
-        o->u.pres.run = false;
-        o->u.pres.tri_time = ks_pr_tick(k, o->u.pres.tick_ticks);
-        if (o->u.pres.use_adc) {
+    memcpy(ks_pres(o)->ring[ks_pres(o)->ring_n % KS_PR_RING], v, sizeof(v));
+    ks_pres(o)->ring_tick[ks_pres(o)->ring_n % KS_PR_RING] = ks_pr_tick(k, ks_pres(o)->tick_ticks);
+    ks_pres(o)->ring_n++;
+    ks_pres(o)->buf_cnt++;
+    if ((ks_pres(o)->use_adc ? ks_pres_adc_touched(o) : ks_pres_touched(o)) >= (ks_pres(o)->need_cnt ? ks_pres(o)->need_cnt : 1)) {
+        ks_pres(o)->run = false;
+        ks_pres(o)->tri_time = ks_pr_tick(k, ks_pres(o)->tick_ticks);
+        if (ks_pres(o)->use_adc) {
             ks_pres_adc_settle(o);         /* the record as it was tested (klipper_sim_nebula.c.inc) */
         }
         ks_pres_swap(k, o, 1);
         /* the record goes out two readings a message, send_ms apart */
-        o->u.pres.sending = true;
-        o->u.pres.send_at = 0;
-        ks_timer_set(k, &o->tm2, k->now + ks_us(k, 1000.0 * (o->u.pres.send_ms ? o->u.pres.send_ms : 1)));
+        ks_pres(o)->sending = true;
+        ks_pres(o)->send_at = 0;
+        ks_timer_set(k, &o->tm2, k->now + ks_us(k, 1000.0 * (ks_pres(o)->send_ms ? ks_pres(o)->send_ms : 1)));
     }
 }
 
@@ -210,16 +254,16 @@ static void ks_pres_send_event(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
 
-    if (!o->u.pres.sending) {
+    if (!ks_pres(o)->sending) {
         return;
     }
-    ks_pres_send_pair(k, o, KR_RUN_PRES, o->u.pres.send_at);
-    o->u.pres.send_at += 2;
-    if (o->u.pres.send_at >= KS_PR_RING) {
-        o->u.pres.sending = false;
+    ks_pres_send_pair(k, o, KR_RUN_PRES, ks_pres(o)->send_at);
+    ks_pres(o)->send_at += 2;
+    if (ks_pres(o)->send_at >= KS_PR_RING) {
+        ks_pres(o)->sending = false;
         return;
     }
-    ks_timer_set(k, tm, tm->t + ks_us(k, 1000.0 * (o->u.pres.send_ms ? o->u.pres.send_ms : 1)));
+    ks_timer_set(k, tm, tm->t + ks_us(k, 1000.0 * (ks_pres(o)->send_ms ? ks_pres(o)->send_ms : 1)));
 }
 
 static void ks_config_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -230,17 +274,17 @@ static void ks_config_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *dat
         return;
     }
     /* gauges on analogue inputs (the CR-10 SE's): another reading and another test (klipper_sim_nebula.c.inc) */
-    o->u.pres.use_adc = !!a[1];
-    o->u.pres.adc_every = 1;
+    ks_pres(o)->use_adc = !!a[1];
+    ks_pres(o)->adc_every = 1;
     if (a[2] < 1 || a[2] > 4) {
         ks_shutdown(k, "Max of 4 hx711");
         return;
     }
     o->tm.fn = ks_pres_event;
     o->tm2.fn = ks_pres_send_event;
-    o->u.pres.n = a[2];
-    o->u.pres.swap_pin = a[3];
-    o->u.pres.tick_ticks = ks_us(k, a[4] ? a[4] : 100);
+    ks_pres(o)->n = a[2];
+    ks_pres(o)->swap_pin = a[3];
+    ks_pres(o)->tick_ticks = ks_us(k, a[4] ? a[4] : 100);
     ks_pres_swap(k, o, 0);
     ks_pr_debug(k, o->oid, a[1], a[2], a[3], a[4], 40);
 }
@@ -252,13 +296,13 @@ static void ks_add_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *data, 
     if (!o) {
         return;
     }
-    if (a[1] < 0 || a[1] >= o->u.pres.n) {
+    if (a[1] < 0 || a[1] >= ks_pres(o)->n) {
         ks_shutdown(k, "Set hx711 past maximum count");
         return;
     }
-    o->u.pres.clk[a[1]] = a[2];
-    o->u.pres.sda[a[1]] = a[3];
-    if (!o->u.pres.use_adc) {
+    ks_pres(o)->clk[a[1]] = a[2];
+    ks_pres(o)->sda[a[1]] = a[3];
+    if (!ks_pres(o)->use_adc) {
         k->hw.pin_out(k->hw.opaque, a[2], 0);
         k->hw.pin_input(k->hw.opaque, a[3], 0);
     }
@@ -294,9 +338,9 @@ static void ks_deal_avgs_prtouch(KSim *k, const int64_t *a, const uint8_t *data,
     ks_pr_debug(k, o->oid, a[1], 0, 0, 0, 0);
     /* the firmware reads its gauges there and then and comes back with the answer: the line waits */
     ks_hold(k);
-    memset(o->u.pres.avg_sum, 0, sizeof(o->u.pres.avg_sum));
-    o->u.pres.avg_n = 0;
-    o->u.pres.avg_left = a[1] > 0 ? a[1] : 1;
+    memset(ks_pres(o)->avg_sum, 0, sizeof(ks_pres(o)->avg_sum));
+    ks_pres(o)->avg_n = 0;
+    ks_pres(o)->avg_left = a[1] > 0 ? a[1] : 1;
     ks_pres_arm(k, o);
 }
 
@@ -308,10 +352,10 @@ static void ks_read_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *data,
     if (!o) {
         return;
     }
-    o->u.pres.read_left = a[2];
-    if (o->u.pres.use_adc) {
-        o->u.pres.adc_every = a[1] > 0 ? a[1] : 1;
-        o->u.pres.adc_wait = 0;
+    ks_pres(o)->read_left = a[2];
+    if (ks_pres(o)->use_adc) {
+        ks_pres(o)->adc_every = a[1] > 0 ? a[1] : 1;
+        ks_pres(o)->adc_wait = 0;
     }
     if (a[2]) {
         ks_pr_debug(k, o->oid, a[1], a[2], 0, 0, 0);
@@ -327,30 +371,30 @@ static void ks_start_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *data
         return;
     }
     ks_pr_debug(k, o->oid, a[1], a[2], a[3], a[4], a[5]);
-    o->u.pres.sending = false;
+    ks_pres(o)->sending = false;
     ks_timer_del(k, &o->tm2);
     if (!a[2]) {
         /* acq_ms 0: the probing is over */
-        o->u.pres.run = false;
+        ks_pres(o)->run = false;
         ks_pres_swap(k, o, 0);
         return;
     }
-    o->u.pres.tri_dir = a[1];
-    if (o->u.pres.use_adc) {
-        o->u.pres.adc_every = a[2];
-        o->u.pres.adc_wait = 0;
+    ks_pres(o)->tri_dir = a[1];
+    if (ks_pres(o)->use_adc) {
+        ks_pres(o)->adc_every = a[2];
+        ks_pres(o)->adc_wait = 0;
     }
-    o->u.pres.send_ms = a[3];
-    o->u.pres.need_cnt = a[4];
-    o->u.pres.hftr_cut = a[5];
-    o->u.pres.lftr_k1 = a[6];
-    o->u.pres.min_hold = a[7];
-    o->u.pres.max_hold = a[8];
-    o->u.pres.ring_n = 0;
-    o->u.pres.buf_cnt = 0;
-    o->u.pres.tri_time = 0;
-    o->u.pres.tri_chs = 0;
-    o->u.pres.run = true;
+    ks_pres(o)->send_ms = a[3];
+    ks_pres(o)->need_cnt = a[4];
+    ks_pres(o)->hftr_cut = a[5];
+    ks_pres(o)->lftr_k1 = a[6];
+    ks_pres(o)->min_hold = a[7];
+    ks_pres(o)->max_hold = a[8];
+    ks_pres(o)->ring_n = 0;
+    ks_pres(o)->buf_cnt = 0;
+    ks_pres(o)->tri_time = 0;
+    ks_pres(o)->tri_chs = 0;
+    ks_pres(o)->run = true;
     ks_pres_swap(k, o, 0);
     ks_pres_arm(k, o);
 }
@@ -368,29 +412,29 @@ static void ks_manual_get_pres(KSim *k, const int64_t *a, const uint8_t *data, i
 
 static void ks_zs_stop(KSim *k, KsObj *o)
 {
-    o->u.zs.run = o->u.zs.sending = false;
+    ks_zs(o)->run = ks_zs(o)->sending = false;
     ks_timer_del(k, &o->tm);
     ks_timer_del(k, &o->tm2);
 }
 
 static void ks_zs_note(KSim *k, KsObj *o)
 {
-    o->u.zs.ring_tick[o->u.zs.ring_n % KS_PR_RING] = ks_pr_tick(k, o->u.zs.tick_ticks);
-    o->u.zs.ring_step[o->u.zs.ring_n % KS_PR_RING] = o->u.zs.step_cnt - o->u.zs.done;
-    o->u.zs.ring_n++;
+    ks_zs(o)->ring_tick[ks_zs(o)->ring_n % KS_PR_RING] = ks_pr_tick(k, ks_zs(o)->tick_ticks);
+    ks_zs(o)->ring_step[ks_zs(o)->ring_n % KS_PR_RING] = ks_zs(o)->step_cnt - ks_zs(o)->done;
+    ks_zs(o)->ring_n++;
 }
 
 static void ks_zs_send_four(KSim *k, KsObj *o, const KsRsp *which, int index)
 {
-    int64_t v[11] = { o->oid, index, o->u.zs.tri_time };
-    int len = o->u.zs.ring_n < KS_PR_RING ? o->u.zs.ring_n : KS_PR_RING, i;
+    int64_t v[11] = { o->oid, index, ks_zs(o)->tri_time };
+    int len = ks_zs(o)->ring_n < KS_PR_RING ? ks_zs(o)->ring_n : KS_PR_RING, i;
 
     for (i = 0; i < 4; i++) {
-        int at = (o->u.zs.ring_n - len + index + i) % KS_PR_RING;
+        int at = (ks_zs(o)->ring_n - len + index + i) % KS_PR_RING;
 
         if (index + i < len) {
-            v[3 + i] = o->u.zs.ring_tick[at];
-            v[7 + i] = o->u.zs.ring_step[at];
+            v[3 + i] = ks_zs(o)->ring_tick[at];
+            v[7 + i] = ks_zs(o)->ring_step[at];
         }
     }
     ks_send(k, which, v, NULL, 0);
@@ -398,12 +442,12 @@ static void ks_zs_send_four(KSim *k, KsObj *o, const KsRsp *which, int index)
 
 static void ks_zs_finish(KSim *k, KsObj *o)
 {
-    o->u.zs.run = false;
-    o->u.zs.tri_time = ks_pr_tick(k, o->u.zs.tick_ticks);
+    ks_zs(o)->run = false;
+    ks_zs(o)->tri_time = ks_pr_tick(k, ks_zs(o)->tick_ticks);
     ks_zs_note(k, o);
-    o->u.zs.sending = true;
-    o->u.zs.send_at = 0;
-    ks_timer_set(k, &o->tm2, k->now + ks_us(k, 1000.0 * (o->u.zs.send_ms ? o->u.zs.send_ms : 1)));
+    ks_zs(o)->sending = true;
+    ks_zs(o)->send_at = 0;
+    ks_timer_set(k, &o->tm2, k->now + ks_us(k, 1000.0 * (ks_zs(o)->send_ms ? ks_zs(o)->send_ms : 1)));
 }
 
 /* a step: the swap line first - raised by the gauges' chip, the motor stops there */
@@ -412,46 +456,46 @@ static void ks_zs_event(KSim *k, KsTimer *tm)
     KsObj *o = tm->obj;
     int i;
 
-    if (!o->u.zs.run) {
+    if (!ks_zs(o)->run) {
         return;
     }
-    if (k->hw.pin_in(k->hw.opaque, o->u.zs.swap_pin) || o->u.zs.done >= o->u.zs.step_cnt) {
+    if (k->hw.pin_in(k->hw.opaque, ks_zs(o)->swap_pin) || ks_zs(o)->done >= ks_zs(o)->step_cnt) {
         ks_zs_finish(k, o);
         return;
     }
     /* a whole pulse a step: two edges, which the drivers here count as two microsteps (Klipper's own steps are an edge each) */
-    for (i = 0; i < o->u.zs.n; i++) {
-        ks_pin_out(k, o->u.zs.step[i], !k->pin_level[o->u.zs.step[i] & 0xff]);
-        ks_pin_out(k, o->u.zs.step[i], !k->pin_level[o->u.zs.step[i] & 0xff]);
+    for (i = 0; i < ks_zs(o)->n; i++) {
+        ks_pin_out(k, ks_zs(o)->step[i], !k->pin_level[ks_zs(o)->step[i] & 0xff]);
+        ks_pin_out(k, ks_zs(o)->step[i], !k->pin_level[ks_zs(o)->step[i] & 0xff]);
     }
-    o->u.zs.done++;
+    ks_zs(o)->done++;
     k->steps++;
-    if (o->u.zs.duty && o->u.zs.done % o->u.zs.duty == 0) {
+    if (ks_zs(o)->duty && ks_zs(o)->done % ks_zs(o)->duty == 0) {
         ks_zs_note(k, o);
     }
     /* the run-up: from low_spd_nul times the step's time down to it, over acc_ctl_cnt steps */
-    if (o->u.zs.done < o->u.zs.acc_cnt && o->u.zs.low_spd_nul > 1) {
-        o->u.zs.cur_us = o->u.zs.step_us + (uint64_t)o->u.zs.step_us * (o->u.zs.low_spd_nul - 1) * (o->u.zs.acc_cnt - o->u.zs.done) / o->u.zs.acc_cnt;
+    if (ks_zs(o)->done < ks_zs(o)->acc_cnt && ks_zs(o)->low_spd_nul > 1) {
+        ks_zs(o)->cur_us = ks_zs(o)->step_us + (uint64_t)ks_zs(o)->step_us * (ks_zs(o)->low_spd_nul - 1) * (ks_zs(o)->acc_cnt - ks_zs(o)->done) / ks_zs(o)->acc_cnt;
     } else {
-        o->u.zs.cur_us = o->u.zs.step_us;
+        ks_zs(o)->cur_us = ks_zs(o)->step_us;
     }
-    ks_timer_set(k, tm, tm->t + ks_us(k, o->u.zs.cur_us));
+    ks_timer_set(k, tm, tm->t + ks_us(k, ks_zs(o)->cur_us));
 }
 
 static void ks_zs_send_event(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
 
-    if (!o->u.zs.sending) {
+    if (!ks_zs(o)->sending) {
         return;
     }
-    ks_zs_send_four(k, o, KR_RUN_STEP, o->u.zs.send_at);
-    o->u.zs.send_at += 4;
-    if (o->u.zs.send_at >= KS_PR_RING) {
-        o->u.zs.sending = false;
+    ks_zs_send_four(k, o, KR_RUN_STEP, ks_zs(o)->send_at);
+    ks_zs(o)->send_at += 4;
+    if (ks_zs(o)->send_at >= KS_PR_RING) {
+        ks_zs(o)->sending = false;
         return;
     }
-    ks_timer_set(k, tm, tm->t + ks_us(k, 1000.0 * (o->u.zs.send_ms ? o->u.zs.send_ms : 1)));
+    ks_timer_set(k, tm, tm->t + ks_us(k, 1000.0 * (ks_zs(o)->send_ms ? ks_zs(o)->send_ms : 1)));
 }
 
 static void ks_config_step_prtouch(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -467,9 +511,9 @@ static void ks_config_step_prtouch(KSim *k, const int64_t *a, const uint8_t *dat
     }
     o->tm.fn = ks_zs_event;
     o->tm2.fn = ks_zs_send_event;
-    o->u.zs.n = a[1];
-    o->u.zs.swap_pin = a[2];
-    o->u.zs.tick_ticks = ks_us(k, a[3] ? a[3] : 100);
+    ks_zs(o)->n = a[1];
+    ks_zs(o)->swap_pin = a[2];
+    ks_zs(o)->tick_ticks = ks_us(k, a[3] ? a[3] : 100);
     k->hw.pin_input(k->hw.opaque, a[2], 0);
     ks_pr_debug(k, o->oid, a[1], a[2], a[3], 0, 0);
 }
@@ -481,14 +525,14 @@ static void ks_add_step_prtouch(KSim *k, const int64_t *a, const uint8_t *data, 
     if (!o) {
         return;
     }
-    if (a[1] < 0 || a[1] >= o->u.zs.n) {
+    if (a[1] < 0 || a[1] >= ks_zs(o)->n) {
         ks_shutdown(k, "Set direct z ctl maximum count");
         return;
     }
-    o->u.zs.dir[a[1]] = a[2];
-    o->u.zs.step[a[1]] = a[3];
-    o->u.zs.dir_inv[a[1]] = !!a[4];
-    o->u.zs.step_inv[a[1]] = !!a[5];
+    ks_zs(o)->dir[a[1]] = a[2];
+    ks_zs(o)->step[a[1]] = a[3];
+    ks_zs(o)->dir_inv[a[1]] = !!a[4];
+    ks_zs(o)->step_inv[a[1]] = !!a[5];
     ks_pr_debug(k, o->oid, a[1], a[2], a[3], a[4], a[5]);
 }
 
@@ -497,7 +541,7 @@ static void ks_read_swap_prtouch(KSim *k, const int64_t *a, const uint8_t *data,
     KsObj *o = ks_obj(k, a[0], KO_ZSTEP);
 
     if (o) {
-        KS_SEND(k, KR_READ_SWAP, o->oid, !!k->hw.pin_in(k->hw.opaque, o->u.zs.swap_pin));
+        KS_SEND(k, KR_READ_SWAP, o->oid, !!k->hw.pin_in(k->hw.opaque, ks_zs(o)->swap_pin));
         ks_pr_debug(k, o->oid, 0, 0, 0, 0, 0);
     }
 }
@@ -515,21 +559,21 @@ static void ks_start_step_prtouch(KSim *k, const int64_t *a, const uint8_t *data
     if (!a[3] || !a[4]) {
         return;                         /* no steps: the probing is over */
     }
-    o->u.zs.dir_now = !!a[1];
-    o->u.zs.send_ms = a[2];
-    o->u.zs.step_cnt = a[3];
-    o->u.zs.step_us = a[4];
-    o->u.zs.acc_cnt = a[5];
-    o->u.zs.low_spd_nul = a[6];
-    o->u.zs.duty = a[7];
-    o->u.zs.done = 0;
-    o->u.zs.ring_n = 0;
-    o->u.zs.tri_time = 0;
-    o->u.zs.run = true;
-    for (i = 0; i < o->u.zs.n; i++) {
-        ks_pin_out(k, o->u.zs.dir[i], o->u.zs.dir_now ^ o->u.zs.dir_inv[i]);
+    ks_zs(o)->dir_now = !!a[1];
+    ks_zs(o)->send_ms = a[2];
+    ks_zs(o)->step_cnt = a[3];
+    ks_zs(o)->step_us = a[4];
+    ks_zs(o)->acc_cnt = a[5];
+    ks_zs(o)->low_spd_nul = a[6];
+    ks_zs(o)->duty = a[7];
+    ks_zs(o)->done = 0;
+    ks_zs(o)->ring_n = 0;
+    ks_zs(o)->tri_time = 0;
+    ks_zs(o)->run = true;
+    for (i = 0; i < ks_zs(o)->n; i++) {
+        ks_pin_out(k, ks_zs(o)->dir[i], ks_zs(o)->dir_now ^ ks_zs(o)->dir_inv[i]);
     }
-    ks_timer_set(k, &o->tm, k->now + ks_us(k, (double)o->u.zs.step_us * (o->u.zs.low_spd_nul ? o->u.zs.low_spd_nul : 1)));
+    ks_timer_set(k, &o->tm, k->now + ks_us(k, (double)ks_zs(o)->step_us * (ks_zs(o)->low_spd_nul ? ks_zs(o)->low_spd_nul : 1)));
 }
 
 static void ks_manual_get_steps(KSim *k, const int64_t *a, const uint8_t *data, int dlen)

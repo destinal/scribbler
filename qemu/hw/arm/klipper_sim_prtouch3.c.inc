@@ -67,17 +67,16 @@ struct KsPr3 {
     int32_t sdata[KS_PR3_LEN];
 };
 
-static KsObj *ks_pr3_obj(KSim *k, int64_t oid, int kind, bool make)
-{
-    KsObj *o;
+/* either half of the probe is an oid of its own, each with the whole of struct KsPr3 */
+KS_KIND(KO_PRES3, NULL, NULL, sizeof(struct KsPr3));
+KS_KIND(KO_STEP3, NULL, NULL, sizeof(struct KsPr3));
+#define ks_pr3(o)   ((struct KsPr3 *)(o)->x)
 
+static KsObj *ks_pr3_obj(KSim *k, int64_t oid, const KsKind *kind, bool make)
+{
     /* config_prtouch_pres comes once a gauge, on the same oid */
     if (make && !(oid >= 0 && oid < k->noid && k->oid[oid] && k->oid[oid]->kind == kind)) {
-        o = ks_obj_new(k, oid, kind);
-        if (o) {
-            o->u.pr3 = calloc(1, sizeof(*o->u.pr3));
-        }
-        return o;
+        return ks_obj_new(k, oid, kind);
     }
     return ks_obj(k, oid, kind);
 }
@@ -185,7 +184,7 @@ static int ks_pr3_pack(const uint32_t *ticks, const int32_t *vals, int idx, int 
 
 static void ks_pr3_swap(KSim *k, KsObj *o, int level)
 {
-    k->hw.pin_out(k->hw.opaque, o->u.pr3->swap_pin, level);
+    k->hw.pin_out(k->hw.opaque, ks_pr3(o)->swap_pin, level);
 }
 
 static int32_t ks_pr3_nearest(const int32_t *v, int n, int32_t to)
@@ -261,7 +260,7 @@ static bool ks_pr3_reading(KSim *k, struct KsPr3 *p, int c, int32_t v)
 static void ks_pr3_event(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
-    struct KsPr3 *p = o->u.pr3;
+    struct KsPr3 *p = ks_pr3(o);
     uint8_t hit = 0;
     int c;
 
@@ -299,7 +298,7 @@ static void ks_config_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *dat
     if (!o) {
         return;
     }
-    p = o->u.pr3;
+    p = ks_pr3(o);
     if (a[1] < 0 || a[1] > 3) {
         ks_shutdown(k, "Max of 4 sensors");
         return;
@@ -326,7 +325,7 @@ static void ks_start_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *data
     if (!o) {
         return;
     }
-    p = o->u.pr3;
+    p = ks_pr3(o);
     p->cfg_regs = a[1];
     p->acq = a[2];
     p->tftr = a[3];
@@ -371,7 +370,7 @@ static void ks_stop_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *data,
     if (!o) {
         return;
     }
-    o->u.pr3->run = false;
+    ks_pr3(o)->run = false;
     ks_timer_del(k, &o->tm);
     ks_pr3_ack(k, o->oid, 0, KS_PR3_VERSION);
     ks_pr3_swap(k, o, !!a[1]);
@@ -387,7 +386,7 @@ static void ks_read_prtouch_pres(KSim *k, const int64_t *a, const uint8_t *data,
     if (!o) {
         return;
     }
-    p = o->u.pr3;
+    p = ks_pr3(o);
     if (a[1] > 1) {
         /* only whether it triggered, and which gauge */
         ks_pr3_send(k, KR_PR3_PRES, (const int64_t[]){ o->oid, p->tri_chxs, KS_PR3_LEN, 0, 0, 0, 0, 1 }, NULL, 0, NULL, 0);
@@ -423,7 +422,7 @@ static void ks_pr3_note(KSim *k, struct KsPr3 *p)
 static void ks_pr3_step_event(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
-    struct KsPr3 *p = o->u.pr3;
+    struct KsPr3 *p = ks_pr3(o);
     bool low;
 
     if (!p->srun) {
@@ -451,7 +450,7 @@ static void ks_config_prtouch_step(KSim *k, const int64_t *a, const uint8_t *dat
     if (!o) {
         return;
     }
-    p = o->u.pr3;
+    p = ks_pr3(o);
     o->tm.fn = ks_pr3_step_event;
     p->stepper[0] = a[1];
     p->stepper[1] = a[2];
@@ -469,7 +468,7 @@ static void ks_start_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data
     if (!o) {
         return;
     }
-    p = o->u.pr3;
+    p = ks_pr3(o);
     p->aqc = a[1];
     memset(p->stick, 0, sizeof(p->stick));
     memset(p->sdata, 0, sizeof(p->sdata));
@@ -488,9 +487,9 @@ static void ks_stop_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data,
     if (!o) {
         return;
     }
-    o->u.pr3->srun = false;
+    ks_pr3(o)->srun = false;
     ks_timer_del(k, &o->tm);
-    ks_pr3_ack(k, o->oid, !!k->hw.pin_in(k->hw.opaque, o->u.pr3->step_swap), KS_PR3_VERSION);
+    ks_pr3_ack(k, o->oid, !!k->hw.pin_in(k->hw.opaque, ks_pr3(o)->step_swap), KS_PR3_VERSION);
 }
 
 static void ks_read_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
@@ -506,7 +505,7 @@ static void ks_read_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data,
         end = KS_PR3_LEN;
     }
     if (idx < end) {
-        len = ks_pr3_pack(o->u.pr3->stick, o->u.pr3->sdata, idx, end, t, &tl, d, &dl);
+        len = ks_pr3_pack(ks_pr3(o)->stick, ks_pr3(o)->sdata, idx, end, t, &tl, d, &dl);
     }
     ks_pr3_send(k, KR_PR3_STEP, (const int64_t[]){ o->oid, KS_PR3_LEN, idx, len, 0, 1 }, t, tl, d, dl);
 }
@@ -521,7 +520,7 @@ static void ks_cont_prtouch_step(KSim *k, const int64_t *a, const uint8_t *data,
         return;
     }
     for (i = 0; i < 3; i++) {
-        int s = o->u.pr3->stepper[i];
+        int s = ks_pr3(o)->stepper[i];
 
         if (s >= 0 && s < k->noid && k->oid[s] && k->oid[s]->kind == KO_STEPPER) {
             cnt[i] = (int32_t)k->oid[s]->u.st.pos;

@@ -106,7 +106,7 @@ static void test_c5_eboard(void)
 
     TC.hz = 200000;                     /* a 1 MHz chip: 500 swings are 2500 ticks (the real one: 36000 of 144 MHz) */
     tc_new(",\"C5_EBOARD_TMC_UART\":1", "n32g455ccl7");
-    CHECK(T.k->c5_kind == KC5_EBOARD && T.k->c5 && T.k->c5->own_pin == 96 && T.k->c5->coil_pin == 12 && T.k->pwm_max == 256);
+    CHECK(ks_c5_chip(T.k)->kind == KC5_EBOARD && ks_c5_chip(T.k)->c5 && ks_c5_chip(T.k)->c5->own_pin == 96 && ks_c5_chip(T.k)->c5->coil_pin == 12 && T.k->pwm_max == 256);
     t_configure(4);
     CMD(110, "config_endstop", L(0), L(96), L(1));
     CMD(111, "config_trsync", L(1));
@@ -119,7 +119,7 @@ static void test_c5_eboard(void)
     CHECK(tc_pin_now(20001) == 1);
     /* calibrated after the ring stood still 2 s: the baseline is the sample */
     t_run(3000000);
-    CHECK(T.k->c5->baseline == 2500 && T.k->c5->watching && T.k->c5->threshold == -20);
+    CHECK(ks_c5_chip(T.k)->c5->baseline == 2500 && ks_c5_chip(T.k)->c5->watching && ks_c5_chip(T.k)->c5->threshold == -20);
     CMD(3000001, "get_basic_param", L(0));
     m = t_last(KR_PARAM_VALUE);
     CHECK(m && m->v[0] == 2500 && m->v[1] == 0);
@@ -159,7 +159,7 @@ static void test_c5_levelboard(void)
 
     TC.hz = 20040;                      /* 501 swings: 25000 ticks */
     tc_new("", "n32g430f8s7");
-    CHECK(T.k->c5_kind == KC5_LEVELBOARD && T.k->c5->own_pin == 48 && T.k->c5->coil_pin == 0);
+    CHECK(ks_c5_chip(T.k)->kind == KC5_LEVELBOARD && ks_c5_chip(T.k)->c5->own_pin == 48 && ks_c5_chip(T.k)->c5->coil_pin == 0);
     t_configure(2);
     CMD(110, "config_endstop", L(0), L(48), L(1));
     CMD(111, "config_trsync", L(1));
@@ -169,8 +169,8 @@ static void test_c5_levelboard(void)
     t_run(400000);
     CHECK(tc_pin_now(400001) == 0);
     t_run(4000000);
-    CHECK(tc_pin_now(4000001) == 1 && !T.k->c5->calibrating && T.k->c5->baseline >= 24999 && T.k->c5->baseline <= 25001);
-    CHECK(T.k->c5->threshold == 20);
+    CHECK(tc_pin_now(4000001) == 1 && !ks_c5_chip(T.k)->c5->calibrating && ks_c5_chip(T.k)->c5->baseline >= 24999 && ks_c5_chip(T.k)->c5->baseline <= 25001);
+    CHECK(ks_c5_chip(T.k)->c5->threshold == 20);
     /* a change either way: slower too */
     TC.hz = 20040 * 25000.0 / 25040;
     t_run(4400000);
@@ -180,11 +180,11 @@ static void test_c5_levelboard(void)
     CHECK(tc_pin_now(4400003) == 1);
     CMD(4400004, "get_basic_param", L(0));
     m = t_last(KR_PARAM_VALUE);
-    CHECK(m && m->v[0] >= 24999 && m->v[0] <= 25001 && m->v[1] >= 39 && m->v[1] <= 41 && T.k->c5->calibrating);
+    CHECK(m && m->v[0] >= 24999 && m->v[0] <= 25001 && m->v[1] >= 39 && m->v[1] <= 41 && ks_c5_chip(T.k)->c5->calibrating);
     t_run(8000000);
-    CHECK(tc_pin_now(8000001) == 1 && !T.k->c5->calibrating && T.k->c5->baseline >= 25039 && T.k->c5->baseline <= 25041);
+    CHECK(tc_pin_now(8000001) == 1 && !ks_c5_chip(T.k)->c5->calibrating && ks_c5_chip(T.k)->c5->baseline >= 25039 && ks_c5_chip(T.k)->c5->baseline <= 25041);
     CMD(8000002, "endstop_recover_state", L(0));
-    CHECK(T.k->c5->calibrating && !T.k->shutdown);
+    CHECK(ks_c5_chip(T.k)->c5->calibrating && !T.k->shutdown);
 }
 
 static void test_c5_mainboard(void)
@@ -192,7 +192,7 @@ static void test_c5_mainboard(void)
     TMsg *m;
 
     tc_new(",\"C5_MAINBOARD_STEP_BOTH_EDGE\":1", "gd32h737vgt6");
-    CHECK(T.k->c5_kind == KC5_MAINBOARD && T.k->step_pulse && !T.k->c5);
+    CHECK(ks_c5_chip(T.k)->kind == KC5_MAINBOARD && T.k->step_pulse && !ks_c5_chip(T.k)->c5);
     t_configure(3);
     /* the virtual step pin: every step a whole pulse, two edges, left low */
     CMD(110, "config_stepper", L(0), L(20), L(21), L(-1), L(60));
@@ -201,7 +201,7 @@ static void test_c5_mainboard(void)
     CMD(113, "mclib_config_microstep", L(1), L(1), L(4));
     CMD(114, "mclib_set_resonance_damp", L(1), L(1), L(12), L(3436), L(3275));
     CMD(120, "finalize_config", L(1));
-    CHECK(!T.k->shutdown && T.k->oid[1]->u.mclib.run_ma == 1800);
+    CHECK(!T.k->shutdown && ks_mclib(T.k->oid[1])->run_ma == 1800);
     T.edges[20] = 0;
     CMD(200, "reset_step_clock", L(0), L(0));
     CMD(201, "set_next_step_dir", L(0), L(1));
@@ -268,9 +268,9 @@ static void test_c5_eboard_parts(void)
     t_run(500000);
     CMD(500002, "pa_action", L(11), L(0));
     CMD(500003, "get_emcu_pa_value");
-    CHECK(t_last(KR_PA_VALUE) && t_last(KR_PA_VALUE)->v[0] == 0 && !T.k->c5->counting);
+    CHECK(t_last(KR_PA_VALUE) && t_last(KR_PA_VALUE)->v[0] == 0 && !ks_c5_chip(T.k)->c5->counting);
     CMD(500004, "pa_action", L(0), L(0));
-    CHECK(T.k->c5->counting && !T.k->shutdown);
+    CHECK(ks_c5_chip(T.k)->c5->counting && !T.k->shutdown);
 }
 
 static void test_c5(void)
