@@ -44,9 +44,10 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// The Hi: 2026-12-05, the stock snapshot's three chips - G28 with the bed's z_align, a 9 x 9 mesh, the
 /// printer's INPUTSHAPER on its two accelerometers (the same shapers as its emulated chips find) and a print.
 /// The K2: 2026-12-05, the stock snapshot's two chips (firmware 1.1.7.1) - G28, an 11 x 11 mesh, the
-/// printer's INPUTSHAPER on the tool head's accelerometer (the same shapers as its emulated chips find) and a print.)
+/// printer's INPUTSHAPER on the tool head's accelerometer (the same shapers as its emulated chips find) and a print.
+/// The K2 Pro: 2026-12-05, the same from its stock snapshot - G28, a 9 x 9 mesh, INPUTSHAPER and a print.)
 const PROVEN: &[&str] = &["k1c", "k1", "k1-max", "k1-se", "ender3-v3-ke", "cr10-se", "k1c-cfsc", "k1max-cfsc", "sovol-sv08",
-                          "flashforge-creator5-pro", "flashforge-creator5", "hi", "k2"];
+                          "flashforge-creator5-pro", "flashforge-creator5", "hi", "k2", "k2-pro"];
 
 pub fn proven(model: &Value) -> bool {
     model["id"].as_str().is_some_and(|id| PROVEN.contains(&id))
@@ -407,6 +408,6 @@ mod tests {
     fn the_note_names_each_chip() {
         let n = note(&k1(), &json!({"chip.nozzle": "simulated"}));
         assert!(n.contains("mcu emulated, nozzle simulated, bed emulated") && n.contains("chip.NAME=simulated|emulated"));
-        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && proven(&json!({"id": "hi"})) && proven(&json!({"id": "k2"})) && !proven(&json!({"id": "k3"})));
+        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && proven(&json!({"id": "hi"})) && proven(&json!({"id": "k2"})) && proven(&json!({"id": "k2-pro"})) && !proven(&json!({"id": "k3"})));
     }
 }
