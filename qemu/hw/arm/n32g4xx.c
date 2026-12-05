@@ -43,8 +43,21 @@
  *     does not have).  The wake script waits up to 4 s for the word, at any time after the
  *     reset: so it is said again and again, here every half second - inferred, the interval is
  *     not known.
- *   - "A" from the printer: it answers 0x06 and starts the application.  Every other byte is
- *     not taken (FlashForge's IAPCommand flashes through it; that is not modelled).
+ *   - "A" from the printer: it answers 0x06 and starts the application.
+ *   - "C" from the printer: it answers 0x06, stops saying "Ready" and takes a new application
+ *     in frames of 1 KiB, each answered 0x06 (0x15: again); after the last, 0x04 is answered
+ *     0x06 and the new application starts (FlashForge's IAPCommand, OCFS's, OpenCreator's
+ *     installer through them).  The protocol, its sources and what of it is this model's
+ *     choice: chip_loaders.c.inc (FfStage).  Here are its times, all choices but the first:
+ *     an answer comes a millisecond after its request (FlashForge's flasher throws away what
+ *     has come before it waits: an answer in no time was lost once in seven runs, the dirty
+ *     room found); a frame that stops coming for a second is dropped and answered 0x15; an
+ *     upload not gone on with for ten seconds is over, "Ready" again; the new application
+ *     starts 100 ms after the 0x04's answer.  Erasing and writing take no time.  What was
+ *     written is the chip's flash from then on: kept in the printer's file for it (the machine's
+ *     boot-flash=, GD32State.boot_flash_path) and loaded from there at the next start; an
+ *     upload that broke off leaves what a real chip would hold, a part of a program.
+ *     Every other byte is not taken.
  *   - The eBoard's and heaterBoard's boot stage does not stay after a reset whose cause left
  *     0x1234 in the backup domain's data register 1 (both firmware sets' "reset" command does
  *     that): it starts the application at once.  The register is not cleared by it here (not
@@ -70,7 +83,10 @@
 #include "hw/core/cpu.h"
 #include "system/address-spaces.h"
 #include "target/arm/cpu.h"
+#include "exec/tb-flush.h"
+#include "qemu/error-report.h"
 #include "n32g4xx.h"
+#include "chip_loaders.c.inc"
 
 #define FLASH_BASE      0x08000000
 #define SRAM_BASE       0x20000000
@@ -108,6 +124,11 @@
 #define BANNER_NS       (500 * SCALE_MS)
 #define RESET_FLAG      0x1234          /* in BKP's data register 1: the application again, at once */
 #define STUB_PC         0x40            /* the resident boot stage's loop, in the flash */
+/* the upload's times (see above) */
+#define ANSWER_NS       (1 * SCALE_MS)
+#define FRAME_QUIET_NS  (1 * NANOSECONDS_PER_SECOND)
+#define UPLOAD_QUIET_NS (10 * NANOSECONDS_PER_SECOND)
+#define NEW_START_NS    (100 * SCALE_MS)
 
 typedef struct N32Timer {
     struct N32 *n;
@@ -157,6 +178,11 @@ struct N32 {
     uint32_t app;                           /* where the application is (its vector table) */
     bool stage, resident;
     QEMUTimer *banner_timer;
+    FfStage up;                             /* a new application coming in through the boot stage */
+    QEMUTimer *up_timer;                    /* the line quiet for too long: within a frame, between frames */
+    QEMUTimer *answer_timer, *start_timer;
+    uint8_t answer;                         /* the answer on its way (answer_timer) */
+    bool answer_ends;                       /* ... the one to the upload's end: the new application starts after it */
     uint32_t bkp_dr1;                       /* the backup domain outlasts a reset */
     N32Timer tim[8];
     N32Dma dma[8];                          /* DMA1's channels 1 to 8 */
@@ -211,6 +237,115 @@ bool n32_line_open(GD32State *s)
     return s->n32->resident;
 }
 
+/* ---- a new application through the boot stage ---- */
+
+static void n32_up_erase(void *chip)
+{
+    GD32State *s = chip;
+    N32 *n = s->n32;
+    uint32_t at = n->app - FLASH_BASE;
+
+    memset((uint8_t *)memory_region_get_ram_ptr(&s->flash) + at, 0xff, n->flash_size - at);
+}
+
+static bool n32_up_write(void *chip, uint32_t block, const uint8_t *data)
+{
+    GD32State *s = chip;
+    N32 *n = s->n32;
+    uint64_t at = n->app - FLASH_BASE + (uint64_t)block * FF_BLOCK;
+
+    if (at + FF_BLOCK > n->flash_size) {
+        return false;
+    }
+    memcpy((uint8_t *)memory_region_get_ram_ptr(&s->flash) + at, data, FF_BLOCK);
+    return true;
+}
+
+/* what the upload has written so far, into the printer's file for this chip's flash */
+static void n32_up_keep(GD32State *s)
+{
+    N32 *n = s->n32;
+    g_autoptr(GError) err = NULL;
+
+    if (!n->up.blocks) {
+        return;
+    }
+    info_report("boot stage: a new application of %u bytes written at %#x", ff_stage_length(&n->up), n->app);
+    if (s->boot_flash_path &&
+        !g_file_set_contents(s->boot_flash_path, (const char *)memory_region_get_ram_ptr(&s->flash) + (n->app - FLASH_BASE),
+                             ff_stage_length(&n->up), &err)) {
+        warn_report("boot stage: the new application could not be kept in %s: %s", s->boot_flash_path, err->message);
+    }
+}
+
+static void n32_answer_now(void *opaque)
+{
+    GD32State *s = opaque;
+    N32 *n = s->n32;
+
+    qemu_chr_fe_write(&s->chr, &n->answer, 1);
+    if (n->answer_ends) {
+        n->answer_ends = false;
+        timer_mod(n->start_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + NEW_START_NS);
+    }
+}
+
+static void n32_answer(GD32State *s, uint8_t answer, bool ends)
+{
+    N32 *n = s->n32;
+
+    if (timer_pending(n->answer_timer)) {
+        timer_del(n->answer_timer);         /* (the one before has not gone out yet: now, in its order) */
+        n32_answer_now(s);
+    }
+    n->answer = answer;
+    n->answer_ends = ends;
+    timer_mod(n->answer_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ANSWER_NS);
+}
+
+/* the new application starts: with every processor stopped, the code translated from the old one thrown away */
+static void n32_jump_new(CPUState *cs, run_on_cpu_data data)
+{
+    tb_flush__exclusive_or_serial();
+    n32_jump(cs, data);
+}
+
+static void n32_start_new(void *opaque)
+{
+    GD32State *s = opaque;
+    N32 *n = s->n32;
+
+    if (!n->resident) {
+        return;
+    }
+    n->resident = false;
+    timer_del(n->up_timer);
+    ff_stage_reset(&n->up);
+    async_safe_run_on_cpu(CPU(s->armv7m.cpu), n32_jump_new, RUN_ON_CPU_HOST_PTR(s));
+}
+
+/* the line was quiet for too long */
+static void n32_up_quiet(void *opaque)
+{
+    GD32State *s = opaque;
+    N32 *n = s->n32;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (!n->resident || !n->up.upload) {
+        return;
+    }
+    if (ff_stage_quiet(&n->up) == FF_SAY_NAK) {
+        n32_answer(s, FF_NAK, false);       /* within a frame: the flasher sends it again, from its start */
+        timer_mod(n->up_timer, now + UPLOAD_QUIET_NS);
+        return;
+    }
+    /* the upload is not gone on with: what came of it stays in the flash, and the boot stage is as after a reset */
+    warn_report("boot stage: an upload stopped after %u blocks", n->up.blocks);
+    n32_up_keep(s);
+    ff_stage_reset(&n->up);
+    timer_mod(n->banner_timer, now);
+}
+
 bool n32_line_byte(GD32State *s, uint8_t b)
 {
     N32 *n = s->n32;
@@ -219,11 +354,29 @@ bool n32_line_byte(GD32State *s, uint8_t b)
     if (!n->resident) {
         return false;
     }
-    if (b == 'A') {
+    switch (ff_stage_byte(&n->up, b)) {
+    case FF_START:
         n->resident = false;
         timer_del(n->banner_timer);
+        timer_del(n->up_timer);
         qemu_chr_fe_write(&s->chr, &ack, 1);
         async_run_on_cpu(CPU(s->armv7m.cpu), n32_jump, RUN_ON_CPU_HOST_PTR(s));
+        return true;
+    case FF_SAY_ACK:
+        n32_answer(s, FF_ACK, false);
+        break;
+    case FF_SAY_NAK:
+        n32_answer(s, FF_NAK, false);
+        break;
+    case FF_END:
+        n32_up_keep(s);
+        timer_del(n->up_timer);
+        n32_answer(s, FF_ACK, true);
+        return true;
+    }
+    if (n->up.upload) {
+        timer_del(n->banner_timer);         /* the flasher takes the next byte for the answer: no "Ready" in front of it */
+        timer_mod(n->up_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (n->up.got ? FRAME_QUIET_NS : UPLOAD_QUIET_NS));
     }
     return true;
 }
@@ -1052,6 +1205,10 @@ void n32_reset(GD32State *s)
     /* (the backup domain, bkp_dr1, is not reset: it outlasts everything but a loss of power) */
     n->resident = n->stage && (n->g430 || n->bkp_dr1 != RESET_FLAG);
     timer_del(n->banner_timer);
+    timer_del(n->up_timer);
+    timer_del(n->answer_timer);
+    timer_del(n->start_timer);
+    ff_stage_reset(&n->up);
     if (n->resident) {
         timer_mod(n->banner_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 10 * SCALE_MS);
     }
@@ -1107,6 +1264,12 @@ void n32_map(GD32State *s, Object *owner, const char *name)
         n->tim[i].timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_tim_expired, &n->tim[i]);
     }
     n->banner_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_banner, s);
+    n->up.chip = s;
+    n->up.erase = n32_up_erase;
+    n->up.write = n32_up_write;
+    n->up_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_up_quiet, s);
+    n->answer_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_answer_now, s);
+    n->start_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, n32_start_new, s);
     for (i = 0; i < 2; i++) {
         n->uart[i].n = n;
         n->uart[i].number = 2 + i;

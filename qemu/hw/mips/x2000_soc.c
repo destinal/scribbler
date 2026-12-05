@@ -549,13 +549,46 @@ static const MemoryRegionOps core_ost_ops = {
 #define GPIO_ZLOAD  0x7f0
 #define GPIO_PSHADOW 0x800  /* X2600: each port's own shadow of the four (set +4, clear +8), */
 #define GPIO_PLOAD  0x8f0   /* ... copied to the port by writing 1 here (pinctrl-ingenic.h, PxINTSS..PxGLD) */
+/*
+ * X2600: a pin's function in one write, without the shadow group [Ingenic's SDK v5.0,
+ * arch/mips/xburst2/soc-x2600/gpio.c: hal_gpio_set_func1 and the function for several pins;
+ * what the platform device ingenic-utils-gpiodev gives Ingenic's modules and cmd_gpio]:
+ *   PXSPCFG   one pin: its number in bits 20-16; INT bit 4, MSK bit 3, PAT1 bit 1, PAT0 bit 0
+ *   PXSPSEL0  a mask of pins for ...
+ *   PXMPCFG0  ... the same four bits, for all of them
+ * (bit 5 "EDG" and bit 2 "MMSK" of the SDK's field list are not acted on.)
+ */
+#define GPIO_SPCFG  0x200
+#define GPIO_SPSEL0 0x204
+#define GPIO_MPCFG0 0x208
+
+/*
+ * What an input reads that nothing outside drives.  On the X2600 the pad's own pull resistor
+ * decides, as the system has set it: ports A to D have a pull-up and a pull-down register (PxPU
+ * 0x80, PxPD 0x90), port E a "pull enable" and a "pull selection" (PEPE 0x80, PEPS 0x90; 1: up)
+ * [Ingenic's X2600 SDK, module_drivers/drivers/pinctrl/pinctrl-ingenic.h and .c
+ * ingenic_gpio_set_pull()].  A pin without a pull, or with both, reads 0 as before - a floating
+ * pin has no level to model; so does every such pin of the X2000E, whose pulls are not modelled.
+ * The registers start at 0 here: the pulls a real pad has from reset are not known, only what
+ * the system sets itself.
+ */
+static uint32_t gpio_floating(X2000State *s, int p)
+{
+    X2000Gpio *g = &s->gpio[p];
+    uint32_t a = g->other[0x80 >> 2], b = g->other[0x90 >> 2];
+
+    if (!s->soc->gpio_port_shadow) {
+        return 0;
+    }
+    return p == 4 ? a & b : a & ~b;
+}
 
 static void gpio_update(X2000State *s, int p)
 {
     X2000Gpio *g = &s->gpio[p];
     /* a pin is an output when it is a plain GPIO (no interrupt, no device function) with direction "out" */
     uint32_t out = ~g->intr & g->mask & ~g->pat1;
-    uint32_t level = (out & g->pat0) | (~out & g->in);
+    uint32_t level = (out & g->pat0) | (~out & ((g->in & g->wired) | (gpio_floating(s, p) & ~g->wired)));
     uint32_t changed = level ^ g->level, was = g->level;
     int buzzer = X2000_MACHINE_GET_CLASS(s)->buzzer_gpio;
     uint32_t irq_pins = g->intr, rise = changed & level, fall = changed & ~level;
@@ -565,8 +598,8 @@ static void gpio_update(X2000State *s, int p)
     /* interrupt pins: pat1 = 0 level, 1 edge; pat0 = 1 high or rising */
     g->flag |= irq_pins & ~g->pat1 & ~(level ^ g->pat0);
     g->flag |= irq_pins & g->pat1 & ((g->pat0 & rise) | (~g->pat0 & fall));
-    for (i = 0; changed & out; i++) {
-        if (changed & out & (1u << i)) {
+    for (i = 0; changed & (out | g->watch); i++) {
+        if (changed & (out | g->watch) & (1u << i)) {
             qemu_set_irq(s->gpio_out[p * 32 + i], level >> i & 1);
             changed &= ~(1u << i);
         }
@@ -591,6 +624,7 @@ static void x2000_gpio_set(void *opaque, int n, int level)
     X2000State *s = opaque;
 
     s->gpio[n / 32].in = deposit32(s->gpio[n / 32].in, n % 32, 1, !!level);
+    s->gpio[n / 32].wired |= 1u << n % 32;
     gpio_update(s, n / 32);
 }
 
@@ -643,6 +677,9 @@ static uint64_t gpio_read(void *opaque, hwaddr addr, unsigned size)
     if (p < X2000_NGPIO && ((addr % s->soc->gpio_port) & ~0xf) == GPIO_PIN) {
         return s->gpio[p].level;
     }
+    if (s->soc->gpio_port_shadow && p < X2000_NGPIO && addr % s->soc->gpio_port == GPIO_SPSEL0) {
+        return s->gpio[p].quick_sel;
+    }
     return reg ? *reg : 0;
 }
 
@@ -665,6 +702,21 @@ static void gpio_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         if (val & 1) {
             gpio_load(s, p, g->shadow, g->shadow_set);
         }
+        return;
+    }
+    if (s->soc->gpio_port_shadow && g && addr % s->soc->gpio_port >= GPIO_SPCFG && addr % s->soc->gpio_port <= GPIO_MPCFG0) {
+        unsigned r = addr % s->soc->gpio_port;
+        uint32_t pins = r == GPIO_SPCFG ? 1u << (val >> 16 & 0x1f) : g->quick_sel;
+
+        if (r == GPIO_SPSEL0) {
+            g->quick_sel = val;
+            return;
+        }
+        g->intr = (g->intr & ~pins) | (val & 1 << 4 ? pins : 0);
+        g->mask = (g->mask & ~pins) | (val & 1 << 3 ? pins : 0);
+        g->pat1 = (g->pat1 & ~pins) | (val & 1 << 1 ? pins : 0);
+        g->pat0 = (g->pat0 & ~pins) | (val & 1 << 0 ? pins : 0);
+        gpio_update(s, p);
         return;
     }
     if (!reg) {
@@ -1012,10 +1064,12 @@ void x2000_soc_reset(X2000State *s)
         timer_del(t->timer);
     }
     for (n = 0; n < X2000_NGPIO; n++) {
-        uint32_t in = s->gpio[n].in;
+        uint32_t in = s->gpio[n].in, wired = s->gpio[n].wired, watch = s->gpio[n].watch;
 
         memset(&s->gpio[n], 0, sizeof(s->gpio[n]));
         s->gpio[n].in = s->gpio[n].level = in;
+        s->gpio[n].wired = wired;               /* (what is on the board stays there) */
+        s->gpio[n].watch = watch;
         s->gpio[n].mask = 0xffffffff;           /* every pin an input */
         s->gpio[n].pat1 = 0xffffffff;
     }

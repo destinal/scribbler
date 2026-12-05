@@ -24,5 +24,11 @@ void gd32h737_map(GD32State *s, Object *owner, const char *name);
 /* its interrupt lines; after the processor is made */
 void gd32h737_connect(GD32State *s);
 void gd32h737_reset(GD32State *s);
+/*
+ * The Creator 5's chip is held in reset or runs its ROM loader (gd32h737.c "the ROM loader"):
+ * the firmware has not the serial line; a byte from the printer for the loader (true: taken)
+ */
+bool gd32h737_rom_open(GD32State *s);
+bool gd32h737_rom_byte(GD32State *s, uint8_t b);
 
 #endif

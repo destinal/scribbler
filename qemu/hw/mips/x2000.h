@@ -93,11 +93,14 @@ struct X2000MachineClass {
 
 typedef struct X2000Gpio {
     uint32_t in;                    /* levels driven from outside */
+    uint32_t wired;                 /* pins something outside drives (it has set their level once): the others float */
+    uint32_t watch;                 /* pins whose level is told to gpio_out[] also while they are inputs (what hangs on the net sees it) */
     uint32_t intr, mask, pat1, pat0, flag;
     uint32_t other[0x200 / 4];      /* pulls, drive strength... (the X2600's go up to 0x1a0) */
     uint32_t shadow[4];             /* X2600: the port's own shadow of intr, mask, pat1, pat0, */
     uint32_t shadow_set[4];         /* ... and which of their bits were written since the last load */
     uint32_t level;                 /* last computed pin levels */
+    uint32_t quick_sel;             /* X2600: the pins the next write to PXMPCFG0 configures (PXSPSEL0) */
 } X2000Gpio;
 
 typedef struct X2000CoreOst {

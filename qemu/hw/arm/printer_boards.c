@@ -9351,6 +9351,10 @@ static void boards_init(MachineState *machine)
         mcu->uid[10] = s->uid_tag;              /* (before gd32_init(), which puts the number where the program reads it) */
     }
     mcu->h7_creator5 = d->creator5[s->chip];
+    if (mcu->h7_creator5 && d->family[s->chip] == GD32_H737 && s->world_path) {
+        /* its reset and BOOT0 from the X2600 (x2600.c), in the file beside the world's: CHIP_LINES_FILE */
+        mcu->h7_lines_path = g_strdup_printf("%s.lines", s->world_path);
+    }
     gd32_init(mcu, OBJECT(machine), d->mcu_name[s->chip], d->family[s->chip],
               d->stm32[s->chip] || d->at32[s->chip] == AT32_F415 ? NULL : serial_hd(0));
     if (d->behind[s->chip]) {

@@ -35,7 +35,11 @@
 #include "qemu/bswap.h"
 #include "system/address-spaces.h"
 #include "system/block-backend.h"
+#include "system/cpu-timers.h"
+#include "system/reset.h"
+#include "hw/core/irq.h"
 #include "x2600.h"
+#include "../misc/scribbler_chip_lines.h"
 
 const X2000Layout x2600_layout = {
     .gpio = X2600_GPIO, .gpio_port = 0x1000, .gpio_port_shadow = true,
@@ -308,9 +312,55 @@ static bool x2600_boot(X2000State *s)
     return true;
 }
 
+#define C5_NRST     (1 * 32 + 17)
+#define C5_BOOT0    (1 * 32 + 18)
+
+/*
+ * The two lines' levels into the file the mainboard chip's emulator looks at
+ * (../misc/scribbler_chip_lines.h; gd32h737.c).  The file is in the folder the emulators run
+ * in, beside the chips' "world"; it is made when a line first leaves its rest, so a board
+ * started by hand that never touches the pins leaves no file behind.
+ */
+static void x2600_chip_lines(X2000State *s)
+{
+    static ChipLines *lines;
+    static bool low;
+    uint32_t level = s->gpio[C5_NRST / 32].level;
+    bool nrst = level >> C5_NRST % 32 & 1, boot0 = level >> C5_BOOT0 % 32 & 1;
+
+    if (!lines) {
+        if (nrst && !boot0) {
+            return;
+        }
+        lines = cpu_clock_share_file(CHIP_LINES_FILE, sizeof(ChipLines));
+        if (!lines) {
+            warn_report_once("creator5: cannot share %s: the mainboard chip does not see its reset and BOOT0 lines", CHIP_LINES_FILE);
+            return;
+        }
+    }
+    qatomic_set(&lines->boot0, boot0);
+    if (!nrst && !low) {
+        qatomic_set(&lines->pulses, qatomic_read(&lines->pulses) + 1);
+    }
+    low = !nrst;
+    qatomic_set(&lines->nrst_low, low);
+}
+
+static void x2600_chip_line(void *opaque, int n, int level)
+{
+    x2600_chip_lines(opaque);
+}
+
+/* the SoC's reset: its pins are inputs again, the nets at rest */
+static void x2600_chip_lines_reset(void *opaque)
+{
+    x2600_chip_lines(opaque);
+}
+
 static void x2600_init(MachineState *ms)
 {
     X2000State *s = X2000_MACHINE(ms);
+    qemu_irq *lines_irq;
 
     x2000_init(ms);
     /*
@@ -332,6 +382,22 @@ static void x2600_init(MachineState *ms)
      * so the console works as on a bench printer.
      */
     qemu_set_irq(s->gpio_in[2 * 32 + 6], 1);
+    /*
+     * The mainboard chip's reset and boot pin (GD32H737: NRST on PB17, BOOT0 on PB18; Linux's
+     * GPIO 49 and 50 - OpenCreator's config-docs/CREATOR5_LIVE_MCU_FLASH.md; FlashForge's
+     * ISPCommand and OCFS's drive them through /sys/class/gpio).  While the X2600 does not
+     * drive them the nets rest where the chip runs its program: the reset high (the chip's own
+     * pull-up on NRST), BOOT0 low (inferred: a board that left it floating would start the
+     * chip's ROM loader at random).  Their levels - as outputs and as inputs - go to the chip's
+     * emulator through a file both share (x2600_chip_lines()).
+     */
+    qemu_set_irq(s->gpio_in[C5_NRST], 1);
+    qemu_set_irq(s->gpio_in[C5_BOOT0], 0);
+    s->gpio[C5_NRST / 32].watch |= 1u << C5_NRST % 32 | 1u << C5_BOOT0 % 32;
+    lines_irq = qemu_allocate_irqs(x2600_chip_line, s, 2);
+    s->gpio_out[C5_NRST] = lines_irq[0];
+    s->gpio_out[C5_BOOT0] = lines_irq[1];
+    qemu_register_reset(x2600_chip_lines_reset, s);
 }
 
 static void creator5_class_init(ObjectClass *oc, const void *data)

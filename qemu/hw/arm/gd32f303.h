@@ -207,6 +207,7 @@ struct GD32State {
     uint32_t sim_baud;                  /* its line's divider (gd32_sim_baud()), kept through a reset */
     /* an H737 on the FlashForge Creator 5's mainboard, not Creality's K3's (gd32h737_creator5()) */
     bool h7_creator5;
+    char *h7_lines_path;            /* ... its reset and BOOT0 lines from the printer's board: the file they come through (NULL: none) */
     struct N32 *n32;                /* N32G455, N32G430: the rest of the chip (n32g4xx.c) */
     /* a byte the chip sent on a second serial port (an N32G455's USART2 or USART3: its stepper driver; n32g4xx.c) */
     void (*uart_out)(void *board, int uart, uint8_t byte);

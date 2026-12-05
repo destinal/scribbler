@@ -951,6 +951,9 @@ static int usart_can_take(GD32State *s)
     if (s->n32 && n32_line_open(s)) {
         return 1;                   /* FlashForge's boot stage has the line (n32g4xx.c) */
     }
+    if (s->h7 && gd32h737_rom_open(s)) {
+        return 1;                   /* the chip's ROM loader has it (gd32h737.c) */
+    }
     if (s->boot) {
         return 1;
     }
@@ -1001,6 +1004,9 @@ static void usart_take(GD32State *s, const uint8_t *buf, int size)
         s->line_bytes(s->board, true, buf, size);
     }
     if (s->n32 && n32_line_byte(s, buf[0])) {
+        return;
+    }
+    if (s->h7 && gd32h737_rom_byte(s, buf[0])) {
         return;
     }
     if (s->whole) {

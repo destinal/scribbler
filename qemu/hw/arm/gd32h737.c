@@ -46,7 +46,8 @@
  * the chip's own ROM loader is entered from the printer's system with BOOT0), talks to the
  * printer on USART0 (PA9/PA10, interrupt 37) instead of USART2, waits for the 32 kHz oscillator
  * of the watchdog, and keeps a 32-bit time stamp of its motor control in TIMER22 (100 MHz).
- * Its motors and their samples: below.
+ * Its motors and their samples: below.  Its ROM loader, through which the printer's system
+ * writes a new firmware into it: "the ROM loader" below.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -58,7 +59,14 @@
 #include "hw/core/irq.h"
 #include "system/address-spaces.h"
 #include "exec/cputlb.h"
+#include "exec/tb-flush.h"
+#include "qemu/error-report.h"
+#include "system/cpu-timers.h"
+#include "system/runstate.h"
+#include "target/arm/cpu.h"
 #include "gd32h737.h"
+#include "../misc/scribbler_chip_lines.h"
+#include "chip_loaders.c.inc"
 #include <math.h>
 
 #define FLASH_BASE      0x08000000
@@ -182,6 +190,16 @@ struct GD32H7 {
     const int *motor_timer;         /* each motor's timer (k3_motor_timer, c5_motor_timer) */
     uint64_t samples;               /* how many there were (for whoever measures) */
     bool sample_exact;              /* each at its own moment, not the three of a period together */
+
+    /* the ROM loader (the Creator 5's chip): see "the ROM loader" */
+    ChipLines *lines;               /* the reset and BOOT0 lines, as the printer's board drives them */
+    uint32_t lines_pulses;          /* the reset pulses seen */
+    QEMUTimer *lines_timer;
+    bool held;                      /* the reset line is low: the chip does nothing */
+    bool rom;                       /* the ROM loader runs: it has USART0 */
+    bool rom_dirty;                 /* it changed the flash, and the printer's file has not got that yet */
+    QEMUTimer *rom_keep_timer;
+    RomIsp *isp;
 };
 
 /* ---- timers ---- */
@@ -948,11 +966,275 @@ static const MemoryRegionOps h7_demcr_ops = {
     .valid.min_access_size = 4, .valid.max_access_size = 4,
 };
 
+/* ---- the ROM loader ---- */
+
+/*
+ * The Creator 5's system writes the mainboard chip's firmware through the chip's own loader, in
+ * its ROM (FlashForge's ISPCommand at a control update, OpenCreator's installer and OCFS's
+ * ISPCommand): BOOT0 high, a pulse on the reset line, and the chip talks on USART0 as ST's
+ * USART loaders do; BOOT0 low and another pulse, and the new firmware runs.
+ *
+ * The two lines come from the X2600's PB18 and PB17, in the other emulator: through a small
+ * file both share (../misc/scribbler_chip_lines.h), which this chip looks at every LINES_NS -
+ * a pulse shorter than that is counted there and not missed.  The chip's emulator starts
+ * before the board's and clears the file: at power-on nothing drives the lines.
+ *   - While the reset line is low the chip does nothing: its processor waits, what comes
+ *     down the serial line is dropped.
+ *   - When it goes high the chip starts as after any reset, and BOOT0 as it is then decides:
+ *     low, the firmware in the flash; high, the loader.  So it does at a reset the firmware
+ *     asks for itself (GigaDevice's chips read the pin at every reset).  The H7's boot
+ *     addresses can be changed in its option bytes [AN126 2.2]; they are taken as they leave
+ *     the factory: the flash and the system memory.
+ *   - The loader is not the chip's (no image of GigaDevice's ROM is used or was looked at): its
+ *     protocol is played (chip_loaders.c.inc, RomIsp), the processor meanwhile waits in two
+ *     instructions put into the system memory.  Of the interfaces the real loader listens on
+ *     (three USARTs, USB, an SD card [AN126 1]) only USART0 is there, the one the board uses.
+ *   - Memory the loader reads and writes: the flash, the RAMs, the system memory (read only).
+ *     The option bytes are not reachable through it.  Pages for the erase commands: 4 KiB,
+ *     a choice (not checked against GigaDevice's manual; both flashers erase everything).
+ *   - What it writes is the chip's flash from then on: kept in the printer's file for it (the
+ *     machine's boot-flash=, GD32State.boot_flash_path; from the flash's start to the last
+ *     byte that is not 0xFF) when the loader is left and two seconds after the last change,
+ *     and loaded from there at the next start.  A chip erased and not written again has no
+ *     program, as a real one.
+ * Seen: FlashForge's flasher holds each step of the pin sequence 500 ms, OCFS's 100 ms.
+ */
+#define LINES_NS        (20 * SCALE_MS)
+#define ROM_KEEP_NS     (2 * NANOSECONDS_PER_SECOND)
+#define ROM_STUB        0x40            /* the waiting loop, in the system memory */
+#define ROM_PAGE        (4 * KiB)
+
+static bool h7_lines_low(GD32H7 *h)
+{
+    return h->lines && qatomic_read(&h->lines->nrst_low);
+}
+
+static bool h7_lines_boot0(GD32H7 *h)
+{
+    return h->lines && qatomic_read(&h->lines->boot0);
+}
+
+/* where the processor's next reset takes its vector table from: the firmware's, or the waiting loop's */
+static void h7_boot_vectors(GD32H7 *h)
+{
+    ARMCPU *cpu = h->chip->armv7m.cpu;
+
+    cpu->init_svtor = cpu->init_nsvtor = h7_lines_low(h) || h7_lines_boot0(h) ? SYSMEM_BASE : FLASH_BASE;
+}
+
+static void h7_rom_keep(GD32H7 *h)
+{
+    GD32State *s = h->chip;
+    const uint8_t *flash = memory_region_get_ram_ptr(&s->flash);
+    g_autoptr(GError) err = NULL;
+    size_t len = FLASH_SIZE;
+
+    timer_del(h->rom_keep_timer);
+    if (!h->rom_dirty) {
+        return;
+    }
+    h->rom_dirty = false;
+    while (len && flash[len - 1] == 0xff) {
+        len--;
+    }
+    len = ROUND_UP(len, 4);
+    info_report("ROM loader: the flash holds %zu bytes now", len);
+    if (s->boot_flash_path && !g_file_set_contents(s->boot_flash_path, (const char *)flash, len, &err)) {
+        warn_report("ROM loader: the flash could not be kept in %s: %s", s->boot_flash_path, err->message);
+    }
+}
+
+static void h7_rom_keep_timer(void *opaque)
+{
+    h7_rom_keep(opaque);
+}
+
+static void h7_rom_changed(GD32H7 *h)
+{
+    h->rom_dirty = true;
+    timer_mod(h->rom_keep_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ROM_KEEP_NS);
+}
+
+static void h7_rom_out(void *chip, const uint8_t *data, unsigned len)
+{
+    GD32State *s = chip;
+
+    qemu_chr_fe_write_all(&s->chr, data, len);
+}
+
+static bool h7_rom_valid(void *chip, uint32_t addr, unsigned len, int what)
+{
+    static const struct { uint32_t base, size; bool ram; } area[] = {
+        { FLASH_BASE, FLASH_SIZE, false }, { SYSMEM_BASE, SYSMEM_SIZE, false },
+        { 0, ITCM_SIZE, true }, { DTCM_BASE, DTCM_SIZE, true }, { AXI_BASE, AXI_SIZE, true },
+    };
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(area); i++) {
+        if (addr >= area[i].base && addr - area[i].base + (uint64_t)len <= area[i].size) {
+            return what == 'r' || area[i].ram || area[i].base == FLASH_BASE;
+        }
+    }
+    return false;
+}
+
+static void h7_rom_read(void *chip, uint32_t addr, uint8_t *data, unsigned len)
+{
+    GD32State *s = chip;
+
+    if (address_space_read(&s->h7->as, addr, MEMTXATTRS_UNSPECIFIED, data, len) != MEMTX_OK) {
+        memset(data, 0xff, len);
+    }
+}
+
+static bool h7_rom_write(void *chip, uint32_t addr, const uint8_t *data, unsigned len)
+{
+    GD32State *s = chip;
+    unsigned i;
+
+    if (addr >= FLASH_BASE && addr - FLASH_BASE < FLASH_SIZE) {
+        uint8_t *flash = (uint8_t *)memory_region_get_ram_ptr(&s->flash) + (addr - FLASH_BASE);
+
+        for (i = 0; i < len; i++) {
+            flash[i] &= data[i];            /* programming clears bits; only an erase sets them */
+        }
+        h7_rom_changed(s->h7);
+        return true;
+    }
+    return address_space_write(&s->h7->as, addr, MEMTXATTRS_UNSPECIFIED, data, len) == MEMTX_OK;
+}
+
+static void h7_rom_erase(void *chip, int page)
+{
+    GD32State *s = chip;
+    uint8_t *flash = memory_region_get_ram_ptr(&s->flash);
+
+    if (page < 0) {
+        memset(flash, 0xff, FLASH_SIZE);
+    } else {
+        memset(flash + page * ROM_PAGE, 0xff, ROM_PAGE);
+    }
+    h7_rom_changed(s->h7);
+}
+
+/* with every processor stopped: the code translated from the old flash thrown away, then ... */
+static void h7_rom_go_now(CPUState *cs, run_on_cpu_data data)
+{
+    GD32H7 *h = data.host_ptr;
+
+    /* ... the program whose vector table the Go command named starts, the processor as after a reset */
+    tb_flush__exclusive_or_serial();
+    cpu_reset(cs);
+    h7_boot_vectors(h);                 /* (the next reset: as the lines say again) */
+}
+
+static void h7_rom_go(void *chip, uint32_t addr)
+{
+    GD32State *s = chip;
+    GD32H7 *h = s->h7;
+    ARMCPU *cpu = s->armv7m.cpu;
+
+    h7_rom_keep(h);
+    h->rom = false;
+    cpu->init_svtor = cpu->init_nsvtor = addr;
+    async_safe_run_on_cpu(CPU(cpu), h7_rom_go_now, RUN_ON_CPU_HOST_PTR(h));
+}
+
+static void h7_lines_reset_now(CPUState *cs, run_on_cpu_data data)
+{
+    tb_flush__exclusive_or_serial();
+    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+}
+
+/* the chip looks at its reset and BOOT0 lines */
+static void h7_lines_look(void *opaque)
+{
+    GD32H7 *h = opaque;
+    uint32_t pulses = qatomic_read(&h->lines->pulses);
+
+    timer_mod(h->lines_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LINES_NS);
+    h7_boot_vectors(h);
+    if (pulses == h->lines_pulses && h7_lines_low(h) == h->held) {
+        return;
+    }
+    /* the reset line went low, or high again: the chip resets (gd32h737_reset() takes it from there) */
+    h->lines_pulses = pulses;
+    h7_rom_keep(h);
+    async_safe_run_on_cpu(CPU(h->chip->armv7m.cpu), h7_lines_reset_now, RUN_ON_CPU_NULL);
+}
+
+bool gd32h737_rom_open(GD32State *s)
+{
+    return s->h7->held || s->h7->rom;
+}
+
+bool gd32h737_rom_byte(GD32State *s, uint8_t b)
+{
+    GD32H7 *h = s->h7;
+
+    if (h->held) {
+        return true;
+    }
+    if (!h->rom) {
+        return false;
+    }
+    rom_isp_byte(h->isp, b);
+    return true;
+}
+
+static void h7_rom_init(GD32H7 *h, uint8_t *sys)
+{
+    GD32State *s = h->chip;
+    RomIsp *r = h->isp = g_new0(RomIsp, 1);
+
+    /* flash nothing was written to reads 0xFF (before the firmware is loaded into it) */
+    memset(memory_region_get_ram_ptr(&s->flash), 0xff, FLASH_SIZE);
+    /* where the processor waits while the loader is played or the chip is held in reset: "wfi; b" */
+    stl_le_p(sys, AXI_BASE + AXI_SIZE);
+    stl_le_p(sys + 4, SYSMEM_BASE + ROM_STUB + 1);
+    stw_le_p(sys + ROM_STUB, 0xbf30);
+    stw_le_p(sys + ROM_STUB + 2, 0xe7fd);
+    r->chip = s;
+    r->out = h7_rom_out;
+    r->valid = h7_rom_valid;
+    r->read = h7_rom_read;
+    r->write = h7_rom_write;
+    r->erase = h7_rom_erase;
+    r->go = h7_rom_go;
+    /* choices, all four (chip_loaders.c.inc): the protocol's version, an id no real chip has, Extended Erase, 4 KiB pages */
+    r->version = 0x31;
+    r->pid[0] = 0x04;
+    r->pid[1] = 0x37;
+    r->extended = true;
+    r->pages = FLASH_SIZE / ROM_PAGE;
+    rom_isp_reset(r);
+    h->rom_keep_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, h7_rom_keep_timer, h);
+    h->lines = cpu_clock_share_file(s->h7_lines_path, sizeof(ChipLines));
+    if (!h->lines) {
+        warn_report("gd32h737: cannot share %s: the chip does not see its reset and BOOT0 lines", s->h7_lines_path);
+        return;
+    }
+    memset(h->lines, 0, sizeof(*h->lines));     /* power-on: the board drives neither yet */
+    h->lines_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, h7_lines_look, h);
+    timer_mod(h->lines_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LINES_NS);
+}
+
 void gd32h737_reset(GD32State *s)
 {
     GD32H7 *h = s->h7;
     uint32_t ob0 = h->fmc[FMC_OBSTAT0_EFT], ob1 = h->fmc[FMC_OBSTAT1_EFT];
     int i;
+
+    if (h->lines) {
+        h->held = h7_lines_low(h);
+        h->rom = !h->held && h7_lines_boot0(h);
+        h->lines_pulses = qatomic_read(&h->lines->pulses);
+        rom_isp_reset(h->isp);
+        h7_boot_vectors(h);
+        if (h->rom) {
+            info_report("gd32h737: BOOT0 is high at the reset: the ROM loader has the serial line");
+        }
+    }
 
     memset(h->rcu, 0, sizeof(h->rcu));
     memset(h->syscfg, 0, sizeof(h->syscfg));
@@ -999,7 +1281,8 @@ void gd32h737_map(GD32State *s, Object *owner, const char *name)
         /*
          * The Creator 5's (only there, so the K3's chip stays as it was): the chip's system
          * memory at 0x1FF00000 (GD32H737 datasheet Rev1.9, Table 2-2; 128 KiB is our choice),
-         * read only - its factory boot loader is not modelled (0xff), but the temperature
+         * read only - its factory boot loader is not in it (0xff; what it does is played: "the ROM
+         * loader"), but the temperature
          * sensor's factory calibration is in it at 0x1FF0F7C0/C2 (datasheet 4.18, Table 4-49:
          * the converter's reading at 25 C and at -40 C, 12 bits of 3.3 V).  819 and 671 are the
          * datasheet's typical sensor (4.18, Table 4-48: 0.66 V at 25 C, 1.84 mV more a degree)
@@ -1018,6 +1301,9 @@ void gd32h737_map(GD32State *s, Object *owner, const char *name)
         memset(sys, 0xff, SYSMEM_SIZE);
         stw_le_p(sys + 0xf7c0, 819);    /* 0.66 V of 3.3 V, 12 bits */
         stw_le_p(sys + 0xf7c2, 671);    /* 0.66 V - 65 * 1.84 mV = 0.5404 V */
+        if (s->h7_lines_path) {
+            h7_rom_init(h, sys);
+        }
     }
     memory_region_init_ram(&h->dtcm, NULL, n_dtcm, DTCM_SIZE, &error_fatal);
     memory_region_add_subregion(&s->mem, DTCM_BASE, &h->dtcm);
