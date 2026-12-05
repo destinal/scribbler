@@ -815,10 +815,10 @@ index 4233a80..9102303 100644
  arm_common_ss.add(when: 'CONFIG_SABRELITE', if_true: files('sabrelite.c'))
  
 diff --git a/hw/char/serial-mm.c b/hw/char/serial-mm.c
-index 0e0be26..20fb111 100644
+index 0e0be26..d911535 100644
 --- a/hw/char/serial-mm.c
 +++ b/hw/char/serial-mm.c
-@@ -94,6 +94,24 @@ static const VMStateDescription vmstate_serial_mm = {
+@@ -94,6 +94,47 @@ static const VMStateDescription vmstate_serial_mm = {
      }
  };
  
@@ -829,6 +829,29 @@ index 0e0be26..20fb111 100644
 + * other end not taking bytes (the transmitter busy) QEMU's 16 overwrote the oldest - seen as
 + * 11 or 12 bytes missing from a chip's firmware transfer, after a full socket.
 + */
++/*
++ * scribbler: the receive FIFO of a UART that is deeper than the 16550A's 16 bytes: its depth,
++ * the three trigger levels FCR[7:6] = 01, 10, 11 select, and its character timeout in bit
++ * times (0: four characters) - each from the SoC's manual, by the board that knows which SoC
++ * it is.  With the 16550A's levels (4, 8, 14) the receive interrupt came in the middle of an
++ * answer that on the real UART lies below the trigger and is handed over whole by the
++ * character timeout: a 26-byte answer of a chip's boot loader reached Creality's mcu_util in
++ * two reads, which it reports on its standard output ("need more data, get 8, need len 26"),
++ * where the printer's update script expects the version alone.
++ */
++void serial_mm_set_rx_fifo(SerialMM *smm, unsigned depth, unsigned quarter, unsigned half, unsigned most, unsigned timeout_bits)
++{
++    SerialState *s = &smm->serial;
++
++    assert(depth >= UART_FIFO_LENGTH && most < depth && most <= 255);
++    fifo8_destroy(&s->recv_fifo);
++    fifo8_create(&s->recv_fifo, depth);
++    s->rx_levels[0] = quarter;
++    s->rx_levels[1] = half;
++    s->rx_levels[2] = most;
++    s->rx_timeout_bits = timeout_bits;
++}
++
 +void serial_mm_set_lossless(SerialMM *smm, bool on)
 +{
 +    SerialState *s = &smm->serial;
@@ -844,10 +867,29 @@ index 0e0be26..20fb111 100644
                           hwaddr base, int regshift,
                           qemu_irq irq, int baudbase,
 diff --git a/hw/char/serial.c b/hw/char/serial.c
-index 4339562..f8c689c 100644
+index 4339562..3a6a233 100644
 --- a/hw/char/serial.c
 +++ b/hw/char/serial.c
-@@ -230,10 +230,83 @@ static gboolean serial_watch_cb(void *do_not_use, GIOCondition cond,
+@@ -110,6 +110,18 @@
+ static void serial_receive1(void *opaque, const uint8_t *buf, int size);
+ static void serial_xmit(SerialState *s);
+ 
++/*
++ * scribbler: how long the receive FIFO holds bytes below its trigger level with nothing more
++ * coming, before the character timeout interrupt: four character times (the 16550's, and the
++ * DesignWare UART's of the Allwinner SoCs), or as many bit times as the UART's manual says.
++ */
++static int64_t serial_rx_timeout(SerialState *s)
++{
++    int frame = 1 + ((s->lcr & 0x03) + 5) + ((s->lcr & 0x04) ? 2 : 1) + ((s->lcr & 0x08) ? 1 : 0);
++
++    return s->rx_timeout_bits ? s->char_transmit_time / frame * s->rx_timeout_bits : s->char_transmit_time * 4;
++}
++
+ static inline void recv_fifo_put(SerialState *s, uint8_t chr)
+ {
+     /* Receive overruns do not overwrite FIFO contents. */
+@@ -230,10 +242,83 @@ static gboolean serial_watch_cb(void *do_not_use, GIOCondition cond,
  {
      SerialState *s = opaque;
      s->watch_tag = 0;
@@ -931,7 +973,7 @@ index 4339562..f8c689c 100644
  static void serial_xmit(SerialState *s)
  {
      do {
-@@ -263,15 +336,32 @@ static void serial_xmit(SerialState *s)
+@@ -263,15 +348,32 @@ static void serial_xmit(SerialState *s)
          } else {
              int rc = qemu_chr_fe_write(&s->chr, &s->tsr, 1);
  
@@ -966,7 +1008,18 @@ index 4339562..f8c689c 100644
                      return;
                  }
              }
-@@ -348,6 +438,18 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
+@@ -308,6 +410,10 @@ static void serial_write_fcr(SerialState *s, uint8_t val)
+             s->recv_fifo_itl = 14;
+             break;
+         }
++        /* scribbler: a UART whose FIFO is deeper than the 16550A's has its own levels (serial_mm_set_rx_fifo) */
++        if (s->rx_levels[0] && (val & 0xC0)) {
++            s->recv_fifo_itl = s->rx_levels[((val & 0xC0) >> 6) - 1];
++        }
+     } else {
+         s->iir &= ~UART_IIR_FE;
+     }
+@@ -348,6 +454,18 @@ static void serial_ioport_write(void *opaque, hwaddr addr, uint64_t val,
              s->thr = (uint8_t) val;
              if(s->fcr & UART_FCR_FE) {
                  /* xmit overruns overwrite data, so make space if needed */
@@ -985,7 +1038,25 @@ index 4339562..f8c689c 100644
                  if (fifo8_is_full(&s->xmit_fifo)) {
                      fifo8_pop(&s->xmit_fifo);
                  }
-@@ -869,6 +971,8 @@ static void serial_reset(void *opaque)
+@@ -486,7 +604,7 @@ static uint64_t serial_ioport_read(void *opaque, hwaddr addr, unsigned size)
+                 if (fifo8_is_empty(&s->recv_fifo)) {
+                     s->lsr &= ~(UART_LSR_DR | UART_LSR_BI);
+                 } else {
+-                    timer_mod(s->fifo_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->char_transmit_time * 4);
++                    timer_mod(s->fifo_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + serial_rx_timeout(s));
+                 }
+                 s->timeout_ipending = 0;
+             } else {
+@@ -613,7 +731,7 @@ static void serial_receive1(void *opaque, const uint8_t *buf, int size)
+         }
+         s->lsr |= UART_LSR_DR;
+         /* call the timeout receive callback in 4 char transmit time */
+-        timer_mod(s->fifo_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + s->char_transmit_time * 4);
++        timer_mod(s->fifo_timeout_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + serial_rx_timeout(s));
+     } else {
+         if (s->lsr & UART_LSR_DR)
+             s->lsr |= UART_LSR_OE;
+@@ -869,6 +987,8 @@ static void serial_reset(void *opaque)
      s->mcr = UART_MCR_OUT2;
      s->scr = 0;
      s->tsr_retry = 0;
@@ -994,7 +1065,7 @@ index 4339562..f8c689c 100644
      s->char_transmit_time = (NANOSECONDS_PER_SECOND / 9600) * 10;
      s->poll_msl = 0;
  
-@@ -924,6 +1028,7 @@ static void serial_realize(DeviceState *dev, Error **errp)
+@@ -924,6 +1044,7 @@ static void serial_realize(DeviceState *dev, Error **errp)
      s->modem_status_poll = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) serial_update_msl, s);
  
      s->fifo_timeout_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, (QEMUTimerCB *) fifo_timeout_int, s);
@@ -1002,7 +1073,7 @@ index 4339562..f8c689c 100644
      qemu_register_reset(serial_reset, s);
  
      qemu_chr_fe_set_handlers(&s->chr, serial_can_receive1, serial_receive1,
-@@ -942,6 +1047,7 @@ static void serial_unrealize(DeviceState *dev)
+@@ -942,6 +1063,7 @@ static void serial_unrealize(DeviceState *dev)
      timer_free(s->modem_status_poll);
  
      timer_free(s->fifo_timeout_timer);
@@ -2820,21 +2891,22 @@ index 7a26b40..3097d46 100644
  
  #endif /* EXEC_ICOUNT_H */
 diff --git a/include/hw/char/serial-mm.h b/include/hw/char/serial-mm.h
-index 0076bdc..530a4c4 100644
+index 0076bdc..5a9977f 100644
 --- a/include/hw/char/serial-mm.h
 +++ b/include/hw/char/serial-mm.h
-@@ -44,6 +44,9 @@ struct SerialMM {
+@@ -44,6 +44,10 @@ struct SerialMM {
      uint8_t endianness;
  };
  
 +/* scribbler: on a UART that carries a chip's or a unit's line, nothing sent is ever dropped */
 +void serial_mm_set_lossless(SerialMM *smm, bool on);
++void serial_mm_set_rx_fifo(SerialMM *smm, unsigned depth, unsigned quarter, unsigned half, unsigned most, unsigned timeout_bits);
 +
  SerialMM *serial_mm_init(MemoryRegion *address_space,
                           hwaddr base, int regshift,
                           qemu_irq irq, int baudbase,
 diff --git a/include/hw/char/serial.h b/include/hw/char/serial.h
-index ea82ffa..acaebee 100644
+index ea82ffa..96bd01c 100644
 --- a/include/hw/char/serial.h
 +++ b/include/hw/char/serial.h
 @@ -33,6 +33,7 @@
@@ -2845,12 +2917,15 @@ index ea82ffa..acaebee 100644
  
  struct SerialState {
      DeviceState parent;
-@@ -61,6 +62,9 @@ struct SerialState {
+@@ -61,6 +62,12 @@ struct SerialState {
      uint32_t tsr_retry;
      guint watch_tag;
      bool wakeup;
 +    bool lossless;      /* scribbler: a byte the other end cannot take yet waits, never dropped (serial_mm_set_lossless) */
 +    bool stalled;       /* scribbler: not lossless, and the far end took nothing for a second: drop until it does */
++    /* scribbler: the receive FIFO as the SoC's manual has it (serial_mm_set_rx_fifo); all 0: the 16550A's */
++    uint8_t rx_levels[3];       /* the trigger levels FCR[7:6] = 01, 10, 11 select (00 is 1 character) */
++    uint8_t rx_timeout_bits;    /* the character timeout in bit times; 0: four characters */
 +    QEMUTimer *stall_timer;
  
      /* Time when the last byte was successfully sent out of the tsr */

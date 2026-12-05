@@ -78,6 +78,7 @@
 #define T113_MMC0       0x04020000u     /* an SD card's, on the boards that have one */
 #define T113_SPI0       0x04025000u     /* the SPI-NAND flash chip's, on the boards that start from one */
 #define T113_UART0      0x02500000u     /* six of them, 0x400 apart */
+#define T113_UART_HZ    50000000        /* their clock: APB1, 600 MHz / 12 as the printers' kernel has it (clk_summary) */
 #define T113_MMC1       0x04021000u     /* the Wi-Fi chip's (SDIO) */
 #define T113_VE         0x01c0e000u     /* the video engine */
 #define T113_VE_SPI     66
@@ -1770,6 +1771,8 @@ static void t113_init(MachineState *machine)
          * console is UART0 on most boards; the SPARKX i8's own board has it on UART3).
          */
         Chardev *chr = serial_hd(i == s->console_uart ? 0 : i < s->console_uart ? i + 1 : i);
+        SerialMM *uart;
+        int fifo;
 
         if (!chr && i == s->rs485_uart) {
             /* nothing given for the RS-485 line (a -serial there takes its place): the boards on it */
@@ -1790,10 +1793,20 @@ static void t113_init(MachineState *machine)
                 }
             }
         }
+        /*
+         * The UARTs' clock is APB1, 50 MHz: the divisor the kernel writes is of 3.125 MHz, and by it the model knows
+         * the line's rate - and so how long four character times are, the receive FIFO's timeout.
+         * Their FIFOs (T113-S3 User Manual V1.5, 9.2 UART: "Each of them is 64 bytes (For UART0)", "256 bytes (For
+         * UART1, UART2, UART3, UART4, and UART5)"; UART_FCR.RT: 00 one character, 01 FIFO 1/4 full, 10 FIFO 1/2
+         * full, 11 FIFO-2 less than full): an answer shorter than the trigger level is handed over whole, by the
+         * character timeout, as the printer's tools expect (serial_mm_set_rx_fifo()).
+         */
+        uart = serial_mm_init(sysmem, T113_UART0 + i * 0x400, 2, qdev_get_gpio_in(s->gic, T113_IRQ_UART0 + i),
+                              T113_UART_HZ / 16, chr, DEVICE_LITTLE_ENDIAN);
+        fifo = i == 0 ? 64 : 256;
+        serial_mm_set_rx_fifo(uart, fifo, fifo / 4, fifo / 2, fifo - 2, 0);
         /* every UART but the console and the shell is a chip's or a unit's line (or nothing): nothing sent is lost */
-        serial_mm_set_lossless(serial_mm_init(sysmem, T113_UART0 + i * 0x400, 2, qdev_get_gpio_in(s->gic, T113_IRQ_UART0 + i),
-                                              115200, chr, DEVICE_LITTLE_ENDIAN),
-                               i != s->console_uart && chr && strcmp(chr->label, "shell") != 0);
+        serial_mm_set_lossless(uart, i != s->console_uart && chr && strcmp(chr->label, "shell") != 0);
     }
 
     if (s->storage_nand) {
