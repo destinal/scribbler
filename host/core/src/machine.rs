@@ -396,9 +396,14 @@ impl Machine {
     /// printer.cfg and the files beside it, as the printer will read them; and whether they
     /// are the printer's own (true) or still the firmware's (it has never been started).
     pub fn read_config(&self) -> (IndexMap<String, String>, bool) {
+        self.read_config_of(&self.data_image())
+    }
+
+    /// The same out of `image` - the printer's data image, or a copy of it (`described`, a dry run).
+    fn read_config_of(&self, image: &Path) -> (IndexMap<String, String>, bool) {
         let mut files = IndexMap::new();
         let mut own = false;
-        let image = self.data_image();
+        let image = image.to_path_buf();
         // where it is: printer_data/config of the data file system, or (NAND) a UBIFS volume's
         let (store, dir): (Option<Box<dyn disk::Files>>, String) = match self.config_volume() {
             Some((volume, dir)) => (crate::nand::UbifsVolume::open(&self.image(), &volume).map(|v| Box::new(v) as Box<dyn disk::Files>), dir),
@@ -656,7 +661,43 @@ impl Machine {
                 let _ = fs.settle();
             }
         }
-        let (mut files, _) = self.read_config();
+        // A dry run of a printer whose data file system has its last changes only in its journal (switched off, not
+        // shut down): what a start settles first must be read settled, or the configuration read is an older one
+        // (seen: a K1 Max on the CFS-C line read with the belts' figures of before). Nothing of the printer's may be
+        // written, so the image is copied (copy-on-write where the file system can) into the work folder's tmp,
+        // settled there, read, and removed.
+        struct View(Option<PathBuf>);
+        impl Drop for View {
+            fn drop(&mut self) {
+                if let Some(p) = &self.0 {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+        let mut view = View(None);
+        if dry && self.config_volume().is_none() && !self.running() {
+            let image = self.data_image();
+            if self.data_fs(&image).is_some_and(|fs| crate::ext4::needs_recovery(fs.image, fs.offset)) {
+                let dir = crate::paths::work().join("tmp");
+                std::fs::create_dir_all(&dir)?;
+                let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+                let copy = dir.join(format!("dry-{}-{nanos}.img", std::process::id()));
+                view.0 = Some(copy.clone());
+                let cow = crate::snapshot::copy_image(&image, &copy)?;
+                match self.data_fs(&copy).map(|fs| fs.settle()) {
+                    Some(Ok(())) => println!("the printer was switched off with its last changes only in its storage's journal: read from a copy of the image with the journal settled \
+                                              ({}; removed again) - the printer's own image is not touched", if cow { "copy-on-write" } else { "copied in full" }),
+                    _ => {
+                        println!("the printer's storage has its last changes only in its journal, and a copy of it could not be settled: the configuration is read as it is on the \
+                                  image, which may be older than what a start reads");
+                        view = View(None);
+                        let _ = std::fs::remove_file(&copy);
+                    }
+                }
+            }
+        }
+        let read_from = view.0.clone().unwrap_or_else(|| self.data_image());
+        let (mut files, _) = self.read_config_of(&read_from);
         let text = files.get("printer.cfg").cloned().unwrap_or_default();
         // (a printer that runs from its hardware file - hw/netlist, format 3 - starts without one)
         let adopted = crate::hw::netlist::adopted(&self.dir);
@@ -689,7 +730,8 @@ impl Machine {
         let now = base.join("cfg-now");
         // a Creator 5's saved calibration (its firmware reads it over the configuration's figures): out of its
         // storage, read only, while the emulator does not have the image open; while it runs, as its start read it
-        let calibration = if self.running() { std::fs::read_to_string(self.dir.join("cfg-now").join(cfg::CALIBRATION)).ok() } else { crate::flashforge::calibration(self) };
+        let image_own = self.image();
+        let calibration = if self.running() { std::fs::read_to_string(self.dir.join("cfg-now").join(cfg::CALIBRATION)).ok() } else { crate::flashforge::calibration_in(self, if self.data_image() == self.image() { &read_from } else { &image_own }) };
         let _ = std::fs::remove_dir_all(&now);
         std::fs::create_dir_all(&now)?;
         for (n, t) in &files {

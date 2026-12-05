@@ -247,11 +247,15 @@ fn version_key(v: &str) -> Vec<u64> {
 /// out of its eMMC image while the printer is off. Read only: no journal settled, nothing mounted, nothing written.
 /// None: not a Creator 5 of ours, or the file is not there.
 pub fn calibration(m: &crate::machine::Machine) -> Option<String> {
+    calibration_in(m, &m.image())
+}
+
+/// The same out of `image`: the printer's eMMC image or a copy of it (a dry run's settled view).
+pub fn calibration_in(m: &crate::machine::Machine, image: &Path) -> Option<String> {
     if !is_ours(m) {
         return None;
     }
-    let image = m.image();
-    let fs = disk::Fs::open(&image, "userdata")?;
+    let fs = disk::Fs::open(image, "userdata")?;
     let path = crate::cfg::CALIBRATION_ON_PRINTER.strip_prefix("/usr/data")?;
     let bytes = fs.read(path);
     (!bytes.is_empty() && bytes.len() <= 1 << 20).then(|| String::from_utf8_lossy(&bytes).into_owned())

@@ -189,6 +189,13 @@ fn copy_file(from: &Path, to: &Path, c: &mut Copied) -> Result<()> {
     .with_context(|| format!("copying {}", from.display()))
 }
 
+/// A copy of one image file, copy-on-write where the file system can (else its bytes, holes kept). Whether it was copy-on-write.
+pub(crate) fn copy_image(from: &Path, to: &Path) -> Result<bool> {
+    let mut c = Copied::default();
+    copy_file(from, to, &mut c)?;
+    Ok(c.cloned > 0)
+}
+
 /// A printer's directory, or a snapshot's files, into `to` (made), without what `left_out`.
 fn copy_tree(from: &Path, to: &Path, top: bool, c: &mut Copied, say: &dyn Fn(&str)) -> Result<()> {
     std::fs::create_dir_all(to)?;
