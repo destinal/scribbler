@@ -12927,3 +12927,43 @@ afterwards):
   tested there); the two models with their chips emulated beyond the dry run; a print; heating.
 - Seen in passing, not this job's: `hw ID lint` on a stopped Creator 5 words its source as "this
   printer has not been started yet" although it has run (the last start's copy is what it reads).
+
+## The chips' program history: looked at when chip-flash changes, not every second (fhwatch, 2026-12-05)
+
+`flashhist::Watch` (the runner's watch over the chips' programs, see "The chips' flashed
+programs" above) no longer stats every chip's file once a second. It asks the operating system
+to report changes in the printer's `chip-flash` folder - inotify on Linux, FSEvents on macOS,
+ReadDirectoryChangesW on Windows, through the `notify` crate (8.2.2, CC0; its dependencies MIT,
+Apache, ISC (inotify), Unlicense-or-MIT (walkdir), Zlib-or-MIT (objc2-core-*); no C compiled at
+build time, macOS links its own CoreServices). The runner's loop (every 200 ms) only drains the
+events; while nothing changes nothing is looked at.
+
+- The FOLDER is watched (made first if missing), not the files: a program written as a
+  temporary file and renamed over `<chip>.bin` is seen like one written in place. An event
+  naming `<chip>.bin`, `<chip>.bin.partial` or `<chip>.bin.<anything>` makes that chip due; it
+  is looked at (`look`, the rule unchanged) once its events have settled for 100 ms (`SETTLE`),
+  so a flash's burst (temp file, writes, rename, mark removed) is one look. Opens and reads
+  (our own look, a chip's emulator loading its program) are ignored. Other files in the folder
+  and the history subfolder (not watched: non-recursive) wake nothing.
+- Kept: the look at the start (watch first, then look, so nothing in between is missed;
+  existing files become "found"), and the look at the end (Drop) - now of EVERY chip, whatever
+  the watch saw.
+- Fallback: when the watch cannot be set up (no inotify instances or watches left, some network
+  file systems) or loses track (queue overflow / rescan, an error, the folder itself moved or
+  removed), the runner's log says once "the chips' program history: <folder> - <why>; looking
+  at it once a second for the rest of this run instead" and the old poll (size, time, mark)
+  takes over at once, so a change during the lost stretch is still found.
+- Tests (flashhist.rs, real files through the system's watch): written whole, .partial then
+  whole, renames over and several flashes in one run (also `use`'s `<chip>.bin.new`), two
+  chips (only the changed one looked at; a foreign file wakes nothing), a burst = one look, and
+  the fallback (a watch that cannot be set up, an overflow mid-run, the end look). No runner.rs
+  change: `Watch::new`, `tick`, Drop keep their shape.
+- Binary: the Linux release CLI grows by about 46 KiB (17 165 384 -> 17 212 944 bytes).
+- MSRV: notify-types 2.3.1 says Rust 1.91 (the release workflow takes the runners' stable Rust).
+- **SEEN** on a KE from golden ke-simpleaf (fast heating on, nothing heated; private CLI of HEAD
+  c863fe9 under `strace -f --seccomp-bpf` from its start, one --view window): the `chip-flash`
+  folder did not exist and was made by the watch; SimpleAF flashed Kalico at the first start -
+  `mcu.bin` written 09:16:32.764, its history copy and index 09:16:33.005 (0.24 s later):
+  factory reference + "Kalico v2026.08.00-19-g03eaee5c". Restarted under the trace: the runner's
+  only statx/openat on chip-flash were at its start (the look); none in the next 106 s, Klipper
+  ready, idle. The power cycle added nothing. The fallback message did not appear (unit-tested).
