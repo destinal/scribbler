@@ -458,7 +458,7 @@ public:
         bedDock = new QDockWidget(tr("Bed"), this);
         bedDock->setObjectName("bed");
         bedPanel = new BedPanel;
-        bedPanel->control = [this](const QString &words) { control(words); };
+        bedPanel->control = [this](const QString &words) { control(words, true); };
         bedDock->setWidget(bedPanel);
         addDockWidget(Qt::RightDockWidgetArea, bedDock);
         connect(hands->addAction(tr("Bed flat again")), &QAction::triggered, this, [this] { bedPanel->flat(); });
@@ -1156,6 +1156,7 @@ public:
         if (adbPage) {
             // the printer's files beside this computer's, over the same connection as the adb page's shell
             filesPage = new FilesPage(id);
+            filesPage->setMinimumHeight(220);      // (its two panes ask for 360: with the graphs under it the window could not be 768 high)
             addPage("files", tr("Files"), filesPage, tr("Copy files between this computer and the printer through its adb service: connected when asked"));
         }
         // USB sticks in the printer's socket: an image file, a folder of this computer, a blank one
@@ -1250,7 +1251,16 @@ public:
         } else if (what == "zoom") {        // "zoom 0|1|1.5 ..." (the screen's scale)
             setZoom(arg.toDouble());
         } else if (what == "bedshape") {    // "bedshape WORDS" (as the Bed panel sends them)
-            control(arg);
+            control(arg, true);
+        } else if (what == "sizes") {       // the least each view asks for, on the standard output (what keeps a window from being made smaller)
+            QList<QDockWidget *> every = centre;
+            every << panels;
+            for (QDockWidget *d : std::as_const(every))
+                if (d->widget())
+                    printf("%-22s %s least %dx%d has %dx%d\n", qPrintable(d->objectName()), d->isVisible() ? "shown " : "hidden", d->widget()->minimumSizeHint().width(),
+                           d->widget()->minimumSizeHint().height(), d->widget()->width(), d->widget()->height());
+            printf("window least %dx%d has %dx%d\n", minimumSizeHint().width(), minimumSizeHint().height(), width(), height());
+            fflush(stdout);
         } else if (what == "bedsaid") {     // "bedsaid JSON": the Bed panel given this as the machine's bed_shape (a picture without the machine)
             bedFake = QJsonDocument::fromJson(arg.toUtf8()).object();
             bedPanel->setEnabled(true);
@@ -1555,7 +1565,7 @@ private:
         return a;
     }
 
-    void control(const QString &words)
+    void control(const QString &words, bool bed = false)
     {
         if (words.startsWith("cfs") && words.size() > 5 && words[5] == '=') {
             // which slots were run empty rather than taken out: the box itself only knows "no spool"
@@ -1566,9 +1576,11 @@ private:
                 emptied.remove(slot);
         }
         QByteArray i = id.toUtf8(), w = words.toUtf8();
-        async(this, [i, w] { return take(nvm_control_json(i.constData(), w.constData())); }, [this](const QJsonObject &r) {
+        async(this, [i, w] { return take(nvm_control_json(i.constData(), w.constData())); }, [this, bed](const QJsonObject &r) {
             if (!r["ok"].toBool())
                 statusBar()->showMessage(r["error"].toString(), 5000);
+            if (bed)        // (the Bed view says a refusal whole, where the sliders are)
+                bedPanel->answered(r["ok"].toBool() ? QString() : r["error"].toString());
             poll();
         });
     }

@@ -8,7 +8,8 @@
 // a usual amount of one term on top of what is there; only the sliders of terms that are not
 // zero are shown. A term the status names that is not known here gets a slider all the same,
 // under its own name, and is left out of the picture while it is dragged.
-// Amounts: up to 0.5 mm is what a real bed shows; up to 1.5 mm is allowed and said to be exaggerated.
+// Amounts: up to 0.5 mm is what a real bed shows; up to 1.5 mm is allowed and said to be exaggerated
+// (the amount in amber, and a line that names it).
 // The picture is the status' own 9 x 9 grid where it gives one; while a slider is held, and for
 // two seconds after, it is worked out here from the same formulas.
 #pragma once
@@ -46,18 +47,32 @@ public:
         domeAct = shape(tr("Dome"), tr("Higher in the middle"), [this](bool on) { set({{"bow", on ? 0.3 : 0}}); });
         twistAct = shape(tr("Twisted"), tr("Two opposite corners up, the other two down"), [this](bool on) { set({{"twist", on ? 0.3 : 0}}); });
         cornerAct = shape(tr("One corner high"), tr("One corner alone higher: which one is asked"), [this](bool) { chooseCorner(); });
-        bumpAct = shape(tr("Bump"), tr("A local bump, as from debris under the plate; a negative amount is a dent"), [this](bool on) { set({{"bump", on ? 0.25 : 0}}); });
+        bumpAct = shape(tr("Bump"), tr("A local bump, as from debris under the plate; a negative amount is a dent"), [this](bool on) {
+            // (a machine that was never told where has it at 0, 0 - the front left corner: the middle then)
+            if (on && amount("bump_x") == 0 && amount("bump_y") == 0)
+                set({{"bump", 0.25}, {"bump_x", qRound(bedW / 2)}, {"bump_y", qRound(bedD / 2)}});
+            else
+                set({{"bump", on ? 0.25 : 0}});
+        });
         waveAct = shape(tr("Wavy"), tr("Waviness, as of a magnetic sheet"), [this](bool on) { set({{"wave", on ? 0.15 : 0}}); });
         quick->setActions({flatAct, tiltAct, bowlAct, domeAct});
         v->addWidget(quick);
+        // what the machine refused, whole (an amount beyond 1.5 mm, a width out of range)
+        wrong = new QLabel;
+        wrong->setWordWrap(true);
+        wrong->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        QPalette wp = wrong->palette();
+        wp.setColor(QPalette::WindowText, l.waitText);
+        wrong->setPalette(wp);
+        wrong->hide();
+        v->addWidget(wrong);
         auto *row = new QHBoxLayout;
         row->setSpacing(12);
         map = new Map(this);
         row->addWidget(map, 0, Qt::AlignTop);
         auto *side = new QVBoxLayout;
         side->setSpacing(4);
-        mainRows = new QVBoxLayout;
-        mainRows->setSpacing(4);
+        mainRows = grid();
         side->addLayout(mainRows);
         note = new QLabel;
         note->setWordWrap(true);
@@ -65,6 +80,13 @@ public:
         np.setColor(QPalette::WindowText, l.soft);
         note->setPalette(np);
         side->addWidget(note);
+        over = new QLabel;
+        over->setWordWrap(true);
+        QPalette op = over->palette();
+        op.setColor(QPalette::WindowText, l.waitText);
+        over->setPalette(op);
+        over->hide();
+        side->addWidget(over);
         auto *links = new QHBoxLayout;
         links->setSpacing(16);
         allButton = new QPushButton;
@@ -81,17 +103,19 @@ public:
         links->addStretch(1);
         side->addLayout(links);
         moreBox = new QWidget;
-        moreRows = new QVBoxLayout(moreBox);
-        moreRows->setContentsMargins(0, 2, 0, 0);
-        moreRows->setSpacing(4);
+        auto *mv = new QVBoxLayout(moreBox);
+        mv->setContentsMargins(0, 2, 0, 0);
+        mv->setSpacing(4);
+        moreRows = grid();
+        mv->addLayout(moreRows);
         nowLabel = new QLabel;
         nowLabel->setPalette(np);
-        moreRows->addWidget(nowLabel);
+        mv->addWidget(nowLabel);
         side->addWidget(moreBox);
         side->addStretch(1);
         row->addLayout(side, 1);
         v->addLayout(row);
-        auto *legend = new QLabel(tr("Orange is high, blue is low. Above 0.5 mm is more than a real bed shows. The printer finds the shape by probing."));
+        auto *legend = new QLabel(tr("Orange is high, blue is low. An amount can be up to 1.5 mm. The printer finds the shape by probing."));
         legend->setWordWrap(true);
         QFont lf = legend->font();
         lf.setPixelSize(l.small());
@@ -145,7 +169,7 @@ public:
         }
         for (const QString &key : shape.keys())
             if (!rows.contains(key) && shape[key].isDouble())
-                addKnob({key, QStringLiteral("bed_") + key, QString(key).replace('_', ' '), -1.5, 1.5, 0.01, 2, 0, QString(), false, true, 0});
+                addKnob({key, QStringLiteral("bed_") + key, QString(key).replace('_', ' '), QString(), -1.5, 1.5, 0.01, 2, 0, QString(), false, true, 0});
         const QJsonObject settings = shape["more"].toObject();
         bool busy = false;
         setting = true;
@@ -203,6 +227,21 @@ public:
         }
     }
 
+    // What the machine answered to words about the bed: a refusal is said whole and stays until
+    // the next change is taken; the sliders go back to what the machine has
+    void answered(const QString &error)
+    {
+        QString said = error;
+        if (said.startsWith("control: "))
+            said = said.mid(9);
+        wrong->setText(error.isEmpty() ? QString() : tr("Not changed: %1").arg(said));
+        wrong->setVisible(!error.isEmpty());
+        if (error.isEmpty())
+            return;
+        for (auto it = rows.begin(); it != rows.end(); ++it)
+            it->moved.invalidate();
+    }
+
     QSize sizeHint() const override { return {420, 260}; }
 
 private:
@@ -210,6 +249,7 @@ private:
         QString key;        // in the status' bed_shape (a height) or its "more" (a setting)
         QString word;       // the control word
         QString label;
+        QString tip;        // said in full where the label is short
         double lo, hi, step;
         int decimals;
         int unit;           // 0 mm, 1 times, 2 °C
@@ -220,69 +260,105 @@ private:
     };
     static QList<Knob> knobs()
     {
-        auto h = [](const char *key, const QString &label, bool more = false) {
-            return Knob{QLatin1String(key), QStringLiteral("bed_") + QLatin1String(key), label, -1.5, 1.5, 0.01, 2, 0, QString(), more, true, 0};
+        auto h = [](const char *key, const QString &label, const QString &tip, bool more = false) {
+            return Knob{QLatin1String(key), QStringLiteral("bed_") + QLatin1String(key), label, tip, -1.5, 1.5, 0.01, 2, 0, QString(), more, true, 0};
         };
-        auto s = [](const char *key, const QString &label, double lo, double hi, double step, int decimals, int unit, const char *of, bool more, double usual) {
-            return Knob{QLatin1String(key), QStringLiteral("bed_") + QLatin1String(key), label, lo, hi, step, decimals, unit, QLatin1String(of), more, false, usual};
+        auto s = [](const char *key, const QString &label, const QString &tip, double lo, double hi, double step, int decimals, int unit, const char *of, bool more, double usual) {
+            return Knob{QLatin1String(key), QStringLiteral("bed_") + QLatin1String(key), label, tip, lo, hi, step, decimals, unit, QLatin1String(of), more, false, usual};
         };
         return {
-            h("tilt_x", tr("Higher at the right")),
-            h("tilt_y", tr("Higher at the back")),
-            h("bow", tr("Higher in the middle")),
-            h("twist", tr("Twist: back right and front left up")),
-            h("corner_fl", tr("Front left corner higher")),
-            h("corner_fr", tr("Front right corner higher")),
-            h("corner_bl", tr("Back left corner higher")),
-            h("corner_br", tr("Back right corner higher")),
-            h("bump", tr("Bump (below zero: a dent)")),
-            s("bump_x", tr("its place, from the left"), 0, 220, 1, 0, 0, "bump", false, 110),
-            s("bump_y", tr("its place, from the front"), 0, 220, 1, 0, 0, "bump", false, 110),
-            s("bump_width", tr("its width"), 2, 200, 1, 0, 0, "bump", false, 30),
-            h("wave", tr("Waviness")),
-            s("wave_length", tr("from crest to crest"), 10, 300, 1, 0, 0, "wave", false, 60),
-            h("warm_bow", tr("More bow when the bed is warm"), true),
-            s("warm_gain", tr("Bow, twist and waviness grow when warm"), 0, 5, 0.1, 1, 1, "", true, 1),
-            s("warm_temp", tr("Warm is reached at"), 30, 150, 1, 0, 2, "", true, 60),
-            s("noise", tr("Probe noise (one error for each probing)"), 0, 0.5, 0.01, 2, 0, "", true, 0),
+            h("tilt_x", tr("Higher at the right"), tr("Tilt: the right edge this much higher, the left as much lower")),
+            h("tilt_y", tr("Higher at the back"), tr("Tilt: the back edge this much higher, the front as much lower")),
+            h("bow", tr("Higher in the middle"), tr("A dome; below zero a bowl")),
+            h("twist", tr("Twist"), tr("Back right and front left corners up, the other two down")),
+            h("corner_fl", tr("Front left corner"), tr("The front left corner alone higher")),
+            h("corner_fr", tr("Front right corner"), tr("The front right corner alone higher")),
+            h("corner_bl", tr("Back left corner"), tr("The back left corner alone higher")),
+            h("corner_br", tr("Back right corner"), tr("The back right corner alone higher")),
+            h("bump", tr("Bump"), tr("A local bump, as from debris under the plate; below zero a dent")),
+            s("bump_x", tr("from the left"), tr("Where the bump is, from the bed's left edge"), 0, 220, 1, 0, 0, "bump", false, 110),
+            s("bump_y", tr("from the front"), tr("Where the bump is, from the bed's front edge"), 0, 220, 1, 0, 0, "bump", false, 110),
+            s("bump_width", tr("width"), tr("The bump's width across at half its height"), 2, 200, 1, 0, 0, "bump", false, 30),
+            h("wave", tr("Waviness"), tr("Up and down by this much both ways, as a magnetic sheet")),
+            s("wave_length", tr("crest to crest"), tr("The distance from one crest of the waviness to the next"), 10, 300, 1, 0, 0, "wave", false, 60),
+            h("warm_bow", tr("More bow when warm"), tr("A bow that comes as the bed heats: this much at the warm temperature"), true),
+            s("warm_gain", tr("Growth when warm"), tr("Bow, twist and waviness are this many times as large when the bed is warm"), 0, 5, 0.1, 1, 1, "", true, 1),
+            s("warm_temp", tr("Warm is reached at"), tr("The bed temperature at which it counts as warm"), 30, 150, 1, 0, 2, "", true, 60),
+            s("noise", tr("Probe noise"), tr("How exactly a probe repeats: one random error for each probing, this much on average"), 0, 0.5, 0.01, 2, 0, "", true, 0),
         };
     }
+    // A slider that the wheel moves only once it was clicked or tabbed to: the wheel over the
+    // view scrolls it, and changes no amount in passing
+    class Slider : public QSlider
+    {
+    public:
+        Slider() : QSlider(Qt::Horizontal) { setFocusPolicy(Qt::StrongFocus); }
+
+    protected:
+        void wheelEvent(QWheelEvent *e) override
+        {
+            if (hasFocus())
+                QSlider::wheelEvent(e);
+            else
+                e->ignore();
+        }
+    };
     struct Row {
         Knob knob;
-        QWidget *box;
+        QLabel *name;
         QSlider *slider;
         QLabel *value;
         QElapsedTimer moved;
     };
 
+    // the rows of sliders: a line each - what, the slider, the amount - in columns
+    static QGridLayout *grid()
+    {
+        auto *g = new QGridLayout;
+        g->setContentsMargins(0, 0, 0, 0);
+        g->setHorizontalSpacing(10);
+        g->setVerticalSpacing(2);
+        g->setColumnStretch(1, 4);
+        // (a slider is at most so wide: what is over goes to the right of the amounts, not between the names and the sliders)
+        g->addItem(new QSpacerItem(0, 0, QSizePolicy::Expanding, QSizePolicy::Minimum), 0, 3);
+        g->setColumnStretch(3, 1);
+        return g;
+    }
+
     void addKnob(const Knob &k)
     {
-        auto *box = new QWidget;
-        auto *g = new QGridLayout(box);
-        g->setContentsMargins(k.of.isEmpty() ? 0 : 14, 0, 0, 0);
-        g->setHorizontalSpacing(8);
-        g->setVerticalSpacing(0);
-        auto *s = new QSlider(Qt::Horizontal);
+        QGridLayout *g = k.more ? moreRows : mainRows;
+        auto *s = new Slider;
         s->setRange(qRound(k.lo / k.step), qRound(k.hi / k.step));
         s->setSingleStep(k.height ? 5 : 1);
         s->setPageStep(10);
         s->setValue(qRound(k.usual / k.step));
-        s->setAccessibleName(k.label);
-        s->setToolTip(tr("%1 (%2)").arg(k.label, k.word));
+        s->setMinimumWidth(70);
+        s->setMaximumWidth(380);
+        s->setAccessibleName(k.tip.isEmpty() ? k.label : k.tip);
+        const QString tip = tr("%1 (%2)").arg(k.tip.isEmpty() ? k.label : k.tip, k.word);
+        s->setToolTip(tip);
         auto *value = new QLabel;
-        value->setMinimumWidth(value->fontMetrics().horizontalAdvance(k.height ? tr("%1 mm, exaggerated").arg(QStringLiteral("-0.00")) : QStringLiteral("000 mm")));
+        value->setMinimumWidth(value->fontMetrics().horizontalAdvance(QStringLiteral("-0.00 mm")));
         auto *name = new QLabel(k.label);
-        if (!k.of.isEmpty()) {     // (a term's own setting: smaller, under it)
+        name->setToolTip(tip);
+        if (!k.of.isEmpty()) {     // (a term's own setting: smaller, set in under it)
             QFont f = name->font();
             f.setPixelSize(shell::look().small());
             name->setFont(f);
+            name->setIndent(14);
         }
-        g->addWidget(name, 0, 0, 1, 2);
-        g->addWidget(s, 1, 0);
-        g->addWidget(value, 1, 1);
-        g->setColumnStretch(0, 1);
-        (k.more ? moreRows : mainRows)->addWidget(box);
-        rows.insert(k.key, {k, box, s, value, QElapsedTimer()});
+        const int line = g->rowCount();
+        g->addWidget(name, line, 0);
+        g->addWidget(s, line, 1);
+        g->addWidget(value, line, 2);
+        // (the two areas' columns in line)
+        nameWidth = qMax(nameWidth, name->sizeHint().width());
+        mainRows->setColumnMinimumWidth(0, nameWidth);
+        moreRows->setColumnMinimumWidth(0, nameWidth);
+        mainRows->setColumnMinimumWidth(2, value->minimumWidth());
+        moreRows->setColumnMinimumWidth(2, value->minimumWidth());
+        rows.insert(k.key, {k, name, s, value, QElapsedTimer()});
         order << k.key;
         const QString key = k.key;
         connect(s, &QSlider::valueChanged, this, [this, key](int v) {
@@ -404,6 +480,7 @@ private:
         const shell::Look l = shell::look();
         bool any = false, undrawn = false;
         int folded = 0;
+        QStringList tooMuch;        // the amounts beyond what a real bed shows
         static const QSet<QString> drawn = {"tilt_x", "tilt_y", "bow", "twist", "corner_fl", "corner_fr", "corner_bl", "corner_br", "bump", "wave", "warm_bow"};
         for (const QString &key : std::as_const(order)) {
             Row &r = rows[key];
@@ -414,7 +491,7 @@ private:
             if (r.knob.height) {
                 amber = qAbs(a) > 0.5;
                 if (amber)
-                    t = tr("%1 mm, exaggerated").arg(a, 0, 'f', 2);
+                    tooMuch << r.knob.label;
                 any = any || a != 0;
                 undrawn = undrawn || (a != 0 && !drawn.contains(key));
             } else if (key == "noise") {
@@ -439,7 +516,9 @@ private:
                     folded += mine && !show;
                 }
             }
-            r.box->setVisible(show);
+            r.name->setVisible(show);
+            r.slider->setVisible(show);
+            r.value->setVisible(show);
         }
         tiltAct->setChecked(amount("tilt_x") != 0 || amount("tilt_y") != 0);
         bowlAct->setChecked(amount("bow") < 0);
@@ -458,6 +537,8 @@ private:
         if (undrawn && (machineGrid.isEmpty() || live()))
             t += ' ' + tr("Part of the shape is not in the picture yet.");
         note->setText(t);
+        over->setText(tr("Exaggerated: %1. Above 0.5 mm is more than a real bed shows.").arg(tooMuch.join(QStringLiteral(", "))));
+        over->setVisible(!tooMuch.isEmpty());
         allButton->setText(showAll ? tr("Only what is set") : tr("All sliders"));
         allButton->setVisible(showAll || folded > 0);
         QStringList on;
@@ -514,10 +595,10 @@ private:
 
     shell::ChipRow *quick;
     QAction *flatAct, *tiltAct, *bowlAct, *domeAct, *twistAct, *cornerAct, *bumpAct, *waveAct;
-    QVBoxLayout *mainRows, *moreRows;
+    QGridLayout *mainRows, *moreRows;
     QWidget *moreBox;
     QPushButton *allButton, *moreButton;
-    QLabel *note, *nowLabel;
+    QLabel *note, *over, *nowLabel, *wrong;
     Map *map;
     QTimer *fold;
     QHash<QString, Row> rows;
@@ -525,6 +606,7 @@ private:
     QVector<double> machineGrid;        // the status' grid: 9 lines from the front, each from the left; empty: none
     double bedW = 220, bedD = 220, warmth = 0;
     bool setting = false, showAll = false, moreOpen = false, moreSeen = false;
+    int nameWidth = 0;
     bool further = false;               // the machine knows the shapes beyond tilt and bow
     bool offered = false;
 };
