@@ -80,11 +80,16 @@ inline QString sheet(const Look &l)
         "QPushButton[shell=\"notelink\"]:hover, QPushButton[shell=\"notelink\"]:focus { text-decoration: underline; }")
         .arg(l.accent.name(), l.accentOver.name(), l.line.name(), l.softer.name(), l.text.name(), blend(l.line, l.text, 0.25).name(), l.mark.name(), l.link.name(), l.noteTitle.name());
     s += QStringLiteral(
+        "QToolButton[shell=\"chip\"] { background: transparent; color: %9; border: 1px solid %8; border-radius: 13px; padding: 0 11px; min-height: 26px; }"
+        "QToolButton[shell=\"chip\"]:hover, QToolButton[shell=\"chip\"]:focus { border-color: %4; }"
+        "QToolButton[shell=\"chip\"]::menu-indicator { image: none; }"
+        "QToolButton[shell=\"chip\"]:checked { background: %10; color: %2; border-color: %4; }"
         "QLineEdit[shell=\"find\"] { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 0 8px; min-height: 32px; }"
         "QLineEdit[shell=\"find\"]:focus { border-color: %4; }"
         "QFrame#shellCard { background: %5; border: 1px solid %3; border-radius: 8px; }"
         "QFrame#shellNote { background: %6; border: 1px solid %7; border-radius: 8px; }")
-        .arg(l.window.name(), l.text.name(), l.line.name(), l.mark.name(), l.card.name(), l.noteBack.name(), l.noteLine.name());
+        .arg(l.window.name(), l.text.name(), l.line.name(), l.mark.name(), l.card.name(), l.noteBack.name(), l.noteLine.name(),
+             blend(l.line, l.text, 0.25).name(), l.soft.name(), l.picked.name());
     return s;
 }
 
@@ -618,21 +623,138 @@ private:
 };
 
 // The tab row under the header: words with a line under the one in front
+// (bars: the selector of the tab bars meant, e.g. "#shellTabs > QTabBar")
+inline QString tabSheet(const Look &l, const QString &bars)
+{
+    return QStringLiteral(
+        "%1::tab { background: transparent; color: %2; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; margin: 0; }"
+        "%1::tab:hover { color: %3; }"
+        "%1::tab:selected { color: %3; border-bottom: 2px solid %4; }"
+        "%1::tab:focus { color: %3; border-bottom: 2px solid %5; }"
+        "%1::tab:selected:focus { border-bottom: 2px solid %4; }")
+        .arg(bars, l.soft.name(), l.text.name(), l.mark.name(), l.line.name());
+}
+
 inline void styleTabs(QTabWidget *tabs)
 {
     const Look l = look();
     tabs->setObjectName(QStringLiteral("shellTabs"));
     tabs->setDocumentMode(true);
-    tabs->setStyleSheet(QStringLiteral(
-        "#shellTabs::tab-bar { left: 20px; }"
-        "#shellTabs::pane { border: 0; border-top: 1px solid %1; }"
-        "#shellTabs > QTabBar::tab { background: transparent; color: %2; border: 0; border-bottom: 2px solid transparent; padding: 8px 14px; margin: 0; }"
-        "#shellTabs > QTabBar::tab:hover { color: %3; }"
-        "#shellTabs > QTabBar::tab:selected { color: %3; border-bottom: 2px solid %4; }"
-        "#shellTabs > QTabBar::tab:focus { color: %3; border-bottom: 2px solid %5; }"
-        "#shellTabs > QTabBar::tab:selected:focus { border-bottom: 2px solid %4; }")
-        .arg(l.line.name(), l.soft.name(), l.text.name(), l.mark.name(), l.line.name()));
+    tabs->setStyleSheet(QStringLiteral("#shellTabs::tab-bar { left: 20px; } #shellTabs::pane { border: 0; border-top: 1px solid %1; }").arg(l.line.name())
+                        + tabSheet(l, QStringLiteral("#shellTabs > QTabBar")));
 }
+
+// A round toggle for an action that is on or off (a panel shown, a layout in force)
+inline QToolButton *chip(QAction *a)
+{
+    auto *b = new QToolButton;
+    b->setDefaultAction(a);
+    b->setProperty("shell", "chip");
+    b->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    return b;
+}
+
+// A row of round buttons, one for each action, in one line: those the row is too narrow for
+// are in a menu under a last button
+class ChipRow : public QWidget
+{
+public:
+    QMenu *more;
+    std::function<void(QAction *, const QPoint &)> onContext;      // a right click on a button: its action, where
+
+    ChipRow()
+    {
+        more = new QMenu(this);
+        more->setToolTipsVisible(true);
+        moreButton = new QToolButton(this);
+        moreButton->setProperty("shell", "chip");
+        moreButton->setText(tr("More"));
+        moreButton->setToolTip(tr("Those there is no room for"));
+        moreButton->setPopupMode(QToolButton::InstantPopup);
+        moreButton->setMenu(more);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    }
+
+    void setActions(const QList<QAction *> &actions)
+    {
+        for (QToolButton *b : std::as_const(chips)) {
+            b->hide();
+            b->deleteLater();
+        }
+        chips.clear();
+        for (QAction *a : actions) {
+            QToolButton *b = chip(a);
+            b->setParent(this);
+            b->setContextMenuPolicy(Qt::CustomContextMenu);
+            connect(b, &QWidget::customContextMenuRequested, this, [this, a, b](const QPoint &at) {
+                if (onContext)
+                    onContext(a, b->mapToGlobal(at));
+            });
+            chips << b;
+        }
+        updateGeometry();
+        place();
+    }
+
+    QSize sizeHint() const override
+    {
+        int w = 0, h = moreButton->sizeHint().height();
+        for (const QToolButton *b : chips) {
+            w += b->sizeHint().width() + (w ? gap : 0);
+            h = qMax(h, b->sizeHint().height());
+        }
+        return {w, h + 8};
+    }
+    QSize minimumSizeHint() const override
+    {
+        // (room for the widest one and the button of the rest)
+        int w = 0;
+        for (const QToolButton *b : chips)
+            w = qMax(w, b->sizeHint().width());
+        return {w + gap + moreButton->sizeHint().width(), moreButton->sizeHint().height() + 8};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *) override { place(); }
+
+private:
+    void place()
+    {
+        more->clear();
+        const bool all = sizeHint().width() <= width();
+        const int room = all ? width() : width() - moreButton->sizeHint().width() - gap;
+        // (the one that is in force among several is always in the row: room is kept for it)
+        int kept = 0;
+        if (!all)
+            for (QToolButton *b : std::as_const(chips))
+                if (QAction *a = b->defaultAction(); a->isChecked() && a->actionGroup())
+                    kept = b->sizeHint().width() + gap;
+        int x = 0;
+        bool full = false;
+        for (QToolButton *b : std::as_const(chips)) {
+            const QSize s = b->sizeHint();
+            const bool mine = kept && b->defaultAction()->isChecked();
+            if (mine)
+                kept = 0;
+            full = full || x + s.width() + kept > room;
+            const bool over = full && !mine;
+            b->setVisible(!over);
+            if (over) {
+                more->addAction(b->defaultAction());
+                continue;
+            }
+            b->setGeometry(x, (height() - s.height()) / 2, s.width(), s.height());
+            x += s.width() + gap;
+        }
+        moreButton->setVisible(!more->isEmpty());
+        const QSize s = moreButton->sizeHint();
+        moreButton->setGeometry(x, (height() - s.height()) / 2, s.width(), s.height());
+    }
+
+    enum { gap = 6 };
+    QList<QToolButton *> chips;
+    QToolButton *moreButton;
+};
 
 // A page of the older kind as a tab: inside the frame's margins; with `scroll`, a page too high
 // for the window scrolls rather than make the window higher than the screen
