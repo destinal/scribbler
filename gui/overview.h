@@ -85,7 +85,7 @@ public:
         differs = new QVBoxLayout;
         differs->setSpacing(8);
         c->addLayout(differs);
-        faithful = words(tr("Nothing switched on: every chip runs its real firmware, and nothing is sped up."), l.soft);
+        faithful = words(tr("Nothing switched on: every chip is emulated (it runs the device's actual firmware), and nothing is sped up."), l.soft);
         c->addWidget(faithful);
         c->addStretch(1);
         c->addWidget(link(tr("Change them"), [this] { if (onDiffers) onDiffers(); }), 0, Qt::AlignLeft);
@@ -154,7 +154,8 @@ public:
             simulated += c["running_as"].toString(c["kind"].toString()) == "simulated";
         }
         if (simulated)
-            rows << QStringList{simulated == 1 ? tr("1 controller chip simulated, not emulated") : tr("%1 controller chips simulated, not emulated").arg(simulated)};
+            rows << QStringList{simulated == 1 ? tr("1 controller chip simulated: our own translation of its firmware's code, not the firmware itself (fast, only as accurate as our translation)")
+                                                : tr("%1 controller chips simulated: our own translation of their firmware's code, not the firmware itself (fast, only as accurate as our translation)").arg(simulated)};
         for (const auto &v : s["tweaks_on"].toArray()) {
             const QJsonObject t = v.toObject();
             const QString value = t["value"].toString();
