@@ -1386,6 +1386,185 @@ static double bed_acceleration(double height, double z0, double z1, double dt, d
 }
 
 /*
+ * Where Z was, by the time of the chip that steps it.  A printer's chips each run in an
+ * emulator of their own, each to its own clock; all keep to one time (the host's, slowed as
+ * the printer's clock file says), but each only within some milliseconds, now ahead and now
+ * behind.  The step counts in the world are bare: what the stepping chip's emulator had made
+ * of them at the moment of the host's another one looks.  A gauge under the bed converts at
+ * its own chip's time, its firmware stamps the conversion with that chip's clock, and Klipper
+ * sets the stamp against Z by the stepping chip's clock: with the two emulators' times 2 ms
+ * apart at that moment, a bed coming up at 5 mm/s is weighed 0.01 mm from where it is said to
+ * be - and differently at each probe.
+ *   So the stepping chip's emulator keeps a short history - Z's count at each millisecond of
+ * its own time, and at its last step - with the times in the one all the emulators share
+ * (clock_shared()), and a reader on another chip takes Z at its OWN time: between two entries
+ * where the stepping chip has been there already, and on at the last rate where it has not
+ * yet (a descent is steady; at most ZH_AHEAD_NS, then it stands).  With no history, or one
+ * that ends more than ZH_STALE_NS before the reader's time (the stepping chip's emulator is
+ * gone, or was never there), the reader gets nothing and takes the bare count as before.
+ * Readers in the stepping chip's own emulator need none of it.
+ */
+#define ZH_N            256
+#define ZH_AHEAD_NS     (20 * 1000000LL)
+#define ZH_STALE_NS     (50 * 1000000LL)
+#define ZH_RATE_NS      (4 * 1000000LL)     /* the last rate: over at least this long */
+
+typedef struct ZHistory {
+    uint32_t n;                     /* entries written so far: the newest is e[(n - 1) % ZH_N] */
+    uint32_t step_seq;              /* odd while the last step is being written */
+    int64_t step_t, step_pos;       /* the last step: when, and the count after it */
+    struct {
+        int64_t t, pos;
+    } e[ZH_N];
+} ZHistory;
+
+/* (the stepping chip's emulator alone writes; the others read while it does) */
+static void zh_add(ZHistory *h, int64_t t, int64_t pos)
+{
+    uint32_t n = __atomic_load_n(&h->n, __ATOMIC_RELAXED);
+
+    __atomic_store_n(&h->e[n % ZH_N].t, t, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->e[n % ZH_N].pos, pos, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->n, n + 1, __ATOMIC_RELEASE);
+}
+
+static void zh_step(ZHistory *h, int64_t t, int64_t pos)
+{
+    uint32_t seq = __atomic_load_n(&h->step_seq, __ATOMIC_RELAXED);
+
+    __atomic_store_n(&h->step_seq, seq + 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&h->step_t, t, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->step_pos, pos, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->step_seq, seq + 2, __ATOMIC_RELEASE);
+}
+
+/* Z's count at the time t; false: not known.  *behind (if asked): how far the history's end is before t, ns (negative: after) */
+static bool zh_at(const ZHistory *h, int64_t t, double *pos, int64_t *behind)
+{
+    int try;
+
+    for (try = 0; try < 4; try++) {
+        uint32_t n = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE), seq, k, back;
+        int64_t new_t, new_pos, hi_t, hi_pos, lo_t = 0, lo_pos = 0;
+        bool found = false;
+
+        if (!n) {
+            return false;
+        }
+        new_t = __atomic_load_n(&h->e[(n - 1) % ZH_N].t, __ATOMIC_RELAXED);
+        new_pos = __atomic_load_n(&h->e[(n - 1) % ZH_N].pos, __ATOMIC_RELAXED);
+        seq = __atomic_load_n(&h->step_seq, __ATOMIC_ACQUIRE);
+        if (!(seq & 1)) {
+            int64_t st = __atomic_load_n(&h->step_t, __ATOMIC_RELAXED), sp = __atomic_load_n(&h->step_pos, __ATOMIC_RELAXED);
+
+            if (__atomic_load_n(&h->step_seq, __ATOMIC_ACQUIRE) == seq && seq && st > new_t) {
+                new_t = st;                 /* a step since the last millisecond: the history's end */
+                new_pos = sp;
+            }
+        }
+        if (behind) {
+            *behind = t - new_t;
+        }
+        if (t >= new_t) {
+            double rate = 0;
+
+            if (t - new_t > ZH_STALE_NS) {
+                return false;
+            }
+            for (k = 0; k < ZH_N && k < n; k++) {
+                lo_t = __atomic_load_n(&h->e[(n - 1 - k) % ZH_N].t, __ATOMIC_RELAXED);
+                lo_pos = __atomic_load_n(&h->e[(n - 1 - k) % ZH_N].pos, __ATOMIC_RELAXED);
+                if (new_t - lo_t >= ZH_RATE_NS) {
+                    rate = (double)(new_pos - lo_pos) / (new_t - lo_t);
+                    break;
+                }
+            }
+            *pos = new_pos + rate * MIN(t - new_t, ZH_AHEAD_NS);
+        } else {
+            hi_t = new_t;
+            hi_pos = new_pos;
+            for (k = 0; k < ZH_N - 1 && k < n; k++) {
+                lo_t = __atomic_load_n(&h->e[(n - 1 - k) % ZH_N].t, __ATOMIC_RELAXED);
+                lo_pos = __atomic_load_n(&h->e[(n - 1 - k) % ZH_N].pos, __ATOMIC_RELAXED);
+                if (lo_t <= t) {
+                    found = true;
+                    break;
+                }
+                hi_t = lo_t;
+                hi_pos = lo_pos;
+            }
+            /* (before all that is kept: the oldest) */
+            *pos = found && hi_t > lo_t ? lo_pos + (double)(hi_pos - lo_pos) * (t - lo_t) / (hi_t - lo_t) : found ? lo_pos : hi_pos;
+        }
+        back = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE) - n;
+        if (back < ZH_N / 2) {              /* (else it was written over meanwhile: again) */
+            return true;
+        }
+    }
+    return false;
+}
+
+/*
+ * The trace between two chips (the probe's "swap" line), likewise.  Creality's prtouch_v3 does
+ * not set its two chips' clocks against each other by Klipper's reckoning: the chip with the
+ * gauges pulls the line when it has felt the touch, the chip with the Z motor notes its step
+ * count when it sees the line fall, and the host takes the two as one moment.  An edge that
+ * crosses at one moment of the host's lands in the other chip's time early by however far that
+ * chip's emulator is behind just then - 10 ms behind while Z comes down at 5 mm/s: the touch
+ * 0.05 mm off, and differently at each probe.  So each end's edges are kept with their times
+ * (the shared one), a few of them, and the other chip takes each at its own same time: at
+ * once when it is there already or past it, and when it is behind after waiting that long of
+ * its own time (wire_wait(): at most ZH_STALE_NS - further apart than that, one of the two
+ * emulators is not keeping time at all).
+ */
+#define WIRE_EV         8
+
+typedef struct WireEvents {
+    uint32_t n;                     /* edges written so far: the newest is the ((n - 1) % WIRE_EV)-th */
+    int32_t level[WIRE_EV];
+    int64_t t[WIRE_EV];             /* 0: no time known - taken at once */
+} WireEvents;
+
+/* (the emulator of the chip that drives that end alone writes) */
+static void wire_put(WireEvents *e, int64_t t, int level)
+{
+    uint32_t n = __atomic_load_n(&e->n, __ATOMIC_RELAXED);
+
+    __atomic_store_n(&e->t[n % WIRE_EV], t, __ATOMIC_RELAXED);
+    __atomic_store_n(&e->level[n % WIRE_EV], level, __ATOMIC_RELAXED);
+    __atomic_store_n(&e->n, n + 1, __ATOMIC_RELEASE);
+}
+
+/* how long a reader whose time is `now` waits before it takes an edge made at t, ns; 0: it takes it now */
+static int64_t wire_wait(int64_t t, int64_t now)
+{
+    return t && t > now && t - now <= ZH_STALE_NS ? t - now : 0;
+}
+
+/*
+ * The next edge for a reader that has taken `*seen` of them: true and its level - or, when it is
+ * still to come in the reader's time, true and *wait (ns); false: none left.  (More than
+ * WIRE_EV behind: the oldest are gone, the reader goes on from the oldest kept.)
+ */
+static bool wire_next(const WireEvents *e, uint32_t *seen, int64_t now, bool timed, int *level, int64_t *wait)
+{
+    uint32_t n = __atomic_load_n(&e->n, __ATOMIC_ACQUIRE);
+
+    if (*seen == n) {
+        return false;
+    }
+    if (n - *seen > WIRE_EV) {
+        *seen = n - WIRE_EV;
+    }
+    *level = __atomic_load_n(&e->level[*seen % WIRE_EV], __ATOMIC_RELAXED);
+    *wait = timed ? wire_wait(__atomic_load_n(&e->t[*seen % WIRE_EV], __ATOMIC_RELAXED), now) : 0;
+    if (!*wait) {
+        ++*seen;
+    }
+    return true;
+}
+
+/*
  * A stepper driver's serial line as its receiver takes it (Trinamic's one-wire UART; the
  * driver model is the emulator's, below).  The line is the chip's edges, in its CPU cycles.
  * A datagram begins with a fall; its first byte's low half, the sync nibble 0101 after the
@@ -2897,6 +3076,48 @@ int main(void)
                       "gauges: evenly looked at it is the second difference (-300 mm/s^2); nothing over no time or a long one; a still bed has none");
             }
         }
+        {
+            /* Z by the stepping chip's time (zh_at()), and the trace's edges by theirs (wire_next()) */
+            static ZHistory zh;
+            static WireEvents ev;
+            double p = -1, q = -1, r = -1, u = -1;
+            int64_t behind = 0, wait = -1;
+            uint32_t seen = 0;
+            int k, level = -1;
+            bool none = zh_at(&zh, 5 * 1000000LL, &p, NULL), ok, far;
+
+            for (k = 0; k < 100; k++) {
+                zh_add(&zh, k * 1000000LL, 4 * k);          /* 4 counts a millisecond */
+            }
+            ok = zh_at(&zh, 50500000LL, &p, &behind) && zh_at(&zh, 102 * 1000000LL, &q, NULL) && zh_at(&zh, 129 * 1000000LL, &r, NULL);
+            far = zh_at(&zh, 160 * 1000000LL, &u, NULL);
+            CHECK(!none && ok && fabs(p - 202) < 1e-9 && behind == -48500000LL && fabs(q - 408) < 1e-9 && fabs(r - 476) < 1e-9 && !far,
+                  "Z's history: nothing while empty; between two entries (%.1f), on at the last rate past its end (%.1f), for 20 ms at most (%.1f), unknown 50 ms past it", p, q, r);
+            zh_step(&zh, 99400000LL, 398);
+            ok = zh_at(&zh, 99200000LL, &p, NULL) && zh_at(&zh, 100400000LL, &q, NULL);
+            CHECK(ok && fabs(p - 397) < 1e-9 && fabs(q - (398 + 18 / 4.4)) < 1e-9,
+                  "Z's history: a step since the last millisecond is its end (%.2f before it, %.3f a millisecond after, at the rate of the last 4 ms)", p, q);
+            for (k = 100; k < 1000; k++) {
+                zh_add(&zh, k * 1000000LL, 400);
+            }
+            ok = zh_at(&zh, 1003 * 1000000LL, &p, NULL) && zh_at(&zh, 3 * 1000000LL, &q, NULL) && zh_at(&zh, 745 * 1000000LL, &r, NULL);
+            CHECK(ok && p == 400 && q == 400 && r == 400 && zh.n == 1000, "Z's history: a bed that stands stays where it is; before all that is kept, the oldest");
+            wire_put(&ev, 10 * 1000000LL, 0);
+            wire_put(&ev, 20 * 1000000LL, 1);
+            wire_put(&ev, 0, 0);
+            ok = wire_next(&ev, &seen, 5 * 1000000LL, true, &level, &wait) && wait == 5 * 1000000LL && seen == 0 && level == 0;
+            ok = ok && wire_next(&ev, &seen, 10 * 1000000LL, true, &level, &wait) && !wait && seen == 1 && level == 0;
+            ok = ok && wire_next(&ev, &seen, 10 * 1000000LL, false, &level, &wait) && !wait && seen == 2 && level == 1;
+            ok = ok && wire_next(&ev, &seen, 10 * 1000000LL, true, &level, &wait) && !wait && seen == 3 && level == 0;
+            ok = ok && !wire_next(&ev, &seen, 10 * 1000000LL, true, &level, &wait);
+            CHECK(ok && wire_wait(100 * 1000000LL, 10 * 1000000LL) == 0 && wire_wait(30 * 1000000LL, 31 * 1000000LL) == 0,
+                  "the trace's edges: each at the reader's own time of it - waited for when the reader is behind, at once when it is past, when no time is known or 50 ms apart");
+            for (k = 0; k < 12; k++) {
+                wire_put(&ev, 0, k & 1);
+            }
+            ok = wire_next(&ev, &seen, 0, true, &level, &wait) && seen == 15 - WIRE_EV + 1 && level == ((15 - WIRE_EV - 3) & 1);
+            CHECK(ok, "the trace's edges: a reader more than %d behind goes on from the oldest kept", WIRE_EV);
+        }
         for (i = 0, sum = 0; i < 4; i++) {
             sum += last[i] - 83000;
         }
@@ -3877,6 +4098,9 @@ typedef struct World {
     int32_t door_open;              /* bit 0 the front door, bit 1 the lid: opened by hand (control door=, lid=; see doors_pins()) */
     int32_t lag_floor_us[NMCU];     /* how far each chip's emulator is behind, as it lasts (lag_floor_add()) */
     BedMore bed_more;               /* the bed's shape beyond tilt and bow (bed_surface()), and a probe's scatter */
+    ZHistory zh;                    /* where Z was, by the stepping chip's time, for readers on other chips (zh_at()) */
+    WireEvents wire_ev[2];          /* the trace's edges at each end, with their times (wire_next()) */
+    WireEvents touch_ev;            /* the CR-Touch's signal as the Z motor's chip makes it for the probe's chip, with the times (touch_update()) */
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -3930,6 +4154,12 @@ struct BoardState {
     World *w, own_world;
     int notify_fd, peer_fd[NMCU];   /* how the printer's emulators tell each other to look at what they share */
     int32_t wire_seen;
+    uint32_t wire_ev_seen;              /* the far end's edges taken so far (World.wire_ev) */
+    bool wire_ev_known;
+    QEMUTimer *wire_timer;              /* an edge made at a time this chip has not reached yet: taken then */
+    uint32_t touch_ev_seen;             /* likewise the CR-Touch's signal from the Z motor's chip (World.touch_ev) */
+    bool touch_ev_known;
+    QEMUTimer *touch_ev_timer;
 
     Axis axis[NAXIS];
     Heater hotend, bed;
@@ -4151,6 +4381,72 @@ static double coordinate(BoardState *s, int axis)
     return pos[axis] / a[axis].steps_per_mm;
 }
 
+/*
+ * The one time all of a printer's emulators share: the host's, slowed as the clock file says
+ * (cpu-timers.c host_clock_slowed()).  Each emulator's QEMU_CLOCK_VIRTUAL_RT is that plus a start
+ * of its own, which clock_epoch_look() finds (lag_tick(), every millisecond: the largest of the
+ * first looks - a look the host interrupts comes out smaller - and again when it has moved, as
+ * after the machine was stopped and continued).  This emulator's time less that start is its
+ * chip's time in the shared one: the same on every chip's emulator, but for how far each is
+ * ahead of or behind the host just then.
+ */
+static int64_t clock_epoch;
+static int clock_epoch_looks, clock_epoch_off;
+static bool zh_writer;              /* this emulator's chip steps Z: it writes the history (World.zh) */
+
+static void clock_epoch_look(void)
+{
+    const ScribblerClock *c = cpu_clock_shared();
+    int64_t rt = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT), h, g, e;
+    uint32_t seq;
+    int mp;
+
+    do {
+        seq = qatomic_load_acquire(&c->map_seq);
+        h = qatomic_read(&c->map_host);
+        g = qatomic_read(&c->map_guest);
+        mp = MAX(qatomic_read(&c->map_pct), 100);
+        smp_rmb();
+    } while ((seq & 1) || qatomic_read(&c->map_seq) != seq);
+    e = rt - (g + MAX(get_clock() - h, 0) * 100 / mp);
+    if (clock_epoch_looks < 32) {
+        clock_epoch = clock_epoch_looks++ ? MAX(clock_epoch, e) : e;
+    } else if (llabs(e - clock_epoch) < SCALE_MS) {
+        clock_epoch_off = 0;
+    } else if (++clock_epoch_off >= 8) {
+        clock_epoch_looks = clock_epoch_off = 0;
+    }
+}
+
+/* this emulator's time now, in the shared one */
+static int64_t clock_shared_now(void)
+{
+    return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - clock_epoch;
+}
+
+
+/* SCRIBBLER_Z_STAMPED=0: readers on other chips take Z's bare count, as until 2026-12-05 */
+static bool z_stamped(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        on = !scribbler_getenv("Z_STAMPED") || atoi(scribbler_getenv("Z_STAMPED"));
+    }
+    return on;
+}
+
+/* Z's count for a reader on this chip: the bare one in the stepping chip's own emulator, else at this emulator's time (zh_at()) */
+static double z_count(BoardState *s)
+{
+    double pos;
+
+    if (zh_writer || clock_epoch_looks < 32 || !z_stamped() || !zh_at(&s->w->zh, clock_shared_now(), &pos, NULL)) {
+        return s->w->pos[AXIS_Z];
+    }
+    return pos;
+}
+
 /* ---- heaters and thermistors ---- */
 
 /*
@@ -4163,7 +4459,7 @@ static double height_beside(BoardState *s, double off_x, double off_y)
 {
     World *w = s->w;
     const BoardDesc *d = s->d;
-    double z = coordinate(s, AXIS_Z);
+    double zc = z_count(s), z = zc / s->axis[AXIS_Z].steps_per_mm;
 
     if (d->nz) {
         /* a gantry on four motors: as high here as its corners say */
@@ -4172,7 +4468,8 @@ static double height_beside(BoardState *s, double off_x, double off_y)
 
         h[0] = z;
         for (i = 1; i < NZMOTOR; i++) {
-            h[i] = w->zpos[i] / d->zmotor[i].steps_per_mm;
+            /* (the others' counts are bare: at another chip's time they are taken to have moved as the first did) */
+            h[i] = w->zpos[i] / d->zmotor[i].steps_per_mm + (z - w->pos[AXIS_Z] / s->axis[AXIS_Z].steps_per_mm);
         }
         z = gantry_height(d->zmotor_x, d->zmotor_y, h, coordinate(s, AXIS_X) + off_x, coordinate(s, AXIS_Y) + off_y);
     }
@@ -5384,8 +5681,16 @@ static uint8_t board_spi_bus_byte(void *opaque, int bus, uint8_t out)
 static void touch_update(BoardState *s)
 {
     World *w = s->w;
+    int level = w->touch_mode ? !w->touch_down || w->touch_hit : w->touch_hit;
 
-    pin_set(s, s->d->touch_signal, w->touch_mode ? !w->touch_down || w->touch_hit : w->touch_hit);
+    pin_set(s, s->d->touch_signal, level);
+    if (s->d->touch_signal != NOPIN && !pin_here(s, s->d->touch_signal) && s->world_path) {
+        /*
+         * the signal is another emulator's pin (the Z motor's chip is not the probe's): the pin went in at this
+         * chip's time, and the probe's chip is to see it at its own same time (wire_next(), as the trace's edges)
+         */
+        wire_put(&w->touch_ev, clock_epoch_looks >= 32 ? clock_shared_now() : 0, level);
+    }
     board_notify(s, s->d->touch_signal);        /* the signal may be another emulator's pin (the Z motor's is not the probe's chip) */
     board_slow(s, SLOW_PROBE, w->touch_down && s->d->touch_signal >> 8 != s->axis[AXIS_Z].step_pin >> 8,
                w->touch_down ? "the probe's pin is out" : "the probe's pin is in");
@@ -5470,6 +5775,7 @@ static void gauge_ready(void *opaque)
     const BoardDesc *d = s->d;
     double height = nozzle_height(s), share = 1;
     int32_t v = GAUGE_REST;
+
 
     if (!d->gauge[g->index].cs1237) {
         /* an HX711 goes on converting, read or not */
@@ -6032,6 +6338,10 @@ static void lag_tick(void *opaque)
     qatomic_set(&w->lag_floor_us[s->chip], lag_floor_add(&s->lag_floor, MAX(lag, 0)));
     w->lag_seq[s->chip]++;
     qatomic_set(&w->run_rt[s->chip], get_clock_realtime());
+    clock_epoch_look();
+    if (zh_writer && pin_here(s, s->axis[AXIS_Z].step_pin)) {
+        zh_add(&w->zh, now - clock_epoch, w->pos[AXIS_Z]);
+    }
     probe_descent_rest(s, now);
     ap_descent_rest(s, now);
     mains_lines(s);
@@ -6829,16 +7139,52 @@ static void board_look(void *opaque)
                                                   : read(s->notify_fd, buf, sizeof(buf))) > 0) {
     }
     if (d->wire[0] != NOPIN && pin_here(s, d->wire[0]) != pin_here(s, d->wire[1])) {
-        int far_end = pin_here(s, d->wire[0]) ? 1 : 0;
-        int32_t level = w->wire[far_end];
+        int far_end = pin_here(s, d->wire[0]) ? 1 : 0, level = w->wire[far_end];
+        bool timed = z_stamped() && clock_epoch_looks >= 32, more = true;
+        int64_t wait = 0;
 
-        if (level != s->wire_seen) {
-            s->wire_seen = level;
-            pin_set(s, d->wire[!far_end], level);
+        if (!s->wire_ev_known) {
+            /* the first look: the level as it stands, and the edges from here on */
+            s->wire_ev_known = true;
+            s->wire_ev_seen = qatomic_read(&w->wire_ev[far_end].n);
+            more = false;
+        }
+        /* each edge in its turn, at this chip's own time of it (wire_next()); none left: the level as it stands */
+        while ((more = more && wire_next(&w->wire_ev[far_end], &s->wire_ev_seen, timed ? clock_shared_now() : 0, timed, &level, &wait)) && !wait) {
+            if (level != s->wire_seen) {
+                s->wire_seen = level;
+                pin_set(s, d->wire[!far_end], level);
+            }
+        }
+        if (more) {
+            timer_mod(s->wire_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + wait);
+        } else {
+            level = w->wire[far_end];
+            if (level != s->wire_seen) {
+                s->wire_seen = level;
+                pin_set(s, d->wire[!far_end], level);
+            }
         }
     }
     if (pin_here(s, d->touch_signal)) {
-        pin_set(s, d->touch_signal, w->touch_mode ? !w->touch_down || w->touch_hit : w->touch_hit);
+        bool timed = z_stamped() && clock_epoch_looks >= 32, more = true;
+        int64_t wait = 0;
+        int level = 0;
+
+        if (!s->touch_ev_known) {
+            s->touch_ev_known = true;
+            s->touch_ev_seen = qatomic_read(&w->touch_ev.n);
+            more = false;
+        }
+        /* what the Z motor's chip made of the signal, each change at this chip's own time of it; none left: as it stands */
+        while ((more = more && wire_next(&w->touch_ev, &s->touch_ev_seen, timed ? clock_shared_now() : 0, timed, &level, &wait)) && !wait) {
+            pin_set(s, d->touch_signal, level);
+        }
+        if (more) {
+            timer_mod(s->touch_ev_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + wait);
+        } else {
+            pin_set(s, d->touch_signal, w->touch_mode ? !w->touch_down || w->touch_hit : w->touch_hit);
+        }
     }
     probe_update(s);
     ap_look(s);
@@ -7631,6 +7977,10 @@ static void axis_move(BoardState *s, int axis, bool up)
         changer_head(s);
     }
     if (axis == AXIS_Z) {
+        if (s->world_path && clock_epoch_looks >= 32) {
+            zh_writer = true;                   /* this chip steps Z: its history for the other chips' readers */
+            zh_step(&s->w->zh, clock_shared_now(), s->w->pos[AXIS_Z]);
+        }
         probe_descent(s, up);
         zlimit_update(s);
         touch_check(s);
@@ -8124,6 +8474,7 @@ static void board_pin_out(void *opaque, int chip_pin, int level)
                 level = gd32_pin_pull(pin_mcu(s, pin), pin & 0xff);
             }
             s->w->wire[i] = level;
+            wire_put(&s->w->wire_ev[i], clock_epoch_looks >= 32 ? clock_shared_now() : 0, level);
             pin_set(s, d->wire[!i], level);
             board_notify(s, d->wire[!i]);
             return;
@@ -8582,6 +8933,8 @@ static void board_init(BoardState *s)
     s->kw_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, kw_tick, s);
     timer_mod(s->kw_timer, now + NANOSECONDS_PER_SECOND);
     s->touch_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, touch_pulse_end, s);
+    s->wire_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, board_look, s);
+    s->touch_ev_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, board_look, s);
     touch_update(s);
     ap_init(s);
     for (i = 0; i < NACCEL; i++) {
