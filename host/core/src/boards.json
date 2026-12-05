@@ -36,7 +36,7 @@
   "networks": {"wifi": {"nic": "user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15"}},
   "wifi": {"option": "wifi", "chips": ["aic8800dc", "rtl8189fs", "none"],
            "networks": {"wifi": {"nic": "user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15"}}},
-  "chips": {"bootloader": true, "reconnect_ms": 500, "line_rate": true},
+  "chips": {"bootloader": true, "writable": true, "reconnect_ms": 500, "line_rate": true},
   "options": {"rs485-store": "drives.txt"},
   "usb": {"stick": {"bus": "usb-bus.2"}},
   "shell": {"uart": 1, "option": "debug-uart=on", "bare_lf": true},

@@ -1667,6 +1667,17 @@ mod tests {
                    "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=2,world=world,bootloader=on,line-rate=on \
                     -kernel /run/x/bed0_110_G30-bed0_000_000-standin.bin -serial unix:bed.sock,server=on,wait=off \
                     -monitor unix:bed-mon.sock,server=on,wait=off -qmp unix:bed-qmp.sock,server=on,wait=off");
+        // the printer's own update (mcu_update, mcu_util -u) writes a new program into the mainboard and tool head chips;
+        // the stand-in under the bed keeps nothing (what Creality puts there is not known)
+        assert!(hi.chips_writable());
+        let d = std::env::temp_dir().join(format!("scribbler-hi-flash-{}", std::process::id()));
+        let mcu = Chip { firmware: "mcu0_110_G32-mcu0_020_000.bin".into(), ..chip(0, "mcu", 2) };
+        let flash = chip_flash(&hi, &d, &mcu).expect("the Hi's chip keeps a program its loader takes");
+        assert_eq!((flash.hw.as_str(), flash.file.as_path()), ("mcu0_110_G32", d.join(CHIP_FLASH).join("mcu.bin").as_path()));
+        assert!(line(&chip_args_with(&hi, &Value::Null, &mcu, &flash.file, &mut ends, Some(&flash)))
+                .contains(&format!("chip=0,world=world,bootloader=on,line-rate=on,boot-hw=mcu0_110_G32,boot-flash={} ", flash.file.display())));
+        assert!(chip_flash(&hi, &d, &chips[2]).is_none());
+        let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "wifi"});
         let (_, args) = board_args(&hi, &BoardStart { name: "Hi", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
                                                       net_port: Some(8401), net_more: &[], adb_port: Some(5555), chips: &chips, unwired: &[] }, &mut ends);
