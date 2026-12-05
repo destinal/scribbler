@@ -24,6 +24,9 @@ static int tw_behind(void *o, const uint8_t *out, int outlen, uint8_t *in, int i
     memcpy(in, out, outlen);
     in[2]++;
     in[outlen] = 0x55;
+    if (out[3] == 0xfd) {
+        in[2] = 0xff;                   /* a length byte that the firmware's one-byte sum makes 2 */
+    }
     return out[3] == 0xee ? outlen - 1 : outlen + 1;
 }
 
@@ -62,6 +65,15 @@ static void test_transparent(void)
     CHECK(t_count(KR_TRANSPARENT) == 2);
     t_run(3000000 + 504 + 200 + 260 + 50000 + 2);
     CHECK(t_count(KR_TRANSPARENT) == 3 && t_last(KR_TRANSPARENT)->dlen == 0 && !T.k->shutdown);
+    /* a length byte of 255: the firmware takes the frame for two bytes long, and sends those once the third is in */
+    {
+        static const uint8_t odd[7] = { 0xf7, 0x81, 0x04, 0xfd, 0x0e, 0x02, 0x80 };
+
+        t_cmd_data(4000000, "transparent_send", odd, 7, 1, 3, L(1), L(7), L(50));
+        t_run(4000000 + 504 + 200 + 130 + 2);
+        m = t_last(KR_TRANSPARENT);
+        CHECK(t_count(KR_TRANSPARENT) == 4 && m->dlen == 2 && m->data[0] == 0xf7 && m->data[1] == 0x81);
+    }
     /* (more than 60 bytes, "data is too long", cannot be tried: a block of the line holds fewer) */
 
     /* a board with nothing there: the time runs out */

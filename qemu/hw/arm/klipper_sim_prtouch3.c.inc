@@ -41,6 +41,13 @@
  * the chip, a pulse, the eight bits either way, a pulse - with 120 ms in place of the 5.
  * Looked at every KS_PR3_LOOK_US here (the firmware: every pass of its main loop).
  *
+ * None of this firmware is published as source.  Creality's Klipper releases for the Hi and the
+ * K2 family (github.com/CrealityOfficial/Hi_Klipper and K2_Series_Klipper) have it compiled -
+ * src/prtouch_v3.o, with its names and debug information - beside src/prtouch_v3_compile.c,
+ * which declares the commands and "PRTOUCH_V3_VERSION 71"; Klipper's side is compiled as well
+ * (klippy/extras/prtouch_v3_wrapper.cpython-39.so).  The model is from the chips' shipped
+ * firmware read as data and from recordings; the published object was not compared with it.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 

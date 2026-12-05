@@ -3,10 +3,17 @@
  * serial port with the extruder's closed-loop motor drive on it, and passes Klipper's frames to
  * it and its answers back.  For the simulated chip (klipper_sim.c.inc).
  *
- * Nothing of it is published.  Written from the compiled firmware read as data (the K2's
- * noz0_110_G30 1.1.0.48: the two handlers, the timer that sends and receives, the part of the
- * main loop that answers) and from the emulated chip's recorded lines.  No code of theirs is in
- * here.
+ * The firmware's source is published: src/gd32/usart_transparent.c in Creality's K2 release
+ * (github.com/CrealityOfficial/K2_Series_Klipper; the tool head's build, 230400 baud, is
+ * src/configs/F008_noz0_130_G30_defconfig).  The model was first written without it, from the
+ * compiled firmware read as data (the K2's noz0_110_G30 1.1.0.48: the two handlers, the timer
+ * that sends and receives, the part of the main loop that answers) and from the emulated
+ * chip's recorded lines, and then compared with that file: it agreed but for a length byte of
+ * 253 to 255, which the firmware's one-byte sum turns into a frame of 0 to 2 bytes (now as the
+ * firmware has it).  No code of theirs is in here.  What the frames mean - the closed-loop
+ * drive's protocol - is not published as source: Creality's Klipper speaks it from a compiled
+ * module (klippy/extras/motor_control_wrapper.cpython-39.so in the same repository); the drive
+ * here is the board's model, made from recordings.
  *
  *   config_transparent oid          makes the oid (the port: 230400 baud).
  *   transparent_send oid write timeout_ms    the bytes (60 at most: more stops the chip, "data is
@@ -16,6 +23,12 @@
  *       last received - the answer is a transparent_response with nothing in it.  A frame that says
  *       it is longer than 60 bytes: an empty answer too.  A transparent_send while one is still
  *       under way is dropped without a word.
+ *   Left as they are, against the published code: the firmware looks at the port every five bit
+ *   times (21.7 us) and so sends, notices a byte and notices the timeout up to that much later;
+ *   it counts the timeout from the moment the last byte is handed to the port, one byte's time
+ *   before it has left; a timeout above 2500 ms is counted in whole seconds first.  The
+ *   mainboard's builds have the commands too (460800 baud); Creality's Klipper does not use
+ *   them, and the times here are the tool head's.
  *
  * What is on the port is the board's (KsHw.behind: a frame given whole, the answer taken whole;
  * the times of the bytes on the wire are reckoned here, ten bits a byte).  A board without one,
@@ -72,16 +85,24 @@ static void ks_tp_sent(KSim *k, KsTimer *tm)
 
     tm->fn = ks_tp_answer;
     t->nin = 0;
-    if (n >= 3 && in[2] + 3 > KS_TP_MAX) {
-        ks_timer_set(k, tm, k->now + turn + ks_tp_bytes(k, 3));
-    } else if (n >= 3 && n >= in[2] + 3) {
-        t->nin = in[2] + 3;
-        memcpy(t->in, in, t->nin);
-        ks_timer_set(k, tm, k->now + turn + ks_tp_bytes(k, t->nin));
-    } else {
-        /* nothing, or less than a frame: the wait runs out after the last byte there was */
-        ks_timer_set(k, tm, k->now + (n > 0 ? turn + ks_tp_bytes(k, n) : 0) + timeout);
+    if (n >= 3) {
+        /* the frame's length is its third byte and 3, kept in a byte: 253 to 255 make it 0 to 2 */
+        int want = (uint8_t)(in[2] + 3);
+
+        if (want > KS_TP_MAX) {
+            ks_timer_set(k, tm, k->now + turn + ks_tp_bytes(k, 3));
+            return;
+        }
+        /* (a length of 0 is never reached: the firmware goes on taking bytes until none comes for the timeout) */
+        if (want && n >= MAX(want, 3)) {
+            t->nin = want;
+            memcpy(t->in, in, t->nin);
+            ks_timer_set(k, tm, k->now + turn + ks_tp_bytes(k, MAX(want, 3)));
+            return;
+        }
     }
+    /* nothing, or less than a frame: the wait runs out after the last byte there was */
+    ks_timer_set(k, tm, k->now + (n > 0 ? turn + ks_tp_bytes(k, n) : 0) + timeout);
 }
 
 static void ks_config_transparent(KSim *k, const int64_t *a, const uint8_t *data, int dlen)

@@ -4,10 +4,15 @@
  * configures it and does not start it).  For the simulated chip (klipper_sim.c.inc); part of the
  * Hi's generation of the probe code (klipper_sim_prtouch3.c.inc has its gauge and its packing).
  *
- * Nothing of it is published.  Written from the compiled firmware read as data (the K2's
- * noz0_110_G30 1.1.0.48: the three handlers and the main loop's part that sends), from the
- * emulated chip's recorded stream, and from what Creality's Klipper sends (prtouch_v3_wrapper,
- * compiled: the command formats only).  No code of theirs is in here.
+ * Its source is not published: Creality's Klipper releases (github.com/CrealityOfficial/
+ * K2_Series_Klipper and Hi_Klipper) have the probe's firmware compiled (src/prtouch_v3.o, an
+ * ARM object file with its names and debug information) beside a stub that declares the
+ * commands and the version, 71 (src/prtouch_v3_compile.c), and Klipper's side compiled too
+ * (klippy/extras/prtouch_v3_wrapper.cpython-39.so).  Written from the compiled firmware read
+ * as data (the K2's noz0_110_G30 1.1.0.48: the three handlers and the main loop's part that
+ * sends), from the emulated chip's recorded stream, and from what Creality's Klipper sends
+ * (the command formats only).  The published object was not compared with the model.  No
+ * code of theirs is in here.
  *
  *   config_prtouch_apax oid oid_estp    kept: oid is the pressure probe's own oid (no oid is
  *       made), oid_estp the extruder's stepper.  No answer.
