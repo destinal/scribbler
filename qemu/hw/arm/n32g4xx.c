@@ -85,6 +85,7 @@
 #include "target/arm/cpu.h"
 #include "exec/tb-flush.h"
 #include "qemu/error-report.h"
+#include <glib/gstdio.h>
 #include "n32g4xx.h"
 #include "chip_loaders.c.inc"
 
@@ -261,20 +262,31 @@ static bool n32_up_write(void *chip, uint32_t block, const uint8_t *data)
     return true;
 }
 
-/* what the upload has written so far, into the printer's file for this chip's flash */
-static void n32_up_keep(GD32State *s)
+/*
+ * what the upload has written so far, into the printer's file for this chip's flash; whole: the
+ * upload ended as it should (0x04).  Beside the file, <file>.partial while it holds a part of a
+ * program (an upload that broke off): the launcher keeps a history of the whole ones (runner.rs
+ * CHIP_FLASH, flashhist.rs).  The mark comes before such a file and goes after a whole one.
+ */
+static void n32_up_keep(GD32State *s, bool whole)
 {
     N32 *n = s->n32;
     g_autoptr(GError) err = NULL;
+    g_autofree char *mark = s->boot_flash_path ? g_strconcat(s->boot_flash_path, ".partial", NULL) : NULL;
 
     if (!n->up.blocks) {
         return;
     }
     info_report("boot stage: a new application of %u bytes written at %#x", ff_stage_length(&n->up), n->app);
+    if (mark && !whole) {
+        g_file_set_contents(mark, "", 0, NULL);
+    }
     if (s->boot_flash_path &&
         !g_file_set_contents(s->boot_flash_path, (const char *)memory_region_get_ram_ptr(&s->flash) + (n->app - FLASH_BASE),
                              ff_stage_length(&n->up), &err)) {
         warn_report("boot stage: the new application could not be kept in %s: %s", s->boot_flash_path, err->message);
+    } else if (mark && whole) {
+        g_unlink(mark);
     }
 }
 
@@ -341,7 +353,7 @@ static void n32_up_quiet(void *opaque)
     }
     /* the upload is not gone on with: what came of it stays in the flash, and the boot stage is as after a reset */
     warn_report("boot stage: an upload stopped after %u blocks", n->up.blocks);
-    n32_up_keep(s);
+    n32_up_keep(s, false);
     ff_stage_reset(&n->up);
     timer_mod(n->banner_timer, now);
 }
@@ -369,7 +381,7 @@ bool n32_line_byte(GD32State *s, uint8_t b)
         n32_answer(s, FF_NAK, false);
         break;
     case FF_END:
-        n32_up_keep(s);
+        n32_up_keep(s, true);
         timer_del(n->up_timer);
         n32_answer(s, FF_ACK, true);
         return true;

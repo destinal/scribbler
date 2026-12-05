@@ -61,6 +61,7 @@
 #include "exec/cputlb.h"
 #include "exec/tb-flush.h"
 #include "qemu/error-report.h"
+#include <glib/gstdio.h>
 #include "system/cpu-timers.h"
 #include "system/runstate.h"
 #include "target/arm/cpu.h"
@@ -1022,15 +1023,25 @@ static void h7_boot_vectors(GD32H7 *h)
     cpu->init_svtor = cpu->init_nsvtor = h7_lines_low(h) || h7_lines_boot0(h) ? SYSMEM_BASE : FLASH_BASE;
 }
 
-static void h7_rom_keep(GD32H7 *h)
+/*
+ * The flash into the printer's file; whole: the loader is left (Go, a reset), so what it holds is
+ * the chip's program - not the keeping two seconds after a change, which may come in the middle
+ * of a flasher's work.  Beside the file, <file>.partial from such a keeping until the loader is
+ * left: the launcher keeps a history of the whole programs (runner.rs CHIP_FLASH, flashhist.rs).
+ */
+static void h7_rom_keep(GD32H7 *h, bool whole)
 {
     GD32State *s = h->chip;
     const uint8_t *flash = memory_region_get_ram_ptr(&s->flash);
     g_autoptr(GError) err = NULL;
+    g_autofree char *mark = s->boot_flash_path ? g_strconcat(s->boot_flash_path, ".partial", NULL) : NULL;
     size_t len = FLASH_SIZE;
 
     timer_del(h->rom_keep_timer);
     if (!h->rom_dirty) {
+        if (mark && whole) {
+            g_unlink(mark);
+        }
         return;
     }
     h->rom_dirty = false;
@@ -1039,14 +1050,19 @@ static void h7_rom_keep(GD32H7 *h)
     }
     len = ROUND_UP(len, 4);
     info_report("ROM loader: the flash holds %zu bytes now", len);
+    if (mark && !whole) {
+        g_file_set_contents(mark, "", 0, NULL);
+    }
     if (s->boot_flash_path && !g_file_set_contents(s->boot_flash_path, (const char *)flash, len, &err)) {
         warn_report("ROM loader: the flash could not be kept in %s: %s", s->boot_flash_path, err->message);
+    } else if (mark && whole) {
+        g_unlink(mark);
     }
 }
 
 static void h7_rom_keep_timer(void *opaque)
 {
-    h7_rom_keep(opaque);
+    h7_rom_keep(opaque, false);
 }
 
 static void h7_rom_changed(GD32H7 *h)
@@ -1134,7 +1150,7 @@ static void h7_rom_go(void *chip, uint32_t addr)
     GD32H7 *h = s->h7;
     ARMCPU *cpu = s->armv7m.cpu;
 
-    h7_rom_keep(h);
+    h7_rom_keep(h, true);
     h->rom = false;
     cpu->init_svtor = cpu->init_nsvtor = addr;
     async_safe_run_on_cpu(CPU(cpu), h7_rom_go_now, RUN_ON_CPU_HOST_PTR(h));
@@ -1159,7 +1175,7 @@ static void h7_lines_look(void *opaque)
     }
     /* the reset line went low, or high again: the chip resets (gd32h737_reset() takes it from there) */
     h->lines_pulses = pulses;
-    h7_rom_keep(h);
+    h7_rom_keep(h, true);
     async_safe_run_on_cpu(CPU(h->chip->armv7m.cpu), h7_lines_reset_now, RUN_ON_CPU_NULL);
 }
 
