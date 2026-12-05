@@ -755,6 +755,29 @@ static void sim_flash_look(SimChip *c)
     g_autofree char *why = NULL;
     uint64_t sum = sim_file_sum(path);
 
+    if (c->mcu->ctl_prog) {
+        /*
+         * A program chosen by a hand while the printer runs (chip-ctl "load=FILE", gd32f303.c;
+         * the launcher's Chips view): the chip starts into it now, so the model speaks by its
+         * dictionary from this start - whether it is the flash file's or the firmware package's.
+         */
+        g_autofree char *file = g_steal_pointer(&c->mcu->ctl_prog);
+
+        c->flash_seen = true;
+        c->flash_sum = sum;
+        if (!sim_load(c, file, &why, NULL, NULL)) {
+            /* (nothing was flashed: not "flash=newer"; chip-ctl says "loadfail=1" until a program is taken) */
+            c->mcu->ctl_load_failed = true;
+            warn_report("simulated chip \"%s\": the chosen program has no Klipper dictionary the model could speak by; the simulated chip goes on as before: %s", name, why);
+            return;
+        }
+        c->mcu->ctl_load_failed = false;
+        c->flash_newer = false;
+        gd32_sim_baud(c->mcu, c->baud);
+        info_report("simulated chip \"%s\": another program was chosen for it: Klipper %s for %s at %.0f Hz, from %s", name, c->version, c->mcu_name,
+                    c->k->freq, file);
+        return;
+    }
     if (!c->flash_seen) {
         /* (the machine's first reset: the file's name is known only now, after sim_chip_init()) */
         c->flash_seen = true;
@@ -867,6 +890,7 @@ static void sim_chip_init(BoardState *s)
     } else {
         gd32_sim(c->mcu, sim_rx);
         gd32_sim_baud(c->mcu, c->baud);
+        c->mcu->ctl_sim_load = true;        /* (chip-ctl "load=FILE", gd32f303.c: sim_flash_look() takes the file) */
     }
     qemu_register_reset(sim_chip_reset, c);
     info_report("simulated chip \"%s\": Klipper %s for %s at %.0f Hz, from %s%s", name, c->version, c->mcu_name, c->k->freq, s->sim_fw,
