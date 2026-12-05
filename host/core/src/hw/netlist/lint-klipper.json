@@ -121,6 +121,10 @@
         "pres2_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"},
         "pres3_clk_pins": {"rule": "gauge", "signal": "clock", "dir": "out"},
         "pres3_sdo_pins": {"rule": "gauge", "signal": "data", "dir": "in"},
+        "pres0_adc_pins": {"rule": "gauge", "signal": "signal", "dir": "in"},
+        "pres1_adc_pins": {"rule": "gauge", "signal": "signal", "dir": "in"},
+        "pres2_adc_pins": {"rule": "gauge", "signal": "signal", "dir": "in"},
+        "pres3_adc_pins": {"rule": "gauge", "signal": "signal", "dir": "in"},
         "step_swap_pin": {"rule": "line", "signal": "end", "dir": "both", "other": "pres_swap_pin"},
         "pres_swap_pin": {"rule": "line", "signal": "end", "dir": "both", "other": "step_swap_pin"}
       }

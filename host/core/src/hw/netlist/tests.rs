@@ -333,7 +333,11 @@ fn the_machine_file_as_written_reads_as_the_template() {
     assert_eq!(jsonc::parse(&text).unwrap().value, machine);
     assert_eq!(adopt::template_for("ender3-v3-ke").map(|(id, _)| id).as_deref(), Some(KE));
     assert_eq!(adopt::template_for("k1c").map(|(id, _)| id).as_deref(), Some(K1C));
-    assert!(adopt::template_for("k1-max").is_none());
+    for (model, id) in [("k1", "creality/k1"), ("k1-se", "creality/k1-se"), ("k1-max", "creality/k1-max")] {
+        assert_eq!(adopt::template_for(model).map(|(id, _)| id).as_deref(), Some(id));
+    }
+    // (the CFS-C firmware's K1s are other machines to their firmware: no template yet)
+    assert!(adopt::template_for("k1max-cfsc").is_none());
 }
 
 // ---- phase 2: the file owns each chip's run mode
@@ -474,7 +478,7 @@ fn a_new_printer_of_a_templated_model_is_made_on_the_file_with_its_chips_simulat
     assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
 
     // a model without a template: nothing is done to it
-    let mut m = printer("new-k1max", "k1-max", json!({}));
+    let mut m = printer("new-sv08", "sovol-sv08", json!({}));
     adopt::at_create(&mut m, None, &|l| panic!("nothing to say: {l}")).unwrap();
     assert!(!adopted(&m.dir) && !m.dir.join(crate::hw::FILE).exists());
     assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
@@ -657,7 +661,7 @@ fn adopt_unadopt_adopt_on_a_real_configuration() {
     let mine = file(&m);
     // unadopt: the old way again, byte for byte, the chips as the file had them
     let said = adopt::unadopt(&mut m).unwrap();
-    assert!(!adopted(&m.dir) && said.iter().any(|l| l.starts_with("printer.json is byte for byte")), "{said:?}");
+    assert!(!adopted(&m.dir) && said.iter().any(|l| l.contains("byte for byte the same")), "{said:?}");
     assert_eq!(json(&m), legacy);
     assert_eq!(crate::simchips::kind(&stored_settings(&m), "mcu"), EMULATED);
     assert_eq!(std::fs::read_to_string(m.dir.join(KEPT)).unwrap(), mine);
@@ -760,4 +764,119 @@ fn the_k1c_s_parts_drive_the_description() {
     // the tool head's board disabled: the bed's chip becomes the second, and the line's far end with it
     let d = with("\"nozzle\": {\"is\": \"creality/k1-nozzle-board\"", "\"nozzle\": {\"enabled\": false, \"is\": \"creality/k1-nozzle-board\"").description;
     assert_eq!((&d["wire"], &d["gauges"][0]["clock"], d.get("accel"), d.get("hotend")), (&json!({"0": "0:PC10", "1": "1:PB1"}), &json!("1:PA5"), None, None));
+}
+
+// ---- the rest of the K1 family on the K1C's boards: the K1, the K1 SE, the K1 Max
+
+fn template_text(id: &str, title: &str) -> String {
+    let t = library::get("printers", id).unwrap_or_else(|| panic!("the template {id}"));
+    adopt::text_of(&adopt::machine_from(id, t, Some(title)), &["a comment line".to_string()])
+}
+
+#[test]
+fn the_k1_k1_se_and_k1_max_templates_give_cfg_rs_s_descriptions_byte_for_byte() {
+    // (the family's firmware sets the K1C's microsteps on all of them: 32 for the belts, 16 for Z and the extruder)
+    for (id, title, fixture, left_out) in [("creality/k1", "Creality printer, from K1_CR4CU220812S12/printer.cfg", "desc-k1.json", 3),
+                                           ("creality/k1-se", "Creality printer, from cfg/printer.cfg", "desc-k1se.json", 1),
+                                           ("creality/k1-max", "Creality printer, from K1_MAX_CR4CU220812S12/printer.cfg", "desc-k1max.json", 3)] {
+        let out = lowered_with(&template_text(id, title), Some(&k1c_cfg()), &k1_fw());
+        assert_eq!(serde_json::to_string_pretty(&out.description).unwrap(), data("hw", fixture).trim_end(), "{id}");
+        // the fans without a speed signal are said, not carried; the four drivers' microsteps are the firmware's
+        assert_eq!((out.report.len(), out.from_firmware.len()), (left_out, 4), "{id}: {:?}", out.report);
+    }
+    // what makes each of them another machine than the K1C
+    let d = |id: &str| lowered_with(&template_text(id, "t"), Some(&k1c_cfg()), &k1_fw());
+    let (k1, se, max) = (d("creality/k1"), d("creality/k1-se"), d("creality/k1-max"));
+    assert_eq!(k1.description["axes"][0]["steps_per_mm"], json!(200.0 * 32.0 / 72.0));
+    assert_eq!(k1.guesses[1], "where the frame stops stepper_y: [-0.7, 226.5]");
+    assert_eq!((se.description.get("chamber"), se.description["fans"].as_array().map(Vec::len)), (None, Some(2)));
+    assert_eq!((&max.description["bed"]["pin"], &max.description["gauges"][0]["clock"], &max.description["gauges"][3]["x"], &max.description["height"]),
+               (&json!("0:PC8"), &json!("2:PA7"), &json!(285.0), &json!(305.0)));
+    assert_eq!(max.guesses[..2], ["where the frame stops stepper_x: [-2.5, 306.7]", "where the frame stops stepper_y: [-2.2, 306.5]"]);
+}
+
+// ---- the CR-10 SE: a Nebula Pad with two chip boards, the nozzle's gauge on an analogue input
+
+const CR10SE: &str = "creality/cr10-se";
+
+/// A folder as a CR-10 SE's fw/: its two chips' firmware by name (contents are not read).
+fn cr10se_fw() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-cr10se-fw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["mcu0_001_G32-mcu0_005_000.bin", "noz0_001_G30-noz0_005_000.bin"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    dir
+}
+
+/// The CR-10 SE's stock configuration, as far as the bridge reads one: the microsteps the firmware sets.
+fn cr10se_cfg() -> crate::cfg::Config {
+    crate::cfg::parse("[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n", std::path::Path::new("."))
+}
+
+#[test]
+fn the_cr10_se_template_gives_cfg_rs_s_description_byte_for_byte() {
+    let out = lowered_with(&template_text(CR10SE, "Creality printer, from F003/printer.cfg"), Some(&cr10se_cfg()), &cr10se_fw());
+    assert_eq!(serde_json::to_string_pretty(&out.description).unwrap(), data("hw", "desc-cr10se.json").trim_end());
+    // its guesses as cfg.rs says them, in its order (a real CR-10 SE's printer.json has exactly these)
+    assert_eq!(out.guesses, ["where the frame stops stepper_x: [-10.7, 243.5]", "where the frame stops stepper_y: [-5.7, 225.5]", "heaters: 60 W hotend, 300 W bed",
+                             "the sensor on an analogue input: 0 at rest, rising 20000 of 4095 per mm pressed"]);
+    // the three fans (none with a speed signal) are said, not carried; four TMC2209s get the firmware's microsteps
+    assert_eq!((out.report.len(), out.from_firmware.len()), (3, 4), "{:?}", out.report);
+    assert_eq!(adopt::template_for("cr10-se").map(|(id, _)| id).as_deref(), Some(CR10SE));
+}
+
+#[test]
+fn the_cr10_se_s_parts_drive_the_description() {
+    let text = template_text(CR10SE, "CR-10 SE");
+    let with = |from: &str, to: &str| {
+        assert!(text.contains(from), "{from}");
+        lowered_with(&text.replace(from, to), Some(&cr10se_cfg()), &cr10se_fw())
+    };
+    // the gauge: on another analogue input its channel follows; stiffer, the figure and its guess follow; on a pin without one it is refused
+    let d = with("\"on\": \"nozzle.STRAIN\"", "\"on\": {\"signal\": \"nozzle.nozzle.PA1\"}").description;
+    assert_eq!(d["gauges"], json!([{"adc_mcu": 1, "adc_channel": 1, "x": 0.0, "y": 0.0}]));
+    let o = with("\"counts_per_mm\": 20000", "\"counts_per_mm\": 30000");
+    assert_eq!(o.description["gauge_per_mm"], json!(30000));
+    assert!(o.guesses.contains(&"the sensor on an analogue input: 0 at rest, rising 30000 of 4095 per mm pressed".to_string()), "{:?}", o.guesses);
+    let e = read_text(&text.replace("\"on\": \"nozzle.STRAIN\"", "\"on\": {\"signal\": \"nozzle.nozzle.PB12\"}"), &Defs::library()).unwrap_err().to_string();
+    assert!(e.contains("nozzle.nozzle.PB12 has no analogue input"), "{e}");
+    // the tool head's board disabled: the mainboard's chip alone - no hot end, probe, gauge, accelerometer or line
+    let d = with("\"nozzle\": {\"is\": \"creality/cr10se-toolhead\"", "\"nozzle\": {\"enabled\": false, \"is\": \"creality/cr10se-toolhead\"").description;
+    assert_eq!((d["mcus"].as_array().map(Vec::len), d.get("hotend"), d.get("touch"), &d["gauges"], d.get("accel"), d.get("wire")), (Some(1), None, None, &json!([]), None, None));
+    assert_eq!(d["bed"]["pin"], json!("0:PB2"));
+}
+
+// ---- what a value does: a heater's power reaches the machine; a value nothing uses is said to be so
+
+#[test]
+fn a_heater_s_power_is_carried_and_an_unused_value_is_named() {
+    let text = ke_text("KE");
+    // as the template has it (the runtime's own 60 W and 300 W): nothing said, the description byte for byte cfg.rs's
+    let base = lowered(&text, Some(&stock_cfg())).description;
+    assert!(base["hotend"].get("watts").is_none() && base["bed"].get("watts").is_none());
+    // another power: in the heater's entry
+    assert!(text.contains("\"set\": {\"watts\": 60}") && text.contains("\"set\": {\"watts\": 300}"));
+    let d = lowered(&text.replace("\"set\": {\"watts\": 60}", "\"set\": {\"watts\": 40}").replace("\"set\": {\"watts\": 300}", "\"set\": {\"watts\": 450}"), Some(&stock_cfg())).description;
+    assert_eq!((&d["hotend"]["watts"], &d["bed"]["watts"]), (&json!(40.0), &json!(450.0)));
+    assert_eq!(d["hotend"]["pin"], base["hotend"]["pin"]);
+    // every parameter of the KE's parts is used ...
+    let (m, _) = read_text(&text, &Defs::library()).unwrap();
+    assert!(m.parts.iter().all(|p| bridge::not_used(&m, p).is_empty()), "{:?}", m.parts.iter().map(|p| bridge::not_used(&m, p)).collect::<Vec<_>>());
+    // ... and of the K1C's all but the stiffness of its second to fourth gauge: the runtime has one figure, the first gauge's
+    let (m, _) = read_text(&k1c_text("K1C"), &Defs::library()).unwrap();
+    let unused: Vec<(String, String)> = m.parts.iter().flat_map(|p| bridge::not_used(&m, p).into_iter().map(|(k, _)| (p.id.clone(), k))).collect();
+    assert_eq!(unused, ["gauge_front_right", "gauge_back_left", "gauge_back_right"].map(|g| (g.to_string(), "counts_per_mm".to_string())));
+}
+
+#[test]
+fn a_part_has_a_plain_name_its_own_or_made_from_what_it_does() {
+    let (m, _) = read_text(&k1c_text("K1C"), &Defs::library()).unwrap();
+    let name = |id: &str| m.part(id).map(|p| plain_name(&p.id, &p.rule, &p.raw)).unwrap();
+    assert_eq!([name("stepper_x"), name("extruder"), name("hotend"), name("hotend_temp"), name("bed_temp"), name("chamber_temp"), name("gauge_front_left"), name("model_fan")],
+               ["X motor", "Extruder motor", "Hot end heater", "Hot end thermistor", "Bed thermistor", "Chamber thermistor", "Gauge front left", "Model fan"]);
+    let (m, issues) = read_text(&k1c_text("K1C").replace("\"model_fan\": {", "\"model_fan\": {\"label\": \"Part cooling fan\", "), &Defs::library()).unwrap();
+    assert!(issues.is_empty());
+    assert_eq!(m.part("model_fan").map(|p| plain_name(&p.id, &p.rule, &p.raw)).as_deref(), Some("Part cooling fan"));
+    assert_eq!(plain_name("x_stop", "endstop", &json!({"at": {"joint": "x", "pos": -12}})), "X end switch");
 }

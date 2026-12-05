@@ -1,12 +1,16 @@
 {
   "schema": "board",
   "id": "creality/cr10se-mainboard",
+  "rev": 1,
   "name": "CR-10 SE mainboard",
   "about": "The CR-10 SE's mainboard behind its Nebula Pad.",
   "chips": [
     {
       "id": "mcu",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "mcu0_"
+      }
     }
   ],
   "fits": [
@@ -15,7 +19,104 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PC2",
+        "dir": "mcu.PB9",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB12",
+        "diag": "mcu.PB10"
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB7",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB13",
+        "diag": "mcu.PB11"
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB6",
+        "dir": "mcu.PB5",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB14"
+      },
+      "note": "no DIAG line in the configuration (Z is homed by the CR-Touch)"
+    }
+  },
+  "shared": {
+    "mcu.PC3": "one enable line for the three drivers"
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB2"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC6"
+      },
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB1"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    },
+    "PROBE_SYNC": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PA8"
+      },
+      "note": "one end of the line to the tool head's board that Creality's prtouch tests and times its probing by ([prtouch_v2] step_swap_pin)",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA8": {
       "uses": ["wire.0"]
@@ -98,6 +199,7 @@
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F003, in the Ender-3 V3 KE 1.1.0.12 package",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "connectors and on-board drivers: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's (Creality's printer.cfg F003, CR-10 SE firmware 1.1.0.28); the pins of the line to the pad are not known"
   ]
 }

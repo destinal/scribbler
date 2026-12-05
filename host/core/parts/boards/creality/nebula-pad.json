@@ -25,12 +25,19 @@
       "role": "controller",
       "device": "/dev/ttyS1",
       "label": "functional"
+    },
+    "UART7": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS7",
+      "label": "functional"
     }
   },
   "labels_known": false,
   "sources": [
     "host/core/src/boards.json \"nebula\"",
     "host/core/src/models.json pad/variant",
-    "UART1: the KE's and the CR-10 SE's printer.cfg ([mcu] serial: /dev/ttyS1)"
+    "UART1: the KE's and the CR-10 SE's printer.cfg ([mcu] serial: /dev/ttyS1)",
+    "UART7: the CR-10 SE's printer.cfg ([mcu nozzle_mcu] serial: /dev/ttyS7)"
   ]
 }

@@ -12395,3 +12395,72 @@ the job that wrote it. Notes: the redesign's `work4/NOTES.md`; pictures: its `sh
   60 W and 50 W. The page lets it be set (the core offers it as a parameter with a range) and
   does not say that it changes nothing. `hardware_file.not_carried` names only the fans; a
   list of the parameters the runtime ignores would let the page say so beside the field.
+
+## Hardware as a netlist, phase 5 continued (2026-12-05): the K1, K1 SE, K1 Max and the CR-10 SE
+
+Notes of the job: `~/scribbler-work/src/netlist6-work/NOTES.md` (what was seen: `seen/`). Design:
+"Amendments from the rest of the K1 family and the CR-10 SE" in `hw-netlist-design.md`.
+
+- **What a user can do now.** `scribbler hw ID adopt` moves a stock K1, K1 SE, K1 Max (firmware
+  1.3.3.x) or CR-10 SE to its own format 3 `hardware.json` (templates `creality/k1`, `k1-se`,
+  `k1-max`, `cr10-se`), only when that gives its printer.json byte for byte; everything of phases
+  2-4 then works on it. `scribbler create NAME k1|k1-se|k1-max|cr10-se` makes a NEW printer on its
+  file with its chips simulated (phase 2's rule; all four are in simchips' PROVEN) - main holds
+  the install for the K1 family until the emulators' fix for simulated K1 gauges is in.
+  The CFS-C firmware's K1s (`k1c-cfsc`, `k1max-cfsc`) have NO template: they stay Legacy.
+- **Data** (host/core/parts): `printers/creality/k1.json`, `k1-se.json`, `k1-max.json` (the K1C's
+  machine with each model's own figures; the K1 Max's bed heater on the raw pin main.mcu.PC8, its
+  gauges on STRAIN3..STRAIN0; PC9 `[output_pin power]` in the mainboard's "unmodelled": what it
+  switches is not known), `cr10-se.json`; connectors and on-board TMC2209s on `cr10se-mainboard`
+  and `cr10se-toolhead`; `UART7` on `nebula-pad`; a netlist block on `load-cell/analog`. Every pin
+  is from Creality's own printer.cfg of the model (K1_CR4CU220812S12, K1_MAX_CR4CU220812S12: K1
+  firmware 1.3.3.5; K1_SE_CR4CU220812S12: 1.3.3.46; F003: CR-10 SE 1.1.0.28). Not known and said:
+  the pins of the lines to the SoC, what the CR-10 SE's `[output_pin aobi]` (tool head PB0) is.
+- **Bridge**: one new rule, a gauge on an analogue input (the CR-10 SE's). **A heater's `watts`
+  is carried** (main's finding: the file took the value and nothing changed): written into the
+  heater's entry when it is not the runtime's own 60 W / 300 W, which printer_boards.c already
+  reads (`desc_heater`) - a stock printer.json is byte for byte what it was. **A value nothing
+  uses is said**: `bridge::not_used` (a table of what each rule reads); `hw ID set` adds "saved;
+  today's simulated machine does not use this value (why)"; `status` -> `hardware_file.parts[]`
+  gains `not_used` {parameter: why} where there is one. The audit of every part type's
+  parameters: motor steps_per_rev, sense - used; driver microsteps - used (the firmware's);
+  end switch pressed - used; filament switch present - used (a switch that is high with filament
+  is left out whole, said under not_carried); heaters' watts - used now; hx711 / analogue gauge
+  counts_per_mm - the FIRST gauge's is used, a second to fourth gauge's is not (one figure in
+  the runtime); adxl345 axes_map - used; fans, thermistors, the CR-Touch have no parameters.
+  Not parameters, and not used: a part's `mount.at` except a gauge's on the bed; `marks`, `note`.
+- **Names**: a part may carry `"label"` (`hw ID set PART label="..."`); `hardware_file.parts[]`
+  and `disabled[]` gain `label` - the file's own, else made by the host ("X motor", "Hot end
+  thermistor", "Bed heater", "X end switch"), else the id in words. (`name` stays the type's.)
+- **The gate.** Unit tests: bridge(template) equals `desc-k1.json`, `desc-k1se.json`,
+  `desc-k1max.json`, `desc-cr10se.json` byte for byte. Stock configurations (an ignored test, the
+  maker's files are not in the repository): clean - K1 75, K1 Max 76, K1 SE 69, CR-10 SE 57 pins
+  and figures agree (+1 on the pad's own process, not checked); "not compared" as `lint --all`
+  prints it. `hw ID adopt --dry-run` byte for byte with the chips emulated, all simulated, mixed
+  and mixed with fast heating on: a K1 SE from the golden k1-se-stock, a CR-10 SE from
+  cr10se-stock, and a K1 and a K1 Max made new (`create NAME k1|k1-max`, never started: there is
+  no stock golden of either).
+- **SEEN** (this job's private CLI, the INSTALLED emulators, one view window, fast heating on,
+  no other speed-up; printers made from the goldens with the installed CLI, then adopted):
+  - K1 SE, chips emulated: Klipper ready 58 s, G28 48 s (homed xyz), BED_MESH_CALIBRATE
+    PROBE_COUNT=3,3 115 s. All three chips simulated: Klipper ready, chips "configured"; G28
+    simulated NOT run (the installed emulators' regression with the K1 family's gauges).
+    `disable board_fan` (the fan with a speed signal on the mainboard): lint 2 DISABLED, the start
+    says so, "fans" has one entry; Klipper ready, with the hot end on fan_feedback reads
+    fan0_speed 4800 and fan1_speed 0 and the stock firmware says nothing. `set stepper_z sense=1`:
+    lint 1 WRONG; G28 homes X and Y, then Creality's prtouch repeats its 306 mm coarse Z probe
+    without end and without an error (four passes seen, the simulated bed 623 mm below the
+    nozzle, Klipper's toolhead "homed xyz, Z 6"); stopped by hand. `undo`: the file as adopted.
+    `unadopt`: printer.json byte for byte, said with the new line.
+  - CR-10 SE, chips emulated: ready 40 s, G28 126 s, 3 x 3 mesh 109 s. Both chips simulated:
+    ready 31 s, G28 68 s, 3 x 3 mesh 35 s. `disable bltouch`: lint 2 DISABLED; G28 homes X and Y
+    and stops with "BLTouch failed to verify sensor state". `set stepper_y sense=-1`: lint 1
+    WRONG; `G28 Y` ends without error, Klipper at Y 10 while the simulated bed stands at Y 210;
+    `fix 1` cures it (it writes sense 1 where `undo` would take the key out). `unadopt`: byte for
+    byte.
+- **Unit-tested only:** the K1 and K1 Max beyond the dry run (no K1 or K1 Max was started); a
+  heater's watts in printer.json, `not_used`, `label`; a new printer of these models by `create`.
+- **Small fixes:** the phase 4 amendment in `hw-netlist-design.md` has its code words again
+  (from the .html); unadopt's line reads "compared: the printer.json of the printer's last start
+  from its hardware file, with the one its printer.cfg gives now - byte for byte the same" / "...
+  They differ - as they do when the hardware file was edited away from what printer.cfg says".

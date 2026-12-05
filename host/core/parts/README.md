@@ -324,3 +324,19 @@ What the K1 family's boards and the bridge gained for it (each a rule of `bridge
 - **The config check's table** (`lint-klipper.json`) gained `multi_pin`, `temperature_sensor`,
   `adxl345` (with `axes_map`), Creality's `fan_feedback` and all of `prtouch_v2` (four gauges, the
   line's two ends), the check `sensorless`, and `"not_compared"` (printed by `hw ID lint --all`).
+
+### The rest of the K1 family and the CR-10 SE (`printers/creality/k1.json`, `k1-se.json`, `k1-max.json`, `cr10-se.json`)
+
+- **K1, K1 SE, K1 Max** are the K1C's machine on the same four board files, with what their own
+  stock configurations say: the K1's belts move 72 mm a turn; the K1 SE has no chamber
+  thermistor, chamber fan or auxiliary fan (their sockets stay free); the K1 Max is 300 mm, its
+  bed's heater is on the raw pin `main.mcu.PC8` (the board's `HEATER_BED` is the others' PB10)
+  and its four gauges are plugged into `STRAIN3..STRAIN0` (its configuration numbers the same
+  four sockets the other way round). No new bridge rule. Gates: `desc-k1.json`, `desc-k1se.json`,
+  `desc-k1max.json`. The CFS-C firmware's K1s (`k1c-cfsc`, `k1max-cfsc`) have no template: to
+  that firmware they are other machines (a wiper, another probe's figures, no fan signals).
+- **CR-10 SE**: the Nebula Pad (`UART1`, `UART7`) with `cr10se-mainboard` and `cr10se-toolhead`,
+  which gained connectors and on-board TMC2209s. One new rule: **a gauge on an analogue input**
+  (`load-cell/analog` on a connector of type `"analog"`): a `"gauges"` entry with the chip's
+  channel instead of an HX711's two lines, 20000 of 4095 a millimetre, and its guess. The check's
+  table gained `[prtouch_v2] pres0..3_adc_pins`. Gate: `desc-cr10se.json`.

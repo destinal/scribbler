@@ -9,7 +9,7 @@
 //! - **the order inside the arrays**: axes X, Y, Z, E by the kinematics' motors; drivers in the
 //!   axes' order; everything else in the file's order of parts; chips in the file's order of
 //!   boards; the "guesses" in the order cfg.rs says them (where the frame stops X and Y, the
-//!   machine's notes, the gauges under the bed, each fan's speed signal);
+//!   machine's notes, the gauges under the bed, a gauge on an analogue input, each fan's speed signal);
 //! - **the arithmetic and the number forms**: steps per mm as (steps a turn x microsteps) / mm a
 //!   turn in that order of operations; lengths as floating point ("stop_at": -12.0) except the
 //!   places where cfg.rs writes a whole number (an axis without a switch: "stop_at": 0; "travel"
@@ -99,6 +99,32 @@ fn axes_map(text: &str) -> Option<[i64; 3]> {
         map[chip_axis] = if w.starts_with('-') { -(printer_axis as i64 + 1) } else { printer_axis as i64 + 1 };
     }
     Some(map)
+}
+
+/// The power today's runtime gives a heater whose description names none (qemu/hw/arm/printer_boards.c:
+/// hotend_default, bed_default).
+fn heater_default_watts(rule: &str) -> f64 {
+    if rule == "bed" { 300.0 } else { 60.0 }
+}
+
+/// The parameters each rule below reads (a part's own, or its driver's).
+const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense"]), ("driver", &["microsteps"]), ("endstop", &["pressed"]),
+                                   ("filament-switch", &["present"]), ("hotend", &["watts"]), ("bed", &["watts"]),
+                                   ("gauge", &["counts_per_mm"]), ("accel", &["axes_map"])];
+
+/// The parameters of a part that today's simulated machine does not use, each with why: (name, why). A value can
+/// be written for them and is kept; nothing of the machine changes with it.
+pub fn not_used(m: &Machine, p: &Part) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let read = READ.iter().find(|(rule, _)| *rule == p.rule).map(|(_, names)| *names).unwrap_or(&[]);
+    for name in p.params.keys() {
+        if !read.contains(&name.as_str()) {
+            out.push((name.clone(), "this version's bridge has no use for it".to_string()));
+        } else if p.rule == "gauge" && name == "counts_per_mm" && m.parts.iter().find(|g| g.rule == "gauge").is_some_and(|first| first.id != p.id) {
+            out.push((name.clone(), format!("today's runtime has one figure for all the gauges, the first one's ({})", m.parts.iter().find(|g| g.rule == "gauge").map(|g| g.id.as_str()).unwrap_or("?"))));
+        }
+    }
+    out
 }
 
 /// Lowers a machine. `fw`: the folder with the chips' firmware files (None: no "firmware" in
@@ -217,6 +243,7 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
     let mut fan_guesses = Vec::new();
     let mut low = Map::new();
     let mut low_parts = 0;
+    let mut analogue_guess = None;
     for p in &m.parts {
         match p.rule.as_str() {
             "motor" | "endstop" => {
@@ -243,6 +270,12 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                         let mut h = json!({"pin": gate.text(), "adc_mcu": chip, "adc_channel": channel});
                         if p.connector["active"] == "low" {
                             h["heat_low"] = json!(true);
+                        }
+                        // its power: said only where it is not the runtime's own figure for that heater (so that a
+                        // stock machine's description stays byte for byte what cfg.rs makes)
+                        let watts = f(par(&p.params, "watts"));
+                        if watts > 0.0 && watts != heater_default_watts(key) {
+                            h["watts"] = json!(watts);
                         }
                         d.insert(key.into(), h);
                     }
@@ -275,14 +308,29 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
                 _ => refused.push(format!("parts.{}: a second touch probe - today's runtime has one", p.id)),
             },
             "gauge" => {
-                if let (Some(ck), Some(da)) = (p.signals.get("clock"), p.signals.get("data")) {
+                // where it carries the bed ("mount": {"body": "bed", "at": [x, y, z]}); one in the tool head: 0, 0
+                let at = &p.raw["mount"]["at"];
+                let (x, y) = if p.raw["mount"]["body"] == "bed" && at.is_array() { (f(&at[0]), f(&at[1])) } else { (0.0, 0.0) };
+                // read by an HX711 the chip clocks, or - its amplifier's voltage - by the chip's own analogue input
+                let entry = match (p.signals.get("clock"), p.signals.get("data"), p.signals.get("signal")) {
+                    (Some(ck), Some(da), _) => Some(json!({"clock": ck.text(), "data": da.text(), "x": x, "y": y})),
+                    (_, _, Some(pin)) => match crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin) {
+                        Some(channel) => {
+                            analogue_guess = Some(format!("the sensor on an analogue input: 0 at rest, rising {} of 4095 per mm pressed", par(&p.params, "counts_per_mm")));
+                            Some(json!({"adc_mcu": pin.chip, "adc_channel": channel, "x": x, "y": y}))
+                        }
+                        None => {
+                            refused.push(format!("parts.{}: its pin has no analogue input", p.id));
+                            None
+                        }
+                    },
+                    _ => None,
+                };
+                if let Some(entry) = entry {
                     if gauges.is_empty() {
                         d.insert("gauge_per_mm".into(), par(&p.params, "counts_per_mm").clone());
                     }
-                    // where it carries the bed ("mount": {"body": "bed", "at": [x, y, z]}); one in the tool head: 0, 0
-                    let at = &p.raw["mount"]["at"];
-                    let (x, y) = if p.raw["mount"]["body"] == "bed" && at.is_array() { (f(&at[0]), f(&at[1])) } else { (0.0, 0.0) };
-                    gauges.push(json!({"clock": ck.text(), "data": da.text(), "x": x, "y": y}));
+                    gauges.push(entry);
                 }
             }
             "filament-switch" => {
@@ -320,6 +368,7 @@ pub fn lower(m: &Machine, _defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>)
     if gauges.len() > 1 {
         gauge_guess.push(format!("{} gauges under the bed, at its corners in the order given; how stiff the bed is", gauges.len()));
     }
+    gauge_guess.extend(analogue_guess);
     // a line between two chips: the trace Creality's prtouch tests and times its probing by
     match &m.wires[..] {
         [] => {}

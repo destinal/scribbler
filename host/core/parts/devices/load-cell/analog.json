@@ -10,5 +10,16 @@
       "dir": "analog"
     }
   },
-  "sources": ["host/core/src/cfg.rs prtouch pres*_adc_pins"]
+  "sources": ["host/core/src/cfg.rs prtouch pres*_adc_pins"],
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "gauge",
+    "params": {
+      "counts_per_mm": {
+        "default": 20000,
+        "about": "how much the reading rises for a millimetre pressed in, of the chip's 4095 (12 bits): full scale after a fifth of a millimetre"
+      }
+    }
+  }
 }

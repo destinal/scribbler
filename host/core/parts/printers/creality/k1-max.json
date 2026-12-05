@@ -1,0 +1,321 @@
+{
+  "schema": "printer",
+  "id": "creality/k1-max",
+  "rev": 1,
+  "name": "K1 Max",
+  "about": "The stock K1 Max as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. The K1 family's boards with a 300 mm frame; its bed's heater is switched by another pin of the mainboard's chip (a raw pin here), and its configuration numbers the bed's four gauges the other way round.",
+  "fits": [
+    {
+      "model": "k1-max"
+    }
+  ],
+  "machine": {
+    "format": 3,
+    "title": "K1 Max",
+    "boards": {
+      "host": {
+        "is": "creality/k1-x2000"
+      },
+      "main": {
+        "is": "creality/k1-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "nozzle": {
+        "is": "creality/k1-nozzle-board",
+        "chips": {
+          "nozzle": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "bed": {
+        "is": "creality/k1-bed-board",
+        "chips": {
+          "bed": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART7", "main.HOST"]
+      },
+      {
+        "join": ["host.UART1", "nozzle.HOST"]
+      },
+      {
+        "join": ["host.UART9", "bed.HOST"]
+      },
+      {
+        "join": ["main.PROBE_SYNC", "bed.PROBE_SYNC"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/stepper",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_y": {
+        "is": "motor/stepper",
+        "on": "main.Y_MOTOR",
+        "drives": "y",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z",
+        "set": {
+          "sense": -1
+        }
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "nozzle.E_MOTOR",
+        "drives": "e"
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "nozzle.HEATER0",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "nozzle.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": {
+          "gate": "main.mcu.PC8"
+        },
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "chamber_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_CHAMBER",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "temperature_sensor chamber_temp"
+      },
+      "gauge_front_left": {
+        "is": "load-cell/hx711",
+        "on": "bed.STRAIN3",
+        "mount": {
+          "body": "bed",
+          "at": [15, 15, 0]
+        },
+        "cfg": "prtouch_v2",
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "gauge_front_right": {
+        "is": "load-cell/hx711",
+        "on": "bed.STRAIN2",
+        "mount": {
+          "body": "bed",
+          "at": [285, 15, 0]
+        },
+        "cfg": "prtouch_v2",
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "gauge_back_left": {
+        "is": "load-cell/hx711",
+        "on": "bed.STRAIN1",
+        "mount": {
+          "body": "bed",
+          "at": [15, 285, 0]
+        },
+        "cfg": "prtouch_v2",
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "gauge_back_right": {
+        "is": "load-cell/hx711",
+        "on": "bed.STRAIN0",
+        "mount": {
+          "body": "bed",
+          "at": [285, 285, 0]
+        },
+        "cfg": "prtouch_v2",
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "main.FILAMENT",
+        "cfg": "filament_switch_sensor filament_sensor"
+      },
+      "filament_sensor_2": {
+        "is": "filament/switch",
+        "on": "nozzle.FILAMENT",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "filament_switch_sensor filament_sensor_2"
+      },
+      "hotend_fan": {
+        "is": "fan/fan-tach",
+        "on": "nozzle.FAN_HOTEND",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan hotend_fan"
+      },
+      "board_fan": {
+        "is": "fan/fan-tach",
+        "on": "main.FAN_BOARD",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "heater_fan hotend_fan"
+      },
+      "model_fan": {
+        "is": "fan/fan",
+        "on": "nozzle.FAN_MODEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin fan0"
+      },
+      "chamber_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_CHAMBER",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "temperature_fan chamber_fan"
+      },
+      "aux_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_AUX",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "output_pin fan2"
+      },
+      "accel": {
+        "is": "accel/adxl345",
+        "on": "nozzle.ACCEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "adxl345",
+        "set": {
+          "axes_map": "x,-z,y"
+        }
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "corexy",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [300, 300]
+        },
+        "chamber": {}
+      },
+      "joints": {
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-2.5, 306.7],
+          "hard_stops": true,
+          "mm_per_rev": 72
+        },
+        "y": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "y",
+          "range": [-2.2, 306.5],
+          "hard_stops": true,
+          "mm_per_rev": 72
+        },
+        "z": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "z",
+          "range": [-10, 305],
+          "mm_per_rev": 2.5
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 6.9
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        }
+      ]
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"]
+  },
+  "sources": [
+    "Creality's printer.cfg K1_MAX_CR4CU220812S12, K1 firmware 1.3.3.5 (printer.cfg, printer_params.cfg): every pin (the bed's heater on PC8, where the other K1s have PB10), the three serial lines, rotation distances (72 mm a turn for X and Y) and Z's gear (8 mm a turn through 64:20 = 2.5 mm a turn of the motor), travel, the accelerometer's axes_map",
+    "where the frame stops X and Y (the joints' ranges, hard_stops): a guess, cfg.rs's own - 0.2 mm beyond the position each axis homes to (306.5, -2) and 0.5 mm beyond its other end (-2, 306)",
+    "the four gauges' places: a guess, cfg.rs's own - the bed's corners, 15 mm in, in the order [prtouch_v2] numbers them (pres0 = PA7/PA4, the socket the K1C's configuration calls its fourth: the parts are plugged into STRAIN3..STRAIN0)",
+    "bed size 300 x 300: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it; heater powers: guesses (cfg.rs's own: 60 W, 300 W - the same words for this larger bed, not a measured figure)",
+    "which fan is which: the configuration's section names ([heater_fan hotend_fan] over [multi_pin heater_fans], [output_pin fan0], [temperature_fan chamber_fan], [output_pin fan2]) and printer_params.cfg's comments (throat fan, backplane fan); that fan2 is the auxiliary (side) fan is Creality's M106 P2 convention, not checked on a printer",
+    "a CoreXY's two motors each move both joints: \"drives\" names the joint whose mm a turn the motor's steps are counted with (both belts: 72 mm a turn)",
+    "not in this machine: what the configuration's [output_pin power] (PC9) switches is not known (the mainboard's \"unmodelled\")",
+    "gate: the bridge's output equals src/testdata/hw/desc-k1max.json byte for byte (hw/netlist/tests.rs); no stock K1 Max golden printer exists (its self-check waits for a camera that is not emulated), so no stock K1 Max was adopted and run"
+  ]
+}

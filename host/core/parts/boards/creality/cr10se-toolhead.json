@@ -1,12 +1,16 @@
 {
   "schema": "board",
   "id": "creality/cr10se-toolhead",
+  "rev": 1,
   "name": "CR-10 SE tool-head board",
   "about": "The CR-10 SE's tool-head board: CR-Touch, piezo sensor, accelerometer.",
   "chips": [
     {
       "id": "nozzle",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
     }
   ],
   "fits": [
@@ -15,7 +19,101 @@
       "chip": "nozzle"
     }
   ],
-  "connectors": {},
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2",
+        "uart": "nozzle.PB10"
+      },
+      "note": "its UART on one pin; no DIAG line in the configuration"
+    }
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "PROBE": {
+      "type": "servo-probe",
+      "signals": {
+        "control": "nozzle.PA10",
+        "signal": "nozzle.PA9"
+      },
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PB1"
+      },
+      "note": "the nozzle's strain gauge through its amplifier, read as a voltage ([prtouch_v2] pres0_adc_pins); soldered onto this board, a connector of ours so that it is a part like any other",
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB7"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB6"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "note": "the ADXL345 is soldered onto this board; a connector of ours so that it is a part like any other",
+      "label": "functional"
+    },
+    "PROBE_SYNC": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "note": "the other end of the mainboard's PROBE_SYNC ([prtouch_v2] pres_swap_pin)",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {
+    "nozzle.PB0": "a line the configuration switches, active low ([output_pin aobi]); what it switches is not known"
+  },
   "pins": {
     "PA0": {
       "uses": ["hotend thermistor/analogue in"]
@@ -70,6 +168,7 @@
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F003, in the Ender-3 V3 KE 1.1.0.12 package",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "connectors and the on-board driver: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's (Creality's printer.cfg F003, CR-10 SE firmware 1.1.0.28); which fan is which: that file's section names ([heater_fan nozzle_fan], [output_pin fan0]); the pins of the line to the pad are not known"
   ]
 }

@@ -102,7 +102,7 @@
         "gate": "mcu.PB10"
       },
       "volts": 24,
-      "note": "the K1's, K1C's and K1 SE's; the K1 Max's configuration switches its bed by PC8 (a part on the raw pin main.mcu.PC8 until that board has a definition of its own)",
+      "note": "the K1's, K1C's and K1 SE's; the K1 Max's configuration switches its bed by PC8: its template has the heater on the raw pin main.mcu.PC8",
       "label": "functional"
     },
     "TH_BED": {
@@ -164,7 +164,8 @@
     }
   },
   "unmodelled": {
-    "mcu.PB0": "the case light ([output_pin LED])"
+    "mcu.PB0": "the case light ([output_pin LED])",
+    "mcu.PC9": "a line only the K1 Max's configuration names ([output_pin power]); what it switches is not known"
   },
   "pins": {
     "PA9": {

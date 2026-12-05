@@ -65,7 +65,7 @@ fn typed(decl: &Value, text: &str) -> Value {
 fn placed(defs: &Defs, is: &str, key: &str, text: &str) -> anyhow::Result<(String, Value)> {
     let params = &defs.get("devices", is).map(|t| t["netlist"]["params"].clone()).unwrap_or(Value::Null);
     Ok(match key {
-        "drives" | "senses" | "cfg" | "note" | "is" => (key.to_string(), json!(text)),
+        "drives" | "senses" | "cfg" | "note" | "label" | "is" => (key.to_string(), json!(text)),
         "on" => (key.to_string(), on_value(text)),
         "shared" | "enabled" => (key.to_string(), match text {
             "true" | "on" | "yes" => json!(true),
@@ -81,7 +81,7 @@ fn placed(defs: &Defs, is: &str, key: &str, text: &str) -> anyhow::Result<(Strin
         k if !params[k].is_null() => (format!("set.{k}"), typed(&params[k], text)),
         k => {
             let names: Vec<String> = params.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-            anyhow::bail!("a {is} has no parameter \"{k}\"{}. Its parameters: {}; of every part: on, drives, senses, cfg (Klipper's section for it), note, at=JOINT:POS, mount.body",
+            anyhow::bail!("a {is} has no parameter \"{k}\"{}. Its parameters: {}; of every part: on, drives, senses, cfg (Klipper's section for it), label (its plain name), note, at=JOINT:POS, mount.body",
                           super::meant(k, names.iter()), if names.is_empty() { "none".to_string() } else { names.join(", ") })
         }
     })
@@ -137,6 +137,12 @@ pub fn set(m: &Machine, name: &str, pairs: &[(String, String)]) -> anyhow::Resul
         text = jsonc::set(&text, &path, &new).map_err(at)?;
         let line = parsed(&text).ok().and_then(|d| d.line(&path)).map(|l| format!("   ({}:{l})", crate::hw::FILE)).unwrap_or_default();
         said.push(if was.is_null() { format!("{name}: {key} = {}{line}", jsonc::compact(&new)) } else { format!("{name}: {key} = {} (it was {}){line}", jsonc::compact(&new), jsonc::compact(&was)) });
+        // a value nothing of today's simulated machine uses is kept all the same - and said to be so
+        if let (Some(param), Ok((machine, _))) = (sub.strip_prefix("set."), super::read_text(&text, &defs)) {
+            if let Some((_, why)) = machine.part(name).map(|p| super::bridge::not_used(&machine, p)).unwrap_or_default().into_iter().find(|(k, _)| k == param) {
+                said.push(format!("{name}: saved; today's simulated machine does not use this value ({why})"));
+            }
+        }
     }
     write(m, &old, &text, said)
 }

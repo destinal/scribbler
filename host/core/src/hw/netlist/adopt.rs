@@ -272,7 +272,8 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
 /// before `adopt`: its format 1 file is put back, its format 3 file and lock are kept beside
 /// (KEPT, KEPT_LOCK: a later `adopt` takes them up again), and how its chips run goes back into
 /// its settings, so that it starts as it did. Only while it is off. What a start then writes as
-/// printer.json is compared with what the file gave, and said.
+/// printer.json is compared with the printer.json of the last start from the file, and the line
+/// says that these two were compared (after an edit of the file they differ, rightly).
 pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     if !super::adopted(&m.dir) {
         anyhow::bail!("this printer follows its printer.cfg already (Legacy): there is nothing to take back");
@@ -334,9 +335,9 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
                        crate::hw::FILE, if had_before { format!(", and its earlier format 1 file is {} again", crate::hw::FILE) } else { String::new() }, m.id));
     let after = std::fs::read(m.dir.join("printer.json")).ok();
     match (&before, &after) {
-        (Some(b), Some(a)) if a == b => lines.push(format!("printer.json is byte for byte what the hardware file gave ({} bytes)", a.len())),
+        (Some(b), Some(a)) if a == b => lines.push(format!("compared: the printer.json of the printer's last start from its hardware file, with the one its printer.cfg gives now - byte for byte the same ({} bytes)", a.len())),
         (Some(b), Some(a)) => {
-            lines.push("printer.json is NOT what the hardware file gave (the file had been changed from what printer.cfg says, or settings changed since the last start). What differs:".into());
+            lines.push("compared: the printer.json of the printer's last start from its hardware file, with the one its printer.cfg gives now. They differ - as they do when the hardware file was edited away from what printer.cfg says, or a setting changed since that start. From its next start the printer is what printer.cfg says:".into());
             let (b, a): (Value, Value) = (serde_json::from_slice(b).unwrap_or_default(), serde_json::from_slice(a).unwrap_or_default());
             lines.extend(differences(&b, &a).iter().map(|l| format!("  {}", l.replace("the hardware file gives", "printer.cfg gives").replace("the printer has", "the hardware file gave"))));
         }

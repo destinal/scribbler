@@ -290,7 +290,41 @@ impl Machine {
 }
 
 const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "notes", "note", "draft", "ack"];
-const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "shared", "model", "kit", "enabled"];
+const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled"];
+
+/// A part's plain name, for a report or a window: the file's own `"label"` where it gives one, else made from what
+/// the part is and does ("X motor", "Hot end heater", "Bed thermistor", "X end switch"), else its id in words.
+pub fn plain_name(id: &str, rule: &str, raw: &Value) -> String {
+    if let Some(label) = raw["label"].as_str().filter(|l| !l.trim().is_empty()) {
+        return label.to_string();
+    }
+    let words = |s: &str| {
+        let s = s.replace('_', " ");
+        let mut c = s.chars();
+        c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
+    };
+    let of = |what: &str| match what {
+        "hotend" => "Hot end".to_string(),
+        "bed_heater" | "heater_bed" | "bed" => "Bed".to_string(),
+        other => words(other),
+    };
+    match rule {
+        "motor" => match raw["drives"].as_str() {
+            Some("e") => "Extruder motor".to_string(),
+            Some(j) => format!("{} motor", j.to_uppercase()),
+            None => words(id),
+        },
+        "endstop" => raw["at"]["joint"].as_str().map(|j| format!("{} end switch", j.to_uppercase())).unwrap_or_else(|| words(id)),
+        "hotend" => "Hot end heater".to_string(),
+        "bed" => "Bed heater".to_string(),
+        "thermistor" => match (raw["senses"].as_str(), raw["mount"]["body"].as_str()) {
+            (Some(h), _) => format!("{} thermistor", of(h)),
+            (None, Some("chamber")) => "Chamber thermistor".to_string(),
+            _ => words(id),
+        },
+        _ => words(id),
+    }
+}
 
 pub(crate) fn is_id(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
@@ -1282,7 +1316,7 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
             // (what the window's Hardware page shows of a part: its plain name and kind, Klipper's name, its values with what they may be)
             let about = |id: &str, is: &str, raw: &Value| {
                 let ty = defs.get("devices", is).cloned().unwrap_or(Value::Null);
-                json!({"name": ty["name"], "kind": ty["kind"], "cfg": raw["cfg"].as_str().unwrap_or(id), "line": doc.line(&format!("parts.{id}")),
+                json!({"name": ty["name"], "kind": ty["kind"], "label": plain_name(id, ty["netlist"]["rule"].as_str().unwrap_or(""), raw), "cfg": raw["cfg"].as_str().unwrap_or(id), "line": doc.line(&format!("parts.{id}")),
                        "drives": raw["drives"], "senses": raw["senses"], "set": raw["set"], "note": raw["note"], "params": ty["netlist"]["params"]})
             };
             let with = |mut entry: Value, more: Value| {
@@ -1291,9 +1325,17 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
                 }
                 entry
             };
-            s["parts"] = c.machine.parts.iter().map(|p| with(json!({"id": p.id, "is": p.is, "on": p.raw["on"], "enabled": true,
-                "pins": p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>(),
-                "driver": p.driver.as_ref().map(|d| json!({"id": d.id, "is": d.is, "interface": d.interface}))}), about(&p.id, &p.is, &p.raw))).collect();
+            s["parts"] = c.machine.parts.iter().map(|p| {
+                let mut e = with(json!({"id": p.id, "is": p.is, "on": p.raw["on"], "enabled": true,
+                    "pins": p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>(),
+                    "driver": p.driver.as_ref().map(|d| json!({"id": d.id, "is": d.is, "interface": d.interface}))}), about(&p.id, &p.is, &p.raw));
+                // (said only where there is one: the parameters today's simulated machine does not use, each with why)
+                let unused = bridge::not_used(&c.machine, p);
+                if !unused.is_empty() {
+                    e["not_used"] = Value::Object(unused.into_iter().map(|(k, why)| (k, json!(why))).collect());
+                }
+                e
+            }).collect();
             let ghosts = lint::ghosts(&doc, &defs);
             s["disabled"] = c.machine.disabled.iter().map(|(id, p)| with(json!({"id": id, "is": p["is"], "on": p["on"], "enabled": false,
                 "pins": ghosts.iter().find(|g| &g.id == id).map(|g| g.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>())}),
