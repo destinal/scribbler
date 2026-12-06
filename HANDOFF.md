@@ -13918,3 +13918,18 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
   stock printer.cfg and our template say -24,-20.
 - **Not done**: the CFS + AFC recipe (e3v3se-simpleaf-cfs-afc) waits for the boxfeed work and AFC's
   ram mode.
+
+## User mode's jump cache entries are tagged with the ASID (2026-12-06, job cpuspeed, fix T)
+
+- accel/tcg (cpu-exec.c, cputlb.c, tb-jmp-cache.h, tb-maint.c, translate-all.c), include (tb-cpu-state.h, cputlb.h,
+  hw/core/cpu.h), target/arm (cpu.h, helper.c, internals.h, ptw.c, tcg/hflags.c, tcg/tlb-insns.c, tcg/translate.c);
+  patch sections; build.sh step, marker tb_jmp_tag_map. On the T113's Cortex-A7 (32-bit only, short descriptors)
+  non-secure user mode's jump cache entries carry the ASID, so a change of process no longer empties them.
+  TLBIMVA(IS) removes a page's entries under its ASID; TLBIMVAA, global or large user pages: the whole cache.
+  Each processor does that in the same queued work as its TLB page flush (no block runs between the two).
+  SCRIBBLER_JMP_TAG=0: no tags. SCRIBBLER_JC_VERIFY=1: every jump cache hit checked against the block table
+  ("JC STALE" on stderr), the strongest detector of a stale entry; in-line look-ups off while it is set.
+- Not exercised on QEMU's virt machine with Debian's multi-platform kernel (it invalidates user pages with
+  TLBIMVAA and takes the full-flush path at context switches); test on a T113 printer. The stress guest does not
+  see a deliberately broken T; selfmod and SCRIBBLER_JC_VERIFY do (figures in the commit).
+- Boards with AArch64 processors (U1, SV08, RK3562, H616) and MIPS share the changed accel/tcg code but never tag.

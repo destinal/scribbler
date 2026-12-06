@@ -96,6 +96,12 @@ to_patch swlr_store_fast target/mips/tcg/ldst_helper.c \
 to_patch arm_vfpen_at_run target/arm/tcg/hflags.c \
     target/arm/internals.h target/arm/tcg/helper-defs.h target/arm/tcg/hflags.c target/arm/tcg/translate-vfp.c \
     target/arm/tcg/translate.c target/arm/tcg/translate.h target/arm/tcg/vfp_helper.c
+# ... before user mode's jump cache entries were tagged with the ASID (tb_jmp_tag_map)
+to_patch tb_jmp_tag_map include/hw/core/cpu.h \
+    accel/tcg/cpu-exec.c accel/tcg/cputlb.c accel/tcg/tb-jmp-cache.h accel/tcg/tb-maint.c \
+    accel/tcg/translate-all.c include/accel/tcg/tb-cpu-state.h include/exec/cputlb.h include/hw/core/cpu.h \
+    target/arm/cpu.h target/arm/helper.c target/arm/internals.h target/arm/ptw.c target/arm/tcg/hflags.c \
+    target/arm/tcg/tlb-insns.c target/arm/tcg/translate.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
