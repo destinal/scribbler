@@ -2079,6 +2079,353 @@ static unsigned c5_heater_current_reading(double amps)
     return volts_reading(0.02 + 0.1 * MAX(0, amps));
 }
 
+/*
+ * ---- resonances: what an accelerometer feels ----
+ * What the accelerometer is screwed to rings when the motors move it.  Each way it rings is a
+ * mode: a mass on a spring with its frequency and damping (ratio of critical), driven by the
+ * printer's motion and felt by the sensor:
+ *   drive[3]   how the printer's X, Y, Z drive it
+ *   sense[3]   how it shows on the sensor, along the printer's X, Y, Z (the chip's own axes
+ *              follow from its map)
+ *   base       "steps" (the default): the mass hangs on the belts and follows the position the
+ *              motors' steps give it, D.u: x'' + 2 z w x' + w^2 x = w^2 (D.u); the sensor
+ *              feels x'' (all of the motion: at low frequencies the head's own acceleration).
+ *              "head": a part on the head that rings relative to it, driven by the
+ *              acceleration the "steps" modes give at the sensor, A:
+ *              q'' + 2 z w q' + w^2 q = -(D.A); the sensor feels q'' on top - nothing at low
+ *              frequencies, so a coupling between axes through it rings without the
+ *              steady cross-talk a "steps" mode's sense would add
+ *   grid       how its frequency, damping and gain change with where the head is: multipliers
+ *              at grid points over the printer's X and Y, bilinear between, held beyond
+ * With no profile given: one "steps" mode on each axis the sensor rides on, at the "hz" of the
+ * description (else RES_DEFAULT_HZ) and RES_DEFAULT_DAMPING - the model as it was before
+ * 2026-12-06 (then integrated by Euler's method at the sample rate; now exactly).
+ *
+ * Exact integration: over a stretch in which the input is linear in time, a damped oscillator's
+ * state goes as its state-transition matrix says (the homogeneous solution about the particular
+ * one of the ramp), whatever the stretch's length or the mode's frequency.  The stepped
+ * position is constant between two steps: each step is a stretch's end (res_segment(),
+ * res_jump()); a measurement is the mean acceleration over its interval, the change of each
+ * mode's velocity over the interval's length (the chip's own low-pass at about half its rate,
+ * as a box: res_mean()).  Energy above the sample rate is so integrated, not sampled.
+ */
+#define RES_MODES           8
+#define RES_GRID            8
+#define RES_DAMPING_MAX     0.95
+static const double RES_DEFAULT_HZ[2] = { 52, 43 };     /* X, Y: unless the description says ("hz") */
+#define RES_DEFAULT_DAMPING 0.07
+
+typedef struct ResMode {
+    double hz, damping;
+    double drive[3], sense[3];
+    bool head;                      /* base "head" */
+    int nx, ny;                     /* the grid's points in X and in Y (0: none in that direction) */
+    double gx[RES_GRID], gy[RES_GRID];
+    double ghz[RES_GRID][RES_GRID], gdamp[RES_GRID][RES_GRID], ggain[RES_GRID][RES_GRID];  /* [y][x] */
+} ResMode;
+
+typedef struct ResProfile {
+    int n;
+    ResMode m[RES_MODES];
+} ResProfile;
+
+/* a mode's figures where the head is: angular frequency, damping, gain */
+typedef struct ResCoef {
+    double w, z, gain;
+} ResCoef;
+
+typedef struct ResState {
+    double x[RES_MODES], v[RES_MODES];      /* each mode's place (mm) and speed (mm/s) */
+    double u[3];                    /* the stepped position just now, mm */
+    double acc[3];                  /* what the "steps" modes give at the sensor just now, mm/s^2 */
+} ResState;
+
+/* the default: one mode on each axis it rides on, as before */
+static void res_default(ResProfile *p, const double hz[2], const bool feels[2])
+{
+    int i;
+
+    memset(p, 0, sizeof(*p));
+    for (i = 0; i < 2; i++) {
+        ResMode *m = &p->m[p->n];
+
+        if (!feels[i]) {
+            continue;
+        }
+        m->hz = hz && hz[i] > 0 ? hz[i] : RES_DEFAULT_HZ[i];
+        m->damping = RES_DEFAULT_DAMPING;
+        m->drive[i] = m->sense[i] = 1;
+        p->n++;
+    }
+}
+
+/* where `at` falls among n ascending points: the one below and the share of the way to the next (held beyond the ends) */
+static int res_grid_place(const double *g, int n, double at, double *f)
+{
+    int i;
+
+    *f = 0;
+    if (n <= 1 || at <= g[0]) {
+        return 0;
+    }
+    if (at >= g[n - 1]) {
+        return n - 1;
+    }
+    for (i = 0; i < n - 2 && at >= g[i + 1]; i++) {
+    }
+    *f = g[i + 1] > g[i] ? (at - g[i]) / (g[i + 1] - g[i]) : 0;
+    return i;
+}
+
+static double res_grid_value(const ResMode *m, const double t[RES_GRID][RES_GRID], int ix, double fx, int iy, double fy)
+{
+    int nx = MAX(m->nx, 1), ny = MAX(m->ny, 1), ix1 = MIN(ix + 1, nx - 1), iy1 = MIN(iy + 1, ny - 1);
+
+    return (1 - fy) * ((1 - fx) * t[iy][ix] + fx * t[iy][ix1]) + fy * ((1 - fx) * t[iy1][ix] + fx * t[iy1][ix1]);
+}
+
+static void res_coef(const ResMode *m, double x, double y, ResCoef *c)
+{
+    double hz = m->hz, z = m->damping, gain = 1;
+
+    if (m->nx > 0 || m->ny > 0) {
+        double fx, fy;
+        int ix = res_grid_place(m->gx, m->nx, x, &fx), iy = res_grid_place(m->gy, m->ny, y, &fy);
+
+        hz *= res_grid_value(m, m->ghz, ix, fx, iy, fy);
+        z *= res_grid_value(m, m->gdamp, ix, fx, iy, fy);
+        gain = res_grid_value(m, m->ggain, ix, fx, iy, fy);
+    }
+    c->w = 2 * M_PI * MAX(hz, 0.1);
+    c->z = MAX(0, MIN(RES_DAMPING_MAX, z));
+    c->gain = gain;
+}
+
+/*
+ * x'' + 2 z w x' + w^2 x = w^2 in(t) over h seconds, in(t) going linearly from in0 to in1: the
+ * exact state at the end.  (About the ramp's particular solution in(t) - 2 z g / w, g its
+ * slope, the rest is the free oscillation e(t) = Phi(t) e(0).)
+ */
+static void res_osc(double w, double z, double h, double in0, double in1, double *x, double *v)
+{
+    double g = (in1 - in0) / h, e = *x - (in0 - 2 * z * g / w), ed = *v - g;
+    double a = z * w, wd = w * sqrt(1 - z * z), k = exp(-a * h), c = cos(wd * h), s = sin(wd * h) / wd;
+
+    *x = in1 - 2 * z * g / w + k * ((c + a * s) * e + s * ed);
+    *v = g + k * (-w * w * s * e + (c - a * s) * ed);
+}
+
+static double res_dot(const double *a, const double *b)
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/* a mode's own acceleration (mm/s^2) with its input in position units */
+static double res_mode_acc(const ResCoef *c, double in, double x, double v)
+{
+    return c->w * c->w * (in - x) - 2 * c->z * c->w * v;
+}
+
+/* the "steps" modes' acceleration at the sensor, with the stepped position u */
+static void res_steps_acc(const ResProfile *p, const ResCoef *c, const ResState *s, const double *u, double *acc)
+{
+    int k, j;
+
+    acc[0] = acc[1] = acc[2] = 0;
+    for (k = 0; k < p->n; k++) {
+        const ResMode *m = &p->m[k];
+        double a;
+
+        if (m->head) {
+            continue;
+        }
+        a = res_mode_acc(&c[k], res_dot(m->drive, u), s->x[k], s->v[k]) * c[k].gain;
+        for (j = 0; j < 3; j++) {
+            acc[j] += m->sense[j] * a;
+        }
+    }
+}
+
+/* measuring starts: everything at rest where the head stands */
+static void res_start(const ResProfile *p, ResState *s, const double *u)
+{
+    int k;
+
+    memset(s, 0, sizeof(*s));
+    for (k = 0; k < p->n; k++) {
+        s->x[k] = p->m[k].head ? 0 : res_dot(p->m[k].drive, u);
+    }
+    memcpy(s->u, u, sizeof(s->u));
+}
+
+/* h seconds on, the stepped position going linearly from where it is to u_end (unchanged: no step) */
+static void res_segment(const ResProfile *p, const ResCoef *c, ResState *s, double h, const double *u_end)
+{
+    double acc_end[3];
+    int k;
+
+    if (h <= 0) {
+        return;
+    }
+    for (k = 0; k < p->n; k++) {
+        const ResMode *m = &p->m[k];
+
+        if (!m->head) {
+            res_osc(c[k].w, c[k].z, h, res_dot(m->drive, s->u), res_dot(m->drive, u_end), &s->x[k], &s->v[k]);
+        }
+    }
+    res_steps_acc(p, c, s, u_end, acc_end);
+    for (k = 0; k < p->n; k++) {
+        const ResMode *m = &p->m[k];
+        double w2 = c[k].w * c[k].w;
+
+        if (m->head) {
+            res_osc(c[k].w, c[k].z, h, -res_dot(m->drive, s->acc) / w2, -res_dot(m->drive, acc_end) / w2, &s->x[k], &s->v[k]);
+        }
+    }
+    memcpy(s->u, u_end, sizeof(s->u));
+    memcpy(s->acc, acc_end, sizeof(s->acc));
+}
+
+/* a step: the position is u_new from now on */
+static void res_jump(const ResProfile *p, const ResCoef *c, ResState *s, const double *u_new)
+{
+    memcpy(s->u, u_new, sizeof(s->u));
+    res_steps_acc(p, c, s, s->u, s->acc);
+}
+
+/* the mean acceleration at the sensor over the last t seconds, the modes' speeds at its start being v0 */
+static void res_mean(const ResProfile *p, const ResCoef *c, const ResState *s, const double *v0, double t, double *out)
+{
+    int k, j;
+
+    out[0] = out[1] = out[2] = 0;
+    for (k = 0; k < p->n; k++) {
+        const ResMode *m = &p->m[k];
+        double a;
+
+        if (t > 0) {
+            a = (s->v[k] - v0[k]) / t;
+        } else if (m->head) {
+            a = res_mode_acc(&c[k], -res_dot(m->drive, s->acc) / (c[k].w * c[k].w), s->x[k], s->v[k]);
+        } else {
+            a = res_mode_acc(&c[k], res_dot(m->drive, s->u), s->x[k], s->v[k]);
+        }
+        for (j = 0; j < 3; j++) {
+            out[j] += m->sense[j] * a * c[k].gain;
+        }
+    }
+}
+
+/*
+ * ---- the sensors' own noise: figures from their datasheets ----
+ * Each measurement gets a normally distributed error of the chip's noise at its rate, range
+ * and mode, and each axis a fixed offset (its zero-g level, drawn once for the chip), from a
+ * generator seeded by the description ("noise_seed"): a run repeats.  The description's
+ * "accel_ideal" (a setting, off unless chosen; less faithful) leaves both out.
+ *   ADXL345 (Analog Devices, rev. E): 0.75 LSB rms on X and Y, 1.1 on Z, of 3.9 mg, at 100
+ *     measurements a second; above that "the noise increases by about the square root of 2
+ *     for each doubling of the rate" (at 3200: 4.2 and 6.2 LSB).  Zero-g offset within
+ *     +-150 mg (X, Y) and +-250 mg (Z): taken as three standard deviations.
+ *   LIS2DW12 (ST AN5038 tables 8, 9): high-performance mode, noise density 110/110/130/170
+ *     ug/sqrt(Hz) at +-2/4/8/16 g, 90/100/120/160 with LOW_NOISE, over the filter's band
+ *     (ODR/2, or ODR/4, /10, /20 by BW_FILT); low-power modes 1-4: their RMS figures.
+ *     Zero-g offset: 20 mg.
+ *   LSM6DSO (ST DS12140 table 2): high-performance mode, 70/75/80/110 ug/sqrt(Hz) at
+ *     +-2/4/8/16 g over ODR/2; zero-g offset 20 mg ("the standard deviation of the range of
+ *     zero-g levels of a group of sensors").
+ */
+#define G_MM_S2             9806.65
+enum { ACCEL_ADXL345, ACCEL_LIS2DW, ACCEL_LSM6DSO };
+
+/* the standard deviation of one measurement's noise, mm/s^2.  fs_g: the range in g; lp: an LIS2DW's low-power mode
+   (1-4; 0 high-performance); low_noise: its LOW_NOISE bit; band_div: its filter's band, ODR over this (2, 4, 10, 20) */
+static double accel_noise_sigma(int chip, int axis, double odr, int fs_g, int lp, bool low_noise, int band_div)
+{
+    int f = fs_g <= 2 ? 0 : fs_g <= 4 ? 1 : fs_g <= 8 ? 2 : 3;
+
+    if (chip == ACCEL_ADXL345) {
+        return (axis == 2 ? 1.1 : 0.75) * 0.0039 * G_MM_S2 * sqrt(MAX(odr, 100) / 100);
+    }
+    if (chip == ACCEL_LIS2DW) {
+        static const double hp[2][4] = { { 110, 110, 130, 170 }, { 90, 100, 120, 160 } };
+        static const double lpm[4][2][4] = {
+            { { 5.5, 6.5, 6.8, 7.7 }, { 4.5, 5.4, 5.8, 7.0 } },
+            { { 3.0, 3.2, 3.3, 3.7 }, { 2.4, 2.7, 2.8, 3.3 } },
+            { { 2.1, 2.3, 2.4, 2.7 }, { 1.8, 1.9, 2.1, 2.4 } },
+            { { 1.6, 1.7, 1.7, 2.0 }, { 1.3, 1.4, 1.5, 1.8 } },
+        };
+
+        if (lp >= 1 && lp <= 4) {
+            return lpm[lp - 1][low_noise][f] * 1e-3 * G_MM_S2;
+        }
+        return hp[low_noise][f] * 1e-6 * G_MM_S2 * sqrt(odr / MAX(band_div, 2));
+    }
+    return (const double[]){ 70, 75, 80, 110 }[f] * 1e-6 * G_MM_S2 * sqrt(odr / 2);
+}
+
+/* the standard deviation of a chip's zero-g offset on one of its axes, mm/s^2 */
+static double accel_offset_sigma(int chip, int axis)
+{
+    return (chip == ACCEL_ADXL345 ? (axis == 2 ? 250 : 150) / 3.0 : 20) * 1e-3 * G_MM_S2;
+}
+
+/* a seeded generator (splitmix64) and normally distributed numbers from it (Box and Muller) */
+static uint64_t res_rand(uint64_t *st)
+{
+    uint64_t z = (*st += 0x9e3779b97f4a7c15ULL);
+
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebULL;
+    return z ^ (z >> 31);
+}
+
+static double res_gauss(uint64_t *st)
+{
+    double u1 = ((res_rand(st) >> 11) + 0.5) / 9007199254740992.0, u2 = (res_rand(st) >> 11) / 9007199254740992.0;
+
+    return sqrt(-2 * log(u1)) * cos(2 * M_PI * u2);
+}
+
+/*
+ * ---- where X and Y were, step by step, for an accelerometer on another chip ----
+ * As Z's history (ZHistory) but every step: the emulator of the chip that steps an axis
+ * writes each of its steps (and every millisecond its count, to say it is there) with its time
+ * in the shared clock; an accelerometer's emulator takes them in order at its own time, less
+ * what the stepping chip's emulator may be behind (accel_sample()).  One history per axis
+ * (pos[AXIS_X], pos[AXIS_Y]: the motors' counts), one writer each.
+ */
+#define XYH_N           4096
+
+typedef struct XYHistory {
+    uint32_t n;                     /* entries written so far: the newest is e[(n - 1) % XYH_N] */
+    struct {
+        int64_t t, pos;
+    } e[XYH_N];
+} XYHistory;
+
+static void xyh_add(XYHistory *h, int64_t t, int64_t pos)
+{
+    uint32_t n = __atomic_load_n(&h->n, __ATOMIC_RELAXED);
+
+    __atomic_store_n(&h->e[n % XYH_N].t, t, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->e[n % XYH_N].pos, pos, __ATOMIC_RELAXED);
+    __atomic_store_n(&h->n, n + 1, __ATOMIC_RELEASE);
+}
+
+/* the k-th entry ever written; false: not written yet, or written over since */
+static bool xyh_get(const XYHistory *h, uint32_t k, int64_t *t, int64_t *pos)
+{
+    uint32_t n = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE);
+
+    if ((int32_t)(n - k) <= 0 || n - k > XYH_N - 16) {
+        return false;
+    }
+    *t = __atomic_load_n(&h->e[k % XYH_N].t, __ATOMIC_RELAXED);
+    *pos = __atomic_load_n(&h->e[k % XYH_N].pos, __ATOMIC_RELAXED);
+    return __atomic_load_n(&h->n, __ATOMIC_ACQUIRE) - k <= XYH_N - 16;
+}
+
 #ifdef PRINTER_BOARDS_TEST
 
 static int checks, failed;
@@ -2513,6 +2860,462 @@ static void tone_test_run(ToneWatch *w, const int64_t (*edge)[2], int n, int64_t
 
             tick = at && (!tick || at < tick) ? at : tick;
         }
+    }
+}
+
+/*
+ * ---- the resonance model's checks (ResProfile, res_segment(), the sensors' noise) ----
+ */
+
+/* the model run over n measurements at fs a second, the head along X and Y at pos(t) (mm), read sub times a
+   measurement and linear in between; out: each measurement (the mean acceleration over its interval) */
+typedef void (*ResPath)(double t, double *u, const void *arg);
+
+static void res_run(const ResProfile *p, double fs, int n, int sub, ResPath path, const void *arg, double (*out)[3])
+{
+    ResState s;
+    ResCoef c[RES_MODES];
+    double u[3] = { 0, 0, 0 }, v0[RES_MODES];
+    int k, j, m;
+
+    path(0, u, arg);
+    res_start(p, &s, u);
+    for (k = 0; k < n; k++) {
+        for (m = 0; m < p->n; m++) {
+            res_coef(&p->m[m], s.u[0], s.u[1], &c[m]);
+        }
+        memcpy(v0, s.v, sizeof(v0));
+        for (j = 1; j <= sub; j++) {
+            path((k + (double)j / sub) / fs, u, arg);
+            res_segment(p, c, &s, 1 / (fs * sub), u);
+        }
+        res_mean(p, c, &s, v0, 1 / fs, out[k]);
+    }
+}
+
+typedef struct ResSine {
+    double hz, amp, axis_mix[2];
+} ResSine;
+
+static void res_sine_path(double t, double *u, const void *arg)
+{
+    const ResSine *w = arg;
+    double x = w->amp * sin(2 * M_PI * w->hz * t);
+
+    u[0] = x * w->axis_mix[0];
+    u[1] = x * w->axis_mix[1];
+    u[2] = 0;
+}
+
+/* the amplitude of a measured sine over its second half: the largest of |value| */
+static double res_amp(double (*out)[3], int n, int axis)
+{
+    double a = 0;
+    int k;
+
+    for (k = n / 2; k < n; k++) {
+        a = MAX(a, fabs(out[k][axis]));
+    }
+    return a;
+}
+
+/* the model as it was until 2026-12-06: one mass on a spring, Euler's method at the sample rate, read as it stands */
+static double res_old_amp(double hz, double z, double fs, double f, double amp, int n)
+{
+    double w = 2 * M_PI * hz, x = 0, v = 0, best = 0;
+    int k;
+
+    for (k = 1; k <= n; k++) {
+        double c = amp * sin(2 * M_PI * f * k / fs), acc = w * w * (c - x) - 2 * z * w * v;
+
+        v += acc / fs;
+        x += v / fs;
+        if (k > n / 2) {
+            best = MAX(best, fabs(acc));
+        }
+    }
+    return best;
+}
+
+/* a reference: x'' = w^2 (in(t) - x) - 2 z w x' by small steps of RK4 */
+static void res_rk4(double w, double z, double (*in)(double, const void *), const void *arg, double t0, double t1, int steps,
+                    double *x, double *v)
+{
+    double h = (t1 - t0) / steps;
+    int i;
+
+#define RES_F(t, X, V) (w * w * (in((t), arg) - (X)) - 2 * z * w * (V))
+    for (i = 0; i < steps; i++) {
+        double t = t0 + i * h;
+        double k1x = *v, k1v = RES_F(t, *x, *v);
+        double k2x = *v + h / 2 * k1v, k2v = RES_F(t + h / 2, *x + h / 2 * k1x, *v + h / 2 * k1v);
+        double k3x = *v + h / 2 * k2v, k3v = RES_F(t + h / 2, *x + h / 2 * k2x, *v + h / 2 * k2v);
+        double k4x = *v + h * k3v, k4v = RES_F(t + h, *x + h * k3x, *v + h * k3v);
+
+        *x += h / 6 * (k1x + 2 * k2x + 2 * k3x + k4x);
+        *v += h / 6 * (k1v + 2 * k2v + 2 * k3v + k4v);
+    }
+#undef RES_F
+}
+
+static double res_ramp_in(double t, const void *arg)
+{
+    return *(const double *)arg * t;
+}
+
+static ResMode res_mode(double hz, double z, const double *drive, const double *sense, bool head)
+{
+    ResMode m;
+
+    memset(&m, 0, sizeof(m));
+    m.hz = hz;
+    m.damping = z;
+    memcpy(m.drive, drive, sizeof(m.drive));
+    memcpy(m.sense, sense, sizeof(m.sense));
+    m.head = head;
+    return m;
+}
+
+static void test_resonance(void)
+{
+    static const double X[3] = { 1, 0, 0 }, Y[3] = { 0, 1, 0 }, NONE[3] = { 0, 0, 0 };
+    static double out[16000][3], out2[16000][3], out3[16000][3];
+    const double fs = 3200;
+    const int n = 9600;
+    ResProfile p, q;
+
+    /* the default: as before */
+    {
+        static const double none[2] = { 0, 0 }, c5[2] = { 50, 40 };
+        static const bool both[2] = { true, true }, x_only[2] = { true, false }, y_only[2] = { false, true };
+
+        res_default(&p, none, both);
+        CHECK(p.n == 2 && p.m[0].hz == 52 && p.m[1].hz == 43 && p.m[0].damping == 0.07 && p.m[1].damping == 0.07 &&
+              p.m[0].drive[0] == 1 && p.m[0].sense[0] == 1 && p.m[0].drive[1] == 0 && p.m[1].drive[1] == 1 && p.m[1].sense[1] == 1 &&
+              !p.m[0].head && !p.m[0].nx, "resonance: the default is a mode on X at 52 Hz and on Y at 43 Hz, damping 0.07 (as before)");
+        res_default(&p, c5, x_only);
+        res_default(&q, NULL, y_only);
+        CHECK(p.n == 1 && p.m[0].hz == 50 && p.m[0].sense[0] == 1 && q.n == 1 && q.m[0].hz == 43 && q.m[0].sense[1] == 1,
+              "resonance: the description's \"hz\" are taken, and only the axes it rides on");
+    }
+
+    /* one mode as before: today's amplitudes within 2 %, the same peak */
+    {
+        static const double fr[6] = { 10, 30, 45, 52, 70, 120 };
+        static const bool both[2] = { true, true };
+        double worst = 0, peak_new = 0, peak_old = 0, best_new = 0, best_old = 0, f;
+        int i;
+
+        res_default(&p, NULL, both);
+        for (i = 0; i < 6; i++) {
+            ResSine w = { fr[i], 0.05, { 1, 0 } };
+            double a_new, a_old;
+
+            res_run(&p, fs, n, 1, res_sine_path, &w, out);
+            a_new = res_amp(out, n, 0);
+            a_old = res_old_amp(52, 0.07, fs, fr[i], 0.05, n);
+            worst = MAX(worst, fabs(a_new / a_old - 1));
+        }
+        for (f = 40; f <= 64; f += 0.25) {
+            ResSine w = { f, 0.05, { 1, 0 } };
+            double a_new, a_old;
+
+            res_run(&p, fs, 6400, 1, res_sine_path, &w, out);
+            a_new = res_amp(out, 6400, 0) / (0.05 * pow(2 * M_PI * f, 2));
+            a_old = res_old_amp(52, 0.07, fs, f, 0.05, 6400) / (0.05 * pow(2 * M_PI * f, 2));
+            if (a_new > best_new) {
+                best_new = a_new;
+                peak_new = f;
+            }
+            if (a_old > best_old) {
+                best_old = a_old;
+                peak_old = f;
+            }
+        }
+        /* (Euler's method put the peak some 0.25 Hz high: 2 % apart on its flanks, at 45 and 70 Hz) */
+        CHECK(worst < 0.025 && fabs(peak_new - peak_old) <= 0.5 && fabs(best_new / best_old - 1) < 0.02,
+              "resonance: one mode as before - amplitudes 10..120 Hz within %.2f %% of the Euler model's, peak %.2f Hz (was %.2f), "
+              "gain there %.2f (was %.2f)", worst * 100, peak_new, peak_old, best_new, best_old);
+    }
+
+    /* exact: a step and an impulse against the formulas, at any length of stretch, and a stiff mode */
+    {
+        double w = 2 * M_PI * 52, z = 0.07, a = z * w, wd = w * sqrt(1 - z * z), t = 0, err_step = 0, err_imp = 0, err_stiff = 0;
+        double x = 0, v = 0, xi = 0, vi = 1, xs = 0, vs = 1, ws = 2 * M_PI * 3000, zs = 0.02, as = zs * ws, wds = ws * sqrt(1 - zs * zs);
+        double big = 0;
+        int i;
+
+        for (i = 0; i < 4000; i++) {
+            double h = i % 3 == 0 ? 37e-6 : i % 3 == 1 ? 1 / 3200.0 : 1 / 1600.0;
+
+            res_osc(w, z, h, 1, 1, &x, &v);
+            res_osc(w, z, h, 0, 0, &xi, &vi);
+            res_osc(ws, zs, h, 0, 0, &xs, &vs);
+            t += h;
+            err_step = MAX(err_step, fabs(x - (1 - exp(-a * t) * (cos(wd * t) + a / wd * sin(wd * t)))));
+            err_step = MAX(err_step, fabs(v - w * w / wd * exp(-a * t) * sin(wd * t)) / w);
+            err_imp = MAX(err_imp, fabs(xi - exp(-a * t) * sin(wd * t) / wd) * w);
+            err_stiff = MAX(err_stiff, fabs(xs - exp(-as * t) * sin(wds * t) / wds) * ws);
+            big = MAX(big, fabs(xs) * ws);
+        }
+        CHECK(err_step < 1e-9 && err_imp < 1e-9 && err_stiff < 1e-9 && big <= 1,
+              "resonance: exact - the step and impulse responses of a 52 Hz mode as the formulas (errors %.1e, %.1e), "
+              "and of a 3 kHz mode measured at 1.6 kHz (%.1e)", err_step, err_imp, err_stiff);
+    }
+
+    /* a ramp of the input (between two readings): as small steps of RK4 */
+    {
+        double w = 2 * M_PI * 120, z = 0.05, slope = 25, x = 0, v = 0, rx = 0, rv = 0, err = 0, t = 0;
+        int i;
+
+        for (i = 0; i < 200; i++) {
+            double h = 1 / 3200.0;
+
+            res_osc(w, z, h, slope * t, slope * (t + h), &x, &v);
+            res_rk4(w, z, res_ramp_in, &slope, t, t + h, 64, &rx, &rv);
+            t += h;
+            err = MAX(err, MAX(fabs(x - rx), fabs(v - rv) / w));
+        }
+        CHECK(err < 1e-9, "resonance: a linear input over a stretch is exact (against RK4: %.1e)", err);
+    }
+
+    /* two modes add up */
+    {
+        ResSine w = { 61, 0.03, { 1, 0.4 } };
+        double err = 0;
+        int k, j;
+
+        memset(&p, 0, sizeof(p));
+        p.m[p.n++] = res_mode(48, 0.06, X, X, false);
+        p.m[p.n++] = res_mode(120, 0.04, (const double[]){ 1, 0.5, 0 }, (const double[]){ 0.3, 0.2, 0 }, false);
+        res_run(&p, fs, n, 4, res_sine_path, &w, out);
+        q = p;
+        q.n = 1;
+        res_run(&q, fs, n, 4, res_sine_path, &w, out2);
+        q.m[0] = p.m[1];
+        res_run(&q, fs, n, 4, res_sine_path, &w, out3);
+        for (k = 0; k < n; k++) {
+            for (j = 0; j < 3; j++) {
+                err = MAX(err, fabs(out[k][j] - out2[k][j] - out3[k][j]));
+            }
+        }
+        CHECK(err < 1e-6 * res_amp(out, n, 0), "resonance: two modes superpose (%.1e mm/s^2 apart)", err);
+    }
+
+    /* coupling: X's motion on the sensor's Y as the mode says; Y's motion not */
+    {
+        ResSine wx = { 48, 0.05, { 1, 0 } }, wy = { 48, 0.05, { 0, 1 } };
+        double ax, ay, ay_from_y;
+
+        memset(&p, 0, sizeof(p));
+        p.m[p.n++] = res_mode(48, 0.07, X, (const double[]){ 1, 0.5, 0 }, false);
+        res_run(&p, fs, n, 1, res_sine_path, &wx, out);
+        ax = res_amp(out, n, 0);
+        ay = res_amp(out, n, 1);
+        res_run(&p, fs, n, 1, res_sine_path, &wy, out);
+        ay_from_y = res_amp(out, n, 1) + res_amp(out, n, 0);
+        CHECK(fabs(ay / ax - 0.5) < 1e-9 && ay_from_y == 0, "resonance: coupling - X's motion shows on the sensor's Y at %.3f of X, "
+              "Y's motion not at all", ay / ax);
+    }
+
+    /* a mode on the head: rings at its frequency on the axis it shows on, nothing there at low frequencies */
+    {
+        double low, ring, carrier_low;
+        ResSine w = { 5, 2, { 1, 0 } };
+
+        memset(&p, 0, sizeof(p));
+        p.m[p.n++] = res_mode(52, 0.07, X, X, false);
+        p.m[p.n++] = res_mode(120, 0.05, X, (const double[]){ 0, 0.3, 0 }, true);
+        res_run(&p, fs, 16000, 4, res_sine_path, &w, out);
+        low = res_amp(out, 16000, 1);
+        carrier_low = res_amp(out, 16000, 0);
+        w.hz = 120;
+        w.amp = 0.002;
+        res_run(&p, fs, n, 4, res_sine_path, &w, out);
+        ring = res_amp(out, n, 1) / res_amp(out, n, 0);
+        CHECK(low / carrier_low < 0.002 && ring > 2, "resonance: a mode on the head - on Y %.4f of X at 5 Hz, %.2f of X at its 120 Hz",
+              low / carrier_low, ring);
+    }
+
+    /* ... against RK4 of the two oscillators together: the head's acceleration taken linear over each stretch */
+    {
+        ResState s;
+        ResCoef c[2];
+        double u[3] = { 0, 0, 0 }, x[2] = { 0, 0 }, v[2] = { 0, 0 }, err = 0, scale = 0, h = 1 / 3200.0;
+        double w0 = 2 * M_PI * 52, w1 = 2 * M_PI * 120, z0 = 0.07, z1 = 0.05;
+        int i, k;
+
+        memset(&p, 0, sizeof(p));
+        p.m[p.n++] = res_mode(52, 0.07, X, X, false);
+        p.m[p.n++] = res_mode(120, 0.05, X, (const double[]){ 0, 1, 0 }, true);
+        res_start(&p, &s, u);
+        res_coef(&p.m[0], 0, 0, &c[0]);
+        res_coef(&p.m[1], 0, 0, &c[1]);
+        u[0] = 1;
+        res_jump(&p, c, &s, u);
+        for (i = 0; i < 400; i++) {
+            res_segment(&p, c, &s, h, u);
+            for (k = 0; k < 256; k++) {     /* RK4 of the pair, the input a step of 1 mm at 0 */
+                double dh = h / 256, st[4] = { x[0], v[0], x[1], v[1] }, kk[4][4];
+                int r, q2;
+
+                for (r = 0; r < 4; r++) {
+                    double y[4], f = r == 0 ? 0 : r == 3 ? 1 : 0.5, acc0;
+
+                    for (q2 = 0; q2 < 4; q2++) {
+                        y[q2] = st[q2] + (r ? f * dh * kk[r - 1][q2] : 0);
+                    }
+                    acc0 = w0 * w0 * (1 - y[0]) - 2 * z0 * w0 * y[1];
+                    kk[r][0] = y[1];
+                    kk[r][1] = acc0;
+                    kk[r][2] = y[3];
+                    kk[r][3] = -acc0 - 2 * z1 * w1 * y[3] - w1 * w1 * y[2];
+                }
+                x[0] += dh / 6 * (kk[0][0] + 2 * kk[1][0] + 2 * kk[2][0] + kk[3][0]);
+                v[0] += dh / 6 * (kk[0][1] + 2 * kk[1][1] + 2 * kk[2][1] + kk[3][1]);
+                x[1] += dh / 6 * (kk[0][2] + 2 * kk[1][2] + 2 * kk[2][2] + kk[3][2]);
+                v[1] += dh / 6 * (kk[0][3] + 2 * kk[1][3] + 2 * kk[2][3] + kk[3][3]);
+            }
+            err = MAX(err, fabs(s.v[1] - v[1]));
+            scale = MAX(scale, fabs(v[1]));
+        }
+        CHECK(err < 0.01 * scale, "resonance: a mode on the head against RK4 of both together: %.2f %% of its largest speed", 100 * err / scale);
+    }
+
+    /* where the head is: a grid's multipliers at its points, bilinear between, held beyond */
+    {
+        ResMode m = res_mode(100, 0.1, X, X, false);
+        ResCoef c;
+        bool ok = true;
+
+        m.nx = m.ny = 2;
+        m.gx[0] = 0, m.gx[1] = 200, m.gy[0] = 0, m.gy[1] = 100;
+        m.ghz[0][0] = 1, m.ghz[0][1] = 1.2, m.ghz[1][0] = 0.8, m.ghz[1][1] = 1.4;
+        m.gdamp[0][0] = m.gdamp[0][1] = m.gdamp[1][0] = 1, m.gdamp[1][1] = 2;
+        m.ggain[0][0] = m.ggain[0][1] = m.ggain[1][0] = m.ggain[1][1] = 1;
+        res_coef(&m, 0, 0, &c);
+        ok &= fabs(c.w / (2 * M_PI) - 100) < 1e-9;
+        res_coef(&m, 200, 0, &c);
+        ok &= fabs(c.w / (2 * M_PI) - 120) < 1e-9;
+        res_coef(&m, 0, 100, &c);
+        ok &= fabs(c.w / (2 * M_PI) - 80) < 1e-9;
+        res_coef(&m, 100, 50, &c);
+        ok &= fabs(c.w / (2 * M_PI) - 110) < 1e-9 && fabs(c.z - 0.125) < 1e-12;
+        res_coef(&m, 50, 25, &c);
+        ok &= fabs(c.w / (2 * M_PI) - 100 * (0.5625 * 1 + 0.1875 * 1.2 + 0.1875 * 0.8 + 0.0625 * 1.4)) < 1e-9;
+        res_coef(&m, 500, -30, &c);
+        ok &= fabs(c.w / (2 * M_PI) - 120) < 1e-9;
+        m.ny = 0;                           /* along X only: the first row */
+        res_coef(&m, 100, 80, &c);
+        ok &= fabs(c.w / (2 * M_PI) - 110) < 1e-9;
+        CHECK(ok, "resonance: a mode's frequency and damping by where the head is - at the grid's points, bilinear between, held beyond");
+    }
+
+    /* the sensors' noise, as their datasheets say, and a generator that repeats */
+    {
+        uint64_t st = 42, st2 = 42;
+        double sum = 0, sq = 0, same = 1;
+        int i, nn = 400000;
+
+        for (i = 0; i < nn; i++) {
+            double g = res_gauss(&st);
+
+            sum += g;
+            sq += g * g;
+            same = same && g == res_gauss(&st2);
+        }
+        CHECK(fabs(sum / nn) < 0.01 && fabs(sqrt(sq / nn) - 1) < 0.01 && same,
+              "resonance: the noise's numbers - mean %.4f, standard deviation %.4f, the same again from the same seed", sum / nn, sqrt(sq / nn));
+        CHECK(fabs(accel_noise_sigma(ACCEL_ADXL345, 0, 3200, 16, 0, false, 2) / G_MM_S2 / 0.0039 - 0.75 * sqrt(32)) < 1e-9 &&
+              fabs(accel_noise_sigma(ACCEL_ADXL345, 2, 100, 16, 0, false, 2) / G_MM_S2 / 0.0039 - 1.1) < 1e-9 &&
+              fabs(accel_noise_sigma(ACCEL_LIS2DW, 0, 1600, 16, 0, true, 2) - 160e-6 * G_MM_S2 * sqrt(800)) < 1e-9 &&
+              fabs(accel_noise_sigma(ACCEL_LIS2DW, 0, 1600, 2, 0, false, 4) - 110e-6 * G_MM_S2 * sqrt(400)) < 1e-9 &&
+              fabs(accel_noise_sigma(ACCEL_LIS2DW, 0, 200, 2, 4, true, 2) - 1.3e-3 * G_MM_S2) < 1e-9 &&
+              fabs(accel_noise_sigma(ACCEL_LSM6DSO, 0, 3333, 16, 0, false, 2) - 110e-6 * G_MM_S2 * sqrt(1666.5)) < 1e-9 &&
+              fabs(accel_offset_sigma(ACCEL_ADXL345, 0) - 0.05 * G_MM_S2) < 1e-9 && fabs(accel_offset_sigma(ACCEL_LSM6DSO, 2) - 0.02 * G_MM_S2) < 1e-9,
+              "resonance: noise per datasheet - ADXL345 at 3200/s %.1f LSB (X), LIS2DW12 +-16 g low-noise at 1600/s %.1f mg, "
+              "LSM6DSO +-16 g at 3333/s %.1f mg", accel_noise_sigma(ACCEL_ADXL345, 0, 3200, 16, 0, false, 2) / G_MM_S2 / 0.0039,
+              accel_noise_sigma(ACCEL_LIS2DW, 0, 1600, 16, 0, true, 2) / G_MM_S2 * 1e3,
+              accel_noise_sigma(ACCEL_LSM6DSO, 0, 3333, 16, 0, false, 2) / G_MM_S2 * 1e3);
+    }
+
+    /* the step history: read back in order; what was written over is not given */
+    {
+        static XYHistory h;
+        int64_t t, pos;
+        bool ok = !xyh_get(&h, 0, &t, &pos);
+        uint32_t i;
+
+        for (i = 0; i < 10; i++) {
+            xyh_add(&h, 1000 * i, i);
+        }
+        ok &= xyh_get(&h, 3, &t, &pos) && t == 3000 && pos == 3 && !xyh_get(&h, 10, &t, &pos);
+        for (; i < XYH_N + 100; i++) {
+            xyh_add(&h, 1000 * i, i);
+        }
+        ok &= !xyh_get(&h, 3, &t, &pos) && xyh_get(&h, XYH_N + 50, &t, &pos) && pos == XYH_N + 50;
+        CHECK(ok, "resonance: the step history is read back in order, and an entry written over is not given");
+    }
+
+    /* steps one by one against the same motion read at each measurement: the same response, less the staircase's alias */
+    {
+        ResState s;
+        ResCoef c[RES_MODES];
+        double u[3] = { 0, 0, 0 }, v0[RES_MODES], spm = 80, t = 0, f = 40, amp = 0.5, dev = 0, top = 0, lo;
+        int k, m, cnt = 0;
+
+        res_default(&p, NULL, (const bool[]){ true, true });
+        res_start(&p, &s, u);
+        for (k = 0; k < n; k++) {
+            double t1 = (k + 1) / fs;
+            ResSine w = { f, amp, { 1, 0 } };
+
+            for (m = 0; m < p.n; m++) {
+                res_coef(&p.m[m], s.u[0], s.u[1], &c[m]);
+            }
+            memcpy(v0, s.v, sizeof(v0));
+            for (;;) {                      /* the next step: where the wanted place crosses the next half count */
+                double want, te = t1;
+                int dir;
+
+                res_sine_path(t1, u, &w);
+                want = u[0] * spm;
+                dir = want > cnt + 0.5 ? 1 : want < cnt - 0.5 ? -1 : 0;
+                if (!dir) {
+                    break;
+                }
+                for (m = 0, lo = t; m < 40; m++) {  /* (bisection for the crossing between t and t1) */
+                    double tm = (lo + te) / 2;
+
+                    res_sine_path(tm, u, &w);
+                    if ((u[0] * spm - cnt - 0.5 * dir) * dir > 0) {
+                        te = tm;
+                    } else {
+                        lo = tm;
+                    }
+                }
+                res_segment(&p, c, &s, te - t, (const double[]){ cnt / spm, 0, 0 });
+                cnt += dir;
+                res_jump(&p, c, &s, (const double[]){ cnt / spm, 0, 0 });
+                t = te;
+            }
+            res_segment(&p, c, &s, t1 - t, (const double[]){ cnt / spm, 0, 0 });
+            t = t1;
+            res_mean(&p, c, &s, v0, 1 / fs, out[k]);
+        }
+        {
+            ResSine w = { f, amp, { 1, 0 } };
+
+            res_run(&p, fs, n, 16, res_sine_path, &w, out2);
+        }
+        for (k = n / 2; k < n; k++) {
+            dev = MAX(dev, fabs(out[k][0] - out2[k][0]));
+            top = MAX(top, fabs(out2[k][0]));
+        }
+        (void)NONE;
+        (void)Y;
+        CHECK(dev < 0.05 * top, "resonance: steps of 1/80 mm taken one by one give the smooth motion's response within %.1f %%",
+              100 * dev / top);
     }
 }
 
@@ -3751,6 +4554,8 @@ int main(void)
               c5_heater_current_reading(0));
     }
 
+    test_resonance();
+
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;
 }
@@ -3836,8 +4641,12 @@ typedef struct AccelDesc {          /* an accelerometer on four pins of a chip, 
        the tool head it sits in where each head has a dock ("head"; -1: on the carriage itself) */
     int bus, head;
     /* the resonances of what it rides on, travelling in X and in Y, Hz ("hz"; given for the Creator 5 - a
-       guess; else accel_hz's) */
+       guess; else RES_DEFAULT_HZ) */
     double hz[2];
+    /* how it rings, mode by mode ("resonance": res_profile_desc(); without one res_default() of hz and feels),
+       and the seed of its noise ("noise_seed") */
+    ResProfile res;
+    uint64_t seed;
 } AccelDesc;
 
 /* probes a person fitted (`scribbler attach`): probe_attached.c.inc */
@@ -4142,6 +4951,7 @@ typedef struct BoardDesc {
         int pin, count;
     } led[NLED];
     AccelDesc accel[NACCEL];
+    bool accel_ideal;               /* "accel_ideal" (the setting; less faithful): accelerometers without their noise and offsets */
     struct {                        /* a PCF8574 (eight pins behind an I2C address) on two pins of a chip, or scl NOPIN */
         int scl, sda;
         uint8_t address;
@@ -4305,8 +5115,11 @@ typedef struct Gauge {
  * Accelerometers: an ADXL345 (the K1's, on the tool head) or LIS2DW12s (the Hi's: one on the
  * tool head, one under the bed).  What one measures is made here: what it sits on - the tool
  * head, the bed - hangs on its belt like a mass on a spring, a little damped, and what the
- * chip feels is how the spring pulls.  So a resonance test finds a resonance - at accel_hz, a
- * different one for the travel in X and in Y - and gravity is on the chip's axis that points up.
+ * chip feels is how the spring pulls.  So a resonance test finds a resonance - at
+ * RES_DEFAULT_HZ, a different one for the travel in X and in Y, or as the description's
+ * "resonance" says: several, coupled, changing with where the head is (ResProfile) - and
+ * gravity is on the chip's axis that points up.  The chip's own noise and offsets on top
+ * (accel_noise_sigma()).
  */
 #define ACCEL_FIFO  32              /* both chips queue 32 measurements */
 typedef struct Accel {
@@ -4319,7 +5132,15 @@ typedef struct Accel {
     uint8_t reg[0x80];
     int16_t fifo[ACCEL_FIFO][3], cur[3];
     int head, count;
-    double x[2], v[2];              /* where the mass is and how fast, mm and mm/s */
+    ResProfile prof;                /* how what it sits on rings (the description's, or res_default()) */
+    ResState rs;                    /* ... and where that is now: at res_t, the shared clock's (or this emulator's own) */
+    int64_t res_t;
+    bool res_hist;                  /* the motion is taken step by step from the World's history (XYHistory); else from the counts */
+    uint32_t xyh_seen[2];           /* ... the next entry to take of X's and Y's */
+    int64_t cnt[2];                 /* ... the motors' counts so far */
+    double z_was;                   /* Z at the last measurement, mm */
+    double offset[3];               /* the chip's zero-g offsets, mm/s^2 (its own axes) */
+    uint64_t rng;                   /* its noise's generator */
     double was[2][2];               /* where the head was at the last two measurements */
     double knock[2];                /* the speed it met the frame with, mm/s; 0: no knock under way */
     int64_t knock_at[2];
@@ -4344,9 +5165,7 @@ typedef struct Accel {
     int arm_peak_pct;
     int64_t arm_since;
 } Accel;
-static const double accel_hz[2] = { 52, 43 };     /* unless the description says ("hz") */
-#define ACCEL_DAMPING   0.07
-#define ACCEL_LSB       (9806.65 * 0.0039)  /* an ADXL345's: mm/s^2 for one count */
+#define ACCEL_LSB       (9806.65 * 0.0039)  /* an ADXL345's: mm/s^2 for one count (full resolution) */
 
 /*
  * LIS2DW12 (ST).  The registers Klipper's lis2dw.py and the chip's firmware use:
@@ -4496,6 +5315,7 @@ typedef struct World {
     /* a buffer of the user's in a fed head's tube, as the boxes say it (feed_tick()): 1 + how far it is compressed in
        micrometres; 0 no filament through it */
     int32_t feed_xbuf[NPLACE];
+    XYHistory xyh[2];               /* X's and Y's motors step by step, by the stepping chip's time, for accelerometers on other chips */
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -4660,6 +5480,7 @@ struct BoardState {
     int64_t asked[2];               /* with frame_give: where the X and Y motors' steps would have the carriage, frame or not */
     int refused[2];                 /* steps in a row that the motor could not make */
     bool asked_known;
+    int64_t xyh_last[2];            /* X's and Y's counts as axis_give_place() last told the history */
     double dock_y_was;              /* docks_update(): the carriage's Y at the step before */
 
     /* can=ID: the chip's CAN controller on a bus in another program, a frame a bxcan.h record (attachments: usb_can.c) */
@@ -6421,22 +7242,77 @@ static int accel_period(Accel *a)
     }
 }
 
-/* what the chip's three axes read for these accelerations along the printer's, mm/s^2 */
+static int accel_chip(const Accel *a)
+{
+    return a->d->lsm6dso ? ACCEL_LSM6DSO : a->d->lis2dw ? ACCEL_LIS2DW : ACCEL_ADXL345;
+}
+
+/* the chip's measurements a second as its registers set them (whether it measures or not), its range in g */
+static double accel_rate(Accel *a, int *fs_g)
+{
+    static const int lsm_range[4] = { 2, 16, 4, 8 };
+
+    if (a->d->lsm6dso) {
+        *fs_g = lsm_range[a->reg[LSM_CTRL1_XL] >> 2 & 3];
+        return lsm_rate(a->reg[LSM_CTRL1_XL] >> 4) ?: 1667;
+    }
+    if (a->d->lis2dw) {
+        int odr = a->reg[LIS_CTRL1] >> 4;
+
+        *fs_g = 2 << (a->reg[LIS_CTRL6] >> 4 & 3);
+        return odr < 2 ? 12.5 : 12.5 * (1 << (MIN(odr, 9) - 2));
+    }
+    *fs_g = 2 << (a->reg[0x31] & 3);
+    return 3200.0 / (1 << (15 - MAX(a->reg[0x2c] & 15, 6)));
+}
+
+/* the noise of one measurement on the chip's axis i, mm/s^2 (accel_noise_sigma()) */
+static double accel_sigma(Accel *a, int i)
+{
+    int fs_g, lp = 0, div = 2;
+    double odr = accel_rate(a, &fs_g);
+    bool low_noise = false;
+
+    if (a->d->lis2dw) {
+        lp = (a->reg[LIS_CTRL1] >> 2 & 3) == 1 ? 0 : (a->reg[LIS_CTRL1] & 3) + 1;
+        low_noise = a->reg[LIS_CTRL6] >> 2 & 1;
+        div = (const int[]){ 2, 4, 10, 20 }[a->reg[LIS_CTRL6] >> 6 & 3];
+    }
+    return accel_noise_sigma(accel_chip(a), i, odr, fs_g, lp, low_noise, div);
+}
+
+/* what the chip's three axes read for these accelerations along the printer's, mm/s^2: with its
+   noise and offsets (none with "accel_ideal"), in its counts, held at its range's ends */
 static void accel_counts(Accel *a, const double *acc, int16_t *e)
 {
     static const int lsm_range[4] = { 1, 8, 2, 4 };
-    bool lis = a->d->lis2dw, lsm = a->d->lsm6dso;
+    bool lis = a->d->lis2dw, lsm = a->d->lsm6dso, ideal = a->board->d->accel_ideal;
+    int format = a->reg[0x31], top = lsm ? 32767 : lis ? 8191 : (512 << (format & 8 ? format & 3 : 0)) - 1, i;
     double lsb = lsm ? LSM_LSB_2G * lsm_range[a->reg[LSM_CTRL1_XL] >> 2 & 3] :
-                 lis ? LIS_LSB_2G * (1 << (a->reg[LIS_CTRL6] >> 4 & 3)) : ACCEL_LSB;
-    int top = lsm ? 32767 : lis ? 8191 : 4095, i;
+                 lis ? LIS_LSB_2G * (1 << (a->reg[LIS_CTRL6] >> 4 & 3)) :
+                 ACCEL_LSB * (format & 8 ? 1 : 1 << (format & 3));     /* an ADXL345: full resolution, or 10 bits over its range */
 
     for (i = 0; i < 3; i++) {
         int m = a->d->map[i], n;
+        double v = acc[abs(m) - 1] * (m < 0 ? -1 : 1);
 
-        a->noise = a->noise * 1103515245 + 12345;
-        n = lrint(acc[abs(m) - 1] / lsb * (m < 0 ? -1 : 1)) + (int)(a->noise >> 16 & 3) - 1;
+        if (!ideal) {
+            v += a->offset[i] + accel_sigma(a, i) * res_gauss(&a->rng);
+        }
+        n = lrint(MAX(-top - 1, MIN(top + 1, v / lsb)));
         n = MAX(-top, MIN(top, n));
         e[i] = lis ? n * 4 : n;                 /* the LIS2DW's 14 bits are the top ones of 16 */
+    }
+}
+
+/* its noise's generator and offsets, from the description's seed and which accelerometer it is */
+static void accel_noise_init(Accel *a, int index)
+{
+    int i;
+
+    a->rng = a->d->seed ^ (0x5eed0000ULL + (uint64_t)a->board->chip * 16 + index);
+    for (i = 0; i < 3; i++) {
+        a->offset[i] = accel_offset_sigma(accel_chip(a), i) * res_gauss(&a->rng);
     }
 }
 
@@ -6453,13 +7329,202 @@ static double accel_at(Accel *a, int i)
     return coordinate(s, i);
 }
 
+/*
+ * The motion an accelerometer's modes are driven by (ResProfile): X and Y as the motors step
+ * them, Z as it is at each measurement (linear in between).  Each step at the moment it was
+ * made, from the World's history (XYHistory), stamped in the shared clock: in the emulator
+ * that steps X and Y at once; in another one that far behind its own time that the stepping
+ * chip's emulator has written it - the advance an emulator may run ahead of the host's clock
+ * and a millisecond more (accel_late_ns()): to such an accelerometer the head moves that much
+ * later than its motors were told, as with that much more of the firmware's lead.  Before
+ * 2026-12-06 it took the counts as they were at each measurement, and the other emulator's
+ * being up to 3 ms ahead or behind shook a head going at 40 mm/s by a tenth of a millimetre.
+ * Without a history (the clock not settled yet, no chip writing it, a docked head): the counts
+ * at each measurement, linear in between.
+ */
+static bool xyh_writer[2];          /* this emulator's chip steps X, Y: it writes their histories */
+
+/* the history's time now: the shared clock with emulators that share a World, else this emulator's own; false: not known yet */
+static bool xyh_clock(BoardState *s, int64_t *t)
+{
+    if (!s->world_path) {
+        *t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        return true;
+    }
+    *t = clock_shared_now();
+    return clock_epoch_looks >= 32;
+}
+
+/* X or Y has stepped (or every millisecond: lag_tick()) */
+static void xyh_note(BoardState *s, int axis)
+{
+    int64_t t;
+
+    if (xyh_clock(s, &t)) {
+        xyh_writer[axis] = true;
+        xyh_add(&s->w->xyh[axis], t, s->w->pos[axis]);
+    }
+}
+
+/* how far behind its own time an accelerometer takes the steps */
+static int64_t accel_late_ns(BoardState *s)
+{
+    bool mine = (xyh_writer[0] || pin_here(s, s->axis[AXIS_X].step_pin)) && (xyh_writer[1] || pin_here(s, s->axis[AXIS_Y].step_pin));
+
+    return mine || !s->world_path ? 0 : icount_align_advance_ns + SCALE_MS;
+}
+
+static bool accel_docked(Accel *a)
+{
+    BoardState *s = a->board;
+    int head = a->d->head;
+
+    return head >= 0 && head < s->d->dock.n && s->w->tool_on != head + 1;
+}
+
+/* the stepped place from the motors' counts (coordinate()'s arithmetic) */
+static void accel_place(Accel *a, const int64_t *cnt, double *u)
+{
+    BoardState *s = a->board;
+    double ma = cnt[0] / s->axis[AXIS_X].steps_per_mm, mb = cnt[1] / s->axis[AXIS_Y].steps_per_mm;
+
+    u[0] = s->d->corexy ? (ma + mb) / 2 : ma;
+    u[1] = s->d->corexy ? (ma - mb) / 2 : mb;
+}
+
+/* the model's time for a measurement now; *hist: from the histories (both written lately), else the counts */
+static int64_t accel_res_now(Accel *a, bool *hist)
+{
+    BoardState *s = a->board;
+    int64_t t;
+    int i;
+
+    *hist = false;
+    if (accel_docked(a) || !xyh_clock(s, &t)) {
+        return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    }
+    t -= accel_late_ns(s);
+    for (i = 0; i < 2; i++) {
+        uint32_t n = __atomic_load_n(&s->w->xyh[i].n, __ATOMIC_ACQUIRE);
+        int64_t tt, pos;
+
+        if (!n || !xyh_get(&s->w->xyh[i], n - 1, &tt, &pos) || tt < t - ZH_STALE_NS) {
+            return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        }
+    }
+    *hist = true;
+    return t;
+}
+
+/* the modes at rest where the head is (at the model's time) */
+static void accel_res_start(Accel *a)
+{
+    BoardState *s = a->board;
+    double u[3];
+    int i;
+
+    a->res_t = accel_res_now(a, &a->res_hist);
+    if (a->res_hist) {
+        for (i = 0; i < 2; i++) {
+            XYHistory *h = &s->w->xyh[i];
+            uint32_t k = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE);
+            int64_t t, pos;
+
+            /* the count at the model's time: the last entry at or before it, and the steps after it still to come */
+            a->cnt[i] = s->w->pos[i];
+            while (k > 0 && xyh_get(h, k - 1, &t, &pos)) {
+                if (t <= a->res_t) {
+                    a->cnt[i] = pos;
+                    break;
+                }
+                k--;
+            }
+            a->xyh_seen[i] = k;
+        }
+        accel_place(a, a->cnt, u);
+    } else {
+        u[0] = accel_at(a, AXIS_X);
+        u[1] = accel_at(a, AXIS_Y);
+    }
+    u[2] = a->z_was = coordinate(s, AXIS_Z);
+    res_start(&a->prof, &a->rs, u);
+}
+
+/*
+ * The modes on to now: step by step from the histories, or linearly to where the counts are.  out: the mean
+ * acceleration at the sensor since the last measurement, mm/s^2, along the printer's axes.
+ */
+static void accel_res_advance(Accel *a, double *out)
+{
+    BoardState *s = a->board;
+    ResCoef c[RES_MODES];
+    double v0[RES_MODES], u[3], z1 = coordinate(s, AXIS_Z), span;
+    int64_t t1, t;
+    bool hist;
+    int i, k;
+
+    t1 = accel_res_now(a, &hist);
+    if (hist != a->res_hist || t1 < a->res_t || t1 - a->res_t > 100 * SCALE_MS) {
+        /* the motion's source changed, or time went back or stood (the machine stopped): from rest where it is */
+        accel_res_start(a);
+        t1 = a->res_t;
+    }
+    for (k = 0; k < a->prof.n; k++) {
+        res_coef(&a->prof.m[k], a->rs.u[0], a->rs.u[1], &c[k]);
+    }
+    memcpy(v0, a->rs.v, sizeof(v0));
+    span = t1 - a->res_t;
+    t = a->res_t;
+    if (hist) {
+        for (i = 0; i < 2; i++) {
+            uint32_t n = __atomic_load_n(&s->w->xyh[i].n, __ATOMIC_ACQUIRE);
+
+            if (n - a->xyh_seen[i] > XYH_N - 16) {
+                /* written over before this emulator came to it (it was held up that long): where the count is now */
+                a->cnt[i] = s->w->pos[i];
+                a->xyh_seen[i] = n;
+            }
+        }
+        for (;;) {
+            int64_t te[2], pe[2];
+            bool has[2];
+
+            for (i = 0; i < 2; i++) {
+                has[i] = xyh_get(&s->w->xyh[i], a->xyh_seen[i], &te[i], &pe[i]) && te[i] <= t1;
+            }
+            if (!has[0] && !has[1]) {
+                break;
+            }
+            i = has[0] && (!has[1] || te[0] <= te[1]) ? 0 : 1;
+            te[i] = MAX(te[i], t);              /* (one written after the model had passed its time: at once) */
+            accel_place(a, a->cnt, u);
+            u[2] = span > 0 ? a->z_was + (z1 - a->z_was) * (te[i] - a->res_t) / span : z1;
+            res_segment(&a->prof, c, &a->rs, (te[i] - t) / 1e9, u);
+            a->cnt[i] = pe[i];
+            a->xyh_seen[i]++;
+            accel_place(a, a->cnt, u);
+            res_jump(&a->prof, c, &a->rs, u);
+            t = te[i];
+        }
+        accel_place(a, a->cnt, u);
+    } else {
+        u[0] = accel_at(a, AXIS_X);
+        u[1] = accel_at(a, AXIS_Y);
+    }
+    u[2] = z1;
+    res_segment(&a->prof, c, &a->rs, (t1 - t) / 1e9, u);
+    a->res_t = t1;
+    a->z_was = z1;
+    res_mean(&a->prof, c, &a->rs, v0, span / 1e9, out);
+}
+
 /* measuring starts: from rest, where the belts hold the head and the bed */
 static void accel_start(Accel *a)
 {
     a->unread = 0;
-    a->x[0] = a->was[0][0] = a->was[0][1] = accel_at(a, AXIS_X);
-    a->x[1] = a->was[1][0] = a->was[1][1] = accel_at(a, AXIS_Y);
-    a->v[0] = a->v[1] = 0;
+    a->was[0][0] = a->was[0][1] = accel_at(a, AXIS_X);
+    a->was[1][0] = a->was[1][1] = accel_at(a, AXIS_Y);
+    accel_res_start(a);
     a->knock[0] = a->knock[1] = 0;
     a->head = a->count = 0;
     a->lost = a->taking = false;
@@ -6534,21 +7599,21 @@ static void accel_sample(void *opaque)
     Accel *a = opaque;
     BoardState *s = a->board;
     int period = accel_period(a), i;
-    double dt = period / 1e9, acc[3] = { 0, 0, 9806.65 };
+    double dt = period / 1e9, acc[3];
+    static int debug = -1;
 
     if (!period) {
         return;
     }
+    if (debug < 0) {
+        debug = scribbler_getenv("ACCEL_DEBUG") != NULL;
+    }
+    accel_res_advance(a, acc);
+    acc[2] += 9806.65;
     for (i = 0; i < 2; i++) {
-        double w = 2 * M_PI * (a->d->hz[i] > 0 ? a->d->hz[i] : accel_hz[i]);
-
-        if (!a->d->feels[i]) {
-            continue;
+        if (a->d->feels[i]) {
+            acc[i] += accel_knock(a, i, dt);
         }
-        acc[i] = w * w * (accel_at(a, i) - a->x[i]) - 2 * ACCEL_DAMPING * w * a->v[i];
-        a->v[i] += acc[i] * dt;
-        a->x[i] += a->v[i] * dt;
-        acc[i] += accel_knock(a, i, dt);
     }
     if (a->d->lsm6dso) {
         /* each sensor's word at its own rate: the gyroscope's first, then the accelerometer's */
@@ -6569,7 +7634,7 @@ static void accel_sample(void *opaque)
             a->due[0] -= 1;
             accel_counts(a, acc, v);
             lsm_queue(a, 2, v);
-            if (scribbler_getenv("ACCEL_DEBUG")) {
+            if (debug) {
                 fprintf(stderr, "accel %.6f head %.4f %.4f counts %d %d %d\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
                         coordinate(s, AXIS_X), coordinate(s, AXIS_Y), v[0], v[1], v[2]);
             }
@@ -6586,7 +7651,15 @@ static void accel_sample(void *opaque)
             accel_slow(a, false, "nobody reads");
         }
     }
-    accel_counts(a, acc, a->fifo[(a->head + a->count++) % ACCEL_FIFO]);
+    accel_counts(a, acc, a->fifo[(a->head + a->count) % ACCEL_FIFO]);
+    if (debug) {
+        const int16_t *v = a->fifo[(a->head + a->count) % ACCEL_FIFO];
+
+        fprintf(stderr, "accel %.6f head %.4f %.4f counts %d %d %d\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
+                coordinate(s, AXIS_X), coordinate(s, AXIS_Y), v[0] / (a->d->lis2dw ? 4 : 1), v[1] / (a->d->lis2dw ? 4 : 1),
+                v[2] / (a->d->lis2dw ? 4 : 1));
+    }
+    a->count++;
     a->fresh = true;
     timer_mod(a->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + period);
 }
@@ -6766,6 +7839,11 @@ static void lag_tick(void *opaque)
     clock_epoch_look();
     if (zh_writer && pin_here(s, s->axis[AXIS_Z].step_pin)) {
         zh_add(&w->zh, now - clock_epoch, w->pos[AXIS_Z]);
+    }
+    for (i = 0; i < 2; i++) {                   /* X's and Y's histories: their counts each millisecond, to say they are there */
+        if (xyh_writer[i] || pin_here(s, s->axis[i].step_pin)) {
+            xyh_note(s, i);
+        }
     }
     probe_descent_rest(s, now);
     ap_descent_rest(s, now);
@@ -8407,6 +9485,16 @@ static void axis_give_place(BoardState *s)
         s->w->pos[AXIS_X] = llrint(held[0] * a[AXIS_X].steps_per_mm);
         s->w->pos[AXIS_Y] = llrint(held[1] * a[AXIS_Y].steps_per_mm);
     }
+    {
+        int64_t was[2] = { s->xyh_last[0], s->xyh_last[1] };
+
+        for (i = 0; i < 2; i++) {
+            if (s->w->pos[i] != was[i]) {
+                s->xyh_last[i] = s->w->pos[i];
+                xyh_note(s, i);
+            }
+        }
+    }
     cutter_update(s);
     kit_update(s);
     changer_update(s);
@@ -8520,7 +9608,7 @@ static void axis_move(BoardState *s, int axis, bool up)
         double x = coordinate(s, AXIS_X), y = coordinate(s, AXIS_Y);
 
         if (x < d->travel[0][0] || x > d->travel[0][1] || y < d->travel[1][0] || y > d->travel[1][1]) {
-            s->w->pos[axis] -= up ? 1 : -1;     /* against the frame: the motor does not turn */
+            s->w->pos[axis] -= up ? 1 : -1;     /* against the frame: the motor does not turn (nothing for the history) */
             s->axis_blocked[axis] = true;
             if (a->driver >= 0) {               /* (a motor the chip drives itself has no driver to say so) */
                 driver_stall(&s->driver[a->driver]);
@@ -8537,6 +9625,9 @@ static void axis_move(BoardState *s, int axis, bool up)
         return;
     }
     s->axis_blocked[axis] = false;
+    if (axis <= AXIS_Y) {
+        xyh_note(s, axis);                      /* for accelerometers (accel_res_advance()) */
+    }
     axis_stop_update(s, axis);
     if (axis == AXIS_X || (kit_lever(d) && axis <= AXIS_Y)) {
         cutter_update(s);                       /* (the K1 kit's lever is struck along Y) */
@@ -9523,6 +10614,12 @@ static void board_init(BoardState *s)
             continue;
         }
         a->clk = true;
+        if (a->d->res.n) {
+            a->prof = a->d->res;
+        } else {
+            res_default(&a->prof, a->d->hz, a->d->feels);
+        }
+        accel_noise_init(a, i);
         a->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, accel_sample, a);
         if (a->d->lsm6dso) {
             a->words = g_malloc0(sizeof(a->words[0]) * LSM_WORDS);
@@ -9941,6 +11038,87 @@ static void desc_heater(const QDict *o, Heater *h, const Heater *otherwise)
     h->low = o && qdict_get_try_bool(o, "heat_low", false);
 }
 
+/* the index-th entry of a list, when it is a list itself */
+static const QList *desc_sublist(const QList *l, int index)
+{
+    const QListEntry *e;
+    int i = 0;
+
+    if (l) {
+        QLIST_FOREACH_ENTRY(l, e) {
+            if (i++ == index) {
+                return qobject_to(QList, qlist_entry_obj(e));
+            }
+        }
+    }
+    return NULL;
+}
+
+/* a grid's table, rows by Y and columns by X (a plain list where the grid goes one way only); 1 where not given */
+static void desc_res_table(const QDict *g, const char *key, const ResMode *m, double t[RES_GRID][RES_GRID])
+{
+    const QList *l = qdict_get_qlist(g, key);
+    bool rows = desc_sublist(l, 0) != NULL;
+    int x, y;
+
+    for (y = 0; y < RES_GRID; y++) {
+        for (x = 0; x < RES_GRID; x++) {
+            double v = !l ? 1 : rows ? desc_item(desc_sublist(l, y), x, 1) : desc_item(l, m->nx ? x : y, 1);
+
+            t[y][x] = v > 0 || key[0] == 'g' ? v : 1;     /* (a gain may be 0 or negative; a frequency or damping not) */
+        }
+    }
+}
+
+/*
+ * An accelerometer's "resonance" (ResProfile): {"modes": [{"hz", "damping", "drive": [x, y, z],
+ * "sense": [x, y, z], "base": "steps" | "head", "grid": {"x": [...], "y": [...], "hz": [[...]],
+ * "damping": [[...]], "gain": [[...]]}}, ...]}.  The host checks it
+ * (resonance.rs); here a mode without a frequency is left out, and lists are cut at RES_MODES
+ * and RES_GRID.
+ */
+static void desc_res_profile(const QDict *o, ResProfile *p)
+{
+    const QList *l = qdict_get_qlist(o, "modes");
+    const QListEntry *e;
+    int i;
+
+    memset(p, 0, sizeof(*p));
+    if (!l) {
+        return;
+    }
+    QLIST_FOREACH_ENTRY(l, e) {
+        const QDict *mo = qobject_to(QDict, qlist_entry_obj(e)), *g;
+        ResMode *m = &p->m[p->n];
+
+        if (!mo || p->n >= RES_MODES || desc_num(mo, "hz", 0) <= 0) {
+            continue;
+        }
+        m->hz = desc_num(mo, "hz", 0);
+        m->damping = MAX(0, desc_num(mo, "damping", RES_DEFAULT_DAMPING));
+        for (i = 0; i < 3; i++) {
+            m->drive[i] = desc_item(qdict_get_qlist(mo, "drive"), i, 0);
+            m->sense[i] = desc_item(qdict_get_qlist(mo, "sense"), i, 0);
+        }
+        m->head = !g_strcmp0(qdict_get_try_str(mo, "base"), "head");
+        g = qdict_get_qdict(mo, "grid");
+        if (g) {
+            const QList *gx = qdict_get_qlist(g, "x"), *gy = qdict_get_qlist(g, "y");
+
+            m->nx = gx ? MIN((int)qlist_size(gx), RES_GRID) : 0;
+            m->ny = gy ? MIN((int)qlist_size(gy), RES_GRID) : 0;
+            for (i = 0; i < RES_GRID; i++) {
+                m->gx[i] = desc_item(gx, i, 0);
+                m->gy[i] = desc_item(gy, i, 0);
+            }
+            desc_res_table(g, "hz", m, m->ghz);
+            desc_res_table(g, "damping", m, m->gdamp);
+            desc_res_table(g, "gain", m, m->ggain);
+        }
+        p->n++;
+    }
+}
+
 static void desc_accel(const QDict *o, AccelDesc *a)
 {
     const char *feels = qdict_get_try_str(o, "feels") ?: "xy";
@@ -9964,6 +11142,10 @@ static void desc_accel(const QDict *o, AccelDesc *a)
     for (i = 0; i < 2; i++) {
         a->hz[i] = desc_item(qdict_get_qlist(o, "hz"), i, 0);
     }
+    if (qdict_get_qdict(o, "resonance")) {
+        desc_res_profile(qdict_get_qdict(o, "resonance"), &a->res);
+    }
+    a->seed = desc_num(o, "noise_seed", 0);
 }
 
 static const BoardDesc *desc_load(const char *path)
@@ -10426,6 +11608,7 @@ static const BoardDesc *desc_load(const char *path)
             }
         }
     }
+    d->accel_ideal = qdict_get_try_bool(o, "accel_ideal", false);
     for (i = 0; i < 2; i++) {
         d->bed_size[i] = desc_item(qdict_get_qlist(o, "bed_size"), i, 220);
         d->bed_size[i] = d->bed_size[i] > 0 ? d->bed_size[i] : 220;
