@@ -38,6 +38,7 @@
 #include "gd32h737.h"
 #include "n32g4xx.h"
 #include "t113_rs485.h"
+#include "../misc/scribbler_chip_lines.h"
 
 #define FLASH_BASE      0x08000000
 #define FLASH_SIZE      (512 * KiB)
@@ -1020,8 +1021,8 @@ void gd32_line_rate(GD32State *s, bool on)
 /* bytes from the other end reach the USART */
 static void usart_take(GD32State *s, const uint8_t *buf, int size)
 {
-    if (s->ctl_off) {
-        return;                     /* a chip without power hears nothing */
+    if (s->ctl_off || s->board_held) {
+        return;                     /* a chip without power, or held in reset, hears nothing */
     }
     s->ctl_rx += size;
     if (s->line_bytes) {
@@ -1269,8 +1270,8 @@ static gboolean usart_tx_ready(void *do_not_use, GIOCondition cond, void *opaque
 
 static void usart_tx_flush(GD32State *s)
 {
-    if (s->ctl_off) {
-        s->us_tx_len = 0;           /* a chip without power says nothing */
+    if (s->ctl_off || s->board_held) {
+        s->us_tx_len = 0;           /* a chip without power, or held in reset, says nothing */
     }
     if (s->h7 && gd32h737_rom_open(s)) {
         s->us_tx_len = 0;           /* nor does the program of one held in reset or in its ROM loader (which speaks for itself) */
@@ -1304,7 +1305,7 @@ static void usart_tx_bh(void *opaque)
 
 static void usart_send(GD32State *s, uint8_t ch)
 {
-    if (s->boot || s->us_cut || s->ctl_off) {     /* (ctl_off: the chip is without power) */
+    if (s->boot || s->us_cut || s->ctl_off || s->board_held) {     /* (without power, held in reset) */
         return;                     /* the boot loader has the line; or the cable is out */
     }
     if (s->h7 && gd32h737_rom_open(s)) {
@@ -1347,7 +1348,7 @@ void gd32_sim_baud(GD32State *s, uint32_t baud)
 /* what the model says to the printer's computer */
 void gd32_sim_send(GD32State *s, const uint8_t *buf, int len)
 {
-    if (s->boot || s->us_cut || s->ctl_off) {     /* (ctl_off: the chip is without power) */
+    if (s->boot || s->us_cut || s->ctl_off || s->board_held) {     /* (without power, held in reset) */
         return;                     /* the boot loader has the line; or the cable is out */
     }
     if (s->us_tx_len + len <= sizeof(s->us_tx)) {
@@ -2497,13 +2498,154 @@ static const MemoryRegionOps periph_ops = {
 };
 
 /*
+ * ---- the chip's power and its reset line ----
+ * Whether the processor runs from the next reset: only with power, its reset line let go, and
+ * a program of its own (a simulated chip's processor never starts: klipper_sim_board.c.inc).
+ */
+static void gd32_cpu_gate(GD32State *s)
+{
+    CPUState *cs = CPU(s->armv7m.cpu);
+
+    if (!s->ctl_cpu_known) {
+        s->ctl_cpu_off = cs->start_powered_off;
+        s->ctl_cpu_known = true;
+    }
+    cs->start_powered_off = s->ctl_cpu_off || s->ctl_off || s->board_held;
+}
+
+/*
+ * The chip's supply taken away by `who` (CTL_OFF_HAND, CTL_OFF_BOARD), or given back by it; it
+ * is without power while either has it off.  Off: a reset that leaves the processor off - every
+ * pin let go (heaters off, as at any reset), the line deaf and mute.  On again: the memory is
+ * not what it was (cleared here), an N32's backup domain is lost (its boot stage stays),
+ * Creality's loader answers first as at the start, and the program starts from nothing - unless
+ * the board still holds the reset line low.  The flash is kept.  True: the chip's power changed.
+ */
+static bool gd32_supply(GD32State *s, unsigned who, bool off)
+{
+    unsigned was = s->ctl_off;
+
+    s->ctl_off = off ? was | who : was & ~who;
+    if (!was == !s->ctl_off) {
+        return false;
+    }
+    gd32_cpu_gate(s);
+    if (s->ctl_off) {
+        s->hq_len = 0;
+    } else {
+        if (s->sram.ram_block) {
+            memset(memory_region_get_ram_ptr(&s->sram), 0, memory_region_size(&s->sram));
+        }
+        if (s->n32) {
+            n32_power_lost(s);
+        }
+        if (s->boot_have) {
+            s->boot = true;                             /* Creality's loader answers first, as at the start */
+            s->boot_cmd = -1;
+            s->boot_receiving = false;                  /* (a program cut off half-way stays half-written: boot_partial) */
+            s->boot_lenbytes = 0;
+        }
+    }
+    qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
+    return true;
+}
+
+/*
+ * The board's reset line (NRST, active low) held low or let go.  Held: the chip is reset and
+ * stays so - its processor waits, every pin let go, the line deaf and mute.  Let go: it starts
+ * as after any reset, Creality's loader first (it runs at every reset of the real chip).
+ * Without power the line changes nothing until the power comes back.
+ */
+static void gd32_nrst(GD32State *s, bool low)
+{
+    if (s->board_held == low) {
+        return;
+    }
+    s->board_held = low;
+    gd32_cpu_gate(s);
+    if (s->ctl_off) {
+        return;
+    }
+    if (!low && s->boot_have) {
+        s->boot = true;
+        s->boot_cmd = -1;
+    }
+    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+}
+
+/*
+ * The chip looks at the board's lines (../misc/scribbler_chip_lines.h) every LINES_LOOK_NS:
+ * the supply the board switches (the K1 family's PB28: all three controller chips) and its
+ * reset line (PA07: the mainboard chip's).  A pulse shorter than the look is counted by the
+ * board and not missed: the supply off and on, the reset given.  The board's emulator writes
+ * them (x2000.c); the chip's emulator starts first and the launcher has removed the last run's
+ * file, so all is at rest until the board moves a line.
+ */
+#define LINES_LOOK_NS   (20 * SCALE_MS)
+
+static void gd32_lines_look(void *opaque)
+{
+    GD32State *s = opaque;
+    ChipLines *l = s->lines;
+
+    timer_mod(s->lines_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LINES_LOOK_NS);
+    if (s->lines_supply) {
+        /* the count first: the board writes it after the level */
+        uint32_t cycles = qatomic_read(&l->supply_cycles);
+        bool off = qatomic_read(&l->supply_off);
+
+        if (off || (s->ctl_off & CTL_OFF_BOARD)) {
+            if (gd32_supply(s, CTL_OFF_BOARD, off)) {
+                info_report("board lines: the chip's supply is %s", off ? "off" : "on again");
+            }
+        } else if (cycles != s->lines_cycles) {
+            /* off and on again between two looks */
+            gd32_supply(s, CTL_OFF_BOARD, true);
+            gd32_supply(s, CTL_OFF_BOARD, false);
+            info_report("board lines: the chip's supply was off for a moment");
+        }
+        s->lines_cycles = cycles;
+    }
+    if (s->lines_nrst) {
+        uint32_t pulses = qatomic_read(&l->pulses);
+        bool low = qatomic_read(&l->nrst_low);
+
+        if (low != s->board_held) {
+            gd32_nrst(s, low);
+            info_report("board lines: the chip's reset line is %s", low ? "held low" : "let go");
+        } else if (!low && pulses != s->lines_pulses) {
+            gd32_nrst(s, true);
+            gd32_nrst(s, false);
+            info_report("board lines: the chip's reset line was pulsed");
+        }
+        s->lines_pulses = pulses;
+    }
+}
+
+static void gd32_lines_init(GD32State *s)
+{
+    s->lines = cpu_clock_share_file(s->lines_path, sizeof(ChipLines));
+    if (!s->lines) {
+        warn_report("gd32: cannot share %s: the chip does not see its board's supply switch and reset line", s->lines_path);
+        return;
+    }
+    s->lines_cycles = qatomic_read(&s->lines->supply_cycles);
+    s->lines_pulses = qatomic_read(&s->lines->pulses);
+    s->lines_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, gd32_lines_look, s);
+    timer_mod(s->lines_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + LINES_LOOK_NS);
+}
+
+/*
  * ---- a hand at the board ----
  * The machine's property "chip-ctl" (qom-get / qom-set /machine chip-ctl; the launcher's Chips
  * view and `scribbler chips`): what somebody at the printer's board could do to this chip
  * beyond its reset button (which is the monitor's system_reset), and what the chip has seen.
  *
  * Read: "power=on|off|held loader=none|listening|rom|stage resets=N rx=N tx=N baud=N hz=N load=flash|model|flash-file|no" -
- * held: the printer's board holds the reset line low (the Creator 5's mainboard chip);
+ * held: the printer's board holds the reset line low (the Creator 5's mainboard chip, the K1
+ * family's); off=hand|board|hand+board with power=off: who took the power away - a hand here,
+ * the printer's board switching the chips' supply (the K1 family's PB28), or both;
+ * wired=supply|nrst|supply+nrst: the board's lines this chip hangs on (gd32_lines_look());
  * loader: Creality's answers on the line until Klipper's first message (listening), the chip's
  * ROM loader runs, FlashForge's boot stage has the line; resets: so far, the start among them;
  * rx, tx: bytes of the serial line (a line on USB or CAN is not counted); baud: as the program
@@ -2527,7 +2669,8 @@ static const MemoryRegionOps periph_ops = {
  *         (the application behind Creality's loader or FlashForge's boot stage, a whole
  *         image) - and let go.  A chip without a program (simulated): its model reads the
  *         file's dictionary at this reset (sim_flash_look()).
- * No power net is modelled: nothing else on the chip's supply goes with it.
+ * A hand's "off" takes this chip alone, nothing else on its supply goes with it.  The board's
+ * own switch (wired=supply) takes every chip on it: see gd32_lines_look().
  */
 static void gd32_ctl_load_now(CPUState *cpu, run_on_cpu_data data)
 {
@@ -2569,13 +2712,16 @@ static void gd32_ctl_get(Object *obj, Visitor *v, const char *name, void *opaque
 {
     GD32State *s = opaque;
     uint32_t div = s->us_baud & 0xffff;
-    g_autofree char *text = g_strdup_printf("power=%s loader=%s resets=%u rx=%" PRIu64 " tx=%" PRIu64 " baud=%u hz=%u load=%s%s",
-        s->ctl_off ? "off" : s->h7 && gd32h737_held(s) ? "held" : "on",
-        s->ctl_off ? "none" : s->h7 && gd32h737_in_rom(s) ? "rom" : s->n32 && n32_line_open(s) ? "stage" :
+    static const char *const off_by[4] = { "", " off=hand", " off=board", " off=hand+board" };
+    g_autofree char *text = g_strdup_printf("power=%s%s loader=%s resets=%u rx=%" PRIu64 " tx=%" PRIu64 " baud=%u hz=%u load=%s%s%s",
+        s->ctl_off ? "off" : s->board_held || (s->h7 && gd32h737_held(s)) ? "held" : "on",
+        off_by[s->ctl_off & 3],
+        s->ctl_off || s->board_held ? "none" : s->h7 && gd32h737_in_rom(s) ? "rom" : s->n32 && n32_line_open(s) ? "stage" :
         s->boot_have && s->boot ? "listening" : "none",
         s->ctl_resets, s->ctl_rx, s->ctl_tx, div && s->us_clk ? (s->us_clk + div / 2) / div : 0, s->hz,
         s->sim_rx ? (s->ctl_sim_load ? "model" : "flash-file") : s->prog_kind ? "flash" : "no",
-        s->ctl_load_failed ? " loadfail=1" : "");
+        s->ctl_load_failed ? " loadfail=1" : "",
+        !s->lines ? "" : s->lines_supply && s->lines_nrst ? " wired=supply+nrst" : s->lines_supply ? " wired=supply" : " wired=nrst");
     char *p = text;
 
     if (scribbler_lockup_dead) {
@@ -2599,31 +2745,21 @@ static void gd32_ctl_set(Object *obj, Visitor *v, const char *name, void *opaque
         return;
     }
     if (!strcmp(what, "off")) {
-        if (!s->ctl_off) {
-            s->ctl_cpu_off = cs->start_powered_off;
+        if (!gd32_supply(s, CTL_OFF_HAND, true) && (s->ctl_off & CTL_OFF_HAND)) {
+            qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);    /* (off again: as before, a reset that leaves it off) */
         }
-        s->ctl_off = true;
-        cs->start_powered_off = true;
-        s->hq_len = 0;
-        info_report("chip-ctl: the chip's power is off");
+        info_report("chip-ctl: the chip's power is off%s", s->ctl_off & CTL_OFF_BOARD ? " (the printer's board has its supply off too)" : "");
+        return;
     } else if (!strcmp(what, "on")) {
-        if (!s->ctl_off) {
-            error_setg(errp, "chip-ctl: the chip has power");
+        if (!(s->ctl_off & CTL_OFF_HAND)) {
+            error_setg(errp, s->ctl_off ? "chip-ctl: the printer's board has the chip's supply switched off; it is not off by a hand"
+                                        : "chip-ctl: the chip has power");
             return;
         }
-        s->ctl_off = false;
-        cs->start_powered_off = s->ctl_cpu_off;         /* (a chip without a program has no processor to start) */
-        if (s->sram.ram_block) {
-            memset(memory_region_get_ram_ptr(&s->sram), 0, memory_region_size(&s->sram));
-        }
-        if (s->n32) {
-            n32_power_lost(s);
-        }
-        if (s->boot_have) {
-            s->boot = true;                             /* Creality's loader answers first, as at the start */
-            s->boot_cmd = -1;
-        }
-        info_report("chip-ctl: the chip's power is on again");
+        gd32_supply(s, CTL_OFF_HAND, false);
+        info_report("chip-ctl: %s", s->ctl_off ? "given back by the hand, but the printer's board has the chip's supply switched off: still without power"
+                                               : "the chip's power is on again");
+        return;
     } else if (!strcmp(what, "boot")) {
         if (s->ctl_off) {
             error_setg(errp, "chip-ctl: the chip is without power");
@@ -2975,6 +3111,9 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     s->hq_off = g_strcmp0(scribbler_getenv("LINE_HOLD"), "0") == 0;
     s->us_rt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_rt_expired, s);
     qemu_chr_fe_set_handlers(&s->chr, usart_can_receive, usart_receive, NULL, NULL, s, NULL, true);
+    if (s->lines_path && (s->lines_supply || s->lines_nrst)) {
+        gd32_lines_init(s);                 /* the board's supply switch and reset line (the K1 family's) */
+    }
     if (!object_property_find(owner, "chip-ctl")) {
         object_property_add(owner, "chip-ctl", "str", gd32_ctl_get, gd32_ctl_set, NULL, s);
         object_property_set_description(owner, "chip-ctl", "What the chip has seen (power, loader, resets, bytes, baud); "

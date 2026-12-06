@@ -87,6 +87,8 @@ struct X2000MachineClass {
     int buzzer_gpio;                /* a buzzer that sounds while this pin is high: GPIO number; 0: none */
     int buzzer_pwm;                 /* a buzzer on channel n of the PWM block (layout's pwm): n + 1; 0: none */
     bool sdio_wifi;                 /* the Wi-Fi chip on MSC1 (Creality's boards) */
+    int chip_supply_gpio;           /* a pin that switches the controller chips' supply (high: on): GPIO number; 0: none */
+    int chip_nrst_gpio;             /* the mainboard chip's NRST (active low): GPIO number; 0: none */
     const X2000Layout *soc;         /* X2000E (default) or X2600 */
     bool (*boot)(X2000State *s);    /* starts core 0 at reset; default: the boot ROM's way, from the SPL */
 };
@@ -180,6 +182,8 @@ struct X2000State {
     char *eth_phy_reset, *eth_phy_power;   /* the PHY's reset pin (default PC05); a pin its supply follows (what-if) */
     bool eth_phy_wedge;             /* what-if: a PHY re-powered with its reset line high stops answering MDIO */
     struct X2000Pwm *pwm;           /* the PWM block and the buzzer on it (x2000_soc.c), where the layout has one */
+    struct ChipLines *chip_lines;   /* the chips' supply and the mainboard chip's NRST, as the chips' emulators see them (x2000.c) */
+    bool chip_off, chip_low;        /* ... as last written: the supply off, NRST low */
 };
 
 struct USBBus;

@@ -200,6 +200,22 @@ exceptions: the chip goes on as before, its status says a new
 program was flashed, and the dictionary is taken at the printer's next whole start. Kalico's
 `c5_reset_bootloader` sends a simulated Creator 5 board back to its boot stage as it does an
 emulated one, so all four chips can be flashed on a running printer.
+
+**The K1 family's chip supply.** The X2000E switches the supply of the three controller chips
+with PB28 and drives the mainboard chip's NRST with PA07 (Creality's mcu_reset.sh, the CFS-C
+firmware's check_fw.py at each klippy start). Both pins go to the chips' emulators through the
+file `world.lines` (`x2000.c` writes, `gd32f303.c` looks every 20 ms; a shorter pulse is counted,
+not missed). PB28 low: the three chips lose power - processor off, pins let go, line deaf and
+mute, RAM lost, flash kept; high: they start from nothing, Creality's loader answering first.
+PA07 low holds the mainboard chip in reset. Emulated and simulated chips alike. Inferred, not
+seen on a board: that PB28 feeds all three chips (check_fw.py expects all three loaders after
+one pulse) and that the supply is on while nothing drives PB28. The scripts were read in
+1.3.3.5 (K1, K1C, K1 Max), 1.3.3.46 (K1 SE) and the CFS-C X2000E 1.1.0.27 builds (20251225,
+20260428, 20260703); the K1 SE's 1.3.3.38, .39 and other 1.3.3.4x builds were not checked. The
+model is the board's wiring, not the firmware's, so it is the same for them: whatever those
+builds switch reaches the chips only through PB28 and PA07. The chips' options
+(supply-net, reset-line) come from the board (boards.json) at every start, so printers made
+before this change have them too.
 Not modelled in any loader: read or write protection, option bytes, the time erasing and
 writing take. `docs/creator5-provenance.md` ("the chips' loaders") has the Creator 5's sources
 and which details are our own choices.

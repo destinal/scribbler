@@ -845,9 +845,13 @@ said with the reason, never filled in.
     scribbler chips ID use CHIP STAMP|factory --now   # that program at once, the printer running
 
 These are a hand's actions at the board, and faithful: Klipper loses the chip and says so
-("Lost communication with MCU ..."), and FIRMWARE_RESTART brings it back. No power net is
-modelled, so a power cycle takes this chip alone; what shares its supply on the real board is
-said where it is known (a K1's three chips and its Ethernet PHY hang on one switched supply).
+("Lost communication with MCU ..."), and FIRMWARE_RESTART brings it back. A power cycle here
+takes this chip alone. The printer's own switch is modelled where it is known: on the K1 family
+the computer switches the three chips' supply with its pin PB28 and holds the mainboard chip's
+reset with PA07 (Creality's mcu_reset.sh after a chip stops answering and at a factory reset;
+check_fw.py at every Klipper start on the CFS-C firmware) - the three lose power together and
+come back from nothing in their boot loaders, emulated or simulated, and the view says the
+printer's computer switched them off.
 `use ... --now` holds the chip, replaces its flash with the chosen program and lets it go: an
 emulated chip runs that program, a simulated one on a serial line speaks by its dictionary
 (a program without one cannot be chosen for a simulated chip). Chips that cannot take a

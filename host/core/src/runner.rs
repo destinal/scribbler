@@ -690,7 +690,10 @@ pub fn chip_args_with(board: &Board, settings: &Value, c: &Chip, kernel: &Path, 
     // a simulated chip (`simchips`): the firmware file is read for its dictionary and not run - no -kernel
     // (QEMU's option parser takes "," as a separator: one in the path is doubled)
     let sim = crate::simchips::simulated(settings, &c.name).then(|| format!(",sim={}", kernel.display().to_string().replace(',', ",,"))).unwrap_or_default();
-    add(&format!("printer-boards,desc=printer.json,chip={},world=world{}{}{writable}{sim}", c.n, if board.chips_bootloader() { ",bootloader=on" } else { "" },
+    // ... and where the board's computer switches its supply or drives its reset line (the K1 family's PB28, PA07), it follows them
+    let lines = format!("{}{}", if board.chip_supply_pin(&c.name).is_some() { ",supply-net=on" } else { "" },
+                        if board.chip_reset_pin(&c.name).is_some() { ",reset-line=on" } else { "" });
+    add(&format!("printer-boards,desc=printer.json,chip={},world=world{}{}{lines}{writable}{sim}", c.n, if board.chips_bootloader() { ",bootloader=on" } else { "" },
                  if board.chips_line_rate() { ",line-rate=on" } else { "" }));
     if sim.is_empty() {
         add("-kernel");
@@ -1522,15 +1525,18 @@ mod tests {
 
         let k1 = Board::by_id("k1").unwrap();
         // (its chips' lines carry bytes at the baud rate: line-rate=on, since 2026-12-04)
+        // (the three chips' supply is switched by the X2000's PB28, the mainboard chip's reset is its PA07: supply-net=on, reset-line=on)
         // its console is ttyS2; a chip on the last UART too, to see the order
         let chips = [chip(0, "mcu", 1), chip(1, "nozzle", 3), chip(2, "bed", 4), chip(3, "spare", 9)];
         assert_eq!(line(&chip_args(&k1, &Value::Null, &chips[1], Path::new("/m/fw/nozzle.bin"), &mut ends)),
-                   "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=1,world=world,bootloader=on,line-rate=on -kernel /m/fw/nozzle.bin \
+                   "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=1,world=world,bootloader=on,line-rate=on,supply-net=on -kernel /m/fw/nozzle.bin \
                     -serial unix:nozzle.sock,server=on,wait=off -monitor unix:nozzle-mon.sock,server=on,wait=off -qmp unix:nozzle-qmp.sock,server=on,wait=off");
+        assert!(line(&chip_args(&k1, &Value::Null, &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends)).contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on -kernel "));
+        assert!(line(&chip_args(&k1, &Value::Null, &chips[3], Path::new("/m/fw/spare.bin"), &mut ends)).contains("chip=3,world=world,bootloader=on,line-rate=on -kernel "));
         // the K1's chips start in Creality's loader, which takes a new program (SimpleAF's Kalico)
         let flash = ChipFlash { hw: "noz0_120_G30".into(), file: Path::new("/m/chip-flash/nozzle.bin").into() };
         assert!(line(&chip_args_with(&k1, &Value::Null, &chips[1], Path::new("/m/chip-flash/nozzle.bin"), &mut ends, Some(&flash)))
-                .contains("chip=1,world=world,bootloader=on,line-rate=on,boot-hw=noz0_120_G30,boot-flash=/m/chip-flash/nozzle.bin -kernel /m/chip-flash/nozzle.bin "));
+                .contains("chip=1,world=world,bootloader=on,line-rate=on,supply-net=on,boot-hw=noz0_120_G30,boot-flash=/m/chip-flash/nozzle.bin -kernel /m/chip-flash/nozzle.bin "));
         // the K1 CFS-C firmware's files are named by the loader's half alone (check_fw.py flashes them through mcu_util.py)
         let d = std::env::temp_dir().join(format!("scribbler-k1-flash-{}", std::process::id()));
         let cfsc = Chip { firmware: "mcu0_120_G32.bin".into(), ..chip(0, "mcu", 1) };

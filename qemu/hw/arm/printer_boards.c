@@ -4488,6 +4488,8 @@ struct BoardState {
     char *sim_fw;                   /* the chip is simulated, not emulated: its firmware file, for the dictionary (klipper_sim_board.c.inc) */
     struct SimChip *sim;
     bool line_rate;                 /* its serial line carries bytes at the baud rate, not at once */
+    bool supply_net;                /* its supply is the one the printer's board switches (world.lines: the K1 family's PB28) */
+    bool reset_line;                /* its NRST is the printer's board's line (world.lines: the K1 family's PA07) */
     char *world_path;
     World *w, own_world;
     int notify_fd, peer_fd[NMCU];   /* how the printer's emulators tell each other to look at what they share */
@@ -10804,6 +10806,12 @@ static void boards_init(MachineState *machine)
         /* its reset and BOOT0 from the X2600 (x2600.c), in the file beside the world's: CHIP_LINES_FILE */
         mcu->h7_lines_path = g_strdup_printf("%s.lines", s->world_path);
     }
+    if ((s->supply_net || s->reset_line) && s->world_path && !mcu->h7_lines_path) {
+        /* its supply and reset line from the printer's board (the K1 family's X2000E, x2000.c), likewise: gd32f303.c gd32_lines_look() */
+        mcu->lines_path = g_strdup_printf("%s.lines", s->world_path);
+        mcu->lines_supply = s->supply_net;
+        mcu->lines_nrst = s->reset_line;
+    }
     gd32_init(mcu, OBJECT(machine), d->mcu_name[s->chip], d->family[s->chip],
               d->stm32[s->chip] || d->at32[s->chip] == AT32_F415 ? NULL : serial_hd(0));
     if (d->behind[s->chip]) {
@@ -11503,6 +11511,26 @@ static void boards_set_line_rate(Object *obj, bool value, Error **errp)
     BOARDS_MACHINE(obj)->line_rate = value;
 }
 
+static bool boards_get_supply_net(Object *obj, Error **errp)
+{
+    return BOARDS_MACHINE(obj)->supply_net;
+}
+
+static void boards_set_supply_net(Object *obj, bool value, Error **errp)
+{
+    BOARDS_MACHINE(obj)->supply_net = value;
+}
+
+static bool boards_get_reset_line(Object *obj, Error **errp)
+{
+    return BOARDS_MACHINE(obj)->reset_line;
+}
+
+static void boards_set_reset_line(Object *obj, bool value, Error **errp)
+{
+    BOARDS_MACHINE(obj)->reset_line = value;
+}
+
 static void boards_class_init(ObjectClass *oc, const void *data)
 {
     static const char * const valid_cpu_types[] = { ARM_CPU_TYPE_NAME("cortex-m4"), ARM_CPU_TYPE_NAME("cortex-m7"), NULL };
@@ -11530,6 +11558,12 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_bool(oc, "line-rate", boards_get_line_rate, boards_set_line_rate);
     object_class_property_set_description(oc, "line-rate", "Bytes from the printer's system reach the chip no faster than "
                                           "the line's baud rate carries them (Klipper reckons with that)");
+    object_class_property_add_bool(oc, "supply-net", boards_get_supply_net, boards_set_supply_net);
+    object_class_property_set_description(oc, "supply-net", "With world=: the chip's supply is the one the printer's board "
+                                          "switches (the K1 family's PB28), through the file <world>.lines");
+    object_class_property_add_bool(oc, "reset-line", boards_get_reset_line, boards_set_reset_line);
+    object_class_property_set_description(oc, "reset-line", "With world=: the chip's reset (NRST) is the printer's board's "
+                                          "line (the K1 family's PA07 for its mainboard chip), through the file <world>.lines");
     object_class_property_add_str(oc, "world", boards_get_world, boards_set_world);
     object_class_property_set_description(oc, "world", "A file through which the emulators of one printer's chips share "
                                           "where its axes are, how warm it is and what one chip's pin does to another's");

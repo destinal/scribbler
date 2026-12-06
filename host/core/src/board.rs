@@ -74,6 +74,12 @@
 //!   program through, played in the chips' emulators (the Creator 5: the GD32H737's ROM loader on
 //!   its USART, FlashForge's boot stage in the three Nations boards): what it takes is kept and
 //!   run from then on, as "writable"'s.
+//!   "supply": {"pin", "chips", "by"} - the board's computer switches the supply of these chips
+//!   with that pin (the K1 family's PB28), "by" what (mcu_reset.sh, check_fw.py); "reset": {"pin", "chips"} - and
+//!   drives their reset line (NRST) with that one (PA07: the mainboard chip's). The board's
+//!   emulator has the pins itself (x2000.c, the "k1" machine); the chips named here are told to
+//!   follow them (`runner::chip_args`: supply-net=on, reset-line=on; gd32f303.c); the Chips view
+//!   says so (`chipsview`).
 //! - "options": machine options naming a file in the printer's directory.
 //! - "usb": {"stick": {"bus"}} - the host controller's bus a user's USB stick is plugged into
 //!   (`usb`: the printer's socket for one); "option": the machine option that makes the
@@ -381,6 +387,27 @@ impl Board {
         self.v["chips"]["line_rate"] == true
     }
 
+    /// The pin of the board's computer that switches this chip's supply, where it does ("chips": {"supply": {"pin", "chips"}}).
+    pub fn chip_supply_pin(&self, chip: &str) -> Option<&str> {
+        self.chip_line("supply", chip)
+    }
+
+    /// The pin of the board's computer that is this chip's reset line, where it is ("chips": {"reset": {"pin", "chips"}}).
+    pub fn chip_reset_pin(&self, chip: &str) -> Option<&str> {
+        self.chip_line("reset", chip)
+    }
+
+    /// The chips on the board's switched supply ("chips": {"supply": {"chips"}}), and what switches it ("by").
+    pub fn supply_chips(&self) -> (Vec<&str>, Option<&str>) {
+        let s = &self.v["chips"]["supply"];
+        (s["chips"].as_array().into_iter().flatten().filter_map(Value::as_str).collect(), s["by"].as_str())
+    }
+
+    fn chip_line(&self, line: &str, chip: &str) -> Option<&str> {
+        let l = &self.v["chips"][line];
+        l["chips"].as_array()?.iter().any(|c| c.as_str() == Some(chip)).then(|| l["pin"].as_str()).flatten()
+    }
+
     pub fn chips_reconnect_ms(&self) -> Option<u64> {
         self.v["chips"]["reconnect_ms"].as_u64()
     }
@@ -540,6 +567,21 @@ pub fn data_file(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The K1 family's switched chip supply (PB28) and the mainboard chip's reset line (PA07); no other board has them.
+    #[test]
+    fn k1_chip_supply_and_reset_lines() {
+        let k1 = Board::by_id("k1").unwrap();
+        assert_eq!((k1.chip_supply_pin("mcu"), k1.chip_supply_pin("nozzle"), k1.chip_supply_pin("bed"), k1.chip_supply_pin("eddy")),
+                   (Some("PB28"), Some("PB28"), Some("PB28"), None));
+        assert_eq!((k1.chip_reset_pin("mcu"), k1.chip_reset_pin("nozzle")), (Some("PA07"), None));
+        assert_eq!(k1.supply_chips().0, ["mcu", "nozzle", "bed"]);
+        assert!(k1.supply_chips().1.is_some_and(|by| by.contains("mcu_reset.sh")));
+        for id in ["nebula", "t113", "h616", "rk3562", "creator5"] {
+            let b = Board::by_id(id).unwrap();
+            assert!(b.chip_supply_pin("mcu").is_none() && b.chip_reset_pin("mcu").is_none(), "{id}");
+        }
+    }
 
     #[test]
     fn screen_mounts() {

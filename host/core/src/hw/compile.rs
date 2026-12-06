@@ -326,6 +326,13 @@ pub fn topology(hw: &Value) -> Result<Value> {
             if board.as_ref().is_some_and(|b| b.chips_line_rate()) {
                 options.push_str(",line-rate=on");
             }
+            // (the board's computer switches its supply, drives its reset line: the K1 family's PB28, PA07)
+            if board.as_ref().is_some_and(|b| b.chip_supply_pin(id).is_some()) {
+                options.push_str(",supply-net=on");
+            }
+            if board.as_ref().is_some_and(|b| b.chip_reset_pin(id).is_some()) {
+                options.push_str(",reset-line=on");
+            }
             let fw = c["firmware"].as_str().unwrap_or("");
             let mut e = json!({"n": n, "name": id, "emulator": "qemu-system-arm", "machine": "printer-boards", "options": options,
                                "run": c["run"], "line": line});

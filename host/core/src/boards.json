@@ -25,7 +25,9 @@
           "composite_stock_camera": "udev-rule"},
   "shell": {"uart": 3, "option": ""},
   "adb": {"network": true, "guest_port": 5555, "arch": "mips", "uart": 5},
-  "chips": {"bootloader": true, "writable": true, "line_rate": true}
+  "chips": {"bootloader": true, "writable": true, "line_rate": true,
+            "supply": {"pin": "PB28", "chips": ["mcu", "nozzle", "bed"],
+                       "by": "Creality's mcu_reset.sh, after a chip stops answering and at a factory reset; check_fw.py at every start of Klipper on the CFS-C firmware"}, "reset": {"pin": "PA07", "chips": ["mcu"]}}
  },
  "t113": {
   "name": "T113 mainboard", "soc": "Allwinner T113-i", "family": "allwinner-t113",

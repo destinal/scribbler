@@ -31,8 +31,11 @@
 #include "system/blockdev.h"
 #include "system/reset.h"
 #include "system/system.h"
+#include "system/cpu-timers.h"
+#include "hw/core/irq.h"
 #include "x2000.h"
 #include "../misc/scribbler_bcm43430.h"
+#include "../misc/scribbler_chip_lines.h"
 
 const X2000Layout x2000_layout = {
     .gpio = X2000_GPIO, .gpio_port = 0x100,
@@ -108,6 +111,85 @@ static void x2000_reset(void *opaque)
         cpu_set_pc(CPU(s->cpu[0]), (int32_t)SPL_ENTRY);
         s->cpu[0]->env.active_tc.gpr[29] = (int32_t)SPL_STACK;
     }
+}
+
+/*
+ * The K1 family's controller chips' supply and the mainboard chip's reset line.  PB28 switches
+ * the supply of the three chips (mainboard, nozzle, bed), PA07 is the mainboard chip's NRST
+ * (active low; the device tree's `nrst-gpio` of the kernel's SWD programmer, node "swd").
+ * Creality's /usr/bin/mcu_reset.sh (master-server's recovery after "Unable to connect", the
+ * factory reset, the factory test) and the CFS-C firmware's check_fw.py (at every start of
+ * klippy) pulse them with cmd_gpio: both low, a second, PB28 high, PA07 high.  Neither pin is
+ * in a node that the kernel drives: as an input each rests where the chips run - PB28 on (the
+ * chips have power at a cold start while nothing drives it: a pull to "on", inferred), PA07
+ * high (the chip's own pull-up on NRST).  Which chips hang on PB28 is inferred too: after one
+ * pulse check_fw.py expects all three loaders to answer, and only the mainboard chip has PA07.
+ *
+ * The levels - as outputs and as inputs - go to the chips' emulators through the file they
+ * share (../misc/scribbler_chip_lines.h; gd32f303.c looks at it).  It is taken up when a line
+ * first leaves its rest, so a board started by hand that never touches the pins leaves none.
+ */
+static void x2000_chip_lines(X2000State *s)
+{
+    X2000MachineClass *xc = X2000_MACHINE_GET_CLASS(s);
+    int sup = xc->chip_supply_gpio, rst = xc->chip_nrst_gpio;
+    bool off = !(s->gpio[sup / 32].level >> sup % 32 & 1);
+    bool low = !(s->gpio[rst / 32].level >> rst % 32 & 1);
+    ChipLines *l = s->chip_lines;
+
+    if (!l) {
+        if (!off && !low) {
+            return;
+        }
+        l = s->chip_lines = cpu_clock_share_file(CHIP_LINES_FILE, sizeof(ChipLines));
+        if (!l) {
+            warn_report_once("k1: cannot share %s: the controller chips do not see their supply and reset line", CHIP_LINES_FILE);
+            return;
+        }
+    }
+    /* the level first, then the count: a chip reads the count first (scribbler_chip_lines.h) */
+    if (off != s->chip_off) {
+        qatomic_set(&l->supply_off, off);
+        if (off) {
+            qatomic_set(&l->supply_cycles, qatomic_read(&l->supply_cycles) + 1);
+        }
+        info_report("k1: the controller chips' supply is %s (PB28 %s)", off ? "off" : "on again", off ? "low" : "high");
+        s->chip_off = off;
+    }
+    if (low != s->chip_low) {
+        qatomic_set(&l->nrst_low, low);
+        if (low) {
+            qatomic_set(&l->pulses, qatomic_read(&l->pulses) + 1);
+        }
+        info_report("k1: the mainboard chip's reset line is %s (PA07 %s)", low ? "held low" : "let go", low ? "low" : "high");
+        s->chip_low = low;
+    }
+}
+
+static void x2000_chip_line(void *opaque, int n, int level)
+{
+    x2000_chip_lines(opaque);
+}
+
+/* the SoC's reset (a reboot): its pins are inputs again, the nets at rest - the chips' supply on, their reset let go */
+static void x2000_chip_lines_reset(void *opaque)
+{
+    x2000_chip_lines(opaque);
+}
+
+static void x2000_chip_lines_init(X2000State *s)
+{
+    X2000MachineClass *xc = X2000_MACHINE_GET_CLASS(s);
+    int pins[2] = { xc->chip_supply_gpio, xc->chip_nrst_gpio };
+    qemu_irq *irq = qemu_allocate_irqs(x2000_chip_line, s, 2);
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        qemu_set_irq(s->gpio_in[pins[i]], 1);
+        s->gpio[pins[i] / 32].watch |= 1u << pins[i] % 32;
+        s->gpio_out[pins[i]] = irq[i];
+    }
+    qemu_register_reset(x2000_chip_lines_reset, s);
 }
 
 /*
@@ -415,6 +497,9 @@ void x2000_init(MachineState *ms)
     }
 
     qemu_register_reset(x2000_reset, s);
+    if (xc->chip_supply_gpio && xc->chip_nrst_gpio) {
+        x2000_chip_lines_init(s);           /* (after x2000_reset: its reset puts the pins at rest first) */
+    }
 }
 
 static void x2000_get_rotate(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
@@ -568,6 +653,8 @@ static void k1_class_init(ObjectClass *oc, const void *data)
     X2000_MACHINE_CLASS(oc)->rotate = 270;      /* a 480 x 800 panel on its side */
     X2000_MACHINE_CLASS(oc)->wifi_wake_gpio = 3 * 32 + 5;      /* PD5 (101 in the K1's device tree) */
     X2000_MACHINE_CLASS(oc)->sdio_wifi = true;
+    X2000_MACHINE_CLASS(oc)->chip_supply_gpio = 1 * 32 + 28;   /* PB28: mcu_reset.sh's PWR_PIN */
+    X2000_MACHINE_CLASS(oc)->chip_nrst_gpio = 0 * 32 + 7;      /* PA07: its RESET_PIN */
 }
 
 static void x2000_instance_init(Object *obj)

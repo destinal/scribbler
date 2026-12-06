@@ -286,7 +286,7 @@ private:
             return look.dotOn;
         if (st == "shutdown" || st == "dead")   // (dead: the chip's processor locked up - a broken program)
             return look.dark ? QColor(0xef, 0x6f, 0x6f) : QColor(0xc5, 0x30, 0x30);
-        if (st.isEmpty())
+        if (st.isEmpty() || st == "unpowered")  // (unpowered: switched off here, or by the printer's computer - a K1's PB28)
             return look.dotOff;
         return look.dotWait;
     }

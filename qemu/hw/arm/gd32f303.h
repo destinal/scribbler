@@ -212,8 +212,22 @@ struct GD32State {
     char *h7_lines_path;            /* ... its reset and BOOT0 lines from the printer's board: the file they come through (NULL: none) */
     struct N32 *n32;                /* N32G455, N32G430: the rest of the chip (n32g4xx.c) */
     /* a hand at the board (the machine's "chip-ctl", gd32_ctl_set()): the chip's power taken away; what the chip has seen */
-    bool ctl_off;                   /* without power: the processor off, every pin let go, the line deaf and mute */
+    uint8_t ctl_off;                /* without power: the processor off, every pin let go, the line deaf and mute; */
+#define CTL_OFF_HAND    1           /* ... by a hand (chip-ctl "off") */
+#define CTL_OFF_BOARD   2           /* ... by the printer's board, which switched the chip's supply off (its lines, below) */
     bool ctl_cpu_off;               /* ... whether the processor was off before (a chip without a program's is) */
+    bool ctl_cpu_known;             /* ... ctl_cpu_off has been taken */
+    /*
+     * Lines from the printer's board, not the Creator 5's (h7_lines_path): through a file shared
+     * with the board's emulator (../misc/scribbler_chip_lines.h; gd32_lines_look()).  NULL: none.
+     */
+    char *lines_path;
+    bool lines_supply;              /* the chip's supply is the one the board switches (the K1 family's PB28) */
+    bool lines_nrst;                /* the chip's NRST is the board's line (the K1 family's PA07, the mainboard chip's) */
+    struct ChipLines *lines;
+    uint32_t lines_cycles, lines_pulses;    /* the supply's cycles and the reset's pulses seen */
+    QEMUTimer *lines_timer;
+    bool board_held;                /* the board holds the reset line low: the processor waits, the line deaf and mute */
     uint32_t ctl_resets;            /* resets so far, the machine's start among them */
     uint64_t ctl_rx, ctl_tx;        /* bytes its serial line has brought and taken away */
     /* ... another program put into its flash while the printer runs (chip-ctl "load=FILE"): how the program was loaded at the start */

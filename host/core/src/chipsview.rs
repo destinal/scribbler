@@ -78,12 +78,24 @@ fn link(chip: &Value) -> Value {
     l
 }
 
-/// What shares the chip's supply on the real board. No power net is modelled: said, not done.
-fn shares_power(m: &Machine) -> Value {
-    match m.board().map(|b| b.id.clone()).unwrap_or_default().as_str() {
-        "k1" => json!("Not modelled. On the real board the computer's pin PB28 switches the supply of the controller chips, and of the Ethernet PHY: \
-                         they would all lose power together. Here only this chip does."),
-        _ => json!("Not modelled: the emulator has no power nets, and what shares this chip's supply on the real board is not recorded. Only this chip is cycled."),
+/// What shares the chip's supply on the real board: the switch of the board's computer where
+/// there is one (boards.json "chips": "supply", "reset" - the K1 family's PB28 and PA07), modelled.
+fn shares_power(m: &Machine, chip: &str) -> Value {
+    let Ok(board) = m.board() else {
+        return unknown("the printer's board is not known");
+    };
+    let reset = board.chip_reset_pin(chip).map(|p| format!(" Its reset line is the computer's pin {p}: held low, the chip waits.")).unwrap_or_default();
+    match board.chip_supply_pin(chip) {
+        Some(pin) => {
+            let (all, by) = board.supply_chips();
+            let others: Vec<&str> = all.into_iter().filter(|c| *c != chip).collect();
+            json!(format!("The printer's computer switches this chip's supply with its pin {pin}{}{}: modelled - switched off, they lose power together; \
+                           on again, they start from nothing in their boot loaders.{reset} Power cycle here is a hand at this chip's supply alone.",
+                          if others.is_empty() { String::new() } else { format!(", the same supply as {}'s", others.join(" and ")) },
+                          by.map(|b| format!(" ({b})")).unwrap_or_default()))
+        }
+        None if !reset.is_empty() => json!(format!("Not modelled: what shares this chip's supply on the real board is not recorded. Only this chip is cycled.{reset}")),
+        None => json!("Not modelled: the emulator has no power nets, and what shares this chip's supply on the real board is not recorded. Only this chip is cycled."),
     }
 }
 
@@ -275,10 +287,22 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
     }
     l["shutdown"] = shutdown.clone();
     // -- the state in a word, the strongest first
+    // (who took its power: "off=board" - the printer's computer switched the chips' supply off, the K1 family's PB28)
+    let off_by = word(ctl_text, "off");
+    if let Some(by) = &off_by {
+        l["power_off_by"] = json!(by);
+    }
+    let board = m.board().ok();
+    let supply_pin = board.as_ref().and_then(|b| b.chip_supply_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default();
     let (state, words) = if l["power"] == "off" {
-        ("unpowered", "Without power (switched off from here)".to_string())
+        ("unpowered", match off_by.as_deref() {
+            Some("board") => format!("Without power: the printer's computer has switched the chips' supply off{supply_pin}"),
+            Some("hand+board") => format!("Without power (switched off from here; and the printer's computer has switched the chips' supply off{supply_pin})"),
+            _ => "Without power (switched off from here)".to_string(),
+        })
     } else if l["power"] == "held" {
-        ("held", "Held in reset by the printer's computer".to_string())
+        ("held", format!("Held in reset by the printer's computer{}",
+                         board.as_ref().and_then(|b| b.chip_reset_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default()))
     } else if l["dead"].is_object() && l["in_loader"] != true {
         ("dead", format!("Dead: its program is broken - the processor locked up{} and stands still until the chip is reset or its power is cycled \
                           (a flasher gets its boot loader as on the real board; Boot loader and Run this one here do too)",
@@ -335,7 +359,15 @@ fn can(m: &Machine, chip: &Value, sim: &Value, running: bool) -> Value {
                       "use": {"now": false, "words": "The printer is off: the chosen program runs from its next start."}});
     }
     let name = chip["name"].as_str().unwrap_or("");
-    let load = Endpoints::load(&m.run_dir()).find(&format!("{name}-qmp")).and_then(|q| qom(&q, "chip-ctl").ok()).and_then(|c| word(&c, "load"));
+    let ctl = Endpoints::load(&m.run_dir()).find(&format!("{name}-qmp")).and_then(|q| qom(&q, "chip-ctl").ok());
+    let load = ctl.as_deref().and_then(|c| word(c, "load"));
+    // the printer's computer has the chips' supply off (the K1 family's PB28): nothing a hand does here brings this one back
+    if ctl.as_deref().and_then(|c| word(c, "off")).is_some_and(|by| by.contains("board")) {
+        let why = format!("The printer's computer has switched the chips' supply off{}: the chip has no power until it switches it on again.",
+                          m.board().ok().and_then(|b| b.chip_supply_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default());
+        return json!({"reset": {"ok": false, "why": why}, "power_cycle": {"ok": false, "why": why}, "boot": {"ok": false, "why": why},
+                      "use": {"now": false, "words": format!("{why} The chosen program runs from the printer's next start (stop, start).")}});
+    }
     let family = chip["family"].as_str().unwrap_or("");
     let simulated = sim["running_as"] == SIMULATED;
     let kind = link(chip)["kind"].as_str().unwrap_or("").to_string();
@@ -345,7 +377,7 @@ fn can(m: &Machine, chip: &Value, sim: &Value, running: bool) -> Value {
     } else if simulated && kind != "serial" {
         json!({"ok": false, "why": format!("A simulated chip on {} cannot be switched off yet (it would come back on the bus by itself); Reset can, or set the chip to emulated.", if kind == "usb" { "USB" } else { "CAN" })})
     } else {
-        json!({"ok": true, "words": format!("Power off for a second, then on: the chip loses its memory and starts from nothing. {}", shares_power(m).as_str().unwrap_or(""))})
+        json!({"ok": true, "words": format!("Power off for a second, then on: the chip loses its memory and starts from nothing. {}", shares_power(m, name).as_str().unwrap_or(""))})
     };
     let boot = match family {
         "gd32f303" | "gd32e230" if chip["board"] != "creator5" =>
@@ -412,7 +444,7 @@ pub fn status(m: &Machine) -> Value {
                     },
                     "change": sim["note"], "emulated_only": sim["emulated_only"], "gaps": sim["gaps"]},
             "program": program,
-            "shares_power": shares_power(m),
+            "shares_power": shares_power(m, name),
             "can": can(m, c, &sim, running),
         });
         e["live"] = if running { live(m, index, c, &sim, &klipper, &done, &names) } else { unknown("the printer is off") };
@@ -494,7 +526,7 @@ pub fn power_cycle(m: &Machine, name: &str, off: Duration) -> Result<String> {
     std::thread::sleep(off);
     ctl(&q, "on")?;
     let said = format!("chip \"{known}\" was without power for {} ms and has it again: it starts from nothing. Shared supply: {} {}",
-                       off.as_millis(), shares_power(m).as_str().unwrap_or(""), klipper_will(m));
+                       off.as_millis(), shares_power(m, &known).as_str().unwrap_or(""), klipper_will(m));
     record(m, &known, "Power cycle", &said, &q);
     Ok(said)
 }
