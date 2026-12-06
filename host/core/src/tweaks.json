@@ -132,6 +132,38 @@
       "after": "next-start",
       "experimental": true,
       "speedup": true
+    },
+    {
+      "id": "accel_ideal",
+      "label": "Accelerometers without their noise (less faithful)",
+      "short": "Noiseless accelerometers",
+      "line": "Accelerometers read the simulated motion alone: no sensor noise, no offsets.",
+      "description": "The emulated accelerometers (ADXL345, LIS2DW12, LSM6DSO) give the simulated carriage's acceleration as it is, without the chips' own noise (from their datasheets: an ADXL345 at 3200 measurements a second about 4 counts, 16 mg) and without their fixed zero-g offsets. For work on input-shaping algorithms that wants a clean signal. Readings are still whole counts and still stop at the chip's range.",
+      "warning": "Less faithful than the printer: a real sensor is noisy. Leave it off to test what a real printer's calibration would find.",
+      "layer": "emulator",
+      "applies": {"firmware": ["any"]},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "accel_ideal"},
+      "apply": {"setting": "accel_ideal"},
+      "undo": {"setting": "accel_ideal", "value": "off"},
+      "after": "next-start",
+      "advanced": true
+    },
+    {
+      "id": "resonance",
+      "label": "Resonance profile (own figures; less faithful unless measured on this printer)",
+      "short": "Resonance profile",
+      "line": "How the carriage rings for the accelerometers: the model's, or a profile of your own.",
+      "description": "How what the accelerometers ride on rings: modes with their frequency, damping, how the printer's axes drive each and how it shows on the sensor, changing with where the head is (README, Resonances). The model's: one mode on each axis (52 Hz in X, 43 Hz in Y unless the model says otherwise). Your own: `scribbler set ID resonance=FILE` with a profile in JSON (tools/resonance-fit.py makes one from a real printer's Klipper recordings), or the accelerometer part's set.resonance in a hardware.json of format 3; `resonance=model` goes back.",
+      "warning": "A profile of your own is as faithful as its figures: shown among the tweaks while it is set.",
+      "layer": "emulator",
+      "create": true,
+      "applies": {"firmware": ["any"]},
+      "value": {"kind": "profile", "default": "model"},
+      "read": {"setting": "resonance"},
+      "apply": {"setting": "resonance"},
+      "undo": {"setting": "resonance", "value": "model"},
+      "after": "next-start"
     }
   ],
   "presets": {

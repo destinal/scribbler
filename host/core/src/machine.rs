@@ -843,6 +843,8 @@ impl Machine {
         if let Some(b) = self.box_member_from(d, cfg) {
             d["box"] = b;
         }
+        // the accelerometers: the user's own resonance profile, noiseless (both off unless chosen; `resonance`)
+        crate::resonance::describe(d, &self.meta["settings"], guesses);
         d["guesses"] = json!(guesses);
         if let Some(h) = heat_description(&self.meta["settings"]) {
             d["heat"] = h;
@@ -1618,6 +1620,10 @@ impl Machine {
             } else if k == "fast_heat" || k == "heat_scale" {
                 // the simulated heaters (heat_description): from the next start
                 self.meta["settings"][k] = check_heat_setting(k, v)?;
+            } else if k == "accel_ideal" || k == "resonance" {
+                // the accelerometers (resonance::describe): from the next start; "model" is the model's own profile again
+                let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
+                self.meta["settings"][k] = if v == "model" || v == "off" { Value::Null } else { v };
             } else if crate::tweaks::is_setting(k) {
                 // a live tweak (heat_soak): saved here, applied by `tweaks`
                 self.meta["settings"][k] = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;

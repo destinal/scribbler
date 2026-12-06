@@ -97,6 +97,7 @@ pub fn check_setting(key: &str, v: &Value) -> Result<Value, String> {
     match t["value"]["kind"].as_str() {
         Some("factor" | "number") => machine::check_heat_setting(key, v).map_err(|e| e.to_string()),
         Some("switch") => switch(v).map(|s| json!(s)).ok_or_else(|| format!("{key}: on or off")),
+        Some("profile") => crate::resonance::check_setting(v).map_err(|e| e.to_string()),
         _ => Err(format!("{key}: no value kind")),
     }
 }
@@ -131,6 +132,7 @@ fn same_value(t: &Value, a: &Value, b: &Value) -> bool {
 /// In words: "off", "on (20x)", "30x", "3".
 fn say_value(t: &Value, v: &Value) -> String {
     match (t["value"]["kind"].as_str(), v) {
+        (Some("profile"), v) => crate::resonance::say(v),
         (Some("factor"), Value::String(s)) if s == "on" => format!("on ({}x)", t["value"]["on"]),
         (Some("factor"), Value::Number(n)) => format!("{}x", n.as_f64().unwrap_or(1.0)),
         (_, Value::String(s)) => s.clone(),
@@ -445,6 +447,19 @@ pub fn list(m: &Machine) -> Value {
                            "saved": saved, "saved_text": say_value(t, &saved), "set": !settings[id].is_null(), "enabled": true, "why_not": "",
                            "needs_agent": t["needs_agent"]});
         match t["layer"].as_str() {
+            Some("emulator") if !matches!(id, "fast_heat" | "heat_scale") => {
+                // (the accelerometers' settings: what this run started with is in its description)
+                let run = if running { read_json(&m.run_dir().join("printer.json")) } else { Value::Null };
+                let now = match id {
+                    "accel_ideal" => json!(if run["accel_ideal"] == true { "on" } else { "off" }),
+                    _ => json!(say_value(t, &saved)),
+                };
+                let said = say_value(t, &saved);
+                e["state"] = json!(if !running { format!("{said}; from the next start") }
+                                   else if id == "accel_ideal" && now != saved { format!("{said} from the next start (this run: {})", now.as_str().unwrap_or("")) }
+                                   else { format!("{said}; a change takes effect at the next start") });
+                e["pending"] = json!(running && id == "accel_ideal" && now != saved);
+            }
             Some("emulator") => {
                 // what this run started with: the description's "heat" (absent: real)
                 let now = match id {

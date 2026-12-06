@@ -52,6 +52,7 @@ pub mod paths;
 pub mod proto;
 pub mod qmp;
 pub mod recipe;
+pub mod resonance;
 pub mod rfb;
 pub mod runner;
 pub mod snapmaker;

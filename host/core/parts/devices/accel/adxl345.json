@@ -33,6 +33,10 @@
       "axes_map": {
         "default": "x,y,z",
         "about": "how the chip sits on its board: which of the chip's axes (x, y, z, with - for the other way) is the printer's X, its Y, its Z - written as Klipper's axes_map"
+      },
+      "resonance": {
+        "default": null,
+        "about": "how what it rides on rings, mode by mode (README, Resonances; host/core/src/resonance.rs): {\"modes\": [{\"hz\", \"damping\", \"drive\": [x, y, z], \"sense\": [x, y, z], \"base\": \"steps\" or \"head\", \"grid\"}], \"sources\"}. None: one mode on each axis it feels, at resonance_hz or 52/43 Hz, damping 0.07. A shipped model has one only from measurements of a real printer (marks: \"measured\")"
       }
     }
   }

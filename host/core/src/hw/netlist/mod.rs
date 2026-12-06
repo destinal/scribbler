@@ -743,6 +743,12 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         for (name, value) in p["set"].as_object().into_iter().flatten() {
             let spath = format!("{path}.set.{name}");
             let decl = &nl["params"][name];
+            // (an accelerometer's resonance profile: taken also where the definition locked with the printer is older than
+            // the parameter - checked where it is lowered, `bridge`)
+            if name == "resonance" && rule == "accel" {
+                params.insert(name.clone(), value.clone());
+                continue;
+            }
             if decl.is_null() {
                 let names: Vec<String> = nl["params"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
                 r.say(Level::Warning, &spath, format!("a {is} has no parameter \"{name}\": kept, not used{}", meant(name, names.iter())));

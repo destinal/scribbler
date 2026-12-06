@@ -784,6 +784,25 @@ fn the_k1c_template_gives_cfg_rs_s_description_byte_for_byte() {
 }
 
 #[test]
+fn an_accelerometer_s_own_resonance_profile_is_checked_and_described() {
+    let text = k1c_text("K1C");
+    assert!(text.contains("\"axes_map\": \"x,-z,y\""));
+    let with = |set: &str| text.replace("\"axes_map\": \"x,-z,y\"", &format!("\"axes_map\": \"x,-z,y\", \"resonance\": {set}"));
+    // none: the description as before
+    assert!(lowered_with(&text, Some(&k1c_cfg()), &k1_fw()).description["accel"].get("resonance").is_none());
+    // a profile: checked (drive and sense to three numbers, the damping's default) and passed on
+    let out = lowered_with(&with(r#"{"modes": [{"hz": 48, "drive": [1, 0], "sense": [1, 0.2]}, {"hz": 120, "damping": 0.05, "drive": [1, 0], "sense": [0.3, 0.2], "base": "head"}], "sources": ["a test"]}"#),
+                           Some(&k1c_cfg()), &k1_fw());
+    let r = &out.description["accel"]["resonance"];
+    assert_eq!((&r["modes"][0]["drive"], &r["modes"][0]["damping"], &r["modes"][1]["base"]), (&json!([1.0, 0.0, 0.0]), &json!(0.07), &json!("head")));
+    // a wrong one is refused by its path
+    let defs = Defs::library();
+    let (m, _) = read_text(&with(r#"{"modes": [{"hz": 0, "drive": [1, 0], "sense": [1, 0]}]}"#), &defs).unwrap();
+    let r = bridge::lower(&m, &defs, Some(&k1_fw()), Some(&k1c_cfg())).err().unwrap_or_default();
+    assert!(r.iter().any(|e| e.starts_with("parts.") && e.contains("resonance")), "{r:?}");
+}
+
+#[test]
 fn the_k1c_s_parts_drive_the_description() {
     let text = k1c_text("K1C");
     let base = lowered_with(&text, Some(&k1c_cfg()), &k1_fw()).description;

@@ -536,3 +536,37 @@ switch"; that is not reported as a pin the chip lacks. Against the golden printe
 the template is clean (73 pins and figures agree). The K1C on this line (`k1c-cfsc`) has no
 template yet: there is no golden printer or configuration of it to hold one against.
 
+
+### An accelerometer's resonance profile (`set.resonance`, `src/resonance.rs`)
+Every accelerometer type (`accel/adxl345`, `accel/lis2dw`, `accel/lis2dw-soft`) takes the
+parameter `resonance`: how what the sensor rides on rings, mode by mode, for the emulator's
+model (qemu/hw/arm/printer_boards.c, `ResProfile`). It goes into the description's `"accel"` or
+`"accels"` entry as `"resonance"`; none (the default) leaves the model as it was: one mode on
+each axis the sensor feels, at `resonance_hz` (else 52 Hz in X, 43 Hz in Y), damping 0.07.
+
+```json
+"accel": {"is": "accel/adxl345", "on": "nozzle.ACCEL", "set": {"axes_map": "x,-z,y",
+  "resonance": {"modes": [
+      {"hz": 48, "damping": 0.07, "drive": [1, 0, 0], "sense": [1, 0, 0]},
+      {"hz": 120, "damping": 0.04, "drive": [1, 0, 0], "sense": [0.5, 0.2, 0], "base": "head",
+       "grid": {"x": [0, 220], "hz": [1, 0.92]}}],
+    "sources": ["resonance-fit.py on TEST_RESONANCES recordings of a K1C, 2026-12"]}}}
+```
+
+| Key of a mode | What | |
+|---|---|---|
+| `hz` | its frequency, 1 to 5000 Hz | required |
+| `damping` | ratio of critical, 0 to 0.95 | 0.07 |
+| `drive` | [x, y, z] (or [x, y]): how much of the printer's motion along each axis drives it | required |
+| `sense` | [x, y, z] (or [x, y]): how it shows on the sensor along the printer's axes (the chip's own follow from axes_map) | required |
+| `base` | `steps`: it hangs on the belts and follows the stepped position (the sensor feels the head's own acceleration at low frequencies); `head`: it rings on the head, driven by the `steps` modes' acceleration (no steady cross-talk) | `steps` |
+| `grid` | `{"x": [mm...], "y": [mm...], "hz": ..., "damping": ..., "gain": ...}`: multipliers at those places, rows by Y and columns by X (a plain list when the grid goes one way), bilinear between, held beyond; at most 8 points each way | none |
+
+At most 8 modes. The profile also takes `sources` (a list of texts) and `about`. A wrong
+profile is refused when the printer starts, by its path (`parts.accel.set.resonance.modes[1].hz:
+...`). A SHIPPED template carries one only from measurements of a real printer of that model,
+with `sources` and `marks: {"resonance": "measured"}` (`resonance::tests::shipped_profiles_are_measured`);
+none does today. The user's own goes in the printer's hardware.json, or, for any printer, in the
+setting `resonance` (`scribbler set ID resonance=FILE`, a file of the profile or of
+`{"resonance": profile}` as tools/resonance-fit.py writes it; `resonance=model` takes it away),
+which comes before the hardware file's. Both are opt-in and shown among the tweaks.

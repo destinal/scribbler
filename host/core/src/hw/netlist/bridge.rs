@@ -204,6 +204,14 @@ fn axes_map(text: &str) -> Option<[i64; 3]> {
     Some(map)
 }
 
+/// An accelerometer part's own resonance profile (`set.resonance`: `crate::resonance`), checked; Err says what is wrong.
+fn resonance_of(p: &Part) -> Result<Option<Value>, String> {
+    match p.params.get("resonance") {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => crate::resonance::check_profile(v).map(Some).map_err(|e| format!("parts.{}.set.{e}", p.id)),
+    }
+}
+
 /// The power today's runtime gives a heater whose description names none (qemu/hw/arm/printer_boards.c:
 /// hotend_default, bed_default).
 fn heater_default_watts(rule: &str) -> f64 {
@@ -213,7 +221,7 @@ fn heater_default_watts(rule: &str) -> f64 {
 /// The parameters each rule below reads (a part's own, or its driver's).
 const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense", "ohm", "henry", "volt_per_rad_s", "behind"]), ("driver", &["microsteps"]), ("endstop", &["pressed", "via_read"]),
                                    ("filament-switch", &["present"]), ("hotend", &["watts"]), ("bed", &["watts"]),
-                                   ("gauge", &["counts_per_mm", "read_as"]), ("cutter", &["at", "below", "end", "said_by"]), ("z-limit", &["blocked"]), ("accel", &["axes_map", "feels", "resonance_hz"]),
+                                   ("gauge", &["counts_per_mm", "read_as"]), ("cutter", &["at", "below", "end", "said_by"]), ("z-limit", &["blocked"]), ("accel", &["axes_map", "feels", "resonance_hz", "resonance"]),
                                    ("heater", &["role", "watts", "k_per_watt", "joule_per_k"]), ("monitor", &["reads"]), ("switch", &["closed"]),
                                    ("probe", &["triggered", "hz", "hz_per_mm"]), ("fixture", &["hz", "hz_per_mm", "radius", "depth"])];
 
@@ -688,13 +696,24 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     a["hz"] = json!(hz);
                     guesses.push((70, format!("accelerometer [{}]: the carriage it rides on resonates at {} Hz in X and {} Hz in Y (not measured on a real printer)", p.cfg, hz[0], hz[1])));
                 }
+                match resonance_of(p) {
+                    Ok(Some(r)) => a["resonance"] = r,
+                    Ok(None) => {}
+                    Err(e) => refused.push(e),
+                }
                 accels.push(a);
             }
             "accel" => {
                 let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
                 match axes_map(par(&p.params, "axes_map").as_str().unwrap_or("")) {
                     Some(map) if !d.contains_key("accel") => {
-                        d.insert("accel".into(), json!({"cs": pin("cs"), "clk": pin("clk"), "mosi": pin("mosi"), "miso": pin("miso"), "map": map}));
+                        let mut a = json!({"cs": pin("cs"), "clk": pin("clk"), "mosi": pin("mosi"), "miso": pin("miso"), "map": map});
+                        match resonance_of(p) {
+                            Ok(Some(r)) => a["resonance"] = r,
+                            Ok(None) => {}
+                            Err(e) => refused.push(e),
+                        }
+                        d.insert("accel".into(), a);
                     }
                     Some(_) => refused.push(format!("parts.{}: a second accelerometer on a chip's pins - today's runtime has one of this kind", p.id)),
                     None => refused.push(format!("parts.{}.set.axes_map: {} is not three of x, y, z (each once, with - for the other way), such as \"x,-z,y\"", p.id, par(&p.params, "axes_map"))),
