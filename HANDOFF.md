@@ -13737,3 +13737,19 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - **USB boot (the owner's to-do: Ingenic's cloner or nocry against the X2600):** the ROM hand-over already stops
   where the CPM asks for USB boot; it would need the X2600 boot ROM's USB device side (the X2000 machine has one),
   the cloner's IDs and load protocol checked against its code, and the SPL's "return to bootrom" handled (notes).
+
+## tools/speedcheck: speed against stock QEMU, and a correctness gate (2026-12-05, job cpuspeed)
+
+- `./build.sh speedcheck [virt|printers] [--ours DIR] [--stock DIR] [--only arm|mipsel] [--runs N] [--load-limit L]
+  [--force] [--update-baseline]`; tools/speedcheck/speedcheck.py's head says what each part does. Its own files go in
+  $SPEEDCHECK_DIR (default <work>/speedcheck); a stock QEMU 11.1.3 is taken from --stock, $SPEEDCHECK_STOCK, the PATH
+  (exactly 11.1.3), or built there once.
+- **virt**: cbench.c as /init under pinned Debian kernels on QEMU's own `virt` (Cortex-A7 x2) and `malta` (24Kf),
+  stock then ours; floors in expect.json. **printers**: a Hi and a K1C from the golden printers, against
+  baseline.json (none stored yet: the first `--update-baseline` on a release build makes it).
+- **selfmod.c** in both, judged whatever the load (exit 1 on one stale call). It caught the 1 KiB page fault (the
+  commit before); `virt` cannot (it has 4 KiB pages), the printers part can: SEEN on a Hi with 1 KiB pages "FAILED
+  ... 109 stale" (ARM) and "274 stale" (Thumb); with 4 KiB 0 stale.
+- Today the virt ARM table, when judged, FAILS on two rows: memory spread over 32 MiB (0.27 of stock) and memcpy
+  (0.11): the QEMU TLB that never grows when it is never flushed (fix A of this job, next).
+- Exit codes: 0 pass, 1 failed (speed or correctness), 2 not judged (load) or nothing could run.

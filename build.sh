@@ -7,6 +7,8 @@
 #
 # usage: build.sh            build (first run: fetch QEMU, configure)
 #        build.sh --clean    throw the QEMU tree and the build away first
+#        build.sh speedcheck [virt|printers] [options]   do our changes to QEMU cost speed, or run replaced code
+#                            in its old form? (tools/speedcheck/speedcheck.py; its head says what it does)
 # Work directory: $SCRIBBLER_WORK (default ~/scribbler-work/vm).  Result: <work>/build/qemu-system-{mipsel,arm,aarch64,riscv64}
 # Needs: git, a C compiler, meson, ninja, glib2, pixman, libslirp (the printers' network), libusb-1.0
 # (this computer's own USB devices for a printer, `scribbler usb ID pc`: QEMU takes it when it is
@@ -18,6 +20,11 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 WORK=${SCRIBBLER_WORK:-$HOME/scribbler-work/vm}
 QEMU_TAG=v11.1.3
 QEMU_URL=https://gitlab.com/qemu-project/qemu.git
+
+if [ "${1:-}" = speedcheck ]; then
+    shift
+    exec python3 "$HERE/tools/speedcheck/speedcheck.py" "$@"
+fi
 
 [ "${1:-}" = --clean ] && rm -rf "$WORK/qemu" "$WORK/build"
 mkdir -p "$WORK"

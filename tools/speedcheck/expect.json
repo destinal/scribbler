@@ -1,0 +1,4 @@
+{
+ "_": "floors for ours/stock (speedcheck.py virt): a row under its floor fails. 'default' is for every row not named; per guest: {\"arm\": {\"sys\": 0.7, \"_sys\": \"the reason\"}}. A row where ours is slower than stock ON PURPOSE gets its own floor here with its reason beside it - never a waiver.",
+ "default": 0.80
+}
