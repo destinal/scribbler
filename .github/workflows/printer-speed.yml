@@ -3,7 +3,8 @@
 # chips' emulators started headless and watched for a minute or two of its first start - the time
 # factor over time, who asked for it and why, the board's watch's own figures (board_busy,
 # board_share, board_pct), the chips' stall and lag lines. A report, not a test that fails: in each
-# job's log and summary and in the artifact printer-speed-NAME.
+# job's log and summary and in the artifact printer-speed-NAME (with the printer's logs: its
+# emulators' .err, the console, the start's launch.log).
 #   By hand (Actions, "printer speed", Run workflow): on a published release's packages, the newest
 # unless a tag is given. By itself after each run of the release workflow that built its packages:
 # on those packages (kept apart from release.yml, whose emulators' caches are keyed on that file).
@@ -55,7 +56,7 @@ jobs:
           - { name: linux, os: ubuntu-22.04 }
           - { name: macos, os: macos-latest }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       SYSTEM: ${{ matrix.name }}
@@ -138,15 +139,16 @@ jobs:
       - name: Printer speed
         if: steps.skip.outputs.skip != '1'
         shell: bash
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: |
           export SCRIBBLER_WORK="$RUNNER_TEMP/w"
           sets=(); for s in $SETTINGS; do sets+=(--set "$s"); done
           rc=0
           $PY -I tools/printer-speed.py --cli "$CLI" --package "ocfs/$OCFS_FILE" --seconds "$WATCH_SECONDS" "${sets[@]}" \
-            --out run.txt --summary "$GITHUB_STEP_SUMMARY" || rc=$?
-          { echo "packages: $PACKAGES"; cat run.txt 2>/dev/null; } > "printer-speed-$SYSTEM.txt"
+            --out run.txt --logs "printer-speed-$SYSTEM/logs" --summary "$GITHUB_STEP_SUMMARY" || rc=$?
+          mkdir -p "printer-speed-$SYSTEM"
+          { echo "packages: $PACKAGES"; cat run.txt 2>/dev/null; } > "printer-speed-$SYSTEM/printer-speed-$SYSTEM.txt"
           exit $rc
       - uses: actions/upload-artifact@v4
         if: always() && steps.skip.outputs.skip != '1'
-        with: { name: "printer-speed-${{ matrix.name }}", path: "printer-speed-${{ matrix.name }}.txt", if-no-files-found: ignore }
+        with: { name: "printer-speed-${{ matrix.name }}", path: "printer-speed-${{ matrix.name }}/", if-no-files-found: ignore }

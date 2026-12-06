@@ -25,7 +25,7 @@ It only reports: it fails (exit 1) only if the printer cannot be made or started
 
   python3 tools/printer-speed.py [--cli PATH] [--package FILE] [--seconds 120] [--out FILE]
                                  [--name test-ciprinter-c5] [--show] [--keep] [--stall-watch 2|1|0]
-                                 [--busy-board]
+                                 [--set KEY=VALUE] [--logs DIR] [--summary FILE]
 
 --cli: the scribbler command line program (default: `scribbler` on PATH). SCRIBBLER_WORK says
 which folder of printers (as for the program itself). --show: ask an open launcher to show the
@@ -47,6 +47,7 @@ import statistics
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -73,18 +74,33 @@ class Cli:
         self.path = path
         self.env = env
 
-    def run(self, *args, check=True, timeout=600, capture=True):
-        p = subprocess.run([self.path, *args], env=self.env, timeout=timeout, text=True, encoding="utf-8", errors="replace",
-                           stdout=subprocess.PIPE if capture else None, stderr=subprocess.STDOUT if capture else None)
-        if check and p.returncode:
-            raise RuntimeError(f"scribbler {' '.join(args)}: exit {p.returncode}\n{p.stdout or ''}")
-        return p.stdout or ""
+    def run(self, *args, check=True, timeout=600):
+        """The program's output (and errors), into a file, not a pipe: `start` leaves the printer's run going, and on
+        Windows that inherits every handle the program had - a pipe of ours would never see its end. Never waits
+        longer than `timeout`: the program is then killed (TimeoutError)."""
+        with tempfile.TemporaryFile() as f:
+            p = subprocess.Popen([self.path, *args], env=self.env, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT)
+            try:
+                rc = p.wait(timeout=timeout)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                try:
+                    p.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+                f.seek(0)
+                text = f.read().decode("utf-8", "replace")
+                raise TimeoutError(f"scribbler {' '.join(args)}: no end in {timeout:.0f} s (killed)" + (f"; it said:\n{text.strip()}" if text.strip() else ""))
+            f.seek(0)
+            text = f.read().decode("utf-8", "replace")
+        if check and rc:
+            raise RuntimeError(f"scribbler {' '.join(args)}: exit {rc}\n{text.strip()}")
+        return text
 
     def json(self, *args):
-        out = self.run(*args, check=False, timeout=60)
         try:
-            return json.loads(out)
-        except ValueError:
+            return json.loads(self.run(*args, check=False, timeout=60))
+        except (ValueError, TimeoutError, OSError):
             return None
 
 
@@ -170,6 +186,8 @@ def main():
     ap.add_argument("--stall-watch", default="2", choices=["0", "1", "2"])
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
                     help="a setting of the printer's (scribbler set), e.g. lag_slow=1; again for more")
+    ap.add_argument("--logs", help="copy the printer's logs (its emulators' .err, the console, the start's launch.log; "
+                    "each up to its last 512 KiB) into this folder before it is deleted")
     ap.add_argument("--summary", help="also append the report to this Markdown file (a GitHub job's summary)")
     a = ap.parse_args()
     try:
@@ -191,26 +209,39 @@ def main():
         report.append(line)
         say(line)
 
-    # ---- the printer
-    if cli.json("status", a.name) is not None:
-        say(f"{a.name} is there from before: deleted first")
-        cli.run("stop", a.name, check=False)
-        cli.run("delete", a.name, check=False)
-    t0 = time.time()
-    args = ["create", a.name, a.model] + ([a.package] if a.package else []) + ["adb=off"]
-    say("$ scribbler " + " ".join(args))
-    say(cli.run(*args, timeout=1800).strip())
-    made_s = time.time() - t0
-    cli.run("set", a.name, "network=none", *a.set)
-    st = cli.json("status", a.name) or {}
-    run = Path(st.get("dir", "")) / "run"
-    chips = [c.get("name") for c in st.get("chips") or [] if c.get("name")]
-    t0 = time.time()
-    say(f"$ scribbler start {a.name}   (SCRIBBLER_STALL_WATCH={env.get('SCRIBBLER_STALL_WATCH', 'unset')})")
-    say(cli.run("start", a.name, timeout=300).strip())
-    started_s = time.time() - t0
-    if a.show:
-        cli.run("window", a.name, "open", check=False)
+    # ---- the printer (whatever fails, the report is still written with what is known, and the printer taken away)
+    failure = None
+    made_s = started_s = None
+    machine = None
+    run = None
+    chips = []
+    st = {}
+    try:
+        if cli.json("status", a.name) is not None:
+            say(f"{a.name} is there from before: deleted first")
+            cli.run("stop", a.name, check=False, timeout=120)
+            cli.run("delete", a.name, check=False, timeout=120)
+        t0 = time.time()
+        args = ["create", a.name, a.model] + ([a.package] if a.package else []) + ["adb=off"]
+        say("$ scribbler " + " ".join(args))
+        say(cli.run(*args, timeout=600).strip())
+        made_s = time.time() - t0
+        cli.run("set", a.name, "network=none", *a.set, timeout=120)
+        st = cli.json("status", a.name) or {}
+        if not st.get("dir"):
+            raise RuntimeError(f"scribbler status {a.name}: no printer folder")
+        machine = Path(st["dir"])
+        run = machine / "run"
+        chips = [c.get("name") for c in st.get("chips") or [] if c.get("name")]
+        t0 = time.time()
+        say(f"$ scribbler start {a.name}   (SCRIBBLER_STALL_WATCH={env.get('SCRIBBLER_STALL_WATCH', 'unset')})")
+        say(cli.run("start", a.name, timeout=150).strip())
+        started_s = time.time() - t0
+        if a.show:
+            cli.run("window", a.name, "open", check=False, timeout=60)
+    except Exception as e:  # noqa: BLE001 - reported, not hidden
+        failure = f"{type(e).__name__}: {e}"
+        say(f"FAILED: {failure}")
 
     # ---- watching it
     clock_samples = []          # (t, clock dict) 20 a second
@@ -226,7 +257,10 @@ def main():
             stop.wait(0.05)
 
     reader = threading.Thread(target=clock_reader, daemon=True)
-    reader.start()
+    # (after a failed start too, if the printer's run went on: what it did is the point)
+    watch = run is not None and (failure is None or (run / "clock").exists())
+    if watch:
+        reader.start()
     status_samples = []         # (t, slow, slow_for, behind_ms)
     progress = []               # (t, line): OCFS's own lines on the board's console
     console_at = 0
@@ -234,7 +268,7 @@ def main():
     errors = {}
     t_start = time.monotonic()
     next_t = 0.0
-    while time.monotonic() - t_start < a.seconds:
+    while watch and time.monotonic() - t_start < a.seconds:
         t = time.monotonic() - t_start
         first = endpoint(run, f"{chips[0]}-qmp") if chips else None
         try:
@@ -262,20 +296,26 @@ def main():
         next_t += 1.0
         time.sleep(max(0.0, next_t - (time.monotonic() - t_start)))
     stop.set()
-    reader.join()
+    if watch:
+        reader.join()
 
     # ---- what the printer is at the end
-    st = cli.json("status", a.name) or {}
+    st = (cli.json("status", a.name) or st) if machine else st
     errs = {}
-    for f in sorted(run.glob("*.err")):
+    for f in sorted(run.glob("*.err")) if run else []:
         try:
             errs[f.stem] = f.read_text(errors="replace").splitlines()
         except OSError:
             pass
     console = []
+    launch = []
     try:
         console = (run / "console.log").read_text(errors="replace").splitlines()
-    except OSError:
+    except (OSError, TypeError):
+        pass
+    try:
+        launch = (machine / "launch.log").read_text(errors="replace").splitlines()
+    except (OSError, TypeError):
         pass
 
     # ---- the report
@@ -283,7 +323,9 @@ def main():
     out(f"host: {platform.system()} {platform.release()} ({platform.version()}), {platform.machine()}, {os.cpu_count()} logical CPUs")
     out(f"printer: {a.model}, chips {', '.join(chips) or '?'} ({', '.join(c.get('kind', '?') for c in st.get('chips') or [])}); "
         f"network none, adb off{''.join(', ' + x for x in a.set)}; SCRIBBLER_STALL_WATCH={env.get('SCRIBBLER_STALL_WATCH', 'unset')}")
-    out(f"made in {made_s:.0f} s, started in {started_s:.1f} s; watched {a.seconds:.0f} s: {len(clock_samples)} readings of the clock file, "
+    if failure:
+        out(f"FAILED: {failure}")
+    out(f"made in {made_s if made_s is None else round(made_s)} s, started in {started_s if started_s is None else round(started_s, 1)} s; watched {a.seconds:.0f} s: {len(clock_samples)} readings of the clock file, "
         f"{len(status_samples)} of the status, {len(state_samples)} chip state lines" + (f"; failed reads: {errors}" if errors else ""))
     out()
     if clock_samples:
@@ -412,6 +454,8 @@ def main():
         out("  none")
     out()
     out("-- the printer at the end")
+    for l in launch[-15:]:
+        out(f"  launch.log: {l[:200]}")
     out(f"  running: {st.get('running')}; chips: " + ", ".join(f"{c.get('name')} {c.get('running_as', c.get('kind'))} {c.get('state', '?')}" for c in st.get("chips") or []))
     pr = st.get("printer") or {}
     out(f"  slow {pr.get('slow')} for \"{pr.get('slow_for', '')}\", behind_ms {pr.get('behind_ms')}")
@@ -419,7 +463,7 @@ def main():
     for l in tail:
         out(f"  console: {l[:160]}")
     for name in ("pad",):
-        for l in errs.get(name, [])[-3:]:
+        for l in errs.get(name, [])[-(15 if failure else 3):]:
             out(f"  {name}.err: {l[:160]}")
     fs = [max(c["map_pct"], 100) / 100.0 for _, c in clock_samples]
     if fs:
@@ -428,18 +472,34 @@ def main():
         out(f"RESULT: {verdict}: median factor {statistics.median(fs):.2f}, slowed (>1.05) {sum(x > 1.05 for x in fs) * 100 / len(fs):.0f} % of the time; "
             f"board_share median {statistics.median(sh):.0f}, 0 in {sum(x == 0 for x in sh) * 100 / len(sh):.1f} % of readings")
     else:
-        out("RESULT: no reading of the clock file")
+        out("RESULT: no reading of the clock file" + (f" ({failure})" if failure else ""))
     if a.out:
         Path(a.out).write_text("\n".join(report) + "\n", encoding="utf-8")
     if a.summary:
         with open(a.summary, "a", encoding="utf-8") as f:
             f.write(f"### A whole printer's speed: {platform.system()}\n\n```\n" + "\n".join(report) + "\n```\n")
 
-    # ---- away with it
-    cli.run("stop", a.name, check=False, timeout=120)
-    if not a.keep:
-        cli.run("delete", a.name, check=False, timeout=120)
-    return 0
+    # ---- the logs, then away with it
+    if a.logs:
+        dest = Path(a.logs)
+        dest.mkdir(parents=True, exist_ok=True)
+        files = ([machine / "launch.log"] if machine else []) + (sorted(run.glob("*.err")) + [run / "console.log"] if run else [])
+        for f in files:
+            try:
+                with open(f, "rb") as src:
+                    src.seek(0, os.SEEK_END)
+                    size = src.tell()
+                    src.seek(max(0, size - (512 << 10)))
+                    (dest / f.name).write_bytes(src.read())
+            except OSError:
+                pass
+    for args in (["stop", a.name], [] if a.keep else ["delete", a.name]):
+        if args and machine:
+            try:
+                cli.run(*args, check=False, timeout=120)
+            except (TimeoutError, OSError) as e:
+                say(f"{' '.join(args)}: {e}")
+    return 1 if failure else 0
 
 
 if __name__ == "__main__":
