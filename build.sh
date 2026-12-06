@@ -106,6 +106,9 @@ to_patch tb_jmp_tag_map include/hw/core/cpu.h \
 to_patch tb_jmp_cache_note_keep accel/tcg/tb-jmp-cache.h \
     accel/tcg/cpu-exec.c accel/tcg/cputlb.c accel/tcg/tb-jmp-cache.h include/exec/cputlb.h include/hw/core/cpu.h \
     target/mips/tcg/system/cp0_helper.c target/mips/tcg/system/tlb_helper.c target/mips/tcg/tcg-internal.h
+# ... before the board's watch read the host's CPU time by cycles on Windows (scribbler_cpu_time)
+to_patch scribbler_cpu_time system/cpu-timers.c \
+    system/cpu-timers.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

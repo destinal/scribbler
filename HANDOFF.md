@@ -14024,3 +14024,22 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - Tests (work folder ~/scribbler-work/src/mipsspeed-work, sc/): swlr, asid (6 processes, one address), selfmod, stress,
   remap (code pages swapped under a fixed address; fork), 200 kernel module reloads (kseg2), fptest; broken variants
   (TLB fills or jump-cache fills not listed) caught: no boot / segfaults.
+
+## Windows: printers at 1/20 while moving - the board's CPU time by cycles (2026-12-06, job lagfix)
+
+- **Bug (reported by a Windows user, 0.1.17/0.1.18: every printer at 5 %):** the board's watch (system/cpu-timers.c
+  board_watch_thread()) weighs each 10 ms the CPU time the board's emulator got against what its processors not halted
+  would take (the share). On Windows that time came from GetProcessTimes(), which goes up in whole clock ticks of
+  15.6 ms: most windows read 0, a share of 0, and the floor for a board short of the host while something moves or a
+  deadline is open asked for 1000/50 = 20 at once. INFERRED from the code (no Windows here); the Windows CI job is to
+  confirm (share=0 / board_pct 2000 while moving on the old build, not on this one).
+- **Fix:** new qemu/hw/misc/scribbler_cpu_time.h (linked; included by cpu-timers.c; patch section; build.sh step,
+  marker scribbler_cpu_time). Windows: QueryProcessCycleTime, turned into ns by a rate measured once against
+  QueryPerformanceCounter (this thread's QueryThreadCycleTime over five 2 ms spins, the most of them); both by
+  GetProcAddress. Fallback GetProcessTimes (also when the cycle count reads 0: Wine's stand-in), and then the share
+  is reckoned over the last windows making >= 200 ms with one tick's benefit (cpu_share_add()), so a board that gets
+  all it wants reads 1000. Linux/macOS: CLOCK_PROCESS_CPUTIME_ID and each window alone, as before (same figures).
+  SCRIBBLER_CPU_CYCLES=0: the tick-counted fallback, for a test.
+- Tests: `cc -DSCRIBBLER_CPU_TIME_TEST -x c qemu/hw/misc/scribbler_cpu_time.h` (7 checks: fine windows as before; Windows-like
+  tick charging with all it wants never short; half the host ~half; stopped low); the same file built with
+  x86_64-w64-mingw32-gcc and run under Wine (Wine has no cycle count: the fallback path, 7/7). Not run on real Windows.
