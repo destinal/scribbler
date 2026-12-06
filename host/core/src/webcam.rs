@@ -583,7 +583,7 @@ pub fn renderer_program() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("SCRIBBLER_CAMERA_RENDERER") {
         return Some(PathBuf::from(p));
     }
-    let exe = std::env::current_exe().ok()?;
+    let exe = crate::paths::own_exe().ok()?;
     let dir = exe.parent()?;
     let suffix = std::env::consts::EXE_SUFFIX;
     let mut places = vec![dir.join(format!("scribbler-gui{suffix}"))];

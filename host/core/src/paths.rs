@@ -58,6 +58,24 @@ pub fn firmware_dirs() -> Vec<PathBuf> {
     ]
 }
 
+/// This program's file. On Linux, once the file was replaced while the program ran (an update
+/// installed under a running printer), the system names it "<path> (deleted)"; the program now at
+/// the original path is the one to start again, so that path is given.
+pub fn own_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(undeleted)
+}
+
+fn undeleted(me: PathBuf) -> PathBuf {
+    if !me.exists() {
+        if let Some(p) = me.to_str().and_then(|s| s.strip_suffix(" (deleted)")).map(PathBuf::from) {
+            if p.is_file() {
+                return p;
+            }
+        }
+    }
+    me
+}
+
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
 }
@@ -116,7 +134,7 @@ pub fn i_am_the_cli() {
 /// the tool is "scribbler-cli").
 pub fn cli() -> PathBuf {
     let file = format!("scribbler{}", std::env::consts::EXE_SUFFIX);
-    if let Ok(me) = std::env::current_exe() {
+    if let Ok(me) = own_exe() {
         if AM_CLI.load(std::sync::atomic::Ordering::SeqCst) {
             return me;
         }
@@ -147,4 +165,23 @@ pub fn cli() -> PathBuf {
         }
     }
     PathBuf::from(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_replaced_program_is_found_at_its_path() {
+        let d = std::env::temp_dir().join(format!("scribbler-undeleted-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("scribbler");
+        std::fs::write(&file, b"x").unwrap();
+        let gone = PathBuf::from(format!("{} (deleted)", file.display()));
+        assert_eq!(super::undeleted(gone.clone()), file);
+        assert_eq!(super::undeleted(file.clone()), file);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(super::undeleted(gone.clone()), gone);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
