@@ -743,6 +743,128 @@ scribbler detach ID cam
   forwarded port.
 - The window: USB page, "Adapters and units", **Add a camera…** / **Change the camera…**.
 
+## Resonances: what the accelerometers feel
+
+The emulated accelerometers (ADXL345 on the K1 family, LIS2DW12 on the Hi and K2, LSM6DSO on
+the K3, LIS2DW on the Creator 5) measure a model of what they ride on
+(qemu/hw/arm/printer_boards.c, `ResProfile`):
+
+- **Modes.** Each is a mass on a spring, with its frequency, damping, how the printer's axes
+  drive it and how it shows on the sensor. A `steps` mode hangs on the belts and follows the
+  stepped position. A `head` mode rings on the head, driven by the belt modes' acceleration,
+  so it couples into another axis without steady cross-talk. A grid of multipliers lets a mode
+  change with where the head is. Up to 8 modes.
+- **Exact integration over the steps.** Between two steps the stepped position is constant,
+  and the modes are solved in closed form over each stretch. Each step is taken at the moment
+  the motors made it, from a step history in the shared World. A reading is the mean
+  acceleration over its interval, as the chip's filter makes it.
+- **The sensor's own noise**, from the datasheets: an ADXL345 at 3200 readings a second is
+  about 4 counts (16 mg) RMS. Each chip also gets a fixed zero-g offset per axis. The noise
+  comes from a generator seeded by the description, so a run repeats. The ADXL345's
+  DATA_FORMAT (range, full resolution) is honoured.
+- **The frame knock** for the K3's sensorless homing is unchanged.
+
+| | default | opt-in (off unless chosen, shown among the tweaks) |
+|---|---|---|
+| modes | one per axis the sensor feels: 52 Hz in X, 43 Hz in Y (the Creator 5: 50/40), damping 0.07 - **guesses**, not measurements of any printer | a profile of your own: `scribbler set ID resonance=FILE` (`resonance=model` goes back), or the accelerometer part's `set.resonance` in a hardware.json of format 3 (host/core/parts/README.md) |
+| integration over the steps | exact | - |
+| noise and offsets | the datasheets' | **Accelerometers without their noise (less faithful)**: `scribbler set ID accel_ideal=on` |
+
+A shipped model gets a profile only from measurements of a real printer of that model, with
+their source named. None has one yet.
+
+**Making a profile from a real printer**: `tools/resonance-fit.py`. Run Klipper's
+`TEST_RESONANCES AXIS=X OUTPUT=raw_data` (and `AXIS=Y`) on the real printer, at one or more
+places of the head, then:
+
+    python3 -I tools/resonance-fit.py fit --run raw_data_x.csv x 110 110 --run raw_data_y.csv y 110 110 -o profile.json
+    scribbler set ID resonance=profile.json
+
+The tool works as follows:
+
+- It rebuilds the moves Klipper commanded and takes the response as the ratio of the two power
+  spectra, so no clocks have to line up.
+- It fits the emulator's own model: `--form steps` for modes on the belts, `--form head` for a
+  belt mode with modes ringing on the head. `--modes N` sets how many.
+- Runs at several places make a grid.
+- `selftest` fits known profiles back from recordings the model makes, with an ADXL345's noise:
+  frequencies within 0.12 %, damping within 2.2 %, gains within 1.3 %.
+- It needs numpy only for speed.
+
+**Timing between chips.** An accelerometer on another chip than the motors (the K1's nozzle
+board, the Hi's) takes the steps a constant 4 ms late on the K1 family and 1.25 ms late on the
+K3. Each chip's emulator may run up to 3 ms ahead of the host's clock before it waits (250 us
+with a GD32H737), plus the 1 ms tick of the history. So the reader follows the history that far
+behind its own time, and a step written later than that is applied at once, never lost.
+
+A constant delay is a pure phase shift: Klipper's spectra and SHAPER_CALIBRATE are unchanged by
+it. Before 2026-12-06 the same skew between emulators showed as a jitter of +-3 ms, which is
+broadband noise.
+
+**Older and newer emulators.** The step history is appended at the end of the shared World, so
+every field before it keeps its place. All the emulators of one start come from one
+qemu-system-arm. If an emulator from before the history steps the motors, it never writes the
+history (its count stays 0), and the reader takes the motors' counts at each reading, as it did
+before. Nothing is misread.
+
+## Testing input shapers
+
+**The vibration recorder** shows what the model says the head truly does, not what a sensor
+reads. It only looks, and is off unless started:
+
+    scribbler vib ID start [FILE]     # a CSV line each millisecond of the printer's time
+    scribbler vib ID stop             # ... and FILE.json, the summary
+    scribbler vib ID summary [FILE] | status
+
+It runs in the emulator of the chip that steps X, through the same model as the accelerometers.
+Each line holds:
+
+- the printer's time and the host's;
+- the factor time is slowed by;
+- the stepped X and Y;
+- the modes' deviation of the head from them (um), and its acceleration.
+
+The summary cuts the recording into moves and gives, per move and for the run:
+
+- the deviation's RMS and peak;
+- the **residual energy** in the 0.2 s after each move (the integral of the deviation squared)
+  and the frequency it rings at;
+- the printer's time and the host's.
+
+Recording costs about 0.4 % of a core (0.7 % with 8 modes) and 70 KB a second. It is not in the
+window yet.
+
+**A/B runs**: `tools/shaper-ab.py GOLDEN --variants none,klipper,custom --repeats 3`. For each
+variant and repeat it does the following, one printer at a time:
+
+1. Makes a copy of the golden printer.
+2. Calibrates:
+   - **none**: shaping off;
+   - **klipper**: `SHAPER_CALIBRATE` with its defaults, then its recommended shapers set with
+     `SET_INPUT_SHAPER`;
+   - **custom**: your G-code lines (`--custom-gcode`) or your command (`--custom-cmd "... {id}"`,
+     for FieldShaper and the like).
+3. Runs the same moves (`--gcode FILE`, or a built-in pattern of sharp moves with pauses) with
+   the recorder on.
+4. Deletes the copy.
+
+It reports per variant, over the repeats: the calibration's time on the printer and on the
+host, the time factor, Klipper's CPU time, and the moves' residual energy, settling RMS, peaks
+and dominant frequency. Pass the model to test against with `--set resonance=FILE`, and speed-ups
+with `--set fast_heat=on`. Shaper settings go only through Klipper's commands or yours; no
+printer file is edited.
+
+What this measures and what it does not:
+
+- **Measured**: the vibration of the model's head. That is how well a shaper cancels these
+  modes, how long a calibration takes, and how it compares with another on the same emulated
+  printer.
+- **Not measured**:
+  - a real printer's vibration (only as close as the profile);
+  - the absolute CPU cost on the real chip: Klipper's CPU time is the **emulated** processor's
+    and compares variants with each other only;
+  - print quality.
+
 ## Tweaks and presets
 
 Settings that speed a printer up or change how it is emulated, saved with the printer (its

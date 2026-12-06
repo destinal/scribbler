@@ -14111,3 +14111,57 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
   swapped by mremap, or differs per process after fork: sc/remap.c in the work folder) 0 failures. Broken variants
   caught: a link to another page once made always taken (remapb 160000, forkb 762 failures); the in-line look-up
   ignoring the flags (kernel crash at boot).
+
+## Accelerometer resonances, the vibration recorder and A/B shaper tests (resonance job, 2026-12-06)
+
+Commits:
+
+- **6ba34a5**: the model, in printer_boards.c's shared section (ResProfile, res_*()).
+  - N modes, exact integration over each stretch between steps, `steps` / `head` bases, a grid by
+    place.
+  - The step history XYHistory is at the end of World. The reader runs accel_late_ns() behind:
+    4 ms on the K1 family, 1.25 ms on the K3.
+  - The datasheets' noise and offsets are seeded by "noise_seed"; "accel_ideal" turns them off.
+  - The ADXL345's DATA_FORMAT is honoured.
+  - Defaults are unchanged: one mode per felt axis, 52/43 Hz or "hz", damping 0.07.
+- **916bade**: the host side, src/resonance.rs.
+  - The setting `resonance` (=FILE, JSON, or model) and the accel parts' `set.resonance` in a
+    format-3 hardware.json are checked and put into the description.
+  - The tweaks `accel_ideal` (a switch) and `resonance` (kind "profile") come from tweaks.json
+    alone, with no gui/ code.
+  - Format: host/core/parts/README.md. A test holds shipped templates to sources plus marks
+    "measured".
+- **8ee9191**: tools/resonance-fit.py (fit / synth / selftest). The self-test fits known profiles
+  back within 0.5 % / 10 % / 5 %.
+- **3fe7890**: the vibration recorder.
+  - The "vib" machine property; VibRec in the chip that steps X, its own 1 ms timer.
+  - The accelerometers' followed model became ResFollow (the recorder has its own).
+  - xyh_live(), with the mixed old/new check.
+  - `scribbler vib ID start|stop|status|summary` and src/vib.rs (moves, settling energy, ring
+    frequency).
+  - CLI only: the Tweaks tab cannot express start/stop with a file, so the one-window GUI could
+    add it.
+- **4b94033**: tools/shaper-ab.py (copies of a golden; none / klipper / custom; recorder;
+  Klipper's CPU time from /proc, labelled as emulated).
+- The docs commit: README sections "Resonances: what the accelerometers feel" and "Testing input
+  shapers"; docs/fidelity.md "What the accelerometers ride on" (the guessed frequencies) and
+  `accel_ideal` among the shortcuts.
+
+Checks: PRINTER_BOARDS_TEST 174/0; cargo test 348 + 15 + 7 + 2 + 2; describe-all of every model
+byte-identical.
+
+The release gate for 0.1.20, the proof batch (needs main's GO, one printer at a time, fast
+heating):
+
+1. K1C:
+   - Creality's self-check input shaping and SHAPER_CALIBRATE with the defaults;
+   - a test profile (48/120 Hz, coupled, by place), fitted back from Klipper's raw data;
+   - shaper-ab.py none against klipper;
+   - the Move queue overflow re-checked.
+2. Hi: input shaping in the self-check (two LIS2DW on two chips).
+3. K3: knock homing with the 1.25 ms lag.
+
+Open:
+
+- No shipped model has a measured profile; every default frequency is a guess (docs/fidelity.md).
+- The recorder reports one point, the sensor's place (on the K1, the head).

@@ -130,6 +130,7 @@ labelled as less faithful, listed under "Tweaks on" in the status, and switchabl
 | `skip_setup` | the first-start pages and the device calibration | the state they leave, with the calibration values measured on the simulated printer |
 | `heat_soak` off | SimpleAF's heat soak | (a SimpleAF setting, live) |
 | `usb_composite` (experimental) | the USB hub on the Creator 5's camera port | the camera and the USB socket as one device; about 30 % of a core saved while the camera streams |
+| `accel_ideal` | the accelerometers' datasheet noise and zero-g offsets | the model's motion alone, in whole counts within the chip's range |
 
 Three settings change files on the printer's disk. Each is **off unless chosen**, says so in
 its label, names the files in its description, and is listed under "Tweaks on" while on:
@@ -174,6 +175,26 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 
 Level 2 covers only chips running Klipper or Kalico: the engine speaks Klipper's protocol.
 Devices with a vendor protocol get a level 3 model instead.
+
+### What the accelerometers ride on
+
+The resonances the emulated accelerometers measure, and so what Klipper's and the vendors'
+input shaping find, are the model's (README, "Resonances: what the accelerometers feel").
+Its default frequencies are **guesses**, not measurements of any printer:
+
+| Printer | Default frequencies | Status |
+|---|---|---|
+| every printer with an accelerometer, unless listed below | 52 Hz in X, 43 Hz in Y, damping 0.07, one mode on each axis the sensor feels | guessed (the model as it was before 2026-12-06) |
+| FlashForge Creator 5, Creator 5 Pro | 50 Hz in X, 40 Hz in Y (`resonance_hz`) | guessed (marks: "guessed") |
+
+So a self-check's input-shaping result (the SPARKX i7's zv 52.4 / 43.2, the CR-10 SE's mzv
+53.4) tells how faithfully the measurement and Klipper's arithmetic run. It tells nothing
+about that printer's real frame.
+
+A profile measured on a real printer (`tools/resonance-fit.py` on Klipper's raw recordings)
+replaces the guess. A user can opt in with `resonance=FILE`. A shipped model gets one only with
+its source named, marked "measured". The noise and offsets are the datasheets' figures
+(ADXL345, LIS2DW12 AN5038, LSM6DSO), on by default.
 
 ### The chips' boot loaders
 
