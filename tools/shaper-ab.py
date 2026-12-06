@@ -147,7 +147,7 @@ def one(s, a, variant, rep, out_dir):
     try:
         log(variant, rep, "starting", pid)
         if a.start_cmd:
-            subprocess.Popen(a.start_cmd.replace("{id}", pid), shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.Popen(a.start_cmd.replace("{id}", shlex.quote(pid)), shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         else:
             s.run("start", pid, timeout=600)
         r = s.run("wait", pid, "idle", "--timeout", a.ready_timeout, timeout=None, check=False)
@@ -175,7 +175,7 @@ def one(s, a, variant, rep, out_dir):
                             if line:
                                 s.gcode(pid, line, timeout=a.calibration_timeout)
                 if a.custom_cmd:
-                    subprocess.run(a.custom_cmd.replace("{id}", pid), shell=True, check=True, timeout=a.calibration_timeout)
+                    subprocess.run(a.custom_cmd.replace("{id}", shlex.quote(pid)), shell=True, check=True, timeout=a.calibration_timeout)
         res["calibration"] = vib_run(s, pid, os.path.join(out_dir, name + "-calibration.csv"), calibrate)
         res["calibration"]["host_s"] = round(time.time() - t0, 1)
         cpu1 = klipper_cpu(s, pid)
@@ -269,10 +269,10 @@ def main():
     ap.add_argument("--variants", default="none,klipper", help="none, klipper, custom (default none,klipper)")
     ap.add_argument("--repeats", type=int, default=3)
     ap.add_argument("--custom-gcode", help="the custom calibration: G-code, a command a line")
-    ap.add_argument("--custom-cmd", help="the custom calibration: a command run on this computer, {id} the copy's id")
+    ap.add_argument("--custom-cmd", help="the custom calibration: your own shell command, run on this computer as you ({id}: the copy's id, quoted)")
     ap.add_argument("--gcode", help="a G-code file to print (scribbler run-test) in place of the built-in moves")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE", help="settings of the copies (as `scribbler set`)")
-    ap.add_argument("--start-cmd", help="how to start a copy, {id} its id (default: scribbler start ID)")
+    ap.add_argument("--start-cmd", help="how to start a copy: your own shell command, run as you ({id}: its id, quoted; default: scribbler start ID)")
     ap.add_argument("--scribbler", default="scribbler", help="the scribbler program (default: on the PATH)")
     ap.add_argument("--cfg-path", default="/usr/data/printer_data/config/printer.cfg", help="printer.cfg on the printer (read only)")
     ap.add_argument("--center", nargs=2, type=float, default=[110, 110])

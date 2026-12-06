@@ -12212,11 +12212,29 @@ static void boards_set_uid(Object *obj, Visitor *v, const char *name, void *opaq
 static char *boards_get_vib(Object *obj, Error **errp)
 {
     BoardState *s = BOARDS_MACHINE(obj);
-    g_autofree char *path = s->vib ? g_strescape(s->vib->path, NULL) : NULL;
+    GString *o = g_string_new(NULL);
+    const char *c;
 
-    return g_strdup_printf("{\"steps_x\": %s, \"recording\": %s, \"path\": %s%s%s, \"rows\": %" PRIu64 "}",
-                           vib_steps_here(s) ? "true" : "false", s->vib ? "true" : "false",
-                           path ? "\"" : "", path ? path : "null", path ? "\"" : "", s->vib ? s->vib->rows : 0);
+    g_string_append_printf(o, "{\"steps_x\": %s, \"recording\": %s, \"rows\": %" PRIu64 ", \"path\": ",
+                           vib_steps_here(s) ? "true" : "false", s->vib ? "true" : "false", s->vib ? s->vib->rows : 0);
+    if (!s->vib) {
+        g_string_append(o, "null}");
+        return g_string_free(o, false);
+    }
+    /* (as JSON: quotes, backslashes - a Windows path's - and control characters escaped, UTF-8 as it is) */
+    g_string_append_c(o, '"');
+    for (c = s->vib->path; *c; c++) {
+        if (*c == '"' || *c == '\\') {
+            g_string_append_c(o, '\\');
+            g_string_append_c(o, *c);
+        } else if ((unsigned char)*c < 0x20) {
+            g_string_append_printf(o, "\\u%04x", (unsigned char)*c);
+        } else {
+            g_string_append_c(o, *c);
+        }
+    }
+    g_string_append(o, "\"}");
+    return g_string_free(o, false);
 }
 
 static void boards_set_vib(Object *obj, const char *value, Error **errp)
