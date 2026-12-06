@@ -210,7 +210,8 @@ fn record_motion(from: Endpoint, log: std::path::PathBuf, id: String) {
         let Ok(mut out) = File::create(&log) else { return };
         // the filament that reaches the nozzle, as "tool" lines between the axes' (motion.rs)
         let link = log.with_file_name(crate::cfs::LINK);
-        let mut feed = FeedWatch::default();
+        // (a printer with one head and no boxes of its own: what an attached box routed to it brings, world.feed0)
+        let mut feed = FeedWatch { one_head: Machine::open(&id).is_ok_and(|m| crate::attach::heads(&m).len() == 1), ..Default::default() };
         let mut heads = HeadWatch::default();
         loop {
             let Ok(s) = from.connect() else {
@@ -255,6 +256,7 @@ struct FeedWatch {
     asked: Option<Instant>,
     link: (i32, i32),
     said: Option<(u32, Option<u32>)>,
+    one_head: bool,
 }
 
 impl FeedWatch {
@@ -265,16 +267,22 @@ impl FeedWatch {
         }
         self.looked = Some(Instant::now());
         // CfsLink (qemu/hw/arm/creality_cfs.h): at_toolhead at byte 4, in_head at byte 36
-        let b = std::fs::read(link).ok().filter(|b| b.len() >= 40)?;
+        let attached = link.with_file_name("world.feed0");
+        let b = std::fs::read(link).ok().filter(|b| b.len() >= 40)
+            .or_else(|| std::fs::read(&attached).ok().filter(|b| self.one_head && b.len() >= 40))?;
         let int = |at: usize| i32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-        let now = (int(4), int(36));
+        let routed = !link.exists();
+        let now = (int(4), if routed { -1 } else { int(36) });
         if now == self.link && self.asked.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
             return None;
         }
         self.link = now;
         self.asked = Some(Instant::now());
-        let status = Machine::open(id).map(|m| m.status()).unwrap_or(Value::Null);
-        let fed = crate::motion::feed_of(&status, now.0, now.1);
+        let m = Machine::open(id);
+        let status = m.as_ref().map(|m| m.status()).unwrap_or(Value::Null);
+        // (an attached box's number in the head's file is its place on its bus: as the printer's boxes number it)
+        let at = match &m { Ok(m) if routed => crate::attach::at_head_global(m, 0), _ => now.0 };
+        let fed = crate::motion::feed_of(&status, at, now.1);
         if self.said == Some(fed) {
             return None;
         }
@@ -304,15 +312,35 @@ impl HeadWatch {
         let colours = self.colours.get_or_insert_with(|| {
             let colours = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
             let (theirs, id) = (colours.clone(), id.to_string());
-            std::thread::spawn(move || while !STOP.load(Ordering::SeqCst) {
-                let port = Machine::open(&id).ok().and_then(|m| {
-                    m.meta["net_port"].as_u64().filter(|_| m.meta["settings"]["network"].as_str().unwrap_or("none") != "none")
-                });
-                // the fourth of the forwarded ports is Moonraker's (GUEST_PORTS)
-                if let Some(o) = port.and_then(|p| crate::moonraker::Moonraker::at(p as u16 + 3).objects(&["print_task_config"]).ok()) {
-                    *theirs.lock().unwrap() = crate::motion::head_colours(&o);
+            std::thread::spawn(move || {
+                let mut printer: Vec<Option<u32>> = Vec::new();
+                let mut round = 0u32;
+                while !STOP.load(Ordering::SeqCst) {
+                    let m = Machine::open(&id).ok();
+                    if round % 5 == 0 {
+                        let port = m.as_ref().and_then(|m| {
+                            m.meta["net_port"].as_u64().filter(|_| m.meta["settings"]["network"].as_str().unwrap_or("none") != "none")
+                        });
+                        // the fourth of the forwarded ports is Moonraker's (GUEST_PORTS)
+                        if let Some(o) = port.and_then(|p| crate::moonraker::Moonraker::at(p as u16 + 3).objects(&["print_task_config"]).ok()) {
+                            printer = crate::motion::head_colours(&o);
+                        }
+                    }
+                    round += 1;
+                    // a head an attached box feeds: the colour of the spool whose filament is at its switch
+                    let mut now = printer.clone();
+                    if let Some(m) = m.filter(|m| m.meta["attachments"]["units"].as_array().is_some_and(|u| u.iter().any(|u| u["feeds"].is_string()))) {
+                        for f in m.status()["feeds"].as_array().into_iter().flatten() {
+                            let (Some(h), Some(c)) = (f["head"].as_u64(), f["colour"].as_str().and_then(|c| u32::from_str_radix(c, 16).ok())) else { continue };
+                            if now.len() <= h as usize {
+                                now.resize(h as usize + 1, None);
+                            }
+                            now[h as usize] = Some(c);
+                        }
+                    }
+                    *theirs.lock().unwrap() = now;
+                    std::thread::sleep(Duration::from_secs(2));
                 }
-                std::thread::sleep(Duration::from_secs(10));
             });
             colours
         });
@@ -482,6 +510,7 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
         }
     }
     crate::probes::fit(m, &mut desc);          // bed probes the user attached (`attach ID bltouch` ...)
+    crate::attach::fit(m, &mut desc, run);     // the heads boxes the user attached can feed (`attach ID cfs feeds=t0`)
     std::fs::write(run.join("printer.json"), serde_json::to_vec_pretty(&desc)?)?;
     let chips = chips(&desc)?;
     let fw = m.dir.join("fw");
@@ -1308,7 +1337,8 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     // adapters' devices for the board
     for (u, program) in crate::attach::start_units(m, run)? {
         let mut cmd = emulator("qemu-system-arm", run)?;
-        cmd.args(crate::units::args(&u, &m.dir, run, Some(program.as_path()), ends))
+        let link = crate::attach::unit_link(m, run, &u).unwrap_or_else(|| run.join(crate::cfs::LINK));
+        cmd.args(crate::units::args_linked(&u, &m.dir, run, &link, Some(program.as_path()), ends))
             .envs(slow.iter().map(|(k, v)| (*k, v.as_str())))
             .env("SCRIBBLER_CLOCK_FILE", run.join("clock"))
             .stdout(Stdio::null())

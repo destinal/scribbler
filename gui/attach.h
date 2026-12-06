@@ -39,6 +39,8 @@ public:
         row->addWidget(addProbe);
         addCamera = new QPushButton(themed("camera-web", QStyle::SP_DesktopIcon), tr("Add a camera…"));
         row->addWidget(addCamera);
+        route = new QPushButton(tr("Filament path…"));
+        row->addWidget(route);
         row->addStretch(1);
         row->addWidget(remove);
         bl->addLayout(row);
@@ -51,6 +53,7 @@ public:
         connect(addUnit, &QPushButton::clicked, this, [this] { askUnit(); });
         connect(addProbe, &QPushButton::clicked, this, [this] { askProbe(); });
         connect(addCamera, &QPushButton::clicked, this, [this] { askCamera(); });
+        connect(route, &QPushButton::clicked, this, [this] { askRoute(); });
         connect(remove, &QPushButton::clicked, this, [this] {
             if (auto *it = tree->currentItem())
                 act("detach", it->data(0, Qt::UserRole).toString());
@@ -221,6 +224,53 @@ private:
         if (!slotsEdit->text().trimmed().isEmpty())
             words += " slots=" + slotsEdit->text().remove(' ');
         act(unit->currentData().toString().toUtf8(), words);
+    }
+
+    // the filament box a row is (as the last list has it), or nothing
+    QJsonObject boxOf(QTreeWidgetItem *it) const
+    {
+        const QString n = it ? it->data(0, Qt::UserRole).toString() : QString();
+        for (const auto &a : last["adapters"].toArray())
+            for (const auto &u : a.toObject()["units"].toArray())
+                if (u.toObject()["name"].toString() == n && !n.isEmpty())
+                    return u.toObject();
+        return QJsonObject();
+    }
+
+    // Where an attached box's outlet goes: one of the printer's heads (its tube's length), or nowhere
+    void askRoute()
+    {
+        const QJsonObject u = boxOf(tree->currentItem());
+        const QJsonArray heads = last["heads"].toArray();
+        if (u.isEmpty() || heads.isEmpty())
+            return;
+        QDialog d(this);
+        d.setWindowTitle(tr("Filament path of %1").arg(u["name"].toString()));
+        auto *f = new QFormLayout(&d);
+        auto *to = new QComboBox;
+        to->addItem(tr("Nowhere (it runs electrically only)"), "none");
+        for (int h = 0; h < heads.size(); h++)
+            to->addItem(heads[h].isNull() ? tr("Head t%1 (it has no filament switch)").arg(h) : tr("Head t%1").arg(h), QString("t%1").arg(h));
+        to->setCurrentIndex(qMax(0, to->findData(u["feeds"].toString())));
+        to->setToolTip(tr("The box has one outlet (its four slots join in its hub): its tube goes into one head. Boxes into one head join before it, one filament at a time."));
+        auto *tube = new QSpinBox;
+        tube->setRange(199, 2400);
+        tube->setSuffix(tr(" mm"));
+        tube->setSpecialValueText(tr("the printer's usual length"));
+        tube->setValue(u["tube"].isDouble() ? int(u["tube"].toDouble()) : 199);
+        tube->setToolTip(tr("From the box's hub to the head's filament switch"));
+        f->addRow(tr("Its tube goes to"), to);
+        f->addRow(tr("Tube"), tube);
+        auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        f->addRow(bb);
+        connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+        connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+        if (d.exec() != QDialog::Accepted)
+            return;
+        QString words = "feeds=" + to->currentData().toString();
+        if (to->currentData().toString() != "none" && tube->value() >= 200)
+            words += QString(" tube=%1").arg(tube->value());
+        act(u["name"].toString().toUtf8(), words);
     }
 
     // the camera a row is (its settings), or nothing
@@ -490,6 +540,7 @@ private:
         const bool unit = what != "detach" && what != "webcam" && !probe && !catalogue["adapters"].toObject().contains(QString::fromUtf8(what))
                           && !catalogue["ports"].toObject().contains(QString::fromUtf8(what));
         opText = what == "detach" ? tr("taking it out…")
+                 : words.startsWith("feeds=") ? (running ? tr("routing its tube… (its adapter is pulled and put back)") : tr("routing its tube…"))
                  : unit && running ? tr("plugging in… (its adapter is pulled and put back)") : tr("plugging in…");
         const int turnOf = ++opCount;
         said->setText(QString());
@@ -644,6 +695,9 @@ private:
                                  .arg(u["number"].toInt()).arg(u["control"].toString());
                 if (!u["filament_path"].toBool())
                     uw += tr("; filament path: none");
+                else
+                    uw += tr("; feeds %1 through %2 mm of tube%3").arg(u["feeds"].toString()).arg(u["tube"].toDouble())
+                              .arg(u["at_head"].isString() ? tr(" - %1 is at the head").arg(u["at_head"].toString()) : QString());
                 auto *ui = new QTreeWidgetItem(it, {u["name"].toString(), uw, QString(),
                                                     u["kind"].toString() == "firmware" ? (u["running"].toBool() ? tr("running") : tr("from the next start")) : QString()});
                 ui->setData(0, Qt::UserRole, u["name"].toString());
@@ -651,6 +705,8 @@ private:
                 mark(ui, u["name"].toString());
                 if (!u["console"].toString().isEmpty())
                     ui->setToolTip(1, uw + "\n" + tr("Its console: %1").arg(u["console"].toString()));
+                if (u["path"].isString())
+                    ui->setToolTip(1, ui->toolTip(1) + "\n" + u["path"].toString());
                 if (u["name"].toString() == chosen)
                     tree->setCurrentItem(ui);
             }
@@ -778,6 +834,11 @@ private:
         addCamera->setToolTip(camera ? tr("Move or turn the chosen camera, or change its size or rate")
                               : tr("A USB webcam that shows scribbler's picture of the printer, placed in it like a real camera: drawn only while the printer's software reads it"));
         remove->setEnabled(!busy && named);
+        route->setEnabled(!busy && !boxOf(it).isEmpty() && !last["heads"].toArray().isEmpty());
+        route->setToolTip(route->isEnabled() ? tr("Where the chosen box's outlet goes: one of the printer's heads, through a tube")
+                          : busy ? tr("Waits until what is being plugged in or taken out is done.")
+                          : !boxOf(it).isEmpty() ? tr("This printer's head is its own boxes': an attached box's path to it is not modelled.")
+                                                 : tr("Mark a filament box in the list to route its tube to a head."));
         // a button that cannot be pressed says why
         const QString waits = tr("Waits until what is being plugged in or taken out is done.");
         addAdapter->setToolTip(addAdapter->isEnabled() ? tr("Plug an adapter into the printer's USB socket: the printer gets the hardware, the program on it that speaks to the bus is yours")
@@ -798,7 +859,7 @@ private:
     QMap<QString, QString> nodes;
     QLabel *head, *said;
     QTreeWidget *tree;
-    QPushButton *addAdapter, *addUnit, *addProbe, *addCamera, *remove;
+    QPushButton *addAdapter, *addUnit, *addProbe, *addCamera, *remove, *route;
     QTimer *timer;
     int rounds = 0;
     bool hasSocket = false, busy = false, asking = false;

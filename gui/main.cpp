@@ -2150,6 +2150,17 @@ private:
                 const qint64 c = t.size() == 40 && v.toObject()["read"].toBool(true) ? t.mid(18, 6).toLongLong(&ok, 16) : -1;
                 rgb.append(ok ? c : -1);
             }
+            // heads an attached box feeds (attach ID cfs feeds=t0): the spool whose filament is at the head
+            for (const auto &v : s["feeds"].toArray()) {
+                const int h = v.toObject()["head"].toInt(-1);
+                bool ok = false;
+                const qint64 c = v.toObject()["colour"].toString().toLongLong(&ok, 16);
+                if (h >= 0 && h < 16 && ok) {
+                    while (rgb.size() <= h)
+                        rgb.append(-1);
+                    rgb[h] = c;
+                }
+            }
             solid->setHotendColours(rgb);
         }
         if (p["selector"].isObject())       // a filament selector on the tool head (the SPARKX i8): its disc in the 3D view

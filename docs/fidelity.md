@@ -216,6 +216,42 @@ SPL's X2600H-DDR3L set. The efuse's SoC id (the machine's `socid` property) foll
 machine's memory: 0x38200 (an X2600H with DDR3, the SPL's 512 MiB set) with 512 MiB, 0x18000
 (an X2600E, its 256 MiB set) with 256 MiB or less.
 
+### The filament path from an attached box
+
+`scribbler attach ID cfs feeds=t0 [tube=MM]` routes an attached CFS's outlet to one of the
+printer's heads, on a printer without boxes of its own (the U1's four heads, or a printer's
+single head). This is the arrangement the person chose, not a shortcut: the filament travels.
+The box's hub motor pushes it along the tube at the box's speed, and the head's own filament
+sensor trips when the tip reaches it. The head's extruder moves it only once it is in the
+gears. A retract pulls it back out of the gears, and the box reels it in. Boxes routed to one
+head meet at a joiner 150 mm before the head: a second filament stops there (its box's buffer
+fills, and the feed ends as blocked) until the first has been pulled back past it. A spool that
+runs out lets go of its filament's end. The extruder then draws the rest through, and the head's
+sensor clears when the end passes it.
+
+What is chosen or left out:
+- **Lengths (chosen, not measured):** the tube is 1500 mm on the U1 and 1100 mm elsewhere,
+  overridable with `tube=`. The model's own numbers also apply: 25 mm from the switch to the
+  gears, 150 mm for the joiner, 200 mm from a slot's inlet to the hub, 30 mm of buffer, and
+  100 mm/s at the hub.
+- **The filament is rigid:** it does not stretch, kink or buckle. The tube has no friction, and
+  nothing jams in it by itself (`control cfs1a=jam` jams a slot).
+- **Tip forming is not modelled:** a filament end has no shape, so there is no stringing and no
+  tip that fails to form. On unload, the retract simply takes the filament out of the gears.
+- **No cutter on this path:** a fed head's cuts stay 0. A head without a filament switch has
+  nothing that trips on the printer's side. Only the box senses where its filament is (its
+  buffer fills against gears that do not turn).
+- **A head's sensor follows its box:** once a box is routed to a head, that head's filament
+  sensor shows only the box's filament. Filament already in the head (put in by hand, or saved in
+  a snapshot) counts as removed. A person would unload the head before connecting the tube.
+- **The U1's own feeders:** the U1's rear feeder (its wheels' sensor and motor) is not on the
+  box's path. Its wheels still turn with the head's extruder, as before. The joiner and the
+  feeder are not drawn in the view.
+- **Not modelled:** an external buffer between the box and the head (AFC's `tool_start: buffer`).
+  Neither is a firmware box joined with another box into one head: one model has to see both
+  filaments, so joining is allowed only for model boxes on one bus. A filament piece left in the
+  tube after a run-out is not kept over a restart.
+
 ## Choosing
 
 - **Testing firmware, an update, or a fault on the real device:** level 1 for the parts

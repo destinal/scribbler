@@ -19,6 +19,13 @@
 //! - Attached boxes are numbered after the printer's own (`cfs=N`): `control ID cfs1a=out` and
 //!   the status's "cfs" boxes are theirs as they are the built-in boxes'.
 //! - `run/NAME.tap`: every byte on the adapter's line, with its direction and the machine's time.
+//! - Where a box's filament goes (`feeds=t0 tube=1500`, kept in the unit): its outlet's tube to one of
+//!   the printer's heads, as the person routed it - on a printer without boxes of its own. The box and
+//!   the head share `run/world.feedN` (CfsLink): the head's extruder moves the filament in its gears,
+//!   the filament at the head's switch is that switch's (printer_boards.c feed_tick()). A CFS has one
+//!   outlet (its four slots join in its hub), so it is the box that is routed, not a slot; boxes routed
+//!   to one head join before it (a joiner: one filament at a time). Without `feeds` a unit runs
+//!   electrically only. `attach ID UNIT feeds=...` routes an attached one anew.
 //!
 //! CAN (`usb-can`, the U1's `can-connector`, the `klipper-toolhead` unit):
 //! - A USB-CAN adapter is the emulator's `scribbler-usb-can` (qemu/hw/arm/usb_can.c): a candleLight
@@ -197,6 +204,21 @@ fn as_boxes(cat: &Value, units: &[&Placed]) -> (Value, Value) {
     (model, json!({"cfs": units.len(), "cfs_slots": slots.join(",")}))
 }
 
+/// The "feed" lines of the boxes one line holds (box numbers from 1 on that line), for those that are routed.
+fn feed_lines(boxes: &[&Placed]) -> String {
+    boxes.iter().filter_map(|p| {
+        let h: usize = p.unit["feeds"].as_str()?.get(1..)?.parse().ok()?;
+        Some(format!("feed {} {h} {}\n", p.local + 1, p.unit["tube"].as_f64().unwrap_or(1100.0)))
+    }).collect()
+}
+
+/// The shared file an attached unit that runs its own program uses: its head's where it is routed.
+pub fn unit_link(m: &Machine, run: &Path, u: &Unit) -> Option<std::path::PathBuf> {
+    let p = placed(m).into_iter().find(|p| firmware_unit(m, p).is_some_and(|(f, _)| f.id == u.id))?;
+    let h: usize = p.unit["feeds"].as_str()?.get(1..)?.parse().ok()?;
+    (!heads(m).is_empty()).then(|| feed_file(run, h))
+}
+
 /// A filament box (the units numbered among the printer's boxes), not a board on CAN.
 fn is_box(u: &Value) -> bool {
     matches!(text(u, "type"), "cfs" | "")
@@ -271,7 +293,14 @@ fn device(m: &Machine, board: &Board, run: &Path, a: &Value, at_start: bool) -> 
     if !models.is_empty() {
         let (model, settings) = as_boxes(&cat, &models);
         let file = m.dir.join(boxes_file(name));
-        std::fs::write(&file, crate::cfs::description(&model, &settings).unwrap_or_default())?;
+        let mut text_ = crate::cfs::description(&model, &settings).unwrap_or_default();
+        // where each box's outlet goes (creality_cfs.c "feed BOX PATH MM"): the head's shared file is world.feedPATH
+        let routes = feed_lines(&models);
+        if !routes.is_empty() && !heads(m).is_empty() {
+            text_ += &routes;
+            d["feed-link"] = json!(run.join("world.feed").display().to_string());
+        }
+        std::fs::write(&file, text_)?;
         d["boxes"] = json!(file.display().to_string());
         d["store"] = json!(m.dir.join(store_file(name)).display().to_string());
     }
@@ -639,7 +668,7 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
             _ if cat["adapters"][what].is_object() => &["chip", "name", "baud"],
             _ if cat["ports"][what].is_object() => &["bitrate"],
             TOOLHEAD => &["to", "name", "kind", "slots"],     // (kind=firmware and no slots: what the window's unit dialog sends)
-            _ => &["to", "kind", "slots", "name"],
+            _ => &["to", "kind", "slots", "name", "feeds", "tube"],
         };
         if *w != "force" && !known.iter().any(|k| w.starts_with(&format!("{k}="))) {
             bail!("\"{w}\"? {what} takes {}", known.iter().map(|k| format!("{k}=")).collect::<Vec<_>>().join(" "));
@@ -717,6 +746,9 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         store(m, adapters, units)?;
         return Ok(a);
     }
+    if !cat["units"][what].is_object() && stored(m, "units").iter().any(|u| text(u, "name") == what && is_box(u)) {
+        return route(m, what, option("feeds"), option("tube"), words, say);
+    }
     let Some(unit) = cat["units"][what].as_object().map(|u| Value::Object(u.clone())) else {
         bail!("\"{what}\"? An adapter ({}) or a unit ({})", cat["adapters"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", "),
               cat["units"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", "));
@@ -770,7 +802,12 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         Some(n) => n.to_string(),
         None => (1..).map(|i| format!("{what}{}", (b'a' + i as u8 - 1) as char)).find(|n| !taken(n)).unwrap(),
     };
-    let u = json!({"name": name, "type": what, "to": to, "kind": kind, "slots": slots});
+    let mut u = json!({"name": name, "type": what, "to": to, "kind": kind, "slots": slots});
+    if let Some(f) = option("feeds") {
+        set_route(m, &units, &mut u, f, option("tube"))?;
+    } else if option("tube").is_some() {
+        bail!("tube= is the length of the tube to the head the box feeds: give feeds= with it");
+    }
     units.push(u.clone());
     store(m, adapters, units)?;
     let number = placed(m).iter().find(|p| text(&p.unit, "name") == name).map(|p| p.number).unwrap_or(0);
@@ -784,12 +821,200 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
     }
     say(&format!("{name}: a {} on {to} ({}), box {number} of this printer: `scribbler control ID cfs{number}a=out` and the like are the person at it",
                  text(&unit, "name"), if kind == "model" { "our model of it" } else { "its own program in an emulated chip" }));
-    // (an attached box is not joined to the simulated machine yet, even where the printer's own boxes are)
-    say("filament path: none - an attached unit runs electrically (motors, switches, tags); what it feeds reaches no head of the simulated machine");
+    say(&path_words(m, &u));
     if m.running() {
         replug(m, &adapter, say)?;
+        if u["feeds"].is_string() {
+            tell_machine(m, say);
+        }
     }
     Ok(u)
+}
+
+/// The heads of this printer an attached box's outlet can be routed to, each with its filament
+/// switch as the simulated machine has it (its bit of the world's filament_out; None: the head
+/// has none, and nothing on the printer's side sees the filament arrive). Empty: the printer has
+/// boxes of its own, and its head is theirs.
+pub fn heads(m: &Machine) -> Vec<Option<u32>> {
+    let d = m.desc();
+    if d["box"].is_object() || own_boxes(m) > 0 || m.box_member().is_some() {
+        return Vec::new();
+    }
+    heads_of(&d)
+}
+
+fn heads_of(d: &Value) -> Vec<Option<u32>> {
+    let sensing = |h: u64| d["analog"].as_array().is_some_and(|a| a.iter().any(|x| x["sense"] == 4 && x["head"] == h));
+    match d["docks"]["heads"].as_array().map(|h| h.len()).filter(|n| *n > 0) {
+        // tool heads that each have a dock (the U1): each its own extruder and its own sensor (analog, "sense" 4: bit = head)
+        Some(n) => (0..n.min(4) as u64).map(|h| sensing(h).then_some(h as u32)).collect(),
+        // one head: the first filament switch, where the printer has one
+        None => vec![(d["held_low"].get("0").is_some_and(|p| !p.is_null()) || d["held_high"].get("0").is_some_and(|p| !p.is_null())
+                      || sensing(0)).then_some(0)],
+    }
+}
+
+/// The tube's length when none is given: chosen per printer (attachments.json "tube_mm").
+fn default_tube(m: &Machine) -> f64 {
+    let t = &catalogue()["units"]["cfs"]["tube_mm"];
+    t["models"][m.meta["model"].as_str().unwrap_or("")].as_f64().or(t["default"].as_f64()).unwrap_or(1100.0)
+}
+
+/// "t1", "1" -> 1; "none" -> None.
+fn parse_head(word: &str, n: usize) -> Result<Option<usize>> {
+    if word == "none" {
+        return Ok(None);
+    }
+    if word.contains(':') || word.contains('=') || word.contains(',') {
+        bail!("feeds={word}? A CFS has one outlet - its four slots join in its own hub - so the box goes to one head: feeds=t0 \
+               (boxes routed to one head join before it, one filament at a time)");
+    }
+    let h = word.strip_prefix('t').unwrap_or(word).parse::<usize>().ok().filter(|h| *h < n)
+        .ok_or_else(|| anyhow!("feeds={word}? the head the box's outlet goes to: {} (or none)", (0..n).map(|h| format!("t{h}")).collect::<Vec<_>>().join(", ")))?;
+    Ok(Some(h))
+}
+
+/// Puts the route into the unit `u` ("feeds", "tube"), checked against the printer and the other units.
+fn set_route(m: &Machine, units: &[Value], u: &mut Value, feeds: &str, tube: Option<&str>) -> Result<()> {
+    let hs = heads(m);
+    if hs.is_empty() {
+        bail!("this printer has filament boxes of its own, and its head is theirs: an attached box's filament path to it is not modelled (feeds= is for a printer without boxes)");
+    }
+    let Some(h) = parse_head(feeds, hs.len())? else {
+        if let Some(o) = u.as_object_mut() {
+            o.remove("feeds");
+            o.remove("tube");
+        }
+        return Ok(());
+    };
+    let tube = match tube {
+        Some(t) => {
+            let r = &catalogue()["units"]["cfs"]["tube_mm"]["range"];
+            let (lo, hi) = (r[0].as_f64().unwrap_or(200.0), r[1].as_f64().unwrap_or(2400.0));
+            t.parse::<f64>().ok().filter(|v| *v >= lo && *v <= hi).ok_or_else(|| anyhow!("tube={t}? mm of tube from the box's hub to the head's switch, {lo} to {hi}"))?
+        }
+        None => u["tube"].as_f64().filter(|_| u["feeds"] == format!("t{h}")).unwrap_or_else(|| default_tube(m)),
+    };
+    // boxes into one head meet at a joiner: the model sees both filaments only where it holds both boxes
+    for o in units.iter().filter(|o| text(o, "name") != text(u, "name") && is_box(o) && text(o, "feeds") == format!("t{h}")) {
+        if u["kind"] != "model" || o["kind"] != "model" || text(o, "to") != text(u, "to") {
+            bail!("{} feeds t{h} already: boxes join into one head only as our model of them on one bus (kind=model, the same adapter) - \
+                   a box that runs its own program, or one on another bus, would not see the other's filament in the shared tube", text(o, "name"));
+        }
+    }
+    u["feeds"] = json!(format!("t{h}"));
+    u["tube"] = json!(tube);
+    Ok(())
+}
+
+/// A length as words say it: "1500", "1250.5".
+fn mm(v: &Value) -> String {
+    v.as_f64().map(|x| x.to_string()).unwrap_or_default()
+}
+
+/// What a unit's filament path is, in words.
+fn path_words(m: &Machine, u: &Value) -> String {
+    let Some(f) = u["feeds"].as_str() else {
+        return "filament path: none - an attached unit runs electrically (motors, switches, tags); what it feeds reaches no head of the \
+                simulated machine. Route its outlet to a head: scribbler attach ID NAME feeds=t0 [tube=MM]".replace("NAME", text(u, "name"));
+    };
+    let h: usize = f[1..].parse().unwrap_or(0);
+    let sensor = heads(m).get(h).copied().flatten();
+    format!("filament path: its outlet into head {f} through {} mm of tube{}; the head's extruder grips what reaches its gears{}",
+            mm(&u["tube"]), if u["tube"].as_f64() == Some(default_tube(m)) { " (chosen for this printer: tube=MM sets it)" } else { "" },
+            match sensor { Some(_) => format!(", its filament sensor sees the filament arrive at {} mm", mm(&u["tube"])),
+                           None => ", where nothing on the printer's side sees it arrive (the head has no filament switch): the box's buffer fills against the gears".into() })
+}
+
+/// Routes an attached unit anew (`attach ID NAME feeds=t1 [tube=MM]`, feeds=none).
+fn route(m: &mut Machine, name: &str, feeds: Option<&str>, tube: Option<&str>, words: &[&str], say: &dyn Fn(&str)) -> Result<Value> {
+    if let Some(w) = words.iter().find(|w| !w.starts_with("feeds=") && !w.starts_with("tube=")) {
+        bail!("\"{w}\"? an attached unit takes feeds=HEAD|none [tube=MM]; its other settings are made when it is attached");
+    }
+    let (adapters, mut units) = (stored(m, "adapters"), stored(m, "units"));
+    let i = units.iter().position(|u| text(u, "name") == name).ok_or_else(|| anyhow!("no unit \"{name}\""))?;
+    let mut u = units[i].clone();
+    let feeds = match (feeds, u["feeds"].as_str()) {
+        (Some(f), _) => f.to_string(),
+        (None, Some(now)) if tube.is_some() => now.to_string(),
+        _ => bail!("feeds=HEAD (t0 ...) or feeds=none: where the box's outlet goes"),
+    };
+    set_route(m, &units, &mut u, &feeds, tube)?;
+    units[i] = u.clone();
+    store(m, adapters.clone(), units)?;
+    say(&format!("{name}: {}", path_words(m, &u)));
+    if m.running() {
+        if u["kind"] == "firmware" {
+            say("it runs its own program: its tube goes to the new head from the printer's next start");
+        } else if let Some(a) = adapters.iter().find(|a| text(a, "name") == text(&u, "to")) {
+            replug(m, a, say)?;
+            tell_machine(m, say);
+        }
+    }
+    Ok(u)
+}
+
+/// The heads fed now (the routed units'), as the machine's control word "feeds=0,2" / "feeds=none".
+fn fed_heads(m: &Machine) -> Vec<usize> {
+    let mut h: Vec<usize> = stored(m, "units").iter().filter(|u| is_box(u)).filter_map(|u| u["feeds"].as_str()?.get(1..)?.parse().ok()).collect();
+    h.sort();
+    h.dedup();
+    h
+}
+
+/// A running printer's machine told which heads the boxes feed now.
+fn tell_machine(m: &Machine, say: &dyn Fn(&str)) {
+    let h = fed_heads(m);
+    let word = if h.is_empty() { "feeds=none".to_string() } else { format!("feeds={}", h.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")) };
+    let started_with = std::fs::read(m.run_dir().join("printer.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .is_some_and(|d| d["feed"].is_object());
+    let told = started_with && m.control(&word).is_ok();
+    if !told {
+        say("the printer was started without this route: the head's side of it (its sensor, its extruder) joins at the printer's next start");
+    }
+}
+
+/// The description at a start: which heads attached boxes can feed ("feed": each head's filament
+/// switch - its bit of filament_out, -1 none - and the heads fed now), on a printer without boxes of
+/// its own that has an attached box. The heads' shared files are made anew.
+pub fn fit(m: &Machine, desc: &mut Value, run: &Path) {
+    for h in 0..4 {
+        let _ = std::fs::remove_file(run.join(format!("world.feed{h}")));
+    }
+    if desc["box"].is_object() || own_boxes(m) > 0 || !stored(m, "units").iter().any(is_box) {
+        return;
+    }
+    let hs = heads_of(desc);
+    desc["feed"] = json!({"switches": hs.iter().map(|s| s.map(|b| b as i64).unwrap_or(-1)).collect::<Vec<_>>(),
+                          "heads": fed_heads(m).into_iter().filter(|h| *h < hs.len()).collect::<Vec<_>>()});
+}
+
+/// The file a head's path shares (CfsLink), for the boxes and the machine.
+pub fn feed_file(run: &Path, head: usize) -> std::path::PathBuf {
+    run.join(format!("world.feed{head}"))
+}
+
+/// For each routed head: the filament at its switch as the box that put it there says it - the
+/// unit, the box's number among the printer's boxes, the slot (0..3) - read from the head's shared file.
+pub fn at_heads(m: &Machine) -> Vec<(usize, Option<(String, usize, usize)>)> {
+    let all = placed(m);
+    let run = m.run_dir();
+    let mut out = Vec::new();
+    for h in fed_heads(m) {
+        // CfsLink (qemu/hw/arm/creality_cfs.h): at_toolhead at byte 4
+        let v = std::fs::read(feed_file(&run, h)).ok().filter(|b| b.len() >= 8).map(|b| i32::from_le_bytes([b[4], b[5], b[6], b[7]])).unwrap_or(0);
+        let fed = (v > 0).then(|| {
+            let (local, slot) = (((v - 1) / 4) as usize, ((v - 1) % 4) as usize);
+            all.iter().find(|p| text(&p.unit, "feeds") == format!("t{h}") && p.local == local).map(|p| (text(&p.unit, "name").to_string(), p.number, slot))
+        }).flatten();
+        out.push((h, fed));
+    }
+    out
+}
+
+/// A head's filament as the boxes' status has it, for the view: 1 + 4 * (box - 1) + slot (feed_of's), or 0.
+pub fn at_head_global(m: &Machine, head: usize) -> i32 {
+    at_heads(m).into_iter().find(|(h, _)| *h == head).and_then(|(_, f)| f).map(|(_, n, s)| (1 + 4 * (n - 1) + s) as i32).unwrap_or(0)
 }
 
 /// "a=pla/FF0000/80,B=none" checked and made tidy ("A=pla/FF0000/80,B=none").
@@ -894,8 +1119,8 @@ pub fn tree(m: &Machine, ask_printer: bool) -> Value {
     let all = placed(m);
     let adapters = stored(m, "adapters");
     let sees = if ask_printer && ids.is_some() && !adapters.is_empty() { Some(kernel_sees(m)) } else { None };
-    let path = false;
     let heads = toolheads(m);
+    let at = if ids.is_some() { at_heads(m) } else { Vec::new() };
     let mut ours: Vec<String> = Vec::new();
     let adapters: Vec<Value> = adapters.into_iter().map(|mut a| {
         let name = text(&a, "name").to_string();
@@ -950,7 +1175,14 @@ pub fn tree(m: &Machine, ask_printer: bool) -> Value {
             let mut u = p.unit.clone();
             u["number"] = json!(p.number);
             u["control"] = json!(format!("cfs{}", p.number));
-            u["filament_path"] = json!(path);
+            u["filament_path"] = json!(u["feeds"].is_string());
+            if u["feeds"].is_string() {
+                u["path"] = json!(path_words(m, &u));
+                let h: usize = text(&u, "feeds")[1..].parse().unwrap_or(0);
+                if let Some((_, f)) = at.iter().find(|(x, _)| *x == h) {
+                    u["at_head"] = json!(f.as_ref().filter(|(n, _, _)| n == text(&p.unit, "name")).map(|(_, _, s)| ((b'A' + *s as u8) as char).to_string()));
+                }
+            }
             if let Some((fu, _)) = firmware_unit(m, p) {
                 u["emulator"] = json!(fu.id);
                 u["console"] = json!(m.run_dir().join(crate::units::console_file(&fu)).display().to_string());
@@ -972,6 +1204,7 @@ pub fn tree(m: &Machine, ask_printer: bool) -> Value {
     json!({"running": ids.is_some(), "socket": board.as_ref().and_then(|b| usb_bus(m, b)), "kernel": k, "adapters": adapters,
            "own_can": own_can, "ports": ports,
            "own_boxes": own_boxes(m),
+           "heads": self::heads(m),
            "probes": crate::probes::tree(m),
            "cameras": crate::webcam::tree(m),
            "note": if board.as_ref().and_then(|b| usb_bus(m, b)).is_none() { json!("this printer's board has no USB socket in the emulator") } else { Value::Null }})
@@ -1093,7 +1326,11 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
             out.push(format!("      {}  {} as {}, box {} (control words {}a=out ...){}{}", text(&u, "name"), text(&u, "type"),
                              if u["kind"] == "firmware" { "its own program" } else { "our model" }, u["number"], text(&u, "control"),
                              if text(&u, "slots").is_empty() { String::new() } else { format!(", slots {}", text(&u, "slots")) },
-                             if u["filament_path"] == true { "" } else { "; filament path: none" }));
+                             match u["feeds"].as_str() {
+                                 Some(f) => format!("; feeds {f} through {} mm of tube{}", mm(&u["tube"]),
+                                                    match u["at_head"].as_str() { Some(s) => format!(" - {s} is at the head"), None if t["running"] == true => " - nothing at the head".into(), None => String::new() }),
+                                 None => "; filament path: none (feeds=t0 routes it)".into(),
+                             }));
             if let Some(c) = u["console"].as_str() {
                 out.push(format!("          its console: {c}{}", if u["running"] == true { "" } else { " (not running)" }));
             }
@@ -1112,6 +1349,10 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
     }
     if t["own_boxes"].as_u64().unwrap_or(0) > 0 {
         out.push(format!("built in: {} filament box(es) on the printer's own bus (the setting cfs=)", t["own_boxes"]));
+    }
+    if let Some(h) = t["heads"].as_array().filter(|h| !h.is_empty()) {
+        out.push(format!("heads an attached box can feed: {}", h.iter().enumerate()
+            .map(|(i, s)| format!("t{i} ({})", if s.is_null() { "no filament switch".to_string() } else { "its filament sensor".to_string() })).collect::<Vec<_>>().join(", ")));
     }
     out.extend(crate::probes::tree_lines(&t["probes"]));
     out.extend(crate::webcam::tree_lines(&t["cameras"]));
@@ -1183,6 +1424,25 @@ pub fn status(m: &Machine, s: &mut Value) {
             }
             list[p.number - 1] = st;
         }
+    }
+    status_feeds(m, s);
+}
+
+/// The heads attached boxes feed, into the status ("feeds": head, unit, tube, the slot at the head and its colour).
+fn status_feeds(m: &Machine, s: &mut Value) {
+    let units = stored(m, "units");
+    let list: Vec<Value> = at_heads(m).into_iter().map(|(h, f)| {
+        let by: Vec<&str> = units.iter().filter(|u| text(u, "feeds") == format!("t{h}")).map(|u| text(u, "name")).collect();
+        let mut v = json!({"head": h, "units": by, "at_head": Value::Null, "colour": Value::Null});
+        if let Some((name, number, slot)) = f {
+            let st = &s["cfs"]["boxes"][number - 1]["slots"][slot];
+            v["at_head"] = json!({"unit": name, "box": number, "slot": ((b'A' + slot as u8) as char).to_string()});
+            v["colour"] = json!(["tag", "record"].iter().find_map(|k| st[*k].as_str().and_then(crate::motion::tag_colour)).map(|c| format!("{c:06X}")));
+        }
+        v
+    }).collect();
+    if !list.is_empty() {
+        s["feeds"] = json!(list);
     }
 }
 
@@ -1257,6 +1517,30 @@ mod tests {
         assert_eq!(candump_line("cana", "2.5 printer 12345678#R").unwrap(), "(2.5)  cana  12345678   [0]  remote request   (printer)");
         assert_eq!(candump_line("cana", "0.000000 # plugged in").unwrap(), "(0.000000) # plugged in");
         assert!(parse_bitrate(Some("500"), &Value::Null).is_err() && parse_bitrate(None, &json!({"bitrate": 1000000})).unwrap() == 1000000);
+    }
+
+    #[test]
+    fn routes() {
+        // the U1: four heads, each with its own sensor (analog "sense" 4, its bit = the head); one head: the first filament switch
+        let u1 = json!({"docks": {"heads": [{}, {}, {}, {}]}, "analog": [{"sense": 4, "head": 0}, {"sense": 4, "head": 1}, {"sense": 1, "head": 2}, {"sense": 4, "head": 3}]});
+        assert_eq!(heads_of(&u1), vec![Some(0), Some(1), None, Some(3)]);
+        assert_eq!(heads_of(&json!({"held_low": {"0": "1:PA1"}})), vec![Some(0)]);
+        assert_eq!(heads_of(&json!({"held_low": {}, "held_high": {}})), vec![None]);
+        assert_eq!(parse_head("t2", 4).unwrap(), Some(2));
+        assert_eq!(parse_head("1", 4).unwrap(), Some(1));
+        assert_eq!(parse_head("none", 4).unwrap(), None);
+        assert!(parse_head("t4", 4).is_err() && parse_head("t1", 1).is_err());
+        assert!(format!("{:#}", parse_head("A:t0,B:t1", 4).unwrap_err()).contains("one outlet"));
+        // the boxes' description: "feed BOX PATH MM" for those routed, numbered on their line
+        let a = Placed { unit: json!({"to": "rs485a", "kind": "model", "feeds": "t1", "tube": 1500.0}), number: 1, local: 0, firmware_at: None };
+        let b = Placed { unit: json!({"to": "rs485a", "kind": "model"}), number: 2, local: 1, firmware_at: None };
+        let c = Placed { unit: json!({"to": "rs485a", "kind": "model", "feeds": "t1", "tube": 900.0}), number: 3, local: 2, firmware_at: None };
+        assert_eq!(feed_lines(&[&a, &b, &c]), "feed 1 1 1500\nfeed 3 1 900\n");
+        let cat = catalogue();
+        let (model, settings) = as_boxes(&cat, &[&a, &b, &c]);
+        let d = crate::cfs::description(&model, &settings).unwrap() + &feed_lines(&[&a, &b, &c]);
+        assert!(d.contains("feed 3 1 900") && d.lines().filter(|l| l.starts_with("box ")).count() == 3);
+        assert_eq!(cat["units"]["cfs"]["tube_mm"]["models"]["snapmaker-u1"], 1500);
     }
 
     #[test]

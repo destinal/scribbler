@@ -263,11 +263,16 @@ pub fn without_firmware_boxes(text: &str, model: &Value, settings: &Value) -> St
 
 /// The command line of a unit's emulator, after the program's name.
 pub fn args(u: &Unit, dir: &Path, run: &Path, program: Option<&Path>, ends: &mut crate::qmp::Endpoints) -> Vec<std::ffi::OsString> {
+    args_linked(u, dir, run, &run.join(crate::cfs::LINK), program, ends)
+}
+
+/// `args` with the file the unit shares with the machine at `link` (an attached box routed to a head: attach::unit_link).
+pub fn args_linked(u: &Unit, dir: &Path, run: &Path, link: &Path, program: Option<&Path>, ends: &mut crate::qmp::Endpoints) -> Vec<std::ffi::OsString> {
     let comma = |p: &Path| p.display().to_string().replace(',', ",,");
     let box_ = box_at(u);
     let mut machine = format!("creality-unit,board={},index={},box={box_},desc={},flash={},loader={},link={},store={}", u.board, u.index,
                               comma(&dir.join(desc_file(u))), comma(&dir.join(flash_file(u))), comma(&run.join(loader_file(u))),
-                              comma(&run.join(crate::cfs::LINK)), comma(&dir.join(store_file(u))));
+                              comma(link), comma(&dir.join(store_file(u))));
     if let Some(p) = program {
         machine += &format!(",program={}", comma(p));
     }

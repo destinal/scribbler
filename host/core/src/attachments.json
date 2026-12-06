@@ -36,7 +36,10 @@
    "version": "cfs0_050_G30-cfs0_000_152", "self_start_s": 5,
    "firmware": {"board": "cfs", "package_dir": "cfs", "hardware": "cfs0_050_G30",
                 "from": "the box program of a Creality Hi's or K2's firmware package (unpacked here once such a printer was made)"},
-   "about": "Addresses are handed out by whoever speaks to the boxes (a1 to class fe, then a0): there is no address switch."
+   "about": "Addresses are handed out by whoever speaks to the boxes (a1 to class fe, then a0): there is no address switch.",
+   "outlets": 1,
+   "tube_mm": {"default": 1100, "range": [200, 2400], "models": {"snapmaker-u1": 1500},
+               "why": "chosen: a box beside the printer, its tube to the head's switch (the U1: in through its rear feeder, along the long tube to the head); not measured"}
   },
   "klipper-toolhead": {
    "name": "Klipper toolhead board (an STM32F103 on CAN)",

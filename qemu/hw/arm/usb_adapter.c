@@ -21,7 +21,8 @@
  *     cfs-control / cfs-status are the person at the boxes): boxes=FILE describes model boxes
  *     (creality_cfs.c's lines), link=FILE is what they share with the simulated machine,
  *     store=FILE keeps how they were left, units=ID[:ID...] names character devices that are the
- *     line to units in emulators of their own (unit_frame.c);
+ *     line to units in emulators of their own (unit_frame.c); feed-link=PREFIX: boxes routed to
+ *     the heads ("feed" lines in the boxes' description) share PREFIX0 .. PREFIX3, one per head;
  *   - chardev=ID: any character device (a socket: a developer's own program as the far end).
  * line-baud=N (230400): bytes pass only while the printer has set that rate, within 2 %, as on a
  * real line where another rate reads as rubbish (0: at any rate).  Bytes go out one byte time
@@ -50,6 +51,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(UsbAdapter, SCRIBBLER_USB_SERIAL)
 
 Chardev *t113_rs485_new_named(const char *id, const char *boards_file, bool hi_boards, const char *store);
 void t113_rs485_cfs(Chardev *chr, const char *boxes_file, const char *link_file, const char *store_file);
+void t113_rs485_feeds(Chardev *chr, const char *prefix);
 void t113_rs485_far(Chardev *chr, Chardev *unit);
 
 #define AD_BUF          2048
@@ -66,6 +68,7 @@ struct UsbAdapter {
     CharFrontend line;
     Chardev *own;                   /* the line made here; NULL: chardev= */
     char *boxes, *link, *store, *units, *tap_file;
+    char *feed_link;
     uint32_t line_baud;
     uint32_t baud;
     uint16_t ch_1312, ch_0f2c;      /* CH340: the rate's registers */
@@ -565,6 +568,7 @@ static void ad_realize(USBDevice *dev, Error **errp)
         }
         s->own = t113_rs485_new_named(name, NULL, false, NULL);
         t113_rs485_cfs(s->own, s->boxes, s->link, s->store);
+        t113_rs485_feeds(s->own, s->feed_link);
         if (s->units && *s->units) {
             g_auto(GStrv) ids = g_strsplit(s->units, ":", -1);
 
@@ -617,6 +621,7 @@ static const Property ad_properties[] = {
     DEFINE_PROP_CHR("chardev", UsbAdapter, line),
     DEFINE_PROP_STRING("boxes", UsbAdapter, boxes),
     DEFINE_PROP_STRING("link", UsbAdapter, link),
+    DEFINE_PROP_STRING("feed-link", UsbAdapter, feed_link),
     DEFINE_PROP_STRING("store", UsbAdapter, store),
     DEFINE_PROP_STRING("units", UsbAdapter, units),
     DEFINE_PROP_STRING("tap", UsbAdapter, tap_file),

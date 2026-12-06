@@ -48,6 +48,10 @@
  * The machine's cfs-link=FILE is the file the boxes share with the simulated machine
  * (creality_cfs.h, CfsLink), its cfs-store=FILE a file that keeps how the boxes were left
  * (which filament is in the tool head, what is left on the spools) from one run to the next.
+ * Boxes routed to the heads of a printer that has no boxes of its own ("feed" lines: an attached
+ * unit, usb_adapter.c's feed-link=PREFIX) share a CfsLink per head instead, the file PREFIX0 ..
+ * PREFIX3: each head's extruder comes from its own, and the filament at that head's switch goes
+ * into it - t113_rs485_feeds().
  * While the printer runs, this device's properties cfs-control
  * and cfs-status (QMP: qom-set / qom-get at /chardevs/rs485) are the person at the boxes.
  *
@@ -264,7 +268,7 @@ static bool rs485_describe(Rs485Boards *b, const char *line)
         return true;
     }
     if (!strcmp(word, "box") || !strcmp(word, "slot") || !strcmp(word, "climate") || !strcmp(word, "tube") || !strcmp(word, "selfstart") || !strcmp(word, "speed") ||
-        !strcmp(word, "state") || !strcmp(word, "left")) {
+        !strcmp(word, "state") || !strcmp(word, "left") || !strcmp(word, "feed")) {
         if (!b->cfs) {
             b->cfs = cfs_new();
         }
@@ -939,6 +943,7 @@ struct T113Rs485 {
     bool debug;
     QEMUTimer *cfs_timer;               /* the filament boxes' motors run by it */
     CfsLink *cfs_link;                  /* what they share with the simulated machine; NULL: nothing */
+    CfsLink *feed_link[CFS_PATHS];      /* ... for boxes routed to the heads, one for each head they feed (t113_rs485_feeds()) */
     char *cfs_store;                    /* the file that keeps how they were left; NULL: none */
     char cfs_stored[512];               /* what is in it */
     struct Rs485Far {                   /* the line goes on to units in emulators of their own (t113_rs485_far()) */
@@ -961,6 +966,7 @@ struct T113Rs485 {
 
 Chardev *t113_rs485_new(const char *boards_file, bool hi_boards, const char *store);
 void t113_rs485_cfs(Chardev *chr, const char *boxes_file, const char *link_file, const char *store_file);
+void t113_rs485_feeds(Chardev *chr, const char *prefix);
 void t113_rs485_can(Chardev *chr, T113Can *can);
 void t113_rs485_far(Chardev *chr, Chardev *unit);
 
@@ -1179,6 +1185,13 @@ static void rs485_cfs_before(T113Rs485 *s)
                          qatomic_read(&s->cfs_link->in_head), qatomic_read(&s->cfs_link->gripped));
         }
     }
+    for (int p = 0; p < CFS_PATHS; p++) {
+        CfsLink *l = s->feed_link[p];
+
+        if (l && s->boards.cfs && qatomic_read(&l->machine_seq)) {
+            cfs_machine_path(s->boards.cfs, p, l->e_mm, qatomic_read(&l->cuts));
+        }
+    }
 }
 
 /* how the boxes and the feed unit stand, as lines for the next start; false: something moves */
@@ -1199,6 +1212,8 @@ static bool rs485_cfs_save(T113Rs485 *s, char *text, int max)
     return true;
 }
 
+#define RS485_FEED_LOOK_NS  (50 * 1000000ll)   /* routed boxes with filament out: looked at this often */
+
 static void rs485_cfs_after(T113Rs485 *s, int64_t now)
 {
     int64_t wake = s->boards.cfs ? cfs_wake(s->boards.cfs) : -1, unit = s->boards.nano ? nano_wake(s->boards.nano) : -1;
@@ -1218,6 +1233,35 @@ static void rs485_cfs_after(T113Rs485 *s, int64_t now)
             }
         }
         qatomic_set(&s->cfs_link->box_seq, s->cfs_link->box_seq + 1);
+    }
+    for (int p = 0; p < CFS_PATHS; p++) {
+        CfsLink *l = s->feed_link[p];
+
+        if (l && s->boards.cfs) {
+            /*
+             * The filament at that head's switch: set when it is one of these boxes', cleared only
+             * when what was said was theirs (as unit_frame.c does it: a unit that runs its own
+             * program may share the head's file).
+             */
+            int mine = cfs_at_head(s->boards.cfs, p), said = qatomic_read(&l->at_toolhead);
+
+            if (mine) {
+                qatomic_set(&l->at_toolhead, mine);
+            } else if (said > 0 && said <= 4 * cfs_boxes(s->boards.cfs)) {
+                qatomic_set(&l->at_toolhead, 0);
+            }
+            qatomic_set(&l->box_seq, l->box_seq + 1);
+        }
+    }
+    if (s->boards.cfs && cfs_paths(s->boards.cfs) && (wake < 0 || wake > RS485_FEED_LOOK_NS) && cfs_filament_at(s->boards.cfs, 0)) {
+        int p;
+
+        /* a routed box's filament is out: the head's extruder moves it whether or not the printer asks the boxes anything */
+        for (p = 0; p < CFS_PATHS; p++) {
+            if (s->feed_link[p]) {
+                wake = RS485_FEED_LOOK_NS;
+            }
+        }
     }
     if (wake >= 0 && s->cfs_timer) {
         timer_mod(s->cfs_timer, now + wake);
@@ -1727,6 +1771,34 @@ void t113_rs485_cfs(Chardev *chr, const char *boxes_file, const char *link_file,
             exit(1);
         }
     }
+}
+
+/*
+ * Boxes on this line whose outlets go to the heads ("feed" lines): the file each head's path
+ * shares with the simulated machine is `prefix` and the head's number (world.feed0 ...).
+ */
+void t113_rs485_feeds(Chardev *chr, const char *prefix)
+{
+    T113Rs485 *s = CHARDEV_T113_RS485(chr);
+    unsigned paths = s->boards.cfs ? cfs_paths(s->boards.cfs) : 0;
+    int p;
+
+    if (!prefix || !*prefix || !s->cfs_timer) {
+        return;
+    }
+    for (p = 0; p < CFS_PATHS; p++) {
+        if (paths >> p & 1 && !s->feed_link[p]) {
+            g_autofree char *path = g_strdup_printf("%s%d", prefix, p);
+
+            s->feed_link[p] = cpu_clock_share_file(path, sizeof(CfsLink));
+            if (!s->feed_link[p]) {
+                error_report("feed-link: cannot share %s", path);
+                exit(1);
+            }
+        }
+    }
+    /* (the boxes are looked at now: the head's switch hears at once where their filament is) */
+    timer_mod(s->cfs_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
 }
 
 /*
@@ -2586,6 +2658,131 @@ static void lite_tests(void)
     can_check("lite: the boot loader again", 0x3a1, "f7fa0500a1fafab0", "431:f7fa1100a105014c 431:4954450000000000 431:00000102");
 }
 
+/*
+ * Boxes whose outlets go to two heads of a printer without boxes of its own (attached and
+ * routed: "feed" lines): each path has its extruder and its switch; two boxes into one head
+ * meet at the joint; a spool that runs out lets its filament's end through to the head.
+ */
+static void feed_frame(Cfs *c, int64_t now, uint8_t addr, uint8_t cmd, const uint8_t *data, int len)
+{
+    uint8_t f[64];
+    CfsReply out[CFS_REPLIES_MAX];
+    uint8_t crc = 0;
+    int i, bit;
+
+    f[0] = 0xf7;
+    f[1] = addr;
+    f[2] = len + 3;
+    f[3] = 0xff;
+    f[4] = cmd;
+    memcpy(f + 5, data, len);
+    for (i = 2; i < 5 + len; i++) {
+        crc ^= f[i];
+        for (bit = 0; bit < 8; bit++) {
+            crc = crc & 0x80 ? (uint8_t)(crc << 1) ^ 7 : (uint8_t)(crc << 1);
+        }
+    }
+    f[5 + len] = crc;
+    cfs_frame(c, now, f, len + 6, out);
+}
+
+/* box n's (from 1) "KEY": value in the status, or -1e9 */
+static double feed_box(Cfs *c, int n, const char *key)
+{
+    char st[8192], k[32];
+    const char *at = st;
+    int i;
+
+    cfs_status(c, st, sizeof(st));
+    for (i = 0; i < n && at; i++) {
+        at = strstr(at + 1, "{\"kind\"");
+    }
+    snprintf(k, sizeof(k), "\"%s\": ", key);
+    at = at ? strstr(at, k) : NULL;
+    return at ? atof(at + strlen(k)) : -1e9;
+}
+
+static void feed_tests(void)
+{
+    Cfs *c = cfs_new();
+    CfsReply out[CFS_REPLIES_MAX];
+    static const char *const desc[] = {
+        "box 434653410000000000000001 cfs0_050_G30-cfs0_000_152 F1", "box 434653410000000000000002 cfs0_050_G30-cfs0_000_152 F2",
+        "box 434653410000000000000003 cfs0_050_G30-cfs0_000_152 F3", "slot 1 A unknown", "slot 2 A unknown", "slot 3 A unknown",
+        "feed 1 0 600", "feed 2 1 800", "feed 3 0 600", "selfstart 1", "state 1 A 600 0", "state 2 A 830 0", "state 3 A 300 0",
+    };
+    uint8_t a0[13] = { 3, 0x43, 0x46, 0x53, 0x41, 0, 0, 0, 0, 0, 0, 0, 3 }, push = 1, pull = 2, stop = 0;
+    double e0 = 0, e1 = 0;
+    int64_t t = 1000000;
+    unsigned i;
+    bool ok = true;
+
+    for (i = 0; i < sizeof(desc) / sizeof(desc[0]); i++) {
+        ok &= cfs_describe(c, desc[i]);
+    }
+    unit_expect("feed: the description", ok && cfs_paths(c) == 3 && !cfs_describe(c, "feed 1 4 600") && !cfs_describe(c, "feed 1 0 100"));
+    cfs_machine_path(c, 0, e0, 0);
+    cfs_machine_path(c, 1, e1, 0);
+    cfs_step(c, t, out);
+    cfs_step(c, t += 1200000000ll, out);                    /* their programs start by themselves */
+    unit_expect("feed: box 1's filament at head 0's switch, box 2's at head 1's", cfs_at_head(c, 0) == 1 && cfs_at_head(c, 1) == 5 && cfs_at_toolhead(c) == 1);
+    cfs_machine_path(c, 1, e1 += 10, 0);
+    cfs_step(c, t += 100000000ll, out);
+    unit_expect("feed: head 1's extruder moves box 2's filament only", feed_box(c, 2, "tip") == 840 && feed_box(c, 1, "tip") == 600 && feed_box(c, 3, "tip") == 300);
+    /* box 3 joins head 0's tube: its filament stops at the joint while box 1's is beyond it */
+    feed_frame(c, t, 0xfe, 0xa0, a0, 13);
+    feed_frame(c, t += 1000000, 3, 0x07, &push, 1);
+    for (i = 0; i < 50; i++) {
+        cfs_step(c, t += 100000000ll, out);
+    }
+    unit_expect("feed: box 3 stands at the joint, its buffer full", feed_box(c, 3, "tip") == 450 && feed_box(c, 3, "buffer_mm") == 30 && cfs_at_head(c, 0) == 1);
+    feed_frame(c, t, 3, 0x07, &stop, 1);
+    /* box 2's spool runs out in head 1's gears: the extruder draws the rest through; 1000 mm on (200 from the inlet to the hub + 800 of tube) the switch is clear */
+    cfs_control(c, t, "cfs2a=empty");
+    cfs_machine_path(c, 1, e1 += 990, 0);
+    cfs_step(c, t += 100000000ll, out);
+    ok = cfs_at_head(c, 1) == 5;
+    cfs_machine_path(c, 1, e1 += 20, 0);
+    cfs_step(c, t += 100000000ll, out);
+    ok &= cfs_at_head(c, 1) == 0 && feed_box(c, 2, "out") == 0;
+    cfs_machine_path(c, 1, e1 += 20, 0);
+    cfs_step(c, t += 100000000ll, out);
+    unit_expect("feed: run out - the switch clears when the end passes it, the path is free once it is through the gears", ok && feed_box(c, 2, "out") == -1);
+    /* head 0: box 1 pulled back into its slot, then box 3 comes through the joint to the switch */
+    feed_frame(c, t, 0xfe, 0xa0, (uint8_t[13]){ 1, 0x43, 0x46, 0x53, 0x41, 0, 0, 0, 0, 0, 0, 0, 1 }, 13);
+    feed_frame(c, t += 1000000, 1, 0x07, &pull, 1);
+    for (i = 0; i < 80; i++) {
+        cfs_step(c, t += 100000000ll, out);
+    }
+    feed_frame(c, t, 1, 0x07, &stop, 1);
+    ok = feed_box(c, 1, "out") == -1 && cfs_at_head(c, 0) == 0;
+    feed_frame(c, t += 1000000, 3, 0x07, &push, 1);
+    for (i = 0; i < 30; i++) {
+        cfs_step(c, t += 100000000ll, out);
+    }
+    unit_expect("feed: box 1 back in its slot; then box 3 passes the joint and reaches head 0's switch", ok && cfs_at_head(c, 0) == 9 && cfs_at_head(c, 1) == 0);
+    /* the gears do not turn: it stops at them, the buffer fills ("full": what a box senses where the head has no switch) */
+    unit_expect("feed: box 3 stops at the standing gears, its buffer full", feed_box(c, 3, "tip") == 625 && feed_box(c, 3, "buffer_mm") == 30);
+    feed_frame(c, t, 3, 0x07, &stop, 1);
+    cfs_machine_path(c, 0, e0 += 50, 0);
+    cfs_step(c, t += 100000000ll, out);
+    unit_expect("feed: the extruder grips and pulls: the buffer empties", feed_box(c, 3, "tip") == 675 && feed_box(c, 3, "buffer_mm") == 0);
+    /* a retract pushes it back only to the gears, where they let go; the hub then pulls it freely */
+    cfs_machine_path(c, 0, e0 -= 70, 0);
+    cfs_step(c, t += 100000000ll, out);
+    ok = feed_box(c, 3, "tip") == 625;
+    cfs_machine_path(c, 0, e0 -= 10, 0);
+    cfs_step(c, t += 100000000ll, out);
+    ok &= feed_box(c, 3, "tip") == 625;
+    feed_frame(c, t, 3, 0x07, &pull, 1);
+    for (i = 0; i < 6; i++) {                   /* first the 30 mm of slack the retract pushed back */
+        cfs_step(c, t += 100000000ll, out);
+    }
+    feed_frame(c, t, 3, 0x07, &stop, 1);
+    unit_expect("feed: a retract leaves it at the gears, not held; the hub pulls it back", ok && feed_box(c, 3, "tip") < 625 && cfs_at_head(c, 0) == 0);
+    cfs_free(c);
+}
+
 int main(void)
 {
     rs485_boards_hi(&boards);
@@ -2863,6 +3060,7 @@ int main(void)
     tags_tests();
     can_tests();
     lite_tests();
+    feed_tests();
     {
         /* the K1 CFS kit's box ("selfstart"): its program starts by itself, unless a tool speaks the loader's protocol */
         Cfs *k = cfs_new();

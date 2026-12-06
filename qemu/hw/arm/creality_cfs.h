@@ -8,6 +8,7 @@
 #define HW_ARM_CREALITY_CFS_H
 
 #define CFS_BOXES_MAX   4
+#define CFS_PATHS       4               /* heads the boxes of one line can feed (the description's "feed") */
 #define CFS_FRAME_MAX   (3 + 255)
 #define CFS_REPLIES_MAX 8
 
@@ -71,6 +72,15 @@ int64_t cfs_wake(const Cfs *c);
 void cfs_machine(Cfs *c, double e_mm, uint32_t cuts);
 /* to the machine: filament in the tool head's switch (0, or 1 + 4 * box + slot) */
 int cfs_at_toolhead(const Cfs *c);
+/*
+ * Boxes whose outlets go to several heads of a printer that has no boxes of its own (an attached
+ * unit routed by the user: description lines "feed BOX PATH TUBE"): the same for each path - the
+ * head's extruder and cuts, the filament at that head's switch.  Path 0 is what the two above say.
+ */
+void cfs_machine_path(Cfs *c, int path, double e_mm, uint32_t cuts);
+int cfs_at_head(const Cfs *c, int path);
+/* the paths the boxes feed, a bit each */
+unsigned cfs_paths(const Cfs *c);
 
 /*
  * What a person does to a box while it runs, one word: cfs1a=out (the spool of box 1's slot A

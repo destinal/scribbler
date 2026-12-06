@@ -7305,9 +7305,9 @@ qbuild/, private launcher target/, scripts/kdrivers.py, scripts/whoisthere.py):
     a start can take 0.8 s (the box is busy pre-loading its spools).
   - Refusal: on a stock K1C `attach ID usb-rs485 chip=ft232r` -> "this printer's kernel (Linux
     4.4.94 ...) has no driver for ft232r (ftdi_sio); it has ch340, cdc-acm".
-- **Not modelled**: the filament path from an attached box on a printer whose description has
-  no "box" (all but the Hi, K2s, the K1 kit): the box runs electrically; `attach` says so. A
-  setting naming which head each slot feeds is a later step.
+- **Not modelled** (then): the filament path from an attached box on a printer whose description
+  has no "box". Now `attach ID cfs feeds=t0`: see "Filament from an attached box reaches a
+  head" (2026-12-06, job boxfeed).
 - Regression: cargo test (164 in core) passes; `cargo check --target x86_64-pc-windows-gnu`
   clean; describe-all byte-identical; the patch applies to a pristine QEMU 11.1.3 tree; the
   arm, aarch64 and mipsel emulators built from the shared tree in a private build directory.
@@ -13795,3 +13795,63 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
   9x9 mesh, a print; homing stops within 0-12 microsteps of the emulated chip's; the IMU collision found at the
   same sample (X 229-231 vs 231-232, Y 222-223 both).
 - Next (owner's decision): the tool head chip's model, then all chips simulated proven, then "k3" in PROVEN.
+
+## Filament from an attached box reaches a head (2026-12-06, job boxfeed)
+
+- **What:** `scribbler attach ID cfs feeds=t0 [tube=MM]` or, for an attached box,
+  `attach ID cfsa feeds=t1|none [tube=MM]`. This routes the box's one outlet (its four slots join
+  in its hub) through a tube to a head of a printer without boxes of its own. With no `feeds=` the
+  box is electrical only, as before. `attach` says so and names the word.
+  - Per-slot words (`feeds=A:t1`) are refused because the box has one outlet.
+  - Printers with their own boxes are refused (their path is the description's).
+  - Two boxes into one head (a joiner 150 mm before the head) are allowed only for model boxes on
+    one bus.
+  - Tube defaults (chosen): 1500 mm on the U1, 1100 mm elsewhere (attachments.json units.cfs
+    tube_mm). Said in the output.
+- **How:**
+  - The host writes `feed BOX PATH MM` lines into the adapter's boxes file and gives the adapter
+    `feed-link=run/world.feed` (or a firmware unit `link=run/world.feedN`).
+  - Each head has its own CfsLink file run/world.feedN: at_toolhead from the box, e_mm from the
+    machine.
+  - creality_cfs.c keeps the extruder, the cuts and at_head per path.
+  - A spool that runs out leaves a tail (its end starts 200 mm before the hub, chosen). The
+    extruder alone draws it on. The head's switch clears when the end passes `tube`, and the path
+    is free past the gears.
+  - t113_rs485.c wakes every 50 ms while a routed box has filament out.
+  - printer_boards.c `feed_tick` on chip 0: from the description's "feed" {switches, heads}
+    (written by attach::fit at start), the head's extruder position goes to the box, and the box's
+    filament goes to the head's sensor bit. switch -1 = a head without a switch: only the box
+    senses, its buffer fills against standing gears.
+  - Live re-routing: model boxes replug and the machine gets the control word `feeds=1`; firmware
+    units take it at their next start.
+  - Status "feeds" [{head, units, at_head, colour}]. The view's head colours and the motion
+    watcher's feed use it.
+  - GUI: the "Filament path…" button on an attached box's row (gui/attach.h).
+- **SEEN** on a U1 from the u1-stock golden, with fast heating:
+  - The box was driven over the bus by a script on the printer (addressing, 0x10 stages 0/4/5/6,
+    0x11, 0x04).
+  - Load of A: the hub at 100 mm/s, U1 e0_filament true when the tip passed 1500, stopping at the
+    gears (1525) with the buffer full.
+  - G1 E30 drew the tip on and emptied the buffer. A small square moved the tip exactly by its E.
+  - G1 E-60 took the tip back to the gears, and 0x11 reeled it to the slot (sensor false).
+  - Loading B gave colour 0000FF.
+  - Run-out (`control cfs1b=empty`, E-only print at 6 mm/s): the sensor cleared after 200+1500 mm,
+    and the U1 paused the print.
+  - Live re-route to t1: e1_filament true on load, e0 false.
+  - The view: the second head's tube drawn red with A at t1, yellow after A was reeled back and C
+    (FDD835) loaded (screenshot on a private display).
+  - Under host load 28, head chip e0 once shut down with "Missed scheduling of next digital out
+    event" (timing, not the feed). The first run-out try at 30 mm/s cooled the hotend below
+    min_extrude_temp and Klipper cancelled the print. That is right for that speed.
+- **The gears let go at their own place** (creality_cfs.c box_move, for own boxes too): a retract
+  pushes the filament back only to the gears (it used to overshoot by the rest of the retract), and a
+  tip that only reached the standing gears is not held, so the hub can reel it back (it used to
+  stay stuck there until the extruder turned). C check "a retract leaves it at the gears".
+- **Not seen:** an own-box load on a
+  Hi/K2 after this change (cargo and the C self-tests pass); a firmware box routed on a printer;
+  AFC driving it (AFC's CFS load waits on a tool_start sensor; on a U1 that means writing its
+  Klipper config, the owner's call; on a no-sensor printer it needs an external buffer, the next
+  job).
+- **Approximations** (docs/fidelity.md, "The filament path from an attached box"): chosen lengths,
+  rigid filament, no tip shape/stringing/failed tip, no cutter on the fed head, the U1's own feeder
+  not on the path, a head's sensor following its box, the tail not kept over a restart.

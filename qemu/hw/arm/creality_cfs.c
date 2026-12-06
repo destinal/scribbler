@@ -69,7 +69,13 @@
  * the state answer's bytes 2 and 5, what commands 5b and 5c hold, the pre-loading at start.
  *
  * With the simulated machine (printer_boards.c) the boxes share three things (CfsLink):
- * that filament is in the tool head's switch, where the extruder is, that the cutter cut.
+ * that filament is in the tool head's switch, where the extruder is, that the cutter cut -
+ * for each head they feed (path) where an attached box's outlet was routed to the heads.
+ *
+ * A spool that ends (runs out, or is taken out with its filament far in the tube): the
+ * filament's other end leaves the slot's inlet CFS_INLET mm before the hub and is then moved
+ * only by what pulls the filament - the hub's motor until the end is past it, then the
+ * extruder alone; past the head's switch the switch is clear, past the gears the path is free.
  *
  * Description lines (the machine's cfs=FILE), numbers of boxes from 1:
  *   box SERIAL VERSION NUMBER      a box: its chip's number (24 hex digits), the version its
@@ -80,6 +86,11 @@
  *                                  of the spool is left
  *   climate BOX DEGREES PERCENT    temperature and humidity inside
  *   tube MM                        from a box's hub to the tool head's switch
+ *   feed BOX PATH MM               this box's outlet goes to head PATH (0..3) of a printer that
+ *                                  has no boxes of its own (an attached box routed by the user),
+ *                                  through MM of tube from its hub to that head's switch; boxes
+ *                                  with one PATH join before it (CFS_JOINT).  Without: path 0,
+ *                                  the `tube` above
  *   speed MM                       what the hub's motor moves in a second
  * and, as the boxes were left when the printer was last switched off (cfs_save() writes
  * them, the machine's cfs-store=FILE keeps them; they are given after the lines above):
@@ -106,6 +117,7 @@
 #define CFS_GEARS       25.0            /* mm from the tool head's switch to the extruder's gears (chosen) */
 #define CFS_CUTTER      5.0             /* mm from the gears to the cutter (chosen: the K2 pulls 10 mm back to leave the gears) */
 #define CFS_JOINT       150.0           /* mm before the switch where the tubes of several boxes join (chosen) */
+#define CFS_INLET       200.0           /* mm from a slot's inlet (where a spool's end leaves it) to the hub (chosen) */
 #define CFS_FEED_MAX    2600.0          /* "fed more than the maximum length" (the firmware's number was not read; chosen) */
 #define CFS_SLICE       0.002           /* s: the motion is reckoned in steps no longer than this */
 
@@ -160,6 +172,17 @@ typedef struct CfsBox {
     /* the path */
     int out;                    /* the slot whose filament is beyond the hub; -1: none */
     double tip, buf, wheel;
+    /*
+     * Its spool has ended (run out, or taken out with the filament far in the tube): the
+     * filament's other end is `tail` mm past the hub (negative: still in the box).  Once the
+     * tail is past the hub its motor has nothing to move; past the head's switch the switch
+     * is clear; past the gears the rest is the hot end's and the path is free.
+     */
+    bool ended;
+    double tail;
+    /* where its outlet goes: one of the printer's heads (the description's "feed"; 0 without), its own tube (0: the boxes' `tube`) */
+    int path;
+    double tube;
     int hub;                    /* the hub's motor: 1 pushes, -1 pulls, 0 stands */
     bool hub_by_hand;           /* ... by command 07 */
     int64_t moved_at;           /* when the measuring wheel last turned */
@@ -184,9 +207,10 @@ struct Cfs {
     double tube, speed;
     double module_at;           /* the kit: from the hub to the cutter module's light barrier, mm ("module") */
     int64_t now;
-    double e_mm, e_seen;
-    uint32_t cuts, cuts_seen;
-    bool machine;               /* the machine has said where its extruder is */
+    /* for each path (a head the boxes feed): its extruder, the cuts there; told by the machine */
+    double e_mm[CFS_PATHS], e_seen[CFS_PATHS];
+    uint32_t cuts[CFS_PATHS], cuts_seen[CFS_PATHS];
+    bool machine[CFS_PATHS];    /* the machine has said where that extruder is */
     int64_t selfstart;          /* ns: a box's loader starts the program by itself this long after power-on or a reset
                                    ("selfstart SECONDS"; the K1 CFS kit, whose host - AFC - never speaks to a loader); 0: never */
     CfsReply *out;              /* where answers go while a call runs */
@@ -363,6 +387,12 @@ bool cfs_describe(Cfs *c, const char *line)
         c->tube = v;
         return true;
     }
+    if (!strcmp(word, "feed") && sscanf(line, "%*s %u %u %lf", &n, &x, &v) == 3 && n >= 1 && n <= (unsigned)c->nbox &&
+        x < CFS_PATHS && v >= 200 && v <= 2400) {
+        c->box[n - 1].path = x;
+        c->box[n - 1].tube = v;
+        return true;
+    }
     if (!strcmp(word, "speed") && sscanf(line, "%*s %lf", &v) == 1 && v >= 10 && v <= 400) {
         c->speed = v;
         return true;
@@ -372,9 +402,25 @@ bool cfs_describe(Cfs *c, const char *line)
 
 /* ---- the path ---- */
 
-static double cfs_gears(const Cfs *c)
+/* from a box's hub to the switch of the head it feeds */
+static double box_tube(const Cfs *c, const CfsBox *b)
 {
-    return c->tube + CFS_GEARS;
+    return b->tube > 0 ? b->tube : c->tube;
+}
+
+/* ... to the extruder's gears */
+static double box_gears(const Cfs *c, const CfsBox *b)
+{
+    return box_tube(c, b) + CFS_GEARS;
+}
+
+/* its spool has ended with its filament out of the box (run out, or taken away): see CfsBox.ended */
+static void box_ends(CfsBox *b)
+{
+    if (b->out >= 0 && !b->ended) {
+        b->ended = true;
+        b->tail = -CFS_INLET;
+    }
 }
 
 static int box_buffer(const CfsBox *b)
@@ -415,19 +461,26 @@ static uint8_t box_mode(const CfsBox *b)
  */
 static void box_move(Cfs *c, CfsBox *b, double dt, double de)
 {
-    double gears = cfs_gears(c), tip = b->tip, buf = b->buf, feed, moved;
+    double gears = box_gears(c, b), tip = b->tip, buf = b->buf, feed, moved;
     bool jam;
     int i;
 
     if (b->out < 0) {
         return;
     }
-    jam = b->slot[b->out].jam;
-    feed = jam ? 0 : b->hub * c->speed * dt;
-    if (b->tip >= gears - 1e-9) {
-        /* in the gears: the extruder moves it, the buffer takes the difference */
-        b->tip += de;
-        b->buf += feed - de;
+    jam = !b->ended && b->slot[b->out].jam;
+    /* (a filament whose end is past the hub: its motor has nothing to move) */
+    feed = jam || (b->ended && b->tail >= 0) ? 0 : b->hub * c->speed * dt;
+    if (b->tip > gears + 1e-9 || (b->tip >= gears - 1e-9 && de > 0)) {
+        /*
+         * in the gears (past them, or at them while they turn forwards): the extruder moves it, the
+         * buffer takes the difference.  Turning backwards they push it out only to their own place:
+         * there they let go of it, and a tip that only reached the standing gears is not held.
+         */
+        double d = de < gears - b->tip ? gears - b->tip : de;
+
+        b->tip += d;
+        b->buf += feed - d;
         if (b->buf > CFS_BUFFER) {
             b->buf = CFS_BUFFER;                /* full: the hub's motor pushes against it and stands */
         } else if (b->buf < 0) {
@@ -440,8 +493,10 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
         double stop = de > 0 ? 1e9 : gears;     /* the gears take it only while they turn */
 
         for (i = 0; i < c->nbox; i++) {         /* another box's filament in the common tube: it stops at the joint */
-            if (&c->box[i] != b && c->box[i].out >= 0 && c->box[i].tip > c->tube - CFS_JOINT && b->tip <= c->tube - CFS_JOINT) {
-                stop = c->tube - CFS_JOINT;
+            const CfsBox *o = &c->box[i];
+
+            if (o != b && o->path == b->path && o->out >= 0 && o->tip > box_tube(c, o) - CFS_JOINT && b->tip <= box_tube(c, b) - CFS_JOINT) {
+                stop = box_tube(c, b) - CFS_JOINT;
             }
         }
         b->tip += feed;
@@ -462,9 +517,17 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
         if (b->tip <= 0) {
             b->tip = 0;
             b->out = -1;                        /* behind the hub's light barrier again: in its slot */
+            b->ended = false;
         }
     }
     moved = (b->tip - tip) + (b->buf - buf);
+    if (b->ended) {
+        b->tail += moved;
+        if (b->tail >= gears) {
+            b->out = -1;                        /* its end is through the gears: what is left is in the hot end */
+            b->ended = false;
+        }
+    }
     if (moved > 1e-6 || moved < -1e-6) {
         CfsSlot *s = &b->slot[b->out >= 0 ? b->out : b->op.slot & 3];
 
@@ -476,6 +539,7 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
             s->present = false;                 /* the spool's end has gone through the inlet */
             s->read = false;
             s->event = 2;
+            box_ends(b);
         }
     }
 }
@@ -524,6 +588,7 @@ static void box_op(Cfs *c, CfsBox *b)
                 b->out = b->op.slot;
                 b->tip = 0;
                 b->buf = 0;
+                b->ended = false;
             }
             b->op.phase = 1;
             b->op.until = c->now + 3200 * MS;   /* "runs the hub motor about 3.2 s" */
@@ -637,36 +702,67 @@ static int box_to_preload(const CfsBox *b)
     return -1;
 }
 
-int cfs_at_toolhead(const Cfs *c)
+int cfs_at_head(const Cfs *c, int path)
 {
     int i;
 
     for (i = 0; i < c->nbox; i++) {
-        if (c->box[i].out >= 0 && c->box[i].tip >= c->tube - 1e-9) {
-            return 1 + 4 * i + c->box[i].out;
+        const CfsBox *b = &c->box[i];
+
+        if (b->path == path && b->out >= 0 && b->tip >= box_tube(c, b) - 1e-9 && !(b->ended && b->tail >= box_tube(c, b))) {
+            return 1 + 4 * i + b->out;
         }
     }
     return 0;
 }
 
+int cfs_at_toolhead(const Cfs *c)
+{
+    return cfs_at_head(c, 0);
+}
+
+unsigned cfs_paths(const Cfs *c)
+{
+    unsigned bits = 0;
+    int i;
+
+    for (i = 0; i < c->nbox; i++) {
+        bits |= 1u << c->box[i].path;
+    }
+    return bits;
+}
+
+void cfs_machine_path(Cfs *c, int path, double e_mm, uint32_t cuts)
+{
+    if (path < 0 || path >= CFS_PATHS) {
+        return;
+    }
+    if (!c->machine[path]) {
+        c->machine[path] = true;
+        c->e_seen[path] = e_mm;
+        c->cuts_seen[path] = cuts;
+    }
+    c->e_mm[path] = e_mm;
+    c->cuts[path] = cuts;
+}
+
 void cfs_machine(Cfs *c, double e_mm, uint32_t cuts)
 {
-    if (!c->machine) {
-        c->machine = true;
-        c->e_seen = e_mm;
-        c->cuts_seen = cuts;
-    }
-    c->e_mm = e_mm;
-    c->cuts = cuts;
+    cfs_machine_path(c, 0, e_mm, cuts);
 }
 
 static void box_starts(CfsBox *b);
 
 static void cfs_advance(Cfs *c, int64_t now)
 {
-    double dt = (now - c->now) / 1e9, de = c->e_mm - c->e_seen;
-    int i, k, steps;
+    double dt = (now - c->now) / 1e9, de[CFS_PATHS];
+    int i, k, p, steps;
     bool moving = false;
+
+    for (p = 0; p < CFS_PATHS; p++) {
+        de[p] = c->e_mm[p] - c->e_seen[p];
+        moving |= de[p] != 0;
+    }
 
     if (dt < 0) {
         dt = 0;
@@ -707,15 +803,19 @@ static void cfs_advance(Cfs *c, int64_t now)
         moving |= b->hub || b->op.kind != OP_NONE;
     }
     /* the cutter cuts what is under it: the front end is now at the cutter, the rest stays in the hot end */
-    if (c->cuts != c->cuts_seen) {
-        for (i = 0; i < c->nbox; i++) {
-            if (c->box[i].out >= 0 && c->box[i].tip > cfs_gears(c) + CFS_CUTTER) {
-                c->box[i].tip = cfs_gears(c) + CFS_CUTTER;
+    for (p = 0; p < CFS_PATHS; p++) {
+        if (c->cuts[p] != c->cuts_seen[p]) {
+            for (i = 0; i < c->nbox; i++) {
+                CfsBox *b = &c->box[i];
+
+                if (b->path == p && b->out >= 0 && b->tip > box_gears(c, b) + CFS_CUTTER) {
+                    b->tip = box_gears(c, b) + CFS_CUTTER;
+                }
             }
+            c->cuts_seen[p] = c->cuts[p];
         }
-        c->cuts_seen = c->cuts;
     }
-    steps = moving || de ? (int)(dt / CFS_SLICE) + 1 : 1;
+    steps = moving ? (int)(dt / CFS_SLICE) + 1 : 1;
     if (steps > 5000) {
         steps = 5000;
     }
@@ -735,7 +835,7 @@ static void cfs_advance(Cfs *c, int64_t now)
                     b->hub = 0;
                 }
             }
-            box_move(c, b, dt / steps, de / steps);
+            box_move(c, b, dt / steps, de[b->path] / steps);
             if (!b->loader && !b->off) {
                 int slot = box_to_preload(b);
 
@@ -748,7 +848,9 @@ static void cfs_advance(Cfs *c, int64_t now)
         }
     }
     c->now = now;
-    c->e_seen = c->e_mm;
+    for (p = 0; p < CFS_PATHS; p++) {
+        c->e_seen[p] = c->e_mm[p];
+    }
 }
 
 int cfs_step(Cfs *c, int64_t now, CfsReply out[CFS_REPLIES_MAX])
@@ -1332,6 +1434,7 @@ static void box_command(Cfs *c, CfsBox *b, bool answer, uint8_t cmd, const uint8
             b->out = slot;
             b->tip = 0;
             b->buf = 0;
+            b->ended = false;
         }
         op_start(c, b, OP_FEED_STOP, slot, cmd);
         b->hub = 1;
@@ -1592,8 +1695,11 @@ bool cfs_control(Cfs *c, int64_t now, const char *word)
             s->present = false;
             s->read = false;
             s->event = 2;
-            if (b->out == letter - 'A' && b->tip < c->tube - CFS_JOINT) {
+            if (b->out == letter - 'A' && b->tip < box_tube(c, b) - CFS_JOINT) {
                 b->out = -1;            /* pulled out of the box by hand with the spool (not from the printer's tube) */
+                b->ended = false;
+            } else if (b->out == letter - 'A') {
+                box_ends(b);            /* taken out, the filament cut at the box: the rest stays in the tube */
             }
         }
     } else if (!strcmp(value, "in")) {
@@ -1612,6 +1718,9 @@ bool cfs_control(Cfs *c, int64_t now, const char *word)
             s->present = false;         /* the end of the filament has left the spool and passed the inlet */
             s->read = false;
             s->event = 2;
+            if (b->out == letter - 'A') {
+                box_ends(b);
+            }
         }
     } else if (!strcmp(value, "jam")) {
         s->jam = true;
@@ -1637,8 +1746,8 @@ bool cfs_save(const Cfs *c, char *out, int max)
         if (b->hub || b->printing || (b->op.kind != OP_NONE && b->op.kind != OP_INSERT)) {
             return false;
         }
-        if (b->out >= 0) {
-            double nozzle = cfs_gears(c) + CFS_CUTTER + 60;     /* what went through the nozzle is not in the path */
+        if (b->out >= 0 && !b->ended) {     /* (a piece whose spool has ended is not kept) */
+            double nozzle = box_gears(c, b) + CFS_CUTTER + 60;  /* what went through the nozzle is not in the path */
 
             PUT("state %d %c %.0f %.0f\n", i + 1, 'A' + b->out, b->tip < nozzle ? b->tip : nozzle, b->buf);
         }
@@ -1662,9 +1771,14 @@ void cfs_status(const Cfs *c, char *out, int max)
         static const char *const buffers[] = { "between", "full", "empty" };
 
         PUT("%s{\"kind\": \"%s\", \"address\": %d, \"connected\": %s, \"state\": \"%s\", \"mode\": \"%s\", \"buffer\": \"%s\", \"buffer_mm\": %.1f, "
-            "\"wheel\": %.1f, \"temp\": %d, \"humidity\": %d, \"out\": %d, \"tip\": %.1f, \"slots\": [",
+            "\"wheel\": %.1f, \"temp\": %d, \"humidity\": %d, \"out\": %d, \"tip\": %.1f, \"path\": %d, \"tube\": %g, \"at_head\": %s, ",
             i ? ", " : "", b->lite ? "lite" : "cfs", b->addr, b->off ? "false" : "true", b->off ? "off" : b->loader ? "boot loader" : b->addr == 0xfe ? "no address" : "running",
-            modes[box_mode(b)], buffers[box_buffer(b)], b->buf, b->wheel, b->temp, b->humidity, b->out, b->out >= 0 ? b->tip : 0.0);
+            modes[box_mode(b)], buffers[box_buffer(b)], b->buf, b->wheel, b->temp, b->humidity, b->out, b->out >= 0 ? b->tip : 0.0,
+            b->path, box_tube(c, b), b->out >= 0 && b->tip >= box_tube(c, b) - 1e-9 && !(b->ended && b->tail >= box_tube(c, b)) ? "true" : "false");
+        if (b->out >= 0 && b->ended) {
+            PUT("\"tail\": %.1f, ", b->tail);
+        }
+        PUT("\"slots\": [");
         for (k = 0; k < 4; k++) {
             const CfsSlot *s = &b->slot[k];
 

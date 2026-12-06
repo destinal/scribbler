@@ -4132,6 +4132,10 @@ typedef struct BoardDesc {
     bool cut_rest_high;             /* ... by a high level (without boxes only: the description's "cut_switch_high") */
     int box_paths;                  /* 0: boxes with one filament path to the tool head; 4: a feed unit with a filament for
                                        each hot end of a nozzle changer (the K3's CFS nano, creality_nano.c) */
+    /* boxes the user attached and routed to the heads, on a printer without boxes of its own: see feed_tick() */
+    int feed_n;                     /* the heads that can be fed (0: no attached box) */
+    int feed_switch[NPLACE];        /* each one's filament switch: its bit of filament_out; -1: the head has none */
+    uint32_t feed_heads;            /* the heads fed at the start, a bit each */
     /* a filament selector on the tool head (selector_place()): its motor's two pins, its three light
        barriers, and their levels at each place and between places; sel_npos 0: none */
     struct {
@@ -4600,6 +4604,10 @@ struct BoardState {
     /* filament boxes: see box_tick() */
     CfsLink *box_link;
     QEMUTimer *box_timer;
+    /* ... attached and routed to the heads: see feed_tick() */
+    CfsLink *feed_link[NPLACE];
+    QEMUTimer *feed_timer;
+    uint32_t feed_on;               /* the heads fed now, a bit each (the description's, then control feeds=) */
     bool box_cut;                   /* the cutter's lever is pushed home */
     int8_t stop_told[NAXIS];        /* an end switch on another chip: what that chip was last told of it (0 nothing, 1 open, 2 pressed) */
     int8_t cut_told;                /* ... and the switch at the filament cutter, on a printer without boxes */
@@ -7706,6 +7714,83 @@ static void box_init(BoardState *s)
     timer_mod(s->box_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + BOX_TICK_NS);
 }
 
+/* ---- filament from boxes the user attached ---- */
+
+/*
+ * A box the user attached (attach.rs: a unit on a USB adapter's RS-485 line, or in an emulator of
+ * its own) on a printer that has no boxes of its own, with its outlet routed by the user to one
+ * of the printer's heads.  Each head that can be fed shares a file with the boxes routed to it
+ * (CfsLink, the world's name with ".feed0" ...), as box_tick()'s boxes share theirs:
+ * - the head's extruder: all that it has moved (World fpos - the U1's heads each have their own),
+ *   so the box's model moves the filament that is in that head's gears;
+ * - the filament the boxes say is at the head's switch becomes that switch's filament_out bit,
+ *   the head's own sensor as its firmware reads it (the U1's analog one per head, a printer's
+ *   filament switch); a head without a switch ("switch": -1) has nothing that trips: only the
+ *   box senses where its filament is (its buffer fills against gears that stand).
+ * There is no cutter on this path (cuts stay 0).  Which heads are fed comes from the description
+ * ("feed": {"switches": [...], "heads": [...]}) and, while the printer runs, control feeds=0,2|none.
+ */
+static void feed_tick(void *opaque)
+{
+    BoardState *s = opaque;
+    const BoardDesc *d = s->d;
+    double spm = s->axis[AXIS_E].steps_per_mm > 0 ? s->axis[AXIS_E].steps_per_mm : 1;
+    bool changed = false;
+    int h, i;
+
+    for (h = 0; h < d->feed_n; h++) {
+        CfsLink *l = s->feed_link[h];
+        int bit = d->feed_switch[h];
+
+        if (!l || !(s->feed_on >> h & 1)) {
+            continue;
+        }
+        l->e_mm = s->w->fpos[h] / spm;
+        qatomic_set(&l->in_head, -1);
+        qatomic_set(&l->machine_seq, l->machine_seq + 1);
+        if (bit >= 0 && bit < 32) {
+            bool out = !qatomic_read(&l->at_toolhead);
+
+            if (out != !!(s->w->filament_out >> bit & 1)) {
+                if (out) {
+                    qatomic_or(&s->w->filament_out, 1 << bit);
+                } else {
+                    qatomic_and(&s->w->filament_out, ~(1 << bit));
+                }
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        board_look(s);
+        for (i = 0; i < d->nmcu; i++) {
+            board_notify(s, P(i, 'A', 0));
+        }
+    }
+    timer_mod(s->feed_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + BOX_TICK_NS);
+}
+
+static void feed_init(BoardState *s)
+{
+    int h;
+
+    if (!s->d->feed_n || s->d->box || !s->world_path || s->chip != 0) {
+        return;
+    }
+    for (h = 0; h < s->d->feed_n; h++) {
+        g_autofree char *path = g_strdup_printf("%s.feed%d", s->world_path, h);
+
+        s->feed_link[h] = cpu_clock_share_file(path, sizeof(CfsLink));
+        if (!s->feed_link[h]) {
+            error_report("world: cannot share %s", path);
+            exit(1);
+        }
+    }
+    s->feed_on = s->d->feed_heads;
+    s->feed_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, feed_tick, s);
+    timer_mod(s->feed_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + BOX_TICK_NS);
+}
+
 /* ---- a probe that is a switch ---- */
 
 static void probe_update(BoardState *s)
@@ -10084,6 +10169,22 @@ static const BoardDesc *desc_load(const char *path)
         d->cut_rest_high = qdict_get_try_bool(o, "cut_switch_high", false);
     }
     d->box_paths = desc_num(sub, "paths", 0);
+    sub = qdict_get_qdict(o, "feed");           /* boxes the user attached, routed to the heads: feed_tick() */
+    d->feed_n = 0;
+    d->feed_heads = 0;
+    if (sub && qdict_get_qlist(sub, "switches")) {
+        for (i = 0; i < NPLACE && desc_item(qdict_get_qlist(sub, "switches"), i, -2) > -2; i++) {
+            d->feed_switch[i] = desc_item(qdict_get_qlist(sub, "switches"), i, -1);
+            d->feed_n = i + 1;
+        }
+        for (i = 0; i < NPLACE; i++) {
+            int h = desc_item(qdict_get_qlist(sub, "heads"), i, -1);
+
+            if (h >= 0 && h < d->feed_n) {
+                d->feed_heads |= 1u << h;
+            }
+        }
+    }
     sub = qdict_get_qdict(o, "selector");      /* a filament selector on the tool head */
     d->sel.motor[0] = desc_pin(sub, "motor1");
     d->sel.motor[1] = desc_pin(sub, "motor2");
@@ -10689,6 +10790,7 @@ chip_made:
         timer_mod(s->motion_timer, now + MOTION_NS);
     }
     box_init(s);
+    feed_init(s);
     lcd_init(s);
 }
 
@@ -10830,6 +10932,26 @@ static void boards_set_control(Object *obj, const char *value, Error **errp)
         } else if (sscanf(words[i], "dock%d", &n) == 1 && n >= 0 && n < NPLACE) {
             /* dock1=jam: its latch neither takes hold nor lets go; =ok */
             w->dock_jam = !strcmp(v, "jam") ? w->dock_jam | 1 << n : w->dock_jam & ~(1 << n);
+        } else if (!strcmp(words[i], "feeds")) {
+            /* feeds=0,2 | none: the heads attached boxes feed now (attach.rs, as the user routes them) */
+            g_auto(GStrv) heads = g_strsplit(v, ",", -1);
+            uint32_t on = 0;
+            int k;
+
+            for (k = 0; heads[k] && strcmp(heads[k], "none"); k++) {
+                int h = atoi(heads[k]);
+
+                if (!g_ascii_isdigit(heads[k][0]) || h >= s->d->feed_n) {
+                    error_setg(errp, "control: feeds=HEAD,HEAD... (0 to %d) or none, not \"%s\"", s->d->feed_n - 1, v);
+                    return;
+                }
+                on |= 1u << h;
+            }
+            if (s->chip == 0 && !s->feed_timer && on) {
+                error_setg(errp, "control: feeds: this printer was started without attached boxes - the heads are fed from its next start");
+                return;
+            }
+            s->feed_on = on;
         } else if (!strcmp(words[i], "plate")) {
             w->plate_off = !strcmp(v, "off");   /* the build plate taken off the bed; =on */
         } else if (!strcmp(words[i], "mains")) {
