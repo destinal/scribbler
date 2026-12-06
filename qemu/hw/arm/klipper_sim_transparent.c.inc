@@ -30,6 +30,20 @@
  *   mainboard's builds have the commands too (460800 baud); Creality's Klipper does not use
  *   them, and the times here are the tool head's.
  *
+ * The K3's tool head (noz1_100_G30, the commands with a sequence number; read as data, not run:
+ * transparent_send at 0x08003904, the port's timer at 0x080033c4, the answer in the main loop at
+ * 0x08009440) does the same on the wire, and answers otherwise:
+ *   transparent_send oid seq write timeout_ms    the seq of the last answer made again: that answer
+ *       again, as it was (seq, status, bytes).  Else, one still under way: status 2, no bytes.  A
+ *       write of 0 or more than 60 bytes: status 3, no bytes (no shutdown).  Else the bytes go out
+ *       as above, and what comes back is taken as a frame: bytes before an 0xF7 are passed over
+ *       (each one starts the wait again); the frame's third byte L must be 3 to 57 - else status
+ *       4 (3 when L + 3 is more than 60) and no bytes - and the frame is L + 3 bytes; once they
+ *       are in, a CRC-8 (polynomial 0x07, from 0) of its bytes from the third to the last but one
+ *       must be its last byte: status 0 and the frame, else status 4 and no bytes.  No byte for
+ *       timeout_ms: status 1, no bytes.  The answer, whatever it is, is kept for a repeat.
+ *   (Status 5, an error on the line, cannot happen here.)
+ *
  * What is on the port is the board's (KsHw.behind: a frame given whole, the answer taken whole;
  * the times of the bytes on the wire are reckoned here, ten bits a byte).  A board without one,
  * or a KsHw without the member: nobody answers, every transparent_send ends in its timeout - on a
@@ -39,6 +53,7 @@
  */
 
 KS_RESPONSE(KR_TRANSPARENT, "transparent_response oid=%c read=%*s");
+KS_RESPONSE(KR_TRANSPARENT_SEQ, "transparent_response oid=%c seq=%u status=%c read=%*s");
 
 #define KS_TP_MAX       60
 #define KS_TP_BAUD      230400.0
@@ -48,6 +63,11 @@ typedef struct KsTransparent {
     uint8_t out[KS_TP_MAX], in[KS_TP_MAX];
     int nout, nin;
     uint32_t timeout_ms;
+    /* the form with a sequence number (the K3's): the one under way, its status; the last answer made */
+    bool seq_form, have_last;
+    uint32_t seq, last_seq;
+    uint8_t status, last_status, last[KS_TP_MAX];
+    int nlast;
 } KsTransparent;
 
 static void ks_tp_stop(KSim *k, KsObj *o);
@@ -71,7 +91,74 @@ static void ks_tp_answer(KSim *k, KsTimer *tm)
     KsTransparent *t = ks_tp(o);
 
     t->busy = false;
+    if (t->seq_form) {
+        /* (kept for a repeat of its seq) */
+        t->have_last = true;
+        t->last_seq = t->seq;
+        t->last_status = t->status;
+        t->nlast = t->nin;
+        memcpy(t->last, t->in, t->nin);
+        ks_send(k, KR_TRANSPARENT_SEQ, (const int64_t[]){ o->oid, t->seq, t->status, t->nin }, t->in, t->nin);
+        return;
+    }
     ks_send(k, KR_TRANSPARENT, (const int64_t[]){ o->oid, t->nin }, t->in, t->nin);
+}
+
+/* the K3's check of a frame: CRC-8, polynomial 0x07, from 0, over its bytes from the third to the last but one */
+static uint8_t ks_tp_crc8(const uint8_t *p, int n)
+{
+    uint8_t c = 0;
+    int i, b;
+
+    for (i = 0; i < n; i++) {
+        c ^= p[i];
+        for (b = 0; b < 8; b++) {
+            c = c & 0x80 ? (uint8_t)(c << 1) ^ 0x07 : (uint8_t)(c << 1);
+        }
+    }
+    return c;
+}
+
+/* ... the K3's form: what came is taken as its firmware takes it, byte by byte (the times: ten bits a byte) */
+static void ks_tp_sent_seq(KSim *k, KsTimer *tm, const uint8_t *in, int n)
+{
+    KsObj *o = tm->obj;
+    KsTransparent *t = ks_tp(o);
+    uint64_t turn = ks_us(k, 200), timeout = ks_us(k, (double)t->timeout_ms * 1000);
+    int i, start = 0, want = 0;
+
+    t->nin = 0;
+    while (start < n && in[start] != 0xf7) {
+        start++;                        /* (passed over; the wait starts again from each) */
+    }
+    for (i = start; i < n; i++) {
+        int got = i - start + 1;
+
+        if (got == 3) {
+            int l = in[i];
+
+            if (l < 3 || l > 57) {
+                t->status = l + 3 > KS_TP_MAX ? 3 : 4;
+                ks_timer_set(k, tm, k->now + turn + ks_tp_bytes(k, i + 1));
+                return;
+            }
+            want = l + 3;
+        }
+        if (want && got == want) {
+            bool good = ks_tp_crc8(in + start + 2, want - 3) == in[start + want - 1];
+
+            t->status = good ? 0 : 4;
+            if (good) {
+                t->nin = want;
+                memcpy(t->in, in + start, want);
+            }
+            ks_timer_set(k, tm, k->now + turn + ks_tp_bytes(k, i + 1));
+            return;
+        }
+    }
+    /* nothing, or less than a frame: the wait runs out after the last byte there was */
+    t->status = 1;
+    ks_timer_set(k, tm, k->now + (n > 0 ? turn + ks_tp_bytes(k, n) : 0) + timeout);
 }
 
 /* the last byte has gone out: what is on the port has the frame, and its answer comes byte by byte */
@@ -85,6 +172,10 @@ static void ks_tp_sent(KSim *k, KsTimer *tm)
 
     tm->fn = ks_tp_answer;
     t->nin = 0;
+    if (t->seq_form) {
+        ks_tp_sent_seq(k, tm, in, MIN(n, (int)sizeof(in)));
+        return;
+    }
     if (n >= 3) {
         /* the frame's length is its third byte and 3, kept in a byte: 253 to 255 make it 0 to 2 */
         int want = (uint8_t)(in[2] + 3);
@@ -124,6 +215,7 @@ static void ks_transparent_send(KSim *k, const int64_t *a, const uint8_t *data, 
     }
     t = ks_tp(o);
     t->busy = true;
+    t->seq_form = false;
     t->nout = dlen;
     memcpy(t->out, data, dlen);
     t->timeout_ms = a[2];
@@ -131,11 +223,41 @@ static void ks_transparent_send(KSim *k, const int64_t *a, const uint8_t *data, 
     ks_timer_set(k, &o->tm, k->now + ks_us(k, 200) + ks_tp_bytes(k, dlen));
 }
 
-static KsRsp *const ks_transparent_rsps[] = { KR_TRANSPARENT, NULL };
+/* the K3's form (above): an answer at once - a repeat, busy, a wrong length - or the bytes go out */
+static void ks_transparent_send_seq(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_TRANSPARENT);
+    KsTransparent *t;
+    uint32_t seq = a[1];
+
+    if (!o) {
+        return;
+    }
+    t = ks_tp(o);
+    if (t->have_last && t->last_seq == seq) {
+        ks_send(k, KR_TRANSPARENT_SEQ, (const int64_t[]){ o->oid, seq, t->last_status, t->nlast }, t->last, t->nlast);
+        return;
+    }
+    if (t->busy || dlen < 1 || dlen > KS_TP_MAX) {
+        ks_send(k, KR_TRANSPARENT_SEQ, (const int64_t[]){ o->oid, seq, t->busy ? 2 : 3, 0 }, NULL, 0);
+        return;
+    }
+    t->busy = true;
+    t->seq_form = true;
+    t->seq = seq;
+    t->nout = dlen;
+    memcpy(t->out, data, dlen);
+    t->timeout_ms = a[3];
+    o->tm.fn = ks_tp_sent;
+    ks_timer_set(k, &o->tm, k->now + ks_us(k, 200) + ks_tp_bytes(k, dlen));
+}
+
+static KsRsp *const ks_transparent_rsps[] = { KR_TRANSPARENT, KR_TRANSPARENT_SEQ, NULL };
 
 static const KsCmd ks_transparent_cmds[] = {
     { "config_transparent oid=%c", ks_config_transparent },
     { "transparent_send oid=%c write=%*s timeout_ms=%u", ks_transparent_send },
+    { "transparent_send oid=%c seq=%u write=%*s timeout_ms=%u", ks_transparent_send_seq },
     { NULL }
 };
 

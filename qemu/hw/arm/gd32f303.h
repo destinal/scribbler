@@ -205,6 +205,8 @@ struct GD32State {
     /* a chip without a program (gd32_sim()): where the bytes of its line go instead of to a firmware */
     void (*sim_rx)(void *board, const uint8_t *buf, int size);
     uint32_t sim_baud;                  /* its line's divider (gd32_sim_baud()), kept through a reset */
+    /* ... and where it hears that the board moved a pin and the level the chip sees there changed (gd32_set_pin(), gd32_set_idle()) */
+    void (*sim_pin_seen)(void *board, int pin, int level);
     /* an H737 on the FlashForge Creator 5's mainboard, not Creality's K3's (gd32h737_creator5()) */
     bool h7_creator5;
     char *h7_lines_path;            /* ... its reset and BOOT0 lines from the printer's board: the file they come through (NULL: none) */

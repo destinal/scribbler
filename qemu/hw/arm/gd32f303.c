@@ -377,24 +377,42 @@ static void exti_write(GD32State *s, unsigned reg, uint32_t val)
     exti_irqs(s);
 }
 
+/* a chip without a program whose model hears of its pins (gd32_sim()): the level the chip sees at `pin` (-1: nobody asks) */
+static int sim_pin_level(GD32State *s, int pin)
+{
+    return s->sim_pin_seen ? port_levels(&s->port[pin / 16]) >> (pin % 16) & 1 : -1;
+}
+
+/* ... it is told when that level is not `was` any more */
+static void sim_pin_look(GD32State *s, int pin, int was)
+{
+    if (was >= 0 && sim_pin_level(s, pin) != was) {
+        s->sim_pin_seen(s->board, pin, !was);
+    }
+}
+
 void gd32_set_pin(GD32State *s, int pin, int level)
 {
     GD32Port *p = &s->port[pin / 16];
     uint16_t bit = 1 << (pin % 16);
+    int was = sim_pin_level(s, pin);
 
     p->ext_drive = level < 0 ? p->ext_drive & ~bit : p->ext_drive | bit;
     p->ext_level = level > 0 ? p->ext_level | bit : p->ext_level & ~bit;
     exti_look(s);
+    sim_pin_look(s, pin, was);
 }
 
 void gd32_set_idle(GD32State *s, int pin, int level)
 {
     GD32Port *p = &s->port[pin / 16];
     uint16_t bit = 1 << (pin % 16);
+    int was = sim_pin_level(s, pin);
 
     p->pulled |= bit;
     p->idle = level ? p->idle | bit : p->idle & ~bit;
     exti_look(s);
+    sim_pin_look(s, pin, was);
 }
 
 /* the chip's own pull resistor on a pin: 1 up, 0 down, -1 none */

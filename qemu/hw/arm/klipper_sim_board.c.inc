@@ -564,6 +564,17 @@ static void sim_rx(void *board, const uint8_t *buf, int size)
     ksim_rx(c->k, buf, size, sim_clock(c, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
 }
 
+/* the board moved a pin of the chip and the level the chip sees there changed: the model hears of it, if it watches the pin */
+static void sim_pin_seen(void *board, int pin, int level)
+{
+    McuLink *l = board;
+    SimChip *c = l->board->sim;
+
+    if (c && c->k && !c->stage) {
+        ksim_pin_seen(c->k, pin, sim_clock(c, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+    }
+}
+
 /*
  * The dictionary in a Klipper firmware image: a zlib stream that unpacks to JSON with
  * "commands" in it.  Found by trying every place a zlib stream could begin.  The text
@@ -923,6 +934,7 @@ static void sim_chip_init(BoardState *s)
         exit(1);
     }
     c->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_run, c);
+    c->mcu->sim_pin_seen = sim_pin_seen;
     c->restart_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_restart_now, c);
     s->sim = c;
     /* the processor never starts */

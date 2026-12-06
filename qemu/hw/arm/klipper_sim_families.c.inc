@@ -24,6 +24,7 @@
 #include "klipper_sim_moveq.c.inc"      /* Creality, the i7's generation: the move queue's use, told to Klipper (get_move_queue_status) */
 #include "klipper_sim_limitpos.c.inc"   /* Creality, the i7's generation: a motor stepped by the chip until a pin changes (limit_pos_detect) */
 #include "klipper_sim_k3.c.inc"         /* Creality, the K3's mainboard (GD32H737, mclib): its motors' stall flags, IMU homing */
+#include "klipper_sim_k3noz.c.inc"      /* Creality, the K3's tool head (GD32F303): its LSM6DSOE, the recording of an IMU homing */
 
 static KsFamily *const ks_families[] = {
     &ks_family_klipper,                 /* klipper_sim.c.inc itself: what is timed to the clock */
@@ -43,6 +44,7 @@ static KsFamily *const ks_families[] = {
     &ks_family_moveq,
     &ks_family_limitpos,
     &ks_family_k3,                      /* (after the Creator 5's: its mclib_* commands and their oids are shared) */
+    &ks_family_k3noz,
 };
 #define KS_NFAMILIES    ((int)(sizeof(ks_families) / sizeof(ks_families[0])))
 

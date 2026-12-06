@@ -817,7 +817,9 @@ mod tests {
         let find = |id: &str| models.as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
         let k3 = find("k3");
         let hi = find("hi");
-        assert_eq!(expand("hardware", "emulated", &k3).unwrap(), json!({"feed_unit_emulation": "firmware"}));
+        // (the K3's controller chips are proven too: the dial sets them with its feed unit)
+        assert_eq!(expand("hardware", "emulated", &k3).unwrap(), json!({"feed_unit_emulation": "firmware", "chips": "emulated"}));
+        assert_eq!(expand("hardware", "simulated", &k3).unwrap(), json!({"feed_unit_emulation": "model", "chips": "simulated"}));
         assert_eq!(expand("hardware", "emulated", &hi).unwrap()["cfs_emulation"], "firmware");
         assert_eq!(expand("hardware", "simulated", &hi).unwrap()["cfs_emulation"], "model");
         assert_eq!(expand("hardware", "mixed", &hi).unwrap()["cfs_emulation"], Value::Null);

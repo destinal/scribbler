@@ -13855,3 +13855,24 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - **Approximations** (docs/fidelity.md, "The filament path from an attached box"): chosen lengths,
   rigid filament, no tip shape/stringing/failed tip, no cutter on the fed head, the U1's own feeder
   not on the path, a head's sensor following its box, the tail not kept over a restart.
+
+## The K3's tool head chip simulated; the K3 proven (2026-12-06, job k3noz)
+
+- qemu/hw/arm/klipper_sim_k3noz.c.inc (family "k3noz": config_lsm6dsoe, start_imu_home_gpio, ...), from the noz1
+  firmware's own handlers (read, never run): the LSM6DSOE reader (one word and the count a turn, buffers of five,
+  lsm6dsoe_data packed as the firmware packs it, the stale flush "data=00000000" at the end), lsm6dsoe_status, and
+  the IMU homing's recording: PA15 low (the mainboard's PB4) = START (hold, session, report type 1), high = END
+  (0x09 = 0, drained 12 words a main-loop turn into a ring of the last 256, report type 2, PA15 driven high);
+  stream count/block/sample, fifo stats, restore_imu_home_regs, hold. The sensor is the board's LSM6DSO model
+  through KsHw.spi. transparent_send with seq (klipper_sim_transparent.c.inc): repeat of the last seq, busy 2,
+  length 3, frame sync on 0xF7, length 3-57, CRC-8 (0x07) status 4, timeout status 1.
+- Engine: a pin watch - ks_pin_watch(), KsFamily .seen, ksim_pin_seen() (delivered as a timer at the edge's clock,
+  so it is safe while the engine runs); KsRspSlot.exact (two forms of one response name in one dictionary).
+  gd32f303.c/.h: sim_pin_seen, called from gd32_set_pin/gd32_set_idle when a model listens; set by
+  klipper_sim_board.c.inc. No model (named where simulated is chosen, simchips::K3_TOOLHEAD_GAPS): software UART,
+  z_align, thermocouple, spi_shutdown, debug_write - not sent by the K3's Klipper in our runs.
+- Host: the tool head refusal is gone (simchips::can_simulate, hw check); "k3" is in PROVEN.
+- SEEN (fast heating on, both chips simulated vs both emulated): ready, G28 xyz, G28 X / G28 Y alone, 9x9 mesh, a
+  print to "complete". IMU collision index X 230-231 (emulated 231-232), Y 222-223 (222-223), 256 samples, no
+  overflow or loss; 51 kinds of command to the tool head chip, none without a model; transparent_send 1518 status 0
+  and the one status 1 the emulated run also has.

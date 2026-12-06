@@ -106,6 +106,7 @@ typedef struct KsCmdSlot {
 
 typedef struct KsRspSlot {
     bool have;
+    bool exact;                         /* bound to a response of the dictionary with its very arguments */
     int id;
     uint8_t nargs;
     char type[KS_ARGS];
@@ -168,6 +169,7 @@ typedef struct KsFamily {
     void (*homing)(KSim *k, bool on);   /* an end switch starts or stops homing */
     void (*step)(KSim *k, KsObj *o);    /* a stepper has made a step (its pins moved, its position counted), at k->now */
     void (*triggered)(KSim *k, KsObj *es);  /* an end switch has triggered its trsync, which is about to stop its steppers */
+    void (*seen)(KSim *k, int pin);     /* the level of a pin it watches (ks_pin_watch()) changed, as the chip sees it, at k->now */
     void (*free)(KSim *k);              /* the chip is no more: what the family's state owns beyond itself is freed */
     int index;                          /* its place in the list (ks_register()) */
 } KsFamily;
@@ -379,6 +381,10 @@ struct KSim {
     char mcu[32];                       /* the dictionary's MCU */
     int pwm_max;                        /* ... and PWM_MAX */
     bool step_pulse;                    /* a step of a both-edge stepper goes to the board as a whole pulse (a family says so: its "pins" are the firmware's own) */
+    /* inputs a family watches for a change of level (ks_pin_watch(); the board tells, ksim_pin_seen()), those that changed */
+    uint64_t watch[4], seen[4];
+    KsTimer seen_tm;
+    bool running;                       /* in ksim_run() or ksim_rx(): what the board tells now waits for its timer */
     void *state[KS_FAMILIES_MAX];       /* each family's own state of this chip (KS_STATE()) */
 };
 
@@ -461,6 +467,15 @@ static void ks_pin_out(KSim *k, int pin, int level)
 {
     k->pin_level[pin & 0xff] = level > 0;
     k->hw.pin_out(k->hw.opaque, pin, level);
+}
+
+/* a family watches an input for a change of level (its hook .seen), as an interrupt on the pin's edges would; or no longer */
+static void ks_pin_watch(KSim *k, int pin, bool on)
+{
+    uint64_t bit = 1ull << (pin & 63);
+
+    k->watch[pin >> 6 & 3] = on ? k->watch[pin >> 6 & 3] | bit : k->watch[pin >> 6 & 3] & ~bit;
+    k->seen[pin >> 6 & 3] &= ~bit;
 }
 
 /* a pin's number by its name ("PB5"; "PA0" from 0 on, 16 of them, is PA0 to PA15); -1: no such pin */
@@ -1680,6 +1695,25 @@ static void ks_families_triggered(KSim *k, KsObj *es)
     }
 }
 
+/* the watched pins whose level changed: each family that has the hook is told of each, at the clock it was told at */
+static void ks_seen_event(KSim *k, KsTimer *tm)
+{
+    int f, w, b;
+
+    for (w = 0; w < 4; w++) {
+        while (k->seen[w] & k->watch[w]) {
+            b = __builtin_ctzll(k->seen[w] & k->watch[w]);
+            k->seen[w] &= ~(1ull << b);
+            for (f = 0; f < KS_NFAMILIES; f++) {
+                if (ks_families[f]->seen) {
+                    ks_families[f]->seen(k, w * 64 + b);
+                }
+            }
+        }
+        k->seen[w] = 0;
+    }
+}
+
 static void ks_families_homing(KSim *k, bool on)
 {
     int f;
@@ -2008,6 +2042,11 @@ static void ks_dict_leaf(void *ctx, int depth, char key[4][192], int index, cons
                     char names[KS_ARGS][KS_NAME], own[KS_ARGS][KS_NAME], type[KS_ARGS];
                     int nown = ks_format_args((*w)->format, own, type);
 
+                    /* (a firmware with two forms of one response, the stand-alone test's: each is bound to its own form) */
+                    if (r->have && r->exact && strcmp((*w)->format, key[1])) {
+                        continue;
+                    }
+                    r->exact = !strcmp((*w)->format, key[1]);
                     r->id = id;
                     r->nargs = ks_format_args(key[1], names, r->type);
                     r->have = true;
@@ -2153,6 +2192,9 @@ static void ks_clear(KSim *k)
     k->late_tm.at = 0;
     k->late_count = 0;
     k->late_said = 0;
+    k->seen_tm.at = 0;
+    memset(k->watch, 0, sizeof(k->watch));
+    memset(k->seen, 0, sizeof(k->seen));
     k->shutdown = k->configured = k->restarting = false;
     k->crc = 0;
     k->moves = 0;
@@ -2203,6 +2245,7 @@ static KSim *ksim_new_with(const KsHw *hw, const char *chip, const char *json, s
     }
     k->stats_tm.fn = ks_stats_event;
     k->late_tm.fn = ks_late_event;
+    k->seen_tm.fn = ks_seen_event;
     for (f = 0; f < KS_NFAMILIES; f++) {
         if (ks_families[f]->init) {
             ks_families[f]->init(k);
@@ -2291,6 +2334,9 @@ static void ksim_restart(KSim *k, uint64_t now)
 /* run what is due by the chip's clock `now` */
 static void ksim_run(KSim *k, uint64_t now)
 {
+    bool was = k->running;
+
+    k->running = true;
     while (k->nheap && k->heap[0]->t <= now && !k->restarting) {
         KsTimer *tm = k->heap[0];
 
@@ -2303,7 +2349,30 @@ static void ksim_run(KSim *k, uint64_t now)
     if (now > k->now) {
         k->now = now;
     }
+    k->running = was;
     ksim_wake(k);
+}
+
+/*
+ * The board moved one of the chip's pins, and the level the chip sees there changed, at the chip's clock `now`.  A pin
+ * a family watches (ks_pin_watch()) is looked at by its hook then - as a firmware's interrupt on the pin's edge would
+ * run at once - after all that was due before.  (While the engine is running - a pin it drove moved another - the look
+ * waits for its timer, at that same clock.)
+ */
+static void ksim_pin_seen(KSim *k, int pin, uint64_t now)
+{
+    uint64_t bit = 1ull << (pin & 63);
+
+    if (pin < 0 || pin > 255 || !(k->watch[pin >> 6] & bit)) {
+        return;
+    }
+    k->seen[pin >> 6] |= bit;
+    if (!k->seen_tm.at || k->seen_tm.t > MAX(now, k->now)) {
+        ks_timer_set(k, &k->seen_tm, MAX(now, k->now));
+    }
+    if (!k->running) {
+        ksim_run(k, now);
+    }
 }
 
 static void ks_message(KSim *k, const uint8_t *m, int len, int *i)
@@ -2424,7 +2493,10 @@ static void ks_release(KSim *k)
 /* bytes from the printer's computer, come at the chip's clock `now` */
 static void ksim_rx(KSim *k, const uint8_t *buf, int len, uint64_t now)
 {
+    bool was = k->running;
+
     ksim_run(k, now);
+    k->running = true;
     if (!k->held) {
         k->arrived = now;
     }
@@ -2434,6 +2506,10 @@ static void ksim_rx(KSim *k, const uint8_t *buf, int len, uint64_t now)
     memcpy(k->rx + k->rx_len, buf, len);
     k->rx_len += len;
     ks_pump(k);
+    k->running = was;
+    if (!k->running && k->seen_tm.at && k->seen_tm.t <= k->now) {
+        ksim_run(k, k->now);            /* a watched pin moved by what a command drove: looked at now */
+    }
     ksim_wake(k);
 }
 

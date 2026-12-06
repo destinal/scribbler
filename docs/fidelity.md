@@ -81,6 +81,20 @@ physical models as level 1.
   `query_current` and `send_current`, a `mclib_config_stallthrs_add` other than 0,
   `z_align`, `uart`, thermocouples, `spi_shutdown` and `debug_write`. None of these is sent
   in homing, a bed mesh or a print.
+- **The K3's tool head chip** (a GD32F303) is modelled from its firmware's own code: its
+  LSM6DSOE accelerometer and gyroscope are read through the board's model of the sensor,
+  transfer by transfer, and packed as the firmware packs them; the recording of an IMU
+  homing (the mainboard's wire low: the sensor's queue held; high: stopped and drained into
+  a ring of the last 256 measurements) and `transparent_send` with its sequence number,
+  statuses and frame check. Approximations: the firmware's SPI transfers take a fixed
+  time a byte (5.14 us read, 5.22 us written, from the emulated chip's own figures), and the
+  pin's interrupt writes to the sensor at the edge itself (the firmware 10 us later).
+  A word of one kind beyond five before the fifth of the other, which the firmware writes
+  past its buffer, is dropped; bytes past that buffer in the last `lsm6dsoe_data` of a
+  stream are 0. Neither happens with Klipper's settings. Not modelled, and named where
+  simulated is chosen: its software UART (`uart_send`, `config_uart_bus`, ...), `z_align`,
+  thermocouples, `spi_shutdown` and `debug_write`; the K3's Klipper sent none of them in
+  homing, a bed mesh or a print.
 - **Where:** the Hardware dial's "Simulated" switches the chips of proven models
   (`host/core/src/simchips.rs`, `PROVEN`). By hand: `scribbler set ID chips=simulated`, or
   `chip.NAME=simulated` for one chip; any mix runs. It takes effect from the next start.
@@ -148,9 +162,8 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Part | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
 | Main computer (every printer) | always | - | - |
-| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips) | default | proven | - |
+| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips), K3 (both chips) | default | proven | - |
 | Controller chips: Ender-3 V4, SPARKX i7 / i8 | default | the engine handles them; not yet proven | - |
-| Controller chips: K3 | default | the mainboard chip seen through a print with the tool head's emulated; the tool head chip not yet (so not the default) | - |
 | Controller chips: Sovol SV08, FlashForge Creator 5 | default | in progress | - |
 | Klipper CAN toolhead board (STM32F103) | default | in progress | - |
 | BTT Eddy (USB, RP2040) | default | planned | - |

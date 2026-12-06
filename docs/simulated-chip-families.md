@@ -26,10 +26,11 @@ trivial command without writing any C.
 | `klipper_sim_snapmaker.c.inc` | Snapmaker's additions (the U1's tool heads and its main chip): the nozzle coil and its level an end switch homes on, the power-loss watch (a head's on its supply's voltage, the main chip's on the mains signal), its forms of `config_endstop`, `config_stepper` and `queue_step`. |
 | `klipper_sim_zalign.c.inc` | Creality's Hi and K2 family: `z_align` (two Z motors levelled against their switches; the K2's form with `safeDist`), `z_align_up`, `ioRemap` (one pin copied to another), `query_gpio_status`, the K2's `query_finetuning` (stand-alone test only). Not modelled: `query_z_align2`. |
 | `klipper_sim_apax.c.inc` | Creality's `prtouch_apax`: the nozzle's pressure sensor and the extruder's speed streamed to Klipper. |
-| `klipper_sim_transparent.c.inc` | Creality's K2 family: `transparent_send`, frames passed to the extruder's closed-loop drive on the chip's second serial port (`KsHw.behind`). |
+| `klipper_sim_transparent.c.inc` | Creality's K2 family: `transparent_send`, frames passed to the extruder's closed-loop drive on the chip's second serial port (`KsHw.behind`). And the K3 tool head's form with a sequence number: a repeat of the last answer, statuses, the frame's CRC-8. |
 | `klipper_sim_moveq.c.inc` | Creality's firmware of the SPARKX i7's generation: `get_move_queue_status`, the move queue's use told to Klipper (which holds steps back by it), and `get_config`'s count as that firmware says it. The counts themselves are the engine's. |
 | `klipper_sim_limitpos.c.inc` | Creality's `limit_pos_detect` (the i7's cutter calibration): one motor stepped by the chip until a pin changes. |
 | `klipper_sim_k3.c.inc` | Creality's K3 mainboard (a GD32H737 that drives X, Y and Z itself with GigaDevice's motor library): the long `config_mclib`, each motor's stall flag read as its end switch, the IMU homing's wire to the tool head (`arm_imu_home_motion`), step counts and a pin's level for the cutter and the feed unit. Not modelled: the eddy scans of the nozzle offset calibration (`eddy_xy_*`), `query_current`. |
+| `klipper_sim_k3noz.c.inc` | Creality's K3 tool head (a GD32F303): its LSM6DSOE accelerometer and gyroscope read and packed as the firmware does (`lsm6dsoe_data`), and the IMU homing's recording - the wire from the mainboard watched by the pin hook (`.seen`), the sensor's queue held, drained into a ring of 256, read back by `query_lsm6dsoe_home_stream_*`. Not modelled: its software UART, `z_align`. |
 | `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |
 
 Two files are about how bytes travel, not about commands, and register nothing:
@@ -163,6 +164,7 @@ KSIM_REGISTER(thing, ks_thing_cmds, ks_thing_rsps, ks_thing_init,
 | `.homing` | when an end switch starts or stops homing |
 | `.step` | when a stepper has made a step (its pins moved, its position counted), at `k->now` |
 | `.triggered` | when an end switch has triggered its trsync, just before the trsync stops its steppers |
+| `.seen` | when an input the family watches (`ks_pin_watch(k, pin, true)`, as an interrupt on its edges) changed level as the chip sees it - the board moved it, or another chip on a wire - at `k->now` (the board must tell: `ksim_pin_seen()`; the GD32F303's does) |
 | `.free` | when the chip is no more (a newly flashed program's dictionary takes its place): free what the family's state owns beyond itself |
 
 A family's hooks are called for every simulated chip, so each must first decide whether the

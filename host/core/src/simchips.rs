@@ -49,9 +49,12 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// The U1: 2026-12-05, the stock snapshot's five chips (firmware 2.1.2.159; the main chip on its UART with its USB
 /// port the firmware's CAN bridge, the four heads on USB) - the start script's version check, G28 on the nozzle's coil,
 /// tool changes through all four heads, SHAPER_CALIBRATE on the first head's accelerometer (the same shapers as its
-/// emulated chips find) and a two-tool print with its 7 x 7 mesh.)
+/// emulated chips find) and a two-tool print with its 7 x 7 mesh.
+/// The K3: 2026-12-06, its two chips (mcu0_110_G41-mcu0_121_000, noz1_100_G30-noz1_110_000) - G28, X and Y homed
+/// alone against the frame by the motors' stall flags and the tool head's IMU recording (the knock found 0-2 samples
+/// from where its emulated chips find it), a 9 x 9 mesh and a print.)
 const PROVEN: &[&str] = &["k1c", "k1", "k1-max", "k1-se", "ender3-v3-ke", "cr10-se", "k1c-cfsc", "k1max-cfsc", "sovol-sv08",
-                          "flashforge-creator5-pro", "flashforge-creator5", "hi", "k2", "k2-pro", "snapmaker-u1"];
+                          "flashforge-creator5-pro", "flashforge-creator5", "hi", "k2", "k2-pro", "snapmaker-u1", "k3"];
 
 pub fn proven(model: &Value) -> bool {
     model["id"].as_str().is_some_and(|id| PROVEN.contains(&id))
@@ -99,9 +102,9 @@ pub fn k3_mainboard(chip: &Value) -> bool {
 }
 
 /// Whether the chip is the Creality K3's tool head chip: a GD32F303 with Creality's firmware for it
-/// ("noz1_..."; the K1 family's and the others' are "noz0_..."). Its own commands - the LSM6DSO
-/// accelerometer, the IMU homing's capture, `transparent_send` with a sequence number - have no
-/// model yet: `can_simulate` refuses it, so "All simulated" leaves it emulated.
+/// ("noz1_..."; the K1 family's and the others' are "noz0_..."). Its own commands - the LSM6DSOE
+/// accelerometer, the IMU homing's capture, `transparent_send` with a sequence number - are
+/// klipper_sim_k3noz.c.inc's and klipper_sim_transparent.c.inc's.
 pub fn k3_toolhead(chip: &Value) -> bool {
     chip["family"] == "gd32f303" && chip["firmware"].as_str().is_some_and(|f| f.starts_with("noz1_"))
 }
@@ -110,6 +113,9 @@ pub fn k3_toolhead(chip: &Value) -> bool {
 /// said where simulated is chosen (the window's chip list, `scribbler hw ID run`), not only as the
 /// chip's error when such a command comes. None: nothing beyond `LIMITS`.
 pub fn model_gaps(chip: &Value) -> Option<&'static str> {
+    if k3_toolhead(chip) {
+        return Some(K3_TOOLHEAD_GAPS);
+    }
     k3_mainboard(chip).then_some(K3_GAPS)
 }
 
@@ -119,6 +125,12 @@ pub const K3_GAPS: &str = "The K3's simulated mainboard chip has no model of the
 nor of query_current/send_current, mclib_config_stallthrs_add other than 0, z_align, uart, thermocouples, spi_shutdown and \
 debug_write. Its motors' stall flag (sensorless homing of X and Y) is reckoned from the true speed and current, not from the \
 firmware's own estimate: homing against the frame can be more reliable than on the printer.";
+
+/// The K3's tool head chip, simulated (docs/fidelity.md says the same).
+pub const K3_TOOLHEAD_GAPS: &str = "The K3's simulated tool head chip has no model of its software UART (config_uart, uart_send, \
+config_uart_bus, set_uart_bus, uart_hw_send), of z_align (config_z_align_add, query_z_align), thermocouples, spi_shutdown and \
+debug_write (the K3's Klipper did not send them in our recorded runs). Its accelerometer, the IMU homing's recording and transparent_send are \
+modelled from the firmware's own code.";
 
 /// Whether the chip (an entry of the description's "mcus") can be simulated; why not.
 pub fn can_simulate(chip: &Value) -> Result<(), String> {
@@ -133,10 +145,6 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
     // (as runner.rs tells a chip on USB: ttyACM<n>, udev's by-id name, or by the port it is in)
     let on_usb = serial.strip_prefix("/dev/ttyACM").is_some_and(|n| n.parse::<u32>().is_ok()) || serial.starts_with("/dev/serial/by-id/usb-")
         || (serial.starts_with("/dev/serial/by-path/") && serial.contains("-usb-"));
-    if k3_toolhead(chip) {
-        return Err(format!("chip \"{name}\" (the K3's tool head chip) has no simulated model yet: its accelerometer and IMU homing \
-                            (lsm6dsoe, imu_home gpio, transparent_send) are not modelled - it stays emulated"));
-    }
     if ON_USB.contains(&family) {
         if !on_usb {
             return Err(format!("chip \"{name}\" ({family}) is not on USB: only on its USB port can it be simulated yet"));
@@ -427,13 +435,14 @@ mod tests {
         let k3 = json!({"mcus": [{"name": "mcu", "family": "gd32h737", "serial": "/dev/ttyS2", "firmware": "mcu0_110_G41-mcu0_121_000.bin"},
                                  {"name": "nozzle", "family": "gd32f303", "serial": "/dev/ttyS1", "firmware": "noz1_100_G30-noz1_110_000.bin"}]});
         assert!(check_setting(&k3, &json!({}), "chip.mcu", &json!("simulated")).is_ok());
-        // (its tool head chip has none yet: the IMU homing would stop it at the first G28)
-        assert!(check_setting(&k3, &json!({}), "chip.nozzle", &json!("simulated")).unwrap_err().contains("K3's tool head chip"));
-        assert!(check_setting(&k3, &json!({}), "chips", &json!("simulated")).is_err());
+        // (and its tool head chip: klipper_sim_k3noz.c.inc)
+        assert!(check_setting(&k3, &json!({}), "chip.nozzle", &json!("simulated")).is_ok());
+        assert!(check_setting(&k3, &json!({}), "chips", &json!("simulated")).is_ok());
         assert!(k3_toolhead(&k3["mcus"][1]) && !k3_toolhead(&json!({"family": "gd32f303", "firmware": "noz0_120_G30.bin"})));
         assert!(k3_mainboard(&k3["mcus"][0]) && !k3_mainboard(&k3["mcus"][1]) && !k3_mainboard(&h737["mcus"][0]));
         assert!(model_gaps(&k3["mcus"][0]).is_some_and(|g| g.contains("eddy_xy") && g.contains("use emulated chips for XYZ offset calibration")));
-        assert!(model_gaps(&k3["mcus"][1]).is_none());
+        assert!(model_gaps(&k3["mcus"][1]).is_some_and(|g| g.contains("uart_send") && g.contains("z_align")));
+        assert!(model_gaps(&json!({"family": "gd32f303", "firmware": "noz0_120_G30.bin"})).is_none());
         assert!(can_simulate(&json!({"name": "x", "family": "stm32f103", "serial": "/dev/ttyS3", "firmware": "a.bin"})).unwrap_err().contains("not on USB"));
         let usb = json!({"mcus": [{"name": "mcu", "family": "gd32f303", "serial": "/dev/ttyACM0", "firmware": "a.bin"}]});
         assert!(can_simulate(&usb["mcus"][0]).unwrap_err().contains("serial ports"));
@@ -490,6 +499,6 @@ mod tests {
     fn the_note_names_each_chip() {
         let n = note(&k1(), &json!({"chip.nozzle": "simulated"}));
         assert!(n.contains("mcu emulated, nozzle simulated, bed emulated") && n.contains("chip.NAME=simulated|emulated"));
-        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && proven(&json!({"id": "hi"})) && proven(&json!({"id": "k2"})) && proven(&json!({"id": "k2-pro"})) && proven(&json!({"id": "snapmaker-u1"})) && !proven(&json!({"id": "k3"})));
+        assert!(proven(&json!({"id": "k1c"})) && proven(&json!({"id": "cr10-se"})) && proven(&json!({"id": "hi"})) && proven(&json!({"id": "k2"})) && proven(&json!({"id": "k2-pro"})) && proven(&json!({"id": "snapmaker-u1"})) && proven(&json!({"id": "k3"})));
     }
 }
