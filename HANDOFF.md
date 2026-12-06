@@ -14009,3 +14009,18 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
       toolhead", 20 s), and TOOL_UNLOAD put it back in its slot ("Lane lane2 unload done", 30 s).
   - Speed-ups: fast heating on; SimpleAF's heat soak off; no mesh.
 - **Not done:** the window's part (CLI first); a firmware box with a buffer; noise or bounce.
+
+## A MIPS change of process keeps the kernel's own translations (2026-12-06, job mipsspeed, fix A2)
+
+- accel/tcg/cputlb.c tlb_flush_by_mmuidx_keep_window(), called by target/mips/tcg/system/tlb_helper.c at every ASID change
+  and every guest TLB flush (patch sections; build.sh step, marker tb_jmp_cache_note_keep): the kernel's MMU index keeps
+  its kseg0/kseg1 entries and the jump cache its blocks there (fixed translation, no TLB, no ASID; not with segment
+  control or on MIPS64). What lies outside is listed when it is filled (TLB pages in tlb_set_page_full(), jump-cache
+  places in tb_jmp_cache_note_keep(), up to 256 each) and only that is cleared; an overflow falls back on a walk (4096
+  entries at most) or emptying the index. A tagged jump cache entry (ARM) present: emptied whole. Pages dropped from the
+  guest TLB one by one are flushed from MIPS's 4 MMU indexes, not 22. SCRIBBLER_MIPS_TLB_KEEP=0: the old flushes.
+- K1C, factor 1.00, quiet host: two processes passing a byte 20.9 -> 44.9 k round trips per guest CPU second (the same
+  idea walking the tables instead of the lists: 31.2 k), with floating point 18.1 -> 32.3 k, spread loads 0.73 -> 1.05 M.
+- Tests (work folder ~/scribbler-work/src/mipsspeed-work, sc/): swlr, asid (6 processes, one address), selfmod, stress,
+  remap (code pages swapped under a fixed address; fork), 200 kernel module reloads (kseg2), fptest; broken variants
+  (TLB fills or jump-cache fills not listed) caught: no boot / segfaults.

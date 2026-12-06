@@ -102,6 +102,10 @@ to_patch tb_jmp_tag_map include/hw/core/cpu.h \
     accel/tcg/translate-all.c include/accel/tcg/tb-cpu-state.h include/exec/cputlb.h include/hw/core/cpu.h \
     target/arm/cpu.h target/arm/helper.c target/arm/internals.h target/arm/ptw.c target/arm/tcg/hflags.c \
     target/arm/tcg/tlb-insns.c target/arm/tcg/translate.c
+# ... before a MIPS change of process kept the kernel's own translations (tb_jmp_cache_note_keep)
+to_patch tb_jmp_cache_note_keep accel/tcg/tb-jmp-cache.h \
+    accel/tcg/cpu-exec.c accel/tcg/cputlb.c accel/tcg/tb-jmp-cache.h include/exec/cputlb.h include/hw/core/cpu.h \
+    target/mips/tcg/system/cp0_helper.c target/mips/tcg/system/tlb_helper.c target/mips/tcg/tcg-internal.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
