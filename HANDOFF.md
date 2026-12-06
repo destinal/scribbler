@@ -13762,3 +13762,15 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - Seen on a Hi at 4 KiB pages, back to back: memory spread over 32 MiB about 8 -> 16-29 M/s, memcpy 1.4-2.1 ->
   3.3-3.6 GB/s; selfmod and the stress guest clean; full printer run complete (figures in the commit, NOTES.md).
 - MIPS and the other targets share the code: their TLBs grow the same way when they fill (not measured yet).
+
+## FPEXC.EN is checked when a floating-point instruction runs (2026-12-06, job cpuspeed, fix D)
+
+- target/arm/tcg/hflags.c, translate-vfp.c (vfp_access_check_a), vfp_helper.c (helper vfp_off), translate.c/.h,
+  helper-defs.h, internals.h (arm_vfpen_at_run); patch sections; build.sh step, marker arm_vfpen_at_run. On a
+  32-bit-only ARM processor (the T113's Cortex-A7) the VFPEN block flag is always set and FPEXC.EN is tested in the
+  translated code, once per block, raising the same undefined-instruction exception QEMU raised at translation.
+  Linux's lazy FPU switching made every float-using program's code exist twice and churn the jump cache.
+  Processors with AArch64 and M-profile: unchanged. SCRIBBLER_VFPEN_AT_RUN=0: as QEMU has it.
+- Gate: the stress guest's floating-point parts (processes switched often, signals) catch a run-time check that
+  is left out (7 failures on the virt machine); with D 0 failures, selfmod 0 stale. Speed: two float-using
+  processes passing a token +23 % on the Hi; idle host CPU unchanged within noise (figures in the commit).

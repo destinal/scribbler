@@ -92,6 +92,10 @@ to_patch tlb_grow_locked accel/tcg/cputlb.c \
 # ... before the MIPS SWL/SWR stores were done with one look-up (swlr_store_fast)
 to_patch swlr_store_fast target/mips/tcg/ldst_helper.c \
     target/mips/tcg/ldst_helper.c
+# ... before FPEXC.EN was checked when a floating-point instruction runs (arm_vfpen_at_run)
+to_patch arm_vfpen_at_run target/arm/tcg/hflags.c \
+    target/arm/internals.h target/arm/tcg/helper-defs.h target/arm/tcg/hflags.c target/arm/tcg/translate-vfp.c \
+    target/arm/tcg/translate.c target/arm/tcg/translate.h target/arm/tcg/vfp_helper.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

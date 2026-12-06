@@ -4305,6 +4305,25 @@ index 4ed91ac..46a17c9 100644
          }
      }
      mask &= ~CACHED_CPSR_BITS;
+diff --git a/target/arm/internals.h b/target/arm/internals.h
+index 4026f67..6dc2126 100644
+--- a/target/arm/internals.h
++++ b/target/arm/internals.h
+@@ -1839,6 +1839,14 @@ bool el_is_in_host(CPUARMState *env, int el);
+ 
+ void aa32_max_features(ARMCPU *cpu);
+ int exception_target_el(CPUARMState *env);
++/* scribbler: FPEXC.EN is checked when a floating-point instruction runs (tcg/hflags.c) */
++extern int arm_vfpen_at_run_on;
++bool arm_vfpen_at_run_init(void);
++static inline bool arm_vfpen_at_run(CPUARMState *env)
++{
++    return !arm_feature(env, ARM_FEATURE_AARCH64) &&
++           (likely(arm_vfpen_at_run_on >= 0) ? arm_vfpen_at_run_on : arm_vfpen_at_run_init());
++}
+ bool arm_singlestep_active(CPUARMState *env);
+ bool arm_generate_debug_exceptions(CPUARMState *env);
+ 
 diff --git a/target/arm/ptw.c b/target/arm/ptw.c
 index ce256fc..9f23649 100644
 --- a/target/arm/ptw.c
@@ -4408,10 +4427,10 @@ index ce256fc..9f23649 100644
          case 0: /* Page translation fault.  */
              fi->type = ARMFault_Translation;
 diff --git a/target/arm/tcg/helper-defs.h b/target/arm/tcg/helper-defs.h
-index 0077aeb..5b6690f 100644
+index 0077aeb..6d64083 100644
 --- a/target/arm/tcg/helper-defs.h
 +++ b/target/arm/tcg/helper-defs.h
-@@ -106,6 +106,7 @@ DEF_HELPER_FLAGS_1(rebuild_hflags_m32_newel, TCG_CALL_NO_RWG, void, env)
+@@ -106,11 +106,13 @@ DEF_HELPER_FLAGS_1(rebuild_hflags_m32_newel, TCG_CALL_NO_RWG, void, env)
  DEF_HELPER_FLAGS_2(rebuild_hflags_m32, TCG_CALL_NO_RWG, void, env, int)
  DEF_HELPER_FLAGS_1(rebuild_hflags_a32_newel, TCG_CALL_NO_RWG, void, env)
  DEF_HELPER_FLAGS_2(rebuild_hflags_a32, TCG_CALL_NO_RWG, void, env, int)
@@ -4419,11 +4438,17 @@ index 0077aeb..5b6690f 100644
  DEF_HELPER_FLAGS_2(rebuild_hflags_a64, TCG_CALL_NO_RWG, void, env, int)
  
  DEF_HELPER_FLAGS_5(probe_access, TCG_CALL_NO_WG, void, env, vaddr, i32, i32, i32)
+ 
+ DEF_HELPER_1(vfp_get_fpscr, i32, env)
++DEF_HELPER_FLAGS_1(vfp_off, TCG_CALL_NO_WG, noreturn, env)
+ DEF_HELPER_2(vfp_set_fpscr, void, env, i32)
+ 
+ DEF_HELPER_3(vfp_addh, f16, f16, f16, fpst)
 diff --git a/target/arm/tcg/hflags.c b/target/arm/tcg/hflags.c
-index 0716ca9..6b06358 100644
+index 0716ca9..278f4b7 100644
 --- a/target/arm/tcg/hflags.c
 +++ b/target/arm/tcg/hflags.c
-@@ -615,6 +615,27 @@ void HELPER(rebuild_hflags_a32_newel)(CPUARMState *env)
+@@ -615,6 +615,56 @@ void HELPER(rebuild_hflags_a32_newel)(CPUARMState *env)
      env->hflags = rebuild_hflags_a32(env, fp_el, mmu_idx);
  }
  
@@ -4448,9 +4473,51 @@ index 0716ca9..6b06358 100644
 +    }
 +}
 +
++/*
++ * scribbler: is FPEXC.EN looked at when a floating-point instruction runs, and not when it is
++ * translated?  Linux leaves the FPU off after every change of process and switches it on at
++ * the first floating-point instruction that traps (lazy FPU switching).  With EN part of a
++ * block's identity every piece of code of a program that uses floating point existed twice,
++ * and after each change of process the program ran the "off" copies up to its first
++ * floating-point instruction and the "on" copies from there: the jump cache's entries for
++ * its hot code were replaced twice over at every time slice (a third of the slow look-ups on
++ * an idle Creality Hi, whose Klipper and Moonraker are Python).
++ *
++ * What holds: on a processor without AArch64 (where FPEXC.EN is the whole of this flag; with
++ * a 64-bit EL1 it is not, and nothing changes there) the block flag VFPEN is always set,
++ * so a block no longer says whether EN was set when it was made; every instruction that
++ * QEMU refused at translation for EN clear (vfp_access_check_a(), the one place) tests EN
++ * in the processor's state when it runs and raises the same exception from the same
++ * place.  The other conditions of that function (CPACR, HCPTR, NSACR through FPEXC_EL) stay
++ * in the block's flags.  SCRIBBLER_VFPEN_AT_RUN=0 in the environment: as QEMU has it (a
++ * debug aid).
++ */
++int arm_vfpen_at_run_on = -1;
++
++bool arm_vfpen_at_run_init(void)
++{
++    const char *v = scribbler_getenv("VFPEN_AT_RUN");
++
++    arm_vfpen_at_run_on = !(v && v[0] == '0');
++    return arm_vfpen_at_run_on;
++}
++
  void HELPER(rebuild_hflags_a32)(CPUARMState *env, int el)
  {
      int fp_el = fp_exception_el(env, el);
+@@ -724,7 +774,11 @@ TCGTBCPUState arm_get_tb_cpu_state(CPUState *cs)
+             /* Note that VECLEN+VECSTRIDE are RES0 for M-profile. */
+             DP_TBFLAG_A32(flags, VECLEN, env->vfp.vec_len);
+             DP_TBFLAG_A32(flags, VECSTRIDE, env->vfp.vec_stride);
+-            if (env->vfp.xregs[ARM_VFP_FPEXC] & (1 << 30)) {
++            /*
++             * scribbler: with the check at run time (arm_vfpen_at_run(), translate-vfp.c) a block is
++             * the same whether FPEXC.EN is set or not
++             */
++            if ((env->vfp.xregs[ARM_VFP_FPEXC] & (1 << 30)) || arm_vfpen_at_run(env)) {
+                 DP_TBFLAG_A32(flags, VFPEN, 1);
+             }
+         }
 diff --git a/target/arm/tcg/m_helper.c b/target/arm/tcg/m_helper.c
 index 33c9e7c..0612a21 100644
 --- a/target/arm/tcg/m_helper.c
@@ -4549,8 +4616,38 @@ index 56d7983..2a435e4 100644
  }
  
  #ifndef CONFIG_USER_ONLY
+diff --git a/target/arm/tcg/translate-vfp.c b/target/arm/tcg/translate-vfp.c
+index 6e944a0..af540c3 100644
+--- a/target/arm/tcg/translate-vfp.c
++++ b/target/arm/tcg/translate-vfp.c
+@@ -252,6 +252,25 @@ static bool vfp_access_check_a(DisasContext *s, bool ignore_vfp_enabled,
+         unallocated_encoding(s);
+         return false;
+     }
++    if (s->vfp_en_at_run && !ignore_vfp_enabled && !s->vfp_en_checked) {
++        /*
++         * scribbler: FPEXC.EN as it is now (arm_vfpen_at_run()); off: the same undefined-instruction
++         * exception as above, raised by a helper that puts the processor's state right for
++         * this instruction.  Once in a block, unless this instruction is one that may be
++         * skipped: FPEXC cannot change within a block (a write to it ends the block, as
++         * does everything that changes the processor's mode).
++         */
++        TCGLabel *on = gen_new_label();
++        TCGv_i32 fpexc = tcg_temp_new_i32();
++
++        tcg_gen_ld_i32(fpexc, tcg_env, offsetof(CPUARMState, vfp.xregs[ARM_VFP_FPEXC]));
++        tcg_gen_brcondi_i32(TCG_COND_TSTNE, fpexc, 1 << 30, on);
++        gen_helper_vfp_off(tcg_env);
++        gen_set_label(on);
++        if (!s->condjmp) {
++            s->vfp_en_checked = true;
++        }
++    }
+     return true;
+ }
+ 
 diff --git a/target/arm/tcg/translate.c b/target/arm/tcg/translate.c
-index 86c3c30..7dee8ff 100644
+index 86c3c30..229bb5a 100644
 --- a/target/arm/tcg/translate.c
 +++ b/target/arm/tcg/translate.c
 @@ -20,6 +20,8 @@
@@ -4805,7 +4902,15 @@ index 86c3c30..7dee8ff 100644
      tmp = tcg_constant_i32(a->im);
      /* FAULTMASK */
      if (a->F) {
-@@ -6884,10 +7085,25 @@ static void arm_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
+@@ -6435,6 +6636,7 @@ static void arm_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
+         dc->hstr_active = EX_TBFLAG_A32(tb_flags, HSTR_ACTIVE);
+         dc->ns = EX_TBFLAG_A32(tb_flags, NS);
+         dc->vfp_enabled = EX_TBFLAG_A32(tb_flags, VFPEN);
++        dc->vfp_en_at_run = arm_vfpen_at_run(env);
+         dc->vec_len = EX_TBFLAG_A32(tb_flags, VECLEN);
+         dc->vec_stride = EX_TBFLAG_A32(tb_flags, VECSTRIDE);
+         dc->sme_trap_nonstreaming =
+@@ -6884,10 +7086,25 @@ static void arm_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
              break;
          case DISAS_UPDATE_NOCHAIN:
              gen_update_pc(dc, curr_insn_len(dc));
@@ -4834,10 +4939,20 @@ index 86c3c30..7dee8ff 100644
              gen_update_pc(dc, curr_insn_len(dc));
              /* fall through */
 diff --git a/target/arm/tcg/translate.h b/target/arm/tcg/translate.h
-index a3d0315..7f7efe0 100644
+index a3d0315..3cbe110 100644
 --- a/target/arm/tcg/translate.h
 +++ b/target/arm/tcg/translate.h
-@@ -367,6 +367,12 @@ static inline int curr_insn_len(DisasContext *s)
+@@ -93,6 +93,9 @@ typedef struct DisasContext {
+     int max_svl;     /* maximum implemented streaming vector length */
+     int max_any_vl;  /* maximum implemented vector length */
+     bool vfp_enabled; /* FP enabled via FPSCR.EN */
++    /* scribbler: ... or not known here: looked at when the instruction runs (arm_vfpen_at_run()) */
++    bool vfp_en_at_run;
++    bool vfp_en_checked;    /* an instruction of this block that is always run has looked */
+     int vec_len;
+     int vec_stride;
+     bool v7m_handler_mode;
+@@ -367,6 +370,12 @@ static inline int curr_insn_len(DisasContext *s)
  #define DISAS_EXIT      DISAS_TARGET_9
  /* CPU state was modified dynamically; no need to exit, but do not chain. */
  #define DISAS_UPDATE_NOCHAIN  DISAS_TARGET_10
@@ -4850,6 +4965,20 @@ index a3d0315..7f7efe0 100644
  
  void a64_translate_init(void);
  void gen_a64_update_pc(DisasContext *s, int64_t diff);
+diff --git a/target/arm/tcg/vfp_helper.c b/target/arm/tcg/vfp_helper.c
+index 8d3f6e3..75f4412 100644
+--- a/target/arm/tcg/vfp_helper.c
++++ b/target/arm/tcg/vfp_helper.c
+@@ -1373,3 +1373,9 @@ void HELPER(vfp_set_fpscr)(CPUARMState *env, uint32_t val)
+ {
+     vfp_set_fpscr(env, val);
+ }
++
++/* scribbler: a floating-point instruction run with FPEXC.EN clear (arm_vfpen_at_run()): undefined */
++void HELPER(vfp_off)(CPUARMState *env)
++{
++    raise_exception_ra(env, EXCP_UDEF, syn_uncategorized(), exception_target_el(env), GETPC());
++}
 diff --git a/target/mips/cpu-defs.c.inc b/target/mips/cpu-defs.c.inc
 index cc19162..e58e5cf 100644
 --- a/target/mips/cpu-defs.c.inc
