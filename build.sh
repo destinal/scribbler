@@ -73,6 +73,9 @@ to_patch serial_mm_set_rx_fifo hw/char/serial-mm.c \
 # ... before a Cortex-M that locks up stopped until its reset instead of ending the emulator (scribbler_lockup_stops)
 to_patch scribbler_lockup_stops hw/intc/armv7m_nvic.c \
     hw/intc/armv7m_nvic.c include/hw/intc/armv7m_nvic.h
+# ... before a block's exit to another page was ever linked (helper_lookup_tb_ptr_link)
+to_patch lookup_tb_ptr_link accel/tcg/tcg-runtime.h \
+    accel/tcg/cpu-exec.c accel/tcg/tcg-runtime.h target/arm/tcg/translate.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

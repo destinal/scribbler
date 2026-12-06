@@ -1,5 +1,5 @@
 diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
-index b2f4c80..910794c 100644
+index b2f4c80..2aecfe8 100644
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
 @@ -37,6 +37,7 @@
@@ -132,6 +132,51 @@ index b2f4c80..910794c 100644
  }
  
  /* Return the current PC from CPU, which may be cached in TB. */
+@@ -655,6 +702,44 @@ static inline void tb_add_jump(TranslationBlock *tb, int n,
+     qemu_spin_unlock(&tb_next->jmp_lock);
+ }
+ 
++/*
++ * scribbler: helper_lookup_tb_ptr() for an exit of a block that jumps straight to a fixed address
++ * on another page and is not linked yet.  Such an exit never goes back to the loop below,
++ * where links are made (the translator looks the next block up from the translated code:
++ * target/arm/tcg/translate.c, gen_goto_tb()), so it was never linked at all and came through
++ * the look-up helper every time - every call of a function on another page.  Here the link
++ * is made, on the terms the loop below makes one; whether it may be TAKEN is the calling
++ * code's matter each time (the jump cache must hold this very block for the address).
++ */
++const void *HELPER(lookup_tb_ptr_link)(CPUArchState *env, void *from, uint32_t n)
++{
++    CPUState *cpu = env_cpu(env);
++    TranslationBlock *tb;
++    TCGTBCPUState s;
++
++    cpu->neg.can_do_io = true;
++    s = cpu->cc->tcg_ops->get_tb_cpu_state(cpu);
++    s.cflags = curr_cflags(cpu);
++    if (check_for_breakpoints(cpu, s.pc, &s.cflags)) {
++        cpu_loop_exit(cpu);
++    }
++    tb = tb_lookup(cpu, s);
++    if (tb == NULL) {
++        return tcg_code_gen_epilogue;
++    }
++    if (qemu_loglevel_mask(CPU_LOG_TB_CPU | CPU_LOG_EXEC)) {
++        log_cpu_exec(s.pc, cpu, tb);
++    }
++#ifndef CONFIG_USER_ONLY
++    if (tb_page_addr1(tb) == -1)
++#endif
++    {
++        tb_add_jump(from, n, tb);
++        qemu_thread_jit_execute();
++    }
++    return tb->tc.ptr;
++}
++
+ static inline bool cpu_handle_halt(CPUState *cpu)
+ {
+ #ifndef CONFIG_USER_ONLY
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
 index dc83f3b..5c9dd98 100644
 --- a/accel/tcg/cputlb.c
@@ -665,6 +710,19 @@ index cdaa3e1..0382c75 100644
               */
              qemu_notify_event();
          }
+diff --git a/accel/tcg/tcg-runtime.h b/accel/tcg/tcg-runtime.h
+index 0b83217..b9f08bf 100644
+--- a/accel/tcg/tcg-runtime.h
++++ b/accel/tcg/tcg-runtime.h
+@@ -21,6 +21,8 @@ DEF_HELPER_FLAGS_1(ctpop_i32, TCG_CALL_NO_RWG_SE, i32, i32)
+ DEF_HELPER_FLAGS_1(ctpop_i64, TCG_CALL_NO_RWG_SE, i64, i64)
+ 
+ DEF_HELPER_FLAGS_1(lookup_tb_ptr, TCG_CALL_NO_WG_SE, cptr, env)
++/* scribbler: the same, and the block found is linked to exit N of the block FROM (cpu-exec.c) */
++DEF_HELPER_FLAGS_3(lookup_tb_ptr_link, TCG_CALL_NO_WG_SE, cptr, env, ptr, i32)
+ 
+ DEF_HELPER_FLAGS_1(exit_atomic, TCG_CALL_NO_WG, noreturn, env)
+ 
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
 index 328d96a..fdd9319 100644
 --- a/accel/tcg/translate-all.c
@@ -4297,7 +4355,7 @@ index 56d7983..2a435e4 100644
  
  #ifndef CONFIG_USER_ONLY
 diff --git a/target/arm/tcg/translate.c b/target/arm/tcg/translate.c
-index 86c3c30..6863b99 100644
+index 86c3c30..7dee8ff 100644
 --- a/target/arm/tcg/translate.c
 +++ b/target/arm/tcg/translate.c
 @@ -20,6 +20,8 @@
@@ -4323,7 +4381,7 @@ index 86c3c30..6863b99 100644
      }
      set_disas_label(s, excret_label);
      /* Yes: this is an exception return.
-@@ -1312,6 +1319,109 @@ static void gen_goto_ptr(void)
+@@ -1312,6 +1319,113 @@ static void gen_goto_ptr(void)
      tcg_gen_lookup_and_goto_ptr();
  }
  
@@ -4363,15 +4421,19 @@ index 86c3c30..6863b99 100644
 + * flags can change inside a block that ends this way: what changes them ends the block
 + * by another road (DISAS_UPDATE_*, DISAS_EXIT).  SCRIBBLER_TB_VERIFY=1 checks every such
 + * prediction against the real thing; SCRIBBLER_TB_INLINE=0 switches this and the links to
-+ * other pages off.  Any doubt - nothing in the cache, another block, breakpoints set,
++ * other pages off; SCRIBBLER_TB_LINK_FAR=0 leaves exits to other pages unlinked, as they
++ * were by mistake (a debugging aid: see gen_goto_tb()).  Any doubt - nothing in the cache, another block, breakpoints set,
 + * logging of executed blocks - goes to the helper as before.
 + */
-+static int scribbler_tb_inline = -1, scribbler_tb_verify;
++static int scribbler_tb_inline = -1, scribbler_tb_verify, scribbler_tb_link_far;
 +
 +static bool tb_inline_on(DisasContext *s)
 +{
 +    if (scribbler_tb_inline < 0) {
 +        const char *v = scribbler_getenv("TB_INLINE");
++        const char *far = scribbler_getenv("TB_LINK_FAR");
++
++        scribbler_tb_link_far = !(far && far[0] == '0');
 +        scribbler_tb_verify = scribbler_getenv("TB_VERIFY") != NULL;
 +        scribbler_tb_inline = !(v && v[0] == '0');
 +    }
@@ -4433,7 +4495,7 @@ index 86c3c30..6863b99 100644
  /* This will end the TB but doesn't guarantee we'll return to
   * cpu_loop_exec. Any live exit_requests will be processed as we
   * enter the next TB.
-@@ -1335,6 +1445,40 @@ static void gen_goto_tb(DisasContext *s, unsigned tb_slot_idx, int64_t diff)
+@@ -1335,6 +1449,52 @@ static void gen_goto_tb(DisasContext *s, unsigned tb_slot_idx, int64_t diff)
              gen_update_pc(s, diff);
          }
          tcg_gen_exit_tb(s->base.tb, tb_slot_idx);
@@ -4449,16 +4511,17 @@ index 86c3c30..6863b99 100644
 +         * on another page went through the lookup helper - with the returns, tens of
 +         * millions of times a second in ordinary programs.
 +         */
-+        TCGLabel *slow = gen_new_label();
-+        TCGv_ptr e;
++        TCGLabel *slow = gen_new_label(), *unlinked = gen_new_label();
++        TCGv_ptr e, to = tcg_temp_new_ptr();
 +        TCGv_i64 have = tcg_temp_new_i64(), want = tcg_temp_new_i64();
 +        TCGv_i64 at = tcg_temp_new_i64(), pc = tcg_temp_new_i64();
 +
 +        gen_update_pc(s, diff);
++        tcg_gen_ld_i64(want, tcg_constant_ptr(&s->base.tb->jmp_dest[tb_slot_idx]), 0);
++        tcg_gen_brcondi_i64(TCG_COND_EQ, want, 0, scribbler_tb_link_far ? unlinked : slow);
 +        e = gen_jmp_cache_entry();
 +        tcg_gen_ld_i64(have, e, offsetof(CPUJumpCache, array[0].tb));
 +        tcg_gen_ld_i64(at, e, offsetof(CPUJumpCache, array[0].pc));
-+        tcg_gen_ld_i64(want, tcg_constant_ptr(&s->base.tb->jmp_dest[tb_slot_idx]), 0);
 +        tcg_gen_extu_i32_i64(pc, cpu_R[15]);
 +        tcg_gen_xor_i64(want, want, have);
 +        tcg_gen_xor_i64(at, at, pc);
@@ -4468,13 +4531,24 @@ index 86c3c30..6863b99 100644
 +        tcg_gen_brcondi_i64(TCG_COND_NE, want, 0, slow);
 +        tcg_gen_goto_tb(tb_slot_idx);
 +        tcg_gen_exit_tb(s->base.tb, tb_slot_idx);
++        /*
++         * Not linked yet.  A link is made by the main loop when a block comes back to
++         * it through such an exit, and this one never did: nothing in the cache, or
++         * another block, went to the look-up helper, which jumps on.  So no exit to
++         * another page was ever linked, and each came through the helper every time.
++         * The look-up that also links (helper_lookup_tb_ptr_link(), accel/tcg/cpu-exec.c).
++         */
++        gen_set_label(unlinked);
++        gen_helper_lookup_tb_ptr_link(to, tcg_env, tcg_constant_ptr(s->base.tb),
++                                      tcg_constant_i32(tb_slot_idx));
++        tcg_gen_goto_ptr(to);
 +        gen_set_label(slow);
 +        gen_goto_ptr();
 +#endif
      } else {
          gen_update_pc(s, diff);
          gen_goto_ptr();
-@@ -3489,6 +3633,31 @@ static bool trans_MRS_v7m(DisasContext *s, arg_MRS_v7m *a)
+@@ -3489,6 +3649,31 @@ static bool trans_MRS_v7m(DisasContext *s, arg_MRS_v7m *a)
      return true;
  }
  
@@ -4506,7 +4580,7 @@ index 86c3c30..6863b99 100644
  static bool trans_MSR_v7m(DisasContext *s, arg_MSR_v7m *a)
  {
      TCGv_i32 addr, reg;
-@@ -3496,6 +3665,14 @@ static bool trans_MSR_v7m(DisasContext *s, arg_MSR_v7m *a)
+@@ -3496,6 +3681,14 @@ static bool trans_MSR_v7m(DisasContext *s, arg_MSR_v7m *a)
      if (!arm_dc_feature(s, ARM_FEATURE_M)) {
          return false;
      }
@@ -4521,7 +4595,7 @@ index 86c3c30..6863b99 100644
      addr = tcg_constant_i32((a->mask << 10) | a->sysm);
      reg = load_reg(s, a->rn);
      gen_helper_v7m_msr(tcg_env, addr, reg);
-@@ -5944,6 +6121,14 @@ static bool trans_CPS_v7m(DisasContext *s, arg_CPS_v7m *a)
+@@ -5944,6 +6137,14 @@ static bool trans_CPS_v7m(DisasContext *s, arg_CPS_v7m *a)
          return true;
      }
  
@@ -4536,7 +4610,7 @@ index 86c3c30..6863b99 100644
      tmp = tcg_constant_i32(a->im);
      /* FAULTMASK */
      if (a->F) {
-@@ -6884,10 +7069,25 @@ static void arm_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
+@@ -6884,10 +7085,25 @@ static void arm_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
              break;
          case DISAS_UPDATE_NOCHAIN:
              gen_update_pc(dc, curr_insn_len(dc));
