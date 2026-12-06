@@ -86,6 +86,9 @@ to_patch lookup_tb_ptr_link accel/tcg/tcg-runtime.h \
 # ... before a domain that only changed its kind stopped counting as one that comes and goes (lost_access)
 to_patch lost_access target/arm/helper.c \
     target/arm/helper.c
+# ... before the MIPS SWL/SWR stores were done with one look-up (swlr_store_fast)
+to_patch swlr_store_fast target/mips/tcg/ldst_helper.c \
+    target/mips/tcg/ldst_helper.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
