@@ -395,7 +395,7 @@ impl Machine {
         std::fs::read(self.dir.join("printer.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
     }
 
-    fn chip_names(&self) -> Vec<String> {
+    pub(crate) fn chip_names(&self) -> Vec<String> {
         self.desc()["mcus"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str().map(str::to_string)).collect()
     }
 

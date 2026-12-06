@@ -38,6 +38,7 @@
 #define MAX(a, b) ((a) > (b) ? (a) : (b))
 #else
 #include "qemu/osdep.h"
+#include <glib/gstdio.h>
 #include "qemu/units.h"
 #include "qemu/log.h"
 #include "qapi/error.h"
@@ -2317,6 +2318,23 @@ static void res_mean(const ResProfile *p, const ResCoef *c, const ResState *s, c
     }
 }
 
+/* how far the sensor's point is from where the steps put it, along the printer's axes, mm: each "steps" mode's place
+   against its stepped one, each "head" mode's own, by its sense and gain (the vibration recorder's, VibRec) */
+static void res_deviation(const ResProfile *p, const ResCoef *c, const ResState *s, double *out)
+{
+    int k, j;
+
+    out[0] = out[1] = out[2] = 0;
+    for (k = 0; k < p->n; k++) {
+        const ResMode *m = &p->m[k];
+        double d = m->head ? s->x[k] : s->x[k] - res_dot(m->drive, s->u);
+
+        for (j = 0; j < 3; j++) {
+            out[j] += m->sense[j] * d * c[k].gain;
+        }
+    }
+}
+
 /*
  * ---- the sensors' own noise: figures from their datasheets ----
  * Each measurement gets a normally distributed error of the chip's noise at its rate, range
@@ -2424,6 +2442,16 @@ static bool xyh_get(const XYHistory *h, uint32_t k, int64_t *t, int64_t *pos)
     *t = __atomic_load_n(&h->e[k % XYH_N].t, __ATOMIC_RELAXED);
     *pos = __atomic_load_n(&h->e[k % XYH_N].pos, __ATOMIC_RELAXED);
     return __atomic_load_n(&h->n, __ATOMIC_ACQUIRE) - k <= XYH_N - 16;
+}
+
+/* the history is there to follow at time t: written (an emulator from before 2026-12-06 that steps X or Y never
+   writes it: n stays 0, and the reader takes the counts as before), and lately */
+static bool xyh_live(const XYHistory *h, int64_t t)
+{
+    uint32_t n = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE);
+    int64_t tt, pos;
+
+    return n && xyh_get(h, n - 1, &tt, &pos) && tt >= t - ZH_STALE_NS;
 }
 
 #ifdef PRINTER_BOARDS_TEST
@@ -3255,6 +3283,47 @@ static void test_resonance(void)
         }
         ok &= !xyh_get(&h, 3, &t, &pos) && xyh_get(&h, XYH_N + 50, &t, &pos) && pos == XYH_N + 50;
         CHECK(ok, "resonance: the step history is read back in order, and an entry written over is not given");
+        /* a World whose stepping chip's emulator is from before the history (its n stays 0): the reader falls back to the counts */
+        {
+            static XYHistory old;
+
+            ok = !xyh_live(&old, 0) && !xyh_live(&old, 1000000000) && xyh_live(&h, (XYH_N + 99) * 1000LL)
+                 && !xyh_live(&h, (XYH_N + 99) * 1000LL + ZH_STALE_NS + 1);
+            CHECK(ok, "resonance: an emulator from before the step history beside a new one (none written): the counts are taken, as before");
+        }
+    }
+
+    /* the vibration recorder's deviation: a step of the stepped place by U, one mode - the analytic x(t) - U */
+    {
+        ResProfile q;
+        ResState st;
+        ResCoef c[RES_MODES];
+        double u[3] = { 0, 0, 0 }, U = 0.1, worst = 0, dev[3], e_num = 0, e_ana, h = 1e-4;
+        double w, z, wd;
+        int k;
+
+        res_default(&q, NULL, (const bool[]){ true, false });
+        res_coef(&q.m[0], 0, 0, &c[0]);
+        w = c[0].w;
+        z = c[0].z;
+        wd = w * sqrt(1 - z * z);
+        res_start(&q, &st, u);
+        u[0] = U;
+        res_jump(&q, c, &st, u);
+        for (k = 1; k <= 20000; k++) {
+            double t = k * h, want;
+
+            res_segment(&q, c, &st, h, u);
+            res_deviation(&q, c, &st, dev);
+            want = -U * exp(-z * w * t) * (cos(wd * t) + z * w / wd * sin(wd * t));
+            worst = MAX(worst, fabs(dev[0] - want));
+            e_num += dev[0] * dev[0] * h;
+        }
+        /* its energy: the integral of (x - U)^2 to the end, U^2 / (4 z w) (1 + 4 z^2) ... the closed form of the above */
+        e_ana = U * U * (1 + 4 * z * z) / (4 * z * w);
+        CHECK(worst < 1e-9 * U && fabs(e_num - e_ana) < 0.01 * e_ana,
+              "resonance: the recorder's deviation after a step of 0.1 mm is the analytic one (worst %.1e mm), its energy %.4g against %.4g mm^2 s",
+              worst, e_num, e_ana);
     }
 
     /* steps one by one against the same motion read at each measurement: the same response, less the staircase's alias */
@@ -5122,6 +5191,20 @@ typedef struct Gauge {
  * (accel_noise_sigma()).
  */
 #define ACCEL_FIFO  32              /* both chips queue 32 measurements */
+
+/* a model of the modes followed through the steps (accel_res_advance()): an accelerometer's, and the recorder's (VibRec) */
+typedef struct ResFollow {
+    BoardState *board;
+    int head;                       /* the tool head it sits in, where each has a dock (AccelDesc's "head"); -1: the carriage */
+    ResProfile prof;                /* how what it sits on rings (the description's, or res_default()) */
+    ResState rs;                    /* ... and where that is now: at res_t, the shared clock's (or this emulator's own) */
+    int64_t res_t;
+    bool res_hist;                  /* the motion is taken step by step from the World's history (XYHistory); else from the counts */
+    uint32_t xyh_seen[2];           /* ... the next entry to take of X's and Y's */
+    int64_t cnt[2];                 /* ... the motors' counts so far */
+    double z_was;                   /* Z at the last measurement, mm */
+} ResFollow;
+
 typedef struct Accel {
     BoardState *board;
     const AccelDesc *d;
@@ -5132,13 +5215,7 @@ typedef struct Accel {
     uint8_t reg[0x80];
     int16_t fifo[ACCEL_FIFO][3], cur[3];
     int head, count;
-    ResProfile prof;                /* how what it sits on rings (the description's, or res_default()) */
-    ResState rs;                    /* ... and where that is now: at res_t, the shared clock's (or this emulator's own) */
-    int64_t res_t;
-    bool res_hist;                  /* the motion is taken step by step from the World's history (XYHistory); else from the counts */
-    uint32_t xyh_seen[2];           /* ... the next entry to take of X's and Y's */
-    int64_t cnt[2];                 /* ... the motors' counts so far */
-    double z_was;                   /* Z at the last measurement, mm */
+    ResFollow f;                    /* how what it sits on rings, and where that is now */
     double offset[3];               /* the chip's zero-g offsets, mm/s^2 (its own axes) */
     uint64_t rng;                   /* its noise's generator */
     double was[2][2];               /* where the head was at the last two measurements */
@@ -5481,6 +5558,7 @@ struct BoardState {
     int refused[2];                 /* steps in a row that the motor could not make */
     bool asked_known;
     int64_t xyh_last[2];            /* X's and Y's counts as axis_give_place() last told the history */
+    struct VibRec *vib;             /* the vibration recorder, while it records (`scribbler vib`) */
     double dock_y_was;              /* docks_update(): the carriage's Y at the step before */
 
     /* can=ID: the chip's CAN controller on a bus in another program, a frame a bxcan.h record (attachments: usb_can.c) */
@@ -7318,10 +7396,10 @@ static void accel_noise_init(Accel *a, int index)
 
 /* where the thing it is screwed to is, in X (0) or Y (1): the carriage - or, in a tool head that has a dock
    and is not on the carriage, that dock, which does not move */
-static double accel_at(Accel *a, int i)
+static double follow_at(ResFollow *a, int i)
 {
     BoardState *s = a->board;
-    int head = a->d->head;
+    int head = a->head;
 
     if (head >= 0 && head < s->d->dock.n && s->w->tool_on != head + 1) {
         return i ? s->d->dock.y[head] : s->d->dock.x[head] + s->d->dock.latch[head];
@@ -7374,16 +7452,16 @@ static int64_t accel_late_ns(BoardState *s)
     return mine || !s->world_path ? 0 : icount_align_advance_ns + SCALE_MS;
 }
 
-static bool accel_docked(Accel *a)
+static bool follow_docked(ResFollow *a)
 {
     BoardState *s = a->board;
-    int head = a->d->head;
+    int head = a->head;
 
     return head >= 0 && head < s->d->dock.n && s->w->tool_on != head + 1;
 }
 
 /* the stepped place from the motors' counts (coordinate()'s arithmetic) */
-static void accel_place(Accel *a, const int64_t *cnt, double *u)
+static void follow_place(ResFollow *a, const int64_t *cnt, double *u)
 {
     BoardState *s = a->board;
     double ma = cnt[0] / s->axis[AXIS_X].steps_per_mm, mb = cnt[1] / s->axis[AXIS_Y].steps_per_mm;
@@ -7393,22 +7471,19 @@ static void accel_place(Accel *a, const int64_t *cnt, double *u)
 }
 
 /* the model's time for a measurement now; *hist: from the histories (both written lately), else the counts */
-static int64_t accel_res_now(Accel *a, bool *hist)
+static int64_t follow_now(ResFollow *a, bool *hist)
 {
     BoardState *s = a->board;
     int64_t t;
     int i;
 
     *hist = false;
-    if (accel_docked(a) || !xyh_clock(s, &t)) {
+    if (follow_docked(a) || !xyh_clock(s, &t)) {
         return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     }
     t -= accel_late_ns(s);
     for (i = 0; i < 2; i++) {
-        uint32_t n = __atomic_load_n(&s->w->xyh[i].n, __ATOMIC_ACQUIRE);
-        int64_t tt, pos;
-
-        if (!n || !xyh_get(&s->w->xyh[i], n - 1, &tt, &pos) || tt < t - ZH_STALE_NS) {
+        if (!xyh_live(&s->w->xyh[i], t)) {
             return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         }
     }
@@ -7417,13 +7492,13 @@ static int64_t accel_res_now(Accel *a, bool *hist)
 }
 
 /* the modes at rest where the head is (at the model's time) */
-static void accel_res_start(Accel *a)
+static void follow_start(ResFollow *a)
 {
     BoardState *s = a->board;
     double u[3];
     int i;
 
-    a->res_t = accel_res_now(a, &a->res_hist);
+    a->res_t = follow_now(a, &a->res_hist);
     if (a->res_hist) {
         for (i = 0; i < 2; i++) {
             XYHistory *h = &s->w->xyh[i];
@@ -7441,10 +7516,10 @@ static void accel_res_start(Accel *a)
             }
             a->xyh_seen[i] = k;
         }
-        accel_place(a, a->cnt, u);
+        follow_place(a, a->cnt, u);
     } else {
-        u[0] = accel_at(a, AXIS_X);
-        u[1] = accel_at(a, AXIS_Y);
+        u[0] = follow_at(a, AXIS_X);
+        u[1] = follow_at(a, AXIS_Y);
     }
     u[2] = a->z_was = coordinate(s, AXIS_Z);
     res_start(&a->prof, &a->rs, u);
@@ -7454,7 +7529,7 @@ static void accel_res_start(Accel *a)
  * The modes on to now: step by step from the histories, or linearly to where the counts are.  out: the mean
  * acceleration at the sensor since the last measurement, mm/s^2, along the printer's axes.
  */
-static void accel_res_advance(Accel *a, double *out)
+static void follow_advance(ResFollow *a, double *out)
 {
     BoardState *s = a->board;
     ResCoef c[RES_MODES];
@@ -7463,10 +7538,10 @@ static void accel_res_advance(Accel *a, double *out)
     bool hist;
     int i, k;
 
-    t1 = accel_res_now(a, &hist);
+    t1 = follow_now(a, &hist);
     if (hist != a->res_hist || t1 < a->res_t || t1 - a->res_t > 100 * SCALE_MS) {
         /* the motion's source changed, or time went back or stood (the machine stopped): from rest where it is */
-        accel_res_start(a);
+        follow_start(a);
         t1 = a->res_t;
     }
     for (k = 0; k < a->prof.n; k++) {
@@ -7497,25 +7572,191 @@ static void accel_res_advance(Accel *a, double *out)
             }
             i = has[0] && (!has[1] || te[0] <= te[1]) ? 0 : 1;
             te[i] = MAX(te[i], t);              /* (one written after the model had passed its time: at once) */
-            accel_place(a, a->cnt, u);
+            follow_place(a, a->cnt, u);
             u[2] = span > 0 ? a->z_was + (z1 - a->z_was) * (te[i] - a->res_t) / span : z1;
             res_segment(&a->prof, c, &a->rs, (te[i] - t) / 1e9, u);
             a->cnt[i] = pe[i];
             a->xyh_seen[i]++;
-            accel_place(a, a->cnt, u);
+            follow_place(a, a->cnt, u);
             res_jump(&a->prof, c, &a->rs, u);
             t = te[i];
         }
-        accel_place(a, a->cnt, u);
+        follow_place(a, a->cnt, u);
     } else {
-        u[0] = accel_at(a, AXIS_X);
-        u[1] = accel_at(a, AXIS_Y);
+        u[0] = follow_at(a, AXIS_X);
+        u[1] = follow_at(a, AXIS_Y);
     }
     u[2] = z1;
     res_segment(&a->prof, c, &a->rs, (t1 - t) / 1e9, u);
     a->res_t = t1;
     a->z_was = z1;
     res_mean(&a->prof, c, &a->rs, v0, span / 1e9, out);
+}
+
+/* an accelerometer's: where its carriage is, the model started, on to now */
+static double accel_at(Accel *a, int i)
+{
+    return follow_at(&a->f, i);
+}
+
+static void accel_res_start(Accel *a)
+{
+    follow_start(&a->f);
+}
+
+static void accel_res_advance(Accel *a, double *out)
+{
+    follow_advance(&a->f, out);
+}
+
+/*
+ * ---- the vibration recorder (`scribbler vib ID start FILE`, the "vib" property) ----
+ * What the model says the head truly does, to judge an input shaper by: it only looks.  In the
+ * emulator whose chip steps X, every millisecond (lag_tick()), the same model as the
+ * accelerometers' (each axis from the first one that feels it; without one the model's own
+ * default), followed through the steps as they do but on its own, whether anything measures or
+ * not.  A line each: the printer's time (this emulator's clock, s), the host's (s), the factor time
+ * is slowed by (%), the stepped place (mm), the modes' deviation from it (um) and the acceleration
+ * there (mm/s^2), in X and Y.  The summary (moves, settling, energy) is the host's (`vib ID summary`).
+ */
+typedef struct VibRec {
+    FILE *f;
+    char *path;
+    QEMUTimer *timer;               /* each millisecond of the printer's time */
+    ResFollow fol[NACCEL];
+    int nfol;
+    int of_axis[2];                 /* which model gives X's and Y's figures */
+    uint64_t rows;
+    int64_t t0, rt0;
+} VibRec;
+
+static int64_t vib_next(int64_t now)
+{
+    return now - now % SCALE_MS + SCALE_MS;
+}
+
+static bool vib_steps_here(BoardState *s)
+{
+    return s->d && pin_here(s, s->axis[AXIS_X].step_pin);
+}
+
+static void vib_tick(void *opaque)
+{
+    BoardState *s = opaque;
+    VibRec *r = s->vib;
+    double dev[NACCEL][3], acc[NACCEL][3], mean[3];
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - accel_late_ns(s);
+    int i, k;
+
+    for (i = 0; i < r->nfol; i++) {
+        ResFollow *f = &r->fol[i];
+        ResCoef c[RES_MODES];
+
+        follow_advance(f, mean);
+        for (k = 0; k < f->prof.n; k++) {
+            res_coef(&f->prof.m[k], f->rs.u[0], f->rs.u[1], &c[k]);
+        }
+        res_mean(&f->prof, c, &f->rs, f->rs.v, 0, acc[i]);
+        res_deviation(&f->prof, c, &f->rs, dev[i]);
+    }
+    if (!r->rows) {
+        r->t0 = now;
+        r->rt0 = get_clock_realtime();
+    }
+    fprintf(r->f, "%.6f,%.6f,%d,%.4f,%.4f,%.3f,%.3f,%.1f,%.1f\n", (now - r->t0) / 1e9, (get_clock_realtime() - r->rt0) / 1e9,
+            MAX(s->w->lag_pct, 100), r->fol[r->of_axis[0]].rs.u[0], r->fol[r->of_axis[1]].rs.u[1],
+            dev[r->of_axis[0]][0] * 1000, dev[r->of_axis[1]][1] * 1000, acc[r->of_axis[0]][0], acc[r->of_axis[1]][1]);
+    if (++r->rows % 1000 == 0) {
+        fflush(r->f);
+    }
+    timer_mod(r->timer, vib_next(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+}
+
+static void vib_stop(BoardState *s)
+{
+    if (s->vib) {
+        timer_free(s->vib->timer);
+        fclose(s->vib->f);
+        g_free(s->vib->path);
+        g_free(s->vib);
+        s->vib = NULL;
+    }
+}
+
+static bool vib_start(BoardState *s, const char *path, Error **errp)
+{
+    const double *hz = RES_DEFAULT_HZ;
+    static const bool both[2] = { true, true };
+    VibRec *r;
+    int i, j;
+
+    if (!vib_steps_here(s)) {
+        error_setg(errp, "vib: this chip does not step X");
+        return false;
+    }
+    vib_stop(s);
+    r = g_new0(VibRec, 1);
+    r->f = g_fopen(path, "w");
+    if (!r->f) {
+        error_setg(errp, "vib: cannot write %s: %s", path, strerror(errno));
+        g_free(r);
+        return false;
+    }
+    r->path = g_strdup(path);
+    r->of_axis[0] = r->of_axis[1] = -1;
+    for (i = 0; i < NACCEL; i++) {
+        const AccelDesc *d = &s->d->accel[i];
+        ResFollow *f = &r->fol[r->nfol];
+
+        if (d->cs == NOPIN || !(d->feels[0] || d->feels[1])) {
+            continue;
+        }
+        f->board = s;
+        f->head = d->head;
+        if (d->res.n) {
+            f->prof = d->res;
+        } else {
+            res_default(&f->prof, d->hz, d->feels);
+        }
+        for (j = 0; j < 2; j++) {
+            if (r->of_axis[j] < 0 && d->feels[j]) {
+                r->of_axis[j] = r->nfol;
+            }
+        }
+        r->nfol++;
+    }
+    if (r->of_axis[0] < 0 || r->of_axis[1] < 0) {
+        /* an axis no accelerometer feels (or none at all): the model's own default for it */
+        ResFollow *f = &r->fol[r->nfol < NACCEL ? r->nfol : NACCEL - 1];
+        bool feels[2] = { r->of_axis[0] < 0, r->of_axis[1] < 0 };
+
+        if (r->nfol == NACCEL) {            /* (two accelerometers that both feel one axis only: the second gives way) */
+            r->nfol--;
+            for (j = 0; j < 2; j++) {
+                r->of_axis[j] = r->of_axis[j] == r->nfol ? -1 : r->of_axis[j];
+            }
+            feels[0] = r->of_axis[0] < 0;
+            feels[1] = r->of_axis[1] < 0;
+        }
+        memset(f, 0, sizeof(*f));
+        f->board = s;
+        f->head = -1;
+        res_default(&f->prof, hz, r->nfol ? feels : both);
+        for (j = 0; j < 2; j++) {
+            r->of_axis[j] = r->of_axis[j] < 0 ? r->nfol : r->of_axis[j];
+        }
+        r->nfol++;
+    }
+    for (i = 0; i < r->nfol; i++) {
+        follow_start(&r->fol[i]);
+    }
+    fprintf(r->f, "# scribbler vibration recorder: X from model %d (%d modes), Y from model %d (%d modes), taken %.2f ms late\n"
+            "#printer_s,real_s,slow_pct,x_mm,y_mm,dev_x_um,dev_y_um,acc_x,acc_y\n",
+            r->of_axis[0], r->fol[r->of_axis[0]].prof.n, r->of_axis[1], r->fol[r->of_axis[1]].prof.n, accel_late_ns(s) / 1e6);
+    s->vib = r;
+    r->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vib_tick, s);
+    timer_mod(r->timer, vib_next(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+    return true;
 }
 
 /* measuring starts: from rest, where the belts hold the head and the bed */
@@ -10614,10 +10855,12 @@ static void board_init(BoardState *s)
             continue;
         }
         a->clk = true;
+        a->f.board = s;
+        a->f.head = a->d->head;
         if (a->d->res.n) {
-            a->prof = a->d->res;
+            a->f.prof = a->d->res;
         } else {
-            res_default(&a->prof, a->d->hz, a->d->feels);
+            res_default(&a->f.prof, a->d->hz, a->d->feels);
         }
         accel_noise_init(a, i);
         a->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, accel_sample, a);
@@ -11965,6 +12208,30 @@ static void boards_set_uid(Object *obj, Visitor *v, const char *name, void *opaq
     visit_type_uint8(v, name, &BOARDS_MACHINE(obj)->uid_tag, errp);
 }
 
+/* the vibration recorder: "start PATH", "stop"; read: {"steps_x", "recording", "path", "rows"} */
+static char *boards_get_vib(Object *obj, Error **errp)
+{
+    BoardState *s = BOARDS_MACHINE(obj);
+    g_autofree char *path = s->vib ? g_strescape(s->vib->path, NULL) : NULL;
+
+    return g_strdup_printf("{\"steps_x\": %s, \"recording\": %s, \"path\": %s%s%s, \"rows\": %" PRIu64 "}",
+                           vib_steps_here(s) ? "true" : "false", s->vib ? "true" : "false",
+                           path ? "\"" : "", path ? path : "null", path ? "\"" : "", s->vib ? s->vib->rows : 0);
+}
+
+static void boards_set_vib(Object *obj, const char *value, Error **errp)
+{
+    BoardState *s = BOARDS_MACHINE(obj);
+
+    if (g_str_has_prefix(value, "start ")) {
+        vib_start(s, value + 6, errp);
+    } else if (!strcmp(value, "stop")) {
+        vib_stop(s);
+    } else {
+        error_setg(errp, "vib: \"start PATH\" or \"stop\"");
+    }
+}
+
 static char *boards_get_can(Object *obj, Error **errp)
 {
     return g_strdup(BOARDS_MACHINE(obj)->can_id);
@@ -12818,6 +13085,9 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "sim", boards_get_sim, boards_set_sim);
     object_class_property_set_description(oc, "sim", "The chip is simulated: this is its firmware file, read for its dictionary and not run (no -kernel)");
     object_class_property_add_str(oc, "can", boards_get_can, boards_set_can);
+    object_class_property_add_str(oc, "vib", boards_get_vib, boards_set_vib);
+    object_class_property_set_description(oc, "vib", "The vibration recorder: \"start PATH\" (a CSV line each millisecond: the model's true deviation "
+                                          "of the head from its stepped place, and its acceleration), \"stop\"");
     object_class_property_set_description(oc, "can", "A character device that is the bus of the chip's CAN controller: "
                                           "frames as 16-byte records both ways (bxcan.h)");
     object_class_property_add(oc, "uid", "uint8", boards_get_uid, boards_set_uid, NULL, NULL);

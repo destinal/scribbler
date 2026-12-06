@@ -88,6 +88,14 @@ const USAGE: &str = "usage: scribbler <command>
                                      out; with -- CMD it runs CMD then resumes, else it holds the freeze until you press
                                      Enter, run `thaw`, or the safety timeout (default 120 s) resumes it. See docs/klipper-hooking.md
   thaw ID                            resume a frozen printer (its virtual clock advances again)
+  vib ID start [FILE]|stop|status|summary [FILE]
+                                     the vibration recorder: what the resonance model says the head truly
+                                     does (its deviation from the stepped place, um, and its acceleration),
+                                     a CSV line each millisecond of the printer's time, from the chip that
+                                     steps X; only looks, off unless started. FILE: the printer's folder,
+                                     vib/vib-SECONDS.csv. stop and summary write FILE.json: per move and for
+                                     the run, deviation RMS and peak, the energy left in the 0.2 s after
+                                     each move, its frequency, the printer's and the host's time
   control ID WORDS                   do something to the machine by hand: filament0=out, fan0=blocked,
                                      hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=-0.2,
                                      the rest of the bed's shape, in mm up to 1.5: bed_twist=, bed_corner_fl= (_fr, _bl, _br),
@@ -725,6 +733,7 @@ fn go(args: &[String]) -> Result<()> {
         }
         "hardware" => show(&id()?.hardware()),
         "control" => id()?.control(&args[2..].join(" "))?,
+        "vib" => show(&scribbler_core::vib::cli(&id()?, &args[2..])?),
         "mods" => show(&id()?.mods()),
         "mod" => {
             let Some(m) = args.get(2) else { bail!("mod ID MOD [key=value ...]") };
