@@ -66,6 +66,21 @@ physical models as level 1.
   talks to it), and what the power-loss watch writes to the chip's flash when the mains
   fail. The first head's accelerometer is the LIS2DW12; Snapmaker's alternative sensor
   (`query_sc7a20`) has no model and stops the head with that name.
+- **The K3's mainboard chip** (a GD32H737 that drives X, Y and Z itself with GigaDevice's
+  motor library) is simulated as a perfect current loop: each step moves the rotor one
+  microstep. Its motors' stall flag, which homes X and Y against the frame, is the
+  firmware's measure and threshold, but reckoned from the true current and speed
+  (current x Km x the shaft's speed, 0 while the frame holds the axis). The firmware has
+  its own estimate of the motor's back-EMF (a sliding-mode observer), with its noise and
+  lag. **So sensorless homing can be more reliable on the simulated chip than on the
+  printer:** a homing that the real printer would get wrong or stop early, the simulated
+  chip gets right. The flag's 10 ms filter and the firmware's conditions for publishing it
+  are kept. Not modelled, and named where simulated is chosen for a K3: the nozzle offset
+  calibration's eddy scans (`eddy_xy_start_scan`, `eddy_xy_stop_line`, `eddy_xy_stop_scan`;
+  XYZ_OFFSET_CALC) - **use emulated chips for XYZ offset calibration**; also
+  `query_current` and `send_current`, a `mclib_config_stallthrs_add` other than 0,
+  `z_align`, `uart`, thermocouples, `spi_shutdown` and `debug_write`. None of these is sent
+  in homing, a bed mesh or a print.
 - **Where:** the Hardware dial's "Simulated" switches the chips of proven models
   (`host/core/src/simchips.rs`, `PROVEN`). By hand: `scribbler set ID chips=simulated`, or
   `chip.NAME=simulated` for one chip; any mix runs. It takes effect from the next start.
@@ -135,7 +150,8 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Main computer (every printer) | always | - | - |
 | Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips) | default | proven | - |
 | Controller chips: Ender-3 V4, SPARKX i7 / i8 | default | the engine handles them; not yet proven | - |
-| Controller chips: K3, Sovol SV08, FlashForge Creator 5 | default | in progress | - |
+| Controller chips: K3 | default | the mainboard chip seen through a print with the tool head's emulated; the tool head chip not yet (so not the default) | - |
+| Controller chips: Sovol SV08, FlashForge Creator 5 | default | in progress | - |
 | Klipper CAN toolhead board (STM32F103) | default | in progress | - |
 | BTT Eddy (USB, RP2040) | default | planned | - |
 | CFS (Hi, K2 family), CFS lite (SPARKX i7), K3 feed unit | `firmware` | - (not Klipper) | `model` |

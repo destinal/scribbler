@@ -357,12 +357,41 @@ static void sim_ldc_catch_up(BoardState *s)
     ldc_advance(&s->ldc, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9, ap_eddy_gap(s), ap_eddy_temp(s));
 }
 
+/*
+ * An I2C transfer of the simulated chip to a PCF8574 of the board (the K3's, on its bit-banged
+ * bus: s->i2c[], the device the emulated chip reaches by its pins' edges, i2c_pin()): each byte
+ * written is its pins' latch; each byte read is latch & pins.  False: no such device there.
+ */
+static bool sim_pcf8574(SimChip *c, int sda_pin, int scl_pin, int address, const uint8_t *out, int outlen, uint8_t *in, int inlen)
+{
+    BoardState *s = c->board;
+    int i, n;
+
+    for (i = 0; i < NI2C; i++) {
+        I2cDev *dev = &s->i2c[i];
+
+        if (dev->present && dev->sda_pin == (s->chip << 8 | sda_pin) && dev->scl_pin == (s->chip << 8 | scl_pin) && dev->address == address) {
+            for (n = 0; n < outlen; n++) {
+                dev->latch = out[n];
+            }
+            for (n = 0; n < inlen; n++) {
+                in[n] = dev->latch & dev->pins;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool sim_i2c(void *opaque, int sda_pin, int scl_pin, int address, const uint8_t *out, int outlen, uint8_t *in, int inlen)
 {
     SimChip *c = opaque;
     BoardState *s = c->board;
     int n;
 
+    if (sim_pcf8574(c, sda_pin, scl_pin, address, out, outlen, in, inlen)) {
+        return true;
+    }
     if (!s->rp || ap_eddy_index(s) < 0 || sda_pin != RP2040_PIN(20) || scl_pin != RP2040_PIN(21)) {
         return false;
     }
@@ -391,6 +420,44 @@ static bool sim_i2c(void *opaque, int sda_pin, int scl_pin, int address, const u
  * difference over that moment - threw readings of millions: Creality's prtouch then never found
  * the bed, "G28 Z try probe out of times".)
  */
+/*
+ * A motor the chip drives itself (the K3's mainboard: motor m's step pin is PJ(4m)), by its step
+ * pin: the board's axis of that pin - whether its last step ran against the frame, and the
+ * current the motor pulls with (axis_step_give(): how far the belt gives), which the emulated
+ * chip's coils give the board (board_motor_sense()).
+ */
+static int sim_motor_axis(SimChip *c, int step_pin)
+{
+    BoardState *s = c->board;
+    int i;
+
+    for (i = 0; i < NAXIS; i++) {
+        if (s->axis[i].step_pin == (s->chip << 8 | step_pin)) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static bool sim_motor_blocked(void *opaque, int step_pin)
+{
+    SimChip *c = opaque;
+    int axis = sim_motor_axis(c, step_pin);
+
+    return axis >= 0 && c->board->axis_blocked[axis];
+}
+
+static void sim_motor_amps(void *opaque, int step_pin, double amps)
+{
+    SimChip *c = opaque;
+    int m = step_pin % 16 / 4;
+
+    if (sim_motor_axis(c, step_pin) >= 0 && m < 3) {
+        c->board->motor[m].i[0] = amps;
+        c->board->motor[m].i[1] = 0;
+    }
+}
+
 static bool sim_gauge(void *opaque, int clk_pin, int data_pin, int32_t *value)
 {
     SimChip *c = opaque;
@@ -818,7 +885,7 @@ static void sim_chip_init(BoardState *s)
     static const KsHw hw = {
         .send = sim_send, .wake_at = sim_wake_at, .pin_out = sim_pin_out, .pin_input = sim_pin_input, .pin_in = sim_pin_in,
         .adc = sim_adc, .tmc = sim_tmc, .spi = sim_spi, .gauge = sim_gauge, .leds = sim_leds, .restart = sim_reset_command, .say = sim_say,
-        .i2c = sim_i2c, .behind = sim_behind,
+        .i2c = sim_i2c, .behind = sim_behind, .motor_blocked = sim_motor_blocked, .motor_amps = sim_motor_amps,
     };
     SimChip *c = g_new0(SimChip, 1);
     const char *name = s->d->mcu_name[s->chip];
@@ -830,8 +897,8 @@ static void sim_chip_init(BoardState *s)
     bool on_can = s->can_id && *s->can_id;
     bool on_usb = (s->d->stm32[s->chip] || s->d->at32[s->chip] == AT32_F415 || s->rp) && !on_can;
 
-    if ((s->d->at32[s->chip] == AT32_F415 && !on_usb) || (s->d->family[s->chip] == GD32_H737 && !s->d->creator5[s->chip])) {
-        error_report("sim: chip \"%s\" is of a kind that has no simulated model yet (the K1 family's chips have, those on USB, the Creator 5's and the U1's)", name);
+    if (s->d->at32[s->chip] == AT32_F415 && !on_usb) {
+        error_report("sim: chip \"%s\" is of a kind that has no simulated model yet (the K1 family's chips have, those on USB, the Creator 5's, the K3's mainboard and the U1's)", name);
         exit(1);
     }
     c->board = s;
@@ -848,6 +915,11 @@ static void sim_chip_init(BoardState *s)
     c->hw = mine;
     if (!sim_load(c, s->sim_fw, &why, &fw, &fw_len)) {
         error_report("sim: %s", why);
+        exit(1);
+    }
+    if (s->d->family[s->chip] == GD32_H737 && !s->d->creator5[s->chip] && !ks_k3_chip(c->k)->k3) {
+        /* (an H737 is the Creator 5's, or the K3's mainboard - told by its firmware's dictionary) */
+        error_report("sim: chip \"%s\" is of a kind that has no simulated model yet (the K1 family's chips have, those on USB, the Creator 5's, the K3's mainboard and the U1's)", name);
         exit(1);
     }
     c->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_run, c);

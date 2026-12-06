@@ -397,8 +397,14 @@ pub fn status(m: &Machine) -> Value {
             "name": name, "index": index, "board": board, "family": c["family"],
             "part": program["version"]["mcu"].as_str().map(|p| json!(p)).unwrap_or_else(|| unknown("the program's dictionary would name it, and there is none")),
             "klipper_name": cfg, "klipper_section": section, "link": link(c),
-            "run": {"set": set, "now": if running { json!(now) } else { Value::Null }, "note": if now == SIMULATED { SIMULATED_NOTE } else { EMULATED_NOTE },
-                    "change": sim["note"], "emulated_only": sim["emulated_only"]},
+            "run": {"set": set, "now": if running { json!(now) } else { Value::Null },
+                    // (simulated: with what this chip's model leaves out, simchips::model_gaps)
+                    "note": match (now == SIMULATED, sim["gaps"].as_str()) {
+                        (true, Some(gaps)) => format!("{SIMULATED_NOTE} {gaps}"),
+                        (true, None) => SIMULATED_NOTE.to_string(),
+                        _ => EMULATED_NOTE.to_string(),
+                    },
+                    "change": sim["note"], "emulated_only": sim["emulated_only"], "gaps": sim["gaps"]},
             "program": program,
             "shares_power": shares_power(m),
             "can": can(m, c, &sim, running),

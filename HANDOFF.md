@@ -13774,3 +13774,24 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - Gate: the stress guest's floating-point parts (processes switched often, signals) catch a run-time check that
   is left out (7 failures on the virt machine); with D 0 failures, selfmod 0 stale. Speed: two float-using
   processes passing a token +23 % on the Hi; idle host CPU unchanged within noise (figures in the commit).
+
+## The K3's mainboard chip simulated (2026-12-06, job k3sim)
+
+- qemu/hw/arm/klipper_sim_k3.c.inc (family "k3", told by its dictionary: a gd32h737 with arm_imu_home_motion and
+  the 9-argument config_mclib). The mclib motors: each motor's stall flag (PJ3/7/11) is the firmware's measure and
+  conditions (10 ms filter, published only while running fast enough and past 16 full steps), but fed with the
+  true I x Km x w - not the firmware's observer: sensorless homing can be MORE reliable than on the printer
+  (docs/fidelity.md). IMU homing as the firmware's code does it (arm/disarm, gate, END at the stall; wire PB4 to
+  the tool head's PA15). get/clean_stepper_step_num, query_gpio_input_status, config_eddy_xy's pin check.
+  No model: eddy_xy_* scans (XYZ_OFFSET_CALC: use emulated chips), query_current, stallthrs_add != 0.
+- Engine: family hooks .step and .triggered; KS_IDS 512. Board (klipper_sim_board.c.inc): the simulated chip's
+  I2C reaches the board's PCF8574 (s->i2c[]); KsHw.motor_blocked / motor_amps; an H737 is refused only when its
+  dictionary is neither the Creator 5's nor the K3's.
+- Host: simchips::k3_mainboard (can_simulate, hw check), model_gaps (status "gaps", the window's unproven text, the
+  Chips view's note, `hw ID run` lines). The K3's tool head chip (gd32f303, firmware noz1_*) is REFUSED for now
+  (simchips::k3_toolhead): its lsm6dsoe / imu_home gpio / transparent_send commands have no model yet - "All
+  simulated" leaves it emulated. "k3" is NOT in PROVEN: the default stays emulated until the tool head chip is done.
+- SEEN (fast heating on, mainboard simulated + nozzle emulated vs all emulated): ready, G28 xyz, G28 X / Y alone,
+  9x9 mesh, a print; homing stops within 0-12 microsteps of the emulated chip's; the IMU collision found at the
+  same sample (X 229-231 vs 231-232, Y 222-223 both).
+- Next (owner's decision): the tool head chip's model, then all chips simulated proven, then "k3" in PROVEN.

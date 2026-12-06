@@ -39,13 +39,14 @@
 #endif
 
 #define KS_ARGS         20
-#define KS_IDS          256             /* message numbers on the line: 0 to 127 in one byte, the rest in two */
+#define KS_IDS          512             /* message numbers on the line, -256 to 255 (the stand-alone test's made-up dictionary has every family's) */
 #define KS_ID(id)       ((id) + KS_IDS / 2)
 #define KS_OIDS         128
 #define KS_BLOCK_MAX    64
 #define KS_NAME         48
 
 typedef struct KSim KSim;
+typedef struct KsObj KsObj;              /* (also below: the families' hooks take one) */
 
 typedef struct KsHw {
     void *opaque;
@@ -78,6 +79,10 @@ typedef struct KsHw {
     /* a frame to what hangs on the chip's second serial port (the K2's extruder drive; klipper_sim_transparent.c.inc): its answer's
      * bytes, at most inmax (0: no answer); NULL: nothing there */
     int (*behind)(void *o, const uint8_t *out, int outlen, uint8_t *in, int inmax);
+    /* a motor the chip drives itself (the K3's mainboard; klipper_sim_k3.c.inc), by its step pin: whether its axis is held by
+     * the frame at its last step, so that its rotor stands; the current it is run at, A.  NULL: no such motors */
+    bool (*motor_blocked)(void *o, int step_pin);
+    void (*motor_amps)(void *o, int step_pin, double amps);
 } KsHw;
 
 typedef struct KsTimer KsTimer;
@@ -161,6 +166,8 @@ typedef struct KsFamily {
     void (*shutdown)(KSim *k);          /* the chip shuts down (after every oid's stop) */
     int (*pin)(KSim *k, int pin);       /* an end switch's pin that is the firmware's own, not the board's: its level; -1: not one */
     void (*homing)(KSim *k, bool on);   /* an end switch starts or stops homing */
+    void (*step)(KSim *k, KsObj *o);    /* a stepper has made a step (its pins moved, its position counted), at k->now */
+    void (*triggered)(KSim *k, KsObj *es);  /* an end switch has triggered its trsync, which is about to stop its steppers */
     void (*free)(KSim *k);              /* the chip is no more: what the family's state owns beyond itself is freed */
     int index;                          /* its place in the list (ks_register()) */
 } KsFamily;
@@ -673,6 +680,8 @@ static void ks_moveq_empty(KSim *k);
 static int64_t ks_moveq_config_count(KSim *k);
 static int ks_own_pin(KSim *k, int pin);
 static void ks_families_homing(KSim *k, bool on);
+static void ks_families_step(KSim *k, KsObj *o);
+static void ks_families_triggered(KSim *k, KsObj *es);
 
 /* the chip stops, as the firmware's shutdown(): every output to its default, nothing moves, and it says why */
 static void ks_shutdown(KSim *k, const char *why)
@@ -1130,6 +1139,7 @@ static void ks_step_make(KSim *k, KsObj *o)
     }
     o->u.st.pos += o->u.st.dir ? 1 : -1;
     k->steps++;
+    ks_families_step(k, o);
 }
 
 /* the next queued move becomes the one being made; false: none waits */
@@ -1423,6 +1433,7 @@ static void ks_endstop_event(KSim *k, KsTimer *tm)
 
         o->u.es.homing = o->u.es.over = false;
         if (ts && ts->kind == KO_TRSYNC) {
+            ks_families_triggered(k, o);
             ks_trsync_trigger_now(k, ts, o->u.es.reason);
         }
         return;
@@ -1637,6 +1648,36 @@ static int ks_own_pin(KSim *k, int pin)
         }
     }
     return -1;
+}
+
+/* (the families with a step hook, found once: it is called at every step of every stepper) */
+static void ks_families_step(KSim *k, KsObj *o)
+{
+    static int8_t with[KS_FAMILIES_MAX + 1] = { -1 };
+    int f, n = 0;
+
+    if (with[0] == -1) {
+        for (f = 0; f < KS_NFAMILIES; f++) {
+            if (ks_families[f]->step) {
+                with[n++] = f;
+            }
+        }
+        with[n] = -2;
+    }
+    for (n = 0; with[n] >= 0; n++) {
+        ks_families[with[n]]->step(k, o);
+    }
+}
+
+static void ks_families_triggered(KSim *k, KsObj *es)
+{
+    int f;
+
+    for (f = 0; f < KS_NFAMILIES; f++) {
+        if (ks_families[f]->triggered) {
+            ks_families[f]->triggered(k, es);
+        }
+    }
 }
 
 static void ks_families_homing(KSim *k, bool on)

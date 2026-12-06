@@ -29,6 +29,7 @@ trivial command without writing any C.
 | `klipper_sim_transparent.c.inc` | Creality's K2 family: `transparent_send`, frames passed to the extruder's closed-loop drive on the chip's second serial port (`KsHw.behind`). |
 | `klipper_sim_moveq.c.inc` | Creality's firmware of the SPARKX i7's generation: `get_move_queue_status`, the move queue's use told to Klipper (which holds steps back by it), and `get_config`'s count as that firmware says it. The counts themselves are the engine's. |
 | `klipper_sim_limitpos.c.inc` | Creality's `limit_pos_detect` (the i7's cutter calibration): one motor stepped by the chip until a pin changes. |
+| `klipper_sim_k3.c.inc` | Creality's K3 mainboard (a GD32H737 that drives X, Y and Z itself with GigaDevice's motor library): the long `config_mclib`, each motor's stall flag read as its end switch, the IMU homing's wire to the tool head (`arm_imu_home_motion`), step counts and a pin's level for the cutter and the feed unit. Not modelled: the eddy scans of the nozzle offset calibration (`eddy_xy_*`), `query_current`. |
 | `klipper_sim_stubs.c.inc` | Commands described in a JSON file (see the last section). |
 
 Two files are about how bytes travel, not about commands, and register nothing:
@@ -160,6 +161,8 @@ KSIM_REGISTER(thing, ks_thing_cmds, ks_thing_rsps, ks_thing_init,
 | `.shutdown` | when the chip shuts down |
 | `.pin` | when an end switch reads a pin: return its level if the pin is one the firmware makes itself, else -1 |
 | `.homing` | when an end switch starts or stops homing |
+| `.step` | when a stepper has made a step (its pins moved, its position counted), at `k->now` |
+| `.triggered` | when an end switch has triggered its trsync, just before the trsync stops its steppers |
 | `.free` | when the chip is no more (a newly flashed program's dictionary takes its place): free what the family's state owns beyond itself |
 
 A family's hooks are called for every simulated chip, so each must first decide whether the

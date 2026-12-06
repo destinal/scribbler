@@ -83,11 +83,42 @@ const ON_USB: &[&str] = &["stm32f103", "at32f415", "rp2040"];
 
 /// Whether a chip family has a simulated model at all - what the parts library's chip files say as
 /// `"simulated"` (`hw::library` sets it from here, so there is one list). Whether a given chip can be
-/// simulated - its port, its firmware file - is `can_simulate`'s to say. The GD32H737 is not in it: only
-/// the Creator 5's mainboard chip has a model, the K3's has none.
+/// simulated - its port, its firmware file - is `can_simulate`'s to say. The GD32H737 is not in it: it
+/// has a model as two printers' chips, not as a family - the Creator 5's mainboard chip (Kalico) and the
+/// K3's (`k3_mainboard`).
 pub fn family_simulated(family: &str) -> bool {
     ON_SERIAL.contains(&family) || ON_USB.contains(&family)
 }
+
+/// Whether the chip (an entry of the description's "mcus", or of the hardware file's chips) is the
+/// Creality K3's mainboard chip: a GD32H737 with Creality's firmware, its file named as Creality's
+/// chip files are ("mcu0_..."). Its model is klipper_sim_k3.c.inc; QEMU takes it only with that
+/// firmware's dictionary.
+pub fn k3_mainboard(chip: &Value) -> bool {
+    chip["family"] == "gd32h737" && chip["board"] != "creator5" && chip["firmware"].as_str().is_some_and(|f| f.starts_with("mcu0_"))
+}
+
+/// Whether the chip is the Creality K3's tool head chip: a GD32F303 with Creality's firmware for it
+/// ("noz1_..."; the K1 family's and the others' are "noz0_..."). Its own commands - the LSM6DSO
+/// accelerometer, the IMU homing's capture, `transparent_send` with a sequence number - have no
+/// model yet: `can_simulate` refuses it, so "All simulated" leaves it emulated.
+pub fn k3_toolhead(chip: &Value) -> bool {
+    chip["family"] == "gd32f303" && chip["firmware"].as_str().is_some_and(|f| f.starts_with("noz1_"))
+}
+
+/// What the simulated model of this chip leaves out that its printer's own Klipper can ask for:
+/// said where simulated is chosen (the window's chip list, `scribbler hw ID run`), not only as the
+/// chip's error when such a command comes. None: nothing beyond `LIMITS`.
+pub fn model_gaps(chip: &Value) -> Option<&'static str> {
+    k3_mainboard(chip).then_some(K3_GAPS)
+}
+
+/// The K3's mainboard chip, simulated (docs/fidelity.md says the same).
+pub const K3_GAPS: &str = "The K3's simulated mainboard chip has no model of the nozzle offset calibration's eddy scans \
+(eddy_xy_start_scan, eddy_xy_stop_line, eddy_xy_stop_scan: XYZ_OFFSET_CALC) - use emulated chips for XYZ offset calibration; \
+nor of query_current/send_current, mclib_config_stallthrs_add other than 0, z_align, uart, thermocouples, spi_shutdown and \
+debug_write. Its motors' stall flag (sensorless homing of X and Y) is reckoned from the true speed and current, not from the \
+firmware's own estimate: homing against the frame can be more reliable than on the printer.";
 
 /// Whether the chip (an entry of the description's "mcus") can be simulated; why not.
 pub fn can_simulate(chip: &Value) -> Result<(), String> {
@@ -96,17 +127,23 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
     let serial = chip["serial"].as_str().unwrap_or("");
     // the Creator 5's four (Kalico's builds): its GD32H737 mainboard, N32G455 eBoard and heaterBoard, N32G430 levelBoard
     let creator5 = family == "gd32h737" && chip["board"] == "creator5";
+    // the K3's mainboard chip (Creality's firmware with GigaDevice's motor library)
+    let k3 = k3_mainboard(chip);
     // chips on USB alone (klipper_sim_usb.c.inc): the SV08's STM32F103s, the U1's AT32F415 heads, the BTT Eddy's RP2040
     // (as runner.rs tells a chip on USB: ttyACM<n>, udev's by-id name, or by the port it is in)
     let on_usb = serial.strip_prefix("/dev/ttyACM").is_some_and(|n| n.parse::<u32>().is_ok()) || serial.starts_with("/dev/serial/by-id/usb-")
         || (serial.starts_with("/dev/serial/by-path/") && serial.contains("-usb-"));
+    if k3_toolhead(chip) {
+        return Err(format!("chip \"{name}\" (the K3's tool head chip) has no simulated model yet: its accelerometer and IMU homing \
+                            (lsm6dsoe, imu_home gpio, transparent_send) are not modelled - it stays emulated"));
+    }
     if ON_USB.contains(&family) {
         if !on_usb {
             return Err(format!("chip \"{name}\" ({family}) is not on USB: only on its USB port can it be simulated yet"));
         }
-    } else if !ON_SERIAL.contains(&family) && !creator5 {
+    } else if !ON_SERIAL.contains(&family) && !creator5 && !k3 {
         // (the AT32F403A: the Snapmaker U1's main chip, on a UART; its USB port stays the firmware's CAN bridge)
-        return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, the U1's AT32F403A, and the STM32F103, AT32F415 and RP2040 on USB"));
+        return Err(format!("chip \"{name}\" ({family}) has no simulated model yet: the GD32F303 and GD32E230 chips of Creality's Klipper printers have, the Creator 5's, the K3's mainboard chip, the U1's AT32F403A, and the STM32F103, AT32F415 and RP2040 on USB"));
     } else if !serial.starts_with("/dev/ttyS") {
         return Err(format!("chip \"{name}\" is not on one of the board's serial ports: only those can be simulated yet"));
     }
@@ -181,6 +218,8 @@ pub fn status(m: &Machine) -> Value {
         let mut e = json!({"name": name, "kind": kind(settings, name), "firmware": c["firmware"], "family": c["family"]});
         if let Err(why) = can_simulate(c) {
             e["emulated_only"] = json!(why);
+        } else if let Some(gaps) = model_gaps(c) {
+            e["gaps"] = json!(gaps);            // (what its model leaves out: said where simulated is chosen)
         }
         // thermistors of printer.cfg on this chip's inputs that nothing simulated is on (cfg.rs): they read as unplugged
         let unwired = unwired_sensors(&desc, index);
@@ -273,6 +312,12 @@ pub fn window(m: &Machine) -> Value {
         if why.is_none() && !proven(&model) {
             e["unproven"] = json!(format!("Simulated chips have not been seen through a whole print on the {} yet (so far: {}). If one stops at a command it has no model of, \
                                            Klipper names the command; set that chip back to emulated then.", model["name"].as_str().unwrap_or("this model"), proven_names()));
+        }
+        // what the model leaves out: beside the choice (the window shows "unproven" as the choice's own words)
+        if let (None, Some(gaps)) = (&why, e["gaps"].as_str().map(str::to_string)) {
+            if let Some(u) = e["unproven"].as_str() {
+                e["unproven"] = json!(format!("{u} {gaps}"));
+            }
         }
         e["can_simulate"] = json!(why.is_none());
         e["why_not"] = json!(why);
@@ -376,8 +421,19 @@ mod tests {
         assert!(check_setting(&u1, &json!({}), "chips", &json!("simulated")).is_ok());
         assert!(check_setting(&u1, &json!({}), "chip.e0", &json!("simulated")).is_ok());
         assert!(can_simulate(&json!({"name": "mcu", "family": "at32f403a", "serial": "/dev/ttyACM0", "firmware": "a.bin"})).unwrap_err().contains("serial ports"));
-        let k3 = json!({"mcus": [{"name": "mcu", "family": "gd32h737", "serial": "/dev/ttyS1", "firmware": "a.bin"}]});
-        assert!(check_setting(&k3, &json!({}), "chips", &json!("simulated")).unwrap_err().contains("no simulated model"));
+        // a GD32H737: the Creator 5's and the K3's mainboard chips have a model, no other
+        let h737 = json!({"mcus": [{"name": "mcu", "family": "gd32h737", "serial": "/dev/ttyS1", "firmware": "a.bin"}]});
+        assert!(check_setting(&h737, &json!({}), "chips", &json!("simulated")).unwrap_err().contains("no simulated model"));
+        let k3 = json!({"mcus": [{"name": "mcu", "family": "gd32h737", "serial": "/dev/ttyS2", "firmware": "mcu0_110_G41-mcu0_121_000.bin"},
+                                 {"name": "nozzle", "family": "gd32f303", "serial": "/dev/ttyS1", "firmware": "noz1_100_G30-noz1_110_000.bin"}]});
+        assert!(check_setting(&k3, &json!({}), "chip.mcu", &json!("simulated")).is_ok());
+        // (its tool head chip has none yet: the IMU homing would stop it at the first G28)
+        assert!(check_setting(&k3, &json!({}), "chip.nozzle", &json!("simulated")).unwrap_err().contains("K3's tool head chip"));
+        assert!(check_setting(&k3, &json!({}), "chips", &json!("simulated")).is_err());
+        assert!(k3_toolhead(&k3["mcus"][1]) && !k3_toolhead(&json!({"family": "gd32f303", "firmware": "noz0_120_G30.bin"})));
+        assert!(k3_mainboard(&k3["mcus"][0]) && !k3_mainboard(&k3["mcus"][1]) && !k3_mainboard(&h737["mcus"][0]));
+        assert!(model_gaps(&k3["mcus"][0]).is_some_and(|g| g.contains("eddy_xy") && g.contains("use emulated chips for XYZ offset calibration")));
+        assert!(model_gaps(&k3["mcus"][1]).is_none());
         assert!(can_simulate(&json!({"name": "x", "family": "stm32f103", "serial": "/dev/ttyS3", "firmware": "a.bin"})).unwrap_err().contains("not on USB"));
         let usb = json!({"mcus": [{"name": "mcu", "family": "gd32f303", "serial": "/dev/ttyACM0", "firmware": "a.bin"}]});
         assert!(can_simulate(&usb["mcus"][0]).unwrap_err().contains("serial ports"));

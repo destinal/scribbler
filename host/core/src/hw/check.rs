@@ -77,9 +77,12 @@ pub fn check(hw: &Value) -> Vec<Issue> {
             }
             match c["run"].as_str() {
                 Some("emulated" | "absent") => {}
+                // (the K3's tool head chip, a GD32F303 of Creality's: its own commands have no model yet)
+                Some("simulated") if crate::simchips::k3_toolhead(c) => issue(&mut out, "error", &at, format!("chip \"{cid}\": the K3's tool head chip has no simulated model yet")),
                 Some("simulated") if library::chip(fam).is_some_and(|f| f["simulated"] == true) => {}
-                // the Creator 5's GD32H737 mainboard chip has one (simchips::can_simulate), the K3's has not
+                // the Creator 5's and the K3's GD32H737 mainboard chips have one (simchips::can_simulate)
                 Some("simulated") if fam == "gd32h737" && c["extra"]["board"] == "creator5" => {}
+                Some("simulated") if crate::simchips::k3_mainboard(c) => {}
                 Some("simulated") => issue(&mut out, "error", &at, format!("chip \"{cid}\": no simulated engine for a {fam}")),
                 other => issue(&mut out, "error", &at, format!("chip \"{cid}\": run {other:?} (emulated, simulated or absent)")),
             }

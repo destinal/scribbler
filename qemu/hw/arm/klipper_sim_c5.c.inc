@@ -104,6 +104,10 @@ typedef struct KsLis {               /* an LIS2DW on SPI (klipper_sim_c5.c.inc) 
 typedef struct KsMclib {               /* a motor the mainboard drives itself (klipper_sim_c5.c.inc) */
     int stepper;
     uint32_t run_ma, hold_ma;
+    /* (kept for the K3's firmware, which reads its stall flag by them: klipper_sim_k3.c.inc) */
+    uint32_t km, stallthrs, stallthrs_add;     /* uV/(rad/s); thresholds x 1000 */
+    uint8_t mstep;                      /* log2 of the microsteps */
+    bool k3;                            /* configured by the K3's form of config_mclib */
 } KsMclib;
 
 static void ks_pwm_stop(KSim *k, KsObj *o);
@@ -824,6 +828,26 @@ static void ks_mclib_take(KSim *k, const int64_t *a, const uint8_t *data, int dl
     ks_obj(k, a[0], KO_MCLIB);
 }
 
+static void ks_mclib_microstep(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_MCLIB);
+
+    if (o) {
+        ks_mclib(o)->mstep = a[2];
+    }
+}
+
+static void ks_mclib_stalldetect(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj(k, a[0], KO_MCLIB);
+
+    if (o) {
+        ks_mclib(o)->stallthrs = a[1];
+    }
+}
+
+static void ks_k3_current(KSim *k, KsObj *o);
+
 static void ks_mclib_set_current(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsObj *o = ks_obj(k, a[0], KO_MCLIB);
@@ -831,6 +855,7 @@ static void ks_mclib_set_current(KSim *k, const int64_t *a, const uint8_t *data,
     if (o) {
         ks_mclib(o)->run_ma = a[1];
         ks_mclib(o)->hold_ma = a[2];
+        ks_k3_current(k, o);            /* (the K3's: the board is told the current) */
     }
 }
 
@@ -989,8 +1014,8 @@ static const KsCmd ks_c5_cmds[] = {
     { "query_lis2dw oid=%c rest_ticks=%u", ks_query_lis2dw },
     { "query_lis2dw_status oid=%c", ks_query_lis2dw_status },
     { "config_mclib oid=%c stepper=%u rs=%u ls=%u km=%u", ks_config_mclib },
-    { "mclib_config_microstep oid=%c interpolate=%c mstep=%u", ks_mclib_take },
-    { "mclib_config_stalldetect oid=%c stallthrs=%u", ks_mclib_take },
+    { "mclib_config_microstep oid=%c interpolate=%c mstep=%u", ks_mclib_microstep },
+    { "mclib_config_stalldetect oid=%c stallthrs=%u", ks_mclib_stalldetect },
     { "mclib_set_current oid=%c run_current=%u hold_current=%u", ks_mclib_set_current },
     { "mclib_set_resonance_damp oid=%c tdx=%c amp=%u phase1=%u phase2=%u", ks_mclib_take },
     { "mclib_set_vfa_delay oid=%c delay=%u", ks_mclib_take },

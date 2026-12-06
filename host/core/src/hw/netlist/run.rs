@@ -164,6 +164,12 @@ pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>
         }
         let line = jsonc::parse(&out).ok().and_then(|d| d.line(&format!("{path}.run"))).map(|l| format!(" ({}:{l})", crate::hw::FILE)).unwrap_or_default();
         lines.push(if c.run == kind { format!("chip {}: {kind} already{line}", c.id) } else { format!("chip {}: {kind} (it was {}){line}", c.id, c.run) });
+        if kind == SIMULATED {
+            let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
+            if let Some(gaps) = crate::simchips::model_gaps(&entry) {
+                lines.push(format!("  {gaps}"));
+            }
+        }
     }
     Ok((out, lines))
 }

@@ -248,7 +248,8 @@ fn check_finds_mistakes() {
     // a chip set to simulated whose family has no simulated engine
     let (_, d) = fixture("desc-sv08.json");
     let mut hw = machine_file(&d, "sovol-sv08", &json!({}), &json!({}));
-    // (the SV08's own STM32F103s have one, on USB: `simchips::family_simulated`; the K3's GD32H737 has none)
+    // (the SV08's own STM32F103s have one, on USB: `simchips::family_simulated`; a GD32H737 only as the Creator 5's
+    // or the K3's mainboard chip - `simchips::k3_mainboard`)
     hw["boards"][1]["chips"][0]["run"] = json!("simulated");
     assert!(!check::check(&hw).iter().any(|i| i.what.contains("simulated engine")));
     hw["boards"][1]["chips"][0]["family"] = json!("gd32h737");
