@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""A whole printer's speed: how much of the time it runs at 1 (100 %), and why it is slowed.
+
+Makes a printer that needs no firmware of a printer maker - a Creator 5 from OpenCreator from
+Scratch (OCFS: public source, GPL; its package is fetched from GitHub by `create`, or given with
+--package) - starts it, and watches it for --seconds while its board's Linux comes up and OCFS's
+first start flashes its four controller chips, which run in emulators of their own. That is the
+SoC's emulator, four chips' emulators and the `scribbler run` process together, as a person runs
+them. Nothing inside the printer needs a network (it is made with none); Klipper ready is not
+waited for (OCFS's first start would ask for the model on the touchscreen and then fetch Kalico).
+
+What it reports (a table on standard output, the same in --out):
+- the time factor in force (1 = the printer's time passes as this computer's; 20 = 5 % speed, the
+  most it is slowed), read 20 times a second from the printer's shared clock file, over time
+  (each 10 s: least, median, most) and in all;
+- who asks for it: the board's watch (its processors busy, or short of this computer's CPU:
+  board_pct, with its busy and share figures), the chips' lag control ("slowed"), the chips'
+  deadline and stall watch (deadlines), the SoC's co-processor;
+- the slow-down reasons as the printer's window shows them (status's slow_for), each with its share;
+- the chips' emulators' state line (factor=, board=, deadlines=, armed, moving, share=), sampled;
+- the "stall at" and "lag at" lines in the chips' emulators' logs (*.err);
+- the printer's status at the end.
+
+It only reports: it fails (exit 1) only if the printer cannot be made or started.
+
+  python3 tools/printer-speed.py [--cli PATH] [--package FILE] [--seconds 120] [--out FILE]
+                                 [--name test-ciprinter-c5] [--show] [--keep] [--stall-watch 2|1|0]
+                                 [--busy-board]
+
+--cli: the scribbler command line program (default: `scribbler` on PATH). SCRIBBLER_WORK says
+which folder of printers (as for the program itself). --show: ask an open launcher to show the
+printer's window. --keep: leave the printer (it is otherwise stopped and deleted). Only a printer
+whose name begins with "test-ciprinter-" is ever deleted.
+--stall-watch: SCRIBBLER_STALL_WATCH for the printer's emulators. 2 (the default): the chips'
+stall watch runs although no Klipper talks to the chips (as `scribbler timing --emulators` has it);
+1: only once Klipper talks to them, as a person's printer; 0: off.
+"""
+
+import argparse
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import statistics
+import struct
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+PREFIX = "test-ciprinter-"
+MODEL = "flashforge-creator5-ocfs"
+
+# The printer's shared clock file (run/clock), as the emulators lay it out (patches/qemu-*.patch,
+# ScribblerClock): int32 wanted, board_pct, board_busy, board_mean; uint32 board_seq; int32 klipper,
+# core_pct, armed, chip_pct[8]; uint32 map_seq; int32 map_pct; int64 map_host, map_guest; int32
+# unit_pct[8], moving, pressed, board_share.
+CLOCK = struct.Struct("<iiiiIiii8iIiqq8iiii")
+CLOCK_FIELDS = ["wanted", "board_pct", "board_busy", "board_mean", "board_seq", "klipper", "core_pct", "armed"] + \
+    [f"chip_pct{i}" for i in range(8)] + ["map_seq", "map_pct", "map_host", "map_guest"] + \
+    [f"unit_pct{i}" for i in range(8)] + ["moving", "pressed", "board_share"]
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+class Cli:
+    def __init__(self, path, env):
+        self.path = path
+        self.env = env
+
+    def run(self, *args, check=True, timeout=600, capture=True):
+        p = subprocess.run([self.path, *args], env=self.env, timeout=timeout, text=True, encoding="utf-8", errors="replace",
+                           stdout=subprocess.PIPE if capture else None, stderr=subprocess.STDOUT if capture else None)
+        if check and p.returncode:
+            raise RuntimeError(f"scribbler {' '.join(args)}: exit {p.returncode}\n{p.stdout or ''}")
+        return p.stdout or ""
+
+    def json(self, *args):
+        out = self.run(*args, check=False, timeout=60)
+        try:
+            return json.loads(out)
+        except ValueError:
+            return None
+
+
+def endpoint(run, name):
+    """A socket of the running printer: a Unix socket in its run folder, or (Windows) a port in endpoints.json."""
+    if os.name != "nt":
+        p = run / f"{name}.sock"
+        return ("unix", str(p)) if p.exists() else None
+    try:
+        port = json.loads((run / "endpoints.json").read_text()).get(name)
+    except (OSError, ValueError):
+        return None
+    return ("tcp", int(port)) if port else None
+
+
+def qmp(ep, execute, arguments=None, timeout=3.0):
+    if ep is None:
+        raise OSError("no such socket")
+    if ep[0] == "unix":
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(timeout)
+        s.connect(ep[1])
+    else:
+        s = socket.create_connection(("127.0.0.1", ep[1]), timeout=timeout)
+    f = s.makefile("rwb")
+    try:
+        def answer():
+            while True:
+                line = f.readline()
+                if not line:
+                    raise OSError("the emulator closed its monitor")
+                m = json.loads(line)
+                if "return" in m:
+                    return m["return"]
+                if "error" in m:
+                    raise OSError(m["error"].get("desc", "error"))
+        f.readline()    # the greeting
+        f.write(b'{"execute": "qmp_capabilities"}\n')
+        f.flush()
+        answer()
+        f.write(json.dumps({"execute": execute, "arguments": arguments or {}}).encode() + b"\n")
+        f.flush()
+        return answer()
+    finally:
+        f.close()
+        s.close()
+
+
+def read_clock(path):
+    try:
+        with open(path, "rb") as f:
+            b = f.read(CLOCK.size)
+    except OSError:
+        return None
+    if len(b) < CLOCK.size:
+        return None
+    return dict(zip(CLOCK_FIELDS, CLOCK.unpack(b)))
+
+
+def field(line, key):
+    m = re.search(r"(?:^|\s)" + re.escape(key) + r"(\S+)", line)
+    return m.group(1) if m else None
+
+
+def pct(x):
+    return f"{100.0 * x:.1f} %"
+
+
+def fx(v):
+    return f"{v:.2f}"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--cli", default=os.environ.get("SCRIBBLER_CLI") or shutil.which("scribbler") or "scribbler")
+    ap.add_argument("--package", help="the OCFS package (.ingenic); without it `create` fetches the pinned one from GitHub")
+    ap.add_argument("--model", default=MODEL)
+    ap.add_argument("--name", default=PREFIX + "c5")
+    ap.add_argument("--seconds", type=float, default=120)
+    ap.add_argument("--out", help="also write the report here")
+    ap.add_argument("--show", action="store_true", help="ask an open launcher to show the printer's window")
+    ap.add_argument("--keep", action="store_true", help="leave the printer (stopped) instead of deleting it")
+    ap.add_argument("--stall-watch", default="2", choices=["0", "1", "2"])
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=VALUE",
+                    help="a setting of the printer's (scribbler set), e.g. lag_slow=1; again for more")
+    ap.add_argument("--summary", help="also append the report to this Markdown file (a GitHub job's summary)")
+    a = ap.parse_args()
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except AttributeError:
+        pass
+    if not a.name.startswith(PREFIX):
+        sys.exit(f"the printer's name must begin with {PREFIX} (it is deleted afterwards)")
+
+    env = dict(os.environ)
+    if a.stall_watch == "1":
+        env.pop("SCRIBBLER_STALL_WATCH", None)
+    else:
+        env["SCRIBBLER_STALL_WATCH"] = a.stall_watch
+    cli = Cli(a.cli, env)
+    report = []
+
+    def out(line=""):
+        report.append(line)
+        say(line)
+
+    # ---- the printer
+    if cli.json("status", a.name) is not None:
+        say(f"{a.name} is there from before: deleted first")
+        cli.run("stop", a.name, check=False)
+        cli.run("delete", a.name, check=False)
+    t0 = time.time()
+    args = ["create", a.name, a.model] + ([a.package] if a.package else []) + ["adb=off"]
+    say("$ scribbler " + " ".join(args))
+    say(cli.run(*args, timeout=1800).strip())
+    made_s = time.time() - t0
+    cli.run("set", a.name, "network=none", *a.set)
+    st = cli.json("status", a.name) or {}
+    run = Path(st.get("dir", "")) / "run"
+    chips = [c.get("name") for c in st.get("chips") or [] if c.get("name")]
+    t0 = time.time()
+    say(f"$ scribbler start {a.name}   (SCRIBBLER_STALL_WATCH={env.get('SCRIBBLER_STALL_WATCH', 'unset')})")
+    say(cli.run("start", a.name, timeout=300).strip())
+    started_s = time.time() - t0
+    if a.show:
+        cli.run("window", a.name, "open", check=False)
+
+    # ---- watching it
+    clock_samples = []          # (t, clock dict) 20 a second
+    stop = threading.Event()
+
+    def clock_reader():
+        path = run / "clock"
+        t_start = time.monotonic()
+        while not stop.is_set():
+            c = read_clock(path)
+            if c:
+                clock_samples.append((time.monotonic() - t_start, c))
+            stop.wait(0.05)
+
+    reader = threading.Thread(target=clock_reader, daemon=True)
+    reader.start()
+    status_samples = []         # (t, slow, slow_for, behind_ms)
+    progress = []               # (t, line): OCFS's own lines on the board's console
+    console_at = 0
+    state_samples = []          # (t, chip, state line)
+    errors = {}
+    t_start = time.monotonic()
+    next_t = 0.0
+    while time.monotonic() - t_start < a.seconds:
+        t = time.monotonic() - t_start
+        first = endpoint(run, f"{chips[0]}-qmp") if chips else None
+        try:
+            s = json.loads(qmp(first, "qom-get", {"path": "/machine", "property": "status"}))
+            status_samples.append((t, s.get("slow", 1.0), s.get("slow_for", ""), s.get("behind_ms", [])))
+        except (OSError, ValueError) as e:
+            errors["status"] = errors.get("status", 0) + 1
+        try:
+            with open(run / "console.log", "rb") as f:
+                f.seek(console_at)
+                more = f.read()
+            cut = more.rfind(b"\n") + 1
+            console_at += cut
+            for l in more[:cut].decode("utf-8", "replace").splitlines():
+                if l.startswith("ocfs"):
+                    progress.append((t, l.strip()))
+        except OSError:
+            pass
+        for c in chips:
+            try:
+                line = qmp(endpoint(run, f"{c}-qmp"), "qom-get", {"path": "/machine", "property": "state"})
+                state_samples.append((t, c, line))
+            except (OSError, ValueError):
+                errors[f"state {c}"] = errors.get(f"state {c}", 0) + 1
+        next_t += 1.0
+        time.sleep(max(0.0, next_t - (time.monotonic() - t_start)))
+    stop.set()
+    reader.join()
+
+    # ---- what the printer is at the end
+    st = cli.json("status", a.name) or {}
+    errs = {}
+    for f in sorted(run.glob("*.err")):
+        try:
+            errs[f.stem] = f.read_text(errors="replace").splitlines()
+        except OSError:
+            pass
+    console = []
+    try:
+        console = (run / "console.log").read_text(errors="replace").splitlines()
+    except OSError:
+        pass
+
+    # ---- the report
+    out("== scribbler: a whole printer's speed (tools/printer-speed.py)")
+    out(f"host: {platform.system()} {platform.release()} ({platform.version()}), {platform.machine()}, {os.cpu_count()} logical CPUs")
+    out(f"printer: {a.model}, chips {', '.join(chips) or '?'} ({', '.join(c.get('kind', '?') for c in st.get('chips') or [])}); "
+        f"network none, adb off{''.join(', ' + x for x in a.set)}; SCRIBBLER_STALL_WATCH={env.get('SCRIBBLER_STALL_WATCH', 'unset')}")
+    out(f"made in {made_s:.0f} s, started in {started_s:.1f} s; watched {a.seconds:.0f} s: {len(clock_samples)} readings of the clock file, "
+        f"{len(status_samples)} of the status, {len(state_samples)} chip state lines" + (f"; failed reads: {errors}" if errors else ""))
+    out()
+    if clock_samples:
+        def factor(c):
+            return max(c["map_pct"], 100) / 100.0
+        fs = [factor(c) for _, c in clock_samples]
+        out("-- the time factor in force (1 = full speed; 20 = 5 %), from the clock file")
+        out(f"{'seconds':>9} {'least':>7} {'median':>7} {'most':>7} {'>1.05':>8} {'at 20':>8}  {'board':>7} {'lag':>7} {'chips':>7} {'busy>93%':>8} {'share<1000':>10} {'share0':>7} {'share~':>7}")
+        step = 10.0
+        end = clock_samples[-1][0]
+        b = 0.0
+        while b <= end:
+            part = [c for t, c in clock_samples if b <= t < b + step]
+            if part:
+                v = [factor(c) for c in part]
+                n = len(part)
+                out(f"{b:4.0f}-{b + step:<4.0f} {min(v):7.2f} {statistics.median(v):7.2f} {max(v):7.2f} "
+                    f"{sum(x > 1.05 for x in v) / n * 100:7.0f}% {sum(x >= 19.99 for x in v) / n * 100:7.0f}%  "
+                    f"{sum(c['board_pct'] > 100 for c in part) / n * 100:6.0f}% "
+                    f"{sum(c['wanted'] > 100 for c in part) / n * 100:6.0f}% "
+                    f"{sum(max(c[f'chip_pct{i}'] for i in range(8)) > 100 for c in part) / n * 100:6.0f}% "
+                    f"{sum(c['board_busy'] > 930 for c in part) / n * 100:7.0f}% "
+                    f"{sum(c['board_share'] < 1000 for c in part) / n * 100:9.0f}% "
+                    f"{sum(c['board_share'] == 0 for c in part) / n * 100:6.0f}% "
+                    f"{statistics.median(c['board_share'] for c in part):7.0f}")
+            b += step
+        n = len(fs)
+        out(f"{'all':>9} {min(fs):7.2f} {statistics.median(fs):7.2f} {max(fs):7.2f} {sum(x > 1.05 for x in fs) / n * 100:7.0f}% "
+            f"{sum(x >= 19.99 for x in fs) / n * 100:7.0f}%")
+        out(f"mean factor {statistics.mean(fs):.2f}: the printer ran at {100.0 / statistics.mean(fs):.0f} % of full speed on average")
+        out("(board: the board's watch asked (board_pct); lag: the chips' lag control (wanted); chips: a chip's deadline or stall "
+            "watch (chip_pct); busy>93%: the board's busiest processor; share<1000: the board got less of this computer's CPU than "
+            "its running processors take; share0: it read 0; share~: its median, per mille)")
+        last = clock_samples[-1][1]
+        kl = 0
+        mv = 0
+        ar = 0
+        for _, c in clock_samples:
+            kl |= c["klipper"]
+            mv |= c["moving"]
+            ar |= c["armed"]
+        out(f"Klipper seen on chips (bits) {kl:#x}, moving {mv:#x}, deadlines open {ar:#x}; co-processor asked {sum(c['core_pct'] > 100 for _, c in clock_samples)} times; "
+            f"units asked {sum(max(c[f'unit_pct{i}'] for i in range(8)) > 100 for _, c in clock_samples)} times")
+        shares = [c["board_share"] for _, c in clock_samples]
+        busy = [c["board_busy"] for _, c in clock_samples]
+        out("-- the board's watch (its own figures, published whether or not Klipper runs)")
+        out(f"busiest processor not halted (per mille of each 10 ms): median {statistics.median(busy):.0f}, most {max(busy)}; "
+            f"above 930 in {sum(x > 930 for x in busy) / n * 100:.0f} % of readings")
+        out(f"board_share (the CPU this computer gave the board's emulator against what its running processors take, "
+            f"per mille): least {min(shares)}, median {statistics.median(shares):.0f}, most {max(shares)}; "
+            f"0 in {sum(x == 0 for x in shares) / n * 100:.1f} % of readings, under 500 in {sum(x < 500 for x in shares) / n * 100:.1f} %")
+        hot = [c for _, c in clock_samples if c["board_busy"] > 930]
+        if hot:
+            hs = [c["board_share"] for c in hot]
+            would = [min(20.0, 1000.0 / max(x, 50)) for x in hs]
+            out(f"  while the board was busy (busiest > 930, {len(hot)} readings): board_share least {min(hs)}, "
+                f"median {statistics.median(hs):.0f}, 0 in {sum(x == 0 for x in hs) / len(hs) * 100:.1f} %; the factor the watch's floor "
+                f"would ask for there once Klipper moves something (1000 / share, at most 20): median {statistics.median(would):.2f}, "
+                f"at 20 in {sum(x >= 19.99 for x in would) / len(would) * 100:.0f} %")
+        else:
+            out("  the board was never busy above 930 per mille: the watch's floor would not have been reached")
+        out(f"board_pct (what the watch asked for): above 100 in {sum(c['board_pct'] > 100 for _, c in clock_samples) / n * 100:.0f} % of readings, "
+            f"most {max(c['board_pct'] for _, c in clock_samples) / 100:.2f}")
+        out()
+    out("-- the slow-down reasons as the window shows them (status slow_for), each with its share of the status readings")
+    if status_samples:
+        n = len(status_samples)
+        counts = {}
+        for _, slow, why, _ in status_samples:
+            for w in [x.strip() for x in why.split(",") if x.strip()] or ["(none)"]:
+                counts[w] = counts.get(w, 0) + 1
+        for w, k in sorted(counts.items(), key=lambda x: -x[1]):
+            out(f"  {w:<32} {k * 100 / n:5.1f} %")
+        slows = [x[1] for x in status_samples]
+        out(f"  status's factor: median {statistics.median(slows):.2f}, most {max(slows):.2f}")
+        behind = [x[3] for x in status_samples if x[3]]
+        if behind:
+            out("  each chip behind this computer's clock (ms; in the order status lists the chips):")
+            for i in range(max(len(b) for b in behind)):
+                v = [b[i] for b in behind if len(b) > i]
+                name = chips[i] if i < len(chips) else f"chip {i}"
+                out(f"    {name:<14} median {statistics.median(v):7.1f}, most {max(v):7.1f}, over 1.5 in {sum(x > 1.5 for x in v) / len(v) * 100:3.0f} %")
+    else:
+        out("  (no status read)")
+    out()
+    out("-- the chips' emulators' state line (factor, board busy/factor, deadlines, armed, moving, late, share), sampled")
+    if state_samples:
+        keys = ["factor=", "board=", "deadlines=", "slowed=", "armed=", "moving=", "late=", "share="]
+        shown = 0
+        prev = None
+        for t, c, line in state_samples:
+            if c != chips[0]:
+                continue
+            summary = " ".join(f"{k}{field(line, k)}" for k in keys if field(line, k) is not None)
+            if summary != prev or t >= state_samples[-1][0]:
+                if shown < 40:
+                    out(f"  {t:6.1f} s {c}: {summary}")
+                shown += 1
+                prev = summary
+        if shown > 40:
+            out(f"  ... {shown - 40} more changes")
+    else:
+        out("  (none read)")
+    out()
+    out("-- how far OCFS's first start got (its lines on the board's console, with the second they were seen)")
+    for t, l in progress[:30]:
+        out(f"  {t:6.1f} s  {l[:150]}")
+    if not progress:
+        out("  (none)")
+    out()
+    out("-- the chips' emulators' logs: \"stall at\" and \"lag at\" lines, and warnings")
+    any_line = False
+    for name, lines in errs.items():
+        st_l = [l for l in lines if l.startswith("stall at")]
+        lg_l = [l for l in lines if l.startswith("lag at")]
+        if st_l or lg_l:
+            any_line = True
+            out(f"  {name}.err: {len(st_l)} stall, {len(lg_l)} lag")
+            for l in (st_l[:5] + lg_l[:5]):
+                out(f"    {l}")
+    for name, lines in errs.items():
+        for l in [l for l in lines if "warning:" in l and "has no peer" not in l][:3]:
+            any_line = True
+            out(f"  {name}.err: {l[:200]}")
+    if not any_line:
+        out("  none")
+    out()
+    out("-- the printer at the end")
+    out(f"  running: {st.get('running')}; chips: " + ", ".join(f"{c.get('name')} {c.get('running_as', c.get('kind'))} {c.get('state', '?')}" for c in st.get("chips") or []))
+    pr = st.get("printer") or {}
+    out(f"  slow {pr.get('slow')} for \"{pr.get('slow_for', '')}\", behind_ms {pr.get('behind_ms')}")
+    tail = [l for l in console if l.strip()][-3:]
+    for l in tail:
+        out(f"  console: {l[:160]}")
+    for name in ("pad",):
+        for l in errs.get(name, [])[-3:]:
+            out(f"  {name}.err: {l[:160]}")
+    fs = [max(c["map_pct"], 100) / 100.0 for _, c in clock_samples]
+    if fs:
+        verdict = "FULL SPEED" if statistics.median(fs) <= 1.05 else ("AT THE FLOOR (1/20)" if statistics.median(fs) >= 19.99 else "SLOWED")
+        sh = [c["board_share"] for _, c in clock_samples]
+        out(f"RESULT: {verdict}: median factor {statistics.median(fs):.2f}, slowed (>1.05) {sum(x > 1.05 for x in fs) * 100 / len(fs):.0f} % of the time; "
+            f"board_share median {statistics.median(sh):.0f}, 0 in {sum(x == 0 for x in sh) * 100 / len(sh):.1f} % of readings")
+    else:
+        out("RESULT: no reading of the clock file")
+    if a.out:
+        Path(a.out).write_text("\n".join(report) + "\n", encoding="utf-8")
+    if a.summary:
+        with open(a.summary, "a", encoding="utf-8") as f:
+            f.write(f"### A whole printer's speed: {platform.system()}\n\n```\n" + "\n".join(report) + "\n```\n")
+
+    # ---- away with it
+    cli.run("stop", a.name, check=False, timeout=120)
+    if not a.keep:
+        cli.run("delete", a.name, check=False, timeout=120)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

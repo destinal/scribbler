@@ -1,0 +1,152 @@
+# A whole printer's speed on GitHub's machines (tools/printer-speed.py): a Creator 5 from OpenCreator
+# from Scratch (public source, GPL: no printer maker's firmware), its board's Linux and its four
+# chips' emulators started headless and watched for a minute or two of its first start - the time
+# factor over time, who asked for it and why, the board's watch's own figures (board_busy,
+# board_share, board_pct), the chips' stall and lag lines. A report, not a test that fails: in each
+# job's log and summary and in the artifact printer-speed-NAME.
+#   By hand (Actions, "printer speed", Run workflow): on a published release's packages, the newest
+# unless a tag is given. By itself after each run of the release workflow that built its packages:
+# on those packages (kept apart from release.yml, whose emulators' caches are keyed on that file).
+# It publishes nothing and changes no release.
+name: printer speed
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "the release whose packages are run (empty: the newest)"
+        required: false
+        default: ""
+      seconds:
+        description: "how long the printer is watched"
+        required: false
+        default: "120"
+      settings:
+        description: "printer settings for the run, space-separated (scribbler set), e.g. lag_slow=1"
+        required: false
+        default: ""
+      macos:
+        description: "macOS too"
+        type: boolean
+        default: true
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  # OpenCreator from Scratch's package (models.json's flashforge-creator5-ocfs fetches the same)
+  OCFS_URL: https://github.com/destinal/OpenCreator-from-Scratch/releases/download/v0.1.0/OCFS-creator5-0.1.0.ingenic
+  OCFS_FILE: OCFS-creator5-0.1.0.ingenic
+  OCFS_SHA256: a5e8b765f3d15906e9475a0e397393c1c9cc4a6084a0e43d4bbec9172654897c
+
+jobs:
+  speed:
+    # after the release workflow: only when it built the packages
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest }
+          - { name: linux, os: ubuntu-22.04 }
+          - { name: macos, os: macos-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SYSTEM: ${{ matrix.name }}
+      TAG: ${{ inputs.tag }}
+      WATCH_SECONDS: ${{ inputs.seconds || '120' }}
+      SETTINGS: ${{ inputs.settings }}
+      WANT_MACOS: ${{ github.event_name != 'workflow_dispatch' || inputs.macos }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+    steps:
+      - name: Skip
+        id: skip
+        shell: bash
+        run: if [ "$SYSTEM" = macos ] && [ "$WANT_MACOS" != true ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        if: steps.skip.outputs.skip != '1'
+        with:
+          # the script as at the commit the packages were built from (after the release workflow), else this branch's
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/cache@v4
+        if: steps.skip.outputs.skip != '1'
+        id: ocfs
+        with: { path: ocfs, key: "ocfs-${{ env.OCFS_SHA256 }}" }
+      - name: OCFS package
+        if: steps.skip.outputs.skip != '1' && steps.ocfs.outputs.cache-hit != 'true'
+        shell: bash
+        run: mkdir -p ocfs && curl -sSfL -o "ocfs/$OCFS_FILE" "$OCFS_URL"
+      - name: Check the OCFS package
+        if: steps.skip.outputs.skip != '1'
+        shell: bash
+        run: |
+          echo "$OCFS_SHA256  ocfs/$OCFS_FILE" > ocfs.sum
+          if command -v sha256sum >/dev/null; then sha256sum -c ocfs.sum; else shasum -a 256 -c ocfs.sum; fi
+      # the packages: a published release's, or those the release workflow's run just built
+      - name: Packages (a release)
+        if: steps.skip.outputs.skip != '1' && github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          [ -n "$TAG" ] || TAG=$(gh release list -R "$GITHUB_REPOSITORY" --limit 1 --json tagName -q '.[0].tagName')
+          case "$SYSTEM" in
+            windows) pat='*-windows-x64.zip' ;;
+            linux) pat='*-x86_64.AppImage' ;;
+            macos) pat='*-macos-arm64.dmg' ;;
+          esac
+          mkdir pkg
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p "$pat" -p SHA256SUMS -D pkg
+          cd pkg && grep -F "$(ls | grep -v SHA256SUMS)" SHA256SUMS > sums
+          if command -v sha256sum >/dev/null; then sha256sum -c sums; else shasum -a 256 -c sums; fi
+          echo "PACKAGES=release $TAG" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        if: steps.skip.outputs.skip != '1' && github.event_name == 'workflow_run'
+        with:
+          name: ${{ matrix.name }}
+          path: pkg
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+      - name: Unpack
+        if: steps.skip.outputs.skip != '1'
+        shell: bash
+        run: |
+          [ -n "$PACKAGES" ] || echo "PACKAGES=release workflow run $RUN_ID ($RUN_BRANCH)" >> "$GITHUB_ENV"
+          py=python3; { [ "$SYSTEM" = windows ] || ! command -v python3 >/dev/null; } && py=python
+          echo "PY=$py" >> "$GITHUB_ENV"
+          ls -l pkg
+          case "$SYSTEM" in
+            windows)
+              (cd pkg && $py -m zipfile -e scribbler-*-windows-x64.zip .)
+              cli="$(cd pkg/scribbler-*-windows-x64 && pwd -W)/scribbler.exe" ;;
+            linux)
+              chmod +x pkg/scribbler-*.AppImage
+              (cd pkg && ./scribbler-*.AppImage --appimage-extract >/dev/null)
+              cli="$PWD/pkg/squashfs-root/usr/bin/scribbler" ;;
+            macos)
+              hdiutil attach -nobrowse -readonly -mountpoint "$RUNNER_TEMP/dmg" pkg/scribbler-*.dmg >/dev/null
+              cli="$RUNNER_TEMP/dmg/scribbler.app/Contents/MacOS/scribbler-cli" ;;
+          esac
+          ls -l "$cli"
+          echo "CLI=$cli" >> "$GITHUB_ENV"
+      # a slow printer is not a failure of this run: only a printer that cannot be made or started is
+      - name: Printer speed
+        if: steps.skip.outputs.skip != '1'
+        shell: bash
+        timeout-minutes: 12
+        run: |
+          export SCRIBBLER_WORK="$RUNNER_TEMP/w"
+          sets=(); for s in $SETTINGS; do sets+=(--set "$s"); done
+          rc=0
+          $PY -I tools/printer-speed.py --cli "$CLI" --package "ocfs/$OCFS_FILE" --seconds "$WATCH_SECONDS" "${sets[@]}" \
+            --out run.txt --summary "$GITHUB_STEP_SUMMARY" || rc=$?
+          { echo "packages: $PACKAGES"; cat run.txt 2>/dev/null; } > "printer-speed-$SYSTEM.txt"
+          exit $rc
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.skip.outputs.skip != '1'
+        with: { name: "printer-speed-${{ matrix.name }}", path: "printer-speed-${{ matrix.name }}.txt", if-no-files-found: ignore }
