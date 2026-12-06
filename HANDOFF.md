@@ -14043,3 +14043,21 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - Tests: `cc -DSCRIBBLER_CPU_TIME_TEST -x c qemu/hw/misc/scribbler_cpu_time.h` (7 checks: fine windows as before; Windows-like
   tick charging with all it wants never short; half the host ~half; stopped low); the same file built with
   x86_64-w64-mingw32-gcc and run under Wine (Wine has no cycle count: the fallback path, 7/7). Not run on real Windows.
+
+## MIPS floating point on the host's own FPU when the result is certain (2026-12-06, job mipsspeed, fix F)
+
+- target/mips/tcg/fpu_helper.c (patch section; build.sh step, marker mips_fp_fast): add, sub, mul, div and sqrt in
+  single and double precision, and madd/msub as the two rounded steps softfloat does, are done by the host (x86-64 or
+  AArch64, FLT_EVAL_METHOD 0; elsewhere not compiled) when the answer is bit for bit softfloat's: rounding to nearest,
+  no pending flags, operands normal or zero, result zero or a normal number at least twice the smallest. Inexact is
+  worked out exactly (TwoSum for sums, a significand test for products, a back-multiply for quotients and roots);
+  single precision is computed in double and rounded once more (exact for these five, 53 >= 2*24+2). Cause, Flags and
+  an enabled inexact exception as in update_fcr31(). Anything else takes softfloat. QEMU's own hardfloat never runs
+  here (update_fcr31() clears the flags after each operation). No NaN, infinity, denormal or flag comes from the
+  host's hardware, so AArch64 (default NaN) and x86-64 give the same; double sums only from operands with exponent
+  field >= 53 and a zero sum only for x == -y, so a host flush-to-zero mode cannot show either (sc/fpftz-host.c: 2 M
+  cases, FTZ/DAZ on == off). SCRIBBLER_MIPS_FP_FAST=0: always softfloat.
+- K1C, factor 1.00, quiet host: the float row 10.5 -> 20.1 M per guest CPU second (the real X2000E: 17.8 M).
+- Tests: fptest (sc/fptest.c in the work folder; all four rounding modes, Cause and Flags, denormals, infinities,
+  NaNs) gives the real X2000E's lines; broken variants (every fast result counted exact; tiny and denormal results
+  from the host) caught (14 and 4 lines differ). swlr, asid, selfmod, stress, remap, module reloads as for fix A2.

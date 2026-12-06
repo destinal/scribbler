@@ -5962,6 +5962,575 @@ index 630b8b8..1a08218 100644
      env->hflags &= ~MIPS_HFLAG_BMASK;
      env->hflags |= tb->flags & MIPS_HFLAG_BMASK;
  }
+diff --git a/target/mips/tcg/fpu_helper.c b/target/mips/tcg/fpu_helper.c
+index 36af980..7d8d3dc 100644
+--- a/target/mips/tcg/fpu_helper.c
++++ b/target/mips/tcg/fpu_helper.c
+@@ -26,6 +26,8 @@
+ #include "exec/helper-proto.h"
+ #include "fpu/softfloat.h"
+ #include "fpu_helper.h"
++#include <float.h>
++#include <math.h>
+ 
+ 
+ /* Complex FPU operations which may need stack space. */
+@@ -222,6 +224,303 @@ static inline void update_fcr31(CPUMIPSState *env, uintptr_t pc)
+     }
+ }
+ 
++/*
++ * scribbler: the common floating-point operations done with the host's own FPU when that is
++ * exactly what the softfloat code would give.  QEMU's own "hardfloat" shortcut is never taken
++ * here: it needs the inexact flag already set, and update_fcr31() clears the flags after every
++ * operation because the FCSR's Cause field must say what THIS operation raised.  So every
++ * add, multiply and divide went through softfloat (about half of the emulator's time in a
++ * floating-point loop; the K1's Python, numpy and Klipper's own maths are full of them).
++ *
++ * The shortcut below is taken only when the answer is certain to be bit for bit what softfloat
++ * gives, Cause and Flags included: rounding to nearest (FCSR.RM 0), no softfloat flags left
++ * pending, operands normal numbers or zeros (no denormals, infinities or NaNs), and a result
++ * that is zero or a normal number at least twice the smallest one (so no overflow, underflow or
++ * denormal question arises - and FCSR.FS cannot matter).  The host computes in IEEE double with
++ * round-to-nearest (SSE2 / AArch64; never x87), so the rounded result is the same; whether it
++ * was inexact - the only flag such an operation can raise - is worked out exactly: for a sum
++ * from the error term (TwoSum), for a product from the operands' significands (an integer
++ * test), for a quotient or square root by checking that the result times the divisor (or
++ * itself) gives the operand back exactly.  Single precision is done in double and rounded once
++ * more, which gives the correctly rounded single result for +, -, *, / and sqrt (53 >= 2*24+2).
++ * Cause, Flags and an enabled inexact exception then follow exactly as in update_fcr31().
++ * Everything else - any other operand or result, another rounding mode - takes the softfloat
++ * path as before.  So no NaN, infinity, denormal or flag ever comes from the host's hardware:
++ * neither its NaN rules (AArch64's default NaN, x86's propagation) nor a flush-to-zero mode
++ * can show, and every product is kept from being fused with an add (FP_OPAQUE).
++ * SCRIBBLER_MIPS_FP_FAST=0: always softfloat (for comparing).
++ */
++#if (defined(__x86_64__) || defined(__aarch64__)) && defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
++#define MIPS_FP_FAST 1
++#endif
++
++#ifdef MIPS_FP_FAST
++static int mips_fp_fast = -1;
++
++static inline bool fp_fast_ok(CPUMIPSState *env)
++{
++    float_status *st = &env->active_fpu.fp_status;
++
++    if (unlikely(mips_fp_fast < 0)) {
++        const char *v = scribbler_getenv("MIPS_FP_FAST");
++
++        mips_fp_fast = !(v && v[0] == '0');
++    }
++    return mips_fp_fast && get_float_rounding_mode(st) == float_round_nearest_even &&
++           get_float_exception_flags(st) == 0;
++}
++
++/* what update_fcr31() does when the operation raised inexact or nothing */
++static inline void fp_fast_done(CPUMIPSState *env, bool inexact, uintptr_t pc)
++{
++    if (!inexact) {
++        SET_FP_CAUSE(env->active_fpu.fcr31, 0);
++        return;
++    }
++    SET_FP_CAUSE(env->active_fpu.fcr31, FP_INEXACT);
++    if (GET_FP_ENABLE(env->active_fpu.fcr31) & FP_INEXACT) {
++        do_raise_exception(env, EXCP_FPE, pc);
++    } else {
++        UPDATE_FP_FLAGS(env->active_fpu.fcr31, FP_INEXACT);
++    }
++}
++
++static inline double d_of(uint64_t b) { double d; memcpy(&d, &b, 8); return d; }
++static inline uint64_t b_of_d(double d) { uint64_t b; memcpy(&b, &d, 8); return b; }
++static inline float f_of(uint32_t b) { float f; memcpy(&f, &b, 4); return f; }
++static inline uint32_t b_of_f(float f) { uint32_t b; memcpy(&b, &f, 4); return b; }
++/* keeps the compiler from fusing a product and a following sum into one fma */
++#define FP_OPAQUE(x) __asm__ volatile("" : "+m"(x))
++
++/* a normal number or a zero */
++static inline bool d_plain(uint64_t a)
++{
++    uint64_t e = (a >> 52) & 0x7ff;
++    return e != 0x7ff && (e != 0 || (a << 1) == 0);
++}
++static inline bool f_plain(uint32_t a)
++{
++    uint32_t e = (a >> 23) & 0xff;
++    return e != 0xff && (e != 0 || (a << 1) == 0);
++}
++/* a normal number at least twice the smallest normal one */
++static inline bool d_big(uint64_t r)
++{
++    uint64_t e = (r >> 52) & 0x7ff;
++    return e >= 2 && e != 0x7ff;
++}
++static inline bool f_big(uint32_t r)
++{
++    uint32_t e = (r >> 23) & 0xff;
++    return e >= 2 && e != 0xff;
++}
++
++/* the product of two normal doubles (bit patterns) is a double exactly */
++static bool d_mul_exact(uint64_t a, uint64_t b)
++{
++    uint64_t ma = (a & 0xfffffffffffffull) | (1ull << 52);
++    uint64_t mb = (b & 0xfffffffffffffull) | (1ull << 52);
++    int la, lb;
++
++    ma >>= ctz64(ma);
++    mb >>= ctz64(mb);
++    la = 64 - clz64(ma);
++    lb = 64 - clz64(mb);
++    if (la + lb - 1 > 53) {
++        return false;
++    }
++    if (la + lb <= 53) {
++        return true;
++    }
++    return 64 - clz64(ma * mb) <= 53;
++}
++
++/* x + y in double; *exact: no rounding happened.  false: not for the shortcut */
++static inline bool d_add(double x, double y, double *s, bool *exact)
++{
++    double bb, err;
++
++    *s = x + y;
++    if (*s == 0) {
++        /*
++         * x == -y: exactly zero.  Anything else is a result below the normal range that a
++         * host flushing to zero (FPCR.FZ, MXCSR.FTZ: never set by QEMU) gave as 0
++         */
++        *exact = true;
++        return x == -y;
++    }
++    if (!d_big(b_of_d(*s))) {
++        return false;
++    }
++    bb = *s - x;
++    err = (x - (*s - bb)) + (y - bb);
++    *exact = err == 0;
++    return true;
++}
++
++/*
++ * for a sum: a zero, or a normal number whose last bit is worth at least the smallest normal
++ * number (exponent field 53 or more).  Then every step of d_add() is a zero or a normal number,
++ * whatever the host does with denormals (single operands, widened to double, always are).
++ */
++static inline bool d_addable(uint64_t a)
++{
++    uint64_t e = (a >> 52) & 0x7ff;
++    return e != 0x7ff && (e >= 53 || (a << 1) == 0);
++}
++
++static bool fast_add_d(uint64_t a, uint64_t b, bool neg_b, uint64_t *r, bool *inexact)
++{
++    double s;
++    bool exact;
++
++    if (!d_addable(a) || !d_addable(b) || !d_add(d_of(a), neg_b ? -d_of(b) : d_of(b), &s, &exact)) {
++        return false;
++    }
++    *r = b_of_d(s);
++    *inexact = !exact;
++    return true;
++}
++
++static bool fast_mul_d(uint64_t a, uint64_t b, uint64_t *r, bool *inexact)
++{
++    double p;
++
++    if (!d_plain(a) || !d_plain(b)) {
++        return false;
++    }
++    p = d_of(a) * d_of(b);
++    FP_OPAQUE(p);
++    if ((a << 1) == 0 || (b << 1) == 0) {
++        *r = b_of_d(p);
++        *inexact = false;
++        return true;
++    }
++    if (!d_big(b_of_d(p))) {
++        return false;
++    }
++    *r = b_of_d(p);
++    *inexact = !d_mul_exact(a, b);
++    return true;
++}
++
++/* x / y and sqrt(x) in double, with whether they are exact */
++static inline bool d_div(double x, double y, double *q, bool *exact)
++{
++    double back;
++
++    *q = x / y;
++    if (x == 0) {
++        *exact = true;
++        return true;
++    }
++    if (!d_big(b_of_d(*q))) {
++        return false;
++    }
++    back = *q * y;
++    FP_OPAQUE(back);
++    *exact = d_mul_exact(b_of_d(*q), b_of_d(y)) && back == x;
++    return true;
++}
++
++static inline bool d_sqrt(double x, double *s, bool *exact)
++{
++    double back;
++
++    if (x == 0) {
++        *s = x;                     /* sqrt(-0) is -0 */
++        *exact = true;
++        return true;
++    }
++    if (x < 0) {
++        return false;
++    }
++    *s = sqrt(x);
++    back = *s * *s;
++    FP_OPAQUE(back);
++    *exact = d_mul_exact(b_of_d(*s), b_of_d(*s)) && back == x;
++    return true;
++}
++
++static bool fast_div_d(uint64_t a, uint64_t b, uint64_t *r, bool *inexact)
++{
++    double q;
++    bool exact;
++
++    if (!d_plain(a) || !d_plain(b) || (b << 1) == 0 || !d_div(d_of(a), d_of(b), &q, &exact)) {
++        return false;
++    }
++    *r = b_of_d(q);
++    *inexact = !exact;
++    return true;
++}
++
++static bool fast_sqrt_d(uint64_t a, uint64_t *r, bool *inexact)
++{
++    double s;
++    bool exact;
++
++    if (!d_plain(a) || !d_sqrt(d_of(a), &s, &exact)) {
++        return false;
++    }
++    *r = b_of_d(s);
++    *inexact = !exact;
++    return true;
++}
++
++/* single precision: in double, then rounded to single (correctly rounded: 53 >= 2 * 24 + 2) */
++static inline bool f_round(double d, bool exact_d, uint32_t *r, bool *inexact)
++{
++    float f = (float)d;
++
++    *r = b_of_f(f);
++    if (d != 0 && !f_big(*r)) {
++        return false;
++    }
++    *inexact = !exact_d || (double)f != d;
++    return true;
++}
++
++static bool fast_add_s(uint32_t a, uint32_t b, bool neg_b, uint32_t *r, bool *inexact)
++{
++    double s;
++    bool exact;
++
++    return f_plain(a) && f_plain(b) &&
++           d_add(f_of(a), neg_b ? -(double)f_of(b) : (double)f_of(b), &s, &exact) &&
++           f_round(s, exact, r, inexact);
++}
++
++static bool fast_mul_s(uint32_t a, uint32_t b, uint32_t *r, bool *inexact)
++{
++    double p;
++
++    if (!f_plain(a) || !f_plain(b)) {
++        return false;
++    }
++    p = (double)f_of(a) * (double)f_of(b);      /* exact: 48 bits at most */
++    FP_OPAQUE(p);
++    return f_round(p, true, r, inexact);
++}
++
++static bool fast_div_s(uint32_t a, uint32_t b, uint32_t *r, bool *inexact)
++{
++    double q;
++    bool exact;
++
++    return f_plain(a) && f_plain(b) && (b << 1) != 0 &&
++           d_div(f_of(a), f_of(b), &q, &exact) && f_round(q, exact, r, inexact);
++}
++
++static bool fast_sqrt_s(uint32_t a, uint32_t *r, bool *inexact)
++{
++    double s;
++    bool exact;
++
++    return f_plain(a) && d_sqrt(f_of(a), &s, &exact) && f_round(s, exact, r, inexact);
++}
++#endif /* MIPS_FP_FAST */
++
+ /*
+  * Float support.
+  * Single precition routines have a "s" suffix, double precision a
+@@ -232,6 +531,15 @@ static inline void update_fcr31(CPUMIPSState *env, uintptr_t pc)
+ /* unary operations, modifying fp status  */
+ uint64_t helper_float_sqrt_d(CPUMIPSState *env, uint64_t fdt0)
+ {
++#ifdef MIPS_FP_FAST
++    uint64_t r;
++    bool inexact;
++
++    if (fp_fast_ok(env) && fast_sqrt_d(fdt0, &r, &inexact)) {
++        fp_fast_done(env, inexact, GETPC());
++        return r;
++    }
++#endif
+     fdt0 = float64_sqrt(fdt0, &env->active_fpu.fp_status);
+     update_fcr31(env, GETPC());
+     return fdt0;
+@@ -239,6 +547,15 @@ uint64_t helper_float_sqrt_d(CPUMIPSState *env, uint64_t fdt0)
+ 
+ uint32_t helper_float_sqrt_s(CPUMIPSState *env, uint32_t fst0)
+ {
++#ifdef MIPS_FP_FAST
++    uint32_t r;
++    bool inexact;
++
++    if (fp_fast_ok(env) && fast_sqrt_s(fst0, &r, &inexact)) {
++        fp_fast_done(env, inexact, GETPC());
++        return r;
++    }
++#endif
+     fst0 = float32_sqrt(fst0, &env->active_fpu.fp_status);
+     update_fcr31(env, GETPC());
+     return fst0;
+@@ -1215,6 +1532,17 @@ uint32_t helper_float_class_s(CPUMIPSState *env, uint32_t arg)
+ uint64_t helper_float_add_d(CPUMIPSState *env,
+                             uint64_t fdt0, uint64_t fdt1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint64_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_add_d(fdt0, fdt1, false, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint64_t dt2;
+ 
+     dt2 = float64_add(fdt0, fdt1, &env->active_fpu.fp_status);
+@@ -1225,6 +1553,17 @@ uint64_t helper_float_add_d(CPUMIPSState *env,
+ uint32_t helper_float_add_s(CPUMIPSState *env,
+                             uint32_t fst0, uint32_t fst1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint32_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_add_s(fst0, fst1, false, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint32_t wt2;
+ 
+     wt2 = float32_add(fst0, fst1, &env->active_fpu.fp_status);
+@@ -1251,6 +1590,17 @@ uint64_t helper_float_add_ps(CPUMIPSState *env,
+ uint64_t helper_float_sub_d(CPUMIPSState *env,
+                             uint64_t fdt0, uint64_t fdt1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint64_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_add_d(fdt0, fdt1, true, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint64_t dt2;
+ 
+     dt2 = float64_sub(fdt0, fdt1, &env->active_fpu.fp_status);
+@@ -1261,6 +1611,17 @@ uint64_t helper_float_sub_d(CPUMIPSState *env,
+ uint32_t helper_float_sub_s(CPUMIPSState *env,
+                             uint32_t fst0, uint32_t fst1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint32_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_add_s(fst0, fst1, true, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint32_t wt2;
+ 
+     wt2 = float32_sub(fst0, fst1, &env->active_fpu.fp_status);
+@@ -1287,6 +1648,17 @@ uint64_t helper_float_sub_ps(CPUMIPSState *env,
+ uint64_t helper_float_mul_d(CPUMIPSState *env,
+                             uint64_t fdt0, uint64_t fdt1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint64_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_mul_d(fdt0, fdt1, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint64_t dt2;
+ 
+     dt2 = float64_mul(fdt0, fdt1, &env->active_fpu.fp_status);
+@@ -1297,6 +1669,17 @@ uint64_t helper_float_mul_d(CPUMIPSState *env,
+ uint32_t helper_float_mul_s(CPUMIPSState *env,
+                             uint32_t fst0, uint32_t fst1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint32_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_mul_s(fst0, fst1, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint32_t wt2;
+ 
+     wt2 = float32_mul(fst0, fst1, &env->active_fpu.fp_status);
+@@ -1323,6 +1706,17 @@ uint64_t helper_float_mul_ps(CPUMIPSState *env,
+ uint64_t helper_float_div_d(CPUMIPSState *env,
+                             uint64_t fdt0, uint64_t fdt1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint64_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_div_d(fdt0, fdt1, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint64_t dt2;
+ 
+     dt2 = float64_div(fdt0, fdt1, &env->active_fpu.fp_status);
+@@ -1333,6 +1727,17 @@ uint64_t helper_float_div_d(CPUMIPSState *env,
+ uint32_t helper_float_div_s(CPUMIPSState *env,
+                             uint32_t fst0, uint32_t fst1)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint32_t r;
++        bool inexact;
++
++        if (fp_fast_ok(env) && fast_div_s(fst0, fst1, &r, &inexact)) {
++            fp_fast_done(env, inexact, GETPC());
++            return r;
++        }
++    }
++#endif
+     uint32_t wt2;
+ 
+     wt2 = float32_div(fst0, fst1, &env->active_fpu.fp_status);
+@@ -1549,6 +1954,18 @@ uint64_t helper_float_mina_d(CPUMIPSState *env, uint64_t fs, uint64_t ft)
+ uint64_t helper_float_madd_d(CPUMIPSState *env, uint64_t fst0,
+                              uint64_t fst1, uint64_t fst2)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint64_t p, r;
++        bool inexact1, inexact2;
++
++        if (fp_fast_ok(env) && fast_mul_d(fst0, fst1, &p, &inexact1) &&
++            fast_add_d(p, fst2, false, &r, &inexact2)) {
++            fp_fast_done(env, inexact1 || inexact2, GETPC());
++            return r;
++        }
++    }
++#endif
+     fst0 = float64_mul(fst0, fst1, &env->active_fpu.fp_status);
+     fst0 = float64_add(fst0, fst2, &env->active_fpu.fp_status);
+ 
+@@ -1559,6 +1976,18 @@ uint64_t helper_float_madd_d(CPUMIPSState *env, uint64_t fst0,
+ uint32_t helper_float_madd_s(CPUMIPSState *env, uint32_t fst0,
+                              uint32_t fst1, uint32_t fst2)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint32_t p, r;
++        bool inexact1, inexact2;
++
++        if (fp_fast_ok(env) && fast_mul_s(fst0, fst1, &p, &inexact1) &&
++            fast_add_s(p, fst2, false, &r, &inexact2)) {
++            fp_fast_done(env, inexact1 || inexact2, GETPC());
++            return r;
++        }
++    }
++#endif
+     fst0 = float32_mul(fst0, fst1, &env->active_fpu.fp_status);
+     fst0 = float32_add(fst0, fst2, &env->active_fpu.fp_status);
+ 
+@@ -1588,6 +2017,18 @@ uint64_t helper_float_madd_ps(CPUMIPSState *env, uint64_t fdt0,
+ uint64_t helper_float_msub_d(CPUMIPSState *env, uint64_t fst0,
+                              uint64_t fst1, uint64_t fst2)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint64_t p, r;
++        bool inexact1, inexact2;
++
++        if (fp_fast_ok(env) && fast_mul_d(fst0, fst1, &p, &inexact1) &&
++            fast_add_d(p, fst2, true, &r, &inexact2)) {
++            fp_fast_done(env, inexact1 || inexact2, GETPC());
++            return r;
++        }
++    }
++#endif
+     fst0 = float64_mul(fst0, fst1, &env->active_fpu.fp_status);
+     fst0 = float64_sub(fst0, fst2, &env->active_fpu.fp_status);
+ 
+@@ -1598,6 +2039,18 @@ uint64_t helper_float_msub_d(CPUMIPSState *env, uint64_t fst0,
+ uint32_t helper_float_msub_s(CPUMIPSState *env, uint32_t fst0,
+                              uint32_t fst1, uint32_t fst2)
+ {
++#ifdef MIPS_FP_FAST
++    {
++        uint32_t p, r;
++        bool inexact1, inexact2;
++
++        if (fp_fast_ok(env) && fast_mul_s(fst0, fst1, &p, &inexact1) &&
++            fast_add_s(p, fst2, true, &r, &inexact2)) {
++            fp_fast_done(env, inexact1 || inexact2, GETPC());
++            return r;
++        }
++    }
++#endif
+     fst0 = float32_mul(fst0, fst1, &env->active_fpu.fp_status);
+     fst0 = float32_sub(fst0, fst2, &env->active_fpu.fp_status);
+ 
 diff --git a/target/mips/tcg/ldst_helper.c b/target/mips/tcg/ldst_helper.c
 index 1b25466..502203b 100644
 --- a/target/mips/tcg/ldst_helper.c

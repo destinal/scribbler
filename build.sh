@@ -109,6 +109,9 @@ to_patch tb_jmp_cache_note_keep accel/tcg/tb-jmp-cache.h \
 # ... before the board's watch read the host's CPU time by cycles on Windows (scribbler_cpu_time)
 to_patch scribbler_cpu_time system/cpu-timers.c \
     system/cpu-timers.c
+# ... before a MIPS FPU operation could take the host's own floating point (mips_fp_fast)
+to_patch mips_fp_fast target/mips/tcg/fpu_helper.c \
+    target/mips/tcg/fpu_helper.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
