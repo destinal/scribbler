@@ -112,6 +112,9 @@ to_patch scribbler_cpu_time system/cpu-timers.c \
 # ... before a MIPS FPU operation could take the host's own floating point (mips_fp_fast)
 to_patch mips_fp_fast target/mips/tcg/fpu_helper.c \
     target/mips/tcg/fpu_helper.c
+# ... before MIPS found its next block from the translated code (gen_jmp_cache_entry)
+to_patch gen_jmp_cache_entry target/mips/tcg/translate.c \
+    target/mips/tcg/translate.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

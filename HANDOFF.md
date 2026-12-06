@@ -14092,3 +14092,22 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
   ahead; a deadline and steps open; the chip's shutdown ends them all; a reset ends the deadline and keeps the clock
   and dictionary). Without the fix 3 of them failed (15.893 s ahead). With it, 158 of 158 pass. The live proof on a
   K1C copy (idle after G28, then a supply cut just after a G28) follows.
+
+## MIPS finds its next block from the translated code (2026-12-06, job mipsspeed, fix B)
+
+- target/mips/tcg/translate.c gen_goto_ptr() and gen_goto_tb() (patch section; build.sh step, marker
+  gen_jmp_cache_entry), as on the ARM boards: a jump through a register (jr, jalr; every return, and under CF_PCREL
+  every j/jal) looks in the processor's jump cache from the translated code (the place of tb_jmp_cache_hash_func(),
+  untagged; pc, hflags & MIPS_HFLAG_TB_MASK read at run time, cs_base 0, this block's cflags, no breakpoints) and goes
+  straight to the block; anything else calls helper_lookup_tb_ptr as before. A pc-relative branch (b, bal, beq...) to
+  another page takes its goto_tb link only while the jump cache holds that very block for that address with the
+  current flags (the jump cache loses every entry whose mapping changes); the first use links it
+  (helper_lookup_tb_ptr_link). Only 32-bit MIPS in system mode on a 64-bit host. SCRIBBLER_MIPS_TB_INLINE=0: both off;
+  SCRIBBLER_MIPS_TB_LINK_FAR=0: links to other pages off.
+- K1C, factor 1.00, quiet host (with fix A2): function calls 47.6 -> 91.2 M per guest CPU second, calls to another
+  page 52.9 -> 119 M, a whole program (cbench prog) 10.0 -> 11.7 M, system calls 1.18 -> 1.72 M, two processes passing
+  a byte 44.9 -> 48.4 k.
+- Tests: swlr, asid, selfmod, stress, remap; remapb/forkb (a bal from a fixed stub to another page whose code is
+  swapped by mremap, or differs per process after fork: sc/remap.c in the work folder) 0 failures. Broken variants
+  caught: a link to another page once made always taken (remapb 160000, forkb 762 failures); the in-line look-up
+  ignoring the flags (kernel crash at boot).
