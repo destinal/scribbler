@@ -13626,3 +13626,28 @@ more are found and proven in a private tree and follow in their own commits (see
   come with a stress guest and a checking switch.
 - **tools/speedcheck** (the owner's wish: a repeatable check that our QEMU is not slower than QEMU as released)
   is written and not yet committed.
+
+## The ARM Linux boards run on 4 KiB target pages: replaced code ran in its old form (2026-12-05, job cpuspeed)
+
+- **The fault** (in v0.1.15 and before): the machines in qemu/hw/arm/t113.c (Hi, SPARKX i7/i8, K2 family), h616.c
+  (SV08) and rk3562.c (U1) did not set `mc->minimum_page_bits`, so QEMU kept ARM's 1 KiB target page. A guest's
+  invalidation of one 4 KiB page cleared the jump cache for 1 KiB of it only: a program that maps new code over old
+  could run translated blocks of the old code. The machines now set 12, as QEMU's own `virt` does. No patch section
+  and no build.sh step: the three files are this repository's, linked into QEMU's tree.
+- **Found by** tools/speedcheck/selfmod.c (replaces its own code seven ways, calls it four ways; ARM, Thumb, AArch64,
+  MIPS, x86-64). SEEN on a Hi: stale calls at 1 KiB in every run (78-437 per 30 s), none at 4 KiB in 5.7 M calls.
+  Putting stock QEMU's flush back at every DACR/CONTEXTIDR write (a private test switch) also gave none at 1 KiB:
+  that supports, not proves, that stock's blanket flushes hid it and our DACR tracking exposed it.
+- **Faster too** (same Hi, same binary, factor 1.00): system calls 175 k -> 445 k per guest-CPU second, pipe
+  ping-pong 2.3x, page faults +30 %, memcpy 1.5x, fork+exec 1.6x, time to ready 112 -> 97 s; pure CPU rows unchanged.
+  At 1 KiB every 4 KiB guest page was a QEMU "large page": filled 1 KiB at a time, and a one-page flush inside the
+  span emptied the whole address space's TLB.
+- **Full printer run at 4 KiB** (Hi, fast heating on): ready 95 s, G28 (homed xyz), 9x9 mesh, SHAPER_CALIBRATE, a
+  print - all complete; no command after its time, no shutdown.
+- **U1 and SV08** (AArch64 kernels, which also run 32-bit programs): at 1 KiB selfmod ran stale code in 64-bit, ARM
+  and Thumb code (U1 728/266/1285, SV08 1919/951/2613 per 30 s), at 4 KiB none; G28 homed all axes, moves done.
+  Found on the way, not from this change: an idle SV08 guest spends a whole core in `janus` (the WebRTC gateway),
+  at 1 KiB and 4 KiB alike - its time factor sits near 20 while it does.
+- Nothing stored depends on the page size: scribbler keeps no QEMU machine snapshots (golden printers are disk images).
+- Record: ~/scribbler-work/src/cpuspeed-work/NOTES.md. Still to come from this job: A, D, T re-measured on 4 KiB
+  pages; the MIPS boards; build flags (figures only).

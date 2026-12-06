@@ -1105,6 +1105,12 @@ static void h616_machine_class_init(ObjectClass *oc, const void *data)
     mc->default_cpus = H616_NCPU;
     mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a53");
     mc->valid_cpu_types = valid_cpu_types;
+    /*
+     * 4 KiB target pages, as the H616's Cortex-A53 (ARMv8-A) has no smaller ones.  Left out, QEMU keeps ARM's
+     * smallest (1 KiB, for ARMv5/v6), and a guest's invalidation of one 4 KiB page cleared the jump cache of
+     * translated code for 1 KiB of it only: code replaced in the rest of the page could run in its old form.
+     */
+    mc->minimum_page_bits = 12;
     mc->default_ram_size = 1 * GiB;
     mc->default_ram_id = "h616.ram";
     mc->no_floppy = mc->no_cdrom = mc->no_parallel = 1;
