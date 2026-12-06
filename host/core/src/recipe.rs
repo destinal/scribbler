@@ -317,6 +317,14 @@ pub fn find_adbd(model: &str, given: Option<&Path>) -> Result<PathBuf> {
     crate::developer::find_adbd(&m, given)
 }
 
+/// The script `adb_bg` leaves running on the printer: `cmd` with its output in `log`, then a line
+/// of its own with the exit status - on a line of its own also when the output did not end in a
+/// newline (curl's answer does not), else the marker would be glued to the last line and not seen.
+fn bg_script(recipe: &str, cmd: &str, log: &str) -> String {
+    format!("#!/bin/sh\n# scribbler recipe {recipe}: the command of one step, left running by itself\ncd /\n(\n{cmd}\n) > {log} 2>&1\n\
+             r=$?\nt=$(tail -c 1 {log} 2>/dev/null) || t=x\n[ -z \"$t\" ] || echo >> {log}\necho \"SCRIBBLER-RECIPE-EXIT=$r\" >> {log}\n")
+}
+
 // ---- running a recipe
 
 /// How a run goes.
@@ -873,7 +881,7 @@ impl<'a> Run<'a> {
         }
         let limit = dur(&s["timeout"], 3600.0);
         let script = format!("/tmp/scribbler-recipe-{}.sh", std::process::id());
-        self.push_text(&format!("#!/bin/sh\n# scribbler recipe {}: the command of one step, left running by itself\ncd /\n(\n{cmd}\n) > {log} 2>&1\necho \"SCRIBBLER-RECIPE-EXIT=$?\" >> {log}\n", self.r.id), &script)?;
+        self.push_text(&bg_script(&self.r.id, &cmd, &log), &script)?;
         self.sh(&format!("rm -f {log}; nohup sh {script} > /dev/null 2>&1 & echo started"), Duration::from_secs(60), Duration::from_secs(60))?;
         let (deadline, mut at, mut tail): (Instant, u64, Vec<String>) = (Instant::now() + limit, 0, Vec::new());
         let mut said = Instant::now();
@@ -1308,6 +1316,25 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// adb_bg's marker is on a line of its own, with the command's status, whether or not its
+    /// output ended in a newline
+    #[cfg(unix)]
+    #[test]
+    fn bg_script_marker_on_its_own_line() {
+        let dir = std::env::temp_dir().join(format!("scribbler-bg-script-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (cmd, want) in [("printf '{\"result\": \"ok\"}'", "{\"result\": \"ok\"}\nSCRIBBLER-RECIPE-EXIT=0\n"),
+                            ("echo done; exit 3", "done\nSCRIBBLER-RECIPE-EXIT=3\n"),
+                            ("true", "SCRIBBLER-RECIPE-EXIT=0\n")] {
+            let log = dir.join("out.log");
+            let script = dir.join("step.sh");
+            std::fs::write(&script, bg_script("test", cmd, log.to_str().unwrap())).unwrap();
+            assert!(std::process::Command::new("sh").arg(&script).status().unwrap().success());
+            assert_eq!(std::fs::read_to_string(&log).unwrap(), want, "{cmd}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn shipped_recipes_are_valid() {
