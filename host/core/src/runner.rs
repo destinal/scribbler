@@ -1178,6 +1178,11 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         args.insert(at, ends.get(&core_control_end(c)).qemu_chardev(CORE_CONTROL, 500).into());
         args.insert(at, "-chardev".into());
     }
+    // the Creator 5's boot stage run from the eMMC instead of played (`spl`: x2600.c), where set
+    if let Some(o) = spl_option(&board, &m.meta["settings"]) {
+        machine += o;
+        args[1] = machine.clone().into();
+    }
     // devices of fitted hardware mods (the K1 CFS kit's CH340 cable on the board's USB: hardware_mods.rs)
     let fitted = crate::hardware_mods::machine_options(&m.model(), &m.meta["settings"]);
     if !fitted.is_empty() {
@@ -1553,6 +1558,11 @@ mod tests {
         assert!(l.ends_with("-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,\
                              hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:5560-:5555 -device usb-net,bus=usb-bus.0,port=1.7,netdev=net0"), "{l}");
         assert!(!l.contains("-nic"));
+        // `spl`: the boot stage on the eMMC runs (run) or is played (played, or not set); only the Creator 5's board takes it
+        assert_eq!(spl_option(&c5, &json!({"spl": "run"})), Some(",spl=run"));
+        assert_eq!(spl_option(&c5, &json!({"spl": "played"})), None);
+        assert_eq!(spl_option(&c5, &json!({})), None);
+        assert_eq!(spl_option(&k1, &json!({"spl": "run"})), None);
         // ... and on its own Wi-Fi (the models' default): the RTL8821CU module on the second controller's one port,
         // the same forwards and adb on its network, no USB Ethernet adapter
         let settings = json!({"network": "wifi", "adb": true});
@@ -1948,6 +1958,12 @@ mod tests {
                                        hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:8701-:4409,hostfwd=tcp:127.0.0.1:5555-:5555 \
                                        -nic user,model=x2000-wifi,net=10.0.3.0/24,id=wifi -qmp unix:pad-net.sock,server=on,wait=off"), "{}", line(&args));
     }
+}
+
+/// The board's option for the `spl` setting: ",spl=run" on the Creator 5's board when the setting says run
+/// (the boot ROM hands over to the SPL on the eMMC: x2600.c); nothing otherwise - the board plays the SPL's work.
+fn spl_option(board: &Board, settings: &Value) -> Option<&'static str> {
+    (board.machine() == "creator5" && settings["spl"].as_str() == Some("run")).then_some(",spl=run")
 }
 
 /// A file a developer may put into a printer's directory to try filament units the printer's

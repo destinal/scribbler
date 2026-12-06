@@ -32,14 +32,33 @@
 #include "qemu/osdep.h"
 #include "qemu/units.h"
 #include "qemu/error-report.h"
+#include "qemu/log.h"
 #include "qemu/bswap.h"
 #include "system/address-spaces.h"
 #include "system/block-backend.h"
 #include "system/cpu-timers.h"
 #include "system/reset.h"
 #include "hw/core/irq.h"
+#include "qapi/error.h"
 #include "x2600.h"
 #include "../misc/scribbler_chip_lines.h"
+
+#define EFUSE_WORDS     64              /* 2048 bits: the control register's word address has 6 bits */
+#define EFUSE_NDATA     8               /* data registers: a read of up to 8 words (its length field has 3 bits) */
+
+/* the Creator 5 machine: the X2000 family's, and how it starts */
+typedef struct X2600State {
+    X2000State parent;
+    bool spl_run;                   /* spl=run: the SPL on the eMMC runs (else its work is done in its place) */
+    uint32_t socid;                 /* the SoC information burnt into the efuse (20 bits) */
+    MemoryRegion io_efuse, io_ddr_phy;
+    uint32_t fuse[EFUSE_WORDS];     /* the efuse's bits, as words */
+    uint32_t efuse_ctrl, efuse_cfg, efuse_state, efuse_data[EFUSE_NDATA];
+    uint32_t phy[0x1000 / 4];       /* the memory PHY's registers as written */
+    bool phy_pll, phy_zq, phy_wl, phy_calib;    /* its PLL locked; ZQ, write-levelling, read calibration done */
+} X2600State;
+
+#define X2600_MACHINE(obj) ((X2600State *)(obj))
 
 const X2000Layout x2600_layout = {
     .gpio = X2600_GPIO, .gpio_port = 0x1000, .gpio_port_shadow = true,
@@ -149,26 +168,19 @@ static char *mem_args(X2000State *s)
                            mib - 20, (mib - 20) * MiB, (mib - 4) * MiB, high);
 }
 
-/* puts "[mem-start...mem-end]" (or "[mem]") of the template in place of the memory arguments */
+/* puts the memory arguments in place of "[mem-start...mem-end]" (or "[mem]") of the template, as the SPL does */
 static char *fill_cmdline(X2000State *s, const char *tmpl)
 {
     const char *from = strchr(tmpl, '['), *to = from ? strchr(from, ']') : NULL;
     g_autofree char *mem = mem_args(s);
     g_autofree char *head = NULL;
-    char *line, *p;
 
     if (!from || !to) {
         return g_strdup(tmpl);
     }
     head = g_strndup(tmpl, from - tmpl);
-    line = g_strdup_printf("%s%s%s", head, mem, to + 1);
-    /* the SPL's templates have runs of blanks around the placeholder */
-    for (p = line; *p; p++) {
-        while (p[0] == ' ' && p[1] == ' ') {
-            memmove(p, p + 1, strlen(p));
-        }
-    }
-    return line;
+    /* the blanks around the placeholder stay, as the SPL leaves them (seen with spl=run) */
+    return g_strdup_printf("%s%s%s", head, mem, to + 1);
 }
 
 /* A legacy uImage (uncompressed, as FlashForge's are) into memory; its entry point, or 0. */
@@ -196,34 +208,52 @@ static uint32_t load_uimage_buf(const uint8_t *img, size_t len, const char *what
 }
 
 /*
- * The clocks as the SPL leaves them, for the kernel's clock driver (clk-x2600.c) to read:
- * APLL 1152 MHz and MPLL 1200 MHz (m = 48 and 50, n = 1, od1 = od0 = 1; "on" follows "enable"
- * in the CPM's model), the CPU on APLL, L2 cache at half, AHB0 and AHB2 at 200 MHz and APB at
- * 100 MHz from MPLL.  The APLL is the printer's: its SPL's settings on the eMMC (the 24 MHz
- * crystal, then 1152000000 for the CPU) and its lpj=11476992 (1148 million loops a second) say
- * so, and the PWM block's clock, APLL / 3 = 384 MHz, is what OpenCreator's beeper measured
- * (x2000_soc.c).  The rest is approximate: chosen from the driver's rate table, not read on a
- * printer; only the relations matter there (no device in the emulator runs at a clock's pace).
+ * The clock unit as the Creator 5's SPL leaves it, for the kernel's clock driver (clk-x2600.c) to
+ * read: every register the SPL writes, with the value it leaves there.  SEEN: the SPL on the
+ * stock eMMC run by spl=run (2026-12-05; its console's lines "CPA_CPAPCR:03004909",
+ * "CPM_CPMPCR:04b04909", "CPM_CPEPCR:01905109", "CPM_CPCCR:9a0b5410" - bit 3, "on", follows
+ * "enable" in the CPM's model).  So APLL 1152 MHz (the CPU, lpj=11476992), MPLL 1800 MHz, EPLL
+ * 300 MHz; L2 576, AHB0 360, AHB2 300, APB 150 MHz; the memory at MPLL / 2 = 900 MHz.  The
+ * dividers of the devices the SPL sets (MAC PHY, SSI, LCD pixel, MSC0, PWM, SFC, MSC1), all
+ * clock gates open (CLKGR0/1 0), and 0xe0 bit 31: the SD pins at 1.8 V ("Set SD voltage").
+ * The PWM's divider is the SPL's (APLL / 16); the kernel's PWM driver sets its own (x2000_soc.c).
+ * No device in the emulator runs at a clock's pace (the UARTs' divisors come from a table for
+ * the 24 MHz crystal); the kernel's view is the printer's.
  */
 static void x2600_spl_clocks(X2000State *s)
 {
-    const uint32_t pll = (1u << 14) | (1u << 11) | (1u << 8) | 1;
+    static const struct { hwaddr reg; uint32_t val; } set[] = {
+        { 0x00, 0x9a0b5410 },       /* CPCCR: CPU on APLL, the buses on MPLL; dividers - 1: APB 11, AHB2 5, AHB0 4, L2 1, CPU 0 */
+        { 0x10, 0x03004901 },       /* CPAPCR: m 48, n 1, od1 1, od0 1, on */
+        { 0x14, 0x04b04901 },       /* CPMPCR: m 75 */
+        { 0x18, 0x01905101 },       /* CPEPCR: m 25, od1 2 */
+        { 0x20, 0 }, { 0x28, 0 },   /* CLKGR0, CLKGR1 */
+        { 0x2c, 0xa0000001 },       /* DDRCDR: MPLL / 2 */
+        { 0x54, 0x6800000f }, { 0x5c, 0x6800000f }, { 0x64, 0x6800000f },   /* MACPHYCDR, SSICDR, LPCDR */
+        { 0x68, 0x60200011 },       /* MSC0CDR */
+        { 0x6c, 0x2800000f }, { 0x74, 0x6800000f },                         /* PWMCDR, SFCCDR */
+        { 0xa4, 0x40000000 },       /* MSC1CDR */
+        { 0xe0, 0x80000000 },       /* the SD pins' supply: 1.8 V */
+    };
+    int i;
 
-    s->cpm[0x10 >> 2] = (48u << 20) | pll;      /* CPAPCR */
-    s->cpm[0x14 >> 2] = (50u << 20) | pll;      /* CPMPCR */
-    s->cpm[0x00 >> 2] = (2u << 30) | (1u << 28) | (2u << 26) | (2u << 24) |     /* CPCCR: sources */
-                        (11u << 16) | (5u << 12) | (5u << 8) | (1u << 4) | 0;   /* APB, AHB2, AHB0, L2, CPU dividers - 1 */
+    for (i = 0; i < ARRAY_SIZE(set); i++) {
+        s->cpm[set[i].reg >> 2] = set[i].val;
+    }
 }
 
 /*
- * The console UART as the SPL leaves it: 115200 baud, 8N1, FIFOs and unit on.  The kernel's
- * early console (arch/mips/xburst2/soc-x2600/serial.c) prints on the first of UARTs 0..3
- * whose line control register is not 0, and on none if all are.
+ * The console UART as the SPL leaves it (SEEN, its writes with spl=run): 115200 baud from the
+ * 24 MHz crystal, 8N1, FIFOs and unit on, the scratch register and Ingenic's three registers
+ * behind the 16550's.  The kernel's early console (arch/mips/xburst2/soc-x2600/serial.c) prints on
+ * the first of UARTs 0..3 whose line control register is not 0, and on none if all are.
  */
 static void x2600_spl_console(void)
 {
     static const struct { hwaddr reg; uint32_t val; } set[] = {
-        { 0x0c, 0x83 }, { 0x00, 13 }, { 0x04, 0 }, { 0x0c, 0x03 }, { 0x08, 0x17 },
+        { 0x20, 0xfc }, { 0x24, 0x10 }, { 0x28, 0 },
+        { 0x04, 0 }, { 0x08, 0xef }, { 0x0c, 0x03 },
+        { 0x0c, 0x83 }, { 0x04, 0 }, { 0x00, 13 }, { 0x0c, 0x03 }, { 0x08, 0x17 }, { 0x1c, 0xa9 },
     };
     int i;
 
@@ -232,6 +262,42 @@ static void x2600_spl_console(void)
 
         address_space_write(&address_space_memory, X2000_UART + set[i].reg, MEMTXATTRS_UNSPECIFIED, &v, 4);
     }
+}
+
+/* ---- spl=run: the boot ROM's hand-over to the SPL on the eMMC ---- */
+
+#define SPL_EMMC_OFFSET 0x4400
+#define SPL_MAGIC       0x4d53504c      /* "LPSM" on the disk */
+#define SPL_LOAD        0x80001000u
+#define SPL_ENTRY       (SPL_LOAD + 0x800)
+#define SPL_STACK       SPL_LOAD
+#define SPL_MAX         0x7000          /* what lies between the load address and the end of the ROM's 32 KiB */
+
+static bool x2600_rom_boot(X2000State *s)
+{
+    uint8_t head[512];
+    g_autofree uint8_t *spl = NULL;
+    uint32_t len;
+
+    if (s->cpm[0xcc >> 2] == 0x42575302) {      /* software asked for USB boot mode */
+        return false;
+    }
+    if (!s->emmc || blk_pread(s->emmc, SPL_EMMC_OFFSET, sizeof(head), head, 0) < 0 || ldl_le_p(head) != SPL_MAGIC) {
+        return false;
+    }
+    len = ldl_le_p(head + 4) * 512;
+    if (len <= 0x800 || len > SPL_MAX) {
+        return false;
+    }
+    spl = g_malloc(len);
+    if (blk_pread(s->emmc, SPL_EMMC_OFFSET, len, spl, 0) < 0) {
+        return false;
+    }
+    address_space_write(&address_space_memory, SPL_LOAD & 0x1fffffff, MEMTXATTRS_UNSPECIFIED, spl, len);
+    cpu_set_pc(CPU(s->cpu[0]), (int32_t)SPL_ENTRY);
+    s->cpu[0]->env.active_tc.gpr[29] = (int32_t)SPL_STACK;
+    info_report("creator5: boot ROM: the SPL from the eMMC (%u bytes) at %#x", len, SPL_ENTRY);
+    return true;
 }
 
 static bool x2600_boot(X2000State *s)
@@ -243,6 +309,9 @@ static bool x2600_boot(X2000State *s)
     uint32_t ep, argv[2], at = ARGV_AT;
     CPUMIPSState *env = &s->cpu[0]->env;
 
+    if (X2600_MACHINE(s)->spl_run) {
+        return x2600_rom_boot(s);
+    }
     x2600_spl_clocks(s);
     x2600_spl_console();
     if (ms->kernel_filename) {
@@ -312,6 +381,167 @@ static bool x2600_boot(X2000State *s)
     return true;
 }
 
+/*
+ * The efuse (0x13480000), as Ingenic's SPL (arch/mips/cpu/xburst2/x2600/check_socid.c) and kernel
+ * (arch/mips/xburst2/soc-x2600/check_id.c) read it:
+ *   0x00 CTRL   bits 26-21 the first word, 18-16 the words less one, 8 power down, 1 write, 0 read
+ *   0x04 CFG    read timing (kept)
+ *   0x08 STATE  bit 0: the read is done
+ *   0x0c + 4n   DATA: the words read
+ * A read is done at once.  Programming (bit 1) is not modelled: nothing is burnt, the bit reads done.
+ *
+ * What is burnt: the SoC information only (words 0x1a-0x1b; the chip id and the rest blank).  It is
+ * 20 bits written twice from fuse byte 0x6b: bits 19-16 the chip (1: X2600E, 3: X2600H), 15 the
+ * memory's type (1: DDR3), 14-11 its maker, 10-7 its size.  The SPL picks its memory set - and so
+ * the memory Linux is told of - by type and size (check_socid() and get_ddr_params() of the SPL;
+ * its four sets: X2600M-DDR2 64 MiB, X2600E-DDR3 256 MiB, X2600H-DDR3L 512 MiB, X2600N-DDR3
+ * 128 MiB).  Without a valid id it falls back to the set the burning tool writes into its header,
+ * blank on the Creator 5's eMMC, and then to the last set, 128 MiB.
+ *
+ * The Creator 5 has 512 MiB: a real one's /proc/meminfo (2026-12-05: MemTotal 483964 kB, HighTotal
+ * 262144 kB) is the SPL's 512 MiB set, 236 MiB low and 256 MiB at 0x30000000.  Its fuse itself has
+ * not been read, so its id is inferred: the one that picks that set.  The default id follows the
+ * machine's memory: 0x38200 (X2600H, DDR3, size 4: the SPL's 512 MiB set) with 512 MiB, 0x18000
+ * (X2600E, DDR3, size 0: its 256 MiB set) with 256 MiB or less - so that what the SPL tells Linux
+ * is the memory there is.  The "socid" property sets another id (the memory stays what -m says).
+ */
+#define EFUSE_SOCINFO   0x1a
+
+#define SOCID_X2600H_512M   0x38200
+#define SOCID_X2600E_256M   0x18000
+
+static void x2600_efuse_burn(X2600State *x)
+{
+    if (!x->socid) {
+        x->socid = MACHINE(x)->ram_size <= 256 * MiB ? SOCID_X2600E_256M : SOCID_X2600H_512M;
+    }
+    memset(x->fuse, 0, sizeof(x->fuse));
+    x->fuse[EFUSE_SOCINFO] = (x->socid & 0xff) << 24;
+    x->fuse[EFUSE_SOCINFO + 1] = (x->socid >> 8 & 0xfff) | x->socid << 12;
+}
+
+static uint64_t x2600_efuse_read(void *opaque, hwaddr addr, unsigned size)
+{
+    X2600State *x = opaque;
+
+    switch (addr) {
+    case 0x00: return x->efuse_ctrl;
+    case 0x04: return x->efuse_cfg;
+    case 0x08: return x->efuse_state;
+    }
+    if (addr >= 0x0c && addr < 0x0c + 4 * EFUSE_NDATA) {
+        return x->efuse_data[(addr - 0x0c) / 4];
+    }
+    qemu_log_mask(LOG_UNIMP, "x2600 efuse: read %#" HWADDR_PRIx "\n", addr);
+    return 0;
+}
+
+static void x2600_efuse_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+{
+    X2600State *x = opaque;
+    unsigned at = val >> 21 & 0x3f, n = (val >> 16 & 7) + 1, i;
+
+    switch (addr) {
+    case 0x00:
+        x->efuse_ctrl = val;
+        x->efuse_state = 0;
+        if ((val & 1) && !(val & (1 << 8))) {
+            for (i = 0; i < n; i++) {
+                x->efuse_data[i] = at + i < EFUSE_WORDS ? x->fuse[at + i] : 0;
+            }
+            x->efuse_state |= 1;
+        }
+        if (val & 2) {
+            qemu_log_mask(LOG_UNIMP, "x2600 efuse: programming not modelled (nothing burnt)\n");
+            x->efuse_state |= 2;
+        }
+        return;
+    case 0x04:
+        x->efuse_cfg = val;
+        return;
+    }
+    if (addr >= 0x0c && addr < 0x0c + 4 * EFUSE_NDATA) {
+        x->efuse_data[(addr - 0x0c) / 4] = val;
+        return;
+    }
+    qemu_log_mask(LOG_UNIMP, "x2600 efuse: write %#" HWADDR_PRIx " = %#" PRIx64 "\n", addr, val);
+}
+
+static const MemoryRegionOps x2600_efuse_ops = {
+    .read = x2600_efuse_read, .write = x2600_efuse_write, .endianness = DEVICE_LITTLE_ENDIAN,
+    .impl = { .min_access_size = 4, .max_access_size = 4 },
+};
+
+/*
+ * The memory PHY (0x13011000; Ingenic's "innophy" of the X2600), at the level of the SPL's memory
+ * set-up (arch/mips/cpu/xburst2/ddr_innophy_x2600.c, register places in asm/ddr_innophy.h).  Every
+ * register keeps what was written; what the SPL waits for comes as from a PHY whose steps
+ * succeed:
+ *   0x14c PLL_CTRL written      -> 0x180 PLL_LOCK bit 2: the PHY's PLL locked
+ *   0x050 ZQ_CALIB_EN bit 5     -> 0x1ac ZQ_CALIB_DONE = 1
+ *   0x008 TRAINING_CTRL bit 2   -> 0x188 WL_DONE = 3 (write levelling, both bytes)
+ *   0x008 TRAINING_CTRL bit 0   -> 0x184 CALIB_DONE = 3 (read DQS calibration, both bytes),
+ *                                  0x1a4 CALIB_ERR without its error bit 6
+ * Each at once.  The memory itself works from the start: what the training finds (the delay
+ * registers) is not modelled - they read what was written, 0 at first.  The controller's side
+ * (0x134f0000, 0x13012000) is the X2000E's model (x2000_soc.c), whose places the X2600 shares.
+ */
+#define PHY_TRAINING    0x008
+#define PHY_ZQ_EN       0x050
+#define PHY_PLL_CTRL    0x14c
+#define PHY_PLL_LOCK    0x180
+#define PHY_CALIB_DONE  0x184
+#define PHY_WL_DONE     0x188
+#define PHY_CALIB_ERR   0x1a4
+#define PHY_ZQ_DONE     0x1ac
+
+static uint64_t x2600_phy_read(void *opaque, hwaddr addr, unsigned size)
+{
+    X2600State *x = opaque;
+    uint32_t v = x->phy[addr >> 2];
+
+    switch (addr & ~3) {
+    case PHY_PLL_LOCK: v = x->phy_pll ? v | 4 : v & ~4u; break;
+    case PHY_CALIB_DONE: v = x->phy_calib ? 3 : 0; break;
+    case PHY_WL_DONE: v = x->phy_wl ? 3 : 0; break;
+    case PHY_CALIB_ERR: v &= ~(1u << 6); break;
+    case PHY_ZQ_DONE: v = x->phy_zq; break;
+    }
+    return extract64(v, (addr & 3) * 8, size * 8);
+}
+
+static void x2600_phy_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+{
+    X2600State *x = opaque;
+    hwaddr r = addr & ~3;
+    uint32_t v = deposit64(x->phy[addr >> 2], (addr & 3) * 8, size * 8, val);
+
+    x->phy[addr >> 2] = v;
+    switch (r) {
+    case PHY_PLL_CTRL: x->phy_pll = true; break;
+    case PHY_ZQ_EN: x->phy_zq |= v >> 5 & 1; break;
+    case PHY_TRAINING:
+        x->phy_wl |= v >> 2 & 1;
+        x->phy_calib |= v & 1;
+        break;
+    }
+}
+
+static const MemoryRegionOps x2600_phy_ops = {
+    .read = x2600_phy_read, .write = x2600_phy_write, .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 4 },
+};
+
+static void x2600_soc_reset(void *opaque)
+{
+    X2600State *x = opaque;
+
+    x->efuse_ctrl = x->efuse_cfg = x->efuse_state = 0;
+    memset(x->efuse_data, 0, sizeof(x->efuse_data));
+    memset(x->phy, 0, sizeof(x->phy));
+    x->phy_pll = x->phy_zq = x->phy_wl = x->phy_calib = false;
+}
+
 #define C5_NRST     (1 * 32 + 17)
 #define C5_BOOT0    (1 * 32 + 18)
 
@@ -363,6 +593,13 @@ static void x2600_init(MachineState *ms)
     qemu_irq *lines_irq;
 
     x2000_init(ms);
+    /* the efuse and the memory PHY: the X2600's own, over the X2000E's places (x2000_soc.c) */
+    x2600_efuse_burn(X2600_MACHINE(s));
+    memory_region_init_io(&X2600_MACHINE(s)->io_efuse, OBJECT(s), &x2600_efuse_ops, s, "x2600.efuse", 0x100);
+    memory_region_add_subregion(get_system_memory(), X2600_EFUSE, &X2600_MACHINE(s)->io_efuse);
+    memory_region_init_io(&X2600_MACHINE(s)->io_ddr_phy, OBJECT(s), &x2600_phy_ops, s, "x2600.ddr-phy", 0x1000);
+    memory_region_add_subregion_overlap(get_system_memory(), X2000_DDR_PHY + 0x1000, &X2600_MACHINE(s)->io_ddr_phy, 1);
+    qemu_register_reset(x2600_soc_reset, s);
     /*
      * The touch chip (FlashForge's gt9xx_touch.sh: I2C bus 0, interrupt PC07, reset PC08,
      * 800 x 480 in its module's options).  Its driver is a module FlashForge's start-up loads;
@@ -400,6 +637,20 @@ static void x2600_init(MachineState *ms)
     qemu_register_reset(x2600_chip_lines_reset, s);
 }
 
+static char *x2600_get_spl(Object *obj, Error **errp)
+{
+    return g_strdup(X2600_MACHINE(obj)->spl_run ? "run" : "played");
+}
+
+static void x2600_set_spl(Object *obj, const char *value, Error **errp)
+{
+    if (strcmp(value, "run") && strcmp(value, "played")) {
+        error_setg(errp, "spl: run or played");
+        return;
+    }
+    X2600_MACHINE(obj)->spl_run = !strcmp(value, "run");
+}
+
 static void creator5_class_init(ObjectClass *oc, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(oc);
@@ -423,12 +674,22 @@ static void creator5_class_init(ObjectClass *oc, const void *data)
      * OpenCreator's beeper call it "pc12").  Seen: cmd_pwm set_wc pc12 wrote channel 13's WCFG.
      */
     xc->buzzer_pwm = 13 + 1;
+    object_class_property_add_str(oc, "spl", x2600_get_spl, x2600_set_spl);
+    object_class_property_set_description(oc, "spl",
+        "How Linux is started: played (default) - the SPL's work is done in its place; "
+        "run - the boot ROM hands over to the SPL on the eMMC (0x4400), which sets clocks and memory up and starts Linux itself");
+    object_class_property_add_uint32_ptr(oc, "socid", (uint32_t *)offsetof(X2600State, socid), OBJ_PROP_FLAG_READWRITE);
+    object_class_property_set_description(oc, "socid",
+        "The SoC information burnt into the efuse (20 bits; 0, the default: by the memory - 0x38200, an X2600H with "
+        "512 MiB of DDR3, with -m 512M; 0x18000, an X2600E with 256 MiB, with -m 256M or less. The SPL picks its memory set by it)");
 }
+
 
 static const TypeInfo x2600_types[] = {
     {
         .name = MACHINE_TYPE_NAME("creator5"),
         .parent = TYPE_X2000_MACHINE,
+        .instance_size = sizeof(X2600State),
         .class_init = creator5_class_init,
     },
 };

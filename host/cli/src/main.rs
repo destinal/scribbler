@@ -140,6 +140,12 @@ const USAGE: &str = "usage: scribbler <command>
                                      socket - usb2: a USB 2.0 hub, high speed (480 Mb/s), as the board has, the default;
                                      usb1: a USB 1.1 hub, everything on the socket at full speed (12 Mb/s), to reproduce a
                                      slow set-up). From the next start
+                                     spl (the Creator 5 and Creator 5 Pro: how Linux is started - played: scribbler
+                                     does the boot stage's work in its place (reads the ota slot, loads the kernel, the
+                                     command line), the default; run: the board's boot ROM hands over to the boot stage on
+                                     the eMMC (Ingenic's U-Boot SPL at 0x4400), which sets the clocks and the memory up
+                                     and starts Linux itself, as on the printer; a broken kernel slot then stops the start
+                                     as it would the printer's). From the next start
                                      hardware (stock: the machine is described from the stock configuration the printer
                                      was made with and its mods, for another firmware that writes its own printer.cfg
                                      such as SimpleAF; config: from the printer's own printer.cfg, the default)

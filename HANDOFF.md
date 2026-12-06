@@ -13687,3 +13687,53 @@ internet (the models' Details say so).
   lines; OCFS's release will be built with its own toolchain and its own boot stage: its package
   and hash will differ, and the golden printers are made again from it then (and `firmware.fetch`
   pinned in models.json).
+
+## The Creator 5's SPL runs from the boot ROM's hand-over: `spl=run` (2026-12-05, job x2600spl)
+
+The owner's decision: the emulated X2600 must be able to EXECUTE the SPL on the eMMC (Ingenic's U-Boot 2013.07 SPL at
+0x4400), so that OCFS's SPL code (PLLs, socid, partitions, memory arguments, MMC, boot glue) runs somewhere before
+its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
+
+- **Setting `spl`** (Creator 5, Creator 5 Pro; `scribbler set ID spl=run`, from the next start; CLI only, not in the
+  window): `played` (the default, as before: x2600.c does the SPL's work) or `run`: the machine option
+  `spl=run`; the ROM hand-over loads the SPL (LPSM header, word +4 = its length in 512-byte sectors) to
+  0x80001000, pc 0x80001800, sp 0x80001000. The SPL sets the PLLs, reads the efuse, trains the DDR, reads `ota`
+  and loads the kernel itself. Off by default until the owner decides (main asks).
+- **What the SoC model gained** (x2600.c): the efuse (0x13480000: read commands, the SoC id at words 0x1a/0x1b;
+  machine property `socid`, default by the memory: 0x38200 X2600H with 512 MiB, 0x18000 X2600E with 256 MiB);
+  the X2600 DDR PHY (0x13011000: PLL lock, ZQ, write levelling and calibration done, no error) over the X2000's.
+  The DDR controller and its APB side were already the X2000's.
+- **x2000_msc.c** (shared with the K1 family and the KE): writing the SDMA address while no transfer runs only
+  keeps it. QEMU's SDHCI started a transfer from it (with no command), and the X2600 SPL's read routine (count,
+  mode, address, then the command) read garbage, then "infinite transfer is not supported".
+- **The played path now leaves what the SPL leaves** (main's decision): every clock unit register the SPL writes
+  (MPLL 1800 MHz, CPCCR 9a0b5410: AHB0 360, AHB2 300, APB 150 MHz, the memory at 900 MHz; was MPLL 1200,
+  AHB 200/200, APB 100, ddr 0), the UART registers it writes, and the command line with its blanks. **Existing
+  Creator 5 printers see the new clock values at their next start.** Device rates checked: the UARTs' speeds are
+  the same (Ingenic's driver divides the 24 MHz crystal), the PWM clock is APLL / 3 both ways, the watchdog runs
+  from the RTC clock, the OST from the crystal; the MSC's divider is not paced.
+- **The Creator 5's memory: 512 MiB**, confirmed from a real Creator 5's /proc/meminfo (owner, 2026-12-05: MemTotal
+  483964 kB, HighTotal 262144 kB); the emulated one with the SPL's set says the same (below).
+- **SEEN** (fast heating on throughout; simulated chips; private emulator and CLI; host load 7-14, said per run in
+  NOTES.md). Printers from a copy of pr1/c5pub/img/c5-emmc.img (`create ... chips=pr1/ocfw adb=on`; the non-Pro with
+  keep_machine=on; the image lacks firmwareRes/config/*.json, pushed from pr1/c5pub as in the Creator 5 section above):
+  - Creator 5 Pro, spl=run: the SPL's lines on the console (CPM_CPCCR:9a0b5410, SOC: X2600H, DDR3: X2600H-DDR3L),
+    ready 127 s, G28 29 s (homed xyz), c5-two-tools print complete. spl=played: ready, G28, print complete.
+  - Creator 5, spl=run: ready 105 s, G28, print complete (an earlier try at host load 14 was cancelled by
+    "Communication timeout during homing"; the same print then passed both ways). spl=played: ready 109 s, G28,
+    print complete; /proc/meminfo MemTotal 483964 kB, HighTotal 262144 kB, LowTotal 221820 kB - the real printer's.
+  - Both ways the kernel prints the same clocks and command line. Bare QEMU: the SPL adds about 0.1-0.2 s before
+    Linux starts.
+  - Slots (bare QEMU, private copies): `ota:kernel` boots the first kernel (root=/dev/mmcblk0p2); kernel2 with its
+    header zeroed: the SPL loads the slot as a raw image to 0x80100000 and jumps there - the start hangs, no
+    fallback to the other slot (as the printer's SPL would).
+  - With -m 256: "SOC: X2600E", "DDR3: X2600E-DDR3", no high memory on the command line.
+  - x2000_msc.c regression: a K1C (from k1c-stock) and an Ender-3 V3 KE (from ke-stock) cold-booted through their
+    factory SPL, ready, square2 uploaded and printed, complete; no MMC errors.
+  - OCFS's SPL preview (u-boot-with-spl.bin spliced at 0x4400 into a stock copy) runs with spl=run: X2600H-DDR3L,
+    the 512 MiB command line, the same kernel clocks; its differences from the stock SPL went to OCFS via main.
+- **Not done:** the GUI has no switch for `spl` (CLI and docs only); an eMMC that stays busy (OCR) cannot be made yet
+  (a test property for x2000_msc.c would be needed); a guest reboot under spl=run was not tried.
+- **USB boot (the owner's to-do: Ingenic's cloner or nocry against the X2600):** the ROM hand-over already stops
+  where the CPM asks for USB boot; it would need the X2600 boot ROM's USB device side (the X2000 machine has one),
+  the cloner's IDs and load protocol checked against its code, and the SPL's "return to bootrom" handled (notes).

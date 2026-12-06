@@ -1588,6 +1588,15 @@ impl Machine {
                     bail!("usb_hub: usb2 (a USB 2.0 hub: high speed, as on the board; the default) or usb1 (a USB 1.1 hub: everything on the socket at full speed, 12 Mb/s, as with a slow hub in between)");
                 }
                 self.meta["settings"][k] = v.clone();
+            } else if k == "spl" {
+                // the Creator 5's boot stage: played in its place (the default) or run from the eMMC (x2600.c); from the next start
+                if self.board().map(|b| b.machine() != "creator5").unwrap_or(true) {
+                    bail!("spl: only on the Creator 5 and Creator 5 Pro");
+                }
+                if !matches!(v.as_str(), Some("run" | "played")) {
+                    bail!("spl: run (the boot stage on the eMMC runs and starts Linux, as on the printer) or played (its work done in its place; the default)");
+                }
+                self.meta["settings"][k] = v.clone();
             } else if k == crate::composite::KEY {
                 // (composite: EXPERIMENTAL) camera and sticks as one bulk-only USB device, no hub; from the next start
                 self.meta["settings"][k] = crate::composite::check_setting(self.board().ok().as_ref(), v)?;

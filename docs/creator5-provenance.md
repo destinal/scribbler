@@ -332,6 +332,9 @@ interface (its docs/console-lines.md); a change there is a change to the recipes
 release will be built with OCFS's own toolchain and its own boot stage, so its package (and its
 hash) will differ from these development builds; the golden printers are made again from it then.
 
-scribbler starts the package's kernel directly, as it does FlashForge's: the boot ROM, the SPL in
-the package's boot area and U-Boot are not run. A printer that works here does not show that the
-package boots on a real board.
+By default scribbler starts the package's kernel directly, as it does FlashForge's: the SPL in the
+package's boot area is not run, its work is played (`x2600.c`). With `spl=run` the board's boot ROM
+hands over to the SPL on the eMMC, which sets the clocks, trains the memory, reads `ota` and loads
+the kernel itself (`docs/fidelity.md`, "The main computer's boot stage"). That is the SPL's code
+running on scribbler's model of the X2600 (its efuse, its DDR PHY, its MSC): a printer that works
+here does not show that the package boots on a real board.

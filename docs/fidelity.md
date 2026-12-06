@@ -174,6 +174,32 @@ Not modelled in any loader: read or write protection, option bytes, the time era
 writing take. `docs/creator5-provenance.md` ("the chips' loaders") has the Creator 5's sources
 and which details are our own choices.
 
+### The main computer's boot stage (Creator 5)
+
+The Ingenic X2000 boards (the K1 family, the Ender-3 V3 KE's Nebula Pad) run their whole boot
+chain from the boot ROM's hand-over: the SPL and U-Boot on the eMMC, then Linux. The Creator 5's X2600 does not by
+default: scribbler plays its SPL's part (`x2600.c`): it reads the `ota` partition's slot,
+loads that kernel and gives it the command line, the clocks and the console the SPL would
+leave. The setting `spl` chooses:
+
+| `spl` | What starts Linux |
+|---|---|
+| `played` (the default) | scribbler, doing the SPL's work in its place |
+| `run` | the board's boot ROM hands over to the SPL on the eMMC (Ingenic's U-Boot 2013.07 SPL at 0x4400, run from memory at 0x80001000). It sets the PLLs and clocks, reads the SoC id from the efuse, trains the memory, reads `ota` and loads the kernel itself; its lines (`CPM_CPCCR:...`, `SOC: X2600H`, `DDR3: X2600H-DDR3L`) are on the console. A kernel slot it cannot boot stops the start, as on the printer: there is no fallback to the other slot |
+
+`scribbler set ID spl=run`, from the next start (not in the window yet). Linux sees the same
+in both: the command line (with the SPL's blanks), the clocks (APLL 1152 MHz, MPLL 1800 MHz,
+the memory at 900 MHz, AHB0 360, AHB2 300, APB 150 MHz) and the memory. The efuse, the memory
+controller's training and the PLLs answer as the SPL expects: training completes
+("trained OK"), it is not skipped. Where the real chip differs, the model says so in
+`x2600.c`.
+
+**The Creator 5 has 512 MiB**, confirmed from a real Creator 5's /proc/meminfo (owner, 2026-12-05:
+MemTotal 483964 kB, HighTotal 262144 kB): 236 MiB low and 256 MiB high at 0x30000000, the
+SPL's X2600H-DDR3L set. The efuse's SoC id (the machine's `socid` property) follows the
+machine's memory: 0x38200 (an X2600H with DDR3, the SPL's 512 MiB set) with 512 MiB, 0x18000
+(an X2600E, its 256 MiB set) with 256 MiB or less.
+
 ## Choosing
 
 - **Testing firmware, an update, or a fault on the real device:** level 1 for the parts

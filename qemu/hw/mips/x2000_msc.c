@@ -7,7 +7,8 @@
  *  - "auto CMD23" (the kernel's driver uses it for every multi-block transfer);
  *  - erase commands, which QEMU's eMMC lacks (mke2fs and the kernel's discard use them);
  *  - the card answers a stop command (CMD12) in every state, as real eMMCs do; QEMU's card
- *    stays silent outside a transfer, and the loader would wait a second each time.
+ *    stays silent outside a transfer, and the loader would wait a second each time;
+ *  - writing the SDMA address while no transfer runs starts none (the X2600's SPL).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -75,6 +76,17 @@ static void x2000_msc_write(void *opaque, hwaddr addr, uint64_t val, unsigned si
     unsigned cmd = is_cmd ? (val >> ((REG_CMD + 1 - addr) * 8)) & 0x3f : 0;
 
     if (is_cmd && x2000_msc_erase(s, cmd)) {
+        return;
+    }
+    /*
+     * The SDMA address while no transfer runs: only kept.  QEMU's controller starts an SDMA
+     * transfer when its last byte is written and a block count and size are set - with no
+     * command, a read from a card that sends nothing.  Ingenic's X2600 SPL (spl_jzsdhci.c,
+     * mmc_block_read_sdma) sets count, size, mode and address and only then sends the read
+     * command; the transfer starts with the command, as the standard has it.
+     */
+    if (addr < 4 && idle) {
+        s->sdmasysad = deposit32(s->sdmasysad, addr * 8, MIN(size, 4 - addr) * 8, val);
         return;
     }
     /* "auto CMD23": the host sends the block count (kept in the first register) before a multi-block command */
