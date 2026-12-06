@@ -326,7 +326,11 @@ byte for byte the image that tool writes (2026-12-05, package of 84 MB).
 
 The packages used so far are OCFS development builds (0.0.0-dev), not releases: OCFS has published
 none yet, so no address or hash is pinned in `models.json` and `create` takes the file it is given
-(or one in the work folder's `firmware/`).
+(or one in the work folder's `firmware/`). The first-start recipes (`creator5-ocfs`,
+`creator5-pro-ocfs`) follow the lines OCFS writes on the console, which OCFS keeps as a stable
+interface (its docs/console-lines.md); a change there is a change to the recipes. OCFS's first
+release will be built with OCFS's own toolchain and its own boot stage, so its package (and its
+hash) will differ from these development builds; the golden printers are made again from it then.
 
 scribbler starts the package's kernel directly, as it does FlashForge's: the boot ROM, the SPL in
 the package's boot area and U-Boot are not run. A printer that works here does not show that the

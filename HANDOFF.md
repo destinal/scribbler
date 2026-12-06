@@ -13651,3 +13651,39 @@ more are found and proven in a private tree and follow in their own commits (see
 - Nothing stored depends on the page size: scribbler keeps no QEMU machine snapshots (golden printers are disk images).
 - Record: ~/scribbler-work/src/cpuspeed-work/NOTES.md. Still to come from this job: A, D, T re-measured on 4 KiB
   pages; the MIPS boards; build flags (figures only).
+
+## ocfsprn, second part: OCFS's fetch form - the recipes follow it (2026-12-05)
+
+OCFS packages from b11 on no longer carry OpenCreator's files and Kalico: the first start fetches
+them from GitHub at the commits the package pins, restarts by itself and installs them (OCFS
+docs/console-lines.md, "Changed on 2026-12-05"). So the first start of such a printer needs the
+internet (the models' Details say so).
+
+- **recipe.rs**: `wait_log` takes `"fail"` - a line on which the step fails at once instead of at
+  its time limit (OCFS's "REFUSED", "not finished", "NOT flashed" lines). `tap` takes `"after"`
+  `{log, match, timeout}` - each touch waits for a fresh line of that log first (a page that comes
+  and goes) - and `"again"` - a second touch that long after the first. README's step list says so.
+- **The two recipes** (`creator5-ocfs`, `creator5-pro-ocfs`): the model question is ONE step (after
+  a fresh "ocfs-ask-model: offering <model>", touch, 2 s, touch, "chosen <model>" within 12 s, up
+  to 8 turns of the offers); then "model ... chosen on the touchscreen", the chips flashed, "ocfs
+  fetch: done", the restart and "installing OpenCreator from the fetched commits", "ocfs first
+  boot: done", "ocfs network steps: done", ready, chips simulated, second start ready. 15 steps.
+- **Golden printers** (fast heating on while made, off in them):
+  - `creator5-pro-ocfs` from package b13 (604a28540342): 15/15, 1h16m (fetch 2m14, the restart
+    came back by itself, install 9m04, network steps 56m39 - Entware's server is slow).
+    Proof, with the installed CLI and window, fast heating on: a printer made from it was ready
+    in 119 s; about 30 s later G28 homed xyz (Moonraker); OCFS's tests/CR3-print two-tool print
+    complete (566 s of print).
+  - `creator5-ocfs` from package b13: 15/15, 1h06m (model question 7m, fetch 3m02, install
+    8m34, network steps 43m54). Proof the same way: ready in 142 s, G28 homed xyz, the two-tool
+    print complete (577 s of print; host load 15-23 during it).
+- **Seen before, b12 (fetch form, superseded by b13's Wi-Fi password fix):** Pro 15/15 in 1h03.
+- **A start-up window after "ready"** (seen on the plain model, b10): a G28 in the same second as
+  ready was refused ("Missing dock confirmation for T0..T3"), a print cancelled "no filament
+  detected in selected T0"; two minutes later the switches read docked and both worked. Tests wait
+  about 30 s after ready. Not a defect of the model; who looks at the chips' start next may find
+  why the dock buttons and filament inputs report late.
+- **The packages so far are development builds** (0.0.0-dev). The recipes follow OCFS's console
+  lines; OCFS's release will be built with its own toolchain and its own boot stage: its package
+  and hash will differ, and the golden printers are made again from it then (and `firmware.fetch`
+  pinned in models.json).

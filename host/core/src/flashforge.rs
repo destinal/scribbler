@@ -433,7 +433,7 @@ pub fn add_adb(image: &Path, adbd: &Path, say: &dyn Fn(&str)) -> Result<()> {
         fs.mkdirs("/module")?;
         put(ADB_HOOK, text.as_bytes(), "0100755")?;
     }
-    say("adb: nocry-adbd on usershare (/usr/prog/scribbler), started from FlashForge's early hook (/usr/prog/module/driver.sh) on port 5555 of the printer's network");
+    say("adb: nocry-adbd on usershare (/usr/prog/scribbler), started from the early hook the system runs (/usr/prog/module/driver.sh) on port 5555 of the printer's network");
     Ok(())
 }
 

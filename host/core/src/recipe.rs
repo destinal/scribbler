@@ -74,7 +74,7 @@ const KINDS: &[&str] = &[
 /// What else a step may say.
 const COMMON: &[&str] = &[
     "say", "timeout", "tries", "optional", "if", "when", "within", "expect", "capture", "until", "every", "settle", "grace", "log", "to", "ref", "origin",
-    "match", "screen", "connect", "comment", "back", "file", "sha256", "size", "local",
+    "match", "fail", "after", "again", "screen", "connect", "comment", "back", "file", "sha256", "size", "local",
 ];
 
 /// A log's path that begins so is a file this computer keeps of the printer (`Run::host_log`).
@@ -159,19 +159,19 @@ pub fn validate(v: &Value) -> Result<()> {
                 bail!("{id}: step {}: unknown key \"{k}\"", i + 1);
             }
         }
-        for (k, re) in [("expect", &s["expect"]["match"]), ("until", &s["until"]), ("match", &s["match"]), ("when", &s["when"]["match"])] {
+        for (k, re) in [("expect", &s["expect"]["match"]), ("until", &s["until"]), ("match", &s["match"]), ("fail", &s["fail"]), ("after", &s["after"]["match"]), ("when", &s["when"]["match"])] {
             if let Some(r) = re.as_str() {
                 regex::Regex::new(r).map_err(|e| anyhow!("{id}: step {}: {k}: {e}", i + 1))?;
             }
         }
-        for k in ["timeout", "within", "every", "settle", "grace", "sleep"] {
+        for k in ["timeout", "within", "every", "settle", "grace", "sleep", "again"] {
             if let Some(d) = s[k].as_str() {
                 if !d.contains("${") && snapshot::parse_duration(d).is_none() {
                     bail!("{id}: step {}: {k}: a duration (90, 90s, 40m, 1h30m)", i + 1);
                 }
             }
         }
-        if let Some(l) = s["wait_log"].as_str().or(s["mark"].as_str()).or(s["expect"]["log"].as_str()).or(s["when"]["log"].as_str()) {
+        if let Some(l) = s["wait_log"].as_str().or(s["mark"].as_str()).or(s["expect"]["log"].as_str()).or(s["after"]["log"].as_str()).or(s["when"]["log"].as_str()) {
             if !v["logs"][l].is_string() {
                 bail!("{id}: step {}: no log \"{l}\" in \"logs\"", i + 1);
             }
@@ -739,7 +739,19 @@ impl<'a> Run<'a> {
                 let re = regex::Regex::new(&self.s(&s["match"])?)?;
                 let limit = dur(&s["timeout"], 600.0);
                 self.back(&l, &s["back"]);
-                match self.seek(&l, &re, limit)? {
+                // "fail": a line that says it will not come - the step fails on it at once, not at its time limit
+                let fail = match s["fail"].as_str() {
+                    Some(_) => Some(regex::Regex::new(&self.s(&s["fail"])?)?),
+                    None => None,
+                };
+                let either = match &fail {
+                    Some(f) => regex::Regex::new(&format!("(?:{})|(?:{})", re.as_str(), f.as_str()))?,
+                    None => re.clone(),
+                };
+                match self.seek(&l, &either, limit)? {
+                    Some(line) if fail.as_ref().is_some_and(|f| f.is_match(&line) && !re.is_match(&line)) => {
+                        bail!("the {l} log said: {}", line.trim())
+                    }
                     Some(line) => {
                         self.quiet(&line);
                         if let Some(var) = s["capture"].as_str() {
@@ -1030,9 +1042,30 @@ impl<'a> Run<'a> {
             // only what this touch brings: the log read up to now
             self.log_new(l)?;
         }
+        // "after": each touch waits for a fresh line of a log first (a page that comes and goes: touched while it is
+        // there); "again": a second touch that long after the first (a question that wants a touch to confirm)
+        let after = &s["after"];
+        let after_re = match after["match"].as_str() { Some(m) => Some(regex::Regex::new(&self.s(&json!(m))?)?), None => None };
+        let again = s["again"].as_str().map(|_| dur(&s["again"], 2.0));
         for k in 1..=tries {
+            if let (Some(l), Some(re)) = (after["log"].as_str(), &after_re) {
+                if !self.cursors.contains_key(l) {
+                    self.mark(l)?;
+                }
+                self.log_new(l)?;
+                let limit = dur(&after["timeout"], 120.0);
+                if self.seek(l, re, limit)?.is_none() {
+                    bail!("the {l} log did not say /{}/ within {}", re.as_str(), snapshot::say_duration(limit.as_secs_f64()));
+                }
+                // (the page is drawn a moment after its line)
+                std::thread::sleep(Duration::from_millis(500));
+            }
             let before = if change { Some(self.screen_print()?) } else { None };
             self.touch(x, y, w, h)?;
+            if let Some(d) = again {
+                std::thread::sleep(d);
+                self.touch(x, y, w, h)?;
+            }
             let ok = match (&log, &re, before) {
                 (Some(l), Some(re), _) => self.seek(&l.clone(), re, within)?.map(|line| { self.quiet(&line); true }).unwrap_or(false),
                 (_, _, Some(b)) => {

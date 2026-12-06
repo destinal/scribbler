@@ -901,7 +901,9 @@ What a recipe is: a JSON file with the models (and firmware) it is for, what it 
 new printer, another recipe, a snapshot), the settings it needs, its steps, and the golden
 printer's name and note. Steps: start, stop, power_cycle, wait (`ready`, `idle`, ... as `scribbler
 wait`), gcode, adb (a command; `until` repeats it), adb_bg (a long one such as an installer, left
-running on the printer, its log followed), push, git, control, set, tap, wait_log, message,
+running on the printer, its log followed), push, git, control, set, tap (`after`: each touch waits
+for a fresh line of a log; `again`: a second touch that long after), wait_log (`fail`: a line on
+which the step fails at once), message,
 sleep, fetch (a file from an https address, kept only if it has the SHA-256 and size the recipe
 names), install_update (a firmware update file installed on the switched-off printer, as
 `scribbler install-update`). Screen taps are checked against what the printer's screen app writes in its own log
