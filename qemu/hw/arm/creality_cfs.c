@@ -72,6 +72,14 @@
  * that filament is in the tool head's switch, where the extruder is, that the cutter cut -
  * for each head they feed (path) where an attached box's outlet was routed to the heads.
  *
+ * A buffer the user put into a routed tube ("xbuf"; AFC's external buffer: two switches or a
+ * filament pressure sensor on the printer's pins, printer_boards.c drives them): with filament
+ * through it, its travel takes up the difference between what the hub pushes and what the
+ * extruder draws - compressed when the hub pushes against gears that stand, stretched when the
+ * extruder pulls - before the box's own buffer does (chosen: real springs share it by their
+ * stiffness, unknown here).  It rests at the middle of its travel; with no filament through it
+ * it rests there too.
+ *
  * A spool that ends (runs out, or is taken out with its filament far in the tube): the
  * filament's other end leaves the slot's inlet CFS_INLET mm before the hub and is then moved
  * only by what pulls the filament - the hub's motor until the end is past it, then the
@@ -91,6 +99,8 @@
  *                                  through MM of tube from its hub to that head's switch; boxes
  *                                  with one PATH join before it (CFS_JOINT).  Without: path 0,
  *                                  the `tube` above
+ *   xbuf PATH MM                   a buffer of the user's in the tube of head PATH, CFS_XBUF_AT mm
+ *                                  before its switch: MM of travel (a Turtleneck's, an FPS's)
  *   speed MM                       what the hub's motor moves in a second
  * and, as the boxes were left when the printer was last switched off (cfs_save() writes
  * them, the machine's cfs-store=FILE keeps them; they are given after the lines above):
@@ -116,8 +126,10 @@
 #define CFS_BUFFER      30.0            /* mm of slack between "empty" and "full" (chosen; the printer's buffer_empty_len is 30) */
 #define CFS_GEARS       25.0            /* mm from the tool head's switch to the extruder's gears (chosen) */
 #define CFS_CUTTER      5.0             /* mm from the gears to the cutter (chosen: the K2 pulls 10 mm back to leave the gears) */
+#define CFS_NOZZLE      60.0            /* mm from the cutter to the nozzle (chosen) */
 #define CFS_JOINT       150.0           /* mm before the switch where the tubes of several boxes join (chosen) */
 #define CFS_INLET       200.0           /* mm from a slot's inlet (where a spool's end leaves it) to the hub (chosen) */
+#define CFS_XBUF_AT     100.0           /* mm before the head's switch where a buffer of the user's sits in the tube (chosen) */
 #define CFS_FEED_MAX    2600.0          /* "fed more than the maximum length" (the firmware's number was not read; chosen) */
 #define CFS_SLICE       0.002           /* s: the motion is reckoned in steps no longer than this */
 
@@ -211,6 +223,8 @@ struct Cfs {
     double e_mm[CFS_PATHS], e_seen[CFS_PATHS];
     uint32_t cuts[CFS_PATHS], cuts_seen[CFS_PATHS];
     bool machine[CFS_PATHS];    /* the machine has said where that extruder is */
+    /* for each path, a buffer of the user's in its tube ("xbuf"): its travel (0: none) and how far it is compressed */
+    double xtravel[CFS_PATHS], xslack[CFS_PATHS];
     int64_t selfstart;          /* ns: a box's loader starts the program by itself this long after power-on or a reset
                                    ("selfstart SECONDS"; the K1 CFS kit, whose host - AFC - never speaks to a loader); 0: never */
     CfsReply *out;              /* where answers go while a call runs */
@@ -393,6 +407,11 @@ bool cfs_describe(Cfs *c, const char *line)
         c->box[n - 1].tube = v;
         return true;
     }
+    if (!strcmp(word, "xbuf") && sscanf(line, "%*s %u %lf", &x, &v) == 2 && x < CFS_PATHS && v >= 10 && v <= 200) {
+        c->xtravel[x] = v;
+        c->xslack[x] = v / 2;
+        return true;
+    }
     if (!strcmp(word, "speed") && sscanf(line, "%*s %lf", &v) == 1 && v >= 10 && v <= 400) {
         c->speed = v;
         return true;
@@ -421,6 +440,34 @@ static void box_ends(CfsBox *b)
         b->ended = true;
         b->tail = -CFS_INLET;
     }
+}
+
+/* the box's filament goes through the buffer of the user's in its path's tube (none: false) */
+static bool box_through_xbuf(const Cfs *c, const CfsBox *b)
+{
+    double at = box_tube(c, b) - CFS_XBUF_AT;
+
+    return c->xtravel[b->path] > 0 && b->out >= 0 && b->tip > at && !(b->ended && b->tail > at);
+}
+
+/*
+ * Slack `a` mm more (less, a < 0) between the hub and the gears: the buffer of the user's takes it
+ * first where the filament goes through one, then the box's own.  What neither can take: > 0 the
+ * motor pushes against full buffers (and stands), < 0 the filament is taut.
+ */
+static double box_slack(Cfs *c, CfsBox *b, double a)
+{
+    double x, nb;
+
+    if (box_through_xbuf(c, b)) {
+        x = c->xslack[b->path] + a;
+        x = x < 0 ? 0 : x > c->xtravel[b->path] ? c->xtravel[b->path] : x;
+        a -= x - c->xslack[b->path];
+        c->xslack[b->path] = x;
+    }
+    nb = b->buf + a;
+    b->buf = nb < 0 ? 0 : nb > CFS_BUFFER ? CFS_BUFFER : nb;
+    return nb - b->buf;
 }
 
 static int box_buffer(const CfsBox *b)
@@ -461,8 +508,9 @@ static uint8_t box_mode(const CfsBox *b)
  */
 static void box_move(Cfs *c, CfsBox *b, double dt, double de)
 {
-    double gears = box_gears(c, b), tip = b->tip, buf = b->buf, feed, moved;
-    bool jam;
+    double gears = box_gears(c, b), tip = b->tip, buf = b->buf, feed, moved, left;
+    double xslack = c->xslack[b->path];
+    bool jam, xthrough = box_through_xbuf(c, b);
     int i;
 
     if (b->out < 0) {
@@ -480,14 +528,10 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
         double d = de < gears - b->tip ? gears - b->tip : de;
 
         b->tip += d;
-        b->buf += feed - d;
-        if (b->buf > CFS_BUFFER) {
-            b->buf = CFS_BUFFER;                /* full: the hub's motor pushes against it and stands */
-        } else if (b->buf < 0) {
-            if (de > 0 && jam) {
-                b->tip += b->buf;               /* the extruder cannot pull it out of the box: its gears slip */
-            }
-            b->buf = 0;                         /* taut: pulled through the box, or the motor pulls and stands */
+        /* full (> 0): the hub's motor pushes against it and stands; taut (< 0): pulled through the box, or the motor pulls and stands */
+        left = box_slack(c, b, feed - d);
+        if (left < 0 && de > 0 && jam) {
+            b->tip += left;                     /* the extruder cannot pull it out of the box: its gears slip */
         }
     } else if (feed >= 0) {
         double stop = de > 0 ? 1e9 : gears;     /* the gears take it only while they turn */
@@ -501,18 +545,15 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
         }
         b->tip += feed;
         if (b->tip > stop) {
-            b->buf += b->tip - stop;
+            left = b->tip - stop;
             b->tip = stop;
-            if (b->buf > CFS_BUFFER) {
-                b->buf = CFS_BUFFER;
-            }
+            box_slack(c, b, left);
         }
     } else {
         /* pulled back by the hub: first the slack, then the filament */
-        b->buf += feed;
-        if (b->buf < 0) {
-            b->tip += b->buf;
-            b->buf = 0;
+        left = box_slack(c, b, feed);
+        if (left < 0) {
+            b->tip += left;
         }
         if (b->tip <= 0) {
             b->tip = 0;
@@ -520,7 +561,14 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
             b->ended = false;
         }
     }
-    moved = (b->tip - tip) + (b->buf - buf);
+    moved = (b->tip - tip) + (b->buf - buf) + (xthrough ? c->xslack[b->path] - xslack : 0);
+    if (xthrough && !box_through_xbuf(c, b)) {
+        c->xslack[b->path] = c->xtravel[b->path] / 2;   /* nothing through it now: it rests at the middle */
+    }
+    /* what went out of the nozzle is not in the path: the front end stays there (it left the box all the same) */
+    if (b->tip > gears + CFS_CUTTER + CFS_NOZZLE) {
+        b->tip = gears + CFS_CUTTER + CFS_NOZZLE;
+    }
     if (b->ended) {
         b->tail += moved;
         if (b->tail >= gears) {
@@ -719,6 +767,21 @@ int cfs_at_head(const Cfs *c, int path)
 int cfs_at_toolhead(const Cfs *c)
 {
     return cfs_at_head(c, 0);
+}
+
+double cfs_xbuf(const Cfs *c, int path)
+{
+    int i;
+
+    if (path < 0 || path >= CFS_PATHS || c->xtravel[path] <= 0) {
+        return -1;
+    }
+    for (i = 0; i < c->nbox; i++) {
+        if (c->box[i].path == path && box_through_xbuf(c, &c->box[i])) {
+            return c->xslack[path];
+        }
+    }
+    return -1;
 }
 
 unsigned cfs_paths(const Cfs *c)
@@ -1747,7 +1810,7 @@ bool cfs_save(const Cfs *c, char *out, int max)
             return false;
         }
         if (b->out >= 0 && !b->ended) {     /* (a piece whose spool has ended is not kept) */
-            double nozzle = box_gears(c, b) + CFS_CUTTER + 60;  /* what went through the nozzle is not in the path */
+            double nozzle = box_gears(c, b) + CFS_CUTTER + CFS_NOZZLE;  /* what went through the nozzle is not in the path */
 
             PUT("state %d %c %.0f %.0f\n", i + 1, 'A' + b->out, b->tip < nozzle ? b->tip : nozzle, b->buf);
         }
@@ -1777,6 +1840,10 @@ void cfs_status(const Cfs *c, char *out, int max)
             b->path, box_tube(c, b), b->out >= 0 && b->tip >= box_tube(c, b) - 1e-9 && !(b->ended && b->tail >= box_tube(c, b)) ? "true" : "false");
         if (b->out >= 0 && b->ended) {
             PUT("\"tail\": %.1f, ", b->tail);
+        }
+        if (c->xtravel[b->path] > 0) {
+            PUT("\"xbuf\": {\"travel\": %g, \"slack\": %.1f, \"through\": %s}, ", c->xtravel[b->path], c->xslack[b->path],
+                box_through_xbuf(c, b) ? "true" : "false");
         }
         PUT("\"slots\": [");
         for (k = 0; k < 4; k++) {

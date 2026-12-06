@@ -4144,6 +4144,13 @@ typedef struct BoardDesc {
     int feed_n;                     /* the heads that can be fed (0: no attached box) */
     int feed_switch[NPLACE];        /* each one's filament switch: its bit of filament_out; -1: the head has none */
     uint32_t feed_heads;            /* the heads fed at the start, a bit each */
+    /* a buffer the user put into a head's tube (AFC's external buffer: feed_buf_pins()): its travel (0: none), and
+       either two switches to ground (advance: compressed, trailing: stretched) or a filament pressure sensor's output */
+    struct {
+        double travel;
+        int advance, trailing;
+        int adc_mcu, adc_channel;
+    } feed_buf[NPLACE];
     /* a filament selector on the tool head (selector_place()): its motor's two pins, its three light
        barriers, and their levels at each place and between places; sel_npos 0: none */
     struct {
@@ -4429,6 +4436,9 @@ typedef struct World {
     WireEvents wire_ev[2];          /* the trace's edges at each end, with their times (wire_next()) */
     int32_t lag_need[NMCU];         /* the factor at which each chip's emulator would keep up, while it falls behind steadily (lag_rise_add()); else 0 */
     WireEvents touch_ev;            /* the CR-Touch's signal as the Z motor's chip makes it for the probe's chip, with the times (touch_update()) */
+    /* a buffer of the user's in a fed head's tube, as the boxes say it (feed_tick()): 1 + how far it is compressed in
+       micrometres; 0 no filament through it */
+    int32_t feed_xbuf[NPLACE];
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -4653,6 +4663,8 @@ static void axis_stop_update(BoardState *s, int axis);
 static void probe_update(BoardState *s);
 static void pad_update(BoardState *s);
 static void ap_look(BoardState *s);
+static void feed_buf_pins(BoardState *s);
+static int feed_buf_adc(const BoardState *s, int mcu, int channel);
 static void ap_check(BoardState *s);
 static void ap_descent(BoardState *s, bool up);
 static void ap_descent_rest(BoardState *s, int64_t now);
@@ -5198,6 +5210,9 @@ static unsigned board_adc_read(void *opaque, int channel)
             heater_advance(s, &s->bed);
             return thermistor_adc(s->room + (s->bed.temp - s->room) * 0.1);
         }
+    }
+    if ((i = feed_buf_adc(s, l->index, channel)) >= 0) {
+        return i;                               /* a buffer's pressure sensor in a fed head's tube */
     }
     for (i = 0; i < s->d->nanalog; i++) {
         if (s->d->analog[i].mcu == l->index && s->d->analog[i].channel == channel) {
@@ -7551,6 +7566,7 @@ static void board_look(void *opaque)
     probe_update(s);
     ap_look(s);
     pad_update(s);
+    feed_buf_pins(s);                           /* a buffer of the user's in a fed head's tube */
     {
         int i;
 
@@ -7738,6 +7754,58 @@ static void box_init(BoardState *s)
  * There is no cutter on this path (cuts stay 0).  Which heads are fed comes from the description
  * ("feed": {"switches": [...], "heads": [...]}) and, while the printer runs, control feeds=0,2|none.
  */
+/*
+ * A buffer of the user's in a fed head's tube (the description's "feed" "buffers"; creality_cfs.c "xbuf"
+ * moves it).  Its switches close to ground: advance when it is compressed to within XBUF_SWITCH_MM of
+ * its end, trailing when stretched as far; with no filament through it it rests in the middle and
+ * both are open.  Its pressure sensor's output: compressed / travel of the converter's range.
+ */
+#define XBUF_SWITCH_MM  2.0         /* mm from either end of its travel where a switch closes (chosen) */
+
+static int feed_buf_closed(const BoardState *s, int h)
+{
+    const World *w = s->w;
+    double x, t = s->d->feed_buf[h].travel;
+    int32_t v = qatomic_read(&w->feed_xbuf[h]);
+
+    if (t <= 0 || v <= 0) {
+        return 0;
+    }
+    x = (v - 1) / 1000.0;
+    return (x >= t - XBUF_SWITCH_MM ? 1 : 0) | (x <= XBUF_SWITCH_MM ? 2 : 0);   /* bit 0 advance, bit 1 trailing */
+}
+
+/* the levels of the switches this chip has */
+static void feed_buf_pins(BoardState *s)
+{
+    int h;
+
+    for (h = 0; h < NPLACE; h++) {
+        int closed = feed_buf_closed(s, h);
+
+        pin_set(s, s->d->feed_buf[h].advance, !(closed & 1));
+        pin_set(s, s->d->feed_buf[h].trailing, !(closed & 2));
+    }
+}
+
+/* the pressure sensor on this converter input, as 0..4095; -1: none here */
+static int feed_buf_adc(const BoardState *s, int mcu, int channel)
+{
+    int h;
+
+    for (h = 0; h < NPLACE; h++) {
+        const typeof(s->d->feed_buf[0]) *b = &s->d->feed_buf[h];
+
+        if (b->travel > 0 && b->adc_mcu == mcu && b->adc_channel == channel) {
+            int32_t v = qatomic_read(&s->w->feed_xbuf[h]);
+            double x = v > 0 ? (v - 1) / 1000.0 : b->travel / 2;
+
+            return MAX(0, MIN(4095, (int)lround(4095 * x / b->travel)));
+        }
+    }
+    return -1;
+}
+
 static void feed_tick(void *opaque)
 {
     BoardState *s = opaque;
@@ -7756,6 +7824,17 @@ static void feed_tick(void *opaque)
         l->e_mm = s->w->fpos[h] / spm;
         qatomic_set(&l->in_head, -1);
         qatomic_set(&l->machine_seq, l->machine_seq + 1);
+        if (d->feed_buf[h].travel > 0) {
+            int32_t x = qatomic_read(&l->box_seq) ? qatomic_read(&l->xbuf_um) : -1;
+            int closed = feed_buf_closed(s, h);
+
+            qatomic_set(&s->w->feed_xbuf[h], x < 0 ? 0 : x + 1);
+            if (feed_buf_closed(s, h) != closed) {
+                changed = true;
+                board_notify(s, d->feed_buf[h].advance);
+                board_notify(s, d->feed_buf[h].trailing);
+            }
+        }
         if (bit >= 0 && bit < 32) {
             bool out = !qatomic_read(&l->at_toolhead);
 
@@ -10194,6 +10273,26 @@ static const BoardDesc *desc_load(const char *path)
             }
         }
     }
+    for (i = 0; i < NPLACE; i++) {
+        d->feed_buf[i].travel = 0;
+        d->feed_buf[i].advance = d->feed_buf[i].trailing = NOPIN;
+        d->feed_buf[i].adc_mcu = -1;
+    }
+    l = sub ? qdict_get_qlist(sub, "buffers") : NULL;
+    if (l) {
+        QLIST_FOREACH_ENTRY(l, e) {
+            const QDict *b = qobject_to(QDict, qlist_entry_obj(e));
+            int h = desc_num(b, "head", -1);
+
+            if (b && h >= 0 && h < d->feed_n) {
+                d->feed_buf[h].travel = MAX(10, MIN(200, desc_num(b, "travel", 40)));
+                d->feed_buf[h].advance = desc_pin(b, "advance");
+                d->feed_buf[h].trailing = desc_pin(b, "trailing");
+                d->feed_buf[h].adc_mcu = desc_num(b, "adc_mcu", -1);
+                d->feed_buf[h].adc_channel = desc_num(b, "adc_channel", 0);
+            }
+        }
+    }
     sub = qdict_get_qdict(o, "selector");      /* a filament selector on the tool head */
     d->sel.motor[0] = desc_pin(sub, "motor1");
     d->sel.motor[1] = desc_pin(sub, "motor2");
@@ -10981,6 +11080,11 @@ static void boards_set_control(Object *obj, const char *value, Error **errp)
                 return;
             }
             s->feed_on = on;
+            for (k = 0; k < NPLACE; k++) {
+                if (!(on >> k & 1)) {
+                    qatomic_set(&w->feed_xbuf[k], 0);   /* no box feeds it: nothing goes through its buffer */
+                }
+            }
         } else if (!strcmp(words[i], "plate")) {
             w->plate_off = !strcmp(v, "off");   /* the build plate taken off the bed; =on */
         } else if (!strcmp(words[i], "mains")) {
@@ -11164,6 +11268,33 @@ static char *boards_get_status(Object *obj, Error **errp)
             g_string_append(o, "]");
         }
         g_string_append(o, "}");
+    }
+    {
+        /* buffers of the user's in fed heads' tubes: as the boxes say them, and the levels of the pins this chip has */
+        int h, nbuf = 0;
+
+        for (h = 0; h < NPLACE; h++) {
+            const typeof(d->feed_buf[0]) *b = &d->feed_buf[h];
+            int32_t v = qatomic_read(&w->feed_xbuf[h]);
+            int closed = feed_buf_closed(s, h);
+
+            if (b->travel <= 0) {
+                continue;
+            }
+            g_string_append_printf(o, "%s{\"head\": %d, \"travel\": %g, \"through\": %s, \"compressed\": %.1f, \"advance\": %s, \"trailing\": %s",
+                                   nbuf++ ? ", " : ", \"feed_buffers\": [", h, b->travel, v > 0 ? "true" : "false",
+                                   v > 0 ? (v - 1) / 1000.0 : b->travel / 2, closed & 1 ? "true" : "false", closed & 2 ? "true" : "false");
+            if (pin_here(s, b->advance) || pin_here(s, b->trailing)) {
+                g_string_append_printf(o, ", \"levels\": [%d, %d]", pin_get(s, b->advance), pin_get(s, b->trailing));
+            }
+            if (b->adc_mcu >= 0) {
+                g_string_append_printf(o, ", \"adc\": %d", feed_buf_adc(s, b->adc_mcu, b->adc_channel));
+            }
+            g_string_append(o, "}");
+        }
+        if (nbuf) {
+            g_string_append(o, "]");
+        }
     }
     if (d->heat_boost > 1 || d->heat_scale > 1) {
         /* fast heating: as the printer was started with (the heaters' own state is in each one's emulator) */

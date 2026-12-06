@@ -74,7 +74,8 @@ fn store(m: &mut Machine, adapters: Vec<Value>, units: Vec<Value>) -> Result<()>
 
 fn set_attachments(m: &mut Machine, adapters: Vec<Value>, units: Vec<Value>, probes: Vec<Value>) {
     let cameras = crate::webcam::stored(m);     // (webcam.rs keeps them)
-    if adapters.is_empty() && units.is_empty() && probes.is_empty() && cameras.is_empty() {
+    let buffers = crate::buffers::stored(m);    // (buffers.rs keeps them)
+    if adapters.is_empty() && units.is_empty() && probes.is_empty() && cameras.is_empty() && buffers.is_empty() {
         if let Some(o) = m.meta.as_object_mut() {
             o.remove("attachments");
         }
@@ -85,6 +86,9 @@ fn set_attachments(m: &mut Machine, adapters: Vec<Value>, units: Vec<Value>, pro
         }
         if !cameras.is_empty() {
             m.meta["attachments"]["cameras"] = json!(cameras);
+        }
+        if !buffers.is_empty() {
+            m.meta["attachments"]["buffers"] = json!(buffers);
         }
     }
 }
@@ -103,6 +107,7 @@ pub fn store_probes(m: &mut Machine, probes: Vec<Value>) -> Result<()> {
 pub fn name_taken(m: &Machine, name: &str) -> bool {
     stored(m, "adapters").iter().chain(stored(m, "units").iter()).any(|x| text(x, "name") == name)
         || crate::webcam::stored(m).iter().any(|x| text(x, "name") == name)
+        || crate::buffers::stored(m).iter().any(|x| text(x, "name") == name)
 }
 
 fn text<'a>(v: &'a Value, key: &str) -> &'a str {
@@ -298,6 +303,9 @@ fn device(m: &Machine, board: &Board, run: &Path, a: &Value, at_start: bool) -> 
         let routes = feed_lines(&models);
         if !routes.is_empty() && !heads(m).is_empty() {
             text_ += &routes;
+            // buffers the user put into those tubes (buffers.rs; "xbuf PATH MM")
+            let fed: Vec<usize> = models.iter().filter_map(|p| p.unit["feeds"].as_str()?.get(1..)?.parse().ok()).collect();
+            text_ += &crate::buffers::xbuf_lines(m, &fed);
             d["feed-link"] = json!(run.join("world.feed").display().to_string());
         }
         std::fs::write(&file, text_)?;
@@ -659,6 +667,9 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
     if crate::webcam::is_camera(what) {
         return crate::webcam::attach(m, words, say);
     }
+    if crate::buffers::is_buffer(what) {
+        return crate::buffers::attach(m, words, say);
+    }
     let cat = catalogue();
     let option = |key: &str| words.iter().find_map(|a| a.strip_prefix(key).and_then(|v| v.strip_prefix('=')));
     let force = words.contains(&"force");
@@ -902,6 +913,11 @@ fn set_route(m: &Machine, units: &[Value], u: &mut Value, feeds: &str, tube: Opt
                    a box that runs its own program, or one on another bus, would not see the other's filament in the shared tube", text(o, "name"));
         }
     }
+    if u["kind"] == "firmware" {
+        if let Some(b) = crate::buffers::on_head(m, h) {
+            bail!("t{h}'s tube has the buffer {}: where a box that runs its own program has its filament in the tube only the box knows,                    so the buffer would not move - route our model of a box there (kind=model), or take the buffer out", text(&b, "name"));
+        }
+    }
     u["feeds"] = json!(format!("t{h}"));
     u["tube"] = json!(tube);
     Ok(())
@@ -987,6 +1003,18 @@ pub fn fit(m: &Machine, desc: &mut Value, run: &Path) {
     let hs = heads_of(desc);
     desc["feed"] = json!({"switches": hs.iter().map(|s| s.map(|b| b as i64).unwrap_or(-1)).collect::<Vec<_>>(),
                           "heads": fed_heads(m).into_iter().filter(|h| *h < hs.len()).collect::<Vec<_>>()});
+    crate::buffers::fit(m, desc);
+}
+
+/// The attached box that runs its own program and is routed to this head, by name.
+pub fn firmware_feeding(m: &Machine, head: usize) -> Option<String> {
+    stored(m, "units").iter().find(|u| is_box(u) && u["kind"] == "firmware" && text(u, "feeds") == format!("t{head}"))
+        .map(|u| text(u, "name").to_string())
+}
+
+/// Does an attached box feed this head?
+pub fn feeds_head(m: &Machine, head: usize) -> bool {
+    fed_heads(m).contains(&head)
 }
 
 /// The file a head's path shares (CfsLink), for the boxes and the machine.
@@ -1039,6 +1067,9 @@ pub fn detach(m: &mut Machine, name: &str, say: &dyn Fn(&str)) -> Result<Value> 
     }
     if let Some(c) = crate::webcam::detach(m, name, say)? {
         return Ok(c);
+    }
+    if let Some(b) = crate::buffers::detach(m, name, say)? {
+        return Ok(b);
     }
     let (mut adapters, mut units) = (stored(m, "adapters"), stored(m, "units"));
     if let Some(i) = adapters.iter().position(|a| text(a, "name") == name) {
@@ -1207,6 +1238,7 @@ pub fn tree(m: &Machine, ask_printer: bool) -> Value {
            "heads": self::heads(m),
            "probes": crate::probes::tree(m),
            "cameras": crate::webcam::tree(m),
+           "buffers": crate::buffers::tree(m),
            "note": if board.as_ref().and_then(|b| usb_bus(m, b)).is_none() { json!("this printer's board has no USB socket in the emulator") } else { Value::Null }})
 }
 
@@ -1239,6 +1271,7 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
         out.push(n.to_string());
         out.extend(crate::probes::tree_lines(&t["probes"]));
         out.extend(crate::webcam::tree_lines(&t["cameras"]));
+        out.extend(crate::buffers::tree_lines(&t["buffers"]));
         return out;
     }
     for s in sticks["sticks"].as_array().into_iter().flatten() {
@@ -1356,6 +1389,7 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
     }
     out.extend(crate::probes::tree_lines(&t["probes"]));
     out.extend(crate::webcam::tree_lines(&t["cameras"]));
+    out.extend(crate::buffers::tree_lines(&t["buffers"]));
     out
 }
 
@@ -1390,6 +1424,7 @@ pub fn catalogue_lines() -> Vec<String> {
     }
     out.extend(crate::probes::catalogue_lines());
     out.extend(crate::webcam::catalogue_lines());
+    out.extend(crate::buffers::catalogue_lines());
     out
 }
 
@@ -1438,6 +1473,12 @@ fn status_feeds(m: &Machine, s: &mut Value) {
             let st = &s["cfs"]["boxes"][number - 1]["slots"][slot];
             v["at_head"] = json!({"unit": name, "box": number, "slot": ((b'A' + slot as u8) as char).to_string()});
             v["colour"] = json!(["tag", "record"].iter().find_map(|k| st[*k].as_str().and_then(crate::motion::tag_colour)).map(|c| format!("{c:06X}")));
+        }
+        if let Some(b) = crate::buffers::on_head(m, h) {
+            let mut now = crate::buffers::now(m, &b);
+            now["name"] = b["name"].clone();
+            now["travel"] = b["travel"].clone();
+            v["buffer"] = now;
         }
         v
     }).collect();

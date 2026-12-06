@@ -258,8 +258,9 @@ sensor clears when the end passes it.
 What is chosen or left out:
 - **Lengths (chosen, not measured):** the tube is 1500 mm on the U1 and 1100 mm elsewhere,
   overridable with `tube=`. The model's own numbers also apply: 25 mm from the switch to the
-  gears, 150 mm for the joiner, 200 mm from a slot's inlet to the hub, 30 mm of buffer, and
-  100 mm/s at the hub.
+  gears, 65 mm from the gears to the nozzle, 150 mm for the joiner, 200 mm from a slot's inlet
+  to the hub, 30 mm of buffer, and 100 mm/s at the hub. What is printed leaves the path at the
+  nozzle, so the filament's end stays there: a retract of 65 mm takes it out of the gears.
 - **The filament is rigid:** it does not stretch, kink or buckle. The tube has no friction, and
   nothing jams in it by itself (`control cfs1a=jam` jams a slot).
 - **Tip forming is not modelled:** a filament end has no shape, so there is no stringing and no
@@ -273,10 +274,31 @@ What is chosen or left out:
 - **The U1's own feeders:** the U1's rear feeder (its wheels' sensor and motor) is not on the
   box's path. Its wheels still turn with the head's extruder, as before. The joiner and the
   feeder are not drawn in the view.
-- **Not modelled:** an external buffer between the box and the head (AFC's `tool_start: buffer`).
-  Neither is a firmware box joined with another box into one head: one model has to see both
+- **Not modelled:** a firmware box joined with another box into one head: one model has to see both
   filaments, so joining is allowed only for model boxes on one bus. A filament piece left in the
   tube after a run-out is not kept over a restart.
+
+### A buffer in the tube (AFC's external buffer)
+
+`scribbler attach ID buffer on=t0 advance=PIN trailing=PIN` (or `fps=PIN`) puts a buffer into the
+tube of a head an attached box feeds. It is meant for AFC's `pin_tool_start: buffer` on a printer
+whose head has no sensor before its gears. With filament through it, the buffer takes up the
+difference between what the box's hub pushes and what the extruder draws. It is compressed when
+the hub pushes against gears that do not turn, and stretched when the extruder pulls. Its two
+switches close to ground: advance when it is compressed, trailing when it is stretched. A pressure
+sensor instead gives how far it is compressed as a voltage on a converter input.
+
+What is chosen or left out:
+- **Who takes the slack first (chosen):** the buffer in the tube takes up the difference before the
+  box's own buffer does. Real springs share it by their stiffness, which is not known here. So in
+  a print the buffer in the tube swings over its whole travel, and the box's own buffer gives only
+  while the buffer in the tube is stretched.
+- **Numbers (chosen):** 40 mm of travel (about a Turtleneck's; `travel=` sets it), placed 100 mm
+  before the head. Its switches close within 2 mm of either end. It rests at the middle when no
+  filament goes through it, and after a restart.
+- **Ideal parts:** the switches do not bounce. The sensor's output is linear and has no noise.
+- **Only with our model of the box:** a box that runs its own program does not tell where its
+  filament is in the tube, so a buffer cannot sit in the tube of a head such a box feeds.
 
 ## Choosing
 

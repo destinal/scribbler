@@ -13933,3 +13933,79 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
   TLBIMVAA and takes the full-flush path at context switches); test on a T113 printer. The stress guest does not
   see a deliberately broken T; selfmod and SCRIBBLER_JC_VERIFY do (figures in the commit).
 - Boards with AArch64 processors (U1, SV08, RK3562, H616) and MIPS share the changed accel/tcg code but never tag.
+
+
+## A buffer in a routed tube: AFC's external buffer (2026-12-06, job boxfeed)
+
+- **What:** `scribbler attach ID buffer on=t0 advance=PIN trailing=PIN [travel=MM] [name=]`, or `fps=PIN`
+  for a filament pressure sensor. It is a buffer in the tube of a head that an attached box feeds,
+  for AFC's `pin_tool_start: buffer` on a printer whose head has no sensor before its gears.
+  `detach ID NAME` takes it out. The change applies from the next start.
+  - Pins are refused when the description uses them, when the printer's active configuration uses
+    them (cfg-now with its includes; e.g. the U1's PA8 is its exhaust fan), or when an attached
+    probe or another buffer has them.
+  - An FPS needs a converter input whose map we know: STM32F1/F4, GD32F30x, AT32F4 (PA0-7, PB0-1,
+    PC0-5), GD32E23x without port C.
+  - Refused where a box that runs its own program feeds the head. Routing such a box into a
+    buffered head is refused too.
+  - attach prints the lines to add to AFC's own config, after its sections and not indented (an
+    indented line continues the line before it): `[AFC_buffer NAME]` with
+    `advance_pin: ^!PIN` / `trailing_pin: ^!PIN` (or `type: FPS_PSF`, `adc_pin:`), then
+    `[AFC_extruder extruder]` with `pin_tool_start: buffer` and `buffer: NAME`. scribbler writes no
+    config. AFC main's installer cannot select a buffer for a CFS unit
+    (installer/unit_registry/units/cfs.py: `buffer_selectable = False`), but its runtime honours one
+    (AFC_CFS `_toolhead_sensor` -> `get_toolhead_pre_sensor_state()` -> the buffer's advance_state).
+- **How:**
+  - creality_cfs.c: an `xbuf PATH MM` line. The buffer sits CFS_XBUF_AT (100 mm, chosen) before the
+    head's switch and takes the slack before the box's own buffer does (`box_slack()`). It rests at
+    the middle with no filament through it. `cfs_xbuf()` gives how far it is compressed; the status
+    shows "xbuf" per box.
+  - CfsLink: xbuf_um (from the boxes; -1 nothing through).
+  - printer_boards.c: the description's "feed" "buffers" [{head, travel, advance, trailing |
+    adc_mcu, adc_channel}]. Chip 0's feed_tick copies the link into World feed_xbuf. board_look
+    sets the switches (closed to ground within XBUF_SWITCH_MM 2 mm of either end, chosen) on the
+    chip that has them. board_adc_read gives the FPS (compressed / travel of 0..4095). The
+    machine's status has "feed_buffers" with the levels of the pins on chip 0.
+  - The run's status "feeds" has each buffered head's "buffer".
+  - host/core/src/buffers.rs.
+  - Fixed on the way (creality_cfs.c box_move): what the extruder prints leaves the path at the
+    nozzle (CFS_NOZZLE, 60 mm past the cutter, 65 past the gears, chosen). Before this, the front
+    end grew with every mm printed, so after a print no retract could free the gears. The length
+    that left the box (wheel, spool, run-out tail) still counts all of it.
+  - t113_rs485.c's rs485_describe lists the words that go to the CFS model: a new description word
+    must be added there ("feed" and "xbuf" were both missed at first).
+- **Tests:** C `xbuf_tests` (rest, through it, compressed first, then the box's, stretched first, a
+  retract compresses it, reeled back it rests) and `nozzle_tests` (200 mm printed: the end at the
+  nozzle, 200 mm off the spool; a 70 mm retract frees the gears); Rust buffers::tests (converter inputs, config
+  pins, description and AFC lines).
+- **SEEN** (fast heating on in both; one printer at a time, with a view window):
+  - On a U1 copy (box feeding t0, buffer on PB8/PB9; an FPS on PA5 for t1), machine side only (no
+    AFC there): with the box pushing against the standing gears, the advance switch closed (levels
+    [0,1]); after T0, 220 C, G1 E25 x2, the trailing switch closed ([1,0]) and the box's buffer gave
+    the rest. The FPS read 2048 at rest and 4095 when pushed.
+  - On an Ender-3 V3 SE copy of the e3v3se-simpleaf golden, with a usb-rs485 adapter, a CFS
+    `feeds=t0` (1100 mm tube) and `buffer on=t0 advance=PC7 trailing=PC8`:
+    - AFC main (dd4adc8) was installed by its own installer in the guest. That was route (a) of
+      ~/scribbler-work/src/afc-noninteractive.md: `install_afc` with unit CFS, the sensor-pin row
+      answered `buffer`, and the toggles for cutter, kick, park, poop and wipe off (no cutter on
+      this head). The installer wrote `pin_tool_start: buffer` and `[include AFC/*.cfg]` itself.
+    - attach's six lines were appended to AFC/AFC_Hardware.cfg by adb, added by hand as the user
+      would. AFC came up with "CFS Ready".
+    - T0: the box pushed the filament to the standing gears (tip = tube + 25). The advance switch
+      closed, and AFC's buffer said "Trailing" (compressing). AFC gripped it: "lane1 is now
+      loaded in toolhead" (47 s).
+    - A small print (a purge line and eight 30 mm square layers, about 80 mm; no START_PRINT,
+      because the golden's mesh had not been saved): complete. The buffer swung stretched ->
+      pushed -> middle -> stretched; AFC's state followed each switch. The box refilled its own
+      buffer once.
+    - **Finding, AFC main:** the CFS unload on a head with no cutter fails at AFC_CFS's default
+      `unload_retract_steps: 12:300`. The filament stays in the gears, and the box can't reel it
+      back ("box did not confirm reel-back (start OK, finish 0x14)"; AFC pauses). Such a user
+      needs that option. With `unload_retract_steps: 80:300` set by hand as the user would, for a
+      head without a cutter (one line under `[AFC_CFS CFS_1]`): "Lane lane1 unload done" (58 s).
+      The box first pulled its buffer empty, the retract freed the gears at 65 mm, and the box
+      reeled the filament into its slot.
+    - A second lane, the same way: T1 loaded lane2 (stopped on advance, "lane2 is now loaded in
+      toolhead", 20 s), and TOOL_UNLOAD put it back in its slot ("Lane lane2 unload done", 30 s).
+  - Speed-ups: fast heating on; SimpleAF's heat soak off; no mesh.
+- **Not done:** the window's part (CLI first); a firmware box with a buffer; noise or bounce.

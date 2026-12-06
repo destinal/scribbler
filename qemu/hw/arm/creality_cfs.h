@@ -47,6 +47,14 @@ typedef struct CfsLink {
     int32_t in_head;
     int32_t gripped;
     int32_t reserved2;
+    /*
+     * From the boxes, for a head's path (an attached box routed to it): a buffer of the user's in
+     * its tube - how far it is compressed, in micrometres (0 stretched .. its travel); -1 no
+     * filament goes through it (it rests at the middle) or there is none.  Its travel the machine
+     * has from its description.
+     */
+    int32_t xbuf_um;
+    int32_t reserved3;
 } CfsLink;
 
 Cfs *cfs_new(void);
@@ -81,6 +89,8 @@ void cfs_machine_path(Cfs *c, int path, double e_mm, uint32_t cuts);
 int cfs_at_head(const Cfs *c, int path);
 /* the paths the boxes feed, a bit each */
 unsigned cfs_paths(const Cfs *c);
+/* a buffer of the user's in that path's tube: how far it is compressed (mm); -1 none, or no filament through it */
+double cfs_xbuf(const Cfs *c, int path);
 
 /*
  * What a person does to a box while it runs, one word: cfs1a=out (the spool of box 1's slot A

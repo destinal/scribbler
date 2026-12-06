@@ -23,6 +23,7 @@ pub mod usbhost;
 pub mod usbaccess;
 pub mod attach;
 pub mod probes;
+pub mod buffers;
 pub mod webcam;
 pub mod disk;
 /// Making an empty ext4 file system (the `ext4fs` crate's).

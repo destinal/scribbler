@@ -61,7 +61,7 @@ fn ports(m: &Machine) -> Vec<(String, Value)> {
 }
 
 /// A pin as printer.cfg names it ("PC13", "nozzle_mcu:PA8", "nozzle:PA8") -> the description's "N:PA8".
-fn desc_pin(desc: &Value, word: &str) -> Result<String> {
+pub(crate) fn desc_pin(desc: &Value, word: &str) -> Result<String> {
     let w = word.trim_start_matches(['^', '!', '~']);
     let (chip, pin) = match w.rsplit_once(':') {
         Some((c, p)) => (c.trim(), p.trim()),
@@ -80,14 +80,14 @@ fn desc_pin(desc: &Value, word: &str) -> Result<String> {
 }
 
 /// The description's "N:PA8" as printer.cfg names it.
-fn cfg_pin(desc: &Value, pin: &str) -> String {
+pub(crate) fn cfg_pin(desc: &Value, pin: &str) -> String {
     let (n, p) = pin.split_once(':').unwrap_or(("0", pin));
     let name = desc["mcus"][n.parse::<usize>().unwrap_or(0)]["name"].as_str().unwrap_or("mcu");
     if name == "mcu" { p.to_string() } else { format!("{name}_mcu:{p}") }
 }
 
 /// Is the pin taken by something the description names (other than what `ignore` lists)?
-fn used(desc: &Value, pin: &str, ignore: &[&str]) -> bool {
+pub(crate) fn used(desc: &Value, pin: &str, ignore: &[&str]) -> bool {
     fn walk(v: &Value, pin: &str, ignore: &[&str], key: &str) -> bool {
         match v {
             Value::String(s) => s == pin && !ignore.contains(&key),
@@ -129,6 +129,11 @@ fn name_ok(name: &str, taken: &dyn Fn(&str) -> bool) -> Result<()> {
         bail!("there is a \"{name}\" already");
     }
     Ok(())
+}
+
+/// The attached probe that has this pin ("N:PA8"), by name.
+pub(crate) fn pin_owner(m: &Machine, pin: &str) -> Option<String> {
+    stored(m).iter().find(|q| q["pins"].as_array().is_some_and(|l| l.iter().any(|x| x == pin))).map(|q| text(q, "name").to_string())
 }
 
 /// Attaches a probe by the command line's words: on=PORT|PIN[,PIN] x_offset= y_offset= z= spread= drift= name= replace also.
@@ -217,6 +222,9 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         }
         if let Some(o) = probes.iter().find(|q| q["pins"].as_array().is_some_and(|l| l.iter().any(|x| x == p.as_str()))) {
             bail!("{} is the attached probe {}'s", cfg_pin(&desc, p), text(o, "name"));
+        }
+        if let Some((_, n)) = crate::buffers::pins_taken(m).into_iter().find(|(q, _)| q == p) {
+            bail!("{} is the buffer {n}'s", cfg_pin(&desc, p));
         }
     }
     if unplugs.is_some() && probes.iter().any(|q| text(q, "on") == on) {

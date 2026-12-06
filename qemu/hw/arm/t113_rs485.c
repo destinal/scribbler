@@ -87,6 +87,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #else
 #include "qemu/osdep.h"
 #include "qemu/module.h"
@@ -268,7 +269,7 @@ static bool rs485_describe(Rs485Boards *b, const char *line)
         return true;
     }
     if (!strcmp(word, "box") || !strcmp(word, "slot") || !strcmp(word, "climate") || !strcmp(word, "tube") || !strcmp(word, "selfstart") || !strcmp(word, "speed") ||
-        !strcmp(word, "state") || !strcmp(word, "left") || !strcmp(word, "feed")) {
+        !strcmp(word, "state") || !strcmp(word, "left") || !strcmp(word, "feed") || !strcmp(word, "xbuf")) {
         if (!b->cfs) {
             b->cfs = cfs_new();
         }
@@ -1249,6 +1250,11 @@ static void rs485_cfs_after(T113Rs485 *s, int64_t now)
                 qatomic_set(&l->at_toolhead, mine);
             } else if (said > 0 && said <= 4 * cfs_boxes(s->boards.cfs)) {
                 qatomic_set(&l->at_toolhead, 0);
+            }
+            {
+                double x = cfs_xbuf(s->boards.cfs, p);    /* a buffer of the user's in that tube */
+
+                qatomic_set(&l->xbuf_um, x < 0 ? -1 : (int32_t)(x * 1000 + 0.5));
             }
             qatomic_set(&l->box_seq, l->box_seq + 1);
         }
@@ -2702,6 +2708,102 @@ static double feed_box(Cfs *c, int n, const char *key)
     return at ? atof(at + strlen(k)) : -1e9;
 }
 
+static const char *feed_status(Cfs *c)
+{
+    static char st[8192];
+
+    cfs_status(c, st, sizeof(st));
+    return st;
+}
+
+/* a buffer of the user's in a routed tube ("xbuf"): it takes the difference first, then the box's own */
+static void xbuf_tests(void)
+{
+    Cfs *c = cfs_new();
+    CfsReply out[CFS_REPLIES_MAX];
+    static const char *const desc[] = {
+        "box 434653410000000000000001 cfs0_050_G30-cfs0_000_152 F1", "slot 1 A unknown", "feed 1 0 600", "xbuf 0 40", "selfstart 1",
+        "state 1 A 300 0",
+    };
+    uint8_t a0[13] = { 1, 0x43, 0x46, 0x53, 0x41, 0, 0, 0, 0, 0, 0, 0, 1 }, push = 1, pull = 2, stop = 0;
+    double e0 = 0;
+    int64_t t = 1000000;
+    unsigned i;
+    bool ok = true;
+
+    for (i = 0; i < sizeof(desc) / sizeof(desc[0]); i++) {
+        ok &= cfs_describe(c, desc[i]);
+    }
+    unit_expect("xbuf: the description", ok && !cfs_describe(c, "xbuf 4 40") && !cfs_describe(c, "xbuf 0 5"));
+    cfs_machine_path(c, 0, e0, 0);
+    cfs_step(c, t, out);
+    cfs_step(c, t += 1200000000ll, out);
+    unit_expect("xbuf: no filament through it (the tip 300 mm in, the buffer 100 mm before the switch at 600)", cfs_xbuf(c, 0) == -1);
+    feed_frame(c, t, 0xfe, 0xa0, a0, 13);
+    feed_frame(c, t += 1000000, 1, 0x07, &push, 1);
+    for (i = 0; i < 30; i++) {
+        cfs_step(c, t += 100000000ll, out);
+    }
+    unit_expect("xbuf: the filament through it, at rest in the middle", fabs(feed_box(c, 1, "tip") - 600) < 0.5 && fabs(cfs_xbuf(c, 0) - 20) < 0.5);
+    for (i = 0; i < 3; i++) {
+        cfs_step(c, t += 100000000ll, out);
+    }
+    unit_expect("xbuf: pushed against the standing gears it is compressed first", feed_box(c, 1, "tip") == 625 && fabs(cfs_xbuf(c, 0) - 25) < 0.5 &&
+                feed_box(c, 1, "buffer_mm") == 0);
+    for (i = 0; i < 3; i++) {
+        cfs_step(c, t += 100000000ll, out);
+    }
+    unit_expect("xbuf: then the box's own buffer", fabs(cfs_xbuf(c, 0) - 40) < 0.01 && fabs(feed_box(c, 1, "buffer_mm") - 15) < 0.5);
+    feed_frame(c, t, 1, 0x07, &stop, 1);
+    cfs_machine_path(c, 0, e0 += 30, 0);
+    cfs_step(c, t += 100000000ll, out);
+    ok = fabs(cfs_xbuf(c, 0) - 10) < 0.5 && fabs(feed_box(c, 1, "buffer_mm") - 15) < 0.5;
+    cfs_machine_path(c, 0, e0 += 20, 0);
+    cfs_step(c, t += 100000000ll, out);
+    unit_expect("xbuf: the extruder pulls: it is stretched first, then the box's buffer gives", ok && cfs_xbuf(c, 0) == 0 &&
+                fabs(feed_box(c, 1, "buffer_mm") - 5) < 0.5 && feed_box(c, 1, "tip") == 675);
+    cfs_machine_path(c, 0, e0 -= 60, 0);
+    cfs_step(c, t += 100000000ll, out);
+    ok = feed_box(c, 1, "tip") == 625 && fabs(cfs_xbuf(c, 0) - 40) < 0.01 && fabs(feed_box(c, 1, "buffer_mm") - 15) < 0.5;
+    feed_frame(c, t, 1, 0x07, &pull, 1);
+    for (i = 0; i < 30; i++) {
+        cfs_step(c, t += 100000000ll, out);
+    }
+    unit_expect("xbuf: a retract compresses it; reeled back past it, it rests at the middle", ok && cfs_xbuf(c, 0) == -1 &&
+                feed_box(c, 1, "tip") < 500 && strstr(feed_status(c), "\"slack\": 20.0, \"through\": false"));
+    cfs_free(c);
+}
+
+/* a head without a cutter: what went out of the nozzle is not in the path, so a retract of the gears-to-nozzle length frees it */
+static void nozzle_tests(void)
+{
+    Cfs *c = cfs_new();
+    CfsReply out[CFS_REPLIES_MAX];
+    static const char *const desc[] = {
+        "box 434653410000000000000001 cfs0_050_G30-cfs0_000_152 F1", "slot 1 A unknown", "feed 1 0 600", "selfstart 1", "state 1 A 625 0",
+    };
+    double e0 = 0, wheel;
+    int64_t t = 1000000;
+    unsigned i;
+    bool ok = true;
+
+    for (i = 0; i < sizeof(desc) / sizeof(desc[0]); i++) {
+        ok &= cfs_describe(c, desc[i]);
+    }
+    cfs_machine_path(c, 0, e0, 0);
+    cfs_step(c, t, out);
+    cfs_step(c, t += 1200000000ll, out);
+    wheel = feed_box(c, 1, "wheel");
+    cfs_machine_path(c, 0, e0 += 200, 0);
+    cfs_step(c, t += 100000000ll, out);
+    unit_expect("nozzle: printed 200 mm, the front end stays at the nozzle (65 mm past the gears) and 200 mm left the box",
+                ok && feed_box(c, 1, "tip") == 690 && fabs(wheel - feed_box(c, 1, "wheel") - 200) < 0.5);
+    cfs_machine_path(c, 0, e0 -= 70, 0);
+    cfs_step(c, t += 100000000ll, out);
+    unit_expect("nozzle: a 70 mm retract takes it out of the gears", feed_box(c, 1, "tip") == 625);
+    cfs_free(c);
+}
+
 static void feed_tests(void)
 {
     Cfs *c = cfs_new();
@@ -3061,6 +3163,8 @@ int main(void)
     can_tests();
     lite_tests();
     feed_tests();
+    xbuf_tests();
+    nozzle_tests();
     {
         /* the K1 CFS kit's box ("selfstart"): its program starts by itself, unless a tool speaks the loader's protocol */
         Cfs *k = cfs_new();
