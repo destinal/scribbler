@@ -178,7 +178,7 @@ index b2f4c80..2aecfe8 100644
  {
  #ifndef CONFIG_USER_ONLY
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
-index dc83f3b..5c9dd98 100644
+index dc83f3b..ed75844 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
 @@ -30,6 +30,7 @@
@@ -197,7 +197,105 @@ index dc83f3b..5c9dd98 100644
  #include "tlb-bounds.h"
  #include "internal-common.h"
  #include "system-page-protection.h"
-@@ -407,6 +409,38 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
+@@ -277,8 +279,89 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
+     }
+ }
+ 
++/*
++ * scribbler: a cache that is full grows where it is filled, keeping what it holds.  QEMU looks at
++ * the size only when a cache is emptied (above), and a guest whose caches are seldom emptied -
++ * AArch32 Linux since the DACR and CONTEXTIDR writes stopped emptying them (target/arm/helper.c) -
++ * kept the 256 entries it started with for as long as one process ran: a program copying memory
++ * between two areas 1 MiB apart missed on every page (measured on the "virt" machine: memcpy
++ * 12 times, loads spread over 32 MiB 6 times slower than the unpatched QEMU).  Here: once as
++ * many entries as half the table have been pushed out by other pages, and more than 70 % of
++ * it is in use (QEMU's own measure for doubling), the table is doubled and every entry moved
++ * to its new place - an entry at index i goes to i or i + the old size, so none collide.
++ * Up to 2^TLB_GROW_MAX_BITS entries this way.
++ *
++ * What holds: called with tlb_c.lock held, by the processor's own thread, from
++ * tlb_set_page_full() only - where QEMU itself may already replace the tables (a fill that
++ * empties the cache), so every caller in this file looks its entry up again after a fill.
++ * A target's helper that keeps a CPUTLBEntryFull pointer from one probe across a second
++ * probe (two pages of one access) would hold a pointer into the table that was left: the
++ * tables left are therefore not freed here but kept, unchanged, until the cache is next
++ * emptied or grows again - neither happens within one instruction - so such a pointer still
++ * reads what it read.  SCRIBBLER_TLB_GROW=0 in the environment: QEMU's resizing alone (a
++ * debug aid).
++ */
++#define TLB_GROW_MAX_BITS 15
++
++static void tlb_grown_from_free(CPUTLBDesc *desc)
++{
++    g_free(desc->grown_from_table);
++    g_free(desc->grown_from_full);
++    desc->grown_from_table = NULL;
++    desc->grown_from_full = NULL;
++}
++
++static void tlb_grow_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
++{
++    size_t old_size = tlb_n_entries(fast), new_size = old_size * 2, i;
++    CPUTLBEntry *table;
++    CPUTLBEntryFull *full;
++    static int on = -1;
++
++    if (unlikely(on < 0)) {
++        const char *v = scribbler_getenv("TLB_GROW");
++
++        on = !(v && v[0] == '0');
++    }
++    desc->n_evicted = 0;
++    if (!on || desc->n_used_entries * 100 <= old_size * 70 || new_size > ((size_t)1 << TLB_GROW_MAX_BITS) ||
++        new_size > ((size_t)1 << CPU_TLB_DYN_MAX_BITS)) {
++        return;
++    }
++    table = g_try_new(CPUTLBEntry, new_size);
++    full = g_try_new(CPUTLBEntryFull, new_size);
++    if (!table || !full) {
++        g_free(table);
++        g_free(full);
++        return;
++    }
++    memset(table, -1, new_size * sizeof(*table));
++    for (i = 0; i < old_size; i++) {
++        const CPUTLBEntry *te = &fast->table[i];
++        uint64_t a = te->addr_read != -1 ? te->addr_read : te->addr_write != -1 ? te->addr_write : te->addr_code;
++        size_t to;
++
++        if (a == (uint64_t)-1) {
++            continue;       /* empty */
++        }
++        to = (a >> TARGET_PAGE_BITS) & (new_size - 1);
++        table[to] = *te;
++        full[to] = desc->fulltlb[i];
++    }
++    tlb_grown_from_free(desc);
++    desc->grown_from_table = fast->table;
++    desc->grown_from_full = desc->fulltlb;
++    fast->table = table;
++    desc->fulltlb = full;
++    fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
++    /* QEMU's window (tlb_mmu_resize_locked()): the count so far stands for the new size */
++    desc->window_max_entries = MAX(desc->window_max_entries, desc->n_used_entries);
++}
++
+ static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
+ {
++    tlb_grown_from_free(desc);
++    desc->n_evicted = 0;
+     desc->n_used_entries = 0;
+     desc->large_page_addr = -1;
+     desc->large_page_mask = -1;
+@@ -345,6 +428,7 @@ void tlb_destroy(CPUState *cpu)
+ 
+         g_free(fast->table);
+         g_free(desc->fulltlb);
++        tlb_grown_from_free(desc);
+     }
+ }
+ 
+@@ -407,6 +491,38 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
      }
  }
  
@@ -236,7 +334,7 @@ index dc83f3b..5c9dd98 100644
  void tlb_flush_by_mmuidx(CPUState *cpu, MMUIdxMap idxmap)
  {
      tlb_debug("mmu_idx: 0x%" PRIx16 "\n", idxmap);
-@@ -554,6 +588,26 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
+@@ -554,6 +670,26 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
      tb_jmp_cache_clear_page(cpu, addr);
  }
  
@@ -263,7 +361,74 @@ index dc83f3b..5c9dd98 100644
  /**
   * tlb_flush_page_by_mmuidx_async_1:
   * @cpu: cpu on which to flush
-@@ -1270,6 +1324,23 @@ static inline void cpu_unaligned_access(CPUState *cpu, vaddr addr,
+@@ -1034,7 +1170,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+     hwaddr iotlb, xlat, sz, paddr_page;
+     vaddr addr_page;
+     int asidx, wp_flags, prot;
+-    bool is_ram, is_romd;
++    bool is_ram, is_romd, same_page;
+ 
+     assert_cpu_is_self(cpu);
+ 
+@@ -1106,9 +1242,6 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+     wp_flags = cpu_watchpoint_address_matches(cpu, addr_page,
+                                               TARGET_PAGE_SIZE);
+ 
+-    index = tlb_index(cpu, mmu_idx, addr_page);
+-    te = tlb_entry(cpu, mmu_idx, addr_page);
+-
+     /*
+      * Hold the TLB lock for the rest of the function. We could acquire/release
+      * the lock several times in the function, but it is faster to amortize the
+@@ -1118,6 +1251,13 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+      */
+     qemu_spin_lock(&tlb->c.lock);
+ 
++    /* scribbler: a full table grows here (tlb_grow_locked()) - before the entry's place is reckoned */
++    if (unlikely(desc->n_evicted * 2 >= tlb_n_entries(cpu_tlb_fast(cpu, mmu_idx)))) {
++        tlb_grow_locked(desc, cpu_tlb_fast(cpu, mmu_idx));
++    }
++    index = tlb_index(cpu, mmu_idx, addr_page);
++    te = tlb_entry(cpu, mmu_idx, addr_page);
++
+     /* Note that the tlb is no longer clean.  */
+     tlb->c.dirty |= 1 << mmu_idx;
+ 
+@@ -1128,7 +1268,8 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+      * Only evict the old entry to the victim tlb if it's for a
+      * different page; otherwise just overwrite the stale data.
+      */
+-    if (!tlb_hit_page_anyprot(te, addr_page) && !tlb_entry_is_empty(te)) {
++    same_page = tlb_hit_page_anyprot(te, addr_page);
++    if (!same_page && !tlb_entry_is_empty(te)) {
+         unsigned vidx = desc->vindex++ % CPU_VTLB_SIZE;
+         CPUTLBEntry *tv = &desc->vtable[vidx];
+ 
+@@ -1136,6 +1277,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+         copy_tlb_helper_locked(tv, te);
+         desc->vfulltlb[vidx] = desc->fulltlb[index];
+         tlb_n_used_entries_dec(cpu, mmu_idx);
++        desc->n_evicted++;
+     }
+ 
+     /* refill the tlb */
+@@ -1180,7 +1322,14 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+                     MMU_DATA_STORE, prot & PAGE_WRITE);
+ 
+     copy_tlb_helper_locked(te, &tn);
+-    tlb_n_used_entries_inc(cpu, mmu_idx);
++    /*
++     * scribbler: an entry written over one for the same page (a right added: the first write to a
++     * page read before) is no entry more - counted as one, the count crept up for as long as
++     * the cache was not emptied, and the size is now judged by it without that (tlb_grow_locked())
++     */
++    if (!same_page) {
++        tlb_n_used_entries_inc(cpu, mmu_idx);
++    }
+     qemu_spin_unlock(&tlb->c.lock);
+ }
+ 
+@@ -1270,6 +1419,23 @@ static inline void cpu_unaligned_access(CPUState *cpu, vaddr addr,
                                            mmu_idx, retaddr);
  }
  
@@ -287,7 +452,7 @@ index dc83f3b..5c9dd98 100644
  static MemoryRegionSection *
  io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
             vaddr addr, uintptr_t retaddr)
-@@ -1281,13 +1352,59 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1281,13 +1447,59 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
      mr_offset = full->xlat_offset + addr;
      cpu->mem_io_pc = retaddr;
      if (!cpu->neg.can_do_io) {
@@ -348,7 +513,7 @@ index dc83f3b..5c9dd98 100644
  static void io_failed(CPUState *cpu, CPUTLBEntryFull *full, vaddr addr,
                        unsigned size, MMUAccessType access_type, int mmu_idx,
                        MemTxResult response, uintptr_t retaddr)
-@@ -1949,6 +2066,7 @@ static uint64_t int_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1949,6 +2161,7 @@ static uint64_t int_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
          r = memory_region_dispatch_read(mr, mr_offset, &val,
                                          this_mop, full->attrs);
          if (unlikely(r != MEMTX_OK)) {
@@ -356,7 +521,7 @@ index dc83f3b..5c9dd98 100644
              io_failed(cpu, full, addr, this_size, type, mmu_idx, r, ra);
          }
          if (this_size == 8) {
-@@ -1978,8 +2096,10 @@ static uint64_t do_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1978,8 +2191,10 @@ static uint64_t do_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -369,7 +534,7 @@ index dc83f3b..5c9dd98 100644
  }
  
  static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
-@@ -2001,6 +2121,7 @@ static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2001,6 +2216,7 @@ static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
                          MMU_DATA_LOAD, ra, mr, mr_offset);
      b = int_ld_mmio_beN(cpu, full, ret_be, addr + size - 8, 8, mmu_idx,
                          MMU_DATA_LOAD, ra, mr, mr_offset + size - 8);
@@ -377,7 +542,7 @@ index dc83f3b..5c9dd98 100644
      return int128_make128(b, a);
  }
  
-@@ -2462,6 +2583,7 @@ static uint64_t int_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2462,6 +2678,7 @@ static uint64_t int_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
          r = memory_region_dispatch_write(mr, mr_offset, val_le,
                                           this_mop, full->attrs);
          if (unlikely(r != MEMTX_OK)) {
@@ -385,7 +550,7 @@ index dc83f3b..5c9dd98 100644
              io_failed(cpu, full, addr, this_size, MMU_DATA_STORE,
                        mmu_idx, r, ra);
          }
-@@ -2492,8 +2614,10 @@ static uint64_t do_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2492,8 +2709,10 @@ static uint64_t do_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -398,7 +563,7 @@ index dc83f3b..5c9dd98 100644
  }
  
  static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
-@@ -2510,10 +2634,14 @@ static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2510,10 +2729,14 @@ static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -3082,6 +3247,21 @@ index ea82ffa..96bd01c 100644
  
      /* Time when the last byte was successfully sent out of the tsr */
      uint64_t last_xmit_ts;
+diff --git a/include/hw/core/cpu.h b/include/hw/core/cpu.h
+index b54035f..4f1306b 100644
+--- a/include/hw/core/cpu.h
++++ b/include/hw/core/cpu.h
+@@ -290,6 +290,10 @@ typedef struct CPUTLBDesc {
+     size_t n_used_entries;
+     /* The next index to use in the tlb victim table.  */
+     size_t vindex;
++    /* scribbler: entries pushed out by another page since the size was last looked at (tlb_grow_locked) */
++    size_t n_evicted;
++    /* scribbler: the tables a growing cache left, kept until it is next emptied or grows (tlb_grow_locked) */
++    void *grown_from_table, *grown_from_full;
+     /* The tlb victim table, in two parts.  */
+     CPUTLBEntry vtable[CPU_VTLB_SIZE];
+     CPUTLBEntryFull vfulltlb[CPU_VTLB_SIZE];
 diff --git a/include/hw/i2c/designware_i2c.h b/include/hw/i2c/designware_i2c.h
 index 4d5ff5d..e79f4d6 100644
 --- a/include/hw/i2c/designware_i2c.h

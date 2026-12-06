@@ -13753,3 +13753,12 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - Today the virt ARM table, when judged, FAILS on two rows: memory spread over 32 MiB (0.27 of stock) and memcpy
   (0.11): the QEMU TLB that never grows when it is never flushed (fix A of this job, next).
 - Exit codes: 0 pass, 1 failed (speed or correctness), 2 not judged (load) or nothing could run.
+
+## A QEMU TLB that is full grows where it is filled (2026-12-05/06, job cpuspeed, fix A)
+
+- accel/tcg/cputlb.c tlb_grow_locked() (patch section; build.sh step, marker tlb_grow_locked): QEMU resizes its TLB
+  only when it is emptied, and since our DACR/CONTEXTIDR work an AArch32 process kept 256 entries for good. Now a
+  table that keeps pushing entries out doubles (up to 32768) at a fill. SCRIBBLER_TLB_GROW=0: QEMU's resizing alone.
+- Seen on a Hi at 4 KiB pages, back to back: memory spread over 32 MiB about 8 -> 16-29 M/s, memcpy 1.4-2.1 ->
+  3.3-3.6 GB/s; selfmod and the stress guest clean; full printer run complete (figures in the commit, NOTES.md).
+- MIPS and the other targets share the code: their TLBs grow the same way when they fill (not measured yet).
