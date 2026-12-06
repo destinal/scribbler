@@ -1009,6 +1009,8 @@ your own firmware, and make them again after an update of the emulators:
     scribbler golden make hi-cfs-stock             # a new Hi with a CFS box, first start and self-check (40-50 min)
     scribbler golden make u1-stock                 # a new Snapmaker U1, first start and device calibration (1.5 h)
     scribbler golden make u1-extended              # from u1-stock: the community's Extended Firmware (3 min)
+    scribbler golden make u1-afc                   # from u1-stock: Extended Firmware with AFC, AFC turned on (6 min)
+    scribbler golden make u1-afc-cfs               # from u1-afc: a CFS on a USB to RS-485 adapter, AFC's installer (3 min)
     scribbler create "My K1C" from=k1c-stock       # then: a printer from it, in seconds
 
 `golden make` makes a printer of its own, runs the recipe on it (its window opens in the
@@ -1028,7 +1030,9 @@ new printer, another recipe, a snapshot), the settings it needs, its steps, and 
 printer's name and note. Steps: start, stop, power_cycle, wait (`ready`, `idle`, ... as `scribbler
 wait`), gcode, adb (a command; `until` repeats it), adb_bg (a long one such as an installer, left
 running on the printer, its log followed), push, git, control, set, tap (`after`: each touch waits
-for a fresh line of a log; `again`: a second touch that long after), wait_log (`fail`: a line on
+for a fresh line of a log; `again`: a second touch that long after), swipe (`[x1, y1, x2, y2]`: a
+finger put down, drawn to the end in 25 moves over 1.5 s and lifted, checked as a tap is), attach
+(an adapter or filament box, in the words of `scribbler attach`: `"usb-rs485 name=rs485a"`), wait_log (`fail`: a line on
 which the step fails at once), message,
 sleep, fetch (a file from an https address, kept only if it has the SHA-256 and size the recipe
 names), install_update (a firmware update file installed on the switched-off printer, as
@@ -1091,6 +1095,37 @@ download it yourself and give it to the recipe, `scribbler golden make u1-extend
 u1-extended-rolling update_file=FILE`. The firmware's own settings are left as it sets them:
 Fluidd as the web page, SSH off, its settings page behind the screen's Advanced Mode. Where its
 SSH server is switched on, the printer's port 22 is at `status`'s `net_more` "22".
+
+### AFC on the Snapmaker U1, and a Creality CFS on it
+
+[AFC](https://github.com/AFCProject/AFC-Klipper-Add-On) publishes a build of the Extended
+Firmware with AFC in it (v1.3.0's `U1_extended_develop_2.1.2_AFC_1.3.0.bin`; `base_2_0=on` takes
+the `main_2.0.0` one). Two recipes make a U1 with it, and one with a CFS:
+
+    scribbler golden make u1-afc                   # needs u1-stock
+    scribbler golden make u1-afc-cfs               # needs u1-afc
+    scribbler create "U1 AFC CFS" from=u1-afc-cfs
+
+u1-afc fetches the update file (kept only with the SHA-256 and size it names), installs it and
+turns AFC on as a user does: the screen's Settings, Maintenance, Advanced Mode (the firmware's
+settings service runs only with it), a restart, then the setting "AFC" through that service. The
+first start with AFC changes the chips' configuration; Klipper restarts itself, its RFID reader's
+reset pin is still held, and it stops ("System Failed to Start" on the screen). Restarting Klipper's
+service clears it, as it does on the printer; the recipe does that and taps "Got it".
+
+u1-afc-cfs attaches a USB to RS-485 adapter and a CFS feeding tool head 1, runs AFC's installer
+(an additional unit, Creality CFS, its defaults: the box on AFC's tool head e0) and restarts
+Klipper. AFC's CFS file expects Creality's kit cable, a CH340 (1a86:7523, Linux's ttyUSB, the
+`/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0` that `ls /dev/serial/by-id/` shows). The U1
+firmware's udev rules open only ttyACM and ttyS to all users, and Klipper runs as lava, who is
+not in `dialout`: AFC's open fails with "Permission denied" and the box is "NOT RESPONDING". A
+user with that cable adds a rule, and so does the recipe: `KERNEL=="ttyUSB[0-9]*", MODE="0666"`
+in `/etc/udev/rules.d/61-usb-serial-ttyusb.rules`. One more thing to know: AFC restores the lane
+each tool head had without checking that the lane still exists. A U1 that ran AFC with filament
+in head 1 remembers that head's own lane "e0", which the box's lanes replace, and the first T0
+stops with "e0 Unknown"; after a G28, `SET_LANE_LOADED LANE=lane1` then `UNSET_LANE_LOADED` in
+AFC's console clears it. u1-afc leaves the heads empty, so the recipe only checks. Klipper's and
+AFC's configuration files are only what AFC's installer wrote.
 
 ## By hand
 

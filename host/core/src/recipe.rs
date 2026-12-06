@@ -21,11 +21,16 @@
 //! adb (a command; `until` repeats it), adb_bg (a long command left running on the printer, its
 //! log followed), push, git (a repository on the printer, from a URL or a bundle file of this
 //! computer), control, set, tap (with what must follow it: a line in one of the printer's logs,
-//! or a change of the screen's picture, computed here at run time), wait_log, mark, message
+//! or a change of the screen's picture, computed here at run time), swipe ([x1, y1, x2, y2]:
+//! pressed at the first point, moved to the second in SWIPE_STEPS even steps over SWIPE_MS, let go
+//! there; what must follow it as for a tap), wait_log, mark, message
 //! (Klipper's), sleep, note (a line in the log), fetch (a file from an https address, kept only
 //! if it has the SHA-256 the recipe names; "local": a file of this computer in its place),
 //! install_update (a firmware update file installed on the switched-off printer, as
-//! `scribbler install-update`). Common: say, timeout, tries, optional, if ("${param}" not empty),
+//! `scribbler install-update`), attach (something plugged into the printer, as `scribbler attach ID
+//! WHAT WORDS...`: "usb-rs485 name=rs485a", "cfs to=rs485a feeds=t0"; from the printer's next start
+//! where attach says so). Common: say, timeout, tries, optional, if ("${param}" not empty;
+//! "!${param}": empty),
 //! when ({"log", "match", "within"}: only if that line comes). "${name}" in any string: a
 //! parameter, a value captured by an earlier step, or id / name / model.
 //!
@@ -56,6 +61,8 @@ const SHIPPED: &[(&str, &str)] = &[
     ("k1max-cfsc-stock.json", include_str!("../recipes/k1max-cfsc-stock.json")),
     ("u1-stock.json", include_str!("../recipes/u1-stock.json")),
     ("u1-extended.json", include_str!("../recipes/u1-extended.json")),
+    ("u1-afc.json", include_str!("../recipes/u1-afc.json")),
+    ("u1-afc-cfs.json", include_str!("../recipes/u1-afc-cfs.json")),
     ("sv08-stock.json", include_str!("../recipes/sv08-stock.json")),
     ("ke-stock.json", include_str!("../recipes/ke-stock.json")),
     ("e3v3se-simpleaf.json", include_str!("../recipes/e3v3se-simpleaf.json")),
@@ -68,8 +75,8 @@ const SHIPPED: &[(&str, &str)] = &[
 
 /// The kinds of step.
 const KINDS: &[&str] = &[
-    "start", "stop", "power_cycle", "wait", "gcode", "adb", "adb_bg", "push", "git", "control", "set", "tap", "wait_log", "mark", "message", "sleep", "note",
-    "fetch", "install_update",
+    "start", "stop", "power_cycle", "wait", "gcode", "adb", "adb_bg", "push", "git", "control", "set", "tap", "swipe", "wait_log", "mark", "message", "sleep", "note",
+    "fetch", "install_update", "attach",
 ];
 
 /// What else a step may say.
@@ -124,6 +131,42 @@ impl Recipe {
     }
 }
 
+/// A swipe's pace: this many moves, evenly over this long, whatever the computer.
+const SWIPE_STEPS: usize = 25;
+const SWIPE_MS: u64 = 1500;
+
+/// A swipe step's [x1, y1, x2, y2], where it is one.
+fn swipe_points(v: &Value) -> Option<[f64; 4]> {
+    let a = v.as_array()?;
+    if a.len() != 4 {
+        return None;
+    }
+    let mut p = [0.0; 4];
+    for (i, n) in a.iter().enumerate() {
+        p[i] = n.as_f64()?;
+    }
+    Some(p)
+}
+
+/// The points a swipe moves through after it is pressed: SWIPE_STEPS of them, the last its end.
+fn swipe_path(p: [f64; 4]) -> Vec<(f64, f64)> {
+    (1..=SWIPE_STEPS).map(|i| {
+        let t = i as f64 / SWIPE_STEPS as f64;
+        (p[0] + (p[2] - p[0]) * t, p[1] + (p[3] - p[1]) * t)
+    }).collect()
+}
+
+/// Whether a step's "if" (its parameters put in) asks for the step: text that is not empty, "false",
+/// "0" or "off"; with a leading '!' the other way round ("!${param}": only when the parameter is empty).
+fn asked(cond: &str) -> bool {
+    let (not, c) = match cond.strip_prefix('!') {
+        Some(rest) => (true, rest),
+        None => (false, cond),
+    };
+    let yes = !(c.trim().is_empty() || c == "false" || c == "0" || c == "off");
+    yes != not
+}
+
 /// Whether a recipe file says only what is understood: an error naming what is not.
 pub fn validate(v: &Value) -> Result<()> {
     let o = v.as_object().ok_or_else(|| anyhow!("a recipe is a JSON object"))?;
@@ -176,6 +219,12 @@ pub fn validate(v: &Value) -> Result<()> {
             if !v["logs"][l].is_string() {
                 bail!("{id}: step {}: no log \"{l}\" in \"logs\"", i + 1);
             }
+        }
+        if s.get("swipe").is_some() && swipe_points(&s["swipe"]).is_none() {
+            bail!("{id}: step {}: swipe: [x1, y1, x2, y2], where it is pressed and where it is let go", i + 1);
+        }
+        if s.get("attach").is_some() && s["attach"].as_str().map_or(true, |a| a.trim().is_empty()) {
+            bail!("{id}: step {}: attach: what is attached and its words, as `scribbler attach ID` takes them (\"cfs to=rs485a feeds=t0\")", i + 1);
         }
         if s.get("wait").is_some() {
             s["wait"].as_str().unwrap_or("").parse::<Want>().map_err(|e| anyhow!("{id}: step {}: {e}", i + 1))?;
@@ -609,6 +658,28 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
+    /// A swipe on a w x h screen: pressed at (x1, y1), moved to (x2, y2) in SWIPE_STEPS even steps over
+    /// SWIPE_MS (the same pace on every computer), let go there.
+    fn drag(&self, p: [f64; 4], w: f64, h: f64) -> Result<()> {
+        let e = self.pad_qmp()?;
+        let mut q = qmp::Qmp::connect(&e, Duration::from_secs(5))?;
+        let at = |q: &mut qmp::Qmp, x: f64, y: f64| -> Result<()> {
+            let ax = ((x * 32768.0 / w) as i64).clamp(0, 32767);
+            let ay = ((y * 32768.0 / h) as i64).clamp(0, 32767);
+            q.cmd("input-send-event", json!({"events": [{"type": "abs", "data": {"axis": "x", "value": ax}}, {"type": "abs", "data": {"axis": "y", "value": ay}}]}))?;
+            Ok(())
+        };
+        at(&mut q, p[0], p[1])?;
+        q.cmd("input-send-event", json!({"events": [{"type": "btn", "data": {"button": "left", "down": true}}]}))?;
+        for (x, y) in swipe_path(p) {
+            std::thread::sleep(Duration::from_millis(SWIPE_MS / SWIPE_STEPS as u64));
+            at(&mut q, x, y)?;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        q.cmd("input-send-event", json!({"events": [{"type": "btn", "data": {"button": "left", "down": false}}]}))?;
+        Ok(())
+    }
+
     /// A fingerprint of what the screen shows now (the board emulator's picture, here, at run
     /// time; nothing is kept).
     fn screen_print(&self) -> Result<u64> {
@@ -647,8 +718,7 @@ impl<'a> Run<'a> {
             None => format!("{kind} {}", match &s[kind] { Value::String(t) => t.clone(), Value::Bool(_) => String::new(), v => v.to_string() }),
         };
         if let Some(cond) = s.get("if") {
-            let c = self.s(cond)?;
-            if c.trim().is_empty() || c == "false" || c == "0" || c == "off" {
+            if !asked(&self.s(cond)?) {
                 self.line(&format!("{}/{n} {label}: skipped (not asked for)", i + 1));
                 return Ok(());
             }
@@ -738,6 +808,21 @@ impl<'a> Run<'a> {
                 Ok(format!("{} bytes", n))
             }
             "git" => self.git(s),
+            "attach" => {
+                // `scribbler attach ID WHAT WORDS...`, on the printer as it is (off: from its next start)
+                let line = self.s(v)?;
+                let mut words = line.split_whitespace();
+                let what = words.next().ok_or_else(|| anyhow!("attach: what is attached (and its words)"))?.to_string();
+                let words: Vec<&str> = words.collect();
+                let mut m = self.m()?;
+                let said = std::cell::RefCell::new(Vec::new());
+                crate::attach::attach(&mut m, &what, &words, &|l| said.borrow_mut().push(l.to_string()))?;
+                let said = said.into_inner();
+                for l in &said {
+                    self.quiet(l);
+                }
+                Ok(said.first().cloned().unwrap_or_default())
+            }
             "mark" => {
                 let l = self.s(v)?;
                 self.mark(&l)?;
@@ -787,7 +872,7 @@ impl<'a> Run<'a> {
                 r?;
                 Ok(format!("firmware {}", text(&m.meta["firmware_version"])))
             }
-            "tap" => self.tap(s),
+            "tap" | "swipe" => self.tap(s),
             _ => bail!("unknown step"),
         }
     }
@@ -1035,7 +1120,9 @@ impl<'a> Run<'a> {
     /// screen's picture changing ("expect": "change"); touched again when nothing followed
     /// within "within" (a page that was still loading), "tries" times in all.
     fn tap(&mut self, s: &Value) -> Result<String> {
-        let at = &s["tap"];
+        // a swipe is followed as a touch is: its end point stands for where it touched
+        let swipe = swipe_points(&s["swipe"]);
+        let at = if swipe.is_some() { json!([s["swipe"][2], s["swipe"][3]]) } else { s["tap"].clone() };
         let (x, y) = (at[0].as_f64().ok_or_else(|| anyhow!("tap: [x, y]"))?, at[1].as_f64().ok_or_else(|| anyhow!("tap: [x, y]"))?);
         let (w, h) = self.screen_size(s);
         let tries = s["tries"].as_u64().unwrap_or(3).max(1);
@@ -1070,7 +1157,10 @@ impl<'a> Run<'a> {
                 std::thread::sleep(Duration::from_millis(500));
             }
             let before = if change { Some(self.screen_print()?) } else { None };
-            self.touch(x, y, w, h)?;
+            match swipe {
+                Some(p) => self.drag(p, w, h)?,
+                None => self.touch(x, y, w, h)?,
+            }
             if let Some(d) = again {
                 std::thread::sleep(d);
                 self.touch(x, y, w, h)?;
@@ -1384,6 +1474,34 @@ mod tests {
     }
 
     #[test]
+    fn swipes() {
+        assert_eq!(swipe_points(&json!([60, 222, 60.5, 30])), Some([60.0, 222.0, 60.5, 30.0]));
+        for bad in [json!([1, 2, 3]), json!([1, 2, 3, "4"]), json!("60,222,60,30"), json!(null)] {
+            assert!(swipe_points(&bad).is_none(), "{bad}");
+        }
+        let path = swipe_path([60.0, 220.0, 60.0, 20.0]);
+        assert_eq!(path.len(), SWIPE_STEPS);
+        assert_eq!(*path.last().unwrap(), (60.0, 20.0));
+        assert!((path[0].1 - 212.0).abs() < 1e-9, "even steps: {:?}", path[0]);
+        let good = json!({"id": "x", "models": ["k1c"], "from": {"new": {}}, "logs": {"screen": "/a.log"}, "result": {"snapshot": "x"},
+                          "steps": [{"swipe": [60, 222, 60, 30], "expect": {"log": "screen", "match": "View Setting"}, "within": "10s", "tries": 2}]});
+        validate(&good).unwrap();
+        for bad in [json!([60, 222, 60]), json!(true)] {
+            let mut b = good.clone();
+            b["steps"][0]["swipe"] = bad.clone();
+            assert!(validate(&b).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn if_and_its_negation() {
+        for (c, want) in [("", false), ("on", true), ("off", false), ("0", false), ("false", false), ("/a/file.bin", true),
+                          ("!", true), ("!on", false), ("!off", true), ("!/a/file.bin", false), ("!  ", true)] {
+            assert_eq!(asked(c), want, "{c:?}");
+        }
+    }
+
+    #[test]
     fn bad_recipes_are_refused() {
         let good = json!({"id": "x", "models": ["k1c"], "from": {"new": {}}, "steps": [{"start": true}], "result": {"snapshot": "x"}});
         validate(&good).unwrap();
@@ -1411,6 +1529,14 @@ mod tests {
             let mut f = fetch.clone();
             f[k] = v;
             assert!(validate(&with(f)).is_err(), "{k}");
+        }
+        // an attach names what is attached
+        let mut b = good.clone();
+        b["steps"] = json!([{"attach": "usb-rs485 name=rs485a"}, {"attach": "cfs to=rs485a feeds=t0"}, {"start": true}]);
+        validate(&b).unwrap();
+        for a in [json!(""), json!("  "), json!(true), json!(["cfs"])] {
+            b["steps"] = json!([{"attach": a}]);
+            assert!(validate(&b).is_err(), "{a}");
         }
     }
 }

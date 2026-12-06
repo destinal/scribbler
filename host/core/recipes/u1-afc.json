@@ -1,0 +1,290 @@
+{
+  "id": "u1-afc",
+  "title": "Snapmaker U1 with AFC (AFC's U1 firmware: paxx12's Extended Firmware with AFC-Klipper-Add-On)",
+  "about": "The U1 firmware that the AFC project (AFC-Klipper-Add-On, github.com/AFCProject/AFC-Klipper-Add-On, GPL-3.0) publishes with its release v1.3.0: the community's Extended Firmware (paxx12's SnapmakerU1-Extended-Firmware) built with AFC in it, AFC's own work and nothing of it in this program. Installed over the stock golden printer u1-stock as on a real printer (`scribbler install-update` in the place of the USB stick), then AFC switched on as AFC's guide says: on the screen Settings, Maintenance, Advanced Mode (Agree, Open; the printer restarted), which opens the firmware's settings page; there Snapmaker Components, 'Enable AFC-Klipper-Add-On Plugin' - here the same request the page sends, made on the printer. A first start with AFC halts on an error (Klipper reloads its changed configuration in one process, where the RFID reader's pin is still taken; the screen says 'System Failed to Start'): the Klipper service is restarted, as AFC's guide says after an install, and the screen's message closed. AFC's own U1 script then sets AFC up (its U1 configuration: the four tool heads as standalone lanes, each with its head's filament sensor) and restarts Klipper. The file is fetched from AFC's release and kept only with the SHA-256 and size named here: U1_extended_develop_2.1.2_AFC_1.3.0.bin (on Snapmaker's 2.1.2, as u1-stock), or with base_2_0=on the release's other file U1_extended_main_2.0.0_AFC_1.3.0.bin (on Snapmaker's 2.0.0: a step back, which the firmware takes). update_file=FILE installs a file of yours in its place, as it is.",
+  "models": [
+    "snapmaker-u1"
+  ],
+  "firmware": [
+    "U1_*_upgrade.bin"
+  ],
+  "from": {
+    "recipe": "u1-stock"
+  },
+  "settings": {
+    "network": "wifi"
+  },
+  "speedups": {
+    "fast_heat": "on"
+  },
+  "params": {
+    "base_2_0": {
+      "default": "",
+      "about": "on: the release's file built on Snapmaker's 2.0.0 (U1_extended_main_2.0.0_AFC_1.3.0.bin) in place of the one on 2.1.2"
+    },
+    "update_file": {
+      "default": "",
+      "about": "an update file of this computer to install in place of AFC's release file (another build of AFC's U1 firmware): taken as it is, no hash checked"
+    }
+  },
+  "logs": {
+    "screen": "/oem/printer_data/logs/gui.log"
+  },
+  "screen": [
+    480,
+    320
+  ],
+  "steps": [
+    {
+      "fetch": "https://github.com/AFCProject/AFC-Klipper-Add-On/releases/download/v1.3.0/U1_extended_develop_2.1.2_AFC_1.3.0.bin",
+      "file": "U1_extended_develop_2.1.2_AFC_1.3.0.bin",
+      "size": 257837610,
+      "sha256": "7979668d806de99e92b60db476f3053602cd41c1218311361c30e155ace21b6e",
+      "local": "${update_file}",
+      "capture": "update",
+      "if": "!${base_2_0}",
+      "say": "AFC's U1 firmware from AFC's release v1.3.0, on Snapmaker's 2.1.2 (258 MB, kept only with the SHA-256 named here), or the file given"
+    },
+    {
+      "fetch": "https://github.com/AFCProject/AFC-Klipper-Add-On/releases/download/v1.3.0/U1_extended_main_2.0.0_AFC_1.3.0.bin",
+      "file": "U1_extended_main_2.0.0_AFC_1.3.0.bin",
+      "size": 255949568,
+      "sha256": "c680c23c8c0e0cdacc481f14373cd86d4ec229b7ebb51666748c29cd34552a92",
+      "local": "${update_file}",
+      "capture": "update",
+      "if": "${base_2_0}",
+      "say": "AFC's U1 firmware from AFC's release v1.3.0, on Snapmaker's 2.0.0 (256 MB, kept only with the SHA-256 named here), or the file given"
+    },
+    {
+      "install_update": "${update}",
+      "say": "installed as an update on the printer is: the system anew, the printer's own data kept"
+    },
+    {
+      "start": true,
+      "say": "switch it on"
+    },
+    {
+      "wait": "ready",
+      "timeout": "15m",
+      "grace": "3m",
+      "say": "Klipper ready with all five chips on the update's programs"
+    },
+    {
+      "adb": "cat /etc/FULLVERSION",
+      "expect": "(\\S+)",
+      "capture": "firmware",
+      "say": "what the firmware calls itself"
+    },
+    {
+      "adb": "cat /etc/BASE_VERSION",
+      "expect": "(\\d+\\.\\d+\\.\\d+\\.\\d+)",
+      "capture": "base",
+      "say": "the Snapmaker firmware it was built from"
+    },
+    {
+      "adb": "sed -n 's/^AFC_VERSION=\"\\(.*\\)\"/\\1/p' /home/lava/AFC-Klipper-Add-On/extras/AFC.py",
+      "expect": "(\\d+\\.\\d+\\.\\d+)",
+      "capture": "afc",
+      "say": "the AFC it carries"
+    },
+    {
+      "adb": "ls /home/lava/AFC-Klipper-Add-On/extras/AFC_CFS.py /home/lava/AFC-Klipper-Add-On/include/U1_extended_firmware_install.sh",
+      "expect": "AFC_CFS\\.py",
+      "say": "... with AFC's U1 script and its Creality CFS unit"
+    },
+    {
+      "adb": "grep -l afc_full /usr/local/share/firmware-config/functions/*.yaml",
+      "expect": "\\.yaml",
+      "say": "the settings page offers 'Enable AFC-Klipper-Add-On Plugin'"
+    },
+    {
+      "sleep": "10s",
+      "say": "the home screen drawn"
+    },
+    {
+      "swipe": [
+        60,
+        215,
+        60,
+        30
+      ],
+      "expect": {
+        "log": "screen",
+        "match": "Push TAG: >+ View Setting"
+      },
+      "within": "15s",
+      "tries": 3,
+      "say": "Settings (the home screen's left column, swiped up)"
+    },
+    {
+      "sleep": "2s"
+    },
+    {
+      "swipe": [
+        240,
+        290,
+        240,
+        60
+      ],
+      "expect": "change",
+      "within": "10s",
+      "tries": 2,
+      "settle": "3s",
+      "say": "the settings list scrolled to Maintenance"
+    },
+    {
+      "tap": [
+        200,
+        150
+      ],
+      "expect": {
+        "log": "screen",
+        "match": "Push TAG: >+ Panel Device Maintain"
+      },
+      "within": "15s",
+      "tries": 3,
+      "say": "Maintenance"
+    },
+    {
+      "sleep": "2s"
+    },
+    {
+      "tap": [
+        200,
+        305
+      ],
+      "expect": {
+        "log": "screen",
+        "match": "fluidd button clicked"
+      },
+      "within": "15s",
+      "tries": 3,
+      "say": "Advanced Mode"
+    },
+    {
+      "sleep": "3s",
+      "say": "its terms drawn"
+    },
+    {
+      "tap": [
+        20,
+        294
+      ],
+      "expect": "change",
+      "within": "10s",
+      "tries": 2,
+      "say": "Agree (the tick)"
+    },
+    {
+      "tap": [
+        430,
+        24
+      ],
+      "expect": {
+        "log": "screen",
+        "match": "\\.fluidd created successfully"
+      },
+      "within": "20s",
+      "tries": 3,
+      "say": "Open: Advanced Mode on (the firmware's settings page with it)"
+    },
+    {
+      "sleep": "10s"
+    },
+    {
+      "power_cycle": true,
+      "say": "the printer restarted, as the firmware's guide says after Advanced Mode"
+    },
+    {
+      "wait": "ready",
+      "timeout": "15m",
+      "grace": "3m",
+      "say": "Klipper ready"
+    },
+    {
+      "adb": "curl -s -m 10 http://127.0.0.1:9091/api/status",
+      "until": "\"version\"",
+      "timeout": "3m",
+      "say": "the firmware's settings page answers (firmware-config)"
+    },
+    {
+      "mark": "screen",
+      "say": "(the screen's log from here)"
+    },
+    {
+      "adb": "curl -s -m 600 -X POST http://127.0.0.1:9091/api/settings/afc_full/enabled",
+      "expect": "SUCCESS: Setting updated successfully",
+      "timeout": "12m",
+      "say": "Snapmaker Components: 'Enable AFC-Klipper-Add-On Plugin' -> Enable, Confirm (the page's request, made on the printer): AFC's U1 script sets AFC up and restarts Klipper"
+    },
+    {
+      "adb": "test -f /home/lava/klipper/klippy/extras/AFC_utils.py && echo enabled",
+      "expect": "enabled",
+      "say": "the settings page now reads AFC as enabled"
+    },
+    {
+      "sleep": "20s",
+      "say": "Klipper starting with AFC"
+    },
+    {
+      "adb": "n=0; for i in $(seq 90); do s=$(curl -s -m 5 http://127.0.0.1:7125/printer/info | sed -n 's/.*\"state\": *\"\\([a-z]*\\)\".*/\\1/p'); case \"$s\" in ready) echo \"klipper ready, service restarted $n times\"; exit 0;; error|shutdown) n=$((n+1)); if [ $n -gt 3 ]; then echo \"klipper $s after $n restarts\"; exit 1; fi; echo \"klipper $s: the Klipper service restarted\"; /etc/init.d/S60klipper restart >/dev/null 2>&1;; esac; sleep 10; done; echo 'klipper did not start'; exit 1",
+      "expect": "klipper ready, service restarted",
+      "timeout": "16m",
+      "say": "until Klipper starts: an error at the first start with AFC is restarted away with the Klipper service, as AFC's guide says after an install (Klipper's first start reloads the changed configuration in one process, where the RFID reader's pin is still taken)"
+    },
+    {
+      "wait": "ready",
+      "timeout": "10m",
+      "grace": "1m",
+      "say": "Klipper ready with AFC"
+    },
+    {
+      "sleep": "5s"
+    },
+    {
+      "tap": [
+        240,
+        250
+      ],
+      "when": {
+        "log": "screen",
+        "match": "Push TAG: >+ View Error",
+        "within": "5s"
+      },
+      "expect": {
+        "log": "screen",
+        "match": "exception dialog clicked"
+      },
+      "within": "15s",
+      "tries": 3,
+      "say": "the screen's 'System Failed to Start' from that first start: Got it"
+    },
+    {
+      "adb": "cat /oem/klippylogs/AFC.log /oem/klippylogs/klippy.log 2>/dev/null | grep -a 'Toolchanger Ready' | tail -1",
+      "until": "Toolchanger Ready",
+      "timeout": "10m",
+      "say": "AFC's PREP: the four tool heads as its toolchanger's lanes"
+    },
+    {
+      "sleep": "30s",
+      "say": "a little time after ready"
+    },
+    {
+      "gcode": "G28",
+      "timeout": "15m",
+      "say": "home all axes"
+    },
+    {
+      "wait": "idle",
+      "timeout": "10m",
+      "say": "homed"
+    },
+    {
+      "stop": true
+    }
+  ],
+  "result": {
+    "snapshot": "u1-afc",
+    "note": "Snapmaker U1 on AFC's U1 firmware ${firmware} (built from Snapmaker's ${base}; AFC ${afc}; from AFC's release v1.3.0 - not built by Snapmaker), installed with install-update over the stock golden printer u1-stock: first-start pages and the calibrations kept. Advanced Mode on (the screen), AFC switched on through the firmware's settings page ('Enable AFC-Klipper-Add-On Plugin', AFC's U1 script: its U1 configuration, the four heads as standalone lanes), 'Toolchanger Ready', homed once, Klipper ready, Moonraker on Wi-Fi 'scribbler'. No filament loaded. adb (nocry-adbd; Snapmaker's debug switch /oem/.debug is on). This part took ${took}."
+  }
+}

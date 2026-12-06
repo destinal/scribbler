@@ -1,0 +1,134 @@
+{
+  "id": "u1-afc-cfs",
+  "title": "Snapmaker U1 with AFC and a Creality CFS (on a USB to RS-485 adapter, feeding tool head 1)",
+  "about": "The golden printer u1-afc (AFC's U1 firmware, AFC switched on) with a Creality CFS added as a U1 owner adds one: a USB to RS-485 adapter (QinHeng CH340) in the U1's USB socket, the box on its bus (our model of the box: slot A red PLA, slot B blue PLA, C and D empty) and its outlet's tube (1500 mm) into tool head 1 (t0, Klipper's extruder) - `scribbler attach u1 usb-rs485` and `scribbler attach u1 cfs feeds=t0`. Then AFC's own installer as its guide says: install-afc.sh's menu 'A' (an additional unit), unit type Creality CFS, installed with the menu's defaults - the box on the printer extruder 'extruder', which is AFC's tool head e0 - run as the user lava, keys typed into it; and Klipper's service restarted. AFC's Creality CFS unit loads a slot until the head's own filament sensor sees it (the U1 has one in each head; no buffer, no cutter: AFC's U1 configuration forms the tip by retracting). One thing a user with Creality's kit cable does besides: a udev rule that opens ttyUSB to all users (the U1 firmware opens only ttyACM and ttyS, and Klipper runs as lava, not in dialout, so AFC cannot open the CH340 otherwise). Nothing is added to Klipper's or AFC's files by hand.",
+  "models": [
+    "snapmaker-u1"
+  ],
+  "firmware": [
+    "U1_*_upgrade.bin"
+  ],
+  "from": {
+    "recipe": "u1-afc"
+  },
+  "settings": {
+    "network": "wifi"
+  },
+  "speedups": {
+    "fast_heat": "on"
+  },
+  "logs": {
+    "screen": "/oem/printer_data/logs/gui.log"
+  },
+  "screen": [
+    480,
+    320
+  ],
+  "steps": [
+    {
+      "attach": "usb-rs485 name=rs485a",
+      "say": "a USB to RS-485 adapter into the U1's USB socket (the first chip its kernel drives: a CH340)"
+    },
+    {
+      "attach": "cfs to=rs485a slots=A=pla/FF0000/80,B=pla/0000FF/80,C=none,D=none feeds=t0",
+      "say": "a Creality CFS on its bus, slots A red and B blue PLA, its tube (1500 mm) into tool head 1"
+    },
+    {
+      "start": true,
+      "say": "switch it on"
+    },
+    {
+      "wait": "ready",
+      "timeout": "15m",
+      "grace": "3m",
+      "say": "Klipper ready with AFC"
+    },
+    {
+      "adb": "ls /dev/serial/by-id/",
+      "until": "usb-1a86_USB_Serial-if00-port0",
+      "timeout": "3m",
+      "say": "the adapter's serial port under the name AFC's CFS file has (/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0)"
+    },
+    {
+      "adb": "echo \"KERNEL==\\\"ttyUSB[0-9]*\\\", MODE=\\\"0666\\\"\" > /etc/udev/rules.d/61-usb-serial-ttyusb.rules && udevadm control --reload && udevadm trigger --action=change --subsystem-match=tty && udevadm settle && ls -l /dev/ttyUSB0",
+      "expect": "crw-rw-rw- .*ttyUSB0",
+      "comment": "AFC's CFS template expects Creality's kit cable (a CH340, USB 1a86:7523, which Linux names ttyUSB). The U1 firmware's udev rules (60-usb-serial.rules) open only ttyACM and ttyS to all users, so ttyUSB0 stays root:dialout 0660, and Klipper runs as lava, who is not in dialout: AFC's open fails with Permission denied and the box is 'NOT RESPONDING'. A user with that cable needs this rule; the owner chose to ship it. Klipper and AFC configuration is not touched.",
+      "say": "a udev rule that lets Klipper (user lava) open the adapter: KERNEL==\"ttyUSB[0-9]*\", MODE=\"0666\" in /etc/udev/rules.d/61-usb-serial-ttyusb.rules, as the firmware's own rule does for ttyACM"
+    },
+    {
+      "adb": "(timeout 180 su lava -c 'export HOME=/home/lava && cd /home/lava/AFC-Klipper-Add-On && printf \"\\nA\\n11\\nI\\n\\nQ\\n\" | bash ./install-afc.sh'; rc=$?; echo; echo \"AFC-INSTALL-EXIT=$rc\") 2>&1 | tee /home/lava/printer_data/logs/afc-install-cfs.log",
+      "expect": "CFS_1 created successfully[\\s\\S]*\\nAFC-INSTALL-EXIT=0\\b",
+      "timeout": "4m",
+      "say": "AFC's installer as lava, keys typed in: Enter (it is not a git checkout), A (additional unit), 11 (Creality CFS), I (install with the defaults: the printer extruder 'extruder'), Enter, Q; a menu that asks something else ends the installer at the end of the keys (exit 1), and 3 minutes stop it in any case: the step then fails"
+    },
+    {
+      "adb": "cat /home/lava/printer_data/config/AFC/AFC_CFS_1.cfg",
+      "expect": "\\[AFC_CFS CFS_1\\][\\s\\S]*extruder: *e0",
+      "say": "AFC's CFS file, the box on AFC's tool head e0"
+    },
+    {
+      "mark": "screen",
+      "say": "(the screen's log from here)"
+    },
+    {
+      "adb": "/etc/init.d/S60klipper restart",
+      "timeout": "3m",
+      "say": "Klipper's service restarted, as AFC's guide says after an install"
+    },
+    {
+      "sleep": "20s"
+    },
+    {
+      "adb": "n=0; for i in $(seq 90); do s=$(curl -s -m 5 http://127.0.0.1:7125/printer/info | sed -n 's/.*\"state\": *\"\\([a-z]*\\)\".*/\\1/p'); case \"$s\" in ready) echo \"klipper ready, service restarted $n times\"; exit 0;; error|shutdown) n=$((n+1)); if [ $n -gt 3 ]; then echo \"klipper $s after $n restarts\"; exit 1; fi; echo \"klipper $s: the Klipper service restarted\"; /etc/init.d/S60klipper restart >/dev/null 2>&1;; esac; sleep 10; done; echo 'klipper did not start'; exit 1",
+      "expect": "klipper ready, service restarted",
+      "timeout": "16m",
+      "say": "until Klipper starts (an error at a start with a changed configuration is restarted away with the Klipper service, as in u1-afc)"
+    },
+    {
+      "wait": "ready",
+      "timeout": "10m",
+      "grace": "1m",
+      "say": "Klipper ready with AFC and the box"
+    },
+    {
+      "sleep": "5s"
+    },
+    {
+      "tap": [
+        240,
+        250
+      ],
+      "when": {
+        "log": "screen",
+        "match": "Push TAG: >+ View Error",
+        "within": "5s"
+      },
+      "expect": {
+        "log": "screen",
+        "match": "exception dialog clicked"
+      },
+      "within": "15s",
+      "tries": 3,
+      "say": "the screen's 'System Failed to Start', if that start had one: Got it"
+    },
+    {
+      "adb": "cat /oem/klippylogs/AFC.log /oem/klippylogs/klippy.log 2>/dev/null | grep -a 'CFS Ready' | tail -1",
+      "until": "CFS Ready",
+      "timeout": "10m",
+      "say": "AFC says the box is ready"
+    },
+    {
+      "adb": "python3 -c 'import json; print(\"e0 lane_loaded:\", json.load(open(\"/home/lava/printer_data/config/AFC/AFC.var.unit\"))[\"system\"][\"extruders\"][\"e0\"].get(\"lane_loaded\"))'",
+      "say": "AFC's saved state: nothing loaded in tool head e0 (no lane from before the box)",
+      "expect": "e0 lane_loaded: None",
+      "comment": "AFC restores the lane each tool head had from its saved state without checking the lane still exists. Had head 1 held filament under u1-afc, AFC would remember its old standalone lane 'e0', which the box's lanes replaced, and the first T0 would stop with 'e0 Unknown' (cleared from AFC's console with SET_LANE_LOADED LANE=lane1 then UNSET_LANE_LOADED, after a G28 has picked up a tool). u1-afc leaves the heads empty, so nothing is remembered: this checks it."
+    },
+    {
+      "stop": true
+    }
+  ],
+  "result": {
+    "snapshot": "u1-afc-cfs",
+    "note": "The golden printer u1-afc (AFC's U1 firmware, AFC on) with a USB to RS-485 adapter (CH340, rs485a) and a Creality CFS on it (our model: A red PLA, B blue PLA, C and D empty), its tube (1500 mm) into tool head 1 (t0); AFC's Creality CFS unit added by AFC's installer (menu A, unit Creality CFS, the defaults: the box on AFC's tool head e0) as the user lava, Klipper's service restarted; 'CFS Ready', no filament loaded. A udev rule opens ttyUSB to all users (/etc/udev/rules.d/61-usb-serial-ttyusb.rules). Nothing added to Klipper's or AFC's files by hand. This part took ${took}."
+  }
+}

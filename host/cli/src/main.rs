@@ -308,13 +308,24 @@ const USAGE: &str = "usage: scribbler <command>
                                      hardware only: the program on it that speaks to the bus is yours. Every byte on the
                                      line is written to run/NAME.tap (time, > from the printer, < to it, hex)
   attach ID cfs [to=NAME] [kind=model|firmware] [slots=A=pla/FF0000/80,B=none,...] [name=NAME]
+            [feeds=t0|none] [tube=MM]
                                      a Creality CFS box on that adapter's bus (up to four): kind=model is our model of
                                      the box (now, the adapter is pulled and put back), kind=firmware Creality's own
                                      program in an emulated chip (from the next start; the program comes from a Hi's or
                                      K2's firmware package unpacked on this computer). Boxes are numbered after the
                                      printer's own: `control ID cfs1a=out|in|empty|jam|ok`, `cfs1=off|on` and the
-                                     status's \"cfs\" are theirs too. An attached box runs electrically only: it is not
-                                     joined to the simulated machine, what it feeds reaches no tool head
+                                     status's \"cfs\" are theirs too. feeds=tN: the box's outlet goes through tube= mm of
+                                     tube (1500 on the U1, 1100 elsewhere) into that head, whose filament sensor and
+                                     extruder then see the box's filament (a printer without boxes of its own; several
+                                     boxes into one head only as our model on one bus). Without feeds= (or feeds=none)
+                                     the box runs electrically only: what it feeds reaches no tool head. `attach ID NAME
+                                     feeds=...` routes an attached box anew. See docs/fidelity.md
+  attach ID buffer on=tN (advance=PIN trailing=PIN | fps=PIN) [travel=MM] [name=NAME]
+                                     a filament buffer in the tube of a head an attached box (our model) feeds, for AFC's
+                                     `pin_tool_start: buffer`: two switches to ground (advance closes when it is pushed
+                                     together, trailing when pulled apart) or a pressure sensor's voltage (fps=, a converter
+                                     input), on free pins of the printer's chips; travel default 40 mm. From the next
+                                     start; `attach ID` shows the lines for AFC's config, which you add yourself
   attach ID usb-can [name=NAME] [bitrate=500000] [force]
                                      plug a USB-to-CAN adapter (a candleLight: gs_usb, 1d50:606f) into the printer's USB
                                      socket: the printer's Linux makes a CAN interface of it (canN; the U1, the SV08 and
