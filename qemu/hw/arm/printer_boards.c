@@ -3827,6 +3827,14 @@ typedef struct BoardDesc {
     bool creator5[NMCU];
     bool no_boot_stage[NMCU];
     /*
+     * The Ender-3 V3 SE's mainboard (CR4NS200320C13, "board": "e3v3se"): its GD32F303 has a
+     * 28 KiB boot loader that takes an update from the SD card, and the program at 0x08007000.
+     * The program the printer runs there (pellcorp's Kalico for SimpleAF) is an STM32F103 build
+     * that sets the chip's clock itself (72 MHz): a whole chip (gd32_whole()).
+     */
+    bool sd_loader[NMCU];
+#define E3V3SE_APP 0x08007000
+    /*
      * CoreXY: the X and Y entries are the two belt motors, A = x + y and B = x - y.
      * Sensorless: no end switches; a motor that is driven against the end of its travel
      * stalls and its driver says so on its DIAG pin.
@@ -9852,6 +9860,7 @@ static const BoardDesc *desc_load(const char *path)
                                    !g_strcmp0(qdict_get_try_str(sub, "family"), "at32f415") ? AT32_F415 : 0;
                 d->creator5[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "creator5");
                 d->no_boot_stage[d->nmcu] = !qdict_get_try_bool(sub, "boot_stage", true);
+                d->sd_loader[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "e3v3se");
                 d->family[d->nmcu++] = !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32e230") ? GD32_E230 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32h737") ? GD32_H737 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "n32g455") ? GD32_N32G455 :
@@ -10678,6 +10687,15 @@ static void boards_init(MachineState *machine)
         at32f403a(mcu, s->chip, s->sim_fw ? NULL : serial_hd(2));    /* (simulated: the bridge's device has the cable, klipper_sim_u1_board.c.inc) */
     } else if (d->at32[s->chip] == AT32_F415) {
         at32f415(mcu, s->chip, s->sim_fw ? NULL : serial_hd(0));     /* on USB alone, as an STM32F103 */
+    } else if (d->sd_loader[s->chip]) {
+        /* the V3 SE's mainboard: a whole F303 on its UART, whose program sets the clock (rcu_changed()) */
+        uint8_t uid[12] = { 's', 'c', 'r', 'i', 'b', 'b', 'l', 'e', 'r', 0, 0, s->chip };
+
+        gd32_whole(mcu, uid, 512 * KiB);
+        /* Kalico sleeps between its timers: as for an STM32F103 (stm32f103()) its time is made up after */
+        icount_idle_catch_up = !scribbler_getenv("IDLE_CATCHUP") || atoi(scribbler_getenv("IDLE_CATCHUP")) != 0;
+        /* its boot loader reads the SD card; it says nothing on the line to the printer */
+        s->bootloader = false;
     }
     if (s->uid_tag) {
         mcu->uid[10] = s->uid_tag;              /* (before gd32_init(), which puts the number where the program reads it) */
@@ -10698,7 +10716,18 @@ static void boards_init(MachineState *machine)
             exit(1);
         }
     }
-    if (machine->kernel_filename && (d->stm32[s->chip] || d->at32[s->chip])) {
+    if (machine->kernel_filename && d->sd_loader[s->chip]) {
+        /*
+         * The program at 0x08007000, linked there.  The 28 KiB before it hold the board's boot
+         * loader, which is in no file of ours; what it does when the card holds no update -
+         * start the program - is done by putting the program's stack pointer and entry where
+         * the chip looks for them after reset (the program points VTOR at its own table).
+         */
+        uint8_t *flash = gd32_flash(mcu);
+
+        gd32_load_image(mcu, machine->kernel_filename, E3V3SE_APP);
+        memcpy(flash, flash + (E3V3SE_APP - 0x08000000), 8);
+    } else if (machine->kernel_filename && (d->stm32[s->chip] || d->at32[s->chip])) {
         stm32_load(mcu, machine->kernel_filename);  /* (an Artery chip's firmware too is its flash from the start) */
     } else if (machine->kernel_filename && (d->family[s->chip] == GD32_N32G455 || d->family[s->chip] == GD32_N32G430)) {
         /* the application where FlashForge's boot stage looks for it; a .hex says so itself */

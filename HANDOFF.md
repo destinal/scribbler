@@ -13876,3 +13876,45 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
   print to "complete". IMU collision index X 230-231 (emulated 231-232), Y 222-223 (222-223), 256 samples, no
   overflow or loss; 51 kinds of command to the tool head chip, none without a model; transparent_send 1518 status 0
   and the one status 1 the emulated run also has.
+
+## The Ender-3 V3 SE (Nebula Smart Kit, C13) with SimpleAF (job e3v3se-build, 2026-12-06)
+
+- **Model `ender3-v3-se`**: the Nebula Pad on the C13 mainboard (the KE's board). Firmware:
+  SimpleAF's base firmware for the retail pad (NEBULA_ota_img_V8.*.img) plus the KE's .ingenic for
+  the boot area. Landscape (rotate=0). The stock flow is not offered: Creality's
+  Ender3V3SE_firmware.bin is not at hand. The C14 board is not emulated.
+- **The mainboard program is supplied by the user**: pellcorp's Kalico e3v3se.bin.
+  - models.json "chip_program" names the file. create finds it in a firmware folder (top or
+    simpleaf/) or takes it from chips=FOLDER|FILE.
+  - create says what it took (bytes, SHA-256, 0x08007000) and keeps it in meta.chip_programs.
+    chipsview shows it as "given".
+- **printer_boards.c `sd_loader`** (desc chip "board": "e3v3se"):
+  - A whole GD32F303 whose program sets the clock: 72 MHz, CLOCK_FREQ 72000000 seen in klippy.log.
+  - The program is at 0x08007000 with SP/entry copied to 0. Idle catch-up as for the STM32F103.
+  - Creality's 28 KiB SD-card loader is not emulated (docs/fidelity.md).
+- **Recipe `e3v3se-simpleaf`**:
+  - Touch calibration (3 crosshairs x 3 touches, then Accept). Wi-Fi 'scribbler' with its password
+    typed on the screen keyboard. The screen does not take an empty password for scribbler-open.
+  - git sslVerify off (the pad's clock starts in 2020). The printer clones SimpleAF itself.
+  - The installer (bltouch, mount Default, creality-ender3-v3-se), then a power cycle and Kalico
+    ready.
+  - Proof: G28 xyz, a 12x12 mesh (about 22 min, sent through the printer's Moonraker with adb_bg
+    because `gcode` waits only 900 s), and a short print to complete.
+  - Speed-ups: fast heating, and Bed_Warp_Stabilisation=0 by SET_PIN.
+- **SEEN**:
+  - The golden printer e3v3se-simpleaf was made by `golden make e3v3se-simpleaf` from a new
+    printer in 36m 46s, with an emulated chip and fast heating (it is off in the golden printer).
+  - The timeline: touch calibration and Wi-Fi at 1:30, the installer in about 5 min, Kalico ready
+    at 9:21, G28 xyz in 1m 25s, the mesh in 23m 54s (profile default), the print complete in
+    1m 31s.
+  - The same steps were seen before by hand on a test printer.
+  - The golden is in the private work folder of the job that made it. A golden of the owner's
+    comes from `golden make e3v3se-simpleaf` with the two firmware files at the top of the
+    firmware folder (or in simpleaf/).
+- **Fixed on the way** (d3de8e8): adb_bg's end marker was glued to output that ended without a
+  newline (curl's), so the step ran to its timeout. The recipe's mesh step also ends with an
+  `echo`.
+- **Noted, not changed**: SimpleAF's "Default" mount puts the CR-Touch at -23,-14.5. Creality's
+  stock printer.cfg and our template say -24,-20.
+- **Not done**: the CFS + AFC recipe (e3v3se-simpleaf-cfs-afc) waits for the boxfeed work and AFC's
+  ram mode.

@@ -17,6 +17,10 @@
     {
       "model": "cr10-se",
       "chip": "host"
+    },
+    {
+      "model": "ender3-v3-se",
+      "chip": "host"
     }
   ],
   "connectors": {
@@ -37,7 +41,7 @@
   "sources": [
     "host/core/src/boards.json \"nebula\"",
     "host/core/src/models.json pad/variant",
-    "UART1: the KE's and the CR-10 SE's printer.cfg ([mcu] serial: /dev/ttyS1)",
+    "UART1: the KE's, the CR-10 SE's and the Ender-3 V3 SE's printer.cfg ([mcu] serial: /dev/ttyS1)",
     "UART7: the CR-10 SE's printer.cfg ([mcu nozzle_mcu] serial: /dev/ttyS7)"
   ]
 }

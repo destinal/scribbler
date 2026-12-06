@@ -146,6 +146,12 @@ fn program(m: &Machine, chip: &Value) -> Value {
             None => json!({"kind": "flashed", "package": package, "date": unknown("the flash history has no entry for this program yet (it is looked at once a second while the printer runs)"),
                            "words": "Written into the chip through its boot loader; the flash history has no entry for it yet."}),
         }
+    } else if let Some(given) = m.meta["chip_programs"][name].as_object() {
+        // a program the firmware package does not carry, taken from a file at `create` (`machine::chip_programs`: the Ender-3 V3 SE's mainboard)
+        json!({"kind": "given", "package": package, "entry": entry.map(|(i, _)| i + 1), "entries": entries.len(),
+               "words": format!("Not the firmware package's (it carries none for this chip): the file {} given when the printer was made (SHA-256 {}){}.",
+                                given.get("from").and_then(Value::as_str).unwrap_or(package_file), given.get("sha256").and_then(Value::as_str).unwrap_or("not recorded"),
+                                given.get("at").and_then(Value::as_str).map(|a| format!(", at {a}")).unwrap_or_default())})
     } else {
         let of = match (m.meta["firmware"].as_str(), m.meta["firmware_version"].as_str()) {
             (Some(f), Some(v)) if !f.is_empty() => format!(" of package {f}, version {v}"),

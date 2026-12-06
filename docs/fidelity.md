@@ -187,6 +187,7 @@ sits in front of the chip, whether the chip itself is emulated or simulated.
 | The ROM's USB DFU loader (Snapmaker U1) | `usb_chip_link.c`, played on the board's side | BOOT0 at power-up, DfuSe download |
 | The GD32H737's ROM loader on its USART (FlashForge Creator 5 mainboard) | `chip_loaders.c.inc` (RomIsp), `gd32h737.c`, `x2600.c` | BOOT0 and reset from the X2600's pins; the commands of ST's AN3155: erase, write, read back, go |
 | FlashForge's boot stage (Creator 5 eBoard, heaterBoard, levelBoard) | `chip_loaders.c.inc` (FfStage), `n32g4xx.c` | "Ready", `A` to start, `C` and frames to take a new application |
+| Creality's SD-card loader (Ender-3 V3 SE, C13 mainboard) | `printer_boards.c` (the chip's `"board": "e3v3se"`) | none of its own: only its hand-over is played (below) |
 
 What a loader writes is kept in the printer's folder (`chip-flash/<chip>.bin`) and is the
 chip's program from then on. An emulated chip runs it at once. A simulated chip has no
@@ -202,6 +203,18 @@ emulated one, so all four chips can be flashed on a running printer.
 Not modelled in any loader: read or write protection, option bytes, the time erasing and
 writing take. `docs/creator5-provenance.md` ("the chips' loaders") has the Creator 5's sources
 and which details are our own choices.
+
+**The Ender-3 V3 SE's mainboard (C13)** has a 28 KiB loader of Creality's at the start of its
+flash that takes an update from the SD card, and the program at 0x08007000. No copy of that
+loader is at hand, and the printer's firmware carries no program for the chip either: the
+program (pellcorp's Kalico for SimpleAF, `e3v3se.bin`) comes from a file the user supplies at
+`create`. The emulator puts it at 0x08007000 and copies its stack pointer and entry to the start
+of the flash, so the chip starts it after each reset, as the loader does when the card holds no
+update. Not run: the loader itself, its check of the card, an update from the card (there is no
+card slot), and the moment it takes. Unlike Creality's other GD32F303 boards this chip is a whole
+F303 (`gd32_whole`): Kalico's build (an STM32F103 build) sets the chip's clock itself, and the chip
+runs at the 72 MHz it sets (HXTAL 8 MHz, PLL x9; the dictionary's CLOCK_FREQ is 72000000), not at
+Creality's 120 MHz.
 
 ### The main computer's boot stage (Creator 5)
 

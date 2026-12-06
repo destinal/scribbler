@@ -2070,6 +2070,44 @@ mod run_dir_tests {
     }
 }
 
+/// The programs of a model's chips that its firmware does not carry (models.json "chip_program":
+/// {"mcu": {"files": patterns, "as": its name in fw/, "at", "what", "where"}} - the Ender-3 V3 SE,
+/// whose Nebula Pad firmware has no mainboard program: pellcorp's Kalico, e3v3se.bin). Each from
+/// `given` (chips=FOLDER with the file, or chips=FILE) or else the firmware folders, copied into the
+/// printer's `fw` under its name there; what was taken is said and returned for the printer's record.
+pub fn chip_programs(model: &Value, given: Option<&Path>, fw: &Path, say: &dyn Fn(&str)) -> Result<Value> {
+    let mut record = serde_json::Map::new();
+    for (chip, p) in model["chip_program"].as_object().into_iter().flatten() {
+        let files: Vec<String> = p["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
+        let name = p["as"].as_str().or_else(|| files.first().map(String::as_str)).unwrap_or("").to_string();
+        if name.is_empty() || name.contains(['/', '\\']) {
+            bail!("models.json: chip_program.{chip} names no file");
+        }
+        let found = match given {
+            Some(f) if f.is_file() => Some(f.to_path_buf()),
+            Some(d) if d.is_dir() => files.iter().filter_map(|pat| pat.rsplit('/').next()).find_map(|pat| crate::cfg::matching(d, pat).pop()),
+            Some(other) => bail!("chips={}: no such file or folder", other.display()),
+            None => firmware::find(&files),
+        };
+        let Some(found) = found else {
+            let whence = match given {
+                Some(d) => format!("{} has no {}", d.display(), files.iter().filter_map(|f| f.rsplit('/').next()).collect::<Vec<_>>().join(" or ")),
+                None => format!("put {name} into {}", paths::firmware_dirs()[0].display()),
+            };
+            bail!("the {}'s firmware has no program for its chip \"{chip}\" ({}): {whence}. {}", model["name"].as_str().unwrap_or("printer"),
+                  p["what"].as_str().unwrap_or("its firmware"), p["where"].as_str().unwrap_or(""));
+        };
+        std::fs::create_dir_all(fw)?;
+        std::fs::copy(&found, fw.join(&name)).with_context(|| format!("copying {}", found.display()))?;
+        let sha = firmware::file_sha256(&found)?;
+        let bytes = std::fs::metadata(&found)?.len();
+        say(&format!("chip {chip}: the firmware carries no program for it - {} from {} ({bytes} bytes, SHA-256 {sha}){}", p["what"].as_str().unwrap_or(&name),
+                     found.display(), p["at"].as_str().map(|a| format!(", at {a}, started as the board's boot loader starts it (that loader is not emulated)")).unwrap_or_default()));
+        record.insert(chip.clone(), json!({"file": name, "from": found.file_name().unwrap_or_default().to_string_lossy(), "bytes": bytes, "sha256": sha, "at": p["at"]}));
+    }
+    Ok(Value::Object(record))
+}
+
 /// Makes a printer: an image (new from the firmware, or a copy of an existing image), its
 /// configuration and chip firmware. Returns its id. `say` gets lines about the progress.
 pub fn create(name: &str, model_id: &str, source: Option<&Path>, say: &dyn Fn(&str)) -> Result<String> {
@@ -2116,8 +2154,10 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         bail!("the {} is made from a printer's eMMC: give a folder of its dumps (with {}) or an eMMC image, and chips=DIR with the chips' firmware \
                unless the image has FlashForge's", m["name"].as_str().unwrap_or("model"), crate::flashforge::DUMP_HEAD);
     }
-    if !flashforge && options["chips"].is_string() {
-        bail!("chips=DIR is for printers made from an eMMC (the Creator 5)");
+    // a model whose firmware carries no program for a chip (the Ender-3 V3 SE's mainboard): taken from a file (`chip_programs`)
+    let programs = m["chip_program"].as_object().is_some_and(|o| !o.is_empty());
+    if !flashforge && !programs && options["chips"].is_string() {
+        bail!("chips=DIR is for printers made from an eMMC (the Creator 5) and for models whose firmware has no program for their chips (the Ender-3 V3 SE)");
     }
     // an update file given in the image's place (Snapmaker's own of another version, or one built
     // from it by someone else): the printer is made from it as from the model's own firmware
@@ -2283,6 +2323,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             None => firmware::for_model(&m, say)?,
         };
         say(&format!("firmware: {}", os.file_name().unwrap_or_default().to_string_lossy()));
+        // the chips' programs taken from files, not from the firmware (`chip_programs`): what and whence, kept in the record
+        let mut program_record = Value::Null;
         let image = dir.join("disk.img");
         // the U1: the kernel, its device tree, the chips' firmware and the configuration come out of
         // the update whatever the eMMC is made from
@@ -2368,11 +2410,20 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         // where the firmware keeps them, where it is not usr/share/klipper (the K1 family's CFS-C line: under apps/)
         let cfg = root.join(m["config_dir"].as_str().unwrap_or("usr/share/klipper/config")).join(m["config"].as_str().unwrap_or(""));
         let fw = root.join(m["fw_dir"].as_str().unwrap_or("usr/share/klipper/fw")).join(m["fwdir"].as_str().unwrap_or(""));
+        if programs && m["fwdir"].is_null() {
+            // the chips' programs are not in the firmware: from files of this computer
+            if !cfg.is_dir() {
+                bail!("this firmware has no configuration \"{}\"", m["config"].as_str().unwrap_or(""));
+            }
+            copy_dir(&cfg, &dir.join("cfg"))?;
+            program_record = chip_programs(&m, options["chips"].as_str().filter(|c| !c.is_empty()).map(Path::new), &dir.join("fw"), say)?;
+        } else {
         if !cfg.is_dir() || !fw.is_dir() {
             bail!("this firmware has no configuration \"{}\" or chip firmware \"{}\"", m["config"].as_str().unwrap_or(""), m["fwdir"].as_str().unwrap_or(""));
         }
         copy_dir(&cfg, &dir.join("cfg"))?;
         copy_dir(&fw, &dir.join("fw"))?;
+        }
         for units in nano::PACKAGE_DIRS.iter().map(|d| root.join("usr/share/klipper/fw").join(d)).filter(|d| d.is_dir()) {
             if nano::supported(&m) {
                 // the feed unit's own programs, for feed_unit_emulation=firmware
@@ -2388,6 +2439,9 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
                               "mods": {}, "settings": {"network": m["network"].as_str().unwrap_or("none")}});
         if whole {
             meta["settings"]["screen"] = json!(crate::sovol::SCREENS[0]);
+        }
+        if !program_record.is_null() {
+            meta["chip_programs"] = program_record;
         }
         if let Some(made) = &snapmaker_made {
             meta["firmware_version"] = json!(made.version);

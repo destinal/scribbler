@@ -1,0 +1,303 @@
+{
+  "schema": "board",
+  "id": "creality/e3v3se-mainboard",
+  "rev": 1,
+  "name": "Ender-3 V3 SE mainboard (CR4NS200320C13, Nebula Smart Kit)",
+  "about": "The V3 SE's C13 mainboard behind a Nebula Pad: the same board and pins as the Ender-3 V3 KE's (one GD32F303 with the four drivers, heaters, fans, the CR-Touch socket, the strain gauge), but with Creality's 28 KiB boot loader that takes an update from the SD card and the program at 0x08007000. With SimpleAF the program is pellcorp's Kalico (e3v3se.bin: an STM32F103 build, 72 MHz, USART2 on PA2/PA3 at 230400), which the printer's firmware does not carry. The boot loader is not emulated (it is in no file we have): the chip starts the program as the loader does when the card holds no update. The later C14 board (STM32F401) is not this one.",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "gd32f303",
+      "firmware": {
+        "file": "e3v3se.bin"
+      },
+      "wiring": "e3v3se"
+    }
+  ],
+  "fits": [
+    {
+      "model": "ender3-v3-se",
+      "chip": "mcu"
+    }
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PC2",
+        "dir": "mcu.PB9",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB12"
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB7",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB13"
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PB6",
+        "dir": "mcu.PB5",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB14"
+      }
+    },
+    "drv_e": {
+      "is": "driver/standalone",
+      "pins": {
+        "step": "mcu.PB4",
+        "dir": "mcu.PB3",
+        "en": "mcu.PC3"
+      },
+      "set": {
+        "microsteps": 16
+      },
+      "note": "no UART: its microsteps are set on the board, not by the firmware (the stock configuration's [extruder] says 16)"
+    }
+  },
+  "shared": {
+    "mcu.PC3": "one enable line for all four drivers"
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional",
+      "signals": {
+        "tx": "mcu.PA2",
+        "rx": "mcu.PA3"
+      },
+      "note": "USART2 of an STM32F103 (GD32's USART1), the display port the Nebula Smart Kit's cable goes into: pellcorp's Kalico build (.config.e3v3se)"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA5"
+      },
+      "pull": "up",
+      "label": "functional"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA6"
+      },
+      "pull": "up",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA1"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB2"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC5"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "PROBE": {
+      "type": "servo-probe",
+      "signals": {
+        "control": "mcu.PC13",
+        "signal": "mcu.PC14"
+      },
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "hx711",
+      "signals": {
+        "clock": "mcu.PA4",
+        "data": "mcu.PC6"
+      },
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC15"
+      },
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA0"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC1"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB1"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {
+    "mcu.PA15": "prtouch's swap line ([prtouch_v2] step_swap_pin, pres_swap_pin)"
+  },
+  "pins": {
+    "PA1": {
+      "uses": ["hotend.pin"]
+    },
+    "PA4": {
+      "uses": ["gauges[0].clock"]
+    },
+    "PA5": {
+      "uses": ["stepper_x stop"]
+    },
+    "PA6": {
+      "uses": ["stepper_y stop"]
+    },
+    "PB2": {
+      "uses": ["bed.pin"]
+    },
+    "PB3": {
+      "uses": ["extruder dir"]
+    },
+    "PB4": {
+      "uses": ["extruder step"]
+    },
+    "PB5": {
+      "uses": ["stepper_z dir"]
+    },
+    "PB6": {
+      "uses": ["stepper_z step"]
+    },
+    "PB7": {
+      "uses": ["stepper_y dir"]
+    },
+    "PB8": {
+      "uses": ["stepper_y step"]
+    },
+    "PB9": {
+      "uses": ["stepper_x dir"]
+    },
+    "PB12": {
+      "uses": ["drivers[0].tx", "drivers[0].rx"]
+    },
+    "PB13": {
+      "uses": ["drivers[1].tx", "drivers[1].rx"]
+    },
+    "PB14": {
+      "uses": ["drivers[2].tx", "drivers[2].rx"]
+    },
+    "PC2": {
+      "uses": ["stepper_x step"]
+    },
+    "PC4": {
+      "uses": ["bed thermistor/analogue in"]
+    },
+    "PC5": {
+      "uses": ["hotend thermistor/analogue in"]
+    },
+    "PC6": {
+      "uses": ["gauges[0].data"]
+    },
+    "PC13": {
+      "uses": ["touch.control"]
+    },
+    "PC14": {
+      "uses": ["touch.signal"]
+    },
+    "PC15": {
+      "uses": ["held_low.0"]
+    }
+  },
+  "soldered": [
+    {
+      "part": "driver/tmc2208",
+      "for": "stepper_x",
+      "pins": {
+        "tx": "PB12",
+        "rx": "PB12"
+      }
+    },
+    {
+      "part": "driver/tmc2208",
+      "for": "stepper_y",
+      "pins": {
+        "tx": "PB13",
+        "rx": "PB13"
+      }
+    },
+    {
+      "part": "driver/tmc2208",
+      "for": "stepper_z",
+      "pins": {
+        "tx": "PB14",
+        "rx": "PB14"
+      }
+    }
+  ],
+  "power": {
+    "in_v": 24,
+    "about": "the printer's 24 V supply"
+  },
+  "labels_known": false,
+  "sources": [
+    "pins and what is on them: Creality's printer.cfg Nebula/Ender-3 V3 SE (header: GD32F303RET6, CR4NS200323C13), Nebula Pad firmware 1.1.0.30 - line for line the KE's (creality/ke-mainboard)",
+    "the line to the pad, the program's place (0x08007000) and the boot loader's size (28 KiB): pellcorp/kalico branch aug2026, .config.e3v3se",
+    "connectors: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's"
+  ]
+}
