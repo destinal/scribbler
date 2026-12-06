@@ -14061,3 +14061,34 @@ its first release. Work notes: ~/scribbler-work/src/x2600spl-work/NOTES.md.
 - Tests: fptest (sc/fptest.c in the work folder; all four rounding modes, Cause and Flags, denormals, infinities,
   NaNs) gives the real X2000E's lines; broken variants (every fast result counted exact; tiny and denormal results
   from the host) caught (14 and 4 lines differ). swlr, asid, selfmod, stress, remap, module reloads as for fix A2.
+
+## A busy printer slowed to 1/20 between moves and after Klipper's shutdown - the chips' stale step end and deadlines (2026-12-06, job lagfix)
+
+- **Bug (seen by the K1 power job, simulated K1C):** the chips' supply was cut just after a G28. Klipper shut down and
+  Creality's compiled prtouch went on busy-waiting in klippy, so the board's processor stayed busy. The board's watch
+  then set board_pct 2000 (time at 1/20), and Klipper was still stuck about 10 minutes later. The busy-wait is the
+  firmware's. The 1/20 was ours:
+  - printer_boards.c kw_step_ahead() compared the end of the last queued steps with the chip's 32-bit clock as an
+    int32. From half a round after the last move (2^31 ticks: 17.9 s at 120 MHz), an end long past read as one far
+    ahead: the test read 15.9 s ahead 20 s after the last step. So every chip set ScribblerClock.moving again for
+    17.9 s of every 35.8 s while nothing moved, on every printer. A board that computes then (more than 93 % of its
+    busiest processor) is slowed as if steps were queued (cpu-timers.c, 3 % per 10 ms up to 20). At 1/20, 17.9 s of
+    the printer's time is 6 minutes of the host's.
+  - A Klipper shutdown and a chip's reset or power cut closed nothing in the chip's watch: KW_SHUTDOWN only wrote the
+    trace, and board_reset() left s->kw alone.
+- **Not the share:** the board's share of the host is not involved. Both the X2000 (mipsel) and the ARM boards run
+  multi-threaded TCG, so the share is not capped at 1000/N on an idle host. A K1C at a host load of about 10 read
+  median 1000.
+- **Fix:** kw_step_ahead() forgets the end once it has passed (kw_tick() looks every 1 ms of the printer's time, long
+  before half a round). New kw_close() ends the trsync deadlines, the queued steps and moves, configuring
+  (config_until) and lateness (pressed_until, lead_least), and keeps the dictionary and the clock. It is called on
+  the chip's "shutdown" message (Klipper's emergency stop, or a fault of the chip's own) and in board_reset() (a
+  reset, chip-ctl off and on, the K1's PB28).
+- **Windows:** "busy" (the busiest processor's not-halted time) is sampled the same way on every host. Alone, the wrap
+  slows only a board that computes nearly all the time. With the tick-counted share of 0.1.17/0.1.18 (fixed in
+  b241c30), it also widened the 1/20 floor from "while moving" to half of every idle stretch after a move, for a
+  board that busy.
+- Tests: `cc -DPRINTER_BOARDS_TEST -o t qemu/hw/arm/printer_boards.c -lm` has 4 new checks (the end 20 s past is not
+  ahead; a deadline and steps open; the chip's shutdown ends them all; a reset ends the deadline and keeps the clock
+  and dictionary). Without the fix 3 of them failed (15.893 s ahead). With it, 158 of 158 pass. The live proof on a
+  K1C copy (idle after G28, then a supply cut just after a G28) follows.

@@ -694,6 +694,29 @@ static void kw_reset(KWatch *k)
     kw_format(k, true, 1, "identify offset=%u count=%c");
 }
 
+/*
+ * Nothing the chip was given runs any more: it shut down (its "shutdown" - Klipper's emergency
+ * stop, or a fault of its own), or it starts over (a reset; its power cut, the K1's PB28).  No
+ * deadline open, no steps queued, no moves waiting, not configuring, the board not late; what is
+ * known of the chip (its dictionary, its clock) stays.  Until 2026-12-06 all stayed as it was:
+ * the chips' bits in the clock file (armed, moving, pressed) went on as if the homing ran, and
+ * the board's watch slowed a busy board for them (cpu-timers.c).
+ */
+static void kw_close(KWatch *k)
+{
+    int i;
+
+    for (i = 0; i < KW_OIDS; i++) {
+        k->trs_on[i] = false;
+        k->mv_len[i] = 0;
+    }
+    k->mv_count = 0;
+    k->step_any = false;
+    k->pressed_until = 0;
+    k->config_until = 0;
+    k->lead_least = INT64_MAX;
+}
+
 /* the chip's clock at the machine's time ns */
 static uint32_t kw_clock(const KWatch *k, int64_t ns)
 {
@@ -897,6 +920,7 @@ static void kw_message(KWatch *k, int dir, int kind, const int64_t *v, const int
             fprintf(k->trace, "%.6f shutdown: %d moves waiting of %d, the emulator %.3f ms behind\n", ns / 1e9, kw_moves(k, ns, NULL), k->mv_room, k->lag_us / 1e3);
             fflush(k->trace);
         }
+        kw_close(k);
         break;
     case KW_QUEUE_STEP:
         if (k->have_clk && k->rate > 0) {
@@ -1113,8 +1137,15 @@ static int64_t kw_trsync_left(KWatch *k, int64_t ns, int64_t *span)
     return best;
 }
 
-/* how far ahead of the chip's clock the queued steps reach, ns; 0: none ahead */
-static int64_t kw_step_ahead(const KWatch *k, int64_t ns)
+/*
+ * How far ahead of the chip's clock the queued steps reach, ns; 0: none ahead.  Once their end
+ * has passed it is forgotten: the chip's clock counts round in 2^32 ticks (36 s at 120 MHz), and
+ * an end kept long past reads, from half a round on, as one far ahead.  Until 2026-12-06 it was
+ * kept - "moving" (ScribblerClock.moving) for half of every round after the last move, so a board
+ * that computed then was slowed as if steps were queued: a K1C whose Klipper had shut down with
+ * Creality's prtouch busy-waiting on, at 1/20 for minutes at a time.
+ */
+static int64_t kw_step_ahead(KWatch *k, int64_t ns)
 {
     int32_t d;
 
@@ -1122,7 +1153,11 @@ static int64_t kw_step_ahead(const KWatch *k, int64_t ns)
         return 0;
     }
     d = (int32_t)(k->step_end - kw_clock(k, ns));
-    return d > 0 ? (int64_t)(d / k->rate) : 0;
+    if (d <= 0) {
+        k->step_any = false;
+        return 0;
+    }
+    return (int64_t)(d / k->rate);
 }
 
 /* the factor a deadline asks for, per cent: the span the board was given over what is left of it */
@@ -2965,6 +3000,28 @@ int main(void)
         kw_test_send(&k, 0, 2970000000, "\x15", 3, 356400000u + 40 * 120000, -1, -1);
         CHECK(!kw_trsync_urgent(&k, 2970000000 + 15000000), "kw: 25 ms left of a deadline, renewals with up to 50: not urgent");
         CHECK(kw_trsync_urgent(&k, 2970000000 + 25000000), "kw: 15 ms left: a renewal missing, urgent");
+        /*
+         * The steps of 2.8 s reach to about 2.9; 20 s on, the chip's clock (120 MHz) is more than half
+         * its count's range past their end - an end kept would read as 15.8 s ahead (the board's watch
+         * saw "moving" for half of every 35.8 s after the last move).  Seen from 3 s on: forgotten.
+         */
+        CHECK(kw_step_ahead(&k, 3000000000) == 0 && kw_step_ahead(&k, 22800000000LL) == 0,
+              "kw: steps whose end has passed are not ahead 20 s on (%.3f s)", kw_step_ahead(&k, 22800000000LL) / 1e9);
+        /* Klipper's shutdown (the chip's "shutdown"): the homing's deadline, the steps, configuring, the board late - all ended */
+        kw_format(&k, false, 31, "shutdown clock=%u static_string_id=%hu");
+        kw_test_send(&k, 0, 23000000000LL, "\x15", 3, kw_clock(&k, 23000000000LL) + 50 * 120000, -1, -1);
+        kw_test_send(&k, 0, 23000000000LL, "\x17", 1, kw_clock(&k, 23000000000LL) + 100 * 120000, -1, -1);
+        kw_test_send(&k, 0, 23000000000LL, "\x16", 1, 1200, 100, 0);
+        k.pressed_until = 24000000000LL;
+        k.config_until = INT64_MAX;
+        CHECK(k.trs_on[3] && kw_step_ahead(&k, 23000000000LL) > 0, "kw: a deadline and steps open before the shutdown");
+        kw_test_send(&k, 1, 23001000000LL, "\x1f", kw_clock(&k, 23001000000LL), 7, -1, -1);
+        CHECK(!k.trs_on[3] && kw_step_ahead(&k, 23001000000LL) == 0 && k.pressed_until == 0 && k.config_until == 0 && !k.mv_count,
+              "kw: the chip's shutdown ends its deadline, its steps, configuring and lateness");
+        /* a reset (its power cut, as by the K1's PB28): the same, the dictionary kept */
+        kw_test_send(&k, 0, 23100000000LL, "\x15", 3, kw_clock(&k, 23100000000LL) + 50 * 120000, -1, -1);
+        kw_close(&k);
+        CHECK(!k.trs_on[3] && k.have_clk && k.fmt[0][KW_ID(21)].kind == KW_TRSYNC_SET_TIMEOUT, "kw: a reset ends the deadline, keeps what is known of the chip");
     }
     {
         /*
@@ -9577,6 +9634,7 @@ static void board_reset(void *opaque)
             accel_slow(a, false, "reset");
         }
     }
+    kw_close(&s->kw);                           /* nothing the board gave it runs on: no deadline, no steps (kw_close()) */
     if (pin_here(s, s->d->touch_control)) {     /* a probe loses its orders with its chip: the pin goes in */
         s->w->touch_down = s->w->touch_mode = s->w->touch_hit = 0;
         touch_update(s);
