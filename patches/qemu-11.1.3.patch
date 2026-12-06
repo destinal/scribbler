@@ -3933,10 +3933,10 @@ index c0492c8..9f782a0 100644
          /* GICv5 CPU interface data */
          uint64_t icc_icsr_el1;
 diff --git a/target/arm/helper.c b/target/arm/helper.c
-index 4ed91ac..c88a4d3 100644
+index 4ed91ac..46a17c9 100644
 --- a/target/arm/helper.c
 +++ b/target/arm/helper.c
-@@ -365,12 +365,121 @@ static CPAccessResult access_tacr(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -365,12 +365,136 @@ static CPAccessResult access_tacr(CPUARMState *env, const ARMCPRegInfo *ri,
      return CP_ACCESS_OK;
  }
  
@@ -3951,7 +3951,7 @@ index 4ed91ac..c88a4d3 100644
  static void dacr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
  {
      ARMCPU *cpu = env_archcpu(env);
-+    uint32_t old_ns = env->cp15.dacr_ns, old = raw_read(env, ri), removed = 0;
++    uint32_t old_ns = env->cp15.dacr_ns, old = raw_read(env, ri), removed = 0, lost_access = 0;
 +    int d;
  
      raw_write(env, ri, value);
@@ -3988,6 +3988,19 @@ index 4ed91ac..c88a4d3 100644
 +
 +        if (was != now && (was & 1)) {      /* 1 client, 3 manager: had access */
 +            removed |= 1u << d;
++            /*
++             * A domain "comes and goes" (dacr_volatile, cpu.h) when it LOSES access.  One
++             * that changes its kind and keeps access - a boot loader's manager (3) made
++             * Linux's client (1) - has what is cached for it emptied, as any change asks,
++             * but is not marked: marked, the kernel's own domain made every page of
++             * kernel code "a page of a domain that comes and goes" on the processor that
++             * booted, for good - the list of such pages overflowed, and every entry to
++             * the kernel and every change of process emptied the kernel-mode cache and
++             * the whole jump cache (thousands of times a second on an idle Creality Hi).
++             */
++            if (!(now & 1)) {
++                lost_access |= 1u << d;
++            }
 +        }
 +    }
 +    if (removed & env->dacr_pl1_cached) {
@@ -4002,6 +4015,8 @@ index 4ed91ac..c88a4d3 100644
 +             */
 +            if (env->pl1_exec_volatile || (removed & ~env->dacr_volatile)) {
 +                tlb_flush_by_mmuidx(CPU(cpu), ARMMMUIdxBit_E10_1 | ARMMMUIdxBit_E10_1_PAN);
++                /* no block of kernel mode is left in the jump cache: none depends on such a page */
++                env->pl1_exec_volatile = false;
 +            } else {
 +                tlb_flush_by_mmuidx_keep_jmp(CPU(cpu), ARMMMUIdxBit_E10_1 | ARMMMUIdxBit_E10_1_PAN,
 +                                             tb_any);
@@ -4010,9 +4025,9 @@ index 4ed91ac..c88a4d3 100644
 +            env->dacr_pl1_pages = 0;
 +            env->pl1_ng_untracked = false;
 +            dacr_n[2]++;
-+            env->dacr_volatile |= removed;
++            env->dacr_volatile |= lost_access;
 +        } else {
-+            env->dacr_volatile |= removed;
++            env->dacr_volatile |= lost_access;
 +            /* the few pages of the domains that went, and nothing else */
 +            for (i = 0; i < env->dacr_pl1_pages; i++) {
 +                if (removed & (1u << env->dacr_pl1_page_domain[i])) {
@@ -4059,7 +4074,7 @@ index 4ed91ac..c88a4d3 100644
  }
  
  static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
-@@ -387,6 +496,12 @@ static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+@@ -387,6 +511,12 @@ static void fcse_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
      }
  }
  
@@ -4072,7 +4087,7 @@ index 4ed91ac..c88a4d3 100644
  static void contextidr_write(CPUARMState *env, const ARMCPRegInfo *ri,
                               uint64_t value)
  {
-@@ -399,7 +514,26 @@ static void contextidr_write(CPUARMState *env, const ARMCPRegInfo *ri,
+@@ -399,7 +529,26 @@ static void contextidr_write(CPUARMState *env, const ARMCPRegInfo *ri,
           * format) this register includes the ASID, so do a TLB flush.
           * For PMSA it is purely a process ID and no action is needed.
           */
@@ -4100,7 +4115,7 @@ index 4ed91ac..c88a4d3 100644
      }
      raw_write(env, ri, value);
  }
-@@ -8396,6 +8530,9 @@ void cpsr_write(CPUARMState *env, uint32_t val, uint32_t mask,
+@@ -8396,6 +8545,9 @@ void cpsr_write(CPUARMState *env, uint32_t val, uint32_t mask,
                            aarch32_mode_name(env->uncached_cpsr),
                            aarch32_mode_name(val), env->regs[15]);
              switch_mode(env, val & CPSR_M);

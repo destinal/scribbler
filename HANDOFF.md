@@ -13593,3 +13593,36 @@ DEVELOPMENT packages 0.0.0-dev (not releases; b9 4b9896e10784, b10 8eca5fac929d)
   chips do run simulated; `hw ID` is right) - for whoever has hw/netlist next.
 - A development package may lie in the work folder's firmware/ as OCFS-creator5-0.0.0-dev.ingenic
   (OCFS's own build, no FlashForge file); `create` and `golden make` take it from there.
+
+## The ARM boards' speed: far jumps are linked, the kernel's domain is not "volatile" (2026-12-05, job cpuspeed)
+
+The job's question: why is the emulated main computer several times slower than the real one, and what of that is
+ours. Record of every measurement: ~/scribbler-work/src/cpuspeed-work/NOTES.md. Two causes are fixed here; three
+more are found and proven in a private tree and follow in their own commits (see "to come").
+
+- **L - a block's exit to another page was never linked** (accel/tcg/cpu-exec.c `helper_lookup_tb_ptr_link`,
+  target/arm/tcg/translate.c gen_goto_tb). The in-line look-up of 11-29 has a link slot for a direct jump to
+  another page; nothing ever filled it (tb_add_jump is called from cpu_exec's loop only, which these exits never
+  reach), so every such jump went through helper_lookup_tb_ptr. Now the first use links it, for a successor that
+  lies in one page. The link is taken only while the jump cache holds that very block, as designed: nothing about
+  what makes a block valid changes.
+- **C - manager -> client marked the kernel's domain as one that comes and goes** (target/arm/helper.c dacr_write,
+  `lost_access`). The mark is now set only when a domain loses access altogether. Before, the boot's one change of
+  the kernel domain's kind made every kernel entry and process change empty the kernel-mode translations and the
+  whole jump cache.
+- **Seen** on a Creality Hi from the golden printer (fast heating on, factor 1.00, host load 10-12, three other
+  printers of other jobs running; same printer restarted on each build): ready 162 s -> 129 s; Python integer loop
+  196 k -> 319 k per second of guest CPU; Python calls 140 k -> 167 k; numpy rfft 66 -> 86; C far calls 47 M -> 67 M;
+  process ping-pong 5.2 k -> 8.0 k (C alone: 7.7 k); board emulator idle 123 % -> 112 % of a host processor.
+  G28, a 9x9 mesh, SHAPER_CALIBRATE (its calculation: under a second of the printer's time on both builds) and a
+  print completed on both builds, no chip stopped.
+- **Debug aid, not a setting:** `SCRIBBLER_TB_LINK_FAR=0` in the environment of a start gives the behaviour before L.
+- **Not done by these two:** the MIPS boards (their translator has no in-line look-up at all: next), and the
+  larger causes below.
+- **To come from this job, proven in the private tree (figures in NOTES.md):** the QEMU TLB that never grows when
+  it is never flushed (A); lazy FPU switching making every block of an FP-using program exist twice (D); the jump
+  cache emptied at every change of process, cured by tagging user entries with the ASID, and its size (T). With
+  all five the same Hi: Python 448 k, ready 94 s, board emulator 78 %. D and T change what identifies a block and
+  come with a stress guest and a checking switch.
+- **tools/speedcheck** (the owner's wish: a repeatable check that our QEMU is not slower than QEMU as released)
+  is written and not yet committed.

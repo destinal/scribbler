@@ -76,6 +76,9 @@ to_patch scribbler_lockup_stops hw/intc/armv7m_nvic.c \
 # ... before a block's exit to another page was ever linked (helper_lookup_tb_ptr_link)
 to_patch lookup_tb_ptr_link accel/tcg/tcg-runtime.h \
     accel/tcg/cpu-exec.c accel/tcg/tcg-runtime.h target/arm/tcg/translate.c
+# ... before a domain that only changed its kind stopped counting as one that comes and goes (lost_access)
+to_patch lost_access target/arm/helper.c \
+    target/arm/helper.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
