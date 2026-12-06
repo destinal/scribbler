@@ -4723,9 +4723,9 @@ index 86c3c30..229bb5a 100644
 +{
 +    if (scribbler_tb_inline < 0) {
 +        const char *v = scribbler_getenv("TB_INLINE");
-+        const char *far = scribbler_getenv("TB_LINK_FAR");
++        const char *link_far = scribbler_getenv("TB_LINK_FAR");
 +
-+        scribbler_tb_link_far = !(far && far[0] == '0');
++        scribbler_tb_link_far = !(link_far && link_far[0] == '0');
 +        scribbler_tb_verify = scribbler_getenv("TB_VERIFY") != NULL;
 +        scribbler_tb_inline = !(v && v[0] == '0');
 +    }
