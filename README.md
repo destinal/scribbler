@@ -1,111 +1,169 @@
 # scribbler
 
-An emulator for Klipper / Linux based 3D printers, for trying firmware without a printer:
-Creality's own, NebulaOS, SimpleAF, nocryboot and nocry-rescue. Initially mostly Creality, but
-expect that to change.
+An emulator for Klipper / Linux based 3D printers, for trying a printer's firmware without the
+printer. It runs the makers' own software unmodified - Creality's (the Ender-3 V3 KE and its
+relations, the K1 family, the Hi, the K2 and K3, the SPARKX), Snapmaker's for the U1, Sovol's
+for the SV08 - and the community firmware made for them: SimpleAF, OpenCreator and OpenCreator
+from Scratch on FlashForge's Creator 5, AFC, the U1's Extended Firmware, nocryboot. It runs on
+Linux, Windows and macOS.
 
 (Named after Tom Stanton's description of how a 3D printer works: it scribbles one layer, moves
 up, and scribbles the next)
 
- Two families of boards are modelled, each as a QEMU machine:
- 
+A printer is more than its Linux board, and both halves are modelled:
+
+- **The Linux board** is a QEMU machine that runs the maker's system image as it is shipped:
+  its kernel, Klipper, Moonraker, the screen program and the maker's own services.
+- **Every controller chip** on the printer runs the maker's own firmware binary in an emulated
+  processor. Where that has been proven against the emulated chip, a chip can instead be
+  **simulated**: our engine speaks Klipper's protocol with the dictionary of that same firmware
+  file, at about a quarter of the cost (docs/fidelity.md says what each level is faithful to).
+- **The machine around them** is simulated at the level of the chips' pins: motors, end
+  switches, heaters, fans, probes, accelerometers, filament units, tool changers. So the
+  firmware's Klipper has a printer to drive: it homes, levels the bed, runs its self-check and
+  prints.
+
+The boards, each a QEMU machine:
+
 - **Ingenic X2000E** (MIPS): the Nebula Pad and the K1 mainboards - Ender-3 V3 KE, CR-10 SE,
-  K1, K1 Max, K1C, K1 SE.
+  Ender-3 V3 SE (Creality's Nebula Smart Kit, with SimpleAF), K1, K1 Max, K1C, K1 SE, also on
+  Creality's newer CFS-C firmware line.
+- **Ingenic X2600** (MIPS): FlashForge's Creator 5 and Creator 5 Pro, with a GigaDevice
+  GD32H737 mainboard chip and three Nations chips (N32G455, N32G430).
 - **Allwinner T113** (ARM): the Creality Hi, the Ender-3 V4, the K2, the K2 Pro, the K3 with
   its nozzle changer, the SPARKX i7 and the SPARKX i8 (on the i7's board, and on its own board,
   whose main controller is the T113's own RISC-V core).
-- **Allwinner H616** (64-bit ARM): the Sovol SV08, a Klipper printer that is not Creality's.
-- **Rockchip RK3562** (64-bit ARM): the Snapmaker U1 - so far its Linux board alone (boot, Wi-Fi,
-  Moonraker and Fluidd); its screen and controller chips are not emulated yet.
+- **Allwinner H616** (64-bit ARM): the Sovol SV08.
+- **Rockchip RK3562** (64-bit ARM): the Snapmaker U1 - its Linux board with its screen, and its
+  five controller chips (an Artery AT32F403A and an AT32F415 in each of the four tool heads).
 
-A printer is more than its Linux board. Its microcontrollers are emulated too, each running
-**Creality's own firmware binary**, and around them the machine is simulated at the level of
-their pins: motors, end switches, heaters, fans, probes, accelerometers. So the firmware's
-Klipper has a printer to drive: it homes, levels the bed, runs its self-check and prints.
+The controller chips modelled: GigaDevice GD32F303, GD32E230 and GD32H737, ST STM32F103, Artery
+AT32F403A and AT32F415, Nations N32G455 and N32G430, the RP2040 of a BTT Eddy probe, and the
+T113's RISC-V core.
 
-The boards start the way the hardware does (the factory loader from the eMMC image on the
-Ingenic boards; U-Boot and OP-TEE from Creality's update on the Allwinner one), and nothing in
-the firmware is replaced or patched.
+The boards start the way the hardware does where the loaders are at hand: the factory loader
+from the eMMC on the X2000E boards, U-Boot and OP-TEE from Creality's update on the T113 ones,
+the image's own TF-A and U-Boot on the SV08. On the Creator 5's X2600 scribbler does the first
+loader's (SPL's) work by default, and runs the SPL on the eMMC with `spl=run`; the U1 is started
+with its update's own kernel and device tree (its loader and U-Boot are not run yet). Nothing in
+the firmware is replaced or patched. What scribbler puts on a printer's disk - its adb daemon,
+on unless a printer is made with `adb=off` - is listed with the printer under "Tweaks on".
 
-**State: early, and moving** - see "Printers" (its table is the current state, 2026-12-01)
-and "Not tested" below it.
+**State: early, and moving** - see "Printers" (its table is the current state, 2026-12-06)
+and "Not tested" below it. Releases are pre-releases.
 
 ## Printers
 
+What was seen, and when (the table as of 2026-12-06). "Simulated chips" means the printer was
+proven with its controller chips simulated as well as emulated: homing, a bed mesh and a print
+at least.
+
 | Printer | Board | Status | Seen |
 | --- | --- | --- | --- |
-| Ender-3 V3 KE (F005) | Ingenic X2000E, Nebula Pad | **works** (re-tested 2026-12-01) | the first-start self-check, a print to "Print complete", G-code over Creality's LAN protocol, Wi-Fi joined from the screen |
-| CR-10 SE (F003) | Ingenic X2000E, Nebula Pad | works (re-tested 2026-12-01) | Wi-Fi, Klipper ready, heating over the LAN protocol, the whole first-start self-check (Z offset, 7 x 7 mesh, input shaping) - with the probe's slow-down set by hand (`probe_slow=3`); no print tried |
-| K1 | Ingenic X2000E | works (re-tested 2026-12-01) | Wi-Fi joined from the screen (new: the chip's interrupt pin), G28 and heating over the LAN protocol, the whole first-start self-check, Creality's 7-minute test print to its end; input shaping only with time slowed by hand (`busy_slow=3`): at full speed it ended in "Move queue overflow" twice |
-| K1 Max | Ingenic X2000E | works (2026-12-01) | G28 and heating over the LAN protocol on Ethernet, the whole first-start self-check (input shaping with `busy_slow=3`), Creality's sample Benchy (16 min) started from the screen to "Print complete" |
-| K1C | Ingenic X2000E | partly: input shaping fails (first run 2026-12-01) | Klipper ready with all four controllers, the first-start pages, Auto Leveling, Creality's 7-minute test print to "Print complete"; input shaping ended in "Move queue overflow" at full speed and twice with `busy_slow=3` on a busy host |
-| K1 SE | Ingenic X2000E | works, as the K1C (first run 2026-12-01) | Creality's update 1.3.3.46 on the 1.3.3.5 boot loader: Klipper ready with its three chips, the first-start pages and the self-check from the screen - heating, both fans passed; input shaping "Move queue overflow" (the K1C's known one) |
-| K1C, K1 Max, K1 SE with **SimpleAF** (pellcorp's community firmware, Kalico) | Ingenic X2000E | **works** (2026-12-01) | installed as a user does: rooted from the screen, `git clone` and `installer.sh --install loadcells` on the printer (through our adb), a power cycle - SimpleAF's updater writes Kalico into all three chips through Creality's boot loader; Kalico ready, load cells calibrated, G28 on the load cells, probe accuracy, bed mesh, a test print (START_PRINT with heat soak and mesh, 10 layers, END_PRINT) to "complete" |
-| K1C on Creality's CFS-C firmware line (X2000E build 1.1.0.27) | Ingenic X2000E | works | boots to Creality's interface (Linux 5.10, on the K1 package's boot loader); Klipper ready with the three chips; the first-start pages and the whole self-check from the screen (heating, both fans, input shaping, 7 x 7 levelling on the bed's four pressure sensors: "Self-Check Completed"); a two-layer test print by G-code to its end. With the CFS-C kit (`set cfs=on`: its USB-to-CAN adapter, box and cutter module, all in the emulator): the box and module found and addressed, four spools on the home page, a load, an unload with the module's cut, a two-colour test print. Not working: Creality's update check of the kit ("CFS-C upgrade failed", the devices' loaders are not emulated) |
-| **Creality Hi (F018)** | **Allwinner T113** | **works** | first start, Wi-Fi, the whole self-check except the camera; a CFS box fitted: load, change, unload, a two-colour job |
+| Ender-3 V3 KE (F005) | Ingenic X2000E, Nebula Pad | **works** (re-tested 2026-12-01; simulated chips) | the first-start self-check, a print to "Print complete", G-code over Creality's LAN protocol, Wi-Fi joined from the screen; its golden printer by the recipe ke-stock (2026-12-04): first-start pages, Wi-Fi with its password, the whole self-check |
+| CR-10 SE (F003) | Ingenic X2000E, Nebula Pad | **works** (2026-12-04; simulated chips) | Wi-Fi, Klipper ready, heating over the LAN protocol; the whole first-start self-check from the screen (Z offset, 7 x 7 mesh, input shaping) by the recipe cr10se-stock, with nothing slowed by hand; then a mesh and a two-layer square printed to its end |
+| Ender-3 V3 SE (Nebula Smart Kit, C13 mainboard) with **SimpleAF** | Ingenic X2000E, Nebula Pad | **works** (2026-12-06) | the recipe e3v3se-simpleaf from a new printer (37 min): touch calibration and Wi-Fi on the pad's screen, SimpleAF cloned and installed by the printer, pellcorp's Kalico in the mainboard chip (a file you supply), G28, a 12 x 12 mesh on the CR-Touch, a short print to complete. Creality's stock firmware for it is not offered |
+| K1 | Ingenic X2000E | **works** (re-tested 2026-12-01; simulated chips) | Wi-Fi joined from the screen, G28 and heating over the LAN protocol, the whole first-start self-check, Creality's 7-minute test print to its end; input shaping to its recommendation with time slowing by itself, nothing set by hand |
+| K1 Max | Ingenic X2000E | **works** (2026-12-01; simulated chips) | G28 and heating over the LAN protocol on Ethernet, the whole first-start self-check, Creality's sample Benchy (16 min) started from the screen to "Print complete"; Ethernet and Wi-Fi at once (`network=both`) |
+| K1C | Ingenic X2000E | **works** (2026-12-06; simulated chips) | Klipper ready with its chips, the first-start pages, Creality's 7-minute test print to "Print complete"; the whole self-check from the screen, input shaping included (it ended in "Move queue overflow" until the chips' serial lines were paced at their baud rate, 2026-12-03); SHAPER_CALIBRATE with Klipper's defaults without an overflow (2026-12-06) |
+| K1 SE | Ingenic X2000E | **works**, as the K1C (first run 2026-12-01; simulated chips) | Creality's update 1.3.3.46 on the 1.3.3.5 boot loader: Klipper ready with its three chips, the first-start pages and the self-check from the screen. Its input shaping ended in "Move queue overflow" on 2026-12-01 (the K1C's old fault) and has not been run again since the K1C's fix |
+| K1C, K1 Max, K1 SE with **SimpleAF** (pellcorp's community firmware, Kalico) | Ingenic X2000E | **works** (2026-12-01; simulated chips) | installed as a user does: rooted from the screen, `git clone` and `installer.sh --install loadcells` on the printer (through our adb), a power cycle - SimpleAF's updater writes Kalico into all three chips through Creality's boot loader; Kalico ready, load cells calibrated, G28 on the load cells, probe accuracy, bed mesh, a test print (START_PRINT with heat soak and mesh, 10 layers, END_PRINT) to "complete"; with the K1 CFS Upgrade Kit and AFC on a K1C (recipe k1c-simpleaf-cfs-afc) |
+| K1C on Creality's CFS-C firmware line (X2000E build 1.1.0.27) | Ingenic X2000E | **works** (simulated chips) | boots to Creality's interface (Linux 5.10, on the K1 package's boot loader); Klipper ready with the three chips; the first-start pages and the whole self-check from the screen (heating, both fans, input shaping, 7 x 7 levelling on the bed's four pressure sensors: "Self-Check Completed"); a two-layer test print by G-code to its end. With the CFS-C kit (`set cfs=on`: its USB-to-CAN adapter, box and cutter module, all in the emulator): the box and module found and addressed, four spools on the home page, a load, an unload with the module's cut, a two-colour test print. Not working: Creality's update check of the kit ("CFS-C upgrade failed", the devices' loaders are not emulated) |
+| K1 Max on the CFS-C line (1.1.0.27) | Ingenic X2000E | works, listed as untested (2026-12-02; simulated chips) | Wi-Fi joined from the screen, Ethernet, adb; the first-start pages and the self-check by the recipe k1max-cfsc-stock (input shaping, 7 x 7 levelling: "Self-Check Completed"). No print tried |
+| **Creality Hi (F018)** | **Allwinner T113** | **works** (simulated chips, 2026-12-05) | first start, Wi-Fi, the whole self-check except the camera; a CFS box fitted: load, change, unload, a two-colour job; with its three chips simulated: homing, mesh, input shaping, a print |
 | **Ender-3 V4 (F009)** | **Allwinner T113 (the Hi's mainboard)** | **works** | interface, Wi-Fi, three controller chips, Klipper ready, the first-start pages and the whole self-check except the camera, Creality's sample "Wheel logo" to "Print complete" |
-| **K2 (F021)** | **Allwinner T113** | **works** | the 480 x 800 interface, Wi-Fi, Klipper ready, the whole first-start self-check; a CFS box: load and unload |
-| K2 Pro (F012) | Allwinner T113 (the K2's firmware) | works, nearly | the self-check to its end in one run with the cutter's lever misplaced; the cutter item passed after that was put right, in a run not taken to the end |
+| **K2 (F021)** | **Allwinner T113** | **works** (simulated chips, 2026-12-05) | the 480 x 800 interface, Wi-Fi, Klipper ready, the whole first-start self-check (recipe k2-stock); a CFS box: load and unload; with both chips simulated: homing, mesh, input shaping, a print |
+| **K2 Pro (F012)** | **Allwinner T113 (the K2's firmware)** | **works** (simulated chips, 2026-12-05) | the first-start pages and the whole self-check, cutter calibration included (recipe k2-stock, 2026-12-04); with both chips simulated: homing, mesh, input shaping, a print |
 | K2 Plus (F008) | Allwinner T113 | not started | its screen and belt-tension modules are there; missing are its Broadcom Wi-Fi chip on this board and closed-loop Z motors |
-| **K3 (F039)** | **Allwinner T113** | **works** | boots from NAND, Wi-Fi, both controller chips on Creality's firmware, homing, nozzle changes, the first-start self-check to the home screen (not every item read), its CFS nano feed unit (as a model, or as its own firmware in an emulated chip) and spool tags, Creality's four-colour Benchy to "Print completed" |
-| **SPARKX i7 (F022)** | **Allwinner T113-S4** | **works** | 640 x 480 interface, Wi-Fi, LED strip and CAN controllers, three controller chips, Klipper ready, the first-start pages and the whole self-check; a CFS nano and a CFS lite on its CAN bus |
+| **K3 (F039)** | **Allwinner T113** | **works** (simulated chips, 2026-12-06) | boots from NAND, Wi-Fi, both controller chips on Creality's firmware, homing, nozzle changes, the whole first-start self-check by the recipe k3-stock (offsets of all four nozzles included), its CFS nano feed unit (as a model, or as its own firmware in an emulated chip) and spool tags, Creality's four-colour Benchy to "Print completed"; with both chips simulated: homing by the motors' stall and the tool head's knock, mesh, a print |
+| **SPARKX i7 (F022)** | **Allwinner T113-S4** | **works** | 640 x 480 interface, Wi-Fi, LED strip and CAN controllers, three controller chips, Klipper ready, the first-start pages and the whole self-check (recipe sparkx-stock, 2026-12-05); a CFS nano and a CFS lite on its CAN bus |
 | SPARKX i8 (F030), on the i7's board | Allwinner T113-S4 | works, with Creality's own limit | the i7's firmware with the i8's identity: Klipper ready, the four-way selector, the first-start pages and the self-check except cutter calibration (Creality's configuration asks for a position between -25 and -35 and tests min <= x <= max: nothing passes), a print to completion |
 | SPARKX i8 (F030), on its own board | Allwinner T113-i + its RISC-V core | partly | boots from NAND to its interface, our adb in its UBIFS overlay; Klipper ready with Creality's controller firmware on the emulated RISC-V core; nothing yet drives that core's pins (no homing, bed heating or print) |
 | mBox (F038) | Allwinner T113 | not started | its storage (SPI-NAND, UBIFS - the launcher reads and writes it now) and its Wi-Fi chip are there, from the K3; the board itself is not set up |
 | Ender-3 V3 Mega (F027) | Allwinner T113 (the Hi's mainboard) | blocked | its update carries no firmware for its controller chips |
-| **Sovol SV08** | **Allwinner H616 (64-bit)** | **works** | Sovol's own image and chip firmware: Klipper on both STM32F103 chips over USB, gantry levelling, Z offset, bed mesh, Sovol's Benchy printed to the end twice, the knob LCD with its knob in the window, the optional HDMI touch screen (a framebuffer stands in for the display engine) |
-| Snapmaker U1 | Rockchip RK3562 (64-bit) | the Linux board only (2026-12-03) | made from Snapmaker's own update file (fetched and checked, or supplied): its kernel boots to the firmware's root shell on the console, Wi-Fi (AP6212) joins "scribbler" by itself, Fluidd and Moonraker answer on the printer's ports. Not yet: the screen (the window says so), the five controller chips - Klipper reports "mcu 'mcu': Unable to connect" - camera, spool tags |
-| Ender-3 V3 Neo, K1 Max 2025, K1C 2025 | Ingenic X2600 | not modelled | their kernel and Creality's own programs are encrypted with a key the printer holds (HANDOFF, "K1C 2025") |
+| **Sovol SV08** | **Allwinner H616 (64-bit)** | **works** (simulated chips, 2026-12-04) | Sovol's own image and chip firmware: Klipper on both STM32F103 chips over USB, gantry levelling, Z offset, bed mesh, Sovol's Benchy printed to the end twice, the knob LCD with its knob in the window, the optional HDMI touch screen (a framebuffer stands in for the display engine) |
+| **Snapmaker U1** | **Rockchip RK3562 (64-bit)** | **works** (2026-12-03; simulated chips 2026-12-05) | made from Snapmaker's own update file (fetched and checked): its screen by touch, Wi-Fi, its five chips on Snapmaker's firmware, tool changes through all four heads, the whole first-start "Device Calibration" (recipe u1-stock), a one- and a two-colour test print to "complete"; Snapmaker's own updater from a USB stick (the chips re-flashed through their ROM's loader, the other slot written); the community's Extended Firmware, and AFC's build of it, by recipes; a Creality CFS on a USB to RS-485 adapter feeding a tool head under AFC (recipe u1-afc-cfs, 2026-12-06). Not simulated: the feeders' motors, the purifier, the camera, the spool tag readers |
+| **FlashForge Creator 5 Pro**, Creator 5 - on OpenCreator | **Ingenic X2600** | **works** (2026-12-04; simulated chips) | made from a printer's eMMC image with OpenCreator (Kalico) on it - you supply it: FlashForge publishes no firmware to download. The four chips on OpenCreator's Kalico builds, Klipper ready, homing, four-tool changes, FlashForge's tool-offset calibration, eddy probes and bed mesh, heaters, a two-tool print, Wi-Fi (its own RTL8821CU), its camera, buzzer, doors and accelerometer. Not run yet: FlashForge's own stock firmware |
+| **Creator 5, Creator 5 Pro from OpenCreator from Scratch** (OCFS) | **Ingenic X2600** | **works** (2026-12-05; simulated chips) | made from OCFS's package alone, no FlashForge file: an erased eMMC and four erased chips; the first start flashes the chips through their boot loaders, asks for the model on the touchscreen, fetches and installs, restarts by itself and comes to Klipper ready (recipes creator5-ocfs and creator5-pro-ocfs, about 1 h each, on OCFS development packages); then G28 and a two-tool print to complete. OCFS's first published package (0.1.0) is what `create` now fetches when none is given |
+| Ender-3 V3 Neo, K1 Max 2025, K1C 2025 | Ingenic X2600 | blocked | their kernel and Creality's own programs are encrypted with a key the printer holds (HANDOFF, "K1C 2025") |
 
 Which printers are Allwinner was read from Creality's public firmware catalogue and from the
 packages themselves (2026-11-29), and what each needs from its device tree and its Klipper
-configuration. Those marked "not started" have not been run. Not Allwinner, and not Ingenic X2000E either: the
-Ender-3 V3 Neo and the "2025" K1 Max and K1C are Ingenic X2600, which is not modelled: their
-kernel and Creality's own programs (the interface among them) are shipped encrypted with a key
-the printer holds, so they cannot be run as shipped (HANDOFF, "K1C 2025"). The
-K2 SE's update is a password-protected archive and was not looked into.
+configuration. Those marked "not started" have not been run. The X2600 is modelled for the
+Creator 5, but Creality's X2600 printers - the Ender-3 V3 Neo and the "2025" K1 Max and K1C -
+stay out of reach: their kernel and Creality's own programs (the interface among them) are
+shipped encrypted with a key the printer holds, so they cannot be run as shipped (HANDOFF, "K1C
+2025"). The K2 SE's update is a password-protected archive and was not looked into.
 
 All of them are in the launcher's list (below); it shows only the printers seen to work
-unless "Show untested printers" is ticked, and for those it cannot run yet it says why.
+unless "Show untested printers" is ticked, and for those it cannot run yet it says why
+(`scribbler models --all` on the command line). Machine descriptions (the printer's boards,
+chips and parts as a netlist, `scribbler hw`) are shipped for the Ender-3 V3 KE and V3 SE, the
+CR-10 SE, the K1 family (and the K1 Max on the CFS-C line), the Hi, the K2 and K2 Pro, the
+SPARKX i7 and the Creator 5 and 5 Pro (host/core/parts/printers/).
 
 ### Not tested
 
-- **macOS and Windows.** Built and run on Linux; on macOS (Apple silicon, macOS 26) built
-  from source and tried on 2026-12-02: the launcher, and an Ender-3 V3 KE, a CR-10 SE, a K1
-  and a K1C on the CFS-C line made from fetched firmware and started to their login prompt,
-  each with Creality's boot loader and with nocryboot. Nothing was done on their screens
-  there, nothing printed, and the packaged disk image was not tried again after its fix.
-  Nobody has run a printer on Windows. Not looked at on either system: the terminal tabs,
-  the Files tab, the USB and CAN links between emulators, the shared slow clock.
+- **Windows and macOS, by people.** The release packages for both are built and started on
+  GitHub's machines at every release, and a printer's speed is measured there after it (the
+  "printer speed" workflow: a Creator 5 from OCFS through its first start, on Linux, Windows
+  and macOS). On macOS (Apple silicon, macOS 26) scribbler was built from source and tried on
+  2026-12-02: the launcher, and an Ender-3 V3 KE, a CR-10 SE, a K1 and a K1C on the CFS-C line
+  made from fetched firmware and started to their login prompt, each with Creality's boot
+  loader and with nocryboot; nothing printed. On Windows a user has run printers from the
+  packages since 0.1.17; what was reported - every printer at a twentieth of real speed, and a
+  Creator 5 Pro whose mainboard chip fell behind - was traced in the code and changed in 0.1.19
+  and 0.1.20, without a Windows computer here to confirm it. Not looked at on either system:
+  the terminal tabs, the Files tab, the USB and CAN links between emulators.
 - **Against real hardware.** The emulated filament units (CFS, CFS nano, CFS lite, the K3's tag
   board) answer the printers' own unmodified software, but none has been compared with a real
-  unit; their mechanics (lengths, speeds, the cam) are partly assumed. The adb daemon nocry-adbd
-  is tested against the stock adb client on TCP and in emulated printers; its USB side has not
-  run on a real board yet.
+  unit; their mechanics (lengths, speeds, the cam) are partly assumed. The resonances the
+  accelerometers measure are guesses, not any printer's (see "Resonances"). The adb daemon
+  nocry-adbd is tested against the stock adb client on TCP and in emulated printers; its USB
+  side has not run on a real board yet.
+- **FlashForge's own firmware on the Creator 5.** Seen only with OpenCreator and OCFS (Kalico);
+  OCFS itself has not been run on a physical printer.
 - **The Ingenic printers** were re-tested on 2026-12-01 (see the table and HANDOFF, "The
   Ingenic printers re-tested"); prints from the K1 family's screens and over the LAN protocol,
   not a long print on the K1C or CR-10 SE.
   Their development services (Shell, adb, Files) were seen on a KE, a K1 and a CR-10 SE
   only; the K1 Max and K1C have the K1's board and firmware and were not tried.
-- **Timing on a busy computer.** The emulators keep real time with room to spare on a quiet
-  computer for most printers; some (the K1 family's input shaping, homing across two chips on
-  the i8 and the CR-10 SE, the SV08's probing) run close to the edge. Since 2026-12-01 time
-  slows by itself for them, as far as it takes (at most 20 times): the emulators see a
-  controller chip (or the i8 board's RISC-V core) falling behind, the board's processors busy,
-  and a deadline of Klipper's coming near on a chip's line; no printer has a fixed slow-down
-  any more. Seen with nothing set: the K1's and the K1 Max's input shaping to their
-  recommendations; the SV08's homing, gantry levelling, mesh and a short print; the CR-10 SE's
-  whole self-check (one run of three; the first two failed, see HANDOFF); a K3's start and
-  its homings by the knock, also with the computer deliberately loaded; the i8's X homing 10
-  of 10. Not good enough yet: the i8's homing with the computer loaded on purpose (fourteen
-  busy programs: 1 of 10), and the K1C's input shaping, which overflows its chip's move queue
-  whatever the timing (see HANDOFF).
-- **Listed and never started:** the K2 Plus and the mBox. **Cameras** are not emulated on any
-  printer (their self-check items fail).
+- **Timing on a busy computer.** A printer is several emulators whose clocks must agree. Time
+  slows by itself, as far as it takes (at most 20 times), when a chip's emulator falls behind,
+  when the board's emulator stalls or gets less of this computer than its processors would take,
+  when Klipper on the board runs late, and as a deadline of Klipper's between two chips comes
+  near; the status bar says which ("a chip fell behind", "your computer is busy", "printer's
+  computer busy", "keeping chips in sync"). No printer has a fixed slow-down; `slow`,
+  `busy_slow` and `probe_slow` remain as floors a user can set for a slow computer. The rules
+  are in docs/fidelity.md, "Time on a busy computer". Seen with nothing set: the K1's, the K1
+  Max's and the K1C's input shaping; the SV08's homing, gantry levelling, mesh and a short
+  print; the CR-10 SE's whole self-check; a K3's start and its homings by the knock, also with
+  the computer deliberately loaded; the i8's X homing 10 of 10; a K1C homing with a program
+  busy on the printer's own computer. Not good enough yet: the i8's homing with the computer
+  loaded on purpose (fourteen busy programs: 1 of 10). What the slowing measures is the
+  emulator against itself: how fast a real printer's computer is was not measured.
+- **Listed and never started:** the K2 Plus and the mBox. **Built-in cameras** are not emulated
+  except the Creator 5's (the others' self-check items fail); a USB webcam that shows the
+  simulated printer can be attached to any printer (below).
 
-## The launcher
+## Getting it
 
-![The launcher: the printers on the left, the chosen one's pages on the right](docs/launcher.png)
+**Download.** The releases on GitHub (github.com/destinal/scribbler/releases; pre-releases for
+now, the newest v0.1.20 of 2026-12-06) carry three packages, each with the emulators, the window
+and the command line:
+
+- Linux: `scribbler-VERSION-x86_64.AppImage` - make it executable and start it.
+- Windows: `scribbler-VERSION-windows-x64.zip` - unzip it anywhere and start `scribbler-gui.exe`;
+  nothing is installed.
+- macOS (Apple silicon): `scribbler-VERSION-macos-arm64.dmg` - not signed by an Apple developer,
+  so its first start is refused; allow it under System Settings, Privacy & Security, "Open
+  Anyway".
+
+`SHA256SUMS` beside them has their checksums, and `scribbler version` says which one runs. No
+maker's firmware is in the packages: making a printer fetches it from the maker, or takes a file
+you have.
+
+**Build from source.**
 
     ./build.sh                                   # the emulators: fetches QEMU 11.1.3, adds the machines, builds
     (cd host && cargo build --release)           # the library and the command line
@@ -113,15 +171,49 @@ unless "Show untested printers" is ticked, and for those it cannot run yet it sa
     gui/build/scribbler-gui                       # --show PRINTER: with that printer's window; --start PRINTER: switched on, too
                                                  # (macOS: gui/build/scribbler.app/Contents/MacOS/scribbler)
 
-There is no release to download yet. `.github/workflows/release.yml` builds an AppImage, a
-Windows folder and a macOS disk image when it is run; until one is published, build as above.
+`.github/workflows/release.yml` builds the three packages the same way for each tagged release.
 
-**Firmware and boot loader of a new printer.** Creality's firmware is fetched when a printer
-is made (the version each model was tried with, where there is more than one line). A printer
+## The launcher
+
+![The launcher: the printers on the left, the chosen one's overview on the right](docs/launcher.png)
+
+A program for the printers, as VirtualBox has for its machines: make one from its firmware
+(every printer the table above calls working; the others are listed as untested or not yet
+possible, with the reason), start it, and it gets a window of its own. The launcher lists the
+printers on the left and shows the chosen one's overview, screen, hardware, settings, files and
+logs on the right. A printer's own window has its screen (the mouse is the finger), Klipper's
+console, the serial console and Shell, adb, Files, USB and Tweaks as tabs, and around them
+views that can be moved, floated or closed: the machine in 3D with the plastic it lays (or
+flat, from above), graphs of the temperatures and of the speed against a real printer over the
+whole run, the bed's shape, the controller chips, a G-code line. Layouts put them together for
+a purpose ("Screen only", "Watch a print", "Test and debug") and one's own can be saved. Light
+or dark follows the desktop, or is chosen in Preferences.
+
+The 3D view draws each model as itself, at its real proportions, from a description in
+`gui/looks.json` (frame, base, screen, spool holders, tool head, a filament box where one is
+fitted; the enclosed K1, K2 and K3 families without their panels, doors and lids, so that the
+printing inside stays in sight); what moves - head, bed or gantry, a nozzle changer's hot
+ends, the U1's and the Creator 5's tool heads, the i8's selector - follows the simulated
+machine. Qt Widgets on a Rust library, as [nocry](https://github.com/destinal/nocry)'s window
+is built: `host/core` knows the printers, `host/ffi` is its C interface, `gui/` the window.
+Building it needs Qt 6, CMake, cargo and the emulators (`build.sh`). A printer's ext4 storage
+is read and changed by the library's own code (`host/ext4fs`, a crate of its own); e2fsprogs is
+only used by the tests, where it is installed. `gui/build/scribbler-gui --selftest out.png
+[printer [tab]]` and `--selftest-window printer out.png` save pictures of the windows and exit
+(the first works with `QT_QPA_PLATFORM=offscreen`; the 3D view needs a display with OpenGL).
+The printers are kept in one folder (`scribbler where`); `SCRIBBLER_WORK` names another, which
+gives a separate set of printers.
+
+**Firmware and boot loader of a new printer.** Creality's firmware is fetched from Creality
+when a printer is made (the version each model was tried with, where there is more than one
+line), as are Snapmaker's update for the U1 and OCFS's package for a Creator 5 from OCFS, each
+checked against the size and SHA-256 this program knows it by; a file of your own in the
+firmware folder, or named at `create`, is taken instead. Sovol's SV08 image and chip firmware
+and a Creator 5's eMMC image are supplied by you (their sections say where from). A printer
 Creality keeps several firmware lines for - the K1C and the K1 Max: the K1 family's first line
 (1.3) and the CFS-C line (1.1.0.27, Linux 5.10) - offers them under "Firmware" in the New
 printer dialog; on the command line each line is a model of its own (`scribbler models`).
-The Ingenic printers (the Nebula Pad's and the K1's families) are updated by files that
+The Ingenic X2000E printers (the Nebula Pad's and the K1's families) are updated by files that
 carry neither partition table nor boot loader: both come from a factory package (`.ingenic`)
 of the family - one in the firmware folder, or else the family's exemplar (the Ender-3 V3 KE's,
 the K1's), fetched once from Creality's releases on GitHub and checked. "Boot loader" chooses
@@ -129,23 +221,16 @@ what starts the firmware: Creality's from that package (the default), or
 [nocryboot](https://github.com/destinal/nocry), the nocry project's open loader, fetched from
 that project's newest release and put where the chip's boot ROM looks (`create ... boot=nocryboot`).
 
-A program for the printers, as VirtualBox has for its machines: make one from its firmware
-(Ender-3 V3 KE, CR-10 SE, K1, K1 Max, the Hi, K2 and K2 Pro; others are listed as untested
-or not yet possible), start it, and it
-gets a window of its own with its screen (the mouse is the finger), the machine in 3D with
-the plastic it lays (or flat, from above), and what one can do to it while it runs. The 3D
-view draws each model as itself, at its real proportions, from a description in
-`gui/looks.json` (frame, base, screen, spool holders, tool head, a filament box where one is
-fitted; the enclosed K1, K2 and K3 families without their panels, doors and lids, so that the
-printing inside stays in sight); what moves - head, bed or gantry, a nozzle changer's hot
-ends, the i8's selector - follows the simulated machine. Qt Widgets on
-a Rust library, as [nocry](https://github.com/destinal/nocry)'s window is built: `host/core`
-knows the printers, `host/ffi` is its C interface, `gui/` the window. Needs Qt 6, CMake,
-cargo and the emulators (`build.sh`). A printer's ext4 storage is read and changed by the
-library's own code (`host/ext4fs`, a crate of its own); e2fsprogs is only used by the tests,
-where it is installed. `gui/build/scribbler-gui --selftest out.png [printer [tab]]` and
-`--selftest-window printer out.png` save pictures of the windows and exit (they work with
-`QT_QPA_PLATFORM=offscreen`).
+**How the chips run.** The New printer dialog's Hardware dial (`create ... hardware=` or
+`run=emulated|simulated|mixed`) chooses whether the controller chips run their firmware in an
+emulated processor or are simulated; simulated is offered for the models proven that way (the
+table's "simulated chips"). A new Ender-3 V3 KE, CR-10 SE or K1-family printer on its stock
+firmware is made on its machine description with its chips simulated, unless told otherwise;
+the other models are made with emulated chips. `scribbler hw ID run CHIP|all
+emulated|simulated`, or the Hardware page, changes it later, one chip at a time if wished; it
+takes effect at the next start.
+
+![The Hardware page of a Creator 5 Pro: its four chips simulated, the parts on each, how each chip is run](docs/hardware-page.png)
 
 `host/target/release/scribbler` is the same from the command line (`scribbler help`); its
 `run` is what a started printer is, in a process of its own, so printers go on running when
@@ -160,7 +245,8 @@ the window is closed.
   firmware does not know the part (status and the window say so). There now: a NeoPixel strip
   (its colours are decoded from the pin's signal and shown), a second runout switch, an extra
   thermistor. Listed with the reason they are not there yet: CR-Touch on a printer not built
-  for one, switch probes, Cartographer/Beacon, a USB camera.
+  for one, switch probes, Cartographer/Beacon, a USB camera - reasons older than `scribbler
+  attach`, which now fits probes, a BTT Eddy and a webcam (sections below).
 - **Things one can do to a running printer** (the window's "At the printer" menu and panel):
   take the filament out, hold a fan, unplug a thermistor, break a heater, tilt or bow the
   bed. The firmware answers as it would: with the nozzle's thermistor unplugged the KE shows
@@ -192,8 +278,8 @@ the window is closed.
   the system persist); on the Wi-Fi printers adb comes over the serial line at once, and
   over the network once Wi-Fi is joined.
   A printer made with the adb service (`create ... adb=on`: the Hi, K2, SPARKX i7's board,
-  the K3, which has no Shell, and the Ingenic printers - Ender-3 V3 KE, CR-10 SE, K1, K1 Max,
-  K1C) also has an **adb** tab: a shell through that service in
+  the K3, which has no Shell, the Ingenic printers - Ender-3 V3 KE, CR-10 SE, K1, K1 Max,
+  K1C, the Creator 5 (over its network) - the SV08 and the U1) also has an **adb** tab: a shell through that service in
   the same terminal, connected only when its "Connect" is pressed. The launcher speaks adb's
   protocol itself - no adb program is needed - and one's own `adb connect 127.0.0.1:PORT`
   works beside it. `scribbler adb ID` is that shell in one's own terminal, `scribbler adb ID
@@ -216,15 +302,15 @@ the window is closed.
   of nocry, as the release workflow does. `create` refuses a daemon built for another kind. It has
   no password or key: whoever reaches the port is root on the printer, which is why it
   listens only on the emulator's private network.
-  On the Ingenic printers the emulator has no USB, so adb goes over the printer's own
-  network: with Ethernet (`set ID network=ethernet`, on the K1 family) from about 20 s after
-  the start; with Wi-Fi only once the printer has joined the network "scribbler-open" (or "scribbler") on its
-  screen (in the first-start pages, or later in its settings: it rejoins by itself after
-  that); with no network not at all (the adb tab says which). Their daemon and its start-up
-  script go into the system's overlay partition (rootfs_data) when the printer is made; a
-  factory reset from the printer's screen removes them. The K1C on Creality's CFS-C line
-  has no place for them (its system is inside its kernel); its console already has a root
-  shell of Creality's (the Console tab).
+  On the Ingenic X2000E printers adb goes over a spare serial line from the first seconds,
+  and over the printer's own network as well: with Ethernet (`set ID network=ethernet`, on the
+  K1 family) from about 20 s after the start; with Wi-Fi once the printer has joined the network
+  "scribbler-open" (or "scribbler") on its screen (in the first-start pages, or later in its
+  settings: it rejoins by itself after that). Their daemon and its start-up script go into the
+  system's overlay partition (rootfs_data) when the printer is made; a factory reset from the
+  printer's screen removes them. On Creality's CFS-C line, whose system is inside its kernel,
+  the start-up scripts are put into the kernel's initramfs by rebuilding the kernel image on the
+  printer's own disk; its console also has a root shell of Creality's (the Console tab).
   Printers made before 2026-12 have android-tools' old adbd and keep it until they are made
   again: no window size, no exit status, and file copies at about a sixth of the speed. It
   can be replaced in place while such a printer runs - with the script's build in a file
@@ -266,24 +352,29 @@ the window is closed.
   the open one to the front, and says so in a dialog if the open one is another build or
   does not answer. `scribbler-gui --show ID` / `--start ID` from a script are handed to the
   open launcher; status 3 and a line on standard error if it does not answer.
-- **Network:** Ethernet on the boards that have the socket (K1 Max, the default there), and
-  as a choice on the K1, whose firmware loads the same driver; Wi-Fi on the Nebula Pad. The
-  printer's own web page is put on a port of this computer.
+- **Network:** Ethernet on the boards that have the socket (K1 Max, the default there; both
+  at once with `network=both`), and as a choice on the K1 family, whose firmware loads the same
+  driver; Wi-Fi on the others (not on the SPARKX i8's own board), through the emulated Wi-Fi chip of each board (Broadcom,
+  AIC8800DC, RTL8189FS, the Creator 5's RTL8821CU on USB): the networks "scribbler" (WPA2,
+  password `scribbler`) and "scribbler-open". A Creator 5 can have a USB Ethernet adapter
+  instead (`network=ethernet`), which the real printer does not have. The printer's own web
+  page, Moonraker and adb are put on ports of this computer (`scribbler status ID`).
 - **Windows and macOS:** the window, the library and the emulators are written for them
   (sockets as local ports on Windows, the emulators' shared files through one portable
-  helper), and `.github/workflows/release.yml` builds an AppImage, a Windows folder and a
-  macOS disk image. Beyond that workflow's smoke test nothing has been run there. (Mods,
-  uploads, developer access and reading a switched-off printer's storage no longer need
-  `debugfs`, which Windows never had: `host/ext4fs`.)
+  helper), and each release has a package for both (see "Getting it"). What has been run
+  there is under "Not tested". Mods, uploads, developer access and reading a switched-off
+  printer's storage need no `debugfs`, which Windows never had: `host/ext4fs`.
 - **A printer that is slow on Windows:** `scribbler timing --emulators` (about half a minute, no
   firmware needed) prints how exact the computer's waits are, what a message between two
   emulators costs, and how two chips' emulators keep time at rest; send that table with a
   report, and what the window's status bar says while it is slow ("keeping chips in sync",
   "printer's computer busy", ...). On Windows the emulators, the printer's process and the
   window ask for a 1 ms clock tick, wait on high-resolution timers and decline Windows 11's
-  throttling of programs without a visible window - written from the code: nobody has yet
-  measured it on a person's Windows PC (the release workflow prints the same table on
-  GitHub's machines). **On macOS** a program's waits are put off by a share of the time asked
+  throttling of programs without a visible window, and the board's share of the computer is
+  reckoned from its processor cycles, not from Windows' 15.6 ms clock ticks (since 0.1.19: before,
+  every printer could run at a twentieth of real speed while it moved) - written from the code,
+  its fallback tested under Wine, not yet measured on a person's Windows PC (the release
+  workflow prints the same table on GitHub's machines). **On macOS** a program's waits are put off by a share of the time asked
   that goes by who started it, and the emulators' main loop waited in whole milliseconds; a
   printer's emulators slowed the printer's time for it. Measured on GitHub's macOS machine
   (two chips at rest, their clocks against real time): started by the application 0.84 before
@@ -395,7 +486,8 @@ the program on the printer that speaks to the box is yours.
 
     scribbler attach ID                            what is plugged in, and what the printer's Linux made of it
     scribbler attach ID usb-rs485 [chip=ch340|cdc-acm|ft232r|cp2102] [name=NAME]
-    scribbler attach ID cfs [to=NAME] [kind=model|firmware] [slots=A=pla/FF0000/80,B=none]
+    scribbler attach ID cfs [to=NAME] [kind=model|firmware] [slots=A=pla/FF0000/80,B=none] [feeds=t0|none] [tube=MM]
+    scribbler attach ID buffer on=t0 (advance=PIN trailing=PIN | fps=PIN) [travel=MM]   a buffer in that box's tube
     scribbler attach ID usb-can [name=NAME] [bitrate=500000]
     scribbler attach ID can-connector              the U1's own CAN connector as a bus
     scribbler attach ID klipper-toolhead [to=BUS]  a Klipper toolhead board on a CAN bus
@@ -428,9 +520,17 @@ the program on the printer that speaks to the box is yours.
 - **Watching the bus**: every byte on the line, with the machine's time and its direction
   (`>` from the printer, `<` to it), is in `run/NAME.tap` in the printer's folder; a firmware
   box's own console is `run/aboxN-console.log`.
-- **Filament**: an attached box runs electrically only - motors, switches, tags, its own
-  state. It is not joined to the simulated machine: what it feeds reaches no tool head, on any
-  printer (a printer's own boxes, `cfs=`, are joined). `attach` says so.
+- **Filament**: without `feeds=` an attached box runs electrically only - motors, switches,
+  tags, its own state - and what it feeds reaches no tool head. With `feeds=t0` (since
+  2026-12-06) its outlet goes through a tube of `tube=` mm (1500 on the U1, 1100 elsewhere) to
+  that head: the box's hub pushes the filament along it, the head's filament sensor trips when
+  the tip arrives, the extruder takes it once it is in the gears, and a retract pulls it back.
+  Several boxes into one head meet at a joiner (only as our model, on one bus). `attach ID
+  buffer` puts a buffer into that tube - two switches or a pressure sensor on free pins, for
+  AFC's `pin_tool_start: buffer` - and `attach ID` shows the lines for AFC's configuration,
+  which you add yourself. What is chosen and left out (lengths, a rigid filament, no tip
+  forming, no cutter on this path): docs/fidelity.md, "The filament path from an attached box".
+  A printer's own boxes (`cfs=`) are joined to its machine as before.
 - **In the window**: the USB page, under the sticks - "Add adapter…" (the chips this
   printer's kernel drives first), "Plug in a unit…" on the chosen adapter, "Remove", and the
   device the printer's Linux made of each adapter. An attached box's slots and spools are in
@@ -880,7 +980,10 @@ the reason. **Advanced** shows the settings for special cases too.
 | Fast heating (`fast_heat`: off, on = 20x, or a number) | any | the emulator: a heater at full power heats that many times faster, real again near its target | the next start ("takes effect at the next start" while it runs) |
 | Heat scale (`heat_scale` 1..10, advanced) | any | the emulator: every heater heats and cools that many times faster; Klipper's PID was not tuned for that - leave it at 1 when calibrating | the next start |
 | Heat soak before a print (`heat_soak` on/off) | SimpleAF | `SET_PIN PIN=Bed_Warp_Stabilisation VALUE=0/1` over Moonraker, now and again each time Klipper becomes ready (SimpleAF's configuration sets it back at every Klipper start) | nothing |
-| Skip the bed mesh (`skip_bed_mesh`) | SimpleAF | "Store the flat profile" runs BED_MESH_CALIBRATE and BED_MESH_PROFILE SAVE=flat; using it at every print start needs the printer agent (not built yet) - until then `scribbler run-test ... --start "START_PRINT ... BED_MESH_PROFILE=flat"` | a Klipper restart (SAVE_CONFIG) |
+| Skip the first-start pages and calibration (`skip_setup`, on the U1, K1C and K1 SE) | stock | writes what the first-start pages and device calibration leave into the printer's storage while it is off (calibration results as measured on the simulated printer) - it changes files on the printer's disk | the next start |
+| Accelerometers without their noise (`accel_ideal`) | any | the emulator: the model's motion alone, without the sensors' datasheet noise and offsets (less faithful) | the next start |
+| Resonance profile (`resonance=FILE`) | any | the emulator: what the accelerometers ride on, from a profile of your own (see "Resonances") | the next start |
+| EXPERIMENTAL camera and USB socket as one device (`usb_composite`) | Creator 5; the K1 family and the Nebula Pad's printers | the emulator: no USB hub in front of the camera, about 30 % of a core saved while it streams | the next start |
 
 The window caps fast heating at 30x: above it a bed overshoots its target by 4-10 C and a hot
 PID_CALIBRATE can pass max_temp, for about 3 s saved over 20x (the command line takes up to 100).
@@ -892,23 +995,23 @@ whether Klipper came back ready.
 
 **Presets.** The new-printer dialog has two dials, each a named set of these settings:
 
-- **Print experience:** *Accurate* (real heating, heat soak, meshing), *Balanced* (fast heating
-  only: the heaters' approach and PID stay real), *Fast* (fast heating, no heat soak, a saved flat
-  mesh where the firmware can use one).
-- **Hardware:** *Emulated* (the filament units - the Hi's and the K2's CFS, the K3's and the
-  i7's CFS nano, the i7's CFS lite - run their own firmware in an emulated chip, where the
-  printer has such a unit), *Mixed* (the model's default), *Simulated* (the units as a model of
-  their program). Simulated controller chips do not exist yet: the printer's own chips always
-  run their real firmware.
+- **Print experience:** *Accurate* (real heating and heat soak: the printer as it is),
+  *Balanced* (fast heating only: the heaters' approach, holding and PID stay real), *Fast* (fast
+  heating, no heat soak).
+- **Hardware:** *Emulated* (the controller chips emulated, and the filament units - the Hi's and
+  the K2's CFS, the K3's and the i7's CFS nano, the i7's CFS lite - running their own firmware in
+  an emulated chip where the printer has such a unit), *Mixed* (chips emulated, the units as a
+  model of their program), *Simulated* (the units as a model, and the controller chips simulated
+  where the model has been proven so: the fewest emulated processors; see "How the chips run"
+  above).
 
 **Advanced** in the dialog shows every setting the dials set, each editable; a dial then reads
 **Custom** once its settings match none of its presets. The dials used last are the next new
 printer's (File > Preferences... > New printers). From a terminal:
 
-    scribbler create "My K1C" from=saf-k1c print=fast hardware=emulated
+    scribbler create "My K1C" k1c print=fast hardware=simulated
     scribbler tweaks ID                         # the tweaks, their state, a staged restart
     scribbler tweak ID heat_soak=off fast_heat=30
-    scribbler tweak ID --prepare skip_bed_mesh  # store the flat mesh profile (staged)
     scribbler tweak ID --restart                # the staged Klipper restart; waits until it is back
     scribbler set ID print=balanced             # a dial on an existing printer
 
@@ -982,6 +1085,8 @@ changed; without `--now` the program runs from the printer's next start. With a 
 the window asks first. Every action is written to the printer's `chip-actions.log`.
 Emulators built before this view report less (the fields say so) and can only reset.
 
+![The Chips view of a Creator 5 Pro: its four chips, each simulated with its Kalico build, and the actions on one](docs/chips-view.png)
+
 Seen working: a K1C with SimpleAF, its chips emulated and simulated - the status, reset and
 power cycle of the nozzle chip, the nozzle chip switched between Kalico and Creality's program
 while the printer ran; a Creator 5 Pro with its four chips emulated - the status, the boot
@@ -1003,14 +1108,25 @@ steps, shipped with this program (host/core/recipes/), that make the same golden
 your own firmware, and make them again after an update of the emulators:
 
     scribbler recipe list                          # the recipes, their models, what each starts from
-    scribbler golden make k1c-stock                # a new K1C, its first start and self-check -> k1c-stock (8 min)
+    scribbler golden list                          # each recipe's golden printer and whether it has been made
+    scribbler golden make ke-stock                 # a new Ender-3 V3 KE, first start and self-check (12 min)
+    scribbler golden make cr10se-stock             # a new CR-10 SE, first start and self-check (35 min)
+    scribbler golden make e3v3se-simpleaf          # a new Ender-3 V3 SE with SimpleAF, calibrated (37 min)
+    scribbler golden make k1c-stock                # a new K1C (--model k1-se: a K1 SE), first start and self-check (23 min)
     scribbler golden make k1-simpleaf              # from k1c-stock: SimpleAF, calibrated -> k1c-simpleaf (12 min)
     scribbler golden make k1c-simpleaf-cfs-afc     # from k1c-simpleaf: the K1 CFS kit with AFC (4 min)
+    scribbler golden make k1max-cfsc-stock         # a new K1 Max on the CFS-C line, first start and self-check (30 min)
     scribbler golden make hi-cfs-stock             # a new Hi with a CFS box, first start and self-check (40-50 min)
+    scribbler golden make k2-stock                 # a new K2 (--model k2-pro: a K2 Pro), first start and self-check (30-50 min)
+    scribbler golden make k3-stock                 # a new K3 with its CFS nano, first start and self-check (2 h)
+    scribbler golden make sparkx-stock             # a new SPARKX i7, first start and self-check (42 min)
+    scribbler golden make sv08-stock               # a new Sovol SV08, its first start (4 min; you supply the image)
     scribbler golden make u1-stock                 # a new Snapmaker U1, first start and device calibration (1.5 h)
     scribbler golden make u1-extended              # from u1-stock: the community's Extended Firmware (3 min)
     scribbler golden make u1-afc                   # from u1-stock: Extended Firmware with AFC, AFC turned on (6 min)
     scribbler golden make u1-afc-cfs               # from u1-afc: a CFS on a USB to RS-485 adapter, AFC's installer (3 min)
+    scribbler golden make creator5-pro-ocfs        # a Creator 5 Pro from OCFS's package, its whole first start (1-1.5 h)
+    scribbler golden make creator5-ocfs            # the same for a Creator 5
     scribbler create "My K1C" from=k1c-stock       # then: a printer from it, in seconds
 
 `golden make` makes a printer of its own, runs the recipe on it (its window opens in the
@@ -1022,8 +1138,10 @@ daemon that comes with the program (as `create ... adb=on`: the packages' `tools
 a build from source's `<work>/tools/`); `--adbd FILE` names one's own build instead. `recipe run PRINTER ID` runs a
 recipe's steps on a printer you have; `name=value` sets a recipe's parameters (for SimpleAF:
 `saf_repo=`, `saf_ref=` - a git URL or a bundle file of this computer). The SimpleAF and AFC
-recipes need the internet on the printer's side (they clone from GitHub); the times are from one
-computer.
+recipes need the internet on the printer's side (they clone from GitHub), and so does a Creator 5's
+first start from OCFS (it fetches OpenCreator, Kalico, Moonraker and the web pages); the times are
+from one computer, most of them with fast heating on while the recipe ran (the golden printer has
+it off again).
 
 What a recipe is: a JSON file with the models (and firmware) it is for, what it starts from (a
 new printer, another recipe, a snapshot), the settings it needs, its steps, and the golden
@@ -1149,9 +1267,10 @@ made from a firmware file with nocry (7457 MiB is the size of the boards' eMMC; 
 `-bios FILE` starts a first-stage loader from a file instead of the one on the image (like
 `nocry run-spl` on a board). `-d unimp` logs every access to a register that has no model.
 
-## The Allwinner printers: the Creality Hi, the K2
+## The printers one by one
 
-One machine, `-M creality-t113` in `qemu-system-arm`, with what differs between printers as
+The Allwinner T113 printers (the Creality Hi, the Ender-3 V4, the K2 family, the K3, the
+SPARKX): one machine, `-M creality-t113` in `qemu-system-arm`, with what differs between printers as
 its settings (screen size and kind, the panel's identity, which serial port carries what, the
 boards on the RS-485 line); `-M creality-hi` is the same with the Hi's. The launcher makes a
 printer from Creality's update as offered for download and starts board and chips together:
@@ -1188,11 +1307,13 @@ What works (2026-11-29):
   pressure sensor (a CS1237), filament cutter calibration, input shaping with the two LIS2DW
   accelerometers, and an 81-point bed mesh. The camera check fails: there is no camera.
 
-Not there: a camera, sound (the printer's device tree switches its
-sound card off; it has a buzzer), a print from start to end (not tried yet). Measured on one
-computer the emulated T113 runs at about a quarter of a real one's speed. Started from the
-launcher the Hi reaches its interface with Klipper ready; the self-check above was run with
-the scripts.
+Since then, started from the launcher: the whole first start and self-check by the recipe
+hi-cfs-stock (2026-12-02, with a CFS box fitted); a two-colour job with the box (below); and,
+with its three chips simulated (2026-12-05), homing, a mesh, input shaping and a print to its
+end. Not there: a camera, sound (the printer's device tree switches its sound card off; it has
+a buzzer). Measured on one computer on 2026-11-29, the emulated T113 ran at about a quarter of
+a real one's speed; the processor emulation has been made faster since, and has not been
+measured against a real Hi.
 
 ### The Ender-3 V4 (F009), firmware 1.1.0.57
 
@@ -1251,9 +1372,13 @@ Belt-tension modules are a part that can be fitted (`scribbler set k2 belt_modul
 off for the K2 and K2 Pro: their configuration names the modules, but they are, as far as we
 know, only on the K2 Plus. Without them the firmware starts and checks itself as above.
 
-Not there: the chamber camera (the firmware looks for it on the USB port every ten seconds),
-Ethernet (the driver finds no PHY and gives up), the filament box, a print. The resonances
-input shaping finds are the simulator's own, not a K2's.
+Since then: the golden printers k2-stock and k2-pro-stock by the recipe k2-stock (2026-12-04:
+the first-start pages, Wi-Fi with its password and the whole self-check, the K2 Pro's cutter
+item included); a CFS box fitted (`set cfs=on`, see "The CFS filament box"); and on each, with
+both chips simulated (2026-12-05), homing, a mesh, input shaping and a print. Not there: the
+chamber camera (the firmware looks for it on the USB port every ten seconds), Ethernet (the
+driver finds no PHY and gives up). The resonances input shaping finds are the simulator's
+own, not a K2's.
 
 ### The K3 (F039), firmware 4.0.3.3.17
 
@@ -1556,6 +1681,127 @@ started down with it; `hostapd` restarts every two seconds for want of a configu
 Notes: `~/scribbler-work/src/sv08-board.md` (the study), `sv08-derisk.md` (speed, the 64-bit
 build), `sv08-bringup.md` (the machine).
 
+### The Snapmaker U1 (update 2.1.2.159)
+
+    scribbler create "My U1" snapmaker-u1          # Snapmaker's update file, fetched from Snapmaker and checked
+    scribbler start my-u1
+
+Snapmaker's tool changer: four tool heads in docks at the back, a Rockchip RK3562 board running
+Snapmaker's Linux with Klipper, Moonraker and Fluidd, a main controller chip (an Artery AT32F403A)
+and a chip in each tool head (AT32F415). Machine `snapmaker-u1` in `qemu-system-aarch64`
+(`qemu/hw/arm/rk3562.c`), the chips in `qemu/hw/arm/at32.c`. The printer is made from Snapmaker's
+own update file (or one you put into the firmware folder): the eMMC as a new board has it,
+started with the update's own kernel and device tree (the board's loader and U-Boot are not run
+yet).
+
+- **Its screen** (3.5 inches, 480 x 320) shows Snapmaker's interface and takes the mouse as a
+  finger. Wi-Fi (the board's AMPAK AP6212) joins the emulator's network "scribbler" by itself;
+  Fluidd and Moonraker are at the ports `status` gives.
+- **Its five chips** run Snapmaker's firmware from the update: the main chip on the board's
+  UART6 and USB (Klipper's USB-to-CAN bridge, which Snapmaker's start script looks for), each
+  tool head's chip on its own USB port behind the board's hub. Klipper is ready about a minute
+  after the start, nothing re-flashed. With all five chips emulated a U1 is six emulators: about
+  two and a half cores of this computer at rest; simulated (proven 2026-12-05) far less.
+- **The tool changer is simulated**: the carriage fetches a head from its dock and returns it
+  by the firmware's own moves, and the docks' and heads' sensors follow, so the firmware's checks
+  pass or fail as the moves do. The nozzles' coils answer a nozzle touching the plate, the bare
+  bed or the bed's calibration hole. `control ID` puts a head on by hand (`tool=0`), takes one
+  away (`head2=out`), jams a dock (`dock2=jam`), takes the build plate off (`plate=off`), moves
+  a nozzle (`head2_offset=x/y/z`) or cuts the mains (`mains=off`: the firmware's power-loss
+  watch saves and stops). The window's "At the printer" has the same as "Tool heads and build
+  plate", and says what the firmware waits for a hand to do.
+- **Seen** (2026-12-03 on, update 2.1.2.159): the screen's first-start pages by touch and the
+  whole "Device Calibration" (nozzle cleaning, the offsets of all four heads with the plate
+  taken off when asked, 169-point levelling, vibration compensation) to the home screen - the
+  recipe u1-stock does the same; tool changes T0 to T3, a jammed dock reported as "pickup
+  failed", a 13 x 13 mesh flat and on a tilted bed; a one-colour and a two-colour test print
+  through Snapmaker's own start G-code to "complete"; Snapmaker's own updater from a USB stick
+  (see "USB sticks"); the community's Extended Firmware and AFC's build of it (below). With all
+  five chips simulated: the start script's version check, G28, tool changes through all four
+  heads, SHAPER_CALIBRATE on the first head's accelerometer and a two-tool print.
+- **The guesses**: the coils' response, the hole's size, the dock tolerances and the nozzles'
+  offsets are assumptions, not measurements of a real U1; so is the mains signal (100 pulses a
+  second, read as 230 V).
+- **Not simulated**: the feeders' motors, their speed signals and the sensors in their ports
+  (so loading filament from the screen), the purifier, the camera, the spool tag readers.
+  Filament is always in the heads (`control ID filament2=out` takes it out).
+
+`create ... skip_setup=on` (a tweak, off unless chosen) starts a new U1 at its home screen with
+the first-start pages and calibration done. A U1 made with adb (the default) has Snapmaker's
+debug mode on - an IP address and a status line on its screen, and changes to its system kept -
+which the firmware needs for our adb to live there; one made with `adb=off` is as the update
+makes it.
+
+### The FlashForge Creator 5 and Creator 5 Pro (Ingenic X2600)
+
+    scribbler create "C5 Pro" flashforge-creator5-pro-ocfs   # from OpenCreator from Scratch: its package, fetched, or a FILE given
+    scribbler golden make creator5-pro-ocfs                  # that printer's whole first start, as a golden printer
+    scribbler create "C5 Pro" flashforge-creator5-pro IMAGE chips=DIR   # from a printer's eMMC image and its chips' firmware
+
+FlashForge's tool changer: four tool heads on a rack at the back, an Ingenic X2600 board
+(`qemu/hw/mips/x2600.c`: two XBurst2 cores as the X2000E's, 512 MiB as a real Creator 5's), a
+GigaDevice GD32H737 on the mainboard that drives the motors itself (`gd32h737.c`), and three
+Nations chips (`n32g4xx.c`): two N32G455 (the eBoard and the heaterBoard) and an N32G430 (the
+levelBoard). The Creator 5 Pro adds a chamber heater, filtration, and door and lid switches.
+
+There are two ways to make one, as there are two kinds of system for it:
+
+- **OpenCreator from Scratch (OCFS)** (`flashforge-creator5-ocfs`, `...-pro-ocfs`): a whole
+  system built from public source and installed from one package, with no FlashForge file.
+  `create` downloads OCFS's published package (OCFS-creator5-0.1.0.ingenic, checked by size and
+  SHA-256) unless you give one. The printer starts as a board that was never programmed: an eMMC
+  with the package on it and four chips with nothing in them. Its first start flashes the chips
+  through their boot loaders, asks on the touchscreen which model it is, fetches OpenCreator's
+  files and Kalico from GitHub at the commits the package pins, restarts by itself and installs
+  them, then fetches Moonraker, Fluidd, Mainsail and Entware - so it needs the internet, over a
+  USB Ethernet adapter in the printer's USB port (an accessory; a never-programmed printer has no
+  stored Wi-Fi). The recipes creator5-ocfs and creator5-pro-ocfs take it through that start.
+- **A printer's own eMMC** (`flashforge-creator5`, `...-pro`): FlashForge publishes no image or
+  update to download, so this is made from an eMMC image (`tools/c5-disk.py` makes one from a
+  folder of `dd` dumps) and the four chips' firmware from a folder (`chips=DIR`: OpenCreator's
+  Kalico builds, or FlashForge's own `.hex` files). Seen with OpenCreator's system on it.
+
+What is emulated with it: the screen (480 x 800, Goodix touch), the printer's own Wi-Fi (an
+RTL8821CU on USB, joining "scribbler-open" by itself and "scribbler" from the screen), the
+board's USB hub with the built-in camera behind it (its picture is the simulated printer, as
+"A webcam" below; OpenCreator streams it on port 8080), the buzzer (beeps as tones, melodies as
+samples), the doors and lid (`control ID door=open`, `lid=open`), the eBoard's LIS2DW12
+accelerometer, the tool docks with each head's switches and the lock on the carriage, the eddy
+probes, heaters, fans and the TMC2209 drivers on a chip's serial line. The chips' loaders - the
+GD32H737's ROM loader, FlashForge's boot stage on the Nations chips - are scribbler's own models
+(docs/fidelity.md, "The chips' boot loaders"); what they are given is kept as the chips' programs
+(see "The programs flashed into the chips"). The first loader (SPL) is played by scribbler unless
+`set ID spl=run`, which runs the one on the eMMC. Where this support came from, and how it was
+checked against the open firmware it could have drawn on: docs/creator5-provenance.md.
+
+Seen: on OpenCreator (Kalico, 2026-12-04) homing, four-tool changes, FlashForge's tool-offset
+calibration, the eddy probes and a bed mesh, the heaters, a two-tool print, Wi-Fi, the camera,
+the buzzer, the doors and the accelerometer; from OCFS development packages (2026-12-05) both
+models' whole first start by their recipes, then G28 and a two-tool print to complete, with the
+chips simulated. Not seen: FlashForge's own stock firmware on it; OCFS's published 0.1.0 package
+taken through its whole first start here; anything on a physical printer. Two settings change
+files on such a printer's disk and are off unless chosen: `keep_machine` (the start-up script's
+model line, for an image made into the other model) and `camera_conf` (for an image without
+FlashForge's camera streamer).
+
+### The Ender-3 V3 SE with SimpleAF (Nebula Smart Kit)
+
+    scribbler create "My V3 SE" ender3-v3-se chips=e3v3se.bin
+    scribbler golden make e3v3se-simpleaf          # the pad's first start, SimpleAF installed, a mesh and a print
+
+Creality's Nebula Smart Kit on an Ender-3 V3 SE with the C13 mainboard (the KE's board), run
+with pellcorp's SimpleAF: SimpleAF's base firmware for the retail pad
+(`NEBULA_ota_img_V8.1.1.0.29.img`, from pellcorp's downloads) on the Nebula Pad, mounted
+landscape, and pellcorp's Kalico (`e3v3se.bin`) in the mainboard's GD32F303. Neither firmware
+carries the mainboard's program, so you supply both files: in the firmware folder (or its
+`simpleaf/`), or `chips=` at `create`. The board's own 28 KiB boot loader is not emulated (no
+copy of it is at hand): the chip starts the program as that loader does when its SD card holds
+no update, and runs at the 72 MHz the program sets. Creality's own firmware for this printer is
+not offered, and the C14 mainboard is not emulated. Seen (2026-12-06, emulated chip): the pad's
+touch calibration and Wi-Fi joined with its password on its screen, SimpleAF cloned and
+installed by the printer, Kalico ready, G28, a 12 x 12 mesh on the CR-Touch, a short print to
+complete; and an AFC external buffer on a box feeding its head (see `attach ID buffer`).
+
 ### The CFS filament box
 
     scribbler set my-hi cfs=on                    # a box with four PLA colours; cfs=2: two boxes
@@ -1647,26 +1893,20 @@ On a busy host the emulators of one printer's chips drift apart, and Klipper end
 with an internal error; so each says how far behind it is, and time is slowed for the whole
 printer by what the one furthest behind needs (`LAG_SLOW`, also the limit of the board's and
 the deadlines' slowing: 20). A K1 print that died within
-half a minute of the host being loaded now prints on, a little slower. The tool
-also describes the K1C, K1 Max and K1 Max SE; those have not been run.
+half a minute of the host being loaded now prints on, a little slower. The K1C, K1 Max and K1
+SE, described the same way, run too (see the table).
 
-Not there yet, in the order planned:
+What is still open (2026-12-06; HANDOFF has the details):
 
-1. The
-   filament box's own firmware in an emulated chip. Then the other T113 printers one by one: the
-   K2 Plus, the mBox; the SPARKX i7's
-   third filament unit (the CFS mini) and a sliced multi-colour print with the two it has,
-   and the i8 on the i7's board.
-   A whole print on the Hi and the K2.
-2. More Ingenic printers from their descriptions: the K1C, Ender-5 Max; CoreXZ
-   (Ender-3 V3) in simulator and view; the bed's size in the view.
-3. Network for the K1 (its Wi-Fi chip), and Creality Print itself against an emulated printer.
-   The secured network is built for the Ingenic boards' Wi-Fi chip too, but not tried there.
-4. nocry-rtos and the rescue kernel (not run yet). nocryboot starts the firmware (a choice
-   when a printer is made); its ways around a damaged slot have not been run.
-5. Backlight, sound; the video unit's H.264 encoder and the H.264 decoder next to it (camera, time-lapse).
-6. USB (the controller is not modelled: no adb, no flash drives), and USB boot mode for `nocry` itself.
-7. A front end with buttons (BOOT, power, "hold the screen"), snapshots, image management.
+1. The T113 printers not started - the K2 Plus, the mBox - and the pins of the SPARKX i8's own
+   board's RISC-V core; the i7's CFS mini as a model, and a sliced multi-colour print on the i7.
+2. FlashForge's own firmware on the Creator 5. Creality's X2600 printers stay blocked by their
+   encryption.
+3. The printers' own cameras: the video unit's H.264 encoder and decoder (camera, time-lapse).
+4. nocry-rtos and the rescue kernel (not run yet); nocryboot's ways around a damaged slot.
+5. USB boot mode on the X2600, for `nocry` and Ingenic's own tools.
+6. Resonance profiles measured on real printers, in place of the guessed ones.
+7. Creality Print itself against an emulated printer.
 
 The serial console can be shared: `tools/serial-hub.py` (a read-only watch socket, an input socket, a transcript).
 
@@ -1674,7 +1914,9 @@ The serial console can be shared: `tools/serial-hub.py` (a read-only watch socke
 
 | File | What it models |
 | --- | --- |
-| `qemu/hw/mips/x2000.c` | the two boards; the boot ROM's job (load the loader from the eMMC, or wait in USB boot mode) |
+| `qemu/hw/mips/x2000.c` | the X2000E boards (the Nebula Pad, the K1 mainboard); the boot ROM's job (load the loader from the eMMC, or wait in USB boot mode) |
+| `qemu/hw/mips/x2600.c` | the FlashForge Creator 5's X2600 board: what differs from the X2000E, the efuse and memory PHY, the SPL's work played (or the eMMC's SPL run, `spl=run`), PWM for the buzzer, the pins to the chips' BOOT0 and reset |
+| `qemu/hw/mips/x2000_eth.c`, `x2000_cfsc.c`, `cfsc_kit.c`, `x2000_ch341.c` | the K1 Max's Ethernet PHY; the K1 family's CFS-C kit (its USB-to-CAN adapter, box and cutter module) and the K1 CFS Upgrade Kit's CH340 cable |
 | `qemu/hw/mips/x2000_soc.c` | CPM (clocks, power domains, reset), watchdog and the TCU counter, RTC, interrupt controller, core control unit (second core, mailboxes), system timer and per-core timers, GPIO, memory controller |
 | `qemu/hw/mips/x2000_msc.c` | eMMC/SD host: QEMU's SDHCI plus what Ingenic's code relies on |
 | `qemu/hw/mips/x2000_dpu.c` | display controller: layers, pixel formats, "frame done" events, the window |
@@ -1686,7 +1928,12 @@ The serial console can be shared: `tools/serial-hub.py` (a read-only watch socke
 | `qemu/hw/arm/stm32_usbfs.c` | the STM32F103 as the SV08's two controller chips: the GD32F303 model as a whole chip, with ST's USB full-speed device controller (double-buffered bulk endpoints as Klipper uses them), SPI2, the firmware from the start of flash |
 | `qemu/hw/arm/usb_chip_link.c`, `usb_chip_link.h` | a chip's USB port as a device on the board's USB host, the two emulators joined by a socket: what crosses it, and the board's end |
 | `qemu/hw/arm/h616.c` | the Sovol SV08's Linux board (Allwinner H616, 64-bit): what boot ROM and SPL do, the power chip, identity and temperature, USB hosts, the SD hosts and the Wi-Fi chip from the T113; plain read-back registers for the rest |
-| `qemu/hw/arm/rk3562.c` | the Snapmaker U1's Linux board (Rockchip RK3562, 64-bit), started with the update's kernel and device tree: clocks and power domains as read-back registers, GPIO, I2C with the RK809, SARADC (the hardware version), the eMMC host, the DesignWare SDIO host with the Wi-Fi module, timer 0, USB hosts with the tool heads' hub |
+| `qemu/hw/arm/rk3562.c` | the Snapmaker U1's Linux board (Rockchip RK3562, 64-bit), started with the update's kernel and device tree: clocks and power domains as read-back registers, GPIO, I2C with the RK809, SARADC (the hardware version), the eMMC host, the DesignWare SDIO host with the Wi-Fi module, timer 0, USB hosts with the tool heads' hub, the display (VOP2, its IOMMU, the MCU panel) and the touch chip |
+| `qemu/hw/arm/at32.c` | the U1's controller chips: Artery AT32F403A (main) and AT32F415 (each tool head), with their USB device (the ROM's DFU loader is played in `usb_chip_link.c`) |
+| `qemu/hw/arm/n32g4xx.c` | the Creator 5's Nations N32G455 and N32G430 chips |
+| `qemu/hw/arm/rp2040.c`, `rp2040_usb.c` | the RP2040 of the BTT Eddy probe, on USB |
+| `qemu/hw/arm/klipper_sim*.c.inc` | the simulated chips: an engine that speaks Klipper's chip protocol by the firmware file's own dictionary, with each firmware family's commands (Creality's, Kalico's, Snapmaker's, the Creator 5's, the K3's) in files of their own (docs/fidelity.md) |
+| `qemu/hw/arm/chip_loaders.c.inc` | the chips' boot loaders as models: the GD32H737's ROM loader, FlashForge's boot stage |
 | `qemu/hw/arm/creality_cfs.c` | Creality's CFS filament box as the printer's bus sees it, with the filament's way to the tool head; also the SPARKX i7's CFS lite |
 | `qemu/hw/arm/creality_nano.c` | the filament feed unit (CFS nano) as the printer's bus sees it: four filaments, each to its own hot end (K3) or joining before one tool head (SPARKX i7) |
 | `qemu/hw/arm/unit_frame.c`, `unit_frame.h` | a filament unit as its own chip (a GD32F303 with the unit's real program): flash, loader and program, the program's console, the link to the printer (RS-485 or CAN), status and controls; `firmware/unit-boot/` is the boot loader in front of the program, one source built for each kind of unit |
@@ -1698,11 +1945,14 @@ The serial console can be shared: `tools/serial-hub.py` (a read-only watch socke
 | `qemu/hw/arm/t113_g2d.c` | the T113's 2D accelerator, as far as the i7's screen program uses it: copying one picture onto another |
 | `qemu/hw/arm/t113_wifi.c` | the Hi's Wi-Fi chip (AIC8800DC on SDIO) at the level its driver talks to it |
 | `qemu/hw/arm/t113_rtl8189fs.c` | the K3's Wi-Fi chip (RTL8189FS on SDIO): registers, firmware download, and the air its driver expects |
-| `qemu/hw/arm/gd32h737.c` | the K3's main controller chip (GD32H737, Cortex-M7), on top of the GD32F303 model |
-| `qemu/hw/misc/scribbler_wifi_ap.c` | the access points both Wi-Fi models offer: an open network and a WPA2 one, with the four-way handshake |
+| `qemu/hw/arm/gd32h737.c` | the GD32H737 (Cortex-M7) of the K3's and the Creator 5's mainboards, on top of the GD32F303 model |
+| `qemu/hw/misc/scribbler_wifi_ap.c` | the access points the Wi-Fi models offer: an open network and a WPA2 one, with the four-way handshake |
+| `qemu/hw/misc/scribbler_rtl8821cu.c` | the Creator 5's Wi-Fi module (RTL8821CU on USB) |
+| `qemu/hw/misc/scribbler_uvc.c`, `scribbler_usb2_hub.c`, `scribbler_composite.c` | the USB webcam that shows the simulated printer; a USB 2.0 hub; the experimental camera-and-card-reader device |
+| `qemu/hw/misc/scribbler_board_bound.h`, `scribbler_cpu_time.h`, `scribbler_darwin.h` | parts of the time control: a board short of this computer, its processor time on each system, macOS's waits |
 | `qemu/hw/misc/scribbler_jpeg.c` | a baseline JPEG decoder for the T113's video engine |
 | `qemu/hw/arm/gd32f303.c` | the printers' microcontrollers: GD32F303 (KE, K1 and Hi mainboards and tool heads) and GD32E230 (K1 bed) - clocks, GPIO, ADC, USART, timers; Creality's boot loader protocol where the printer asks for it |
-| `qemu/hw/arm/printer_boards.c` | the simulated printer on the chips' pins, from a description file made from the printer's own Klipper configuration: axes, end and limit switches, stepper drivers' serial lines, heaters and thermistors, fans with their speed signals, CR-Touch, strain gauges and load cells (HX711, CS1237), accelerometers (ADXL345, LIS2DW), the filament cutter's lever |
+| `qemu/hw/arm/printer_boards.c` | the simulated printer on the chips' pins, from a description made from the printer's machine file or its own Klipper configuration: axes, end and limit switches, stepper drivers' serial lines, heaters, thermistors and a chamber, fans with their speed signals, CR-Touch and attached probes, strain gauges and load cells (HX711, CS1237), accelerometers (ADXL345, LIS2DW, LSM6DSO) and the resonances they measure, the filament cutter's lever, the tool changers' docks, the bed's shape |
 | `qemu/hw/arm/usb_adapter.c` | a USB serial adapter a user plugs into any printer's USB socket (CH340, CDC ACM, FT232R or CP2102) with an RS-485 line of filament units behind it, and a tap of the line |
 | `patches/qemu-11.1.3.patch` | the changes to QEMU's own files: see "Changes to QEMU itself" |
 
@@ -1734,7 +1984,7 @@ was inferred from what the software waits for, the source file says so.
 ## Changes to QEMU itself
 
 The machine models are new files; `patches/qemu-11.1.3.patch` is what had to change in
-QEMU 11.1.3's own code for them, 67 files. Each change was made because Creality's firmware
+QEMU 11.1.3's own code for them, 94 files. Each change was made because Creality's firmware
 ran into it, and is commented where it stands. They are this project's own; nothing here
 has been offered to QEMU.
 
@@ -1978,6 +2228,9 @@ GPL-2.0-or-later, as QEMU (`LICENSE`).
 Firmware is not part of this project and not in this repository. Creality's is fetched from
 Creality's servers when a printer is made; Sovol's SV08 image is published by Sovol on Google
 Drive only and has to be downloaded by the user. Snapmaker's U1 update is fetched from Snapmaker's
-public server and checked against the SHA-256 this program knows it by. Firmware built by others
-(the Snapmaker U1's Extended Firmware, GPL-3.0-or-later) is its own project's: the recipe that
-installs it fetches a tagged release from that project's own releases, by its SHA-256.
+public server and checked against the SHA-256 this program knows it by. FlashForge publishes no
+firmware to download: a Creator 5 is made from its owner's eMMC image. Firmware built by others
+is its own project's: the U1's Extended Firmware (GPL-3.0-or-later) and AFC's build of it are
+fetched by their recipes from those projects' tagged releases, by SHA-256; OpenCreator from
+Scratch's package from its releases, likewise; SimpleAF and its Kalico builds for the Ender-3 V3
+SE are downloaded by the user, and SimpleAF on the K1 family is cloned by the printer itself.
