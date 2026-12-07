@@ -67,7 +67,14 @@ class Scribbler:
             raise RuntimeError("%s: not JSON: %s" % (" ".join(map(str, args[:3])), out[-400:]))
 
     def gcode(self, pid, script, timeout=None):
-        return self.run("gcode", pid, script, timeout=timeout)
+        """A G-code command, and until Klipper has done it: over Creality's LAN service (a stock K1) the answer comes
+        before the command has run, so the printer is waited for until it is idle again (not busy)."""
+        r = self.run("gcode", pid, script, timeout=timeout)
+        time.sleep(3)
+        w = self.run("wait", pid, "idle", "--timeout", "%ds" % int(timeout or self.timeout), "--quiet", check=False, timeout=None)
+        if w.returncode != 0:
+            raise RuntimeError("%s: the printer did not come back to idle: %s" % (script.split()[0], (w.stderr or w.stdout).strip()[-300:]))
+        return r
 
     def adb(self, pid, command):
         return self.run("adb", pid, command, check=False, timeout=120)
@@ -188,7 +195,11 @@ def one(s, a, variant, rep, out_dir):
                 if r.returncode != 0:
                     raise RuntimeError("run-test: %s" % r.stdout.strip()[-300:])
             else:
-                s.gcode(pid, "\n".join(pattern(a.center, a.span, a.speed, a.accel)), timeout=1800)
+                # (a line at a time: Creality's LAN service takes one command a call)
+                lines = pattern(a.center, a.span, a.speed, a.accel)
+                for line in lines[:-1]:
+                    s.run("gcode", pid, line, timeout=120)
+                s.gcode(pid, lines[-1], timeout=1800)
         res["print"] = vib_run(s, pid, os.path.join(out_dir, name + "-print.csv"), moves)
     except Exception as e:
         res["error"] = str(e)

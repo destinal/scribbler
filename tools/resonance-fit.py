@@ -55,19 +55,42 @@ G = 9806.65
 
 
 def klipper_test_moves(f_start, f_end, accel_per_hz, hz_per_sec):
-    """Klipper's VibrationPulseTest.run_test: for each half period a move out and one back, each a
-    triangle of speed (it reaches no cruise: L = a t_seg^2 / 2 is all accelerating), the side
-    swapped each time. -> [(duration, acceleration)] of constant acceleration."""
-    out = []
+    """Klipper's VibrationPulseTest.run_test as its planner makes it: for each half period a move out
+    (the side swapped each time) and one back to the middle, at accel_per_hz * freq, max_v = accel *
+    t_seg. The head stops where it turns; through the middle it goes on into the next move out
+    (the same direction), at the lower of the two moves' max_v. -> [(duration, acceleration)] of
+    constant acceleration."""
+    moves = []                          # (signed distance, max_v, accel)
     freq, sign = f_start, 1.0
     while freq <= f_end + 1e-6:
         t_seg = 0.25 / freq
         a = accel_per_hz * freq
         L = 0.5 * a * t_seg ** 2
-        t1 = math.sqrt(L / a)               # half of a move: a for t1, -a for t1
-        out += [(t1, sign * a), (t1, -sign * a), (t1, -sign * a), (t1, sign * a)]
+        moves += [(sign * L, a * t_seg, a), (-sign * L, a * t_seg, a)]
         sign = -sign
         freq += 2 * t_seg * hz_per_sec
+    # the speed at each junction: 0 where the direction turns, else the lower max_v (each move can stop within itself)
+    n = len(moves)
+    junction = [0.0] * (n + 1)
+    for i in range(1, n):
+        if (moves[i - 1][0] > 0) == (moves[i][0] > 0):
+            junction[i] = min(moves[i - 1][1], moves[i][1], math.sqrt(2 * moves[i][2] * abs(moves[i][0])))
+    for i in range(1, n):               # (reachable from the start of the move before)
+        d, vmax, acc = moves[i - 1]
+        junction[i] = min(junction[i], math.sqrt(junction[i - 1] ** 2 + 2 * acc * abs(d)))
+    out = []
+    for i, (d, vmax, acc) in enumerate(moves):
+        v0, v1, dist = junction[i], junction[i + 1], abs(d)
+        sgn = 1.0 if d > 0 else -1.0
+        vp = min(vmax, math.sqrt((2 * acc * dist + v0 * v0 + v1 * v1) / 2))
+        ta, td = (vp - v0) / acc, (vp - v1) / acc
+        cruise = dist - (vp * vp - v0 * v0) / (2 * acc) - (vp * vp - v1 * v1) / (2 * acc)
+        if ta > 1e-12:
+            out.append((ta, sgn * acc))
+        if cruise > 1e-12:
+            out.append((cruise / vp, 0.0))
+        if td > 1e-12:
+            out.append((td, -sgn * acc))
     return out
 
 
