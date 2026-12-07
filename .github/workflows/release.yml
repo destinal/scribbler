@@ -99,6 +99,9 @@ jobs:
           cmake --build gui/build
           # "Follow the system" asks the desktop portal for dark or light through Qt D-Bus (this Qt has no other way)
           grep -q SCRIBBLER_DBUS gui/build/build.ninja || { echo "::error::Qt D-Bus not found: the window could not follow the desktop's dark mode"; exit 1; }
+      - name: Chip fault tests
+        # tiny programs crash a chip on purpose: what chip-fault and chip-ctl report, the H737 loader's .partial mark
+        run: python3 -I tools/chip-fault/run_fault_tests.py work/build/qemu-system-arm
       - name: Package
         run: |
           V=${GITHUB_REF_NAME#v}; [[ "$GITHUB_REF" == refs/tags/* ]] || V=dev

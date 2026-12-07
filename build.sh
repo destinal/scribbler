@@ -148,6 +148,9 @@ to_patch n_conflicts include/hw/core/cpu.h \
 to_patch mips_jtlb_entries target/mips/cpu.c \
     target/mips/cpu.c target/mips/internal.h target/mips/mips-defs.h target/mips/system/machine.c \
     target/mips/tcg/system/tlb_helper.c
+# ... before a lockup kept the processor's state for the machine's chip-fault (lockup_snapshot)
+to_patch lockup_snapshot hw/intc/armv7m_nvic.c \
+    hw/intc/armv7m_nvic.c include/hw/intc/armv7m_nvic.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
