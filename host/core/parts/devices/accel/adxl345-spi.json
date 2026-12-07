@@ -1,0 +1,24 @@
+{
+  "schema": "device",
+  "id": "accel/adxl345-spi",
+  "rev": 1,
+  "kind": "accel",
+  "name": "Analog Devices ADXL345 (hardware SPI)",
+  "about": "An ADXL345 on a chip's own SPI controller ([adxl345] with cs_pin and no software pins: the SV08's tool head). Described (\"accel_spi\"), not simulated yet: that needs the chip's SPI controller.",
+  "netlist": {
+    "plugs": "spi",
+    "signals": ["cs"],
+    "rule": "accel",
+    "params": {
+      "axes_map": {
+        "default": "x,y,z",
+        "about": "how the chip sits on its board: which of the chip's axes (x, y, z, with - for the other way) is the printer's X, its Y, its Z - written as Klipper's axes_map"
+      },
+      "spi_bus": {
+        "default": "",
+        "about": "the bus as the configuration names it ([adxl345] spi_bus; none: the chip's first)"
+      }
+    }
+  },
+  "sources": ["hw-netlist-design.md (format 3)", "host/core/src/cfg.rs: [adxl345] (\"accel_spi\")"]
+}

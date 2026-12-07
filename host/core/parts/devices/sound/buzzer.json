@@ -10,5 +10,22 @@
       "dir": "out"
     }
   },
-  "sources": ["host/core/src/cfg.rs buzzer"]
+  "sources": [
+    "host/core/src/cfg.rs buzzer",
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs: [output_pin beeper], [pwm_cycle_time beeper] (\"buzzer\")"
+  ],
+  "rev": 1,
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "buzzer",
+    "params": {
+      "pwm": {
+        "default": false,
+        "values": [false, true],
+        "about": "true: a piezo disc the firmware drives with a square wave (an M300 macro); false: it sounds by itself while its line is on ([output_pin beeper] pwm)"
+      }
+    }
+  }
 }

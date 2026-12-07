@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "probe/k3-eddy",
+  "rev": 1,
   "kind": "probe",
   "name": "K3 eddy-current nozzle-offset coil",
   "machine_kinds": ["eddy-coil"],
@@ -13,5 +14,32 @@
       "dir": "out"
     }
   },
-  "sources": ["host/core/src/cfg.rs eddy", "qemu/hw/arm/printer_boards.c eddy"]
+  "sources": ["host/core/src/cfg.rs eddy", "qemu/hw/arm/printer_boards.c eddy"],
+  "netlist": {
+    "plugs": "eddy",
+    "signals": ["capture", "enable"],
+    "rule": "eddy",
+    "params": {
+      "hz": {
+        "default": 1200000,
+        "unit": "Hz",
+        "about": "its frequency with nothing over it (the firmware accepts 1.0-1.5 MHz) - a guess"
+      },
+      "rise": {
+        "default": 40000,
+        "unit": "Hz",
+        "about": "how much higher with a nozzle on it (the firmware accepts 8-100 kHz) - a guess"
+      },
+      "width": {
+        "default": 1.5,
+        "unit": "mm",
+        "about": "how far sideways the change falls off - a guess"
+      },
+      "reach": {
+        "default": 1.0,
+        "unit": "mm",
+        "about": "how far up it falls off - a guess"
+      }
+    }
+  }
 }

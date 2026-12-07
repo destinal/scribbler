@@ -178,7 +178,14 @@ impl Pin {
 #[derive(Debug, Clone)]
 pub struct Chip {
     pub board: String,
+    /// its name in the machine: the board definition's, or the board's own word for it where one board is used several
+    /// times ("chips": {"head": {"name": "e1"}} - the Snapmaker U1's four tool heads); the configuration's name for it
     pub id: String,
+    /// its name in the board's definition (what the definition's connectors and the file's "chips" key write)
+    pub def: String,
+    /// the SoC's own core (the T113's RISC-V core: the SPARKX i8's own board): on the host board, run by an emulator of
+    /// its own and described apart ("core"); what is on its pins is not simulated yet. Such chips come last.
+    pub core: bool,
     pub family: String,
     /// how its firmware files begin in the printer's fw/ folder ("mcu0_"), where the board says
     pub firmware: Option<String>,
@@ -202,7 +209,7 @@ pub struct Chip {
 impl Chip {
     /// where the file has it: "boards.main.chips.mcu"
     pub fn path(&self) -> String {
-        format!("boards.{}.chips.{}", self.board, self.id)
+        format!("boards.{}.chips.{}", self.board, self.def)
     }
 }
 
@@ -426,7 +433,7 @@ impl<'a> Reading<'a> {
     }
 
     fn chip_index(&self, board: &str, chip: &str) -> Option<usize> {
-        self.chips.iter().position(|c| c.board == board && c.id == chip)
+        self.chips.iter().position(|c| c.board == board && (c.id == chip || c.def == chip))
     }
 
     /// "mcu.PC2" inside a board's definition -> the pin
@@ -495,9 +502,9 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     issues.extend(said.iter().cloned());
     let Some(mut m) = machine.filter(|_| said.is_empty()) else { return (None, issues) };
     // the chips that are not built, and the parts with a line on one of them
-    let gone: Vec<usize> = m.chips.iter().enumerate().filter(|(_, c)| off.iter().any(|o| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.id))).map(|(i, _)| i).collect();
+    let gone: Vec<usize> = m.chips.iter().enumerate().filter(|(_, c)| off.iter().any(|o| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.def))).map(|(i, _)| i).collect();
     for o in &mut off {
-        o.chips = m.chips.iter().filter(|c| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.id)).map(|c| c.id.clone()).collect();
+        o.chips = m.chips.iter().filter(|c| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.def)).map(|c| c.id.clone()).collect();
         let mine: Vec<usize> = m.chips.iter().enumerate().filter(|(_, c)| o.board == c.board && o.chips.contains(&c.id)).map(|(i, _)| i).collect();
         o.parts = m.parts.iter().filter(|p| p.signals.values().any(|pin| mine.contains(&pin.chip))).map(|p| p.id.clone()).collect();
     }
@@ -582,7 +589,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 continue;
             }
             r.used("chips", family);
-            r.chips.push(Chip { board: id.clone(), id: cid.to_string(), family: family.to_string(),
+            r.chips.push(Chip { board: id.clone(), id: cid.to_string(), def: cid.to_string(), core: c["core"] == true, family: family.to_string(),
                                 firmware: c["firmware"]["stock"].as_str().map(str::to_string),
                                 firmware_file: c["firmware"]["file"].as_str().map(str::to_string), wiring: c["wiring"].as_str().map(str::to_string),
                                 stand_in: c["stand_in"]["of"].as_str().map(|of| (of.to_string(), c["stand_in"]["cfg_name"].as_str().unwrap_or(cid).to_string())), serial: None,
@@ -595,9 +602,21 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 r.error(&cpath, format!("board \"{id}\" ({is}) has no chip {cid}{}", meant(cid, names.iter())));
             }
             for (key, _) in c.as_object().into_iter().flatten() {
-                if !["run", "unproven", "firmware", "note", "enabled"].contains(&key.as_str()) {
+                if !["run", "unproven", "firmware", "note", "enabled", "name"].contains(&key.as_str()) {
                     r.say(Level::Warning, &format!("{cpath}.{key}"), format!("\"{key}\" is not a key of a chip this version knows: kept, not used"));
                 }
+            }
+            // its name in this machine, where the board is used more than once (the configuration's name for it)
+            match &c["name"] {
+                Value::Null => {}
+                Value::String(name) if is_id(name) => {
+                    if r.chips.iter().any(|x| x.id == *name && !(x.board == *id && x.def == *cid)) {
+                        r.error(&format!("{cpath}.name"), format!("another chip of the machine is called \"{name}\" already"));
+                    } else if let Some(i) = r.chip_index(id, cid) {
+                        r.chips[i].id = name.clone();
+                    }
+                }
+                other => r.error(&format!("{cpath}.name"), format!("a chip's name is lower-case letters, digits and _ (as the configuration names it: \"e1\"), not {}", jsonc::compact(other))),
             }
             // how it runs: the file's to say (absent: emulated, as every printer was)
             match &c["run"] {
@@ -629,6 +648,16 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     }
     if r.boards.is_empty() {
         r.error("boards", "the machine has no boards".into());
+    }
+    // (the SoC's own cores last: the chips the simulator numbers are the others, in the file's order)
+    r.chips.sort_by_key(|c| c.core);
+    // one name a chip (a board used twice gives its chips names of their own: "chips": {"head": {"name": "e1"}})
+    let mut named: Vec<String> = Vec::new();
+    for c in r.chips.clone() {
+        if named.contains(&c.id) {
+            r.error(&format!("boards.{}", c.board), format!("another chip of the machine is called \"{}\" already: give this one a name of its own (\"chips\": {{\"{}\": {{\"name\": ...}}}}, as the configuration names it)", c.id, c.def));
+        }
+        named.push(c.id.clone());
     }
 
     // ---- the nets: a line from a host board's connector to a chip board's
@@ -997,7 +1026,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             let family = r.chips[pin.chip].family.clone();
             let analogue = nl["plugs"] == "analog";
-            if analogue && defs.get("chips", &family).is_some_and(|c| c["adc"].get(&pin.pin).is_none()) {
+            if analogue && !r.chips[pin.chip].core && defs.get("chips", &family).is_some_and(|c| c["adc"].get(&pin.pin).is_none()) {
                 let c = &r.chips[pin.chip];
                 let inputs = defs.get("chips", &family).map(analogue_inputs).unwrap_or_default();
                 let what = format!("{}.{}.{} has no analogue input (a {family}'s are {inputs})", c.board, c.id, pin.pin);
@@ -1067,9 +1096,30 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 None => r.error(&path, format!("the machine has no part \"{name}\"{}", meant(name, ids.iter()))),
             }
         }
+        // further motors of Z, each lifting a corner of a gantry: [{"motor": part, "at": [x, y]}] (the SV08's four)
+        for (n, z) in mech["kinematics"]["z_motors"].as_array().into_iter().flatten().enumerate() {
+            let path = format!("mechanics.kinematics.z_motors[{n}]");
+            let name = z["motor"].as_str().unwrap_or("");
+            match parts.iter().find(|p| p.id == name) {
+                Some(p) if p.rule != "motor" => r.error(&format!("{path}.motor"), format!("\"{name}\" is a {}, not a motor", p.is)),
+                Some(_) => {}
+                None if ids.contains(&name.to_string()) => {}
+                None => r.error(&format!("{path}.motor"), format!("the machine has no part \"{name}\"{}", meant(name, ids.iter()))),
+            }
+            if !(z["at"][0].is_number() && z["at"][1].is_number()) {
+                r.error(&format!("{path}.at"), "where the motor lifts the gantry: [x, y] in mm".into());
+            }
+        }
         // what a tool changer names: its lock's motor and switch, each holder's two switches, each holder's tool
         let changer = &mech["changer"];
         let mut names: Vec<(String, &Value)> = vec![("mechanics.changer.lock.motor".to_string(), &changer["lock"]["motor"]), ("mechanics.changer.lock.stop".to_string(), &changer["lock"]["stop"])];
+        // (the K3's nozzle changer: the head's switch, the clamp's switch and motor, the calibration buttons)
+        names.push(("mechanics.changer.head".to_string(), &changer["head"]));
+        names.push(("mechanics.changer.clamp.stop".to_string(), &changer["clamp"]["stop"]));
+        names.push(("mechanics.changer.clamp.motor".to_string(), &changer["clamp"]["motor"]));
+        for (n, b) in changer["buttons"].as_array().into_iter().flatten().enumerate() {
+            names.push((format!("mechanics.changer.buttons[{n}].part"), &b["part"]));
+        }
         for (n, k) in changer["docks"].as_array().into_iter().flatten().enumerate() {
             names.push((format!("mechanics.changer.docks[{n}].docked"), &k["docked"]));
             names.push((format!("mechanics.changer.docks[{n}].grabbed"), &k["grabbed"]));

@@ -9,5 +9,22 @@
     "points": "[[temperature, ohm] x 3]",
     "pullup": "ohm"
   },
-  "sources": ["host/core/src/cfg.rs thermistor_tables", "qemu/hw/arm/printer_boards.c desc_load thermistor tables"]
+  "sources": [
+    "host/core/src/cfg.rs thermistor_tables",
+    "qemu/hw/arm/printer_boards.c desc_load thermistor tables",
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs thermistor_table (\"thermistor_tables\": the SV08's hot end and bed)"
+  ],
+  "rev": 1,
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "thermistor",
+    "params": {
+      "points": {
+        "default": null,
+        "about": "[[temperature, ohm] x 3]: the curve's three points (Klipper's [thermistor NAME] temperature1..3, resistance1..3); its pull-up is its connector's (pullup_ohm)"
+      }
+    }
+  }
 }

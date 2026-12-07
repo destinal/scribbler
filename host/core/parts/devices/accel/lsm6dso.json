@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "accel/lsm6dso",
+  "rev": 1,
   "kind": "accel",
   "name": "ST LSM6DSO(E)",
   "machine_kinds": ["accelerometer"],
@@ -20,5 +21,29 @@
     }
   },
   "interface": "spi",
-  "sources": ["LSM6DSO datasheet", "host/core/src/cfg.rs [lsm6dsoe]", "qemu/hw/arm/printer_boards.c LSM6DSO"]
+  "sources": ["LSM6DSO datasheet", "host/core/src/cfg.rs [lsm6dsoe]", "qemu/hw/arm/printer_boards.c LSM6DSO"],
+  "netlist": {
+    "plugs": "spi-soft",
+    "signals": ["cs", "clk", "mosi", "miso"],
+    "rule": "accel",
+    "params": {
+      "axes_map": {
+        "default": "x,y,z",
+        "about": "how the chip sits on its board: which of the chip's axes (x, y, z, with - for the other way) is the printer's X, its Y, its Z - written as Klipper's axes_map"
+      },
+      "feels": {
+        "default": "xy",
+        "values": ["xy", "x", "y"],
+        "about": "what it rides on: a tool head that goes both ways (xy), a tool head that goes in X only, a bed that goes in Y"
+      },
+      "resonance_hz": {
+        "default": null,
+        "about": "[X, Y] in Hz: how what it rides on rings, where the machine's is not the simulator's usual 52/43 - a guess"
+      },
+      "resonance": {
+        "default": null,
+        "about": "how what it rides on rings, mode by mode (README, Resonances; host/core/src/resonance.rs): {\"modes\": [{\"hz\", \"damping\", \"drive\": [x, y, z], \"sense\": [x, y, z], \"base\": \"steps\" or \"head\", \"grid\"}], \"sources\"}. None: one mode on each axis it feels, at resonance_hz or 52/43 Hz, damping 0.07. A shipped model has one only from measurements of a real printer (marks: \"measured\")"
+      }
+    }
+  }
 }

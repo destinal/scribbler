@@ -10,5 +10,23 @@
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/cfg.rs cut_switch", "host/core/src/hardware_mods.rs"]
+  "sources": [
+    "host/core/src/cfg.rs cut_switch",
+    "host/core/src/hardware_mods.rs",
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs: Hints::cut_switch (the Ender-3 V4 simulated without filament boxes)"
+  ],
+  "rev": 1,
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "cut-switch",
+    "params": {
+      "rest": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line with the blade at rest; it changes while the tool head pushes the cutter's lever in (the Ender-3 V4's rests high: [box] switch_pin without \"!\")"
+      }
+    }
+  }
 }

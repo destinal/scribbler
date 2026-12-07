@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "probe/u1-nozzle-coil",
+  "rev": 1,
   "kind": "probe",
   "name": "Snapmaker U1 nozzle coil",
   "machine_kinds": ["nozzle-coil"],
@@ -10,5 +11,32 @@
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/cfg.rs [inductance_coil]", "qemu/hw/arm/printer_boards.c coils"]
+  "sources": ["host/core/src/cfg.rs [inductance_coil]", "qemu/hw/arm/printer_boards.c coils"],
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "coil",
+    "params": {
+      "min_hz": {
+        "default": 1200000,
+        "unit": "Hz",
+        "about": "the lowest the firmware accepts ([inductance_coil] min_freq)"
+      },
+      "max_hz": {
+        "default": 1650000,
+        "unit": "Hz",
+        "about": "the highest ([inductance_coil] max_freq); with nothing touching the nozzle it swings in the middle"
+      },
+      "trigger_hz": {
+        "default": 300,
+        "unit": "Hz",
+        "about": "the shift the firmware takes for the nozzle touching ([inductance_coil] relative_trigger_freq)"
+      },
+      "trigger_mm": {
+        "default": 0,
+        "unit": "mm",
+        "about": "how far the nozzle is pressed in at that shift ([inductance_coil] z_offset, its sign turned); the first tool's coil gives the machine's figure, 0: the runtime's 6000 Hz a millimetre"
+      }
+    }
+  }
 }

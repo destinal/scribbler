@@ -4,7 +4,7 @@
   "kind": "filament",
   "name": "SPARKX i8 filament selector",
   "machine_kinds": ["filament-selector"],
-  "about": "Two motors and three photo switches choosing a filament path.",
+  "about": "A disc on the tool head that a DC motor (two pins, both ways) turns to one of its places, each told by the pattern of three light barriers ([filament_selector_opt]); none is lit between places.",
   "pins": {
     "motor1": {
       "dir": "out"
@@ -22,5 +22,26 @@
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/cfg.rs selector"]
+  "sources": [
+    "host/core/src/cfg.rs selector",
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs: [filament_selector_opt] (the tool head's firmware reads photo_pins[0] as the top bit)"
+  ],
+  "rev": 1,
+  "netlist": {
+    "plugs": "selector",
+    "signals": ["motor1", "motor2", "photo0", "photo1", "photo2"],
+    "rule": "selector",
+    "params": {
+      "codes": {
+        "default": [],
+        "about": "the disc's places, each as the pattern of its three light barriers (photo0 the top bit), in the order the firmware numbers them - [filament_selector_opt] position_encodings ([] where the configuration gives none: the SPARKX i8's own board)"
+      },
+      "lit": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of a barrier's line where the disc lets the light through ([filament_selector_opt] photo_active_state: 1 high, 0 or none low)"
+      }
+    }
+  }
 }

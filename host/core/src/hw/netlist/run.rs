@@ -24,7 +24,8 @@ const KEEP: usize = 20;
 /// The chips of a printer's hardware file, each with how the file says it runs.
 pub fn chips(dir: &Path) -> anyhow::Result<Vec<Chip>> {
     let text = std::fs::read_to_string(dir.join(crate::hw::FILE))?;
-    Ok(read_text(&text, &defs_of(dir))?.0.chips)
+    // (the SoC's own core runs in an emulator of its own: no run mode of the controller chips)
+    Ok(read_text(&text, &defs_of(dir))?.0.chips.into_iter().filter(|c| !c.core).collect())
 }
 
 /// The printer's settings as everything that asks "how does chip X run" reads them
@@ -132,7 +133,8 @@ pub fn kind_of(v: &Value) -> Option<&'static str> {
 pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>, kind: &str, proven: bool, unproven_ok: bool, how_to: &str) -> anyhow::Result<(String, Vec<String>)> {
     let names: Vec<String> = chips.iter().map(|c| c.id.clone()).collect();
     let targets: Vec<&Chip> = match which {
-        None => chips.iter().collect(),
+        // (all: the controller chips - the SoC's own core runs in an emulator of its own)
+        None => chips.iter().filter(|c| !c.core).collect(),
         Some(asked) => {
             let short = match asked {
                 "leveling_mcu" | "bed_mcu" => "bed",

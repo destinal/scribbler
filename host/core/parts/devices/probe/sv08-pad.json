@@ -4,11 +4,38 @@
   "kind": "probe",
   "name": "SV08 nozzle-cleaning pad switch",
   "machine_kinds": ["probe"],
-  "about": "The SV08's pad.",
+  "about": "A switch at the back of the SV08's bed that the nozzle is pressed on ([probe_pressure]): the Z offset's reference. Where it stands: the part's \"mount\" \"at\": [x, y].",
   "pins": {
     "pin": {
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/cfg.rs pad"]
+  "sources": [
+    "host/core/src/cfg.rs pad",
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs: [probe_pressure], [z_offset_calibration] endstop_xy_position (the part's \"mount\" \"at\": [x, y] on the bed)"
+  ],
+  "rev": 1,
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "pad",
+    "params": {
+      "pressed": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line while the nozzle presses it ([probe_pressure] pin ^!PE12: low)"
+      },
+      "top": {
+        "default": 0.75,
+        "unit": "mm",
+        "about": "how high its top stands above the bed: where Sovol's reckoning takes it to close ([z_offset_calibration] internalendstopoffset, 0.75 unless given)"
+      },
+      "reach": {
+        "default": 5.0,
+        "unit": "mm",
+        "about": "how far about its place the nozzle finds it - a guess"
+      }
+    }
+  }
 }

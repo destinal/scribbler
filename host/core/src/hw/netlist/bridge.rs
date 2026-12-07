@@ -220,10 +220,14 @@ fn heater_default_watts(rule: &str) -> f64 {
 
 /// The parameters each rule below reads (a part's own, or its driver's).
 const READ: &[(&str, &[&str])] = &[("motor", &["steps_per_rev", "sense", "ohm", "henry", "volt_per_rad_s", "behind"]), ("driver", &["microsteps"]), ("endstop", &["pressed", "via_read"]),
-                                   ("filament-switch", &["present"]), ("hotend", &["watts"]), ("bed", &["watts"]),
-                                   ("gauge", &["counts_per_mm", "read_as"]), ("cutter", &["at", "below", "end", "said_by"]), ("z-limit", &["blocked"]), ("accel", &["axes_map", "feels", "resonance_hz", "resonance"]),
+                                   ("filament-switch", &["present"]), ("cut-switch", &["rest"]), ("selector", &["codes", "lit"]), ("hotend", &["watts"]), ("bed", &["watts"]),
+                                   ("gauge", &["counts_per_mm", "read_as"]), ("cutter", &["at", "below", "end", "said_by"]), ("z-limit", &["blocked"]), ("accel", &["axes_map", "feels", "resonance_hz", "resonance", "spi_bus"]),
                                    ("heater", &["role", "watts", "k_per_watt", "joule_per_k"]), ("monitor", &["reads"]), ("switch", &["closed"]),
-                                   ("probe", &["triggered", "hz", "hz_per_mm"]), ("fixture", &["hz", "hz_per_mm", "radius", "depth"])];
+                                   ("probe", &["triggered", "hz", "hz_per_mm"]), ("fixture", &["hz", "hz_per_mm", "radius", "depth"]),
+                                   ("pad", &["pressed", "top", "reach"]), ("coil", &["min_hz", "max_hz", "trigger_hz", "trigger_mm"]),
+                                   ("park", &["senses", "tool"]), ("feeder", &["tool", "ppr"]),
+                                   ("i2c", &["address", "pins"]), ("eddy", &["hz", "rise", "width", "reach"]), ("led", &["count", "order"]), ("display", &["click"]), ("buzzer", &["pwm"]),
+                                   ("fan", &["ppr", "paired"])];
 
 /// The parameters of a part that today's simulated machine does not use, each with why: (name, why). A value can
 /// be written for them and is kept; nothing of the machine changes with it.
@@ -267,7 +271,37 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let mut guesses: Vec<(u32, String)> = Vec::new();
     // ---- the chips
     let mut chips = Vec::new();
-    for c in &m.chips {
+    // the SoC's own core (the SPARKX i8's own board): an emulator of its own, not one of the chips the pins are numbered by
+    let mut core: Option<Value> = None;
+    let mut absent: Vec<String> = Vec::new();
+    for c in m.chips.iter().filter(|c| c.core) {
+        let mut e = Map::new();
+        e.insert("name".into(), json!(c.id));
+        e.insert("family".into(), json!(c.family));
+        e.insert("serial".into(), json!(c.serial));
+        if let Some(fw) = fw {
+            let found = match &c.firmware_file {
+                Some(file) => fw.join(file).is_file().then(|| fw.join(file)),
+                None => c.firmware.as_deref().and_then(|prefix| crate::cfg::newest_firmware(fw, prefix)),
+            };
+            match found {
+                Some(file) => {
+                    let name = file.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    guesses.push((5, format!("chip \"{}\" is the SoC's own RISC-V core ({name}): it runs, nothing is on its pins yet", c.id)));
+                    e.insert("firmware".into(), json!(name));
+                }
+                None => refused.push(format!("boards.{}: chip {} (the SoC's own core) has no firmware ({}) in {}", c.board, c.id,
+                                             c.firmware_file.clone().unwrap_or_else(|| format!("{}*.bin", c.firmware.as_deref().unwrap_or("?"))), fw.display())),
+            }
+        }
+        if core.replace(Value::Object(e)).is_some() {
+            refused.push(format!("boards.{}: a second core of the SoC - today's runtime has one", c.board));
+        }
+        absent.push(c.id.clone());
+    }
+    // a pin of the core: nothing on it is simulated yet
+    let on_core = |pin: &super::Pin| m.chips[pin.chip].core;
+    for c in m.chips.iter().filter(|c| !c.core) {
         let mut e = Map::new();
         e.insert("name".into(), json!(c.id));
         e.insert("family".into(), json!(c.family));
@@ -317,7 +351,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         }
     }
     d.insert("mcus".into(), Value::Array(chips));
-    d.insert("absent".into(), json!([]));
+    d.insert("absent".into(), json!(absent));
+    if let Some(core) = core {
+        d.insert("core".into(), core);
+    }
 
     // ---- the axes X, Y, Z, E and their drivers
     let mut axes = Vec::new();
@@ -336,7 +373,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             axes.push(json!({"step": null, "dir": null, "stop": null, "dir_low_is_up": false, "steps_per_mm": 200.0 * 16.0 / 40.0, "driver": -1, "stop_at": 0, "stop_high": false}));
             continue;
         };
-        let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+        let pin = |s: &str| p.signals.get(s).filter(|x| !on_core(*x)).map(|x| json!(x.text())).unwrap_or(Value::Null);
         // steps per mm: cfg.rs's full_steps_per_rotation * microsteps * gear / rotation_distance
         let mut microsteps = p.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
         let mut amps = p.driver.as_ref().map(|dr| f(par(&dr.params, "run_current"))).unwrap_or(0.0);
@@ -353,7 +390,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         }
         let steps = f(par(&p.params, "steps_per_rev")) * microsteps * 1.0 / f(&joint["mm_per_rev"]);
         // the joint's end switch (X, Y, Z; not the filament's)
-        let switch = m.parts.iter().find(|s| s.rule == "endstop" && s.raw["at"]["joint"] == *axis).filter(|_| i < 3);
+        let mut switch = m.parts.iter().find(|s| s.rule == "endstop" && s.raw["at"]["joint"] == *axis).filter(|_| i < 3);
         let (stop, stop_at, stop_high) = match switch.and_then(|s| Some((s, s.signals.get("signal")?))) {
             Some((s, pin)) => {
                 // a switch its chip copies onto a line to another chip ("via": that end of the line - the Hi's X switch
@@ -369,7 +406,14 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     guesses.push((41, format!("the X end switch is on the tool head ({}), copied to the mainboard by the tool head's chip; it reads {} when pressed",
                                               pin.text(), if par(&s.params, "pressed") == "high" { "high" } else { "low" })));
                 }
-                (json!(if at_switch { pin } else { far.unwrap_or(pin) }.text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high")
+                let read = if at_switch { pin } else { far.unwrap_or(pin) };
+                if on_core(read) {
+                    // read by the SoC's own core: not simulated yet - the axis is described as one without a switch
+                    switch = None;
+                    (Value::Null, json!(0), false)
+                } else {
+                    (json!(read.text()), json!(f(&s.raw["at"]["pos"])), par(&s.params, "pressed") == "high")
+                }
             }
             None => (Value::Null, json!(0), false),
         };
@@ -381,10 +425,16 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             guesses.push((10, format!("where the frame stops {}: [{lo}, {hi}]", p.cfg)));
         }
         let mut driver = -1i64;
-        if let (Some(dr), Some(uart)) = (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart")) {
+        if let (Some(dr), Some(uart)) = (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart").filter(|x| !on_core(*x))) {
             driver = drivers.len() as i64;
             let tx = p.signals.get("uart_tx").unwrap_or(uart);
             drivers.push(json!({"tx": tx.text(), "rx": uart.text(), "diag": pin("diag"), "version": par(&dr.params, "version")}));
+        }
+        // a driver on an SPI controller of its chip (the Snapmaker U1's X and Y TMC2240s)
+        if let (Some(dr), Some(cs)) = (p.driver.as_ref().filter(|dr| dr.interface == "spi"), p.signals.get("cs").filter(|x| !on_core(*x))) {
+            driver = drivers.len() as i64;
+            drivers.push(json!({"cs": cs.text(), "spi": par(&dr.params, "spi"), "diag": pin("diag"), "diag_low": par(&dr.params, "diag_active") != "high",
+                                "version": par(&dr.params, "version")}));
         }
         let mut a = json!({"step": pin("step"), "dir": pin("dir"), "stop": stop, "dir_low_is_up": f(par(&p.params, "sense")) < 0.0,
                            "steps_per_mm": steps, "driver": driver, "stop_at": stop_at, "stop_high": stop_high});
@@ -426,7 +476,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let changer = &mech["changer"];
     let moving: Vec<&str> = mech["kinematics"]["motors"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str()).collect();
     for p in m.parts.iter().filter(|p| p.rule == "motor" && !moving.contains(&p.id.as_str())) {
-        if let (Some(dr), Some(uart)) = (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart")) {
+        if let (Some(dr), Some(uart)) = (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart").filter(|x| !on_core(*x))) {
             let tx = p.signals.get("uart_tx").unwrap_or(uart);
             drivers.push(json!({"tx": tx.text(), "rx": uart.text(), "diag": p.signals.get("diag").map(|x| json!(x.text())).unwrap_or(Value::Null), "version": par(&dr.params, "version")}));
         }
@@ -435,6 +485,12 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     d.insert("drivers".into(), Value::Array(drivers));
     d.insert("travel".into(), Value::Array(travel));
     d.insert("sensorless".into(), json!(sensorless));
+    // Z without a switch as well: the bed goes down until its motor stalls on the frame's bottom (mechanics.joints.z.frame_at,
+    // the Snapmaker U1's)
+    if let Some(at) = mech["joints"]["z"]["frame_at"].as_f64() {
+        d.insert("z_stall_at".into(), json!(at));
+        guesses.push((10, format!("where the frame's bottom stops the bed: the nozzle {at} mm over it")));
+    }
 
     // ---- the figures of the mechanics
     let size = &mech["bodies"]["bed"]["size"];
@@ -451,6 +507,8 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let mut fans = Vec::new();
     let mut low = Map::new();
     let mut low_parts = 0;
+    // filament switches that are high with filament in them (the Ender-3 V4's, the SV08's)
+    let mut high = Map::new();
     let mut z_limits = Map::new();
     let mut chamber_fans: Vec<(Value, String)> = Vec::new();
     let mut analogue_guess = None;
@@ -459,17 +517,37 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let mut hotends = Vec::new();
     let mut heaters = Vec::new();
     let mut accels = Vec::new();
+    let mut leds = Vec::new();
+    // heaters read through a curve of the machine's own (thermistor/table: the SV08's) - "thermistor_tables"
+    let mut tables = Map::new();
+    // a further motor of Z (the SV08's four: mechanics.kinematics.z_motors)
+    let z_listed: Vec<&str> = mech["kinematics"]["z_motors"].as_array().into_iter().flatten().filter_map(|z| z["motor"].as_str()).collect();
     let mut doors = Map::new();
+    // the Snapmaker U1's: the heads' coils, the mains watch and the heads' power-loss lines, the feeders' wheels, the
+    // docks' and heads' analogue sensors - each head numbered as the changer's docks are
+    let (mut coils, mut lost, mut feeders, mut analog) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut mains: Option<String> = None;
+    let docks_back = changer["model"] == "docks-back";
+    let head_of_tool = |tool: &Value| changer["docks"].as_array().and_then(|ks| ks.iter().position(|k| &k["tool"] == tool)).map_or(-1, |n| n as i64);
+    let head_of_body = |body: &Value| mech["tools"].as_array().and_then(|ts| ts.iter().find(|t| &t["body"] == body)).map_or(-1, |t| head_of_tool(&t["id"]));
     // the Creator 5's odd analogue inputs, by what each reads
     let mut monitors: Map<String, Value> = Map::new();
     // what the tool changer names: its lock's motor and switch, each holder's two switches
     let named = |key: &str| changer["lock"][key].as_str().map(str::to_string);
-    let dock_switches: Vec<&str> = changer["docks"].as_array().into_iter().flatten().flat_map(|k| [k["docked"].as_str(), k["grabbed"].as_str()]).flatten().collect();
+    let mut dock_switches: Vec<&str> = changer["docks"].as_array().into_iter().flatten().flat_map(|k| [k["docked"].as_str(), k["grabbed"].as_str()]).flatten().collect();
+    // (the K3's nozzle changer: the head's switch, the clamp's, the calibration buttons)
+    dock_switches.extend([changer["head"].as_str(), changer["clamp"]["stop"].as_str()].into_iter().flatten());
+    dock_switches.extend(changer["buttons"].as_array().into_iter().flatten().filter_map(|b| b["part"].as_str()));
     for p in &m.parts {
+        // a part on a pin of the SoC's own core (the axes' motors and switches are the axes' above)
+        if !["motor", "endstop"].contains(&p.rule.as_str()) && p.signals.iter().any(|(s, pin)| s != "en" && on_core(pin)) {
+            out.report.push(format!("{} ({}): on a pin of the SoC's own core, which today's runtime does not simulate yet - left out", p.id, p.is));
+            continue;
+        }
         match p.rule.as_str() {
             "motor" | "endstop" => {
                 let used = if p.rule == "motor" {
-                    mech["kinematics"]["motors"].as_object().is_some_and(|ms| ms.values().any(|v| v == &json!(p.id)))
+                    mech["kinematics"]["motors"].as_object().is_some_and(|ms| ms.values().any(|v| v == &json!(p.id))) || z_listed.contains(&p.id.as_str())
                 } else {
                     ["x", "y", "z"].contains(&p.raw["at"]["joint"].as_str().unwrap_or(""))
                 };
@@ -501,6 +579,11 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                         let watts = f(par(&p.params, "watts"));
                         if watts > 0.0 && watts != heater_default_watts(key) {
                             h["watts"] = json!(watts);
+                        }
+                        // its thermistor's own curve (three points and its connector's pull-up), where its type has one
+                        if let (false, Some(t), Some(points)) = (further, sensor, sensor.and_then(|t| t.params.get("points")).and_then(Value::as_array)) {
+                            tables.insert(key.to_string(), json!({"points": points.iter().map(|pt| json!([f(&pt[0]), f(&pt[1])])).collect::<Vec<_>>(),
+                                                                  "pullup": t.connector["pullup_ohm"].as_f64().unwrap_or(4700.0)}));
                         }
                         if further {
                             hotends.push(h);
@@ -595,7 +678,14 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                                                        carriage's place (the factory calibration's figures) - not measured", m.chips[pin.chip].id, hz / 1e6,
                                                       hz_per_mm / 1e3, 20.0 / (144e6 * 500.0 / hz) * hz / hz_per_mm, off)));
                         }
-                        None => guesses.push((50, "the switch probe closes with the nozzle 2 mm over the bed".to_string())),
+                        None => {
+                            guesses.push((50, "the switch probe closes with the nozzle 2 mm over the bed".to_string()));
+                            // beside the nozzle (the SV08's: [probe] x_offset, y_offset)
+                            let at = &p.raw["mount"]["at"];
+                            if at.is_array() && (f(&at[0]) != 0.0 || f(&at[1]) != 0.0) {
+                                d.insert("probe_offset".into(), json!([f(&at[0]), f(&at[1])]));
+                            }
+                        }
                     }
                     d.insert("probe".into(), probe);
                 }
@@ -656,16 +746,148 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     if let Some(pin) = p.signals.get("signal") {
                         low.insert(low.len().to_string(), json!(pin.text()));
                     }
-                } else {
-                    out.report.push(format!("{} ({}): a switch that is high with filament in it needs nothing held - not in the description", p.id, p.is));
+                } else if let Some(pin) = p.signals.get("signal") {
+                    high.insert(high.len().to_string(), json!(pin.text()));
+                }
+            }
+            // the switch at the filament cutter (the Ender-3 V4's, simulated without filament boxes): pressed while the
+            // tool head pushes the cutter's lever in
+            "cut-switch" => {
+                if let Some(pin) = p.signals.get("signal") {
+                    let high = par(&p.params, "rest") == "high";
+                    guesses.push((41, format!("the switch at the filament cutter ({}) reads {} with the blade at rest and changes while the head pushes the lever in",
+                                              pin.text(), if high { "high" } else { "low" })));
+                    if d.insert("cut_switch".into(), json!(pin.text())).is_some() {
+                        refused.push(format!("parts.{}: a second switch at the cutter - today's runtime has one", p.id));
+                    }
+                    d.insert("cut_switch_high".into(), json!(high));
+                }
+            }
+            // the coil around a head's nozzle ([inductance_coil]): with nothing touching it swings in the middle of what the
+            // firmware allows
+            "coil" => {
+                if let Some(pin) = p.signals.get("signal") {
+                    let hz = ((f(par(&p.params, "min_hz")) + f(par(&p.params, "max_hz"))) / 2.0).round();
+                    coils.push(json!({"pin": pin.text(), "head": head_of_body(&p.raw["mount"]["body"]), "hz": hz}));
+                }
+            }
+            "mains" => {
+                if let Some(pin) = p.signals.get("signal") {
+                    if mains.replace(pin.text()).is_some() {
+                        refused.push(format!("parts.{}: a second mains watch - today's runtime has one", p.id));
+                    }
+                }
+            }
+            "mains-lost" => lost.extend(p.signals.get("signal").map(|pin| json!({"pin": pin.text()}))),
+            // a feeder's channel: its two wheels turn as the head's extruder moves the filament
+            "feeder" => {
+                let wheels: Vec<Value> = ["wheel1", "wheel2"].iter().filter_map(|w| p.signals.get(*w)).map(|pin| json!({"pin": pin.text()})).collect();
+                let mm = (31.4159 / f(par(&p.params, "ppr")).max(1.0) / 2.0 * 1000.0).round() / 1000.0;
+                feeders.push(json!({"head": head_of_tool(par(&p.params, "tool")), "wheels": wheels, "mm": mm}));
+            }
+            // an analogue sensor of where a head is (the dock's, the carriage's contacts, the latch) or of the filament in it:
+            // its level with every head in its dock, and the other one (the levels: guesses, not measured on a printer)
+            "park" => {
+                let adc = p.signals.get("signal").and_then(|pin| Some((pin.chip, crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin)?)));
+                let (sense, value, carried, what) = match par(&p.params, "senses").as_str() {
+                    Some("carriage") => (2, 4095, 2785, "on the carriage"),
+                    Some("latch") => (3, 4000, 150, "latched"),
+                    Some("filament") => (4, 500, 4095, "filament"),
+                    _ => (1, 150, 4000, "dock"),
+                };
+                match adc {
+                    Some((chip, channel)) => analog.push(json!({"mcu": chip, "channel": channel, "value": value, "head": head_of_tool(par(&p.params, "tool")),
+                                                                "carried": carried, "sense": sense, "name": format!("{} {what}", p.cfg.split_whitespace().last().unwrap_or(&p.cfg))})),
+                    None => refused.push(format!("parts.{}: its pin has no analogue input", p.id)),
+                }
+            }
+            // a port expander on two pins the chip's firmware makes an I2C bus of (the K3's PCF8574: which nozzle each hot end has)
+            "i2c" => {
+                if let (Some(scl), Some(sda), false) = (p.signals.get("scl"), p.signals.get("sda"), d.contains_key("i2c")) {
+                    let kind = p.is.rsplit('/').next().unwrap_or("");
+                    let pins = par(&p.params, "pins").as_u64().unwrap_or(0);
+                    d.insert("i2c".into(), json!([{"type": kind, "scl": scl.text(), "sda": sda.text(), "address": par(&p.params, "address"), "pins": pins}]));
+                    guesses.push((71, format!("the {}'s pins read {pins:#x}: {}", kind.to_uppercase(),
+                                              if pins == 0xaa { "four 0.4 mm nozzles" } else { "the nozzles the machine says" })));
+                }
+            }
+            // the eddy-current sensor each nozzle is passed over (the K3's [xyz_offset]): where its coil is, how it answers
+            "eddy" => {
+                if let Some(capture) = p.signals.get("capture") {
+                    let at = &p.raw["mount"]["at"];
+                    let (hz, rise) = (f(par(&p.params, "hz")), f(par(&p.params, "rise")));
+                    d.insert("eddy".into(), json!({"capture": capture.text(), "enable": p.signals.get("enable").map(|x| json!(x.text())).unwrap_or(Value::Null),
+                                                   "x": f(&at[0]), "y": f(&at[1]), "hz": par(&p.params, "hz"), "rise": par(&p.params, "rise"),
+                                                   "width": f(par(&p.params, "width")), "reach": f(par(&p.params, "reach"))}));
+                    guesses.push((74, format!("the eddy-current sensor: {} MHz, {} kHz more with a nozzle on it, falling off over {} mm sideways and {} mm of height",
+                                              hz / 1e6, rise / 1000.0, f(par(&p.params, "width")), f(par(&p.params, "reach")))));
+                }
+            }
+            // the switch the nozzle is pressed on (the SV08's, [probe_pressure]): where it stands on the bed, how high
+            "pad" => {
+                if let Some(pin) = p.signals.get("signal") {
+                    let at = &p.raw["mount"]["at"];
+                    let (x, y, top) = (f(&at[0]), f(&at[1]), f(par(&p.params, "top")));
+                    guesses.push((53, format!("the nozzle's pressure switch stands at X {x} Y {y}, its top {top} mm above the bed, and closes when the nozzle touches it")));
+                    if d.insert("pad".into(), json!({"pin": pin.text(), "low": par(&p.params, "pressed") != "high", "x": x, "y": y, "reach": f(par(&p.params, "reach")), "z": top})).is_some() {
+                        refused.push(format!("parts.{}: a second pressure switch - today's runtime has one", p.id));
+                    }
+                }
+            }
+            // a strip of lights ([neopixel NAME])
+            "led" => {
+                if let Some(pin) = p.signals.get("signal") {
+                    leds.push(json!({"name": p.cfg.split_whitespace().nth(1).unwrap_or("neopixel"), "pin": pin.text(),
+                                     "count": par(&p.params, "count").as_i64().unwrap_or(1), "order": par(&p.params, "order").as_str().unwrap_or("GRB")}));
+                }
+            }
+            // a screen the chip draws itself, with its knob (the SV08's UC1701); the buzzer beside it is the machine's buzzer
+            "display" => {
+                let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+                let beeper = m.parts.iter().find(|b| b.rule == "buzzer").and_then(|b| b.signals.get("signal")).map(|x| json!(x.text())).unwrap_or(Value::Null);
+                let lcd = json!({"type": p.is.rsplit('/').next().unwrap_or(""), "cs": pin("cs"), "a0": pin("a0"), "rst": pin("rst"), "clk": pin("clk"), "mosi": pin("mosi"),
+                                 "encoder_a": pin("encoder_a"), "encoder_b": pin("encoder_b"), "click": pin("click"), "click_low": par(&p.params, "click") != "high", "beeper": beeper});
+                if d.insert("lcd".into(), lcd).is_some() {
+                    refused.push(format!("parts.{}: a second screen - today's runtime has one", p.id));
+                }
+            }
+            "buzzer" => {
+                if let Some(pin) = p.signals.get("signal").filter(|_| !d.contains_key("buzzer")) {
+                    d.insert("buzzer".into(), json!({"pin": pin.text(), "pwm": par(&p.params, "pwm") == true}));
+                }
+            }
+            // an ADXL345 on a chip's own SPI controller (the SV08's tool head): described, not simulated yet
+            "accel" if p.is.ends_with("/adxl345-spi") => {
+                if let Some(cs) = p.signals.get("cs").filter(|_| !d.contains_key("accel_spi")) {
+                    d.insert("accel_spi".into(), json!({"type": "adxl345", "cs": cs.text(), "bus": par(&p.params, "spi_bus").as_str().unwrap_or(""),
+                                                        "axes_map": par(&p.params, "axes_map").as_str().unwrap_or("x,y,z")}));
+                }
+            }
+            // the SPARKX i8's filament selector: a disc a motor turns, its places told by three light barriers
+            "selector" => {
+                let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+                let lit = par(&p.params, "lit") == "high";
+                // the three lines' levels at a pattern (photo0 its top bit): a barrier the disc lets the light through is at the lit level
+                let levels = |code: u64| json!((0..3).map(|i| u64::from(((code >> (2 - i)) & 1 == 1) == lit)).collect::<Vec<_>>());
+                let codes: Vec<u64> = par(&p.params, "codes").as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+                let sel = json!({"motor1": pin("motor1"), "motor2": pin("motor2"), "photo0": pin("photo0"), "photo1": pin("photo1"), "photo2": pin("photo2"),
+                                 "places": codes.iter().map(|&c| levels(c)).collect::<Vec<_>>(), "dark": levels(0)});
+                if d.insert("selector".into(), sel).is_some() {
+                    refused.push(format!("parts.{}: a second filament selector - today's runtime has one", p.id));
                 }
             }
             "fan" if p.signals.contains_key("tach") => {
                 // a fan with a speed signal: the firmware checks that it turns
                 match (p.signals.get("gate"), p.signals.get("tach")) {
                     (Some(gate), Some(tach)) => {
-                        guesses.push((60, format!("speed signal {} belongs to the fan switched by {}", tach.text(), gate.text())));
-                        fans.push(json!({"drive0": gate.text(), "drive1": Value::Null, "tach": tach.text(), "drive_low": p.connector["active"] == "low"}));
+                        if par(&p.params, "paired") != "configured" {
+                            guesses.push((60, format!("speed signal {} belongs to the fan switched by {}", tach.text(), gate.text())));
+                        }
+                        let mut fan = json!({"drive0": gate.text(), "drive1": Value::Null, "tach": tach.text(), "drive_low": p.connector["active"] == "low"});
+                        if let Some(ppr) = par(&p.params, "ppr").as_f64() {
+                            fan["ppr"] = json!(ppr);
+                        }
+                        fans.push(fan);
                     }
                     // a speed signal the firmware checks, of a fan no pin of a chip switches (fan/tach-signal: the K2's)
                     (None, Some(tach)) => {
@@ -692,6 +914,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     Some(_) => json!({"type": kind, "cs": pin("cs"), "clk": pin("clk"), "mosi": pin("mosi"), "miso": pin("miso"), "map": map, "feels": feels}),
                     None => json!({"type": kind, "cs": pin("cs"), "bus": p.connector["bus"], "map": map, "feels": feels}),
                 };
+                // in a tool head the carriage takes from its dock: it feels the carriage only while that head is carried
+                if docks_back {
+                    a["head"] = json!(head_of_body(&p.raw["mount"]["body"]));
+                }
                 if let Some(hz) = par(&p.params, "resonance_hz").as_array().filter(|hz| hz.len() == 2) {
                     a["hz"] = json!(hz);
                     guesses.push((70, format!("accelerometer [{}]: the carriage it rides on resonates at {} Hz in X and {} Hz in Y (not measured on a real printer)", p.cfg, hz[0], hz[1])));
@@ -734,6 +960,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     }
                     let how = if par(&p.params, "said_by") == "driver" { " (the X driver says \"stalled\" there)" } else { "" };
                     guesses.push((41, format!("where the filament cutter's lever stands: X {} mm{how}", par(&p.params, "at"))));
+                    // the lever at the high end of X (the Ender-3 V4): the same line finds the frame at the low end, where the printer purges
+                    if par(&p.params, "below") == false && !par(&p.params, "end").is_null() {
+                        guesses.push((41, format!("where X meets the frame at its low end: {} mm (the same line; the printer purges near there)", f(par(&p.params, "end")))));
+                    }
                     if d.insert("cutter".into(), Value::Object(c)).is_some() {
                         refused.push(format!("parts.{}: a second cutter lever - today's runtime has one", p.id));
                     }
@@ -829,9 +1059,76 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         guesses.push((41, format!("how hard the nozzle wiper pushes: {} counts of the nozzle sensor", f(&wiper["counts"]))));
     }
     // ---- the tool changer: holders the carriage comes into, a lock on the carriage that a motor turns
-    if changer.is_object() {
+    if docks_back {
+        // heads in docks along the back (the Snapmaker U1's): the carriage takes a head by its sideways travel in the
+        // dock ("latch", signed: which way) and lets it go by the travel back; each head's own extruder motor and driver
+        let mut heads = Vec::new();
+        let mut offsets: Vec<[f64; 3]> = Vec::new();
+        for (n, k) in changer["docks"].as_array().into_iter().flatten().enumerate() {
+            let tool = mech["tools"].as_array().into_iter().flatten().find(|t| t["id"] == k["tool"]);
+            let off = tool.map(|t| [f(&t["nozzle"][0]), f(&t["nozzle"][1]), f(&t["nozzle"][2])]).unwrap_or_default();
+            let Some(motor) = tool.and_then(|t| t["motor"].as_str()).and_then(|id| m.part(id)) else {
+                refused.push(format!("mechanics.changer.docks[{n}]: its tool has no \"motor\" (its extruder's motor part)"));
+                continue;
+            };
+            let pin = |s: &str| motor.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+            let rx = motor.signals.get("uart").map(|x| json!(x.text()));
+            let driver = rx.and_then(|rx| d.get("drivers").and_then(Value::as_array)?.iter().position(|dr| dr["rx"] == rx)).map_or(-1, |n| n as i64);
+            heads.push(json!({"x": f(&k["at"][0]), "y": f(&k["at"][1]), "latch": f(&k["latch"]), "retract": f(&k["retract"]), "offset": off,
+                              "step": pin("step"), "dir": pin("dir"), "dir_low_is_up": f(par(&motor.params, "sense")) < 0.0, "driver": driver}));
+            offsets.push(off);
+        }
+        // the coils' answer to the nozzle touching: the first head's coil shifts by trigger_hz with the nozzle trigger_mm in
+        let first = changer["docks"][0]["tool"].clone();
+        let coil = m.parts.iter().find(|p| p.rule == "coil" && head_of_body(&p.raw["mount"]["body"]) == head_of_tool(&first));
+        let (trig, mm) = coil.map(|c| (f(par(&c.params, "trigger_hz")), f(par(&c.params, "trigger_mm")))).unwrap_or((300.0, 0.05));
+        let hz_per_mm = if mm > 0.001 { (trig / mm).round() } else { 6000.0 };
+        let hole = &changer["hole"];
+        let (hx, hy, radius, depth) = (f(&hole["at"][0]), f(&hole["at"][1]), f(&hole["radius"]), f(&hole["depth"]));
+        let plate = mech["bodies"]["bed"]["plate"].as_f64().unwrap_or(0.6);
+        let n = heads.len();
+        if n > 4 {
+            refused.push(format!("this machine has {n} tool docks; today's runtime carries 4 (it needs the sized runtime, hw-netlist-design.md section 8)"));
+        }
+        d.insert("docks".into(), json!({"heads": heads, "hz_per_mm": hz_per_mm, "plate": plate, "hole": {"x": hx, "y": hy, "radius": radius, "depth": depth}}));
+        guesses.push((30, format!("{n} tool heads in docks along the back: a head is latched onto the carriage by the configuration's sideways travel \
+                                   in its dock and let go by the travel back; the tolerances (in the dock within 0.5 mm of its depth, aligned \
+                                   within 1 mm) and the sensors' levels are guesses")));
+        guesses.push((30, format!("the nozzles' coils sense the nozzle touching: {hz_per_mm} Hz for a millimetre pressed in (the configuration's {trig} Hz \
+                                   at {mm} mm), the same sideways; not measured on a printer")));
+        guesses.push((30, format!("the bed's calibration hole at X {hx} Y {hy} (the firmware's own figures): radius {radius} mm for the nozzle's middle, {depth} mm \
+                                   deep, the build plate {plate} mm thick - guesses; the nozzles of heads 1 to 3 sit {:?} mm off the first's", offsets.get(1..).unwrap_or(&[]))));
+    } else if changer["model"] == "nozzle-rack" {
+        // hot ends in a rack along the back, one tool head that takes one out and puts it back (the K3's): each place's
+        // switch, the head's, its clamp's (worked by the extruder's motor), the calibration buttons; "on": the level of a
+        // switch's line while what it says is so
+        let sw = |id: &Value| id.as_str().and_then(|id| m.part(id));
+        let line = |p: Option<&Part>, s: &str| p.and_then(|p| p.signals.get(s)).map(|x| json!(x.text())).unwrap_or(Value::Null);
+        let on = |p: Option<&Part>| p.is_some_and(|p| par(&p.params, "closed") == "high");
+        let docks = changer["docks"].as_array().cloned().unwrap_or_default();
+        let places: Vec<Value> = docks.iter().map(|k| json!({"pin": line(sw(&k["docked"]), "signal"), "x": f(&k["at"][0])})).collect();
+        let (head, clamp) = (sw(&changer["head"]), sw(&changer["clamp"]["stop"]));
+        let motor = sw(&changer["clamp"]["motor"]);
+        let travel = f(&changer["clamp"]["travel"]);
+        let mut c = json!({"places": places, "place_y": f(&docks.first().unwrap_or(&Value::Null)["at"][1]), "place_on": on(docks.first().and_then(|k| sw(&k["docked"]))),
+                           "head": line(head, "signal"), "head_on": on(head), "clamp": line(clamp, "signal"), "clamp_on": on(clamp),
+                           "clamp_motor": line(motor, "en"), "clamp_motor_on": motor.and_then(|p| p.driver.as_ref()).is_some_and(|dr| par(&dr.params, "enable") == "high"),
+                           "clamp_travel": travel, "in_head": -1, "front": f(&changer["front"]), "slot": [f(&changer["slot"][0]), f(&changer["slot"][1])]});
+        let buttons: Vec<Value> = changer["buttons"].as_array().into_iter().flatten().map(|b| {
+            let p = sw(&b["part"]);
+            json!({"pin": line(p, "signal"), "on": on(p), "x": f(&b["at"][0]), "y": f(&b["at"][1]), "axis": b["axis"], "toward": b["toward"]})
+        }).collect();
+        if !buttons.is_empty() {
+            c["buttons"] = Value::Array(buttons);
+        }
+        let x0 = f(&docks.first().unwrap_or(&Value::Null)["at"][0]);
+        let every = docks.get(1).map_or(58.0, |k| f(&k["at"][0]) - x0);
+        guesses.push((72, format!("the nozzle changer: places at X {x0} mm and every {every} mm, Y {}; the clamp opens after {travel} mm of the extruder running back; \
+                                   all hot ends in the rack at power-on", c["place_y"].as_f64().unwrap_or(0.0))));
+        d.insert("changer".into(), c);
+    } else if changer.is_object() {
         if changer["model"] != "carriage-lock" {
-            refused.push(format!("mechanics.changer.model: {} - this version's bridge knows \"carriage-lock\" (holders at the side, a lock on the carriage that a motor turns: the Creator 5's)", changer["model"]));
+            refused.push(format!("mechanics.changer.model: {} - this version's bridge knows \"carriage-lock\" (holders at the side, a lock on the carriage that a motor turns: the Creator 5's) \"docks-back\" (docks along the back the carriage takes a head from by its sideways travel: the Snapmaker U1's) and \"nozzle-rack\" (hot ends in a rack, one head that takes one: the K3's)", changer["model"]));
         }
         let mut heads = Vec::new();
         for k in changer["docks"].as_array().into_iter().flatten() {
@@ -867,11 +1164,45 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     if !doors.is_empty() {
         d.insert("doors".into(), Value::Object(doors));
     }
+    if !coils.is_empty() {
+        d.insert("coils".into(), Value::Array(coils));
+    }
+    // ---- where the filament cutter stops the head going right (mechanics.cutter_stop: the K3's), between two Ys
+    let stop = &mech["cutter_stop"];
+    if stop.is_object() {
+        let (x, y0, y1) = (f(&stop["x"]), f(&stop["y"][0]), f(&stop["y"][1]));
+        d.insert("x_stop".into(), json!({"x": x, "y0": y0, "y1": y1}));
+        guesses.push((73, format!("where the filament cutter stops the head: X {x} mm at Y {} mm", (y0 + y1) / 2.0)));
+    }
+    match mains {
+        Some(pin) => {
+            d.insert("mains".into(), json!({"pin": pin, "hz": 100, "high": 0.7, "lost": lost}));
+            guesses.push((31, "the mains signal the firmware's power-loss watch looks at: 100 pulses a second (50 Hz mains, both half-waves), high for \
+                               0.7 of the time (read as 230 V); the tool heads' lines low while there is power - not measured on a printer".to_string()));
+        }
+        None if !lost.is_empty() => refused.push("a power-loss line without the mains watch it belongs to (power/u1-mains-watch)".to_string()),
+        None => {}
+    }
+    if !feeders.is_empty() {
+        guesses.push((32, format!("{} filament feeder channels: their wheels turn as the tool head's extruder moves the filament (it is always in \
+                                   the head); the feeders' motors, their speed signals and the ports' sensors are not simulated", feeders.len())));
+        d.insert("feeders".into(), Value::Array(feeders));
+    }
+    if !analog.is_empty() {
+        d.insert("analog".into(), Value::Array(analog));
+    }
     if !accels.is_empty() {
         d.insert("accels".into(), Value::Array(accels));
     }
     // a line between two chips: the trace Creality's prtouch tests and times its probing by
-    match &m.wires[..] {
+    let wires: Vec<&super::Wire> = m.wires.iter().filter(|w| {
+        let simulated = !on_core(&w.a) && !on_core(&w.b);
+        if !simulated {
+            out.report.push(format!("the line {} - {}: one end is a pin of the SoC's own core, which today's runtime does not simulate yet - left out", w.ends[0], w.ends[1]));
+        }
+        simulated
+    }).collect();
+    match &wires[..] {
         [] => {}
         [w] => {
             d.insert("wire".into(), json!({"0": w.a.text(), "1": w.b.text()}));
@@ -883,9 +1214,40 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     }
     d.insert("thermistors".into(), Value::Array(thermistors));
     d.insert("gauges".into(), Value::Array(gauges));
-    d.insert("leds".into(), json!([]));
+    d.insert("leds".into(), Value::Array(leds));
+    if !tables.is_empty() {
+        d.insert("thermistor_tables".into(), Value::Object(tables));
+    }
+    // ---- four Z motors, each lifting a corner of the gantry (the SV08: mechanics.kinematics.z_motors, the first the axes' Z)
+    let zs = mech["kinematics"]["z_motors"].as_array().cloned().unwrap_or_default();
+    if !zs.is_empty() {
+        let mut motors = Vec::new();
+        for (i, z) in zs.iter().enumerate() {
+            let Some(p) = z["motor"].as_str().and_then(|id| m.part(id)) else {
+                refused.push(format!("mechanics.kinematics.z_motors[{i}].motor: {} is not a motor part of the machine", z["motor"]));
+                continue;
+            };
+            let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
+            let microsteps = p.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
+            let steps = f(par(&p.params, "steps_per_rev")) * microsteps * 1.0 / f(&mech["joints"]["z"]["mm_per_rev"]);
+            let rx = p.signals.get("uart").map(|x| json!(x.text()));
+            let driver = rx.and_then(|rx| d.get("drivers").and_then(Value::as_array)?.iter().position(|dr| dr["rx"] == rx)).map(|n| n as i64).unwrap_or(-1);
+            motors.push(json!({"step": pin("step"), "dir": pin("dir"), "dir_low_is_up": f(par(&p.params, "sense")) < 0.0, "steps_per_mm": steps,
+                               "driver": driver, "x": f(&z["at"][0]), "y": f(&z["at"][1])}));
+        }
+        if motors.len() != 4 || zs[0]["motor"] != mech["kinematics"]["motors"]["z"] {
+            refused.push("mechanics.kinematics.z_motors: today's runtime lifts a gantry by four Z motors, the first of them the Z axis's motor".to_string());
+        }
+        d.insert("z_motors".into(), Value::Array(motors));
+        let points: Vec<Value> = mech["kinematics"]["gantry_points"].as_array().into_iter().flatten().map(|pt| json!([f(&pt[0]), f(&pt[1])])).collect();
+        d.insert("gantry_points".into(), Value::Array(points));
+        guesses.push((52, "four Z motors lift the gantry's corners; how far apart they start is the simulator's to say".to_string()));
+    }
     d.insert("held_low".into(), Value::Object(low));
     d.insert("fans".into(), Value::Array(fans));
+    if !high.is_empty() {
+        d.insert("held_high".into(), Value::Object(high));
+    }
 
     // ---- the runtime's fixed tables
     for (key, most, what) in LIMITS {

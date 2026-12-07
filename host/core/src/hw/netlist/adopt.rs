@@ -7,9 +7,12 @@ use super::{bridge, Defs, BEFORE, FORMAT, KEPT, KEPT_LOCK, LOCK};
 use crate::hw::library;
 use serde_json::{json, Map, Value};
 
-/// The template of a model ("fits": [{"model": "ender3-v3-ke"}]): (its id, the file).
+/// The template of a model ("fits": [{"model": "ender3-v3-ke"}]): (its id, the file). A variant of a model
+/// ("variant_of": the Creator 5 made from an OCFS package) is its base model's hardware: its base's template
+/// ("fits" lists real hardware only).
 pub fn template_for(model: &str) -> Option<(String, &'static Value)> {
-    library::list("printers").into_iter().find(|(_, t)| t["fits"].as_array().into_iter().flatten().any(|f| f["model"] == model))
+    let fits = |id: &str| library::list("printers").into_iter().find(|(_, t)| t["fits"].as_array().into_iter().flatten().any(|f| f["model"] == id));
+    fits(model).or_else(|| crate::machine::model(model).and_then(|m| m["variant_of"].as_str().map(str::to_string)).and_then(|base| fits(&base)))
 }
 
 /// A machine made from a template: a copy of its parts, boards and mechanics, the printer's own
@@ -245,7 +248,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     // how each chip runs: into the file
     let proven = crate::simchips::proven(&m.model());
     let mut text = c.text.clone();
-    for chip in &c.read.chips {
+    for chip in c.read.chips.iter().filter(|c| !c.core) {
         let entry = c.made["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str()).cloned().unwrap_or(Value::Null);
         let can = crate::simchips::can_simulate(&entry);
         let kind = match by {

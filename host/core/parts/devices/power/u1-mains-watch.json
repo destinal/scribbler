@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "power/u1-mains-watch",
+  "rev": 1,
   "kind": "power",
   "name": "Snapmaker U1 mains watch",
   "machine_kinds": ["mains-watch"],
@@ -10,5 +11,11 @@
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/cfg.rs [power_loss_check]"]
+  "sources": ["host/core/src/cfg.rs [power_loss_check]"],
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "mains",
+    "params": {}
+  }
 }

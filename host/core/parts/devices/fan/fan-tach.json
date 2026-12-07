@@ -21,11 +21,26 @@
     "ppr": 2,
     "rpm": 4800
   },
-  "sources": ["qemu/hw/arm/printer_boards.c FAN_RPM", "host/core/src/cfg.rs [fan_feedback]"],
+  "sources": [
+    "qemu/hw/arm/printer_boards.c FAN_RPM",
+    "host/core/src/cfg.rs [fan_feedback]",
+    "host/core/src/cfg.rs: [heater_fan] tachometer_pin, tachometer_ppr (the SV08, the U1)"
+  ],
   "netlist": {
     "plugs": "fan-tach",
     "signals": ["gate", "tach"],
     "rule": "fan",
-    "params": {}
+    "params": {
+      "ppr": {
+        "default": null,
+        "unit": "pulses a turn",
+        "about": "speed-signal pulses a turn, where the configuration says ([heater_fan] tachometer_ppr: the SV08's 1, the U1's 2); none: the runtime's own figure"
+      },
+      "paired": {
+        "default": "guessed",
+        "values": ["guessed", "configured"],
+        "about": "how the speed signal is known to be this fan's: guessed (Creality's [fan_feedback] lists the signals apart from the fans: cfg.rs pairs them, and says so) or configured (the fan's own section names it: tachometer_pin)"
+      }
+    }
   }
 }

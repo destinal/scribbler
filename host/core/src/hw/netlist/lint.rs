@@ -576,7 +576,8 @@ impl Check<'_> {
         if r.pin == "None" && section == "creality_extra_endstop" {
             return;
         }
-        if !library::chip_has_pin(&family, &r.pin) {
+        // (a SoC's own core - the SPARKX i8's own board: the library does not list its pins, any is taken)
+        if !self.m.chips[chip].core && !library::chip_has_pin(&family, &r.pin) {
             self.find(Class::NoStart, tail, says, Some(val), format!("a {family} has no pin {}: Klipper will stop with an error at its start", r.pin), None);
             return;
         }
@@ -668,6 +669,16 @@ impl Check<'_> {
         }
         if let Some((i, s)) = here.first() {
             if spec["any"] == true {
+                self.out.ok += 1;
+                return;
+            }
+            // (an end the section's own part gives otherwise: the K3's X and Y are homed by their motors' own stall
+            // bits - [stepper_x] endstop_pin PJ7, which the chip reads where a pin would be - and its [extruder]'s
+            // end is the nozzle changer's clamp switch, which the extruder's motor works)
+            if key == "endstop_pin" && here.iter().any(|(i, s)| {
+                let p = &self.m.parts[*i];
+                p.cfg == owner && ((p.rule == "motor" && s == "stall") || (p.rule == "switch" && s == "signal"))
+            }) {
                 self.out.ok += 1;
                 return;
             }
@@ -861,7 +872,7 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         let Some(def) = b["is"].as_str().and_then(|is| defs.get("boards", is)) else { continue };
         for (pin, what) in def["unmodelled"].as_object().into_iter().flatten() {
             if let Some((chip, pin)) = pin.split_once('.') {
-                if let Some(i) = m.chips.iter().position(|c| &c.board == id && c.id == chip) {
+                if let Some(i) = m.chips.iter().position(|c| &c.board == id && (c.id == chip || c.def == chip)) {
                     c.unmodelled.insert((i, pin.to_string()), what.as_str().unwrap_or("").to_string());
                 }
             }

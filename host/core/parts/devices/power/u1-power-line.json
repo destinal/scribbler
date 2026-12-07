@@ -1,0 +1,23 @@
+{
+  "schema": "device",
+  "id": "power/u1-power-line",
+  "rev": 1,
+  "kind": "power",
+  "name": "Snapmaker U1 tool head power-loss line",
+  "machine_kinds": ["mains-watch"],
+  "about": "A line from the power supply to a tool head's chip, which the head's firmware watches for the mains going away ([power_loss_check e0] pin).",
+  "pins": {
+    "pin": {
+      "dir": "in"
+    }
+  },
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "mains-lost",
+    "params": {}
+  },
+  "sources": [
+    "Snapmaker's printer.cfg of the U1 as the golden printer u1-stock has it (cfg-now): [power_loss_check e0] ... [power_loss_check e3] pin: eN:PB8"
+  ]
+}

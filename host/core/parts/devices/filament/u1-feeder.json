@@ -1,9 +1,26 @@
 {
   "schema": "device",
   "id": "filament/u1-feeder",
+  "rev": 1,
   "kind": "filament",
   "name": "Snapmaker U1 feeder wheels",
   "machine_kinds": ["feeder-wheels"],
   "about": "Two tach wheels a channel turning as filament moves.",
-  "sources": ["host/core/src/cfg.rs [filament_feed]"]
+  "sources": ["host/core/src/cfg.rs [filament_feed]"],
+  "netlist": {
+    "plugs": "feeder",
+    "signals": ["wheel1", "wheel2"],
+    "rule": "feeder",
+    "params": {
+      "tool": {
+        "default": 0,
+        "about": "the tool its channel feeds ([filament_feed left] filament_ch_1: 1)"
+      },
+      "ppr": {
+        "default": 6,
+        "unit": "pulses a turn",
+        "about": "the wheels' pulses a turn (wheel_tach_ppr); the wheel is 31.4159 mm round (the firmware's FEED_WHEEL_CIRCUMFERENCE)"
+      }
+    }
+  }
 }

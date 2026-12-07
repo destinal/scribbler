@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "io/pcf8574",
+  "rev": 1,
   "kind": "io",
   "name": "NXP PCF8574 I2C port expander",
   "machine_kinds": ["io-expander"],
@@ -17,5 +18,20 @@
     "address": 32,
     "pins": "the eight levels"
   },
-  "sources": ["PCF8574 datasheet", "host/core/src/cfg.rs [pcf8574]", "qemu/hw/arm/printer_boards.c PCF8574"]
+  "sources": ["PCF8574 datasheet", "host/core/src/cfg.rs [pcf8574]", "qemu/hw/arm/printer_boards.c PCF8574"],
+  "netlist": {
+    "plugs": "i2c-soft",
+    "signals": ["scl", "sda"],
+    "rule": "i2c",
+    "params": {
+      "address": {
+        "default": 32,
+        "about": "its I2C address ([pcf8574] i2c_addr)"
+      },
+      "pins": {
+        "default": 170,
+        "about": "the eight levels its pins read (170 = 0xaa: the K3's four hot ends with 0.4 mm nozzles, two bits each) - what is fitted, not the chip"
+      }
+    }
+  }
 }

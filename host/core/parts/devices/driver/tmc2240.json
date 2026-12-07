@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "driver/tmc2240",
+  "rev": 1,
   "kind": "driver",
   "name": "Trinamic TMC2240 (SPI)",
   "machine_kinds": ["stepper-driver"],
@@ -22,5 +23,29 @@
     "TMC2240 datasheet (IOIN version 0x40)",
     "qemu/hw/arm/printer_boards.c TMC2240 model",
     "host/core/src/cfg.rs [tmc2240 NAME]"
-  ]
+  ],
+  "netlist": {
+    "rule": "driver",
+    "interface": "spi",
+    "params": {
+      "microsteps": {
+        "default": 16,
+        "set_by": "firmware",
+        "klipper": {
+          "section": "motor",
+          "key": "microsteps"
+        },
+        "about": "Klipper writes it into the driver at run time; taken from the firmware's configuration at each start (as a TMC2209's)"
+      },
+      "spi": {
+        "default": null,
+        "about": "the number of the chip's SPI controller the driver is on ([tmc2240 stepper_x] spi_bus: spi2 -> 2)"
+      },
+      "diag_active": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of DIAG0 while the driver reports a stall (diag0_pin: ^!PC10: low)"
+      }
+    }
+  }
 }

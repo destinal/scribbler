@@ -10,5 +10,28 @@
       "dir": "out"
     }
   },
-  "sources": ["WS2812B datasheet", "qemu/hw/arm/printer_boards.c LED_MAX"]
+  "sources": [
+    "WS2812B datasheet",
+    "qemu/hw/arm/printer_boards.c LED_MAX",
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs: [neopixel NAME] (\"leds\": its name is the section's)"
+  ],
+  "rev": 1,
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "led",
+    "params": {
+      "count": {
+        "default": 1,
+        "unit": "lights",
+        "about": "how many lights on the strip ([neopixel] chain_count)"
+      },
+      "order": {
+        "default": "GRB",
+        "values": ["GRB", "RGB", "GRBW", "RGBW"],
+        "about": "the order of a light's colours on the line ([neopixel] color_order)"
+      }
+    }
+  }
 }

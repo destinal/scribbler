@@ -4,11 +4,28 @@
   "kind": "probe",
   "name": "Inductive probe (PL-08N style)",
   "machine_kinds": ["attached-probe"],
-  "about": "Attachable switch probe.",
+  "about": "A switch probe beside the nozzle that closes over the bed (an inductive sensor: the SV08's). Where it sits against the nozzle: the part's \"mount\" \"at\": [x, y].",
   "pins": {
     "signal": {
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/attachments.json probes"]
+  "sources": [
+    "host/core/src/attachments.json probes",
+    "hw-netlist-design.md (format 3)",
+    "host/core/src/cfg.rs: [probe] pin (the SV08's, beside the nozzle: [probe] x_offset, y_offset - the part's \"mount\": {\"body\": \"head\", \"at\": [x, y]})"
+  ],
+  "rev": 1,
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "probe",
+    "params": {
+      "triggered": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line with something under it ([probe] pin with \"!\": low)"
+      }
+    }
+  }
 }

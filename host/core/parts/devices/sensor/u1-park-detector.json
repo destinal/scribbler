@@ -1,6 +1,7 @@
 {
   "schema": "device",
   "id": "sensor/u1-park-detector",
+  "rev": 1,
   "kind": "sensor",
   "name": "Snapmaker U1 head park sensors",
   "machine_kinds": ["park-sensor"],
@@ -10,5 +11,21 @@
       "dir": "analog"
     }
   },
-  "sources": ["host/core/src/cfg.rs [park_detector]"]
+  "sources": ["host/core/src/cfg.rs [park_detector]"],
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "park",
+    "params": {
+      "senses": {
+        "default": "dock",
+        "values": ["dock", "carriage", "latch", "filament"],
+        "about": "what it tells: the head in its dock ([park_detector] pin), the head on the carriage (active_pin), the head latched (grab_valid_pin), filament in the head ([filament_motion_sensor] switch_pin)"
+      },
+      "tool": {
+        "default": 0,
+        "about": "the tool (mechanics.tools[].id) whose head it watches"
+      }
+    }
+  }
 }

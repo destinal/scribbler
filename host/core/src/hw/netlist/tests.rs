@@ -481,8 +481,8 @@ fn a_new_printer_of_a_templated_model_is_made_on_the_file_with_its_chips_simulat
     assert!(said.contains("follows its printer.cfg (Legacy)") && said.contains("height"), "{said}");
     assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
 
-    // a model without a template: nothing is done to it
-    let mut m = printer("new-sv08", "sovol-sv08", json!({}));
+    // a model without a template (the K2 Plus, not supported yet): nothing is done to it
+    let mut m = printer("new-k2plus", "k2-plus", json!({}));
     adopt::at_create(&mut m, None, &|l| panic!("nothing to say: {l}")).unwrap();
     assert!(!adopted(&m.dir) && !m.dir.join(crate::hw::FILE).exists());
     assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
@@ -1403,6 +1403,19 @@ fn a_printer_without_a_configuration_is_made_on_its_template() {
     assert_eq!(file(&m), before);
     assert!(said.borrow().last().unwrap().starts_with("run=: this printer's chips start erased and emulated"));
     // a model without a template is refused in words
-    let mut none = printer("from-template-none", "sovol-sv08", json!({}));
-    assert!(adopt::from_template(&mut none, &|_| {}).unwrap_err().to_string().starts_with("there is no hardware template for the model \"sovol-sv08\""));
+    let mut none = printer("from-template-none", "k2-plus", json!({}));
+    assert!(adopt::from_template(&mut none, &|_| {}).unwrap_err().to_string().starts_with("there is no hardware template for the model \"k2-plus\""));
+}
+
+/// A variant of a model ("variant_of": the Creator 5 and Creator 5 Pro made from an OpenCreator from Scratch package)
+/// is made on its base model's template; "fits" names real hardware only, so the variants are in no template's.
+#[test]
+fn a_variant_of_a_model_is_made_on_its_base_model_s_template() {
+    for (variant, base) in [("flashforge-creator5-ocfs", "flashforge/creator5"), ("flashforge-creator5-pro-ocfs", "flashforge/creator5-pro")] {
+        assert_eq!(crate::machine::model(variant).and_then(|m| m["variant_of"].as_str().map(str::to_string)).is_some(), true, "{variant}");
+        assert_eq!(adopt::template_for(variant).map(|(id, _)| id).as_deref(), Some(base));
+        assert!(library::list("printers").iter().all(|(_, t)| t["fits"].as_array().into_iter().flatten().all(|f| f["model"] != variant)), "{variant} is in a template's fits");
+    }
+    // a model with neither: none
+    assert!(adopt::template_for("k2-plus").is_none());
 }
