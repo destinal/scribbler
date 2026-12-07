@@ -1131,6 +1131,9 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
 
     // the programs flashed into the chips through their loaders: a history of each (flashhist.rs)
     let mut flashes = crate::flashhist::Watch::new(&m.dir, chips.iter().filter_map(|c| chip_flash(&board, &m.dir, c).map(|f| (c.name.clone(), fw.join(&c.firmware), f.hw))).collect());
+    // the chips that run their program (not the simulated): watched for a crash (crash.rs), by their monitors
+    let mut simulated_chips: Vec<String> = Vec::new();
+    let mut chip_monitors: std::collections::HashMap<String, Endpoint> = std::collections::HashMap::new();
     for c in chips {
         let kernel = match &c.stand_in_as {
             // the boot loader says the file's name: the stand-in under a name of the chip's own
@@ -1149,6 +1152,10 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         if let Some(kind) = desc["mcus"].as_array().into_iter().flatten().find(|d| d["name"] == c.name.as_str() && d["attached"].is_string()).and_then(|d| d["kind"].as_str()) {
             settings[format!("chip.{}", c.name)] = serde_json::json!(if kind == crate::simchips::SIMULATED { crate::simchips::SIMULATED } else { crate::simchips::EMULATED });
         }
+        if crate::simchips::simulated(&settings, &c.name) {
+            simulated_chips.push(c.name.clone());
+        }
+        chip_monitors.insert(format!("{}-qmp", c.name), ends.get(&format!("{}-qmp", c.name)));
         cmd.args(chip_args_with(&board, &settings, c, &kernel, ends, flash.as_ref()))
             .args(crate::attach::chip_args(m, &c.name, ends))
             .envs(slow.iter().map(|(k, v)| (*k, v.as_str())))
@@ -1403,6 +1410,18 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
             follow_network(ends.get(NET_QMP), run.to_path_buf(), (first.to_string(), second.to_string()), net_forwards(&b, &start));
         }
     }
+    // a chip that crashes: found, explained and written down (run/chip-crash.json, crash-reports/), nothing done to it
+    let mut crashes = {
+        let hw = crate::hw::load(&m.dir).ok().flatten().unwrap_or(serde_json::Value::Null);
+        let printer = serde_json::json!({"id": m.id, "name": m.name(), "model": m.model()["name"].as_str().or(m.meta["model"].as_str()), "firmware": m.meta["firmware_version"]});
+        let watched = crate::crash::chips_to_watch(desc, &hw, &|n| chip_monitors.get(n).cloned(), &|n| simulated_chips.iter().any(|s| s == n), &m.dir, printer);
+        let id = m.id.clone();
+        crate::crash::Watch::new(&m.dir, run, m.meta["started"].as_f64(), watched, Box::new(move || {
+            let m = Machine::open(&id).ok()?;
+            let k = crate::tools::moonraker(&m)?.objects(&["webhooks"]).ok()?;
+            Some((k["webhooks"]["state"].as_str()?.to_string(), k["webhooks"]["state_message"].as_str().unwrap_or("").to_string()))
+        }))
+    };
     // a board that updates itself into its other slot (the U1, snapmaker::switch_slot): its restart is watched for
     let mut restarts = crate::snapmaker::RestartWatch::new(m, run);
     let mut stopping: Option<Instant> = None;
@@ -1438,6 +1457,7 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
             }
         }
         flashes.tick();
+        crashes.tick();
         std::thread::sleep(Duration::from_millis(200));
     }
 }

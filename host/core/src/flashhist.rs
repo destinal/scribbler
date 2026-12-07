@@ -99,7 +99,7 @@ fn now() -> f64 {
 }
 
 /// A moment in UTC: ("2026-12-05 07:41:12 UTC", "2026-12-05T07-41-12"), the second fit for a file name everywhere.
-fn date(t: f64) -> (String, String) {
+pub(crate) fn date(t: f64) -> (String, String) {
     let secs = t.max(0.0) as i64;
     let (days, rest) = (secs.div_euclid(86400), secs.rem_euclid(86400));
     // the civil date of a day count (H. Hinnant's algorithm)
@@ -147,7 +147,7 @@ fn dictionary(b: &[u8]) -> Option<Value> {
 }
 
 /// An entry's file in the printer's folder, and whether its contents are still the entry's.
-fn entry_file(printer: &Path, chip: &str, e: &Value) -> Option<PathBuf> {
+pub(crate) fn entry_file(printer: &Path, chip: &str, e: &Value) -> Option<PathBuf> {
     let f = match (e["file"].as_str(), e["ref"].as_str()) {
         (Some(f), _) if !f.contains(['/', '\\']) => dir(printer, chip).join(f),
         (_, Some(r)) if !r.split(['/', '\\']).any(|p| p == "..") => printer.join(r),
@@ -160,10 +160,16 @@ fn entry_file(printer: &Path, chip: &str, e: &Value) -> Option<PathBuf> {
 /// A program file's bytes as the chip's flash holds them: an Intel HEX file (the Creator 5's
 /// packages: eBoard.hex ...) as the binary image from its lowest address, gaps 0xFF - so that
 /// the package's program and the same program flashed (kept as a binary) have one SHA-256.
-fn image(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn image(path: &Path) -> Option<Vec<u8>> {
+    image_at(path).map(|(_, d)| d)
+}
+
+/// The same, with the address the file says its first byte is at (an Intel HEX file's lowest
+/// address; None for a binary, which says nothing of where it goes).
+pub(crate) fn image_at(path: &Path) -> Option<(Option<u32>, Vec<u8>)> {
     let raw = std::fs::read(path).ok()?;
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("hex")) {
-        return Some(raw);
+        return Some((None, raw));
     }
     let hex = |b: &[u8]| std::str::from_utf8(b).ok().and_then(|t| u8::from_str_radix(t, 16).ok());
     let (mut base, mut parts): (u32, Vec<(u32, Vec<u8>)>) = (0, Vec::new());
@@ -189,7 +195,7 @@ fn image(path: &Path) -> Option<Vec<u8>> {
     for (at, d) in parts {
         out[(at - low) as usize..(at - low) as usize + d.len()].copy_from_slice(&d);
     }
-    Some(out)
+    Some((Some(low), out))
 }
 
 /// The facts of a program, as an entry, without its stamp and place.
@@ -243,6 +249,15 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
         return Ok(None); // an erased chip: no program to keep
     }
     let sha = sha256(data);
+    // the first part of a program the history knows, the rest erased: a flash cut off half-way whose `.partial`
+    // mark was lost (an emulator build from before the GD32H737's fix dropped it at the chip's reset): no entry
+    if !is_package && !entries(&index).iter().any(|e| e["sha256"] == sha.as_str()) {
+        let others = entries(&index).iter().rev().filter_map(|e| entry_file(printer, chip, e).and_then(|f| image(&f)).map(|d| (label(e), d)));
+        if let Some((of, _)) = others.chain(pkg.iter().map(|(_, d)| ("the firmware package's own program".to_string(), d.clone()))).find(|(_, whole)| strict_prefix(data, whole)) {
+            println!("chip \"{chip}\": its program is the first {} bytes of {of}, the rest erased: a flash cut off, not kept as a new program in its history", written_len(data));
+            return Ok(None);
+        }
+    }
     if entries(&index).last().is_some_and(|e| e["sha256"] == sha.as_str()) {
         if index != read(printer, chip) {
             save(printer, chip, &index)?;
@@ -277,6 +292,18 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
     index["entries"].as_array_mut().unwrap().push(e.clone());
     save(printer, chip, &index)?;
     Ok(Some(e))
+}
+
+/// How much of a program's image is written: up to its last byte that is not 0xFF (erased flash).
+pub fn written_len(data: &[u8]) -> usize {
+    data.iter().rposition(|&b| b != 0xff).map_or(0, |i| i + 1)
+}
+
+/// `part` is the beginning of `whole` and less than it, the rest of `part` erased: what a flash
+/// cut off half-way leaves.
+pub fn strict_prefix(part: &[u8], whole: &[u8]) -> bool {
+    let n = written_len(part);
+    n < written_len(whole) && whole.len() >= n && part[..n] == whole[..n]
 }
 
 /// The chips with a history or a flashed program in the printer's folder.
@@ -950,6 +977,34 @@ mod tests {
         assert_eq!(count(&d2, "mcu"), 3);
         let _ = std::fs::remove_dir_all(&d);
         let _ = std::fs::remove_dir_all(&d2);
+    }
+
+    #[test]
+    fn a_program_cut_off_is_no_new_entry() {
+        let d = printer("prefix");
+        let pkg = d.join("fw/mcu.bin");
+        std::fs::write(&pkg, prog(b"mcu0_005_000")).unwrap();
+        let mut whole: Vec<u8> = (0..4096u32).map(|i| (i * 7 % 251) as u8).collect();
+        whole[100] = 0x55;
+        flash(&d, &whole);
+        assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_some());
+        // its first 1 KiB, the rest erased (as a flasher killed half-way leaves it), without the .partial mark
+        let mut cut = whole[..1024].to_vec();
+        cut.extend(std::iter::repeat_n(0xffu8, 3072));
+        flash(&d, &cut);
+        assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_none(), "a strict prefix of a known program is not an entry");
+        assert_eq!(entries(&read(&d, "mcu")).len(), 2);
+        // ... nor of the package's own
+        flash(&d, &prog(b"mcu0_005_000")[..0x210]);
+        assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_none());
+        // a program that differs is one, also a shorter one
+        let mut other = whole[..1024].to_vec();
+        other[10] ^= 1;
+        flash(&d, &other);
+        assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_some());
+        assert!(strict_prefix(&[1, 2, 0xff], &[1, 2, 3]) && !strict_prefix(&[1, 2, 3], &[1, 2, 3]) && !strict_prefix(&[1, 3], &[1, 2, 3]));
+        assert_eq!(written_len(&[1, 0xff, 2, 0xff, 0xff]), 3);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

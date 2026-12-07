@@ -15,6 +15,7 @@ mod attach;
 mod hw;
 mod chipflash;
 mod chipsview;
+mod crash;
 mod vib;
 
 fn out(v: Value) -> *mut c_char {

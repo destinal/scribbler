@@ -1,0 +1,54 @@
+scribbler chip crash report
+written 2026-12-07 14:02:32 UTC by scribbler 0.1.22 (linux x86_64), emulator build qemu 11.1.3
+
+Printer      Creator 5 Pro (c5pro), model Creator 5 Pro, firmware 1.3.0
+Run          started 13:52:10 UTC; the crash came 10 min 21 s into it
+Chip         mcu - Klipper's "mcu"; the mainboard's GigaDevice GD32H737; emulated
+State        CRASHED AND STOPPED (lockup) at 14:02:31 UTC. The chip stays stopped, as a real one would,
+             until it is reset or its power is cycled. Nothing was done to it by scribbler.
+
+Diagnosis    PARTLY WRITTEN PROGRAM - flash it again
+             The mainboard's chip (GD32H737) locked up at 14:02:31 UTC and stays stopped, as a real one
+             would. Its fault handler's code is missing: the handler is 18 992 bytes into the flash, but
+             the flash is erased from 16 384 bytes on - the last flash did not finish. Klipper reports
+             this as "Lost communication with MCU 'mcu'". Flash the chip again.
+
+Lockup
+  why        a fault inside the HardFault or NMI handler (UNDEFINSTR: an undefined instruction)
+  PC         0x08004a30   HardFault handler, entry 3 of the vector table (0x08004a31); erased
+  SP         0x2407ff60   LR 0xfffffff1   xPSR 0xa1000003   VTOR 0x08000000
+  active     exception 3 (HardFault)
+
+Fault registers at the lockup
+  CFSR       0x00000001   IACCVIOL: an instruction fetched from a place that may not run
+  HFSR       0x40000000   FORCED: a configurable fault escalated to HardFault
+  MMFAR      (not valid: MMARVALID clear)
+  BFAR       (not valid: BFARVALID clear)
+  SHCSR      0x00010800
+
+What faulted first (the frame stacked at SP 0x2407ff60)
+  PC         0xfffffffe   a call through an address read from erased flash (0xFFFFFFFF)
+  LR         0x08003b17   called from 0x08003b14
+  xPSR       0xa100000f   in exception 15 (SysTick)
+  r0 24002338  r1 e000ed00  r2 00000000  r3 ffffffff  r12 ffffffe0
+
+Program
+  file       chip-flash/mcu.bin    16 384 bytes   SHA-256 807d846e 67a5cfc8...   mark: .partial
+  expected   36 096 bytes   SHA-256 dab0df6f 34b91952...   Klipper v0.12.0-212-g5c1a3f2
+             (flash history entry 2: the file is its first 16 384 bytes, 45 %)
+  erased     from 0x08004000 (16 384 bytes in) to the end of the flash
+  vectors    HardFault, MemManage, BusFault, UsageFault in erased flash
+
+Flash history of "mcu" (newest last)
+  1  flashed  2026-12-05     35 980 bytes  5e1815ae 42828fcf...  Klipper v0.12.0-212-g5c1a3f2
+  2  flashed  2026-12-05     36 096 bytes  dab0df6f 34b91952...  Klipper v0.12.0-212-g5c1a3f2
+  -  now      2026-12-07     16 384 bytes  807d846e 67a5cfc8...  not finished (not in the history: only whole programs are)
+
+Resets (the last 2, newest last; chip time since the printer's start)
+  0.0 s start   327.4 s pin
+
+Klipper      shutdown: "Lost communication with MCU 'mcu'" (14:02:33 UTC)
+
+To fix it    Flash the chip again. The printer's own updater, or in scribbler the banner's or the Chips
+             panel's Flash again (a whole program from the history, as a programmer on the debug pins
+             would).

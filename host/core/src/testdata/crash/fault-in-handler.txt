@@ -1,0 +1,50 @@
+scribbler chip crash report
+written 2026-12-07 14:02:32 UTC by scribbler 0.1.22 (linux x86_64), emulator build qemu 11.1.3
+
+Printer      Creator 5 Pro (c5pro), model Creator 5 Pro, firmware 1.3.0
+Run          started 13:52:10 UTC; the crash came 10 min 21 s into it
+Chip         mcu - Klipper's "mcu"; the mainboard's GigaDevice GD32H737; emulated
+State        CRASHED AND STOPPED (lockup) at 14:02:31 UTC. The chip stays stopped, as a real one would,
+             until it is reset or its power is cycled. Nothing was done to it by scribbler.
+
+Diagnosis    A FAULT INSIDE ITS FAULT HANDLER - the program's own
+             The mainboard's chip (GD32H737) locked up at 14:02:31 UTC and stays stopped, as a real one
+             would. Its program is whole - it is flash history entry 2, flashed on 2026-12-05 - so this
+             is the program's own fault, not the flash's: its stack ran out, and the processor could not
+             even enter the fault handler. Flashing the same program again will not help; a reset starts
+             it again, another program may not have the fault. Klipper will report this as "Lost
+             communication with MCU 'mcu'".
+
+Lockup
+  why        a fault while taking an exception
+  PC         0x08001e6a
+  SP         0x2407fffc   LR 0x08000435   xPSR 0x0100000f   VTOR 0x08000000
+  active     exception 15 (SysTick)
+
+Fault registers at the lockup
+  CFSR       0x00000010   MSTKERR: pushing onto the stack failed
+  HFSR       0x40000000   FORCED: a configurable fault escalated to HardFault
+  MMFAR      (not valid: MMARVALID clear)
+  BFAR       (not valid: BFARVALID clear)
+  SHCSR      0x00010800
+
+What faulted first: not known - the stack at SP could not be read (outside the chip's memory)
+
+Program
+  file       chip-flash/mcu.bin    36 096 bytes   SHA-256 dab0df6f 34b91952...   whole (no .partial mark)
+             = flash history entry 2, Klipper v0.12.0-212-g5c1a3f2, flashed 2026-12-05
+  before it  35 980 bytes   SHA-256 5e1815ae 42828fcf...   Klipper v0.12.0-212-g5c1a3f2
+             (flash history entry 1: the whole program before this one)
+  erased     from 0x08008d00 (36 096 bytes in) to the end of the flash
+  vectors    every handler of the vector table points into the written part
+
+Flash history of "mcu" (newest last)
+  1  flashed  2026-12-05     35 980 bytes  5e1815ae 42828fcf...  Klipper v0.12.0-212-g5c1a3f2
+  2  flashed  2026-12-05     36 096 bytes  dab0df6f 34b91952...  Klipper v0.12.0-212-g5c1a3f2
+
+Resets (the last 2, newest last; chip time since the printer's start)
+  0.0 s start   327.4 s pin
+
+Klipper      had not said anything about it when this was written
+
+To fix it    Flash another program; the same one will crash the same way.

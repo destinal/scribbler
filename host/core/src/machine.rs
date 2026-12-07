@@ -1023,10 +1023,31 @@ impl Machine {
 
     pub fn summary(&self) -> Value {
         let model = self.model();
-        json!({"id": self.id, "name": self.name(), "model": self.meta["model"], "model_name": model["name"],
+        let running = self.running();
+        let mut v = json!({"id": self.id, "name": self.name(), "model": self.meta["model"], "model_name": model["name"],
                // (when it was made and last started: a list sorted by "last used")
                "created": self.meta["created"], "started": self.meta["started"],
-               "running": self.running(), "mods": self.meta["mods"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()})
+               "running": running, "mods": self.meta["mods"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()});
+        // a chip of its run that crashed and is still down (crash.rs; one small file read)
+        if running {
+            crate::crash::add_to_summary(&mut v, &self.run_dir());
+        }
+        v
+    }
+
+    /// Klipper's state_message, asked of Moonraker (`port`) at most every 3 s a printer: only
+    /// while Klipper is shut down or in error, for the words of the window's banner.
+    fn klipper_message(&self, port: u16) -> String {
+        static ASKED: std::sync::Mutex<Vec<(String, Instant, String)>> = std::sync::Mutex::new(Vec::new());
+        if let Some((_, _, m)) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(id, at, _)| *id == self.id && at.elapsed() < Duration::from_secs(3)) {
+            return m.clone();
+        }
+        let m = crate::moonraker::Moonraker::at(port).objects(&["webhooks"]).ok()
+            .and_then(|k| k["webhooks"]["state_message"].as_str().map(str::to_string)).unwrap_or_default();
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        asked.retain(|(id, _, _)| *id != self.id);
+        asked.push((self.id.clone(), Instant::now(), m.clone()));
+        m
     }
 
     /// The temperatures the running printer shows (`shown`): Klipper's, where it answers through
@@ -1270,6 +1291,8 @@ impl Machine {
                     .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                     .unwrap_or(Value::Null);
             }
+            // a chip that crashed (crash.rs: the run's record, a file read), or else Klipper's shutdown of a healthy chip
+            crate::crash::add_to_status(&mut s, &self.run_dir(), &self.desc(), &|port| self.klipper_message(port));
         }
         s
     }

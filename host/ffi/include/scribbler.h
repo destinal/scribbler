@@ -136,6 +136,13 @@ char *nvm_chip_flash_json(const char *id, const char *op_json);
 /* The Chips view: {"op": "status"} -> {"running", "chips": [each chip: identity, program, origin, live state, what
  * can be done to it, "text"]}; {"op": "reset" | "power-cycle" | "boot", "chip"} -> {"lines"} (scribbler_core::chipsview). */
 char *nvm_chips_json(const char *id, const char *op_json);
+/* A chip that crashed (scribbler_core::crash; the formats: crashvis FORMAT.md). The run writes the records; this reads
+ * them and asks no emulator. {"op": "current"} -> {"ok", "run_started", "chips": {name: record}, "current": [records not
+ * over, earliest first]} | {"op": "report", "chip"} -> {"ok", "file" (relative to the printer's folder), "text"} |
+ * {"op": "annotate", "lines": ["text" | {"text", "time"}]} -> {"ok", "notes": [null | {"chip", "first", "since", "text",
+ * "again", "report"}]}: the words under each of Klipper's lines that a current crash explains (Klipper's files are not
+ * changed). */
+char *nvm_crash_json(const char *id, const char *op_json);
 
 /* {"ok":true,"mods":[{"id","name","group","summary","simulated","available":bool,"why_not",
  * "params":[{"key","label","kind":"pin|int|choice",...}],"installed":bool,"values":{}}],
