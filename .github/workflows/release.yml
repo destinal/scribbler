@@ -464,18 +464,16 @@ jobs:
     needs: [linux, windows, macos]
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/download-artifact@v4
-        with: { path: dl }
-      - run: |
-          mkdir out
-          cp dl/linux/* dl/windows/* dl/macos/* out/
-          (cd out && sha256sum * > SHA256SUMS)
-          ls -l out
-      - uses: softprops/action-gh-release@v2
+      # The release page starts with this version's section of CHANGELOG.md (everything after its
+      # heading "## VERSION - DATE" up to the next "## "), then the fixed text below. A tag with no
+      # section there stops here: a release must have changelog notes.
+      - uses: actions/checkout@v4
         with:
-          prerelease: true
-          files: out/*
-          body: |
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+      - name: Release notes from CHANGELOG.md
+        env:
+          FIXED_TEXT: |
             **Early.** The manager and the emulators for Linux, Windows and macOS (Apple silicon). Run on Linux by its author, and built from source and run on macOS; the Windows and macOS packages themselves are built and started by this workflow and have not yet been used much by a person.
 
             This project was called nocry-vm until December 2026; it is scribbler now (earlier releases were removed).
@@ -487,3 +485,30 @@ jobs:
             For development the packages carry an adb daemon for the printers' processors (nocry-adbd 0.2.0, MIT, built from [nocry](https://github.com/destinal/nocry) at ${{ env.NOCRY_COMMIT }} with zig ${{ env.ZIG_VERSION }}): tick "Developer access" when making a printer, or `scribbler create NAME MODEL adb=on shell=on`.
 
             No firmware of Creality's is in these packages: making a printer fetches it from Creality, or takes a file you have.
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            index($0, "## " v " - ") == 1 { found = 1; next }
+            !found { next }
+            /^## / { exit }
+            /^[ \t\r]*$/ { if (started) blank++; next }
+            { while (blank > 0) { print ""; blank-- }; started = 1; print }
+          ' CHANGELOG.md > changelog-section.md
+          if [ ! -s changelog-section.md ]; then
+            echo "::error file=CHANGELOG.md::no notes for $version: add a section headed \"## $version - YYYY-MM-DD\" to CHANGELOG.md; a release must have changelog notes"
+            exit 1
+          fi
+          { cat changelog-section.md; echo; printf '%s' "$FIXED_TEXT"; } > release-notes.md
+          cat release-notes.md
+      - uses: actions/download-artifact@v4
+        with: { path: dl }
+      - run: |
+          mkdir out
+          cp dl/linux/* dl/windows/* dl/macos/* out/
+          (cd out && sha256sum * > SHA256SUMS)
+          ls -l out
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          files: out/*
+          body_path: release-notes.md
