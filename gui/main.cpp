@@ -128,6 +128,9 @@ static bool sureToCut(QWidget *parent, const QString &title, const QString &name
                 restart ? QObject::tr("Restart") : QObject::tr("Power off"));
 }
 
+// (after sure(): it asks before stopping)
+#include "shaperab.h"
+
 // ---------------------------------------------------------------------------------------------
 // A running printer's window
 
@@ -540,6 +543,14 @@ public:
         vibLabel->hide();
         connect(vibLabel, &QPushButton::clicked, this, [this] { showVibration(); });
         statusBar()->addPermanentWidget(vibLabel);
+        abLabel = new QPushButton;
+        abLabel->setFlat(true);
+        abLabel->setCursor(Qt::PointingHandCursor);
+        abLabel->setToolTip(tr("A comparison of input shapers runs (copies of a golden printer). Click: its dialog."));
+        abLabel->setStyleSheet(QStringLiteral("QPushButton { padding: 0 6px; }"));
+        abLabel->hide();
+        connect(abLabel, &QPushButton::clicked, this, [this] { ShaperAbDialog::open(this->id, openPrinter); });
+        statusBar()->addPermanentWidget(abLabel);
         // the temperatures, and the emulation's speed against a real printer's
         tempLabel = new QLabel;
         timeLabel = new QLabel;
@@ -1411,6 +1422,10 @@ public:
             recordAct->trigger();
         } else if (vibPane->play(what, arg)) {
             // (the Vibration pane's: vib record|stop|span SECONDS|summary FILE|live)
+        } else if (what == "shaperab") {    // "shaperab open", "shaperab WHAT ARG" (the A/B dialog: ShaperAbDialog::play)
+            ShaperAbDialog *d = ShaperAbDialog::open(id, openPrinter);
+            if (arg != "open")
+                d->play(arg.section(' ', 0, 0), arg.section(' ', 1));
         } else if (tweaksPage && tweaksPage->play(what, arg)) {
             // (the Tweaks page's own words: tweak ID VALUE, prepare ID, restart, advanced on|off)
         } else if (attachSection && attachSection->play(what, arg)) {
@@ -1558,6 +1573,11 @@ public:
 private:
     void poll()
     {
+        // (a comparison of input shapers running, its dialog perhaps closed: said, a click brings it back)
+        if (abLabel) {
+            abLabel->setText(ShaperAbDialog::line());
+            abLabel->setVisible(!ShaperAbDialog::line().isEmpty());
+        }
         if (busy || deleted)
             return;
         busy = true;
@@ -1627,6 +1647,10 @@ private:
             showVibration();
             vibPane->record(on);
         });
+        // copies of a golden printer, calibrated three ways, the same moves recorded (shaperab.h)
+        auto *ab = job->addAction(tr("&Compare input shapers (A/B)…"));
+        ab->setToolTip(tr("No shaping against Klipper's calibration (and your own), on copies of a golden printer: how much the head rings after each move"));
+        connect(ab, &QAction::triggered, this, [this] { ShaperAbDialog::open(id, openPrinter); });
         job->addSeparator();
         jobNote = job->addAction(QString());
         jobNote->setEnabled(false);
@@ -2332,6 +2356,7 @@ private:
 
 public:
     std::function<void()> openSettings;     // the manager's Settings page for this printer
+    std::function<void(const QString &)> openPrinter;      // another printer's window (the A/B comparison's copy)
     std::function<void()> openHardware;     // the manager's Hardware page for this printer (its chips' run mode)
 
 private:
@@ -2357,7 +2382,7 @@ private:
     ChipsView *chipsView = nullptr;
     QDockWidget *vibDock = nullptr;
     VibrationPane *vibPane = nullptr;
-    QPushButton *vibLabel = nullptr;
+    QPushButton *vibLabel = nullptr, *abLabel = nullptr;
     QAction *recordAct = nullptr;
     QJsonObject bedFake;                // (the selftest's "bedsaid")
     QLabel *nameLabel = nullptr, *pill = nullptr;
@@ -3326,6 +3351,11 @@ public:
         pm->addSeparator();
         pm->addActions({renameAct, copyAct, snapAct});
         pm->addSeparator();
+        // copies of a golden printer, calibrated three ways, the same moves recorded (shaperab.h)
+        auto *abAct = pm->addAction(tr("&Compare input shapers (A/B)…"));
+        abAct->setToolTip(tr("No shaping against Klipper's calibration (and your own), on copies of a golden printer: how much the head rings after each move"));
+        connect(abAct, &QAction::triggered, this, [this] { ShaperAbDialog::open(current, [this](const QString &other) { openWindow(other); }); });
+        pm->addSeparator();
         pm->addAction(removeAct);
         // the list's order
         auto *sortMenu = new QMenu(tr("S&ort the list by"), this);
@@ -3484,6 +3514,7 @@ public:
             w = new PrinterWindow(id, [this] { refreshList(); });
             w->openSettings = [this, id] { showSettingsOf(id); };
             w->openHardware = [this, id] { showHardwareOf(id); };
+            w->openPrinter = [this](const QString &other) { openWindow(other); };
             windows.insert(id, w);
         }
         w->show();
