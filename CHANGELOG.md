@@ -2,6 +2,15 @@
 
 What changed in each release of scribbler, newest first.
 
+## 0.1.22 - 2026-12-07
+
+A fix release on top of 0.1.21.
+
+- **Creator 5 and Creator 5 Pro:** the start's line about the saved calibration (extruder.json) compared the saved figures with themselves, so it always said they were as the configuration has them. It now compares them with the configuration's own figures and names each one that differs. The printer itself was not affected: it used the saved figures either way.
+- **Thermistors:** where the firmware reads a hot end or bed through a table of its own (`[thermistor NAME]`, as Creality's firmware sets on the Hi, SPARKX i7 and i8, K2, K2 Pro, K3 and Ender-3 V4), the emulated sensor follows that table instead of a built-in curve, on every printer.
+- **Board corrections reach adopted printers:** a fix to a board file now reaches printers that took the board before the fix, at their next start; it is noted in the printer's history, and a board you edited by hand is kept. First case: the SPARKX i7 tool head's hot-end fan, which kept running. `scribbler hw ID` names the revision each board runs.
+- **Release pages** now start with their version's notes from CHANGELOG.md.
+
 ## 0.1.21 - 2026-12-07
 
 - **Printers:** every printer has a template now. The Ender-3 V4, the SPARKX i8 (on the i7's boards and on its own board), the Sovol SV08, the Snapmaker U1, the K3 and the K1C on the CFS-C line joined the others, each seen on a printer: started, homed, meshed, printed, and taken back to its configuration byte for byte. A variant of a model is made on its base model's template.
