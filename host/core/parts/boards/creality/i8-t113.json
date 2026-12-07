@@ -2,7 +2,7 @@
   "schema": "board",
   "id": "creality/i8-t113",
   "name": "SPARKX i8 own board (Allwinner T113, CR3SUF030C10)",
-  "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
+  "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's. Its own RISC-V core (C906) is Klipper's \"mcu\" here and drives the motion; what is on the core's pins is not simulated yet.",
   "host": {
     "board": "t113",
     "variant": "i8"
@@ -11,7 +11,10 @@
     {
       "id": "mcu",
       "family": "sun8iw20p1",
-      "core": true
+      "core": true,
+      "firmware": {
+        "stock": "amp_rv"
+      }
     }
   ],
   "fits": [
@@ -20,7 +23,139 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "UART0": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS0",
+      "label": "functional"
+    },
+    "UART1": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS1",
+      "label": "functional"
+    },
+    "UART5": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS5",
+      "note": "the line to the SoC's own RISC-V core ([mcu] serial): inside the SoC, joined to CORE",
+      "label": "functional"
+    },
+    "CORE": {
+      "type": "uart",
+      "role": "device",
+      "note": "the RISC-V core's end of /dev/ttyS5",
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PF3"
+      },
+      "pull": "up",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PF1"
+      },
+      "note": "the trace to the tool head that the probe tests ([prtouch_v3] step_swap_pin) and over which the tool head's chip sends the X switch ([io_remap]; [stepper_x] endstop_pin PF1)",
+      "label": "functional"
+    },
+    "X_DIAG": {
+      "type": "gpio",
+      "signals": {
+        "stalled": "mcu.PD15"
+      },
+      "note": "not a socket: the X driver's DIAG output as the core's firmware reads it to find the filament cutter's lever ([limit_pos_detect] endstop_pin)",
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB6"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.ADC0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PG9"
+      },
+      "volts": 24,
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["host/core/src/boards.json \"t113\" variant \"i8\"", "host/core/src/models.json pad/variant"]
+  "sources": [
+    "host/core/src/boards.json \"t113\" variant \"i8\"",
+    "host/core/src/models.json pad/variant",
+    "Creality's printer.cfg F030_CR3SUF030C10_i (SPARKX i8 on its own board, CR3SUF030C10) with its box.cfg, factory_printer.cfg and printer_params.cfg: every pin here ([mcu] serial /dev/ttyS5, the stepper and bed pins of the core)",
+    "host/core/src/cfg.rs own_core: the core's program amp_rv*.bin, told by its dictionary"
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PE8",
+        "dir": "mcu.PE4",
+        "en": "mcu.PE6",
+        "uart": "mcu.PE11",
+        "diag": "mcu.PD15"
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PE9",
+        "dir": "mcu.PE13",
+        "en": "mcu.PE6",
+        "uart": "mcu.PE0",
+        "diag": "mcu.PE5"
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PE10",
+        "dir": "mcu.PE7",
+        "en": "mcu.PE6",
+        "uart": "mcu.PE1"
+      },
+      "set": {
+        "microsteps": 32
+      },
+      "note": "an MS35776 in Creality's word ([tmc2208 stepper_z] driver_variant); microsteps: the stock configuration's [stepper_z]"
+    }
+  },
+  "unmodelled": {
+    "host.PB0": "[nozzle_board_power_guard] gpio 32: the SoC's own pin (Linux's PB0) that switches the tool head's supply off on a fault"
+  }
 }

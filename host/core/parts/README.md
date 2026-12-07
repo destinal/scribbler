@@ -583,3 +583,14 @@ template's sources name; the hints are in the templates, as for the others).
   filament switch that is high with filament in it (`"present": "high"`: `held_high`), the Hi's
   bed board as the stand-in it is. The cutter's lever with `"below": false` and an `"end"` says
   where X meets the frame at its low end.
+- **SPARKX i8 on the i7's boards** (`sparkx-i8.json`): `i8-toolhead` in format 3; its filament
+  selector (`filament/i8-selector`, rule "selector": the disc's codes and the lights' level) and
+  four filament switches.
+- **SPARKX i8 on its own board** (`sparkx-i8-own.json`): the T113's own RISC-V core drives the
+  motors and reads the bed (`i8-t113`'s chip with `"core": true`). **A core chip** is sorted last
+  among the chips (the others keep their numbers), written as the description's `"core"` and named
+  in `"absent"`; whatever is on its pins is not simulated yet - an axis's step, direction and switch
+  there are none, a part there is left out and reported, a line to it is left out. Its serial line
+  is a net inside the host board (`host.UART5` to `host.CORE`). `i8-own-toolhead` is the head this
+  board is configured with (the heater switched low, the switches and selector lines otherwise).
+  The config check takes any pin of a core chip (the library does not list them).

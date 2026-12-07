@@ -1,0 +1,262 @@
+{
+  "schema": "board",
+  "id": "creality/i8-own-toolhead",
+  "name": "SPARKX i8 tool-head board (CR3SUF030C10)",
+  "about": "The SPARKX i8's tool head as its firmware for its own board configures it: the heater is switched low, behind a supply switch of its own (heater_power_pin); four filament switches; the filament selector; fans; an accelerometer (DA267). A board of its own, not i8-toolhead configured otherwise: its heater heats with PB8 LOW behind a supply switch on PD2 (the i7-board firmware heats with PB8 high and has no PD2), and its accelerometer on PA4-PA7 is a DA267 where the other has an LIS2DW - a different chip fitted and a different heater stage. The swapped filament-switch and selector-motor lines alone would be configuration.",
+  "chips": [
+    {
+      "id": "nozzle",
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "sparkx-i8-own",
+      "chip": "nozzle"
+    }
+  ],
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "[extruder] heater_pin !nozzle_mcu:PB8: heats with the pin low; its supply is switched by heater_power_pin PD2 (\"unmodelled\")",
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PB3"
+      },
+      "pull": "up",
+      "note": "the X end switch ([stepper_x] endstop_pin nozzle_mcu:PB3 on the i7's boards; [io_remap] src_pin, copied onto SWAP, on the i8's own)",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "cs1237",
+      "signals": {
+        "clock": "nozzle.PB13",
+        "data": "nozzle.PB14"
+      },
+      "label": "functional"
+    },
+    "FILAMENT1": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC2"
+      },
+      "note": "[filament_switch_sensor filament_sensor] switch_pin !nozzle_mcu:PC2: low with filament in it",
+      "label": "functional"
+    },
+    "FILAMENT2": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC3"
+      },
+      "note": "[filament_switch_sensor filament_sensor_2] switch_pin !nozzle_mcu:PC3: low with filament in it",
+      "label": "functional"
+    },
+    "FILAMENT3": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC0"
+      },
+      "note": "[filament_switch_sensor filament_sensor_3] switch_pin !nozzle_mcu:PC0: low with filament in it",
+      "label": "functional"
+    },
+    "FILAMENT4": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC1"
+      },
+      "note": "[filament_switch_sensor filament_sensor_4] switch_pin !nozzle_mcu:PC1: low with filament in it",
+      "label": "functional"
+    },
+    "SELECTOR": {
+      "type": "selector",
+      "signals": {
+        "motor1": "nozzle.PB1",
+        "motor2": "nozzle.PB0",
+        "photo0": "nozzle.PC6",
+        "photo1": "nozzle.PC7",
+        "photo2": "nozzle.PC8"
+      },
+      "note": "[filament_selector_opt]: motor_pin1 PB1, motor_pin2 PB0 (the other way round than on the i7's boards), photo_pins PC6-PC8; no position_encodings",
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA9",
+        "tach": "nozzle.PA8"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "[heater_fan hotend_fan] pin !nozzle_mcu:PA9: the fan runs with the pin low; enable_pin PB7 (\"unmodelled\"); its speed signal: [fan_feedback] fan0_pin",
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA11",
+        "tach": "nozzle.PB9"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "[output_pin fan0] !PA11; its speed signal: [fan_feedback] fan1_pin",
+      "label": "functional"
+    },
+    "FAN_E": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PA10"
+      },
+      "volts": 24,
+      "label": "functional"
+    }
+  },
+  "pins": {
+    "PA0": {
+      "uses": ["hotend thermistor/analogue in"]
+    },
+    "PA8": {
+      "uses": ["fans[0].tach"]
+    },
+    "PA9": {
+      "uses": ["fans[0].drive0"]
+    },
+    "PA11": {
+      "uses": ["fans[1].drive0"]
+    },
+    "PB0": {
+      "uses": ["selector.motor2"]
+    },
+    "PB1": {
+      "uses": ["selector.motor1"]
+    },
+    "PB4": {
+      "uses": ["extruder dir"]
+    },
+    "PB5": {
+      "uses": ["extruder step"]
+    },
+    "PB8": {
+      "uses": ["hotend.pin"]
+    },
+    "PB9": {
+      "uses": ["fans[1].tach"]
+    },
+    "PB10": {
+      "uses": ["drivers[0].tx"]
+    },
+    "PB11": {
+      "uses": ["drivers[0].rx"]
+    },
+    "PB13": {
+      "uses": ["gauges[0].clock"]
+    },
+    "PB14": {
+      "uses": ["gauges[0].data"]
+    },
+    "PC0": {
+      "uses": ["held_low.2"]
+    },
+    "PC1": {
+      "uses": ["held_low.3"]
+    },
+    "PC2": {
+      "uses": ["held_low.0"]
+    },
+    "PC3": {
+      "uses": ["held_low.1"]
+    },
+    "PC6": {
+      "uses": ["selector.photo0"]
+    },
+    "PC7": {
+      "uses": ["selector.photo1"]
+    },
+    "PC8": {
+      "uses": ["selector.photo2"]
+    }
+  },
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2",
+        "uart": "nozzle.PB11",
+        "uart_tx": "nozzle.PB10"
+      }
+    }
+  },
+  "unmodelled": {
+    "nozzle.PA4": "[da267 x] cs_pin (a MiraMEMS DA267 accelerometer on a software SPI bus of PA4-PA7: no part type yet; cfg.rs does not describe it)",
+    "nozzle.PD2": "[extruder] heater_power_pin: the heater's supply switch (heater_power_max_duration: the chip shuts down when it is not renewed)",
+    "nozzle.PB6": "[output_pin fanp0]: what it switches is not known",
+    "nozzle.PB7": "[heater_fan hotend_fan] enable_pin: the hot-end fan's supply switch",
+    "nozzle.PB12": "[filament_odometer position_1] pin",
+    "nozzle.PC11": "[filament_selector_opt] led_pins PC11-PC14: the selector's lights",
+    "nozzle.PA5": "[da267 x] spi_software_sclk_pin (the DA267's software SPI bus, PA4-PA7)",
+    "nozzle.PA6": "[da267 x] spi_software_miso_pin",
+    "nozzle.PA7": "[da267 x] spi_software_mosi_pin",
+    "nozzle.PC12": "[filament_selector_opt] led_pins: a light of the selector",
+    "nozzle.PC13": "[filament_selector_opt] led_pins: a light of the selector",
+    "nozzle.PC14": "[filament_selector_opt] led_pins: a light of the selector",
+    "nozzle.PC15": "[filament_odometer position_2] pin",
+    "nozzle.PA1": "[filament_odometer position_3] pin",
+    "nozzle.PB15": "[filament_odometer position_4] pin",
+    "nozzle.PC10": "the switch at the filament cutter ([box] switch_pin): simulated with the filament box, not a part yet"
+  },
+  "labels_known": false,
+  "sources": [
+    "Creality's printer.cfg F030_CR3SUF030C10_i (SPARKX i8 on its own board, CR3SUF030C10) with its box.cfg, factory_printer.cfg and printer_params.cfg: every pin here",
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "a board file of its own: the same pins as the i8's tool head on the i7's boards for most things, but the heater, the filament switches' order, the selector's motor and the accelerometer differ - a later revision, or the same board configured otherwise (not known)",
+    "why a board of its own: F030_CR3SUF030C10_i's printer.cfg ([extruder] heater_pin !nozzle_mcu:PB8, heater_power_pin PD2; [da267 x]) against the i7-board firmware's ([extruder] heater_pin nozzle_mcu:PB8; [lis2dw])"
+  ],
+  "soldered": [
+    {
+      "part": "driver/tmc2208",
+      "for": "extruder",
+      "pins": {
+        "tx": "PB10",
+        "rx": "PB11"
+      }
+    }
+  ]
+}

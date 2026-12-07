@@ -177,7 +177,8 @@
     "pins and what is on them: Creality's printer.cfg F022_CR3CN250101C13",
     "pins and what is on them: Creality's printer.cfg F030_CR3CN250101C13_1",
     "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
-    "Creality's printer.cfg F022 (SPARKX i7, the firmware of the golden printer sparkx-i7-stock) with its box.cfg and printer_params.cfg: every pin here (connectors and drivers are the i7's; the i8 on this board is not written here yet)"
+    "Creality's printer.cfg F022 (SPARKX i7, the firmware of the golden printer sparkx-i7-stock) with its box.cfg and printer_params.cfg: every pin here",
+    "Creality's printer.cfg F030_CR3CN250101C13_1 (SPARKX i8 on the i7's boards; the configuration of the golden printer sparkx-i8-stock) with its box.cfg and printer_params.cfg: every pin here (the same pins as the i7's)"
   ],
   "onboard": {
     "drv_x": {

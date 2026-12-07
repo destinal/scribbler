@@ -1,0 +1,301 @@
+{
+  "schema": "printer",
+  "id": "creality/sparkx-i8-own",
+  "rev": 1,
+  "name": "SPARKX i8 (own board)",
+  "about": "The SPARKX i8 on its own board (CR3SUF030C10: the T113's own RISC-V core is Klipper's \"mcu\" and drives the motion) as a machine (format 3). What is on the core's pins - the X, Y and Z motors' lines, the Y switch, the bed's heater, the cutter's line, the probe's line - is in the file and not simulated yet: today's runtime leaves those parts out and says so.",
+  "fits": [
+    {
+      "model": "sparkx-i8-own"
+    }
+  ],
+  "sources": [
+    "Creality's printer.cfg F030_CR3SUF030C10_i (SPARKX i8 on its own board, CR3SUF030C10) with its box.cfg, factory_printer.cfg and printer_params.cfg: every pin here: pins, travel, rotation distances, the end switches' positions",
+    "the core: [mcu] serial /dev/ttyS5, its program amp_rv*.bin (cfg.rs own_core); its pins are the configuration's (PE8 ..., ADC0 for the bed's thermistor) - the library's sun8iw20p1 has none of them yet",
+    "bed size 260 x 260: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
+    "where the cutter's lever stands (X -36.9: the middle of [limit_pos_detect] cut_pos_min -40 and cut_pos_max -34, less cut_pos_offset): cfg.rs's guess for the i8 on the i7's boards, applied here; not in today's description (the cutter's line is on the core)",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W; models.json has no bed_watts for this model)",
+    "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - read through a table of the configuration's own ([thermistor my_thermistor]); today's runtime simulates it with its built-in curve, as for a printer that follows its printer.cfg",
+    "gate: the bridge's output equals the installed CLI's `describe` of this configuration with the model's hints (src/testdata/hw/desc-i8own-stock.json)"
+  ],
+  "machine": {
+    "format": 3,
+    "title": "SPARKX i8 (own board)",
+    "boards": {
+      "host": {
+        "is": "creality/i8-t113",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "head": {
+        "is": "creality/i8-own-toolhead",
+        "chips": {
+          "nozzle": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "bed": {
+        "is": "creality/i7-bed-board",
+        "chips": {
+          "bed": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART5", "host.CORE"]
+      },
+      {
+        "join": ["host.UART1", "head.HOST"]
+      },
+      {
+        "join": ["host.UART0", "bed.HOST"]
+      },
+      {
+        "join": ["host.SWAP", "head.SWAP"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/stepper",
+        "on": "host.X_MOTOR",
+        "drives": "x",
+        "shared": true
+      },
+      "stepper_y": {
+        "is": "motor/stepper",
+        "on": "host.Y_MOTOR",
+        "drives": "y"
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "host.Z_MOTOR",
+        "drives": "z"
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "head.E_MOTOR",
+        "drives": "e"
+      },
+      "x_stop": {
+        "is": "endstop/switch",
+        "on": "head.X_STOP",
+        "at": {
+          "joint": "x",
+          "pos": 271
+        },
+        "cfg": "stepper_x",
+        "via": "head.SWAP",
+        "set": {
+          "pressed": "high"
+        }
+      },
+      "y_stop": {
+        "is": "endstop/switch",
+        "on": "host.Y_STOP",
+        "at": {
+          "joint": "y",
+          "pos": 278
+        },
+        "cfg": "stepper_y",
+        "set": {
+          "pressed": "high"
+        }
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "head.HEATER0",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "head.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "host.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "host.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "nozzle_gauge": {
+        "is": "load-cell/cs1237",
+        "on": "head.STRAIN",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "prtouch_v3"
+      },
+      "cutter": {
+        "is": "filament/cutter-lever",
+        "on": "host.X_DIAG",
+        "cfg": "limit_pos_detect",
+        "set": {
+          "at": -36.9,
+          "below": true,
+          "said_by": "driver"
+        },
+        "marks": {
+          "at": "guessed"
+        },
+        "shared": true
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "head.FILAMENT1",
+        "cfg": "filament_switch_sensor filament_sensor"
+      },
+      "filament_sensor2": {
+        "is": "filament/switch",
+        "on": "head.FILAMENT2",
+        "cfg": "filament_switch_sensor filament_sensor_2"
+      },
+      "filament_sensor3": {
+        "is": "filament/switch",
+        "on": "head.FILAMENT3",
+        "cfg": "filament_switch_sensor filament_sensor_3"
+      },
+      "filament_sensor4": {
+        "is": "filament/switch",
+        "on": "head.FILAMENT4",
+        "cfg": "filament_switch_sensor filament_sensor_4"
+      },
+      "selector": {
+        "is": "filament/i8-selector",
+        "on": "head.SELECTOR",
+        "cfg": "filament_selector_opt"
+      },
+      "hotend_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_HOTEND",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan hotend_fan"
+      },
+      "model_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_MODEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin fan0"
+      },
+      "e_fan": {
+        "is": "fan/fan",
+        "on": "head.FAN_E",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin e_fan"
+      },
+      "board_fan": {
+        "is": "fan/fan",
+        "on": "host.FAN_BOARD",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "output_pin board_fan"
+      },
+      "accel_y": {
+        "is": "accel/lis2dw-soft",
+        "on": "bed.ACCEL",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "lis2dw y",
+        "set": {
+          "axes_map": "-x,y,-z",
+          "feels": "y"
+        }
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "cartesian",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [260, 260]
+        }
+      },
+      "joints": {
+        "z": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "z",
+          "range": [-5, 270],
+          "mm_per_rev": 8
+        },
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-45, 277],
+          "mm_per_rev": 39
+        },
+        "y": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "y",
+          "range": [-7, 280],
+          "mm_per_rev": 39
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 4.51
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        }
+      ]
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"],
+    "ack": ["wrong:extruder.sensor_type=my_thermistor"]
+  }
+}

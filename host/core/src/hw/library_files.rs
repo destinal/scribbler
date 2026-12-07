@@ -13,6 +13,7 @@ const FILES: &[(&str, &str)] = &[
     ("boards/creality/i7-mainboard.json", include_str!("../../parts/boards/creality/i7-mainboard.json")),
     ("boards/creality/i7-t113.json", include_str!("../../parts/boards/creality/i7-t113.json")),
     ("boards/creality/i7-toolhead.json", include_str!("../../parts/boards/creality/i7-toolhead.json")),
+    ("boards/creality/i8-own-toolhead.json", include_str!("../../parts/boards/creality/i8-own-toolhead.json")),
     ("boards/creality/i8-t113.json", include_str!("../../parts/boards/creality/i8-t113.json")),
     ("boards/creality/i8-toolhead.json", include_str!("../../parts/boards/creality/i8-toolhead.json")),
     ("boards/creality/k1-bed-board.json", include_str!("../../parts/boards/creality/k1-bed-board.json")),
@@ -135,6 +136,8 @@ const FILES: &[(&str, &str)] = &[
     ("printers/creality/k2-pro.json", include_str!("../../parts/printers/creality/k2-pro.json")),
     ("printers/creality/k2.json", include_str!("../../parts/printers/creality/k2.json")),
     ("printers/creality/sparkx-i7.json", include_str!("../../parts/printers/creality/sparkx-i7.json")),
+    ("printers/creality/sparkx-i8-own.json", include_str!("../../parts/printers/creality/sparkx-i8-own.json")),
+    ("printers/creality/sparkx-i8.json", include_str!("../../parts/printers/creality/sparkx-i8.json")),
     ("printers/flashforge/creator5-pro.json", include_str!("../../parts/printers/flashforge/creator5-pro.json")),
     ("printers/flashforge/creator5.json", include_str!("../../parts/printers/flashforge/creator5.json")),
 ];

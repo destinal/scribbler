@@ -1,108 +1,266 @@
 {
   "schema": "board",
   "id": "creality/i8-toolhead",
-  "name": "SPARKX i8 tool-head board",
-  "about": "The i8's tool-head board with its filament selector.",
+  "name": "SPARKX i8 tool-head board (on the i7's boards)",
+  "about": "The SPARKX i8's tool head as its firmware for the i7's boards configures it: the extruder's driver, the hot end, the nozzle's pressure sensor, the X end switch, four filament switches, the filament selector, fans, an accelerometer.",
   "chips": [
     {
       "id": "nozzle",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
     }
   ],
   "fits": [
     {
       "model": "sparkx-i8",
       "chip": "nozzle"
-    },
-    {
-      "model": "sparkx-i8-own",
-      "chip": "nozzle"
     }
   ],
-  "connectors": {},
-  "pins": {
-    "PA0": {
-      "uses": ["hotend thermistor/analogue in (sparkx-i8, sparkx-i8-own)"]
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
     },
-    "PA4": {
-      "uses": ["accels[0].cs (sparkx-i8)"]
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
     },
-    "PA5": {
-      "uses": ["accels[0].clk (sparkx-i8)"]
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "label": "functional"
     },
-    "PA6": {
-      "uses": ["accels[0].miso (sparkx-i8)"]
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
     },
-    "PA7": {
-      "uses": ["accels[0].mosi (sparkx-i8)"]
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PB3"
+      },
+      "pull": "up",
+      "note": "the X end switch ([stepper_x] endstop_pin nozzle_mcu:PB3 on the i7's boards; [io_remap] src_pin, copied onto SWAP, on the i8's own)",
+      "label": "functional"
     },
-    "PA8": {
-      "uses": ["fans[0].tach (sparkx-i8, sparkx-i8-own)"]
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "label": "functional"
     },
-    "PA9": {
-      "uses": ["fans[0].drive0 (sparkx-i8, sparkx-i8-own)"]
+    "STRAIN": {
+      "type": "cs1237",
+      "signals": {
+        "clock": "nozzle.PB13",
+        "data": "nozzle.PB14"
+      },
+      "label": "functional"
     },
-    "PA11": {
-      "uses": ["fans[1].drive0 (sparkx-i8, sparkx-i8-own)"]
+    "FILAMENT1": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC3"
+      },
+      "note": "[filament_switch_sensor filament_sensor] switch_pin !nozzle_mcu:PC3: low with filament in it",
+      "label": "functional"
     },
-    "PA15": {
-      "uses": ["wire.1 (sparkx-i8)"]
+    "FILAMENT2": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC2"
+      },
+      "note": "[filament_switch_sensor filament_sensor_2] switch_pin !nozzle_mcu:PC2: low with filament in it",
+      "label": "functional"
     },
-    "PB0": {
-      "uses": ["selector.motor1 (sparkx-i8)", "selector.motor2 (sparkx-i8-own)"]
+    "FILAMENT3": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC1"
+      },
+      "note": "[filament_switch_sensor filament_sensor_3] switch_pin !nozzle_mcu:PC1: low with filament in it",
+      "label": "functional"
     },
-    "PB1": {
-      "uses": ["selector.motor2 (sparkx-i8)", "selector.motor1 (sparkx-i8-own)"]
+    "FILAMENT4": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PC0"
+      },
+      "note": "[filament_switch_sensor filament_sensor_4] switch_pin !nozzle_mcu:PC0: low with filament in it",
+      "label": "functional"
     },
-    "PB3": {
-      "uses": ["stepper_x stop (sparkx-i8)"]
+    "SELECTOR": {
+      "type": "selector",
+      "signals": {
+        "motor1": "nozzle.PB0",
+        "motor2": "nozzle.PB1",
+        "photo0": "nozzle.PC6",
+        "photo1": "nozzle.PC7",
+        "photo2": "nozzle.PC8"
+      },
+      "note": "[filament_selector_opt]: the disc's motor (motor_pin1, motor_pin2) and its three light barriers (photo_pins)",
+      "label": "functional"
     },
-    "PB4": {
-      "uses": ["extruder dir (sparkx-i8, sparkx-i8-own)"]
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA9",
+        "tach": "nozzle.PA8"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "[heater_fan hotend_fan] pin !nozzle_mcu:PA9: the fan runs with the pin low; enable_pin PB7 (\"unmodelled\"); its speed signal: [fan_feedback] fan0_pin",
+      "label": "functional"
     },
-    "PB5": {
-      "uses": ["extruder step (sparkx-i8, sparkx-i8-own)"]
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA11",
+        "tach": "nozzle.PB9"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "[output_pin fan0] !PA11; its speed signal: [fan_feedback] fan1_pin",
+      "label": "functional"
     },
-    "PB8": {
-      "uses": ["hotend.pin (sparkx-i8, sparkx-i8-own)"]
+    "FAN_E": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PA10"
+      },
+      "volts": 24,
+      "label": "functional"
     },
-    "PB9": {
-      "uses": ["fans[1].tach (sparkx-i8, sparkx-i8-own)"]
-    },
-    "PB10": {
-      "uses": ["drivers[3].tx (sparkx-i8)", "drivers[0].tx (sparkx-i8-own)"]
-    },
-    "PB11": {
-      "uses": ["drivers[3].rx (sparkx-i8)", "drivers[0].rx (sparkx-i8-own)"]
-    },
-    "PB13": {
-      "uses": ["gauges[0].clock (sparkx-i8, sparkx-i8-own)"]
-    },
-    "PB14": {
-      "uses": ["gauges[0].data (sparkx-i8, sparkx-i8-own)"]
-    },
-    "PC0": {
-      "uses": ["held_low.3 (sparkx-i8)", "held_low.2 (sparkx-i8-own)"]
-    },
-    "PC1": {
-      "uses": ["held_low.2 (sparkx-i8)", "held_low.3 (sparkx-i8-own)"]
-    },
-    "PC2": {
-      "uses": ["held_low.1 (sparkx-i8)", "held_low.0 (sparkx-i8-own)"]
-    },
-    "PC3": {
-      "uses": ["held_low.0 (sparkx-i8)", "held_low.1 (sparkx-i8-own)"]
-    },
-    "PC6": {
-      "uses": ["selector.photo0 (sparkx-i8, sparkx-i8-own)"]
-    },
-    "PC7": {
-      "uses": ["selector.photo1 (sparkx-i8, sparkx-i8-own)"]
-    },
-    "PC8": {
-      "uses": ["selector.photo2 (sparkx-i8, sparkx-i8-own)"]
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "label": "functional"
     }
   },
+  "pins": {
+    "PA0": {
+      "uses": ["hotend thermistor/analogue in"]
+    },
+    "PA4": {
+      "uses": ["accels[0].cs"]
+    },
+    "PA5": {
+      "uses": ["accels[0].clk"]
+    },
+    "PA6": {
+      "uses": ["accels[0].miso"]
+    },
+    "PA7": {
+      "uses": ["accels[0].mosi"]
+    },
+    "PA8": {
+      "uses": ["fans[0].tach"]
+    },
+    "PA9": {
+      "uses": ["fans[0].drive0"]
+    },
+    "PA11": {
+      "uses": ["fans[1].drive0"]
+    },
+    "PA15": {
+      "uses": ["wire.1"]
+    },
+    "PB0": {
+      "uses": ["selector.motor1"]
+    },
+    "PB1": {
+      "uses": ["selector.motor2"]
+    },
+    "PB3": {
+      "uses": ["stepper_x stop"]
+    },
+    "PB4": {
+      "uses": ["extruder dir"]
+    },
+    "PB5": {
+      "uses": ["extruder step"]
+    },
+    "PB8": {
+      "uses": ["hotend.pin"]
+    },
+    "PB9": {
+      "uses": ["fans[1].tach"]
+    },
+    "PB10": {
+      "uses": ["drivers[3].tx"]
+    },
+    "PB11": {
+      "uses": ["drivers[3].rx"]
+    },
+    "PB13": {
+      "uses": ["gauges[0].clock"]
+    },
+    "PB14": {
+      "uses": ["gauges[0].data"]
+    },
+    "PC0": {
+      "uses": ["held_low.3"]
+    },
+    "PC1": {
+      "uses": ["held_low.2"]
+    },
+    "PC2": {
+      "uses": ["held_low.1"]
+    },
+    "PC3": {
+      "uses": ["held_low.0"]
+    },
+    "PC6": {
+      "uses": ["selector.photo0"]
+    },
+    "PC7": {
+      "uses": ["selector.photo1"]
+    },
+    "PC8": {
+      "uses": ["selector.photo2"]
+    }
+  },
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2",
+        "uart": "nozzle.PB11",
+        "uart_tx": "nozzle.PB10"
+      }
+    }
+  },
+  "unmodelled": {
+    "nozzle.PA1": "the filament switch of factory_printer.cfg ([filament_switch_sensor filament_sensor] !PA1 there; printer.cfg's comment: in conflict with the selector)",
+    "nozzle.PB6": "[output_pin fanp0]: what it switches is not known",
+    "nozzle.PB7": "[heater_fan hotend_fan] enable_pin: the hot-end fan's supply switch",
+    "nozzle.PC10": "the switch at the filament cutter ([box] switch_pin): simulated with the filament box, not a part yet"
+  },
+  "labels_known": false,
+  "sources": [
+    "Creality's printer.cfg F030_CR3CN250101C13_1 (SPARKX i8 on the i7's boards; the configuration of the golden printer sparkx-i8-stock) with its box.cfg and printer_params.cfg: every pin here",
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+  ],
   "soldered": [
     {
       "part": "driver/tmc2208",
@@ -112,11 +270,5 @@
         "rx": "PB11"
       }
     }
-  ],
-  "labels_known": false,
-  "sources": [
-    "pins and what is on them: Creality's printer.cfg F030_CR3CN250101C13_1",
-    "pins and what is on them: Creality's printer.cfg F030_CR3SUF030C10_i",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
   ]
 }
