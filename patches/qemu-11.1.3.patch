@@ -7060,14 +7060,23 @@ index ba6b487..262a7e2 100644
  }
  
 diff --git a/target/mips/tcg/system/special_helper.c b/target/mips/tcg/system/special_helper.c
-index b54cbe8..9229b8f 100644
+index b54cbe8..7b98411 100644
 --- a/target/mips/tcg/system/special_helper.c
 +++ b/target/mips/tcg/system/special_helper.c
-@@ -112,6 +112,7 @@ static inline void exception_return(CPUMIPSState *env)
+@@ -112,6 +112,16 @@ static inline void exception_return(CPUMIPSState *env)
          env->CP0_Status &= ~(1 << CP0St_EXL);
      }
      compute_hflags(env);
 +    mips_eret_fill(env);
++    /*
++     * scribbler: the translated code goes on to the next block (DISAS_ERET, translate.c):
++     * with an interrupt asked for, that block leaves at once for the main loop, which takes
++     * it if eret enabled it - as after the main loop's own return.  One asked for later
++     * makes it leave as ever (cpu_interrupt()).
++     */
++    if (qatomic_read(&env_cpu(env)->interrupt_request)) {
++        qatomic_set(&env_cpu(env)->neg.icount_decr.u16.high, -1);
++    }
      debug_post_eret(env);
  }
  
@@ -7581,7 +7590,7 @@ index 950e6af..e3f8a4b 100644
  void mips_semihosting(CPUMIPSState *env);
  
 diff --git a/target/mips/tcg/translate.c b/target/mips/tcg/translate.c
-index e3467d1..095d430 100644
+index e3467d1..e7375f9 100644
 --- a/target/mips/tcg/translate.c
 +++ b/target/mips/tcg/translate.c
 @@ -27,6 +27,7 @@
@@ -7664,7 +7673,7 @@ index e3467d1..095d430 100644
          }
          if (ctx->hflags != ctx->saved_hflags) {
              tcg_gen_movi_i32(hflags, ctx->hflags);
-@@ -4365,19 +4391,172 @@ static void gen_trap(DisasContext *ctx, uint32_t opc,
+@@ -4365,19 +4391,195 @@ static void gen_trap(DisasContext *ctx, uint32_t opc,
      }
  }
  
@@ -7735,6 +7744,29 @@ index e3467d1..095d430 100644
 +    return e;
 +}
 +#endif
++
++/*
++ * scribbler: eret left the translated code for the main loop (exit_tb 0), which only looks
++ * whether an interrupt is to be taken and then looks the next block up - for each return
++ * from every exception, one TLB refill per access of a loop over much memory.  Now it
++ * goes to the next block as any jump through a register does (gen_goto_ptr()); the
++ * helper has the next block leave at once, before anything of it runs, for the main
++ * loop when an interrupt is asked for (exception_return(), special_helper.c) - what the
++ * main loop would have done.  Not with instruction counting, single-stepping or blocks
++ * that must not go on; SCRIBBLER_MIPS_ERET_GOTO=0: as before.
++ */
++static int mips_eret_goto = -1;
++
++static bool eret_goto_on(DisasContext *ctx)
++{
++    if (mips_eret_goto < 0) {
++        const char *v = scribbler_getenv("MIPS_ERET_GOTO");
++
++        mips_eret_goto = !(v && v[0] == '0');
++    }
++    return mips_eret_goto &&
++           !(tb_cflags(ctx->base.tb) & (CF_USE_ICOUNT | CF_NO_GOTO_PTR | CF_SINGLE_STEP));
++}
 +
 +/* Leave the block for the address in cpu_PC (written already). */
 +static void gen_goto_ptr(DisasContext *ctx)
@@ -7839,7 +7871,7 @@ index e3467d1..095d430 100644
  /* Branches (before delay slot) */
  static void gen_compute_branch(DisasContext *ctx, uint32_t opc,
                                 int insn_bytes,
-@@ -4448,12 +4627,26 @@ static void gen_compute_branch(DisasContext *ctx, uint32_t opc,
+@@ -4448,12 +4650,26 @@ static void gen_compute_branch(DisasContext *ctx, uint32_t opc,
              /* Jump to immediate */
              int jal_mask = ctx->hflags & MIPS_HFLAG_M16 ? 0xF8000000
                                                          : 0xF0000000;
@@ -7866,7 +7898,7 @@ index e3467d1..095d430 100644
          btgt = ((ctx->base.pc_next + insn_bytes) & (int32_t)0xF0000000) |
              (uint32_t)offset;
          break;
-@@ -4509,7 +4702,7 @@ static void gen_compute_branch(DisasContext *ctx, uint32_t opc,
+@@ -4509,7 +4725,7 @@ static void gen_compute_branch(DisasContext *ctx, uint32_t opc,
              ctx->hflags |= MIPS_HFLAG_B;
              break;
          case OPC_BLTZALL: /* 0 < 0 likely */
@@ -7875,7 +7907,7 @@ index e3467d1..095d430 100644
              /* Skip the instruction in the delay slot */
              ctx->base.pc_next += 4;
              goto out;
-@@ -4629,8 +4822,8 @@ static void gen_compute_branch(DisasContext *ctx, uint32_t opc,
+@@ -4629,8 +4845,8 @@ static void gen_compute_branch(DisasContext *ctx, uint32_t opc,
          int post_delay = insn_bytes + delayslot_size;
          int lowbit = !!(ctx->hflags & MIPS_HFLAG_M16);
  
@@ -7886,7 +7918,7 @@ index e3467d1..095d430 100644
      }
  
   out:
-@@ -5456,7 +5649,7 @@ static void gen_mfc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -5456,7 +5672,7 @@ static void gen_mfc0(DisasContext *ctx, TCGv arg, int reg, int sel)
               * after reading count. DISAS_STOP isn't sufficient, we need to
               * ensure we break completely out of translated code.
               */
@@ -7895,7 +7927,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Count";
              break;
-@@ -6207,7 +6400,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -6207,7 +6423,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
              save_cpu_state(ctx, 1);
              gen_helper_mtc0_status(tcg_env, arg);
              /* DISAS_STOP isn't good enough here, hflags may have changed. */
@@ -7904,7 +7936,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Status";
              break;
-@@ -6246,7 +6439,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -6246,7 +6462,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
               * DISAS_STOP isn't sufficient, we need to ensure we break out of
               * translated code to check for pending interrupts.
               */
@@ -7913,7 +7945,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Cause";
              break;
-@@ -6418,7 +6611,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -6418,7 +6634,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
          case CP0_REG23__DEBUG:
              gen_helper_mtc0_debug(tcg_env, arg); /* EJTAG support */
              /* DISAS_STOP isn't good enough here, hflags may have changed. */
@@ -7922,7 +7954,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Debug";
              break;
-@@ -6617,7 +6810,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -6617,7 +6833,7 @@ static void gen_mtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
           * DISAS_STOP isn't sufficient, we need to ensure we break out of
           * translated code to check for pending interrupts.
           */
@@ -7931,7 +7963,7 @@ index e3467d1..095d430 100644
          ctx->base.is_jmp = DISAS_EXIT;
      }
      return;
-@@ -6936,7 +7129,7 @@ static void gen_dmfc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -6936,7 +7152,7 @@ static void gen_dmfc0(DisasContext *ctx, TCGv arg, int reg, int sel)
               * after reading count. DISAS_STOP isn't sufficient, we need to
               * ensure we break completely out of translated code.
               */
@@ -7940,7 +7972,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Count";
              break;
-@@ -7677,7 +7870,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -7677,7 +7893,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
              save_cpu_state(ctx, 1);
              gen_helper_mtc0_status(tcg_env, arg);
              /* DISAS_STOP isn't good enough here, hflags may have changed. */
@@ -7949,7 +7981,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Status";
              break;
-@@ -7716,7 +7909,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -7716,7 +7932,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
               * DISAS_STOP isn't sufficient, we need to ensure we break out of
               * translated code to check for pending interrupts.
               */
@@ -7958,7 +7990,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Cause";
              break;
-@@ -7877,7 +8070,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -7877,7 +8093,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
          case CP0_REG23__DEBUG:
              gen_helper_mtc0_debug(tcg_env, arg); /* EJTAG support */
              /* DISAS_STOP isn't good enough here, hflags may have changed. */
@@ -7967,7 +7999,7 @@ index e3467d1..095d430 100644
              ctx->base.is_jmp = DISAS_EXIT;
              register_name = "Debug";
              break;
-@@ -8074,7 +8267,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
+@@ -8074,7 +8290,7 @@ static void gen_dmtc0(DisasContext *ctx, TCGv arg, int reg, int sel)
           * DISAS_STOP isn't sufficient, we need to ensure we break out of
           * translated code to check for pending interrupts.
           */
@@ -7976,7 +8008,16 @@ index e3467d1..095d430 100644
          ctx->base.is_jmp = DISAS_EXIT;
      }
      return;
-@@ -10884,7 +11077,7 @@ void gen_rdhwr(DisasContext *ctx, int rt, int rd, int sel)
+@@ -8654,7 +8870,7 @@ static void gen_cp0(CPUMIPSState *env, DisasContext *ctx, uint32_t opc,
+                 check_insn(ctx, ISA_MIPS2);
+                 gen_helper_eret(tcg_env);
+             }
+-            ctx->base.is_jmp = DISAS_EXIT;
++            ctx->base.is_jmp = eret_goto_on(ctx) ? DISAS_ERET : DISAS_EXIT;
+         }
+         break;
+     case OPC_DERET:
+@@ -10884,7 +11100,7 @@ void gen_rdhwr(DisasContext *ctx, int rt, int rd, int sel)
           * after reading count. DISAS_STOP isn't sufficient, we need to ensure
           * we break completely out of translated code.
           */
@@ -7985,7 +8026,7 @@ index e3467d1..095d430 100644
          ctx->base.is_jmp = DISAS_EXIT;
          break;
      case 3:
-@@ -10941,7 +11134,7 @@ void gen_rdhwr(DisasContext *ctx, int rt, int rd, int sel)
+@@ -10941,7 +11157,7 @@ void gen_rdhwr(DisasContext *ctx, int rt, int rd, int sel)
          translator_io_start(&ctx->base);
          gen_helper_rdhwr_cvmcount(t0, tcg_env);
          gen_store_gpr(t0, rt);
@@ -7994,7 +8035,7 @@ index e3467d1..095d430 100644
          ctx->base.is_jmp = DISAS_EXIT;
          break;
      default:            /* Invalid */
-@@ -10981,11 +11174,11 @@ static void gen_branch(DisasContext *ctx, int insn_bytes)
+@@ -10981,11 +11197,11 @@ static void gen_branch(DisasContext *ctx, int insn_bytes)
              if (proc_hflags & MIPS_HFLAG_BX) {
                  tcg_gen_xori_i32(hflags, hflags, MIPS_HFLAG_M16);
              }
@@ -8008,7 +8049,7 @@ index e3467d1..095d430 100644
              break;
          case MIPS_HFLAG_BC:
              /* Conditional branch */
-@@ -10995,7 +11188,7 @@ static void gen_branch(DisasContext *ctx, int insn_bytes)
+@@ -10995,7 +11211,7 @@ static void gen_branch(DisasContext *ctx, int insn_bytes)
                  tcg_gen_brcondi_tl(TCG_COND_NE, bcond, 0, l1);
                  gen_goto_tb(ctx, 1, ctx->base.pc_next + insn_bytes);
                  gen_set_label(l1);
@@ -8017,7 +8058,7 @@ index e3467d1..095d430 100644
              }
              break;
          case MIPS_HFLAG_BR:
-@@ -11014,7 +11207,7 @@ static void gen_branch(DisasContext *ctx, int insn_bytes)
+@@ -11014,7 +11230,7 @@ static void gen_branch(DisasContext *ctx, int insn_bytes)
              } else {
                  tcg_gen_mov_tl(cpu_PC, btarget);
              }
@@ -8026,7 +8067,7 @@ index e3467d1..095d430 100644
              break;
          default:
              LOG_DISAS("unknown branch 0x%x\n", proc_hflags);
-@@ -14545,7 +14738,19 @@ static bool decode_opc_legacy(CPUMIPSState *env, DisasContext *ctx)
+@@ -14545,7 +14761,19 @@ static bool decode_opc_legacy(CPUMIPSState *env, DisasContext *ctx)
                       * DISAS_STOP isn't sufficient, we need to ensure we break
                       * out of translated code to check for pending interrupts.
                       */
@@ -8047,7 +8088,7 @@ index e3467d1..095d430 100644
                      ctx->base.is_jmp = DISAS_EXIT;
                      break;
                  default:            /* Invalid */
-@@ -15095,6 +15300,8 @@ static void mips_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
+@@ -15095,6 +15323,8 @@ static void mips_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
  
      ctx->page_start = ctx->base.pc_first & TARGET_PAGE_MASK;
      ctx->saved_pc = -1;
@@ -8056,7 +8097,7 @@ index e3467d1..095d430 100644
      ctx->insn_flags = env->insn_flags;
      ctx->CP0_Config0 = env->CP0_Config0;
      ctx->CP0_Config1 = env->CP0_Config1;
-@@ -15120,6 +15327,7 @@ static void mips_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
+@@ -15120,6 +15350,7 @@ static void mips_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
               (env->insn_flags & (INSN_LOONGSON2E | INSN_LOONGSON2F));
      ctx->vp = (env->CP0_Config5 >> CP0C5_VP) & 1;
      ctx->mrp = (env->CP0_Config5 >> CP0C5_MRP) & 1;
@@ -8064,7 +8105,7 @@ index e3467d1..095d430 100644
      ctx->nan2008 = (env->active_fpu.fcr31 >> FCR31_NAN2008) & 1;
      ctx->abs2008 = (env->active_fpu.fcr31 >> FCR31_ABS2008) & 1;
      ctx->mi = (env->CP0_Config5 >> CP0C5_MI) & 1;
-@@ -15155,12 +15363,45 @@ static void mips_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
+@@ -15155,12 +15386,45 @@ static void mips_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cs)
  
  static void mips_tr_tb_start(DisasContextBase *dcbase, CPUState *cs)
  {
@@ -8110,7 +8151,7 @@ index e3467d1..095d430 100644
      tcg_gen_insn_start(ctx->base.pc_next, ctx->hflags & MIPS_HFLAG_BMASK,
                         ctx->btarget);
  }
-@@ -15226,6 +15467,15 @@ static void mips_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
+@@ -15226,6 +15490,15 @@ static void mips_tr_translate_insn(DisasContextBase *dcbase, CPUState *cs)
          return;
      }
  
@@ -8126,7 +8167,7 @@ index e3467d1..095d430 100644
      /*
       * End the TB on (most) page crossings.
       * See mips_tr_init_disas_context about single-stepping a branch
-@@ -15243,12 +15493,18 @@ static void mips_tr_tb_stop(DisasContextBase *dcbase, CPUState *cs)
+@@ -15243,17 +15516,26 @@ static void mips_tr_tb_stop(DisasContextBase *dcbase, CPUState *cs)
  
      switch (ctx->base.is_jmp) {
      case DISAS_STOP:
@@ -8147,7 +8188,15 @@ index e3467d1..095d430 100644
          gen_goto_tb(ctx, 0, ctx->base.pc_next);
          break;
      case DISAS_EXIT:
-@@ -15363,6 +15619,15 @@ void mips_restore_state_to_opc(CPUState *cs,
+         tcg_gen_exit_tb(NULL, 0);
+         break;
++    case DISAS_ERET:
++        gen_goto_ptr(ctx);
++        break;
+     case DISAS_NORETURN:
+         break;
+     default:
+@@ -15363,6 +15645,15 @@ void mips_restore_state_to_opc(CPUState *cs,
  {
      CPUMIPSState *env = cpu_env(cs);
  
@@ -8164,7 +8213,7 @@ index e3467d1..095d430 100644
      env->hflags &= ~MIPS_HFLAG_BMASK;
      env->hflags |= data[1];
 diff --git a/target/mips/tcg/translate.h b/target/mips/tcg/translate.h
-index ab2e217..ca1caff 100644
+index ab2e217..e935145 100644
 --- a/target/mips/tcg/translate.h
 +++ b/target/mips/tcg/translate.h
 @@ -16,6 +16,9 @@
@@ -8201,6 +8250,14 @@ index ab2e217..ca1caff 100644
      bool nan2008;
      bool abs2008;
      bool mi;
+@@ -57,6 +70,7 @@ typedef struct DisasContext {
+ #define DISAS_STOP       DISAS_TARGET_0
+ #define DISAS_EXIT       DISAS_TARGET_1
+ #define DISAS_SEMIHOST   DISAS_TARGET_2
++#define DISAS_ERET       DISAS_TARGET_3     /* scribbler: eret, cpu_PC written by the helper */
+ 
+ /* MIPS major opcodes */
+ #define MASK_OP_MAJOR(op)   (op & (0x3F << 26))
 diff --git a/tcg/region.c b/tcg/region.c
 index 1145f35..dd3c324 100644
 --- a/tcg/region.c

@@ -14359,3 +14359,10 @@ Open:
 - Tests: the K1C set, all 0; Hi asid/selfmod/stress 0. The guest set does not catch a lost interrupt line;
   check it with tools/speedcheck/causerace.sh QEMUTREE (cuts mips_cause_update() from the tree: 0 lines lost,
   the old write loses millions; fails on any plain CP0_Cause write left in target/mips or hw/mips).
+
+## MIPS eret goes on through the jump cache (2026-12-06, job mipsspeed, fix 6)
+
+- target/mips (marker DISAS_ERET): eret ends with gen_goto_ptr(); exception_return() raises the exit request when an
+  interrupt is pending, so it is taken at once. Not with icount, single-step or CF_NO_GOTO_PTR.
+  SCRIBBLER_MIPS_ERET_GOTO=0: the exit as before.
+- Tests: the K1C set, all 0. Broken variant caught (no exit asked for with an interrupt pending).
