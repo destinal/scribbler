@@ -2595,6 +2595,7 @@ pub(crate) mod tests {
 
     /// Everything reachable, with its metadata and data, alike in both.
     fn same_files(a: &Tree, b: &Tree) {
+        #[expect(clippy::type_complexity, reason = "a test's own list of what it compares, used here only")]
         fn walk(t: &Tree, inum: u64, path: String, out: &mut Vec<(String, u32, u64, Vec<u8>, BTreeMap<Vec<u8>, Vec<u8>>)>) {
             let n = &t.nodes[&inum];
             let data = match &n.content {

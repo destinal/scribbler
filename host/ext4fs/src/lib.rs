@@ -94,6 +94,7 @@ macro_rules! fail {
 pub(crate) use fail;
 
 /// Where a file system's bytes are: a file, a partition of an image, memory.
+#[expect(clippy::len_without_is_empty, reason = "len is a medium's size, which may not be known; a medium is never \"empty\"")]
 pub trait Storage {
     fn read_at(&mut self, at: u64, buf: &mut [u8]) -> io::Result<()>;
     fn write_at(&mut self, at: u64, data: &[u8]) -> io::Result<()>;

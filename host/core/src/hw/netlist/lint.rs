@@ -625,6 +625,7 @@ impl Check<'_> {
     }
 
     /// One pin of one key.
+    #[expect(clippy::too_many_arguments, reason = "what its one caller knows about the pin; a struct for them would be built only there")]
     fn pin(&mut self, section: &str, key: &str, val: &Val, r: &PinRef, spec: Option<&Value>, owner: &str, untabled: &mut Vec<String>) {
         let Some(chip) = self.mcus.get(&r.chip) else { return }; // a virtual pin (probe:z_virtual_endstop): Klipper's own
         let Some(chip) = *chip else {

@@ -45,6 +45,7 @@ fn write(m: &Machine, old: &str, new: &str, mut said: Vec<String>) -> anyhow::Re
 /// A value as its parameter's declaration wants it: one of its `values`, a number, else a text.
 fn typed(decl: &Value, text: &str) -> Value {
     if let Some(allowed) = decl["values"].as_array() {
+        #[expect(clippy::cmp_owned, reason = "to_string is a number's or a bool's JSON text; `*v == text` would match strings only")]
         if let Some(v) = allowed.iter().find(|v| v.as_str() == Some(text) || v.to_string() == text) {
             return v.clone();
         }

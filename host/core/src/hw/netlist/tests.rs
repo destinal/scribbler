@@ -2051,6 +2051,7 @@ fn fw_with(name: &str, files: &[&str]) -> std::path::PathBuf {
 #[test]
 fn the_last_stock_models_templates_give_cfg_rs_s_descriptions_byte_for_byte() {
     let k1c_cfsc = "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n";
+    #[expect(clippy::type_complexity, reason = "a table of test cases, its row type spelled out once")]
     let cases: &[(&str, &str, &str, &[&str], Option<&str>, &str)] = &[
         (
             "creality/ender3-v4",

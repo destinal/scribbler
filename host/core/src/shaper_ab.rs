@@ -980,6 +980,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::approx_constant, reason = "1.4142 is a number to print, not an approximation of SQRT_2")]
     fn numbers_as_c_prints_them() {
         assert_eq!(g4(11520.0), "1.152e+04");
         assert_eq!(g4(601.0), "601");

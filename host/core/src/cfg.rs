@@ -1196,6 +1196,7 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         let mut analogue = false;
         let inset = 15.0;
         let corners = [(inset, inset), (bed[0] - inset, inset), (inset, bed[1] - inset), (bed[0] - inset, bed[1] - inset)];
+        #[expect(clippy::needless_range_loop, reason = "i counts the gauges; the corners are read only when there are four")]
         for i in 0..n {
             let (ck, da) = (p.pin(t.get(&format!("pres{i}_clk_pins"))), p.pin(t.get(&format!("pres{i}_sdo_pins"))));
             let adc = p.adc(t.get(&format!("pres{i}_adc_pins")));

@@ -164,6 +164,7 @@ fn targets<'a>(chips: &'a [Chip], which: Option<&str>) -> anyhow::Result<Vec<&'a
     Ok(targets)
 }
 
+#[expect(clippy::too_many_arguments, reason = "an options struct would change all ten callers and no behaviour")]
 pub fn set_in_text(
     text: &str,
     chips: &[Chip],
