@@ -18,6 +18,7 @@ mod chips;
 mod chipsview;
 
 const USAGE: &str = "usage: scribbler <command>
+  version                            this program's version (also --version, -V)
   list                               the printers
   models [--all]                     the printers that can be made and have been seen to work; --all: also the
                                      untested ones, and those the emulator cannot run yet, with the reason
@@ -627,6 +628,9 @@ fn go(args: &[String]) -> Result<()> {
         }
     };
     match cmd {
+        "version" | "--version" | "-V" => {
+            println!("scribbler {} ({} {})", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
+        }
         "list" => {
             for m in machine::list() {
                 println!("{:<24} {:<16} {}  {}", m.id, m.model()["name"].as_str().unwrap_or("?"), if m.running() { "running" } else { "off    " }, m.name());
