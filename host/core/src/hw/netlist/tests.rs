@@ -1423,6 +1423,7 @@ fn fw_with(name: &str, files: &[&str]) -> std::path::PathBuf {
 /// file no chip takes).
 #[test]
 fn the_last_stock_models_templates_give_cfg_rs_s_descriptions_byte_for_byte() {
+    let k1c_cfsc = "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n";
     let cases: &[(&str, &str, &str, &[&str], Option<&str>, &str)] = &[
         ("creality/ender3-v4", "ender3-v4", "Creality printer, from F009_CR4NU200360C20/printer.cfg",
          &["mcu0_140_G31-mcu0_022_000.bin", "noz0_110_G30-noz0_019_000.bin"], None, "desc-v4-stock.json"),
@@ -1434,6 +1435,10 @@ fn the_last_stock_models_templates_give_cfg_rs_s_descriptions_byte_for_byte() {
         ("snapmaker/u1", "snapmaker-u1", "Creality printer, from cfg-now/printer.cfg", &["at32f403a.bin", "at32f415.bin", "gd32h757.bin"], None, "desc-u1-stock.json"),
         ("creality/k3", "k3", "Creality printer, from cfg-now/printer.cfg",
          &["mcu0_110_G41-mcu0_121_000.bin", "noz1_100_G30-noz1_110_000.bin", "mot2_022_C30-mot2_002_094.bin"], None, "desc-k3-stock.json"),
+        // (the K1C on the CFS-C line has no golden printer: the configuration from the CFS-C package, k1c-x2000-cfs-c,
+        // with the K1 Max CFS-C golden printer's chip firmware - the same package's files)
+        ("creality/k1c-cfsc", "k1c-cfsc", "Creality printer, from k1c-x2000-cfs-c/printer.cfg",
+         &["mcu0_120_G32.bin", "noz0_120_G30.bin", "bed0_110_G21.bin"], Some(k1c_cfsc), "desc-k1ccfsc.json"),
     ];
     for (id, model, title, files, cfg, fixture) in cases {
         let cfg = cfg.map(|text| crate::cfg::parse(text, std::path::Path::new(".")));

@@ -333,8 +333,8 @@ What the K1 family's boards and the bridge gained for it (each a rule of `bridge
   bed's heater is on the raw pin `main.mcu.PC8` (the board's `HEATER_BED` is the others' PB10)
   and its four gauges are plugged into `STRAIN3..STRAIN0` (its configuration numbers the same
   four sockets the other way round). No new bridge rule. Gates: `desc-k1.json`, `desc-k1se.json`,
-  `desc-k1max.json`. The CFS-C firmware's K1s (`k1c-cfsc`, `k1max-cfsc`) have no template: to
-  that firmware they are other machines (a wiper, another probe's figures, no fan signals).
+  `desc-k1max.json`. The CFS-C firmware's K1s (`k1c-cfsc`, `k1max-cfsc`) have templates of their
+  own: to that firmware they are other machines (a wiper, another probe's figures, no fan signals).
 - **CR-10 SE**: the Nebula Pad (`UART1`, `UART7`) with `cr10se-mainboard` and `cr10se-toolhead`,
   which gained connectors and on-board TMC2209s. One new rule: **a gauge on an analogue input**
   (`load-cell/analog` on a connector of type `"analog"`): a `"gauges"` entry with the chip's
@@ -533,8 +533,8 @@ parts is an error otherwise). A line the driver has not, or a pin that is none, 
 
 The config check: Creality's `[creality_extra_endstop]` takes the word `None` for "no further end
 switch"; that is not reported as a pin the chip lacks. Against the golden printer k1max-cfsc-stock
-the template is clean (73 pins and figures agree). The K1C on this line (`k1c-cfsc`) has no
-template yet: there is no golden printer or configuration of it to hold one against.
+the template is clean (73 pins and figures agree). The K1C on this line has its own template
+(below).
 
 
 ### An accelerometer's resonance profile (`set.resonance`, `src/resonance.rs`)
@@ -633,3 +633,10 @@ template's sources name; the hints are in the templates, as for the others).
   PJ7`) or a switch of the section's own (the clamp's, `[extruder] endstop_pin`) as the section's
   end, and leaves Creality's `[heater_chamber]` alone (its `outer_loop_fan_pins` names fan
   sections, not pins).
+- **K1C on the CFS-C line** (`printers/creality/k1c-cfsc.json`): the K1 Max CFS-C template with the
+  K1C's figures and its bed heater on the mainboard's own `HEATER_BED`; one configuration (no
+  printer0.cfg), so no `"calibration"` block. No golden printer: its gate is the configuration from
+  the CFS-C package with the K1 Max CFS-C golden's chip firmware (the same package).
+
+With these every model of `scribbler models` has a template (the OpenCreator from Scratch variants
+of the Creator 5 and 5 Pro are their base models' machines, `variant_of`).

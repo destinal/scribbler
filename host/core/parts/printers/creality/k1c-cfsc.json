@@ -1,0 +1,351 @@
+{
+  "schema": "printer",
+  "id": "creality/k1c-cfsc",
+  "rev": 1,
+  "name": "K1C (CFS-C firmware)",
+  "about": "The K1C on Creality's CFS-C firmware line (1.1.0.27) as a machine (format 3): the K1C's three boards, configured as this firmware does - prtouch_v3 reads the bed's four gauges, a nozzle wiper, no speed signals of fans are checked, the extruder's driver configured on one wire with a DIAG line (the K1 Max's template on the same line, with the K1C's figures).",
+  "fits": [
+    {
+      "model": "k1c-cfsc"
+    }
+  ],
+  "machine": {
+    "format": 3,
+    "title": "K1C (CFS-C firmware)",
+    "boards": {
+      "host": {
+        "is": "creality/k1-x2000"
+      },
+      "main": {
+        "is": "creality/k1-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "nozzle": {
+        "is": "creality/k1-nozzle-board",
+        "chips": {
+          "nozzle": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "bed": {
+        "is": "creality/k1-bed-board",
+        "chips": {
+          "bed": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART7", "main.HOST"]
+      },
+      {
+        "join": ["host.UART1", "nozzle.HOST"]
+      },
+      {
+        "join": ["host.UART9", "bed.HOST"]
+      },
+      {
+        "join": ["main.PROBE_SYNC", "bed.PROBE_SYNC"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/stepper",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "sense": -1
+        },
+        "shared": true,
+        "note": "its driver's DIAG line (mainboard PB12) is also what the firmware's configuration names for the extruder's driver: \"shared\""
+      },
+      "stepper_y": {
+        "is": "motor/stepper",
+        "on": "main.Y_MOTOR",
+        "drives": "y",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z",
+        "set": {
+          "sense": -1
+        }
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "nozzle.E_MOTOR",
+        "drives": "e",
+        "driver": {
+          "uart_tx": null,
+          "diag": "main.mcu.PB12"
+        },
+        "shared": true,
+        "note": "this firmware's [tmc2209 extruder]: uart_pin nozzle_mcu:PB11 alone (one wire; the board file's second line PB10 is not used) and diag_pin ^PB12 WITHOUT a chip's name - which Klipper reads as the MAINBOARD's PB12, the X driver's DIAG line. That is Creality's configuration, likely their mistake (the tool head's own PB12 was probably meant); the machine says what the firmware does, not what was meant"
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "nozzle.HEATER0",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "nozzle.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "chassis_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_CHAMBER",
+        "cfg": "temperature_sensor chassis"
+      },
+      "gauge_front_left": {
+        "is": "load-cell/cs1237",
+        "on": {
+          "clock": "bed.bed.PA5",
+          "data": "bed.bed.PA1"
+        },
+        "mount": {
+          "body": "bed",
+          "at": [15, 15, 0]
+        },
+        "cfg": "prtouch_v3",
+        "set": {
+          "read_as": "hx711"
+        },
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "gauge_front_right": {
+        "is": "load-cell/cs1237",
+        "on": {
+          "clock": "bed.bed.PA2",
+          "data": "bed.bed.PA0"
+        },
+        "mount": {
+          "body": "bed",
+          "at": [205, 15, 0]
+        },
+        "cfg": "prtouch_v3",
+        "set": {
+          "read_as": "hx711"
+        },
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "gauge_back_left": {
+        "is": "load-cell/cs1237",
+        "on": {
+          "clock": "bed.bed.PA6",
+          "data": "bed.bed.PA3"
+        },
+        "mount": {
+          "body": "bed",
+          "at": [15, 205, 0]
+        },
+        "cfg": "prtouch_v3",
+        "set": {
+          "read_as": "hx711"
+        },
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "gauge_back_right": {
+        "is": "load-cell/cs1237",
+        "on": {
+          "clock": "bed.bed.PA7",
+          "data": "bed.bed.PA4"
+        },
+        "mount": {
+          "body": "bed",
+          "at": [205, 205, 0]
+        },
+        "cfg": "prtouch_v3",
+        "set": {
+          "read_as": "hx711"
+        },
+        "marks": {
+          "mount": "guessed"
+        }
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "main.FILAMENT",
+        "cfg": "filament_switch_sensor filament_sensor"
+      },
+      "hotend_fan": {
+        "is": "fan/fan",
+        "on": {
+          "gate": "nozzle.nozzle.PB5"
+        },
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan hotend_fan"
+      },
+      "board_fan": {
+        "is": "fan/fan",
+        "on": {
+          "gate": "main.mcu.PB2"
+        },
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "heater_fan hotend_fan",
+        "note": "this firmware switches the mainboard's fan with the hot-end fan: [heater_fan hotend_fan] enable_pin PB2"
+      },
+      "model_fan": {
+        "is": "fan/fan",
+        "on": "nozzle.FAN_MODEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "fan_generic model_fan"
+      },
+      "side_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_AUX",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "fan_generic side_fan"
+      },
+      "chassis_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_CHAMBER",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "temperature_fan chassis_fan"
+      },
+      "accel": {
+        "is": "accel/adxl345",
+        "on": "nozzle.ACCEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "adxl345",
+        "set": {
+          "axes_map": "x,-z,y"
+        }
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "corexy",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [220, 220]
+        },
+        "chamber": {}
+      },
+      "joints": {
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-7.5, 229.2],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "y": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "y",
+          "range": [-1.7, 225.5],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "z": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "z",
+          "range": [-5, 255.5],
+          "mm_per_rev": 2.5
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 6.9
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        }
+      ],
+      "wiper": {
+        "x": [154, 170],
+        "y": 220,
+        "reach": 4,
+        "counts": 30000
+      }
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"]
+  },
+  "sources": [
+    "Creality's printer.cfg of the CFS-C firmware 1.1.0.27 for the K1C (k1c-x2000-cfs-c, in the update CR4CU220812S12_ota_X2000E_V1.1.0.27: the same package as the K1 Max's): every pin, the three serial lines ([mcu leveling_mcu] for the bed's chip), rotation distances and microsteps (X and Y 40 mm a turn at 32, Z 8 mm through 64:20 at 16), travel, the accelerometer's axes_map",
+    "the same configuration as the K1 Max's on this line but for: the bed's heater on PB10 (the K1C's HEATER_BED; the K1 Max's file says PC8), Z at 16 microsteps, the bed (220 x 220) and the travel; and one configuration only (no printer0.cfg: the belts' mm a turn are not read at each start)",
+    "the extruder's driver: [tmc2209 extruder] uart_pin nozzle_mcu:PB11 and diag_pin ^PB12 with no chip named - the MAINBOARD's PB12, the X driver's DIAG line, as on the K1 Max's (\"driver\" on the part, \"shared\" on both)",
+    "the four gauges: the bed board's HX711s read as [prtouch_v3] reads them (\"read_as\": \"hx711\"); their places: a guess, cfg.rs's own - the bed's corners, 15 mm in",
+    "the nozzle wiper: [prtouch_v3] prth_clr_* as cfg.rs reads them (the strip from X 154 to 170 at Y 220; how hard it pushes: a guess)",
+    "where the frame stops X and Y (the joints' ranges, hard_stops): a guess, cfg.rs's own",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "no golden printer of this model: the gate is the installed CLI's `describe` of the configuration with the K1 Max CFS-C golden's chip firmware (the same package; src/testdata/hw/desc-k1ccfsc.json)"
+  ]
+}
