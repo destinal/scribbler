@@ -14340,3 +14340,12 @@ Open:
   at BadVAddr into QEMU's TLB for the mode returned to, through get_physical_address() as a load and tlb_set_page(),
   as the retried access's fill would. SCRIBBLER_MIPS_ERET_FILL=0: off.
 - Tests: the K1C set (sc/ in the work folder), all 0. Broken variants caught (always writable; the next page).
+
+## MIPS guest TLB entries leave only the QEMU TLB indexes that were filled (2026-12-06, job mipsspeed, fix 4)
+
+- target/mips (marker qemu_filled): CPUMIPSTLBContext.qemu_filled, set before each fill, cleared by the own thread's
+  ASID flush; r4k_invalidate_tlb() flushes the entry's pages from those indexes only (jump cache as before).
+  SCRIBBLER_MIPS_FLUSH_FILLED=0: all indexes.
+- Tests: the K1C set, all 0, plus the evicting flushpage variants (mprotev, kprotev: the page's guest entry
+  pushed out first; without that the kernel's flush changes the ASID and hides a missed page flush). Broken
+  variants caught: user index never flushed (mprotev), kernel index never flushed (kprotev).

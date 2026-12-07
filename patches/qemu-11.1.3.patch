@@ -6144,10 +6144,10 @@ index 319147a..752f09c 100644
  
  /**
 diff --git a/target/mips/internal.h b/target/mips/internal.h
-index c5c2868..0cf1114 100644
+index c5c2868..f9dcdb3 100644
 --- a/target/mips/internal.h
 +++ b/target/mips/internal.h
-@@ -152,6 +152,16 @@ struct CPUMIPSTLBContext {
+@@ -152,6 +152,26 @@ struct CPUMIPSTLBContext {
      void (*helper_tlbr)(CPUMIPSState *env);
      void (*helper_tlbinv)(CPUMIPSState *env);
      void (*helper_tlbinvf)(CPUMIPSState *env);
@@ -6159,6 +6159,16 @@ index c5c2868..0cf1114 100644
 +     */
 +#define R4K_BUCKETS 1024
 +    bool index_valid;
++    /*
++     * scribbler: the MMU indexes of QEMU's TLB (kernel 0, supervisor 1, user 2, ERL 3) that
++     * may hold a page from the guest TLB: set by every fill (mips_cpu_tlb_fill(),
++     * mips_eret_fill()), cleared when this processor's own thread has emptied them of all
++     * but unmapped kseg0/kseg1 (mips_tlb_flush_asid()).  Taking a guest TLB entry's pages
++     * out (r4k_invalidate_tlb()) needs only these indexes: Linux never runs in supervisor
++     * mode, and in ERL only before its first change of ASID.  More bits than needed, never
++     * fewer.
++     */
++    uint32_t qemu_filled;
 +    int16_t index_head[R4K_BUCKETS + 1];
 +    int16_t index_next[MIPS_TLB_MAX];
      union {
@@ -6944,7 +6954,7 @@ index b54cbe8..9229b8f 100644
  }
  
 diff --git a/target/mips/tcg/system/tlb_helper.c b/target/mips/tcg/system/tlb_helper.c
-index 4398c6f..edae5e8 100644
+index 4398c6f..23887c5 100644
 --- a/target/mips/tcg/system/tlb_helper.c
 +++ b/target/mips/tcg/system/tlb_helper.c
 @@ -31,11 +31,62 @@
@@ -7136,7 +7146,7 @@ index 4398c6f..edae5e8 100644
      env->tlb->map_address = &r4k_map_address;
      env->tlb->helper_tlbwi = r4k_helper_tlbwi;
      env->tlb->helper_tlbwr = r4k_helper_tlbwr;
-@@ -489,11 +599,62 @@ void mmu_init(CPUMIPSState *env, const mips_def_t *def)
+@@ -489,11 +599,71 @@ void mmu_init(CPUMIPSState *env, const mips_def_t *def)
      }
  }
  
@@ -7188,6 +7198,15 @@ index 4398c6f..edae5e8 100644
 +    } else {
 +        tlb_flush(env_cpu(env));
 +    }
++    /*
++     * scribbler: done here and now only by the processor's own thread (from another, the
++     * flush is queued to it: the bits stay); what may stay is kseg0/kseg1 in the kernel's
++     * index, which the guest TLB never maps while the window is kept (mips_tlb_keep_on():
++     * not with segment control).
++     */
++    if (qemu_cpu_is_self(env_cpu(env))) {
++        env->tlb->qemu_filled = 0;
++    }
 +}
 +
  void cpu_mips_tlb_flush(CPUMIPSState *env)
@@ -7200,7 +7219,23 @@ index 4398c6f..edae5e8 100644
  }
  
  static void raise_mmu_exception(CPUMIPSState *env, target_ulong address,
-@@ -966,6 +1127,46 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+@@ -932,6 +1102,7 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+         break;
+     }
+     if (ret == TLBRET_MATCH) {
++        env->tlb->qemu_filled |= 1u << mmu_idx;     /* scribbler: before the page is there */
+         tlb_set_page(cs, address & TARGET_PAGE_MASK,
+                      physical & TARGET_PAGE_MASK, prot,
+                      mmu_idx, TARGET_PAGE_SIZE);
+@@ -950,6 +1121,7 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+             ret = get_physical_address(env, &physical, &prot, address,
+                                        access_type, mmu_idx);
+             if (ret == TLBRET_MATCH) {
++                env->tlb->qemu_filled |= 1u << mmu_idx;
+                 tlb_set_page(cs, address & TARGET_PAGE_MASK,
+                              physical & TARGET_PAGE_MASK, prot,
+                              mmu_idx, TARGET_PAGE_SIZE);
+@@ -966,6 +1138,47 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
      do_raise_exception_err(env, cs->exception_index, env->error_code, retaddr);
  }
  
@@ -7239,6 +7274,7 @@ index 4398c6f..edae5e8 100644
 +    }
 +    if (eret_fill_on &&
 +        get_physical_address(env, &physical, &prot, address, MMU_DATA_LOAD, mmu_idx) == TLBRET_MATCH) {
++        env->tlb->qemu_filled |= 1u << mmu_idx;
 +        tlb_set_page(env_cpu(env), address & TARGET_PAGE_MASK, physical & TARGET_PAGE_MASK, prot,
 +                     mmu_idx, TARGET_PAGE_SIZE);
 +    }
@@ -7247,7 +7283,12 @@ index 4398c6f..edae5e8 100644
  hwaddr cpu_mips_translate_address(CPUMIPSState *env, target_ulong address,
                                    MMUAccessType access_type, uintptr_t retaddr)
  {
-@@ -1378,6 +1579,8 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+@@ -1375,9 +1588,13 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+     return false;
+ }
+ 
++static int flush_filled = -1;
++
  void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  {
      CPUState *cs = env_cpu(env);
@@ -7256,7 +7297,27 @@ index 4398c6f..edae5e8 100644
      r4k_tlb_t *tlb;
      target_ulong addr;
      target_ulong end;
-@@ -1407,6 +1610,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1389,6 +1606,19 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+ 
+     MMID = mi ? MMID : (uint32_t) ASID;
+ 
++    /*
++     * scribbler: of QEMU's TLB only the indexes that may hold a page from the guest TLB
++     * (qemu_filled); the jump cache's entries for the pages go in any case.
++     * SCRIBBLER_MIPS_FLUSH_FILLED=0: all, as before (for comparing).
++     */
++    if (unlikely(flush_filled < 0)) {
++        const char *v = scribbler_getenv("MIPS_FLUSH_FILLED");
++
++        flush_filled = !(v && v[0] == '0');
++    }
++    if (flush_filled) {
++        idxmap &= env->tlb->qemu_filled;
++    }
+     tlb = &env->tlb->mmu.r4k.tlb[idx];
+     /*
+      * The qemu TLB is flushed when the ASID/MMID changes, so no need to
+@@ -1407,6 +1637,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
           */
          env->tlb->mmu.r4k.tlb[env->tlb->tlb_in_use] = *tlb;
          env->tlb->tlb_in_use++;
@@ -7264,7 +7325,7 @@ index 4398c6f..edae5e8 100644
          return;
      }
  
-@@ -1421,7 +1625,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1421,7 +1652,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | (mask >> 1);
          while (addr < end) {
@@ -7273,7 +7334,7 @@ index 4398c6f..edae5e8 100644
              addr += TARGET_PAGE_SIZE;
          }
      }
-@@ -1434,7 +1638,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1434,7 +1665,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | mask;
          while (addr - 1 < end) {

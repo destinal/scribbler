@@ -127,6 +127,9 @@ to_patch unwind_cached accel/tcg/translate-all.c \
 # ... before eret after a MIPS TLB exception filled QEMU's TLB (mips_eret_fill)
 to_patch mips_eret_fill target/mips/tcg/system/special_helper.c \
     target/mips/tcg/system/special_helper.c target/mips/tcg/system/tlb_helper.c target/mips/tcg/tcg-internal.h
+# ... before a MIPS guest TLB entry's pages left only the QEMU TLB indexes that were filled (qemu_filled)
+to_patch qemu_filled target/mips/internal.h \
+    target/mips/internal.h target/mips/tcg/system/tlb_helper.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
