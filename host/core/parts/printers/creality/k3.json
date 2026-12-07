@@ -14,7 +14,7 @@
     "not in any file (Creality's compiled module's defaults, k3-controller.md 4.2): the rack's places - X 34 mm and every nozzle_interval (58) from there, Y 312 - and how a carried hot end meets the rack (mechanics.changer.front, slot: cfg.rs's figures, 0.7 mm nearer than the module's)",
     "where the filament cutter stops the head (mechanics.cutter_stop): 0.4 mm short of [cut] default_cut_pos_x, 8 mm about cut_pos_y - cfg.rs's figure",
     "where the frame stops X and Y, how far the belts give, the clamp's travel (3 mm), the eddy sensor's answer, the PCF8574's levels (four 0.4 mm nozzles), the wiper's push: guesses, cfg.rs's own",
-    "thermistors: the configuration's own tables (my_thermistor, custom_bed_thermistor, ntc_100k_b4300) are answered by the simulator's one built-in curve - as cfg.rs leaves them (ack: the four hot ends' my_thermistor, the bed's custom_bed_thermistor, the chamber's ntc_100k_b4300)",
+    "thermistors: the configuration's own tables (my_thermistor, custom_bed_thermistor, ntc_100k_b4300) - [extruder]'s and the bed's are followed by the simulated thermistors (\"thermistor_tables\", read from the configuration at each start, as cfg.rs reads them); [extruder1..3]'s and the chamber's are answered by the simulator's one built-in curve (the runtime takes a table for the first hot end and the bed only) (ack: the four hot ends' my_thermistor, the bed's custom_bed_thermistor, the chamber's ntc_100k_b4300)",
     "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
     "the gate: the installed CLI's `describe` of the golden printer k3-stock's configuration (src/testdata/hw/desc-k3-stock.json); the extruder's controller behind the tool head's chip (\"behind\") as the K2's"
   ],

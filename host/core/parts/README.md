@@ -482,7 +482,8 @@ known but not modelled, from Creality's stock configurations. What these machine
 
 Acknowledged in the templates (`"ack"`, each with its reason in `"sources"`): the Hi's three
 `[filament_switch_sensor filament_sensor_3..5]` on pins that are other things; the K2s' own
-thermistor tables for the hot end and the bed (today's runtime uses its built-in curve); the K2
+thermistor tables for the hot end and the bed (the simulated thermistors follow them: "thermistor_tables",
+read from the configuration at each start); the K2
 Pro's `[fan_feedback] fan0_pin` with two pins. The check's table gained `prtouch_v3`,
 `motor_control`, `z_align`, keys that hold several pins (`"each"`) and keys the table names
 although they do not end in "pin"; `io_remap` is not checked. Gates: `desc-hicfs.json`,

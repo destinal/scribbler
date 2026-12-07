@@ -17,7 +17,7 @@
     "where the cutter's lever stands (X -29.9: the middle of [limit_pos_detect] cut_pos_min -25 and cut_pos_max -35, less cut_pos_offset): cfg.rs's guess",
     "the filament selector's places: [filament_selector_opt] position_encodings 7, 6, 3, 5 with photo_active_state 1",
     "the bed: 800 W on 220 V mains (models.json \"bed_watts\"); the hot end: a guess (cfg.rs's 60 W)",
-    "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - the printer's own first start rewrites its printer.cfg to read the hot end through a table of its own ([thermistor my_thermistor]), as the i7's does; today's runtime simulates it with its built-in curve, as for a printer that follows its printer.cfg",
+    "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - the printer's own first start rewrites its printer.cfg to read the hot end through a table of its own ([thermistor my_thermistor]), as the i7's does; the simulated thermistor follows that table (\"thermistor_tables\", read from the configuration at each start, as for a printer that follows its printer.cfg)",
     "gate: the bridge's output equals the installed CLI's `describe` of the golden printer's configuration with the model's hints (src/testdata/hw/desc-i8-stock.json)"
   ],
   "machine": {

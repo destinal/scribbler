@@ -18,7 +18,7 @@
     "the hot-end fan runs with its pin low ([heater_fan hotend_fan] pin !nozzle_mcu:PA9; models.json's \"fan_signals\" pair it with PA8)",
     "the bed: 800 W on 220 V mains (models.json \"bed_watts\"); the hot end: a guess (cfg.rs's 60 W)",
     "the chip under the bed: the package has no firmware for it, the tool head's runs in it (models.json \"stand_in\"; the board hi-bed-board)",
-    "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - read through a table of the configuration's own ([thermistor my_thermistor]); today's runtime simulates it with its built-in curve, as for a printer that follows its printer.cfg",
+    "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - read through a table of the configuration's own ([thermistor my_thermistor]); the simulated thermistor follows that table (\"thermistor_tables\", read from the configuration at each start, as for a printer that follows its printer.cfg)",
     "gate: the bridge's output equals the installed CLI's `describe` of this configuration with the model's hints (src/testdata/hw/desc-v4-stock.json)"
   ],
   "machine": {

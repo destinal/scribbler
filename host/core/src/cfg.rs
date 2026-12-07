@@ -1793,13 +1793,25 @@ fn generic_heaters(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<St
 
 /// A three-point [thermistor NAME] table and the pull-up it is read against, for a heater
 /// whose sensor_type names one: [[degrees, ohms] x 3], ohms.
-fn thermistor_table(p: &Printer, heater: &str) -> Option<Value> {
-    let h = p.sec(heater)?;
-    let t = p.sec(&format!("thermistor {}", h.get("sensor_type")?.trim()))?;
+fn thermistor_table(cfg: &Config, heater: &str) -> Option<Value> {
+    let h = cfg.get(heater)?;
+    let t = cfg.get(&format!("thermistor {}", h.get("sensor_type")?.trim()))?;
     let points: Vec<Value> = (1..=3).filter_map(|i| {
         Some(json!([t.get(&format!("temperature{i}"))?.trim().parse::<f64>().ok()?, t.get(&format!("resistance{i}"))?.trim().parse::<f64>().ok()?]))
     }).collect();
     (points.len() == 3).then(|| json!({"points": points, "pullup": num(Some(h), "pullup_resistor", 4700.0)}))
+}
+
+/// "thermistor_tables": the hot end's and the bed's thermistor where the firmware reads it through a
+/// [thermistor NAME] table of the configuration's own - the firmware's word on what the part is. The simulated
+/// thermistor then follows that table, so that the temperature Klipper works out is the simulated part's
+/// (answered on the built-in EPCOS curve instead, a nozzle held at "200" was 209 C). Creality's K2, K2 Pro and
+/// K3 name such tables in their stock configuration; the Hi, SPARKX i7 and i8 switch [extruder] to
+/// my_thermistor at their first start; Sovol's SV08 has them for both. Read from the configuration at each
+/// start by both paths (cfg.rs here, the bridge for a printer on its hardware file): it is the firmware's
+/// to change, as microsteps are.
+pub(crate) fn thermistor_tables(cfg: &Config) -> Map<String, Value> {
+    [("hotend", "extruder"), ("bed", "heater_bed")].iter().filter_map(|(key, section)| Some((key.to_string(), thermistor_table(cfg, section)?))).collect()
 }
 
 /// What a machine like the Sovol SV08 has that Creality's have not, each only where the
@@ -1810,7 +1822,8 @@ fn thermistor_table(p: &Printer, heater: &str) -> Option<Value> {
 /// - a [probe] that is not at the nozzle: "probe_offset";
 /// - [probe_pressure] (Sovol's module, a switch the nozzle is pressed on) with
 ///   [z_offset_calibration] endstop_xy_position: "pad";
-/// - heaters read through a [thermistor] table of the configuration's own: "thermistor_tables";
+/// - heaters read through a [thermistor] table of the configuration's own: "thermistor_tables" (any
+///   printer's, not only Sovol's: `thermistor_tables`);
 ///   (the simulator reads all of these, qemu/hw/arm/printer_boards.c; the accelerometer on the
 ///   SPI bus it does not: that needs the chip's SPI controller)
 /// - a hot-end fan with a tachometer_pin: a "fans" entry, where no other speed signal is given;
@@ -1862,12 +1875,8 @@ fn sovol_gantry(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<Strin
             guesses.push(format!("the nozzle's pressure switch stands at X {} Y {}, its top {up} mm above the bed, and closes when the nozzle touches it", at[0], at[1]));
         }
     }
-    let tables: Map<String, Value> = [("hotend", "extruder"), ("bed", "heater_bed")].iter()
-        .filter_map(|(key, section)| Some((key.to_string(), thermistor_table(p, section)?))).collect();
-    // (The K2, K2 Pro, K3 and Ender-3 V4 have such tables too, and the simulator answers them
-    // with its one built-in thermistor. Left so for them: their descriptions are compared
-    // byte for byte against what they were, and they pass their self-checks as they are.)
-    if !tables.is_empty() && p.sec("probe_pressure").is_some() {
+    let tables = thermistor_tables(p.cfg);
+    if !tables.is_empty() {
         d.insert("thermistor_tables".into(), Value::Object(tables));
     }
     if d.get("fans").and_then(Value::as_array).is_some_and(|f| f.is_empty()) {

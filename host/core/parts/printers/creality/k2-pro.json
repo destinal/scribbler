@@ -14,7 +14,7 @@
     "bed size 300 x 300: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
     "where the cutter's lever stands (the middle of [box] check_cut_pos_x_min..max, less [motor_control] cut_pos_offset, less the 1.5 mm the homing shifts the head), where the Z barrier switches (10 mm before the end of Z), how hard the wiper pushes (twice the firmware's threshold): cfg.rs's guesses",
     "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
-    "acknowledged (\"ack\"): the stock configuration reads the hot end's and the bed's thermistors through tables of its own ([thermistor my_thermistor], [thermistor custom_bed_thermistor]); today's runtime simulates both with its built-in curve, as it does for a printer that follows its printer.cfg; [fan_feedback] fan0_pin names two pins (PC6, PC2), which today's runtime does not take for a speed signal",
+    "acknowledged (\"ack\"): the stock configuration reads the hot end's and the bed's thermistors through tables of its own ([thermistor my_thermistor], [thermistor custom_bed_thermistor]); the simulated thermistors follow those tables (\"thermistor_tables\", read from the configuration at each start, as for a printer that follows its printer.cfg); [fan_feedback] fan0_pin names two pins (PC6, PC2), which today's runtime does not take for a speed signal",
     "gate: the bridge's output equals what cfg.rs makes of the stock configuration (the tests' description of a stock printer)"
   ],
   "machine": {

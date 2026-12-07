@@ -1264,6 +1264,11 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         return Err(refused);
     }
     let after: &[(&str, &str)] = if m.chips.iter().any(|c| c.wiring.as_deref() == Some("creator5")) { &[("c5_sense", "hotends"), ("doors", "docks"), ("probe_offset", "probe"), ("fixture", "probe")] } else { &[] };
+    // the thermistors the firmware reads through a table of its configuration's own (`cfg::thermistor_tables`):
+    // the firmware's, read at each start as cfg.rs reads them
+    if let Some(tables) = cfg.map(crate::cfg::thermistor_tables).filter(|t| !t.is_empty()) {
+        d.insert("thermistor_tables".into(), Value::Object(tables));
+    }
     out.description = ordered(d, after);
     // cfg.rs's order of saying them: the frame and the motors, the machine's notes, the further heaters, the tool
     // changer, the gauges, the probe, the fans' speed signals, the accelerometers
