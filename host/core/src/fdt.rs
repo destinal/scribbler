@@ -55,7 +55,7 @@ fn properties(t: &[u8], path: &str) -> Option<Vec<(String, usize, usize, usize)>
                 let s = t.get(at + 4..)?;
                 let len = s.iter().position(|c| *c == 0)?;
                 here.push(String::from_utf8_lossy(&s[..len]).to_string());
-                at += 4 + (len + 1 + 3) / 4 * 4;
+                at += 4 + (len + 1).div_ceil(4) * 4;
                 if here[1..].iter().map(|n| format!("/{n}")).collect::<String>() == path {
                     found = Some(Vec::new());
                 }
@@ -72,7 +72,7 @@ fn properties(t: &[u8], path: &str) -> Option<Vec<(String, usize, usize, usize)>
                 if let (Some(f), true) = (found.as_mut(), here[1..].iter().map(|n| format!("/{n}")).collect::<String>() == path) {
                     f.push((name(nameoff)?, at + 12, len, at));
                 }
-                at += 12 + (len + 3) / 4 * 4;
+                at += 12 + len.div_ceil(4) * 4;
             }
             NOP => at += 4,
             _ => return found,
@@ -98,7 +98,7 @@ pub fn switch_on(t: &mut [u8], path: &str, blank: &[&str]) -> Result<()> {
     t[*at..*at + 4].copy_from_slice(b"okay");
     for (name, _, len, mark) in &props {
         if blank.contains(&name.as_str()) {
-            let end = mark + 12 + (len + 3) / 4 * 4;
+            let end = mark + 12 + len.div_ceil(4) * 4;
             for word in t[*mark..end].chunks_mut(4) {
                 word.copy_from_slice(&NOP.to_be_bytes());
             }
@@ -121,7 +121,7 @@ mod tests {
             s.extend_from_slice(&BEGIN_NODE.to_be_bytes());
             s.extend_from_slice(n.as_bytes());
             s.push(0);
-            while s.len() % 4 != 0 {
+            while !s.len().is_multiple_of(4) {
                 s.push(0);
             }
         };
@@ -130,7 +130,7 @@ mod tests {
             s.extend_from_slice(&(d.len() as u32).to_be_bytes());
             s.extend_from_slice(&off(n).to_be_bytes());
             s.extend_from_slice(d);
-            while s.len() % 4 != 0 {
+            while !s.len().is_multiple_of(4) {
                 s.push(0);
             }
         };

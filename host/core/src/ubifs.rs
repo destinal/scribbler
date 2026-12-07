@@ -247,7 +247,7 @@ fn length_ok(kind: u8, len: usize, leb_size: usize) -> bool {
 
 /// The node at `offs` of a LEB, checked (magic, kind, length, checksum): (kind, length).
 fn node_at(leb: &[u8], offs: usize) -> Option<(u8, usize)> {
-    if offs % 8 != 0 || offs + CH > leb.len() || le32(leb, offs) != MAGIC {
+    if !offs.is_multiple_of(8) || offs + CH > leb.len() || le32(leb, offs) != MAGIC {
         return None;
     }
     let (kind, len) = (leb[offs + 20], le32(leb, offs + 16) as usize);
@@ -294,7 +294,7 @@ fn scan(leb: &[u8], from: usize) -> (Vec<Scanned>, bool) {
         let Some((kind, len)) = node_at(leb, offs) else { return (out, false) };
         if kind == N_PAD {
             let pad = le32(leb, offs + CH) as usize;
-            if offs + len + pad > leb.len() || (len + pad) % 8 != 0 {
+            if offs + len + pad > leb.len() || !(len + pad).is_multiple_of(8) {
                 return (out, false);
             }
             offs += len + pad;
@@ -536,7 +536,7 @@ impl Super {
             bail!("UBIFS format version {} (this program knows 3 to 5)", self.fmt_version);
         }
         let leb = self.leb_size as usize;
-        if !self.min_io.is_power_of_two() || self.min_io < 8 || self.min_io > self.leb_size || leb % self.min_io as usize != 0 {
+        if !self.min_io.is_power_of_two() || self.min_io < 8 || self.min_io > self.leb_size || !leb.is_multiple_of(self.min_io as usize) {
             bail!("a minimal I/O unit of {} bytes", self.min_io);
         }
         if self.log_lebs < 2
@@ -714,7 +714,7 @@ impl Fs {
     /// Reads a volume: `vol` its whole contents (unmapped erase blocks as ff), in logical
     /// erase blocks of `leb_size` bytes.
     pub fn read(vol: Vec<u8>, leb_size: usize) -> Result<Fs> {
-        if leb_size < 15 * 1024 || leb_size % 8 != 0 || vol.len() % leb_size != 0 {
+        if leb_size < 15 * 1024 || !leb_size.is_multiple_of(8) || !vol.len().is_multiple_of(leb_size) {
             bail!("not a UBI volume's contents");
         }
         let lebs = (vol.len() / leb_size) as u32;
@@ -845,7 +845,7 @@ impl Fs {
                 let key = Key::read(n, b + 12);
                 if child.lnum < self.sb.main_first()
                     || child.lnum >= self.sb.leb_cnt
-                    || child.offs % 8 != 0
+                    || !child.offs.is_multiple_of(8)
                     || child.offs as usize + child.len as usize > self.sb.leb_size as usize
                     || key.kind() > K_XENT
                     || last.is_some_and(|l| l > key || (l == key && !key.hashed()))
@@ -1835,7 +1835,7 @@ impl Geometry {
     /// (sb.c create_default_filesystem), in the format the printers' mkfs.ubifs writes (version
     /// 4, LZO, no space reserved for root).
     pub fn new(leb_cnt: u32, leb_size: u32, min_io: u32) -> Result<Geometry> {
-        if leb_size < 15 * 1024 || !min_io.is_power_of_two() || min_io < 8 || leb_size % min_io != 0 || leb_cnt < 17 {
+        if leb_size < 15 * 1024 || !min_io.is_power_of_two() || min_io < 8 || !leb_size.is_multiple_of(min_io) || leb_cnt < 17 {
             bail!("a volume too small for a UBIFS ({leb_cnt} erase blocks of {leb_size} bytes)");
         }
         let mut min_leb_cnt = 17;
@@ -1844,7 +1844,7 @@ impl Geometry {
             jnl = (32 << 20) / leb_size;
         }
         let ref_alsz = align(REF_SZ, min_io as usize) as u64;
-        let mut log_lebs = ((2 * ref_alsz * jnl as u64 + leb_size as u64 - 1) / leb_size as u64) as u32 + 1;
+        let mut log_lebs = (2 * ref_alsz * jnl as u64).div_ceil(leb_size as u64) as u32 + 1;
         if leb_cnt - min_leb_cnt > 8 {
             log_lebs += 1;
             min_leb_cnt += 1;

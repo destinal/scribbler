@@ -111,9 +111,9 @@ pub fn wanted(model: &Value, settings: &Value) -> Vec<Unit> {
         let hardware = &model["cfs"]["version"].as_str().unwrap_or("cfs0_050_G30")[..12];
         // (a &'static str: the few hardware halves there are)
         let hardware: &'static str = if hardware == "cfs0_050_G32" { "cfs0_050_G32" } else { "cfs0_050_G30" };
-        for b in 0..crate::cfs::count(model, settings) {
+        for (b, &id) in BOX_IDS.iter().enumerate().take(crate::cfs::count(model, settings)) {
             out.push(Unit {
-                id: BOX_IDS[b],
+                id,
                 board: "cfs",
                 index: 1 + b as u32,
                 loader: LOADER_CFS,
@@ -220,48 +220,42 @@ fn slots_of(boxes: &str, number: usize) -> u8 {
 /// file name; `boxes`: the description the model's boxes would have had (the lite's slots come from it).
 pub fn description(u: &Unit, model: &Value, settings: &Value, version: &str, boxes: &str) -> String {
     let mut out = format!("# {} running its own program. Made by the launcher at each start: do not edit.\n", u.board);
-    match u.board {
-        "cfs" => {
-            // box b of the model's description: the same chip's number, serial number and slots, so that the
-            // printer takes it for the same box whichever kind runs (its saved addresses are by the number)
-            let b = box_at(u);
-            let line = boxes.lines().filter(|l| l.starts_with("box ")).nth(b).unwrap_or("");
-            let w: Vec<&str> = line.split_whitespace().collect();
-            let uid = w
-                .get(1)
-                .copied()
-                .filter(|x| x.len() == 24)
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("434653{:02x}00000000000000{:02x}", b'A' + b as u8, 0x0a + b));
-            out += &format!("unit {uid} {version}\nselfstart {CFS_SELF_START}\n");
-            if let Some(serial) = w.get(3) {
-                out += &format!("serial {serial}\n");
-            }
-            for l in boxes.lines() {
-                let s: Vec<&str> = l.split_whitespace().collect();
-                if s.len() >= 4 && s[0] == "slot" && s[1] == (b + 1).to_string() && s[2].len() == 1 {
-                    let left = s.get(4).and_then(|p| p.parse::<u32>().ok()).filter(|p| *p <= 100);
-                    // a tagged spool's record goes on its card (cfs_board.c writes it as Creality's tags are
-                    // written); "unknown": a spool without a card
-                    let card = if s[3].len() == 40 && s[3].bytes().all(|c| c.is_ascii_alphanumeric()) {
-                        format!(" {}", s[3])
-                    } else {
-                        String::new()
-                    };
-                    out += &match (s[3], left) {
-                        ("none", _) => format!("slot {} none\n", s[2]),
-                        (_, Some(p)) => format!("slot {} spool{card} {p}\n", s[2]),
-                        _ => format!("slot {} spool{card}\n", s[2]),
-                    };
-                }
-            }
-            // (the tube where the model says it; else 1600 mm, not the model's 1100: the program's search for a
-            // spool's tag pushes the filament up to 1250 mm past the hub, short of the head - cfs_board.c)
-            let tube = boxes.lines().find_map(|l| l.strip_prefix("tube ")).and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(1600);
-            out += &format!("path {tube}\nclimate 35 25\n");
-            return out;
+    if u.board == "cfs" {
+        // box b of the model's description: the same chip's number, serial number and slots, so that the
+        // printer takes it for the same box whichever kind runs (its saved addresses are by the number)
+        let b = box_at(u);
+        let line = boxes.lines().filter(|l| l.starts_with("box ")).nth(b).unwrap_or("");
+        let w: Vec<&str> = line.split_whitespace().collect();
+        let uid = w
+            .get(1)
+            .copied()
+            .filter(|x| x.len() == 24)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("434653{:02x}00000000000000{:02x}", b'A' + b as u8, 0x0a + b));
+        out += &format!("unit {uid} {version}\nselfstart {CFS_SELF_START}\n");
+        if let Some(serial) = w.get(3) {
+            out += &format!("serial {serial}\n");
         }
-        _ => {}
+        for l in boxes.lines() {
+            let s: Vec<&str> = l.split_whitespace().collect();
+            if s.len() >= 4 && s[0] == "slot" && s[1] == (b + 1).to_string() && s[2].len() == 1 {
+                let left = s.get(4).and_then(|p| p.parse::<u32>().ok()).filter(|p| *p <= 100);
+                // a tagged spool's record goes on its card (cfs_board.c writes it as Creality's tags are
+                // written); "unknown": a spool without a card
+                let card =
+                    if s[3].len() == 40 && s[3].bytes().all(|c| c.is_ascii_alphanumeric()) { format!(" {}", s[3]) } else { String::new() };
+                out += &match (s[3], left) {
+                    ("none", _) => format!("slot {} none\n", s[2]),
+                    (_, Some(p)) => format!("slot {} spool{card} {p}\n", s[2]),
+                    _ => format!("slot {} spool{card}\n", s[2]),
+                };
+            }
+        }
+        // (the tube where the model says it; else 1600 mm, not the model's 1100: the program's search for a
+        // spool's tag pushes the filament up to 1250 mm past the hub, short of the head - cfs_board.c)
+        let tube = boxes.lines().find_map(|l| l.strip_prefix("tube ")).and_then(|t| t.trim().parse::<u32>().ok()).unwrap_or(1600);
+        out += &format!("path {tube}\nclimate 35 25\n");
+        return out;
     }
     match u.id {
         "lite" => {

@@ -1329,7 +1329,7 @@ pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Re
     } else {
         (m.config_last_seen(), "as the printer's last start read it".to_string())
     };
-    if !files.get("printer.cfg").is_some_and(|t| !t.trim().is_empty()) {
+    if files.get("printer.cfg").is_none_or(|t| t.trim().is_empty()) {
         return Ok(Report {
             no_config: Some(if fresh && !source.is_empty() {
                 format!("no printer.cfg: {source}")

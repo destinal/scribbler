@@ -331,9 +331,9 @@ impl Redactor {
                 // (whole folder names only: "/home/ab" is not the start of "/home/abc", nor "/var/tmp" a "/tmp")
                 Own::Folder => self.sub_if_at(&t, &p, &kind, counts, |s, a, b| {
                     let name = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-                    !s[..a].chars().next_back().is_some_and(|c| name(c) || c == '.')
-                        && !s[b..].chars().next().is_some_and(name)
-                        && !(s[b..].starts_with('.') && s[b + 1..].chars().next().is_some_and(char::is_alphanumeric))
+                    !(s[..a].chars().next_back().is_some_and(|c| name(c) || c == '.')
+                        || s[b..].chars().next().is_some_and(name)
+                        || (s[b..].starts_with('.') && s[b + 1..].chars().next().is_some_and(char::is_alphanumeric)))
                 }),
                 Own::Word => self.sub_if_at(&t, &p, &kind, counts, |_, _, _| true),
                 Own::InPath => self.sub_if(&t, &p, 2, &kind, counts, |_| true),
@@ -591,7 +591,7 @@ fn ipv4_kind(o: &[u32]) -> Option<&'static str> {
 /// "\\?\" prefix keep their own beginnings around the stand-in).
 fn spellings(path: &str) -> Vec<String> {
     let p = path.trim_end_matches(['/', '\\']).trim_start_matches(r"\\?\");
-    let mut v = vec![p.to_string(), p.replace('\\', "/"), p.replace('/', "\\"), p.replace('\\', "\\\\").replace('/', "\\\\")];
+    let mut v = vec![p.to_string(), p.replace('\\', "/"), p.replace('/', "\\"), p.replace(['\\', '/'], "\\\\")];
     // (longest first: the JSON-escaped one before the plain one it contains)
     v.sort_by_key(|s| std::cmp::Reverse(s.len()));
     v.dedup();

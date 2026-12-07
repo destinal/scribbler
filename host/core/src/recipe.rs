@@ -202,7 +202,7 @@ pub fn validate(v: &Value) -> Result<()> {
     if !snapshot::valid_name(id) {
         bail!("its id: lower-case letters, digits, '-', '_' and '.'");
     }
-    if v["models"].as_array().map_or(true, Vec::is_empty) {
+    if v["models"].as_array().is_none_or(Vec::is_empty) {
         bail!("{id}: \"models\" names the models it is for");
     }
     for m in v["models"].as_array().into_iter().flatten() {
@@ -259,7 +259,7 @@ pub fn validate(v: &Value) -> Result<()> {
         if s.get("swipe").is_some() && swipe_points(&s["swipe"]).is_none() {
             bail!("{id}: step {}: swipe: [x1, y1, x2, y2], where it is pressed and where it is let go", i + 1);
         }
-        if s.get("attach").is_some() && s["attach"].as_str().map_or(true, |a| a.trim().is_empty()) {
+        if s.get("attach").is_some() && s["attach"].as_str().is_none_or(|a| a.trim().is_empty()) {
             bail!(
                 "{id}: step {}: attach: what is attached and its words, as `scribbler attach ID` takes them (\"cfs to=rs485a feeds=t0\")",
                 i + 1
@@ -272,7 +272,7 @@ pub fn validate(v: &Value) -> Result<()> {
             // only a file that is pinned: an address that always gives the same bytes, and their hash
             let sha = s["sha256"].as_str().unwrap_or("");
             if !s["fetch"].as_str().is_some_and(|u| u.starts_with("https://"))
-                || s["file"].as_str().map_or(true, str::is_empty)
+                || s["file"].as_str().is_none_or(str::is_empty)
                 || sha.len() != 64
                 || !sha.bytes().all(|c| c.is_ascii_hexdigit())
                 || !s["size"].is_u64()

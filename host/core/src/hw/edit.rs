@@ -147,7 +147,7 @@ fn pin(hw: &Value, names: &Names, key: &str, text: &str, analog: bool, taken: &[
     if let Some((_, by)) = pins_in_use(hw).into_iter().find(|(x, _)| *x == r) {
         bail!("{key}: {text} is taken (by {by})");
     }
-    if taken.iter().any(|t| *t == r) {
+    if taken.contains(&r) {
         bail!("{key}: {text} is used by the printer's configuration (printer.cfg)");
     }
     Ok((r, mods.contains('!')))

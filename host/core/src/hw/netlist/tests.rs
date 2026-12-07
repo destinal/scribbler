@@ -2138,7 +2138,7 @@ fn a_variant_of_a_model_is_made_on_its_base_model_s_template() {
     for (variant, base) in
         [("flashforge-creator5-ocfs", "flashforge/creator5"), ("flashforge-creator5-pro-ocfs", "flashforge/creator5-pro")]
     {
-        assert_eq!(crate::machine::model(variant).and_then(|m| m["variant_of"].as_str().map(str::to_string)).is_some(), true, "{variant}");
+        assert!(crate::machine::model(variant).and_then(|m| m["variant_of"].as_str().map(str::to_string)).is_some(), "{variant}");
         assert_eq!(adopt::template_for(variant).map(|(id, _)| id).as_deref(), Some(base));
         assert!(
             library::list("printers").iter().all(|(_, t)| t["fits"].as_array().into_iter().flatten().all(|f| f["model"] != variant)),

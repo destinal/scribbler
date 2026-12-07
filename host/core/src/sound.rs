@@ -139,7 +139,7 @@ impl Log {
     /// The changes written since the last call, in the order of this computer's clock.
     pub fn poll(&mut self) -> Vec<Event> {
         // a file that appears later is a new emulator's: all of it is new
-        if self.polls % 25 == 0 && (self.polls > 0 || !self.from_end) {
+        if self.polls.is_multiple_of(25) && (self.polls > 0 || !self.from_end) {
             self.scan(false);
         }
         self.polls = self.polls.wrapping_add(1);
@@ -561,7 +561,7 @@ impl Mixer {
             for e in events {
                 p.events += 1;
                 if let Some(pcm) = &e.pcm {
-                    if p.streams.get(&e.source).map_or(true, |s| s.idle(cursor)) {
+                    if p.streams.get(&e.source).is_none_or(|s| s.idle(cursor)) {
                         p.tones += 1;
                     }
                     let s = p.streams.entry(e.source.clone()).or_default();

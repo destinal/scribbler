@@ -155,7 +155,7 @@ pub fn wrapper<R: Read + Seek>(r: &mut R, len: u64) -> Result<Wrapper> {
         }
         parts.push(Part { name: name.to_string(), span, md5: e[16..32].try_into().unwrap() });
     }
-    if ext_len >= 34 && ext_len <= 4096 {
+    if (34..=4096).contains(&ext_len) {
         // one more file, with its name (the GD32H757's firmware, since 2.0.0)
         let e = decoded(&read_at(r, ext_at, ext_len)?);
         let name_len = be16(&e, 8) as usize;

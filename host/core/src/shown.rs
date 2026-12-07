@@ -156,7 +156,7 @@ impl Reading {
         if t <= at[0] {
             return t;
         }
-        let i = (1..5).filter(|&i| t >= at[i]).last().unwrap_or(0);
+        let i = (1..5).rfind(|&i| t >= at[i]).unwrap_or(0);
         (t - at[i]) * (actual[i + 1] - actual[i]) / (at[i + 1] - at[i]) + actual[i]
     }
 

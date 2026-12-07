@@ -253,7 +253,7 @@ pub fn grouped(n: u64) -> String {
     let s = n.to_string();
     let mut out = String::new();
     for (i, c) in s.chars().enumerate() {
-        if i > 0 && (s.len() - i) % 3 == 0 {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
             out.push(' ');
         }
         out.push(c);
@@ -1922,7 +1922,7 @@ fn qom_get(e: &Endpoint, property: &str) -> Result<String> {
 impl Watch {
     /// `chips`: those that run their program in an emulator of their own (not the simulated).
     pub fn new(printer: &Path, run: &Path, run_started: Option<f64>, chips: Vec<Watched>, klipper: KlipperWord) -> Watch {
-        Watch::with(printer, run, run_started, chips, Box::new(|e, p| qom_get(e, p)), klipper)
+        Watch::with(printer, run, run_started, chips, Box::new(qom_get), klipper)
     }
 
     pub fn with(printer: &Path, run: &Path, run_started: Option<f64>, chips: Vec<Watched>, ask: Ask, klipper: KlipperWord) -> Watch {
@@ -2002,7 +2002,7 @@ impl Watch {
             self.states[i].loader_seen = Some(Instant::now());
         }
         let flashing = self.states[i].loader_seen.is_some_and(|s| s.elapsed() < Duration::from_secs(LOADER_QUIET));
-        if !(ctl.resets_20s.is_some_and(|n| n as usize >= LOOP_RESETS) || was_looping) || (flashing && !was_looping) {
+        if !was_looping && (flashing || ctl.resets_20s.is_none_or(|n| (n as usize) < LOOP_RESETS)) {
             return;
         }
         if fault.is_null() {

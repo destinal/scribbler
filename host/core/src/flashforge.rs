@@ -65,7 +65,7 @@ pub(crate) fn gpt(head: &[u8]) -> Result<Gpt> {
     let q = |at: usize| u64::from_le_bytes(h[at..at + 8].try_into().unwrap());
     let d = |at: usize| u32::from_le_bytes(h[at..at + 4].try_into().unwrap());
     let (alt_lba, entries_lba, count, size) = (q(32), q(72), d(80), d(84));
-    if alt_lba == 0 || alt_lba >= DISK_MAX / SECTOR || size < 128 || size > 4096 || count > 1024 {
+    if alt_lba == 0 || alt_lba >= DISK_MAX / SECTOR || !(128..=4096).contains(&size) || count > 1024 {
         bail!("the GPT's header does not make sense (disk size, entry count or size): not a dump of a Creator 5's eMMC?");
     }
     let from = entries_lba
@@ -233,7 +233,7 @@ pub fn chip_firmware(model: &Value, image: &Path, chips: Option<&Path>, fw: &Pat
     // FlashForge's own, in the image: /PROGRAM/control/<version>/ on usershare, the newest that has all
     if let Some(fs) = disk::Fs::open(image, "usershare") {
         let mut versions: Vec<String> = fs.list("/PROGRAM/control").into_iter().filter(|e| e.dir).map(|e| e.name).collect();
-        versions.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+        versions.sort_by_key(|v| std::cmp::Reverse(version_key(v)));
         for v in versions {
             let dir = format!("/PROGRAM/control/{v}");
             let there: Vec<String> =
@@ -970,7 +970,7 @@ mod tests {
     #[test]
     fn versions_in_order() {
         let mut v = vec!["1.3.0".to_string(), "1.10.0".into(), "1.9.9".into()];
-        v.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
+        v.sort_by_key(|v| std::cmp::Reverse(version_key(v)));
         assert_eq!(v, ["1.10.0", "1.9.9", "1.3.0"]);
     }
 

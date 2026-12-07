@@ -331,7 +331,7 @@ impl HeadWatch {
                 let mut round = 0u32;
                 while !STOP.load(Ordering::SeqCst) {
                     let m = Machine::open(&id).ok();
-                    if round % 5 == 0 {
+                    if round.is_multiple_of(5) {
                         let port = m.as_ref().and_then(|m| {
                             m.meta["net_port"].as_u64().filter(|_| m.meta["settings"]["network"].as_str().unwrap_or("none") != "none")
                         });
@@ -727,9 +727,11 @@ pub fn chip_args_with(
         .unwrap_or_default();
     // a simulated chip (`simchips`): the firmware file is read for its dictionary and not run - no -kernel
     // (QEMU's option parser takes "," as a separator: one in the path is doubled)
-    let sim = crate::simchips::simulated(settings, &c.name)
-        .then(|| format!(",sim={}", kernel.display().to_string().replace(',', ",,")))
-        .unwrap_or_default();
+    let sim = if crate::simchips::simulated(settings, &c.name) {
+        format!(",sim={}", kernel.display().to_string().replace(',', ",,"))
+    } else {
+        String::new()
+    };
     // ... and where the board's computer switches its supply or drives its reset line (the K1 family's PB28, PA07), it follows them
     let lines = format!(
         "{}{}",
@@ -893,7 +895,7 @@ fn follow_network(end: Endpoint, run: std::path::PathBuf, links: (String, String
             }
             let here = if on == links.0 { 0 } else { 1 };
             let there = 1 - here;
-            if since[here].is_some() || !since[there].is_some_and(|t| t.elapsed() >= Duration::from_secs(3)) {
+            if since[here].is_some() || since[there].is_none_or(|t| t.elapsed() < Duration::from_secs(3)) {
                 continue;
             }
             // the one they are on is out of use, the other in use: over to it
@@ -952,9 +954,8 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     if let Some((option, chip)) = wifi {
         machine += &format!(",{option}={chip}");
     }
-    match s.settings["rotate"].as_i64().or(board.rotate()) {
-        Some(r) => machine += &format!(",rotate={r}"),
-        None => {}
+    if let Some(r) = s.settings["rotate"].as_i64().or(board.rotate()) {
+        machine += &format!(",rotate={r}");
     }
     if let Some((_, Some(option))) = board.network_with(&network, s.settings) {
         machine += &format!(",{option}");

@@ -204,7 +204,7 @@ pub fn check_heat_setting(k: &str, v: &Value) -> Result<Value> {
         match (v.as_str().map(str::trim), v.as_bool(), n) {
             (Some("on"), ..) | (_, Some(true), _) => Ok(json!("on")),
             (Some("off"), ..) | (_, Some(false), _) => Ok(json!("off")),
-            (_, _, Some(n)) if n == 1.0 => Ok(json!("off")),
+            (_, _, Some(1.0)) => Ok(json!("off")),
             (_, _, Some(n)) if (2.0..=100.0).contains(&n) => Ok(json!(n)),
             _ => bail!("fast_heat: on (a heater at full power heats {FAST_HEAT} times faster, until Klipper backs it off near its target), off, or 2..100 (that many times)"),
         }
@@ -2464,8 +2464,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         }
     }
     for k in options.as_object().into_iter().flatten().map(|(k, _)| k) {
-        if !matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY)
-            && !(flashforge && crate::flashforge::is_setting(k))
+        if !(matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY)
+            || (flashforge && crate::flashforge::is_setting(k)))
         {
             bail!("unknown option \"{k}\" (shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on)");
         }

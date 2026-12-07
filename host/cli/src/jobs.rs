@@ -337,12 +337,12 @@ fn taking(opts: &[(String, String)]) -> Result<Taking> {
 
 fn said(meta: &serde_json::Value) {
     println!(
-        "snapshot {} of a {} ({}), {}{}",
+        "snapshot {} of a {} ({}), {}, {}",
         meta["name"].as_str().unwrap_or(""),
         meta["model_name"].as_str().unwrap_or("?"),
         meta["date"].as_str().unwrap_or(""),
         snapshot::human_bytes(meta["bytes"].as_u64().unwrap_or(0)),
-        format!(", {}", meta["copy"].as_str().unwrap_or(""))
+        meta["copy"].as_str().unwrap_or("")
     );
 }
 

@@ -61,7 +61,7 @@ pub fn list(kind: &str) -> Vec<(String, &'static Value)> {
         .iter()
         .filter_map(|(k, v)| {
             let (folder, id) = k.split_once('/')?;
-            let device_kind = (folder == "devices").then(|| id.split('/').next().unwrap_or("")).unwrap_or("");
+            let device_kind = if folder == "devices" { id.split('/').next().unwrap_or("") } else { "" };
             (kind.is_empty() || kind == folder || kind == device_kind).then(|| (id.to_string(), v))
         })
         .collect()

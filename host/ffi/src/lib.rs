@@ -123,7 +123,7 @@ pub unsafe extern "C" fn nvm_create_json(
             }
         };
         // nocry's own progress (writing the image) goes the same way
-        let say2 = say.clone();
+        let say2 = say;
         nocry_core_events(move |l| say2(l));
         let id = machine::create(&name, &model, (!source.is_empty()).then(|| Path::new(&source)), &say)?;
         // a model with a hardware template: the printer on its own hardware.json, its chips simulated where proven
@@ -158,7 +158,7 @@ pub unsafe extern "C" fn nvm_create_with_json(
                 unsafe { cb(c.as_ptr(), user as *mut c_void) };
             }
         };
-        let say2 = say.clone();
+        let say2 = say;
         nocry_core_events(move |l| say2(l));
         let mut options: serde_json::Value =
             if options.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(&options)? };

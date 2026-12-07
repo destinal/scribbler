@@ -108,6 +108,7 @@ fn unwired_sensors_come_back() {
 
 #[test]
 fn machine_files_of_todays_models_check_without_errors() {
+    let description_pin = regex::Regex::new(r#""\d:P[A-K]\d+""#).unwrap();
     for (name, model, settings, attachments) in fixtures() {
         let (_, d) = fixture(name);
         let hw = machine_file(&d, model, &settings, &attachments);
@@ -120,7 +121,7 @@ fn machine_files_of_todays_models_check_without_errors() {
         // pins as references, analogue inputs as pins, drivers by name: no description numbers left in the parts
         let text = serde_json::to_string(&hw["parts"]).unwrap();
         assert!(!text.contains("\"adc_channel\"") && !text.contains("\"adc_mcu\""), "{name}: an analogue input left as a number");
-        assert!(!regex::Regex::new(r#""\d:P[A-K]\d+""#).unwrap().is_match(&text), "{name}: a pin left in the description's form");
+        assert!(!description_pin.is_match(&text), "{name}: a pin left in the description's form");
     }
 }
 

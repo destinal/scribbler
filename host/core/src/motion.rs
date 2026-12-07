@@ -332,7 +332,7 @@ pub fn feed_of(status: &serde_json::Value, at_toolhead: i32, in_head: i32) -> (u
     let slot_colour = |s: &serde_json::Value| -> Option<u32> { ["tag", "record"].iter().find_map(|k| s[*k].as_str().and_then(tag_colour)) };
     if status["printer"]["changer"].is_object() {
         // a nozzle changer: each hot end keeps its own filament, from the feed unit's inlet of its number
-        if in_head < 0 || in_head > 15 {
+        if !(0..=15).contains(&in_head) {
             return (0, None);
         }
         let i = in_head as usize;

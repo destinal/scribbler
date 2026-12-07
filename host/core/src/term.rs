@@ -1186,7 +1186,7 @@ mod tests {
     fn one_holder_of_a_port() {
         let dir = std::env::temp_dir().join(format!("scribbler-term-hold-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let first = Hold::take(&dir, "console", "the first window").ok().expect("free");
+        let first = Hold::take(&dir, "console", "the first window").expect("free");
         assert_eq!(Hold::take(&dir, "console", "a second").err().as_deref(), Some("the first window"));
         // the other port is another matter
         assert!(Hold::take(&dir, "shell", "a second").is_ok());

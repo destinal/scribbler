@@ -164,13 +164,8 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         Some("plug") if rest.get(1).is_some_and(|w| w.starts_with("pc:")) => {
-            let p = scribbler_core::usbhost::plug(
-                &mut m,
-                rest[1],
-                rest.iter().skip(2).any(|a| *a == "keep"),
-                rest.iter().any(|a| *a == "--force"),
-                &say,
-            )?;
+            let p =
+                scribbler_core::usbhost::plug(&mut m, rest[1], rest.iter().skip(2).any(|a| *a == "keep"), rest.contains(&"--force"), &say)?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&p)?);
             }

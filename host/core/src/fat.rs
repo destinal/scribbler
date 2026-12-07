@@ -126,7 +126,7 @@ fn alias(name: &str, taken: &[[u8; 11]]) -> [u8; 11] {
 }
 
 fn short_sum(short: &[u8]) -> u8 {
-    short[..11].iter().fold(0u8, |s, b| (s >> 1 | s << 7).wrapping_add(*b))
+    short[..11].iter().fold(0u8, |s, b| s.rotate_right(1).wrapping_add(*b))
 }
 
 /// Unix seconds as FAT's date and time (UTC).
@@ -499,7 +499,7 @@ fn build_of(
             if plain_83(&ch.name).is_none() {
                 let mut units: Vec<u16> = ch.name.encode_utf16().collect();
                 let parts = units.len().div_ceil(13);
-                if units.len() % 13 != 0 {
+                if !units.len().is_multiple_of(13) {
                     units.push(0);
                 }
                 units.resize(parts * 13, 0xFFFF);

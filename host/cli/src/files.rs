@@ -58,7 +58,7 @@ fn copy(
         let live = std::io::stderr().is_terminal();
         std::thread::spawn(move || loop {
             let p = ctl.progress();
-            if live && p.phase != "" {
+            if live && !p.phase.is_empty() {
                 let ((b, bt), (f, ft)) = (p.bytes(), p.files());
                 eprint!(
                     "\r\x1b[K{} of {}, file {} of {}  {}",

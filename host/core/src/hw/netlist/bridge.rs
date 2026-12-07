@@ -439,7 +439,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             axes.push(json!({"step": null, "dir": null, "stop": null, "dir_low_is_up": false, "steps_per_mm": 200.0 * 16.0 / 40.0, "driver": -1, "stop_at": 0, "stop_high": false}));
             continue;
         };
-        let pin = |s: &str| p.signals.get(s).filter(|x| !on_core(*x)).map(|x| json!(x.text())).unwrap_or(Value::Null);
+        let pin = |s: &str| p.signals.get(s).filter(|x| !on_core(x)).map(|x| json!(x.text())).unwrap_or(Value::Null);
         // steps per mm: cfg.rs's full_steps_per_rotation * microsteps * gear / rotation_distance
         let mut microsteps = p.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
         let mut amps = p.driver.as_ref().map(|dr| f(par(&dr.params, "run_current"))).unwrap_or(0.0);
@@ -505,14 +505,14 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         }
         let mut driver = -1i64;
         if let (Some(dr), Some(uart)) =
-            (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart").filter(|x| !on_core(*x)))
+            (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart").filter(|x| !on_core(x)))
         {
             driver = drivers.len() as i64;
             let tx = p.signals.get("uart_tx").unwrap_or(uart);
             drivers.push(json!({"tx": tx.text(), "rx": uart.text(), "diag": pin("diag"), "version": par(&dr.params, "version")}));
         }
         // a driver on an SPI controller of its chip (the Snapmaker U1's X and Y TMC2240s)
-        if let (Some(dr), Some(cs)) = (p.driver.as_ref().filter(|dr| dr.interface == "spi"), p.signals.get("cs").filter(|x| !on_core(*x))) {
+        if let (Some(dr), Some(cs)) = (p.driver.as_ref().filter(|dr| dr.interface == "spi"), p.signals.get("cs").filter(|x| !on_core(x))) {
             driver = drivers.len() as i64;
             drivers.push(json!({"cs": cs.text(), "spi": par(&dr.params, "spi"), "diag": pin("diag"), "diag_low": par(&dr.params, "diag_active") != "high",
                                 "version": par(&dr.params, "version")}));
@@ -562,7 +562,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let moving: Vec<&str> = mech["kinematics"]["motors"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str()).collect();
     for p in m.parts.iter().filter(|p| p.rule == "motor" && !moving.contains(&p.id.as_str())) {
         if let (Some(dr), Some(uart)) =
-            (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart").filter(|x| !on_core(*x)))
+            (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart").filter(|x| !on_core(x)))
         {
             let tx = p.signals.get("uart_tx").unwrap_or(uart);
             drivers.push(json!({"tx": tx.text(), "rx": uart.text(), "diag": p.signals.get("diag").map(|x| json!(x.text())).unwrap_or(Value::Null), "version": par(&dr.params, "version")}));

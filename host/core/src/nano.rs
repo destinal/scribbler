@@ -376,7 +376,7 @@ pub fn tag_control_words(words: &str) -> Result<(String, String), String> {
         if matches!(value.to_lowercase().as_str(), "off" | "on" | "none") || key == "tags" {
             out.push(format!("{key}={}", value.to_lowercase()));
         } else {
-            let number = 1 + key.bytes().nth(4).map_or(0, |c| c.saturating_sub(b'a') as usize % 4);
+            let number = 1 + key.as_bytes().get(4).copied().map_or(0, |c| c.saturating_sub(b'a') as usize % 4);
             out.push(format!("{key}={}", crate::cfs::slot_words(value, number)?.replace(' ', "/")));
         }
     }

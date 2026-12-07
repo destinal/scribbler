@@ -87,7 +87,7 @@ fn uf2_image(raw: &[u8]) -> Option<Vec<u8>> {
     let le = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
     let block =
         |b: &[u8]| le(b, 0) == 0x0a32_4655 && le(b, 4) == 0x9e5d_5157 && le(b, 508) == 0x0ab1_6f30 && le(b, 16) <= 476 && le(b, 8) & 1 == 0;
-    if raw.len() < 512 || raw.len() % 512 != 0 || !block(&raw[..512]) {
+    if raw.len() < 512 || !raw.len().is_multiple_of(512) || !block(&raw[..512]) {
         return None;
     }
     let (mut lo, mut hi) = (u32::MAX, 0u32);

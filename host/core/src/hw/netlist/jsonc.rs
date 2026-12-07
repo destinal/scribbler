@@ -382,7 +382,7 @@ pub fn add_member(text: &str, path: &str, value: &Value) -> Result<String, Strin
         return Err(format!("\"{path}\" is there already"));
     }
     let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
-    let last = at(&doc.value, parent).as_object().and_then(|o| o.keys().last().cloned());
+    let last = at(&doc.value, parent).as_object().and_then(|o| o.keys().next_back().cloned());
     let (Some((pos, false)), Some(last)) = (doc.members.get(parent), last) else { return set(text, path, value) };
     let last_path = if parent.is_empty() { last } else { format!("{parent}.{last}") };
     let Some((from, _)) = doc.keys.get(&last_path).copied() else { return set(text, path, value) };

@@ -564,7 +564,7 @@ pub fn list(m: &Machine) -> Value {
                 e["state"] = json!(if saved == "on" && done {
                     "on: its first start was written as done".to_string()
                 } else {
-                    format!("{}", say_value(t, &saved))
+                    say_value(t, &saved).to_string()
                 });
                 if running {
                     e["enabled"] = json!(false);

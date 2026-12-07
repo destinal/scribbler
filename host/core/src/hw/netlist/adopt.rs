@@ -141,7 +141,7 @@ struct Candidate {
 fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::path::Path) -> anyhow::Result<Candidate> {
     // through the text, as a start will read it
     let (read, issues) = super::read_text(&text, &defs)?;
-    let cfg = now.is_file().then(|| crate::cfg::read(&now)).filter(|c| !c.is_empty());
+    let cfg = now.is_file().then(|| crate::cfg::read(now)).filter(|c| !c.is_empty());
     let out = bridge::lower(&read, &defs, Some(&m.dir.join("fw")), cfg.as_ref())
         .map_err(|refused| anyhow::anyhow!("today's runtime cannot run the template's machine:\n{}", refused.join("\n")))?;
     let (mut made, mut guesses) = (out.description.clone(), out.guesses.clone());

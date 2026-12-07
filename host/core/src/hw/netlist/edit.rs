@@ -201,8 +201,8 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
         .split_once(" on ")
         .map(|(_, t)| t)
         .unwrap_or("")
-        .splitn(2, char::is_whitespace)
-        .nth(1)
+        .split_once(char::is_whitespace)
+        .map(|x| x.1)
         .unwrap_or("")
         .split_whitespace()
         .collect();

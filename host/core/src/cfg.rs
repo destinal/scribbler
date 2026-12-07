@@ -204,8 +204,8 @@ fn parse_into(text: &str, dir: &Path, seen: &mut HashSet<PathBuf>) -> Config {
             key = None;
         } else if let Some(c) = &cur {
             let sec = sections.get_mut(c).unwrap();
-            if indented && key.is_some() {
-                let v = sec.get_mut(key.as_ref().unwrap()).unwrap();
+            if let (true, Some(k)) = (indented, &key) {
+                let v = sec.get_mut(k).unwrap();
                 v.push('\n');
                 v.push_str(line.trim());
             } else if let Some(m) = re(&KV, r"^([^:=]+?)\s*[:=]\s*(.*)").captures(line) {

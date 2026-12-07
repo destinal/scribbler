@@ -483,7 +483,7 @@ impl Image {
     pub fn file(&self, name: &str) -> Result<Option<Vec<u8>>> {
         let c = self.cpio()?;
         let name = name.trim_start_matches('/');
-        Ok(cpio_entries(&c)?.into_iter().filter(|e| e.0 == name).last().map(|(_, _, at, n)| c[at..at + n].to_vec()))
+        Ok(cpio_entries(&c)?.into_iter().rfind(|e| e.0 == name).map(|(_, _, at, n)| c[at..at + n].to_vec()))
     }
 }
 

@@ -218,10 +218,7 @@ pub fn lock() -> Result<std::fs::File> {
 
 /// Whether a comparison runs now (its lock is held).
 pub fn running() -> bool {
-    match lock() {
-        Ok(_) => false,
-        Err(_) => true,
-    }
+    lock().is_err()
 }
 
 /// The copies a comparison made and left (found by their mark only): {"id", "name", "running"}.

@@ -171,7 +171,7 @@ pub fn sync_udev(m: &Machine, say: &dyn Fn(&str)) -> Result<()> {
         script.extend(made.iter().rev().map(|d| format!("rmdir {d}")));
         script.extend(old["times"].as_object().into_iter().flatten().filter_map(|(d, t)| t.as_u64().map(|t| format!("sif {d} mtime {t}"))));
         for line in script {
-            if let Err(e) = fs.script(&[line.clone()]) {
+            if let Err(e) = fs.script(std::slice::from_ref(&line)) {
                 say(&format!("usb_composite: {line}: {e:#} (left as it is)"));
             }
         }

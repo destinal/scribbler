@@ -1007,7 +1007,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                             signals.insert(wants[0].clone(), pin);
                         }
                         None => {
-                            if !r.issues.last().is_some_and(|i| i.path == on_path) {
+                            if r.issues.last().is_none_or(|i| i.path != on_path) {
                                 r.error(
                                     &on_path,
                                     format!("\"{text}\": a raw pin is written board.chip.PIN, such as {board}.{}.PA8", words[1]),
@@ -1142,7 +1142,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                                             signals.insert(signal.clone(), pin);
                                         }
                                         None => {
-                                            if !r.issues.last().is_some_and(|i| i.path == spath) {
+                                            if r.issues.last().is_none_or(|i| i.path != spath) {
                                                 r.error(&spath, format!("\"{text}\": a raw pin is written board.chip.PIN"));
                                             }
                                             ok = false;

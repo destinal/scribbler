@@ -6,12 +6,12 @@ pub fn crc32c(mut crc: u32, data: &[u8]) -> u32 {
     static TABLE: std::sync::OnceLock<[[u32; 256]; 8]> = std::sync::OnceLock::new();
     let t = TABLE.get_or_init(|| {
         let mut t = [[0u32; 256]; 8];
-        for i in 0..256 {
+        for (i, e) in t[0].iter_mut().enumerate() {
             let mut c = i as u32;
             for _ in 0..8 {
                 c = if c & 1 != 0 { (c >> 1) ^ 0x82f6_3b78 } else { c >> 1 };
             }
-            t[0][i] = c;
+            *e = c;
         }
         for i in 0..256 {
             for k in 1..8 {
