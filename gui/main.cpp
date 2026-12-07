@@ -1511,7 +1511,7 @@ public:
 private:
     void poll()
     {
-        if (busy)
+        if (busy || deleted)
             return;
         busy = true;
         QByteArray i = id.toUtf8();
@@ -1519,6 +1519,8 @@ private:
             busy = false;
             if (s["ok"].toBool())
                 display(s);
+            else if (s["error"].toString().startsWith(QStringLiteral("no such printer")))
+                gone();
         });
     }
 
@@ -1903,6 +1905,22 @@ private:
         });
     }
 
+    // The printer was deleted while its window was open (a recipe's or a test's printer, or by hand): nothing runs any more,
+    // so the window says so instead of keeping the last state it was told
+    void gone()
+    {
+        if (deleted)
+            return;
+        deleted = true;
+        running = false;
+        for (auto *t : terminals)
+            t->setRunning(false);
+        if (soundButton)
+            soundButton->follow(QJsonObject(), false);
+        setWindowTitle(tr("scribbler - %1 - deleted").arg(title.isEmpty() ? id : title));
+        statusBar()->showMessage(tr("This printer was deleted: nothing of it runs any more. Close this window."));
+    }
+
     void display(const QJsonObject &s)
     {
         title = s["name"].toString();
@@ -1914,7 +1932,7 @@ private:
             soundButton->follow(s["settings"].toObject(), running && !isHidden());
         const QJsonObject p = s["printer"].toObject();
         const bool paused = s["paused"].toBool();
-        setWindowTitle(tr("%1 (%2)%3").arg(title, s["model_name"].toString(), !running ? tr(" - off") : paused ? tr(" - paused") : QString()));
+        setWindowTitle(tr("scribbler - %1 (%2)%3").arg(title, s["model_name"].toString(), !running ? tr(" - off") : paused ? tr(" - paused") : QString()));
         {   // beside the name: its state, in the words the manager uses (shell.h)
             const shell::Look look = shell::look();
             const shell::State st = shell::describe(s, jobObj, startBusy);
@@ -2359,7 +2377,7 @@ private:
     KnobPanel *knobPanel = nullptr;
     ScreenView *touchView = nullptr;    // the SV08's HDMI touch screen above its knob LCD (screen=both)
     double zoom = 0;    // the screen fills the window unless a scale is chosen in View
-    bool busy = false, built = false, running = false, sized = false;
+    bool busy = false, built = false, running = false, sized = false, deleted = false;
     QJsonObject boxes;                  // the printer's filament boxes, as its status has them
     QList<QCheckBox *> boxChecks;       // 13 for each box: its four slots' three, and its cable
     QSet<int> emptied;                  // slots whose spool was run empty here (and not taken out)
