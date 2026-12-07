@@ -446,6 +446,8 @@ public:
     QLineEdit *filter;
     QListWidget *list;
     QString sortBy = QStringLiteral("name");        // "name", or "used": the one started last first
+    // golden printers being made (nvm_wizard_json "jobs"): rows under "Being made", after the printers
+    QJsonArray jobs;
 
     explicit PrinterSide(QAction *newAct)
     {
@@ -538,6 +540,10 @@ public:
             order << QStringLiteral("#off");
         for (const QJsonObject &m : std::as_const(off))
             order << m["id"].toString();
+        if (!jobs.isEmpty())
+            order << QStringLiteral("#making");
+        for (const auto &j : std::as_const(jobs))
+            order << QStringLiteral("#job:") + j.toObject()["snapshot"].toString();
         QSignalBlocker block(list);
         const int at = list->verticalScrollBar()->value();
         const bool same = order == shown;
@@ -549,7 +555,9 @@ public:
                 if (k.startsWith('#')) {
                     it->setFlags(Qt::NoItemFlags);
                     it->setData(HeadingRole, true);
-                    it->setData(NameRole, k == "#on" ? tr("Running") : tr("Off"));
+                    it->setData(NameRole, k == "#on" ? tr("Running") : k == "#off" ? tr("Off") : tr("Being made"));
+                } else if (k.startsWith(QStringLiteral("#job:"))) {
+                    it->setFlags(Qt::NoItemFlags);      // (not a printer to mark: the wizard follows it)
                 }
             }
         }
@@ -585,6 +593,23 @@ public:
                     first = i;
                 i++;
             }
+        }
+        if (!jobs.isEmpty())
+            i++;        // (its heading)
+        for (const auto &jv : std::as_const(jobs)) {
+            const QJsonObject j = jv.toObject();
+            QListWidgetItem *it = list->item(i++);
+            const QString state = j["state"].toString();
+            QString words = state == "failed" ? tr("failed at step %1").arg(j["step"].toInt()) : state == "gone" ? tr("stopped at step %1").arg(j["step"].toInt())
+                                                                                              : tr("step %1 of %2").arg(j["step"].toInt()).arg(j["of"].toInt());
+            if (state == "making" && j["began"].isDouble())
+                words += tr(" · %1 min").arg((QDateTime::currentSecsSinceEpoch() - qint64(j["began"].toDouble())) / 60);
+            set(it, IdRole, QString());
+            set(it, NameRole, j["snapshot"].toString());
+            set(it, ModelRole, j["recipe"].toString());
+            set(it, KindRole, int(state == "making" ? State::Wait : state == "failed" ? State::Trouble : State::Off));
+            set(it, WordsRole, words);
+            it->setToolTip(state == "making" ? j["label"].toString() : j["error"].toString());
         }
         list->setCurrentRow(row >= 0 ? row : first);
         if (!same)

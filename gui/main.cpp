@@ -30,6 +30,7 @@
 #include "crashbanner.h"
 #include "notify.h"
 #include "report.h"
+#include "wizard.h"
 
 // SCRIBBLER_CRASH_FIXTURE=FILE.json, for the self-test's pictures: a crash record (FORMAT.md's RECORD), or an object with
 // "chip_crash" and/or "klipper_stop", laid over every running or not running printer's status and list entry
@@ -3507,6 +3508,9 @@ public:
         auto *file = menuBar()->addMenu(tr("&File"));
         file->addAction(newAct);
         file->addAction(fromAct);
+        // the first-run wizard (wizard.h), also when there are printers
+        connect(file->addAction(tr("Set up a printer, step by step…")), &QAction::triggered, this, [this] { wiz->begin(); });
+        connect(file->addAction(tr("Check this computer…")), &QAction::triggered, this, [this] { wiz->begin(true); });
         connect(file->addAction(tr("Open the folder with the printers")), &QAction::triggered, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(work + "/machines")); });
         file->addSeparator();
         auto *prefs = file->addAction(themed("preferences-system", QStyle::SP_FileDialogDetailedView), tr("&Preferences…"));
@@ -3603,17 +3607,26 @@ public:
         list->addActions({startAct, showAct, offAct, sep, renameAct, copyAct, snapAct, sep2, reportAct, sep4, removeAct, sep3, sortMenu->menuAction()});
         list->setContextMenuPolicy(Qt::ActionsContextMenu);
         stack = new QStackedWidget;
-        auto *empty = new QLabel(tr("<h2>No printers yet</h2><p>Make one from a firmware: it starts as the printer left the factory,<br>and can then be changed the way people change real ones.</p>"));
-        empty->setAlignment(Qt::AlignCenter);
-        auto *emptyPage = new QWidget;
-        auto *el = new QVBoxLayout(emptyPage);
-        el->addStretch(2);
-        el->addWidget(empty);
-        auto *nb = new QPushButton(tr("New printer…"));
-        connect(nb, &QPushButton::clicked, newAct, &QAction::trigger);
-        el->addWidget(nb, 0, Qt::AlignHCenter);
-        el->addStretch(3);
-        stack->addWidget(emptyPage);
+        // no printer marked (none yet), or the wizard asked for: the first-run wizard (wizard.h)
+        wiz = new wizard::Page;
+        wiz->onActive = [this](bool on) {
+            wizardUp = on;
+            stack->setCurrentIndex(on || current.isEmpty() ? 0 : 1);
+        };
+        wiz->onNewPrinter = [this] { newAct->trigger(); };
+        wiz->onFromSnapshot = [this] { fromAct->trigger(); };
+        wiz->openWindow = [this](const QString &id) { openWindow(id); };
+        wiz->selectPrinter = [this](const QString &id) {
+            wanted = id;
+            refreshList();
+        };
+        wiz->startPrinter = [this](const QString &id) {
+            wizardUp = false;
+            markPrinter(id);
+            start();
+        };
+        wiz->exportReport = [this](const QString &id) { exportReport(id); };
+        stack->addWidget(wiz);
         // the marked printer: its header with what can be done with it, and the tabs under it
         header = new shell::PrinterHeader(startAct, showAct, offAct);
         tabs = new QTabWidget;
@@ -3650,7 +3663,16 @@ public:
         header->menu->addSeparator();
         header->menu->addAction(removeAct);
 
-        connect(list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *it) { select(it ? it->data(Qt::UserRole).toString() : QString()); });
+        connect(list, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *it) {
+            wizardUp = false;       // (a printer marked by hand: the wizard steps aside; File menu brings it back)
+            select(it ? it->data(Qt::UserRole).toString() : QString());
+        });
+        connect(list, &QListWidget::itemClicked, this, [this] {
+            if (wizardUp) {
+                wizardUp = false;
+                select(current);
+            }
+        });
         connect(list, &QListWidget::itemDoubleClicked, this, [this] {
             if (runningNow)
                 openWindow(current);
@@ -3830,15 +3852,31 @@ public:
         QApplication::quit();
     }
 
+    // For the selftest: the wizard in front, at SCENE STATE (wizard::Page::play, from SCRIBBLER_WIZARD_FIXTURE)
+    void wizardPlay(const QString &scene, const QString &state)
+    {
+        wizardUp = scene != "welcome";
+        stack->setCurrentIndex(0);
+        wiz->play(scene, state);
+    }
+
 private:
     void refreshList()
     {
         if (listBusy)
             return;
         listBusy = true;
-        async(this, [] { return take(nvm_machines_json()); }, [this](const QJsonObject &r) {
+        async(this, [] {
+            QJsonObject r = take(nvm_machines_json());
+            r["jobs"] = take(nvm_wizard_json("{\"op\":\"jobs\"}"))["jobs"];       // (golden printers being made: wizard.h)
+            return r; }, [this](const QJsonObject &r) {
             listBusy = false;
             QJsonArray ms = r["machines"].toArray();
+            // being made, and those that stopped in the last two days
+            side->jobs = QJsonArray();
+            for (const auto &j : r["jobs"].toArray())
+                if (j.toObject()["state"].toString() == "making" || QDateTime::currentSecsSinceEpoch() - qint64(j.toObject()["began"].toDouble()) < 2 * 24 * 3600)
+                    side->jobs.append(j);
             if (!crashFixture().isEmpty())      // (the self-test's pictures: every printer runs, with the fixture's crash)
                 for (qsizetype n = 0; n < ms.size(); n++) {
                     QJsonObject m = ms[n].toObject(), c = crashFixture()["chip_crash"].toObject();
@@ -3889,7 +3927,7 @@ private:
     void select(const QString &id)
     {
         current = id;
-        stack->setCurrentIndex(id.isEmpty() ? 0 : 1);
+        stack->setCurrentIndex(id.isEmpty() || wizardUp ? 0 : 1);
         delete inTab;
         inTab = nullptr;
         delete filesPanes;
@@ -4933,6 +4971,18 @@ private:
 
     QAction *newAct, *startAct, *showAct, *offAct, *removeAct;
     QAction *fromAct, *renameAct, *copyAct, *snapAct, *reportAct;
+    wizard::Page *wiz = nullptr;
+    bool wizardUp = false;      // the wizard in front, though a printer is marked
+
+    // a printer marked in the list as by hand (the row not there yet: marked all the same)
+    void markPrinter(const QString &id)
+    {
+        for (int i = 0; i < list->count(); i++)
+            if (list->item(i)->data(Qt::UserRole).toString() == id)
+                list->setCurrentRow(i);
+        if (current != id)
+            select(id);
+    }
     // the crashes notified on the desktop: printer, chip and the time it was seen (once each); only those seen after
     // this launcher started (a crash from before is said by the list's red row)
     QSet<QString> notified;
@@ -5315,6 +5365,14 @@ int main(int argc, char **argv)
                     d->play(what, arg);
             });
         QTimer::singleShot(int(args.value(3, "1.5").toDouble() * 1000), [&, d] { QApplication::exit(d->grab().save(args[2]) ? 0 : 1); });
+    } else if (args.value(1) == "--selftest-wizard" && args.size() >= 4) {
+        // --selftest-wizard OUT.png SCENE [STATE [SECONDS]]: the wizard's step (welcome, host, pick, fw, ready, done) as
+        // SCRIBBLER_WIZARD_FIXTURE's JSON has it; nothing is fetched or made
+        m.quiet = true;
+        const QStringList size = envValue("WINDOW").split('x');     // (SCRIBBLER_WINDOW=WxH, else 1400 x 880)
+        m.resize(size.size() == 2 ? size[0].toInt() : 1400, size.size() == 2 ? size[1].toInt() : 880);
+        QTimer::singleShot(400, [&] { m.wizardPlay(args[3], args.value(4)); });
+        QTimer::singleShot(int(args.value(5, "1.5").toDouble() * 1000), [&] { QApplication::exit(m.grab().save(args[2]) ? 0 : 1); });
     } else if (args.value(1) == "--selftest-window" && args.size() >= 4) {
         m.quiet = true;
         PrinterWindow *w = m.openWindow(args[2]);
