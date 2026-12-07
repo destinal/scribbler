@@ -14398,3 +14398,26 @@ Open:
 - A refill walker (the guest's TLB refill handler run by QEMU itself, its words and RAM kept through a
   MemoryRegionCache) was tried: spread 0.81 M/cpu-s uncached and 2.37 M cached, against 1.81 M without; no boot
   gain across sessions; a short print +1.2 %; dropped, not in the patch.
+
+## The accelerometers in the printer window: sensors' files, the Vibration pane, shaper A/B (2026-12-07, job accelgui)
+
+- Emulator (printer_boards.c): the `vib` property also on chips with an accelerometer: "accel STEM T0" writes
+  STEM-accel-CHIP.csv, a line per measurement as the firmware takes it (ADXL345 data registers, LIS2DW at the
+  queue's last byte, LSM6DSO accelerometer word), time = recorder's scale (vib_clock - period/2), raw and mm/s^2 on
+  the printer's axes. vib.rs start() asks the X chip's "t0" and hands it on. K1C: lag 0 ms against the recorder's
+  model acceleration; Hi: 0 ms, both sensors.
+- "measuring vibrations" / "probing" in slow_for only while BUSY_SLOW / IMU_SLOW / PROBE_SLOW > 1
+  (accel_floor_pct(), shared with board_slow_apply()).
+- `scribbler shaper-ab` (shaper_ab.rs) replaces the Python; tools/shaper-ab.py is a wrapper. JSON progress, stop on
+  stdin, lock in the work folder, copies marked made_by=shaper-ab. Real run on k1c-stock: klipper 4.8 % of none's
+  residual energy (ei 63.6 / ei 52.4 Hz), 26 min for one repeat of each.
+- resonance_file setting (base name only); tweaks list: "accelerometers", resonance's "file", "model_hz",
+  "model_profile"; FFI nvm_vib_json, nvm_vib_rows_json, nvm_shaper_ab_json.
+- GUI: tweaks.h resonance:: (one control for the Tweaks tab's Accelerometers group and the launcher's Settings);
+  vibration.h (dock "vibration", hidden, in no built-in layout; Job › Record vibrations); shaperab.h (one dialog
+  for the program, QProcess on `scribbler shaper-ab --progress json`, stop-after / stop-now on stdin).
+- Play words for pictures: window "panel vibration on", "vib record|stop|span N|summary FILE|grab FILE",
+  "recordvib", "shaperab open|variant|repeats|fast|out|start|stop-after|stop-now|grab", Tweaks "more resonance".
+- Seen with the X chip simulated (chip.mcu=simulated on a Hi): the recorder and the sensor file work.
+- Not done: the FieldShaper export (a later job extends `scribbler vib`); the A/B dialog's "Show the copy's
+  window" was not clicked in a test.

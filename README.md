@@ -936,11 +936,17 @@ The summary cuts the recording into moves and gives, per move and for the run:
   and the frequency it rings at;
 - the printer's time and the host's.
 
-Recording costs about 0.4 % of a core (0.7 % with 8 modes) and 70 KB a second. It is not in the
-window yet.
+Beside it, each accelerometer's readings as the firmware took them go into FILE-accel-CHIP.csv
+(time, raw counts and mm/s², on the printer's axes), and the summary adds their rate and their
+noise while the head is still (docs/accelerometers.md).
 
-**A/B runs**: `tools/shaper-ab.py GOLDEN --variants none,klipper,custom --repeats 3`. For each
-variant and repeat it does the following, one printer at a time:
+Recording costs about 0.4 % of a core (0.7 % with 8 modes) and 70 KB a second. In the printer
+window: the **Vibration** pane (View › Views, or Job › Record vibrations), with live graphs and
+the summary.
+
+**A/B runs**: `scribbler shaper-ab GOLDEN --variants none,klipper,custom --repeats 3`
+(`tools/shaper-ab.py` passes its arguments on to it; in the window: Job › Compare input shapers
+(A/B)…). For each variant and repeat it does the following, one printer at a time:
 
 1. Makes a copy of the golden printer.
 2. Calibrates:
