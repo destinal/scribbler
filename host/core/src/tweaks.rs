@@ -59,13 +59,23 @@ pub fn is_setting(key: &str) -> bool {
     by_id(key).is_some_and(|t| t["layer"] == "live")
 }
 
-/// The tweak is for this model: the models it names ("applies": {"models"}), else all.
+/// The tweak is for this model: the models it names ("applies": {"models"}), else all; and, where
+/// it names emulators ("applies": {"emulator"}: mips_big_tlb), only a model whose board runs in one.
 fn for_model(t: &Value, model: &Value) -> bool {
-    match t["applies"]["models"].as_array() {
+    let named = match t["applies"]["models"].as_array() {
         // (by the model's own id: a firmware line of its own is a model of its own here)
         Some(ids) => ids.iter().any(|m| *m == model["id"]),
         None => true,
+    };
+    named && match t["applies"]["emulator"].as_array() {
+        Some(names) => crate::board::Board::of_model(model).is_some_and(|b| names.iter().any(|n| n == b.emulator())),
+        None => true,
     }
+}
+
+/// The tweak applies to this printer's model (`for_model`): for a setting machine.rs checks itself.
+pub fn applies_to(id: &str, model: &Value) -> bool {
+    by_id(id).is_some_and(|t| for_model(t, model))
 }
 
 /// The tweaks that are on, away from their defaults (each less faithful than the printer, or a
@@ -782,6 +792,24 @@ mod tests {
         // the Instant tweaks were removed (they needed a Klipper hook): not in the shipped set
         for id in ["fake_shaper", "fake_mesh", "skip_bed_mesh"] {
             assert!(by_id(id).is_none(), "{id} should no longer be a shipped tweak");
+        }
+    }
+
+    #[test]
+    fn the_bigger_tlb_is_opt_in_less_faithful_and_only_for_mips_boards() {
+        let t = by_id("mips_big_tlb").unwrap();
+        assert_eq!(t["value"]["default"], "off");
+        assert!(t["label"].as_str().unwrap().contains("less faithful"));
+        assert!(t["warning"].as_str().unwrap().starts_with("Less faithful"));
+        for dial in ["print", "hardware"] {
+            for (name, p) in presets()[dial].as_object().unwrap() {
+                assert!(p["settings"]["mips_big_tlb"].is_null(), "set by the preset {dial}={name}");
+            }
+        }
+        assert!(active(&json!({})).as_array().unwrap().iter().all(|a| a["id"] != "mips_big_tlb"));
+        assert!(active(&json!({"mips_big_tlb": "on"})).as_array().unwrap().iter().any(|a| a["id"] == "mips_big_tlb"), "shown while on");
+        for (id, mips) in [("k1c", true), ("ender3-v3-ke", true), ("flashforge-creator5", true), ("hi", false), ("k2", false), ("snapmaker-u1", false)] {
+            assert_eq!(applies_to("mips_big_tlb", &crate::machine::model(id).unwrap()), mips, "{id}");
         }
     }
 

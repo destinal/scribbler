@@ -984,6 +984,7 @@ the reason. **Advanced** shows the settings for special cases too.
 | --- | --- | --- | --- |
 | Fast heating (`fast_heat`: off, on = 20x, or a number) | any | the emulator: a heater at full power heats that many times faster, real again near its target | the next start ("takes effect at the next start" while it runs) |
 | Heat scale (`heat_scale` 1..10, advanced) | any | the emulator: every heater heats and cools that many times faster; Klipper's PID was not tuned for that - leave it at 1 when calibrating | the next start |
+| Bigger TLB in the board's processor (`mips_big_tlb` on/off, **less faithful**) | any; boards with an Ingenic MIPS processor (K1 family, Nebula Pad, Creator 5) | the emulator: the XBurst2 has a TLB of 4096 entries instead of 288 (Config1/Config4 say so, Linux reads it at boot), so programs that touch many pages take far fewer TLB refills; boot, calibration and printing showed no measurable gain (measured below, under the XBurst2) | the next start |
 | Heat soak before a print (`heat_soak` on/off) | SimpleAF | `SET_PIN PIN=Bed_Warp_Stabilisation VALUE=0/1` over Moonraker, now and again each time Klipper becomes ready (SimpleAF's configuration sets it back at every Klipper start) | nothing |
 | Skip the first-start pages and calibration (`skip_setup`, on the U1, K1C and K1 SE) | stock | writes what the first-start pages and device calibration leave into the printer's storage while it is off (calibration results as measured on the simulated printer) - it changes files on the printer's disk | the next start |
 | Accelerometers without their noise (`accel_ideal`) | any | the emulator: the model's motion alone, without the sensors' datasheet noise and offsets (less faithful) | the next start |
@@ -1971,7 +1972,24 @@ chip does differently, each found by running Creality's code:
 - `tlbinv`/`tlbinvf` exist (Creality's kernel empties the TLB with them without asking).
 
 Its identification registers and cache sizes are as read from a Nebula Pad (`docs/board-cpu.txt`).
-The chip's TLB has 288 entries (32 and a 256-entry FTLB); the model has 288 plain ones.
+The chip's TLB has 288 entries (32 and a 256-entry FTLB); the model has 288 plain ones, or
+4096 with the less faithful tweak `mips_big_tlb` (off unless chosen; `Config1` and `Config4`
+then say 4096, `SCRIBBLER_MIPS_JTLB=N` in the emulator's environment).
+
+What it changes, measured (2026-12-07; fast heating on, no bed mesh, chips simulated, the
+host otherwise quiet; means of three runs on a K1C with firmware 1.3.3.5; a difference
+counts only where it is larger than the spread between runs of the same setting):
+
+| | 288 entries (off) | 4096 entries (`mips_big_tlb` on) |
+| --- | --- | --- |
+| loads spread over 32 MiB, one page each (`tools/speedcheck/cbench.c` spread) | 1.68 M/cpu-s | 14.5 M/cpu-s: 8.6 times |
+| start to Klipper ready | 39.0 s | 39.6 s: no measurable difference |
+| `G28` and `SHAPER_CALIBRATE` | 526 s | 520 s: no measurable difference |
+| a two-layer 20 mm square (`scribbler run-test`), and its time factor | 270 s, 1.25 | 274 s, 1.19: no measurable difference |
+| Creator 5 (OCFS) first start, the network steps (off: two runs; on: one run) | 1411 s, 1437 s | 1417 s: no measurable difference |
+
+The printers' own work - Klipper, Moonraker, the screen, the first start's installers -
+is not held back by TLB refills; programs that walk large data are.
 
 This CPU is translated position-independently (QEMU's `CF_PCREL`, added to the MIPS target
 by the patch): a translated block serves its code at every virtual address the page is mapped

@@ -6170,7 +6170,7 @@ index cc19162..e58e5cf 100644
          /* A generic CPU supporting MIPS32 Release 6 ISA.
             FIXME: Support IEEE 754-2008 FP.
 diff --git a/target/mips/cpu.c b/target/mips/cpu.c
-index d72044a..dd5b096 100644
+index d72044a..e7860f2 100644
 --- a/target/mips/cpu.c
 +++ b/target/mips/cpu.c
 @@ -19,6 +19,7 @@
@@ -6181,7 +6181,62 @@ index d72044a..dd5b096 100644
  #include "qemu/cutils.h"
  #include "qemu/qemu-print.h"
  #include "qemu/error-report.h"
-@@ -349,6 +350,7 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
+@@ -182,6 +183,40 @@ static bool mips_cpu_has_work(CPUState *cs)
+ 
+ #include "cpu-defs.c.inc"
+ 
++/*
++ * scribbler, LESS FAITHFUL and opt-in (the printer setting `mips_big_tlb`, which the launcher
++ * passes as SCRIBBLER_MIPS_JTLB=N): a joint TLB of N entries (a multiple of 64, 64..MIPS_TLB_MAX)
++ * instead of the processor's own, for a processor whose Config4 extends the size field
++ * (MMUExtDef = 1: Ingenic's XBurst2).  Linux reads the size at boot (decode_config4()) and
++ * then keeps far more pages mapped, so a program spread over many pages refills far less
++ * often.  The guest sees another processor: Config1, Config4, Random's range, how long its
++ * whole-TLB loops take.  0: the processor as it is (always, without the setting).
++ */
++int mips_jtlb_entries(const mips_def_t *def)
++{
++    static int n = -1;
++
++    if (n < 0) {
++        const char *v = scribbler_getenv("MIPS_JTLB");
++        int want = v ? atoi(v) : 0;
++
++        n = 0;
++        if (want) {
++            if (want % 64 || want < 64 || want > MIPS_TLB_MAX) {
++                error_report("SCRIBBLER_MIPS_JTLB=%s: a multiple of 64 from 64 to %d; the processor's own TLB",
++                             v, MIPS_TLB_MAX);
++            } else {
++                n = want;
++            }
++        }
++    }
++    if (!n || ((def->CP0_Config0 >> CP0C0_MT) & 7) != MMU_TYPE_R4000 ||
++        !(def->CP0_Config3 & (1U << CP0C3_M)) || ((def->CP0_Config4 >> CP0C4_MMUExtDef) & 3) != 1) {
++        return 0;
++    }
++    return n;
++}
++
+ static gint mips_octeon_u64_tree_compare(gconstpointer a, gconstpointer b,
+                                          gpointer user_data)
+ {
+@@ -256,6 +291,13 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
+     env->CP0_Config3 = env->cpu_model->CP0_Config3;
+     env->CP0_Config4 = env->cpu_model->CP0_Config4;
+     env->CP0_Config4_rw_bitmask = env->cpu_model->CP0_Config4_rw_bitmask;
++    if (mips_jtlb_entries(env->cpu_model)) {
++        /* scribbler, opt-in: the bigger JTLB, as Config1.MMUSize + 64 x Config4.MMUSizeExt */
++        int n = mips_jtlb_entries(env->cpu_model);
++
++        env->CP0_Config1 = deposit32(env->CP0_Config1, CP0C1_MMU, 6, 63);
++        env->CP0_Config4 = deposit32(env->CP0_Config4, CP0C4_MMUSizeExt, 8, n / 64 - 1);
++    }
+     env->CP0_Config5 = env->cpu_model->CP0_Config5;
+     env->CP0_Config5_rw_bitmask = env->cpu_model->CP0_Config5_rw_bitmask;
+     env->CP0_Config6 = env->cpu_model->CP0_Config6;
+@@ -349,6 +391,7 @@ static void mips_cpu_reset_hold(Object *obj, ResetType type)
      env->active_tc.PC = env->exception_base;
      env->CP0_Random = env->tlb->nb_tlb - 1;
      env->tlb->tlb_in_use = env->tlb->nb_tlb;
@@ -6189,7 +6244,7 @@ index d72044a..dd5b096 100644
      env->CP0_Wired = 0;
      env->CP0_GlobalNumber = (cs->cpu_index & 0xFF) << CP0GN_VPId;
      env->CP0_EBase = KSEG0_BASE | (cs->cpu_index & 0x3FF);
-@@ -544,6 +546,20 @@ static void mips_cpu_realizefn(DeviceState *dev, Error **errp)
+@@ -544,6 +587,20 @@ static void mips_cpu_realizefn(DeviceState *dev, Error **errp)
      }
      mips_cp0_period_set(cpu);
  
@@ -6210,7 +6265,7 @@ index d72044a..dd5b096 100644
      cpu_exec_realizefn(cs, &local_err);
      if (local_err != NULL) {
          error_propagate(errp, local_err);
-@@ -614,6 +630,7 @@ static const struct SysemuCPUOps mips_sysemu_ops = {
+@@ -614,6 +671,7 @@ static const struct SysemuCPUOps mips_sysemu_ops = {
  
  static const Property mips_cpu_properties[] = {
      DEFINE_PROP_BOOL("big-endian", MIPSCPU, is_big_endian, TARGET_BIG_ENDIAN),
@@ -6218,7 +6273,7 @@ index d72044a..dd5b096 100644
  };
  
  #ifdef CONFIG_TCG
-@@ -667,6 +684,7 @@ static const TCGCPUOps mips_tcg_ops = {
+@@ -667,6 +725,7 @@ static const TCGCPUOps mips_tcg_ops = {
      .cpu_exec_halt = mips_cpu_has_work,
      .cpu_exec_reset = cpu_reset,
      .do_interrupt = mips_cpu_do_interrupt,
@@ -6239,10 +6294,19 @@ index 319147a..752f09c 100644
  
  /**
 diff --git a/target/mips/internal.h b/target/mips/internal.h
-index c5c2868..37853e4 100644
+index c5c2868..2350e17 100644
 --- a/target/mips/internal.h
 +++ b/target/mips/internal.h
-@@ -152,6 +152,26 @@ struct CPUMIPSTLBContext {
+@@ -141,6 +141,8 @@ struct r4k_tlb_t {
+     uint64_t PFN[2];
+ };
+ 
++int mips_jtlb_entries(const mips_def_t *def);
++
+ struct CPUMIPSTLBContext {
+     uint32_t nb_tlb;
+     uint32_t tlb_in_use;
+@@ -152,6 +154,26 @@ struct CPUMIPSTLBContext {
      void (*helper_tlbr)(CPUMIPSState *env);
      void (*helper_tlbinv)(CPUMIPSState *env);
      void (*helper_tlbinvf)(CPUMIPSState *env);
@@ -6269,7 +6333,7 @@ index c5c2868..37853e4 100644
      union {
          struct {
              r4k_tlb_t tlb[MIPS_TLB_MAX];
-@@ -159,6 +179,22 @@ struct CPUMIPSTLBContext {
+@@ -159,6 +181,22 @@ struct CPUMIPSTLBContext {
      } mmu;
  };
  
@@ -6293,19 +6357,24 @@ index c5c2868..37853e4 100644
  void cpu_mips_store_status(CPUMIPSState *env, target_ulong val);
  void cpu_mips_store_cause(CPUMIPSState *env, target_ulong val);
 diff --git a/target/mips/mips-defs.h b/target/mips/mips-defs.h
-index 9d4d292..fcd9c44 100644
+index 9d4d292..3b52522 100644
 --- a/target/mips/mips-defs.h
 +++ b/target/mips/mips-defs.h
-@@ -2,7 +2,7 @@
+@@ -2,7 +2,12 @@
  #define QEMU_MIPS_DEFS_H
  
  /* Real pages are variable size... */
 -#define MIPS_TLB_MAX 128
-+#define MIPS_TLB_MAX 512
++/*
++ * scribbler: room for a JTLB of up to 4096 entries (mips_jtlb_entries(): opt-in, less faithful);
++ * the shadow entries a tlbwr leaves (r4k_invalidate_tlb()) stay within the first 512, as before.
++ */
++#define MIPS_TLB_MAX 4096
++#define MIPS_TLB_SHADOW_MAX 512
  
  /*
   * bit definitions for insn_flags (ISAs/ASEs flags)
-@@ -48,6 +48,8 @@
+@@ -48,6 +53,8 @@
  #define ASE_MMI           0x0010000000000000ULL
  /* MIPS eXtension/enhanced Unit defined by Ingenic */
  #define ASE_MXU           0x0020000000000000ULL
@@ -6378,6 +6447,53 @@ index 6aed5d3..ec32a54 100644
      }
      qemu_irq_lower(env->irq[(env->CP0_IntCtl >> CP0IntCtl_IPTI) & 0x7]);
  }
+diff --git a/target/mips/system/machine.c b/target/mips/system/machine.c
+index bd1e400..44dea0d 100644
+--- a/target/mips/system/machine.c
++++ b/target/mips/system/machine.c
+@@ -290,6 +290,26 @@ static const VMStateInfo vmstate_info_tlb = {
+ #define VMSTATE_TLB_ARRAY(_f, _s, _n)                           \
+     VMSTATE_TLB_ARRAY_V(_f, _s, _n, 0)
+ 
++/* scribbler: the entries past the first 512, only with a bigger JTLB (mips_jtlb_entries()) */
++static bool mips_tlb_big_needed(void *opaque)
++{
++    CPUMIPSTLBContext *tlb = opaque;
++
++    return tlb->tlb_in_use > MIPS_TLB_SHADOW_MAX;
++}
++
++static const VMStateDescription vmstate_tlb_big = {
++    .name = "cpu/tlb/big",
++    .version_id = 1,
++    .minimum_version_id = 1,
++    .needed = mips_tlb_big_needed,
++    .fields = (const VMStateField[]) {
++        VMSTATE_SUB_ARRAY(mmu.r4k.tlb, CPUMIPSTLBContext, MIPS_TLB_SHADOW_MAX,
++                          MIPS_TLB_MAX - MIPS_TLB_SHADOW_MAX, 0, vmstate_info_tlb, r4k_tlb_t),
++        VMSTATE_END_OF_LIST()
++    }
++};
++
+ static const VMStateDescription vmstate_tlb = {
+     .name = "cpu/tlb",
+     .version_id = 3,
+@@ -297,8 +317,14 @@ static const VMStateDescription vmstate_tlb = {
+     .fields = (const VMStateField[]) {
+         VMSTATE_UINT32(nb_tlb, CPUMIPSTLBContext),
+         VMSTATE_UINT32(tlb_in_use, CPUMIPSTLBContext),
+-        VMSTATE_TLB_ARRAY(mmu.r4k.tlb, CPUMIPSTLBContext, MIPS_TLB_MAX),
++        /* (the first 512: the stream as before the room for a bigger JTLB) */
++        VMSTATE_SUB_ARRAY(mmu.r4k.tlb, CPUMIPSTLBContext, 0, MIPS_TLB_SHADOW_MAX, 0,
++                          vmstate_info_tlb, r4k_tlb_t),
+         VMSTATE_END_OF_LIST()
++    },
++    .subsections = (const VMStateDescription * const []) {
++        &vmstate_tlb_big,
++        NULL
+     }
+ };
+ 
 diff --git a/target/mips/tcg/exception.c b/target/mips/tcg/exception.c
 index 630b8b8..1a08218 100644
 --- a/target/mips/tcg/exception.c
@@ -7112,7 +7228,7 @@ index b54cbe8..7b98411 100644
  }
  
 diff --git a/target/mips/tcg/system/tlb_helper.c b/target/mips/tcg/system/tlb_helper.c
-index 4398c6f..415cd25 100644
+index 4398c6f..64b7a59 100644
 --- a/target/mips/tcg/system/tlb_helper.c
 +++ b/target/mips/tcg/system/tlb_helper.c
 @@ -31,11 +31,62 @@
@@ -7293,18 +7409,24 @@ index 4398c6f..415cd25 100644
              /* TLB match */
              int n = !!(address & mask & ~(mask >> 1));
              /* Check access rights */
-@@ -458,6 +564,10 @@ static void fixed_mmu_init(CPUMIPSState *env, const mips_def_t *def)
+@@ -457,7 +563,16 @@ static void fixed_mmu_init(CPUMIPSState *env, const mips_def_t *def)
+ 
  static void r4k_mmu_init(CPUMIPSState *env, const mips_def_t *def)
  {
++    int big = mips_jtlb_entries(def);
++
      env->tlb->nb_tlb = 1 + ((def->CP0_Config1 >> CP0C1_MMU) & 63);
 +    if (((def->CP0_Config4 >> CP0C4_MMUExtDef) & 3) == 1) {
 +        /* Config4 extends the size field: 64 entries for each count */
 +        env->tlb->nb_tlb += ((def->CP0_Config4 >> CP0C4_MMUSizeExt) & 0xff) * 64;
 +    }
++    if (big) {
++        env->tlb->nb_tlb = big;     /* and Config1/Config4 say so (mips_cpu_reset_hold()) */
++    }
      env->tlb->map_address = &r4k_map_address;
      env->tlb->helper_tlbwi = r4k_helper_tlbwi;
      env->tlb->helper_tlbwr = r4k_helper_tlbwr;
-@@ -489,11 +599,71 @@ void mmu_init(CPUMIPSState *env, const mips_def_t *def)
+@@ -489,11 +604,71 @@ void mmu_init(CPUMIPSState *env, const mips_def_t *def)
      }
  }
  
@@ -7377,7 +7499,7 @@ index 4398c6f..415cd25 100644
  }
  
  static void raise_mmu_exception(CPUMIPSState *env, target_ulong address,
-@@ -932,6 +1102,7 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+@@ -932,6 +1107,7 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
          break;
      }
      if (ret == TLBRET_MATCH) {
@@ -7385,7 +7507,7 @@ index 4398c6f..415cd25 100644
          tlb_set_page(cs, address & TARGET_PAGE_MASK,
                       physical & TARGET_PAGE_MASK, prot,
                       mmu_idx, TARGET_PAGE_SIZE);
-@@ -950,6 +1121,7 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+@@ -950,6 +1126,7 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
              ret = get_physical_address(env, &physical, &prot, address,
                                         access_type, mmu_idx);
              if (ret == TLBRET_MATCH) {
@@ -7393,7 +7515,7 @@ index 4398c6f..415cd25 100644
                  tlb_set_page(cs, address & TARGET_PAGE_MASK,
                               physical & TARGET_PAGE_MASK, prot,
                               mmu_idx, TARGET_PAGE_SIZE);
-@@ -966,6 +1138,47 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+@@ -966,6 +1143,47 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
      do_raise_exception_err(env, cs->exception_index, env->error_code, retaddr);
  }
  
@@ -7441,7 +7563,7 @@ index 4398c6f..415cd25 100644
  hwaddr cpu_mips_translate_address(CPUMIPSState *env, target_ulong address,
                                    MMUAccessType access_type, uintptr_t retaddr)
  {
-@@ -1036,6 +1249,40 @@ static inline void set_badinstr_registers(CPUMIPSState *env)
+@@ -1036,6 +1254,40 @@ static inline void set_badinstr_registers(CPUMIPSState *env)
      }
  }
  
@@ -7482,7 +7604,7 @@ index 4398c6f..415cd25 100644
  void mips_cpu_do_interrupt(CPUState *cs)
  {
      MIPSCPU *cpu = MIPS_CPU(cs);
-@@ -1106,7 +1353,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+@@ -1106,7 +1358,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
          env->hflags &= ~(MIPS_HFLAG_KSU);
          /* EJTAG probe trap enable is not implemented... */
          if (!(env->CP0_Status & (1 << CP0St_EXL))) {
@@ -7491,7 +7613,7 @@ index 4398c6f..415cd25 100644
          }
          env->active_tc.PC = env->exception_base + 0x480;
          set_hflags_for_handler(env);
-@@ -1134,7 +1381,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+@@ -1134,7 +1386,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
          env->hflags |= MIPS_HFLAG_CP0;
          env->hflags &= ~(MIPS_HFLAG_KSU);
          if (!(env->CP0_Status & (1 << CP0St_EXL))) {
@@ -7500,7 +7622,7 @@ index 4398c6f..415cd25 100644
          }
          env->active_tc.PC = env->exception_base;
          set_hflags_for_handler(env);
-@@ -1246,8 +1493,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+@@ -1246,8 +1498,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
      case EXCP_CpU:
          cause = 11;
          update_badinstr = 1;
@@ -7510,7 +7632,7 @@ index 4398c6f..415cd25 100644
          goto set_EPC;
      case EXCP_OVERFLOW:
          cause = 12;
-@@ -1304,11 +1550,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+@@ -1304,11 +1555,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
              if (update_badinstr) {
                  set_badinstr_registers(env);
              }
@@ -7523,7 +7645,7 @@ index 4398c6f..415cd25 100644
              env->CP0_Status |= (1 << CP0St_EXL);
              if (env->insn_flags & ISA_MIPS3) {
                  env->hflags |= MIPS_HFLAG_64;
-@@ -1333,8 +1575,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+@@ -1333,8 +1580,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
  
          env->active_tc.PC += offset;
          set_hflags_for_handler(env);
@@ -7533,7 +7655,7 @@ index 4398c6f..415cd25 100644
          break;
      default:
          abort();
-@@ -1375,9 +1616,13 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+@@ -1375,9 +1621,13 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
      return false;
  }
  
@@ -7547,7 +7669,7 @@ index 4398c6f..415cd25 100644
      r4k_tlb_t *tlb;
      target_ulong addr;
      target_ulong end;
-@@ -1389,6 +1634,19 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1389,6 +1639,19 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  
      MMID = mi ? MMID : (uint32_t) ASID;
  
@@ -7567,7 +7689,16 @@ index 4398c6f..415cd25 100644
      tlb = &env->tlb->mmu.r4k.tlb[idx];
      /*
       * The qemu TLB is flushed when the ASID/MMID changes, so no need to
-@@ -1407,6 +1665,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1399,7 +1662,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+         return;
+     }
+ 
+-    if (use_extra && env->tlb->tlb_in_use < MIPS_TLB_MAX) {
++    if (use_extra && env->tlb->tlb_in_use < MIPS_TLB_SHADOW_MAX) {
+         /*
+          * For tlbwr, we can shadow the discarded entry into
+          * a new (fake) TLB entry, as long as the guest can not
+@@ -1407,6 +1670,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
           */
          env->tlb->mmu.r4k.tlb[env->tlb->tlb_in_use] = *tlb;
          env->tlb->tlb_in_use++;
@@ -7575,7 +7706,7 @@ index 4398c6f..415cd25 100644
          return;
      }
  
-@@ -1421,7 +1680,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1421,7 +1685,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | (mask >> 1);
          while (addr < end) {
@@ -7584,7 +7715,7 @@ index 4398c6f..415cd25 100644
              addr += TARGET_PAGE_SIZE;
          }
      }
-@@ -1434,7 +1693,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1434,7 +1698,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | mask;
          while (addr - 1 < end) {

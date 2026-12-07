@@ -14381,3 +14381,20 @@ Open:
   entry: 2.5 MiB per MMU index at 2^15 (+ the old table until the next flush).
 - Tests: the K1C set incl. tlbconf (buffers 1-8 MiB apart), all 0; Hi 0. 434 of 448 grows were conflict grows;
   QEMU's resize shrinks back (16384 -> 2048 after spread). Broken variant caught (wrong page at a grow).
+
+## A bigger TLB in the board's processor, opt-in (2026-12-07, job mipsspeed, U1)
+
+- target/mips/cpu.c mips_jtlb_entries() (marker mips_jtlb_entries): SCRIBBLER_MIPS_JTLB=N (a multiple of 64,
+  64..4096) gives an XBurst2 (R4000 MMU, Config4.MMUExtDef = 1) a joint TLB of N entries; reset sets Config1.MMUSize
+  and Config4.MMUSizeExt to say so. MIPS_TLB_MAX 4096; vmstate "cpu/tlb" keeps the first 512 entries as before, the
+  subsection "cpu/tlb/big" the rest, only when more than 512 are in use. Without the variable nothing changes.
+- Host: the printer setting `mips_big_tlb` (tweaks.json: switch, off, less faithful, applies.emulator
+  qemu-system-mipsel; machine.rs refuses it on other boards; runner.rs sets SCRIBBLER_MIPS_JTLB=4096 on the board's
+  emulator). The window's Tweaks tab shows it from tweaks.json. README tweak table + XBurst2 section (the measured
+  table), docs/fidelity.md shortcut row.
+- Guests read it: /proc/cpuinfo tlb_entries 4096 on the K1C (Linux 4.4) and the Creator 5 (5.10).
+- Measured: 8.6x on loads spread over 32 MiB; start to Klipper ready, input shaping, a short print and the Creator
+  5's first start: no measurable gain (README).
+- A refill walker (the guest's TLB refill handler run by QEMU itself, its words and RAM kept through a
+  MemoryRegionCache) was tried: spread 0.81 M/cpu-s uncached and 2.37 M cached, against 1.81 M without; no boot
+  gain across sessions; a short print +1.2 %; dropped, not in the patch.

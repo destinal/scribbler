@@ -1370,6 +1370,11 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     let board = machine;
     let mut cmd = emulator(m.board()?.emulator(), run)?;
     cmd.args(args);
+    if m.meta["settings"]["mips_big_tlb"] == "on" && m.board()?.emulator() == "qemu-system-mipsel" {
+        // LESS FAITHFUL, opt-in (`mips_big_tlb`): the XBurst2 with a JTLB of 4096 entries (target/mips/cpu.c mips_jtlb_entries())
+        cmd.env("SCRIBBLER_MIPS_JTLB", "4096");
+        println!("mips_big_tlb is on: the board's processor has a TLB of 4096 entries (less faithful)");
+    }
     cmd.envs(slow.iter().map(|(k, v)| (*k, v.as_str())))
         .env("SCRIBBLER_CLOCK_FILE", run.join("clock"))
         .stdout(Stdio::null())

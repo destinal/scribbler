@@ -150,6 +150,22 @@
       "advanced": true
     },
     {
+      "id": "mips_big_tlb",
+      "label": "Bigger TLB in the board's processor (less faithful)",
+      "short": "Bigger processor TLB",
+      "line": "The board's MIPS processor maps 4096 pages at once instead of 288: programs that touch many pages run faster; boot, calibration and printing did not measurably.",
+      "description": "The Ingenic XBurst2 processor (X2000E, X2600) gets a TLB of 4096 entries instead of its 288, said in its Config1 and Config4 registers, which Linux reads at boot. A program that touches memory spread over many pages then takes far fewer TLB refills - each one an exception and the kernel's handler, the emulator's slowest path: such a program ran 8.6 times faster on a K1C. Measured on a K1C and a Creator 5 (see the README), start to Klipper ready, input shaping, a short print and the Creator 5's first start showed no measurable gain: the boards' own work is not limited by TLB refills.",
+      "warning": "Less faithful than the printer: the kernel sees another processor (a bigger TLB, its TLB loops longer), and programs that ran slowly on the real printer because of TLB refills run faster here. Leave it off to judge the printer's own speed.",
+      "layer": "emulator",
+      "applies": {"firmware": ["any"], "emulator": ["qemu-system-mipsel"]},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "mips_big_tlb"},
+      "apply": {"setting": "mips_big_tlb"},
+      "undo": {"setting": "mips_big_tlb", "value": "off"},
+      "after": "next-start",
+      "speedup": true
+    },
+    {
       "id": "resonance",
       "label": "Resonance profile (own figures; less faithful unless measured on this printer)",
       "short": "Resonance profile",

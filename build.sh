@@ -144,6 +144,10 @@ to_patch gen_swlr_inline target/mips/tcg/translate.c \
 # ... before QEMU's TLB grew when pages kept sharing a place (n_conflicts)
 to_patch n_conflicts include/hw/core/cpu.h \
     accel/tcg/cputlb.c include/hw/core/cpu.h
+# ... before the board's processor could be given a bigger TLB (mips_jtlb_entries)
+to_patch mips_jtlb_entries target/mips/cpu.c \
+    target/mips/cpu.c target/mips/internal.h target/mips/mips-defs.h target/mips/system/machine.c \
+    target/mips/tcg/system/tlb_helper.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

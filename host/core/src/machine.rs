@@ -1620,6 +1620,13 @@ impl Machine {
             } else if k == "fast_heat" || k == "heat_scale" {
                 // the simulated heaters (heat_description): from the next start
                 self.meta["settings"][k] = check_heat_setting(k, v)?;
+            } else if k == "mips_big_tlb" {
+                // LESS FAITHFUL, opt-in: the XBurst2's JTLB of 4096 entries (SCRIBBLER_MIPS_JTLB, runner.rs): from the next start
+                if !crate::tweaks::applies_to(k, &self.model()) {
+                    bail!("mips_big_tlb: only on a printer whose board has an Ingenic MIPS processor (X2000E, X2600)");
+                }
+                let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
+                self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
             } else if k == "accel_ideal" || k == "resonance" {
                 // the accelerometers (resonance::describe): from the next start; "model" is the model's own profile again
                 let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
