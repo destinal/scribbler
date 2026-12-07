@@ -2,6 +2,15 @@
 
 What changed in each release of scribbler, newest first.
 
+## 0.1.23 - 2026-12-07
+
+- **A chip that crashes is shown, explained and written down.** When one of a printer's controller chips locks up or keeps resetting, the printer's window shows a red banner saying which chip, what happened and why (for example "its program is only partly written", with where it stopped and how much of the program is there), with Flash again..., Show chips, Copy details and the crash report. The printer turns red in the list and on the Overview, one desktop notification appears (Linux, macOS, Windows), and Klipper's "Unable to connect" or "Lost communication with MCU" gets a line under it naming the crash. A crash report goes into the printer's `crash-reports` folder. The chip stays stopped exactly as a real one would: nothing is reset or flashed unless you click. When Klipper shuts down a chip that still runs, an amber banner says so.
+- **Flash again...** picks a program from the chip's flash history (the crash's suggestion first), the factory program or another file; Boot loader instead hands it to the printer's own updater. `scribbler chips ID use-file CHIP FILE [--now]` does the same from the command line.
+- **The command line:** `list` marks a printer whose chip crashed, `status` says it, `messages` adds a line under Klipper's that the crash explains, and `wait` and `run-test` stop at once (run-test ends with `chip-crashed`, exit status 2).
+- **Export printer report** (Machine menu, the launcher's Printer menu; `scribbler report ID [FILE.zip] [--list]`): one zip for a bug report - versions, the hardware file, settings, logs, chip states and crash reports - with every file shown before it is saved and private details taken out (home folder, user and computer names, tokens, Wi-Fi, serial numbers, MAC and IP addresses, e-mail).
+- **Emulator:** a chip that locks up keeps its registers, fault registers, stack frame and the code where it stopped, and each reset keeps its cause and time; RP2040 chips report lockups too. Creator 5: a mainboard program the flasher wrote only in part keeps its `.partial` mark after the chip's reset (it used to be dropped, and the half program counted as whole); a flash cut off part way is no longer kept as a new entry in the chip's flash history.
+- **Also:** the Creator 5 with OpenCreator from Scratch shows Klipper's log (OCFS writes it to its own folder); the printer's state reads "Klipper stopped" when Klipper is in error, also while Moonraker still keeps the last print's state.
+
 ## 0.1.22 - 2026-12-07
 
 A fix release on top of 0.1.21.
