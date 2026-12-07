@@ -189,6 +189,8 @@ whole run, the bed's shape, the controller chips, a G-code line. Layouts put the
 a purpose ("Screen only", "Watch a print", "Test and debug") and one's own can be saved. Light
 or dark follows the desktop, or is chosen in Preferences.
 
+![A printer's window, layout "Watch a print": a K1C printing Creality's sample 3DBenchy, with fast heating on - its own screen, the graphs, the machine in 3D with the hull being laid](docs/printer-window.png)
+
 The 3D view draws each model as itself, at its real proportions, from a description in
 `gui/looks.json` (frame, base, screen, spool holders, tool head, a filament box where one is
 fitted; the enclosed K1, K2 and K3 families without their panels, doors and lids, so that the
@@ -1689,6 +1691,8 @@ and a chip in each tool head (AT32F415). Machine `snapmaker-u1` in `qemu-system-
 own update file (or one you put into the firmware folder): the eMMC as a new board has it,
 started with the update's own kernel and device tree (the board's loader and U-Boot are not run
 yet).
+
+![A U1 in the launcher: Snapmaker's home screen on the printer's own touchscreen, and "Tool heads and build plate" beside it](docs/u1-screen.png)
 
 - **Its screen** (3.5 inches, 480 x 320) shows Snapmaker's interface and takes the mouse as a
   finger. Wi-Fi (the board's AMPAK AP6212) joins the emulator's network "scribbler" by itself;
