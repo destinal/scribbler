@@ -14310,3 +14310,18 @@ Open:
   test 59 s. On: none late, mean factor 1.51 (the board-bound factor above 1 in 13 % of readings,
   at most 3.82), G28 63 s, the guest's CPU test 287 s (host time).
 - (c) the board's emulator against nice-0 loops on all CPUs: not run (parked).
+
+## A data page leaving QEMU's TLB no longer empties part of the jump cache (2026-12-06, job mipsspeed, fix 1)
+
+- accel/tcg (shared; build.sh marker tb_jmp_cache_note_page): CPUJumpCache.page_map, one 64-bit word per group of
+  64 places: the pages (tb_jmp_page_bit(), page-number bits other than those that pick the group) an entry was
+  stored from since the group was last emptied; a tagged entry sets the whole word. tb_jmp_cache_clear_page() skips
+  a group without the page's bit, else empties it as before. Stores set the bit after the entry (smp_wmb);
+  tcg_flush_jmp_cache() clears the bits before the entries (smp_mb). Bits may be too many, never too few.
+- The keep-window flush (tlb_flush_by_mmuidx_keep_window, every MIPS ASID change) clears the bits too; the kept
+  kseg0/1 entries need none: the filter is read only for mapping changes, which never touch the unmapped window
+  (kept only without segment control), and new code there is removed by block invalidation (CF_INVALID never hits).
+- K1C boot + spread: 99.0 % of page clears skipped (37.39 M of 37.75 M). Tests: the set (sc/ in the work folder:
+  cowg/cowgb = new code made by copy on write and run; ktext = the kernel's kseg0 code rewritten via /dev/mem;
+  flushpage incl. evicting variants), all 0; Hi asid/selfmod/stress 0. Broken variants caught 3/3 each: new blocks'
+  entries not noted; entries noted under the wrong bit (unseen before the keep flush cleared the filter).

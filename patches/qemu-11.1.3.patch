@@ -1,5 +1,5 @@
 diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
-index b2f4c80..22245f4 100644
+index b2f4c80..015742c 100644
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
 @@ -37,6 +37,7 @@
@@ -138,7 +138,7 @@ index b2f4c80..22245f4 100644
          goto hit;
      }
  
-@@ -253,8 +326,10 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
+@@ -253,8 +326,11 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, TCGTBCPUState s)
          return NULL;
      }
  
@@ -147,10 +147,11 @@ index b2f4c80..22245f4 100644
      qatomic_set(&jc->array[hash].tb, tb);
 +    tb_jmp_tag_note(cpu, &s);
 +    tb_jmp_cache_note_keep(jc, hash, s.pc);
++    tb_jmp_cache_note_page(jc, hash, s.pc, s.jmp_key);
  
  hit:
      /*
-@@ -374,10 +449,30 @@ static inline bool check_for_breakpoints(CPUState *cpu, vaddr pc,
+@@ -374,10 +450,30 @@ static inline bool check_for_breakpoints(CPUState *cpu, vaddr pc,
   * If found, return the code pointer.  If not found, return
   * the tcg epilogue so that we return into cpu_tb_exec.
   */
@@ -181,7 +182,7 @@ index b2f4c80..22245f4 100644
  
      /*
       * By definition we've just finished a TB, so I/O is OK.
-@@ -389,22 +484,31 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
+@@ -389,22 +485,31 @@ const void *HELPER(lookup_tb_ptr)(CPUArchState *env)
      cpu->neg.can_do_io = true;
  
      TCGTBCPUState s = cpu->cc->tcg_ops->get_tb_cpu_state(cpu);
@@ -224,7 +225,7 @@ index b2f4c80..22245f4 100644
  }
  
  /* Return the current PC from CPU, which may be cached in TB. */
-@@ -655,6 +759,44 @@ static inline void tb_add_jump(TranslationBlock *tb, int n,
+@@ -655,6 +760,44 @@ static inline void tb_add_jump(TranslationBlock *tb, int n,
      qemu_spin_unlock(&tb_next->jmp_lock);
  }
  
@@ -269,7 +270,7 @@ index b2f4c80..22245f4 100644
  static inline bool cpu_handle_halt(CPUState *cpu)
  {
  #ifndef CONFIG_USER_ONLY
-@@ -979,10 +1121,12 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
+@@ -979,10 +1122,13 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                   * We add the TB in the virtual pc hash table
                   * for the fast lookup
                   */
@@ -281,11 +282,12 @@ index b2f4c80..22245f4 100644
                  qatomic_set(&jc->array[h].tb, tb);
 +                tb_jmp_tag_note(cpu, &s);
 +                tb_jmp_cache_note_keep(jc, h, s.pc);
++                tb_jmp_cache_note_page(jc, h, s.pc, s.jmp_key);
              }
  
  #ifndef CONFIG_USER_ONLY
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
-index dc83f3b..5fe5053 100644
+index dc83f3b..390099d 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
 @@ -30,6 +30,7 @@
@@ -304,7 +306,37 @@ index dc83f3b..5fe5053 100644
  #include "tlb-bounds.h"
  #include "internal-common.h"
  #include "system-page-protection.h"
-@@ -162,6 +164,43 @@ static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
+@@ -147,21 +149,73 @@ static void tlb_window_reset(CPUTLBDesc *desc, int64_t ns,
+     desc->window_max_entries = max_entries;
+ }
+ 
++/*
++ * scribbler: the page's group only if an entry may have been stored from the page since the
++ * group was last emptied (CPUJumpCache.page_map, tb-jmp-cache.h): what is removed is never
++ * less than every untagged entry for a block that begins on the page, and every tagged
++ * entry in the group, as before.  A page of data no block was made from - most of the
++ * pages a guest takes out of its TLB - costs one look at the map instead of 64 stores and
++ * the look-ups in the table of all blocks for the code entries they threw out with it.
++ */
+ static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
+ {
+     CPUJumpCache *jc = cpu->tb_jmp_cache;
+     int i, i0;
++    uint64_t *w;
+ 
+     if (unlikely(!jc)) {
+         return;
+     }
+ 
+     i0 = tb_jmp_cache_hash_page(page_addr);
++    w = &jc->page_map[i0 >> TB_JMP_PAGE_BITS];
++    if (!(qatomic_read(w) & tb_jmp_page_bit(page_addr))) {
++        return;
++    }
++    qatomic_set(w, 0);
++    smp_wmb();
+     for (i = 0; i < TB_JMP_PAGE_SIZE; i++) {
+         qatomic_set(&jc->array[i0 + i].tb, NULL);
      }
  }
  
@@ -348,7 +380,7 @@ index dc83f3b..5fe5053 100644
  /**
   * tlb_mmu_resize_locked() - perform TLB resize bookkeeping; resize if necessary
   * @desc: The CPUTLBDesc portion of the TLB
-@@ -277,8 +316,90 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
+@@ -277,8 +331,90 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
      }
  }
  
@@ -439,7 +471,7 @@ index dc83f3b..5fe5053 100644
      desc->n_used_entries = 0;
      desc->large_page_addr = -1;
      desc->large_page_mask = -1;
-@@ -345,6 +466,8 @@ void tlb_destroy(CPUState *cpu)
+@@ -345,6 +481,8 @@ void tlb_destroy(CPUState *cpu)
  
          g_free(fast->table);
          g_free(desc->fulltlb);
@@ -448,7 +480,7 @@ index dc83f3b..5fe5053 100644
      }
  }
  
-@@ -407,6 +530,172 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
+@@ -407,6 +545,188 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
      }
  }
  
@@ -593,6 +625,22 @@ index dc83f3b..5fe5053 100644
 +    if (jc && qatomic_read(&cpu->tb_jmp_tag_map)) {
 +        tcg_flush_jmp_cache(cpu);
 +    } else if (jc) {
++        /*
++         * scribbler: the page filter (tb_jmp_cache_clear_page()) starts again from nothing, as
++         * after tcg_flush_jmp_cache(), before the entries go: else its words only ever gain
++         * bits, from every process's pages, and soon pass every page.  The entries kept lose
++         * their bits, which is safe: the filter is read only when a page's mapping changes
++         * (tlb_flush_page() and its range forms), and the window's mapping never changes (no
++         * segment control: mips_tlb_keep_on(), tlb_helper.c), so a page clear never has an
++         * entry of the window to remove.  New code at a kept entry's address does not go
++         * through the filter: the block it replaces is invalidated (tb_jmp_cache_inval_tb(),
++         * tb-maint.c), which takes the entry out itself or, for position-independent
++         * blocks, empties the whole jump cache.
++         */
++        for (int i = 0; i < ARRAY_SIZE(jc->page_map); i++) {
++            qatomic_set(&jc->page_map[i], 0);
++        }
++        smp_mb();
 +        if (jc->keep_lo == lo && jc->keep_hi == jc_hi && jc->n_out <= TB_JMP_CACHE_KEEP_OUT) {
 +            for (unsigned k = 0; k < jc->n_out; k++) {
 +                int i = jc->out[k];
@@ -621,7 +669,7 @@ index dc83f3b..5fe5053 100644
  void tlb_flush_by_mmuidx(CPUState *cpu, MMUIdxMap idxmap)
  {
      tlb_debug("mmu_idx: 0x%" PRIx16 "\n", idxmap);
-@@ -554,6 +843,26 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
+@@ -554,6 +874,26 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
      tb_jmp_cache_clear_page(cpu, addr);
  }
  
@@ -648,7 +696,7 @@ index dc83f3b..5fe5053 100644
  /**
   * tlb_flush_page_by_mmuidx_async_1:
   * @cpu: cpu on which to flush
-@@ -1034,7 +1343,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+@@ -1034,7 +1374,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
      hwaddr iotlb, xlat, sz, paddr_page;
      vaddr addr_page;
      int asidx, wp_flags, prot;
@@ -657,7 +705,7 @@ index dc83f3b..5fe5053 100644
  
      assert_cpu_is_self(cpu);
  
-@@ -1106,9 +1415,6 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+@@ -1106,9 +1446,6 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
      wp_flags = cpu_watchpoint_address_matches(cpu, addr_page,
                                                TARGET_PAGE_SIZE);
  
@@ -667,7 +715,7 @@ index dc83f3b..5fe5053 100644
      /*
       * Hold the TLB lock for the rest of the function. We could acquire/release
       * the lock several times in the function, but it is faster to amortize the
-@@ -1118,6 +1424,13 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+@@ -1118,6 +1455,13 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
       */
      qemu_spin_lock(&tlb->c.lock);
  
@@ -681,7 +729,7 @@ index dc83f3b..5fe5053 100644
      /* Note that the tlb is no longer clean.  */
      tlb->c.dirty |= 1 << mmu_idx;
  
-@@ -1128,7 +1441,17 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+@@ -1128,7 +1472,17 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
       * Only evict the old entry to the victim tlb if it's for a
       * different page; otherwise just overwrite the stale data.
       */
@@ -700,7 +748,7 @@ index dc83f3b..5fe5053 100644
          unsigned vidx = desc->vindex++ % CPU_VTLB_SIZE;
          CPUTLBEntry *tv = &desc->vtable[vidx];
  
-@@ -1136,6 +1459,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+@@ -1136,6 +1490,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
          copy_tlb_helper_locked(tv, te);
          desc->vfulltlb[vidx] = desc->fulltlb[index];
          tlb_n_used_entries_dec(cpu, mmu_idx);
@@ -708,7 +756,7 @@ index dc83f3b..5fe5053 100644
      }
  
      /* refill the tlb */
-@@ -1180,7 +1504,14 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
+@@ -1180,7 +1535,14 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
                      MMU_DATA_STORE, prot & PAGE_WRITE);
  
      copy_tlb_helper_locked(te, &tn);
@@ -724,7 +772,7 @@ index dc83f3b..5fe5053 100644
      qemu_spin_unlock(&tlb->c.lock);
  }
  
-@@ -1270,6 +1601,23 @@ static inline void cpu_unaligned_access(CPUState *cpu, vaddr addr,
+@@ -1270,6 +1632,23 @@ static inline void cpu_unaligned_access(CPUState *cpu, vaddr addr,
                                            mmu_idx, retaddr);
  }
  
@@ -748,7 +796,7 @@ index dc83f3b..5fe5053 100644
  static MemoryRegionSection *
  io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
             vaddr addr, uintptr_t retaddr)
-@@ -1281,13 +1629,59 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1281,13 +1660,59 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
      mr_offset = full->xlat_offset + addr;
      cpu->mem_io_pc = retaddr;
      if (!cpu->neg.can_do_io) {
@@ -809,7 +857,7 @@ index dc83f3b..5fe5053 100644
  static void io_failed(CPUState *cpu, CPUTLBEntryFull *full, vaddr addr,
                        unsigned size, MMUAccessType access_type, int mmu_idx,
                        MemTxResult response, uintptr_t retaddr)
-@@ -1949,6 +2343,7 @@ static uint64_t int_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1949,6 +2374,7 @@ static uint64_t int_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
          r = memory_region_dispatch_read(mr, mr_offset, &val,
                                          this_mop, full->attrs);
          if (unlikely(r != MEMTX_OK)) {
@@ -817,7 +865,7 @@ index dc83f3b..5fe5053 100644
              io_failed(cpu, full, addr, this_size, type, mmu_idx, r, ra);
          }
          if (this_size == 8) {
-@@ -1978,8 +2373,10 @@ static uint64_t do_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1978,8 +2404,10 @@ static uint64_t do_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -830,7 +878,7 @@ index dc83f3b..5fe5053 100644
  }
  
  static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
-@@ -2001,6 +2398,7 @@ static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2001,6 +2429,7 @@ static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
                          MMU_DATA_LOAD, ra, mr, mr_offset);
      b = int_ld_mmio_beN(cpu, full, ret_be, addr + size - 8, 8, mmu_idx,
                          MMU_DATA_LOAD, ra, mr, mr_offset + size - 8);
@@ -838,7 +886,7 @@ index dc83f3b..5fe5053 100644
      return int128_make128(b, a);
  }
  
-@@ -2462,6 +2860,7 @@ static uint64_t int_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2462,6 +2891,7 @@ static uint64_t int_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
          r = memory_region_dispatch_write(mr, mr_offset, val_le,
                                           this_mop, full->attrs);
          if (unlikely(r != MEMTX_OK)) {
@@ -846,7 +894,7 @@ index dc83f3b..5fe5053 100644
              io_failed(cpu, full, addr, this_size, MMU_DATA_STORE,
                        mmu_idx, r, ra);
          }
-@@ -2492,8 +2891,10 @@ static uint64_t do_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2492,8 +2922,10 @@ static uint64_t do_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -859,7 +907,7 @@ index dc83f3b..5fe5053 100644
  }
  
  static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
-@@ -2510,10 +2911,14 @@ static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2510,10 +2942,14 @@ static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -1103,8 +1151,61 @@ index 9e7be2d..9a678dd 100644
  #endif /* CONFIG_USER_ONLY */
  
  void tb_phys_invalidate(TranslationBlock *tb, tb_page_addr_t page_addr);
+diff --git a/accel/tcg/tb-hash.h b/accel/tcg/tb-hash.h
+index f7b159f..ab8460b 100644
+--- a/accel/tcg/tb-hash.h
++++ b/accel/tcg/tb-hash.h
+@@ -51,6 +51,36 @@ static inline unsigned int tb_jmp_cache_hash_func(vaddr pc)
+            | (tmp & TB_JMP_ADDR_MASK));
+ }
+ 
++/*
++ * scribbler: a page's bit in its group's word of CPUJumpCache.page_map: page-number bits other
++ * than the ones the group is made from (tb_jmp_cache_hash_page()), so that pages in one group
++ * mostly have different bits.  The page filter needs one 64-bit word per group.
++ */
++QEMU_BUILD_BUG_ON(TB_JMP_PAGE_SIZE != 64 ||
++                  TB_JMP_CACHE_SIZE / TB_JMP_PAGE_SIZE != ARRAY_SIZE(((CPUJumpCache *)0)->page_map));
++
++static inline uint64_t tb_jmp_page_bit(vaddr pc)
++{
++    vaddr page = pc >> TARGET_PAGE_BITS;
++
++    return 1ull << (((page >> TB_JMP_PAGE_BITS) ^ (page >> (2 * TB_JMP_PAGE_BITS))) & 63);
++}
++
++/*
++ * scribbler: an entry for PC under KEY was just stored at place H of this processor's jump cache
++ * (by its own thread): its group's page_map word gets the page's bit, or all bits for a
++ * tagged entry (whose page is not what places it).  The entry is seen before the bit
++ * (tcg_flush_jmp_cache() clears the bits before the entries: either it removes the entry,
++ * or the bit is set again after it cleared them).
++ */
++static inline void tb_jmp_cache_note_page(CPUJumpCache *jc, uint32_t h, vaddr pc, uint64_t key)
++{
++    uint64_t *w = &jc->page_map[h >> TB_JMP_PAGE_BITS];
++
++    smp_wmb();
++    qatomic_set(w, qatomic_read(w) | (key ? ~0ull : tb_jmp_page_bit(pc)));
++}
++
+ #else
+ 
+ /* In user-mode we can get better hashing because we do not have a TLB */
+@@ -59,6 +89,11 @@ static inline unsigned int tb_jmp_cache_hash_func(vaddr pc)
+     return (pc ^ (pc >> TB_JMP_CACHE_BITS)) & (TB_JMP_CACHE_SIZE - 1);
+ }
+ 
++/* scribbler: no pages are taken out of a jump cache in user mode */
++static inline void tb_jmp_cache_note_page(CPUJumpCache *jc, uint32_t h, vaddr pc, uint64_t key)
++{
++}
++
+ #endif /* CONFIG_SOFTMMU */
+ 
+ static inline
 diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
-index c3a505e..2267347 100644
+index c3a505e..fa4a0ec 100644
 --- a/accel/tcg/tb-jmp-cache.h
 +++ b/accel/tcg/tb-jmp-cache.h
 @@ -21,6 +21,18 @@
@@ -1126,7 +1227,7 @@ index c3a505e..2267347 100644
   */
  typedef struct CPUJumpCache {
      struct rcu_head rcu;
-@@ -28,6 +40,38 @@ typedef struct CPUJumpCache {
+@@ -28,6 +40,49 @@ typedef struct CPUJumpCache {
          TranslationBlock *tb;
          vaddr pc;
      } array[TB_JMP_CACHE_SIZE];
@@ -1138,6 +1239,17 @@ index c3a505e..2267347 100644
 +    vaddr keep_lo, keep_hi;
 +    unsigned n_out;
 +    uint16_t out[256];
++    /*
++     * scribbler: the page filter.  Per group of places that one page's entries share (64 groups of
++     * 64 places, tb_jmp_cache_hash_page()), a bit for each page an untagged entry was stored from
++     * since the group was last emptied (tb_jmp_page_bit(), tb-hash.h); all bits for a group a
++     * tagged entry was stored in.  May have bits too many, never too few: taking a page out of
++     * the address caches (tb_jmp_cache_clear_page(), cputlb.c) leaves alone a group without
++     * the page's bit - a page of data no block was made from, by far the most of them.
++     * Set by the processor's own thread after the entry (smp_wmb), cleared before the entries
++     * are (tcg_flush_jmp_cache(), also from other threads, smp_mb).
++     */
++    uint64_t page_map[1 << (TB_JMP_CACHE_BITS / 2)];
  } CPUJumpCache;
  
 +/* scribbler: an address's bit in CPUState.tb_jmp_tag_map */
@@ -1258,7 +1370,7 @@ index 0b83217..b9f08bf 100644
  DEF_HELPER_FLAGS_1(exit_atomic, TCG_CALL_NO_WG, noreturn, env)
  
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 328d96a..1bb0e3d 100644
+index 328d96a..c9abcd7 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
 @@ -566,6 +566,45 @@ void tb_check_watchpoint(CPUState *cpu, uintptr_t retaddr)
@@ -1307,17 +1419,25 @@ index 328d96a..1bb0e3d 100644
  /*
   * In deterministic execution mode, instructions doing device I/Os
   * must be at the end of the TB.
-@@ -625,6 +664,10 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
-  */
- void tcg_flush_jmp_cache(CPUState *cpu)
+@@ -627,6 +666,18 @@ void tcg_flush_jmp_cache(CPUState *cpu)
  {
-+    /* scribbler: before the entries go (tb_jmp_tag_note(), cpu-exec.c) */
-+    qatomic_set(&cpu->tb_jmp_tag_map, 0);
-+    smp_mb();
-+
      CPUJumpCache *jc = cpu->tb_jmp_cache;
  
++    /*
++     * scribbler: before the entries go (tb_jmp_tag_note(), cpu-exec.c; the page filter:
++     * tb_jmp_cache_note_page(), tb-hash.h)
++     */
++    qatomic_set(&cpu->tb_jmp_tag_map, 0);
++    if (jc) {
++        for (int i = 0; i < ARRAY_SIZE(jc->page_map); i++) {
++            qatomic_set(&jc->page_map[i], 0);
++        }
++    }
++    smp_mb();
++
      /* During early initialization, the cache may not yet be allocated. */
+     if (unlikely(jc == NULL)) {
+         return;
 diff --git a/hw/arm/Kconfig b/hw/arm/Kconfig
 index 6f5b2ad..582e673 100644
 --- a/hw/arm/Kconfig
