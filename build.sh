@@ -130,6 +130,11 @@ to_patch mips_eret_fill target/mips/tcg/system/special_helper.c \
 # ... before a MIPS guest TLB entry's pages left only the QEMU TLB indexes that were filled (qemu_filled)
 to_patch qemu_filled target/mips/internal.h \
     target/mips/internal.h target/mips/tcg/system/tlb_helper.c
+# ... before MIPS TLB exceptions were taken without the big lock (do_interrupt_unlocked)
+to_patch do_interrupt_unlocked include/accel/tcg/cpu-ops.h \
+    accel/tcg/cpu-exec.c hw/mips/mips_int.c include/accel/tcg/cpu-ops.h target/mips/cpu.c target/mips/internal.h \
+    target/mips/system/cp0.c target/mips/system/cp0_timer.c target/mips/tcg/system/tlb_helper.c \
+    target/mips/tcg/tcg-internal.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

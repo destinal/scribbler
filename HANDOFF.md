@@ -14349,3 +14349,13 @@ Open:
 - Tests: the K1C set, all 0, plus the evicting flushpage variants (mprotev, kprotev: the page's guest entry
   pushed out first; without that the kernel's flush changes the ASID and hides a missed page flush). Broken
   variants caught: user index never flushed (mprotev), kernel index never flushed (kprotev).
+
+## MIPS TLB exceptions without the BQL (2026-12-06, job mipsspeed, fix 5)
+
+- include/accel/tcg/cpu-ops.h do_interrupt_unlocked, called by cpu_handle_exception() first (shared; marker
+  do_interrupt_unlocked); MIPS takes TLBL/TLBS/LTLBL there outside debug mode. Cause is written only by bits and
+  atomically everywhere (mips_cause_update(), qatomic_or/and in mips_int.c and cp0_timer.c).
+  SCRIBBLER_MIPS_EXC_NOLOCK=0: with the lock.
+- Tests: the K1C set, all 0; Hi asid/selfmod/stress 0. The guest set does not catch a lost interrupt line;
+  check it with tools/speedcheck/causerace.sh QEMUTREE (cuts mips_cause_update() from the tree: 0 lines lost,
+  the old write loses millions; fails on any plain CP0_Cause write left in target/mips or hw/mips).

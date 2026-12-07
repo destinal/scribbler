@@ -1,5 +1,5 @@
 diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
-index b2f4c80..015742c 100644
+index b2f4c80..53940e6 100644
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
 @@ -37,6 +37,7 @@
@@ -270,7 +270,27 @@ index b2f4c80..015742c 100644
  static inline bool cpu_handle_halt(CPUState *cpu)
  {
  #ifndef CONFIG_USER_ONLY
-@@ -979,10 +1122,13 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
+@@ -729,9 +872,16 @@ static inline bool cpu_handle_exception(CPUState *cpu, int *ret)
+     if (replay_exception()) {
+         const TCGCPUOps *tcg_ops = cpu->cc->tcg_ops;
+ 
+-        bql_lock();
+-        tcg_ops->do_interrupt(cpu);
+-        bql_unlock();
++        /*
++         * scribbler: an exception that touches only the processor's own state (a MIPS TLB
++         * refill, one per access of a loop over much memory) is taken without the lock
++         * (TCGCPUOps.do_interrupt_unlocked)
++         */
++        if (!tcg_ops->do_interrupt_unlocked || !tcg_ops->do_interrupt_unlocked(cpu)) {
++            bql_lock();
++            tcg_ops->do_interrupt(cpu);
++            bql_unlock();
++        }
+         cpu->exception_index = -1;
+ 
+         if (unlikely(cpu_single_stepping(cpu))) {
+@@ -979,10 +1129,13 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                   * We add the TB in the virtual pc hash table
                   * for the fast lookup
                   */
@@ -2523,6 +2543,24 @@ index 390f0fd..a643662 100644
  mips_ss.add(when: 'CONFIG_MIPS_CPS', if_true: files('cps.c'))
  
  if 'CONFIG_TCG' in config_all_accel
+diff --git a/hw/mips/mips_int.c b/hw/mips/mips_int.c
+index 26e7dd6..26754f6 100644
+--- a/hw/mips/mips_int.c
++++ b/hw/mips/mips_int.c
+@@ -37,10 +37,11 @@ static void cpu_mips_irq_request(void *opaque, int irq, int level)
+ 
+     BQL_LOCK_GUARD();
+ 
++    /* scribbler: atomic, as a TLB exception changes Cause without the lock (target/mips/tcg/system/tlb_helper.c) */
+     if (level) {
+-        env->CP0_Cause |= 1 << (irq + CP0Ca_IP);
++        qatomic_or(&env->CP0_Cause, 1 << (irq + CP0Ca_IP));
+     } else {
+-        env->CP0_Cause &= ~(1 << (irq + CP0Ca_IP));
++        qatomic_and(&env->CP0_Cause, ~(1 << (irq + CP0Ca_IP)));
+     }
+ 
+     if (env->CP0_Cause & CP0Ca_IP_mask) {
 diff --git a/hw/misc/Kconfig b/hw/misc/Kconfig
 index 1543ee6..07896c8 100644
 --- a/hw/misc/Kconfig
@@ -3792,6 +3830,24 @@ index 243cd1f..079c8ac 100644
      void (*ohci_die)(OHCIState *ohci);
  };
  
+diff --git a/include/accel/tcg/cpu-ops.h b/include/accel/tcg/cpu-ops.h
+index 3ff6e68..6fa197e 100644
+--- a/include/accel/tcg/cpu-ops.h
++++ b/include/accel/tcg/cpu-ops.h
+@@ -171,6 +171,13 @@ struct TCGCPUOps {
+ #else
+     /** @do_interrupt: Callback for interrupt handling.  */
+     void (*do_interrupt)(CPUState *cpu);
++    /**
++     * @do_interrupt_unlocked: scribbler: optional; takes the exception now (as do_interrupt
++     * would) without the big lock and returns true, if handling it touches nothing but what
++     * this processor's own thread owns - or returns false at once, leaving it to
++     * do_interrupt under the lock.
++     */
++    bool (*do_interrupt_unlocked)(CPUState *cpu);
+     /** @cpu_exec_interrupt: Callback for processing interrupts in cpu_exec */
+     bool (*cpu_exec_interrupt)(CPUState *cpu, int interrupt_request);
+     /** @cpu_exec_reset: Callback for reset in cpu_exec.  */
 diff --git a/include/accel/tcg/tb-cpu-state.h b/include/accel/tcg/tb-cpu-state.h
 index 1903af4..fc51362 100644
 --- a/include/accel/tcg/tb-cpu-state.h
@@ -6083,7 +6139,7 @@ index cc19162..e58e5cf 100644
          /* A generic CPU supporting MIPS32 Release 6 ISA.
             FIXME: Support IEEE 754-2008 FP.
 diff --git a/target/mips/cpu.c b/target/mips/cpu.c
-index d72044a..c4ed043 100644
+index d72044a..dd5b096 100644
 --- a/target/mips/cpu.c
 +++ b/target/mips/cpu.c
 @@ -19,6 +19,7 @@
@@ -6131,6 +6187,14 @@ index d72044a..c4ed043 100644
  };
  
  #ifdef CONFIG_TCG
+@@ -667,6 +684,7 @@ static const TCGCPUOps mips_tcg_ops = {
+     .cpu_exec_halt = mips_cpu_has_work,
+     .cpu_exec_reset = cpu_reset,
+     .do_interrupt = mips_cpu_do_interrupt,
++    .do_interrupt_unlocked = mips_cpu_do_interrupt_unlocked,
+     .do_transaction_failed = mips_cpu_do_transaction_failed,
+     .do_unaligned_access = mips_cpu_do_unaligned_access,
+     .io_recompile_replay_branch = mips_io_recompile_replay_branch,
 diff --git a/target/mips/cpu.h b/target/mips/cpu.h
 index 319147a..752f09c 100644
 --- a/target/mips/cpu.h
@@ -6144,7 +6208,7 @@ index 319147a..752f09c 100644
  
  /**
 diff --git a/target/mips/internal.h b/target/mips/internal.h
-index c5c2868..f9dcdb3 100644
+index c5c2868..37853e4 100644
 --- a/target/mips/internal.h
 +++ b/target/mips/internal.h
 @@ -152,6 +152,26 @@ struct CPUMIPSTLBContext {
@@ -6174,6 +6238,29 @@ index c5c2868..f9dcdb3 100644
      union {
          struct {
              r4k_tlb_t tlb[MIPS_TLB_MAX];
+@@ -159,6 +179,22 @@ struct CPUMIPSTLBContext {
+     } mmu;
+ };
+ 
++/*
++ * scribbler: Cause also holds the interrupt lines, which other threads raise and lower
++ * (cpu_mips_irq_request(), the count/compare timer, mttc0 of another thread context): every
++ * write of Cause changes only its own bits, atomically, so that a TLB exception taken
++ * without the big lock (mips_cpu_do_interrupt_unlocked(), tcg/system/tlb_helper.c) and a
++ * line raised meanwhile cannot undo each other.
++ */
++static inline void mips_cause_update(CPUMIPSState *env, uint32_t mask, uint32_t bits)
++{
++    uint32_t old = qatomic_read((uint32_t *)&env->CP0_Cause), seen;
++
++    while ((seen = qatomic_cmpxchg((uint32_t *)&env->CP0_Cause, old, (old & ~mask) | (bits & mask))) != old) {
++        old = seen;
++    }
++}
++
+ void sync_c0_status(CPUMIPSState *env, CPUMIPSState *cpu, int tc);
+ void cpu_mips_store_status(CPUMIPSState *env, target_ulong val);
+ void cpu_mips_store_cause(CPUMIPSState *env, target_ulong val);
 diff --git a/target/mips/mips-defs.h b/target/mips/mips-defs.h
 index 9d4d292..fcd9c44 100644
 --- a/target/mips/mips-defs.h
@@ -6197,7 +6284,7 @@ index 9d4d292..fcd9c44 100644
  #define ASE_LMMI          0x0040000000000000ULL
  /* Loongson EXTensions */
 diff --git a/target/mips/system/cp0.c b/target/mips/system/cp0.c
-index ff7d3db..0911426 100644
+index ff7d3db..e44dd61 100644
 --- a/target/mips/system/cp0.c
 +++ b/target/mips/system/cp0.c
 @@ -19,6 +19,7 @@
@@ -6229,6 +6316,37 @@ index ff7d3db..0911426 100644
      if (env->insn_flags & ISA_MIPS_R2) {
          mask |= 1 << CP0Ca_DC;
      }
+@@ -104,7 +115,7 @@ void cpu_mips_store_cause(CPUMIPSState *env, target_ulong val)
+         mask &= ~((1 << CP0Ca_WP) & val);
+     }
+ 
+-    env->CP0_Cause = (env->CP0_Cause & ~mask) | (val & mask);
++    mips_cause_update(env, mask, val);
+ 
+     if ((old ^ env->CP0_Cause) & (1 << CP0Ca_DC)) {
+         if (env->CP0_Cause & (1 << CP0Ca_DC)) {
+diff --git a/target/mips/system/cp0_timer.c b/target/mips/system/cp0_timer.c
+index 6aed5d3..ec32a54 100644
+--- a/target/mips/system/cp0_timer.c
++++ b/target/mips/system/cp0_timer.c
+@@ -56,7 +56,7 @@ static void cpu_mips_timer_expire(CPUMIPSState *env)
+ {
+     cpu_mips_timer_update(env);
+     if (env->insn_flags & ISA_MIPS_R2) {
+-        env->CP0_Cause |= 1 << CP0Ca_TI;
++        qatomic_or(&env->CP0_Cause, 1 << CP0Ca_TI);  /* scribbler: atomic (mips_int.c) */
+     }
+     qemu_irq_raise(env->irq[(env->CP0_IntCtl >> CP0IntCtl_IPTI) & 0x7]);
+ }
+@@ -104,7 +104,7 @@ void cpu_mips_store_compare(CPUMIPSState *env, uint32_t value)
+         cpu_mips_timer_update(env);
+     }
+     if (env->insn_flags & ISA_MIPS_R2) {
+-        env->CP0_Cause &= ~(1 << CP0Ca_TI);
++        qatomic_and(&env->CP0_Cause, ~(1 << CP0Ca_TI));  /* scribbler: atomic (mips_int.c) */
+     }
+     qemu_irq_lower(env->irq[(env->CP0_IntCtl >> CP0IntCtl_IPTI) & 0x7]);
+ }
 diff --git a/target/mips/tcg/exception.c b/target/mips/tcg/exception.c
 index 630b8b8..1a08218 100644
 --- a/target/mips/tcg/exception.c
@@ -6954,7 +7072,7 @@ index b54cbe8..9229b8f 100644
  }
  
 diff --git a/target/mips/tcg/system/tlb_helper.c b/target/mips/tcg/system/tlb_helper.c
-index 4398c6f..23887c5 100644
+index 4398c6f..415cd25 100644
 --- a/target/mips/tcg/system/tlb_helper.c
 +++ b/target/mips/tcg/system/tlb_helper.c
 @@ -31,11 +31,62 @@
@@ -7283,7 +7401,99 @@ index 4398c6f..23887c5 100644
  hwaddr cpu_mips_translate_address(CPUMIPSState *env, target_ulong address,
                                    MMUAccessType access_type, uintptr_t retaddr)
  {
-@@ -1375,9 +1588,13 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+@@ -1036,6 +1249,40 @@ static inline void set_badinstr_registers(CPUMIPSState *env)
+     }
+ }
+ 
++/*
++ * scribbler: a TLB exception (refill, invalid, modified) touches nothing but this processor's
++ * own registers (EPC, Status, Cause's code and BD - changed atomically -, BadInstr, the
++ * pc and flags; BadVAddr, Context and EntryHi were set where the access failed, without the
++ * lock as ever): taken without the big lock, which every refill took and gave back -
++ * one per access of a loop over more memory than the guest TLB maps.  Anything else, or
++ * in debug mode, under the lock as before.  SCRIBBLER_MIPS_EXC_NOLOCK=0: all under it.
++ */
++static int exc_nolock = -1;
++
++bool mips_cpu_do_interrupt_unlocked(CPUState *cs)
++{
++    CPUMIPSState *env = cpu_env(cs);
++
++    switch (cs->exception_index) {
++    case EXCP_TLBL:
++    case EXCP_TLBS:
++    case EXCP_LTLBL:
++        break;
++    default:
++        return false;
++    }
++    if (unlikely(exc_nolock < 0)) {
++        const char *v = scribbler_getenv("MIPS_EXC_NOLOCK");
++
++        exc_nolock = !(v && v[0] == '0');
++    }
++    if (!exc_nolock || (env->hflags & MIPS_HFLAG_DM)) {
++        return false;
++    }
++    mips_cpu_do_interrupt(cs);
++    return true;
++}
++
+ void mips_cpu_do_interrupt(CPUState *cs)
+ {
+     MIPSCPU *cpu = MIPS_CPU(cs);
+@@ -1106,7 +1353,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+         env->hflags &= ~(MIPS_HFLAG_KSU);
+         /* EJTAG probe trap enable is not implemented... */
+         if (!(env->CP0_Status & (1 << CP0St_EXL))) {
+-            env->CP0_Cause &= ~(1U << CP0Ca_BD);
++            mips_cause_update(env, 1U << CP0Ca_BD, 0);
+         }
+         env->active_tc.PC = env->exception_base + 0x480;
+         set_hflags_for_handler(env);
+@@ -1134,7 +1381,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+         env->hflags |= MIPS_HFLAG_CP0;
+         env->hflags &= ~(MIPS_HFLAG_KSU);
+         if (!(env->CP0_Status & (1 << CP0St_EXL))) {
+-            env->CP0_Cause &= ~(1U << CP0Ca_BD);
++            mips_cause_update(env, 1U << CP0Ca_BD, 0);
+         }
+         env->active_tc.PC = env->exception_base;
+         set_hflags_for_handler(env);
+@@ -1246,8 +1493,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+     case EXCP_CpU:
+         cause = 11;
+         update_badinstr = 1;
+-        env->CP0_Cause = (env->CP0_Cause & ~(0x3 << CP0Ca_CE)) |
+-                         (env->error_code << CP0Ca_CE);
++        mips_cause_update(env, 0x3 << CP0Ca_CE, env->error_code << CP0Ca_CE);
+         goto set_EPC;
+     case EXCP_OVERFLOW:
+         cause = 12;
+@@ -1304,11 +1550,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+             if (update_badinstr) {
+                 set_badinstr_registers(env);
+             }
+-            if (env->hflags & MIPS_HFLAG_BMASK) {
+-                env->CP0_Cause |= (1U << CP0Ca_BD);
+-            } else {
+-                env->CP0_Cause &= ~(1U << CP0Ca_BD);
+-            }
++            mips_cause_update(env, 1U << CP0Ca_BD, env->hflags & MIPS_HFLAG_BMASK ? 1U << CP0Ca_BD : 0);
+             env->CP0_Status |= (1 << CP0St_EXL);
+             if (env->insn_flags & ISA_MIPS3) {
+                 env->hflags |= MIPS_HFLAG_64;
+@@ -1333,8 +1575,7 @@ void mips_cpu_do_interrupt(CPUState *cs)
+ 
+         env->active_tc.PC += offset;
+         set_hflags_for_handler(env);
+-        env->CP0_Cause = (env->CP0_Cause & ~(0x1f << CP0Ca_EC)) |
+-                         (cause << CP0Ca_EC);
++        mips_cause_update(env, 0x1f << CP0Ca_EC, cause << CP0Ca_EC);
+         break;
+     default:
+         abort();
+@@ -1375,9 +1616,13 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
      return false;
  }
  
@@ -7297,7 +7507,7 @@ index 4398c6f..23887c5 100644
      r4k_tlb_t *tlb;
      target_ulong addr;
      target_ulong end;
-@@ -1389,6 +1606,19 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1389,6 +1634,19 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  
      MMID = mi ? MMID : (uint32_t) ASID;
  
@@ -7317,7 +7527,7 @@ index 4398c6f..23887c5 100644
      tlb = &env->tlb->mmu.r4k.tlb[idx];
      /*
       * The qemu TLB is flushed when the ASID/MMID changes, so no need to
-@@ -1407,6 +1637,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1407,6 +1665,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
           */
          env->tlb->mmu.r4k.tlb[env->tlb->tlb_in_use] = *tlb;
          env->tlb->tlb_in_use++;
@@ -7325,7 +7535,7 @@ index 4398c6f..23887c5 100644
          return;
      }
  
-@@ -1421,7 +1652,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1421,7 +1680,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | (mask >> 1);
          while (addr < end) {
@@ -7334,7 +7544,7 @@ index 4398c6f..23887c5 100644
              addr += TARGET_PAGE_SIZE;
          }
      }
-@@ -1434,7 +1665,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1434,7 +1693,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | mask;
          while (addr - 1 < end) {
@@ -7344,10 +7554,18 @@ index 4398c6f..23887c5 100644
          }
      }
 diff --git a/target/mips/tcg/tcg-internal.h b/target/mips/tcg/tcg-internal.h
-index 950e6af..c50b7d7 100644
+index 950e6af..e3f8a4b 100644
 --- a/target/mips/tcg/tcg-internal.h
 +++ b/target/mips/tcg/tcg-internal.h
-@@ -62,10 +62,14 @@ void mips_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
+@@ -43,6 +43,7 @@ void do_raise_exception(CPUMIPSState *env,
+ #if !defined(CONFIG_USER_ONLY)
+ 
+ void mips_cpu_do_interrupt(CPUState *cpu);
++bool mips_cpu_do_interrupt_unlocked(CPUState *cpu);
+ bool mips_cpu_exec_interrupt(CPUState *cpu, int int_req);
+ 
+ void mmu_init(CPUMIPSState *env, const mips_def_t *def);
+@@ -62,10 +63,14 @@ void mips_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
                                      int mmu_idx, MemTxAttrs attrs,
                                      MemTxResult response, uintptr_t retaddr);
  void cpu_mips_tlb_flush(CPUMIPSState *env);
