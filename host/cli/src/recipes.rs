@@ -60,9 +60,20 @@ pub fn recipe(args: &[String]) -> Result<()> {
             }
             for r in &all {
                 let s = r.summary();
-                let made: Vec<String> = s["snapshots"].as_array().into_iter().flatten()
-                    .map(|x| format!("{}{}", x["snapshot"].as_str().unwrap_or(""), if x["made"] == true { " (made)" } else { "" })).collect();
-                println!("{:<24} {:<10} {:<3} steps  from {:<24} -> {}", r.id, r.models().join(","), s["steps"], r.from_text(), made.join(", "));
+                let made: Vec<String> = s["snapshots"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|x| format!("{}{}", x["snapshot"].as_str().unwrap_or(""), if x["made"] == true { " (made)" } else { "" }))
+                    .collect();
+                println!(
+                    "{:<24} {:<10} {:<3} steps  from {:<24} -> {}",
+                    r.id,
+                    r.models().join(","),
+                    s["steps"],
+                    r.from_text(),
+                    made.join(", ")
+                );
                 println!("{:<24} {}", "", r.title());
             }
         }
@@ -74,7 +85,9 @@ pub fn recipe(args: &[String]) -> Result<()> {
         }
         "run" => {
             check(&opts, &["hidden", "verbose"])?;
-            let (Some(printer), Some(id)) = (words.get(1), words.get(2)) else { bail!("recipe run PRINTER RECIPE [name=value ...] [--hidden] [--verbose]") };
+            let (Some(printer), Some(id)) = (words.get(1), words.get(2)) else {
+                bail!("recipe run PRINTER RECIPE [name=value ...] [--hidden] [--verbose]")
+            };
             let r = recipe::find(id)?;
             let o = Options { params, show: opt(&opts, "hidden").is_none(), verbose: opt(&opts, "verbose").is_some() };
             let done = recipe::run_on(printer, &r, &o, &say)?;
@@ -104,7 +117,9 @@ pub fn golden(args: &[String]) -> Result<()> {
         }
         "make" => {
             check(&opts, &["model", "as", "replace", "keep", "with-base", "adbd", "hidden", "verbose"])?;
-            let Some(id) = words.get(1) else { bail!("golden make RECIPE [--model M] [--as NAME] [--replace] [--keep] [--with-base] [--adbd FILE] [name=value ...]") };
+            let Some(id) = words.get(1) else {
+                bail!("golden make RECIPE [--model M] [--as NAME] [--replace] [--keep] [--with-base] [--adbd FILE] [name=value ...]")
+            };
             let o = Make {
                 recipe: id.clone(),
                 model: opt(&opts, "model").map(str::to_string),
@@ -129,7 +144,8 @@ mod tests {
 
     #[test]
     fn words_options_parameters() {
-        let a: Vec<String> = ["make", "k1-simpleaf", "--model", "k1c", "saf_ref=main", "--keep", "--as=x"].iter().map(|s| s.to_string()).collect();
+        let a: Vec<String> =
+            ["make", "k1-simpleaf", "--model", "k1c", "saf_ref=main", "--keep", "--as=x"].iter().map(|s| s.to_string()).collect();
         let (w, o, p) = split(&a, &["model", "as"]).unwrap();
         assert_eq!(w, ["make", "k1-simpleaf"]);
         assert_eq!(opt(&o, "model"), Some("k1c"));

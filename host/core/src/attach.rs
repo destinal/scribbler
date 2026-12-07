@@ -73,8 +73,8 @@ fn store(m: &mut Machine, adapters: Vec<Value>, units: Vec<Value>) -> Result<()>
 }
 
 fn set_attachments(m: &mut Machine, adapters: Vec<Value>, units: Vec<Value>, probes: Vec<Value>) {
-    let cameras = crate::webcam::stored(m);     // (webcam.rs keeps them)
-    let buffers = crate::buffers::stored(m);    // (buffers.rs keeps them)
+    let cameras = crate::webcam::stored(m); // (webcam.rs keeps them)
+    let buffers = crate::buffers::stored(m); // (buffers.rs keeps them)
     if adapters.is_empty() && units.is_empty() && probes.is_empty() && cameras.is_empty() && buffers.is_empty() {
         if let Some(o) = m.meta.as_object_mut() {
             o.remove("attachments");
@@ -133,8 +133,14 @@ fn drives(kernel: &Value, driver: &str) -> bool {
 
 /// The chips of an adapter this kernel has a driver for, in the catalogue's order.
 fn driven_chips(cat: &Value, adapter: &Value, kernel: &Value) -> Vec<String> {
-    adapter["chips"].as_array().into_iter().flatten().filter_map(Value::as_str)
-        .filter(|c| drives(kernel, text(&cat["chips"][*c], "driver"))).map(str::to_string).collect()
+    adapter["chips"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|c| drives(kernel, text(&cat["chips"][*c], "driver")))
+        .map(str::to_string)
+        .collect()
 }
 
 /// The bus of the board's emulator an adapter goes onto: the user socket's full-speed side where
@@ -154,8 +160,13 @@ fn board_id(m: &Machine) -> String {
 
 fn name_ok(name: &str) -> bool {
     let b = name.as_bytes();
-    !b.is_empty() && b.len() <= 16 && b[0].is_ascii_lowercase() && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        && !name.starts_with("usb") && !name.starts_with("abox") && !matches!(name, "pad" | "mcu" | "rs485" | "unit" | "lite" | "mini")
+    !b.is_empty()
+        && b.len() <= 16
+        && b[0].is_ascii_lowercase()
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && !name.starts_with("usb")
+        && !name.starts_with("abox")
+        && !matches!(name, "pad" | "mcu" | "rs485" | "unit" | "lite" | "mini")
         && !(name.starts_with("box") && name.len() == 4)
 }
 
@@ -164,7 +175,9 @@ fn kind_of(word: &str) -> Result<&'static str> {
     match word {
         "model" | "simulated" | "" => Ok("model"),
         "firmware" | "emulated" => Ok("firmware"),
-        other => bail!("kind: model (our model of the unit answers the bus) or firmware (the unit's own program in an emulated chip), not \"{other}\""),
+        other => bail!(
+            "kind: model (our model of the unit answers the bus) or firmware (the unit's own program in an emulated chip), not \"{other}\""
+        ),
     }
 }
 
@@ -190,7 +203,10 @@ fn placed(m: &Machine) -> Vec<Placed> {
     let mut fw = 0;
     for (i, u) in units.iter().enumerate() {
         let local = units[..i].iter().filter(|o| o["to"] == u["to"] && o["kind"] == u["kind"]).count();
-        let firmware_at = (u["kind"] == "firmware").then(|| { fw += 1; fw - 1 });
+        let firmware_at = (u["kind"] == "firmware").then(|| {
+            fw += 1;
+            fw - 1
+        });
         out.push(Placed { unit: u.clone(), number: own + i + 1, local, firmware_at });
     }
     out
@@ -211,10 +227,13 @@ fn as_boxes(cat: &Value, units: &[&Placed]) -> (Value, Value) {
 
 /// The "feed" lines of the boxes one line holds (box numbers from 1 on that line), for those that are routed.
 fn feed_lines(boxes: &[&Placed]) -> String {
-    boxes.iter().filter_map(|p| {
-        let h: usize = p.unit["feeds"].as_str()?.get(1..)?.parse().ok()?;
-        Some(format!("feed {} {h} {}\n", p.local + 1, p.unit["tube"].as_f64().unwrap_or(1100.0)))
-    }).collect()
+    boxes
+        .iter()
+        .filter_map(|p| {
+            let h: usize = p.unit["feeds"].as_str()?.get(1..)?.parse().ok()?;
+            Some(format!("feed {} {h} {}\n", p.local + 1, p.unit["tube"].as_f64().unwrap_or(1100.0)))
+        })
+        .collect()
 }
 
 /// The shared file an attached unit that runs its own program uses: its head's where it is routed.
@@ -229,9 +248,15 @@ fn is_box(u: &Value) -> bool {
     matches!(text(u, "type"), "cfs" | "")
 }
 
-fn boxes_file(adapter: &str) -> String { format!("{adapter}-boxes.txt") }
-fn store_file(adapter: &str) -> String { format!("{adapter}-state.txt") }
-pub fn tap_file(adapter: &str) -> String { format!("{adapter}.tap") }
+fn boxes_file(adapter: &str) -> String {
+    format!("{adapter}-boxes.txt")
+}
+fn store_file(adapter: &str) -> String {
+    format!("{adapter}-state.txt")
+}
+pub fn tap_file(adapter: &str) -> String {
+    format!("{adapter}.tap")
+}
 
 /// The emulator's unit for an attached firmware box: `described` is how units.rs describes and
 /// starts it (its place on its own bus), `prefix` the control words that are its.
@@ -240,8 +265,18 @@ fn firmware_unit(m: &Machine, p: &Placed) -> Option<(Unit, String)> {
     let id = *UNIT_IDS.get(at)?;
     // (its lag's place in the shared clock: after the printer's own units)
     let index = (own_boxes(m) + 1 + at).min(7) as u32;
-    Some((Unit { id, board: "cfs", index, loader: crate::units::LOADER_CFS, package_dir: "cfs", hardware: "cfs0_050_G30", prefix: format!("cfs{}", p.local + 1) },
-          format!("cfs{}", p.number)))
+    Some((
+        Unit {
+            id,
+            board: "cfs",
+            index,
+            loader: crate::units::LOADER_CFS,
+            package_dir: "cfs",
+            hardware: "cfs0_050_G30",
+            prefix: format!("cfs{}", p.local + 1),
+        },
+        format!("cfs{}", p.number),
+    ))
 }
 
 /// A firmware unit's program: of the printer's own package where it has one, else of any package
@@ -312,7 +347,8 @@ fn device(m: &Machine, board: &Board, run: &Path, a: &Value, at_start: bool) -> 
         d["boxes"] = json!(file.display().to_string());
         d["store"] = json!(m.dir.join(store_file(name)).display().to_string());
     }
-    let far: Vec<&str> = all.iter().filter(|p| text(&p.unit, "to") == name).filter_map(|p| firmware_unit(m, p)).map(|(u, _)| u.id).collect();
+    let far: Vec<&str> =
+        all.iter().filter(|p| text(&p.unit, "to") == name).filter_map(|p| firmware_unit(m, p)).map(|(u, _)| u.id).collect();
     if !far.is_empty() {
         d["units"] = json!(far.join(":"));
     }
@@ -346,8 +382,15 @@ pub fn start_args(m: &Machine, board: &Board, run: &Path, ends: &mut Endpoints, 
             args.push("-chardev".into());
             args.push(ends.get(&port_end(name)).qemu_chardev(&port_chardev(&a), 500).into());
             args.push("-device".into());
-            args.push(format!("scribbler-can-bus,id={name},bitrate={},units={},tap={}", bitrate_of(&a), nodes.join(":"),
-                              run.join(tap_file(name)).display().to_string().replace(',', ",,")).into());
+            args.push(
+                format!(
+                    "scribbler-can-bus,id={name},bitrate={},units={},tap={}",
+                    bitrate_of(&a),
+                    nodes.join(":"),
+                    run.join(tap_file(name)).display().to_string().replace(',', ",,")
+                )
+                .into(),
+            );
             continue;
         }
         match device(m, board, run, &a, true) {
@@ -368,8 +411,12 @@ pub fn start_args(m: &Machine, board: &Board, run: &Path, ends: &mut Endpoints, 
 
 fn plugged_ids(m: &Machine) -> Option<Vec<String>> {
     let pad = m.endpoints().find("pad-qmp").filter(|_| m.running())?;
-    Some(ask(&pad, "qom-list", json!({"path": "/machine/peripheral"})).ok()
-        .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect())).unwrap_or_default())
+    Some(
+        ask(&pad, "qom-list", json!({"path": "/machine/peripheral"}))
+            .ok()
+            .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect()))
+            .unwrap_or_default(),
+    )
 }
 
 fn plug_now(m: &Machine, a: &Value) -> Result<()> {
@@ -380,7 +427,9 @@ fn plug_now(m: &Machine, a: &Value) -> Result<()> {
     crate::composite::refuse_live(m, d["bus"].as_str(), &format!("the adapter {}", text(a, "name")))?;
     ask(&pad, "device_add", d).map(|_| ()).map_err(|e| {
         let t = format!("{e:#}");
-        if (t.contains("scribbler-usb-serial") || t.contains("scribbler-usb-can")) && (t.contains("not a valid device") || t.contains("not found")) {
+        if (t.contains("scribbler-usb-serial") || t.contains("scribbler-usb-can"))
+            && (t.contains("not a valid device") || t.contains("not found"))
+        {
             anyhow!("this printer's emulator has no such adapter (it was built before adapters): remembered, but update the emulators")
         } else if t.contains("usb-bus") {
             anyhow!("this printer was started without its USB socket: stop and start it, the adapter is then plugged in")
@@ -436,7 +485,10 @@ fn bitrate_of(a: &Value) -> u64 {
 
 fn parse_bitrate(word: Option<&str>, what: &Value) -> Result<u64> {
     match word {
-        Some(b) => b.parse::<u64>().ok().filter(|b| (1000..=1_000_000).contains(b))
+        Some(b) => b
+            .parse::<u64>()
+            .ok()
+            .filter(|b| (1000..=1_000_000).contains(b))
             .ok_or_else(|| anyhow!("bitrate: the bus's rate in bit/s, 1000 to 1000000 (500000, 1000000 ...), not \"{b}\"")),
         None => Ok(what["bitrate"].as_u64().unwrap_or(500000)),
     }
@@ -487,18 +539,31 @@ fn toolhead_program(bitrate: u64) -> std::path::PathBuf {
 }
 
 fn toolhead_missing(bitrate: u64) -> String {
-    format!("the toolhead's Klipper for {bitrate} bit/s is not built here ({}): run tools/build-klipper-can.sh {bitrate} \
-             (it fetches Klipper at a fixed commit and builds it with an arm-none-eabi-gcc)", toolhead_program(bitrate).display())
+    format!(
+        "the toolhead's Klipper for {bitrate} bit/s is not built here ({}): run tools/build-klipper-can.sh {bitrate} \
+             (it fetches Klipper at a fixed commit and builds it with an arm-none-eabi-gcc)",
+        toolhead_program(bitrate).display()
+    )
 }
 
-fn attach_toolhead(m: &mut Machine, adapters: Vec<Value>, mut units: Vec<Value>, bus: &Value, name: Option<&str>, kind: &str, say: &dyn Fn(&str)) -> Result<Value> {
+fn attach_toolhead(
+    m: &mut Machine,
+    adapters: Vec<Value>,
+    mut units: Vec<Value>,
+    bus: &Value,
+    name: Option<&str>,
+    kind: &str,
+    say: &dyn Fn(&str),
+) -> Result<Value> {
     let taken = |n: &str| adapters.iter().chain(units.iter()).any(|x| text(x, "name") == n);
     let heads = units.iter().filter(|u| text(u, "type") == TOOLHEAD).count();
     if heads >= MAX_TOOLHEADS {
         bail!("{MAX_TOOLHEADS} toolhead boards at most");
     }
     let name = match name {
-        Some(n) if !name_ok(n) || n.ends_with("-can") => bail!("name: a lower-case letter, then letters and digits, 16 at most: not \"{n}\""),
+        Some(n) if !name_ok(n) || n.ends_with("-can") => {
+            bail!("name: a lower-case letter, then letters and digits, 16 at most: not \"{n}\"")
+        }
         Some(n) if taken(n) => bail!("there is a \"{n}\" already"),
         Some(n) => n.to_string(),
         None => (1..).map(|i| format!("toolhead{i}")).find(|n| !taken(n)).unwrap(),
@@ -556,7 +621,10 @@ pub fn start_chips(m: &Machine, run: &Path, ends: &mut Endpoints) -> Result<Vec<
         // a simulated one (kind=simulated): the program is read for its dictionary and not run (simchips.rs)
         let sim = text(&t, "kind") == crate::simchips::SIMULATED;
         let sim_arg = if sim { format!(",sim={}", program.display().to_string().replace(',', ",,")) } else { String::new() };
-        a.push(format!("printer-boards,desc={name}.json,chip=0,world={name}-world,can=bus,uid={}{sim_arg}", t["uid"].as_u64().unwrap_or(1)).into());
+        a.push(
+            format!("printer-boards,desc={name}.json,chip=0,world={name}-world,can=bus,uid={}{sim_arg}", t["uid"].as_u64().unwrap_or(1))
+                .into(),
+        );
         if !sim {
             a.push("-kernel".into());
             a.push(program.into());
@@ -574,7 +642,9 @@ pub fn start_chips(m: &Machine, run: &Path, ends: &mut Endpoints) -> Result<Vec<
 
 /// The QOM path of a bus in the board's emulator: an adapter's device or a native port's bus.
 fn bus_path(m: &Machine, bus: &str) -> Result<(crate::qmp::Endpoint, String, Value)> {
-    let a = stored(m, "adapters").into_iter().find(|a| text(a, "name") == bus)
+    let a = stored(m, "adapters")
+        .into_iter()
+        .find(|a| text(a, "name") == bus)
         .ok_or_else(|| anyhow!("no CAN bus \"{bus}\" on this printer (scribbler attach ID shows them)"))?;
     if bus_of(&catalogue(), &a) != "can" {
         bail!("{bus} is not a CAN bus");
@@ -587,7 +657,8 @@ fn bus_path(m: &Machine, bus: &str) -> Result<(crate::qmp::Endpoint, String, Val
 pub fn can_send(m: &Machine, bus: &str, frame: &str) -> Result<()> {
     let (pad, path, _) = bus_path(m, bus)?;
     ask(&pad, "qom-set", json!({"path": path, "property": "send", "value": frame}))
-        .map(|_| ()).map_err(|e| anyhow!("{bus}: {}", format!("{e:#}").replace("send: ", "")))
+        .map(|_| ())
+        .map_err(|e| anyhow!("{bus}: {}", format!("{e:#}").replace("send: ", "")))
 }
 
 /// A CAN bus's own state (JSON from the emulator).
@@ -655,7 +726,9 @@ fn replug(m: &Machine, adapter: &Value, say: &dyn Fn(&str)) -> Result<()> {
         unplug_now(m, name)?;
     }
     plug_now(m, adapter)?;
-    say(&format!("the adapter {name} was pulled out and put back with its units as they now are: the printer sees the cable plugged in again"));
+    say(&format!(
+        "the adapter {name} was pulled out and put back with its units as they now are: the printer sees the cable plugged in again"
+    ));
     Ok(())
 }
 
@@ -678,7 +751,7 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
             "usb-can" => &["chip", "name", "bitrate"],
             _ if cat["adapters"][what].is_object() => &["chip", "name", "baud"],
             _ if cat["ports"][what].is_object() => &["bitrate"],
-            TOOLHEAD => &["to", "name", "kind", "slots"],     // (kind=firmware and no slots: what the window's unit dialog sends)
+            TOOLHEAD => &["to", "name", "kind", "slots"], // (kind=firmware and no slots: what the window's unit dialog sends)
             _ => &["to", "kind", "slots", "name", "feeds", "tube"],
         };
         if *w != "force" && !known.iter().any(|k| w.starts_with(&format!("{k}="))) {
@@ -691,8 +764,12 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         let a = use_port(m, what, option("bitrate"), &adapters)?;
         adapters.push(a.clone());
         store(m, adapters, units)?;
-        say(&format!("{what}: {}, a CAN bus at {} bit/s with scribbler's test peer (scribbler can ID {what} send|dump){}", text(&cat["ports"][what], "name"),
-                     a["bitrate"], if m.running() { "; from the printer's next start (its chip is joined to the bus at a start)" } else { "" }));
+        say(&format!(
+            "{what}: {}, a CAN bus at {} bit/s with scribbler's test peer (scribbler can ID {what} send|dump){}",
+            text(&cat["ports"][what], "name"),
+            a["bitrate"],
+            if m.running() { "; from the printer's next start (its chip is joined to the bus at a start)" } else { "" }
+        ));
         return Ok(a);
     }
     if let Some(ad) = cat["adapters"][what].as_object() {
@@ -726,16 +803,23 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
             if !force {
                 bail!("this printer's kernel ({}) has no driver for {chip} ({driver}); it has {has}. `force` plugs it in all the same (for a kernel module of your own)", text(&k, "kernel"));
             }
-            say(&format!("this printer's kernel ({}) has no driver for {chip} ({driver}): plugged in all the same, as you said", text(&k, "kernel")));
+            say(&format!(
+                "this printer's kernel ({}) has no driver for {chip} ({driver}): plugged in all the same, as you said",
+                text(&k, "kernel")
+            ));
         }
         let name = match option("name") {
-            Some(n) if !name_ok(n) => bail!("name: a lower-case letter, then letters and digits, 16 at most (and not a name the emulators use): not \"{n}\""),
+            Some(n) if !name_ok(n) => {
+                bail!("name: a lower-case letter, then letters and digits, 16 at most (and not a name the emulators use): not \"{n}\"")
+            }
             Some(n) if taken(n) => bail!("there is a \"{n}\" already"),
             Some(n) => n.to_string(),
             None => (b'a'..=b'z').map(|c| format!("{}{}", text(&ad, "bus"), c as char)).find(|n| !taken(n)).unwrap(),
         };
         let baud = match option("baud") {
-            Some(b) => b.parse::<u64>().ok().filter(|b| *b <= 3_000_000).ok_or_else(|| anyhow!("baud: the line's rate (230400), or 0 for any"))?,
+            Some(b) => {
+                b.parse::<u64>().ok().filter(|b| *b <= 3_000_000).ok_or_else(|| anyhow!("baud: the line's rate (230400), or 0 for any"))?
+            }
             None => ad["baud"].as_u64().unwrap_or(230400),
         };
         let a = if text(&ad, "bus") == "can" {
@@ -745,9 +829,17 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         };
         if m.running() {
             plug_now(m, &a)?;
-            say(&format!("{name}: a {} ({}) is plugged into the USB socket; its device shows in the list once the printer's Linux has made it", text(&ad, "name"), text(&cat["chips"][&chip], "name")));
+            say(&format!(
+                "{name}: a {} ({}) is plugged into the USB socket; its device shows in the list once the printer's Linux has made it",
+                text(&ad, "name"),
+                text(&cat["chips"][&chip], "name")
+            ));
         } else {
-            say(&format!("{name}: a {} ({}), in the USB socket when the printer is started", text(&ad, "name"), text(&cat["chips"][&chip], "name")));
+            say(&format!(
+                "{name}: a {} ({}), in the USB socket when the printer is started",
+                text(&ad, "name"),
+                text(&cat["chips"][&chip], "name")
+            ));
             // (composite: EXPERIMENTAL usb_composite - a start refuses it: said now)
             if crate::composite::on(m) {
                 say("note: usb_composite is on - the printer will not start with this adapter (no hub for it): scribbler set ID usb_composite=off, or detach it");
@@ -761,15 +853,21 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         return route(m, what, option("feeds"), option("tube"), words, say);
     }
     let Some(unit) = cat["units"][what].as_object().map(|u| Value::Object(u.clone())) else {
-        bail!("\"{what}\"? An adapter ({}) or a unit ({})", cat["adapters"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", "),
-              cat["units"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", "));
+        bail!(
+            "\"{what}\"? An adapter ({}) or a unit ({})",
+            cat["adapters"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", "),
+            cat["units"].as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(", ")
+        );
     };
     let same_bus: Vec<&Value> = adapters.iter().filter(|a| bus_of(&cat, a) == text(&unit, "bus")).collect();
     let to = match option("to") {
         Some(t) => t.to_string(),
         None if same_bus.len() == 1 => text(same_bus[0], "name").to_string(),
-        None if same_bus.is_empty() => bail!("a {what} wants a {} bus: attach an adapter first (scribbler attach ID {})", text(&unit, "bus"),
-                                             if text(&unit, "bus") == "can" { "usb-can" } else { "usb-rs485" }),
+        None if same_bus.is_empty() => bail!(
+            "a {what} wants a {} bus: attach an adapter first (scribbler attach ID {})",
+            text(&unit, "bus"),
+            if text(&unit, "bus") == "can" { "usb-can" } else { "usb-rs485" }
+        ),
         None => bail!("to=NAME: which bus ({})", same_bus.iter().map(|a| text(a, "name")).collect::<Vec<_>>().join(", ")),
     };
     if !adapters.iter().any(|a| text(a, "name") == to) && cat["ports"][&to].is_object() {
@@ -779,7 +877,9 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         adapters.push(a);
     }
     let taken = |n: &str| adapters.iter().chain(units.iter()).any(|x| text(x, "name") == n);
-    let Some(adapter) = adapters.iter().find(|a| text(a, "name") == to).cloned() else { bail!("no adapter or port \"{to}\" (scribbler attach ID shows them)") };
+    let Some(adapter) = adapters.iter().find(|a| text(a, "name") == to).cloned() else {
+        bail!("no adapter or port \"{to}\" (scribbler attach ID shows them)")
+    };
     if bus_of(&cat, &adapter) != text(&unit, "bus") {
         bail!("a {what} speaks {}; {to} is a {} bus", text(&unit, "bus"), bus_of(&cat, &adapter));
     }
@@ -860,8 +960,10 @@ fn heads_of(d: &Value) -> Vec<Option<u32>> {
         // tool heads that each have a dock (the U1): each its own extruder and its own sensor (analog, "sense" 4: bit = head)
         Some(n) => (0..n.min(4) as u64).map(|h| sensing(h).then_some(h as u32)).collect(),
         // one head: the first filament switch, where the printer has one
-        None => vec![(d["held_low"].get("0").is_some_and(|p| !p.is_null()) || d["held_high"].get("0").is_some_and(|p| !p.is_null())
-                      || sensing(0)).then_some(0)],
+        None => vec![(d["held_low"].get("0").is_some_and(|p| !p.is_null())
+            || d["held_high"].get("0").is_some_and(|p| !p.is_null())
+            || sensing(0))
+        .then_some(0)],
     }
 }
 
@@ -877,11 +979,17 @@ fn parse_head(word: &str, n: usize) -> Result<Option<usize>> {
         return Ok(None);
     }
     if word.contains(':') || word.contains('=') || word.contains(',') {
-        bail!("feeds={word}? A CFS has one outlet - its four slots join in its own hub - so the box goes to one head: feeds=t0 \
-               (boxes routed to one head join before it, one filament at a time)");
+        bail!(
+            "feeds={word}? A CFS has one outlet - its four slots join in its own hub - so the box goes to one head: feeds=t0 \
+               (boxes routed to one head join before it, one filament at a time)"
+        );
     }
-    let h = word.strip_prefix('t').unwrap_or(word).parse::<usize>().ok().filter(|h| *h < n)
-        .ok_or_else(|| anyhow!("feeds={word}? the head the box's outlet goes to: {} (or none)", (0..n).map(|h| format!("t{h}")).collect::<Vec<_>>().join(", ")))?;
+    let h = word.strip_prefix('t').unwrap_or(word).parse::<usize>().ok().filter(|h| *h < n).ok_or_else(|| {
+        anyhow!(
+            "feeds={word}? the head the box's outlet goes to: {} (or none)",
+            (0..n).map(|h| format!("t{h}")).collect::<Vec<_>>().join(", ")
+        )
+    })?;
     Ok(Some(h))
 }
 
@@ -902,15 +1010,21 @@ fn set_route(m: &Machine, units: &[Value], u: &mut Value, feeds: &str, tube: Opt
         Some(t) => {
             let r = &catalogue()["units"]["cfs"]["tube_mm"]["range"];
             let (lo, hi) = (r[0].as_f64().unwrap_or(200.0), r[1].as_f64().unwrap_or(2400.0));
-            t.parse::<f64>().ok().filter(|v| *v >= lo && *v <= hi).ok_or_else(|| anyhow!("tube={t}? mm of tube from the box's hub to the head's switch, {lo} to {hi}"))?
+            t.parse::<f64>()
+                .ok()
+                .filter(|v| *v >= lo && *v <= hi)
+                .ok_or_else(|| anyhow!("tube={t}? mm of tube from the box's hub to the head's switch, {lo} to {hi}"))?
         }
         None => u["tube"].as_f64().filter(|_| u["feeds"] == format!("t{h}")).unwrap_or_else(|| default_tube(m)),
     };
     // boxes into one head meet at a joiner: the model sees both filaments only where it holds both boxes
     for o in units.iter().filter(|o| text(o, "name") != text(u, "name") && is_box(o) && text(o, "feeds") == format!("t{h}")) {
         if u["kind"] != "model" || o["kind"] != "model" || text(o, "to") != text(u, "to") {
-            bail!("{} feeds t{h} already: boxes join into one head only as our model of them on one bus (kind=model, the same adapter) - \
-                   a box that runs its own program, or one on another bus, would not see the other's filament in the shared tube", text(o, "name"));
+            bail!(
+                "{} feeds t{h} already: boxes join into one head only as our model of them on one bus (kind=model, the same adapter) - \
+                   a box that runs its own program, or one on another bus, would not see the other's filament in the shared tube",
+                text(o, "name")
+            );
         }
     }
     if u["kind"] == "firmware" {
@@ -932,7 +1046,8 @@ fn mm(v: &Value) -> String {
 fn path_words(m: &Machine, u: &Value) -> String {
     let Some(f) = u["feeds"].as_str() else {
         return "filament path: none - an attached unit runs electrically (motors, switches, tags); what it feeds reaches no head of the \
-                simulated machine. Route its outlet to a head: scribbler attach ID NAME feeds=t0 [tube=MM]".replace("NAME", text(u, "name"));
+                simulated machine. Route its outlet to a head: scribbler attach ID NAME feeds=t0 [tube=MM]"
+            .replace("NAME", text(u, "name"));
     };
     let h: usize = f[1..].parse().unwrap_or(0);
     let sensor = heads(m).get(h).copied().flatten();
@@ -972,7 +1087,8 @@ fn route(m: &mut Machine, name: &str, feeds: Option<&str>, tube: Option<&str>, w
 
 /// The heads fed now (the routed units'), as the machine's control word "feeds=0,2" / "feeds=none".
 fn fed_heads(m: &Machine) -> Vec<usize> {
-    let mut h: Vec<usize> = stored(m, "units").iter().filter(|u| is_box(u)).filter_map(|u| u["feeds"].as_str()?.get(1..)?.parse().ok()).collect();
+    let mut h: Vec<usize> =
+        stored(m, "units").iter().filter(|u| is_box(u)).filter_map(|u| u["feeds"].as_str()?.get(1..)?.parse().ok()).collect();
     h.sort();
     h.dedup();
     h
@@ -981,8 +1097,14 @@ fn fed_heads(m: &Machine) -> Vec<usize> {
 /// A running printer's machine told which heads the boxes feed now.
 fn tell_machine(m: &Machine, say: &dyn Fn(&str)) {
     let h = fed_heads(m);
-    let word = if h.is_empty() { "feeds=none".to_string() } else { format!("feeds={}", h.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(",")) };
-    let started_with = std::fs::read(m.run_dir().join("printer.json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+    let word = if h.is_empty() {
+        "feeds=none".to_string()
+    } else {
+        format!("feeds={}", h.iter().map(|h| h.to_string()).collect::<Vec<_>>().join(","))
+    };
+    let started_with = std::fs::read(m.run_dir().join("printer.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
         .is_some_and(|d| d["feed"].is_object());
     let told = started_with && m.control(&word).is_ok();
     if !told {
@@ -1008,7 +1130,9 @@ pub fn fit(m: &Machine, desc: &mut Value, run: &Path) {
 
 /// The attached box that runs its own program and is routed to this head, by name.
 pub fn firmware_feeding(m: &Machine, head: usize) -> Option<String> {
-    stored(m, "units").iter().find(|u| is_box(u) && u["kind"] == "firmware" && text(u, "feeds") == format!("t{head}"))
+    stored(m, "units")
+        .iter()
+        .find(|u| is_box(u) && u["kind"] == "firmware" && text(u, "feeds") == format!("t{head}"))
         .map(|u| text(u, "name").to_string())
 }
 
@@ -1030,11 +1154,19 @@ pub fn at_heads(m: &Machine) -> Vec<(usize, Option<(String, usize, usize)>)> {
     let mut out = Vec::new();
     for h in fed_heads(m) {
         // CfsLink (qemu/hw/arm/creality_cfs.h): at_toolhead at byte 4
-        let v = std::fs::read(feed_file(&run, h)).ok().filter(|b| b.len() >= 8).map(|b| i32::from_le_bytes([b[4], b[5], b[6], b[7]])).unwrap_or(0);
-        let fed = (v > 0).then(|| {
-            let (local, slot) = (((v - 1) / 4) as usize, ((v - 1) % 4) as usize);
-            all.iter().find(|p| text(&p.unit, "feeds") == format!("t{h}") && p.local == local).map(|p| (text(&p.unit, "name").to_string(), p.number, slot))
-        }).flatten();
+        let v = std::fs::read(feed_file(&run, h))
+            .ok()
+            .filter(|b| b.len() >= 8)
+            .map(|b| i32::from_le_bytes([b[4], b[5], b[6], b[7]]))
+            .unwrap_or(0);
+        let fed = (v > 0)
+            .then(|| {
+                let (local, slot) = (((v - 1) / 4) as usize, ((v - 1) % 4) as usize);
+                all.iter()
+                    .find(|p| text(&p.unit, "feeds") == format!("t{h}") && p.local == local)
+                    .map(|p| (text(&p.unit, "name").to_string(), p.number, slot))
+            })
+            .flatten();
         out.push((h, fed));
     }
     out
@@ -1130,10 +1262,19 @@ fn kernel_sees(m: &Machine) -> Result<Vec<Seen>, String> {
         let _ = tx.send(r);
     });
     match rx.recv_timeout(Duration::from_secs(10)) {
-        Ok(Ok(out)) => Ok(String::from_utf8_lossy(&out).lines().filter_map(|l| {
-            let w: Vec<&str> = l.trim().strip_prefix("SCRIBBLER-ATT ")?.split_whitespace().collect();
-            Some((w.first()?.to_string(), w.get(1)?.parse().ok()?, w.get(2)?.to_string(), w.get(3)?.to_string(), w[4..].iter().map(|s| s.to_string()).collect()))
-        }).collect()),
+        Ok(Ok(out)) => Ok(String::from_utf8_lossy(&out)
+            .lines()
+            .filter_map(|l| {
+                let w: Vec<&str> = l.trim().strip_prefix("SCRIBBLER-ATT ")?.split_whitespace().collect();
+                Some((
+                    w.first()?.to_string(),
+                    w.get(1)?.parse().ok()?,
+                    w.get(2)?.to_string(),
+                    w.get(3)?.to_string(),
+                    w[4..].iter().map(|s| s.to_string()).collect(),
+                ))
+            })
+            .collect()),
         Ok(Err(e)) => Err(format!("adb: {e:#}")),
         Err(_) => Err("adb did not answer in 10 s".into()),
     }
@@ -1153,85 +1294,122 @@ pub fn tree(m: &Machine, ask_printer: bool) -> Value {
     let heads = toolheads(m);
     let at = if ids.is_some() { at_heads(m) } else { Vec::new() };
     let mut ours: Vec<String> = Vec::new();
-    let adapters: Vec<Value> = adapters.into_iter().map(|mut a| {
-        let name = text(&a, "name").to_string();
-        let on_bus: Vec<Value> = heads.iter().filter(|t| text(t, "to") == name).map(|t| toolhead_tree(m, t, ids.is_some())).collect();
-        if is_native(&a) {
-            a["bus"] = json!("can");
-            a["port_name"] = cat["ports"][&name]["name"].clone();
+    let adapters: Vec<Value> = adapters
+        .into_iter()
+        .map(|mut a| {
+            let name = text(&a, "name").to_string();
+            let on_bus: Vec<Value> = heads.iter().filter(|t| text(t, "to") == name).map(|t| toolhead_tree(m, t, ids.is_some())).collect();
+            if is_native(&a) {
+                a["bus"] = json!("can");
+                a["port_name"] = cat["ports"][&name]["name"].clone();
+                a["plugged"] = ids.as_ref().map(|i| json!(i.contains(&name))).unwrap_or(Value::Null);
+                if a["plugged"] == true {
+                    a["tap"] = json!(m.run_dir().join(tap_file(&name)).display().to_string());
+                    a["line"] = pad
+                        .as_ref()
+                        .and_then(|p| ask(p, "qom-get", json!({"path": format!("/machine/peripheral/{name}"), "property": "status"})).ok())
+                        .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
+                        .unwrap_or(Value::Null);
+                }
+                a["boards"] = json!(on_bus);
+                a["units"] = json!([]);
+                return a;
+            }
+            let chip = cat["chips"][text(&a, "chip")].clone();
+            a["chip_name"] = chip["name"].clone();
+            a["usb"] = chip["usb"].clone();
+            a["driver"] = chip["driver"].clone();
+            a["driven"] = if k["unknown"] == true { Value::Null } else { json!(drives(&k, text(&chip, "driver"))) };
+            a["bus"] = cat["adapters"][text(&a, "type")]["bus"].clone();
             a["plugged"] = ids.as_ref().map(|i| json!(i.contains(&name))).unwrap_or(Value::Null);
             if a["plugged"] == true {
                 a["tap"] = json!(m.run_dir().join(tap_file(&name)).display().to_string());
-                a["line"] = pad.as_ref().and_then(|p| ask(p, "qom-get", json!({"path": format!("/machine/peripheral/{name}"), "property": "status"})).ok())
-                    .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok()).unwrap_or(Value::Null);
+                if let Some(st) = pad
+                    .as_ref()
+                    .and_then(|p| ask(p, "qom-get", json!({"path": format!("/machine/peripheral/{name}"), "property": "status"})).ok())
+                    .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
+                {
+                    let can = text(&chip, "node") == "can";
+                    match &sees {
+                        Some(Ok(list)) => {
+                            let serial = format!("SCRIBBLERCAN-{name}");
+                            let mine = list.iter().find(|(usb, num, _, ser, _)| {
+                                *usb == text(&chip, "usb") && if can { *ser == serial } else { Some(*num) == st["address"].as_u64() }
+                            });
+                            if let Some((_, _, at, _, _)) = mine {
+                                ours.push(at.clone());
+                            }
+                            a["node"] = match mine {
+                                Some((_, _, _, _, nodes)) if !nodes.is_empty() => json!(nodes
+                                    .iter()
+                                    .map(|n| if can { n.clone() } else { format!("/dev/{n}") })
+                                    .collect::<Vec<_>>()
+                                    .join(" ")),
+                                Some((_, _, at, _, _)) => {
+                                    a["node_note"] = json!(format!(
+                                        "the printer's Linux has the USB device ({at}) and made no {} of it: no driver took it",
+                                        if can { "CAN interface" } else { "serial port" }
+                                    ));
+                                    Value::Null
+                                }
+                                None => {
+                                    a["node_note"] = json!("the printer's Linux has not seen the USB device (yet)");
+                                    Value::Null
+                                }
+                            };
+                        }
+                        Some(Err(why)) => a["node_note"] = json!(format!("the printer was not asked ({why})")),
+                        None => {}
+                    }
+                    a["line"] = st;
+                }
             }
             a["boards"] = json!(on_bus);
-            a["units"] = json!([]);
-            return a;
-        }
-        let chip = cat["chips"][text(&a, "chip")].clone();
-        a["chip_name"] = chip["name"].clone();
-        a["usb"] = chip["usb"].clone();
-        a["driver"] = chip["driver"].clone();
-        a["driven"] = if k["unknown"] == true { Value::Null } else { json!(drives(&k, text(&chip, "driver"))) };
-        a["bus"] = cat["adapters"][text(&a, "type")]["bus"].clone();
-        a["plugged"] = ids.as_ref().map(|i| json!(i.contains(&name))).unwrap_or(Value::Null);
-        if a["plugged"] == true {
-            a["tap"] = json!(m.run_dir().join(tap_file(&name)).display().to_string());
-            if let Some(st) = pad.as_ref().and_then(|p| ask(p, "qom-get", json!({"path": format!("/machine/peripheral/{name}"), "property": "status"})).ok())
-                .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok()) {
-                let can = text(&chip, "node") == "can";
-                match &sees {
-                    Some(Ok(list)) => {
-                        let serial = format!("SCRIBBLERCAN-{name}");
-                        let mine = list.iter().find(|(usb, num, _, ser, _)| *usb == text(&chip, "usb") && if can { *ser == serial } else { Some(*num) == st["address"].as_u64() });
-                        if let Some((_, _, at, _, _)) = mine {
-                            ours.push(at.clone());
+            a["units"] = json!(all
+                .iter()
+                .filter(|p| text(&p.unit, "to") == name)
+                .map(|p| {
+                    let mut u = p.unit.clone();
+                    u["number"] = json!(p.number);
+                    u["control"] = json!(format!("cfs{}", p.number));
+                    u["filament_path"] = json!(u["feeds"].is_string());
+                    if u["feeds"].is_string() {
+                        u["path"] = json!(path_words(m, &u));
+                        let h: usize = text(&u, "feeds")[1..].parse().unwrap_or(0);
+                        if let Some((_, f)) = at.iter().find(|(x, _)| *x == h) {
+                            u["at_head"] = json!(f
+                                .as_ref()
+                                .filter(|(n, _, _)| n == text(&p.unit, "name"))
+                                .map(|(_, _, s)| ((b'A' + *s as u8) as char).to_string()));
                         }
-                        a["node"] = match mine {
-                            Some((_, _, _, _, nodes)) if !nodes.is_empty() => json!(nodes.iter().map(|n| if can { n.clone() } else { format!("/dev/{n}") }).collect::<Vec<_>>().join(" ")),
-                            Some((_, _, at, _, _)) => { a["node_note"] = json!(format!("the printer's Linux has the USB device ({at}) and made no {} of it: no driver took it",
-                                                                                     if can { "CAN interface" } else { "serial port" })); Value::Null }
-                            None => { a["node_note"] = json!("the printer's Linux has not seen the USB device (yet)"); Value::Null }
-                        };
                     }
-                    Some(Err(why)) => a["node_note"] = json!(format!("the printer was not asked ({why})")),
-                    None => {}
-                }
-                a["line"] = st;
-            }
-        }
-        a["boards"] = json!(on_bus);
-        a["units"] = json!(all.iter().filter(|p| text(&p.unit, "to") == name).map(|p| {
-            let mut u = p.unit.clone();
-            u["number"] = json!(p.number);
-            u["control"] = json!(format!("cfs{}", p.number));
-            u["filament_path"] = json!(u["feeds"].is_string());
-            if u["feeds"].is_string() {
-                u["path"] = json!(path_words(m, &u));
-                let h: usize = text(&u, "feeds")[1..].parse().unwrap_or(0);
-                if let Some((_, f)) = at.iter().find(|(x, _)| *x == h) {
-                    u["at_head"] = json!(f.as_ref().filter(|(n, _, _)| n == text(&p.unit, "name")).map(|(_, _, s)| ((b'A' + *s as u8) as char).to_string()));
-                }
-            }
-            if let Some((fu, _)) = firmware_unit(m, p) {
-                u["emulator"] = json!(fu.id);
-                u["console"] = json!(m.run_dir().join(crate::units::console_file(&fu)).display().to_string());
-                u["running"] = json!(m.endpoints().find(&format!("{}-qmp", fu.id)).is_some() && ids.is_some());
-            }
-            u
-        }).collect::<Vec<_>>());
-        a
-    }).collect();
+                    if let Some((fu, _)) = firmware_unit(m, p) {
+                        u["emulator"] = json!(fu.id);
+                        u["console"] = json!(m.run_dir().join(crate::units::console_file(&fu)).display().to_string());
+                        u["running"] = json!(m.endpoints().find(&format!("{}-qmp", fu.id)).is_some() && ids.is_some());
+                    }
+                    u
+                })
+                .collect::<Vec<_>>());
+            a
+        })
+        .collect();
     // the printer's own CAN interfaces (the U1's main chip's bridge): what is not one of ours
     let own_can: Vec<Value> = match &sees {
-        Some(Ok(list)) => list.iter().filter(|(_, _, at, _, nodes)| !ours.contains(at) && nodes.iter().any(|n| n.starts_with("can")))
-            .map(|(usb, _, at, _, nodes)| json!({"usb": usb, "at": at, "node": nodes.join(" ")})).collect(),
+        Some(Ok(list)) => list
+            .iter()
+            .filter(|(_, _, at, _, nodes)| !ours.contains(at) && nodes.iter().any(|n| n.starts_with("can")))
+            .map(|(usb, _, at, _, nodes)| json!({"usb": usb, "at": at, "node": nodes.join(" ")}))
+            .collect(),
         _ => Vec::new(),
     };
-    let ports: Vec<Value> = cat["ports"].as_object().into_iter().flatten()
+    let ports: Vec<Value> = cat["ports"]
+        .as_object()
+        .into_iter()
+        .flatten()
         .filter(|(_, p)| p["boards"].as_array().is_some_and(|b| b.iter().any(|x| *x == board_id(m))))
-        .map(|(id, p)| json!({"name": id, "what": p["name"], "bus": p["bus"]})).collect();
+        .map(|(id, p)| json!({"name": id, "what": p["name"], "bus": p["bus"]}))
+        .collect();
     json!({"running": ids.is_some(), "socket": board.as_ref().and_then(|b| usb_bus(m, b)), "kernel": k, "adapters": adapters,
            "own_can": own_can, "ports": ports,
            "own_boxes": own_boxes(m),
@@ -1248,7 +1426,10 @@ fn toolhead_tree(m: &Machine, t: &Value, running: bool) -> Value {
     let mut v = t.clone();
     v["canbus_uuid"] = json!(toolhead_uuid(t["uid"].as_u64().unwrap_or(1) as u8));
     v["pins"] = catalogue()["units"][TOOLHEAD]["pins"].clone();
-    let st = m.endpoints().find(&format!("{name}-qmp")).filter(|_| running)
+    let st = m
+        .endpoints()
+        .find(&format!("{name}-qmp"))
+        .filter(|_| running)
         .and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "status"})).ok())
         .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok());
     v["running"] = json!(st.is_some());
@@ -1265,8 +1446,15 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
     let mut out = Vec::new();
     let k = &t["kernel"];
     out.push(format!("{} - {}", m.name(), if t["running"] == true { "running" } else { "off" }));
-    out.push(format!("kernel: {}; adapter drivers: {}", text(k, "kernel"),
-                     if k["unknown"] == true { "not known here".to_string() } else { k["drivers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ") }));
+    out.push(format!(
+        "kernel: {}; adapter drivers: {}",
+        text(k, "kernel"),
+        if k["unknown"] == true {
+            "not known here".to_string()
+        } else {
+            k["drivers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        }
+    ));
     if let Some(n) = t["note"].as_str() {
         out.push(n.to_string());
         out.extend(crate::probes::tree_lines(&t["probes"]));
@@ -1279,16 +1467,28 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
     }
     let boards_lines = |out: &mut Vec<String>, a: &Value| {
         for b in a["boards"].as_array().into_iter().flatten() {
-            out.push(format!("      {}  Klipper toolhead board (STM32F103), canbus_uuid {}{}", text(b, "name"), text(b, "canbus_uuid"),
-                             match (b["running"].as_bool(), b["hotend"].as_f64()) {
-                                 (Some(true), Some(h)) => format!(" - running, its heater {h:.1} C{}", if b["heating"] == 1 { ", on" } else { "" }),
-                                 (Some(true), None) => " - running".to_string(),
-                                 _ if t["running"] == true => " - NOT running (it comes with the printer's next start)".to_string(),
-                                 _ => String::new(),
-                             }));
+            out.push(format!(
+                "      {}  Klipper toolhead board (STM32F103), canbus_uuid {}{}",
+                text(b, "name"),
+                text(b, "canbus_uuid"),
+                match (b["running"].as_bool(), b["hotend"].as_f64()) {
+                    (Some(true), Some(h)) => format!(" - running, its heater {h:.1} C{}", if b["heating"] == 1 { ", on" } else { "" }),
+                    (Some(true), None) => " - running".to_string(),
+                    _ if t["running"] == true => " - NOT running (it comes with the printer's next start)".to_string(),
+                    _ => String::new(),
+                }
+            ));
             let p = &b["pins"];
-            out.push(format!("          [mcu {}] canbus_uuid: {}; heater {n}:{}, sensor {n}:{} ({}), fan {n}:{}", text(b, "name"), text(b, "canbus_uuid"),
-                             text(p, "heater"), text(p, "thermistor"), text(p, "sensor_type"), text(p, "fan"), n = text(b, "name")));
+            out.push(format!(
+                "          [mcu {}] canbus_uuid: {}; heater {n}:{}, sensor {n}:{} ({}), fan {n}:{}",
+                text(b, "name"),
+                text(b, "canbus_uuid"),
+                text(p, "heater"),
+                text(p, "thermistor"),
+                text(p, "sensor_type"),
+                text(p, "fan"),
+                n = text(b, "name")
+            ));
         }
     };
     let can_line = |out: &mut Vec<String>, a: &Value| {
@@ -1297,24 +1497,51 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
             return;
         }
         if l["adapter"] == false {
-            out.push(format!("      bus: {} bit/s; {} frames from the test peer, {} from the others; tap {}", l["bitrate"], l["peer_sent"], l["peer_heard"], text(a, "tap")));
+            out.push(format!(
+                "      bus: {} bit/s; {} frames from the test peer, {} from the others; tap {}",
+                l["bitrate"],
+                l["peer_sent"],
+                l["peer_heard"],
+                text(a, "tap")
+            ));
         } else {
-            out.push(format!("      the printer's side: {}; {} frames to the bus, {} from it, {} not passed, {} error frames ({}, tec {}); tap {}",
-                             if l["started"] == true { format!("up at {} bit/s", l["bitrate_set"]) } else { "down".to_string() },
-                             l["to_bus"], l["from_bus"], l["not_passed"], l["errors"], text(l, "state"), l["tec"], text(a, "tap")));
+            out.push(format!(
+                "      the printer's side: {}; {} frames to the bus, {} from it, {} not passed, {} error frames ({}, tec {}); tap {}",
+                if l["started"] == true { format!("up at {} bit/s", l["bitrate_set"]) } else { "down".to_string() },
+                l["to_bus"],
+                l["from_bus"],
+                l["not_passed"],
+                l["errors"],
+                text(l, "state"),
+                l["tec"],
+                text(a, "tap")
+            ));
             if l["passing"] == false && l["started"] == true {
                 out.push(format!("      NOTHING PASSES: {}", text(l, "why")));
             }
         }
     };
     for a in t["adapters"].as_array().into_iter().flatten().filter(|a| text(a, "port") == "native") {
-        out.push(format!("{}  {} - {}", text(a, "name"), text(a, "port_name"), match a["plugged"].as_bool() {
-            Some(true) => "in use".to_string(),
-            Some(false) => "NOT joined in the running printer: from the next start".to_string(),
-            None => "in use from the next start".to_string(),
-        }));
-        out.push(format!("    bus {} (can, {} bit/s): the printer's own CAN interface through its main chip's bridge{}", text(a, "name"), a["bitrate"],
-                         t["own_can"].as_array().filter(|o| o.len() == 1).map(|o| format!(" ({}, usb {})", text(&o[0], "node"), text(&o[0], "at"))).unwrap_or_default()));
+        out.push(format!(
+            "{}  {} - {}",
+            text(a, "name"),
+            text(a, "port_name"),
+            match a["plugged"].as_bool() {
+                Some(true) => "in use".to_string(),
+                Some(false) => "NOT joined in the running printer: from the next start".to_string(),
+                None => "in use from the next start".to_string(),
+            }
+        ));
+        out.push(format!(
+            "    bus {} (can, {} bit/s): the printer's own CAN interface through its main chip's bridge{}",
+            text(a, "name"),
+            a["bitrate"],
+            t["own_can"]
+                .as_array()
+                .filter(|o| o.len() == 1)
+                .map(|o| format!(" ({}, usb {})", text(&o[0], "node"), text(&o[0], "at")))
+                .unwrap_or_default()
+        ));
         can_line(&mut out, a);
         boards_lines(&mut out, a);
         if a["boards"].as_array().is_none_or(|b| b.is_empty()) {
@@ -1328,8 +1555,15 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
             Some(false) => "NOT in the running printer: from the next start".to_string(),
             None => "in the socket at the next start".to_string(),
         };
-        out.push(format!("  {}  {} adapter, {} ({}, Linux's {}{}) - {state}", text(a, "name"), text(a, "type"), text(a, "chip_name"), text(a, "usb"), text(a, "driver"),
-                         if a["driven"] == false { ": NOT in this kernel" } else { "" }));
+        out.push(format!(
+            "  {}  {} adapter, {} ({}, Linux's {}{}) - {state}",
+            text(a, "name"),
+            text(a, "type"),
+            text(a, "chip_name"),
+            text(a, "usb"),
+            text(a, "driver"),
+            if a["driven"] == false { ": NOT in this kernel" } else { "" }
+        ));
         if let Some(n) = a["node"].as_str() {
             out.push(format!("      the printer's Linux: {n}"));
         }
@@ -1347,8 +1581,16 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
         }
         if a["line"].is_object() {
             let l = &a["line"];
-            out.push(format!("      line: {} baud wanted, {} set by the printer{}; {} bytes out, {} in, {} lost; tap {}", l["line_baud"], l["baud"],
-                             if l["passing"] == true { "" } else { " (nothing passes)" }, l["to_line"], l["from_line"], l["dropped"], text(a, "tap")));
+            out.push(format!(
+                "      line: {} baud wanted, {} set by the printer{}; {} bytes out, {} in, {} lost; tap {}",
+                l["line_baud"],
+                l["baud"],
+                if l["passing"] == true { "" } else { " (nothing passes)" },
+                l["to_line"],
+                l["from_line"],
+                l["dropped"],
+                text(a, "tap")
+            ));
         }
         out.push(format!("    bus {} ({}, {} baud)", text(a, "name"), text(a, "bus"), a["baud"]));
         let units = a["units"].as_array().cloned().unwrap_or_default();
@@ -1356,14 +1598,27 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
             out.push("      (no unit: scribbler attach ID cfs to=".to_string() + text(a, "name") + ")");
         }
         for u in units {
-            out.push(format!("      {}  {} as {}, box {} (control words {}a=out ...){}{}", text(&u, "name"), text(&u, "type"),
-                             if u["kind"] == "firmware" { "its own program" } else { "our model" }, u["number"], text(&u, "control"),
-                             if text(&u, "slots").is_empty() { String::new() } else { format!(", slots {}", text(&u, "slots")) },
-                             match u["feeds"].as_str() {
-                                 Some(f) => format!("; feeds {f} through {} mm of tube{}", mm(&u["tube"]),
-                                                    match u["at_head"].as_str() { Some(s) => format!(" - {s} is at the head"), None if t["running"] == true => " - nothing at the head".into(), None => String::new() }),
-                                 None => "; filament path: none (feeds=t0 routes it)".into(),
-                             }));
+            out.push(format!(
+                "      {}  {} as {}, box {} (control words {}a=out ...){}{}",
+                text(&u, "name"),
+                text(&u, "type"),
+                if u["kind"] == "firmware" { "its own program" } else { "our model" },
+                u["number"],
+                text(&u, "control"),
+                if text(&u, "slots").is_empty() { String::new() } else { format!(", slots {}", text(&u, "slots")) },
+                match u["feeds"].as_str() {
+                    Some(f) => format!(
+                        "; feeds {f} through {} mm of tube{}",
+                        mm(&u["tube"]),
+                        match u["at_head"].as_str() {
+                            Some(s) => format!(" - {s} is at the head"),
+                            None if t["running"] == true => " - nothing at the head".into(),
+                            None => String::new(),
+                        }
+                    ),
+                    None => "; filament path: none (feeds=t0 routes it)".into(),
+                }
+            ));
             if let Some(c) = u["console"].as_str() {
                 out.push(format!("          its console: {c}{}", if u["running"] == true { "" } else { " (not running)" }));
             }
@@ -1377,15 +1632,30 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
     }
     for p in t["ports"].as_array().into_iter().flatten() {
         if !t["adapters"].as_array().is_some_and(|a| a.iter().any(|a| a["name"] == p["name"])) {
-            out.push(format!("native port {}: {} (scribbler attach ID {}, or a unit to={})", text(p, "name"), text(p, "what"), text(p, "name"), text(p, "name")));
+            out.push(format!(
+                "native port {}: {} (scribbler attach ID {}, or a unit to={})",
+                text(p, "name"),
+                text(p, "what"),
+                text(p, "name"),
+                text(p, "name")
+            ));
         }
     }
     if t["own_boxes"].as_u64().unwrap_or(0) > 0 {
         out.push(format!("built in: {} filament box(es) on the printer's own bus (the setting cfs=)", t["own_boxes"]));
     }
     if let Some(h) = t["heads"].as_array().filter(|h| !h.is_empty()) {
-        out.push(format!("heads an attached box can feed: {}", h.iter().enumerate()
-            .map(|(i, s)| format!("t{i} ({})", if s.is_null() { "no filament switch".to_string() } else { "its filament sensor".to_string() })).collect::<Vec<_>>().join(", ")));
+        out.push(format!(
+            "heads an attached box can feed: {}",
+            h.iter()
+                .enumerate()
+                .map(|(i, s)| format!(
+                    "t{i} ({})",
+                    if s.is_null() { "no filament switch".to_string() } else { "its filament sensor".to_string() }
+                ))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
     }
     out.extend(crate::probes::tree_lines(&t["probes"]));
     out.extend(crate::webcam::tree_lines(&t["cameras"]));
@@ -1398,28 +1668,62 @@ pub fn catalogue_lines() -> Vec<String> {
     let cat = catalogue();
     let mut out = vec!["adapters:".to_string()];
     for (id, a) in cat["adapters"].as_object().into_iter().flatten() {
-        out.push(format!("  {id:<10} {} - chips {}", text(a, "name"), a["chips"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        out.push(format!(
+            "  {id:<10} {} - chips {}",
+            text(a, "name"),
+            a["chips"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
     }
     out.push("chips:".to_string());
     for (id, c) in cat["chips"].as_object().into_iter().flatten() {
-        out.push(format!("  {id:<10} {} (USB {}), Linux's driver {} ({}), /dev/{}N", text(c, "name"), text(c, "usb"), text(c, "driver"), text(c, "config"), text(c, "node")));
+        out.push(format!(
+            "  {id:<10} {} (USB {}), Linux's driver {} ({}), /dev/{}N",
+            text(c, "name"),
+            text(c, "usb"),
+            text(c, "driver"),
+            text(c, "config"),
+            text(c, "node")
+        ));
     }
     out.push("native ports:".to_string());
     for (id, p) in cat["ports"].as_object().into_iter().flatten() {
-        out.push(format!("  {id:<14} {} - a {} bus, on boards {}", text(p, "name"), text(p, "bus"), p["boards"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        out.push(format!(
+            "  {id:<14} {} - a {} bus, on boards {}",
+            text(p, "name"),
+            text(p, "bus"),
+            p["boards"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
     }
     out.push("units:".to_string());
     for (id, u) in cat["units"].as_object().into_iter().flatten() {
-        out.push(format!("  {id:<10} {} - on {}, kinds {}", text(u, "name"), text(u, "bus"), u["kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        out.push(format!(
+            "  {id:<10} {} - on {}, kinds {}",
+            text(u, "name"),
+            text(u, "bus"),
+            u["kinds"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
     }
     out.push("the printers' kernels (which adapter drivers they have):".to_string());
-    let line = |name: &str, k: &Value| format!("  {name:<28} {}: {} [{}]", text(k, "kernel"),
-        if k["unknown"] == true { "not known".to_string() } else { k["drivers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ") }, text(k, "how"));
+    let line = |name: &str, k: &Value| {
+        format!(
+            "  {name:<28} {}: {} [{}]",
+            text(k, "kernel"),
+            if k["unknown"] == true {
+                "not known".to_string()
+            } else {
+                k["drivers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+            },
+            text(k, "how")
+        )
+    };
     for (id, k) in cat["kernels"].as_object().into_iter().flatten() {
         let name = Board::by_id(id).map(|b| b.name().to_string()).unwrap_or_else(|| id.clone());
         out.push(line(&name, k));
         for l in k["lines"].as_array().into_iter().flatten() {
-            out.push(line(&format!("  {}", l["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")), l));
+            out.push(line(
+                &format!("  {}", l["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")),
+                l,
+            ));
         }
     }
     out.extend(crate::probes::catalogue_lines());
@@ -1438,11 +1742,20 @@ pub fn status(m: &Machine, s: &mut Value) {
     let pad = m.endpoints().find("pad-qmp");
     for p in &all {
         let st = if let Some((u, _)) = firmware_unit(m, p) {
-            m.endpoints().find(&format!("{}-qmp", u.id)).and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "status"})).ok())
-                .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok()).map(|st| crate::units::as_box(&st, "cfs")).unwrap_or(Value::Null)
+            m.endpoints()
+                .find(&format!("{}-qmp", u.id))
+                .and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "status"})).ok())
+                .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
+                .map(|st| crate::units::as_box(&st, "cfs"))
+                .unwrap_or(Value::Null)
         } else if ids.iter().any(|i| i == text(&p.unit, "to")) {
-            pad.as_ref().and_then(|e| ask(e, "qom-get", json!({"path": format!("/chardevs/{}-bus", text(&p.unit, "to")), "property": "cfs-status"})).ok())
-                .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok()).map(|st| st["boxes"][p.local].clone()).unwrap_or(Value::Null)
+            pad.as_ref()
+                .and_then(|e| {
+                    ask(e, "qom-get", json!({"path": format!("/chardevs/{}-bus", text(&p.unit, "to")), "property": "cfs-status"})).ok()
+                })
+                .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
+                .map(|st| st["boxes"][p.local].clone())
+                .unwrap_or(Value::Null)
         } else {
             Value::Null
         };
@@ -1466,22 +1779,28 @@ pub fn status(m: &Machine, s: &mut Value) {
 /// The heads attached boxes feed, into the status ("feeds": head, unit, tube, the slot at the head and its colour).
 fn status_feeds(m: &Machine, s: &mut Value) {
     let units = stored(m, "units");
-    let list: Vec<Value> = at_heads(m).into_iter().map(|(h, f)| {
-        let by: Vec<&str> = units.iter().filter(|u| text(u, "feeds") == format!("t{h}")).map(|u| text(u, "name")).collect();
-        let mut v = json!({"head": h, "units": by, "at_head": Value::Null, "colour": Value::Null});
-        if let Some((name, number, slot)) = f {
-            let st = &s["cfs"]["boxes"][number - 1]["slots"][slot];
-            v["at_head"] = json!({"unit": name, "box": number, "slot": ((b'A' + slot as u8) as char).to_string()});
-            v["colour"] = json!(["tag", "record"].iter().find_map(|k| st[*k].as_str().and_then(crate::motion::tag_colour)).map(|c| format!("{c:06X}")));
-        }
-        if let Some(b) = crate::buffers::on_head(m, h) {
-            let mut now = crate::buffers::now(m, &b);
-            now["name"] = b["name"].clone();
-            now["travel"] = b["travel"].clone();
-            v["buffer"] = now;
-        }
-        v
-    }).collect();
+    let list: Vec<Value> = at_heads(m)
+        .into_iter()
+        .map(|(h, f)| {
+            let by: Vec<&str> = units.iter().filter(|u| text(u, "feeds") == format!("t{h}")).map(|u| text(u, "name")).collect();
+            let mut v = json!({"head": h, "units": by, "at_head": Value::Null, "colour": Value::Null});
+            if let Some((name, number, slot)) = f {
+                let st = &s["cfs"]["boxes"][number - 1]["slots"][slot];
+                v["at_head"] = json!({"unit": name, "box": number, "slot": ((b'A' + slot as u8) as char).to_string()});
+                v["colour"] = json!(["tag", "record"]
+                    .iter()
+                    .find_map(|k| st[*k].as_str().and_then(crate::motion::tag_colour))
+                    .map(|c| format!("{c:06X}")));
+            }
+            if let Some(b) = crate::buffers::on_head(m, h) {
+                let mut now = crate::buffers::now(m, &b);
+                now["name"] = b["name"].clone();
+                now["travel"] = b["travel"].clone();
+                v["buffer"] = now;
+            }
+            v
+        })
+        .collect();
     if !list.is_empty() {
         s["feeds"] = json!(list);
     }
@@ -1500,7 +1819,10 @@ pub fn control(m: &Machine, words: &str) -> Result<String> {
             let pre = format!("cfs{}", p.number);
             lw.starts_with(&format!("{pre}=")) || (lw.starts_with(&pre) && lw.as_bytes().get(pre.len() + 1) == Some(&b'='))
         });
-        let Some(p) = mine else { rest.push(w); continue };
+        let Some(p) = mine else {
+            rest.push(w);
+            continue;
+        };
         let tail = &lw[format!("cfs{}", p.number).len()..];
         if firmware_unit(m, p).is_some() {
             let (u, _) = firmware_unit(m, p).unwrap();
@@ -1573,9 +1895,15 @@ mod tests {
         assert!(parse_head("t4", 4).is_err() && parse_head("t1", 1).is_err());
         assert!(format!("{:#}", parse_head("A:t0,B:t1", 4).unwrap_err()).contains("one outlet"));
         // the boxes' description: "feed BOX PATH MM" for those routed, numbered on their line
-        let a = Placed { unit: json!({"to": "rs485a", "kind": "model", "feeds": "t1", "tube": 1500.0}), number: 1, local: 0, firmware_at: None };
+        let a = Placed {
+            unit: json!({"to": "rs485a", "kind": "model", "feeds": "t1", "tube": 1500.0}),
+            number: 1,
+            local: 0,
+            firmware_at: None,
+        };
         let b = Placed { unit: json!({"to": "rs485a", "kind": "model"}), number: 2, local: 1, firmware_at: None };
-        let c = Placed { unit: json!({"to": "rs485a", "kind": "model", "feeds": "t1", "tube": 900.0}), number: 3, local: 2, firmware_at: None };
+        let c =
+            Placed { unit: json!({"to": "rs485a", "kind": "model", "feeds": "t1", "tube": 900.0}), number: 3, local: 2, firmware_at: None };
         assert_eq!(feed_lines(&[&a, &b, &c]), "feed 1 1 1500\nfeed 3 1 900\n");
         let cat = catalogue();
         let (model, settings) = as_boxes(&cat, &[&a, &b, &c]);
@@ -1586,7 +1914,15 @@ mod tests {
 
     #[test]
     fn names_slots_kinds() {
-        assert!(name_ok("rs485a") && name_ok("mybus2") && !name_ok("usb1") && !name_ok("Bus") && !name_ok("box1") && !name_ok("abox1") && !name_ok(""));
+        assert!(
+            name_ok("rs485a")
+                && name_ok("mybus2")
+                && !name_ok("usb1")
+                && !name_ok("Bus")
+                && !name_ok("box1")
+                && !name_ok("abox1")
+                && !name_ok("")
+        );
         assert_eq!(kind_of("emulated").unwrap(), "firmware");
         assert_eq!(kind_of("simulated").unwrap(), "model");
         assert!(kind_of("real").is_err());

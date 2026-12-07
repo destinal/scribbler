@@ -33,7 +33,13 @@ impl Fs {
     }
 
     fn put_rec_len(&self, b: &mut [u8], at: usize, len: usize) {
-        let v = if len < 65536 { len } else if len == 65536 { 0 } else { (len & 65532) | ((len >> 16) & 3) };
+        let v = if len < 65536 {
+            len
+        } else if len == 65536 {
+            0
+        } else {
+            (len & 65532) | ((len >> 16) & 3)
+        };
         put16(b, at + 4, v as u16);
     }
 
@@ -64,7 +70,8 @@ impl Fs {
         let (mut at, mut out) = (0usize, Vec::new());
         while at < end {
             let rec_len = if at + 8 <= end { self.rec_len(b, at) } else { 0 };
-            let name_len = if rec_len >= 8 { b[at + 6] as usize + if self.has_filetype() { 0 } else { (b[at + 7] as usize) << 8 } } else { 0 };
+            let name_len =
+                if rec_len >= 8 { b[at + 6] as usize + if self.has_filetype() { 0 } else { (b[at + 7] as usize) << 8 } } else { 0 };
             if rec_len < 8 || rec_len % 4 != 0 || at + rec_len > end || 8 + name_len > rec_len {
                 fail!(Corrupt, "directory {dir} is damaged");
             }
@@ -81,14 +88,25 @@ impl Fs {
             fail!(NotDir, "inode {} is not a directory", dir.ino);
         }
         if dir.flags() & STRANGE_FL != 0 {
-            fail!(Unsupported, "directory {} is of a kind not known here (inode flags {:#x}: encrypted, inline data or case-insensitive)", dir.ino, dir.flags() & STRANGE_FL);
+            fail!(
+                Unsupported,
+                "directory {} is of a kind not known here (inode flags {:#x}: encrypted, inline data or case-insensitive)",
+                dir.ino,
+                dir.flags() & STRANGE_FL
+            );
         }
         let map = self.map(dir)?;
         let n = dir.size() / self.bs as u64;
         if n > 1 << 22 {
             fail!(Corrupt, "directory {} is impossibly large", dir.ino);
         }
-        (0..n).map(|l| map.find(l).map(|(at, _)| at).ok_or_else(|| crate::Error::new(crate::ErrorKind::Corrupt, format!("directory {} has a hole", dir.ino)))).collect()
+        (0..n)
+            .map(|l| {
+                map.find(l)
+                    .map(|(at, _)| at)
+                    .ok_or_else(|| crate::Error::new(crate::ErrorKind::Corrupt, format!("directory {} has a hole", dir.ino)))
+            })
+            .collect()
     }
 
     /// All entries in use, "." and ".." among them.

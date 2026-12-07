@@ -17,7 +17,8 @@ pub(crate) const INCOMPAT_64BIT: u32 = 0x80;
 pub(crate) const INCOMPAT_FLEX_BG: u32 = 0x200;
 pub(crate) const INCOMPAT_CSUM_SEED: u32 = 0x2000;
 /// what is read and written here; anything else is refused when the file system is opened
-const INCOMPAT_KNOWN: u32 = INCOMPAT_FILETYPE | INCOMPAT_RECOVER | INCOMPAT_META_BG | INCOMPAT_EXTENTS | INCOMPAT_64BIT | INCOMPAT_FLEX_BG | INCOMPAT_CSUM_SEED;
+const INCOMPAT_KNOWN: u32 =
+    INCOMPAT_FILETYPE | INCOMPAT_RECOVER | INCOMPAT_META_BG | INCOMPAT_EXTENTS | INCOMPAT_64BIT | INCOMPAT_FLEX_BG | INCOMPAT_CSUM_SEED;
 
 pub(crate) const RO_SPARSE_SUPER: u32 = 0x1;
 pub(crate) const RO_LARGE_FILE: u32 = 0x2;
@@ -40,22 +41,62 @@ pub(crate) const INDEX_FL: u32 = 0x1000;
 pub(crate) const STRANGE_FL: u32 = 0x4 | 0x200 | 0x800 | 0x20_0000 | 0x10_0000 | 0x1000_0000 | 0x4000_0000;
 
 const COMPAT_NAMES: [(u32, &str); 11] = [
-    (0x1, "dir_prealloc"), (0x2, "imagic_inodes"), (0x4, "has_journal"), (0x8, "ext_attr"), (0x10, "resize_inode"), (0x20, "dir_index"),
-    (0x200, "sparse_super2"), (0x400, "fast_commit"), (0x800, "stable_inodes"), (0x1000, "orphan_file"), (0x40, "lazy_bg"),
+    (0x1, "dir_prealloc"),
+    (0x2, "imagic_inodes"),
+    (0x4, "has_journal"),
+    (0x8, "ext_attr"),
+    (0x10, "resize_inode"),
+    (0x20, "dir_index"),
+    (0x200, "sparse_super2"),
+    (0x400, "fast_commit"),
+    (0x800, "stable_inodes"),
+    (0x1000, "orphan_file"),
+    (0x40, "lazy_bg"),
 ];
 const INCOMPAT_NAMES: [(u32, &str); 16] = [
-    (0x1, "compression"), (0x2, "filetype"), (0x4, "needs_recovery"), (0x8, "journal_dev"), (0x10, "meta_bg"), (0x40, "extents"), (0x80, "64bit"),
-    (0x100, "mmp"), (0x200, "flex_bg"), (0x400, "ea_inode"), (0x1000, "dirdata"), (0x2000, "metadata_csum_seed"), (0x4000, "large_dir"),
-    (0x8000, "inline_data"), (0x10000, "encrypt"), (0x20000, "casefold"),
+    (0x1, "compression"),
+    (0x2, "filetype"),
+    (0x4, "needs_recovery"),
+    (0x8, "journal_dev"),
+    (0x10, "meta_bg"),
+    (0x40, "extents"),
+    (0x80, "64bit"),
+    (0x100, "mmp"),
+    (0x200, "flex_bg"),
+    (0x400, "ea_inode"),
+    (0x1000, "dirdata"),
+    (0x2000, "metadata_csum_seed"),
+    (0x4000, "large_dir"),
+    (0x8000, "inline_data"),
+    (0x10000, "encrypt"),
+    (0x20000, "casefold"),
 ];
 const RO_NAMES: [(u32, &str); 17] = [
-    (0x1, "sparse_super"), (0x2, "large_file"), (0x4, "btree_dir"), (0x8, "huge_file"), (0x10, "uninit_bg"), (0x20, "dir_nlink"), (0x40, "extra_isize"),
-    (0x80, "has_snapshot"), (0x100, "quota"), (0x200, "bigalloc"), (0x400, "metadata_csum"), (0x800, "replica"), (0x1000, "read-only"),
-    (0x2000, "project"), (0x4000, "shared_blocks"), (0x8000, "verity"), (0x10000, "orphan_present"),
+    (0x1, "sparse_super"),
+    (0x2, "large_file"),
+    (0x4, "btree_dir"),
+    (0x8, "huge_file"),
+    (0x10, "uninit_bg"),
+    (0x20, "dir_nlink"),
+    (0x40, "extra_isize"),
+    (0x80, "has_snapshot"),
+    (0x100, "quota"),
+    (0x200, "bigalloc"),
+    (0x400, "metadata_csum"),
+    (0x800, "replica"),
+    (0x1000, "read-only"),
+    (0x2000, "project"),
+    (0x4000, "shared_blocks"),
+    (0x8000, "verity"),
+    (0x10000, "orphan_present"),
 ];
 
 fn names(bits: u32, table: &[(u32, &str)]) -> Vec<String> {
-    (0..32).map(|i| 1u32 << i).filter(|b| bits & b != 0).map(|b| table.iter().find(|(v, _)| *v == b).map(|(_, n)| n.to_string()).unwrap_or(format!("{b:#x}"))).collect()
+    (0..32)
+        .map(|i| 1u32 << i)
+        .filter(|b| bits & b != 0)
+        .map(|b| table.iter().find(|(v, _)| *v == b).map(|(_, n)| n.to_string()).unwrap_or(format!("{b:#x}")))
+        .collect()
 }
 
 /// What a file system is, for a look at it (the README's table is made of these).
@@ -244,10 +285,18 @@ impl Fs {
         let rev = le32(&sb, 76);
         let (compat, incompat, ro_compat) = if rev == 0 { (0, 0, 0) } else { (le32(&sb, 92), le32(&sb, 96), le32(&sb, 100)) };
         if incompat & !INCOMPAT_KNOWN != 0 {
-            fail!(Unsupported, "the file system has features not known here: {}", names(incompat & !INCOMPAT_KNOWN, &INCOMPAT_NAMES).join(", "));
+            fail!(
+                Unsupported,
+                "the file system has features not known here: {}",
+                names(incompat & !INCOMPAT_KNOWN, &INCOMPAT_NAMES).join(", ")
+            );
         }
         if write && ro_compat & !RO_KNOWN != 0 {
-            fail!(Unsupported, "the file system has features it cannot be written with here: {}", names(ro_compat & !RO_KNOWN, &RO_NAMES).join(", "));
+            fail!(
+                Unsupported,
+                "the file system has features it cannot be written with here: {}",
+                names(ro_compat & !RO_KNOWN, &RO_NAMES).join(", ")
+            );
         }
         if write && incompat & INCOMPAT_RECOVER != 0 {
             fail!(Journal, "the file system's journal still holds changes");
@@ -266,7 +315,12 @@ impl Fs {
         if bpg == 0 || bpg > bits || ipg == 0 || ipg > bits || first_data >= blocks || first_data != if bs == 1024 { 1 } else { 0 } {
             fail!(Corrupt, "the superblock's numbers are impossible");
         }
-        if inode_size < 128 || inode_size > bs || !inode_size.is_power_of_two() || !(32..=1024).contains(&desc_size) || !desc_size.is_power_of_two() {
+        if inode_size < 128
+            || inode_size > bs
+            || !inode_size.is_power_of_two()
+            || !(32..=1024).contains(&desc_size)
+            || !desc_size.is_power_of_two()
+        {
             fail!(Corrupt, "the superblock's inode or descriptor size is impossible");
         }
         let groups = (blocks - first_data).div_ceil(bpg);
@@ -286,9 +340,32 @@ impl Fs {
         let seed = if incompat & INCOMPAT_CSUM_SEED != 0 { le32(&sb, 0x270) } else { crc32c(!0, &sb[104..120]) };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
         let mut fs = Fs {
-            dev, sb, bs, blocks, first_data, bpg, ipg, groups, inode_size, desc_size, compat, incompat, ro_compat, csum,
-            group_csum: csum || ro_compat & RO_GDT_CSUM != 0, seed, gdt: Vec::new(), dirty_groups: BTreeSet::new(), bbm: BTreeMap::new(),
-            ibm: BTreeMap::new(), sb_dirty: false, writable: write, now, cursor: 0, orphans: BTreeSet::new(), next_generation: now ^ 0x5bd1_e995,
+            dev,
+            sb,
+            bs,
+            blocks,
+            first_data,
+            bpg,
+            ipg,
+            groups,
+            inode_size,
+            desc_size,
+            compat,
+            incompat,
+            ro_compat,
+            csum,
+            group_csum: csum || ro_compat & RO_GDT_CSUM != 0,
+            seed,
+            gdt: Vec::new(),
+            dirty_groups: BTreeSet::new(),
+            bbm: BTreeMap::new(),
+            ibm: BTreeMap::new(),
+            sb_dirty: false,
+            writable: write,
+            now,
+            cursor: 0,
+            orphans: BTreeSet::new(),
+            next_generation: now ^ 0x5bd1_e995,
         };
         // the group descriptors
         let per_block = (bs / desc_size) as u64;
@@ -301,7 +378,11 @@ impl Fs {
             fs.gdt.push((at, Cached { data, dirty: false }));
         }
         for g in 0..groups {
-            for (what, at, n) in [("block bitmap", fs.block_bitmap(g), 1), ("inode bitmap", fs.inode_bitmap(g), 1), ("inode table", fs.inode_table(g), fs.itable_blocks())] {
+            for (what, at, n) in [
+                ("block bitmap", fs.block_bitmap(g), 1),
+                ("inode bitmap", fs.inode_bitmap(g), 1),
+                ("inode table", fs.inode_table(g), fs.itable_blocks()),
+            ] {
                 if at < first_data || at + n > blocks {
                     fail!(Corrupt, "group {g}'s {what} is outside the file system");
                 }
@@ -472,7 +553,11 @@ impl Fs {
         }
     }
     fn gd_flags(&self, g: u64) -> u16 {
-        if self.group_csum { le16(self.gd(g), 0x12) } else { 0 }
+        if self.group_csum {
+            le16(self.gd(g), 0x12)
+        } else {
+            0
+        }
     }
 
     fn gd_checksum(&self, g: u64) -> u16 {
@@ -683,7 +768,11 @@ impl Fs {
             }
             self.load_inode_bitmap(g)?;
             let map = &mut self.ibm.get_mut(&g).unwrap();
-            let Some(i) = (0..self.ipg as usize).find(|&i| map.data[i / 8] & (1 << (i % 8)) == 0 && g * self.ipg + i as u64 + 1 >= first_ino) else { continue };
+            let Some(i) =
+                (0..self.ipg as usize).find(|&i| map.data[i / 8] & (1 << (i % 8)) == 0 && g * self.ipg + i as u64 + 1 >= first_ino)
+            else {
+                continue;
+            };
             map.data[i / 8] |= 1 << (i % 8);
             map.dirty = true;
             let mut flags = self.gd_flags(g);
@@ -752,7 +841,11 @@ impl Fs {
         if self.gd_flags(g) & BG_INODE_UNINIT != 0 {
             return Ok(table);
         }
-        let known = if self.group_csum { self.ipg.saturating_sub(self.gd_count(g, 0x1c, 0x32) as u64) as usize * self.inode_size } else { table.len() };
+        let known = if self.group_csum {
+            self.ipg.saturating_sub(self.gd_count(g, 0x1c, 0x32) as u64) as usize * self.inode_size
+        } else {
+            table.len()
+        };
         let at = self.inode_table(g) * self.bs as u64;
         self.dev.read_at(at, &mut table[..known])?;
         Ok(table)
@@ -813,7 +906,9 @@ impl Fs {
             }
             if self.group_csum && (self.bbm[&g].dirty || self.ibm[&g].dirty) {
                 // (a bitmap that is written is no longer one the file system has yet to make)
-                let f = self.gd_flags(g) & !(if self.bbm[&g].dirty { BG_BLOCK_UNINIT } else { 0 }) & !(if self.ibm[&g].dirty { BG_INODE_UNINIT } else { 0 });
+                let f = self.gd_flags(g)
+                    & !(if self.bbm[&g].dirty { BG_BLOCK_UNINIT } else { 0 })
+                    & !(if self.ibm[&g].dirty { BG_INODE_UNINIT } else { 0 });
                 put16(self.gd_mut(g), 0x12, f);
             }
         }
@@ -852,10 +947,13 @@ impl Fs {
             let dirty: Vec<u64> = if inodes { &self.ibm } else { &self.bbm }.iter().filter(|(_, c)| c.dirty).map(|(g, _)| *g).collect();
             for g in dirty {
                 let at = if inodes { self.inode_bitmap(g) } else { self.block_bitmap(g) };
-                let data = if inodes { &mut self.ibm } else { &mut self.bbm }.get_mut(&g).map(|c| {
-                    c.dirty = false;
-                    c.data.clone()
-                }).unwrap();
+                let data = if inodes { &mut self.ibm } else { &mut self.bbm }
+                    .get_mut(&g)
+                    .map(|c| {
+                        c.dirty = false;
+                        c.data.clone()
+                    })
+                    .unwrap();
                 if self.csum {
                     let c = self.bitmap_checksum(&data, if inodes { self.ipg } else { self.bpg });
                     let wide = self.desc_size >= 64;

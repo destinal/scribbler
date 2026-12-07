@@ -78,7 +78,13 @@ fn clean(path: &str) -> Option<String> {
 }
 
 fn octal(field: &[u8]) -> u64 {
-    field.iter().take_while(|b| **b != 0 && **b != b' ').fold(0u64, |n, b| if (b'0'..=b'7').contains(b) { n.saturating_mul(8) + (*b - b'0') as u64 } else { n })
+    field.iter().take_while(|b| **b != 0 && **b != b' ').fold(0u64, |n, b| {
+        if (b'0'..=b'7').contains(b) {
+            n.saturating_mul(8) + (*b - b'0') as u64
+        } else {
+            n
+        }
+    })
 }
 
 fn text(field: &[u8]) -> String {
@@ -123,7 +129,11 @@ pub fn tar_gz(archive: &Path, want: &dyn Fn(&str) -> bool, each: &mut dyn FnMut(
                 let d = data(&mut r, true)?;
                 let mut rest = &d[..];
                 while let Some(sp) = rest.iter().position(|b| *b == b' ') {
-                    let Some(len) = std::str::from_utf8(&rest[..sp]).ok().and_then(|s| s.parse::<usize>().ok()).filter(|l| *l > sp && *l <= rest.len()) else { break };
+                    let Some(len) =
+                        std::str::from_utf8(&rest[..sp]).ok().and_then(|s| s.parse::<usize>().ok()).filter(|l| *l > sp && *l <= rest.len())
+                    else {
+                        break;
+                    };
                     let rec = String::from_utf8_lossy(&rest[sp + 1..len]).trim_end_matches('\n').to_string();
                     if let Some(v) = rec.strip_prefix("path=") {
                         long_name = Some(v.to_string());
@@ -150,7 +160,11 @@ pub fn tar_gz(archive: &Path, want: &dyn Fn(&str) -> bool, each: &mut dyn FnMut(
         }
         let name = long_name.take().unwrap_or_else(|| {
             let (prefix, name) = (text(&head[345..500]), text(&head[0..100]));
-            if &head[257..262] == b"ustar" && !prefix.is_empty() { format!("{prefix}/{name}") } else { name }
+            if &head[257..262] == b"ustar" && !prefix.is_empty() {
+                format!("{prefix}/{name}")
+            } else {
+                name
+            }
         });
         let link = long_link.take().unwrap_or_else(|| text(&head[157..257]));
         let mode = (octal(&head[100..108]) & 0o7777) as u16;
@@ -200,12 +214,19 @@ fn under<'a>(pattern: &str, path: &'a str) -> Option<&'a str> {
 fn glob(pattern: &str, s: &str) -> bool {
     match pattern.split_once('*') {
         None => pattern == s,
-        Some((a, b)) => s.len() >= a.len() && s.starts_with(a) && (0..=s.len() - a.len()).any(|i| s.is_char_boundary(a.len() + i) && glob(b, &s[a.len() + i..])),
+        Some((a, b)) => {
+            s.len() >= a.len()
+                && s.starts_with(a)
+                && (0..=s.len() - a.len()).any(|i| s.is_char_boundary(a.len() + i) && glob(b, &s[a.len() + i..]))
+        }
     }
 }
 
 fn mode_of(v: &Value) -> Result<u16> {
-    v.as_str().and_then(|s| u16::from_str_radix(s, 8).ok()).filter(|m| *m <= 0o7777).ok_or_else(|| anyhow!("a mode is octal digits in a string (\"4755\"), not {v}"))
+    v.as_str()
+        .and_then(|s| u16::from_str_radix(s, 8).ok())
+        .filter(|m| *m <= 0o7777)
+        .ok_or_else(|| anyhow!("a mode is octal digits in a string (\"4755\"), not {v}"))
 }
 
 /// A file system's tree from its sources (the description's list under "squashfs" or "ext4").
@@ -218,7 +239,15 @@ pub fn tree(sources: &Value) -> Result<Tree> {
             }
         }
         let into = clean(s["into"].as_str().unwrap_or("")).ok_or_else(|| anyhow!("\"into\" leaves the file system"))?;
-        let at = |rest: &str| if into.is_empty() { rest.to_string() } else if rest.is_empty() { into.clone() } else { format!("{into}/{rest}") };
+        let at = |rest: &str| {
+            if into.is_empty() {
+                rest.to_string()
+            } else if rest.is_empty() {
+                into.clone()
+            } else {
+                format!("{into}/{rest}")
+            }
+        };
         // the folders the content goes into
         let mut dir = String::new();
         for c in into.split('/').filter(|c| !c.is_empty()) {
@@ -239,7 +268,17 @@ pub fn tree(sources: &Value) -> Result<Tree> {
             let mut n = 0usize;
             tar_gz(Path::new(archive), &|p| take(p).is_some(), &mut |path, mode, kind| {
                 if let Some(to) = take(&path).filter(|to| *to != into || matches!(kind, Kind::File(_))) {
-                    let mode = match kind { Kind::Dir => 0o755, Kind::Link(_) => 0o777, Kind::File(_) => if mode & 0o111 != 0 { 0o755 } else { 0o644 } };
+                    let mode = match kind {
+                        Kind::Dir => 0o755,
+                        Kind::Link(_) => 0o777,
+                        Kind::File(_) => {
+                            if mode & 0o111 != 0 {
+                                0o755
+                            } else {
+                                0o644
+                            }
+                        }
+                    };
                     t.insert(to, Node { mode, kind });
                     n += 1;
                 }
@@ -265,7 +304,9 @@ pub fn tree(sources: &Value) -> Result<Tree> {
         while let Some(i) = p[at..].find('/') {
             let parent = &p[..at + i];
             match t.get(parent) {
-                None => { t.insert(parent.to_string(), Node { mode: 0o755, kind: Kind::Dir }); }
+                None => {
+                    t.insert(parent.to_string(), Node { mode: 0o755, kind: Kind::Dir });
+                }
                 Some(n) if n.kind != Kind::Dir => bail!("{p} lies under {parent}, which is not a folder"),
                 _ => {}
             }
@@ -321,7 +362,10 @@ pub fn ext4(t: &Tree, image: &Path, offset: u64, bytes: u64, label: &str, time: 
 
 /// One file of an archive, by a pattern of its path; its SHA-256 as named, where one is.
 fn member(m: &Value) -> Result<Vec<u8>> {
-    let (archive, pattern) = (m["archive"].as_str().ok_or_else(|| anyhow!("\"member\" names its archive"))?, m["path"].as_str().ok_or_else(|| anyhow!("\"member\" names its path"))?);
+    let (archive, pattern) = (
+        m["archive"].as_str().ok_or_else(|| anyhow!("\"member\" names its archive"))?,
+        m["path"].as_str().ok_or_else(|| anyhow!("\"member\" names its path"))?,
+    );
     let is = |p: &str| under(pattern, p) == Some("");
     let mut found: Option<Vec<u8>> = None;
     tar_gz(Path::new(archive), &is, &mut |p, _, kind| {
@@ -417,7 +461,10 @@ fn write_gpt(f: &mut File, disk: u64, parts: &[(String, u64, u64)]) -> Result<()
 /// The image `out` (sparse) as the description says; `bytes`: the disk's size where the
 /// description has a partition that takes the rest ("rest": true, the last one).
 pub fn image(description: &Value, bytes: Option<u64>, out: &Path, say: &dyn Fn(&str)) -> Result<()> {
-    let list = description["partitions"].as_array().filter(|l| !l.is_empty() && l.len() <= 128).ok_or_else(|| anyhow!("the description has \"partitions\""))?;
+    let list = description["partitions"]
+        .as_array()
+        .filter(|l| !l.is_empty() && l.len() <= 128)
+        .ok_or_else(|| anyhow!("the description has \"partitions\""))?;
     let time = description["time"].as_u64().unwrap_or(1_700_000_000) as u32;
     let mut at = description["first_mib"].as_u64().unwrap_or(1).max(1) * MIB;
     let mut parts: Vec<(String, u64, u64)> = Vec::new();
@@ -427,7 +474,11 @@ pub fn image(description: &Value, bytes: Option<u64>, out: &Path, say: &dyn Fn(&
                 bail!("partition {}: unknown key \"{k}\"", i + 1);
             }
         }
-        let name = p["name"].as_str().filter(|n| !n.is_empty() && n.len() <= 35).ok_or_else(|| anyhow!("partition {}: its \"name\"", i + 1))?.to_string();
+        let name = p["name"]
+            .as_str()
+            .filter(|n| !n.is_empty() && n.len() <= 35)
+            .ok_or_else(|| anyhow!("partition {}: its \"name\"", i + 1))?
+            .to_string();
         let size = match (p["mib"].as_u64(), p["rest"] == true, bytes) {
             (Some(m), false, _) if m > 0 => m * MIB,
             (None, true, Some(b)) if i + 1 == list.len() && b > at + 2 * MIB => (b - at - MIB) / MIB * MIB,
@@ -541,19 +592,23 @@ pub(crate) mod tests {
         let long = format!("top-1234/sw/{}/deep.txt", "d".repeat(120));
         let big: Vec<u8> = (0..300_000u32).map(|i| (i * 7 % 251) as u8).collect();
         let a = dir.join("a.tar.gz");
-        std::fs::write(&a, tar_gz_of(&[
-            ("top-1234/", 'd', 0o755, b""),
-            ("top-1234/kernel/boot.bin", 'f', 0o644, b"KERNEL-BYTES"),
-            ("top-1234/root/", 'd', 0o755, b""),
-            ("top-1234/root/bin/", 'd', 0o755, b""),
-            ("top-1234/root/bin/tool", 'f', 0o755, b"#!/bin/sh\necho hi\n"),
-            ("top-1234/root/bin/sh", 'l', 0o777, b"tool"),
-            ("top-1234/root/etc/name", 'f', 0o644, b"made up\n"),
-            ("top-1234/root/etc/secret/key", 'f', 0o644, b"not taken"),
-            ("top-1234/root/Big:File", 'f', 0o644, &big),
-            ("top-1234/sw/run.sh", 'f', 0o755, b"exit 0\n"),
-            (&long, 'f', 0o644, b"deep"),
-        ])).unwrap();
+        std::fs::write(
+            &a,
+            tar_gz_of(&[
+                ("top-1234/", 'd', 0o755, b""),
+                ("top-1234/kernel/boot.bin", 'f', 0o644, b"KERNEL-BYTES"),
+                ("top-1234/root/", 'd', 0o755, b""),
+                ("top-1234/root/bin/", 'd', 0o755, b""),
+                ("top-1234/root/bin/tool", 'f', 0o755, b"#!/bin/sh\necho hi\n"),
+                ("top-1234/root/bin/sh", 'l', 0o777, b"tool"),
+                ("top-1234/root/etc/name", 'f', 0o644, b"made up\n"),
+                ("top-1234/root/etc/secret/key", 'f', 0o644, b"not taken"),
+                ("top-1234/root/Big:File", 'f', 0o644, &big),
+                ("top-1234/sw/run.sh", 'f', 0o755, b"exit 0\n"),
+                (&long, 'f', 0o644, b"deep"),
+            ]),
+        )
+        .unwrap();
         a
     }
 
@@ -651,7 +706,13 @@ pub(crate) mod tests {
         // what cannot be
         assert!(image(&json!({"partitions": [{"name": "a", "rest": true}]}), None, &again, &|_| {}).is_err());
         assert!(image(&json!({"partitions": [{"name": "a", "mib": 1, "text": "x".repeat(2 << 20)}]}), None, &again, &|_| {}).is_err());
-        assert!(image(&json!({"partitions": [{"name": "k", "mib": 1, "member": {"archive": a, "path": "*/kernel/boot.bin", "sha256": "00"}}]}), None, &again, &|_| {}).is_err());
+        assert!(image(
+            &json!({"partitions": [{"name": "k", "mib": 1, "member": {"archive": a, "path": "*/kernel/boot.bin", "sha256": "00"}}]}),
+            None,
+            &again,
+            &|_| {}
+        )
+        .is_err());
         assert!(image(&json!({"partitions": [{"name": "a", "mib": 1, "txt": "x"}]}), None, &again, &|_| {}).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
     }

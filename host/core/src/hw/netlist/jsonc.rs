@@ -54,7 +54,15 @@ struct Reader<'a> {
 }
 
 pub fn parse(text: &str) -> Result<Doc, SyntaxError> {
-    let mut r = Reader { s: text.as_bytes(), at: 0, lines: HashMap::new(), spans: HashMap::new(), members: HashMap::new(), arrays: HashMap::new(), keys: HashMap::new() };
+    let mut r = Reader {
+        s: text.as_bytes(),
+        at: 0,
+        lines: HashMap::new(),
+        spans: HashMap::new(),
+        members: HashMap::new(),
+        arrays: HashMap::new(),
+        keys: HashMap::new(),
+    };
     r.space();
     r.lines.insert(String::new(), r.line());
     let value = r.value("")?;
@@ -202,7 +210,10 @@ impl Reader<'_> {
                     Ok(v) if !token.is_empty() => Ok(v),
                     _ => {
                         self.at = start;
-                        Err(self.error(&format!("\"{}\" is not a value (a text needs quotes)", if token.is_empty() { (self.s[start] as char).to_string() } else { token.to_string() })))
+                        Err(self.error(&format!(
+                            "\"{}\" is not a value (a text needs quotes)",
+                            if token.is_empty() { (self.s[start] as char).to_string() } else { token.to_string() }
+                        )))
                     }
                 }
             }
@@ -214,7 +225,9 @@ impl Reader<'_> {
 pub fn compact(v: &Value) -> String {
     match v {
         Value::Array(a) => format!("[{}]", a.iter().map(compact).collect::<Vec<_>>().join(", ")),
-        Value::Object(o) => format!("{{{}}}", o.iter().map(|(k, x)| format!("{}: {}", Value::String(k.clone()), compact(x))).collect::<Vec<_>>().join(", ")),
+        Value::Object(o) => {
+            format!("{{{}}}", o.iter().map(|(k, x)| format!("{}: {}", Value::String(k.clone()), compact(x))).collect::<Vec<_>>().join(", "))
+        }
         other => other.to_string(),
     }
 }
@@ -257,8 +270,17 @@ pub fn set(text: &str, path: &str, value: &Value) -> Result<String, String> {
             return Err(format!("\"{path}\" is not the path of a named value"));
         }
         match doc.members.get(parent) {
-            Some((pos, empty)) => format!("{}{}{}: {}{}", &text[..*pos], if *empty { "" } else { ", " }, Value::String(key.to_string()), compact(value), &text[*pos..]),
-            None if doc.spans.contains_key(parent) || parent.is_empty() => return Err(format!("\"{parent}\" is not an object ({{ ... }}): \"{key}\" cannot be set in it")),
+            Some((pos, empty)) => format!(
+                "{}{}{}: {}{}",
+                &text[..*pos],
+                if *empty { "" } else { ", " },
+                Value::String(key.to_string()),
+                compact(value),
+                &text[*pos..]
+            ),
+            None if doc.spans.contains_key(parent) || parent.is_empty() => {
+                return Err(format!("\"{parent}\" is not an object ({{ ... }}): \"{key}\" cannot be set in it"))
+            }
             None => {
                 let mut o = Map::new();
                 o.insert(key.to_string(), value.clone());
@@ -302,10 +324,11 @@ pub fn append(text: &str, path: &str, value: &Value) -> Result<String, String> {
     let out = match doc.arrays.get(path) {
         Some((pos, empty)) => {
             let n = at(&doc.value, path).as_array().map(Vec::len).unwrap_or(0);
-            let own_line = !*empty && doc.spans.get(&format!("{path}[{}]", n - 1)).is_some_and(|(from, _)| {
-                // (the last item begins its line: so will the new one)
-                text[..*from].rfind('\n').is_some_and(|nl| text[nl + 1..*from].trim().is_empty())
-            });
+            let own_line = !*empty
+                && doc.spans.get(&format!("{path}[{}]", n - 1)).is_some_and(|(from, _)| {
+                    // (the last item begins its line: so will the new one)
+                    text[..*from].rfind('\n').is_some_and(|nl| text[nl + 1..*from].trim().is_empty())
+                });
             if own_line {
                 let (from, _) = doc.spans[&format!("{path}[{}]", n - 1)];
                 on_next_line(text, *pos, indent_at(text, from), &compact(value))
@@ -326,7 +349,10 @@ pub fn append(text: &str, path: &str, value: &Value) -> Result<String, String> {
 /// belonged to it (and, where it had a line of its own, with that line); every other byte stays.
 pub fn remove_item(text: &str, path: &str) -> Result<String, String> {
     let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
-    let (list, index) = path.rsplit_once('[').and_then(|(l, i)| Some((l, i.trim_end_matches(']').parse::<usize>().ok()?))).ok_or_else(|| format!("\"{path}\" is not an item of a list"))?;
+    let (list, index) = path
+        .rsplit_once('[')
+        .and_then(|(l, i)| Some((l, i.trim_end_matches(']').parse::<usize>().ok()?)))
+        .ok_or_else(|| format!("\"{path}\" is not an item of a list"))?;
     let n = at(&doc.value, list).as_array().map(Vec::len).unwrap_or(0);
     let Some((from, to)) = doc.spans.get(path).copied().filter(|_| index < n) else { return Err(format!("\"{path}\" is not there")) };
     let out = if index + 1 < n {
@@ -391,7 +417,9 @@ fn without_last(text: &str, before: usize, from: usize, to: usize) -> String {
 pub fn remove_member(text: &str, path: &str) -> Result<String, String> {
     let doc = parse(text).map_err(|e| format!("line {}: {}", e.line, e.what))?;
     let (parent, key) = path.rsplit_once('.').unwrap_or(("", path));
-    let (Some((from, _)), Some((_, to))) = (doc.keys.get(path).copied(), doc.spans.get(path).copied()) else { return Err(format!("\"{path}\" is not there")) };
+    let (Some((from, _)), Some((_, to))) = (doc.keys.get(path).copied(), doc.spans.get(path).copied()) else {
+        return Err(format!("\"{path}\" is not there"));
+    };
     let names: Vec<String> = at(&doc.value, parent).as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
     let index = names.iter().position(|k| k == key).ok_or_else(|| format!("\"{path}\" is not there"))?;
     let sub = |k: &str| if parent.is_empty() { k.to_string() } else { format!("{parent}.{k}") };

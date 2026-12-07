@@ -22,7 +22,12 @@ pub fn find(data: &[u8]) -> Vec<(usize, usize)> {
     let mut at = 0;
     while at + 40 <= data.len() {
         if be(data, at) == Some(MAGIC) {
-            let (total, structs, strings, version) = (be(data, at + 4).unwrap() as usize, be(data, at + 8).unwrap() as usize, be(data, at + 12).unwrap() as usize, be(data, at + 20).unwrap());
+            let (total, structs, strings, version) = (
+                be(data, at + 4).unwrap() as usize,
+                be(data, at + 8).unwrap() as usize,
+                be(data, at + 12).unwrap() as usize,
+                be(data, at + 20).unwrap(),
+            );
             if total >= 40 && at + total <= data.len() && structs < total && strings < total && (16..=17).contains(&version) {
                 out.push((at, total));
                 at += total;

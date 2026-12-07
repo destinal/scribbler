@@ -666,7 +666,10 @@ pub fn environment(id: &allwinner::Identity, version: Option<&str>, board: &str,
         }
     }
     env.push(("snum".into(), id.serial.clone()));
-    env.push(("wifi_mac".into(), id.mac.as_bytes().chunks(2).map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join(":")));
+    env.push((
+        "wifi_mac".into(),
+        id.mac.as_bytes().chunks(2).map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join(":"),
+    ));
     if let Some(v) = version {
         env.push(("version".into(), v.to_string()));
     }
@@ -710,11 +713,22 @@ impl Layout {
 /// names are those the firmware uses, the system volumes sized for the update with some room,
 /// the overlay 64 erase blocks, the user's data (`rest`: UDISK on the K3, user_data on the
 /// SPARKX i8's own board) what is left.
-pub fn volumes<'a>(chip: &Chip, kernel: usize, rootfs: usize, recovery: usize, rest: &'a str) -> Result<Vec<(&'a str, u32, Option<&'static str>)>> {
+pub fn volumes<'a>(
+    chip: &Chip,
+    kernel: usize,
+    rootfs: usize,
+    recovery: usize,
+    rest: &'a str,
+) -> Result<Vec<(&'a str, u32, Option<&'static str>)>> {
     let room = |bytes: usize, least: u32, spare: u32| (bytes.div_ceil(LEB) as u32 + spare).max(least);
-    let mut v = vec![("env", 1, None), ("env-redund", 1, None), ("boot", room(kernel, 40, 8), Some("kernel")),
-                     ("rootfs", room(rootfs, 0, 38), Some("rootfs")), ("recovery", room(recovery, 48, 8), Some("recovery")),
-                     ("rootfs_data", 64, None)];
+    let mut v = vec![
+        ("env", 1, None),
+        ("env-redund", 1, None),
+        ("boot", room(kernel, 40, 8), Some("kernel")),
+        ("rootfs", room(rootfs, 0, 38), Some("rootfs")),
+        ("recovery", room(recovery, 48, 8), Some("recovery")),
+        ("rootfs_data", 64, None),
+    ];
     let used: u32 = 1 + v.iter().map(|p| p.1).sum::<u32>();
     let usable = ubi_usable_lebs(chip);
     if used + 64 > usable {
@@ -728,7 +742,8 @@ pub fn volumes<'a>(chip: &Chip, kernel: usize, rootfs: usize, recovery: usize, r
 /// pins left to whatever else the tree gives them to.
 fn uart_on(kernel: &[u8], node: &str, say: &dyn Fn(&str)) -> Result<Vec<u8>> {
     let mut k = kernel.to_vec();
-    let trees: Vec<(usize, usize)> = crate::fdt::find(&k).into_iter().filter(|&(at, len)| crate::fdt::has_node(&k[at..at + len], node)).collect();
+    let trees: Vec<(usize, usize)> =
+        crate::fdt::find(&k).into_iter().filter(|&(at, len)| crate::fdt::has_node(&k[at..at + len], node)).collect();
     if trees.is_empty() {
         bail!("the kernel's boot image has no device tree with {node}: no adb on a spare UART for this firmware");
     }
@@ -766,10 +781,17 @@ pub fn new_image(image: &Path, update: &Path, o: &allwinner::Options, layout: &L
     let layout = volumes(chip, files["kernel"].len(), files["rootfs"].len(), recovery.len(), &board_layout.rest)?;
     let id = allwinner::made_up_identity();
     let mut img = Image::new(chip);
-    say(&format!("writing {} MiB to a new NAND image ({}, {} MiB)", (files["kernel"].len() + files["rootfs"].len() + recovery.len() + 2 * files["uboot"].len()) >> 20,
-                 chip.name, (chip.blocks as usize * PAGES as usize * PAGE) >> 20));
+    say(&format!(
+        "writing {} MiB to a new NAND image ({}, {} MiB)",
+        (files["kernel"].len() + files["rootfs"].len() + recovery.len() + 2 * files["uboot"].len()) >> 20,
+        chip.name,
+        (chip.blocks as usize * PAGES as usize * PAGE) >> 20
+    ));
     write_boot_package(&mut img, files["uboot"])?;
-    write_secure_storage(&mut img, &allwinner::secure_items(&[("sn", &id.serial), ("wifi_mac", &id.mac), ("model", &o.model), ("board", &o.board)]))?;
+    write_secure_storage(
+        &mut img,
+        &allwinner::secure_items(&[("sn", &id.serial), ("wifi_mac", &id.mac), ("model", &o.model), ("board", &o.board)]),
+    )?;
     let version = files.get("sw-description").and_then(|d| allwinner::update_version(&String::from_utf8_lossy(d)));
     let env = allwinner::environment(&environment(&id, version.as_deref(), &o.board, board_layout), true);
     let table = mbr(&layout.iter().map(|&(name, lebs, _)| (name, lebs)).collect::<Vec<_>>())?;
@@ -788,7 +810,13 @@ pub fn new_image(image: &Path, update: &Path, o: &allwinner::Options, layout: &L
     img.save(image)?;
     say(&format!("identity: model {}, board {}, a made-up serial number and MAC address", o.model, o.board));
     for (n, v) in vols.iter().enumerate() {
-        say(&format!("{:2} {:<12} {:6.1} MiB{}", n, v.name, (v.lebs as usize * LEB) as f64 / (1 << 20) as f64, if v.data.is_empty() { "  (empty)" } else { "" }));
+        say(&format!(
+            "{:2} {:<12} {:6.1} MiB{}",
+            n,
+            v.name,
+            (v.lebs as usize * LEB) as f64 / (1 << 20) as f64,
+            if v.data.is_empty() { "  (empty)" } else { "" }
+        ));
     }
     Ok(id)
 }
@@ -901,7 +929,9 @@ pub fn development(image: &Path, stick: Option<&Path>, via: &str, o: &allwinner:
 /// it keeps this one.
 fn development_overlay(image: &Path, o: &allwinner::Options, say: &dyn Fn(&str)) -> Result<()> {
     let adbd = match &o.adb {
-        Some(a) => Some(std::fs::read(a).with_context(|| format!("{}: the adb daemon to put on the printer was not found (tools/hi/build-adbd.sh builds one)", a.display()))?),
+        Some(a) => Some(std::fs::read(a).with_context(|| {
+            format!("{}: the adb daemon to put on the printer was not found (tools/hi/build-adbd.sh builds one)", a.display())
+        })?),
         None => None,
     };
     for n in &o.without {
@@ -928,7 +958,10 @@ fn development_overlay(image: &Path, o: &allwinner::Options, say: &dyn Fn(&str))
         Ok(())
     })?;
     if adbd.is_some() {
-        say(&format!("adb: a service in the printer's overlay runs adb on port 5555 of its USB network adapter{}", allwinner::said_tty(o.adb_uart)));
+        say(&format!(
+            "adb: a service in the printer's overlay runs adb on port 5555 of its USB network adapter{}",
+            allwinner::said_tty(o.adb_uart)
+        ));
     }
     if !o.without.is_empty() {
         say(&format!("without the start-up links: {}", o.without.join(" ")));
@@ -955,10 +988,13 @@ impl UbifsVolume {
 impl crate::disk::Files for UbifsVolume {
     fn list(&self, dir: &str) -> Vec<crate::disk::Entry> {
         let Ok(entries) = self.fs.list(dir) else { return Vec::new() };
-        entries.into_iter().map(|e| {
-            let bytes = if e.is_dir() || e.is_link() { 0 } else { self.fs.inode(e.inum).map(|i| i.size).unwrap_or(0) };
-            crate::disk::Entry { name: String::from_utf8_lossy(&e.name).to_string(), dir: e.is_dir(), bytes, link: e.is_link() }
-        }).collect()
+        entries
+            .into_iter()
+            .map(|e| {
+                let bytes = if e.is_dir() || e.is_link() { 0 } else { self.fs.inode(e.inum).map(|i| i.size).unwrap_or(0) };
+                crate::disk::Entry { name: String::from_utf8_lossy(&e.name).to_string(), dir: e.is_dir(), bytes, link: e.is_link() }
+            })
+            .collect()
     }
 
     fn read(&self, path: &str) -> Vec<u8> {
@@ -1062,7 +1098,12 @@ mod tests {
         }
         assert!(img.data(7, 63).iter().all(|&b| b == 0xff) && img.data(28, 0).iter().all(|&b| b == 0xff));
 
-        let items = allwinner::secure_items(&[("sn", "0123456789ABCD"), ("wifi_mac", "d03110aabbcc"), ("model", "F039"), ("board", "CR0CUF039C13")]);
+        let items = allwinner::secure_items(&[
+            ("sn", "0123456789ABCD"),
+            ("wifi_mac", "d03110aabbcc"),
+            ("model", "F039"),
+            ("board", "CR0CUF039C13"),
+        ]);
         write_secure_storage(&mut img, &items).unwrap();
         for block in [32, 33] {
             // item 3 (the model) in pages 6 and 7; spare: ff, aa 5c, the sum of the page
@@ -1085,8 +1126,10 @@ mod tests {
     #[test]
     fn partition_table() {
         let layout = volumes(&GD5F2GM7, 5_240_832, 134_479_872, 9_310_208, "UDISK").unwrap();
-        assert_eq!(layout.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(),
-                   [("env", 1), ("env-redund", 1), ("boot", 40), ("rootfs", 560), ("recovery", 48), ("rootfs_data", 64), ("UDISK", 245)]);
+        assert_eq!(
+            layout.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(),
+            [("env", 1), ("env-redund", 1), ("boot", 40), ("rootfs", 560), ("recovery", 48), ("rootfs_data", 64), ("UDISK", 245)]
+        );
         assert_eq!(ubi_pebs(&GD5F2GM7), 1004);
         assert_eq!(1 + layout.iter().map(|v| v.1).sum::<u32>(), 960);
         let m = mbr(&layout.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>()).unwrap();
@@ -1096,18 +1139,29 @@ mod tests {
         assert_eq!(u32::from_le_bytes(m[..4].try_into().unwrap()), crc32(&m[4..16384]));
         let parts = read_mbr(&m).unwrap();
         // sectors of a disk on which the volumes follow one another (the study's numbers, but for the last's length)
-        assert_eq!(parts, [("env".to_string(), 504, 504), ("env-redund".to_string(), 1008, 504), ("boot".to_string(), 1512, 20160),
-                           ("rootfs".to_string(), 21672, 282240), ("recovery".to_string(), 303912, 24192),
-                           ("rootfs_data".to_string(), 328104, 32256), ("UDISK".to_string(), 360360, 123480)]);
+        assert_eq!(
+            parts,
+            [
+                ("env".to_string(), 504, 504),
+                ("env-redund".to_string(), 1008, 504),
+                ("boot".to_string(), 1512, 20160),
+                ("rootfs".to_string(), 21672, 282240),
+                ("recovery".to_string(), 303912, 24192),
+                ("rootfs_data".to_string(), 328104, 32256),
+                ("UDISK".to_string(), 360360, 123480)
+            ]
+        );
         assert!(read_mbr(&m[..100]).is_err());
         let mut bad = m.clone();
         bad[40] ^= 1;
         assert!(read_mbr(&bad).is_err());
         assert!(volumes(&GD5F2GM7, 5 << 20, 240 << 20, 9 << 20, "UDISK").is_err()); // a system too large for the chip
-        // the SPARKX i8's own board (its update 2.0.1.5.1): the user's data in user_data, no UDISK volume
+                                                                                    // the SPARKX i8's own board (its update 2.0.1.5.1): the user's data in user_data, no UDISK volume
         let i8 = volumes(&GD5F2GM7, 7_094_272, 124_649_472, 10_700_800, "user_data").unwrap();
-        assert_eq!(i8.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(),
-                   [("env", 1), ("env-redund", 1), ("boot", 40), ("rootfs", 522), ("recovery", 50), ("rootfs_data", 64), ("user_data", 281)]);
+        assert_eq!(
+            i8.iter().map(|v| (v.0, v.1)).collect::<Vec<_>>(),
+            [("env", 1), ("env-redund", 1), ("boot", 40), ("rootfs", 522), ("recovery", 50), ("rootfs_data", 64), ("user_data", 281)]
+        );
     }
 
     #[test]
@@ -1115,8 +1169,11 @@ mod tests {
         let mut img = Image::new(&GD5F2GM7);
         // a volume of two and a bit erase blocks, one of less than a page, an empty one
         let big: Vec<u8> = (0..2 * LEB as u32 + 5000).map(|i| (i ^ (i >> 8) ^ (i >> 16)) as u8).collect();
-        let vols = [Volume { name: "mbr", lebs: 1, data: b"table" }, Volume { name: "boot", lebs: 5, data: &big },
-                    Volume { name: "UDISK", lebs: 100, data: &[] }];
+        let vols = [
+            Volume { name: "mbr", lebs: 1, data: b"table" },
+            Volume { name: "boot", lebs: 5, data: &big },
+            Volume { name: "UDISK", lebs: 100, data: &[] },
+        ];
         write_ubi(&mut img, &vols, 0x1234_5679).unwrap();
         // where the pairing puts things: erase block n is blocks 40 + 2n and 41 + 2n
         assert_eq!(&img.data(40, 0)[..4], b"UBI#"); // EC header: first block, page 0
@@ -1183,9 +1240,18 @@ mod tests {
         let mut uboot = b"sunxi-package".to_vec();
         uboot.resize(1_310_720, 0x5a);
         let desc = b"software =\n{\n    version = \"4.0.3.3.17\";\n}";
-        let a = allwinner::tests::update(&[("sw-description", desc), ("kernel", &kernel), ("rootfs", &rootfs), ("recovery", &recovery), ("uboot", &uboot)]);
+        let a = allwinner::tests::update(&[
+            ("sw-description", desc),
+            ("kernel", &kernel),
+            ("rootfs", &rootfs),
+            ("recovery", &recovery),
+            ("uboot", &uboot),
+        ]);
         let dir = std::env::temp_dir();
-        let (update, image) = (dir.join(format!("scribbler-nand-test-{}.swu", std::process::id())), dir.join(format!("scribbler-nand-test-{}-whole.img", std::process::id())));
+        let (update, image) = (
+            dir.join(format!("scribbler-nand-test-{}.swu", std::process::id())),
+            dir.join(format!("scribbler-nand-test-{}-whole.img", std::process::id())),
+        );
         std::fs::write(&update, a).unwrap();
         let o = allwinner::Options { model: "F039".into(), board: "CR0CUF039C13".into(), ..Default::default() };
         let id = new_image(&image, &update, &o, &Layout::default(), &|_| {}).unwrap();
@@ -1202,7 +1268,7 @@ mod tests {
         let names: Vec<&str> = ubi.volumes.iter().map(|v| v.as_ref().unwrap().0.as_str()).collect();
         assert_eq!(names, ["mbr", "env", "env-redund", "boot", "rootfs", "recovery", "rootfs_data", "UDISK"]);
         assert_eq!(ubi.number("rootfs"), Some(4)); // nand_root=/dev/ubiblock0_4
-        // U-Boot's table names the volumes after mbr, in their order, with their lengths
+                                                   // U-Boot's table names the volumes after mbr, in their order, with their lengths
         let table = read_mbr(&ubi.volume(&img, "mbr").unwrap()).unwrap();
         for (n, (name, _, sectors)) in table.iter().enumerate() {
             assert_eq!(ubi.volumes[n + 1].as_ref().unwrap(), &(name.clone(), sectors / LEB_SECTORS));
@@ -1218,8 +1284,15 @@ mod tests {
         assert_eq!(u32::from_le_bytes(env[..4].try_into().unwrap()), crc32(&env[5..0x20000]));
         let text = String::from_utf8_lossy(&env[5..0x20000]).to_string();
         let vars: Vec<&str> = text.split('\0').take_while(|v| !v.is_empty()).collect();
-        for want in ["bootcmd=run setargs_nand boot_normal", "nand_root=/dev/ubiblock0_4", "boot_partition=boot", "root_partition=rootfs",
-                     "mtd_name=sys", "version=4.0.3.3.17", "board=CR0CUF039C13"] {
+        for want in [
+            "bootcmd=run setargs_nand boot_normal",
+            "nand_root=/dev/ubiblock0_4",
+            "boot_partition=boot",
+            "root_partition=rootfs",
+            "mtd_name=sys",
+            "version=4.0.3.3.17",
+            "board=CR0CUF039C13",
+        ] {
             assert!(vars.contains(&want), "{want}");
         }
         assert!(vars.contains(&format!("snum={}", id.serial).as_str()));
@@ -1233,11 +1306,17 @@ mod tests {
     #[ignore]
     fn a_real_printers_ubifs() {
         let (Ok(image), Ok(out)) = (std::env::var("SCRIBBLER_UBIFS_IMAGE"), std::env::var("SCRIBBLER_UBIFS_OUT")) else { return };
-        let copy: Vec<String> = std::env::var("SCRIBBLER_UBIFS_COPY").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
+        let copy: Vec<String> =
+            std::env::var("SCRIBBLER_UBIFS_COPY").unwrap_or_default().split(',').filter(|s| !s.is_empty()).map(str::to_string).collect();
         for volume in ["rootfs_data", "UDISK"] {
             let fs = read_ubifs(Path::new(&image), volume).unwrap();
-            let mut lines = vec![format!("# {volume}: replayed {} nodes, in use when let go: {}, commit {}, {} main erase blocks", fs.replayed, fs.unclean,
-                                         fs.master.cmt_no, fs.sb.leb_cnt - (3 + fs.sb.log_lebs + fs.sb.lpt_lebs + fs.sb.orph_lebs))];
+            let mut lines = vec![format!(
+                "# {volume}: replayed {} nodes, in use when let go: {}, commit {}, {} main erase blocks",
+                fs.replayed,
+                fs.unclean,
+                fs.master.cmt_no,
+                fs.sb.leb_cnt - (3 + fs.sb.log_lebs + fs.sb.lpt_lebs + fs.sb.orph_lebs)
+            )];
             fn walk(fs: &crate::ubifs::Fs, path: &str, lines: &mut Vec<String>) {
                 let shown = if path.is_empty() { ".".to_string() } else { format!(".{path}") };
                 let i = fs.stat(path).unwrap();
@@ -1263,7 +1342,12 @@ mod tests {
                 }
             }
             let lp = fs.lprops().unwrap();
-            eprintln!("{volume}: {} files and directories; LEB properties of {} erase blocks, {} index", lines.len() - 1, lp.len(), lp.iter().filter(|l| l.2).count());
+            eprintln!(
+                "{volume}: {} files and directories; LEB properties of {} erase blocks, {} index",
+                lines.len() - 1,
+                lp.len(),
+                lp.iter().filter(|l| l.2).count()
+            );
         }
     }
 
@@ -1277,9 +1361,16 @@ mod tests {
     fn write_into_a_real_printers_image() {
         let (Ok(image), Ok(out)) = (std::env::var("SCRIBBLER_UBIFS_IMAGE"), std::env::var("SCRIBBLER_UBIFS_OUT")) else { return };
         let image = Path::new(&image);
-        change_ubifs(image, "rootfs_data", &mut |t| t.write_file("/upper/etc/scribbler-written-here", b"written by scribbler into the overlay\n", 0o644)).unwrap();
-        change_ubifs(image, "UDISK", &mut |t| t.write_file("/printer_data/config/scribbler_written_here.cfg", b"[gcode_macro SCRIBBLER_WRITTEN]\ngcode:\n  M117 ok\n", 0o644)).unwrap();
-        let t = if std::env::var_os("SCRIBBLER_UBIFS_SMALL").is_some() { crate::ubifs::tests::small() } else { crate::ubifs::tests::sample() };
+        change_ubifs(image, "rootfs_data", &mut |t| {
+            t.write_file("/upper/etc/scribbler-written-here", b"written by scribbler into the overlay\n", 0o644)
+        })
+        .unwrap();
+        change_ubifs(image, "UDISK", &mut |t| {
+            t.write_file("/printer_data/config/scribbler_written_here.cfg", b"[gcode_macro SCRIBBLER_WRITTEN]\ngcode:\n  M117 ok\n", 0o644)
+        })
+        .unwrap();
+        let t =
+            if std::env::var_os("SCRIBBLER_UBIFS_SMALL").is_some() { crate::ubifs::tests::small() } else { crate::ubifs::tests::sample() };
         let mut img = Image::load(&GD5F2GM7, image).unwrap();
         let ubi = read_ubi(&img).unwrap();
         let lebs = ubi.volumes[ubi.number("recovery").unwrap() as usize].as_ref().unwrap().1;

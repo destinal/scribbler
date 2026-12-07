@@ -174,14 +174,30 @@ impl Fs {
         let kind = Kind::of_mode(i.mode());
         let device = matches!(kind, Kind::CharDevice | Kind::BlockDevice).then(|| {
             let (old, new) = (le32(i.i_block(), 0), le32(i.i_block(), 4));
-            if old != 0 || new == 0 { (old >> 8 & 0xff, old & 0xff) } else { ((new & 0xfff00) >> 8, (new & 0xff) | ((new >> 12) & 0xfff00)) }
+            if old != 0 || new == 0 {
+                (old >> 8 & 0xff, old & 0xff)
+            } else {
+                ((new & 0xfff00) >> 8, (new & 0xff) | ((new >> 12) & 0xfff00))
+            }
         });
         // attributes in the inode begin with a magic number behind its fixed fields
         let extra = if i.raw.len() > 128 { 128 + le16(&i.raw, 0x80) as usize } else { i.raw.len() };
         let inside = extra + 4 <= i.raw.len() && le32(&i.raw, extra) == 0xea02_0000;
         Ok(Stat {
-            ino, mode: i.mode(), kind, uid: i.uid(), gid: i.gid(), size: i.size(), links: i.links(), atime: le32(&i.raw, 8), ctime: le32(&i.raw, 12),
-            mtime: le32(&i.raw, 16), flags: i.flags(), sectors: i.sectors(), device, xattrs: inside || i.file_acl() != 0,
+            ino,
+            mode: i.mode(),
+            kind,
+            uid: i.uid(),
+            gid: i.gid(),
+            size: i.size(),
+            links: i.links(),
+            atime: le32(&i.raw, 8),
+            ctime: le32(&i.raw, 12),
+            mtime: le32(&i.raw, 16),
+            flags: i.flags(),
+            sectors: i.sectors(),
+            device,
+            xattrs: inside || i.file_acl() != 0,
         })
     }
 
@@ -193,7 +209,12 @@ impl Fs {
     /// The entries of a directory, in its own order, without "." and "..".
     pub fn read_dir(&mut self, ino: u32) -> Result<Vec<DirEntry>> {
         let dir = self.read_inode(ino)?;
-        Ok(self.dir_entries(&dir)?.into_iter().filter(|e| e.name != b"." && e.name != b"..").map(|e| DirEntry { ino: e.ino, name: e.name }).collect())
+        Ok(self
+            .dir_entries(&dir)?
+            .into_iter()
+            .filter(|e| e.name != b"." && e.name != b"..")
+            .map(|e| DirEntry { ino: e.ino, name: e.name })
+            .collect())
     }
 
     /// Whether a directory is hashed (dir_index: its first block is the root of a tree).
@@ -228,7 +249,12 @@ impl Fs {
 
     fn contents(&mut self, inode: &Inode, out: &mut dyn Write) -> Result<u64> {
         if inode.flags() & STRANGE_FL != 0 {
-            fail!(Unsupported, "inode {} is of a kind not known here (inode flags {:#x}: compressed, encrypted or inline data)", inode.ino, inode.flags() & STRANGE_FL);
+            fail!(
+                Unsupported,
+                "inode {} is of a kind not known here (inode flags {:#x}: compressed, encrypted or inline data)",
+                inode.ino,
+                inode.flags() & STRANGE_FL
+            );
         }
         let map = self.map(inode)?;
         let (size, bs) = (inode.size(), self.bs as u64);
@@ -329,7 +355,11 @@ impl Fs {
         if !self.inode_in_use(inode.ino)? {
             fail!(Corrupt, "{path}: its inode {} is free in the bitmap", inode.ino);
         }
-        if self.has_map(inode) { self.map(inode) } else { Ok(Map::default()) }
+        if self.has_map(inode) {
+            self.map(inode)
+        } else {
+            Ok(Map::default())
+        }
     }
 
     /// One name less for an inode; with its last name (a directory: always) it is given back:
@@ -395,7 +425,11 @@ impl Fs {
     /// Whether a directory can take entries here.
     fn writable_dir(&self, dir: &Inode, path: &str) -> Result<()> {
         if dir.flags() & STRANGE_FL != 0 {
-            fail!(Unsupported, "{path}: its directory is of a kind not known here (inode flags {:#x}: encrypted, inline data or case-insensitive)", dir.flags() & STRANGE_FL);
+            fail!(
+                Unsupported,
+                "{path}: its directory is of a kind not known here (inode flags {:#x}: encrypted, inline data or case-insensitive)",
+                dir.flags() & STRANGE_FL
+            );
         }
         Ok(())
     }
@@ -575,7 +609,14 @@ impl Fs {
     }
 
     /// A new inode without blocks of its own, and its name: links short enough, device nodes.
-    fn make_small(&mut self, path: &str, mode: u16, uid: u32, gid: u32, fill: impl FnOnce(&mut Fs, &mut Inode) -> Result<Map>) -> Result<u32> {
+    fn make_small(
+        &mut self,
+        path: &str,
+        mode: u16,
+        uid: u32,
+        gid: u32,
+        fill: impl FnOnce(&mut Fs, &mut Inode) -> Result<Map>,
+    ) -> Result<u32> {
         self.guarded(|fs| {
             let (mut dir, name) = fs.parent(path)?;
             fs.writable_dir(&dir, path)?;

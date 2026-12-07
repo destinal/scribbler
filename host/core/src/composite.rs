@@ -127,14 +127,22 @@ pub fn sync_udev(m: &Machine, say: &dyn Fn(&str)) -> Result<()> {
         }
         if !there("/upper/etc") {
             // (a printer never started has a blank rootfs_data: the firmware formats it at its first start)
-            say("usb_composite: the printer's rootfs_data has no system changes yet - start it once without usb_composite, then turn it on");
+            say(
+                "usb_composite: the printer's rootfs_data has no system changes yet - start it once without usb_composite, then turn it on",
+            );
             bail!("usb_composite: no /upper/etc on rootfs_data to put the camera's udev rule into");
         }
         let made: Vec<&str> = ["/upper/etc/udev", "/upper/etc/udev/rules.d"].into_iter().filter(|d| !there(d)).collect();
-        let before: Vec<String> = std::fs::read(&record).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-            .and_then(|v| v["made"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect())).unwrap_or_default();
+        let before: Vec<String> = std::fs::read(&record)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v| v["made"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect()))
+            .unwrap_or_default();
         // the directory that gains an entry keeps its time as it was before (put back at removal)
-        let touched = made.first().map(|d| d.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default()).unwrap_or_else(|| "/upper/etc/udev/rules.d".to_string());
+        let touched = made
+            .first()
+            .map(|d| d.rsplit_once('/').map(|(p, _)| p.to_string()).unwrap_or_default())
+            .unwrap_or_else(|| "/upper/etc/udev/rules.d".to_string());
         let old: Value = std::fs::read(&record).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
         let times = if old["times"].is_object() { old["times"].clone() } else { json!({ &touched: fs.mtime(&touched) }) };
         let made: Vec<String> = before.into_iter().chain(made.into_iter().map(str::to_string)).collect();
@@ -149,11 +157,15 @@ pub fn sync_udev(m: &Machine, say: &dyn Fn(&str)) -> Result<()> {
         if fs.read(UDEV_RULE) != UDEV_TEXT.as_bytes() {
             bail!("usb_composite: could not put the camera's udev rule into the printer's system");
         }
-        say(&format!("usb_composite: a udev rule of scribbler's own put into the printer's system ({}), so that Creality's camera \
-                      service takes the camera at 1-1 (less faithful; removed when usb_composite goes off)", UDEV_RULE.trim_start_matches("/upper")));
+        say(&format!(
+            "usb_composite: a udev rule of scribbler's own put into the printer's system ({}), so that Creality's camera \
+                      service takes the camera at 1-1 (less faithful; removed when usb_composite goes off)",
+            UDEV_RULE.trim_start_matches("/upper")
+        ));
     } else {
         let old: Value = std::fs::read(&record).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-        let made: Vec<String> = old["made"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect()).unwrap_or_default();
+        let made: Vec<String> =
+            old["made"].as_array().map(|a| a.iter().filter_map(|d| d.as_str().map(str::to_string)).collect()).unwrap_or_default();
         let mut script = vec![format!("rm {UDEV_RULE}")];
         // the directories we made, deepest first, while empty; then the time of the one that had gained an entry
         script.extend(made.iter().rev().map(|d| format!("rmdir {d}")));
@@ -164,7 +176,10 @@ pub fn sync_udev(m: &Machine, say: &dyn Fn(&str)) -> Result<()> {
             }
         }
         std::fs::remove_file(&record)?;
-        say(&format!("usb_composite: scribbler's udev rule taken out of the printer's system again ({})", UDEV_RULE.trim_start_matches("/upper")));
+        say(&format!(
+            "usb_composite: scribbler's udev rule taken out of the printer's system again ({})",
+            UDEV_RULE.trim_start_matches("/upper")
+        ));
     }
     Ok(())
 }
@@ -214,7 +229,10 @@ pub fn start(m: &Machine, board: &Board, say: &dyn Fn(&str)) -> Result<Option<(S
                 }
             }
             if c["transfer"] == "iso" {
-                say(&format!("usb_composite: the camera {} streams by bulk in the composite device (transfer=iso would be periodic)", cam["name"].as_str().unwrap_or("")));
+                say(&format!(
+                    "usb_composite: the camera {} streams by bulk in the composite device (transfer=iso would be periodic)",
+                    cam["name"].as_str().unwrap_or("")
+                ));
             }
         }
     }
@@ -250,8 +268,10 @@ pub fn check_bus(board: &Board, args: &[std::ffi::OsString]) -> Result<()> {
         // the Ingenic boards' emulator plugs the filament boxes' USB adapter in by itself (x2000.c)
         if (prev == "-M" || prev == "-machine") && board.family().starts_with("ingenic-") {
             if let Some(o) = a.split(',').find(|o| o.starts_with("cfs-usb=") || o.starts_with("cfs=")) {
-                bail!("usb_composite is on: {} would need {bus} too, which has no hub then. {off}",
-                      if o.starts_with("cfs-usb=") { "the K1 CFS kit's CH340 cable" } else { "the filament boxes' USB adapter (CFS-C)" });
+                bail!(
+                    "usb_composite is on: {} would need {bus} too, which has no hub then. {off}",
+                    if o.starts_with("cfs-usb=") { "the K1 CFS kit's CH340 cable" } else { "the filament boxes' USB adapter (CFS-C)" }
+                );
             }
         }
         prev = a.into_owned();
@@ -264,8 +284,11 @@ pub fn check_bus(board: &Board, args: &[std::ffi::OsString]) -> Result<()> {
 pub fn refuse_live(m: &Machine, bus: Option<&str>, what: &str) -> Result<()> {
     let ours = m.board().ok().and_then(|b| b.usb_stick().map(str::to_string));
     if bus.is_some() && bus == ours.as_deref() && running_with(m) {
-        bail!("usb_composite is on: {what} would need {} too, which has no hub (the composite device holds its one port). \
-               Stop the printer, turn usb_composite off (scribbler set ID usb_composite=off), start it again.", ours.unwrap_or_default());
+        bail!(
+            "usb_composite is on: {what} would need {} too, which has no hub (the composite device holds its one port). \
+               Stop the printer, turn usb_composite off (scribbler set ID usb_composite=off), start it again.",
+            ours.unwrap_or_default()
+        );
     }
     Ok(())
 }
@@ -284,7 +307,8 @@ pub fn holds(pad: &Endpoint, image: &Path) -> bool {
     let Some(d) = drive(pad) else { return false };
     let i = &d["inserted"];
     let want = image.display().to_string();
-    [&i["file"], &i["backing_file"], &i["image"]["filename"], &i["image"]["backing-filename"]].iter()
+    [&i["file"], &i["backing_file"], &i["image"]["filename"], &i["image"]["backing-filename"]]
+        .iter()
         .any(|f| f.as_str().is_some_and(|f| f == want || f.contains(&format!("\"{want}\""))))
 }
 
@@ -301,9 +325,14 @@ pub fn insert(m: &Machine, image: &Path, read_only: bool) -> Result<()> {
         bail!("usb_composite: the composite device's one card slot is taken: unplug that stick first");
     }
     replug(m, &pad, || {
-        ask(&pad, "blockdev-change-medium", json!({"device": DRIVE, "filename": image.display().to_string(), "format": "raw",
-                                                    "read-only-mode": if read_only { "read-only" } else { "read-write" }}))
-            .map(|_| ()).map_err(|e| anyhow!("the emulator did not take the stick: {e:#}"))
+        ask(
+            &pad,
+            "blockdev-change-medium",
+            json!({"device": DRIVE, "filename": image.display().to_string(), "format": "raw",
+                                                    "read-only-mode": if read_only { "read-only" } else { "read-write" }}),
+        )
+        .map(|_| ())
+        .map_err(|e| anyhow!("the emulator did not take the stick: {e:#}"))
     })
 }
 
@@ -324,10 +353,14 @@ pub fn insert(m: &Machine, image: &Path, read_only: bool) -> Result<()> {
 /// new one is enumerated (seen, the stick automounted).
 fn replug(m: &Machine, pad: &Endpoint, change: impl FnOnce() -> Result<()>) -> Result<()> {
     let path = format!("/machine/peripheral/{}", device_id(m));
-    let out = |q: &mut crate::qmp::Qmp| q.cmd("qom-set", json!({"path": path, "property": "attached", "value": false}))
-        .map_err(|e| anyhow!("usb_composite: the device would not come out of its port: {e:#}"));
-    let back = |q: &mut crate::qmp::Qmp| q.cmd("qom-set", json!({"path": path, "property": "attached", "value": true}))
-        .map_err(|e| anyhow!("usb_composite: the device would not go back into its port: {e:#}"));
+    let out = |q: &mut crate::qmp::Qmp| {
+        q.cmd("qom-set", json!({"path": path, "property": "attached", "value": false}))
+            .map_err(|e| anyhow!("usb_composite: the device would not come out of its port: {e:#}"))
+    };
+    let back = |q: &mut crate::qmp::Qmp| {
+        q.cmd("qom-set", json!({"path": path, "property": "attached", "value": true}))
+            .map_err(|e| anyhow!("usb_composite: the device would not go back into its port: {e:#}"))
+    };
     let gap = m.board().ok().and_then(|b| b.usb_composite_gap_ms()).unwrap_or(REPLUG_MS);
     if gap == 0 {
         change()?;
@@ -352,7 +385,11 @@ const REPLUG_MS: u64 = 500;
 /// guest's lock says; usb.rs asked its Linux to unmount first). Its image file is closed then.
 pub fn eject(m: &Machine) -> Result<()> {
     let pad = pad(m)?;
-    replug(m, &pad, || ask(&pad, "eject", json!({"device": DRIVE, "force": true})).map(|_| ()).map_err(|e| anyhow!("the emulator did not let the stick go: {e:#}")))
+    replug(m, &pad, || {
+        ask(&pad, "eject", json!({"device": DRIVE, "force": true}))
+            .map(|_| ())
+            .map_err(|e| anyhow!("the emulator did not let the stick go: {e:#}"))
+    })
 }
 
 #[cfg(test)]
@@ -381,7 +418,14 @@ mod tests {
         assert_eq!((c5.usb_composite_gap_ms(), c5.usb_composite_stock_camera()), (None, None));
         let args = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
         let k1 = Board::by_id("k1").unwrap();
-        let ok = args(&["-M", "k1,usb=on,usb-hub=none", "-device", "scribbler-composite,bus=usb-bus.0,port=1", "-device", "x2000-wifi,bus=other"]);
+        let ok = args(&[
+            "-M",
+            "k1,usb=on,usb-hub=none",
+            "-device",
+            "scribbler-composite,bus=usb-bus.0,port=1",
+            "-device",
+            "x2000-wifi,bus=other",
+        ]);
         assert!(check_bus(&k1, &ok).is_ok());
         let eddy = args(&["-M", "k1,usb=on,usb-hub=none", "-device", "scribbler-usb-chip-link,bus=usb-bus.0,id=eddy"]);
         assert!(check_bus(&k1, &eddy).unwrap_err().to_string().contains("(eddy) would need usb-bus.0"));

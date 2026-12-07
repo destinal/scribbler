@@ -91,8 +91,10 @@ pub const ALT: u32 = 2;
 pub const CTRL: u32 = 4;
 
 /// The 16 colours programs name by number (GNOME's set: readable on a dark ground).
-const BASE16: [u32; 16] = [0x171421, 0xc01c28, 0x26a269, 0xa2734c, 0x12488b, 0xa347ba, 0x2aa1b3, 0xd0cfcc,
-                           0x5e5c64, 0xf66151, 0x33d17a, 0xe9ad0c, 0x2a7bde, 0xc061cb, 0x33c7de, 0xffffff];
+const BASE16: [u32; 16] = [
+    0x171421, 0xc01c28, 0x26a269, 0xa2734c, 0x12488b, 0xa347ba, 0x2aa1b3, 0xd0cfcc, 0x5e5c64, 0xf66151, 0x33d17a, 0xe9ad0c, 0x2a7bde,
+    0xc061cb, 0x33c7de, 0xffffff,
+];
 
 /// A colour of the 256: the 16, a 6x6x6 cube, 24 greys.
 pub fn indexed(i: u8) -> u32 {
@@ -195,7 +197,11 @@ pub struct Engine {
 impl Engine {
     pub fn new(rows: u16, cols: u16) -> Engine {
         let (rows, cols) = clamp(rows, cols);
-        Engine { parser: vt100::Parser::new_with_callbacks(nz(rows), nz(cols), SCROLLBACK, Answers::default()), newlines: Newlines::default(), history: Vec::new() }
+        Engine {
+            parser: vt100::Parser::new_with_callbacks(nz(rows), nz(cols), SCROLLBACK, Answers::default()),
+            newlines: Newlines::default(),
+            history: Vec::new(),
+        }
     }
 
     /// Takes in what the port said; returns what the terminal answers to it (see `Answers`).
@@ -280,22 +286,44 @@ impl Engine {
         let s = self.parser.screen();
         let (rows, cols) = self.size();
         let (cursor_row, cursor_col) = s.cursor_position();
-        View { rows, cols, cursor_row, cursor_col, cursor_visible: (!s.hide_cursor() && s.scrollback() == 0) as u8, alternate: s.alternate_screen() as u8,
-               application_cursor: s.application_cursor() as u8, bracketed_paste: s.bracketed_paste() as u8,
-               scrollback: s.scrollback_len() as u32, offset: s.scrollback() as u32 }
+        View {
+            rows,
+            cols,
+            cursor_row,
+            cursor_col,
+            cursor_visible: (!s.hide_cursor() && s.scrollback() == 0) as u8,
+            alternate: s.alternate_screen() as u8,
+            application_cursor: s.application_cursor() as u8,
+            bracketed_paste: s.bracketed_paste() as u8,
+            scrollback: s.scrollback_len() as u32,
+            offset: s.scrollback() as u32,
+        }
     }
 
     fn cell(s: &vt100::Screen, row: u16, col: u16) -> Cell {
         let Some(c) = s.cell(row, col) else { return Cell { ch: ' ' as u32, fg: 0, bg: 0, attrs: FG_DEFAULT | BG_DEFAULT } };
         let mut attrs = 0;
-        for (on, bit) in [(c.bold(), BOLD), (c.dim(), DIM), (c.italic(), ITALIC), (c.underline(), UNDERLINE), (c.inverse(), INVERSE),
-                          (c.is_wide(), WIDE), (c.is_wide_continuation(), WIDE_REST)] {
+        for (on, bit) in [
+            (c.bold(), BOLD),
+            (c.dim(), DIM),
+            (c.italic(), ITALIC),
+            (c.underline(), UNDERLINE),
+            (c.inverse(), INVERSE),
+            (c.is_wide(), WIDE),
+            (c.is_wide_continuation(), WIDE_REST),
+        ] {
             if on {
                 attrs |= bit;
             }
         }
-        let fg = colour(c.fgcolor()).unwrap_or_else(|| { attrs |= FG_DEFAULT; 0 });
-        let bg = colour(c.bgcolor()).unwrap_or_else(|| { attrs |= BG_DEFAULT; 0 });
+        let fg = colour(c.fgcolor()).unwrap_or_else(|| {
+            attrs |= FG_DEFAULT;
+            0
+        });
+        let bg = colour(c.bgcolor()).unwrap_or_else(|| {
+            attrs |= BG_DEFAULT;
+            0
+        });
         // (marks that combine with the character are left out: one code point a cell)
         let ch = if c.is_wide_continuation() { 0 } else { c.contents().chars().next().unwrap_or(' ') as u32 };
         Cell { ch, fg, bg, attrs }
@@ -412,7 +440,11 @@ pub fn encode_key(key: u32, ch: u32, mods: u32, application_cursor: bool) -> Vec
         KEY_PAGE_DOWN => tilde(6),
         k if (KEY_F0 + 1..=KEY_F0 + 4).contains(&k) => {
             let l = [b'P', b'Q', b'R', b'S'][(k - KEY_F0 - 1) as usize] as char;
-            if held == 1 { esc(format!("\x1bO{l}")) } else { esc(format!("\x1b[1;{held}{l}")) }
+            if held == 1 {
+                esc(format!("\x1bO{l}"))
+            } else {
+                esc(format!("\x1b[1;{held}{l}"))
+            }
         }
         k if (KEY_F0 + 5..=KEY_F0 + 12).contains(&k) => tilde([15, 17, 18, 19, 20, 21, 23, 24][(k - KEY_F0 - 5) as usize]),
         0 => {
@@ -458,7 +490,10 @@ impl Hold {
                 let _ = std::fs::write(&note, who);
                 Ok(Hold { _lock: lock, note })
             }
-            Err(_) => Err(std::fs::read_to_string(&note).ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "another scribbler program".into())),
+            Err(_) => Err(std::fs::read_to_string(&note)
+                .ok()
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| "another scribbler program".into())),
         }
     }
 }
@@ -525,7 +560,12 @@ pub fn attach(m: &Machine, which: &str, who: &str) -> Attach {
     // A program that is not of this project on the socket (socat, a script): the emulator knows.
     // A second client would be left waiting without a word until the first one goes.
     if let Some(Ok(devices)) = ends.find("pad-qmp").map(|pad| crate::qmp::ask(&pad, "query-chardev", serde_json::Value::Null)) {
-        let free = devices.as_array().into_iter().flatten().find(|d| d["label"] == which).map(|d| d["filename"].as_str().unwrap_or("").starts_with("disconnected:"));
+        let free = devices
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|d| d["label"] == which)
+            .map(|d| d["filename"].as_str().unwrap_or("").starts_with("disconnected:"));
         if free == Some(false) {
             return Attach::Held("another program (not scribbler)".into());
         }
@@ -743,9 +783,19 @@ impl Session {
     }
 
     fn open_with(attach: impl Fn() -> Attach + Send + 'static, log: PathBuf, ended: Arc<AtomicBool>, on_request: bool) -> Session {
-        let inner = Arc::new(Inner { engine: Mutex::new(Engine::new(24, 80)), generation: AtomicU64::new(1), state: Mutex::new((STATE_OFF, String::new())),
-                                     closed: AtomicBool::new(false), out: Mutex::new(None), stream: Mutex::new(None), ended, was_connected: AtomicBool::new(false),
-                                     on_request, want: AtomicBool::new(!on_request), kick: AtomicBool::new(false) });
+        let inner = Arc::new(Inner {
+            engine: Mutex::new(Engine::new(24, 80)),
+            generation: AtomicU64::new(1),
+            state: Mutex::new((STATE_OFF, String::new())),
+            closed: AtomicBool::new(false),
+            out: Mutex::new(None),
+            stream: Mutex::new(None),
+            ended,
+            was_connected: AtomicBool::new(false),
+            on_request,
+            want: AtomicBool::new(!on_request),
+            kick: AtomicBool::new(false),
+        });
         let me = inner.clone();
         std::thread::spawn(move || {
             let mut shown = None;
@@ -790,7 +840,14 @@ impl Session {
                         if me.on_request {
                             me.want.store(false, Ordering::SeqCst);
                         }
-                        me.set_state(STATE_OFF, if me.on_request { "nothing to attach to: the printer is off, or was started before its ports were sockets" } else { "" });
+                        me.set_state(
+                            STATE_OFF,
+                            if me.on_request {
+                                "nothing to attach to: the printer is off, or was started before its ports were sockets"
+                            } else {
+                                ""
+                            },
+                        );
                         me.show_log(&log, &mut shown);
                         me.nap(400);
                     }
@@ -823,28 +880,33 @@ impl Session {
     pub fn on_adb(link: std::sync::Arc<crate::adb::Link>) -> Session {
         let ended = Arc::new(AtomicBool::new(false));
         let (over, had) = (ended.clone(), AtomicBool::new(false));
-        Session::open_with(move || {
-            let Some(c) = link.connection() else {
-                had.store(false, Ordering::SeqCst);
-                over.store(false, Ordering::SeqCst);
-                return Attach::Off;
-            };
-            // asked again after a shell, and the connection is still there: the shell ended by itself
-            if had.swap(false, Ordering::SeqCst) {
-                over.store(true, Ordering::SeqCst);
-            }
-            if over.load(Ordering::SeqCst) {
-                return Attach::Off;
-            }
-            // (in the shell protocol where the daemon has it: the window's size is told, the end is an exit status)
-            match c.shell() {
-                Ok(s) => {
-                    had.store(true, Ordering::SeqCst);
-                    Attach::Open(s, None)
+        Session::open_with(
+            move || {
+                let Some(c) = link.connection() else {
+                    had.store(false, Ordering::SeqCst);
+                    over.store(false, Ordering::SeqCst);
+                    return Attach::Off;
+                };
+                // asked again after a shell, and the connection is still there: the shell ended by itself
+                if had.swap(false, Ordering::SeqCst) {
+                    over.store(true, Ordering::SeqCst);
                 }
-                Err(_) => Attach::Off,
-            }
-        }, PathBuf::new(), ended, false)
+                if over.load(Ordering::SeqCst) {
+                    return Attach::Off;
+                }
+                // (in the shell protocol where the daemon has it: the window's size is told, the end is an exit status)
+                match c.shell() {
+                    Ok(s) => {
+                        had.store(true, Ordering::SeqCst);
+                        Attach::Open(s, None)
+                    }
+                    Err(_) => Attach::Off,
+                }
+            },
+            PathBuf::new(),
+            ended,
+            false,
+        )
     }
 
     /// Asks for the port (a session made `on_request`): once; `state` says how that went.
@@ -949,7 +1011,12 @@ mod tests {
         let (rows, cols) = e.size();
         let mut cells = vec![Cell::default(); rows as usize * cols as usize];
         assert!(e.cells(&mut cells));
-        cells[row * cols as usize..(row + 1) * cols as usize].iter().filter_map(|c| char::from_u32(c.ch).filter(|_| c.ch != 0)).collect::<String>().trim_end().to_string()
+        cells[row * cols as usize..(row + 1) * cols as usize]
+            .iter()
+            .filter_map(|c| char::from_u32(c.ch).filter(|_| c.ch != 0))
+            .collect::<String>()
+            .trim_end()
+            .to_string()
     }
 
     fn cell(e: &Engine, row: usize, col: usize) -> Cell {
@@ -962,14 +1029,19 @@ mod tests {
     #[test]
     fn escape_sequences_reach_the_cells() {
         let mut e = Engine::new(5, 20);
-        assert!(e.feed(b"plain \x1b[1;31mred\x1b[0m \x1b[4;7;38;5;46mgreen\x1b[0m\r\n\x1b[38;2;1;2;3;48;2;4;5;6mx\x1b[m\xe4\xb8\xad!").is_empty());
+        assert!(e
+            .feed(b"plain \x1b[1;31mred\x1b[0m \x1b[4;7;38;5;46mgreen\x1b[0m\r\n\x1b[38;2;1;2;3;48;2;4;5;6mx\x1b[m\xe4\xb8\xad!")
+            .is_empty());
         assert_eq!((row(&e, 0), row(&e, 1)), ("plain red green".to_string(), "x中!".to_string()));
         assert_eq!(cell(&e, 0, 0), Cell { ch: 'p' as u32, fg: 0, bg: 0, attrs: FG_DEFAULT | BG_DEFAULT });
         assert_eq!(cell(&e, 0, 6), Cell { ch: 'r' as u32, fg: 0xc01c28, bg: 0, attrs: BOLD | BG_DEFAULT });
         assert_eq!(cell(&e, 0, 10), Cell { ch: 'g' as u32, fg: 0x00ff00, bg: 0, attrs: UNDERLINE | INVERSE | BG_DEFAULT });
         assert_eq!(cell(&e, 1, 0), Cell { ch: 'x' as u32, fg: 0x010203, bg: 0x040506, attrs: 0 });
         // a character two cells wide, and its second half
-        assert_eq!((cell(&e, 1, 1).attrs & WIDE, cell(&e, 1, 2).attrs & WIDE_REST, cell(&e, 1, 2).ch, cell(&e, 1, 3).ch), (WIDE, WIDE_REST, 0, '!' as u32));
+        assert_eq!(
+            (cell(&e, 1, 1).attrs & WIDE, cell(&e, 1, 2).attrs & WIDE_REST, cell(&e, 1, 2).ch, cell(&e, 1, 3).ch),
+            (WIDE, WIDE_REST, 0, '!' as u32)
+        );
         let v = e.view();
         assert_eq!((v.rows, v.cols, v.cursor_row, v.cursor_col, v.cursor_visible, v.alternate), (5, 20, 1, 4, 1, 0));
         // the 256 colours: the cube's corners and the greys
@@ -995,7 +1067,10 @@ mod tests {
         // (a carriage return and its line feed may come in two pieces)
         e.feed(b"one\ntwo\r");
         e.feed(b"\nthree\n");
-        assert_eq!((row(&e, 0), row(&e, 1), row(&e, 2), e.view().cursor_col), ("one".to_string(), "two".to_string(), "three".to_string(), 0));
+        assert_eq!(
+            (row(&e, 0), row(&e, 1), row(&e, 2), e.view().cursor_col),
+            ("one".to_string(), "two".to_string(), "three".to_string(), 0)
+        );
         e.reset();
         assert!(e.bare_lf());
         assert_eq!(&*Newlines::new(false).pass(b"a\nb"), b"a\nb");
@@ -1059,18 +1134,34 @@ mod tests {
     #[test]
     fn keys_as_a_terminal_sends_them() {
         let k = |key, ch: char, mods| String::from_utf8_lossy(&encode_key(key, ch as u32, mods, false)).to_string();
-        assert_eq!((k(KEY_ENTER, ' ', 0), k(KEY_TAB, ' ', 0), k(KEY_TAB, ' ', SHIFT), k(KEY_BACKSPACE, ' ', 0), k(KEY_ESCAPE, ' ', 0)),
-                   ("\r".into(), "\t".into(), "\x1b[Z".into(), "\x7f".into(), "\x1b".into()));
-        assert_eq!((k(KEY_UP, ' ', 0), k(KEY_LEFT, ' ', CTRL), k(KEY_END, ' ', SHIFT), k(KEY_HOME, ' ', 0)), ("\x1b[A".into(), "\x1b[1;5D".into(), "\x1b[1;2F".into(), "\x1b[H".into()));
-        assert_eq!((k(KEY_DELETE, ' ', 0), k(KEY_PAGE_UP, ' ', 0), k(KEY_PAGE_DOWN, ' ', ALT), k(KEY_INSERT, ' ', 0)), ("\x1b[3~".into(), "\x1b[5~".into(), "\x1b[6;3~".into(), "\x1b[2~".into()));
-        assert_eq!((k(KEY_F0 + 1, ' ', 0), k(KEY_F0 + 4, ' ', SHIFT), k(KEY_F0 + 5, ' ', 0), k(KEY_F0 + 12, ' ', CTRL)), ("\x1bOP".into(), "\x1b[1;2S".into(), "\x1b[15~".into(), "\x1b[24;5~".into()));
-        assert_eq!((k(0, 'c', CTRL), k(0, 'C', CTRL), k(0, ']', CTRL), k(0, ' ', CTRL), k(0, 'x', ALT), k(0, 'd', CTRL | ALT), k(0, 'é', 0)),
-                   ("\x03".into(), "\x03".into(), "\x1d".into(), "\0".into(), "\x1bx".into(), "\x1b\x04".into(), "é".into()));
+        assert_eq!(
+            (k(KEY_ENTER, ' ', 0), k(KEY_TAB, ' ', 0), k(KEY_TAB, ' ', SHIFT), k(KEY_BACKSPACE, ' ', 0), k(KEY_ESCAPE, ' ', 0)),
+            ("\r".into(), "\t".into(), "\x1b[Z".into(), "\x7f".into(), "\x1b".into())
+        );
+        assert_eq!(
+            (k(KEY_UP, ' ', 0), k(KEY_LEFT, ' ', CTRL), k(KEY_END, ' ', SHIFT), k(KEY_HOME, ' ', 0)),
+            ("\x1b[A".into(), "\x1b[1;5D".into(), "\x1b[1;2F".into(), "\x1b[H".into())
+        );
+        assert_eq!(
+            (k(KEY_DELETE, ' ', 0), k(KEY_PAGE_UP, ' ', 0), k(KEY_PAGE_DOWN, ' ', ALT), k(KEY_INSERT, ' ', 0)),
+            ("\x1b[3~".into(), "\x1b[5~".into(), "\x1b[6;3~".into(), "\x1b[2~".into())
+        );
+        assert_eq!(
+            (k(KEY_F0 + 1, ' ', 0), k(KEY_F0 + 4, ' ', SHIFT), k(KEY_F0 + 5, ' ', 0), k(KEY_F0 + 12, ' ', CTRL)),
+            ("\x1bOP".into(), "\x1b[1;2S".into(), "\x1b[15~".into(), "\x1b[24;5~".into())
+        );
+        assert_eq!(
+            (k(0, 'c', CTRL), k(0, 'C', CTRL), k(0, ']', CTRL), k(0, ' ', CTRL), k(0, 'x', ALT), k(0, 'd', CTRL | ALT), k(0, 'é', 0)),
+            ("\x03".into(), "\x03".into(), "\x1d".into(), "\0".into(), "\x1bx".into(), "\x1b\x04".into(), "é".into())
+        );
         // a program that asked for the cursor keys' other form (vi, top) gets it
         let mut e = Engine::new(5, 20);
         assert_eq!(e.key(KEY_UP, 0, 0), b"\x1b[A");
         e.feed(b"\x1b[?1h");
-        assert_eq!((e.key(KEY_UP, 0, 0), e.key(KEY_HOME, 0, 0), e.key(KEY_UP, 0, SHIFT)), (b"\x1bOA".to_vec(), b"\x1bOH".to_vec(), b"\x1b[1;2A".to_vec()));
+        assert_eq!(
+            (e.key(KEY_UP, 0, 0), e.key(KEY_HOME, 0, 0), e.key(KEY_UP, 0, SHIFT)),
+            (b"\x1bOA".to_vec(), b"\x1bOH".to_vec(), b"\x1b[1;2A".to_vec())
+        );
         // pasted text: Enter for a line's end, and the marks where a program asked for them
         assert_eq!(e.paste("a\nb\r\nc"), b"a\rb\rc");
         e.feed(b"\x1b[?2004h");
@@ -1134,18 +1225,21 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (up, held) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let (up2, held2) = (up.clone(), held.clone());
-        let s = Session::open(move || {
-            if held2.load(Ordering::SeqCst) {
-                return Attach::Held("scribbler console (another terminal)".into());
-            }
-            if !up2.load(Ordering::SeqCst) {
-                return Attach::Off;
-            }
-            match TcpStream::connect(("127.0.0.1", port)) {
-                Ok(s) => Attach::Open(Box::new(s), None),
-                Err(_) => Attach::Off,
-            }
-        }, log.clone());
+        let s = Session::open(
+            move || {
+                if held2.load(Ordering::SeqCst) {
+                    return Attach::Held("scribbler console (another terminal)".into());
+                }
+                if !up2.load(Ordering::SeqCst) {
+                    return Attach::Off;
+                }
+                match TcpStream::connect(("127.0.0.1", port)) {
+                    Ok(s) => Attach::Open(Box::new(s), None),
+                    Err(_) => Attach::Off,
+                }
+            },
+            log.clone(),
+        );
         let line = |n: usize| s.with(|e| row(e, n));
         // off: the last log
         until("the log is shown", || line(1) == "Starting kernel");
@@ -1211,20 +1305,26 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (held, asked) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)));
         let (held2, asked2) = (held.clone(), asked.clone());
-        let s = Session::on_request(move || {
-            asked2.fetch_add(1, Ordering::SeqCst);
-            if held2.load(Ordering::SeqCst) {
-                return Attach::Held("scribbler console (another terminal)".into());
-            }
-            match TcpStream::connect(("127.0.0.1", port)) {
-                Ok(s) => Attach::Open(Box::new(s), None),
-                Err(_) => Attach::Off,
-            }
-        }, log.clone());
+        let s = Session::on_request(
+            move || {
+                asked2.fetch_add(1, Ordering::SeqCst);
+                if held2.load(Ordering::SeqCst) {
+                    return Attach::Held("scribbler console (another terminal)".into());
+                }
+                match TcpStream::connect(("127.0.0.1", port)) {
+                    Ok(s) => Attach::Open(Box::new(s), None),
+                    Err(_) => Attach::Off,
+                }
+            },
+            log.clone(),
+        );
         let line = |n: usize| s.with(|e| row(e, n));
         let accept = || {
             let mut got = None;
-            until("a client on the port", || { got = listener.accept().ok(); got.is_some() });
+            until("a client on the port", || {
+                got = listener.accept().ok();
+                got.is_some()
+            });
             let (c, _) = got.unwrap();
             c.set_nonblocking(false).unwrap();
             c
@@ -1276,10 +1376,13 @@ mod tests {
         let (port, _) = crate::adb::tests::fake_new_daemon(crate::adb::MAX_PAYLOAD);
         let c = crate::adb::Connection::connect(port).unwrap();
         let once = AtomicBool::new(false);
-        let s = Session::open(move || match c.shell() {
-            Ok(sh) if !once.swap(true, Ordering::SeqCst) => Attach::Open(sh, None),
-            _ => Attach::Off,
-        }, PathBuf::new());
+        let s = Session::open(
+            move || match c.shell() {
+                Ok(sh) if !once.swap(true, Ordering::SeqCst) => Attach::Open(sh, None),
+                _ => Attach::Off,
+            },
+            PathBuf::new(),
+        );
         let shown = |text: &str| s.with(|e| (0..e.size().0 as usize).any(|n| row(e, n).contains(text)));
         until("the size was told at the start", || shown("WINDOW 24x80"));
         s.resize(30, 100);

@@ -32,14 +32,14 @@ use std::path::Path;
 /// Materials by name: the ids of the printers' material database
 /// (/etc/sysConfig/defData/material_database.json, "base.id"; a tag carries "1" before it).
 const MATERIALS: [(&str, &str); 8] = [
-    ("pla", "01001"),       // Hyper PLA
-    ("pla-cf", "02001"),    // Hyper PLA-CF
-    ("abs", "03001"),       // Hyper ABS
+    ("pla", "01001"),    // Hyper PLA
+    ("pla-cf", "02001"), // Hyper PLA-CF
+    ("abs", "03001"),    // Hyper ABS
     ("cr-pla", "04001"),
-    ("silk", "05001"),      // CR-Silk
-    ("petg", "06002"),      // Hyper PETG
+    ("silk", "05001"), // CR-Silk
+    ("petg", "06002"), // Hyper PETG
     ("ender-pla", "08001"),
-    ("tpu", "10001"),       // HP-TPU
+    ("tpu", "10001"), // HP-TPU
 ];
 
 /// What the slots of a box hold unless the settings say otherwise: (material, colour).
@@ -58,7 +58,11 @@ pub fn kit(model: &Value) -> bool {
 
 /// Where in the board's emulator the boxes' cfs-control and cfs-status are.
 pub fn qom_path(model: &Value) -> &'static str {
-    if kit(model) { "/machine/cfsc" } else { "/chardevs/rs485" }
+    if kit(model) {
+        "/machine/cfsc"
+    } else {
+        "/chardevs/rs485"
+    }
 }
 
 /// How many boxes the printer's settings fit it with (0: none).
@@ -94,7 +98,12 @@ pub(crate) fn slot_words(spec: &str, number: usize) -> Result<String, String> {
         if record.len() != 40 || !record.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(format!("\"{spec}\": a tag is 40 letters and digits"));
         }
-        let left = left.trim_end_matches('%').parse::<u32>().ok().filter(|p| *p <= 100).ok_or(format!("\"{spec}\": how much is left is 0 to 100"))?;
+        let left = left
+            .trim_end_matches('%')
+            .parse::<u32>()
+            .ok()
+            .filter(|p| *p <= 100)
+            .ok_or(format!("\"{spec}\": how much is left is 0 to 100"))?;
         return Ok(format!("{record} {left}"));
     }
     if spec == "none" || spec == "empty" || spec == "unknown" {
@@ -105,15 +114,21 @@ pub(crate) fn slot_words(spec: &str, number: usize) -> Result<String, String> {
     let material = match MATERIALS.iter().find(|(n, _)| *n == name) {
         Some((_, id)) => id.to_string(),
         None if name.len() == 5 && name.chars().all(|c| c.is_ascii_digit()) => name,
-        None => return Err(format!("\"{spec}\": the material is one of {}, or five digits of the printer's material database",
-                                   MATERIALS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "))),
+        None => {
+            return Err(format!(
+                "\"{spec}\": the material is one of {}, or five digits of the printer's material database",
+                MATERIALS.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", ")
+            ))
+        }
     };
     let colour = parts.next().unwrap_or("FFFFFF").trim_start_matches('#');
     if colour.len() != 6 || !colour.chars().all(|c| c.is_ascii_hexdigit()) {
         return Err(format!("\"{spec}\": the colour is six hex digits, RRGGBB"));
     }
     let left = match parts.next() {
-        Some(p) => p.trim_end_matches('%').parse::<u32>().ok().filter(|p| *p <= 100).ok_or(format!("\"{spec}\": how much is left is 0 to 100"))?,
+        Some(p) => {
+            p.trim_end_matches('%').parse::<u32>().ok().filter(|p| *p <= 100).ok_or(format!("\"{spec}\": how much is left is 0 to 100"))?
+        }
         None => 100,
     };
     Ok(format!("{} {left}", tag(&material, colour, number)))
@@ -141,9 +156,14 @@ pub fn check_setting(model: &Value, key: &str, value: &Value) -> Result<(), Stri
     }
     match key {
         "cfs" => {
-            let ok = matches!(value, Value::Bool(_)) || value.as_u64().is_some_and(|n| n <= 4)
+            let ok = matches!(value, Value::Bool(_))
+                || value.as_u64().is_some_and(|n| n <= 4)
                 || matches!(value.as_str(), Some("on" | "off" | "true" | "false" | "yes" | "no" | "0" | "1" | "2" | "3" | "4"));
-            if ok { Ok(()) } else { Err("cfs: on, off, or how many boxes (1 to 4)".into()) }
+            if ok {
+                Ok(())
+            } else {
+                Err("cfs: on, off, or how many boxes (1 to 4)".into())
+            }
         }
         _ => slots(&json!({"cfs_slots": value})).map(|_| ()),
     }
@@ -172,8 +192,10 @@ pub fn description(model: &Value, settings: &Value) -> Option<String> {
         let uid: Vec<u8> = [b"CFS".as_slice(), &[b'A' + b as u8, 0, 0, 0, 0, 0, 0, 0, 0x0a + b as u8]].concat();
         out += &format!("box {} {version} NOCRYVMCFS{:09}\n", uid.iter().map(|x| format!("{x:02x}")).collect::<String>(), b + 1);
         for s in 0..4 {
-            let what = given.iter().rev().find(|(gb, gs, _)| (*gb, *gs) == (b, s)).map(|(_, _, w)| w.clone())
-                .unwrap_or_else(|| { let (m, c) = DEFAULT_SLOTS[(s + b) % 4]; format!("{} 100", tag(m, c, 1 + 4 * b + s)) });
+            let what = given.iter().rev().find(|(gb, gs, _)| (*gb, *gs) == (b, s)).map(|(_, _, w)| w.clone()).unwrap_or_else(|| {
+                let (m, c) = DEFAULT_SLOTS[(s + b) % 4];
+                format!("{} 100", tag(m, c, 1 + 4 * b + s))
+            });
             out += &format!("slot {} {} {what}\n", b + 1, (b'A' + s as u8) as char);
         }
     }
@@ -228,14 +250,17 @@ mod tests {
         assert_eq!(count(&none, &json!({"cfs": "on"})), 0);
         assert!(description(&hi, &json!({})).is_none());
         assert_eq!(machine_options(&hi, &json!({}), Path::new("/m"), Path::new("/m/run")), "");
-        assert_eq!(machine_options(&hi, &json!({"cfs": 1}), Path::new("/m"), Path::new("/m/run")), ",cfs=/m/cfs.txt,cfs-link=/m/run/world.cfs,cfs-store=/m/cfs-state.txt");
+        assert_eq!(
+            machine_options(&hi, &json!({"cfs": 1}), Path::new("/m"), Path::new("/m/run")),
+            ",cfs=/m/cfs.txt,cfs-link=/m/run/world.cfs,cfs-store=/m/cfs-state.txt"
+        );
 
         let d = description(&hi, &json!({"cfs": 2, "cfs_slots": "1b=petg/00ff00/40,1C=unknown 2D=none"})).unwrap();
         let lines: Vec<&str> = d.lines().filter(|l| !l.starts_with('#')).collect();
         assert_eq!(lines.len(), 10);
         assert_eq!(lines[0], "box 43465341000000000000000a cfs0_050_G30-cfs0_000_152 NOCRYVMCFS000000001");
         assert_eq!(lines[1], "slot 1 A AB1240276A21010010E539350330000001000000 100");
-        assert_eq!(lines[2], "slot 1 B AB1240276A21060020" .to_string() + "00FF000330000002000000 40");
+        assert_eq!(lines[2], "slot 1 B AB1240276A21060020".to_string() + "00FF000330000002000000 40");
         assert_eq!(lines[3], "slot 1 C unknown");
         assert_eq!(lines[5].split(' ').nth(1), Some("43465342000000000000000b"));
         assert_eq!(lines[9], "slot 2 D none");
@@ -246,14 +271,20 @@ mod tests {
         assert!(check_setting(&hi, "cfs_slots", &json!("5A=pla")).is_err());
         assert!(check_setting(&hi, "cfs_slots", &json!("1A=pla/zzzzzz")).is_err());
         assert!(check_setting(&hi, "cfs_slots", &json!("1A=00003/112233/7")).is_ok());
-        assert_eq!(slot_words("tag:AB1240276A21010010E539350330000001000042/50", 1).unwrap(), "AB1240276A21010010E539350330000001000042 50");
+        assert_eq!(
+            slot_words("tag:AB1240276A21010010E539350330000001000042/50", 1).unwrap(),
+            "AB1240276A21010010E539350330000001000042 50"
+        );
         assert!(slot_words("tag:short", 1).is_err());
         assert!(check_setting(&none, "cfs", &json!("on")).is_err());
     }
 
     #[test]
     fn words_for_the_boxes() {
-        assert_eq!(control_words("filament0=out CFS1A=out  fan0=blocked cfs2=off"), ("cfs1a=out cfs2=off".into(), "filament0=out fan0=blocked".into()));
+        assert_eq!(
+            control_words("filament0=out CFS1A=out  fan0=blocked cfs2=off"),
+            ("cfs1a=out cfs2=off".into(), "filament0=out fan0=blocked".into())
+        );
         assert_eq!(control_words("bed_bow=0.2"), ("".into(), "bed_bow=0.2".into()));
     }
 }

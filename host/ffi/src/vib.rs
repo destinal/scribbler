@@ -21,7 +21,9 @@ pub unsafe extern "C" fn nvm_vib_json(id: *const c_char, args_json: *const c_cha
             let p = Path::new(&words[1]);
             let s = vib::summary(p)?;
             std::fs::write(p.with_extension("json"), serde_json::to_vec_pretty(&s)?)?;
-            return Ok(json!({"path": p, "summary": p.with_extension("json"), "run": s["run"], "sensors": s["sensors"], "moves": s["moves"]}));
+            return Ok(
+                json!({"path": p, "summary": p.with_extension("json"), "run": s["run"], "sensors": s["sensors"], "moves": s["moves"]}),
+            );
         }
         vib::cli(&Machine::open(&id)?, &words)
     })

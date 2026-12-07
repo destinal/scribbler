@@ -82,13 +82,17 @@ fn table(v: &Value, nx: usize, ny: usize, what: &str, positive: bool) -> Result<
         if a.len() != ny {
             bail!("{what}: {ny} rows (one for each place in y), not {}", a.len());
         }
-        let rows = a.iter().enumerate().map(|(r, row)| {
-            let row = row.as_array().ok_or_else(|| anyhow!("{what}[{r}]: a row of {nx} multipliers (one for each place in x)"))?;
-            if row.len() != nx {
-                bail!("{what}[{r}]: {nx} multipliers (one for each place in x), not {}", row.len());
-            }
-            Ok(Value::Array(row.iter().enumerate().map(|(c, x)| check(x, &format!("{what}[{r}][{c}]"))).collect::<Result<_>>()?))
-        }).collect::<Result<_>>()?;
+        let rows = a
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                let row = row.as_array().ok_or_else(|| anyhow!("{what}[{r}]: a row of {nx} multipliers (one for each place in x)"))?;
+                if row.len() != nx {
+                    bail!("{what}[{r}]: {nx} multipliers (one for each place in x), not {}", row.len());
+                }
+                Ok(Value::Array(row.iter().enumerate().map(|(c, x)| check(x, &format!("{what}[{r}][{c}]"))).collect::<Result<_>>()?))
+            })
+            .collect::<Result<_>>()?;
         return Ok(Value::Array(rows));
     }
     let n = nx.max(ny);
@@ -207,9 +211,11 @@ pub fn check_setting(v: &Value) -> Result<Value> {
                 s.to_string()
             } else {
                 let path = s.strip_prefix('@').unwrap_or(s);
-                std::fs::read_to_string(path).map_err(|e| anyhow!("resonance: {path}: {e} (give \"model\", a profile as JSON, or a file with one)"))?
+                std::fs::read_to_string(path)
+                    .map_err(|e| anyhow!("resonance: {path}: {e} (give \"model\", a profile as JSON, or a file with one)"))?
             };
-            let v = crate::hw::netlist::jsonc::parse(&text).map_err(|e| anyhow!("resonance: not JSON (line {}: {})", e.line, e.what))?.value;
+            let v =
+                crate::hw::netlist::jsonc::parse(&text).map_err(|e| anyhow!("resonance: not JSON (line {}: {})", e.line, e.what))?.value;
             // (a file may hold a whole fit's output: the profile under "resonance")
             let v = if v.get("resonance").is_some() && v.get("modes").is_none() { v["resonance"].clone() } else { v };
             check_setting(&v).and_then(|p| if p.is_string() { bail!("resonance: the file holds no profile") } else { Ok(p) })
@@ -265,7 +271,13 @@ pub fn say(v: &Value) -> String {
     let modes = |p: &Value| p["modes"].as_array().map(Vec::len).unwrap_or(0);
     match v {
         Value::Object(_) => format!("own profile, {} mode{}", modes(v), if modes(v) == 1 { "" } else { "s" }),
-        Value::Array(a) => format!("own profiles ({})", a.iter().map(|p| if p.is_null() { "the model's".to_string() } else { format!("{} modes", modes(p)) }).collect::<Vec<_>>().join(", ")),
+        Value::Array(a) => format!(
+            "own profiles ({})",
+            a.iter()
+                .map(|p| if p.is_null() { "the model's".to_string() } else { format!("{} modes", modes(p)) })
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
         _ => "the model's".into(),
     }
 }
@@ -305,11 +317,17 @@ pub fn describe(d: &mut Value, settings: &Value, guesses: &mut Vec<String>) {
             if n > 0 {
                 // (what this run was started with: the window says when the setting differs from it)
                 d["resonance_setting"] = p.clone();
-                guesses.push(format!("accelerometer{}: how the carriage rings is the printer's own setting (resonance: {})", if n == 1 { "" } else { "s" }, say(&p)));
+                guesses.push(format!(
+                    "accelerometer{}: how the carriage rings is the printer's own setting (resonance: {})",
+                    if n == 1 { "" } else { "s" },
+                    say(&p)
+                ));
             }
         }
     }
-    if crate::tweaks::check_setting("accel_ideal", &settings["accel_ideal"]).ok().as_ref().and_then(Value::as_str) == Some("on") && !accels(d).is_empty() {
+    if crate::tweaks::check_setting("accel_ideal", &settings["accel_ideal"]).ok().as_ref().and_then(Value::as_str) == Some("on")
+        && !accels(d).is_empty()
+    {
         d["accel_ideal"] = json!(true);
         guesses.push("accelerometers without their noise and offsets (accel_ideal: less faithful than the printer)".into());
     }
@@ -347,7 +365,10 @@ mod tests {
     #[test]
     fn profiles() {
         let p = check_profile(&two()).unwrap();
-        assert_eq!(p["modes"][0], json!({"hz": 48.0, "damping": 0.06, "drive": [1.0, 0.0, 0.0], "sense": [1.0, 0.0, 0.0], "base": "steps"}));
+        assert_eq!(
+            p["modes"][0],
+            json!({"hz": 48.0, "damping": 0.06, "drive": [1.0, 0.0, 0.0], "sense": [1.0, 0.0, 0.0], "base": "steps"})
+        );
         assert_eq!(p["modes"][1]["drive"], json!([1.0, 0.0, 0.0]));
         assert_eq!(p["modes"][1]["grid"]["hz"], json!([[1.0, 0.95], [1.05, 1.0]]));
         assert_eq!(p["sources"], json!(["test"]));
@@ -362,7 +383,10 @@ mod tests {
             (json!({"modes": [{"hz": 50, "drive": [1], "sense": [1, 0, 0]}]}), "drive: [x, y, z]"),
             (json!({"modes": [{"hz": 50, "drive": [1, 0, 0], "sense": [1, 0, 0], "base": "frame"}]}), "base"),
             (json!({"modes": [{"hz": 50, "drive": [1, 0, 0], "sense": [1, 0, 0], "grid": {"x": [10, 5], "hz": [1, 1]}}]}), "must go up"),
-            (json!({"modes": [{"hz": 50, "drive": [1, 0, 0], "sense": [1, 0, 0], "grid": {"x": [0, 5], "y": [0, 5], "hz": [[1, 1]]}}]}), "2 rows"),
+            (
+                json!({"modes": [{"hz": 50, "drive": [1, 0, 0], "sense": [1, 0, 0], "grid": {"x": [0, 5], "y": [0, 5], "hz": [[1, 1]]}}]}),
+                "2 rows",
+            ),
             (json!({"modes": [{"hz": 50, "drive": [1, 0, 0], "sense": [1, 0, 0], "grid": {"x": [0, 5], "hz": [1, -1]}}]}), "above 0"),
             (json!({"modes": [{"hz": 50, "drive": [1, 0, 0], "sense": [1, 0, 0], "q": 3}]}), "no key \"q\""),
             (json!({"mode": []}), "no key \"mode\""),
@@ -413,7 +437,9 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("parts").join("printers");
         let mut files = Vec::new();
         for maker in std::fs::read_dir(&root).unwrap().flatten() {
-            files.extend(std::fs::read_dir(maker.path()).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "json")));
+            files.extend(
+                std::fs::read_dir(maker.path()).unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "json")),
+            );
         }
         assert!(files.len() > 5);
         for path in files.iter().map(|p| p.display().to_string()) {
@@ -421,7 +447,10 @@ mod tests {
             for (id, p) in v["parts"].as_object().into_iter().flatten() {
                 let Some(r) = p["set"].get("resonance") else { continue };
                 let p2 = check_profile(r).unwrap_or_else(|e| panic!("{path}: parts.{id}.set.resonance: {e}"));
-                assert!(p2["sources"].as_array().is_some_and(|s| !s.is_empty()), "{path}: parts.{id}: a shipped profile names its measurements (sources)");
+                assert!(
+                    p2["sources"].as_array().is_some_and(|s| !s.is_empty()),
+                    "{path}: parts.{id}: a shipped profile names its measurements (sources)"
+                );
                 assert_eq!(p["marks"]["resonance"], "measured", "{path}: parts.{id}: a shipped profile is marked \"measured\"");
             }
         }

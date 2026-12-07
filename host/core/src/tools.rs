@@ -130,7 +130,10 @@ impl Seen {
     /// Klipper in a state it does not leave by itself, with its reason.
     fn klippy_failed(&self) -> Option<String> {
         match self.klippy.as_deref() {
-            Some(k @ ("shutdown" | "error")) => Some(format!("Klipper {k}: {}", if self.klippy_message.trim().is_empty() { "(no reason given)" } else { self.klippy_message.trim() })),
+            Some(k @ ("shutdown" | "error")) => Some(format!(
+                "Klipper {k}: {}",
+                if self.klippy_message.trim().is_empty() { "(no reason given)" } else { self.klippy_message.trim() }
+            )),
             _ => None,
         }
     }
@@ -200,7 +203,11 @@ fn sockets_in_cmdlines(out: &[u8]) -> Vec<String> {
             continue;
         }
         for (i, a) in args.iter().enumerate() {
-            let p = if a == "-a" || a == "--api-server" { args.get(i + 1).cloned() } else { a.strip_prefix("--api-server=").map(str::to_string) };
+            let p = if a == "-a" || a == "--api-server" {
+                args.get(i + 1).cloned()
+            } else {
+                a.strip_prefix("--api-server=").map(str::to_string)
+            };
             if let Some(p) = p.filter(|p| p.starts_with('/') && !found.contains(p)) {
                 found.push(p);
             }
@@ -236,8 +243,12 @@ fn api_requests() -> (Vec<u8>, Vec<u8>) {
         b.push(3);
         b
     };
-    (end(json!({"id": 1, "method": "objects/subscribe", "params": {"objects": {"webhooks": null, "print_stats": null, "idle_timeout": null}, "response_template": {"st": 1}}})),
-     end(json!({"id": 2, "method": "gcode/subscribe_output", "params": {"response_template": {"gc": 1}}})))
+    (
+        end(
+            json!({"id": 1, "method": "objects/subscribe", "params": {"objects": {"webhooks": null, "print_stats": null, "idle_timeout": null}, "response_template": {"st": 1}}}),
+        ),
+        end(json!({"id": 2, "method": "gcode/subscribe_output", "params": {"response_template": {"gc": 1}}})),
+    )
 }
 
 /// Where printers keep Klipper's log: klippy.log in a printer_data's logs, OpenCreator's printer.log,
@@ -277,7 +288,8 @@ struct Link {
 }
 
 fn links() -> &'static std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Link>>> {
-    static LINKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Link>>>> = std::sync::OnceLock::new();
+    static LINKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Link>>>> =
+        std::sync::OnceLock::new();
     LINKS.get_or_init(Default::default)
 }
 
@@ -449,7 +461,13 @@ fn follow_log(link: &Link, c: &crate::adb::Connection, said: &mut bool) -> Optio
             if line == "no-klippy-log" {
                 if !*said {
                     *said = true;
-                    st.say("note", &format!("// (Klipper's socket does not open and its log is not there: {}; looked for again quietly)", KLIPPY_LOGS.join(", ")));
+                    st.say(
+                        "note",
+                        &format!(
+                            "// (Klipper's socket does not open and its log is not there: {}; looked for again quietly)",
+                            KLIPPY_LOGS.join(", ")
+                        ),
+                    );
                 }
                 continue;
             }
@@ -507,7 +525,12 @@ fn link(m: &Machine) -> Option<std::sync::Arc<Link>> {
         *l.asked.lock().unwrap() = Instant::now();
         return Some(l.clone());
     }
-    let l = std::sync::Arc::new(Link { made: Instant::now(), state: Default::default(), asked: std::sync::Mutex::new(Instant::now()), gone: Default::default() });
+    let l = std::sync::Arc::new(Link {
+        made: Instant::now(),
+        state: Default::default(),
+        asked: std::sync::Mutex::new(Instant::now()),
+        gone: Default::default(),
+    });
     {
         let mut st = l.state.lock().unwrap();
         st.way = "adb";
@@ -583,21 +606,26 @@ pub fn klipper_messages(m: &Machine, since: f64) -> Result<Value> {
 }
 
 fn from_creality(m: &Machine, s: &mut Seen) -> bool {
-    let Some(port) = m.meta["net_port"].as_u64().filter(|_| m.meta["settings"]["network"].as_str().unwrap_or("none") != "none") else { return false };
+    let Some(port) = m.meta["net_port"].as_u64().filter(|_| m.meta["settings"]["network"].as_str().unwrap_or("none") != "none") else {
+        return false;
+    };
     let Ok(p) = crate::lan::Printer::connect(port as u16 + 1, port as u16) else { return false };
     let j = p.summary();
     s.via = "creality".into();
     // Creality's service answers before Klipper is ready behind it; temperatures come from Klipper once it is
     let temp = |k: &str| p.status.state.get(k).and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|t| t.parse().ok()))).unwrap_or(0.0);
     s.klippy = Some(if temp("nozzleTemp") > 0.0 || temp("bedTemp0") > 0.0 { "ready" } else { "startup" }.into());
-    s.print = Some(match j["state"].as_str().unwrap_or("") {
-        "printing" | "starting" | "pausing" | "resuming" | "stopping" => "printing",
-        "paused" => "paused",
-        "finished" => "complete",
-        "stopped" => "cancelled",
-        "failed" => "error",
-        _ => "standby",
-    }.into());
+    s.print = Some(
+        match j["state"].as_str().unwrap_or("") {
+            "printing" | "starting" | "pausing" | "resuming" | "stopping" => "printing",
+            "paused" => "paused",
+            "finished" => "complete",
+            "stopped" => "cancelled",
+            "failed" => "error",
+            _ => "standby",
+        }
+        .into(),
+    );
     s.file = j["file"].as_str().unwrap_or("").to_string();
     s.print_duration = j["seconds"].as_f64().unwrap_or(0.0);
     if j["error"].as_i64().unwrap_or(0) != 0 {
@@ -683,7 +711,11 @@ pub fn judge(want: Want, s: &Seen) -> Verdict {
         Want::PrintDone => s.print_in(&ENDED),
         Want::Off | Want::Running => unreachable!(),
     };
-    if there { Verdict::There } else { Verdict::NotYet }
+    if there {
+        Verdict::There
+    } else {
+        Verdict::NotYet
+    }
 }
 
 /// How a wait goes: its limit; how long an error state must last to count (Klipper restarts
@@ -703,21 +735,45 @@ impl Default for Waiting {
 /// Waits until `judge` says there, looking about once a second (four times a second for
 /// running/off, which needs no network). `on_change` hears each new state.
 pub fn wait(id: &str, want: Want, w: Waiting, on_change: &mut dyn FnMut(&Seen)) -> Result<Outcome> {
-    wait_for(id, w, on_change, &mut |s| judge(want, s), if matches!(want, Want::Running | Want::Off) { Duration::from_millis(250) } else { Duration::from_secs(1) })
+    wait_for(
+        id,
+        w,
+        on_change,
+        &mut |s| judge(want, s),
+        if matches!(want, Want::Running | Want::Off) { Duration::from_millis(250) } else { Duration::from_secs(1) },
+    )
 }
 
 /// The same with a judgement of one's own.
-pub fn wait_for(id: &str, w: Waiting, on_change: &mut dyn FnMut(&Seen), judge: &mut dyn FnMut(&Seen) -> Verdict, every: Duration) -> Result<Outcome> {
+pub fn wait_for(
+    id: &str,
+    w: Waiting,
+    on_change: &mut dyn FnMut(&Seen),
+    judge: &mut dyn FnMut(&Seen) -> Verdict,
+    every: Duration,
+) -> Result<Outcome> {
     let quick = every < Duration::from_secs(1);
-    wait_with(&mut || {
-        // read anew each time: a printer just started gets its ports at its start
-        let m = Machine::open(id)?;
-        Ok(if quick { Seen { running: m.running(), ..Seen::default() } } else { look(&m) })
-    }, w, on_change, judge, every)
+    wait_with(
+        &mut || {
+            // read anew each time: a printer just started gets its ports at its start
+            let m = Machine::open(id)?;
+            Ok(if quick { Seen { running: m.running(), ..Seen::default() } } else { look(&m) })
+        },
+        w,
+        on_change,
+        judge,
+        every,
+    )
 }
 
 /// The loop of a wait, given how to look.
-pub fn wait_with(look: &mut dyn FnMut() -> Result<Seen>, w: Waiting, on_change: &mut dyn FnMut(&Seen), judge: &mut dyn FnMut(&Seen) -> Verdict, every: Duration) -> Result<Outcome> {
+pub fn wait_with(
+    look: &mut dyn FnMut() -> Result<Seen>,
+    w: Waiting,
+    on_change: &mut dyn FnMut(&Seen),
+    judge: &mut dyn FnMut(&Seen) -> Verdict,
+    every: Duration,
+) -> Result<Outcome> {
     let until = Instant::now() + w.timeout;
     let mut last: Option<Seen> = None;
     let mut failing: Option<Instant> = None;
@@ -753,7 +809,13 @@ pub fn wait_with(look: &mut dyn FnMut() -> Result<Seen>, w: Waiting, on_change: 
 /// Klipper's messages as they come, from `since` (Moonraker's time; 0: all it keeps), each
 /// handed to `out` once, until the printer is switched off or `stop` says so.
 /// `fetch`: `Machine::gcode_messages`.
-pub fn follow_messages(id: &str, since: f64, fetch: &dyn Fn(&Machine, f64) -> Result<Value>, out: &mut dyn FnMut(&Value), stop: &dyn Fn() -> bool) -> Result<()> {
+pub fn follow_messages(
+    id: &str,
+    since: f64,
+    fetch: &dyn Fn(&Machine, f64) -> Result<Value>,
+    out: &mut dyn FnMut(&Value),
+    stop: &dyn Fn() -> bool,
+) -> Result<()> {
     let mut last = since;
     let mut missing = 0;
     let mut via: Option<String> = None;
@@ -771,7 +833,9 @@ pub fn follow_messages(id: &str, since: f64, fetch: &dyn Fn(&Machine, f64) -> Re
                 if via.as_ref().is_some_and(|w| *w != now) {
                     last = 0.0;
                     v = fetch(&m, last)?;
-                    out(&json!({"type": "note", "message": format!("// (Klipper's messages now come {})", if now == "moonraker" { "from Moonraker" } else { "through our adb" })}));
+                    out(
+                        &json!({"type": "note", "message": format!("// (Klipper's messages now come {})", if now == "moonraker" { "from Moonraker" } else { "through our adb" })}),
+                    );
                 }
                 via = Some(now);
                 for msg in v["messages"].as_array().into_iter().flatten() {
@@ -796,7 +860,13 @@ pub fn follow_messages(id: &str, since: f64, fetch: &dyn Fn(&Machine, f64) -> Re
 
 /// The printer's own log files, where its printer_data keeps them (OpenCreator: its own folder,
 /// Klipper's log there named printer.log: `KLIPPY_LOGS`).
-const LOG_DIRS: [&str; 5] = ["/usr/data/printer_data/logs", "/mnt/UDISK/printer_data/logs", "/cxsw/printer_data/logs", "/home/*/printer_data/logs", "/usr/data/opencreator/klipper/logs"];
+const LOG_DIRS: [&str; 5] = [
+    "/usr/data/printer_data/logs",
+    "/mnt/UDISK/printer_data/logs",
+    "/cxsw/printer_data/logs",
+    "/home/*/printer_data/logs",
+    "/usr/data/opencreator/klipper/logs",
+];
 
 /// A file of Moonraker's file manager ("logs/klippy.log"), whole.
 fn moonraker_file(m: &Machine, path: &str) -> Result<Vec<u8>> {
@@ -825,11 +895,12 @@ pub(crate) fn printer_log(m: &Machine, name: &str, running: bool) -> Result<(Vec
             }
             let files = files.join(" ");
             let mut data = Vec::new();
-            let status = c.exec(&format!("for f in {files}; do if [ -f \"$f\" ]; then cat \"$f\"; exit 0; fi; done; exit 3"), &mut |err, b| {
-                if !err {
-                    data.extend_from_slice(b);
-                }
-            });
+            let status =
+                c.exec(&format!("for f in {files}; do if [ -f \"$f\" ]; then cat \"$f\"; exit 0; fi; done; exit 3"), &mut |err, b| {
+                    if !err {
+                        data.extend_from_slice(b);
+                    }
+                });
             c.close();
             let status = status?;
             if status.unwrap_or(0) == 0 && !data.is_empty() {
@@ -872,9 +943,13 @@ pub fn collect_logs(m: &Machine, dir: &Path, messages: Option<&dyn Fn(&Machine, 
         put(log, printer_log(m, log, running).map(|(d, f)| (d, f.to_string())));
     }
     let run = m.run_dir();
-    let mut names: Vec<String> = std::fs::read_dir(&run).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let mut names: Vec<String> =
+        std::fs::read_dir(&run).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
     names.sort();
-    for n in names.iter().filter(|n| n.ends_with(".err") || ["console.log", "motion.log", crate::nano::UNIT_CONSOLE, "shell.log"].contains(&n.as_str())) {
+    for n in names
+        .iter()
+        .filter(|n| n.ends_with(".err") || ["console.log", "motion.log", crate::nano::UNIT_CONSOLE, "shell.log"].contains(&n.as_str()))
+    {
         put(n, std::fs::read(run.join(n)).map(|d| (d, "run".to_string())).map_err(Into::into));
     }
     for n in ["launch.log", "machine.json", "printer.json"] {
@@ -936,7 +1011,11 @@ pub fn with_start(gcode: &str, start: &str) -> String {
             out += line;
         }
     }
-    if done { out } else { format!("{}\n{gcode}", start.trim()) }
+    if done {
+        out
+    } else {
+        format!("{}\n{gcode}", start.trim())
+    }
 }
 
 /// The speed-ups of the printer's settings that were on, in words.
@@ -1025,7 +1104,11 @@ impl StartWatch {
             self.quiet_since = now;
             return StartStep::Wait;
         }
-        if now - self.quiet_since >= quiet { StartStep::Again } else { StartStep::Wait }
+        if now - self.quiet_since >= quiet {
+            StartStep::Again
+        } else {
+            StartStep::Wait
+        }
     }
 
     /// After a start sent anew: the quiet time counts from here.
@@ -1064,56 +1147,76 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
         bail!("the printer is off (scribbler start {id})");
     }
     let text = std::fs::read(&t.file).with_context(|| format!("reading {}", t.file.display()))?;
-    let name: String = t.file.file_name().unwrap_or_default().to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let name: String = t
+        .file
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' })
+        .collect();
     let mut result = json!({"printer": id, "file": name, "speedups": speedups(&m)});
     let mut errors: Vec<String> = Vec::new();
-    let finish = |result: &mut Value, state: &str, seen: Option<&Seen>, errors: &mut Vec<String>, say: &mut dyn FnMut(&str)| -> Result<()> {
-        let m = Machine::open(id)?;
-        // a crashed chip: that state, its reason first among the errors, its record in the result
-        let crash = seen.and_then(|s| s.crash.clone()).or_else(|| crate::crash::current(&m).into_iter().next());
-        let state = if crash.is_some() && state != "complete" { "chip-crashed" } else { state };
-        if let Some(c) = &crash {
-            let why = crate::crash::reason(c);
-            errors.retain(|e| *e != why);
-            errors.insert(0, why);
-            result["chip_crash"] = c.clone();
-        }
-        if let Some(s) = seen {
-            if let Some(why) = s.klippy_failed() {
-                errors.push(why);
+    let finish =
+        |result: &mut Value, state: &str, seen: Option<&Seen>, errors: &mut Vec<String>, say: &mut dyn FnMut(&str)| -> Result<()> {
+            let m = Machine::open(id)?;
+            // a crashed chip: that state, its reason first among the errors, its record in the result
+            let crash = seen.and_then(|s| s.crash.clone()).or_else(|| crate::crash::current(&m).into_iter().next());
+            let state = if crash.is_some() && state != "complete" { "chip-crashed" } else { state };
+            if let Some(c) = &crash {
+                let why = crate::crash::reason(c);
+                errors.retain(|e| *e != why);
+                errors.insert(0, why);
+                result["chip_crash"] = c.clone();
             }
-            if s.print.as_deref() == Some("error") && !s.print_message.is_empty() {
-                errors.push(format!("print: {}", s.print_message));
+            if let Some(s) = seen {
+                if let Some(why) = s.klippy_failed() {
+                    errors.push(why);
+                }
+                if s.print.as_deref() == Some("error") && !s.print_message.is_empty() {
+                    errors.push(format!("print: {}", s.print_message));
+                }
+                result["print_seconds"] = json!(s.print_duration);
+                result["print_total_seconds"] = json!(s.total_duration);
+                result["seen"] = s.to_json();
             }
-            result["print_seconds"] = json!(s.print_duration);
-            result["print_total_seconds"] = json!(s.total_duration);
-            result["seen"] = s.to_json();
-        }
-        errors.dedup();
-        result["state"] = json!(state);
-        result["ok"] = json!(state == "complete");
-        result["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
-        result["errors"] = json!(errors);
-        if let Some(dir) = &t.logs {
-            say(&format!("collecting the logs into {}", dir.display()));
-            result["logs"] = json!(dir.display().to_string());
-            result["collected"] = collect_logs(&m, dir, messages)?;
-            let mut r = result.clone();
-            r.as_object_mut().map(|o| o.remove("collected"));
-            std::fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&r)?)?;
-        }
-        Ok(())
-    };
+            errors.dedup();
+            result["state"] = json!(state);
+            result["ok"] = json!(state == "complete");
+            result["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
+            result["errors"] = json!(errors);
+            if let Some(dir) = &t.logs {
+                say(&format!("collecting the logs into {}", dir.display()));
+                result["logs"] = json!(dir.display().to_string());
+                result["collected"] = collect_logs(&m, dir, messages)?;
+                let mut r = result.clone();
+                r.as_object_mut().map(|o| o.remove("collected"));
+                std::fs::write(dir.join("result.json"), serde_json::to_vec_pretty(&r)?)?;
+            }
+            Ok(())
+        };
     say("waiting for Klipper to be ready");
     let ready = wait(id, Want::Idle, left(), &mut |s| say(&s.line()))?;
     if let Outcome::TimedOut(s) | Outcome::Failed(_, s) = &ready {
-        let state = if let Outcome::Failed(why, _) = &ready { errors.push(why.clone()); if s.running { "klipper-error" } else { "off" } } else { "not-ready" };
+        let state = if let Outcome::Failed(why, _) = &ready {
+            errors.push(why.clone());
+            if s.running {
+                "klipper-error"
+            } else {
+                "off"
+            }
+        } else {
+            "not-ready"
+        };
         finish(&mut result, state, Some(s), &mut errors, say)?;
         return Ok(result);
     }
     let m = Machine::open(id)?;
     // Klipper's messages from here on: the errors among them
-    let mut since = messages.and_then(|f| f(&m, 0.0).ok()).and_then(|v| v["messages"].as_array().and_then(|a| a.last()).and_then(|l| l["time"].as_f64())).unwrap_or(0.0);
+    let mut since = messages
+        .and_then(|f| f(&m, 0.0).ok())
+        .and_then(|v| v["messages"].as_array().and_then(|a| a.last()).and_then(|l| l["time"].as_f64()))
+        .unwrap_or(0.0);
     // the file, with its start line
     let tmp = std::env::temp_dir().join(format!("scribbler-run-test-{}", std::process::id()));
     let upload = match &t.start {
@@ -1153,10 +1256,13 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
                     let s = look(&m);
                     let (begun, active, failed) = klipper(&s);
                     let slow = slow_now(&m);
-                    match watch.step(now(), StartLook { begun, acknowledged: false, active, failed }, START_WAIT.as_secs_f64() / 2.0 * slow) {
+                    match watch.step(now(), StartLook { begun, acknowledged: false, active, failed }, START_WAIT.as_secs_f64() / 2.0 * slow)
+                    {
                         StartStep::Begun | StartStep::Failed => break,
                         StartStep::Wait => std::thread::sleep(Duration::from_secs(2)),
-                        StartStep::Again if tries >= START_TRIES => bail!("Klipper did not begin the print: started {tries} times, it stayed idle at standby each time"),
+                        StartStep::Again if tries >= START_TRIES => {
+                            bail!("Klipper did not begin the print: started {tries} times, it stayed idle at standby each time")
+                        }
                         StartStep::Again => {
                             tries += 1;
                             say(&format!("Klipper idle and the print not begun: starting {stored} again ({tries} of {START_TRIES})"));
@@ -1219,26 +1325,36 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
         }
     };
     let mut last_collect = Instant::now();
-    let outcome = wait_for(id, left(), &mut |s| say(&s.line()), &mut |s| {
-        let mine = s.file.is_empty() || s.file.rsplit('/').next() == Some(name.as_str()) || s.via == "creality";
-        if s.print_in(&["printing", "paused"]) && mine {
-            ours = true;
-        }
-        if !ours && s.print_in(&ENDED) && mine && (s.print != before.print || s.file != before.file || s.total_duration != before.total_duration) {
-            ours = true;
-        }
-        if last_collect.elapsed() > Duration::from_secs(10) {
-            if let Ok(m) = Machine::open(id) {
-                collect(&m, &mut errors);
+    let outcome = wait_for(
+        id,
+        left(),
+        &mut |s| say(&s.line()),
+        &mut |s| {
+            let mine = s.file.is_empty() || s.file.rsplit('/').next() == Some(name.as_str()) || s.via == "creality";
+            if s.print_in(&["printing", "paused"]) && mine {
+                ours = true;
             }
-            last_collect = Instant::now();
-        }
-        match judge(Want::PrintDone, s) {
-            Verdict::There if ours => Verdict::There,
-            Verdict::There => Verdict::NotYet,
-            v => v,
-        }
-    }, Duration::from_secs(1))?;
+            if !ours
+                && s.print_in(&ENDED)
+                && mine
+                && (s.print != before.print || s.file != before.file || s.total_duration != before.total_duration)
+            {
+                ours = true;
+            }
+            if last_collect.elapsed() > Duration::from_secs(10) {
+                if let Ok(m) = Machine::open(id) {
+                    collect(&m, &mut errors);
+                }
+                last_collect = Instant::now();
+            }
+            match judge(Want::PrintDone, s) {
+                Verdict::There if ours => Verdict::There,
+                Verdict::There => Verdict::NotYet,
+                v => v,
+            }
+        },
+        Duration::from_secs(1),
+    )?;
     if let Ok(m) = Machine::open(id) {
         collect(&m, &mut errors);
     }
@@ -1388,7 +1504,14 @@ mod tests {
     use super::*;
 
     fn seen(klippy: &str, print: &str) -> Seen {
-        Seen { running: true, asked: true, klippy: Some(klippy.into()), print: Some(print.into()), via: "moonraker".into(), ..Seen::default() }
+        Seen {
+            running: true,
+            asked: true,
+            klippy: Some(klippy.into()),
+            print: Some(print.into()),
+            via: "moonraker".into(),
+            ..Seen::default()
+        }
     }
 
     #[test]
@@ -1437,8 +1560,13 @@ mod tests {
         let (used, s) = look(&LinkState { started: true, way: "adb", ..LinkState::default() });
         assert!(used && s.klippy.as_deref() == Some("disconnected"));
         // Klipper's state
-        let st = LinkState { started: true, up: true, way: "adb",
-                             status: json!({"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}, "idle_timeout": {"state": "Idle"}}), ..LinkState::default() };
+        let st = LinkState {
+            started: true,
+            up: true,
+            way: "adb",
+            status: json!({"webhooks": {"state": "ready"}, "print_stats": {"state": "standby"}, "idle_timeout": {"state": "Idle"}}),
+            ..LinkState::default()
+        };
         let (used, s) = look(&st);
         assert!(used && s.via == "adb");
         assert_eq!(judge(Want::Idle, &s), Verdict::There);
@@ -1447,7 +1575,10 @@ mod tests {
     #[test]
     fn start_line() {
         let g = "; sliced\nG90\nSTART_PRINT EXTRUDER_TEMP=200 BED_TEMP=55\nG1 X1\n";
-        assert_eq!(with_start(g, "START_PRINT EXTRUDER_TEMP=220 BED_MESH_PROFILE=flat"), "; sliced\nG90\nSTART_PRINT EXTRUDER_TEMP=220 BED_MESH_PROFILE=flat\nG1 X1\n");
+        assert_eq!(
+            with_start(g, "START_PRINT EXTRUDER_TEMP=220 BED_MESH_PROFILE=flat"),
+            "; sliced\nG90\nSTART_PRINT EXTRUDER_TEMP=220 BED_MESH_PROFILE=flat\nG1 X1\n"
+        );
         assert_eq!(with_start("print_start ; mine\r\nG1\r\n", "PRINT_START A=1"), "PRINT_START A=1\r\nG1\r\n");
         assert_eq!(with_start("G28\n", "START_PRINT"), "START_PRINT\nG28\n");
         // only the first; a macro of another name is not it
@@ -1524,13 +1655,34 @@ mod tests {
         // Klipper shut down for a moment while starting, then ready: reached
         let mut seq = vec![seen("startup", "standby"), seen("shutdown", "standby"), seen("ready", "standby")].into_iter();
         let mut changes = 0;
-        let o = wait_with(&mut || Ok(seq.next().unwrap()), Waiting { timeout: Duration::from_secs(5), grace: Duration::from_secs(5) }, &mut |_| changes += 1, &mut |s| judge(Want::Ready, s), fast).unwrap();
+        let o = wait_with(
+            &mut || Ok(seq.next().unwrap()),
+            Waiting { timeout: Duration::from_secs(5), grace: Duration::from_secs(5) },
+            &mut |_| changes += 1,
+            &mut |s| judge(Want::Ready, s),
+            fast,
+        )
+        .unwrap();
         assert_eq!((o.code(), changes), (0, 3));
         // shut down for good: failed once the grace is over
-        let o = wait_with(&mut || Ok(seen("shutdown", "error")), Waiting { timeout: Duration::from_secs(5), grace: Duration::from_millis(30) }, &mut |_| {}, &mut |s| judge(Want::Ready, s), fast).unwrap();
+        let o = wait_with(
+            &mut || Ok(seen("shutdown", "error")),
+            Waiting { timeout: Duration::from_secs(5), grace: Duration::from_millis(30) },
+            &mut |_| {},
+            &mut |s| judge(Want::Ready, s),
+            fast,
+        )
+        .unwrap();
         assert_eq!(o.code(), 2);
         // never there: timed out
-        let o = wait_with(&mut || Ok(seen("ready", "printing")), Waiting { timeout: Duration::from_millis(30), grace: Duration::from_secs(1) }, &mut |_| {}, &mut |s| judge(Want::PrintDone, s), fast).unwrap();
+        let o = wait_with(
+            &mut || Ok(seen("ready", "printing")),
+            Waiting { timeout: Duration::from_millis(30), grace: Duration::from_secs(1) },
+            &mut |_| {},
+            &mut |s| judge(Want::PrintDone, s),
+            fast,
+        )
+        .unwrap();
         assert_eq!(o.code(), 1);
     }
 
@@ -1543,11 +1695,19 @@ mod tests {
                             "short": "partly written program", "fix": "Flash the chip again.", "lockup": {"pc": "0x08004a30"},
                             "program": {"written_len": 16384, "expected": {"size": 36096, "prefix": true}}, "report": "crash-reports/x_mcu.txt"});
         let crashed = Seen { crash: Some(record), ..seen("shutdown", "printing") };
-        let why = "chip \"mcu\" crashed (lockup at 0x08004a30): its program is only partly written - 16384 of 36096 bytes; flash the chip again";
+        let why =
+            "chip \"mcu\" crashed (lockup at 0x08004a30): its program is only partly written - 16384 of 36096 bytes; flash the chip again";
         assert_eq!(crashed.crash_reason().as_deref(), Some(why));
         assert_eq!(judge(Want::PrintDone, &crashed), Verdict::Failed(why.into()), "before Klipper's own shutdown");
         let t = Instant::now();
-        let o = wait_with(&mut || Ok(crashed.clone()), Waiting { timeout: Duration::from_secs(60), grace: Duration::from_secs(30) }, &mut |_| {}, &mut |s| judge(Want::PrintDone, s), fast).unwrap();
+        let o = wait_with(
+            &mut || Ok(crashed.clone()),
+            Waiting { timeout: Duration::from_secs(60), grace: Duration::from_secs(30) },
+            &mut |_| {},
+            &mut |s| judge(Want::PrintDone, s),
+            fast,
+        )
+        .unwrap();
         assert!(matches!(&o, Outcome::Failed(w, s) if w == why && s.crash.is_some()), "{o:?}");
         assert!(t.elapsed() < Duration::from_secs(5), "not after the grace");
         assert!(crashed.line().contains("chip \"mcu\" crashed"));

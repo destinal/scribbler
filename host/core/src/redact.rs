@@ -96,9 +96,42 @@ fn host_name() -> Option<String> {
 }
 
 /// Words a user or computer name may be that are not private (and would take out too much).
-const COMMON: [&str; 34] = ["user", "users", "admin", "root", "home", "test", "tester", "printer", "guest", "default", "public", "owner", "pi", "ubuntu",
-                            "debian", "fedora", "arch", "linux", "mint", "klipper", "moonraker", "mainsail", "fluidd", "creality", "scribbler", "nocry",
-                            "local", "localhost", "desktop", "laptop", "computer", "machine", "server", "build"];
+const COMMON: [&str; 34] = [
+    "user",
+    "users",
+    "admin",
+    "root",
+    "home",
+    "test",
+    "tester",
+    "printer",
+    "guest",
+    "default",
+    "public",
+    "owner",
+    "pi",
+    "ubuntu",
+    "debian",
+    "fedora",
+    "arch",
+    "linux",
+    "mint",
+    "klipper",
+    "moonraker",
+    "mainsail",
+    "fluidd",
+    "creality",
+    "scribbler",
+    "nocry",
+    "local",
+    "localhost",
+    "desktop",
+    "laptop",
+    "computer",
+    "machine",
+    "server",
+    "build",
+];
 
 /// The common words and the models' ids and names, lower case; the four-part firmware versions the
 /// models' files name (they look like addresses).
@@ -115,7 +148,8 @@ fn common_words() -> (Vec<String>, Vec<String>) {
         v.sort();
         v.dedup();
         (w, v)
-    }).clone()
+    })
+    .clone()
 }
 
 fn versions_in(x: &Value, out: &mut Vec<String>) {
@@ -216,14 +250,22 @@ impl Redactor {
             }
             for spelling in spellings(path) {
                 let fold = env.fold_case || spelling.contains('\\') || spelling.contains(':');
-                own.push((kind.to_string(), RegexBuilder::new(&regex::escape(&spelling)).case_insensitive(fold).build().expect("a folder"), Own::Folder));
+                own.push((
+                    kind.to_string(),
+                    RegexBuilder::new(&regex::escape(&spelling)).case_insensitive(fold).build().expect("a folder"),
+                    Own::Folder,
+                ));
             }
         }
         // the Windows short form of the home folder (C:\Users\SOMEON~1)
         for u in &env.users {
             let stem: String = u.chars().filter(|c| c.is_ascii_alphanumeric()).take(6).collect();
             if stem.len() >= 2 && u.chars().count() > 8 {
-                own.push(("home".into(), re(&format!(r"(?i)\b[a-z]:(?:\\\\|\\|/)users(?:\\\\|\\|/){}~[0-9]", regex::escape(&stem))), Own::Word));
+                own.push((
+                    "home".into(),
+                    re(&format!(r"(?i)\b[a-z]:(?:\\\\|\\|/)users(?:\\\\|\\|/){}~[0-9]", regex::escape(&stem))),
+                    Own::Word,
+                ));
             }
         }
         let (words, versions) = common_words();
@@ -231,7 +273,11 @@ impl Redactor {
             if u.chars().count() >= 4 && !words.contains(&u.to_lowercase()) {
                 own.push(("user".into(), re(&format!(r"(?i)\b{}\b", regex::escape(u))), Own::Word));
             } else if !u.is_empty() && !matches!(u.to_lowercase().as_str(), "root" | "user") {
-                own.push(("user".into(), re(&format!(r"(?i)(/home/|/Users/|\\Users\\|\\\\Users\\\\|/var/home/|scribbler-)({})\b", regex::escape(u))), Own::InPath));
+                own.push((
+                    "user".into(),
+                    re(&format!(r"(?i)(/home/|/Users/|\\Users\\|\\\\Users\\\\|/var/home/|scribbler-)({})\b", regex::escape(u))),
+                    Own::InPath,
+                ));
             }
         }
         if let Some(h) = env.host.as_ref().filter(|h| h.chars().count() >= 3 && !words.contains(&h.to_lowercase())) {
@@ -285,7 +331,8 @@ impl Redactor {
                 // (whole folder names only: "/home/ab" is not the start of "/home/abc", nor "/var/tmp" a "/tmp")
                 Own::Folder => self.sub_if_at(&t, &p, &kind, counts, |s, a, b| {
                     let name = |c: char| c.is_alphanumeric() || c == '_' || c == '-';
-                    !s[..a].chars().next_back().is_some_and(|c| name(c) || c == '.') && !s[b..].chars().next().is_some_and(name)
+                    !s[..a].chars().next_back().is_some_and(|c| name(c) || c == '.')
+                        && !s[b..].chars().next().is_some_and(name)
                         && !(s[b..].starts_with('.') && s[b + 1..].chars().next().is_some_and(char::is_alphanumeric))
                 }),
                 Own::Word => self.sub_if_at(&t, &p, &kind, counts, |_, _, _| true),
@@ -349,7 +396,14 @@ impl Redactor {
     }
 
     /// Whole matches replaced where `keep` says so.
-    fn sub_if_at(&mut self, t: &str, p: &Regex, kind: &str, counts: &mut BTreeMap<String, usize>, keep: impl Fn(&str, usize, usize) -> bool) -> String {
+    fn sub_if_at(
+        &mut self,
+        t: &str,
+        p: &Regex,
+        kind: &str,
+        counts: &mut BTreeMap<String, usize>,
+        keep: impl Fn(&str, usize, usize) -> bool,
+    ) -> String {
         let mut out = String::with_capacity(t.len());
         let mut last = 0;
         for m in p.find_iter(t) {
@@ -366,7 +420,15 @@ impl Redactor {
     }
 
     /// Group `g` of each match replaced where `keep` says so of its value.
-    fn sub_if(&mut self, t: &str, p: &Regex, g: usize, kind: &str, counts: &mut BTreeMap<String, usize>, keep: impl Fn(&str) -> bool) -> String {
+    fn sub_if(
+        &mut self,
+        t: &str,
+        p: &Regex,
+        g: usize,
+        kind: &str,
+        counts: &mut BTreeMap<String, usize>,
+        keep: impl Fn(&str) -> bool,
+    ) -> String {
         let mut out = String::with_capacity(t.len());
         let mut last = 0;
         for c in p.captures_iter(t) {
@@ -416,7 +478,11 @@ impl Redactor {
             let bare = s.split('%').next().unwrap_or(s);
             // (two groups at least, and not the end of a word: "std::vector" is no address)
             let word = t[..m.start()].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.');
-            if bare.matches(':').count() < 2 || bare.split(':').filter(|g| !g.is_empty()).count() < 2 || word || inside_standin(t, m.start()) {
+            if bare.matches(':').count() < 2
+                || bare.split(':').filter(|g| !g.is_empty()).count() < 2
+                || word
+                || inside_standin(t, m.start())
+            {
                 continue;
             }
             let Ok(a) = bare.parse::<std::net::Ipv6Addr>() else { continue };
@@ -456,7 +522,13 @@ pub fn key_kind(key: &str) -> Option<&'static str> {
 /// A key whose value is a version: "version", "mcu_version", "firmware_version", "fw_ver", "Git version".
 fn version_key(key: &str) -> bool {
     let k = key.to_ascii_lowercase();
-    k.contains("version") || k == "ver" || k.ends_with("_ver") || k.starts_with("ver_") || k == "firmware" || k == "fw" || k.ends_with("_fw")
+    k.contains("version")
+        || k == "ver"
+        || k.ends_with("_ver")
+        || k.starts_with("ver_")
+        || k == "firmware"
+        || k == "fw"
+        || k.ends_with("_fw")
 }
 
 /// Whether a dotted quad between `before` and `after` is a version, not an address: right after a
@@ -507,7 +579,10 @@ fn ipv4_kind(o: &[u32]) -> Option<&'static str> {
     if o[0] == 10 && o[1] == 0 && (o[2] == 2 || o[2] == 3) {
         return None; // the emulators' user networks: the same on every computer
     }
-    let private = o[0] == 10 || (o[0] == 172 && (16..32).contains(&o[1])) || (o[0] == 192 && o[1] == 168) || (o[0] == 100 && (64..128).contains(&o[1]))
+    let private = o[0] == 10
+        || (o[0] == 172 && (16..32).contains(&o[1]))
+        || (o[0] == 192 && o[1] == 168)
+        || (o[0] == 100 && (64..128).contains(&o[1]))
         || (o[0] == 169 && o[1] == 254);
     Some(if private { "lan-ip" } else { "ip" })
 }

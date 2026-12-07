@@ -24,7 +24,12 @@ pub unsafe extern "C" fn nvm_usb_file_json(path: *const c_char) -> *mut c_char {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn nvm_usb_do_json(id: *const c_char, what: *const c_char, a: *const c_char, options_json: *const c_char) -> *mut c_char {
+pub unsafe extern "C" fn nvm_usb_do_json(
+    id: *const c_char,
+    what: *const c_char,
+    a: *const c_char,
+    options_json: *const c_char,
+) -> *mut c_char {
     nvm_usb_do_steps_json(id, what, a, options_json, None, std::ptr::null_mut())
 }
 
@@ -39,7 +44,14 @@ fn tell(cb: LineCb, user: usize, v: Value) {
 /// (`usb::Steps`: {"slot", "step", ...}) or a line as it is said ({"say": "..."}; the lines are
 /// also in the answer).
 #[no_mangle]
-pub unsafe extern "C" fn nvm_usb_do_steps_json(id: *const c_char, what: *const c_char, a: *const c_char, options_json: *const c_char, cb: LineCb, user: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn nvm_usb_do_steps_json(
+    id: *const c_char,
+    what: *const c_char,
+    a: *const c_char,
+    options_json: *const c_char,
+    cb: LineCb,
+    user: *mut c_void,
+) -> *mut c_char {
     let (id, what, a, options) = (text(id), text(what), text(a), text(options_json));
     let user = user as usize;
     guarded(move || {
@@ -61,7 +73,16 @@ pub unsafe extern "C" fn nvm_usb_do_steps_json(id: *const c_char, what: *const c
             return Ok(json!({"result": r, "lines": lines.into_inner().unwrap_or_default()}));
         }
         let result = match what.as_str() {
-            "plug" => usb::plug_with(&mut m, Path::new(&a), o["ro"] == true, o["raw"] == true, name, o["size"].as_str().filter(|s| !s.trim().is_empty()).map(usb::parse_size).transpose()?, &say, &step)?,
+            "plug" => usb::plug_with(
+                &mut m,
+                Path::new(&a),
+                o["ro"] == true,
+                o["raw"] == true,
+                name,
+                o["size"].as_str().filter(|s| !s.trim().is_empty()).map(usb::parse_size).transpose()?,
+                &say,
+                &step,
+            )?,
             "new" => usb::new_blank(&mut m, usb::parse_size(&a)?, "fat32", name, &say, &step)?,
             "unplug" => usb::unplug(&mut m, &a, &say, &step)?,
             other => bail!("usb: \"{other}\"?"),
@@ -92,7 +113,13 @@ pub unsafe extern "C" fn nvm_usb_mounts_json(id: *const c_char) -> *mut c_char {
 /// (`usb::wait_mounted`); its steps go to cb as `nvm_usb_do_steps_json`'s do, the last is the answer
 /// ("end").
 #[no_mangle]
-pub unsafe extern "C" fn nvm_usb_wait_json(id: *const c_char, slot: *const c_char, seconds: f64, cb: LineCb, user: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn nvm_usb_wait_json(
+    id: *const c_char,
+    slot: *const c_char,
+    seconds: f64,
+    cb: LineCb,
+    user: *mut c_void,
+) -> *mut c_char {
     let (id, slot) = (text(id), text(slot));
     let user = user as usize;
     guarded(move || Ok(json!({"end": usb::wait_mounted(&Machine::open(&id)?, &slot, seconds, &|v| tell(cb, user, v))})))

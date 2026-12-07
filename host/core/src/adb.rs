@@ -226,7 +226,8 @@ impl Connection {
 
     /// As `connect`, by a way that has a name, waiting `wait` for the greeting.
     fn connect_as(port: u16, via: &'static str, bulk_port: Option<u16>, wait: Duration) -> Result<Connection> {
-        let s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(3)).context("nothing listens on the printer's adb port")?;
+        let s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(3))
+            .context("nothing listens on the printer's adb port")?;
         Connection::over_as(s, via, bulk_port, wait)
     }
 
@@ -243,8 +244,12 @@ impl Connection {
         // (the greeting itself carries its sum: neither side knows the other's version yet)
         Message::new(A_CNXN, VERSION, MAX_PAYLOAD, HELLO).write(&mut s)?;
         let (hello, sum) = Message::read_unchecked(&mut s).map_err(|e| match e.kind() {
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::UnexpectedEof | std::io::ErrorKind::ConnectionReset =>
-                anyhow!("the printer's adb service does not answer (it starts some tens of seconds after the printer; try again)"),
+            std::io::ErrorKind::WouldBlock
+            | std::io::ErrorKind::TimedOut
+            | std::io::ErrorKind::UnexpectedEof
+            | std::io::ErrorKind::ConnectionReset => {
+                anyhow!("the printer's adb service does not answer (it starts some tens of seconds after the printer; try again)")
+            }
             _ => anyhow!("the printer's adb service answered with something else: {e}"),
         })?;
         match hello.command {
@@ -264,14 +269,28 @@ impl Connection {
         s.set_read_timeout(None)?;
         let max = hello.arg1.clamp(256, MAX_PAYLOAD) as usize;
         let banner = String::from_utf8_lossy(&hello.data).trim_end_matches('\0').to_string();
-        let shared = Arc::new(Shared { socket: Mutex::new(s.try_clone()?), pipes: Default::default(), next: AtomicU32::new(1), max, version, sums,
-                                       unread_limit: UNREAD_LIMIT.max(2 * max), alive: AtomicBool::new(true), ended: Default::default(), banner, via, bulk_port });
+        let shared = Arc::new(Shared {
+            socket: Mutex::new(s.try_clone()?),
+            pipes: Default::default(),
+            next: AtomicU32::new(1),
+            max,
+            version,
+            sums,
+            unread_limit: UNREAD_LIMIT.max(2 * max),
+            alive: AtomicBool::new(true),
+            ended: Default::default(),
+            banner,
+            via,
+            bulk_port,
+        });
         let me = shared.clone();
         std::thread::spawn(move || {
             let why = loop {
                 let m = match Message::read_with(&mut s, sums) {
                     Ok(m) => m,
-                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break "the printer closed the connection (switched off?)".to_string(),
+                    Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                        break "the printer closed the connection (switched off?)".to_string()
+                    }
                     Err(e) => break format!("the connection broke: {e}"),
                 };
                 if !me.alive.load(Ordering::SeqCst) {
@@ -509,7 +528,11 @@ impl Connection {
 /// The features in a daemon's greeting.
 pub fn features(banner: &str) -> Vec<String> {
     let props = banner.splitn(3, ':').nth(2).unwrap_or("");
-    props.split(';').find_map(|p| p.strip_prefix("features=")).map(|f| f.split(',').filter(|f| !f.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+    props
+        .split(';')
+        .find_map(|p| p.strip_prefix("features="))
+        .map(|f| f.split(',').filter(|f| !f.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
 /// One stream of a connection. Reading gives 0 bytes once the daemon closed it; dropping the
@@ -867,7 +890,8 @@ pub fn path_setting(m: &Machine) -> &str {
 /// Whether the printer's adb could answer on the network at all: not where it goes over the
 /// printer's own network and the printer has none.
 fn network_possible(m: &Machine) -> bool {
-    port(m).is_some() && !(m.board().is_ok_and(|b| b.adb_on_network()) && m.meta["settings"]["network"].as_str().unwrap_or("none") == "none")
+    port(m).is_some()
+        && !(m.board().is_ok_and(|b| b.adb_on_network()) && m.meta["settings"]["network"].as_str().unwrap_or("none") == "none")
 }
 
 /// The ways to the printer's adb service, for `status`: the setting, and for each way the
@@ -941,7 +965,12 @@ pub struct Link {
 
 impl Link {
     pub fn new(id: &str) -> Arc<Link> {
-        Arc::new(Link { id: id.to_string(), conn: Mutex::new(None), state: Mutex::new((LINK_OFF, String::new())), generation: AtomicU64::new(1) })
+        Arc::new(Link {
+            id: id.to_string(),
+            conn: Mutex::new(None),
+            state: Mutex::new((LINK_OFF, String::new())),
+            generation: AtomicU64::new(1),
+        })
     }
 
     fn set(&self, state: i32, why: &str) {
@@ -1072,12 +1101,18 @@ pub(crate) mod tests {
         // as android-tools writes it: "CNXN", version, 4096, 7 bytes, their sum, "CNXN" with all bits turned
         assert_eq!(m.header(), [0x43, 0x4e, 0x58, 0x4e, 0, 0, 0, 1, 0, 0x10, 0, 0, 7, 0, 0, 0, 0x32, 0x02, 0, 0, 0xbc, 0xb1, 0xa7, 0xb1]);
         // what this client offers: the version without sums, 1 MiB; without the sum, 0 in its place
-        assert_eq!(Message::new(A_CNXN, VERSION, MAX_PAYLOAD, b"host::\0").header_with(false)[4..20], [1, 0, 0, 1, 0, 0, 0x10, 0, 7, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            Message::new(A_CNXN, VERSION, MAX_PAYLOAD, b"host::\0").header_with(false)[4..20],
+            [1, 0, 0, 1, 0, 0, 0x10, 0, 7, 0, 0, 0, 0, 0, 0, 0]
+        );
         let mut wire = Vec::new();
         Message::new(A_WRTE, 1, 2, b"abc").write_with(&mut wire, false).unwrap();
         assert!(Message::read(&mut &wire[..]).is_err());
         assert_eq!(Message::read_with(&mut &wire[..], false).unwrap().data, b"abc");
-        assert_eq!(features("device::ro.product.name=hi;ro.product.model=x;features=shell_v2,stat_v2,ls_v2"), ["shell_v2", "stat_v2", "ls_v2"]);
+        assert_eq!(
+            features("device::ro.product.name=hi;ro.product.model=x;features=shell_v2,stat_v2,ls_v2"),
+            ["shell_v2", "stat_v2", "ls_v2"]
+        );
         assert!(features("device::").is_empty() && features("device").is_empty());
         let mut wire = Vec::new();
         m.write(&mut wire).unwrap();
@@ -1154,14 +1189,19 @@ pub(crate) mod tests {
             let len = u32::from_le_bytes(data[at + 1..at + 5].try_into().unwrap()) as usize;
             let body = &data[at + 5..at + 5 + len];
             match data[at] {
-                SHELL_WINDOW => out.extend(shell_packet(SHELL_STDOUT, format!("WINDOW {}", String::from_utf8_lossy(body).trim_end_matches('\0').split(',').next().unwrap()).as_bytes())),
-                SHELL_STDIN => match std::str::from_utf8(body).ok().and_then(|b| b.strip_prefix("exit ")).and_then(|b| b.trim().parse::<u8>().ok()) {
-                    Some(n) => {
-                        out.extend(shell_packet(SHELL_EXIT, &[n]));
-                        return (out, true);
+                SHELL_WINDOW => out.extend(shell_packet(
+                    SHELL_STDOUT,
+                    format!("WINDOW {}", String::from_utf8_lossy(body).trim_end_matches('\0').split(',').next().unwrap()).as_bytes(),
+                )),
+                SHELL_STDIN => {
+                    match std::str::from_utf8(body).ok().and_then(|b| b.strip_prefix("exit ")).and_then(|b| b.trim().parse::<u8>().ok()) {
+                        Some(n) => {
+                            out.extend(shell_packet(SHELL_EXIT, &[n]));
+                            return (out, true);
+                        }
+                        None => out.extend(shell_packet(SHELL_STDOUT, &body.to_ascii_uppercase())),
                     }
-                    None => out.extend(shell_packet(SHELL_STDOUT, &body.to_ascii_uppercase())),
-                },
+                }
                 other => panic!("the fake shell was sent a packet of kind {other}"),
             }
             at += 5 + len;
@@ -1190,7 +1230,13 @@ pub(crate) mod tests {
     /// As `fake_daemon`, with the protocol's version (VERSION_SUMS: sums checked both ways;
     /// VERSION: none, ours must be 0), the daemon's greeting and services of the test's own
     /// (the file protocol's tests) given.
-    pub(crate) fn fake_daemon_with(version: u32, max: u32, auth: bool, banner: &'static str, services: Option<Services>) -> (u16, Arc<Mutex<(usize, usize)>>) {
+    pub(crate) fn fake_daemon_with(
+        version: u32,
+        max: u32,
+        auth: bool,
+        banner: &'static str,
+        services: Option<Services>,
+    ) -> (u16, Arc<Mutex<(usize, usize)>>) {
         let sums = version < VERSION;
         let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let port = l.local_addr().unwrap().port();
@@ -1418,7 +1464,8 @@ pub(crate) mod tests {
         // a command: its output and errors apart, its exit status
         assert_eq!(c.run_status("echo hello there").unwrap(), (b"hello there\n".to_vec(), Some(0)));
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let status = c.exec("fail 3 it went wrong", &mut |e, b| if e { err.extend_from_slice(b) } else { out.extend_from_slice(b) }).unwrap();
+        let status =
+            c.exec("fail 3 it went wrong", &mut |e, b| if e { err.extend_from_slice(b) } else { out.extend_from_slice(b) }).unwrap();
         assert_eq!((status, out.as_slice(), err.as_slice()), (Some(3), &b"some output\n"[..], &b"it went wrong\n"[..]));
         // a shell on a terminal: input and output as on the plain one, the window's size told, the end's status learnt
         let mut sh = c.shell().unwrap();

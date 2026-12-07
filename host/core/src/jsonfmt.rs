@@ -153,7 +153,11 @@ mod tests {
                 }
             }
         }
-        assert!(wrong.is_empty(), "not in the form of the repository's JSON files (jsonfmt.rs): {}\n\
-            Rewrite them (values unchanged): SCRIBBLER_FMT_JSON=write cargo test -p scribbler-core json_files", wrong.join(", "));
+        assert!(
+            wrong.is_empty(),
+            "not in the form of the repository's JSON files (jsonfmt.rs): {}\n\
+            Rewrite them (values unchanged): SCRIBBLER_FMT_JSON=write cargo test -p scribbler-core json_files",
+            wrong.join(", ")
+        );
     }
 }

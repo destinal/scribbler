@@ -17,7 +17,10 @@ pub fn run(args: &[String]) -> Result<()> {
     let tenth = std::cell::Cell::new(u64::MAX);
     let step = |v: serde_json::Value| {
         if matches!(v["step"].as_str(), Some("making" | "comparing")) {
-            let now = match v["total"].as_u64() { Some(t) if t > 0 => v["done"].as_u64().unwrap_or(0) * 10 / t, _ => 0 };
+            let now = match v["total"].as_u64() {
+                Some(t) if t > 0 => v["done"].as_u64().unwrap_or(0) * 10 / t,
+                _ => 0,
+            };
             if tenth.replace(now) == now {
                 return;
             }
@@ -46,8 +49,16 @@ pub fn run(args: &[String]) -> Result<()> {
                 println!("no USB stick is plugged in (usb ID plug FILE|FOLDER, usb ID new SIZE)");
             }
             for p in scribbler_core::usbhost::list(&m)["plugged"].as_array().into_iter().flatten() {
-                println!("{:<5} this computer's {} {} (bus {} port {}){}{}", p["slot"].as_str().unwrap_or(""), p["id"].as_str().unwrap_or(""), p["name"].as_str().unwrap_or(""), p["bus"], p["port"].as_str().unwrap_or(""),
-                         if p["plugged"] == true { "  - in the printer" } else { "  - at the next start" }, if p["keep"] == true { ", kept" } else { "" });
+                println!(
+                    "{:<5} this computer's {} {} (bus {} port {}){}{}",
+                    p["slot"].as_str().unwrap_or(""),
+                    p["id"].as_str().unwrap_or(""),
+                    p["name"].as_str().unwrap_or(""),
+                    p["bus"],
+                    p["port"].as_str().unwrap_or(""),
+                    if p["plugged"] == true { "  - in the printer" } else { "  - at the next start" },
+                    if p["keep"] == true { ", kept" } else { "" }
+                );
             }
             for s in sticks {
                 let state = match s["plugged"].as_bool() {
@@ -56,8 +67,14 @@ pub fn run(args: &[String]) -> Result<()> {
                     None => "in the socket at the next start",
                 };
                 let kind = if s["kind"] == usb::FILE_STICK { "file on a stick" } else { s["kind"].as_str().unwrap_or("") };
-                println!("{:<5} {:<7} {:<12} {}{}  - {state}", s["slot"].as_str().unwrap_or(""), kind, s["name"].as_str().unwrap_or(""),
-                         s["path"].as_str().unwrap_or(""), if s["ro"] == true { "  (read-only)" } else { "" });
+                println!(
+                    "{:<5} {:<7} {:<12} {}{}  - {state}",
+                    s["slot"].as_str().unwrap_or(""),
+                    kind,
+                    s["name"].as_str().unwrap_or(""),
+                    s["path"].as_str().unwrap_or(""),
+                    if s["ro"] == true { "  (read-only)" } else { "" }
+                );
                 if s["last"].is_object() {
                     println!("      when the printer was last switched off:");
                     for line in usb::report_lines(&s["last"]) {
@@ -78,11 +95,27 @@ pub fn run(args: &[String]) -> Result<()> {
             println!("This computer's USB devices (plug one into the printer: usb {id} plug pc:VENDOR:PRODUCT or pc:BUS.PORT [keep]):");
             for d in l["devices"].as_array().into_iter().flatten() {
                 let text = |k: &str| d[k].as_str().unwrap_or("").to_string();
-                let state = if d["plugged"] == true { format!("IN THIS PRINTER as {}", text("slot")) } else if d["slot"].is_string() { format!("kept as {} for the next start", text("slot")) }
-                            else if d["refuse"].is_string() { format!("refused: {}", text("refuse")) } else if d["cannot"].is_string() { format!("cannot be taken: {}", text("cannot")) } else { "can be plugged in".to_string() };
+                let state = if d["plugged"] == true {
+                    format!("IN THIS PRINTER as {}", text("slot"))
+                } else if d["slot"].is_string() {
+                    format!("kept as {} for the next start", text("slot"))
+                } else if d["refuse"].is_string() {
+                    format!("refused: {}", text("refuse"))
+                } else if d["cannot"].is_string() {
+                    format!("cannot be taken: {}", text("cannot"))
+                } else {
+                    "can be plugged in".to_string()
+                };
                 let kinds: Vec<&str> = d["kinds"].as_array().into_iter().flatten().filter_map(|k| k.as_str()).collect();
-                println!("  {}  bus {} port {:<6} {:>5} Mb/s  {}{}\n      {state}", text("id"), d["bus"], text("port"), text("speed"), text("name"),
-                         if kinds.is_empty() { String::new() } else { format!("  ({})", kinds.join(", ")) });
+                println!(
+                    "  {}  bus {} port {:<6} {:>5} Mb/s  {}{}\n      {state}",
+                    text("id"),
+                    d["bus"],
+                    text("port"),
+                    text("speed"),
+                    text("name"),
+                    if kinds.is_empty() { String::new() } else { format!("  ({})", kinds.join(", ")) }
+                );
                 if d["cannot"].is_string() && d["refuse"].is_null() {
                     if let Some(r) = d["remedy"].as_str() {
                         println!("      to allow it: {r}");
@@ -131,7 +164,13 @@ pub fn run(args: &[String]) -> Result<()> {
             }
         }
         Some("plug") if rest.get(1).is_some_and(|w| w.starts_with("pc:")) => {
-            let p = scribbler_core::usbhost::plug(&mut m, rest[1], rest.iter().skip(2).any(|a| *a == "keep"), rest.iter().any(|a| *a == "--force"), &say)?;
+            let p = scribbler_core::usbhost::plug(
+                &mut m,
+                rest[1],
+                rest.iter().skip(2).any(|a| *a == "keep"),
+                rest.iter().any(|a| *a == "--force"),
+                &say,
+            )?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&p)?);
             }

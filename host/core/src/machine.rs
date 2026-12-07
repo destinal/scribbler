@@ -48,9 +48,16 @@ pub const AS_ON_PRINTER: &str = "printer.cfg.as-on-printer";
 /// printer (through adb), and below the data directory in the printer's storage.
 /// OpenCreator from Scratch (the Creator 5) names it printer.log, in its own folder; the
 /// Snapmaker U1 keeps it in another partition, linked back.
-pub const KLIPPER_LOGS: [&str; 6] = ["/usr/data/printer_data/logs/klippy.log", "/mnt/UDISK/printer_data/logs/klippy.log", "/cxsw/printer_data/logs/klippy.log",
-                                     "/home/*/printer_data/logs/klippy.log", "/usr/data/opencreator/klipper/logs/printer.log", "/oem/klippylogs/klippy.log"];
-pub const KLIPPER_LOGS_STORED: [&str; 3] = ["printer_data/logs/klippy.log", "opencreator/klipper/logs/printer.log", "klippylogs/klippy.log"];
+pub const KLIPPER_LOGS: [&str; 6] = [
+    "/usr/data/printer_data/logs/klippy.log",
+    "/mnt/UDISK/printer_data/logs/klippy.log",
+    "/cxsw/printer_data/logs/klippy.log",
+    "/home/*/printer_data/logs/klippy.log",
+    "/usr/data/opencreator/klipper/logs/printer.log",
+    "/oem/klippylogs/klippy.log",
+];
+pub const KLIPPER_LOGS_STORED: [&str; 3] =
+    ["printer_data/logs/klippy.log", "opencreator/klipper/logs/printer.log", "klippylogs/klippy.log"];
 /// In cfg-now: the names of the files in the printer's configuration folder at the last start.
 pub const NAMES: &str = "names.txt";
 
@@ -85,7 +92,8 @@ pub fn model(id: &str) -> Option<Value> {
 pub fn models_listed() -> Value {
     let mut all = models();
     for m in all.as_array_mut().unwrap() {
-        let files: Vec<String> = m["firmware"]["files"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
+        let files: Vec<String> =
+            m["firmware"]["files"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
         m["firmware_at_hand"] = json!(firmware::find(&files).is_some());
         m["can_fetch"] = json!(m["firmware"]["fetch"].is_string() || m["firmware"]["fetch"].is_object());
         // whether a printer of it can be made at all (a model the emulator cannot run yet says why not in "why")
@@ -179,8 +187,10 @@ pub const N32_STAGE_TIMEOUT: &str = "n32_stage_timeout";
 pub fn check_stage_timeout(v: &Value) -> Result<Value> {
     let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n <= 3600);
     let Some(n) = n else {
-        bail!("n32_stage_timeout (for tests only): seconds after which a Nations chip's boot stage starts the application by itself, \
-               0..3600; 0 = it waits for ever, as modelled. FlashForge's real boot stage is not known to do this")
+        bail!(
+            "n32_stage_timeout (for tests only): seconds after which a Nations chip's boot stage starts the application by itself, \
+               0..3600; 0 = it waits for ever, as modelled. FlashForge's real boot stage is not known to do this"
+        )
     };
     Ok(json!(n))
 }
@@ -217,11 +227,14 @@ fn attached_chips(attachments: &Value) -> Vec<String> {
 /// The description's "heat" from the settings (check_heat_setting), for the simulator's heaters
 /// (printer_boards.c, heat_advance); none while both are as real.
 pub fn heat_description(settings: &Value) -> Option<Value> {
-    let fast = check_heat_setting("fast_heat", &settings["fast_heat"]).ok().map(|v| match v.as_str() {
-        Some("on") => FAST_HEAT,
-        Some(_) => 1.0,
-        None => v.as_f64().unwrap_or(1.0),
-    }).unwrap_or(1.0);
+    let fast = check_heat_setting("fast_heat", &settings["fast_heat"])
+        .ok()
+        .map(|v| match v.as_str() {
+            Some("on") => FAST_HEAT,
+            Some(_) => 1.0,
+            None => v.as_f64().unwrap_or(1.0),
+        })
+        .unwrap_or(1.0);
     let scale = check_heat_setting("heat_scale", &settings["heat_scale"]).ok().and_then(|v| v.as_f64()).unwrap_or(1.0);
     (fast > 1.0 || scale > 1.0).then(|| json!({"fast": fast, "scale": scale}))
 }
@@ -233,7 +246,8 @@ pub struct Machine {
 }
 
 pub fn list() -> Vec<Machine> {
-    let mut ids: Vec<String> = std::fs::read_dir(paths::machines()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let mut ids: Vec<String> =
+        std::fs::read_dir(paths::machines()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
     ids.sort();
     ids.iter().filter_map(|id| Machine::open(id).ok()).collect()
 }
@@ -428,8 +442,12 @@ impl Machine {
         let image = image.to_path_buf();
         // where it is: printer_data/config of the data file system, or (NAND) a UBIFS volume's
         let (store, dir): (Option<Box<dyn disk::Files>>, String) = match self.config_volume() {
-            Some((volume, dir)) => (crate::nand::UbifsVolume::open(&self.image(), &volume).map(|v| Box::new(v) as Box<dyn disk::Files>), dir),
-            None => (self.data_fs(&image).map(|f| Box::new(f) as Box<dyn disk::Files + '_>), format!("{}/printer_data/config", self.data_dir())),
+            Some((volume, dir)) => {
+                (crate::nand::UbifsVolume::open(&self.image(), &volume).map(|v| Box::new(v) as Box<dyn disk::Files>), dir)
+            }
+            None => {
+                (self.data_fs(&image).map(|f| Box::new(f) as Box<dyn disk::Files + '_>), format!("{}/printer_data/config", self.data_dir()))
+            }
         };
         if let Some(fs) = store {
             let entries: Vec<disk::Entry> = fs.list(&dir).into_iter().filter(|e| !e.dir).collect();
@@ -464,8 +482,12 @@ impl Machine {
     pub fn config_names(&self) -> Vec<String> {
         let image = self.data_image();
         let (store, dir): (Option<Box<dyn disk::Files>>, String) = match self.config_volume() {
-            Some((volume, dir)) => (crate::nand::UbifsVolume::open(&self.image(), &volume).map(|v| Box::new(v) as Box<dyn disk::Files>), dir),
-            None => (self.data_fs(&image).map(|f| Box::new(f) as Box<dyn disk::Files + '_>), format!("{}/printer_data/config", self.data_dir())),
+            Some((volume, dir)) => {
+                (crate::nand::UbifsVolume::open(&self.image(), &volume).map(|v| Box::new(v) as Box<dyn disk::Files>), dir)
+            }
+            None => {
+                (self.data_fs(&image).map(|f| Box::new(f) as Box<dyn disk::Files + '_>), format!("{}/printer_data/config", self.data_dir()))
+            }
         };
         store.map(|fs| fs.list(&dir).into_iter().filter(|e| !e.dir).map(|e| e.name).collect()).unwrap_or_default()
     }
@@ -475,8 +497,10 @@ impl Machine {
     /// parts that `prepare` adds on this computer only for the simulated machine's description.
     pub fn config_last_seen(&self) -> IndexMap<String, String> {
         let now = self.dir.join("cfg-now");
-        let mut files: IndexMap<String, String> = cfg::matching(&now, "*.cfg").into_iter()
-            .map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read_to_string(&p).unwrap_or_default())).collect();
+        let mut files: IndexMap<String, String> = cfg::matching(&now, "*.cfg")
+            .into_iter()
+            .map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read_to_string(&p).unwrap_or_default()))
+            .collect();
         if let Ok(t) = std::fs::read_to_string(now.join(AS_ON_PRINTER)) {
             files.insert("printer.cfg".into(), t);
         }
@@ -492,8 +516,12 @@ impl Machine {
             return Vec::new();
         }
         let text = self.config_last_seen().get("printer.cfg").cloned().unwrap_or_default();
-        want.iter().filter(|(id, values)| mods::by_id(id).filter(|m| m.available()).is_some_and(|m| text.is_empty() || m.apply(&text, values) != text))
-            .map(|(id, _)| id.clone()).collect()
+        want.iter()
+            .filter(|(id, values)| {
+                mods::by_id(id).filter(|m| m.available()).is_some_and(|m| text.is_empty() || m.apply(&text, values) != text)
+            })
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// For mods: each chip with the pins its firmware keeps for itself and what its firmware can do.
@@ -510,7 +538,8 @@ impl Machine {
                     reserved.extend(v.as_str().unwrap_or("").split(',').map(|p| p.trim().trim_start_matches('!').to_string()));
                 }
             }
-            let mut commands: Vec<String> = d.as_ref().and_then(|d| d["commands"].as_object()).map(|c| c.keys().cloned().collect()).unwrap_or_default();
+            let mut commands: Vec<String> =
+                d.as_ref().and_then(|d| d["commands"].as_object()).map(|c| c.keys().cloned().collect()).unwrap_or_default();
             commands.sort();
             let cfg_name = c["cfg_name"].as_str().unwrap_or(match name {
                 "nozzle" => "nozzle_mcu",
@@ -541,8 +570,11 @@ impl Machine {
     /// As `box_member_in`, with the configuration at `cfg` (a description made without writing cfg-now).
     fn box_member_from(&self, d: &Value, cfg: &Path) -> Option<Value> {
         let cfg = cfg.to_path_buf();
-        if crate::runner::units_test(&self.dir).is_none() && crate::hardware_mods::cfs_kit(&self.model(), &self.meta["settings"]).is_some() {
-            if cfs::count(&self.model(), &self.meta["settings"]) == 0 && crate::units::wanted(&self.model(), &self.meta["settings"]).is_empty() {
+        if crate::runner::units_test(&self.dir).is_none() && crate::hardware_mods::cfs_kit(&self.model(), &self.meta["settings"]).is_some()
+        {
+            if cfs::count(&self.model(), &self.meta["settings"]) == 0
+                && crate::units::wanted(&self.model(), &self.meta["settings"]).is_empty()
+            {
                 return None;
             }
             return crate::hardware_mods::box_coupling(d, &self.model(), &self.meta["settings"]);
@@ -555,7 +587,8 @@ impl Machine {
             }
             return Some(b);
         }
-        if cfs::count(&self.model(), &self.meta["settings"]) > 0 || !crate::units::wanted(&self.model(), &self.meta["settings"]).is_empty() {
+        if cfs::count(&self.model(), &self.meta["settings"]) > 0 || !crate::units::wanted(&self.model(), &self.meta["settings"]).is_empty()
+        {
             // (a CFS mini alone, running its own program, is coupled as a box: units.rs)
             Some(cfg::box_coupling(&cfg))
         } else if nano::fitted(&self.model(), &self.meta["settings"]) {
@@ -579,8 +612,13 @@ impl Machine {
         }
         let package = self.meta["firmware"].as_str().unwrap_or("");
         // (the K3's package has them in fw/cfs_nano, the i7's and i8's in fw/cfsnano)
-        let in_root = |root: &std::path::Path| nano::PACKAGE_DIRS.iter().map(|d| root.join("usr/share/klipper/fw").join(d))
-            .find(|d| nano::program_in(d, hardware).is_some()).unwrap_or_else(|| root.join("usr/share/klipper/fw/cfs_nano"));
+        let in_root = |root: &std::path::Path| {
+            nano::PACKAGE_DIRS
+                .iter()
+                .map(|d| root.join("usr/share/klipper/fw").join(d))
+                .find(|d| nano::program_in(d, hardware).is_some())
+                .unwrap_or_else(|| root.join("usr/share/klipper/fw/cfs_nano"))
+        };
         let mut from = in_root(&paths::cache().join(package).join("root"));
         if nano::program_in(&from, hardware).is_none() {
             // the package itself, if it is still where firmware is kept
@@ -607,7 +645,8 @@ impl Machine {
             }
         }
         if crate::units::program_in(&root.join("usr/share/klipper/fw").join(u.package_dir), u.hardware).is_none()
-            && crate::hardware_mods::cfs_kit(&self.model(), &self.meta["settings"]).is_some() {
+            && crate::hardware_mods::cfs_kit(&self.model(), &self.meta["settings"]).is_some()
+        {
             // the K1 CFS kit: the K1's package has no box program - one of a Hi's or a K2's package unpacked here
             if let Some(other) = crate::hardware_mods::program_root(u.package_dir, u.hardware) {
                 root = other;
@@ -627,7 +666,8 @@ impl Machine {
             return Ok(None);
         }
         let stock = self.dir.join("cfg");
-        let mut text = std::fs::read_to_string(stock.join("printer.cfg")).context("hardware=stock: the printer's stock configuration (cfg/printer.cfg) is missing")?;
+        let mut text = std::fs::read_to_string(stock.join("printer.cfg"))
+            .context("hardware=stock: the printer's stock configuration (cfg/printer.cfg) is missing")?;
         for (id, values) in mods {
             if let Some(m) = mods::by_id(id).filter(|m| m.available()) {
                 text = m.apply(&text, values);
@@ -753,7 +793,11 @@ impl Machine {
         // a Creator 5's saved calibration (its firmware reads it over the configuration's figures): out of its
         // storage, read only, while the emulator does not have the image open; while it runs, as its start read it
         let image_own = self.image();
-        let calibration = if self.running() { std::fs::read_to_string(self.dir.join("cfg-now").join(cfg::CALIBRATION)).ok() } else { crate::flashforge::calibration_in(self, if self.data_image() == self.image() { &read_from } else { &image_own }) };
+        let calibration = if self.running() {
+            std::fs::read_to_string(self.dir.join("cfg-now").join(cfg::CALIBRATION)).ok()
+        } else {
+            crate::flashforge::calibration_in(self, if self.data_image() == self.image() { &read_from } else { &image_own })
+        };
         let _ = std::fs::remove_dir_all(&now);
         std::fs::create_dir_all(&now)?;
         for (n, t) in &files {
@@ -792,7 +836,8 @@ impl Machine {
         if !dry {
             crate::sovol::chip_firmware(&self.model(), &self.dir.join("fw"))?;
         }
-        let hardware = if adopted { now.join("printer.cfg") } else { self.hardware_config(&want, &base)?.unwrap_or_else(|| now.join("printer.cfg")) };
+        let hardware =
+            if adopted { now.join("printer.cfg") } else { self.hardware_config(&want, &base)?.unwrap_or_else(|| now.join("printer.cfg")) };
         if let (Some(text), Some(dir)) = (&calibration, hardware.parent().filter(|d| *d != now)) {
             // (hardware=stock: the stock configuration's copy; the calibration is the printer's all the same)
             std::fs::write(dir.join(cfg::CALIBRATION), text)?;
@@ -1027,7 +1072,11 @@ impl Machine {
     }
 
     pub fn paused(&self) -> bool {
-        self.endpoints().find("pad-qmp").and_then(|e| ask(&e, "query-status", Value::Null).ok()).map(|v| v["status"] == "paused").unwrap_or(false)
+        self.endpoints()
+            .find("pad-qmp")
+            .and_then(|e| ask(&e, "query-status", Value::Null).ok())
+            .map(|v| v["status"] == "paused")
+            .unwrap_or(false)
     }
 
     pub fn summary(&self) -> Value {
@@ -1048,11 +1097,19 @@ impl Machine {
     /// while Klipper is shut down or in error, for the words of the window's banner.
     fn klipper_message(&self, port: u16) -> String {
         static ASKED: std::sync::Mutex<Vec<(String, Instant, String)>> = std::sync::Mutex::new(Vec::new());
-        if let Some((_, _, m)) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(id, at, _)| *id == self.id && at.elapsed() < Duration::from_secs(3)) {
+        if let Some((_, _, m)) = ASKED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(id, at, _)| *id == self.id && at.elapsed() < Duration::from_secs(3))
+        {
             return m.clone();
         }
-        let m = crate::moonraker::Moonraker::at(port).objects(&["webhooks"]).ok()
-            .and_then(|k| k["webhooks"]["state_message"].as_str().map(str::to_string)).unwrap_or_default();
+        let m = crate::moonraker::Moonraker::at(port)
+            .objects(&["webhooks"])
+            .ok()
+            .and_then(|k| k["webhooks"]["state_message"].as_str().map(str::to_string))
+            .unwrap_or_default();
         let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
         asked.retain(|(id, _, _)| *id != self.id);
         asked.push((self.id.clone(), Instant::now(), m.clone()));
@@ -1141,7 +1198,9 @@ impl Machine {
         // how the screen is mounted (the setting "rotate"): as built, the panel, known mounts; while it runs, the turn now
         if let Some(mut mount) = self.board().ok().and_then(|b| b.screen_mount()) {
             if running {
-                mount["now"] = self.endpoints().find("pad-qmp")
+                mount["now"] = self
+                    .endpoints()
+                    .find("pad-qmp")
                     .and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "rotate"})).ok())
                     .unwrap_or(Value::Null);
             }
@@ -1242,7 +1301,8 @@ impl Machine {
                 let options: Vec<&str> = b.machine_options().split(',').collect();
                 for (key, option, property) in [("leds", "ledc=on", "leds"), ("can", "can=", "can-status")] {
                     if options.iter().any(|o| if option.ends_with('=') { o.starts_with(option) } else { *o == option }) {
-                        s[key] = ask(&pad, "qom-get", json!({"path": "/machine", "property": property})).ok()
+                        s[key] = ask(&pad, "qom-get", json!({"path": "/machine", "property": property}))
+                            .ok()
                             .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                             .unwrap_or(Value::Null);
                     }
@@ -1250,7 +1310,9 @@ impl Machine {
             }
             // its filament boxes, which are on the board's RS-485 line (or the CFS-C kit's CAN bus)
             if cfs::count(&model, &self.meta["settings"]) > 0 {
-                s["cfs"] = self.endpoints().find("pad-qmp")
+                s["cfs"] = self
+                    .endpoints()
+                    .find("pad-qmp")
                     .and_then(|e| ask(&e, "qom-get", json!({"path": cfs::qom_path(&model), "property": "cfs-status"})).ok())
                     .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                     .unwrap_or(Value::Null);
@@ -1258,7 +1320,9 @@ impl Machine {
             // boxes that run their own program (`units`): each in its box's place (the CFS boxes, the lite as box 1),
             // the mini after the boxes
             for u in crate::units::wanted(&model, &self.meta["settings"]) {
-                let st = self.endpoints().find(&format!("{}-qmp", u.id))
+                let st = self
+                    .endpoints()
+                    .find(&format!("{}-qmp", u.id))
                     .and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "status"})).ok())
                     .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                     .unwrap_or(Value::Null);
@@ -1283,19 +1347,25 @@ impl Machine {
             crate::attach::status(self, &mut s);
             if nano::firmware(&model, &self.meta["settings"]) {
                 // the unit runs its own program in an emulator of its own: the same words from there
-                s["feed_unit"] = self.endpoints().find("unit-qmp")
+                s["feed_unit"] = self
+                    .endpoints()
+                    .find("unit-qmp")
                     .and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "status"})).ok())
                     .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                     .unwrap_or(Value::Null);
             } else if nano::fitted(&model, &self.meta["settings"]) {
-                s["feed_unit"] = self.endpoints().find("pad-qmp")
+                s["feed_unit"] = self
+                    .endpoints()
+                    .find("pad-qmp")
                     .and_then(|e| ask(&e, "qom-get", json!({"path": "/chardevs/rs485", "property": "nano-status"})).ok())
                     .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                     .unwrap_or(Value::Null);
             }
             // ... and the board that reads its spools' tags
             if nano::tag_board(&model, &self.meta["settings"]) {
-                s["tags"] = self.endpoints().find("pad-qmp")
+                s["tags"] = self
+                    .endpoints()
+                    .find("pad-qmp")
                     .and_then(|e| ask(&e, "qom-get", json!({"path": "/chardevs/rs485", "property": "tags-status"})).ok())
                     .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
                     .unwrap_or(Value::Null);
@@ -1370,7 +1440,9 @@ impl Machine {
         let text = files.get("printer.cfg").cloned().unwrap_or_default();
         let chips = self.chip_table();
         let free = mods::free_pins(&text, &chips);
-        let has = |need: &str| chips.iter().any(|c| c["commands"].as_array().into_iter().flatten().any(|k| k.as_str().unwrap_or("").starts_with(need)));
+        let has = |need: &str| {
+            chips.iter().any(|c| c["commands"].as_array().into_iter().flatten().any(|k| k.as_str().unwrap_or("").starts_with(need)))
+        };
         let list: Vec<Value> = mods::MODS
             .iter()
             .map(|m| {
@@ -1435,7 +1507,10 @@ impl Machine {
                 let turn = if v.is_null() {
                     None
                 } else {
-                    let t = v.as_i64().or_else(|| v.as_str()?.trim().trim_end_matches('°').parse().ok()).filter(|t| [0, 90, 180, 270].contains(t));
+                    let t = v
+                        .as_i64()
+                        .or_else(|| v.as_str()?.trim().trim_end_matches('°').parse().ok())
+                        .filter(|t| [0, 90, 180, 270].contains(t));
                     Some(t.ok_or_else(|| anyhow!("rotate: 0, 90, 180 or 270 (degrees clockwise; null: as built, {})", mount["as_built"]))?)
                 };
                 match turn {
@@ -1526,7 +1601,8 @@ impl Machine {
                 }
                 let desc = self.desc();
                 let mut set = crate::simchips::check_setting(&desc, &self.meta["settings"], k, v).map_err(|e| anyhow!(e))?;
-                let chip_of = |name: &str| desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == name).cloned().unwrap_or(Value::Null);
+                let chip_of =
+                    |name: &str| desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == name).cloned().unwrap_or(Value::Null);
                 for (key, value) in set.clone().as_object().into_iter().flatten() {
                     let Some(name) = key.strip_prefix("chip.").filter(|n| !n.ends_with(".dict")) else {
                         // chips=simulated: each chip speaks by its own program's dictionary, which must be there
@@ -1545,7 +1621,9 @@ impl Machine {
                             set[crate::simchips::dict_key(name)] = json!(rel);
                         }
                         // simulated by its own program's dictionary: said now if there is none
-                        None if value == crate::simchips::SIMULATED => crate::simdict::own_check(&self.dir, &chip_of(name)).map_err(|e| anyhow!(e))?,
+                        None if value == crate::simchips::SIMULATED => {
+                            crate::simdict::own_check(&self.dir, &chip_of(name)).map_err(|e| anyhow!(e))?
+                        }
                         None => {}
                     }
                 }
@@ -1584,15 +1662,27 @@ impl Machine {
                 self.meta["settings"][k] = v.clone();
                 let now = nano::firmware(&self.model(), &self.meta["settings"]);
                 if now {
-                    self.unit_program(nano::hardware_of(&self.model(), &self.meta["settings"]))?;     // it must be there: said now, not at the start
+                    self.unit_program(nano::hardware_of(&self.model(), &self.meta["settings"]))?;
+                    // it must be there: said now, not at the start
                 }
                 if k != "feed_unit_emulation" {
-                    let _ = std::fs::remove_file(self.dir.join(nano::UNIT_FLASH));  // another board, another program: the chip anew
+                    let _ = std::fs::remove_file(self.dir.join(nano::UNIT_FLASH));
+                // another board, another program: the chip anew
                 } else if was != now {
                     // the filaments stay where they were left: their "at" lines go over to the other kind's file
                     let (from, to) = if now { (cfs::STORE, nano::UNIT_STORE) } else { (nano::UNIT_STORE, cfs::STORE) };
-                    let at: String = std::fs::read_to_string(self.dir.join(from)).unwrap_or_default().lines().filter(|l| l.starts_with("at ")).map(|l| format!("{l}\n")).collect();
-                    let rest: String = std::fs::read_to_string(self.dir.join(to)).unwrap_or_default().lines().filter(|l| !l.starts_with("at ")).map(|l| format!("{l}\n")).collect();
+                    let at: String = std::fs::read_to_string(self.dir.join(from))
+                        .unwrap_or_default()
+                        .lines()
+                        .filter(|l| l.starts_with("at "))
+                        .map(|l| format!("{l}\n"))
+                        .collect();
+                    let rest: String = std::fs::read_to_string(self.dir.join(to))
+                        .unwrap_or_default()
+                        .lines()
+                        .filter(|l| !l.starts_with("at "))
+                        .map(|l| format!("{l}\n"))
+                        .collect();
                     if !at.is_empty() {
                         let _ = std::fs::write(self.dir.join(to), rest + &at);
                     }
@@ -1622,9 +1712,11 @@ impl Machine {
                 }
                 let image = self.image();
                 self.may_write(&crate::sovol::root(&image)?).map_err(|e| {
-                    anyhow!("{e} For the screen: start the printer, shut its system down (Mainsail's power menu: Shutdown; \
+                    anyhow!(
+                        "{e} For the screen: start the printer, shut its system down (Mainsail's power menu: Shutdown; \
                              or Moonraker's POST /machine/shutdown), wait until the console says \"reboot: Power down\", \
-                             switch it off, then change the setting.")
+                             switch it off, then change the setting."
+                    )
                 })?;
                 crate::sovol::set_screen(&image, v.as_str().unwrap_or(""))?;
                 self.meta["settings"][k] = v.clone();
@@ -1724,7 +1816,10 @@ impl Machine {
             } else if k == "wifi" {
                 let chips = self.board().map(|b| b.wifi_chips()).unwrap_or_default();
                 if !chips.iter().any(|c| Some(c.as_str()) == v.as_str()) {
-                    bail!("wifi: this printer's board can have {}", if chips.is_empty() { "no other Wi-Fi chip than its own".to_string() } else { chips.join(", ") });
+                    bail!(
+                        "wifi: this printer's board can have {}",
+                        if chips.is_empty() { "no other Wi-Fi chip than its own".to_string() } else { chips.join(", ") }
+                    );
                 }
                 self.meta["settings"][k] = v.clone();
             } else {
@@ -1741,7 +1836,8 @@ impl Machine {
     /// The copies of chosen dictionaries (`simdict`) that no chip is set to speak by any more go.
     pub fn tidy_chip_dicts(&self) {
         let settings = crate::hw::netlist::run::settings(self);
-        let keep: Vec<String> = crate::simchips::names(&self.desc()).into_iter().filter(|n| crate::simchips::dict_of(&settings, n).is_some()).collect();
+        let keep: Vec<String> =
+            crate::simchips::names(&self.desc()).into_iter().filter(|n| crate::simchips::dict_of(&settings, n).is_some()).collect();
         crate::simdict::tidy(&self.dir, &keep);
     }
 
@@ -1761,7 +1857,8 @@ impl Machine {
 
     /// The logs there are: [{"id", "name"}].
     pub fn logs(&self) -> Value {
-        let mut out = vec![json!({"id": "klippy", "name": "Klipper (klippy.log)"}), json!({"id": "console", "name": "Board's serial console"})];
+        let mut out =
+            vec![json!({"id": "klippy", "name": "Klipper (klippy.log)"}), json!({"id": "console", "name": "Board's serial console"})];
         for c in self.chip_names() {
             out.push(json!({"id": format!("wire-{c}"), "name": format!("Klipper and the chip \"{c}\", decoded")}));
         }
@@ -1790,7 +1887,8 @@ impl Machine {
             "unit" => run.join("unit.err"),
             "unit-console" => {
                 // as the program writes it for a terminal: without the colours
-                let text = String::from_utf8_lossy(&tail(&run.join(nano::UNIT_CONSOLE), if whole { 8_000_000 } else { 400_000 })).replace('\r', "");
+                let text = String::from_utf8_lossy(&tail(&run.join(nano::UNIT_CONSOLE), if whole { 8_000_000 } else { 400_000 }))
+                    .replace('\r', "");
                 let mut plain = String::new();
                 let mut chars = text.chars();
                 while let Some(c) = chars.next() {
@@ -1812,9 +1910,22 @@ impl Machine {
                 let Some(fs) = self.data_fs(&image) else { return String::new() };
                 // (the Snapmaker U1: printer_data/logs is a link into another partition, and klippy.log there one
                 // back to klippylogs; OpenCreator from Scratch: its own folder - KLIPPER_LOGS_STORED)
-                let data = KLIPPER_LOGS_STORED.iter().map(|p| fs.read(&format!("{}/{p}", self.data_dir()))).find(|d| !d.is_empty()).unwrap_or_default();
+                let data = KLIPPER_LOGS_STORED
+                    .iter()
+                    .map(|p| fs.read(&format!("{}/{p}", self.data_dir())))
+                    .find(|d| !d.is_empty())
+                    .unwrap_or_default();
                 let text = String::from_utf8_lossy(&data[data.len().saturating_sub(if whole { 8_000_000 } else { 400_000 })..]).to_string();
-                let keep: Vec<&str> = text.lines().filter(|l| !l.starts_with("Stats ") && !l.starts_with("Receive: ") && !l.starts_with("Sent ") && !l.get(..90).unwrap_or(l).contains("Stats ") && !l.contains("Resetting prediction variance")).collect();
+                let keep: Vec<&str> = text
+                    .lines()
+                    .filter(|l| {
+                        !l.starts_with("Stats ")
+                            && !l.starts_with("Receive: ")
+                            && !l.starts_with("Sent ")
+                            && !l.get(..90).unwrap_or(l).contains("Stats ")
+                            && !l.contains("Resetting prediction variance")
+                    })
+                    .collect();
                 return keep[keep.len().saturating_sub(lines)..].join("\n");
             }
             w if w.starts_with("wire-") && chips.iter().any(|c| c == &w[5..]) => return self.wire(&w[5..], lines),
@@ -1827,7 +1938,12 @@ impl Machine {
     /// The last messages between Klipper and a chip, decoded.
     fn wire(&self, chip: &str, lines: usize) -> String {
         let desc = self.desc();
-        let fw = desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == chip).and_then(|c| c["firmware"].as_str().map(str::to_string));
+        let fw = desc["mcus"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["name"] == chip)
+            .and_then(|c| c["firmware"].as_str().map(str::to_string));
         let Some(d) = fw.and_then(|f| firmware::dictionary(&self.dir.join("fw").join(f))) else {
             return "no dictionary for this chip's firmware".into();
         };
@@ -1845,7 +1961,11 @@ impl Machine {
             buf.extend(bytes);
             for payload in proto::split_blocks(buf) {
                 for m in dic.decode(&payload) {
-                    out.push(format!("{:>10.3}  {}  {m}", p[0].parse::<f64>().unwrap_or(0.0), if p[1] == ">" { "Klipper ->" } else { "<- chip   " }));
+                    out.push(format!(
+                        "{:>10.3}  {}  {m}",
+                        p[0].parse::<f64>().unwrap_or(0.0),
+                        if p[1] == ">" { "Klipper ->" } else { "<- chip   " }
+                    ));
                 }
             }
         }
@@ -1858,7 +1978,9 @@ impl Machine {
         let network = self.meta["settings"]["network"].as_str().unwrap_or("none");
         let p = self.meta["net_port"].as_u64().filter(|_| network != "none")? as u16;
         let mut web = vec![(p, 80)];
-        web.extend(self.net_more().into_iter().filter(|(g, _)| *g != SSH_GUEST_PORT && *g != CAMERA_GUEST_PORT).map(|(g, h)| (h as u16, g)));
+        web.extend(
+            self.net_more().into_iter().filter(|(g, _)| *g != SSH_GUEST_PORT && *g != CAMERA_GUEST_PORT).map(|(g, h)| (h as u16, g)),
+        );
         web.push((p + 2, 4408));
         Some(crate::services::Ports { web, moonraker: p + 3, creality: p + 1 })
     }
@@ -1877,7 +1999,7 @@ impl Machine {
                 let whole = !v["job"].is_null() && !v["web"].is_null() && v["klippy"] != "startup";
                 if (0.0..if whole { 15.0 } else { 4.0 }).contains(&age) {
                     let mut v = v;
-                    crate::services::choose(&mut v);      // by the preference now (Mainsail or Fluidd first)
+                    crate::services::choose(&mut v); // by the preference now (Mainsail or Fluidd first)
                     return Some(v);
                 }
             }
@@ -2024,14 +2146,19 @@ impl Machine {
             bail!("This printer has no network (Settings): Klipper's messages come over it.");
         };
         let url = format!("http://127.0.0.1:{}/server/gcode_store?count=200", port + 3);
-        let r = ureq::get(&url).timeout(std::time::Duration::from_secs(5)).call()
-            .map_err(|_| anyhow!("Klipper's messages: no Moonraker answers on this printer's network (not up yet, or a printer without it)"))?;
+        let r = ureq::get(&url).timeout(std::time::Duration::from_secs(5)).call().map_err(|_| {
+            anyhow!("Klipper's messages: no Moonraker answers on this printer's network (not up yet, or a printer without it)")
+        })?;
         let v: Value = serde_json::from_str(&r.into_string()?)?;
         let all = v["result"]["gcode_store"].as_array().cloned().unwrap_or_default();
-        let messages: Vec<Value> = all.into_iter().filter(|m| m["time"].as_f64().unwrap_or(0.0) > since).map(|mut m| {
-            m["error"] = json!(m["type"] != "command" && message_is_error(m["message"].as_str().unwrap_or("")));
-            m
-        }).collect();
+        let messages: Vec<Value> = all
+            .into_iter()
+            .filter(|m| m["time"].as_f64().unwrap_or(0.0) > since)
+            .map(|mut m| {
+                m["error"] = json!(m["type"] != "command" && message_is_error(m["message"].as_str().unwrap_or("")));
+                m
+            })
+            .collect();
         Ok(json!({"via": "moonraker", "messages": messages}))
     }
 
@@ -2051,7 +2178,13 @@ impl Machine {
         if self.running() {
             bail!("Files can be put on the printer only while it is off.");
         }
-        let name: String = file.file_name().unwrap_or_default().to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+        let name: String = file
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' })
+            .collect();
         let image = self.data_image();
         let fs = self.data_fs(&image).ok_or_else(|| anyhow!("the printer's storage has no data partition"))?;
         if fs.list(&format!("{}/printer_data", self.data_dir())).is_empty() {
@@ -2140,7 +2273,10 @@ fn run_dir_among(own: PathBuf, temp: &Path, user: &str, id: &str) -> PathBuf {
     // (FNV-1a: the same for every build of this program, which the launcher and a printer's run both ask)
     let short = format!("{:016x}", id.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3)));
     let tmp = Path::new("/tmp");
-    [temp.join(&named).join(id), tmp.join(&named).join(id), tmp.join(&named).join(&short)].into_iter().find(|p| fits(p)).unwrap_or_else(|| tmp.join(&named).join(&short))
+    [temp.join(&named).join(id), tmp.join(&named).join(id), tmp.join(&named).join(&short)]
+        .into_iter()
+        .find(|p| fits(p))
+        .unwrap_or_else(|| tmp.join(&named).join(&short))
 }
 
 #[cfg(test)]
@@ -2154,10 +2290,16 @@ mod run_dir_tests {
         // a short place of its own: used
         assert_eq!(run_dir_among(PathBuf::from("/w/machines/k1/run"), mac, "someone", "k1"), PathBuf::from("/w/machines/k1/run"));
         // Linux's temporary directory is short
-        assert_eq!(run_dir_among(deep.clone(), Path::new("/tmp"), "someone", "my-k1c-cfs-c-firmware"), PathBuf::from("/tmp/scribbler-someone/my-k1c-cfs-c-firmware"));
+        assert_eq!(
+            run_dir_among(deep.clone(), Path::new("/tmp"), "someone", "my-k1c-cfs-c-firmware"),
+            PathBuf::from("/tmp/scribbler-someone/my-k1c-cfs-c-firmware")
+        );
         // macOS's is not: a short id still fits there, a longer one goes to /tmp
         assert_eq!(run_dir_among(deep.clone(), mac, "someone", "k1"), mac.join("scribbler-someone/k1"));
-        assert_eq!(run_dir_among(deep.clone(), mac, "someone", "my-k1c-cfs-c-firmware"), PathBuf::from("/tmp/scribbler-someone/my-k1c-cfs-c-firmware"));
+        assert_eq!(
+            run_dir_among(deep.clone(), mac, "someone", "my-k1c-cfs-c-firmware"),
+            PathBuf::from("/tmp/scribbler-someone/my-k1c-cfs-c-firmware")
+        );
         // a name of 60 characters: under a short name of its own, the same each time
         let long = "a".repeat(60);
         let d = run_dir_among(deep.clone(), mac, "someone", &long);
@@ -2181,24 +2323,39 @@ pub fn chip_programs(model: &Value, given: Option<&Path>, fw: &Path, say: &dyn F
         }
         let found = match given {
             Some(f) if f.is_file() => Some(f.to_path_buf()),
-            Some(d) if d.is_dir() => files.iter().filter_map(|pat| pat.rsplit('/').next()).find_map(|pat| crate::cfg::matching(d, pat).pop()),
+            Some(d) if d.is_dir() => {
+                files.iter().filter_map(|pat| pat.rsplit('/').next()).find_map(|pat| crate::cfg::matching(d, pat).pop())
+            }
             Some(other) => bail!("chips={}: no such file or folder", other.display()),
             None => firmware::find(&files),
         };
         let Some(found) = found else {
             let whence = match given {
-                Some(d) => format!("{} has no {}", d.display(), files.iter().filter_map(|f| f.rsplit('/').next()).collect::<Vec<_>>().join(" or ")),
+                Some(d) => {
+                    format!("{} has no {}", d.display(), files.iter().filter_map(|f| f.rsplit('/').next()).collect::<Vec<_>>().join(" or "))
+                }
                 None => format!("put {name} into {}", paths::firmware_dirs()[0].display()),
             };
-            bail!("the {}'s firmware has no program for its chip \"{chip}\" ({}): {whence}. {}", model["name"].as_str().unwrap_or("printer"),
-                  p["what"].as_str().unwrap_or("its firmware"), p["where"].as_str().unwrap_or(""));
+            bail!(
+                "the {}'s firmware has no program for its chip \"{chip}\" ({}): {whence}. {}",
+                model["name"].as_str().unwrap_or("printer"),
+                p["what"].as_str().unwrap_or("its firmware"),
+                p["where"].as_str().unwrap_or("")
+            );
         };
         std::fs::create_dir_all(fw)?;
         std::fs::copy(&found, fw.join(&name)).with_context(|| format!("copying {}", found.display()))?;
         let sha = firmware::file_sha256(&found)?;
         let bytes = std::fs::metadata(&found)?.len();
-        say(&format!("chip {chip}: the firmware carries no program for it - {} from {} ({bytes} bytes, SHA-256 {sha}){}", p["what"].as_str().unwrap_or(&name),
-                     found.display(), p["at"].as_str().map(|a| format!(", at {a}, started as the board's boot loader starts it (that loader is not emulated)")).unwrap_or_default()));
+        say(&format!(
+            "chip {chip}: the firmware carries no program for it - {} from {} ({bytes} bytes, SHA-256 {sha}){}",
+            p["what"].as_str().unwrap_or(&name),
+            found.display(),
+            p["at"]
+                .as_str()
+                .map(|a| format!(", at {a}, started as the board's boot loader starts it (that loader is not emulated)"))
+                .unwrap_or_default()
+        ));
         record.insert(chip.clone(), json!({"file": name, "from": found.file_name().unwrap_or_default().to_string_lossy(), "bytes": bytes, "sha256": sha, "at": p["at"]}));
     }
     Ok(Value::Object(record))
@@ -2226,7 +2383,11 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         bail!("the printer needs a name");
     }
     if m["state"] == "not yet" || !m["pad"].is_string() {
-        bail!("the {} cannot be emulated yet: {}", m["name"].as_str().unwrap_or("model"), m["why"].as_str().unwrap_or("its board is not emulated"));
+        bail!(
+            "the {} cannot be emulated yet: {}",
+            m["name"].as_str().unwrap_or("model"),
+            m["why"].as_str().unwrap_or("its board is not emulated")
+        );
     }
     let board = Board::of_model(&m).ok_or_else(|| anyhow!("the model's board is not known"))?;
     let allwinner = board.image_kind() == "creality-allwinner";
@@ -2303,7 +2464,9 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         }
     }
     for k in options.as_object().into_iter().flatten().map(|(k, _)| k) {
-        if !matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY) && !(flashforge && crate::flashforge::is_setting(k)) {
+        if !matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY)
+            && !(flashforge && crate::flashforge::is_setting(k))
+        {
             bail!("unknown option \"{k}\" (shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on)");
         }
     }
@@ -2316,7 +2479,9 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     let loaders = firmware::boot_loaders(&m);
     let boot_loader = match options["boot"].as_str().filter(|b| !b.is_empty()) {
         Some(_) if source.is_some() => bail!("a copy of an existing image keeps the boot loader that is in it"),
-        Some(_) if loaders.is_empty() => bail!("the {}'s boot loader comes with its firmware; there is none to choose", m["name"].as_str().unwrap_or("model")),
+        Some(_) if loaders.is_empty() => {
+            bail!("the {}'s boot loader comes with its firmware; there is none to choose", m["name"].as_str().unwrap_or("model"))
+        }
         Some(b) if !loaders.contains(&b) => bail!("unknown boot loader \"{b}\" ({})", loaders.join(" or ")),
         Some(b) => Some(b.to_string()),
         None => loaders.first().map(|b| b.to_string()),
@@ -2329,10 +2494,16 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     if dev.shell || dev.adb.is_some() || !dev.without.is_empty() {
         if m["development"] == "initramfs" && !dev.without.is_empty() {
             // the K1 family's CFS-C line (`ingenic::initramfs_development`)
-            bail!("without=: the {}'s start-up scripts are in its read-only squashfs; none can be switched off", m["name"].as_str().unwrap_or("model"));
+            bail!(
+                "without=: the {}'s start-up scripts are in its read-only squashfs; none can be switched off",
+                m["name"].as_str().unwrap_or("model")
+            );
         }
-        if !(allwinner || nand || whole || ingenic || snapmaker || flashforge) || (dev.shell && board.shell().is_none()) || (dev.adb.is_some() && !board.has_adb())
-            || ((whole || snapmaker || flashforge) && !dev.without.is_empty()) {
+        if !(allwinner || nand || whole || ingenic || snapmaker || flashforge)
+            || (dev.shell && board.shell().is_none())
+            || (dev.adb.is_some() && !board.has_adb())
+            || ((whole || snapmaker || flashforge) && !dev.without.is_empty())
+        {
             bail!("the {} has no such development services", m["name"].as_str().unwrap_or("model"));
         }
         if source.is_some() && !nand && !whole && !flashforge {
@@ -2385,7 +2556,9 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             let chips = options["chips"].as_str().filter(|c| !c.is_empty()).map(Path::new);
             // (its start-up's MACHINE= line is changed only with keep_machine=on: off unless chosen)
             let keep_machine = !options[crate::flashforge::KEEP_MACHINE].is_null()
-                               && crate::tweaks::check_setting(crate::flashforge::KEEP_MACHINE, &options[crate::flashforge::KEEP_MACHINE]).map_err(|e| anyhow!(e))? == "on";
+                && crate::tweaks::check_setting(crate::flashforge::KEEP_MACHINE, &options[crate::flashforge::KEEP_MACHINE])
+                    .map_err(|e| anyhow!(e))?
+                    == "on";
             let made = crate::flashforge::new_printer(&m, src, chips, &dir, keep_machine, say)?;
             if let Some(adbd) = &dev.adb {
                 crate::flashforge::add_adb(&dir.join("disk.img"), adbd, say)?;
@@ -2444,13 +2617,19 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
                 if m["network"] == "wifi" {
                     // where the printer's screen keeps the networks it has joined: joined by itself from the first start
                     crate::snapmaker::join_wifi(&image, &dir, dev.adb.is_some())?;
-                    say(&format!("Wi-Fi: the network \"{}\" stored as the printer's screen stores one it has joined", crate::snapmaker::WIFI_SSID));
+                    say(&format!(
+                        "Wi-Fi: the network \"{}\" stored as the printer's screen stores one it has joined",
+                        crate::snapmaker::WIFI_SSID
+                    ));
                 }
                 if let Some(adbd) = &dev.adb {
                     // only a printer made with adb: Snapmaker's debug switch, the daemon and its script in the kept overlay
                     crate::snapmaker::add_adb(&image, &dir, adbd, dev.adb_uart, dev.adb_keep)?;
-                    say(&format!("adb: Snapmaker's debug switch is on (/oem/.debug: what is written to the root file system now stays); \
-                                  nocry-adbd on port 5555 of the printer's network{}", allwinner::said_tty(dev.adb_uart)));
+                    say(&format!(
+                        "adb: Snapmaker's debug switch is on (/oem/.debug: what is written to the root file system now stays); \
+                                  nocry-adbd on port 5555 of the printer's network{}",
+                        allwinner::said_tty(dev.adb_uart)
+                    ));
                 }
             }
             None => {
@@ -2474,7 +2653,11 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         if let Some(card) = board.card() {
             let blank = board.nand_layout().blank_card;
             crate::nand::new_card(&dir.join(card), blank)?;
-            say(&format!("an SD card of {} GiB, {}", crate::nand::CARD_BYTES >> 30, if blank { "blank (the printer partitions and formats it)" } else { "formatted" }));
+            say(&format!(
+                "an SD card of {} GiB, {}",
+                crate::nand::CARD_BYTES >> 30,
+                if blank { "blank (the printer partitions and formats it)" } else { "formatted" }
+            ));
             if dev.shell || dev.adb.is_some() || !dev.without.is_empty() {
                 // the overlay is UBIFS here: the services go into it, or come on a USB stick
                 let stick = board.adb_stick().map(|s| dir.join(s));
@@ -2494,7 +2677,10 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             }
             if let Some(adbd) = &dev.adb {
                 crate::sovol::add_adb(&image, &dir, adbd, dev.adb_uart, dev.adb_keep)?;
-                say(&format!("adb: a unit on the printer runs nocry-adbd on port 5555 of its network{}", allwinner::said_tty(dev.adb_uart)));
+                say(&format!(
+                    "adb: a unit on the printer runs nocry-adbd on port 5555 of its network{}",
+                    allwinner::said_tty(dev.adb_uart)
+                ));
             }
             if let Some(stick) = board.network_stick("wifi") {
                 crate::sovol::wifi_stick(&dir.join(stick))?;
@@ -2502,30 +2688,35 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         } else if snapmaker {
             // (cfg and fw are there: `snapmaker::new_printer`)
         } else {
-        let root = firmware::unpacked(&os, say)?;
-        // where the firmware keeps them, where it is not usr/share/klipper (the K1 family's CFS-C line: under apps/)
-        let cfg = root.join(m["config_dir"].as_str().unwrap_or("usr/share/klipper/config")).join(m["config"].as_str().unwrap_or(""));
-        let fw = root.join(m["fw_dir"].as_str().unwrap_or("usr/share/klipper/fw")).join(m["fwdir"].as_str().unwrap_or(""));
-        if programs && m["fwdir"].is_null() {
-            // the chips' programs are not in the firmware: from files of this computer
-            if !cfg.is_dir() {
-                bail!("this firmware has no configuration \"{}\"", m["config"].as_str().unwrap_or(""));
+            let root = firmware::unpacked(&os, say)?;
+            // where the firmware keeps them, where it is not usr/share/klipper (the K1 family's CFS-C line: under apps/)
+            let cfg = root.join(m["config_dir"].as_str().unwrap_or("usr/share/klipper/config")).join(m["config"].as_str().unwrap_or(""));
+            let fw = root.join(m["fw_dir"].as_str().unwrap_or("usr/share/klipper/fw")).join(m["fwdir"].as_str().unwrap_or(""));
+            if programs && m["fwdir"].is_null() {
+                // the chips' programs are not in the firmware: from files of this computer
+                if !cfg.is_dir() {
+                    bail!("this firmware has no configuration \"{}\"", m["config"].as_str().unwrap_or(""));
+                }
+                copy_dir(&cfg, &dir.join("cfg"))?;
+                program_record =
+                    chip_programs(&m, options["chips"].as_str().filter(|c| !c.is_empty()).map(Path::new), &dir.join("fw"), say)?;
+            } else {
+                if !cfg.is_dir() || !fw.is_dir() {
+                    bail!(
+                        "this firmware has no configuration \"{}\" or chip firmware \"{}\"",
+                        m["config"].as_str().unwrap_or(""),
+                        m["fwdir"].as_str().unwrap_or("")
+                    );
+                }
+                copy_dir(&cfg, &dir.join("cfg"))?;
+                copy_dir(&fw, &dir.join("fw"))?;
             }
-            copy_dir(&cfg, &dir.join("cfg"))?;
-            program_record = chip_programs(&m, options["chips"].as_str().filter(|c| !c.is_empty()).map(Path::new), &dir.join("fw"), say)?;
-        } else {
-        if !cfg.is_dir() || !fw.is_dir() {
-            bail!("this firmware has no configuration \"{}\" or chip firmware \"{}\"", m["config"].as_str().unwrap_or(""), m["fwdir"].as_str().unwrap_or(""));
-        }
-        copy_dir(&cfg, &dir.join("cfg"))?;
-        copy_dir(&fw, &dir.join("fw"))?;
-        }
-        for units in nano::PACKAGE_DIRS.iter().map(|d| root.join("usr/share/klipper/fw").join(d)).filter(|d| d.is_dir()) {
-            if nano::supported(&m) {
-                // the feed unit's own programs, for feed_unit_emulation=firmware
-                copy_dir(&units, &dir.join(nano::UNIT_PROGRAMS))?;
+            for units in nano::PACKAGE_DIRS.iter().map(|d| root.join("usr/share/klipper/fw").join(d)).filter(|d| d.is_dir()) {
+                if nano::supported(&m) {
+                    // the feed unit's own programs, for feed_unit_emulation=firmware
+                    copy_dir(&units, &dir.join(nano::UNIT_PROGRAMS))?;
+                }
             }
-        }
         }
         if let Some(bios) = board.bios() {
             // what the emulator loads in boot0's place: the update's boot package
@@ -2634,7 +2825,10 @@ pub fn install_update(m: &mut Machine, update: &Path, say: &dyn Fn(&str)) -> Res
     let model = model(m.meta["model"].as_str().unwrap_or("")).ok_or_else(|| anyhow!("unknown model"))?;
     let board = Board::of_model(&model).ok_or_else(|| anyhow!("the model's board is not known"))?;
     if board.image_kind() != crate::snapmaker::KIND {
-        bail!("the {} is not made from an update file that could be installed this way; it updates itself as the real printer does", model["name"].as_str().unwrap_or("printer"));
+        bail!(
+            "the {} is not made from an update file that could be installed this way; it updates itself as the real printer does",
+            model["name"].as_str().unwrap_or("printer")
+        );
     }
     if !crate::snapmaker::is_update(update) {
         bail!("{} is not a Snapmaker update file", update.display());

@@ -66,8 +66,13 @@ pub fn read(m: &Machine, via: &Via) -> Result<IndexMap<String, String>> {
             let listing = adbfiles::list(&c, dir)?;
             let mut s = adbfiles::Sync::open(&c)?;
             let mut out = IndexMap::new();
-            let mut names: Vec<String> = listing.entries.iter().filter(|e| e.is_file() || e.is_link()).map(|e| e.name.clone())
-                .filter(|n| n.ends_with(".cfg") && !n.strip_prefix("printer-").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))).collect();
+            let mut names: Vec<String> = listing
+                .entries
+                .iter()
+                .filter(|e| e.is_file() || e.is_link())
+                .map(|e| e.name.clone())
+                .filter(|n| n.ends_with(".cfg") && !n.strip_prefix("printer-").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit())))
+                .collect();
             names.sort_by_key(|n| n != "printer.cfg");
             for n in names {
                 let mut buf = Vec::new();
@@ -157,10 +162,13 @@ fn with_fitted(m: &Machine, files: &IndexMap<String, String>) -> IndexMap<String
 pub fn current(m: &Machine) -> Result<(IndexMap<String, String>, String)> {
     let via = via(m);
     match read(m, &via) {
-        Ok(f) => Ok((f, match via {
-            Via::Adb(_) => "read from the running printer, through adb".to_string(),
-            _ => "read from the printer's storage (it is off)".to_string(),
-        })),
+        Ok(f) => Ok((
+            f,
+            match via {
+                Via::Adb(_) => "read from the running printer, through adb".to_string(),
+                _ => "read from the printer's storage (it is off)".to_string(),
+            },
+        )),
         Err(e) => {
             let seen = m.config_last_seen();
             if seen.contains_key("printer.cfg") {
@@ -396,9 +404,12 @@ impl Export {
     }
 
     fn header(&self, printer: &str) -> String {
-        let mut h = format!("# Lines for the Klipper configuration of {printer}, made by `scribbler hw ID export-config`.\n\
+        let mut h = format!(
+            "# Lines for the Klipper configuration of {printer}, made by `scribbler hw ID export-config`.\n\
                              # Apply them yourself (the printer's Files page, Mainsail or Fluidd, adb push): scribbler does not\n\
-                             # write the printer's configuration. Configuration {}.\n", self.source);
+                             # write the printer's configuration. Configuration {}.\n",
+            self.source
+        );
         for c in &self.changes {
             h.push_str(&format!("#   {c}\n"));
         }
@@ -471,12 +482,19 @@ fn is_hw_backup(name: &str) -> bool {
 pub fn leftovers_of(files: &IndexMap<String, String>, names: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     for (n, text) in files {
-        let blocks: Vec<&str> = text.lines().filter_map(|l| l.trim().strip_prefix("# >>> scribbler mod: ")).map(|s| s.split_whitespace().next().unwrap_or("")).collect();
+        let blocks: Vec<&str> = text
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("# >>> scribbler mod: "))
+            .map(|s| s.split_whitespace().next().unwrap_or(""))
+            .collect();
         if !blocks.is_empty() {
             out.push(format!("{n} has lines an earlier scribbler wrote for fitted parts ({}): between \"# >>> scribbler mod: NAME\" and \"# <<< scribbler mod: NAME\"", blocks.join(", ")));
         }
         if text.lines().any(|l| l.trim_start().starts_with("# >>> scribbler hardware")) {
-            out.push(format!("{n} has a block an earlier scribbler wrote for added parts: between \"# >>> scribbler hardware\" and \"{}\"", klipper::END));
+            out.push(format!(
+                "{n} has a block an earlier scribbler wrote for added parts: between \"# >>> scribbler hardware\" and \"{}\"",
+                klipper::END
+            ));
         }
         let off = text.lines().filter(|l| l.starts_with("#scribbler:")).count();
         if off > 0 {
@@ -485,7 +503,11 @@ pub fn leftovers_of(files: &IndexMap<String, String>, names: &[String]) -> Vec<S
     }
     let beside: Vec<&str> = names.iter().map(String::as_str).filter(|n| is_hw_backup(n)).collect();
     if !beside.is_empty() {
-        out.push(format!("the configuration's folder has {} backup file(s) an earlier scribbler put there: {}", beside.len(), beside.join(", ")));
+        out.push(format!(
+            "the configuration's folder has {} backup file(s) an earlier scribbler put there: {}",
+            beside.len(),
+            beside.join(", ")
+        ));
     }
     out
 }
@@ -531,7 +553,8 @@ pub fn change(m: &mut Machine, op: &Value) -> Result<Value> {
     let files = with_fitted(m, &current(m).map(|(f, _)| f).unwrap_or_default());
     let names = klipper::Names::of(&hw, &files);
     let taken = taken(m, &hw, &files);
-    let text = |k: &str| op[k].as_str().map(str::to_string).unwrap_or_else(|| if op[k].is_null() { String::new() } else { op[k].to_string() });
+    let text =
+        |k: &str| op[k].as_str().map(str::to_string).unwrap_or_else(|| if op[k].is_null() { String::new() } else { op[k].to_string() });
     let (part, what) = match op["op"].as_str().unwrap_or("") {
         "add" => {
             let values = op["values"].as_object().cloned().unwrap_or_default();
@@ -560,7 +583,9 @@ pub fn change(m: &mut Machine, op: &Value) -> Result<Value> {
     }
     if !super::switched_on(&m.meta["settings"]) {
         m.set_settings(&json!({super::SWITCH_SETTING: "on"}))?;
-        notes.push("the printer now follows its machine file (machine_file=on): printer.json is made from hardware.json at each start".to_string());
+        notes.push(
+            "the printer now follows its machine file (machine_file=on): printer.json is made from hardware.json at each start".to_string(),
+        );
     }
     if m.running() {
         notes.push("the printer is on: the simulated hardware changes at its next start (switch it off and on)".to_string());
@@ -584,7 +609,10 @@ pub fn view(m: &Machine) -> Result<Value> {
     let mut pins = super::show::pin_table(&hw);
     for c in pins.iter_mut() {
         let chip = c["chip"].as_str().unwrap_or("").to_string();
-        c["cfg_name"] = json!(names.cfg_pin(&format!("{chip}:PA0")).and_then(|p| p.rsplit_once(':').map(|(k, _)| k.to_string())).unwrap_or_else(|| "mcu".into()));
+        c["cfg_name"] = json!(names
+            .cfg_pin(&format!("{chip}:PA0"))
+            .and_then(|p| p.rsplit_once(':').map(|(k, _)| k.to_string()))
+            .unwrap_or_else(|| "mcu".into()));
         for p in c["pins"].as_array_mut().into_iter().flatten() {
             let r = format!("{chip}:{}", p["pin"].as_str().unwrap_or(""));
             p["cfg"] = json!(names.cfg_pin(&r));
@@ -675,7 +703,12 @@ mod tests {
         assert_eq!(e.after.keys().collect::<Vec<_>>(), vec!["printer.cfg"]);
         assert_eq!(e.before["printer.cfg"], CFG);
         let after = &e.after["printer.cfg"];
-        assert!(after.contains("# >>> scribbler mod: temp-sensor\n[temperature_sensor enclosure]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC1\n"), "{after}");
+        assert!(
+            after.contains(
+                "# >>> scribbler mod: temp-sensor\n[temperature_sensor enclosure]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC1\n"
+            ),
+            "{after}"
+        );
         assert!(after.contains("[neopixel case_light]\npin: PA8\nchain_count: 4\n"), "{after}");
         // ahead of Klipper's own block, which stays to the byte
         let save = &CFG[CFG.find("#*# <").unwrap()..];
@@ -704,7 +737,8 @@ mod tests {
     fn a_machine_files_changes_are_exported_with_the_fitted_parts() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/hw/desc-k1c.json");
         let d: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let cx = super::super::import::Context { model: crate::machine::model("k1c").unwrap(), settings: json!({}), attachments: json!({}) };
+        let cx =
+            super::super::import::Context { model: crate::machine::model("k1c").unwrap(), settings: json!({}), attachments: json!({}) };
         let mut hw = super::super::import::from_description(&d, &cx).unwrap();
         let cfg = "[mcu]\nserial: /dev/ttyS7\n\n[mcu nozzle_mcu]\nserial: /dev/ttyS1\n\n[heater_bed]\nheater_pin: PB10\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC4\n";
         let f = files(cfg);
@@ -714,8 +748,16 @@ mod tests {
         let fitted = json!({"runout": {"pin": "PA9"}});
         let e = export_of(&f, fitted.as_object().unwrap(), Some(&hw));
         let after = &e.after["printer.cfg"];
-        assert!(after.contains("[filament_switch_sensor spool_runout]\nswitch_pin: !PA9\n") && after.contains("[temperature_sensor box]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC1\n"), "{after}");
-        assert!(e.changes.iter().any(|c| c.contains("[temperature_sensor box] added")) && e.changes.iter().any(|c| c.starts_with("runout")), "{:?}", e.changes);
+        assert!(
+            after.contains("[filament_switch_sensor spool_runout]\nswitch_pin: !PA9\n")
+                && after.contains("[temperature_sensor box]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC1\n"),
+            "{after}"
+        );
+        assert!(
+            e.changes.iter().any(|c| c.contains("[temperature_sensor box] added")) && e.changes.iter().any(|c| c.starts_with("runout")),
+            "{:?}",
+            e.changes
+        );
         assert_eq!(&patched(cfg, &e.diff("x")), after);
         // (a file without a line end at its end stays one where the change is not at its end)
         let bare = cfg.trim_end_matches('\n');
@@ -741,7 +783,14 @@ mod tests {
         let old = format!("[mcu]\n#scribbler:hw:[adxl345]\n#scribbler:hw:cs_pin: PA4\n\n# >>> scribbler mod: runout\n[filament_switch_sensor spool_runout]\n# <<< scribbler mod: runout\n\n{}\n[fan_generic aux]\n{}\n", klipper::BEGIN, klipper::END);
         let said = leftovers_of(&files(&old), &["printer.cfg".into(), "printer.cfg.hw-20261204_101500".into(), "notes.hw-x".into()]);
         assert_eq!(said.len(), 4, "{said:?}");
-        assert!(said[0].contains("(runout)") && said[1].contains("scribbler hardware") && said[2].contains("2 line(s)") && said[3].contains("1 backup file(s)") && said[3].contains("printer.cfg.hw-20261204_101500"), "{said:?}");
+        assert!(
+            said[0].contains("(runout)")
+                && said[1].contains("scribbler hardware")
+                && said[2].contains("2 line(s)")
+                && said[3].contains("1 backup file(s)")
+                && said[3].contains("printer.cfg.hw-20261204_101500"),
+            "{said:?}"
+        );
     }
 
     /// The rule (2026-12-04): nothing of this program writes a printer's configuration or
@@ -757,7 +806,10 @@ mod tests {
         }
         let machine = std::fs::read_to_string(src.join("machine.rs")).unwrap();
         for gone in ["fn write_config", "fn add_klippy_files", "klippy/extras"] {
-            assert!(!machine.contains(gone), "machine.rs has \"{gone}\" again: the printer's configuration and Klipper's files are never written");
+            assert!(
+                !machine.contains(gone),
+                "machine.rs has \"{gone}\" again: the printer's configuration and Klipper's files are never written"
+            );
         }
         // every write into a printer's storage in machine.rs names its path: none in the configuration's folder
         for (i, l) in machine.lines().enumerate().filter(|(_, l)| l.contains("fs.write(") || l.contains("write_files(")) {

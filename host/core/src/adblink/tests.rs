@@ -33,9 +33,18 @@ impl Daemon {
 
     fn start(noise: &[u8], quiet: bool) -> Arc<Daemon> {
         let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let d = Arc::new(Daemon { line: l.local_addr().unwrap().port(), early: AtomicBool::new(false), quiet: AtomicBool::new(quiet), crossed: AtomicBool::new(false),
-                                  restart: AtomicBool::new(false), online: AtomicBool::new(false), spoken: AtomicBool::new(false),
-                                  instance: AtomicU32::new(1), greeted: AtomicU32::new(0), noise: noise.to_vec() });
+        let d = Arc::new(Daemon {
+            line: l.local_addr().unwrap().port(),
+            early: AtomicBool::new(false),
+            quiet: AtomicBool::new(quiet),
+            crossed: AtomicBool::new(false),
+            restart: AtomicBool::new(false),
+            online: AtomicBool::new(false),
+            spoken: AtomicBool::new(false),
+            instance: AtomicU32::new(1),
+            greeted: AtomicU32::new(0),
+            noise: noise.to_vec(),
+        });
         let me = d.clone();
         std::thread::spawn(move || {
             while let Ok((s, _)) = l.accept() {
@@ -217,7 +226,10 @@ fn the_daemon_speaks_first() {
     let mut text = String::new();
     s.read_to_string(&mut text).unwrap();
     let v: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!((v["serial"].as_str(), v["instance"].as_str(), v["clients"].as_u64()), (Some("up"), Some("00000000000000000000000000000001"), Some(1)));
+    assert_eq!(
+        (v["serial"].as_str(), v["instance"].as_str(), v["clients"].as_u64()),
+        (Some("up"), Some("00000000000000000000000000000001"), Some(1))
+    );
     assert!(c.open("scribbler:nonsense").is_err());
     stop.store(true, Ordering::SeqCst);
 }
@@ -237,18 +249,20 @@ fn many_clients_on_one_line() {
     assert_eq!((sb.read(&mut buf).unwrap(), &buf[..6]), (6, &b"SECOND"[..]));
     assert_eq!((sa.read(&mut buf).unwrap(), &buf[..5]), (5, &b"FIRST"[..]));
     // much data each way, on both at once
-    let work = |c: Connection| std::thread::spawn(move || {
-        let mut big = c.open("big:3000000").unwrap();
-        let mut all = Vec::new();
-        big.read_to_end(&mut all).unwrap();
-        assert!(all.len() == 3_000_000 && all.iter().all(|x| *x == b'x'));
-        let mut sink = c.open("sink:").unwrap();
-        sink.write_all(&vec![b'y'; 2_500_000]).unwrap();
-        sink.write_all(b".").unwrap();
-        let mut buf = [0u8; 16];
-        let n = sink.read(&mut buf).unwrap();
-        assert_eq!(&buf[..n], b"2500001");
-    });
+    let work = |c: Connection| {
+        std::thread::spawn(move || {
+            let mut big = c.open("big:3000000").unwrap();
+            let mut all = Vec::new();
+            big.read_to_end(&mut all).unwrap();
+            assert!(all.len() == 3_000_000 && all.iter().all(|x| *x == b'x'));
+            let mut sink = c.open("sink:").unwrap();
+            sink.write_all(&vec![b'y'; 2_500_000]).unwrap();
+            sink.write_all(b".").unwrap();
+            let mut buf = [0u8; 16];
+            let n = sink.read(&mut buf).unwrap();
+            assert_eq!(&buf[..n], b"2500001");
+        })
+    };
     let (wa, wb) = (work(a.clone()), work(b.clone()));
     wa.join().unwrap();
     wb.join().unwrap();

@@ -207,7 +207,8 @@ pub fn lock() -> Result<std::fs::File> {
     if let Some(d) = path.parent() {
         std::fs::create_dir_all(d)?;
     }
-    let f = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).with_context(|| format!("{}", path.display()))?;
+    let f =
+        std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path).with_context(|| format!("{}", path.display()))?;
     match f.try_lock() {
         Ok(()) => Ok(f),
         Err(std::fs::TryLockError::WouldBlock) => bail!("another input-shaper comparison is running on this computer: one at a time"),
@@ -225,8 +226,11 @@ pub fn running() -> bool {
 
 /// The copies a comparison made and left (found by their mark only): {"id", "name", "running"}.
 pub fn leftovers() -> Vec<Value> {
-    machine::list().iter().filter(|m| m.meta["made_by"] == MARK)
-        .map(|m| json!({"id": m.id, "name": m.name(), "running": m.running()})).collect()
+    machine::list()
+        .iter()
+        .filter(|m| m.meta["made_by"] == MARK)
+        .map(|m| json!({"id": m.id, "name": m.name(), "running": m.running()}))
+        .collect()
 }
 
 /// Deletes the copies left (switched off first). Not while a comparison runs: its copy is one of them.
@@ -272,8 +276,14 @@ pub fn settings(set: &[String]) -> Result<Value> {
 pub fn pattern(center: [f64; 2], span: f64, speed: f64, accel: f64) -> Vec<String> {
     let (cx, cy) = (center[0], center[1]);
     let f = speed * 60.0;
-    let mut lines = vec!["G28".to_string(), "G90".into(), format!("M204 S{}", accel as i64), "G1 Z5 F600".into(),
-                         format!("G1 X{cx:.1} Y{cy:.1} F{}", f as i64), "G4 P500".into()];
+    let mut lines = vec![
+        "G28".to_string(),
+        "G90".into(),
+        format!("M204 S{}", accel as i64),
+        "G1 Z5 F600".into(),
+        format!("G1 X{cx:.1} Y{cy:.1} F{}", f as i64),
+        "G4 P500".into(),
+    ];
     let moves = [(span, 0.0), (0.0, span), (span * 0.7, span * 0.7), (span * 0.7, -span * 0.7), (span / 4.0, 0.0), (0.0, span / 4.0)];
     for _ in 0..3 {
         for (dx, dy) in moves {
@@ -316,7 +326,8 @@ fn klipper_cpu(m: &Machine) -> Option<f64> {
     for l in &lines[..lines.len() - 1] {
         let f: Vec<&str> = l.rsplit_once(')').map(|(_, r)| r).unwrap_or("").split_whitespace().collect();
         if f.len() > 13 {
-            total += f[11].parse::<u64>().unwrap_or(0) + f[12].parse::<u64>().unwrap_or(0);       // utime, stime: fields 14 and 15 of stat
+            total += f[11].parse::<u64>().unwrap_or(0) + f[12].parse::<u64>().unwrap_or(0);
+            // utime, stime: fields 14 and 15 of stat
         }
     }
     Some(total as f64 / tck)
@@ -346,7 +357,11 @@ pub fn saved_in(text: &str) -> Vec<(String, String, f64)> {
         let (mut t, mut f) = (None, None);
         for c in re.captures_iter(text) {
             if &c[2] == axis {
-                if &c[1] == "type" { t = Some(c[3].to_string()) } else { f = c[3].parse::<f64>().ok() }
+                if &c[1] == "type" {
+                    t = Some(c[3].to_string())
+                } else {
+                    f = c[3].parse::<f64>().ok()
+                }
             }
         }
         if let (Some(t), Some(f)) = (t, f) {
@@ -395,12 +410,15 @@ pub fn summarise(results: &[Value], variants: &[String]) -> Value {
             let vals: Vec<f64> = runs.iter().filter_map(|r| r.pointer(at).and_then(Value::as_f64)).collect();
             figs.insert(name.into(), stats(&vals));
         }
-        out.insert(v.clone(), json!({
-            "runs": runs.len(),
-            "failed": results.iter().filter(|r| r["variant"] == **v && r.get("error").is_some()).count(),
-            "figures": figs,
-            "shapers": runs.iter().filter_map(|r| r.get("shapers").cloned()).collect::<Vec<_>>(),
-        }));
+        out.insert(
+            v.clone(),
+            json!({
+                "runs": runs.len(),
+                "failed": results.iter().filter(|r| r["variant"] == **v && r.get("error").is_some()).count(),
+                "figures": figs,
+                "shapers": runs.iter().filter_map(|r| r.get("shapers").cloned()).collect::<Vec<_>>(),
+            }),
+        );
     }
     Value::Object(out)
 }
@@ -409,8 +427,11 @@ pub fn summarise(results: &[Value], variants: &[String]) -> Value {
 pub fn shares(summary: &Value, variants: &[String]) -> Vec<(String, f64)> {
     let key = "moves: residual energy um^2 s";
     let Some(base) = summary["none"]["figures"][key]["mean"].as_f64().filter(|b| *b != 0.0) else { return Vec::new() };
-    variants.iter().filter(|v| *v != "none")
-        .filter_map(|v| summary[v.as_str()]["figures"][key]["mean"].as_f64().map(|m| (v.clone(), 100.0 * m / base))).collect()
+    variants
+        .iter()
+        .filter(|v| *v != "none")
+        .filter_map(|v| summary[v.as_str()]["figures"][key]["mean"].as_f64().map(|m| (v.clone(), 100.0 * m / base)))
+        .collect()
 }
 
 /// The table, as tools/shaper-ab.py printed it.
@@ -418,13 +439,19 @@ pub fn table(summary: &Value, variants: &[String]) -> String {
     let w = FIGURES.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
     let mut lines = vec![format!("{:<w$}  {}", "", variants.iter().map(|v| format!("{v:>22}")).collect::<Vec<_>>().join("  "))];
     for (name, _) in FIGURES {
-        let cells: Vec<String> = variants.iter().map(|v| {
-            let st = &summary[v.as_str()]["figures"][name];
-            format!("{:>22}", match (st["mean"].as_f64(), st["sd"].as_f64()) {
-                (Some(m), Some(sd)) => format!("{} +- {}", g4(m), g2(sd)),
-                _ => "-".into(),
+        let cells: Vec<String> = variants
+            .iter()
+            .map(|v| {
+                let st = &summary[v.as_str()]["figures"][name];
+                format!(
+                    "{:>22}",
+                    match (st["mean"].as_f64(), st["sd"].as_f64()) {
+                        (Some(m), Some(sd)) => format!("{} +- {}", g4(m), g2(sd)),
+                        _ => "-".into(),
+                    }
+                )
             })
-        }).collect();
+            .collect();
         lines.push(format!("{name:<w$}  {}", cells.join("  ")));
     }
     for (v, pct) in shares(summary, variants) {
@@ -449,7 +476,11 @@ fn g(x: f64, digits: i32) -> String {
         format!("{m}e{}{:02}", if n < 0 { '-' } else { '+' }, n.abs())
     } else {
         let s = format!("{:.*}", (digits - 1 - e).max(0) as usize, x);
-        if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+        if s.contains('.') {
+            s.trim_end_matches('0').trim_end_matches('.').to_string()
+        } else {
+            s
+        }
     }
 }
 fn g4(x: f64) -> String {
@@ -502,9 +533,13 @@ fn check(c: &Control) -> Result<()> {
 
 /// Waits until the copy is `want` (stopping now ends it at once).
 fn wait_until(c: &Control, id: &str, want: Want, timeout: Duration) -> Result<()> {
-    let o = tools::wait_for(id, Waiting { timeout, ..Waiting::default() }, &mut |_| {},
-                            &mut |s| if c.now() { Verdict::There } else { tools::judge(want, s) },
-                            Duration::from_secs(if matches!(want, Want::Off) { 0 } else { 1 }).max(Duration::from_millis(250)))?;
+    let o = tools::wait_for(
+        id,
+        Waiting { timeout, ..Waiting::default() },
+        &mut |_| {},
+        &mut |s| if c.now() { Verdict::There } else { tools::judge(want, s) },
+        Duration::from_secs(if matches!(want, Want::Off) { 0 } else { 1 }).max(Duration::from_millis(250)),
+    )?;
     check(c)?;
     match o {
         tools::Outcome::Reached(_) => Ok(()),
@@ -519,7 +554,8 @@ fn gcode(c: &Control, id: &str, script: &str, timeout: Duration) -> Result<()> {
     check(c)?;
     Machine::open(id)?.gcode(script).with_context(|| script.split_whitespace().next().unwrap_or("").to_string())?;
     std::thread::sleep(Duration::from_secs(3));
-    wait_until(c, id, Want::Idle, timeout).with_context(|| format!("{}: the printer did not come back to idle", script.split_whitespace().next().unwrap_or("")))
+    wait_until(c, id, Want::Idle, timeout)
+        .with_context(|| format!("{}: the printer did not come back to idle", script.split_whitespace().next().unwrap_or("")))
 }
 
 /// The recorder on around body(); -> the run's summary ("run" of vib::summary).
@@ -556,8 +592,12 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
             t.step("starting", "");
             match &o.start_cmd {
                 Some(cmd) => {
-                    shell(cmd, &id).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
-                        .spawn().with_context(|| format!("--start-cmd: {cmd}"))?;
+                    shell(cmd, &id)
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .with_context(|| format!("--start-cmd: {cmd}"))?;
                 }
                 None => {
                     m.start()?;
@@ -585,8 +625,10 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
                     let mut rec = recommended_in(&tools::klipper_messages(&m, since).map(|v| v.to_string()).unwrap_or_default());
                     if rec.len() < 2 {
                         // printer.cfg's saved block: read only
-                        let text = crate::adb::Connection::to(&m).and_then(|a| a.run(&format!("cat '{}'", o.cfg_path.replace('\'', "'\\''"))))
-                            .map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+                        let text = crate::adb::Connection::to(&m)
+                            .and_then(|a| a.run(&format!("cat '{}'", o.cfg_path.replace('\'', "'\\''"))))
+                            .map(|b| String::from_utf8_lossy(&b).into_owned())
+                            .unwrap_or_default();
                         for s in saved_in(&text) {
                             if !rec.iter().any(|r| r.0 == s.0) {
                                 rec.push(s);
@@ -594,11 +636,17 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
                         }
                         rec.sort_by(|a, b| a.0.cmp(&b.0));
                     }
-                    shapers = Some(json!(rec.iter().map(|(a, ty, f)| (a.clone(), json!({"type": ty, "freq": f}))).collect::<serde_json::Map<_, _>>()));
+                    shapers = Some(json!(rec
+                        .iter()
+                        .map(|(a, ty, f)| (a.clone(), json!({"type": ty, "freq": f})))
+                        .collect::<serde_json::Map<_, _>>()));
                     if rec.len() < 2 {
                         bail!("SHAPER_CALIBRATE: no recommended shapers found ({rec:?})");
                     }
-                    let set = format!("SET_INPUT_SHAPER SHAPER_TYPE_X={} SHAPER_FREQ_X={:.1} SHAPER_TYPE_Y={} SHAPER_FREQ_Y={:.1}", rec[0].1, rec[0].2, rec[1].1, rec[1].2);
+                    let set = format!(
+                        "SET_INPUT_SHAPER SHAPER_TYPE_X={} SHAPER_FREQ_X={:.1} SHAPER_TYPE_Y={} SHAPER_FREQ_Y={:.1}",
+                        rec[0].1, rec[0].2, rec[1].1, rec[1].2
+                    );
                     t.step("calibrating", &set);
                     gcode(c, &id, &set, Duration::from_secs(600))
                 }
@@ -616,7 +664,8 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
                     if let Some(cmd) = &o.custom_cmd {
                         check(c)?;
                         t.step("calibrating", cmd);
-                        let st = shell(cmd, &id).stdin(std::process::Stdio::null()).status().with_context(|| format!("--custom-cmd: {cmd}"))?;
+                        let st =
+                            shell(cmd, &id).stdin(std::process::Stdio::null()).status().with_context(|| format!("--custom-cmd: {cmd}"))?;
                         if !st.success() {
                             bail!("--custom-cmd: {st}");
                         }
@@ -642,7 +691,14 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
             match &o.gcode {
                 Some(f) => {
                     t.step("moves", &format!("printing {}", f.display()));
-                    let test = tools::Test { file: f.clone(), timeout: Some(o.print_timeout), grace: None, logs: Some(out.join(format!("{name}-logs"))), start: None, before: Vec::new() };
+                    let test = tools::Test {
+                        file: f.clone(),
+                        timeout: Some(o.print_timeout),
+                        grace: None,
+                        logs: Some(out.join(format!("{name}-logs"))),
+                        start: None,
+                        before: Vec::new(),
+                    };
                     let r = tools::run_test(&id, &test, Some(&tools::klipper_messages), &mut |_| {})?;
                     check(c)?;
                     let ok = r["state"] == "complete";
@@ -759,7 +815,8 @@ pub fn run(o: &Options, c: &Control, say: &mut dyn FnMut(&Value)) -> Result<Valu
 
 // ---- the command line
 
-pub const USAGE: &str = "shaper-ab GOLDEN [--variants none,klipper,custom] [--repeats 3] [--custom-gcode FILE] [--custom-cmd \"CMD {id}\"]\n\
+pub const USAGE: &str =
+    "shaper-ab GOLDEN [--variants none,klipper,custom] [--repeats 3] [--custom-gcode FILE] [--custom-cmd \"CMD {id}\"]\n\
     \x20         [--gcode FILE.gcode] [--set KEY=VALUE]... [--start-cmd \"CMD {id}\"] [--out DIR] [--keep] [--progress json]\n\
     \x20         [--center X Y] [--span MM] [--speed MM/S] [--accel MM/S^2] [--cfg-path PATH]\n\
     \x20         [--ready-timeout 40m] [--print-timeout 2h] [--calibration-timeout 2h]\n\
@@ -789,7 +846,8 @@ pub fn parse(args: &[String]) -> Result<(Options, bool)> {
             }
             continue;
         };
-        let mut val = |n: &str| -> Result<String> { inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| anyhow!("--{n} needs a value")) };
+        let mut val =
+            |n: &str| -> Result<String> { inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| anyhow!("--{n} needs a value")) };
         match name.as_str() {
             "variants" => o.variants = val("variants")?.split(',').map(str::trim).filter(|v| !v.is_empty()).map(str::to_string).collect(),
             "repeats" => o.repeats = val("repeats")?.parse().map_err(|_| anyhow!("--repeats: a whole number"))?,
@@ -818,7 +876,7 @@ pub fn parse(args: &[String]) -> Result<(Options, bool)> {
                 other => bail!("--progress json|text, not \"{other}\""),
             },
             "scribbler" => {
-                val("scribbler")?;     // (tools/shaper-ab.py's: which program; this one)
+                val("scribbler")?; // (tools/shaper-ab.py's: which program; this one)
             }
             other => bail!("unknown option --{other}\n{USAGE}"),
         }
@@ -847,16 +905,31 @@ pub fn cli(args: &[String]) -> Result<i32> {
         if json_progress {
             println!("{v}");
         } else {
-            eprintln!("{:>7.1}s  run {}/{} {} {}: {}{}", v["elapsed_s"].as_f64().unwrap_or(0.0), v["run"], v["of"], v["variant"].as_str().unwrap_or(""),
-                      v["repeat"], v["step"].as_str().unwrap_or(""), match v["detail"].as_str() { Some(d) if !d.is_empty() => format!(" ({d})"), _ => String::new() });
+            eprintln!(
+                "{:>7.1}s  run {}/{} {} {}: {}{}",
+                v["elapsed_s"].as_f64().unwrap_or(0.0),
+                v["run"],
+                v["of"],
+                v["variant"].as_str().unwrap_or(""),
+                v["repeat"],
+                v["step"].as_str().unwrap_or(""),
+                match v["detail"].as_str() {
+                    Some(d) if !d.is_empty() => format!(" ({d})"),
+                    _ => String::new(),
+                }
+            );
         }
     };
     let report = run(&o, &c, &mut say)?;
     let report_file = std::path::absolute(&o.out)?.join("report.json");
     if json_progress {
-        let shares: serde_json::Map<String, Value> = shares(&report["summary"], &o.variants).into_iter().map(|(v, p)| (v, json!((p * 10.0).round() / 10.0))).collect();
-        println!("{}", json!({"done": true, "report": report_file, "stopped": report["stopped"], "summary": report["summary"],
-                              "residual_pct_of_none": shares, "table": report["table"]}));
+        let shares: serde_json::Map<String, Value> =
+            shares(&report["summary"], &o.variants).into_iter().map(|(v, p)| (v, json!((p * 10.0).round() / 10.0))).collect();
+        println!(
+            "{}",
+            json!({"done": true, "report": report_file, "stopped": report["stopped"], "summary": report["summary"],
+                              "residual_pct_of_none": shares, "table": report["table"]})
+        );
     } else {
         println!("{}", report["table"].as_str().unwrap_or(""));
         println!("report: {}", report_file.display());
@@ -880,13 +953,20 @@ mod tests {
     fn figures_over_the_repeats() {
         assert_eq!(stats(&[]), Value::Null);
         let s = stats(&[1.0, 2.0, 3.0]);
-        assert_eq!((s["mean"].as_f64(), s["min"].as_f64(), s["max"].as_f64(), s["sd"].as_f64(), s["n"].as_u64()), (Some(2.0), Some(1.0), Some(3.0), Some(1.0), Some(3)));
+        assert_eq!(
+            (s["mean"].as_f64(), s["min"].as_f64(), s["max"].as_f64(), s["sd"].as_f64(), s["n"].as_u64()),
+            (Some(2.0), Some(1.0), Some(3.0), Some(1.0), Some(3))
+        );
         assert_eq!(stats(&[5.0])["sd"], 0.0);
         let variants: Vec<String> = vec!["none".into(), "klipper".into()];
         let mut failed = run_of("klipper", 0.0, [0.0, 0.0], None);
         failed["error"] = json!("boom");
-        let results = vec![run_of("none", 11520.0, [40.0, 30.0], Some(100.0)), run_of("none", 11520.0, [42.0, 30.0], None),
-                           run_of("klipper", 601.0, [5.0, 4.0], Some(150.0)), failed];
+        let results = vec![
+            run_of("none", 11520.0, [40.0, 30.0], Some(100.0)),
+            run_of("none", 11520.0, [42.0, 30.0], None),
+            run_of("klipper", 601.0, [5.0, 4.0], Some(150.0)),
+            failed,
+        ];
         let s = summarise(&results, &variants);
         assert_eq!(s["none"]["runs"], 2);
         assert_eq!(s["klipper"]["failed"], 1);
@@ -919,15 +999,36 @@ mod tests {
         assert_eq!(recommended_in(msg), vec![("x".to_string(), "ei".to_string(), 63.6), ("y".to_string(), "mzv".to_string(), 52.4)]);
         // (inside a JSON dump of the messages, as klipper_messages gives them)
         assert_eq!(recommended_in(&json!({"messages": [{"message": msg}]}).to_string()).len(), 2);
-        let cfg = "#*# [input_shaper]\n#*# shaper_type_y = zv\n#*# shaper_freq_y = 43.2\n#*# shaper_type_x = mzv\n#*# shaper_freq_x = 53.6\n";
+        let cfg =
+            "#*# [input_shaper]\n#*# shaper_type_y = zv\n#*# shaper_freq_y = 43.2\n#*# shaper_type_x = mzv\n#*# shaper_freq_x = 53.6\n";
         assert_eq!(saved_in(cfg), vec![("x".to_string(), "mzv".to_string(), 53.6), ("y".to_string(), "zv".to_string(), 43.2)]);
     }
 
     #[test]
     fn the_command_line() {
-        let a: Vec<String> = ["gold", "--variants", "none,klipper,custom", "--repeats=2", "--custom-cmd", "fs {id}", "--set", "fast_heat=on",
-                              "--set", "resonance=p.json", "--center", "100", "90", "--progress", "json", "--keep", "--ready-timeout", "10m"]
-            .iter().map(|s| s.to_string()).collect();
+        let a: Vec<String> = [
+            "gold",
+            "--variants",
+            "none,klipper,custom",
+            "--repeats=2",
+            "--custom-cmd",
+            "fs {id}",
+            "--set",
+            "fast_heat=on",
+            "--set",
+            "resonance=p.json",
+            "--center",
+            "100",
+            "90",
+            "--progress",
+            "json",
+            "--keep",
+            "--ready-timeout",
+            "10m",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let (o, j) = parse(&a).unwrap();
         assert!(j && o.keep);
         assert_eq!((o.golden.as_str(), o.repeats, o.center), ("gold", 2, [100.0, 90.0]));

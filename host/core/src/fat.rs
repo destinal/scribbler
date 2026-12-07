@@ -72,9 +72,14 @@ struct Node {
 
 /// Whether FAT's long names can hold this name.
 pub fn name_ok(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && name.encode_utf16().count() <= 255
+    !name.is_empty()
+        && name != "."
+        && name != ".."
+        && name.encode_utf16().count() <= 255
         && !name.chars().any(|c| (c as u32) < 0x20 || "\"*/:<>?\\|".contains(c) || c == '\u{7f}')
-        && !name.ends_with(' ') && !name.ends_with('.') && !name.starts_with(' ')
+        && !name.ends_with(' ')
+        && !name.ends_with('.')
+        && !name.starts_with(' ')
 }
 
 fn plain_83(name: &str) -> Option<[u8; 11]> {
@@ -95,7 +100,11 @@ fn plain_83(name: &str) -> Option<[u8; 11]> {
 /// An 8.3 alias for a long name, not one of `taken`.
 fn alias(name: &str, taken: &[[u8; 11]]) -> [u8; 11] {
     let clean = |s: &str, n: usize| -> Vec<u8> {
-        s.chars().filter(|c| *c != ' ' && *c != '.').map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() as u8 } else { b'_' }).take(n).collect()
+        s.chars()
+            .filter(|c| *c != ' ' && *c != '.')
+            .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() as u8 } else { b'_' })
+            .take(n)
+            .collect()
     };
     let (base, ext) = match name.rsplit_once('.') {
         Some((b, e)) if !b.is_empty() => (b, e),
@@ -137,11 +146,18 @@ fn fat_time(secs: u64) -> (u16, u16) {
     if !(1980..=2107).contains(&y) {
         return (0x21, 0); // 1980-01-01
     }
-    ((((y - 1980) as u16) << 9) | ((m as u16) << 5) | d as u16, ((rem / 3600) as u16) << 11 | (((rem % 3600) / 60) as u16) << 5 | ((rem % 60) / 2) as u16)
+    (
+        (((y - 1980) as u16) << 9) | ((m as u16) << 5) | d as u16,
+        ((rem / 3600) as u16) << 11 | (((rem % 3600) / 60) as u16) << 5 | ((rem % 60) / 2) as u16,
+    )
 }
 
 fn entries_of(n: &Node) -> u64 {
-    if plain_83(&n.name).is_some() { 1 } else { 1 + n.name.encode_utf16().count().div_ceil(13) as u64 }
+    if plain_83(&n.name).is_some() {
+        1
+    } else {
+        1 + n.name.encode_utf16().count().div_ceil(13) as u64
+    }
 }
 
 fn walk(dir: &Path, path: &str, out: &mut Built, seen: &mut dyn FnMut()) -> Vec<Node> {
@@ -151,7 +167,11 @@ fn walk(dir: &Path, path: &str, out: &mut Built, seen: &mut dyn FnMut()) -> Vec<
 /// `walk`, taking of the folder's own names only `only` where it is given (a stick with one file).
 fn walk_only(dir: &Path, path: &str, only: Option<&std::ffi::OsStr>, out: &mut Built, seen: &mut dyn FnMut()) -> Vec<Node> {
     let mut names: Vec<(String, PathBuf)> = match std::fs::read_dir(dir) {
-        Ok(d) => d.flatten().filter(|e| only.is_none_or(|o| e.file_name() == o)).map(|e| (e.file_name().to_string_lossy().into_owned(), e.path())).collect(),
+        Ok(d) => d
+            .flatten()
+            .filter(|e| only.is_none_or(|o| e.file_name() == o))
+            .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
+            .collect(),
         Err(e) => {
             out.left_out.push((path.to_string(), format!("cannot be read: {e}")));
             return Vec::new();
@@ -182,7 +202,18 @@ fn walk_only(dir: &Path, path: &str, only: Option<&std::ffi::OsStr>, out: &mut B
             let short = plain_83(&name).unwrap_or_else(|| alias(&name, &taken));
             taken.push(short);
             let mtime = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-            nodes.push(Node { name, host, path: at, dir: meta.is_dir(), size: if meta.is_dir() { 0 } else { meta.len() }, mtime, children: Vec::new(), short, first: 0, clusters: 0 });
+            nodes.push(Node {
+                name,
+                host,
+                path: at,
+                dir: meta.is_dir(),
+                size: if meta.is_dir() { 0 } else { meta.len() },
+                mtime,
+                children: Vec::new(),
+                short,
+                first: 0,
+                clusters: 0,
+            });
             seen();
         }
     }
@@ -243,7 +274,10 @@ pub fn size_for_with(folder: &Path, on: &mut dyn FnMut(Phase)) -> u64 {
     let mut files = 0u64;
     fn sum(nodes: &[Node]) -> u64 {
         // each file's last cluster and each folder's own clusters, at the largest cluster size
-        nodes.iter().map(|n| if n.dir { 65536 + 64 * (n.children.len() as u64 + 2) * 2 + sum(&n.children) } else { n.size.div_ceil(32768) * 32768 }).sum()
+        nodes
+            .iter()
+            .map(|n| if n.dir { 65536 + 64 * (n.children.len() as u64 + 2) * 2 + sum(&n.children) } else { n.size.div_ceil(32768) * 32768 })
+            .sum()
     }
     let content = sum(&walk(folder, "", &mut out, &mut || {
         files += 1;
@@ -301,10 +335,28 @@ pub fn build_file_with(file: &Path, image: &Path, size: u64, label: &str, on: &m
     Ok(built)
 }
 
-fn build_of(folder: Option<&Path>, only: Option<&std::ffi::OsStr>, image: &Path, size: u64, label: &str, on: &mut dyn FnMut(Phase)) -> Result<Built> {
+fn build_of(
+    folder: Option<&Path>,
+    only: Option<&std::ffi::OsStr>,
+    image: &Path,
+    size: u64,
+    label: &str,
+    on: &mut dyn FnMut(Phase),
+) -> Result<Built> {
     let g = Geometry::of(size)?;
     let mut out = Built { size, ..Built::default() };
-    let mut root = Node { name: String::new(), host: PathBuf::new(), path: String::new(), dir: true, size: 0, mtime: 0, children: Vec::new(), short: [b' '; 11], first: 0, clusters: 0 };
+    let mut root = Node {
+        name: String::new(),
+        host: PathBuf::new(),
+        path: String::new(),
+        dir: true,
+        size: 0,
+        mtime: 0,
+        children: Vec::new(),
+        short: [b' '; 11],
+        first: 0,
+        clusters: 0,
+    };
     if let Some(f) = folder {
         if !f.is_dir() {
             bail!("{}: not a folder", f.display());
@@ -558,13 +610,22 @@ impl Volume {
         let len = f.metadata()?.len();
         let mut s = [0u8; 512];
         f.read_exact(&mut s).map_err(|_| anyhow!("too short for a disk"))?;
-        let boot = |s: &[u8; 512]| s[510] == 0x55 && s[511] == 0xAA && matches!(s[0], 0xEB | 0xE9) && u16::from_le_bytes([s[11], s[12]]).is_power_of_two() && s[16] > 0;
+        let boot = |s: &[u8; 512]| {
+            s[510] == 0x55
+                && s[511] == 0xAA
+                && matches!(s[0], 0xEB | 0xE9)
+                && u16::from_le_bytes([s[11], s[12]]).is_power_of_two()
+                && s[16] > 0
+        };
         let mut start = 0u64;
         if !boot(&s) {
             if s[510] != 0x55 || s[511] != 0xAA {
                 bail!("no partition table and no FAT volume");
             }
-            let part = (0..4).map(|i| &s[446 + 16 * i..462 + 16 * i]).find(|p| matches!(p[4], 0x0B | 0x0C | 0x0E | 0x06 | 0x01 | 0x04)).ok_or_else(|| anyhow!("no FAT partition in the partition table"))?;
+            let part = (0..4)
+                .map(|i| &s[446 + 16 * i..462 + 16 * i])
+                .find(|p| matches!(p[4], 0x0B | 0x0C | 0x0E | 0x06 | 0x01 | 0x04))
+                .ok_or_else(|| anyhow!("no FAT partition in the partition table"))?;
             start = u32::from_le_bytes(part[8..12].try_into().unwrap()) as u64 * 512;
             if start == 0 || start + 512 > len {
                 bail!("the partition table points outside the disk");
@@ -665,7 +726,9 @@ impl Volume {
             let at = self.start + (self.reserved + self.fat_sectors) * self.bps;
             if self.f.seek(SeekFrom::Start(at)).and_then(|_| self.f.read_exact(&mut raw)).is_err() {
                 out.problems.push("the second table cannot be read".into());
-            } else if let Some(i) = raw.chunks_exact(4).zip(&self.fat).skip(2).position(|(c, a)| u32::from_le_bytes(c.try_into().unwrap()) & 0x0FFF_FFFF != *a) {
+            } else if let Some(i) =
+                raw.chunks_exact(4).zip(&self.fat).skip(2).position(|(c, a)| u32::from_le_bytes(c.try_into().unwrap()) & 0x0FFF_FFFF != *a)
+            {
                 out.problems.push(format!("the two copies of the table differ (from cluster {})", i + 2));
             }
         }
@@ -725,16 +788,35 @@ impl Volume {
                     String::from_utf16_lossy(&units)
                 } else {
                     let part = |b: &[u8], lower: bool| -> String {
-                        let s: String = b.iter().map(|c| if c.is_ascii_graphic() { *c as char } else if *c == b' ' { ' ' } else { '_' }).collect();
+                        let s: String = b
+                            .iter()
+                            .map(|c| {
+                                if c.is_ascii_graphic() {
+                                    *c as char
+                                } else if *c == b' ' {
+                                    ' '
+                                } else {
+                                    '_'
+                                }
+                            })
+                            .collect();
                         let s = s.trim_end().to_string();
-                        if lower { s.to_lowercase() } else { s }
+                        if lower {
+                            s.to_lowercase()
+                        } else {
+                            s
+                        }
                     };
                     let mut first8 = e[..8].to_vec();
                     if first8[0] == 0x05 {
                         first8[0] = 0xE5;
                     }
                     let (base, ext) = (part(&first8, e[12] & 0x08 != 0), part(&e[8..11], e[12] & 0x10 != 0));
-                    if ext.is_empty() { base } else { format!("{base}.{ext}") }
+                    if ext.is_empty() {
+                        base
+                    } else {
+                        format!("{base}.{ext}")
+                    }
                 };
                 let mut at = path.clone();
                 at.push(name);
@@ -752,7 +834,9 @@ impl Volume {
                         }
                     } else {
                         match self.chain(first, &mut owned, size.div_ceil(cb)) {
-                            Ok(c) if c.len() as u64 != size.div_ceil(cb) => out.problems.push(format!("{}: {} bytes, but {} clusters", item.path.join("/"), size, c.len())),
+                            Ok(c) if c.len() as u64 != size.div_ceil(cb) => {
+                                out.problems.push(format!("{}: {} bytes, but {} clusters", item.path.join("/"), size, c.len()))
+                            }
                             Ok(_) => {}
                             Err(e) => out.problems.push(format!("{}: {e}", item.path.join("/"))),
                         }
@@ -770,7 +854,9 @@ impl Volume {
             return Ok(());
         }
         let mut owned = vec![false; self.fat.len()];
-        let chain = self.chain(item.first, &mut owned, item.size.div_ceil(self.cluster_bytes())).map_err(|e| anyhow!("{}: {e}", item.path.join("/")))?;
+        let chain = self
+            .chain(item.first, &mut owned, item.size.div_ceil(self.cluster_bytes()))
+            .map_err(|e| anyhow!("{}: {e}", item.path.join("/")))?;
         self.read_clusters(&chain, item.size, to)
     }
 }
@@ -839,7 +925,11 @@ mod tests {
         raw[fat_at + first * 4..fat_at + first * 4 + 4].copy_from_slice(&0u32.to_le_bytes());
         std::fs::write(&image, &raw).unwrap();
         let c = Volume::open(&image).unwrap().check();
-        assert!(c.problems.iter().any(|p| p.contains("A long name")) && c.problems.iter().any(|p| p.contains("two copies")), "{:?}", c.problems);
+        assert!(
+            c.problems.iter().any(|p| p.contains("A long name")) && c.problems.iter().any(|p| p.contains("two copies")),
+            "{:?}",
+            c.problems
+        );
         // marked as in use
         raw[(PART_START * SECTOR) as usize + 65] |= 1;
         std::fs::write(&image, &raw).unwrap();

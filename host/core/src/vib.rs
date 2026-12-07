@@ -64,7 +64,11 @@ pub fn sensor_stem(rec: &Path, chip: &str) -> PathBuf {
 pub fn sensor_files(rec: &Path) -> Vec<PathBuf> {
     let Some(stem) = rec.file_stem().map(|s| format!("{}-accel-", s.to_string_lossy())) else { return Vec::new() };
     let dir = rec.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut out: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
         .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&stem) && n.ends_with(".csv")))
         .collect();
     out.sort();
@@ -92,8 +96,10 @@ pub fn start(m: &Machine, file: Option<&Path>) -> Result<PathBuf> {
     ask(e, "qom-set", json!({"path": "/machine", "property": "vib", "value": format!("start {text}")}))
         .with_context(|| format!("the {name} chip's emulator"))?;
     // the sensors, on the recorder's time scale: its first line's time in the clock the emulators share
-    let t0 = ask(e, "qom-get", json!({"path": "/machine", "property": "vib"})).ok()
-        .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok()).and_then(|v| v["t0"].as_i64());
+    let t0 = ask(e, "qom-get", json!({"path": "/machine", "property": "vib"}))
+        .ok()
+        .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok())
+        .and_then(|v| v["t0"].as_i64());
     if let Some(t0) = t0 {
         for (chip, ce, state) in &chips {
             if state["accels"].as_u64().unwrap_or(0) == 0 {
@@ -118,7 +124,8 @@ pub fn stop(m: &Machine) -> Result<Option<PathBuf>> {
     for (name, e, s) in chips(m)? {
         let sensors = s["sensors"].as_array().is_some_and(|a| !a.is_empty());
         if s["recording"] == true || sensors {
-            ask(&e, "qom-set", json!({"path": "/machine", "property": "vib", "value": "stop"})).with_context(|| format!("the {name} chip's emulator"))?;
+            ask(&e, "qom-set", json!({"path": "/machine", "property": "vib", "value": "stop"}))
+                .with_context(|| format!("the {name} chip's emulator"))?;
         }
         if s["recording"] == true {
             file = s["path"].as_str().map(PathBuf::from);
@@ -131,12 +138,15 @@ pub fn stop(m: &Machine) -> Result<Option<PathBuf>> {
 pub fn status(m: &Machine) -> Result<Value> {
     let chips = chips(m)?;
     let rec = chips.iter().find(|(_, _, s)| s["recording"] == true);
-    let sensors: Vec<Value> = chips.iter().flat_map(|(name, _, s)| {
-        s["sensors"].as_array().cloned().unwrap_or_default().into_iter().map(move |mut x| {
-            x["chip"] = json!(name);
-            x
+    let sensors: Vec<Value> = chips
+        .iter()
+        .flat_map(|(name, _, s)| {
+            s["sensors"].as_array().cloned().unwrap_or_default().into_iter().map(move |mut x| {
+                x["chip"] = json!(name);
+                x
+            })
         })
-    }).collect();
+        .collect();
     Ok(match rec {
         Some((name, _, s)) => json!({"recording": true, "chip": name, "path": s["path"], "rows": s["rows"], "sensors": sensors}),
         None => json!({"recording": false, "available": chips.iter().any(|(_, _, s)| s["steps_x"] == true), "last": last(m)}),
@@ -167,7 +177,10 @@ fn numbers(path: &Path, line: &str) -> Result<Option<Vec<f64>>> {
     if line.starts_with('#') || line.trim().is_empty() {
         return Ok(None);
     }
-    line.split(',').map(|w| w.trim().parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>().map(Some)
+    line.split(',')
+        .map(|w| w.trim().parse::<f64>())
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map(Some)
         .map_err(|_| anyhow!("{}: not a line of the recorder's: {line}", path.display()))
 }
 
@@ -304,7 +317,11 @@ fn stretch(rows: &[Row], a: usize, b: usize) -> Stretch {
 }
 
 fn rms(s: &Stretch) -> [f64; 2] {
-    if s.time > 0.0 { [(s.energy[0] / s.time).sqrt(), (s.energy[1] / s.time).sqrt()] } else { [0.0; 2] }
+    if s.time > 0.0 {
+        [(s.energy[0] / s.time).sqrt(), (s.energy[1] / s.time).sqrt()]
+    } else {
+        [0.0; 2]
+    }
 }
 
 /// The frequency a decaying ring has, by its zero crossings (of the axis with more energy), Hz; None: too few.
@@ -371,7 +388,8 @@ fn cut_moves(rows: &[Row]) -> Vec<(usize, usize)> {
 pub fn sensor_summary(rows: &[Row], readings: &[Reading]) -> Value {
     let busy: Vec<(f64, f64)> = cut_moves(rows).iter().map(|&(a, b)| (rows[a - 1].t, rows[b].t + SETTLE_S)).collect();
     let (from, to) = (rows.first().map(|r| r.t).unwrap_or(0.0), rows.last().map(|r| r.t).unwrap_or(0.0));
-    let still: Vec<&Reading> = readings.iter().filter(|r| r.t >= from && r.t <= to && !busy.iter().any(|&(a, b)| r.t >= a && r.t <= b)).collect();
+    let still: Vec<&Reading> =
+        readings.iter().filter(|r| r.t >= from && r.t <= to && !busy.iter().any(|&(a, b)| r.t >= a && r.t <= b)).collect();
     let noise = (still.len() >= 2).then(|| {
         let n = still.len() as f64;
         let mut out = [0.0; 3];
@@ -436,10 +454,13 @@ pub fn summarise(rows: &[Row], file: &str) -> Value {
     settle_hz.sort_by(|a, b| a.0.total_cmp(&b.0));
     let half = settle_hz.iter().map(|h| h.1).sum::<f64>() / 2.0;
     let mut acc = 0.0;
-    let dominant = settle_hz.iter().find(|h| {
-        acc += h.1;
-        acc >= half
-    }).map(|h| r4(h.0));
+    let dominant = settle_hz
+        .iter()
+        .find(|h| {
+            acc += h.1;
+            acc >= half
+        })
+        .map(|h| r4(h.0));
     let (printer, real) = (rows[n - 1].t - rows[0].t, rows[n - 1].real - rows[0].real);
     let slows: Vec<f64> = rows.iter().map(|r| r.slow).collect();
     let r = rms(&all);
@@ -504,18 +525,20 @@ mod tests {
     fn step_rows(steps_at: &[f64], dur: f64) -> Vec<Row> {
         let (w, z, u) = (2.0 * std::f64::consts::PI * 52.0, 0.07, 100.0);
         let (a, wd) = (z * w, w * (1.0f64 - z * z).sqrt());
-        (0..(dur * 1000.0) as usize).map(|k| {
-            let t = k as f64 / 1000.0;
-            let mut row = Row { t, real: 2.0 * t, slow: 100.0, ..Default::default() };
-            for (i, &t0) in steps_at.iter().enumerate() {
-                if t >= t0 {
-                    let tau = t - t0;
-                    row.x = (i + 1) as f64 * 0.1;
-                    row.dx += -u * (-a * tau).exp() * ((wd * tau).cos() + a / wd * (wd * tau).sin());
+        (0..(dur * 1000.0) as usize)
+            .map(|k| {
+                let t = k as f64 / 1000.0;
+                let mut row = Row { t, real: 2.0 * t, slow: 100.0, ..Default::default() };
+                for (i, &t0) in steps_at.iter().enumerate() {
+                    if t >= t0 {
+                        let tau = t - t0;
+                        row.x = (i + 1) as f64 * 0.1;
+                        row.dx += -u * (-a * tau).exp() * ((wd * tau).cos() + a / wd * (wd * tau).sin());
+                    }
                 }
-            }
-            row
-        }).collect()
+                row
+            })
+            .collect()
     }
 
     #[test]
@@ -532,10 +555,12 @@ mod tests {
         // before it): the integral of the analytic deviation squared from 0.5 to 200.5 ms
         let (w, z, u) = (2.0 * std::f64::consts::PI * 52.0, 0.07, 100.0f64);
         let (a, wd) = (z * w, w * (1.0f64 - z * z).sqrt());
-        let e_ana: f64 = (500..200500).map(|k| {
-            let tau = (k as f64 + 0.5) * 1e-6;
-            (u * (-a * tau).exp() * ((wd * tau).cos() + a / wd * (wd * tau).sin())).powi(2) * 1e-6
-        }).sum();
+        let e_ana: f64 = (500..200500)
+            .map(|k| {
+                let tau = (k as f64 + 0.5) * 1e-6;
+                (u * (-a * tau).exp() * ((wd * tau).cos() + a / wd * (wd * tau).sin())).powi(2) * 1e-6
+            })
+            .sum();
         let e = m["settle"]["energy_um2s"].as_f64().unwrap();
         assert!((e - e_ana).abs() < 0.03 * e_ana, "{e} against {e_ana}");
         assert_eq!(s["run"]["time_factor"], 2.0);
@@ -616,7 +641,13 @@ mod tests {
         for k in 0..400 {
             let t = k as f64 / 400.0;
             let busy = (0.099..=0.301).contains(&t);
-            let x = if busy { 1000.0 } else if k % 2 == 0 { 10.0 } else { -10.0 };
+            let x = if busy {
+                1000.0
+            } else if k % 2 == 0 {
+                10.0
+            } else {
+                -10.0
+            };
             acc += &format!("{t:.6},{},0,{},{x:.1},0.0,9806.6\n", (x / 0.478) as i32, (9806.6 / 0.478) as i32);
         }
         std::fs::write(dir.join("vib-1-accel-noz.csv"), acc).unwrap();

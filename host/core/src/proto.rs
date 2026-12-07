@@ -60,7 +60,11 @@ impl Dictionary {
                     // a range: first name, first value, count
                     let digits = k.len() - k.trim_end_matches(|c: char| c.is_ascii_digit()).len();
                     let (stem, first) = k.split_at(k.len() - digits);
-                    let (Some(base), Some(count), Ok(first)) = (range.first().and_then(Value::as_i64), range.get(1).and_then(Value::as_i64), first.parse::<i64>()) else { continue };
+                    let (Some(base), Some(count), Ok(first)) =
+                        (range.first().and_then(Value::as_i64), range.get(1).and_then(Value::as_i64), first.parse::<i64>())
+                    else {
+                        continue;
+                    };
                     for i in 0..count {
                         table.insert(base + i, format!("{stem}{}", first + i));
                     }

@@ -131,7 +131,8 @@ pub fn read<R: Read + Seek>(z: &mut zip::ZipArchive<R>) -> Result<Package> {
             bail!("the package's policy {} names an image this program does not take ({base:?})", get("label"));
         }
         let member = format!("images/{base}");
-        let bytes = z.by_name(&member).map_err(|_| anyhow!("the package's policy {} names {member}, which is not in it", get("label")))?.size();
+        let bytes =
+            z.by_name(&member).map_err(|_| anyhow!("the package's policy {} names {member}, which is not in it", get("label")))?.size();
         let offset = number(get("offset")).ok_or_else(|| anyhow!("the package's policy {} has no offset", get("label")))?;
         if bytes == 0 || bytes > MEMBER_MAX {
             bail!("the package's {member} is {bytes} bytes: not an image for a Creator 5's eMMC");
@@ -150,13 +151,16 @@ pub fn read<R: Read + Seek>(z: &mut zip::ZipArchive<R>) -> Result<Package> {
 /// package's boot area says. Returns what was written, one line each.
 pub fn write_emmc(package: &Path, image: &Path, say: &dyn Fn(&str)) -> Result<Package> {
     let file = File::open(package).with_context(|| format!("opening {}", package.display()))?;
-    let mut z = zip::ZipArchive::new(file).map_err(|e| anyhow!("{} is not an OCFS package (a zip of Ingenic's cloner): {e}", package.display()))?;
+    let mut z =
+        zip::ZipArchive::new(file).map_err(|e| anyhow!("{} is not an OCFS package (a zip of Ingenic's cloner): {e}", package.display()))?;
     let p = read(&mut z)?;
     if p.soc != "x2600" {
         bail!("this package is for the SoC family \"{}\", not the Creator 5's X2600", p.soc);
     }
     // the boot area (the policy at 0) carries the partition table: it says how large the disk is
-    let boot = p.policies.iter().find(|q| q.offset == 0).ok_or_else(|| anyhow!("the package writes no boot area (no image at offset 0): it is one for a printer that keeps its own, not for an empty eMMC"))?;
+    let boot = p.policies.iter().find(|q| q.offset == 0).ok_or_else(|| {
+        anyhow!("the package writes no boot area (no image at offset 0): it is one for a printer that keeps its own, not for an empty eMMC")
+    })?;
     let mut head = Vec::new();
     z.by_name(&boot.member)?.take(64 << 20).read_to_end(&mut head)?;
     let gpt = crate::flashforge::gpt(&head).context("the package's boot area")?;
@@ -210,7 +214,10 @@ pub fn write_emmc(package: &Path, image: &Path, say: &dyn Fn(&str)) -> Result<Pa
     out.seek(SeekFrom::Start(gpt.alt_lba * SECTOR))?;
     out.write_all(&backup)?;
     out.flush()?;
-    say(&format!("the eMMC: {:.2} GiB, erased but for the package (usershare and userdata empty: the first start formats them)", disk_bytes as f64 / (1u64 << 30) as f64));
+    say(&format!(
+        "the eMMC: {:.2} GiB, erased but for the package (usershare and userdata empty: the first start formats them)",
+        disk_bytes as f64 / (1u64 << 30) as f64
+    ));
     Ok(p)
 }
 
@@ -236,10 +243,22 @@ pub fn package_for(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
     }
     if let (Some(url), Some(file), Some(sha256)) = (fetch["url"].as_str(), fetch["file"].as_str(), pinned) {
         say("fetching the OpenCreator from Scratch package from the project's GitHub releases");
-        return crate::firmware::fetch_checked(url, file, fetch["size"].as_u64().unwrap_or(0), sha256, None, &crate::paths::firmware_dirs()[0], say);
+        return crate::firmware::fetch_checked(
+            url,
+            file,
+            fetch["size"].as_u64().unwrap_or(0),
+            sha256,
+            None,
+            &crate::paths::firmware_dirs()[0],
+            say,
+        );
     }
-    bail!("no OpenCreator from Scratch package: put one ({}) into {}, or give the file when making the printer.{}",
-          files.join(", "), crate::paths::firmware_dirs()[0].display(), fw["where"].as_str().map(|w| format!(" {w}")).unwrap_or_default())
+    bail!(
+        "no OpenCreator from Scratch package: put one ({}) into {}, or give the file when making the printer.{}",
+        files.join(", "),
+        crate::paths::firmware_dirs()[0].display(),
+        fw["where"].as_str().map(|w| format!(" {w}")).unwrap_or_default()
+    )
 }
 
 /// A chip with nothing in it, as the file a chip's emulator is given: Intel HEX with one erased
@@ -295,21 +314,28 @@ pub fn new_printer(model: &Value, package: &Path, dir: &Path, say: &dyn Fn(&str)
     let name = package.file_name().unwrap_or_default().to_string_lossy().to_string();
     let pinned = model["firmware"]["fetch"]["sha256"].as_str();
     let known = pinned.is_some_and(|p| p.eq_ignore_ascii_case(&sha256));
-    say(&format!("the package: {name}, SHA-256 {sha256}{}", match (known, pinned) {
-        (true, _) => " (the one this version of the program knows)",
-        (false, Some(_)) => " - NOT the package this version of the program knows: it is used as given",
-        (false, None) => " (this version of the program knows no published package to compare it with: it is used as given)",
-    }));
+    say(&format!(
+        "the package: {name}, SHA-256 {sha256}{}",
+        match (known, pinned) {
+            (true, _) => " (the one this version of the program knows)",
+            (false, Some(_)) => " - NOT the package this version of the program knows: it is used as given",
+            (false, None) => " (this version of the program knows no published package to compare it with: it is used as given)",
+        }
+    ));
     let image = dir.join("disk.img");
     write_emmc(package, &image, say)?;
     crate::flashforge::check_image(&image)?;
     let chips = erased_chips(model, &dir.join("fw"))?;
-    say(&format!("the controller chips ({}): erased, as on a board that was never programmed - OCFS's first start flashes them with its own builds \
-                  through their loaders (kept in the printer's chip-flash folder)", chips.join(", ")));
+    say(&format!(
+        "the controller chips ({}): erased, as on a board that was never programmed - OCFS's first start flashes them with its own builds \
+                  through their loaders (kept in the printer's chip-flash folder)",
+        chips.join(", ")
+    ));
     std::fs::create_dir_all(dir.join("cfg"))?;
     say("no Klipper configuration yet (the first start installs one): the machine is the model's hardware template");
     let version = version_of(package);
-    let firmware = format!("OpenCreator from Scratch{} (package {})", version.as_deref().map(|v| format!(" {v}")).unwrap_or_default(), &sha256[..12]);
+    let firmware =
+        format!("OpenCreator from Scratch{} (package {})", version.as_deref().map(|v| format!(" {v}")).unwrap_or_default(), &sha256[..12]);
     Ok(Made { firmware, record: json!({"file": name, "version": version, "sha256": sha256, "known": known, "chips": ERASED}) })
 }
 
@@ -386,9 +412,16 @@ mod tests {
         root[(1 << 20) + 4999] = 9;
         let pkg = zip_of(&[
             ("configs/platforms.cfg", PLAT),
-            ("configs/x2600/b.cfg", &cfg(&[("uboot", "0x0", "\"P.ingenic|boot.bin\"", "1"), ("kernel", "0x100000", "\"P.ingenic|xImage\"", "1"),
-                                           ("rootfs", "0x200000", "\"Z:/build/out/rootfs.squashfs\"", "1"), ("userdata", "0x4da00000", "", "0"),
-                                           ("ota", "0x400000", "\"P.ingenic|ota.bin\"", "1")])),
+            (
+                "configs/x2600/b.cfg",
+                &cfg(&[
+                    ("uboot", "0x0", "\"P.ingenic|boot.bin\"", "1"),
+                    ("kernel", "0x100000", "\"P.ingenic|xImage\"", "1"),
+                    ("rootfs", "0x200000", "\"Z:/build/out/rootfs.squashfs\"", "1"),
+                    ("userdata", "0x4da00000", "", "0"),
+                    ("ota", "0x400000", "\"P.ingenic|ota.bin\"", "1"),
+                ]),
+            ),
             ("images/boot.bin", &boot(sectors)),
             ("images/xImage", &kernel),
             ("images/rootfs.squashfs", &root),
@@ -397,8 +430,15 @@ mod tests {
         std::fs::write(d.join("p.ingenic"), &pkg).unwrap();
         let said = std::cell::RefCell::new(Vec::new());
         let p = write_emmc(&d.join("p.ingenic"), &d.join("disk.img"), &|l| said.borrow_mut().push(l.to_string())).unwrap();
-        assert_eq!(p.policies.iter().map(|q| (q.label.as_str(), q.offset, q.member.as_str())).collect::<Vec<_>>(),
-                   [("uboot", 0, "images/boot.bin"), ("kernel", 0x100000, "images/xImage"), ("rootfs", 0x200000, "images/rootfs.squashfs"), ("ota", 0x400000, "images/ota.bin")]);
+        assert_eq!(
+            p.policies.iter().map(|q| (q.label.as_str(), q.offset, q.member.as_str())).collect::<Vec<_>>(),
+            [
+                ("uboot", 0, "images/boot.bin"),
+                ("kernel", 0x100000, "images/xImage"),
+                ("rootfs", 0x200000, "images/rootfs.squashfs"),
+                ("ota", 0x400000, "images/ota.bin")
+            ]
+        );
         let img = std::fs::read(d.join("disk.img")).unwrap();
         assert_eq!(img.len() as u64, sectors * 512);
         assert!(img[..boot(sectors).len()] == boot(sectors)[..], "the boot area's bytes");
@@ -406,7 +446,9 @@ mod tests {
         assert!(img[0x200000..0x200000 + root.len()] == root[..], "the root file system's bytes");
         assert_eq!(&img[0x400000..0x40000a], b"ota:kernel");
         // erased between and after
-        assert!(img[0x100000 + 3000..0x200000].iter().all(|&b| b == 0) && img[0x40000a..(sectors as usize - 3) * 512].iter().all(|&b| b == 0));
+        assert!(
+            img[0x100000 + 3000..0x200000].iter().all(|&b| b == 0) && img[0x40000a..(sectors as usize - 3) * 512].iter().all(|&b| b == 0)
+        );
         // the backup GPT: the entries before the last sector, the header in it, pointing back
         let last = &img[(sectors as usize - 1) * 512..];
         assert_eq!(&last[..8], b"EFI PART");
@@ -428,22 +470,39 @@ mod tests {
         };
         // not a zip; no platforms.cfg; a configuration that is not in it
         std::fs::write(d.join("p.ingenic"), b"not a zip").unwrap();
-        assert!(format!("{:#}", write_emmc(&d.join("p.ingenic"), &d.join("disk.img"), &|_| {}).unwrap_err()).contains("is not an OCFS package"));
+        assert!(
+            format!("{:#}", write_emmc(&d.join("p.ingenic"), &d.join("disk.img"), &|_| {}).unwrap_err()).contains("is not an OCFS package")
+        );
         assert!(try_it(&[("images/x", b"1")]).contains("no configs/platforms.cfg"));
         assert!(try_it(&[("configs/platforms.cfg", PLAT)]).contains("no configs/x2600/b.cfg"));
         // a member outside images/, by a name with a folder in it: only the name's last part is taken, and that is not there
         let up = cfg(&[("uboot", "0x0", "\"P|../configs/platforms.cfg\"", "1")]);
-        assert!(try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &up)]).contains("names images/platforms.cfg, which is not in it"));
+        assert!(try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &up)])
+            .contains("names images/platforms.cfg, which is not in it"));
         let odd = cfg(&[("uboot", "0x0", "\"P|a b\"", "1")]);
         assert!(try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &odd)]).contains("does not take"));
         // nothing at 0; a boot area without a partition table; an image beyond the disk; another SoC
         let no_boot = cfg(&[("kernel", "0x100000", "\"P|xImage\"", "1")]);
-        assert!(try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &no_boot), ("images/xImage", b"k")]).contains("writes no boot area"));
+        assert!(try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &no_boot), ("images/xImage", b"k")])
+            .contains("writes no boot area"));
         let one = cfg(&[("uboot", "0x0", "\"P|boot.bin\"", "1")]);
-        assert!(try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &one), ("images/boot.bin", &[0u8; 2048])]).contains("no GPT"));
+        assert!(
+            try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &one), ("images/boot.bin", &[0u8; 2048])]).contains("no GPT")
+        );
         let far = cfg(&[("uboot", "0x0", "\"P|boot.bin\"", "1"), ("kernel", "0x7ffe00", "\"P|xImage\"", "1")]);
-        assert!(try_it(&[("configs/platforms.cfg", PLAT), ("configs/x2600/b.cfg", &far), ("images/boot.bin", &boot(16384)), ("images/xImage", &[1u8; 2048])]).contains("does not fit the eMMC"));
-        assert!(try_it(&[("configs/platforms.cfg", b"[current]\nboard=b.cfg\nplatform=\"9,x2000\"\n"), ("configs/x2000/b.cfg", &one), ("images/boot.bin", &boot(16384))]).contains("not the Creator 5's X2600"));
+        assert!(try_it(&[
+            ("configs/platforms.cfg", PLAT),
+            ("configs/x2600/b.cfg", &far),
+            ("images/boot.bin", &boot(16384)),
+            ("images/xImage", &[1u8; 2048])
+        ])
+        .contains("does not fit the eMMC"));
+        assert!(try_it(&[
+            ("configs/platforms.cfg", b"[current]\nboard=b.cfg\nplatform=\"9,x2000\"\n"),
+            ("configs/x2000/b.cfg", &one),
+            ("images/boot.bin", &boot(16384))
+        ])
+        .contains("not the Creator 5's X2600"));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -473,7 +532,14 @@ mod tests {
             let sectors = 16384u64;
             let pkg = zip_of(&[
                 ("configs/platforms.cfg", PLAT),
-                ("configs/x2600/b.cfg", &cfg(&[("uboot", "0x0", "\"P|boot.bin\"", "1"), ("kernel", "0x100000", "\"P|xImage\"", "1"), ("ota", "0x400000", "\"P|ota.bin\"", "1")])),
+                (
+                    "configs/x2600/b.cfg",
+                    &cfg(&[
+                        ("uboot", "0x0", "\"P|boot.bin\"", "1"),
+                        ("kernel", "0x100000", "\"P|xImage\"", "1"),
+                        ("ota", "0x400000", "\"P|ota.bin\"", "1"),
+                    ]),
+                ),
                 ("images/boot.bin", &boot(sectors)),
                 ("images/xImage", b"a kernel"),
                 ("images/ota.bin", b"ota:kernel"),
@@ -487,7 +553,9 @@ mod tests {
             files_under(&dir, &dir, &mut files);
             assert_eq!(files, ["disk.img", "fw/eBoard.hex", "fw/heaterBoard.hex", "fw/levelBoard.hex", "fw/mainBoardGD.hex"], "{id}");
             // the chips' files: the erased chip of each family, byte for byte
-            for (f, family) in [("eBoard.hex", "n32g455"), ("heaterBoard.hex", "n32g455"), ("levelBoard.hex", "n32g430"), ("mainBoardGD.hex", "gd32h737")] {
+            for (f, family) in
+                [("eBoard.hex", "n32g455"), ("heaterBoard.hex", "n32g455"), ("levelBoard.hex", "n32g430"), ("mainBoardGD.hex", "gd32h737")]
+            {
                 assert_eq!(std::fs::read_to_string(dir.join("fw").join(f)).unwrap(), erased_hex(family).unwrap(), "{id}: {f}");
             }
             // the eMMC: the package's three images where it says, the backup of its own partition table, zeros elsewhere
@@ -503,7 +571,10 @@ mod tests {
             header.copy_from_slice(&img[end - 512..]);
             want[end - 512..].copy_from_slice(&header);
             assert!(img == want, "{id}: the eMMC holds something that is not the package's");
-            assert_eq!(made.firmware, format!("OpenCreator from Scratch 9.9.9 (package {})", &crate::firmware::file_sha256(&file).unwrap()[..12]));
+            assert_eq!(
+                made.firmware,
+                format!("OpenCreator from Scratch 9.9.9 (package {})", &crate::firmware::file_sha256(&file).unwrap()[..12])
+            );
             assert_eq!(made.record["chips"], ERASED);
             let _ = std::fs::remove_dir_all(&d);
         }

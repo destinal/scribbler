@@ -11,8 +11,11 @@ use serde_json::{json, Map, Value};
 /// ("variant_of": the Creator 5 made from an OCFS package) is its base model's hardware: its base's template
 /// ("fits" lists real hardware only).
 pub fn template_for(model: &str) -> Option<(String, &'static Value)> {
-    let fits = |id: &str| library::list("printers").into_iter().find(|(_, t)| t["fits"].as_array().into_iter().flatten().any(|f| f["model"] == id));
-    fits(model).or_else(|| crate::machine::model(model).and_then(|m| m["variant_of"].as_str().map(str::to_string)).and_then(|base| fits(&base)))
+    let fits = |id: &str| {
+        library::list("printers").into_iter().find(|(_, t)| t["fits"].as_array().into_iter().flatten().any(|f| f["model"] == id))
+    };
+    fits(model)
+        .or_else(|| crate::machine::model(model).and_then(|m| m["variant_of"].as_str().map(str::to_string)).and_then(|base| fits(&base)))
 }
 
 /// A machine made from a template: a copy of its parts, boards and mechanics, the printer's own
@@ -164,11 +167,15 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     }
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
     let Some((id, template)) = template_for(&model) else {
-        anyhow::bail!("there is no template for the model \"{model}\" yet: the printer stays as it is (Legacy: it follows its printer.cfg)");
+        anyhow::bail!(
+            "there is no template for the model \"{model}\" yet: the printer stays as it is (Legacy: it follows its printer.cfg)"
+        );
     };
     let mut lines = Vec::new();
     if m.running() {
-        lines.push("the printer is running: compared with the printer.json of its start (settings changed since then show as differences)".into());
+        lines.push(
+            "the printer is running: compared with the printer.json of its start (settings changed since then show as differences)".into(),
+        );
     }
     // what a start would write now, without starting: settings changed since the last start are in it. A dry run
     // writes NOTHING of the printer's - not its storage, not cfg-now, not printer.json: the description is made
@@ -185,7 +192,10 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     if !m.running() && by == By::Adopt && dry_run {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         let dir = Scratch(std::env::temp_dir().join(format!("scribbler-dry-{}-{nanos}", std::process::id())));
-        fresh = Some(m.description_now(&dir.0).map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?);
+        fresh = Some(
+            m.description_now(&dir.0)
+                .map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?,
+        );
         now = dir.0.join("cfg-now").join("printer.cfg");
         scratch = Some(dir);
         lines.push("compared with printer.json as a start would write it now (made anew from the printer's configuration and settings, beside the printer: nothing of the printer was written)".into());
@@ -200,24 +210,33 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     // (today's description is titled by the configuration's path; the title is the printer's to change afterwards)
     let title = has_value["name"].as_str();
     let how = if by == By::Adopt { format!("`scribbler hw {} adopt`", m.id) } else { "`scribbler create`".to_string() };
-    let from_template = text_of(&machine_from(&id, template, title), &[
-        format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
-        format!("Made from the template {id} by {how}. Edit it by hand: it is checked at every start,"),
-        "and what is wrong is said with its line. The printer's printer.cfg is not read to build the machine and".into(),
-        "nothing writes it. (\"title\" is printer.json's name: change it freely. A chip's \"run\" is how it runs:".into(),
-        "\"emulated\" - the device's actual firmware in an emulated processor, the most accurate - or \"simulated\" -".into(),
-        "our own translation of the firmware into scribbler's engine, fast and only as accurate as our translation.)".into(),
-    ]);
+    let from_template = text_of(
+        &machine_from(&id, template, title),
+        &[
+            format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
+            format!("Made from the template {id} by {how}. Edit it by hand: it is checked at every start,"),
+            "and what is wrong is said with its line. The printer's printer.cfg is not read to build the machine and".into(),
+            "nothing writes it. (\"title\" is printer.json's name: change it freely. A chip's \"run\" is how it runs:".into(),
+            "\"emulated\" - the device's actual firmware in an emulated processor, the most accurate - or \"simulated\" -".into(),
+            "our own translation of the firmware into scribbler's engine, fast and only as accurate as our translation.)".into(),
+        ],
+    );
     // the file this printer had before it was taken back to its printer.cfg (`unadopt`), where it still gives the printer; else the template
     let mut candidates = Vec::new();
     if let Ok(kept) = std::fs::read_to_string(m.dir.join(KEPT)) {
-        let defs = std::fs::read_to_string(m.dir.join(KEPT_LOCK)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|l| Defs::from_lock(&l)).unwrap_or_default();
+        let defs = std::fs::read_to_string(m.dir.join(KEPT_LOCK))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .map(|l| Defs::from_lock(&l))
+            .unwrap_or_default();
         match candidate(m, kept, defs, &now) {
             Ok(c) if serde_json::to_vec_pretty(&c.made)? == has => {
                 lines.push(format!("the file this printer had before (kept as {KEPT}) still gives its printer.json: taken up again, with what was written in it"));
                 candidates.push(c);
             }
-            _ => lines.push(format!("the file this printer had before (kept as {KEPT}) does not give its printer.json any more: the template is taken")),
+            _ => lines.push(format!(
+                "the file this printer had before (kept as {KEPT}) does not give its printer.json any more: the template is taken"
+            )),
         }
     }
     if candidates.is_empty() {
@@ -254,7 +273,13 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         let kind = match by {
             By::Adopt => crate::simchips::kind(&m.meta["settings"], &chip.id),
             By::Create(Some(k)) => k,
-            By::Create(None) => if proven && can.is_ok() { crate::simchips::SIMULATED } else { crate::simchips::EMULATED },
+            By::Create(None) => {
+                if proven && can.is_ok() {
+                    crate::simchips::SIMULATED
+                } else {
+                    crate::simchips::EMULATED
+                }
+            }
         };
         if kind == crate::simchips::SIMULATED {
             if let Err(why) = &can {
@@ -330,10 +355,14 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
                     s.insert(format!("chip.{}", c.id), json!(crate::simchips::SIMULATED));
                 }
             }
-            lines.push(format!("chips: {} - now the printer's settings again (chips=, chip.NAME=)",
-                               chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", ")));
+            lines.push(format!(
+                "chips: {} - now the printer's settings again (chips=, chip.NAME=)",
+                chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", ")
+            ));
         }
-        Err(e) => lines.push(format!("the hardware file could not be read ({e:#}): its chips' run mode is not carried over; they run emulated")),
+        Err(e) => {
+            lines.push(format!("the hardware file could not be read ({e:#}): its chips' run mode is not carried over; they run emulated"))
+        }
     }
     // what a start writes now, the old way
     let made = m.save().and_then(|_| m.prepare());
@@ -406,7 +435,13 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
             let chips = super::run::chips(&m.dir).unwrap_or_default();
             let all_simulated = !chips.is_empty() && chips.iter().all(|c| c.run == crate::simchips::SIMULATED);
             // (the Hardware dial shows what was chosen)
-            m.meta["settings"]["preset_hardware"] = json!(if all_simulated { "simulated" } else if run.is_some() { "emulated" } else { "mixed" });
+            m.meta["settings"]["preset_hardware"] = json!(if all_simulated {
+                "simulated"
+            } else if run.is_some() {
+                "emulated"
+            } else {
+                "mixed"
+            });
             m.save()?;
             say(&format!("hardware: the printer has its own {} (format {FORMAT}), a copy of the template {id}: edit it by hand or with `scribbler hw {}`", crate::hw::FILE, m.id));
             say(&format!("chips: {}; the printer's own computer emulated{}. To change: scribbler hw {} run CHIP|all emulated|simulated (or run=emulated when making a printer)",
@@ -435,21 +470,28 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
 pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> anyhow::Result<()> {
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
     let Some((id, template)) = template_for(&model) else {
-        anyhow::bail!("there is no hardware template for the model \"{model}\": a printer without a Klipper configuration cannot be made of it");
+        anyhow::bail!(
+            "there is no hardware template for the model \"{model}\": a printer without a Klipper configuration cannot be made of it"
+        );
     };
-    let mut text = text_of(&machine_from(&id, template, m.meta["name"].as_str()), &[
-        format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
-        format!("Made from the template {id} by `scribbler create`, with no printer.cfg to read: the printer's storage held no"),
-        "Klipper configuration yet. Edit it by hand: it is checked at every start, and what is wrong is said with its line.".into(),
-        "The printer's printer.cfg is not read to build the machine and nothing writes it. (\"title\" is printer.json's name:".into(),
-        "change it freely. A chip's \"run\" is how it runs: \"emulated\" - the device's actual firmware in an emulated processor,".into(),
-        "the most accurate - or \"simulated\" - our own translation of the firmware into scribbler's engine, fast and only as".into(),
-        "accurate as our translation.)".into(),
-    ]);
+    let mut text = text_of(
+        &machine_from(&id, template, m.meta["name"].as_str()),
+        &[
+            format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
+            format!("Made from the template {id} by `scribbler create`, with no printer.cfg to read: the printer's storage held no"),
+            "Klipper configuration yet. Edit it by hand: it is checked at every start, and what is wrong is said with its line.".into(),
+            "The printer's printer.cfg is not read to build the machine and nothing writes it. (\"title\" is printer.json's name:".into(),
+            "change it freely. A chip's \"run\" is how it runs: \"emulated\" - the device's actual firmware in an emulated processor,"
+                .into(),
+            "the most accurate - or \"simulated\" - our own translation of the firmware into scribbler's engine, fast and only as".into(),
+            "accurate as our translation.)".into(),
+        ],
+    );
     let defs = Defs::library();
     let (read, _) = super::read_text(&text, &defs)?;
     for chip in &read.chips {
-        let (new, _) = super::run::set_in_text(&text, std::slice::from_ref(chip), &Value::Null, None, crate::simchips::EMULATED, false, true, "")?;
+        let (new, _) =
+            super::run::set_in_text(&text, std::slice::from_ref(chip), &Value::Null, None, crate::simchips::EMULATED, false, true, "")?;
         text = new;
     }
     let (read, _) = super::read_text(&text, &defs)?;
@@ -460,7 +502,11 @@ pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> any
     }
     m.meta["settings"]["preset_hardware"] = json!("emulated");
     m.save()?;
-    say(&format!("hardware: the printer has its own {} (format {FORMAT}), a copy of the template {id}: edit it by hand or with `scribbler hw {}`", crate::hw::FILE, m.id));
+    say(&format!(
+        "hardware: the printer has its own {} (format {FORMAT}), a copy of the template {id}: edit it by hand or with `scribbler hw {}`",
+        crate::hw::FILE,
+        m.id
+    ));
     say(&format!("chips: {} emulated (erased until the printer's system flashes them); the printer's own computer emulated. Once flashed: scribbler hw {} run CHIP|all emulated|simulated",
                  read.chips.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", "), m.id));
     Ok(())

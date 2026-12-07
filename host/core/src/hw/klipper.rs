@@ -154,7 +154,13 @@ fn num_text(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
         Value::Number(n) => n.to_string(),
-        Value::Bool(b) => if *b { "True".into() } else { "False".into() },
+        Value::Bool(b) => {
+            if *b {
+                "True".into()
+            } else {
+                "False".into()
+            }
+        }
         _ => v.to_string(),
     }
 }
@@ -181,11 +187,17 @@ pub fn wants(hw: &Value, names: &Names) -> (Vec<Want>, Vec<String>) {
             match kind {
                 "heater" => {
                     keys.push(("heater_pin".into(), format!("{}{}", not(sim["heat_low"] == true), pin("pin").unwrap_or_default())));
-                    keys.push(("sensor_type".into(), k.get("sensor_type").map(num_text).unwrap_or_else(|| "EPCOS 100K B57560G104F".into())));
+                    keys.push((
+                        "sensor_type".into(),
+                        k.get("sensor_type").map(num_text).unwrap_or_else(|| "EPCOS 100K B57560G104F".into()),
+                    ));
                     keys.push(("sensor_pin".into(), pin("adc").unwrap_or_default()));
                 }
                 "thermistor" => {
-                    keys.push(("sensor_type".into(), k.get("sensor_type").map(num_text).unwrap_or_else(|| "EPCOS 100K B57560G104F".into())));
+                    keys.push((
+                        "sensor_type".into(),
+                        k.get("sensor_type").map(num_text).unwrap_or_else(|| "EPCOS 100K B57560G104F".into()),
+                    ));
                     keys.push(("sensor_pin".into(), pin("analog_in").unwrap_or_default()));
                 }
                 "fan" => {
@@ -206,7 +218,11 @@ pub fn wants(hw: &Value, names: &Names) -> (Vec<Want>, Vec<String>) {
         }
         // a part of the stock configuration: its pins, in its own section
         let (section, keys): (Option<String>, Vec<(&str, &str)>) = match (kind, use_) {
-            ("stepper", _) if matches!(id.as_str(), "stepper_x" | "stepper_y" | "stepper_z" | "extruder") || id.starts_with("stepper_") || id.starts_with("extruder") => {
+            ("stepper", _)
+                if matches!(id.as_str(), "stepper_x" | "stepper_y" | "stepper_z" | "extruder")
+                    || id.starts_with("stepper_")
+                    || id.starts_with("extruder") =>
+            {
                 let mut k = vec![("step_pin", "step"), ("dir_pin", "dir")];
                 if !sim["stop"].is_null() {
                     k.push(("endstop_pin", "stop"));
@@ -222,7 +238,15 @@ pub fn wants(hw: &Value, names: &Names) -> (Vec<Want>, Vec<String>) {
             ("heater", "generic") => (sim["section"].as_str().map(str::to_string), vec![("heater_pin", "pin"), ("sensor_pin", "adc")]),
             ("thermistor", "room") => (sim["name"].as_str().map(|n| format!("temperature_sensor {n}")), vec![("sensor_pin", "analog_in")]),
             ("probe", "touch") => (Some("bltouch".into()), vec![("sensor_pin", "signal"), ("control_pin", "control")]),
-            ("accelerometer", "legacy") => (Some("adxl345".into()), vec![("cs_pin", "cs"), ("spi_software_sclk_pin", "clk"), ("spi_software_mosi_pin", "mosi"), ("spi_software_miso_pin", "miso")]),
+            ("accelerometer", "legacy") => (
+                Some("adxl345".into()),
+                vec![
+                    ("cs_pin", "cs"),
+                    ("spi_software_sclk_pin", "clk"),
+                    ("spi_software_mosi_pin", "mosi"),
+                    ("spi_software_miso_pin", "miso"),
+                ],
+            ),
             _ => (None, vec![]),
         };
         match section {
@@ -281,8 +305,10 @@ pub fn update(hw: &Value, all: &IndexMap<String, String>) -> Update {
     let names = Names::of(hw, files);
     let (wants, unknown) = wants(hw, &names);
     let mut left: Vec<String> = unknown.into_iter().map(|id| format!("{id} (no section of printer.cfg known for it)")).collect();
-    let removed: Vec<String> = hw["firmware_config"]["removed_sections"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
-    let mut texts: IndexMap<String, Vec<String>> = files.iter().map(|(n, t)| (n.clone(), restored(t).split('\n').map(str::to_string).collect())).collect();
+    let removed: Vec<String> =
+        hw["firmware_config"]["removed_sections"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+    let mut texts: IndexMap<String, Vec<String>> =
+        files.iter().map(|(n, t)| (n.clone(), restored(t).split('\n').map(str::to_string).collect())).collect();
     // the block as it is: its sections' lines, to say what changes in it
     let mut had: IndexMap<String, Vec<String>> = IndexMap::new();
     {
@@ -338,12 +364,15 @@ pub fn update(hw: &Value, all: &IndexMap<String, String>) -> Update {
                                 let mods = names.pin_ref(&old).map(|(_, m)| m).unwrap_or_default();
                                 format!("{mods}{}", value.trim_start_matches(['^', '!', '~']))
                             } else {
-                                if old == *value || (is_pin && names.pin_ref(&old) == names.pin_ref(value) && names.pin_ref(value).is_some()) {
+                                if old == *value
+                                    || (is_pin && names.pin_ref(&old) == names.pin_ref(value) && names.pin_ref(value).is_some())
+                                {
                                     continue;
                                 }
                                 value.clone()
                             };
-                            let comment = line[sep + 1..].find('#').map(|c| format!("  {}", line[sep + 1 + c..].trim_end())).unwrap_or_default();
+                            let comment =
+                                line[sep + 1..].find('#').map(|c| format!("  {}", line[sep + 1 + c..].trim_end())).unwrap_or_default();
                             lines[i] = format!("{}{} {new}{comment}", &line[..sep], &line[sep..=sep]);
                             changes.push(format!("[{}] {key}: {old} -> {new} ({file})", w.section));
                         }
@@ -387,8 +416,13 @@ pub fn update(hw: &Value, all: &IndexMap<String, String>) -> Update {
                     *line = format!("{OFF_TAG}{line}");
                 }
             }
-            let already = files[&file].split('\n').any(|l| l.strip_prefix(OFF_TAG).is_some_and(|l| l.trim_start().starts_with('[')
-                && l.trim_start()[1..].split(']').next().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")) == Some(section.clone())));
+            let already = files[&file].split('\n').any(|l| {
+                l.strip_prefix(OFF_TAG).is_some_and(|l| {
+                    l.trim_start().starts_with('[')
+                        && l.trim_start()[1..].split(']').next().map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                            == Some(section.clone())
+                })
+            });
             if !already {
                 changes.push(format!("[{section}] commented out: its part was taken out ({file})"));
             }
@@ -398,7 +432,9 @@ pub fn update(hw: &Value, all: &IndexMap<String, String>) -> Update {
     for (file, text) in files {
         for l in text.split('\n').filter_map(|l| l.strip_prefix(OFF_TAG)) {
             let l = l.trim_start();
-            if let Some(s) = l.strip_prefix('[').and_then(|r| r.split(']').next()).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" ")) {
+            if let Some(s) =
+                l.strip_prefix('[').and_then(|r| r.split(']').next()).map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+            {
                 if !removed.contains(&s) || wants.iter().any(|w| w.section == s) {
                     changes.push(format!("[{s}] back: its part is back ({file})"));
                 }
@@ -502,14 +538,24 @@ mod tests {
         let names = Names::of(&hw, &f);
         // PC8 is in factory_printer.cfg only: free
         let taken: Vec<String> = vec!["mcu:PC4".into()];
-        edit::add(&mut hw, "heater_generic", &values(json!({"name": "dryer", "heater_pin": "nozzle_mcu:PB9", "sensor_pin": "nozzle_mcu:PC0"})), &names, &taken).unwrap();
+        edit::add(
+            &mut hw,
+            "heater_generic",
+            &values(json!({"name": "dryer", "heater_pin": "nozzle_mcu:PB9", "sensor_pin": "nozzle_mcu:PC0"})),
+            &names,
+            &taken,
+        )
+        .unwrap();
         edit::add(&mut hw, "temperature_sensor", &values(json!({"name": "box", "sensor_pin": "PC1"})), &names, &taken).unwrap();
         edit::add(&mut hw, "fan_generic", &values(json!({"name": "aux", "pin": "!PA8", "tachometer_pin": "PC8"})), &names, &taken).unwrap();
         // what the simulator gets: as cfg.rs makes them of these sections
         let d = compile::printer_json_upto(&hw, Stage::Config).unwrap();
-        assert_eq!(d["heaters"], json!([{"name": "dryer", "section": "heater_generic dryer", "pin": "1:PB9", "adc_mcu": 1, "adc_channel": 10,
+        assert_eq!(
+            d["heaters"],
+            json!([{"name": "dryer", "section": "heater_generic dryer", "pin": "1:PB9", "adc_mcu": 1, "adc_channel": 10,
             "sensor": {"points": [[25.0, 100000.0], [150.0, 1641.9], [250.0, 226.15]], "pullup": 4700.0},
-            "role": "body", "watts": 40.0, "k_per_watt": 2.0, "joule_per_k": 150.0}]));
+            "role": "body", "watts": 40.0, "k_per_watt": 2.0, "joule_per_k": 150.0}])
+        );
         assert_eq!(d["thermistors"], json!([{"mcu": 0, "channel": 11, "name": "box"}]));
         assert_eq!(d["fans"][2], json!({"drive0": "0:PA8", "drive1": null, "tach": "0:PC8", "drive_low": true, "ppr": 2}));
         // printer.cfg: a block ahead of SAVE_CONFIG
@@ -543,7 +589,7 @@ mod tests {
         let names = Names::of(&hw, &f);
         edit::set(&mut hw, "bed", "adc", "PA1", &names, &[]).unwrap();
         edit::set(&mut hw, "hotend", "adc", "nozzle_mcu:PA1", &names, &[]).unwrap();
-        edit::set(&mut hw, "stepper_x", "dir", "PB8", &names, &[]).unwrap_err();     // stepper_y's
+        edit::set(&mut hw, "stepper_x", "dir", "PB8", &names, &[]).unwrap_err(); // stepper_y's
         edit::set(&mut hw, "stepper_x", "dir", "PB15", &names, &[]).unwrap();
         let u = update(&hw, &f);
         let t = &u.files["printer.cfg"];
@@ -578,13 +624,32 @@ mod tests {
         let mut hw = k1c();
         let f = files();
         let names = Names::of(&hw, &f);
-        let add = |hw: &mut Value, t: &str, v: Value, taken: &[String]| edit::add(hw, t, &values(v), &names, taken).map(|_| ()).map_err(|e| e.to_string());
-        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PC7"}), &[]).unwrap_err().contains("not an analogue input"));
-        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PC5"}), &[]).unwrap_err().contains("taken (by chamber)"));
-        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PC1"}), &["mcu:PC1".into()]).unwrap_err().contains("printer.cfg"));
-        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "toolhead_mcu:PC1"}), &[]).unwrap_err().contains("no chip"));
-        assert!(add(&mut hw, "heater_generic", json!({"name": "a", "heater_pin": "PA8", "sensor_pin": "PC1", "sensor_type": "nonsense"}), &[]).unwrap_err().contains("sensor_type"));
-        assert!(add(&mut hw, "heater_generic", json!({"name": "a b", "heater_pin": "PA8", "sensor_pin": "PC1"}), &[]).unwrap_err().contains("name"));
+        let add = |hw: &mut Value, t: &str, v: Value, taken: &[String]| {
+            edit::add(hw, t, &values(v), &names, taken).map(|_| ()).map_err(|e| e.to_string())
+        };
+        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PC7"}), &[])
+            .unwrap_err()
+            .contains("not an analogue input"));
+        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PC5"}), &[])
+            .unwrap_err()
+            .contains("taken (by chamber)"));
+        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PC1"}), &["mcu:PC1".into()])
+            .unwrap_err()
+            .contains("printer.cfg"));
+        assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "toolhead_mcu:PC1"}), &[])
+            .unwrap_err()
+            .contains("no chip"));
+        assert!(add(
+            &mut hw,
+            "heater_generic",
+            json!({"name": "a", "heater_pin": "PA8", "sensor_pin": "PC1", "sensor_type": "nonsense"}),
+            &[]
+        )
+        .unwrap_err()
+        .contains("sensor_type"));
+        assert!(add(&mut hw, "heater_generic", json!({"name": "a b", "heater_pin": "PA8", "sensor_pin": "PC1"}), &[])
+            .unwrap_err()
+            .contains("name"));
         assert!(add(&mut hw, "lamp", json!({}), &[]).unwrap_err().contains("no template"));
         add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PC1"}), &[]).unwrap();
         assert!(add(&mut hw, "temperature_sensor", json!({"name": "a", "sensor_pin": "PA1"}), &[]).unwrap_err().contains("already"));

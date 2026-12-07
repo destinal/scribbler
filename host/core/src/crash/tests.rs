@@ -55,8 +55,16 @@ fn fault_with(lockup: Value) -> Value {
 }
 
 fn known_whole(entry: usize, data: Vec<u8>) -> Known {
-    Known { entry: Some(entry), stamp: Some(format!("2026-12-05T07-41-12_{entry:08x}")), date: Some("2026-12-05 07:41:12 UTC".into()),
-            version: Some("Klipper v0.12.0-212-g5c1a3f2".into()), how: Some("flashed".into()), sha256: sha256(&data), data, from: "history" }
+    Known {
+        entry: Some(entry),
+        stamp: Some(format!("2026-12-05T07-41-12_{entry:08x}")),
+        date: Some("2026-12-05 07:41:12 UTC".into()),
+        version: Some("Klipper v0.12.0-212-g5c1a3f2".into()),
+        how: Some("flashed".into()),
+        sha256: sha256(&data),
+        data,
+        from: "history",
+    }
 }
 
 fn l(v: &Value) -> Lockup {
@@ -68,7 +76,18 @@ fn l(v: &Value) -> Lockup {
 #[test]
 fn chip_ctl_is_read() {
     let c = Ctl::parse("power=on loader=none resets=3 rx=1 tx=2 baud=0 hz=600000000 load=flash reset_why=pin resets_20s=2 dead=lockup pc=0x8004a30 fault=1");
-    assert_eq!(c, Ctl { dead: true, pc: Some(0x0800_4a30), fault: true, reset_why: Some("pin".into()), resets_20s: Some(2), resets: Some(3), in_loader: false });
+    assert_eq!(
+        c,
+        Ctl {
+            dead: true,
+            pc: Some(0x0800_4a30),
+            fault: true,
+            reset_why: Some("pin".into()),
+            resets_20s: Some(2),
+            resets: Some(3),
+            in_loader: false
+        }
+    );
     assert!(Ctl::parse("power=on loader=rom resets=3").in_loader);
     // an older build: no reset_why, resets_20s, fault
     let c = Ctl::parse("power=on loader=none resets=1 rx=0 tx=0 baud=0 hz=72000000 load=flash dead=lockup pc=0x80045c0");
@@ -200,7 +219,8 @@ fn ring_of(entries: &[(u64, &str, &str)], now: u64) -> Value {
 
 #[test]
 fn a_reset_loop_and_what_is_not_one() {
-    let program: Vec<(u64, &str, &str)> = [41200u64, 43300, 45400, 47500, 49600, 51700, 53800, 55900, 58000].iter().map(|t| (*t, "program", "chip")).collect();
+    let program: Vec<(u64, &str, &str)> =
+        [41200u64, 43300, 45400, 47500, 49600, 51700, 53800, 55900, 58000].iter().map(|t| (*t, "program", "chip")).collect();
     let mut all = vec![(0, "start", "host")];
     all.extend(program.iter().copied());
     let lp = loop_of(&ring_of(&all, 58500)).unwrap();
@@ -224,13 +244,22 @@ fn a_reset_loop_and_what_is_not_one() {
 // ---- the record and the report
 
 fn chip() -> Chip {
-    Chip { name: "mcu".into(), klipper_name: "mcu".into(), family: "gd32h737".into(), board: Some("mainboard".into()),
-           printer: json!({"id": "c5pro", "name": "Creator 5 Pro", "model": "Creator 5 Pro", "firmware": "1.3.0"}) }
+    Chip {
+        name: "mcu".into(),
+        klipper_name: "mcu".into(),
+        family: "gd32h737".into(),
+        board: Some("mainboard".into()),
+        printer: json!({"id": "c5pro", "name": "Creator 5 Pro", "model": "Creator 5 Pro", "firmware": "1.3.0"}),
+    }
 }
 
 fn history(known: &[Known]) -> Value {
-    json!(known.iter().filter(|k| k.from == "history").map(|k| json!({"stamp": k.stamp, "date": k.date, "size": k.data.len(), "sha256": k.sha256,
-                                                                     "version": k.version, "label": k.version, "how": k.how})).collect::<Vec<_>>())
+    json!(known
+        .iter()
+        .filter(|k| k.from == "history")
+        .map(|k| json!({"stamp": k.stamp, "date": k.date, "size": k.data.len(), "sha256": k.sha256,
+                                                                     "version": k.version, "label": k.version, "how": k.how}))
+        .collect::<Vec<_>>())
 }
 
 fn stamped(mut r: Value) -> Value {
@@ -244,7 +273,18 @@ fn partial_record() -> Value {
     let known = vec![known_whole(1, program_bytes(35980).iter().map(|b| b ^ 0x20).collect()), known_whole(2, whole())];
     let ctl = Ctl::parse("resets=3 reset_why=pin resets_20s=0 dead=lockup pc=0x8004a30 fault=1");
     let fault = fault_with(real_case());
-    let mut r = make_record(&chip(), T, Some(RUN), Lockup::from_fault(&fault["lockup"]).as_ref(), None, &fault, &ctl, Some(&p), &known, &history(&known));
+    let mut r = make_record(
+        &chip(),
+        T,
+        Some(RUN),
+        Lockup::from_fault(&fault["lockup"]).as_ref(),
+        None,
+        &fault,
+        &ctl,
+        Some(&p),
+        &known,
+        &history(&known),
+    );
     r["klipper"] = json!({"state": "shutdown", "message": "Lost communication with MCU 'mcu'", "at": T + 2.0});
     fill_words(&mut r);
     stamped(r)
@@ -254,17 +294,34 @@ fn in_handler_record() -> Value {
     let p = Program::new("chip-flash/mcu.bin", whole(), BASE, false);
     let known = vec![known_whole(1, program_bytes(35980).iter().map(|b| b ^ 0x20).collect()), known_whole(2, whole())];
     let ctl = Ctl::parse("resets=1 reset_why=start resets_20s=1 dead=lockup pc=0x8001e6a fault=1");
-    let fault = fault_with(json!({"kind": 1, "exc": 3, "pc": 0x0800_1e6au32, "sp": 0x2407_fffcu32, "lr": 0x0800_0435u32, "xpsr": 0x0100_000f,
+    let fault =
+        fault_with(json!({"kind": 1, "exc": 3, "pc": 0x0800_1e6au32, "sp": 0x2407_fffcu32, "lr": 0x0800_0435u32, "xpsr": 0x0100_000f,
                                   "active": 15, "vtor": BASE, "cfsr": 0x10, "hfsr": 0x4000_0000u32, "mmfar": 0, "bfar": 0, "shcsr": 0x10800,
                                   "frame": null, "pc_half": 0xb580, "vec_sp": 0x2408_0000u32, "vec_reset": 0x0800_0201u32,
                                   "vec_hardfault": 0x0800_4a31u32, "vec_active": 0x0800_3001u32}));
-    let r = make_record(&chip(), T, Some(RUN), Lockup::from_fault(&fault["lockup"]).as_ref(), None, &fault, &ctl, Some(&p), &known, &history(&known));
+    let r = make_record(
+        &chip(),
+        T,
+        Some(RUN),
+        Lockup::from_fault(&fault["lockup"]).as_ref(),
+        None,
+        &fault,
+        &ctl,
+        Some(&p),
+        &known,
+        &history(&known),
+    );
     stamped(r)
 }
 
 fn loop_record() -> Value {
-    let c = Chip { name: "nozzle".into(), klipper_name: "nozzle_mcu".into(), family: "gd32f303".into(), board: Some("nozzle board".into()),
-                   printer: json!({"id": "k1c", "name": "K1C", "model": "K1C", "firmware": "V1.3.3.46"}) };
+    let c = Chip {
+        name: "nozzle".into(),
+        klipper_name: "nozzle_mcu".into(),
+        family: "gd32f303".into(),
+        board: Some("nozzle board".into()),
+        printer: json!({"id": "k1c", "name": "K1C", "model": "K1C", "firmware": "V1.3.3.46"}),
+    };
     let mut data = program_bytes(28744);
     for i in 1..32 {
         let w = u32::from_le_bytes(data[4 * i..4 * i + 4].try_into().unwrap());
@@ -272,12 +329,28 @@ fn loop_record() -> Value {
             data[4 * i..4 * i + 4].copy_from_slice(&(w + 0x2000).to_le_bytes());
         }
     }
-    let factory = Known { entry: Some(1), stamp: Some("factory".into()), date: Some("2026-12-01 09:00:00 UTC".into()), how: Some("factory".into()),
-                          sha256: sha256(&data[..20000]), data: data[..20000].iter().map(|b| b ^ 0x40).collect(), from: "history", ..Known::default() };
+    let factory = Known {
+        entry: Some(1),
+        stamp: Some("factory".into()),
+        date: Some("2026-12-01 09:00:00 UTC".into()),
+        how: Some("factory".into()),
+        sha256: sha256(&data[..20000]),
+        data: data[..20000].iter().map(|b| b ^ 0x40).collect(),
+        from: "history",
+        ..Known::default()
+    };
     let mut factory = factory;
     factory.sha256 = sha256(&factory.data);
-    let mine = Known { entry: Some(2), stamp: Some("2026-12-06T08-00-00_0be3a9aa".into()), date: Some("2026-12-06 08:00:00 UTC".into()),
-                       version: Some("Kalico v2026.08.00-14-g95698ac7".into()), how: Some("flashed".into()), sha256: sha256(&data), data: data.clone(), from: "history" };
+    let mine = Known {
+        entry: Some(2),
+        stamp: Some("2026-12-06T08-00-00_0be3a9aa".into()),
+        date: Some("2026-12-06 08:00:00 UTC".into()),
+        version: Some("Kalico v2026.08.00-14-g95698ac7".into()),
+        how: Some("flashed".into()),
+        sha256: sha256(&data),
+        data: data.clone(),
+        from: "history",
+    };
     let known = vec![factory, mine];
     let p = Program::new("chip-flash/nozzle.bin", data, BASE + 0x2000, false);
     let mut all = vec![(0u64, "start", "host")];
@@ -307,13 +380,28 @@ fn the_records_say_it() {
     assert_eq!(r["program"]["expected"]["percent"], 45);
     assert_eq!(r["flash_again"]["why"], "prefix");
     let more = r["more"].as_str().unwrap();
-    assert!(more.contains("18 992 bytes into the flash") && more.contains("erased from 16 384 bytes on - the last flash did not finish"), "{more}");
+    assert!(
+        more.contains("18 992 bytes into the flash") && more.contains("erased from 16 384 bytes on - the last flash did not finish"),
+        "{more}"
+    );
     assert!(more.contains("Klipper reports this as \"Lost communication with MCU 'mcu'\""), "{more}");
-    assert!(r["rows"].as_array().unwrap().iter().any(|x| x["k"] == "What faulted first" && x["v"].as_str().unwrap().contains("SysTick called 0xfffffffe")), "{}", r["rows"]);
+    assert!(
+        r["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["k"] == "What faulted first" && x["v"].as_str().unwrap().contains("SysTick called 0xfffffffe")),
+        "{}",
+        r["rows"]
+    );
     let r = in_handler_record();
     assert_eq!(r["diagnosis"], "fault-in-handler");
     assert_eq!(r["flash_again"]["why"], "earlier");
-    assert!(r["more"].as_str().unwrap().contains("its stack ran out, and the processor could not even enter the fault handler"), "{}", r["more"]);
+    assert!(
+        r["more"].as_str().unwrap().contains("its stack ran out, and the processor could not even enter the fault handler"),
+        "{}",
+        r["more"]
+    );
     let r = loop_record();
     assert_eq!((r["kind"].as_str(), r["diagnosis"].as_str()), (Some("loop"), Some("resets-itself")));
     assert_eq!(r["title"], "Chip \"nozzle_mcu\" keeps resetting: 9 resets in the last 20 s");
@@ -326,7 +414,9 @@ fn the_records_say_it() {
 #[test]
 fn the_reports_text() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/testdata/crash");
-    for (name, r) in [("partial-program.txt", partial_record()), ("fault-in-handler.txt", in_handler_record()), ("reset-loop.txt", loop_record())] {
+    for (name, r) in
+        [("partial-program.txt", partial_record()), ("fault-in-handler.txt", in_handler_record()), ("reset-loop.txt", loop_record())]
+    {
         let text = report_text(&r);
         assert!(!text.contains("/home/") && !text.contains("\\Users\\"), "no user path");
         let golden = dir.join(name);
@@ -370,8 +460,20 @@ fn fixtures_for_the_window() {
     let empty = rec(Some(l(&e)), Some(Program::new("chip-flash/mcu.bin", vec![0xff; 4096], BASE, false)), &fault_with(e.clone()), &dead);
     // an older emulator: the PC and the file; and without the file: not known
     let old_ctl = Ctl::parse("resets=1 dead=lockup pc=0x8004a30");
-    let old = rec(Some(Lockup::from_pc(Some(0x0800_4a30))), Some(Program::new("chip-flash/mcu.bin", cut(), BASE, true)), &Value::Null, &old_ctl);
-    let unknown = stamped(make_record(&chip(), T, Some(RUN), Some(&Lockup::from_pc(Some(0x0800_4a30))), None, &Value::Null, &old_ctl, None, &[], &json!([])));
+    let old =
+        rec(Some(Lockup::from_pc(Some(0x0800_4a30))), Some(Program::new("chip-flash/mcu.bin", cut(), BASE, true)), &Value::Null, &old_ctl);
+    let unknown = stamped(make_record(
+        &chip(),
+        T,
+        Some(RUN),
+        Some(&Lockup::from_pc(Some(0x0800_4a30))),
+        None,
+        &Value::Null,
+        &old_ctl,
+        None,
+        &[],
+        &json!([]),
+    ));
     // a loop by the board's reset line
     let mut board = loop_record();
     let mut all = vec![(0u64, "start", "host")];
@@ -385,18 +487,24 @@ fn fixtures_for_the_window() {
     board["reset_why"] = json!("pin");
     board["flash_again"] = json!({"offer": false, "stamp": null, "why": null, "words": "The program is not the cause."});
     fill_words(&mut board);
-    for (n, v) in [("chip-crash-partial-handler.json", run(vec![partial_record()], RUN, "c5pro")),
-                   ("chip-crash-partial-jump.json", run(vec![jump], RUN, "c5pro")),
-                   ("chip-crash-empty-flash.json", run(vec![empty], RUN, "c5pro")),
-                   ("chip-crash-fault-in-handler.json", run(vec![in_handler_record()], RUN, "c5pro")),
-                   ("chip-crash-old-emulator.json", run(vec![old], RUN, "c5pro")),
-                   ("chip-crash-unknown.json", run(vec![unknown], RUN, "c5pro")),
-                   ("chip-crash-loop.json", run(vec![loop_record()], T - 60.0, "k1c")),
-                   ("chip-crash-loop-board.json", run(vec![board], T - 60.0, "k1c")),
-                   ("chip-crash-over.json", run(vec![over], RUN, "c5pro"))] {
+    for (n, v) in [
+        ("chip-crash-partial-handler.json", run(vec![partial_record()], RUN, "c5pro")),
+        ("chip-crash-partial-jump.json", run(vec![jump], RUN, "c5pro")),
+        ("chip-crash-empty-flash.json", run(vec![empty], RUN, "c5pro")),
+        ("chip-crash-fault-in-handler.json", run(vec![in_handler_record()], RUN, "c5pro")),
+        ("chip-crash-old-emulator.json", run(vec![old], RUN, "c5pro")),
+        ("chip-crash-unknown.json", run(vec![unknown], RUN, "c5pro")),
+        ("chip-crash-loop.json", run(vec![loop_record()], T - 60.0, "k1c")),
+        ("chip-crash-loop-board.json", run(vec![board], T - 60.0, "k1c")),
+        ("chip-crash-over.json", run(vec![over], RUN, "c5pro")),
+    ] {
         std::fs::write(dir.join(n), serde_json::to_vec_pretty(&v).unwrap()).unwrap();
     }
-    for (n, r) in [("crash-report-partial-program.txt", partial_record()), ("crash-report-fault-in-handler.txt", in_handler_record()), ("crash-report-loop.txt", loop_record())] {
+    for (n, r) in [
+        ("crash-report-partial-program.txt", partial_record()),
+        ("crash-report-fault-in-handler.txt", in_handler_record()),
+        ("crash-report-loop.txt", loop_record()),
+    ] {
         std::fs::write(dir.join(n), report_text(&r)).unwrap();
     }
 }
@@ -408,16 +516,20 @@ fn klippers_lines_annotated() {
     let r = partial_record();
     let lines = |v: &[&str]| v.iter().map(|s| (s.to_string(), None)).collect::<Vec<_>>();
     // before the crash (the chip was configured after an earlier loss), the crash's lines, another chip's
-    let got = annotate(std::slice::from_ref(&r), Some(RUN), &lines(&[
-        "Timeout with MCU 'mcu' (eventtime=12.000)",
-        "Configured MCU 'mcu' (1024 moves)",
-        "// Klipper state: Ready",
-        "Timeout with MCU 'mcu' (eventtime=258.612)",
-        "Transition to shutdown state: Lost communication with MCU 'mcu'",
-        "mcu 'nozzle_mcu': Unable to connect",
-        "Unable to connect",
-        "G28",
-    ]));
+    let got = annotate(
+        std::slice::from_ref(&r),
+        Some(RUN),
+        &lines(&[
+            "Timeout with MCU 'mcu' (eventtime=12.000)",
+            "Configured MCU 'mcu' (1024 moves)",
+            "// Klipper state: Ready",
+            "Timeout with MCU 'mcu' (eventtime=258.612)",
+            "Transition to shutdown state: Lost communication with MCU 'mcu'",
+            "mcu 'nozzle_mcu': Unable to connect",
+            "Unable to connect",
+            "G28",
+        ]),
+    );
     assert!(got[0].is_none(), "a loss before the chip last came back");
     assert!(got[1].is_none() && got[2].is_none() && got[7].is_none());
     let first = got[3].as_ref().unwrap();
@@ -430,7 +542,11 @@ fn klippers_lines_annotated() {
     // two chips crashed: a line naming none is nobody's
     let mut other = loop_record();
     other["since"] = json!(T + 5.0);
-    let both = annotate(&[r.clone(), other], Some(RUN), &lines(&["Unable to connect", "mcu 'nozzle_mcu': Unable to connect", "MCU 'mcu' shutdown: Lost communication with MCU"]));
+    let both = annotate(
+        &[r.clone(), other],
+        Some(RUN),
+        &lines(&["Unable to connect", "mcu 'nozzle_mcu': Unable to connect", "MCU 'mcu' shutdown: Lost communication with MCU"]),
+    );
     assert!(both[0].is_none());
     assert_eq!(both[1].as_ref().unwrap()["chip"], "nozzle_mcu");
     assert!(both[1].as_ref().unwrap()["text"].as_str().unwrap().contains("is in a reset loop since"));
@@ -480,7 +596,9 @@ impl FakeEmulator {
                         let answer = match m["execute"].as_str().unwrap_or("") {
                             "qom-get" => match p.lock().unwrap().get(m["arguments"]["property"].as_str().unwrap_or("")) {
                                 Some(v) => json!({"return": v}),
-                                None => json!({"error": {"class": "GenericError", "desc": "Property 'printer-boards-machine.chip-fault' not found"}}),
+                                None => {
+                                    json!({"error": {"class": "GenericError", "desc": "Property 'printer-boards-machine.chip-fault' not found"}})
+                                }
                             },
                             "query-version" => json!({"return": {"qemu": {"major": 11, "minor": 1, "micro": 3}, "package": ""}}),
                             _ => json!({"return": {}}),
@@ -528,8 +646,13 @@ fn the_watch_writes_a_crash_once_and_sees_it_end() {
     emu.set("chip-ctl", "power=on loader=none resets=1 rx=0 tx=0 baud=0 hz=600000000 load=flash reset_why=start resets_20s=1");
     let said = std::sync::Arc::new(std::sync::Mutex::new(None::<(String, String)>));
     let s2 = said.clone();
-    let mut w = Watch::new(&d, &run, Some(RUN), vec![Watched { chip: chip(), endpoint: Endpoint::Tcp(emu.port), package: Some(d.join("fw/mcu.bin")), rp2040: false }],
-                           Box::new(move || s2.lock().unwrap().clone()));
+    let mut w = Watch::new(
+        &d,
+        &run,
+        Some(RUN),
+        vec![Watched { chip: chip(), endpoint: Endpoint::Tcp(emu.port), package: Some(d.join("fw/mcu.bin")), rp2040: false }],
+        Box::new(move || s2.lock().unwrap().clone()),
+    );
     assert!(!run.join(FILE).exists());
     watch_now(&mut w);
     assert!(!run.join(FILE).exists() && w.written == 0, "a running chip: nothing");
@@ -558,7 +681,10 @@ fn the_watch_writes_a_crash_once_and_sees_it_end() {
     watch_now(&mut w);
     assert!(read(&run)["chips"]["mcu"]["klipper"].is_null());
     // Klipper's word comes minutes later (its connect attempts take about 3): the record and its report say it
-    *said.lock().unwrap() = Some(("error".into(), "mcu 'mcu': Unable to connect\nOnce the underlying issue is corrected, use the \"FIRMWARE_RESTART\" command".into()));
+    *said.lock().unwrap() = Some((
+        "error".into(),
+        "mcu 'mcu': Unable to connect\nOnce the underlying issue is corrected, use the \"FIRMWARE_RESTART\" command".into(),
+    ));
     w.states[0].klipper_since = Some(Instant::now() - Duration::from_secs(200));
     w.states[0].klipper_next = None;
     watch_now(&mut w);
@@ -579,7 +705,13 @@ fn the_watch_sees_a_loop_and_an_old_emulator() {
     let (d, run) = printer("loop");
     let emu = FakeEmulator::start();
     let c = Chip { name: "nozzle".into(), klipper_name: "nozzle_mcu".into(), family: "gd32f303".into(), ..chip() };
-    let mut w = Watch::new(&d, &run, Some(RUN), vec![Watched { chip: c, endpoint: Endpoint::Tcp(emu.port), package: None, rp2040: false }], Box::new(|| None));
+    let mut w = Watch::new(
+        &d,
+        &run,
+        Some(RUN),
+        vec![Watched { chip: c, endpoint: Endpoint::Tcp(emu.port), package: None, rp2040: false }],
+        Box::new(|| None),
+    );
     let mut all = vec![(0u64, "start", "host")];
     all.extend([41200u64, 43300, 45400].iter().map(|t| (*t, "program", "chip")));
     emu.set("chip-ctl", "power=on resets=4 reset_why=program resets_20s=3");
@@ -599,7 +731,13 @@ fn the_watch_sees_a_loop_and_an_old_emulator() {
     let (d, run) = printer("flasher");
     let emu = FakeEmulator::start();
     let c = Chip { name: "mcu".into(), klipper_name: "mcu".into(), family: "gd32h737".into(), ..chip() };
-    let mut w = Watch::new(&d, &run, Some(RUN), vec![Watched { chip: c, endpoint: Endpoint::Tcp(emu.port), package: None, rp2040: false }], Box::new(|| None));
+    let mut w = Watch::new(
+        &d,
+        &run,
+        Some(RUN),
+        vec![Watched { chip: c, endpoint: Endpoint::Tcp(emu.port), package: None, rp2040: false }],
+        Box::new(|| None),
+    );
     let mut all = vec![(0u64, "start", "host")];
     all.extend([11800u64, 12300].iter().map(|t| (*t, "pin", "board")));
     emu.set("chip-ctl", "power=on loader=rom resets=3 reset_why=pin resets_20s=2");
@@ -617,10 +755,19 @@ fn the_watch_sees_a_loop_and_an_old_emulator() {
     std::fs::write(d.join("chip-flash/mcu.bin"), cut()).unwrap();
     let emu = FakeEmulator::start();
     emu.set("chip-ctl", "power=on loader=none resets=1 rx=0 tx=0 baud=0 hz=600000000 load=flash dead=lockup pc=0x8004a30");
-    let mut w = Watch::new(&d, &run, Some(RUN), vec![Watched { chip: chip(), endpoint: Endpoint::Tcp(emu.port), package: None, rp2040: false }], Box::new(|| None));
+    let mut w = Watch::new(
+        &d,
+        &run,
+        Some(RUN),
+        vec![Watched { chip: chip(), endpoint: Endpoint::Tcp(emu.port), package: None, rp2040: false }],
+        Box::new(|| None),
+    );
     watch_now(&mut w);
     let r = &read(&run)["chips"]["mcu"];
-    assert_eq!((r["diagnosis"].as_str(), r["emulator"].as_str(), r["lockup"]["from"].as_str()), (Some("partial-program"), Some("old"), Some("chip-ctl")));
+    assert_eq!(
+        (r["diagnosis"].as_str(), r["emulator"].as_str(), r["lockup"]["from"].as_str()),
+        (Some("partial-program"), Some("old"), Some("chip-ctl"))
+    );
     assert!(r["evidence"].as_array().unwrap().contains(&json!("old-emulator")));
     emu.unset("chip-ctl");
     watch_now(&mut w); // (the emulator does not answer: nothing changes)
@@ -631,7 +778,14 @@ fn the_watch_sees_a_loop_and_an_old_emulator() {
 #[test]
 fn the_watch_leaves_simulated_chips_out() {
     let desc = json!({"mcus": [{"name": "mcu", "family": "gd32h737", "firmware": "mcu.bin"}, {"name": "nozzle", "family": "gd32f303", "firmware": "n.bin"}]});
-    let found = chips_to_watch(&desc, &Value::Null, &|n| Some(Endpoint::Tcp(if n == "mcu-qmp" { 1 } else { 2 })), &|n| n == "nozzle", Path::new("/p"), json!({}));
+    let found = chips_to_watch(
+        &desc,
+        &Value::Null,
+        &|n| Some(Endpoint::Tcp(if n == "mcu-qmp" { 1 } else { 2 })),
+        &|n| n == "nozzle",
+        Path::new("/p"),
+        json!({}),
+    );
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].chip.name.as_str(), found[0].chip.klipper_name.as_str()), ("mcu", "mcu"));
     let found = chips_to_watch(&desc, &Value::Null, &|_| None, &|_| false, Path::new("/p"), json!({}));
@@ -674,7 +828,10 @@ fn the_status_and_the_list_say_it() {
     assert!(s.get("chip_crash").is_none() && s.get("klipper_stop").is_none());
     // Klipper shut a healthy chip down
     let mut s = json!({"services": {"klippy": "shutdown", "moonraker_port": 7125}, "printer": {"slow": 2.94}});
-    add_to_status(&mut s, &run, &desc, &|p| { assert_eq!(p, 7125); "MCU 'nozzle_mcu' shutdown: Timer too close".into() });
+    add_to_status(&mut s, &run, &desc, &|p| {
+        assert_eq!(p, 7125);
+        "MCU 'nozzle_mcu' shutdown: Timer too close".into()
+    });
     assert_eq!(s["klipper_stop"]["chip"], "nozzle_mcu");
     // a chip crashed: the record, and no amber banner
     let mut later = loop_record();
@@ -689,9 +846,12 @@ fn the_status_and_the_list_say_it() {
     assert_eq!(s["chip_crashes"].as_array().unwrap().len(), 2, "the current ones");
     let mut v = json!({"id": "c5pro"});
     add_to_summary(&mut v, &run);
-    assert_eq!(v["chip_crash"], json!({"chip": "mcu", "klipper_name": "mcu", "kind": "dead", "diagnosis": "partial-program",
+    assert_eq!(
+        v["chip_crash"],
+        json!({"chip": "mcu", "klipper_name": "mcu", "kind": "dead", "diagnosis": "partial-program",
                                        "words": "its program is only partly written", "short": "partly written program", "since": T,
-                                       "report": "crash-reports/2026-12-07T14-02-31Z_mcu.txt", "count": 2}));
+                                       "report": "crash-reports/2026-12-07T14-02-31Z_mcu.txt", "count": 2})
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
 
@@ -712,17 +872,22 @@ fn klipper_had_the_chip_or_not() {
         assert!(about(line, "mcu") && !about(line, "nozzle_mcu"), "{line}");
     }
     assert!(about("Lost communication with MCU", "mcu") && !about("Move out of range", "mcu"));
-    let notes = annotate(&[r.clone()], None, &[("mcu 'mcu': Timeout on connect".into(), None), ("mcu 'mcu': Unable to connect".into(), None)]);
+    let notes =
+        annotate(&[r.clone()], None, &[("mcu 'mcu': Timeout on connect".into(), None), ("mcu 'mcu': Unable to connect".into(), None)]);
     assert!(notes.iter().all(Option::is_some));
     // board ids in words
-    assert_eq!((board_words("main"), board_words("eboard_board"), board_words("nozzle"), board_words("levelboard_board")),
-               ("mainboard".into(), "eboard".into(), "nozzle board".into(), "levelboard".into()));
+    assert_eq!(
+        (board_words("main"), board_words("eboard_board"), board_words("nozzle"), board_words("levelboard_board")),
+        ("mainboard".into(), "eboard".into(), "nozzle board".into(), "levelboard".into())
+    );
     // Klipper in error over a chip: it could not use it (not "shut it down")
     let s = klipper_stop("error", "mcu 'mcu': Unable to connect", &["mcu".into()], None).unwrap();
     assert_eq!(s["title"], "Klipper cannot use chip \"mcu\": Unable to connect");
     assert!(s["more"].as_str().unwrap().contains("gave up on it when it started"));
-    assert_eq!(klipper_stop("shutdown", "MCU 'mcu' shutdown: Timer too close", &["mcu".into()], None).unwrap()["title"],
-               "Klipper shut chip \"mcu\" down: Timer too close");
+    assert_eq!(
+        klipper_stop("shutdown", "MCU 'mcu' shutdown: Timer too close", &["mcu".into()], None).unwrap()["title"],
+        "Klipper shut chip \"mcu\" down: Timer too close"
+    );
 }
 
 #[test]

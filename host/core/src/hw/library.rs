@@ -26,7 +26,8 @@ pub fn library() -> &'static Library {
             let mut v: Value = serde_json::from_str(text).unwrap_or_else(|e| json!({"error": format!("{path}: {e}")}));
             // a chip family's "simulated" is the simulated chips' own word (`simchips::family_simulated`), not the
             // file's: one list. (A test holds the files to it, so that they read true as well.)
-            if let Some(family) = path.strip_prefix("chips/").map(|f| f.trim_end_matches(".json")).filter(|_| v.get("simulated").is_some()) {
+            if let Some(family) = path.strip_prefix("chips/").map(|f| f.trim_end_matches(".json")).filter(|_| v.get("simulated").is_some())
+            {
                 v["simulated"] = json!(crate::simchips::family_simulated(family));
             }
             files.insert(path.trim_end_matches(".json").to_string(), v);
@@ -55,16 +56,23 @@ pub fn device(id: &str) -> Option<&'static Value> {
 /// The parts of a kind's folder ("chips", "boards", "devices", or a device kind: "driver",
 /// "accel" ...), (id, file).
 pub fn list(kind: &str) -> Vec<(String, &'static Value)> {
-    library().files.iter().filter_map(|(k, v)| {
-        let (folder, id) = k.split_once('/')?;
-        let device_kind = (folder == "devices").then(|| id.split('/').next().unwrap_or("")).unwrap_or("");
-        (kind.is_empty() || kind == folder || kind == device_kind).then(|| (id.to_string(), v))
-    }).collect()
+    library()
+        .files
+        .iter()
+        .filter_map(|(k, v)| {
+            let (folder, id) = k.split_once('/')?;
+            let device_kind = (folder == "devices").then(|| id.split('/').next().unwrap_or("")).unwrap_or("");
+            (kind.is_empty() || kind == folder || kind == device_kind).then(|| (id.to_string(), v))
+        })
+        .collect()
 }
 
 /// The board of a model's chip ("fits": [{"model": "k1c", "chip": "mcu"}]).
 pub fn board_for(model: &str, chip: &str) -> Option<String> {
-    list("boards").into_iter().find(|(_, b)| b["fits"].as_array().into_iter().flatten().any(|f| f["model"] == model && f["chip"] == chip)).map(|(id, _)| id)
+    list("boards")
+        .into_iter()
+        .find(|(_, b)| b["fits"].as_array().into_iter().flatten().any(|f| f["model"] == model && f["chip"] == chip))
+        .map(|(id, _)| id)
 }
 
 /// The host board (SoC board) of boards.json's board and variant ("host": {"board": "t113", "variant": "k2"}).
@@ -110,10 +118,12 @@ pub fn chip_has_pin(family: &str, pin: &str) -> bool {
     let n: u32 = pin[2..].parse().unwrap_or(99);
     let ports = c["ports"].as_str().unwrap_or("");
     // "A-G", or a list "A,B,C,F"; virtual ports (the K3's motor port J) are listed under "virtual_ports"
-    let has = |spec: &str| spec.split(',').map(str::trim).any(|part| match part.split_once('-') {
-        Some((a, b)) => a.len() == 1 && b.len() == 1 && (a.as_bytes()[0] as char..=b.as_bytes()[0] as char).contains(&port),
-        None => part.len() == 1 && part.starts_with(port),
-    });
+    let has = |spec: &str| {
+        spec.split(',').map(str::trim).any(|part| match part.split_once('-') {
+            Some((a, b)) => a.len() == 1 && b.len() == 1 && (a.as_bytes()[0] as char..=b.as_bytes()[0] as char).contains(&port),
+            None => part.len() == 1 && part.starts_with(port),
+        })
+    };
     let per_port = c["pins_per_port"].as_u64().unwrap_or(16) as u32;
     // a port that has only some of its pins ("port_pins": {"C": [13, 14, 15]}, an N32G430's)
     let bonded = match c["port_pins"][port.to_string()].as_array() {
@@ -272,10 +282,19 @@ mod tests {
         for (path, text) in FILES.iter().filter(|(p, _)| p.starts_with("chips/")) {
             let family = path.trim_start_matches("chips/").trim_end_matches(".json");
             let file: Value = serde_json::from_str(text).unwrap();
-            assert_eq!(file["simulated"], json!(crate::simchips::family_simulated(family)), "{path}: \"simulated\" is not what simchips says of a {family}");
+            assert_eq!(
+                file["simulated"],
+                json!(crate::simchips::family_simulated(family)),
+                "{path}: \"simulated\" is not what simchips says of a {family}"
+            );
             assert_eq!(chip(family).unwrap()["simulated"], file["simulated"]);
             seen += 1;
         }
-        assert!(seen >= 10 && crate::simchips::family_simulated("at32f403a") && crate::simchips::family_simulated("at32f415") && !crate::simchips::family_simulated("gd32h737"));
+        assert!(
+            seen >= 10
+                && crate::simchips::family_simulated("at32f403a")
+                && crate::simchips::family_simulated("at32f415")
+                && !crate::simchips::family_simulated("gd32h737")
+        );
     }
 }

@@ -61,7 +61,15 @@ extern "C" {
     fn qos_class_self() -> u32;
     fn qos_class_main() -> u32;
     fn kqueue() -> c_int;
-    fn kevent64(kq: c_int, changes: *const Kevent64, nchanges: c_int, events: *mut Kevent64, nevents: c_int, flags: u32, timeout: *const libc::timespec) -> c_int;
+    fn kevent64(
+        kq: c_int,
+        changes: *const Kevent64,
+        nchanges: c_int,
+        events: *mut Kevent64,
+        nevents: c_int,
+        flags: u32,
+        timeout: *const libc::timespec,
+    ) -> c_int;
     fn proc_pidinfo(pid: c_int, flavor: c_int, arg: u64, buffer: *mut c_void, size: c_int) -> c_int;
     fn sysctlbyname(name: *const c_char, old: *mut c_void, old_len: *mut usize, new: *const c_void, new_len: usize) -> c_int;
     fn dispatch_queue_create(label: *const c_char, attr: *const c_void) -> *mut c_void;
@@ -140,14 +148,22 @@ fn task_get(flavor: u32, n: usize) -> Result<Vec<i32>, c_int> {
     let mut info = [0i32; 4];
     let (mut count, mut default) = (n as u32, 0);
     let r = unsafe { task_policy_get(mach_task_self_, flavor, info.as_mut_ptr(), &mut count, &mut default) };
-    if r == 0 { Ok(info[..n].to_vec()) } else { Err(r) }
+    if r == 0 {
+        Ok(info[..n].to_vec())
+    } else {
+        Err(r)
+    }
 }
 
 fn thread_get(flavor: u32) -> Result<i32, c_int> {
     let mut info = [0i32; 4];
     let (mut count, mut default) = (1u32, 0);
     let r = unsafe { thread_policy_get(mach_thread_self(), flavor, info.as_mut_ptr(), &mut count, &mut default) };
-    if r == 0 { Ok(info[0]) } else { Err(r) }
+    if r == 0 {
+        Ok(info[0])
+    } else {
+        Err(r)
+    }
 }
 
 fn sysctl_num(name: &str) -> Option<i64> {
@@ -202,18 +218,46 @@ fn show<T: std::fmt::Display>(r: Result<T, c_int>) -> String {
 pub fn describe() -> String {
     let mut out = String::from("macOS: what this program was given by whoever started it\n");
     let mut line = |k: &str, v: String| out.push_str(&format!("  {k:<44} {v}\n"));
-    line("macOS", format!("{}, model {}{}", sysctl_text("kern.osproductversion").unwrap_or_default(), sysctl_text("hw.model").unwrap_or_default(),
-        match sysctl_num("kern.hv_vmm_present") { Some(1) => ", a virtual machine", Some(_) => ", not a virtual machine", None => "" }));
-    line("processors", format!("{} fast, {} slow (efficiency)", sysctl_num("hw.perflevel0.logicalcpu").unwrap_or(0),
-        if sysctl_num("hw.nperflevels").unwrap_or(1) > 1 { sysctl_num("hw.perflevel1.logicalcpu").unwrap_or(0) } else { 0 }));
+    line(
+        "macOS",
+        format!(
+            "{}, model {}{}",
+            sysctl_text("kern.osproductversion").unwrap_or_default(),
+            sysctl_text("hw.model").unwrap_or_default(),
+            match sysctl_num("kern.hv_vmm_present") {
+                Some(1) => ", a virtual machine",
+                Some(_) => ", not a virtual machine",
+                None => "",
+            }
+        ),
+    );
+    line(
+        "processors",
+        format!(
+            "{} fast, {} slow (efficiency)",
+            sysctl_num("hw.perflevel0.logicalcpu").unwrap_or(0),
+            if sysctl_num("hw.nperflevels").unwrap_or(1) > 1 { sysctl_num("hw.perflevel1.logicalcpu").unwrap_or(0) } else { 0 }
+        ),
+    );
     line("started through", ancestors());
     line("application's role (task)", show(task_get(TASK_CATEGORY_POLICY, 1).map(|v| role_name(v[0]))));
-    line("timer / throughput tier asked for the task", show(task_get(TASK_BASE_QOS_POLICY, 2).map(|v| format!("{} / {}", tier(v[0]), tier(v[1])))));
+    line(
+        "timer / throughput tier asked for the task",
+        show(task_get(TASK_BASE_QOS_POLICY, 2).map(|v| format!("{} / {}", tier(v[0]), tier(v[1])))),
+    );
     line("... overriding", show(task_get(TASK_OVERRIDE_QOS_POLICY, 2).map(|v| format!("{} / {}", tier(v[0]), tier(v[1])))));
-    line("class of service: this thread / the first", format!("{} / {}", qos_name(unsafe { qos_class_self() }), qos_name(unsafe { qos_class_main() })));
-    let fresh = std::thread::scope(|s| s.spawn(|| unsafe { (qos_class_self(), thread_get(THREAD_LATENCY_QOS_POLICY), thread_get(THREAD_EXTENDED_POLICY)) }).join().unwrap());
+    line(
+        "class of service: this thread / the first",
+        format!("{} / {}", qos_name(unsafe { qos_class_self() }), qos_name(unsafe { qos_class_main() })),
+    );
+    let fresh = std::thread::scope(|s| {
+        s.spawn(|| unsafe { (qos_class_self(), thread_get(THREAD_LATENCY_QOS_POLICY), thread_get(THREAD_EXTENDED_POLICY)) }).join().unwrap()
+    });
     line("... a new thread", qos_name(fresh.0));
-    line("... a new thread's timer tier / time sharing", format!("{} / {}", show(fresh.1.map(tier)), show(fresh.2.map(|t| if t != 0 { "yes" } else { "no (fixed priority)" }))));
+    line(
+        "... a new thread's timer tier / time sharing",
+        format!("{} / {}", show(fresh.1.map(tier)), show(fresh.2.map(|t| if t != 0 { "yes" } else { "no (fixed priority)" }))),
+    );
     let asked = std::thread::scope(|s| {
         s.spawn(|| unsafe {
             let r = pthread_set_qos_class_self_np(QOS_USER_INTERACTIVE, 0);
@@ -222,21 +266,36 @@ pub fn describe() -> String {
         .join()
         .unwrap()
     });
-    line("... a thread that asks for user interactive", format!("{} (answer {}), timer {} / throughput {}", qos_name(asked.1), asked.0, show(asked.2.map(tier)), show(asked.3.map(tier))));
+    line(
+        "... a thread that asks for user interactive",
+        format!("{} (answer {}), timer {} / throughput {}", qos_name(asked.1), asked.0, show(asked.2.map(tier)), show(asked.3.map(tier))),
+    );
     line("nice / background (process, thread)", unsafe {
-        format!("{} / {}, {}", libc::getpriority(libc::PRIO_PROCESS, 0), libc::getpriority(PRIO_DARWIN_PROCESS as _, 0), libc::getpriority(PRIO_DARWIN_THREAD as _, 0))
+        format!(
+            "{} / {}, {}",
+            libc::getpriority(libc::PRIO_PROCESS, 0),
+            libc::getpriority(PRIO_DARWIN_PROCESS as _, 0),
+            libc::getpriority(PRIO_DARWIN_THREAD as _, 0)
+        )
     });
     // how far this Mac puts a wait off, by tier: the time asked times 2^-scale (a negative scale: times 2^n), at most max
     let scales: Vec<String> = ["tier0", "tier1", "tier2", "tier3", "tier4", "tier5", "bg", "ts", "fp", "kt", "rt"]
         .iter()
         .filter_map(|t| {
             let scale = sysctl_num(&format!("kern.timer_coalesce_{t}_scale"))?;
-            let max = sysctl_num(&format!("kern.timer_coalesce_{t}_ns_max")).map(|n| format!(" max {} ms", n as f64 / 1e6)).unwrap_or_default();
+            let max =
+                sysctl_num(&format!("kern.timer_coalesce_{t}_ns_max")).map(|n| format!(" max {} ms", n as f64 / 1e6)).unwrap_or_default();
             Some(format!("{t}: {scale}{max}"))
         })
         .collect();
-    line("coalescing on / scale by tier", format!("{} / {}", sysctl_num("kern.timer_coalescing_enabled").map(|v| v.to_string()).unwrap_or("?".into()),
-        if scales.is_empty() { "not told".into() } else { scales.join("; ") }));
+    line(
+        "coalescing on / scale by tier",
+        format!(
+            "{} / {}",
+            sysctl_num("kern.timer_coalescing_enabled").map(|v| v.to_string()).unwrap_or("?".into()),
+            if scales.is_empty() { "not told".into() } else { scales.join("; ") }
+        ),
+    );
     out
 }
 
@@ -258,7 +317,12 @@ fn set_qos(class: u32) {
 /// This thread under the policy audio threads have: every `period` it needs the processor
 /// briefly, and soon. The answer is the kernel's (0: taken).
 fn real_time(period: Duration) -> c_int {
-    let p = [to_ticks(period) as i32, to_ticks(Duration::from_micros(100)) as i32, to_ticks((period / 2).max(Duration::from_micros(200))) as i32, 1];
+    let p = [
+        to_ticks(period) as i32,
+        to_ticks(Duration::from_micros(100)) as i32,
+        to_ticks((period / 2).max(Duration::from_micros(200))) as i32,
+        1,
+    ];
     unsafe { thread_policy_set(mach_thread_self(), THREAD_TIME_CONSTRAINT_POLICY, p.as_ptr(), 4) }
 }
 
@@ -280,7 +344,14 @@ impl StrictTimer {
         (kq >= 0).then_some(StrictTimer(kq))
     }
     fn arm(&self, d: Duration) -> bool {
-        let ev = Kevent64 { ident: 1, filter: EVFILT_TIMER, flags: EV_ADD | EV_ONESHOT, fflags: NOTE_NSECONDS | NOTE_CRITICAL | NOTE_LEEWAY, data: d.as_nanos().max(1) as i64, ..Default::default() };
+        let ev = Kevent64 {
+            ident: 1,
+            filter: EVFILT_TIMER,
+            flags: EV_ADD | EV_ONESHOT,
+            fflags: NOTE_NSECONDS | NOTE_CRITICAL | NOTE_LEEWAY,
+            data: d.as_nanos().max(1) as i64,
+            ..Default::default()
+        };
         unsafe { kevent64(self.0, &ev, 1, std::ptr::null_mut(), 0, 0, std::ptr::null()) == 0 }
     }
     fn disarm(&self) {
@@ -372,9 +443,13 @@ impl ObjC {
                 let p = libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr());
                 (!p.is_null()).then_some(p)
             };
-            Some(ObjC { class: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char) -> *mut c_void>(find(c"objc_getClass")?),
-                        selector: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char) -> *mut c_void>(find(c"sel_registerName")?),
-                        send: find(c"objc_msgSend")? })
+            Some(ObjC {
+                class: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char) -> *mut c_void>(find(c"objc_getClass")?),
+                selector: std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const c_char) -> *mut c_void>(find(
+                    c"sel_registerName",
+                )?),
+                send: find(c"objc_msgSend")?,
+            })
         }
     }
 }
@@ -432,7 +507,12 @@ impl Drop for Activity {
 /// The task's own timer and throughput tiers at their best; the answers are the kernel's (0: taken).
 fn task_tiers_best() -> (c_int, c_int) {
     let q = [LATENCY_QOS_TIER_0, THROUGHPUT_QOS_TIER_0];
-    unsafe { (task_policy_set(mach_task_self_, TASK_BASE_QOS_POLICY, q.as_ptr(), 2), task_policy_set(mach_task_self_, TASK_OVERRIDE_QOS_POLICY, q.as_ptr(), 2)) }
+    unsafe {
+        (
+            task_policy_set(mach_task_self_, TASK_BASE_QOS_POLICY, q.as_ptr(), 2),
+            task_policy_set(mach_task_self_, TASK_OVERRIDE_QOS_POLICY, q.as_ptr(), 2),
+        )
+    }
 }
 
 fn task_tiers_set(flavor: u32, v: &[i32]) {
@@ -497,8 +577,12 @@ pub fn ways(out: &mut String, beats: &mut String, sleep_row: Row, beat_row: Row)
         Some(Box::new(plain))
     });
     way(out, beats, "sleep, fixed-priority thread", rows, &|| (fixed_priority() == 0).then(|| Box::new(plain) as Box<dyn Fn(Duration)>));
-    way(out, beats, "real-time thread, mach_wait_until", rows, &|| (real_time(Duration::from_millis(1)) == 0).then(|| Box::new(wait_until) as Box<dyn Fn(Duration)>));
-    way(out, beats, "real-time thread, sleep", rows, &|| (real_time(Duration::from_millis(1)) == 0).then(|| Box::new(plain) as Box<dyn Fn(Duration)>));
+    way(out, beats, "real-time thread, mach_wait_until", rows, &|| {
+        (real_time(Duration::from_millis(1)) == 0).then(|| Box::new(wait_until) as Box<dyn Fn(Duration)>)
+    });
+    way(out, beats, "real-time thread, sleep", rows, &|| {
+        (real_time(Duration::from_millis(1)) == 0).then(|| Box::new(plain) as Box<dyn Fn(Duration)>)
+    });
     way(out, beats, "dispatch timer, strict", rows, &|| {
         let t = DispatchTimer::new()?;
         Some(Box::new(move |d| t.sleep(d)))
@@ -558,8 +642,13 @@ pub fn ways(out: &mut String, beats: &mut String, sleep_row: Row, beat_row: Row)
     let had = activity.is_some();
     way(out, beats, "sleep, latency-critical activity", rows, &|| had.then(|| Box::new(plain) as Box<dyn Fn(Duration)>));
     drop(activity);
-    beats.push_str(&format!("  (task's tiers: asked with answers {}/{}, then read as {}; the timer among poll()'s descriptors did not end the wait {} times)\n",
-        answer.0, answer.1, show(after.map(|v| format!("{} / {}", tier(v[0]), tier(v[1])))), failed.load(std::sync::atomic::Ordering::Relaxed)));
+    beats.push_str(&format!(
+        "  (task's tiers: asked with answers {}/{}, then read as {}; the timer among poll()'s descriptors did not end the wait {} times)\n",
+        answer.0,
+        answer.1,
+        show(after.map(|v| format!("{} / {}", tier(v[0]), tier(v[1])))),
+        failed.load(std::sync::atomic::Ordering::Relaxed)
+    ));
     // is it the waits or the processor? a loop that never waits, a second of it: the longest time between two looks at the clock
     let spin = |prepare: &(dyn Fn() + Sync)| {
         std::thread::scope(|s| {

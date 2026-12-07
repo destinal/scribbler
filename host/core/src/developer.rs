@@ -61,11 +61,18 @@ fn arch_of(board: &Board) -> &str {
 }
 
 fn missing(arch: &str) -> anyhow::Error {
-    anyhow!("no adb daemon for this printer's processor was found: looked for {} in {}. The release packages have it in their tools folder; \
+    anyhow!(
+        "no adb daemon for this printer's processor was found: looked for {} in {}. The release packages have it in their tools folder; \
              from source it is built with zig by tools/hi/build-adbd.sh{} OUT (from the nocry repository's tools/adbd) - put it there, \
              or name the file: adb=FILE, or $SCRIBBLER_ADBD",
-            names(arch)[0], places().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
-            match arch { "mips" => " --mips", "aarch64" => " --aarch64", _ => "" })
+        names(arch)[0],
+        places().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
+        match arch {
+            "mips" => " --mips",
+            "aarch64" => " --aarch64",
+            _ => "",
+        }
+    )
 }
 
 /// The daemon for a new printer of `model`: `given`, else as `daemon`.
@@ -132,14 +139,19 @@ pub fn access(model: &Value) -> Value {
     let mut notes: Vec<String> = Vec::new();
     if board.has_adb() && !adb {
         if !shell {
-            return no(format!("No adb daemon for this printer's processor ({}) was found in {}.", names(arch)[0],
-                              places().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")));
+            return no(format!(
+                "No adb daemon for this printer's processor ({}) was found in {}.",
+                names(arch)[0],
+                places().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+            ));
         }
         notes.push(format!("The root shell only: no adb daemon ({}) was found.", names(arch)[0]));
     }
     if adb {
         if board.image_kind() == crate::snapmaker::KIND {
-            notes.push("Turns on Snapmaker's debug mode: an IP address and a status line on the screen, and changes to the system persist.".into());
+            notes.push(
+                "Turns on Snapmaker's debug mode: an IP address and a status line on the screen, and changes to the system persist.".into(),
+            );
         } else if board.adb_on_network() && board.adb_uart().is_some() && model["network"] == "wifi" {
             notes.push("adb comes over the serial line at once, and over the network once Wi-Fi is joined.".into());
         } else if board.adb().is_none() {
@@ -168,8 +180,11 @@ pub fn report() -> Vec<String> {
             None => l.push(format!("  {arch:<8} not found   ({whose})")),
         }
     }
-    l.push(format!("  looked in: {}{}", places().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
-                   if std::env::var_os("SCRIBBLER_ADBD").is_some_and(|e| !e.is_empty()) { " - but $SCRIBBLER_ADBD names one for all" } else { "" }));
+    l.push(format!(
+        "  looked in: {}{}",
+        places().iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "),
+        if std::env::var_os("SCRIBBLER_ADBD").is_some_and(|e| !e.is_empty()) { " - but $SCRIBBLER_ADBD names one for all" } else { "" }
+    ));
     if let Some(text) = about.and_then(|a| std::fs::read_to_string(a).ok()) {
         l.extend(text.lines().filter(|t| !t.trim().is_empty()).take(8).map(|t| format!("  {t}")));
     }
@@ -219,7 +234,11 @@ mod tests {
             let got = adb_default(&m, false, &say);
             assert_eq!(got, daemon(arch_of(&board)), "{id}");
             assert_eq!(said.borrow().len(), 1, "{id}");
-            assert!(said.borrow()[0].contains(if got.is_some() { "can only be chosen now" } else { "not put on this printer" }), "{id}: {:?}", said.borrow());
+            assert!(
+                said.borrow()[0].contains(if got.is_some() { "can only be chosen now" } else { "not put on this printer" }),
+                "{id}: {:?}",
+                said.borrow()
+            );
         }
         // a copy of an existing image of a model whose services go into a new image only: none, and said
         said.borrow_mut().clear();
@@ -231,7 +250,11 @@ mod tests {
         assert!(said.borrow().is_empty());
         // shown as a change to the printer's disk while on, with the files named
         let t = crate::tweaks::by_id("adb").unwrap();
-        assert!(t["layer"] == "disk" && t["label"].as_str().unwrap().contains("the printer's disk") && t["description"].as_str().unwrap().contains("/usr/bin/nocry-adbd"));
+        assert!(
+            t["layer"] == "disk"
+                && t["label"].as_str().unwrap().contains("the printer's disk")
+                && t["description"].as_str().unwrap().contains("/usr/bin/nocry-adbd")
+        );
         assert_eq!(crate::tweaks::active(&json!({"adb": true}))[0]["id"], "adb");
         assert!(crate::tweaks::active(&json!({"network": "wifi"})).as_array().unwrap().is_empty());
     }

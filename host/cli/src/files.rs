@@ -47,7 +47,11 @@ pub fn ls(m: &Machine, path: &str) -> Result<()> {
 }
 
 /// Copies and says how it goes; an error if something was not copied.
-fn copy(names: &[String], skip_existing: bool, work: impl FnOnce(&dyn Fn(&adbfiles::Conflict) -> Answer, &Control) -> Result<()>) -> Result<()> {
+fn copy(
+    names: &[String],
+    skip_existing: bool,
+    work: impl FnOnce(&dyn Fn(&adbfiles::Conflict) -> Answer, &Control) -> Result<()>,
+) -> Result<()> {
     let ctl = Arc::new(Control::new());
     let watcher = {
         let ctl = ctl.clone();
@@ -56,7 +60,14 @@ fn copy(names: &[String], skip_existing: bool, work: impl FnOnce(&dyn Fn(&adbfil
             let p = ctl.progress();
             if live && p.phase != "" {
                 let ((b, bt), (f, ft)) = (p.bytes(), p.files());
-                eprint!("\r\x1b[K{} of {}, file {} of {}  {}", size(b), size(bt), (f + 1).min(ft), ft, p.current.chars().rev().take(50).collect::<Vec<_>>().into_iter().rev().collect::<String>());
+                eprint!(
+                    "\r\x1b[K{} of {}, file {} of {}  {}",
+                    size(b),
+                    size(bt),
+                    (f + 1).min(ft),
+                    ft,
+                    p.current.chars().rev().take(50).collect::<Vec<_>>().into_iter().rev().collect::<String>()
+                );
                 let _ = std::io::stderr().flush();
             }
             if p.phase == "done" {
@@ -93,7 +104,13 @@ fn copy(names: &[String], skip_existing: bool, work: impl FnOnce(&dyn Fn(&adbfil
         for e in &i.errors {
             eprintln!("not copied: {e}");
         }
-        println!("{name}: {} - {} file(s), {}{}", i.state, i.files, size(i.bytes), if i.skipped > 0 { format!(", {} there already and left", i.skipped) } else { String::new() });
+        println!(
+            "{name}: {} - {} file(s), {}{}",
+            i.state,
+            i.files,
+            size(i.bytes),
+            if i.skipped > 0 { format!(", {} there already and left", i.skipped) } else { String::new() }
+        );
     }
     match (p.path, p.fell_back) {
         ("serial", true) => eprintln!("the files went over the printer's serial line, after the network way broke"),

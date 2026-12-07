@@ -29,8 +29,20 @@ pub const IMAGE_BYTES: u64 = 7_818_182_656;
 /// picture; "Get bootloader and boot-resource partition number fail!" otherwise). The firmware's
 /// fstab mounts /dev/by-name/boot-res, which is Allwinner's stock file and finds nothing on such
 /// a layout. U-Boot's own code is the better witness; to be compared with a real printer.
-const PARTS: [(&str, u64); 12] = [("boot-resource", 16), ("env", 1), ("env-redund", 1), ("bootA", 32), ("rootfsA", 384), ("bootB", 32),
-                                  ("rootfsB", 384), ("rootfs_data", 512), ("sec_storage", 4), ("app", 256), ("app_sub", 256), ("UDISK", 0)];
+const PARTS: [(&str, u64); 12] = [
+    ("boot-resource", 16),
+    ("env", 1),
+    ("env-redund", 1),
+    ("bootA", 32),
+    ("rootfsA", 384),
+    ("bootB", 32),
+    ("rootfsB", 384),
+    ("rootfs_data", 512),
+    ("sec_storage", 4),
+    ("app", 256),
+    ("app_sub", 256),
+    ("UDISK", 0),
+];
 /// The partitions the firmware formats at its first start, which takes minutes in an emulator:
 /// made here, it finds them ready ("already format by ext4") and only mounts them.
 const FORMATTED: [&str; 3] = ["rootfs_data", "sec_storage", "UDISK"];
@@ -163,7 +175,8 @@ pub fn cpio(data: &[u8]) -> IndexMap<String, &[u8]> {
     let mut out = IndexMap::new();
     let mut at = 0usize;
     while data.len() >= at + 110 && (&data[at..at + 6] == b"070701" || &data[at..at + 6] == b"070702") {
-        let field = |i: usize| std::str::from_utf8(&data[at + 6 + i * 8..at + 14 + i * 8]).ok().and_then(|t| usize::from_str_radix(t, 16).ok());
+        let field =
+            |i: usize| std::str::from_utf8(&data[at + 6 + i * 8..at + 14 + i * 8]).ok().and_then(|t| usize::from_str_radix(t, 16).ok());
         let (Some(size), Some(nlen)) = (field(6), field(11)) else { break };
         if nlen == 0 || data.len() < at + 110 + nlen {
             break;
@@ -183,7 +196,10 @@ pub fn cpio(data: &[u8]) -> IndexMap<String, &[u8]> {
 pub fn member(update: &Path, name: &str) -> Result<Vec<u8>> {
     let data = std::fs::read(update).with_context(|| format!("reading {}", update.display()))?;
     let files = cpio(&data);
-    files.get(name).map(|m| m.to_vec()).ok_or_else(|| anyhow!("{}: no \"{name}\" in it - not a firmware update of this kind", update.display()))
+    files
+        .get(name)
+        .map(|m| m.to_vec())
+        .ok_or_else(|| anyhow!("{}: no \"{name}\" in it - not a firmware update of this kind", update.display()))
 }
 
 pub struct Part {
@@ -430,7 +446,10 @@ pub fn new_image(image: &Path, update: &Path, o: &Options, say: &dyn Fn(&str)) -
     // U-Boot wants the address with colons ("format illegal" otherwise, and it makes one up).
     let mut env: Vec<(String, String)> = ENV.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
     env.push(("snum".into(), id.serial.clone()));
-    env.push(("wifi_mac".into(), id.mac.as_bytes().chunks(2).map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join(":")));
+    env.push((
+        "wifi_mac".into(),
+        id.mac.as_bytes().chunks(2).map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join(":"),
+    ));
     // What an update leaves in the environment besides (its sw-description's "bootenv"), and
     // the firmware reads back: its own version (/etc/ota_bin/get_ota_current_version.sh) and
     // the board's name (get_ota_board_name.sh; the factory's doing - taken to be the identity's).
@@ -480,7 +499,10 @@ pub fn new_image(image: &Path, update: &Path, o: &Options, say: &dyn Fn(&str)) -
 /// this identity has (boards.json "shell": ttyS1 on the Hi and the K2, which the emulator
 /// switches on; ttyS2 on the SPARKX i7, whose ttyS1 is its mainboard chip's).
 fn shell_uart(o: &Options) -> u32 {
-    crate::machine::models().as_array().into_iter().flatten()
+    crate::machine::models()
+        .as_array()
+        .into_iter()
+        .flatten()
         .find(|m| m["identity"]["model"] == o.model.as_str() && m["identity"]["board"] == o.board.as_str())
         .and_then(crate::board::Board::of_model)
         .and_then(|b| b.shell().map(|(uart, _)| uart))
@@ -500,8 +522,11 @@ fn development(image: &Path, o: &Options, say: &dyn Fn(&str)) -> Result<()> {
         let r = fs.write(&format!("/upper/etc/init.d/{name}"), &tmp);
         let _ = std::fs::remove_file(&tmp);
         r?;
-        fs.script(&[format!("sif /upper/etc/init.d/{name} mode 0100755"), format!("rm /upper/etc/rc.d/S{order}{name}"),
-                    format!("symlink /upper/etc/rc.d/S{order}{name} ../init.d/{name}")])?;
+        fs.script(&[
+            format!("sif /upper/etc/init.d/{name} mode 0100755"),
+            format!("rm /upper/etc/rc.d/S{order}{name}"),
+            format!("symlink /upper/etc/rc.d/S{order}{name} ../init.d/{name}"),
+        ])?;
         if !fs.list("/upper/etc/rc.d").iter().any(|e| e.name == format!("S{order}{name}")) {
             bail!("could not put the start-up service \"{name}\" on the printer");
         }
@@ -523,7 +548,10 @@ fn development(image: &Path, o: &Options, say: &dyn Fn(&str)) -> Result<()> {
         say(&format!("without the start-up links: {}", o.without.join(" ")));
     }
     if o.shell && o.adb_uart == Some(shell_uart(o)) {
-        say(&format!("shell: this board has one spare UART (ttyS{}), and adb has it: the shell is adb's (scribbler adb ID, the adb tab)", shell_uart(o)));
+        say(&format!(
+            "shell: this board has one spare UART (ttyS{}), and adb has it: the shell is adb's (scribbler adb ID, the adb tab)",
+            shell_uart(o)
+        ));
     } else if o.shell {
         let uart = shell_uart(o);
         std::fs::write(&tmp, SHELL_HELPER)?;
@@ -565,7 +593,8 @@ pub(crate) mod tests {
     fn the_adb_service_holds_its_serial_line() {
         // without a line, or with a daemon that refuses a line its parent holds: as it was
         assert_eq!(with_tty(ADB_SERVICE, None, true), ADB_SERVICE);
-        assert!(with_tty(ADB_SERVICE, Some(1), false).contains("\tprocd_set_param command /usr/bin/nocry-adbd --tcp 0.0.0.0:5555 --tty /dev/ttyS1\n"));
+        assert!(with_tty(ADB_SERVICE, Some(1), false)
+            .contains("\tprocd_set_param command /usr/bin/nocry-adbd --tcp 0.0.0.0:5555 --tty /dev/ttyS1\n"));
         // procd's service: a shell that opens the line, then the daemon again and again under it
         let s = with_tty(ADB_SERVICE, Some(1), true);
         assert!(s.contains("\tprocd_set_param command /bin/sh -c 'while ! [ -c /dev/ttyS1 ]; do sleep 1; done; exec 3<>/dev/ttyS1; \
@@ -596,11 +625,30 @@ pub(crate) mod tests {
         let d = format!("software = {{ version = \"1.1.0.57\"; {half} {} }}", half.replace("bootB", "bootA").replace("rootfsB", "rootfsA"));
         assert_eq!(direct_writes(&d), [("new_logo".to_string(), "boot-resource".to_string())]);
         // the Hi's and the others': nothing besides the slots
-        assert!(direct_writes(&half.replace("{ filename= \"new_logo\"; device=\"/dev/by-name/boot-resource\"; installed-directly= true; }", "")).is_empty());
+        assert!(direct_writes(
+            &half.replace("{ filename= \"new_logo\"; device=\"/dev/by-name/boot-resource\"; installed-directly= true; }", "")
+        )
+        .is_empty());
     }
 
     fn entry(name: &str, data: &[u8]) -> Vec<u8> {
-        let mut e = format!("070702{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}", 1, 0o100644, 0, 0, 1, 0, data.len(), 0, 0, 0, 0, name.len() + 1, 0).into_bytes();
+        let mut e = format!(
+            "070702{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}{:08X}",
+            1,
+            0o100644,
+            0,
+            0,
+            1,
+            0,
+            data.len(),
+            0,
+            0,
+            0,
+            0,
+            name.len() + 1,
+            0
+        )
+        .into_bytes();
         e.extend(name.as_bytes());
         e.push(0);
         while e.len() % 4 != 0 {
@@ -621,7 +669,8 @@ pub(crate) mod tests {
 
     #[test]
     fn cpio_members() {
-        let a = update(&[("sw-description", b"software = {}"), ("kernel", b"ANDROID!xyz"), ("rootfs", b"hsqs"), ("uboot", b"sunxi-package-")]);
+        let a =
+            update(&[("sw-description", b"software = {}"), ("kernel", b"ANDROID!xyz"), ("rootfs", b"hsqs"), ("uboot", b"sunxi-package-")]);
         let files = cpio(&a);
         assert_eq!(files.keys().collect::<Vec<_>>(), ["sw-description", "kernel", "rootfs", "uboot"]);
         assert_eq!(files["kernel"], b"ANDROID!xyz");
@@ -634,8 +683,23 @@ pub(crate) mod tests {
     fn partition_table() {
         let total = IMAGE_BYTES / SECTOR;
         let parts = layout(total);
-        assert_eq!(parts.iter().map(|p| p.name).collect::<Vec<_>>(),
-                   ["boot-resource", "env", "env-redund", "bootA", "rootfsA", "bootB", "rootfsB", "rootfs_data", "sec_storage", "app", "app_sub", "UDISK"]);
+        assert_eq!(
+            parts.iter().map(|p| p.name).collect::<Vec<_>>(),
+            [
+                "boot-resource",
+                "env",
+                "env-redund",
+                "bootA",
+                "rootfsA",
+                "bootB",
+                "rootfsB",
+                "rootfs_data",
+                "sec_storage",
+                "app",
+                "app_sub",
+                "UDISK"
+            ]
+        );
         assert_eq!(parts[0].first, 0x12000);
         assert_eq!(parts[4].first, 0x12000 + (16 + 1 + 1 + 32) * 2048); // rootfsA: the fifth, /dev/mmcblk0p5
         assert_eq!(parts[11].first + parts[11].sectors, total - 34);

@@ -2,7 +2,7 @@
 //! `prepare` make: the gate of phase 1) and the emulators' topology as a structure (what
 //! runner.rs starts: one emulator per chip with its machine options, its line to the SoC).
 
-use super::{library, slot_of_part, split_ref, is_port_pin, Shape, Stage, FIGURES, ORDER, SLOTS};
+use super::{is_port_pin, library, slot_of_part, split_ref, Shape, Stage, FIGURES, ORDER, SLOTS};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Map, Value};
 
@@ -24,8 +24,12 @@ fn present_chips(hw: &Value) -> Vec<Chip> {
             if c["run"] == "absent" || c["core"] == true {
                 continue;
             }
-            out.push(Chip { id: c["id"].as_str().unwrap_or("").to_string(), n: out.len(), family: c["family"].as_str().unwrap_or("").to_string(),
-                            board: b["part"].as_str().map(str::to_string) });
+            out.push(Chip {
+                id: c["id"].as_str().unwrap_or("").to_string(),
+                n: out.len(),
+                family: c["family"].as_str().unwrap_or("").to_string(),
+                board: b["part"].as_str().map(str::to_string),
+            });
         }
     }
     out
@@ -78,7 +82,8 @@ impl Refs<'_> {
             match (k.as_str(), v) {
                 ("adc" | "analog_in", Value::String(s)) if split_ref(s).is_some() => {
                     let (c, pin) = self.pin(s).ok_or_else(|| anyhow!("\"{s}\": no such chip"))??;
-                    let ch = library::adc_channel(&c.family, &pin).ok_or_else(|| anyhow!("\"{s}\": {} has no analogue input on {pin}", c.family))?;
+                    let ch = library::adc_channel(&c.family, &pin)
+                        .ok_or_else(|| anyhow!("\"{s}\": {} has no analogue input on {pin}", c.family))?;
                     let (a, b) = if k == "adc" { ("adc_mcu", "adc_channel") } else { ("mcu", "channel") };
                     out.insert(a.into(), json!(c.n));
                     out.insert(b.into(), json!(ch));
@@ -87,14 +92,21 @@ impl Refs<'_> {
                     out.insert(k.clone(), json!(-1));
                 }
                 ("driver", Value::String(id)) if matches!(kind, "stepper" | "z-motor" | "tool-docks") => {
-                    let n = self.drivers.iter().position(|d| d == id).ok_or_else(|| anyhow!("driver \"{id}\": no stepper driver of that id"))?;
+                    let n = self
+                        .drivers
+                        .iter()
+                        .position(|d| d == id)
+                        .ok_or_else(|| anyhow!("driver \"{id}\": no stepper driver of that id"))?;
                     out.insert(k.clone(), json!(n));
                 }
                 ("heads", Value::Array(a)) if kind == "tool-docks" => {
-                    let heads: Result<Vec<Value>> = a.iter().map(|h| match h.as_object() {
-                        Some(o) => Ok(Value::Object(self.sim(o, kind)?)),
-                        None => self.value(h),
-                    }).collect();
+                    let heads: Result<Vec<Value>> = a
+                        .iter()
+                        .map(|h| match h.as_object() {
+                            Some(o) => Ok(Value::Object(self.sim(o, kind)?)),
+                            None => self.value(h),
+                        })
+                        .collect();
                     out.insert(k.clone(), Value::Array(heads?));
                 }
                 _ => {
@@ -198,10 +210,14 @@ pub fn printer_json_upto(hw: &Value, last: Stage) -> Result<Value> {
 /// The value the parts of a slot make for a key at a stage.
 fn slot_value(key: &str, stage: Stage, all: &[&Value], refs: &Refs, last: Stage) -> Result<Option<Value>> {
     let Some(slot) = SLOTS.iter().find(|s| s.key == key) else { return Ok(None) };
-    let mine: Vec<&&Value> = all.iter().filter(|p| {
-        stage_of(p) == stage && stage_of(p) <= last
-            && slot_of_part(p["kind"].as_str().unwrap_or(""), p["use"].as_str().unwrap_or("")).is_some_and(|s| s.key == slot.key)
-    }).collect();
+    let mine: Vec<&&Value> = all
+        .iter()
+        .filter(|p| {
+            stage_of(p) == stage
+                && stage_of(p) <= last
+                && slot_of_part(p["kind"].as_str().unwrap_or(""), p["use"].as_str().unwrap_or("")).is_some_and(|s| s.key == slot.key)
+        })
+        .collect();
     if mine.is_empty() {
         return Ok(None);
     }
@@ -234,7 +250,13 @@ fn slot_value(key: &str, stage: Stage, all: &[&Value], refs: &Refs, last: Stage)
 
 /// A chip's link to the SoC (its serial device as Klipper names it).
 fn serial_of(hw: &Value, chip: &str) -> Value {
-    hw["links"].as_array().into_iter().flatten().find(|l| l["to"] == chip && l["via"] != "rs485").map(|l| l["serial"].clone()).unwrap_or(Value::Null)
+    hw["links"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|l| l["to"] == chip && l["via"] != "rs485")
+        .map(|l| l["serial"].clone())
+        .unwrap_or(Value::Null)
 }
 
 fn mcus(hw: &Value, refs: &Refs) -> Result<Value> {
@@ -263,7 +285,9 @@ fn mcus(hw: &Value, refs: &Refs) -> Result<Value> {
             }
             if let Some(l) = hw["links"].as_array().into_iter().flatten().find(|l| l["from"] == id && l["via"] == "rs485") {
                 let text = match l["data"].as_str() {
-                    Some(f) => crate::board::data_file(f).ok_or_else(|| anyhow!("the boards behind chip \"{id}\": no data file \"{f}\""))?.to_string(),
+                    Some(f) => crate::board::data_file(f)
+                        .ok_or_else(|| anyhow!("the boards behind chip \"{id}\": no data file \"{f}\""))?
+                        .to_string(),
                     None => l["text"].as_str().unwrap_or("").to_string(),
                 };
                 m.insert("behind".into(), json!(text));
@@ -303,7 +327,8 @@ pub fn topology(hw: &Value) -> Result<Value> {
         soc["emulator"] = json!(b.emulator());
         soc["machine"] = json!(b.machine());
     }
-    let host_options = hw["boards"].as_array().into_iter().flatten().find(|b| b["host"] == true).map(|b| b["options"].clone()).unwrap_or(Value::Null);
+    let host_options =
+        hw["boards"].as_array().into_iter().flatten().find(|b| b["host"] == true).map(|b| b["options"].clone()).unwrap_or(Value::Null);
     if !host_options.is_null() {
         soc["options"] = host_options;
     }
@@ -317,7 +342,11 @@ pub fn topology(hw: &Value) -> Result<Value> {
             let id = c["id"].as_str().unwrap_or("");
             let serial = serial_of(hw, id);
             let s = serial.as_str().unwrap_or("");
-            let line = if let Some(u) = s.strip_prefix("/dev/ttyS").and_then(|u| u.parse::<u32>().ok()) { json!({"uart": u}) } else { json!({"usb": s}) };
+            let line = if let Some(u) = s.strip_prefix("/dev/ttyS").and_then(|u| u.parse::<u32>().ok()) {
+                json!({"uart": u})
+            } else {
+                json!({"usb": s})
+            };
             let simulated = c["run"] == "simulated";
             let mut options = format!("desc=printer.json,chip={n},world=world");
             if board.as_ref().is_some_and(|b| b.chips_bootloader()) {
@@ -360,7 +389,12 @@ pub fn topology(hw: &Value) -> Result<Value> {
         out["units"] = u.clone();
     }
     if let Some(a) = hw.get("attachments") {
-        out["attachments"] = json!(a.as_array().into_iter().flatten().map(|a| json!({"kind": a["kind"], "type": a["record"]["type"], "name": a["record"]["name"]})).collect::<Vec<_>>());
+        out["attachments"] = json!(a
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|a| json!({"kind": a["kind"], "type": a["record"]["type"], "name": a["record"]["name"]}))
+            .collect::<Vec<_>>());
     }
     Ok(out)
 }

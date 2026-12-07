@@ -94,9 +94,26 @@ pub struct Model {
 impl Model {
     pub fn new(path: PathBuf) -> Model {
         Model {
-            path, offset: 0, rest: Vec::new(), strands: Vec::new(), feeds: Vec::new(), run: None, purges: Vec::new(), purge_feeds: Vec::new(),
-            purge: None, feed: 0, epoch: 0, pos: None, e_max: None, used: 0.0, lift: 0.0, flow: (0.0, 0.0), laid: false, held: None,
-            stood: false, head: None,
+            path,
+            offset: 0,
+            rest: Vec::new(),
+            strands: Vec::new(),
+            feeds: Vec::new(),
+            run: None,
+            purges: Vec::new(),
+            purge_feeds: Vec::new(),
+            purge: None,
+            feed: 0,
+            epoch: 0,
+            pos: None,
+            e_max: None,
+            used: 0.0,
+            lift: 0.0,
+            flow: (0.0, 0.0),
+            laid: false,
+            held: None,
+            stood: false,
+            head: None,
         }
     }
 
@@ -151,7 +168,7 @@ impl Model {
             let rgb = w.get(1).and_then(|c| u32::from_str_radix(c, 16).ok().filter(|_| c.len() == 6));
             if feed != 0 {
                 self.end_purge();
-                self.end_run();     // a strand is of one filament
+                self.end_run(); // a strand is of one filament
                 self.feed = feed_word(feed, rgb);
             }
             return;
@@ -160,7 +177,7 @@ impl Model {
             let w: Vec<i32> = words.skip(2).map_while(|n| n.parse().ok()).collect();
             if let [carried, dock] = w[..] {
                 if self.head.is_some_and(|h| h.0 != carried) {
-                    self.end_purge();       // what was coming out was the other head's
+                    self.end_purge(); // what was coming out was the other head's
                     self.end_run();
                     self.laid = false;
                     self.held = None;
@@ -243,9 +260,9 @@ impl Model {
         let (dx, dy) = (p[1] - last[1], p[2] - last[2]);
         let moved = dx.abs() + dy.abs() > 1e-3;
         let de = p[4] - last[4];
-        let beyond = p[4] - e_max;          // filament pushed out beyond the furthest it had been
-        // a lift: Z going with X and Y still, or far steeper than a bed mesh would move it
-        // on a move that lays nothing (slicers also change layer while travelling)
+        let beyond = p[4] - e_max; // filament pushed out beyond the furthest it had been
+                                   // a lift: Z going with X and Y still, or far steeper than a bed mesh would move it
+                                   // on a move that lays nothing (slicers also change layer while travelling)
         let dz = p[3] - last[3];
         let turning = de.abs() > 1e-5;
         if !moved || (!turning && dz.abs() > 0.02 * dx.hypot(dy)) {
@@ -285,7 +302,7 @@ impl Model {
             let keep = (1.0 - len / FLOW_MM).max(0.0);
             self.flow = (self.flow.0 * keep + de, self.flow.1 * keep + len);
             if let Some(h) = self.held.take() {
-                self.lay([h[0], h[1]], [h[2], h[3]], p[3]);     // the extruder stood a moment within the line
+                self.lay([h[0], h[1]], [h[2], h[3]], p[3]); // the extruder stood a moment within the line
             }
             self.lay(a, b, p[3]);
             self.laid = true;
@@ -312,9 +329,7 @@ pub fn tag_colour(tag: &str) -> Option<u32> {
 /// The filament that reaches the nozzle, from the boxes' shared file's at_toolhead and in_head
 /// and the printer's status: (feed, colour) as a `tool` line has them.
 pub fn feed_of(status: &serde_json::Value, at_toolhead: i32, in_head: i32) -> (u32, Option<u32>) {
-    let slot_colour = |s: &serde_json::Value| -> Option<u32> {
-        ["tag", "record"].iter().find_map(|k| s[*k].as_str().and_then(tag_colour))
-    };
+    let slot_colour = |s: &serde_json::Value| -> Option<u32> { ["tag", "record"].iter().find_map(|k| s[*k].as_str().and_then(tag_colour)) };
     if status["printer"]["changer"].is_object() {
         // a nozzle changer: each hot end keeps its own filament, from the feed unit's inlet of its number
         if in_head < 0 || in_head > 15 {
@@ -322,7 +337,9 @@ pub fn feed_of(status: &serde_json::Value, at_toolhead: i32, in_head: i32) -> (u
         }
         let i = in_head as usize;
         let tags = &status["tags"]["tags"][i];
-        let rgb = (tags["read"].as_bool() != Some(false)).then(|| tags["tag"].as_str().and_then(tag_colour)).flatten()
+        let rgb = (tags["read"].as_bool() != Some(false))
+            .then(|| tags["tag"].as_str().and_then(tag_colour))
+            .flatten()
             .or_else(|| slot_colour(&status["feed_unit"]["slots"][i]));
         return (65 + i as u32, rgb);
     }
@@ -340,9 +357,14 @@ pub fn feed_of(status: &serde_json::Value, at_toolhead: i32, in_head: i32) -> (u
 /// each head - set at its screen, by SET_PRINT_FILAMENT_CONFIG or from a spool's tag. None where
 /// it says nothing; all four the factory's white says nothing either.
 pub fn head_colours(objects: &serde_json::Value) -> Vec<Option<u32>> {
-    let list: Vec<Option<u32>> = objects["print_task_config"]["filament_color_rgba"].as_array().map(|a| {
-        a.iter().map(|c| c.as_str().filter(|c| c.len() == 8 && c.is_ascii()).and_then(|c| u32::from_str_radix(&c[..6], 16).ok())).collect()
-    }).unwrap_or_default();
+    let list: Vec<Option<u32>> = objects["print_task_config"]["filament_color_rgba"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| c.as_str().filter(|c| c.len() == 8 && c.is_ascii()).and_then(|c| u32::from_str_radix(&c[..6], 16).ok()))
+                .collect()
+        })
+        .unwrap_or_default();
     if list.iter().all(|c| *c == Some(0xFF_FFFF)) {
         return vec![None; list.len()];
     }
@@ -371,8 +393,8 @@ mod tests {
         for i in 1..=40 {
             let x = 10.0 + 1.2 * i as f64;
             e += match i {
-                1 => 0.0,                   // late: the extruder has not moved yet
-                20 | 21 => -0.02,           // pressure advance taking back
+                1 => 0.0,         // late: the extruder has not moved yet
+                20 | 21 => -0.02, // pressure advance taking back
                 _ => 0.045,
             };
             lines.push(format!("{} {x:.3} 10.000 0.200 {e:.4} 220 60", 4 + 4 * i));
@@ -388,13 +410,19 @@ mod tests {
     #[test]
     fn a_travel_lays_nothing_and_a_purge_is_a_heap() {
         let lines: Vec<String> = [
-            "0 10 10 0.2 0 220 60", "4 20 10 0.2 0.4 220 60",      // a line
-            "8 20 10 0.2 -0.4 220 60",                               // retract
-            "12 60 10 0.2 -0.4 220 60", "16 100 10 0.2 -0.4 220 60", // travel
-            "20 100 10 0.2 0.4 220 60",                              // unretract
-            "24 100 10 0.2 30.4 220 60", "28 100 10 0.2 60.4 220 60", // purge, 60 mm
+            "0 10 10 0.2 0 220 60",
+            "4 20 10 0.2 0.4 220 60",  // a line
+            "8 20 10 0.2 -0.4 220 60", // retract
+            "12 60 10 0.2 -0.4 220 60",
+            "16 100 10 0.2 -0.4 220 60", // travel
+            "20 100 10 0.2 0.4 220 60",  // unretract
+            "24 100 10 0.2 30.4 220 60",
+            "28 100 10 0.2 60.4 220 60", // purge, 60 mm
             "32 110 10 0.2 60.4 220 60",
-        ].iter().map(|s| s.to_string()).collect();
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let m = model(&lines);
         assert_eq!(m.strands.len() + m.run.iter().count(), 1);
         assert_eq!(m.purges.len(), 1);
@@ -404,14 +432,14 @@ mod tests {
     #[test]
     fn a_purge_shows_while_it_goes_on_and_ends_when_the_head_moves() {
         let mut m = model(&["0 -18.5 130 5 0 220 60".to_string(), "4 -18.5 130 5 1 220 60".to_string()]);
-        assert!(m.purge_now().is_none());       // too little yet
+        assert!(m.purge_now().is_none()); // too little yet
         m.line("8 -18.5 130 5 20 220 60");
         assert_eq!(m.purge_now(), Some([-18.5, 130.0, 5.0, 20.0]));
-        m.line("12 -18.5 130 5 19.2 220 60");   // a retraction while standing: still the same purge
+        m.line("12 -18.5 130 5 19.2 220 60"); // a retraction while standing: still the same purge
         m.line("16 -18.5 130 5 40 220 60");
         assert_eq!(m.purge_now().map(|p| p[3]), Some(40.0));
         assert!(m.purges.is_empty());
-        m.line("20 0 130 5 40 220 60");         // the wipe: the head moves away
+        m.line("20 0 130 5 40 220 60"); // the wipe: the head moves away
         assert!(m.purge_now().is_none());
         assert_eq!(m.purges, vec![[-18.5, 130.0, 5.0, 40.0]]);
     }
@@ -419,10 +447,17 @@ mod tests {
     #[test]
     fn strands_carry_the_filament_that_reached_the_nozzle() {
         let lines: Vec<String> = [
-            "tool 0 3 FDD835", "0 10 10 0.2 0 220 60", "4 20 10 0.2 0.4 220 60", "8 30 10 0.2 0.8 220 60",
-            "tool 9 0 -",                       // pulled back: the nozzle keeps the last filament
-            "tool 10 1 E53935", "12 30 20 0.2 1.2 220 60",
-        ].iter().map(|s| s.to_string()).collect();
+            "tool 0 3 FDD835",
+            "0 10 10 0.2 0 220 60",
+            "4 20 10 0.2 0.4 220 60",
+            "8 30 10 0.2 0.8 220 60",
+            "tool 9 0 -", // pulled back: the nozzle keeps the last filament
+            "tool 10 1 E53935",
+            "12 30 20 0.2 1.2 220 60",
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let mut m = model(&lines);
         m.end_run();
         assert_eq!(m.feeds, vec![feed_word(3, Some(0xFDD835)), feed_word(1, Some(0xE53935))]);
@@ -431,13 +466,24 @@ mod tests {
     #[test]
     fn heads_with_docks_each_lay_their_own_filament() {
         let lines: Vec<String> = [
-            "head 0 0 -1", "tool 0 65 E53935", "0 10 10 0.2 0 220 60", "4 20 10 0.2 0.4 220 60", "8 30 10 0.2 0.8 220 60",
-            "head 9 -1 0",                      // let go in its dock: the strand ends
+            "head 0 0 -1",
+            "tool 0 65 E53935",
+            "0 10 10 0.2 0 220 60",
+            "4 20 10 0.2 0.4 220 60",
+            "8 30 10 0.2 0.8 220 60",
+            "head 9 -1 0", // let go in its dock: the strand ends
             "12 102.7 332.2 0.2 0.8 220 60",
-            "head 16 1 1", "tool 16 66 -", "20 94.2 332.2 0.2 0 220 60", "24 30 20 0.2 0 220 60", "28 40 20 0.2 0.4 220 60",
-            "head 30 1 -1",                     // said again: nothing ends
+            "head 16 1 1",
+            "tool 16 66 -",
+            "20 94.2 332.2 0.2 0 220 60",
+            "24 30 20 0.2 0 220 60",
+            "28 40 20 0.2 0.4 220 60",
+            "head 30 1 -1", // said again: nothing ends
             "32 50 20 0.2 0.8 220 60",
-        ].iter().map(|s| s.to_string()).collect();
+        ]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
         let mut m = model(&lines);
         assert_eq!(m.head, Some((1, -1)));
         m.end_run();
@@ -462,7 +508,8 @@ mod tests {
         assert_eq!(feed_of(&st, 5, 0), (5, Some(0xE53935)));
         assert_eq!(feed_of(&st, 1, 0), (1, None));
         assert_eq!(feed_of(&st, 0, 0), (0, None));
-        let k3 = json!({"printer": {"changer": {}}, "tags": {"tags": [{}, {"read": true, "tag": "AB1240276A21010010FDD8350330000003000000"}]}});
+        let k3 =
+            json!({"printer": {"changer": {}}, "tags": {"tags": [{}, {"read": true, "tag": "AB1240276A21010010FDD8350330000003000000"}]}});
         assert_eq!(feed_of(&k3, 0, 1), (66, Some(0xFDD835)));
         assert_eq!(feed_of(&k3, 0, -1), (0, None));
     }

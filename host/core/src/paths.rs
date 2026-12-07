@@ -51,11 +51,7 @@ pub fn images() -> PathBuf {
 
 /// Where firmware files are looked for, in this order; the first is where to put one by hand.
 pub fn firmware_dirs() -> Vec<PathBuf> {
-    vec![
-        work().join("firmware"),
-        dev_root().join("firmware"),
-        nocry_core::catalog::default_data_dir().join("firmware"),
-    ]
+    vec![work().join("firmware"), dev_root().join("firmware"), nocry_core::catalog::default_data_dir().join("firmware")]
 }
 
 /// This program's file. On Linux, once the file was replaced while the program ran (an update
@@ -101,7 +97,10 @@ pub fn emulator(name: &str) -> anyhow::Result<PathBuf> {
             return Ok(p.join(&file));
         }
     }
-    anyhow::bail!("the emulator {file} was not found (looked in {})", places.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))
+    anyhow::bail!(
+        "the emulator {file} was not found (looked in {})",
+        places.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// A helper program shipped beside this one, or on the PATH (debugfs).

@@ -23,7 +23,10 @@ pub unsafe extern "C" fn nvm_crash_json(id: *const c_char, op: *const c_char) ->
             }
             "report" => match crash::latest_report(&m, op["chip"].as_str()) {
                 Some((file, text)) => Ok(json!({"file": file, "text": text})),
-                None => anyhow::bail!("no crash report of {} in the printer's folder", op["chip"].as_str().map(|c| format!("chip \"{c}\"")).unwrap_or_else(|| "any chip".into())),
+                None => anyhow::bail!(
+                    "no crash report of {} in the printer's folder",
+                    op["chip"].as_str().map(|c| format!("chip \"{c}\"")).unwrap_or_else(|| "any chip".into())
+                ),
             },
             "annotate" => {
                 let lines = op["lines"].as_array().cloned().unwrap_or_default();

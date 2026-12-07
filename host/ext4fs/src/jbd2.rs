@@ -272,7 +272,13 @@ pub fn replay(dev: &mut dyn Storage) -> Result<bool> {
                         if wide {
                             block |= (be32(&b, at + 8) as u64) << 32;
                         }
-                        let sum = if v3 { Some(be32(&b, at + 12)) } else if csum { Some(be16(&b, at + 4) as u32) } else { None };
+                        let sum = if v3 {
+                            Some(be32(&b, at + 12))
+                        } else if csum {
+                            Some(be16(&b, at + 4) as u32)
+                        } else {
+                            None
+                        };
                         now.tags.push(Tagged { block, from: next, escaped: flags & TAG_ESCAPE != 0, sum });
                         next = wrap(next + 1);
                         at += tag_bytes + if flags & TAG_SAME_UUID == 0 { 16 } else { 0 };
@@ -444,10 +450,13 @@ mod tests {
             for open in ["jo", "jo -c -v 2", "jo -c -v 3"] {
                 let img = dir.join("fs.img");
                 let _ = std::fs::remove_file(&img);
-                run(std::process::Command::new(&mkfs).args(["-q", "-F", "-t", "ext4", "-b", &bs.to_string(), "-O", features]).arg(&img).arg("16M"));
+                run(std::process::Command::new(&mkfs)
+                    .args(["-q", "-F", "-t", "ext4", "-b", &bs.to_string(), "-O", features])
+                    .arg(&img)
+                    .arg("16M"));
                 let blocks = 16 * 1024 * 1024 / bs as u64;
                 let free = blocks - 20; // free blocks near the end: what is in them matters to nobody but this test
-                // contents: A, B, C (escaped: it begins with the journal's magic), D
+                                        // contents: A, B, C (escaped: it begins with the journal's magic), D
                 let mut data = Vec::new();
                 for (i, name) in ["a", "b", "c", "d"].iter().enumerate() {
                     let mut v: Vec<u8> = (0..2 * bs).map(|k| (k * 7 + i * 31) as u8).collect();
@@ -463,7 +472,20 @@ mod tests {
                 let file = |n: &str| dir.join(n).display().to_string();
                 let script = format!(
                     "{open}\njw -b {},{} {}\njw -b {},{} {}\njw -r {},{}\njw -b {},{} {}\njw -b {},{} -c {}\njc\n",
-                    b(0), b(1), file("a"), b(1), b(2), file("b"), b(0), b(1), b(3), b(1), file("c"), b(5), b(6), file("d")
+                    b(0),
+                    b(1),
+                    file("a"),
+                    b(1),
+                    b(2),
+                    file("b"),
+                    b(0),
+                    b(1),
+                    b(3),
+                    b(1),
+                    file("c"),
+                    b(5),
+                    b(6),
+                    file("d")
                 );
                 std::fs::write(dir.join("script"), script).unwrap();
                 run(std::process::Command::new(&debugfs).arg("-w").arg("-f").arg(dir.join("script")).arg(&img));

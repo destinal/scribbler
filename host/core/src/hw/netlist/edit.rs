@@ -67,11 +67,14 @@ fn placed(defs: &Defs, is: &str, key: &str, text: &str) -> anyhow::Result<(Strin
     Ok(match key {
         "drives" | "senses" | "cfg" | "note" | "label" | "is" => (key.to_string(), json!(text)),
         "on" => (key.to_string(), on_value(text)),
-        "shared" | "enabled" => (key.to_string(), match text {
-            "true" | "on" | "yes" => json!(true),
-            "false" | "off" | "no" => json!(false),
-            _ => anyhow::bail!("{key}: true or false, not \"{text}\""),
-        }),
+        "shared" | "enabled" => (
+            key.to_string(),
+            match text {
+                "true" | "on" | "yes" => json!(true),
+                "false" | "off" | "no" => json!(false),
+                _ => anyhow::bail!("{key}: true or false, not \"{text}\""),
+            },
+        ),
         // at=x:-12 (the joint and the place along it), or at.pos=-12
         "at" => {
             let (joint, pos) = text.split_once(':').ok_or_else(|| anyhow::anyhow!("at=JOINT:POSITION, such as at=x:-12"))?;
@@ -120,7 +123,9 @@ pub fn set(m: &Machine, name: &str, pairs: &[(String, String)]) -> anyhow::Resul
         let is = p["is"].as_str().unwrap_or("");
         if value.is_empty() {
             let path = match key.as_str() {
-                k if !defs.get("devices", is).map(|t| t["netlist"]["params"][k].is_null()).unwrap_or(true) => format!("parts.{name}.set.{k}"),
+                k if !defs.get("devices", is).map(|t| t["netlist"]["params"][k].is_null()).unwrap_or(true) => {
+                    format!("parts.{name}.set.{k}")
+                }
                 k => format!("parts.{name}.{k}"),
             };
             if jsonc::at(&doc.value, &path).is_null() {
@@ -136,10 +141,16 @@ pub fn set(m: &Machine, name: &str, pairs: &[(String, String)]) -> anyhow::Resul
         let was = jsonc::at(&doc.value, &path).clone();
         text = jsonc::set(&text, &path, &new).map_err(at)?;
         let line = parsed(&text).ok().and_then(|d| d.line(&path)).map(|l| format!("   ({}:{l})", crate::hw::FILE)).unwrap_or_default();
-        said.push(if was.is_null() { format!("{name}: {key} = {}{line}", jsonc::compact(&new)) } else { format!("{name}: {key} = {} (it was {}){line}", jsonc::compact(&new), jsonc::compact(&was)) });
+        said.push(if was.is_null() {
+            format!("{name}: {key} = {}{line}", jsonc::compact(&new))
+        } else {
+            format!("{name}: {key} = {} (it was {}){line}", jsonc::compact(&new), jsonc::compact(&was))
+        });
         // a value nothing of today's simulated machine uses is kept all the same - and said to be so
         if let (Some(param), Ok((machine, _))) = (sub.strip_prefix("set."), super::read_text(&text, &defs)) {
-            if let Some((_, why)) = machine.part(name).map(|p| super::bridge::not_used(&machine, p)).unwrap_or_default().into_iter().find(|(k, _)| k == param) {
+            if let Some((_, why)) =
+                machine.part(name).map(|p| super::bridge::not_used(&machine, p)).unwrap_or_default().into_iter().find(|(k, _)| k == param)
+            {
                 said.push(format!("{name}: saved; today's simulated machine does not use this value ({why})"));
             }
         }
@@ -173,15 +184,28 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
         anyhow::bail!("the hardware file has a part \"{name}\" already (`scribbler hw {} set {name} ...` changes it)", m.id);
     }
     if defs.get("devices", is).is_none() {
-        let all: Vec<String> = crate::hw::library::list("devices").into_iter().filter(|(_, d)| d["netlist"]["rule"].is_string()).map(|(id, _)| id).collect();
-        anyhow::bail!("no part type \"{is}\" in the library{}. Types a format 3 machine can have: {}", super::meant(is, all.iter()), all.join(", "));
+        let all: Vec<String> =
+            crate::hw::library::list("devices").into_iter().filter(|(_, d)| d["netlist"]["rule"].is_string()).map(|(id, _)| id).collect();
+        anyhow::bail!(
+            "no part type \"{is}\" in the library{}. Types a format 3 machine can have: {}",
+            super::meant(is, all.iter()),
+            all.join(", ")
+        );
     }
     let mut p = Map::new();
     p.insert("is".into(), json!(is));
     p.insert("on".into(), on_value(on));
     let mut set = Map::new();
     // (key=value words; a value with blanks in it comes as one word from the shell)
-    let tail: Vec<&str> = joined.split_once(" on ").map(|(_, t)| t).unwrap_or("").splitn(2, char::is_whitespace).nth(1).unwrap_or("").split_whitespace().collect();
+    let tail: Vec<&str> = joined
+        .split_once(" on ")
+        .map(|(_, t)| t)
+        .unwrap_or("")
+        .splitn(2, char::is_whitespace)
+        .nth(1)
+        .unwrap_or("")
+        .split_whitespace()
+        .collect();
     let mut pairs: Vec<(String, String)> = Vec::new();
     for w in tail {
         match w.split_once('=') {
@@ -212,8 +236,15 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
         p.insert("set".into(), Value::Object(set));
     }
     let text = jsonc::add_member(&old, &format!("parts.{name}"), &Value::Object(p)).map_err(at)?;
-    let line = parsed(&text).ok().and_then(|d| d.line(&format!("parts.{name}"))).map(|l| format!("   ({}:{l})", crate::hw::FILE)).unwrap_or_default();
-    let form = super::read_text(&text, &defs).ok().and_then(|(mm, _)| mm.part(name).map(lint::part_form)).unwrap_or_else(|| format!("{name} = {is} on {on}"));
+    let line = parsed(&text)
+        .ok()
+        .and_then(|d| d.line(&format!("parts.{name}")))
+        .map(|l| format!("   ({}:{l})", crate::hw::FILE))
+        .unwrap_or_default();
+    let form = super::read_text(&text, &defs)
+        .ok()
+        .and_then(|(mm, _)| mm.part(name).map(lint::part_form))
+        .unwrap_or_else(|| format!("{name} = {is} on {on}"));
     write(m, &old, &text, vec![format!("added: {form}{line}")])
 }
 
@@ -223,12 +254,24 @@ pub fn remove(m: &Machine, name: &str) -> anyhow::Result<Vec<String>> {
     let old = file(m)?;
     let doc = parsed(&old)?;
     let p = part(&doc, name)?;
-    let was = format!("{name} = {} on {}", p["is"].as_str().unwrap_or("?"), match &p["on"] {
-        Value::String(s) => s.clone(),
-        other => jsonc::compact(other),
-    });
+    let was = format!(
+        "{name} = {} on {}",
+        p["is"].as_str().unwrap_or("?"),
+        match &p["on"] {
+            Value::String(s) => s.clone(),
+            other => jsonc::compact(other),
+        }
+    );
     let text = jsonc::remove_member(&old, &format!("parts.{name}")).map_err(at)?;
-    write(m, &old, &text, vec![format!("removed: {was}   (to keep it in the file and only take it out of the machine: `scribbler hw {} disable {name}`)", m.id)])
+    write(
+        m,
+        &old,
+        &text,
+        vec![format!(
+            "removed: {was}   (to keep it in the file and only take it out of the machine: `scribbler hw {} disable {name}`)",
+            m.id
+        )],
+    )
 }
 
 /// `hw ID rename NAME NEW`: the part's name in the machine, and everywhere the file refers to
@@ -247,9 +290,30 @@ pub fn rename(m: &Machine, name: &str, new: &str) -> anyhow::Result<Vec<String>>
         said.push(format!("  Klipper's section for it stays [{name}] (\"cfg\")"));
     }
     // what refers to it: thermistors that sense it, the kinematics' motors, the tools' heaters
-    let mut refs: Vec<String> = doc.value["parts"].as_object().into_iter().flatten().filter(|(_, q)| q["senses"] == name).map(|(id, _)| format!("parts.{id}.senses")).collect();
-    refs.extend(doc.value["mechanics"]["kinematics"]["motors"].as_object().into_iter().flatten().filter(|(_, v)| *v == name).map(|(axis, _)| format!("mechanics.kinematics.motors.{axis}")));
-    refs.extend(doc.value["mechanics"]["tools"].as_array().into_iter().flatten().enumerate().filter(|(_, t)| t["heater"] == name).map(|(i, _)| format!("mechanics.tools[{i}].heater")));
+    let mut refs: Vec<String> = doc.value["parts"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, q)| q["senses"] == name)
+        .map(|(id, _)| format!("parts.{id}.senses"))
+        .collect();
+    refs.extend(
+        doc.value["mechanics"]["kinematics"]["motors"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, v)| *v == name)
+            .map(|(axis, _)| format!("mechanics.kinematics.motors.{axis}")),
+    );
+    refs.extend(
+        doc.value["mechanics"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter(|(_, t)| t["heater"] == name)
+            .map(|(i, _)| format!("mechanics.tools[{i}].heater")),
+    );
     for path in refs {
         text = jsonc::set(&text, &path, &json!(new)).map_err(at)?;
         said.push(format!("  {path} follows"));
@@ -281,7 +345,16 @@ fn changed(a: &str, b: &str) -> String {
         let (x, y) = (a.value[group].as_object().cloned().unwrap_or_default(), b.value[group].as_object().cloned().unwrap_or_default());
         for k in x.keys().chain(y.keys().filter(|k| !x.contains_key(*k))) {
             if x.get(k) != y.get(k) {
-                out.push(format!("{group}.{k}{}", if !y.contains_key(k) { " (removed)" } else if !x.contains_key(k) { " (added)" } else { "" }));
+                out.push(format!(
+                    "{group}.{k}{}",
+                    if !y.contains_key(k) {
+                        " (removed)"
+                    } else if !x.contains_key(k) {
+                        " (added)"
+                    } else {
+                        ""
+                    }
+                ));
             }
         }
     }
@@ -291,12 +364,19 @@ fn changed(a: &str, b: &str) -> String {
         }
     }
     out.extend(b.value.as_object().into_iter().flatten().filter(|(k, _)| a.value.get(k.as_str()).is_none()).map(|(k, _)| k.clone()));
-    if out.is_empty() { "comments or layout only".to_string() } else { out.join(", ") }
+    if out.is_empty() {
+        "comments or layout only".to_string()
+    } else {
+        out.join(", ")
+    }
 }
 
 /// The saves of the file, oldest first: (stamp, text).
 fn saves(m: &Machine) -> Vec<(String, String)> {
-    run::history_files(&m.dir).into_iter().filter_map(|f| Some((f.file_stem()?.to_string_lossy().to_string(), std::fs::read_to_string(&f).ok()?))).collect()
+    run::history_files(&m.dir)
+        .into_iter()
+        .filter_map(|f| Some((f.file_stem()?.to_string_lossy().to_string(), std::fs::read_to_string(&f).ok()?)))
+        .collect()
 }
 
 /// `hw ID history`: the saves of the hardware file (the newest 20), each with what it changed.
@@ -304,7 +384,12 @@ pub fn history(m: &Machine) -> anyhow::Result<Vec<String>> {
     let now = file(m)?;
     run::notice_hand_edit(&m.dir);
     let saves = saves(m);
-    let mut out = vec![format!("{} save(s) of {} kept in {} (the newest 20), oldest first:", saves.len(), crate::hw::FILE, m.dir.join(HISTORY).display())];
+    let mut out = vec![format!(
+        "{} save(s) of {} kept in {} (the newest 20), oldest first:",
+        saves.len(),
+        crate::hw::FILE,
+        m.dir.join(HISTORY).display()
+    )];
     for (i, (stamp, text)) in saves.iter().enumerate() {
         let what = match i {
             0 => "the first one kept".to_string(),
@@ -326,7 +411,8 @@ pub fn undo(m: &Machine) -> anyhow::Result<Vec<String>> {
     let Some(back) = texts.iter().rposition(|t| *t != now) else {
         anyhow::bail!("nothing to undo: the history has no earlier text of the file");
     };
-    super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &texts[back]).map_err(|e| anyhow::anyhow!("NOT undone: the earlier text does not make a machine any more - {e:#}"))?;
+    super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &texts[back])
+        .map_err(|e| anyhow::anyhow!("NOT undone: the earlier text does not make a machine any more - {e:#}"))?;
     // the saves after the one gone back to: out of the history, kept beside it
     let undone = m.dir.join(HISTORY).join("undone");
     std::fs::create_dir_all(&undone)?;
@@ -338,9 +424,19 @@ pub fn undo(m: &Machine) -> anyhow::Result<Vec<String>> {
     let tmp = m.dir.join(format!("{}.new", crate::hw::FILE));
     std::fs::write(&tmp, &texts[back])?;
     std::fs::rename(&tmp, m.dir.join(crate::hw::FILE))?;
-    let mut said = vec![format!("undone: {}", changed(&texts[back], &now)),
-                        format!("the file is as it was at {} (what was undone is kept in {})", when(&files[back].file_stem().unwrap_or_default().to_string_lossy()), undone.display()),
-                        if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id) } else { "from the printer's next start".to_string() }];
+    let mut said = vec![
+        format!("undone: {}", changed(&texts[back], &now)),
+        format!(
+            "the file is as it was at {} (what was undone is kept in {})",
+            when(&files[back].file_stem().unwrap_or_default().to_string_lossy()),
+            undone.display()
+        ),
+        if m.running() {
+            format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id)
+        } else {
+            "from the printer's next start".to_string()
+        },
+    ];
     if let Ok(report) = lint::of_printer(m, false) {
         said.push(report.line(&m.id));
     }
@@ -355,10 +451,20 @@ pub fn revert(m: &Machine, to: &str) -> anyhow::Result<Vec<String>> {
         let doc = parsed(&old)?;
         let defs = defs_of(&m.dir);
         let Some(from) = doc.value["from"].as_str() else { anyhow::bail!("this printer's hardware file names no template (\"from\")") };
-        let Some(t) = defs.get("printers", from) else { anyhow::bail!("the template {from} is neither in this printer's lock file nor in the library") };
-        let mut text = adopt::text_of(&adopt::machine_from(from, t, doc.value["title"].as_str()), &[format!("{}'s hardware, from the template {from} again (scribbler hw {} revert template)", m.name(), m.id)]);
+        let Some(t) = defs.get("printers", from) else {
+            anyhow::bail!("the template {from} is neither in this printer's lock file nor in the library")
+        };
+        let mut text = adopt::text_of(
+            &adopt::machine_from(from, t, doc.value["title"].as_str()),
+            &[format!("{}'s hardware, from the template {from} again (scribbler hw {} revert template)", m.name(), m.id)],
+        );
         // (how each chip runs is the printer's own, not the template's)
-        for (path, v) in doc.spans.keys().filter(|p| p.starts_with("boards.") && (p.ends_with(".run") || p.ends_with(".unproven"))).map(|p| (p.clone(), jsonc::at(&doc.value, p).clone())) {
+        for (path, v) in doc
+            .spans
+            .keys()
+            .filter(|p| p.starts_with("boards.") && (p.ends_with(".run") || p.ends_with(".unproven")))
+            .map(|p| (p.clone(), jsonc::at(&doc.value, p).clone()))
+        {
             text = jsonc::set(&text, &path, &v).map_err(at)?;
         }
         (text, format!("the template {from} again; the chips run as before"))

@@ -146,7 +146,10 @@ pub fn settings(m: &Machine, cam: &Value) -> Value {
 }
 
 fn three(word: &str, what: &str) -> Result<Value> {
-    let v: Vec<f64> = word.split(',').map(|x| x.trim().parse::<f64>()).collect::<Result<_, _>>()
+    let v: Vec<f64> = word
+        .split(',')
+        .map(|x| x.trim().parse::<f64>())
+        .collect::<Result<_, _>>()
         .map_err(|_| anyhow!("{what}: three numbers, x,y,z in mm - not \"{word}\""))?;
     if v.len() != 3 || v.iter().any(|x| !x.is_finite() || x.abs() > 10000.0) {
         bail!("{what}: three numbers, x,y,z in mm - not \"{word}\"");
@@ -224,7 +227,10 @@ pub fn start_args(m: &Machine, ends: &mut Endpoints, say: &dyn Fn(&str)) -> Vec<
     let composite = crate::composite::on(m);
     for (i, cam) in stored(m).iter().enumerate() {
         if composite && i > 0 {
-            say(&format!("the camera {} is not plugged in at this start: usb_composite is on, and the composite device has one camera", text(cam, "name")));
+            say(&format!(
+                "the camera {} is not plugged in at this start: usb_composite is on, and the composite device has one camera",
+                text(cam, "name")
+            ));
             continue;
         }
         match device(m, cam, i) {
@@ -267,8 +273,12 @@ fn plug_now(m: &Machine, cam: &Value, index: usize) -> Result<()> {
         None => bail!("this printer was started without the cameras' socket (by an older scribbler): stop and start it, the camera is then plugged in"),
     };
     let _ = ask(&pad, "chardev-remove", json!({"id": chardev}));
-    ask(&pad, "chardev-add", json!({"id": chardev, "backend": {"type": "socket", "data": {"addr": addr, "server": false, "reconnect-ms": 500}}}))
-        .map_err(|e| anyhow!("the emulator did not make the camera's socket: {e:#}"))?;
+    ask(
+        &pad,
+        "chardev-add",
+        json!({"id": chardev, "backend": {"type": "socket", "data": {"addr": addr, "server": false, "reconnect-ms": 500}}}),
+    )
+    .map_err(|e| anyhow!("the emulator did not make the camera's socket: {e:#}"))?;
     ask(&pad, "device_add", d).map(|_| ()).map_err(|e| {
         let _ = ask(&pad, "chardev-remove", json!({"id": chardev}));
         let t = format!("{e:#}");
@@ -285,8 +295,11 @@ fn plug_now(m: &Machine, cam: &Value, index: usize) -> Result<()> {
 }
 
 fn plugged(m: &Machine, name: &str) -> bool {
-    pad(m).ok().and_then(|p| ask(&p, "qom-list", json!({"path": "/machine/peripheral"})).ok())
-        .and_then(|v| v.as_array().map(|a| a.iter().any(|x| x["name"] == name))).unwrap_or(false)
+    pad(m)
+        .ok()
+        .and_then(|p| ask(&p, "qom-list", json!({"path": "/machine/peripheral"})).ok())
+        .and_then(|v| v.as_array().map(|a| a.iter().any(|x| x["name"] == name)))
+        .unwrap_or(false)
 }
 
 fn unplug_now(m: &Machine, name: &str) -> Result<()> {
@@ -361,8 +374,10 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
         Some(n) if !name_ok(&n) => bail!("name: a lower-case letter, then letters and digits, 16 at most: not \"{n}\""),
         Some(n) if crate::attach::name_taken(m, &n) => bail!("there is a \"{n}\" already"),
         Some(n) => n,
-        None => std::iter::once("cam".to_string()).chain((2..=9).map(|i| format!("cam{i}")))
-            .find(|n| !cams.iter().any(|c| text(c, "name") == n) && !crate::attach::name_taken(m, n)).unwrap(),
+        None => std::iter::once("cam".to_string())
+            .chain((2..=9).map(|i| format!("cam{i}")))
+            .find(|n| !cams.iter().any(|c| text(c, "name") == n) && !crate::attach::name_taken(m, n))
+            .unwrap(),
     };
     let mut cam = json!({"name": name, "type": KIND});
     for (k, v) in o.into_iter().filter(|(k, _)| k != "name") {
@@ -375,9 +390,15 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
     cams.push(cam.clone());
     store(m, cams)?;
     let s = settings(m, &cam);
-    say(&format!("{name}: a USB webcam ({} at {} frames a second, {}{}), {}; {}", text(&s, "res"), s["fps"], text(&s, "transfer"),
-                 identity_words(&s),
-                 describe_place(&s), if m.running() { "plugged in; the printer sees it now" } else { "in the USB socket when the printer is started" }));
+    say(&format!(
+        "{name}: a USB webcam ({} at {} frames a second, {}{}), {}; {}",
+        text(&s, "res"),
+        s["fps"],
+        text(&s, "transfer"),
+        identity_words(&s),
+        describe_place(&s),
+        if m.running() { "plugged in; the printer sees it now" } else { "in the USB socket when the printer is started" }
+    ));
     Ok(s)
 }
 
@@ -398,9 +419,23 @@ pub fn builtin(model_id: &str) -> Option<Value> {
 }
 
 fn describe_place(s: &Value) -> String {
-    let v = |key: &str| s[key].as_array().map(|a| a.iter().map(|x| format!("{}", x.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(",")).unwrap_or_default();
-    format!("at {} looking at {}, {} degrees{}", v("pos"), v("look"), s["fov"],
-            match text(s, "on") { "head" => " (on the tool head)", "bed" => " (on the bed)", _ => "" })
+    let v = |key: &str| {
+        s[key]
+            .as_array()
+            .map(|a| a.iter().map(|x| format!("{}", x.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join(","))
+            .unwrap_or_default()
+    };
+    format!(
+        "at {} looking at {}, {} degrees{}",
+        v("pos"),
+        v("look"),
+        s["fov"],
+        match text(s, "on") {
+            "head" => " (on the tool head)",
+            "bed" => " (on the bed)",
+            _ => "",
+        }
+    )
 }
 
 /// `detach ID NAME` for a camera: None if NAME is not one.
@@ -426,41 +461,60 @@ pub fn tree(m: &Machine) -> Value {
     let mut new = settings(m, &json!({}));
     new.as_object_mut().map(|o| o.remove("name"));
     new["about"] = place(m)["about"].clone();
-    let attached: Vec<Value> = stored(m).iter().map(|c| {
-        let mut s = settings(m, c);
-        let name = text(c, "name").to_string();
-        if let Some(p) = &pad {
-            if let Ok(v) = ask(p, "qom-get", json!({"path": format!("/machine/peripheral/{name}"), "property": "status"})) {
-                s["live"] = v.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or(v);
+    let attached: Vec<Value> = stored(m)
+        .iter()
+        .map(|c| {
+            let mut s = settings(m, c);
+            let name = text(c, "name").to_string();
+            if let Some(p) = &pad {
+                if let Ok(v) = ask(p, "qom-get", json!({"path": format!("/machine/peripheral/{name}"), "property": "status"})) {
+                    s["live"] = v.as_str().and_then(|t| serde_json::from_str(t).ok()).unwrap_or(v);
+                }
             }
-        }
-        if running {
-            if let Some(r) = std::fs::read(run.join(info_file(&name))).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
-                s["renderer"] = r;
+            if running {
+                if let Some(r) = std::fs::read(run.join(info_file(&name))).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) {
+                    s["renderer"] = r;
+                }
             }
-        }
-        s
-    }).collect();
+            s
+        })
+        .collect();
     json!({"attached": attached, "new": new, "kernel": kernel(m)})
 }
 
 pub fn tree_lines(t: &Value) -> Vec<String> {
     let mut out = Vec::new();
     for c in t["attached"].as_array().into_iter().flatten() {
-        out.push(format!("  {}: USB webcam {} at {} fps, {}{}, {}", text(c, "name"), text(c, "res"), c["fps"], text(c, "transfer"),
-                         identity_words(c), describe_place(c)));
+        out.push(format!(
+            "  {}: USB webcam {} at {} fps, {}{}, {}",
+            text(c, "name"),
+            text(c, "res"),
+            c["fps"],
+            text(c, "transfer"),
+            identity_words(c),
+            describe_place(c)
+        ));
         if let Some(l) = c["live"].as_object() {
             let streaming = l.get("streaming").and_then(Value::as_bool).unwrap_or(false);
-            out.push(format!("      {} ({} {}x{} at {:.0} fps), {} frames asked for, {} new, {} unchanged{}",
-                             if streaming { "streaming" } else { "not streaming: nothing reads it, nothing is drawn" },
-                             l.get("format").and_then(Value::as_str).unwrap_or(""), l.get("width").unwrap_or(&json!(0)), l.get("height").unwrap_or(&json!(0)),
-                             l.get("fps").and_then(Value::as_f64).unwrap_or(0.0), l.get("requests").unwrap_or(&json!(0)), l.get("new").unwrap_or(&json!(0)),
-                             l.get("same").unwrap_or(&json!(0)),
-                             l.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()).map(|n| format!("; {n}")).unwrap_or_default()));
+            out.push(format!(
+                "      {} ({} {}x{} at {:.0} fps), {} frames asked for, {} new, {} unchanged{}",
+                if streaming { "streaming" } else { "not streaming: nothing reads it, nothing is drawn" },
+                l.get("format").and_then(Value::as_str).unwrap_or(""),
+                l.get("width").unwrap_or(&json!(0)),
+                l.get("height").unwrap_or(&json!(0)),
+                l.get("fps").and_then(Value::as_f64).unwrap_or(0.0),
+                l.get("requests").unwrap_or(&json!(0)),
+                l.get("new").unwrap_or(&json!(0)),
+                l.get("same").unwrap_or(&json!(0)),
+                l.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()).map(|n| format!("; {n}")).unwrap_or_default()
+            ));
         }
         if let Some(r) = c["renderer"].as_object() {
-            out.push(format!("      drawn by {}{}", r.get("render").and_then(Value::as_str).unwrap_or("?"),
-                             if r.get("running").and_then(Value::as_bool) == Some(true) { "" } else { " (not running now)" }));
+            out.push(format!(
+                "      drawn by {}{}",
+                r.get("render").and_then(Value::as_str).unwrap_or("?"),
+                if r.get("running").and_then(Value::as_bool) == Some(true) { "" } else { " (not running now)" }
+            ));
         }
     }
     out
@@ -526,7 +580,11 @@ fn keep_in_moonraker(id: String) {
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(20));
         let Ok(m) = Machine::open(&id) else { return };
-        let (Some(port), Some(net)) = (m.meta["net_more"][crate::machine::CAMERA_GUEST_PORT.to_string()].as_u64(), m.meta["net_port"].as_u64()) else { continue };
+        let (Some(port), Some(net)) =
+            (m.meta["net_more"][crate::machine::CAMERA_GUEST_PORT.to_string()].as_u64(), m.meta["net_port"].as_u64())
+        else {
+            continue;
+        };
         if stored(&m).is_empty() || m.meta["settings"]["network"].as_str().unwrap_or("none") == "none" {
             continue;
         }
@@ -544,7 +602,9 @@ fn keep_in_moonraker(id: String) {
             item["uid"] = json!(uid);
         }
         match mk.put_webcam(item) {
-            Ok(_) => println!("camera: \"{MOONRAKER_CAM}\" put into Moonraker's cameras ({stream}), for Fluidd and Mainsail on this computer"),
+            Ok(_) => {
+                println!("camera: \"{MOONRAKER_CAM}\" put into Moonraker's cameras ({stream}), for Fluidd and Mainsail on this computer")
+            }
             // (said once, not every time it is tried again)
             Err(e) if format!("{e:#}") != said => {
                 said = format!("{e:#}");
@@ -595,7 +655,8 @@ pub fn renderer_program() -> Option<PathBuf> {
 }
 
 fn start_renderer(id: &str, name: &str, run: &Path) -> Result<Renderer> {
-    let program = renderer_program().ok_or_else(|| anyhow!("the window's program (scribbler-gui), which draws the pictures, was not found beside this one"))?;
+    let program = renderer_program()
+        .ok_or_else(|| anyhow!("the window's program (scribbler-gui), which draws the pictures, was not found beside this one"))?;
     let log = std::fs::OpenOptions::new().create(true).append(true).open(run.join(format!("{name}-camera.log")))?;
     let mut c = Command::new(&program);
     c.args(["--camera", id, name]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(log);
@@ -752,7 +813,18 @@ mod tests {
 
     #[test]
     fn words() {
-        let o = options(&["pos=1,2,3.5", "look=0,0,0", "fov=60", "res=640x480", "fps=15", "transfer=iso", "on=head", "name=top", "identity=creality"]).unwrap();
+        let o = options(&[
+            "pos=1,2,3.5",
+            "look=0,0,0",
+            "fov=60",
+            "res=640x480",
+            "fps=15",
+            "transfer=iso",
+            "on=head",
+            "name=top",
+            "identity=creality",
+        ])
+        .unwrap();
         assert_eq!(o["identity"], "creality");
         assert!(options(&["identity=sonix"]).is_err());
         assert_eq!(o["pos"], json!([1.0, 2.0, 3.5]));

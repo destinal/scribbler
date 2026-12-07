@@ -26,7 +26,11 @@ pub unsafe extern "C" fn nvm_attach_do_json(id: *const c_char, what: *const c_ch
         let lines: Mutex<Vec<String>> = Mutex::new(Vec::new());
         let say = |l: &str| lines.lock().unwrap().push(l.to_string());
         let w: Vec<&str> = words.split_whitespace().collect();
-        let result = if what == "detach" { attach::detach(&mut m, w.first().copied().unwrap_or(""), &say)? } else { attach::attach(&mut m, &what, &w, &say)? };
+        let result = if what == "detach" {
+            attach::detach(&mut m, w.first().copied().unwrap_or(""), &say)?
+        } else {
+            attach::attach(&mut m, &what, &w, &say)?
+        };
         let lines = lines.into_inner().unwrap_or_default();
         Ok(json!({"result": result, "lines": lines}))
     })

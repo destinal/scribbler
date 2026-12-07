@@ -197,7 +197,8 @@ pub fn host_name_for(name: &str, windows: bool) -> Result<()> {
             bail!("Windows cannot have a file named \"{name}\" (it ends with a space or a dot)");
         }
         let stem = name.split('.').next().unwrap_or("").to_ascii_uppercase();
-        let numbered = |p: &str| stem.len() == 4 && stem.starts_with(p) && stem.as_bytes()[3].is_ascii_digit() && stem.as_bytes()[3] != b'0';
+        let numbered =
+            |p: &str| stem.len() == 4 && stem.starts_with(p) && stem.as_bytes()[3].is_ascii_digit() && stem.as_bytes()[3] != b'0';
         if matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT") {
             bail!("Windows cannot have a file named \"{name}\" (the name of a device)");
         }
@@ -358,7 +359,13 @@ impl Sync {
             };
             out.push(if v2 {
                 // (an entry the daemon could not look at has its error number and no mode)
-                Entry { name, name_ok, mode: if word(&b, 4) == 0 { word(&b, 24) } else { 0 }, size: long(&b, 40), mtime: long(&b, 56) as i64 }
+                Entry {
+                    name,
+                    name_ok,
+                    mode: if word(&b, 4) == 0 { word(&b, 24) } else { 0 },
+                    size: long(&b, 40),
+                    mtime: long(&b, 56) as i64,
+                }
             } else {
                 Entry { name, name_ok, mode: word(&b, 4), size: word(&b, 8) as u64, mtime: word(&b, 12) as i64 }
             });
@@ -596,7 +603,8 @@ pub fn space(c: &Connection, path: &str) -> Result<(u64, u64)> {
 fn space_from(df: &str) -> Result<(u64, u64)> {
     // "Filesystem 1024-blocks Used Available Capacity Mounted on", then the line of the file system
     let words: Vec<&str> = df.lines().skip(1).flat_map(str::split_whitespace).collect();
-    let at = words.iter().position(|w| w.ends_with('%')).filter(|at| *at >= 3).ok_or_else(|| anyhow!("df on the printer answered: {df}"))?;
+    let at =
+        words.iter().position(|w| w.ends_with('%')).filter(|at| *at >= 3).ok_or_else(|| anyhow!("df on the printer answered: {df}"))?;
     let n = |w: &str| w.parse::<u64>().map_err(|_| anyhow!("df on the printer answered: {df}"));
     Ok((n(words[at - 3])? * 1024, n(words[at - 1])? * 1024))
 }
@@ -684,7 +692,10 @@ pub fn places(m: &Machine) -> Vec<(String, String)> {
     let mut out = Vec::new();
     if let Ok(b) = m.board() {
         // (seen on a Hi: /mnt/UDISK/printer_data; on a K3, whose data is on its SD card: /mnt/SDCARD/cxsw/printer_data)
-        let root = match (b.data_card_dir().map(|dir| format!("/mnt/SDCARD{dir}")).or(b.data_home().map(|(dir, _)| dir.to_string())), b.data_partition()) {
+        let root = match (
+            b.data_card_dir().map(|dir| format!("/mnt/SDCARD{dir}")).or(b.data_home().map(|(dir, _)| dir.to_string())),
+            b.data_partition(),
+        ) {
             (Some(dir), _) => Some(dir),
             (None, "UDISK") => Some("/mnt/UDISK".to_string()),
             (None, "userdata") => Some("/usr/data".to_string()),
@@ -1012,40 +1023,40 @@ pub fn pull(c: &Connection, sources: &[String], dest: &Path, decide: &dyn Fn(&Co
         let part = t.local.with_file_name(format!(".{}.scribbler-part", t.local.file_name().and_then(|n| n.to_str()).unwrap_or("file")));
         let mut got = 0u64;
         let r = loop {
-        let over_network = bulk.is_some();
-        let s = match bulk.as_mut() {
-            Some(b) => &mut b.s,
-            None => sync.as_mut().unwrap(),
-        };
-        ctl.watch(s);
-        let r = (|| -> Result<()> {
-            let mut f = std::fs::File::create(&part).map_err(|e| anyhow!("{}: {e}", t.local.display()))?;
-            s.recv(&t.remote, &mut f, &mut |n| {
-                ctl.item(t.item, |i| account(i, t.size, got, n));
-                got += n;
-                !ctl.cancelled()
-            })?;
-            f.flush()?;
-            if t.mtime > 0 {
-                let _ = f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(t.mtime as u64));
+            let over_network = bulk.is_some();
+            let s = match bulk.as_mut() {
+                Some(b) => &mut b.s,
+                None => sync.as_mut().unwrap(),
+            };
+            ctl.watch(s);
+            let r = (|| -> Result<()> {
+                let mut f = std::fs::File::create(&part).map_err(|e| anyhow!("{}: {e}", t.local.display()))?;
+                s.recv(&t.remote, &mut f, &mut |n| {
+                    ctl.item(t.item, |i| account(i, t.size, got, n));
+                    got += n;
+                    !ctl.cancelled()
+                })?;
+                f.flush()?;
+                if t.mtime > 0 {
+                    let _ = f.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(t.mtime as u64));
+                }
+                drop(f);
+                #[cfg(unix)]
+                if t.mode & 0o777 != 0 {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&part, std::fs::Permissions::from_mode(t.mode & 0o777));
+                }
+                std::fs::rename(&part, &t.local).map_err(|e| anyhow!("{}: {e}", t.local.display()))
+            })();
+            match r {
+                Err(e) if over_network && !ctl.cancelled() => {
+                    // the same file again, over the serial line
+                    fall_back(ctl, t.item, t.size, got, &e);
+                    got = 0;
+                    bulk = None;
+                }
+                r => break r,
             }
-            drop(f);
-            #[cfg(unix)]
-            if t.mode & 0o777 != 0 {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&part, std::fs::Permissions::from_mode(t.mode & 0o777));
-            }
-            std::fs::rename(&part, &t.local).map_err(|e| anyhow!("{}: {e}", t.local.display()))
-        })();
-        match r {
-            Err(e) if over_network && !ctl.cancelled() => {
-                // the same file again, over the serial line
-                fall_back(ctl, t.item, t.size, got, &e);
-                got = 0;
-                bulk = None;
-            }
-            r => break r,
-        }
         };
         match r {
             Ok(()) => ctl.item(t.item, |i| {
@@ -1068,12 +1079,23 @@ pub fn pull(c: &Connection, sources: &[String], dest: &Path, decide: &dyn Fn(&Co
     if let Some(s) = sync {
         s.quit();
     }
-    ctl.finish(|files| format!("Stopped. {files} file(s) copied before that stay on this computer; the file that was being copied is not left half."));
+    ctl.finish(|files| {
+        format!("Stopped. {files} file(s) copied before that stay on this computer; the file that was being copied is not left half.")
+    });
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn walk_remote(s: &mut Sync, remote: &str, e: &Entry, local: &Path, item: usize, todo: &mut Vec<Todo>, dirs: &mut Vec<(usize, PathBuf)>, ctl: &Control) -> Result<()> {
+fn walk_remote(
+    s: &mut Sync,
+    remote: &str,
+    e: &Entry,
+    local: &Path,
+    item: usize,
+    todo: &mut Vec<Todo>,
+    dirs: &mut Vec<(usize, PathBuf)>,
+    ctl: &Control,
+) -> Result<()> {
     if ctl.cancelled() {
         bail!("stopped");
     }
@@ -1131,7 +1153,9 @@ pub fn push(c: &Connection, sources: &[PathBuf], dest: &str, decide: &dyn Fn(&Co
         bail!("{dest}: no such folder on the printer");
     }
     let small = sync.as_ref().unwrap().small_sizes();
-    ctl.start(sources.iter().map(|s| s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| s.display().to_string())).collect());
+    ctl.start(
+        sources.iter().map(|s| s.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| s.display().to_string())).collect(),
+    );
     let (mut todo, mut dirs) = (Vec::new(), Vec::new());
     for (n, source) in sources.iter().enumerate() {
         if ctl.cancelled() {
@@ -1236,30 +1260,30 @@ pub fn push(c: &Connection, sources: &[PathBuf], dest: &str, decide: &dyn Fn(&Co
         }
         let mut sent = 0u64;
         let r = loop {
-        let over_network = bulk.is_some();
-        let s = match bulk.as_mut() {
-            Some(b) => &mut b.s,
-            None => sync.as_mut().unwrap(),
-        };
-        ctl.watch(s);
-        let r = (|| -> Result<()> {
-            let mut f = std::fs::File::open(&t.local).map_err(|e| anyhow!("{e}"))?;
-            s.send(&t.remote, t.mode, t.mtime.clamp(0, u32::MAX as i64) as u32, &mut f, &mut |n| {
-                ctl.item(t.item, |i| account(i, t.size, sent, n));
-                sent += n;
-                !ctl.cancelled()
-            })?;
-            Ok(())
-        })();
-        match r {
-            Err(e) if over_network && !ctl.cancelled() => {
-                // the same file again, over the serial line
-                fall_back(ctl, t.item, t.size, sent, &e);
-                sent = 0;
-                bulk = None;
+            let over_network = bulk.is_some();
+            let s = match bulk.as_mut() {
+                Some(b) => &mut b.s,
+                None => sync.as_mut().unwrap(),
+            };
+            ctl.watch(s);
+            let r = (|| -> Result<()> {
+                let mut f = std::fs::File::open(&t.local).map_err(|e| anyhow!("{e}"))?;
+                s.send(&t.remote, t.mode, t.mtime.clamp(0, u32::MAX as i64) as u32, &mut f, &mut |n| {
+                    ctl.item(t.item, |i| account(i, t.size, sent, n));
+                    sent += n;
+                    !ctl.cancelled()
+                })?;
+                Ok(())
+            })();
+            match r {
+                Err(e) if over_network && !ctl.cancelled() => {
+                    // the same file again, over the serial line
+                    fall_back(ctl, t.item, t.size, sent, &e);
+                    sent = 0;
+                    bulk = None;
+                }
+                r => break r,
             }
-            r => break r,
-        }
         };
         match r {
             Ok(()) => ctl.item(t.item, |i| {
@@ -1285,7 +1309,15 @@ pub fn push(c: &Connection, sources: &[PathBuf], dest: &str, decide: &dyn Fn(&Co
     Ok(())
 }
 
-fn walk_local(local: &Path, remote: &str, item: usize, small: bool, todo: &mut Vec<Todo>, dirs: &mut Vec<(usize, String)>, ctl: &Control) -> Result<()> {
+fn walk_local(
+    local: &Path,
+    remote: &str,
+    item: usize,
+    small: bool,
+    todo: &mut Vec<Todo>,
+    dirs: &mut Vec<(usize, String)>,
+    ctl: &Control,
+) -> Result<()> {
     if ctl.cancelled() {
         bail!("stopped");
     }
@@ -1306,7 +1338,8 @@ fn walk_local(local: &Path, remote: &str, item: usize, small: bool, todo: &mut V
     }
     if md.is_dir() {
         dirs.push((item, remote.to_string()));
-        let mut children: Vec<PathBuf> = std::fs::read_dir(local).map_err(|e| anyhow!("{e}"))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
+        let mut children: Vec<PathBuf> =
+            std::fs::read_dir(local).map_err(|e| anyhow!("{e}"))?.filter_map(|e| e.ok().map(|e| e.path())).collect();
         children.sort();
         for child in children {
             let r = match child.file_name().and_then(|n| n.to_str()) {
@@ -1322,7 +1355,9 @@ fn walk_local(local: &Path, remote: &str, item: usize, small: bool, todo: &mut V
         }
     } else if md.is_file() {
         if small && md.len() > u32::MAX as u64 {
-            bail!("4 GiB or larger: the file protocol of the printer's adb service counts sizes in 32 bits, and this file is not sent to it");
+            bail!(
+                "4 GiB or larger: the file protocol of the printer's adb service counts sizes in 32 bits, and this file is not sent to it"
+            );
         }
         #[cfg(unix)]
         let mode = {

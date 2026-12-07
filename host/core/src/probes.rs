@@ -55,9 +55,13 @@ fn num(v: &Value, key: &str, otherwise: f64) -> f64 {
 fn ports(m: &Machine) -> Vec<(String, Value)> {
     let model = m.model();
     let id = text(&model, "id").to_string();
-    catalogue()["ports"].as_object().into_iter().flatten()
+    catalogue()["ports"]
+        .as_object()
+        .into_iter()
+        .flatten()
         .filter(|(_, p)| p["models"].as_array().is_some_and(|l| l.iter().any(|x| x == id.as_str())))
-        .map(|(k, p)| (k.clone(), p.clone())).collect()
+        .map(|(k, p)| (k.clone(), p.clone()))
+        .collect()
 }
 
 /// A pin as printer.cfg names it ("PC13", "nozzle_mcu:PA8", "nozzle:PA8") -> the description's "N:PA8".
@@ -69,8 +73,12 @@ pub(crate) fn desc_pin(desc: &Value, word: &str) -> Result<String> {
     };
     let names: Vec<String> = desc["mcus"].as_array().into_iter().flatten().map(|c| text(c, "name").to_string()).collect();
     let short = chip.strip_suffix("_mcu").unwrap_or(chip);
-    let n = names.iter().position(|c| c == chip || c == short)
-        .ok_or_else(|| anyhow!("\"{word}\": this printer's chips are {}", names.iter().map(|c| if c == "mcu" { "mcu".to_string() } else { format!("{c}_mcu") }).collect::<Vec<_>>().join(", ")))?;
+    let n = names.iter().position(|c| c == chip || c == short).ok_or_else(|| {
+        anyhow!(
+            "\"{word}\": this printer's chips are {}",
+            names.iter().map(|c| if c == "mcu" { "mcu".to_string() } else { format!("{c}_mcu") }).collect::<Vec<_>>().join(", ")
+        )
+    })?;
     let b = pin.as_bytes();
     let ok = b.len() >= 3 && b[0] == b'P' && b[1].is_ascii_uppercase() && pin[2..].parse::<u8>().is_ok_and(|x| x < 16);
     if !ok {
@@ -83,7 +91,11 @@ pub(crate) fn desc_pin(desc: &Value, word: &str) -> Result<String> {
 pub(crate) fn cfg_pin(desc: &Value, pin: &str) -> String {
     let (n, p) = pin.split_once(':').unwrap_or(("0", pin));
     let name = desc["mcus"][n.parse::<usize>().unwrap_or(0)]["name"].as_str().unwrap_or("mcu");
-    if name == "mcu" { p.to_string() } else { format!("{name}_mcu:{p}") }
+    if name == "mcu" {
+        p.to_string()
+    } else {
+        format!("{name}_mcu:{p}")
+    }
 }
 
 /// Is the pin taken by something the description names (other than what `ignore` lists)?
@@ -92,7 +104,9 @@ pub(crate) fn used(desc: &Value, pin: &str, ignore: &[&str]) -> bool {
         match v {
             Value::String(s) => s == pin && !ignore.contains(&key),
             Value::Array(a) => a.iter().any(|x| walk(x, pin, ignore, key)),
-            Value::Object(o) => o.iter().any(|(k, x)| k != "probes" && walk(x, pin, ignore, if ignore.contains(&k.as_str()) { k } else { key })),
+            Value::Object(o) => {
+                o.iter().any(|(k, x)| k != "probes" && walk(x, pin, ignore, if ignore.contains(&k.as_str()) { k } else { key }))
+            }
             _ => false,
         }
     }
@@ -104,7 +118,14 @@ pub fn built_in(m: &Machine) -> Vec<(String, String)> {
     let d = m.desc();
     let mut out = Vec::new();
     if d["touch"].is_object() {
-        out.push((format!("CR-Touch (control {}, signal {})", cfg_pin(&d, text(&d["touch"], "control")), cfg_pin(&d, text(&d["touch"], "signal"))), "[bltouch]".to_string()));
+        out.push((
+            format!(
+                "CR-Touch (control {}, signal {})",
+                cfg_pin(&d, text(&d["touch"], "control")),
+                cfg_pin(&d, text(&d["touch"], "signal"))
+            ),
+            "[bltouch]".to_string(),
+        ));
     }
     if d["gauges"].as_array().is_some_and(|g| g.len() > 1) {
         out.push(("strain gauges under the bed (load cells)".to_string(), "[prtouch_v2]; under SimpleAF [load_cell_probe]".to_string()));
@@ -122,7 +143,11 @@ pub fn built_in(m: &Machine) -> Vec<(String, String)> {
 
 fn name_ok(name: &str, taken: &dyn Fn(&str) -> bool) -> Result<()> {
     let b = name.as_bytes();
-    if b.is_empty() || b.len() > 16 || !b[0].is_ascii_lowercase() || !b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-') {
+    if b.is_empty()
+        || b.len() > 16
+        || !b[0].is_ascii_lowercase()
+        || !b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+    {
         bail!("name: a lower-case letter, then letters, digits and '-', 16 at most: not \"{name}\"");
     }
     if taken(name) {
@@ -182,12 +207,22 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
     let ports = ports(m);
     let on = match option("on") {
         Some(o) => o.to_string(),
-        None => match ports.iter().find(|(_, p)| p["kinds"].as_array().is_some_and(|k| k.iter().any(|x| x == text(&t, "kind"))) && p["holds"].is_null()) {
+        None => match ports
+            .iter()
+            .find(|(_, p)| p["kinds"].as_array().is_some_and(|k| k.iter().any(|x| x == text(&t, "kind"))) && p["holds"].is_null())
+        {
             Some((name, _)) => name.clone(),
             None => {
                 let named: Vec<String> = ports.iter().map(|(n, p)| format!("on={n} ({})", text(p, "about"))).collect();
-                bail!("where is it wired? {}{}", if servo { "on=CONTROL,SIGNAL (two free pins, as printer.cfg names them: on=PB0,PB1 or on=nozzle_mcu:PA8,nozzle_mcu:PA9)" } else { "on=PIN (a free pin, as printer.cfg names it)" },
-                      if named.is_empty() { String::new() } else { format!(", or {}", named.join("; ")) })
+                bail!(
+                    "where is it wired? {}{}",
+                    if servo {
+                        "on=CONTROL,SIGNAL (two free pins, as printer.cfg names them: on=PB0,PB1 or on=nozzle_mcu:PA8,nozzle_mcu:PA9)"
+                    } else {
+                        "on=PIN (a free pin, as printer.cfg names it)"
+                    },
+                    if named.is_empty() { String::new() } else { format!(", or {}", named.join("; ")) }
+                )
             }
         },
     };
@@ -197,12 +232,19 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
             if !p["kinds"].as_array().is_some_and(|k| k.iter().any(|x| x == text(&t, "kind"))) {
                 bail!("{on} is a port for a {} probe, not a {} one", p["kinds"][0].as_str().unwrap_or("?"), text(&t, "kind"));
             }
-            if let Some(why) = p["refused_with"].as_object().and_then(|r| r.iter().find(|(setting, _)| m.meta["settings"][setting.as_str()] == json!(true) || m.meta["settings"][setting.as_str()] == json!("on")).map(|(_, why)| why.clone())) {
+            if let Some(why) = p["refused_with"].as_object().and_then(|r| {
+                r.iter()
+                    .find(|(setting, _)| {
+                        m.meta["settings"][setting.as_str()] == json!(true) || m.meta["settings"][setting.as_str()] == json!("on")
+                    })
+                    .map(|(_, why)| why.clone())
+            }) {
                 bail!("{on}: {}", why.as_str().unwrap_or("in use"));
             }
-            let mut pins: Vec<String> = p["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|w| desc_pin(&desc, w)).collect::<Result<_>>()?;
+            let mut pins: Vec<String> =
+                p["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|w| desc_pin(&desc, w)).collect::<Result<_>>()?;
             if !servo && pins.len() > 1 {
-                pins.drain(..pins.len() - 1);           // a switch takes the port's signal pin
+                pins.drain(..pins.len() - 1); // a switch takes the port's signal pin
             }
             (pins, p["holds"].as_str().map(str::to_string))
         }
@@ -233,7 +275,11 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
     let defaults = port.as_ref().map(|p| p["offset"].clone()).unwrap_or(Value::Null);
     let number = |key: &str, otherwise: f64, lo: f64, hi: f64| -> Result<f64> {
         match option(key) {
-            Some(v) => v.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= lo && *x <= hi).ok_or_else(|| anyhow!("{key}: a number from {lo} to {hi}, not \"{v}\"")),
+            Some(v) => v
+                .parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x >= lo && *x <= hi)
+                .ok_or_else(|| anyhow!("{key}: a number from {lo} to {hi}, not \"{v}\"")),
             None => Ok(otherwise),
         }
     };
@@ -247,7 +293,10 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
     }
     let taken = |n: &str| probes.iter().any(|p| text(p, "name") == n) || crate::attach::name_taken(m, n);
     let name = match option("name") {
-        Some(n) => { name_ok(n, &taken)?; n.to_string() }
+        Some(n) => {
+            name_ok(n, &taken)?;
+            n.to_string()
+        }
         None => (1..).map(|i| if i == 1 { what.to_string() } else { format!("{what}{i}") }).find(|n| !taken(n)).unwrap(),
     };
     let p = json!({"name": name, "type": what, "on": on, "pins": pins, "x_offset": x, "y_offset": y, "z": z, "spread": spread, "drift": drift,
@@ -255,11 +304,18 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
                    "unplugs": unplugs});
     probes.push(p.clone());
     crate::attach::store_probes(m, probes)?;
-    say(&format!("{name}: {}, on {} ({}), {x} / {y} mm from the nozzle, triggering with the nozzle {z} mm over the bed under it{}",
-                 text(&t, "name"), on, pins.iter().map(|q| cfg_pin(&desc, q)).collect::<Vec<_>>().join(", "),
-                 if m.running() { " - fitted at the printer's next start (switch it off and on: a probe is fitted with the power off)" } else { "" }));
+    say(&format!(
+        "{name}: {}, on {} ({}), {x} / {y} mm from the nozzle, triggering with the nozzle {z} mm over the bed under it{}",
+        text(&t, "name"),
+        on,
+        pins.iter().map(|q| cfg_pin(&desc, q)).collect::<Vec<_>>().join(", "),
+        if m.running() { " - fitted at the printer's next start (switch it off and on: a probe is fitted with the power off)" } else { "" }
+    ));
     if let Some(u) = &p["unplugs"].as_str() {
-        say(&format!("the {u} is unplugged from {on} while {name} is in it (it stays on the head; `scribbler detach {} {name}` plugs it back)", m.id));
+        say(&format!(
+            "the {u} is unplugged from {on} while {name} is in it (it stays on the head; `scribbler detach {} {name}` plugs it back)",
+            m.id
+        ));
     }
     for (what, section) in built_in(m) {
         if p["unplugs"].is_null() || !what.starts_with("CR-Touch") {
@@ -277,14 +333,21 @@ pub fn eddy_firmware(t: &Value) -> std::path::PathBuf {
 }
 
 fn eddy_missing(t: &Value) -> String {
-    format!("the Eddy's firmware is not here ({}): run tools/fetch-btt-eddy.sh (it fetches {} at a fixed commit and checks its sha256)",
-            eddy_firmware(t).display(), text(&t["firmware"], "what"))
+    format!(
+        "the Eddy's firmware is not here ({}): run tools/fetch-btt-eddy.sh (it fetches {} at a fixed commit and checks its sha256)",
+        eddy_firmware(t).display(),
+        text(&t["firmware"], "what")
+    )
 }
 
 /// The Klipper chip name of an attached eddy probe ([mcu NAME]): "eddy", then "eddy2" ...
 fn eddy_chip(probes: &[Value], p: &Value) -> String {
     let at = probes.iter().filter(|q| q["chip"].is_string()).position(|q| q["name"] == p["name"]).unwrap_or(0);
-    if at == 0 { "eddy".to_string() } else { format!("eddy{}", at + 1) }
+    if at == 0 {
+        "eddy".to_string()
+    } else {
+        format!("eddy{}", at + 1)
+    }
 }
 
 /// The USB serial number of chip `n` of a description: its flash's unique id as rp2040.c makes it (tag 0).
@@ -308,7 +371,11 @@ fn attach_eddy(m: &mut Machine, what: &str, t: &Value, mut probes: Vec<Value>, w
     }
     let number = |key: &str, otherwise: f64, lo: f64, hi: f64| -> Result<f64> {
         match option(key) {
-            Some(v) => v.parse::<f64>().ok().filter(|x| x.is_finite() && *x >= lo && *x <= hi).ok_or_else(|| anyhow!("{key}: a number from {lo} to {hi}, not \"{v}\"")),
+            Some(v) => v
+                .parse::<f64>()
+                .ok()
+                .filter(|x| x.is_finite() && *x >= lo && *x <= hi)
+                .ok_or_else(|| anyhow!("{key}: a number from {lo} to {hi}, not \"{v}\"")),
             None => Ok(otherwise),
         }
     };
@@ -328,7 +395,10 @@ fn attach_eddy(m: &mut Machine, what: &str, t: &Value, mut probes: Vec<Value>, w
     }
     let taken = |n: &str| probes.iter().any(|p| text(p, "name") == n) || crate::attach::name_taken(m, n);
     let name = match option("name") {
-        Some(n) => { name_ok(n, &taken)?; n.to_string() }
+        Some(n) => {
+            name_ok(n, &taken)?;
+            n.to_string()
+        }
         None => (1..).map(|i| if i == 1 { what.to_string() } else { format!("{what}{i}") }).find(|n| !taken(n)).unwrap(),
     };
     let mut p = json!({"name": name, "type": what, "on": "usb", "pins": [], "x_offset": x, "y_offset": y, "z": z,
@@ -362,8 +432,11 @@ pub fn detach(m: &mut Machine, name: &str, say: &dyn Fn(&str)) -> Result<Option<
     let Some(i) = probes.iter().position(|p| text(p, "name") == name) else { return Ok(None) };
     let gone = probes.remove(i);
     crate::attach::store_probes(m, probes)?;
-    say(&format!("{name} is detached{}{}", gone["unplugs"].as_str().map(|u| format!("; the {u} is plugged back into {}", text(&gone, "on"))).unwrap_or_default(),
-                 if m.running() { " - off the machine from the printer's next start" } else { "" }));
+    say(&format!(
+        "{name} is detached{}{}",
+        gone["unplugs"].as_str().map(|u| format!("; the {u} is plugged back into {}", text(&gone, "on"))).unwrap_or_default(),
+        if m.running() { " - off the machine from the printer's next start" } else { "" }
+    ));
     Ok(Some(gone))
 }
 
@@ -389,10 +462,12 @@ pub fn fit(m: &Machine, desc: &mut Value) {
             mcus.push(json!({"name": text(p, "chip"), "family": "rp2040", "firmware": firmware.display().to_string(),
                              "serial": format!("/dev/serial/by-id/usb-Klipper_rp2040_{}-if00", eddy_serial(n)), "attached": text(p, "name")}));
             if p["kind"].is_string() {
-                mcus[n]["kind"] = p["kind"].clone();    // how its chip runs, set at attach (runner.rs: in place of the chips setting)
+                mcus[n]["kind"] = p["kind"].clone(); // how its chip runs, set at attach (runner.rs: in place of the chips setting)
             }
-            list.push(json!({"name": text(p, "name"), "kind": "eddy", "chip": n, "off": [num(p, "x_offset", 0.0), num(p, "y_offset", 0.0)],
-                             "z": num(p, "z", 2.5), "seed": p["seed"]}));
+            list.push(
+                json!({"name": text(p, "name"), "kind": "eddy", "chip": n, "off": [num(p, "x_offset", 0.0), num(p, "y_offset", 0.0)],
+                             "z": num(p, "z", 2.5), "seed": p["seed"]}),
+            );
             continue;
         }
         let pins: Vec<&str> = p["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -437,22 +512,24 @@ pub fn config_lines(m: &Machine, p: &Value) -> Vec<String> {
         // the serial number the chip will have: its place after the printer's own chips
         let n = d["mcus"].as_array().map(|l| l.len()).unwrap_or(0);
         let chip = text(p, "chip");
-        let mut out = vec![format!("[mcu {chip}]"),
-                           format!("serial: /dev/serial/by-id/usb-Klipper_rp2040_{}-if00", eddy_serial(n)),
-                           "restart_method: command".to_string(),
-                           format!("[probe_eddy_current {}]", text(t, "section")),
-                           "sensor_type: ldc1612".to_string(),
-                           format!("i2c_mcu: {chip}"),
-                           "i2c_bus: i2c0f".to_string(),
-                           format!("x_offset: {}", num(p, "x_offset", 0.0)),
-                           format!("y_offset: {}", num(p, "y_offset", 0.0)),
-                           "z_offset: 2.0".to_string(),
-                           format!("[temperature_sensor {}]", text(t, "section")),
-                           "sensor_type: Generic 3950".to_string(),
-                           format!("sensor_pin: {chip}:gpio26"),
-                           format!("[temperature_sensor {}_mcu]", text(t, "section")),
-                           "sensor_type: temperature_mcu".to_string(),
-                           format!("sensor_mcu: {chip}")];
+        let mut out = vec![
+            format!("[mcu {chip}]"),
+            format!("serial: /dev/serial/by-id/usb-Klipper_rp2040_{}-if00", eddy_serial(n)),
+            "restart_method: command".to_string(),
+            format!("[probe_eddy_current {}]", text(t, "section")),
+            "sensor_type: ldc1612".to_string(),
+            format!("i2c_mcu: {chip}"),
+            "i2c_bus: i2c0f".to_string(),
+            format!("x_offset: {}", num(p, "x_offset", 0.0)),
+            format!("y_offset: {}", num(p, "y_offset", 0.0)),
+            "z_offset: 2.0".to_string(),
+            format!("[temperature_sensor {}]", text(t, "section")),
+            "sensor_type: Generic 3950".to_string(),
+            format!("sensor_pin: {chip}:gpio26"),
+            format!("[temperature_sensor {}_mcu]", text(t, "section")),
+            "sensor_type: temperature_mcu".to_string(),
+            format!("sensor_mcu: {chip}"),
+        ];
         out.extend(t["config_more"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string));
         return out;
     }
@@ -487,17 +564,26 @@ pub fn tree(m: &Machine) -> Value {
     let cat = catalogue();
     let d = m.desc();
     // what the running printer was started with (run/printer.json): a probe is fitted at a start
-    let run: Value = std::fs::read(m.run_dir().join("printer.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
+    let run: Value =
+        std::fs::read(m.run_dir().join("printer.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let running = run.is_object() && m.running();
-    let probes: Vec<Value> = stored(m).into_iter().map(|mut p| {
-        p["fitted"] = if running { json!(run["probes"].as_array().is_some_and(|l| l.iter().any(|q| q["name"] == p["name"]))) } else { Value::Null };
-        let t = &cat["types"][text(&p, "type")];
-        p["what"] = t["name"].clone();
-        p["pins_cfg"] = json!(p["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|q| cfg_pin(&d, q)).collect::<Vec<_>>());
-        p["config"] = json!(config_lines(m, &p));
-        p["needs"] = t["needs"].clone();
-        p
-    }).collect();
+    let probes: Vec<Value> = stored(m)
+        .into_iter()
+        .map(|mut p| {
+            p["fitted"] = if running {
+                json!(run["probes"].as_array().is_some_and(|l| l.iter().any(|q| q["name"] == p["name"])))
+            } else {
+                Value::Null
+            };
+            let t = &cat["types"][text(&p, "type")];
+            p["what"] = t["name"].clone();
+            p["pins_cfg"] =
+                json!(p["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|q| cfg_pin(&d, q)).collect::<Vec<_>>());
+            p["config"] = json!(config_lines(m, &p));
+            p["needs"] = t["needs"].clone();
+            p
+        })
+        .collect();
     json!({"attached": probes, "built_in": built_in(m).into_iter().map(|(w, s)| json!({"what": w, "klipper": s})).collect::<Vec<_>>(),
            "ports": ports(m).into_iter().map(|(n, p)| json!({"name": n, "about": p["about"], "holds": p["holds"]})).collect::<Vec<_>>()})
 }
@@ -512,19 +598,44 @@ pub fn tree_lines(t: &Value) -> Vec<String> {
     out.push("Bed probes".to_string());
     for b in &built {
         let unplugged = attached.iter().any(|p| p["unplugs"].is_string()) && text(b, "what").starts_with("CR-Touch");
-        out.push(format!("  built in: {} - {}{}", text(b, "what"), text(b, "klipper"), if unplugged { " (UNPLUGGED: an attached probe is in its socket)" } else { "" }));
+        out.push(format!(
+            "  built in: {} - {}{}",
+            text(b, "what"),
+            text(b, "klipper"),
+            if unplugged { " (UNPLUGGED: an attached probe is in its socket)" } else { "" }
+        ));
     }
     for p in &attached {
-        let fitted = match p["fitted"].as_bool() { Some(true) => " - on the head", Some(false) => " - NOT in the running printer: from the next start", None => " - on the head at the next start" };
+        let fitted = match p["fitted"].as_bool() {
+            Some(true) => " - on the head",
+            Some(false) => " - NOT in the running printer: from the next start",
+            None => " - on the head at the next start",
+        };
         if p["chip"].is_string() {
             // an eddy probe that is a chip of its own, on the USB socket
-            out.push(format!("  {}  {} on the USB socket as [mcu {}], offset x {} y {}, the coil {} mm over the nozzle's tip{fitted}", text(p, "name"), text(p, "what"),
-                             text(p, "chip"), p["x_offset"], p["y_offset"], p["z"]));
+            out.push(format!(
+                "  {}  {} on the USB socket as [mcu {}], offset x {} y {}, the coil {} mm over the nozzle's tip{fitted}",
+                text(p, "name"),
+                text(p, "what"),
+                text(p, "chip"),
+                p["x_offset"],
+                p["y_offset"],
+                p["z"]
+            ));
         } else {
-            out.push(format!("  {}  {} on {} ({}), offset x {} y {}, triggers {} mm{}", text(p, "name"), text(p, "what"), text(p, "on"),
-                             p["pins_cfg"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
-                             p["x_offset"], p["y_offset"], p["z"], if p["drift"].as_f64().is_some_and(|d| d != 0.0) { format!(", drift {} mm/C", p["drift"]) } else { String::new() })
-                     + fitted);
+            out.push(
+                format!(
+                    "  {}  {} on {} ({}), offset x {} y {}, triggers {} mm{}",
+                    text(p, "name"),
+                    text(p, "what"),
+                    text(p, "on"),
+                    p["pins_cfg"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+                    p["x_offset"],
+                    p["y_offset"],
+                    p["z"],
+                    if p["drift"].as_f64().is_some_and(|d| d != 0.0) { format!(", drift {} mm/C", p["drift"]) } else { String::new() }
+                ) + fitted,
+            );
         }
         if let Some(n) = p["needs"].as_str() {
             out.push(format!("      needs: {n}"));
@@ -546,11 +657,19 @@ pub fn catalogue_lines() -> Vec<String> {
     let cat = catalogue();
     let mut out = vec!["probes:".to_string()];
     for (id, t) in cat["types"].as_object().into_iter().flatten() {
-        out.push(format!("  {id:<13} {}{}", text(t, "name"), t["not_built"].as_str().map(|w| format!(" - NOT BUILT: {w}")).unwrap_or_default()));
+        out.push(format!(
+            "  {id:<13} {}{}",
+            text(t, "name"),
+            t["not_built"].as_str().map(|w| format!(" - NOT BUILT: {w}")).unwrap_or_default()
+        ));
     }
     out.push("probe ports:".to_string());
     for (id, p) in cat["ports"].as_object().into_iter().flatten() {
-        out.push(format!("  {id:<13} {} - {}", text(p, "about"), p["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        out.push(format!(
+            "  {id:<13} {} - {}",
+            text(p, "about"),
+            p["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
     }
     out
 }

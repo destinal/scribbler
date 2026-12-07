@@ -220,8 +220,16 @@ pub fn tones(events: &[Event]) -> Vec<Tone> {
                 runs.remove(&e.source);
             }
             runs.insert(e.source.clone(), out.len());
-            out.push(Tone { source: e.source.clone(), hz: 0, duty: 0, machine_ms: e.machine_ms, wall_ms: e.wall_ms, ms: None, here_ms: None,
-                            pcm: Some(p.clone()) });
+            out.push(Tone {
+                source: e.source.clone(),
+                hz: 0,
+                duty: 0,
+                machine_ms: e.machine_ms,
+                wall_ms: e.wall_ms,
+                ms: None,
+                here_ms: None,
+                pcm: Some(p.clone()),
+            });
             continue;
         }
         if let Some(i) = open.remove(&e.source) {
@@ -230,8 +238,16 @@ pub fn tones(events: &[Event]) -> Vec<Tone> {
         }
         if e.hz > 0 {
             open.insert(e.source.clone(), out.len());
-            out.push(Tone { source: e.source.clone(), hz: e.hz, duty: e.duty, machine_ms: e.machine_ms, wall_ms: e.wall_ms, ms: None, here_ms: None,
-                            pcm: None });
+            out.push(Tone {
+                source: e.source.clone(),
+                hz: e.hz,
+                duty: e.duty,
+                machine_ms: e.machine_ms,
+                wall_ms: e.wall_ms,
+                ms: None,
+                here_ms: None,
+                pcm: None,
+            });
         }
     }
     // (a run at the end may go on: its ms are not said yet, its samples are all there are so far)
@@ -452,7 +468,7 @@ impl Stream {
                 let (a, b) = (s[k] as f32, *s.get(k + 1).unwrap_or(&s[k]) as f32);
                 let v = (a + (b - a) * (x - k as f64) as f32) / 127.5 - 1.0;
                 if self.gain <= 0.0 {
-                    self.mean = v;      // (a stream that begins at some level does not thump)
+                    self.mean = v; // (a stream that begins at some level does not thump)
                 }
                 self.now = v;
                 have = true;
@@ -502,8 +518,18 @@ impl Mixer {
 
     /// Takes a printer into the mix, from what its emulators write from now on.
     pub fn add(&mut self, id: &str, run_dir: &Path, on: bool, volume: f32) {
-        self.players.insert(id.to_string(), Player { log: Log::new(run_dir, true), voices: BTreeMap::new(), streams: BTreeMap::new(), on,
-                                                     volume: volume.clamp(0.0, 1.0), events: 0, tones: 0 });
+        self.players.insert(
+            id.to_string(),
+            Player {
+                log: Log::new(run_dir, true),
+                voices: BTreeMap::new(),
+                streams: BTreeMap::new(),
+                on,
+                volume: volume.clamp(0.0, 1.0),
+                events: 0,
+                tones: 0,
+            },
+        );
     }
 
     pub fn remove(&mut self, id: &str) {
@@ -522,7 +548,9 @@ impl Mixer {
     /// (changes read, tones begun, a buzzer sounds now) of a printer in the mix.
     pub fn heard(&self, id: &str) -> (u64, u64, bool) {
         let cursor = self.cursor.unwrap_or(f64::MIN);
-        self.players.get(id).map(|p| (p.events, p.tones, p.voices.values().any(|v| v.hz > 0) || p.streams.values().any(|s| !s.idle(cursor))))
+        self.players
+            .get(id)
+            .map(|p| (p.events, p.tones, p.voices.values().any(|v| v.hz > 0) || p.streams.values().any(|s| !s.idle(cursor))))
             .unwrap_or((0, 0, false))
     }
 
@@ -565,7 +593,8 @@ impl Mixer {
             for id in ids {
                 let events = self.players.get_mut(&id).map(|p| p.log.poll()).unwrap_or_default();
                 // (what is older than a few seconds was not waited for: a note read late, as after this computer slept)
-                let fresh: Vec<Event> = events.into_iter().filter(|e| (e.hz == 0 && e.pcm.is_none()) || e.wall_ms > now_ms - 5000.0).collect();
+                let fresh: Vec<Event> =
+                    events.into_iter().filter(|e| (e.hz == 0 && e.pcm.is_none()) || e.wall_ms > now_ms - 5000.0).collect();
                 self.feed(&id, &fresh);
             }
         }
@@ -622,7 +651,14 @@ pub fn wav(tones: &[Tone], rate: u32, gap_ms: f64) -> Vec<u8> {
             // (and a block at its last level after it, as the emulator ends one: the stream is over, nothing held)
             let rest = Pcm { rate: p.rate, samples: vec![*p.samples.last().unwrap_or(&128); p.rate as usize / 50] };
             events.push(Event { wall_ms: at, machine_ms: t.machine_ms, source: t.source.clone(), hz: 0, duty: 0, pcm: Some(p.clone()) });
-            events.push(Event { wall_ms: at + here, machine_ms: t.machine_ms + here, source: t.source.clone(), hz: 0, duty: 0, pcm: Some(rest) });
+            events.push(Event {
+                wall_ms: at + here,
+                machine_ms: t.machine_ms + here,
+                source: t.source.clone(),
+                hz: 0,
+                duty: 0,
+                pcm: Some(rest),
+            });
         } else {
             events.push(Event { wall_ms: at, machine_ms: t.machine_ms, source: t.source.clone(), hz: t.hz, duty: t.duty, pcm: None });
             events.push(Event { wall_ms: at + here, machine_ms: t.machine_ms + here, source: t.source.clone(), hz: 0, duty: 0, pcm: None });
@@ -771,13 +807,21 @@ mod tests {
 
     #[test]
     fn lines_and_tones() {
-        assert_eq!(parse_line("1764760000123.456 15234.120 beeper 2400 100\n"),
-                   Some(Event { wall_ms: 1764760000123.456, machine_ms: 15234.12, source: "beeper".into(), hz: 2400, duty: 100, pcm: None }));
+        assert_eq!(
+            parse_line("1764760000123.456 15234.120 beeper 2400 100\n"),
+            Some(Event { wall_ms: 1764760000123.456, machine_ms: 15234.12, source: "beeper".into(), hz: 2400, duty: 100, pcm: None })
+        );
         assert_eq!(parse_line("x 1 beeper 2400 100"), None);
         assert_eq!(parse_line("1 1 beeper 2400"), None);
         assert_eq!(parse_line("1 1 beeper 99999 50"), None);
-        let t = tones(&[ev(5000.0, "beeper", 2400, 100), ev(5010.0, "beeper", 0, 0), ev(6000.0, "buzzer", 4000, 50), ev(6100.0, "buzzer", 2000, 50),
-                        ev(6200.0, "buzzer", 0, 0), ev(7000.0, "beeper", 1000, 50)]);
+        let t = tones(&[
+            ev(5000.0, "beeper", 2400, 100),
+            ev(5010.0, "beeper", 0, 0),
+            ev(6000.0, "buzzer", 4000, 50),
+            ev(6100.0, "buzzer", 2000, 50),
+            ev(6200.0, "buzzer", 0, 0),
+            ev(7000.0, "beeper", 1000, 50),
+        ]);
         assert_eq!(t.len(), 4);
         assert_eq!((t[0].hz, t[0].ms, t[0].machine_ms), (2400, Some(10.0), 4000.0));
         assert_eq!((t[1].hz, t[1].ms, t[2].hz, t[2].ms), (4000, Some(100.0), 2000, Some(100.0)));
@@ -901,7 +945,12 @@ mod tests {
 
     #[test]
     fn a_sound_file() {
-        let t = tones(&[ev(1000.0, "beeper", 2000, 50), ev(1100.0, "beeper", 0, 0), ev(60_000.0, "beeper", 1000, 50), ev(60_100.0, "beeper", 0, 0)]);
+        let t = tones(&[
+            ev(1000.0, "beeper", 2000, 50),
+            ev(1100.0, "beeper", 0, 0),
+            ev(60_000.0, "beeper", 1000, 50),
+            ev(60_100.0, "beeper", 0, 0),
+        ]);
         let w = wav(&t, 8000, 250.0);
         assert_eq!(&w[..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(w[24..28].try_into().unwrap()), 8000);

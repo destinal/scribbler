@@ -101,7 +101,10 @@ pub fn model_only(model: &Value) -> Value {
     hw.insert("parts".into(), json!([]));
     hw.insert("toolheads".into(), json!([]));
     hw.insert("firmware_config".into(), json!({"printer.cfg": "manual"}));
-    hw.insert("notes".into(), json!([format!("no board yet: {}", model["why"].as_str().unwrap_or("the model's controllers are not emulated"))]));
+    hw.insert(
+        "notes".into(),
+        json!([format!("no board yet: {}", model["why"].as_str().unwrap_or("the model's controllers are not emulated"))]),
+    );
     Value::Object(hw)
 }
 
@@ -168,10 +171,16 @@ fn sim_of(v: &Map<String, Value>, chips: &Chips, drivers: &[String]) -> Map<Stri
             }
         } else if k == "heads" && x.is_array() {
             // the docks' heads: each with its own driver
-            Value::Array(x.as_array().unwrap().iter().map(|h| match h.as_object() {
-                Some(o) => Value::Object(sim_of(o, chips, drivers)),
-                None => pins_to_refs(h, chips),
-            }).collect())
+            Value::Array(
+                x.as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|h| match h.as_object() {
+                        Some(o) => Value::Object(sim_of(o, chips, drivers)),
+                        None => pins_to_refs(h, chips),
+                    })
+                    .collect(),
+            )
         } else {
             pins_to_refs(x, chips)
         };
@@ -248,7 +257,13 @@ fn mount_of(kind: &str, use_: &str, sim: &Map<String, Value>) -> Option<&'static
         }),
         "probe" if use_ == "pad" => Some("frame"),
         "probe" | "attached-probe" | "nozzle-coil" | "eddy-coil" => Some("head"),
-        "load-cell" => Some(if sim.get("x").and_then(Value::as_f64).unwrap_or(0.0) == 0.0 && sim.get("y").and_then(Value::as_f64).unwrap_or(0.0) == 0.0 { "head" } else { "bed" }),
+        "load-cell" => Some(
+            if sim.get("x").and_then(Value::as_f64).unwrap_or(0.0) == 0.0 && sim.get("y").and_then(Value::as_f64).unwrap_or(0.0) == 0.0 {
+                "head"
+            } else {
+                "bed"
+            },
+        ),
         _ => None,
     }
 }
@@ -290,8 +305,12 @@ pub fn from_description(d: &Value, cx: &Context) -> Result<Value> {
         hw["controllers"] = json!("absent");
         return Ok(hw);
     }
-    let present: Vec<(String, String)> = d["mcus"].as_array().into_iter().flatten()
-        .map(|m| (m["name"].as_str().unwrap_or("mcu").to_string(), m["family"].as_str().unwrap_or("").to_string())).collect();
+    let present: Vec<(String, String)> = d["mcus"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|m| (m["name"].as_str().unwrap_or("mcu").to_string(), m["family"].as_str().unwrap_or("").to_string()))
+        .collect();
     let chips = Chips { present };
     let mut hw = Map::new();
     hw.insert("format".into(), json!(FORMAT));
@@ -404,7 +423,8 @@ pub fn from_description(d: &Value, cx: &Context) -> Result<Value> {
     for (key, v) in desc {
         let key = key.as_str();
         if matches!(key, "name" | "kinematics" | "corexy" | "mcus" | "absent" | "core" | "guesses" | "heat")
-            || FIGURES.iter().any(|(k, _, _)| *k == key) {
+            || FIGURES.iter().any(|(k, _, _)| *k == key)
+        {
             continue;
         }
         if key == "cut_switch" || key == "cut_switch_high" {
@@ -445,7 +465,11 @@ pub fn from_description(d: &Value, cx: &Context) -> Result<Value> {
                 }
             };
             let use_ = slot.use_;
-            let id = if slot.kind == "stepper-driver" { driver_ids.get(idx).cloned().unwrap_or_else(|| ids.take(&base)) } else { ids.take(&base) };
+            let id = if slot.kind == "stepper-driver" {
+                driver_ids.get(idx).cloned().unwrap_or_else(|| ids.take(&base))
+            } else {
+                ids.take(&base)
+            };
             let mut p = Map::new();
             p.insert("id".into(), json!(id));
             p.insert("kind".into(), json!(slot.kind));
@@ -505,7 +529,12 @@ pub fn from_description(d: &Value, cx: &Context) -> Result<Value> {
                 let entries: Vec<(&String, &Value)> = v.as_object().into_iter().flatten().collect();
                 for (i, (k, item)) in entries.iter().enumerate() {
                     // the K1 CFS kit's head sensor, added last to the switches held low by filament
-                    let st = if key == "held_low" && i + 1 == entries.len() && kit_sensor.as_deref().is_some_and(|p| item.as_str() == Some(p)) { Stage::Kit } else { stage };
+                    let st =
+                        if key == "held_low" && i + 1 == entries.len() && kit_sensor.as_deref().is_some_and(|p| item.as_str() == Some(p)) {
+                            Stage::Kit
+                        } else {
+                            stage
+                        };
                     push(&mut parts, &mut ids, format!("{key}_{k}"), item, Some(k), st, i);
                 }
                 if entries.is_empty() {
@@ -569,7 +598,10 @@ fn kit_sensor_pin(d: &Value, cx: &Context) -> Option<String> {
     let k = crate::hardware_mods::cfs_kit(&cx.model, &cx.settings)?;
     let s = &k["head"]["sensor"];
     let chip = s["chip"].as_str()?;
-    let n = d["mcus"].as_array()?.iter().position(|m| m["name"] == chip || m["name"].as_str().map(|n| format!("{n}_mcu")).as_deref() == Some(chip))?;
+    let n = d["mcus"]
+        .as_array()?
+        .iter()
+        .position(|m| m["name"] == chip || m["name"].as_str().map(|n| format!("{n}_mcu")).as_deref() == Some(chip))?;
     Some(format!("{n}:{}", s["pin"].as_str()?))
 }
 
@@ -578,7 +610,8 @@ fn kit_sensor_pin(d: &Value, cx: &Context) -> Option<String> {
 fn toolheads(hw: &Map<String, Value>) -> Value {
     let parts = hw["parts"].as_array().cloned().unwrap_or_default();
     let mut out = Vec::new();
-    let heads: Vec<Value> = parts.iter().find(|p| p["kind"] == "tool-docks").and_then(|p| p["sim"]["heads"].as_array().cloned()).unwrap_or_default();
+    let heads: Vec<Value> =
+        parts.iter().find(|p| p["kind"] == "tool-docks").and_then(|p| p["sim"]["heads"].as_array().cloned()).unwrap_or_default();
     for p in parts.iter().filter(|p| p["kind"] == "heater" && p["use"] != "bed" && p["use"] != "generic") {
         let n = out.len();
         let offset = heads.get(n).map(|h| h["offset"].clone()).unwrap_or(json!([0.0, 0.0, 0.0]));
@@ -664,27 +697,42 @@ pub fn attachments(hw: &mut Value, attachments: &Value) {
     if let Some(o) = hw.as_object_mut() {
         o.remove("attachments");
     }
-    let chips: Vec<String> = hw["boards"].as_array().into_iter().flatten()
+    let chips: Vec<String> = hw["boards"]
+        .as_array()
+        .into_iter()
+        .flatten()
         .flat_map(|b| b["chips"].as_array().cloned().unwrap_or_default())
-        .filter(|c| c["run"] != "absent" && c["core"] != true).filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
+        .filter(|c| c["run"] != "absent" && c["core"] != true)
+        .filter_map(|c| c["id"].as_str().map(str::to_string))
+        .collect();
     let mut out = Vec::new();
     for (key, kind) in [("adapters", "adapter"), ("units", "unit"), ("probes", "probe"), ("cameras", "camera")] {
         for a in attachments[key].as_array().into_iter().flatten() {
             let mut e = json!({"kind": kind, "record": a});
             if kind == "probe" {
-                let refs: Vec<Value> = a["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|p| {
-                    let w = p.trim_start_matches(['^', '!', '~']);
-                    let (chip, pin) = w.rsplit_once(':').unwrap_or(("mcu", w));
-                    let short = chip.strip_suffix("_mcu").unwrap_or(chip);
-                    let short = if chips.iter().any(|c| c == short) { short } else { short_name(chip) };
-                    json!(format!("{short}:{pin}"))
-                }).collect();
+                let refs: Vec<Value> = a["pins"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|p| {
+                        let w = p.trim_start_matches(['^', '!', '~']);
+                        let (chip, pin) = w.rsplit_once(':').unwrap_or(("mcu", w));
+                        let short = chip.strip_suffix("_mcu").unwrap_or(chip);
+                        let short = if chips.iter().any(|c| c == short) { short } else { short_name(chip) };
+                        json!(format!("{short}:{pin}"))
+                    })
+                    .collect();
                 e["pins"] = json!(refs);
                 e["mount"] = json!("head");
                 e["pose"] = json!({"offset": [a["x_offset"].as_f64().unwrap_or(0.0), a["y_offset"].as_f64().unwrap_or(0.0)]});
             }
             if kind == "camera" {
-                e["mount"] = json!(match a["on"].as_str() { Some("head") => "head", Some("bed") => "bed", _ => "frame" });
+                e["mount"] = json!(match a["on"].as_str() {
+                    Some("head") => "head",
+                    Some("bed") => "bed",
+                    _ => "frame",
+                });
                 e["pose"] = json!({"pos": a["pos"], "look": a["look"]});
             }
             out.push(e);

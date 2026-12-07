@@ -73,26 +73,46 @@ pub fn tree(hw: &Value) -> Vec<String> {
     let title = hw["model"].as_str().map(|m| format!("{m}: ")).unwrap_or_default();
     out.push(format!("{title}{}", hw["title"].as_str().unwrap_or("")));
     let k = &hw["kinematics"];
-    out.push(format!("  kinematics {} {}", short(&k["type"]),
-                     ["travel", "height", "sensorless", "z_stall_at", "frame_give", "gantry_points"].iter()
-                         .filter(|f| k.get(**f).is_some()).map(|f| format!("{f}={}", k[*f])).collect::<Vec<_>>().join(" ")));
-    out.push(format!("  bed {}", hw["bed"].as_object().into_iter().flatten().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")));
+    out.push(format!(
+        "  kinematics {} {}",
+        short(&k["type"]),
+        ["travel", "height", "sensorless", "z_stall_at", "frame_give", "gantry_points"]
+            .iter()
+            .filter(|f| k.get(**f).is_some())
+            .map(|f| format!("{f}={}", k[*f]))
+            .collect::<Vec<_>>()
+            .join(" ")
+    ));
+    out.push(format!(
+        "  bed {}",
+        hw["bed"].as_object().into_iter().flatten().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(" ")
+    ));
     let parts: Vec<&Value> = hw["parts"].as_array().into_iter().flatten().filter(|p| p["empty"] != true).collect();
     let mut placed: Vec<&str> = Vec::new();
     let boards = hw["boards"].as_array().cloned().unwrap_or_default();
     for (bi, b) in boards.iter().enumerate() {
         let last_board = bi + 1 == boards.len();
         let (bb, ind) = if last_board { ("  `-", "     ") } else { ("  |-", "  |  ") };
-        out.push(format!("{bb} board {} {}{}", short(&b["id"]), short(&b["part"]), if b["host"] == true { " (host: the SoC)" } else { "" }));
+        out.push(format!(
+            "{bb} board {} {}{}",
+            short(&b["id"]),
+            short(&b["part"]),
+            if b["host"] == true { " (host: the SoC)" } else { "" }
+        ));
         if let Some(o) = b["options"].as_object() {
             out.push(format!("{ind}options {}", o.iter().map(|(k, v)| format!("{k}={}", short(v))).collect::<Vec<_>>().join(" ")));
         }
         for c in b["chips"].as_array().into_iter().flatten() {
             let cid = c["id"].as_str().unwrap_or("");
             let link = hw["links"].as_array().into_iter().flatten().find(|l| l["to"] == cid && l["via"] != "rs485");
-            out.push(format!("{ind}chip {cid} {} run={} firmware={}{}{}", short(&c["family"]), short(&c["run"]), short(&c["firmware"]),
-                             link.map(|l| format!(" line={} ({})", short(&l["via"]), short(&l["serial"]))).unwrap_or_default(),
-                             if c["core"] == true { " (the SoC's own core)" } else { "" }));
+            out.push(format!(
+                "{ind}chip {cid} {} run={} firmware={}{}{}",
+                short(&c["family"]),
+                short(&c["run"]),
+                short(&c["firmware"]),
+                link.map(|l| format!(" line={} ({})", short(&l["via"]), short(&l["serial"]))).unwrap_or_default(),
+                if c["core"] == true { " (the SoC's own core)" } else { "" }
+            ));
             if let Some(s) = c.get("stand_in") {
                 out.push(format!("{ind}  runs the firmware of {} as {}", short(&s["of"]), short(&s["as"])));
             }
@@ -106,7 +126,10 @@ pub fn tree(hw: &Value) -> Vec<String> {
                 }
                 placed.push(p["id"].as_str().unwrap_or(""));
                 out.push(format!("{ind}  {}", label(p)));
-                out.push(format!("{ind}      {}", w.iter().map(|(f, r)| format!("{f}={}", r.split_once(':').map(|x| x.1).unwrap_or(r))).collect::<Vec<_>>().join(" ")));
+                out.push(format!(
+                    "{ind}      {}",
+                    w.iter().map(|(f, r)| format!("{f}={}", r.split_once(':').map(|x| x.1).unwrap_or(r))).collect::<Vec<_>>().join(" ")
+                ));
             }
         }
     }
@@ -119,7 +142,10 @@ pub fn tree(hw: &Value) -> Vec<String> {
     }
     let heads = hw["toolheads"].as_array().cloned().unwrap_or_default();
     if !heads.is_empty() {
-        out.push(format!("  tool heads: {}", heads.iter().map(|h| format!("{} ({}, offset {})", h["id"], short(&h["heater"]), h["offset"])).collect::<Vec<_>>().join("; ")));
+        out.push(format!(
+            "  tool heads: {}",
+            heads.iter().map(|h| format!("{} ({}, offset {})", h["id"], short(&h["heater"]), h["offset"])).collect::<Vec<_>>().join("; ")
+        ));
     }
     for u in hw["units"].as_array().into_iter().flatten() {
         out.push(format!("  unit {} ({}={})", short(&u["part"]), short(&u["setting"]), short(&u["value"])));
@@ -171,7 +197,11 @@ pub fn pin_table(hw: &Value) -> Vec<Value> {
                 None => {
                     let ports: Vec<char> = if fam.starts_with("gd32e23") { vec!['A', 'B'] } else { vec!['A', 'B', 'C'] };
                     let per = f["pins_per_port"].as_u64().unwrap_or(16);
-                    ports.iter().flat_map(|p| (0..per).map(move |n| format!("P{p}{n}"))).filter(|p| super::library::chip_has_pin(fam, p)).collect()
+                    ports
+                        .iter()
+                        .flat_map(|p| (0..per).map(move |n| format!("P{p}{n}")))
+                        .filter(|p| super::library::chip_has_pin(fam, p))
+                        .collect()
                 }
             };
             for (r, _) in &used {
@@ -181,12 +211,15 @@ pub fn pin_table(hw: &Value) -> Vec<Value> {
                     }
                 }
             }
-            let rows: Vec<Value> = pins.iter().map(|p| {
-                let r = format!("{cid}:{p}");
-                let mut on: Vec<&str> = used.iter().filter(|(x, _)| *x == r).map(|(_, id)| id.as_str()).collect();
-                on.dedup();
-                serde_json::json!({"pin": p, "function": functions(fam, p).join(", "), "parts": on})
-            }).collect();
+            let rows: Vec<Value> = pins
+                .iter()
+                .map(|p| {
+                    let r = format!("{cid}:{p}");
+                    let mut on: Vec<&str> = used.iter().filter(|(x, _)| *x == r).map(|(_, id)| id.as_str()).collect();
+                    on.dedup();
+                    serde_json::json!({"pin": p, "function": functions(fam, p).join(", "), "parts": on})
+                })
+                .collect();
             out.push(serde_json::json!({"chip": cid, "family": fam, "board": b["part"], "pins": rows}));
         }
     }

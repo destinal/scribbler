@@ -15,7 +15,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn tool(name: &str) -> Option<PathBuf> {
-    ["/usr/sbin", "/sbin", "/usr/bin", "/opt/homebrew/opt/e2fsprogs/sbin", "/usr/local/opt/e2fsprogs/sbin"].iter().map(|d| Path::new(d).join(name)).find(|p| p.is_file())
+    ["/usr/sbin", "/sbin", "/usr/bin", "/opt/homebrew/opt/e2fsprogs/sbin", "/usr/local/opt/e2fsprogs/sbin"]
+        .iter()
+        .map(|d| Path::new(d).join(name))
+        .find(|p| p.is_file())
 }
 
 struct Tools {
@@ -111,7 +114,11 @@ impl Run<'_> {
 
     fn pick(&mut self, f: impl Fn(&Entry) -> bool) -> Option<String> {
         let all: Vec<&String> = self.model.iter().filter(|(_, e)| f(e)).map(|(p, _)| p).collect();
-        if all.is_empty() { None } else { Some(all[self.rng.below(all.len() as u64) as usize].clone()) }
+        if all.is_empty() {
+            None
+        } else {
+            Some(all[self.rng.below(all.len() as u64) as usize].clone())
+        }
     }
 
     fn new_path(&mut self) -> String {
@@ -293,7 +300,8 @@ impl Run<'_> {
             83..=89 => {
                 if let Some(path) = self.pick(|e| !matches!(e.node, Node::Link(_))) {
                     let dir = self.model[&path].node == Node::Dir;
-                    let (mode, (uid, gid)) = (self.mode(dir) & if matches!(self.model[&path].node, Node::Device(..)) { 0o777 } else { 0o7777 }, self.owner());
+                    let (mode, (uid, gid)) =
+                        (self.mode(dir) & if matches!(self.model[&path].node, Node::Device(..)) { 0o777 } else { 0o7777 }, self.owner());
                     fs.set_mode(&path, mode).unwrap();
                     fs.set_owner(&path, Some(uid), Some(gid)).unwrap();
                     let e = self.model.get_mut(&path).unwrap();
@@ -347,7 +355,8 @@ impl Run<'_> {
     fn debugfs(&self, write: bool, commands: &str) -> String {
         let script = self.dir.join("script");
         std::fs::write(&script, commands).unwrap();
-        let out = Command::new(&self.t.debugfs).arg(if write { "-w" } else { "-c" }).arg("-f").arg(&script).arg(&self.image).output().unwrap();
+        let out =
+            Command::new(&self.t.debugfs).arg(if write { "-w" } else { "-c" }).arg("-f").arg(&script).arg(&self.image).output().unwrap();
         String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr)
     }
 
@@ -381,7 +390,11 @@ impl Run<'_> {
         }
         let said = self.debugfs(true, &script);
         // (a full disk: debugfs says so; this run then ends, the model no longer holds)
-        assert!(!said.contains("Could not allocate") && !said.contains("No free space") && !said.contains("o space left"), "{}: debugfs could not write: {said}", self.what);
+        assert!(
+            !said.contains("Could not allocate") && !said.contains("No free space") && !said.contains("o space left"),
+            "{}: debugfs could not write: {said}",
+            self.what
+        );
     }
 
     fn check(&mut self, after: &str) {
@@ -451,12 +464,36 @@ impl Run<'_> {
             let p: Vec<&str> = l.split('/').collect();
             let digits = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
             // (debugfs also lists a block's first entry when it is free: inode 0, with the name it had)
-            if p.len() >= 7 && p[0].is_empty() && digits(p[1]) && p[1] != "0" && digits(p[2]) && digits(p[3].trim_start_matches('-')) && digits(p[4].trim_start_matches('-')) && !p[5].is_empty() && p[5] != "." && p[5] != ".." {
-                listed.insert(format!("{dir}/{}", p[5]), (u32::from_str_radix(p[2], 8).unwrap(), p[3].parse::<i64>().unwrap() as u32, p[4].parse::<i64>().unwrap() as u32, p[6].to_string()));
+            if p.len() >= 7
+                && p[0].is_empty()
+                && digits(p[1])
+                && p[1] != "0"
+                && digits(p[2])
+                && digits(p[3].trim_start_matches('-'))
+                && digits(p[4].trim_start_matches('-'))
+                && !p[5].is_empty()
+                && p[5] != "."
+                && p[5] != ".."
+            {
+                listed.insert(
+                    format!("{dir}/{}", p[5]),
+                    (
+                        u32::from_str_radix(p[2], 8).unwrap(),
+                        p[3].parse::<i64>().unwrap() as u32,
+                        p[4].parse::<i64>().unwrap() as u32,
+                        p[6].to_string(),
+                    ),
+                );
             }
         }
         listed.remove("/lost+found");
-        assert_eq!(listed.len(), self.model.len(), "{what}: debugfs lists other entries: {:?}, and not {:?}", listed.keys().filter(|k| !self.model.contains_key(*k)).take(5).collect::<Vec<_>>(), self.model.keys().filter(|k| !listed.contains_key(*k)).take(5).collect::<Vec<_>>());
+        assert_eq!(
+            listed.len(),
+            self.model.len(),
+            "{what}: debugfs lists other entries: {:?}, and not {:?}",
+            listed.keys().filter(|k| !self.model.contains_key(*k)).take(5).collect::<Vec<_>>(),
+            self.model.keys().filter(|k| !listed.contains_key(*k)).take(5).collect::<Vec<_>>()
+        );
         for (path, m) in &self.model {
             let (mode, uid, gid, size) = listed.get(path).unwrap_or_else(|| panic!("{what}: debugfs does not list {path}"));
             assert_eq!((mode & 0o7777, *uid, *gid), (m.mode as u32, m.uid, m.gid), "{what}: {path}: mode and owner as debugfs has them");
@@ -465,14 +502,21 @@ impl Run<'_> {
                 Node::Dir => assert_eq!(mode & 0o170000, 0o040000, "{what}: {path}"),
                 Node::File(data) => {
                     assert_eq!(size.parse::<usize>().unwrap(), data.len(), "{what}: {path}: size as debugfs has it");
-                    assert!(std::fs::read(&host).unwrap_or_else(|e| panic!("{what}: {path}: debugfs's copy: {e}")) == *data, "{what}: {path}: contents as debugfs reads them differ");
+                    assert!(
+                        std::fs::read(&host).unwrap_or_else(|e| panic!("{what}: {path}: debugfs's copy: {e}")) == *data,
+                        "{what}: {path}: contents as debugfs reads them differ"
+                    );
                 }
                 Node::Link(target) => {
                     assert_eq!(mode & 0o170000, 0o120000, "{what}: {path}");
                     #[cfg(unix)]
                     {
                         use std::os::unix::ffi::OsStrExt;
-                        assert_eq!(std::fs::read_link(&host).unwrap().as_os_str().as_bytes(), &target[..], "{what}: {path}: target as debugfs reads it");
+                        assert_eq!(
+                            std::fs::read_link(&host).unwrap().as_os_str().as_bytes(),
+                            &target[..],
+                            "{what}: {path}: target as debugfs reads it"
+                        );
                     }
                     let _ = target;
                 }
@@ -492,7 +536,8 @@ fn run_filling(what: &str, size: &str, mke2fs: &[&str], seed: u64, fill: bool, p
     let Some(t) = tools() else { return (0, 0) };
     let ops: usize = std::env::var("EXT4FS_TEST_OPS").ok().and_then(|v| v.parse().ok()).unwrap_or(400);
     let seed = std::env::var("EXT4FS_TEST_SEED").ok().and_then(|v| v.parse().ok()).unwrap_or(seed);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ext4fs-diff-{}-{}", std::process::id(), what.replace([' ', ',', '/'], "_")));
+    let dir =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ext4fs-diff-{}-{}", std::process::id(), what.replace([' ', ',', '/'], "_")));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let image = dir.join("fs.img");
@@ -502,7 +547,17 @@ fn run_filling(what: &str, size: &str, mke2fs: &[&str], seed: u64, fill: bool, p
         assert!(out.status.success(), "{what}: mke2fs: {}", String::from_utf8_lossy(&out.stderr));
     }
     let bs = Fs::open(Box::new(Part::open(&image, 0, None, false).unwrap())).unwrap().info().block_size as usize;
-    let mut r = Run { t: &t, image, dir: dir.clone(), model: Model::new(), rng: Rng(seed | 1), bs, what: format!("{what} (seed {seed})"), ops: 0, full: 0 };
+    let mut r = Run {
+        t: &t,
+        image,
+        dir: dir.clone(),
+        model: Model::new(),
+        rng: Rng(seed | 1),
+        bs,
+        what: format!("{what} (seed {seed})"),
+        ops: 0,
+        full: 0,
+    };
     r.check("made");
     while r.ops < ops {
         let room = {
@@ -545,7 +600,13 @@ fn none(_: &Tools, _: &Path) {}
 
 #[test]
 fn ext4_plain_as_the_k1_and_the_hi_make_it() {
-    run("ext4 plain", "96M", &["-t", "ext4", "-g", "8192", "-O", "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_index,^resize_inode,^dir_nlink,^uninit_bg"], 11, none);
+    run(
+        "ext4 plain",
+        "96M",
+        &["-t", "ext4", "-g", "8192", "-O", "^metadata_csum,^64bit,^flex_bg,^huge_file,^dir_index,^resize_inode,^dir_nlink,^uninit_bg"],
+        11,
+        none,
+    );
 }
 
 #[test]
@@ -649,13 +710,24 @@ fn hashed_directories() {
         ("ext4 unsigned half MD4", &["-t", "ext4"][..], 900, "ssv flags 2\n"),
         ("ext4 unsigned tea", &["-t", "ext4"][..], 900, "ssv flags 2\nssv def_hash_version tea\n"),
     ] {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ext4fs-hashed-{}-{}", std::process::id(), what.replace([' ', ','], "_")));
+        let dir =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ext4fs-hashed-{}-{}", std::process::id(), what.replace([' ', ','], "_")));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let image = dir.join("fs.img");
         let out = Command::new(&t.mke2fs).args(["-q", "-F"]).args(args).arg(&image).arg("64M").output().unwrap();
         assert!(out.status.success(), "{what}: mke2fs: {}", String::from_utf8_lossy(&out.stderr));
-        let mut r = Run { t: &t, image: image.clone(), dir: dir.clone(), model: Model::new(), rng: Rng(77), bs: 0, what: what.to_string(), ops: 0, full: 0 };
+        let mut r = Run {
+            t: &t,
+            image: image.clone(),
+            dir: dir.clone(),
+            model: Model::new(),
+            rng: Rng(77),
+            bs: 0,
+            what: what.to_string(),
+            ops: 0,
+            full: 0,
+        };
         // names of many lengths, with bytes above 127 among them (signed and unsigned hashes differ there)
         let src = dir.join("one");
         std::fs::write(&src, b"1").unwrap();
@@ -726,14 +798,28 @@ fn hashed_directories() {
 #[test]
 fn no_journal_and_switched_off_in_use() {
     let Some(t) = tools() else { return };
-    for (what, args) in [("ext2", &["-t", "ext2"][..]), ("ext2 1K", &["-t", "ext2", "-b", "1024", "-I", "128"][..]), ("ext4 without a journal", &["-t", "ext4", "-O", "^has_journal"][..])] {
+    for (what, args) in [
+        ("ext2", &["-t", "ext2"][..]),
+        ("ext2 1K", &["-t", "ext2", "-b", "1024", "-I", "128"][..]),
+        ("ext4 without a journal", &["-t", "ext4", "-O", "^has_journal"][..]),
+    ] {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("ext4fs-unclean-{}-{}", std::process::id(), what.replace(' ', "_")));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let image = dir.join("fs.img");
         let out = Command::new(&t.mke2fs).args(["-q", "-F"]).args(args).arg(&image).arg("32M").output().unwrap();
         assert!(out.status.success(), "{what}: mke2fs: {}", String::from_utf8_lossy(&out.stderr));
-        let mut r = Run { t: &t, image: image.clone(), dir: dir.clone(), model: Model::new(), rng: Rng(5), bs: 4096, what: what.to_string(), ops: 0, full: 0 };
+        let mut r = Run {
+            t: &t,
+            image: image.clone(),
+            dir: dir.clone(),
+            model: Model::new(),
+            rng: Rng(5),
+            bs: 4096,
+            what: what.to_string(),
+            ops: 0,
+            full: 0,
+        };
         let mut script = "mkdir /log\n".to_string();
         r.model.insert("/log".into(), Entry { node: Node::Dir, mode: 0o755, uid: 0, gid: 0 });
         for i in 0..6 {
@@ -749,7 +835,12 @@ fn no_journal_and_switched_off_in_use() {
         let mut script = String::new();
         for i in [1, 3, 4] {
             let said = r.debugfs(false, &format!("blocks /log/log{i}\n"));
-            let blocks: Vec<u64> = said.lines().filter(|l| !l.starts_with("debugfs")).flat_map(|l| l.split_whitespace()).filter_map(|b| b.parse().ok()).collect();
+            let blocks: Vec<u64> = said
+                .lines()
+                .filter(|l| !l.starts_with("debugfs"))
+                .flat_map(|l| l.split_whitespace())
+                .filter_map(|b| b.parse().ok())
+                .collect();
             assert!(blocks.len() > 30, "{what}: debugfs named no blocks: {said}");
             for b in blocks.iter().step_by(if i == 3 { 1 } else { 5 }) {
                 script += &format!("freeb {b}\n");

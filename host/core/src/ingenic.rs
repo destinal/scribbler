@@ -105,7 +105,8 @@ pub fn check_adbd(file: &Path, arch: &str) -> Result<()> {
     let mut head = [0u8; 52];
     let n = {
         use std::io::Read;
-        let mut f = std::fs::File::open(file).with_context(|| format!("{}: the adb daemon to put on the printer was not found", file.display()))?;
+        let mut f =
+            std::fs::File::open(file).with_context(|| format!("{}: the adb daemon to put on the printer was not found", file.display()))?;
         f.read(&mut head)?
     };
     let build = match arch {
@@ -130,7 +131,10 @@ pub fn check_adbd(file: &Path, arch: &str) -> Result<()> {
             bail!("{}: a MIPS program for legacy NaN; this printer's kernel starts NaN-2008 programs only ({build})", file.display())
         }
         ("mips", EM_MIPS) | ("arm", EM_ARM) => Ok(()),
-        _ => bail!("{}: a program for another processor than this printer's ({arch}); the adb daemon for it is built by {build}", file.display()),
+        _ => bail!(
+            "{}: a program for another processor than this printer's ({arch}); the adb daemon for it is built by {build}",
+            file.display()
+        ),
     }
 }
 
@@ -185,11 +189,15 @@ pub fn development(image: &Path, o: &Options, board: &Board, say: &dyn Fn(&str))
         say(&format!("shell: a start-up script on the printer runs a root shell on its spare UART (ttyS{uart})"));
     }
     if let Some(adbd) = &o.adb {
-        let data = std::fs::read(adbd).with_context(|| format!("{}: the adb daemon to put on the printer was not found", adbd.display()))?;
+        let data =
+            std::fs::read(adbd).with_context(|| format!("{}: the adb daemon to put on the printer was not found", adbd.display()))?;
         fs.mkdirs("/upper/usr/bin")?;
         put("/upper/usr/bin/nocry-adbd", &data)?;
         put(&format!("/upper/etc/init.d/{ADB_SCRIPT}"), crate::allwinner::with_tty(ADB_SERVICE, o.adb_uart, o.adb_keep).as_bytes())?;
-        say(&format!("adb: a start-up script on the printer runs nocry-adbd on port 5555 of its network (Ethernet: at once; Wi-Fi: once joined){}", crate::allwinner::said_tty(o.adb_uart)));
+        say(&format!(
+            "adb: a start-up script on the printer runs nocry-adbd on port 5555 of its network (Ethernet: at once; Wi-Fi: once joined){}",
+            crate::allwinner::said_tty(o.adb_uart)
+        ));
     }
     Ok(())
 }
@@ -237,14 +245,22 @@ pub fn initramfs_development(image: &Path, o: &Options, board: &Board, say: &dyn
     let mut items = Vec::new();
     if o.shell {
         let (uart, _) = board.shell().ok_or_else(|| anyhow!("this board has no spare UART for a shell"))?;
-        items.push(crate::kimage::Entry::file(INITRAMFS_SHELL_SCRIPT, 0o755, SHELL_SERVICE.replace("ttyS5", &format!("ttyS{uart}")).as_bytes()));
+        items.push(crate::kimage::Entry::file(
+            INITRAMFS_SHELL_SCRIPT,
+            0o755,
+            SHELL_SERVICE.replace("ttyS5", &format!("ttyS{uart}")).as_bytes(),
+        ));
     }
     let adbd = match &o.adb {
         Some(a) => Some(std::fs::read(a).with_context(|| format!("{}: the adb daemon to put on the printer was not found", a.display()))?),
         None => None,
     };
     if adbd.is_some() {
-        items.push(crate::kimage::Entry::file(INITRAMFS_ADB_SCRIPT, 0o755, crate::allwinner::with_tty(INITRAMFS_ADB_SERVICE, o.adb_uart, o.adb_keep).as_bytes()));
+        items.push(crate::kimage::Entry::file(
+            INITRAMFS_ADB_SCRIPT,
+            0o755,
+            crate::allwinner::with_tty(INITRAMFS_ADB_SERVICE, o.adb_uart, o.adb_keep).as_bytes(),
+        ));
     }
     if items.is_empty() {
         return Ok(());
@@ -256,7 +272,11 @@ pub fn initramfs_development(image: &Path, o: &Options, board: &Board, say: &dyn
         let mut b = [0u8; 32];
         f.seek(SeekFrom::Start(at))?;
         f.read_exact(&mut b)?;
-        if b.windows(11).any(|w| w == b"ota:kernel2") { "kernel2" } else { "kernel" }
+        if b.windows(11).any(|w| w == b"ota:kernel2") {
+            "kernel2"
+        } else {
+            "kernel"
+        }
     };
     for slot in ["kernel", "kernel2"] {
         let (at, bytes) = crate::disk::partition_range(image, slot).ok_or_else(|| anyhow!("the image has no partition {slot}"))?;
@@ -266,15 +286,24 @@ pub fn initramfs_development(image: &Path, o: &Options, board: &Board, say: &dyn
         if slot != active && crate::kimage::open(&d).is_err() {
             continue; // an empty slot (a new image has only A) or another kind of kernel
         }
-        let (new, r) = crate::kimage::rebuild(&d, &items).with_context(|| format!("the kernel in {slot} cannot take the development services"))?;
+        let (new, r) =
+            crate::kimage::rebuild(&d, &items).with_context(|| format!("the kernel in {slot} cannot take the development services"))?;
         f.seek(SeekFrom::Start(at))?;
         f.write_all(&new)?;
-        say(&format!("{slot}: the kernel's initramfs rebuilt with {} start-up script{} ({} of {} bytes used)",
-                     r.added, if r.added == 1 { "" } else { "s" }, r.new_xz, r.old_xz));
+        say(&format!(
+            "{slot}: the kernel's initramfs rebuilt with {} start-up script{} ({} of {} bytes used)",
+            r.added,
+            if r.added == 1 { "" } else { "s" },
+            r.new_xz,
+            r.old_xz
+        ));
     }
     f.sync_all()?;
     if o.shell {
-        say(&format!("shell: a start-up script in the initramfs runs a root shell on the spare UART (ttyS{})", board.shell().map(|s| s.0).unwrap_or(0)));
+        say(&format!(
+            "shell: a start-up script in the initramfs runs a root shell on the spare UART (ttyS{})",
+            board.shell().map(|s| s.0).unwrap_or(0)
+        ));
     }
     let Some(adbd) = adbd else { return Ok(()) };
     let part = board.overlay_partition();
@@ -297,7 +326,11 @@ pub fn initramfs_development(image: &Path, o: &Options, board: &Board, say: &dyn
     let r = fs.write(INITRAMFS_ADBD, &tmp);
     let _ = std::fs::remove_file(&tmp);
     r?;
-    fs.script(&[format!("sif {INITRAMFS_ADBD} mode 0100755"), format!("sif {INITRAMFS_ADBD} uid 0"), format!("sif {INITRAMFS_ADBD} gid 0")])?;
+    fs.script(&[
+        format!("sif {INITRAMFS_ADBD} mode 0100755"),
+        format!("sif {INITRAMFS_ADBD} uid 0"),
+        format!("sif {INITRAMFS_ADBD} gid 0"),
+    ])?;
     if fs.read(INITRAMFS_ADBD) != adbd {
         bail!("could not put the adb daemon on {part}");
     }
@@ -354,7 +387,10 @@ mod tests {
         assert!(ADB_SERVICE.contains("/usr/bin/nocry-adbd --tcp 0.0.0.0:5555;"));
         assert!(SHELL_SERVICE.contains("getty -n -l /bin/sh -L 115200 ttyS5 vt100;"));
         assert!(INITRAMFS_ADB_SERVICE.contains("while :; do $d/nocry-adbd --tcp 0.0.0.0:5555; sleep 2; done'\n"));
-        assert!(INITRAMFS_ADB_SERVICE.contains("mount -t ext4 -o ro $p $d") && format!("/run/scribbler{INITRAMFS_ADBD}") == "/run/scribbler/nocry-adbd");
+        assert!(
+            INITRAMFS_ADB_SERVICE.contains("mount -t ext4 -o ro $p $d")
+                && format!("/run/scribbler{INITRAMFS_ADBD}") == "/run/scribbler/nocry-adbd"
+        );
         assert!(INITRAMFS_ADB_SCRIPT > "etc/init.d/S10mdev" && INITRAMFS_SHELL_SCRIPT > "etc/init.d/S10mdev");
     }
 
@@ -371,7 +407,9 @@ mod tests {
         development(&out, &o, &board, &|s| eprintln!("{s}")).unwrap();
         let fs = crate::disk::Fs::open(&out, "rootfs_data").unwrap();
         let names: Vec<String> = fs.list("/upper/etc/init.d").into_iter().map(|e| e.name).collect();
-        assert!(names.contains(&ADB_SCRIPT.to_string()) && names.contains(&SHELL_SCRIPT.to_string()) && names.contains(&"S99mdns".to_string()));
+        assert!(
+            names.contains(&ADB_SCRIPT.to_string()) && names.contains(&SHELL_SCRIPT.to_string()) && names.contains(&"S99mdns".to_string())
+        );
         assert_eq!(fs.read("/upper/usr/bin/nocry-adbd"), std::fs::read(&adbd).unwrap());
         assert!(String::from_utf8_lossy(&fs.read(&format!("/upper/etc/init.d/{SHELL_SCRIPT}"))).contains("ttyS5 vt100"));
         // not twice

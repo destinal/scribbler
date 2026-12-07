@@ -71,7 +71,9 @@ pub fn can_open(node: &std::path::Path) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        std::ffi::CString::new(node.as_os_str().as_bytes()).map(|c| unsafe { libc::access(c.as_ptr(), libc::R_OK | libc::W_OK) } == 0).unwrap_or(false)
+        std::ffi::CString::new(node.as_os_str().as_bytes())
+            .map(|c| unsafe { libc::access(c.as_ptr(), libc::R_OK | libc::W_OK) } == 0)
+            .unwrap_or(false)
     }
     #[cfg(not(unix))]
     {
@@ -94,7 +96,12 @@ fn remedy_linux(vendor: u16, product: u16) -> String {
 /// What a device is and whether taking it would hurt, from what /sys says of it: `interfaces`
 /// as (class, subclass, protocol, driver), the disks behind it with their mount points, its
 /// network adapters with whether each is up.
-pub fn judge(class: u8, interfaces: &[(u8, u8, u8, String)], disks: &[(String, Vec<String>)], nets: &[(String, bool)]) -> (Vec<String>, Option<String>) {
+pub fn judge(
+    class: u8,
+    interfaces: &[(u8, u8, u8, String)],
+    disks: &[(String, Vec<String>)],
+    nets: &[(String, bool)],
+) -> (Vec<String>, Option<String>) {
     let mut kinds = Vec::new();
     let mut refuse = None;
     if class == 9 || interfaces.iter().any(|i| i.0 == 9) {
@@ -162,8 +169,16 @@ pub fn devices() -> Result<Vec<Device>> {
                 continue;
             }
             let ip = i.path();
-            let driver = std::fs::read_link(ip.join("driver")).ok().and_then(|l| l.file_name().map(|n| n.to_string_lossy().to_string())).unwrap_or_default();
-            interfaces.push((hex(&ip.join("bInterfaceClass")) as u8, hex(&ip.join("bInterfaceSubClass")) as u8, hex(&ip.join("bInterfaceProtocol")) as u8, driver));
+            let driver = std::fs::read_link(ip.join("driver"))
+                .ok()
+                .and_then(|l| l.file_name().map(|n| n.to_string_lossy().to_string()))
+                .unwrap_or_default();
+            interfaces.push((
+                hex(&ip.join("bInterfaceClass")) as u8,
+                hex(&ip.join("bInterfaceSubClass")) as u8,
+                hex(&ip.join("bInterfaceProtocol")) as u8,
+                driver,
+            ));
             for n in std::fs::read_dir(ip.join("net")).into_iter().flatten().flatten() {
                 let n = n.file_name().to_string_lossy().to_string();
                 let up = read(Path::new(&format!("/sys/class/net/{n}/operstate"))) == "up";
@@ -177,14 +192,21 @@ pub fn devices() -> Result<Vec<Device>> {
                     if cn == "block" {
                         for b in std::fs::read_dir(c.path()).into_iter().flatten().flatten() {
                             let disk = b.file_name().to_string_lossy().to_string();
-                            let at: Vec<String> = mounts.lines().filter_map(|l| {
-                                let mut w = l.split(' ');
-                                let (dev, mp) = (w.next()?, w.next()?);
-                                dev.strip_prefix("/dev/").filter(|x| x.starts_with(&disk)).map(|_| mp.replace("\\040", " "))
-                            }).collect();
+                            let at: Vec<String> = mounts
+                                .lines()
+                                .filter_map(|l| {
+                                    let mut w = l.split(' ');
+                                    let (dev, mp) = (w.next()?, w.next()?);
+                                    dev.strip_prefix("/dev/").filter(|x| x.starts_with(&disk)).map(|_| mp.replace("\\040", " "))
+                                })
+                                .collect();
                             disks.push((disk, at));
                         }
-                    } else if depth < 3 && (cn.starts_with("host") || cn.starts_with("target") || cn.chars().next().is_some_and(|ch| ch.is_ascii_digit())) && c.path().is_dir() && !c.file_type().map(|t| t.is_symlink()).unwrap_or(true) {
+                    } else if depth < 3
+                        && (cn.starts_with("host") || cn.starts_with("target") || cn.chars().next().is_some_and(|ch| ch.is_ascii_digit()))
+                        && c.path().is_dir()
+                        && !c.file_type().map(|t| t.is_symlink()).unwrap_or(true)
+                    {
                         stack.push((c.path(), depth + 1));
                     }
                 }
@@ -194,11 +216,27 @@ pub fn devices() -> Result<Vec<Device>> {
         let node = format!("/dev/bus/usb/{bus:03}/{addr:03}");
         // (asked of the file system: nothing is opened)
         let ok = can_open(Path::new(&node));
-        let (cannot, remedy) = if ok { (None, None) } else {
+        let (cannot, remedy) = if ok {
+            (None, None)
+        } else {
             (Some(format!("no permission on {node} (it belongs to root)")), Some(remedy_linux(vendor, product)))
         };
-        let label = [read(&d.join("manufacturer")), read(&d.join("product"))].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
-        out.push(Device { vendor, product, name: label, bus, port: read(&d.join("devpath")), addr, speed: read(&d.join("speed")), kinds, cannot, remedy, refuse, place: name });
+        let label =
+            [read(&d.join("manufacturer")), read(&d.join("product"))].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" ");
+        out.push(Device {
+            vendor,
+            product,
+            name: label,
+            bus,
+            port: read(&d.join("devpath")),
+            addr,
+            speed: read(&d.join("speed")),
+            kinds,
+            cannot,
+            remedy,
+            refuse,
+            place: name,
+        });
     }
     out.sort_by(|a, b| (a.bus, &a.port).cmp(&(b.bus, &b.port)));
     Ok(out)
@@ -208,12 +246,18 @@ pub fn devices() -> Result<Vec<Device>> {
 /// under it "    Class 00: USB device 154b:1006, USB 3.2.1 FD".
 pub fn parse_info(text: &str) -> Vec<Device> {
     let mut out: Vec<Device> = Vec::new();
-    let field = |l: &str, key: &str| -> Option<String> { l.split(", ").find_map(|p| p.trim().strip_prefix(key).map(|v| v.trim().to_string())) };
+    let field =
+        |l: &str, key: &str| -> Option<String> { l.split(", ").find_map(|p| p.trim().strip_prefix(key).map(|v| v.trim().to_string())) };
     for l in text.lines() {
         let t = l.trim();
         if t.starts_with("Bus ") {
-            out.push(Device { bus: field(t, "Bus ").and_then(|v| v.parse().ok()).unwrap_or(0), addr: field(t, "Addr ").and_then(|v| v.parse().ok()).unwrap_or(0),
-                              port: field(t, "Port ").unwrap_or_default(), speed: field(t, "Speed ").map(|s| s.trim_end_matches(" Mb/s").to_string()).unwrap_or_default(), ..Device::default() });
+            out.push(Device {
+                bus: field(t, "Bus ").and_then(|v| v.parse().ok()).unwrap_or(0),
+                addr: field(t, "Addr ").and_then(|v| v.parse().ok()).unwrap_or(0),
+                port: field(t, "Port ").unwrap_or_default(),
+                speed: field(t, "Speed ").map(|s| s.trim_end_matches(" Mb/s").to_string()).unwrap_or_default(),
+                ..Device::default()
+            });
         } else if let (Some(d), Some(rest)) = (out.last_mut(), t.strip_prefix("Class ")) {
             let class = u8::from_str_radix(rest.get(..2).unwrap_or("0"), 16).unwrap_or(0);
             if let Some(ids) = rest.split("USB device ").nth(1) {
@@ -239,8 +283,12 @@ fn info_from_emulator() -> Result<String> {
     use std::io::Write;
     use std::process::{Command, Stdio};
     let exe = crate::paths::emulator("qemu-system-arm")?;
-    let mut c = Command::new(exe).args(["-M", "none", "-display", "none", "-serial", "none", "-monitor", "stdio", "-S"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut c = Command::new(exe)
+        .args(["-M", "none", "-display", "none", "-serial", "none", "-monitor", "stdio", "-S"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
     if let Some(mut i) = c.stdin.take() {
         let _ = i.write_all(b"info usbhost\nquit\n");
     }
@@ -256,7 +304,9 @@ fn info_from_emulator() -> Result<String> {
 fn windows_driver(vendor: u16, product: u16) -> Option<String> {
     let key = format!("HKLM\\SYSTEM\\CurrentControlSet\\Enum\\USB\\VID_{vendor:04X}&PID_{product:04X}");
     let out = std::process::Command::new("reg").args(["query", &key, "/s", "/v", "Service"]).output().ok()?;
-    String::from_utf8_lossy(&out.stdout).lines().find_map(|l| l.trim().strip_prefix("Service").and_then(|r| r.split_whitespace().last().map(str::to_string)))
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("Service").and_then(|r| r.split_whitespace().last().map(str::to_string)))
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -271,9 +321,18 @@ pub fn devices() -> Result<Vec<Device>> {
                 "winusb" | "libusbk" | "libusb0" => {}
                 _ => {
                     let what = match s.as_str() {
-                        "hidusb" => { d.kinds.push("input device".into()); "Windows' own keyboard/mouse driver (HidUsb)".to_string() }
-                        "usbstor" | "uaspstor" => { d.kinds.push("storage".into()); format!("Windows' own disk driver ({service})") }
-                        "usbhub" | "usbhub3" => { d.kinds.push("hub".into()); format!("Windows' hub driver ({service})") }
+                        "hidusb" => {
+                            d.kinds.push("input device".into());
+                            "Windows' own keyboard/mouse driver (HidUsb)".to_string()
+                        }
+                        "usbstor" | "uaspstor" => {
+                            d.kinds.push("storage".into());
+                            format!("Windows' own disk driver ({service})")
+                        }
+                        "usbhub" | "usbhub3" => {
+                            d.kinds.push("hub".into());
+                            format!("Windows' hub driver ({service})")
+                        }
                         "" => "no driver that libusb can use".to_string(),
                         _ => format!("the driver {service}"),
                     };
@@ -310,20 +369,30 @@ fn save(m: &mut Machine, list: Vec<Value>) -> Result<()> {
 
 fn in_emulator(m: &Machine) -> Option<Vec<String>> {
     let pad = m.endpoints().find("pad-qmp").filter(|_| m.running())?;
-    Some(ask(&pad, "qom-list", json!({"path": "/machine/peripheral"})).ok()?.as_array()?.iter().filter_map(|x| x["name"].as_str().map(str::to_string)).collect())
+    Some(
+        ask(&pad, "qom-list", json!({"path": "/machine/peripheral"}))
+            .ok()?
+            .as_array()?
+            .iter()
+            .filter_map(|x| x["name"].as_str().map(str::to_string))
+            .collect(),
+    )
 }
 
 /// Those that count now: in the running printer, or kept for the next start.
 pub fn current(m: &Machine) -> Vec<Value> {
     let ids = in_emulator(m);
-    plugged(m).into_iter().filter_map(|mut p| {
-        let there = ids.as_ref().map(|i| i.contains(&p["slot"].as_str().unwrap_or("").to_string()));
-        if there != Some(true) && p["keep"] != true {
-            return None;
-        }
-        p["plugged"] = json!(there);
-        Some(p)
-    }).collect()
+    plugged(m)
+        .into_iter()
+        .filter_map(|mut p| {
+            let there = ids.as_ref().map(|i| i.contains(&p["slot"].as_str().unwrap_or("").to_string()));
+            if there != Some(true) && p["keep"] != true {
+                return None;
+            }
+            p["plugged"] = json!(there);
+            Some(p)
+        })
+        .collect()
 }
 
 /// This computer's devices, each with whether it is in this printer, and what is plugged in.
@@ -333,15 +402,18 @@ pub fn list(m: &Machine) -> Value {
         Ok(d) => (d, Value::Null),
         Err(e) => (Vec::new(), json!(format!("{e:#}"))),
     };
-    let devices: Vec<Value> = devices.iter().map(|d| {
-        let mut v = d.json();
-        if let Some(p) = now.iter().find(|p| p["bus"] == d.bus && p["port"] == d.port.as_str()) {
-            v["slot"] = p["slot"].clone();
-            v["keep"] = p["keep"].clone();
-            v["plugged"] = p["plugged"].clone();
-        }
-        v
-    }).collect();
+    let devices: Vec<Value> = devices
+        .iter()
+        .map(|d| {
+            let mut v = d.json();
+            if let Some(p) = now.iter().find(|p| p["bus"] == d.bus && p["port"] == d.port.as_str()) {
+                v["slot"] = p["slot"].clone();
+                v["keep"] = p["keep"].clone();
+                v["plugged"] = p["plugged"].clone();
+            }
+            v
+        })
+        .collect();
     json!({"devices": devices, "plugged": now, "error": error, "allowed": crate::usbaccess::allowed()["devices"],
            "note": "A real device answers in real time; a printer that runs slowed does not, so devices with tight timing may misbehave while the status bar shows a speed below 100 %."})
 }
@@ -349,7 +421,8 @@ pub fn list(m: &Machine) -> Value {
 pub(crate) fn find(all: &[Device], what: &str) -> Result<Device> {
     let what = what.strip_prefix("pc:").unwrap_or(what);
     let found: Vec<&Device> = if let Some((v, p)) = what.split_once(':') {
-        let (v, p) = crate::usbaccess::vendor_product(&format!("{v}:{p}")).map_err(|_| anyhow!("VENDOR:PRODUCT in hexadecimal, like 154b:1006"))?;
+        let (v, p) =
+            crate::usbaccess::vendor_product(&format!("{v}:{p}")).map_err(|_| anyhow!("VENDOR:PRODUCT in hexadecimal, like 154b:1006"))?;
         all.iter().filter(|d| d.vendor == v && d.product == p).collect()
     } else if let Some((b, p)) = what.split_once('.') {
         all.iter().filter(|d| d.bus.to_string() == b && d.port == p).collect()
@@ -359,7 +432,11 @@ pub(crate) fn find(all: &[Device], what: &str) -> Result<Device> {
     match found.len() {
         0 => bail!("this computer has no USB device {what} (usb ID pc lists them)"),
         1 => Ok(found[0].clone()),
-        _ => bail!("{} devices are {what}: name one by its place, {}", found.len(), found.iter().map(|d| format!("pc:{}.{}", d.bus, d.port)).collect::<Vec<_>>().join(" or ")),
+        _ => bail!(
+            "{} devices are {what}: name one by its place, {}",
+            found.len(),
+            found.iter().map(|d| format!("pc:{}.{}", d.bus, d.port)).collect::<Vec<_>>().join(" or ")
+        ),
     }
 }
 
@@ -391,7 +468,10 @@ pub fn plug(m: &mut Machine, what: &str, keep: bool, force: bool, say: &dyn Fn(&
             bail!("{shown} is plugged into the printer \"{}\"", other.name());
         }
     }
-    let slot = (1..=SLOTS).map(|n| format!("pc{n}")).find(|s| !now.iter().any(|p| p["slot"] == s.as_str())).ok_or_else(|| anyhow!("{SLOTS} devices are plugged in already"))?;
+    let slot = (1..=SLOTS)
+        .map(|n| format!("pc{n}"))
+        .find(|s| !now.iter().any(|p| p["slot"] == s.as_str()))
+        .ok_or_else(|| anyhow!("{SLOTS} devices are plugged in already"))?;
     let p = json!({"slot": slot, "id": format!("{:04x}:{:04x}", d.vendor, d.product), "name": d.name, "bus": d.bus, "port": d.port, "keep": keep});
     if m.running() {
         let pad = m.endpoints().find("pad-qmp").ok_or_else(|| anyhow!("the printer's emulator does not answer"))?;
@@ -405,7 +485,10 @@ pub fn plug(m: &mut Machine, what: &str, keep: bool, force: bool, say: &dyn Fn(&
             }
             bail!("the emulator could not take {shown}: {text}{}", d.remedy.as_ref().map(|r| format!("\n{r}")).unwrap_or_default());
         }
-        say(&format!("{shown} is in the printer as {slot}; this computer does not have it until it is unplugged or the printer stops{}", if keep { " (kept: plugged in again at every start)" } else { "" }));
+        say(&format!(
+            "{shown} is in the printer as {slot}; this computer does not have it until it is unplugged or the printer stops{}",
+            if keep { " (kept: plugged in again at every start)" } else { "" }
+        ));
     } else if keep {
         say(&format!("{shown} is remembered as {slot}: given to the printer at every start"));
     } else {
@@ -424,7 +507,10 @@ pub fn plug(m: &mut Machine, what: &str, keep: bool, force: bool, say: &dyn Fn(&
 pub fn unplug(m: &mut Machine, what: &str, say: &dyn Fn(&str)) -> Result<Value> {
     let now = current(m);
     let key = what.strip_prefix("pc:").unwrap_or(what);
-    let found: Vec<&Value> = now.iter().filter(|p| p["slot"] == key || p["id"] == key || format!("{}.{}", p["bus"], p["port"].as_str().unwrap_or("")) == key).collect();
+    let found: Vec<&Value> = now
+        .iter()
+        .filter(|p| p["slot"] == key || p["id"] == key || format!("{}.{}", p["bus"], p["port"].as_str().unwrap_or("")) == key)
+        .collect();
     let p = match found.len() {
         0 => bail!("no device of this computer \"{what}\" is plugged into this printer"),
         1 => found[0].clone(),
@@ -442,7 +528,14 @@ pub fn unplug(m: &mut Machine, what: &str, say: &dyn Fn(&str)) -> Result<Value> 
         }
     }
     say(&format!("{} {} is this computer's again", p["id"].as_str().unwrap_or(""), p["name"].as_str().unwrap_or("")));
-    let rest: Vec<Value> = now.into_iter().filter(|x| x["slot"] != slot.as_str()).map(|mut x| { x.as_object_mut().map(|o| o.remove("plugged")); x }).collect();
+    let rest: Vec<Value> = now
+        .into_iter()
+        .filter(|x| x["slot"] != slot.as_str())
+        .map(|mut x| {
+            x.as_object_mut().map(|o| o.remove("plugged"));
+            x
+        })
+        .collect();
     save(m, rest)?;
     Ok(p)
 }
@@ -463,7 +556,12 @@ pub fn start(m: &Machine, say: &dyn Fn(&str)) -> Vec<String> {
                 args.push("-device".to_string());
                 args.push(format!("usb-host,hostbus={},hostport={port},id={slot},bus={bus}", d.bus));
             }
-            _ => say(&format!("the kept USB device {} {} is not at bus {} port {port} now (or cannot be taken): not plugged in at this start", p["id"].as_str().unwrap_or(""), p["name"].as_str().unwrap_or(""), p["bus"])),
+            _ => say(&format!(
+                "the kept USB device {} {} is not at bus {} port {port} now (or cannot be taken): not plugged in at this start",
+                p["id"].as_str().unwrap_or(""),
+                p["name"].as_str().unwrap_or(""),
+                p["bus"]
+            )),
         }
     }
     args
@@ -485,20 +583,31 @@ mod tests {
         assert!(judge(9, &[i(9, 0)], &[], &[]).1.unwrap().contains("hub"));
         // sticks: free, mounted, the system's
         assert_eq!(judge(0, &[i(8, 0x50)], &[("sda".into(), vec![])], &[]), (vec!["storage".to_string()], None));
-        assert_eq!(judge(0, &[i(8, 0x50)], &[("sdb".into(), vec!["/run/media/me/STICK".into(), "/mnt/x".into()])], &[]).1.unwrap(),
-                   "its disk sdb is mounted at /run/media/me/STICK, /mnt/x: unmount it first");
-        assert_eq!(judge(0, &[i(8, 0x50)], &[("sdc".into(), vec!["/boot".into(), "/".into()])], &[]).1.unwrap(), "the disk this system runs from (sdc)");
+        assert_eq!(
+            judge(0, &[i(8, 0x50)], &[("sdb".into(), vec!["/run/media/me/STICK".into(), "/mnt/x".into()])], &[]).1.unwrap(),
+            "its disk sdb is mounted at /run/media/me/STICK, /mnt/x: unmount it first"
+        );
+        assert_eq!(
+            judge(0, &[i(8, 0x50)], &[("sdc".into(), vec!["/boot".into(), "/".into()])], &[]).1.unwrap(),
+            "the disk this system runs from (sdc)"
+        );
         // network adapters: up or not
         assert!(judge(0, &[i(0xff, 0)], &[], &[("enp0s20u1".into(), true)]).1.unwrap().contains("enp0s20u1 is in use"));
         assert_eq!(judge(0, &[i(0xff, 0)], &[], &[("wlan1".into(), false)]), (vec!["network adapter wlan1".to_string()], None));
-        assert_eq!(udev_rule(0x154b, 0x1006), "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"154b\", ATTR{idProduct}==\"1006\", MODE=\"0660\", TAG+=\"uaccess\"");
+        assert_eq!(
+            udev_rule(0x154b, 0x1006),
+            "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"154b\", ATTR{idProduct}==\"1006\", MODE=\"0660\", TAG+=\"uaccess\""
+        );
     }
 
     #[test]
     fn the_emulators_list() {
         let d = parse_info("  Bus 2, Addr 4, Port 8, Speed 5000 Mb/s\n    Class 00: USB device 154b:1006, USB 3.2.1 FD\n  Bus 1, Addr 2, Port 1.2, Speed 480 Mb/s\n    Class 09: USB device 05e3:0610, USB2.0 Hub\n");
         assert_eq!(d.len(), 2);
-        assert_eq!((d[0].vendor, d[0].product, d[0].bus, d[0].port.as_str(), d[0].addr, d[0].speed.as_str(), d[0].name.as_str()), (0x154b, 0x1006, 2, "8", 4, "5000", "USB 3.2.1 FD"));
+        assert_eq!(
+            (d[0].vendor, d[0].product, d[0].bus, d[0].port.as_str(), d[0].addr, d[0].speed.as_str(), d[0].name.as_str()),
+            (0x154b, 0x1006, 2, "8", 4, "5000", "USB 3.2.1 FD")
+        );
         assert!(d[1].refuse.is_some() && d[1].port == "1.2");
         let all = vec![d[0].clone(), d[1].clone()];
         assert_eq!(find(&all, "pc:154b:1006").unwrap().addr, 4);

@@ -36,7 +36,8 @@ fn base64(data: &[u8]) -> String {
 }
 
 fn connect(port: u16) -> Result<TcpStream> {
-    let s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5)).context("the printer does not answer on its network")?;
+    let s = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(5))
+        .context("the printer does not answer on its network")?;
     s.set_write_timeout(Some(Duration::from_secs(30)))?;
     Ok(s)
 }
@@ -261,24 +262,28 @@ pub fn files_of(reply: &Value) -> Option<Vec<Value>> {
     }
     let info = reply.get("retGcodeFileInfo")?;
     let text = info.get("fileInfo").and_then(Value::as_str).or_else(|| info.as_str())?;
-    Some(text.split(';').filter_map(|entry| {
-        let f: Vec<&str> = entry.split(':').collect();
-        // the four numbers after the name: a name (and then its thumbnail) may hold ':' itself
-        let at = (2..f.len().saturating_sub(3)).find(|&i| f[i..i + 4].iter().all(|n| n.parse::<f64>().is_ok()))?;
-        let (dir, name) = (f[0], f[1..at].join(":"));
-        let mut o = json!({"name": name, "path": format!("{}/{name}", dir.trim_end_matches('/')),
+    Some(
+        text.split(';')
+            .filter_map(|entry| {
+                let f: Vec<&str> = entry.split(':').collect();
+                // the four numbers after the name: a name (and then its thumbnail) may hold ':' itself
+                let at = (2..f.len().saturating_sub(3)).find(|&i| f[i..i + 4].iter().all(|n| n.parse::<f64>().is_ok()))?;
+                let (dir, name) = (f[0], f[1..at].join(":"));
+                let mut o = json!({"name": name, "path": format!("{}/{name}", dir.trim_end_matches('/')),
                            "size": f[at].parse::<u64>().unwrap_or(0), "modified": f[at + 2].parse::<u64>().unwrap_or(0)});
-        for (to, i) in [("layer_height", at + 1), ("filament_mm", at + 3)] {
-            if let Some(n) = f[i].parse::<f64>().ok().filter(|n| *n > 0.0) {
-                o[to] = json!(n);
-            }
-        }
-        let thumb = f[at + 4..].join(":");
-        if !thumb.is_empty() {
-            o["thumbnail"] = json!(thumb);
-        }
-        Some(o)
-    }).collect())
+                for (to, i) in [("layer_height", at + 1), ("filament_mm", at + 3)] {
+                    if let Some(n) = f[i].parse::<f64>().ok().filter(|n| *n > 0.0) {
+                        o[to] = json!(n);
+                    }
+                }
+                let thumb = f[at + 4..].join(":");
+                if !thumb.is_empty() {
+                    o["thumbnail"] = json!(thumb);
+                }
+                Some(o)
+            })
+            .collect(),
+    )
 }
 
 /// Where the file `name` is on the printer, for `opGcodeFile`: as the printer lists it; for one
@@ -350,7 +355,9 @@ impl Printer {
     pub fn set_within(&mut self, params: Value, wait: Duration) -> Result<Value> {
         let expected = expected(&params, &self.status.state);
         let wait = if expected.is_empty() { Duration::from_millis(1500) } else { wait };
-        let mut answers = self.call("set", params, wait, |st, _| !expected.is_empty() && expected.iter().all(|(k, v)| st.since.get(k).is_some_and(|got| same(got, v))))?;
+        let mut answers = self.call("set", params, wait, |st, _| {
+            !expected.is_empty() && expected.iter().all(|(k, v)| st.since.get(k).is_some_and(|got| same(got, v)))
+        })?;
         // the list of files, sent to every client after an upload, answers no set
         answers.retain(|a| files_of(a).is_none());
         Ok(ack(&expected, &self.status.since, answers))
@@ -362,7 +369,8 @@ impl Printer {
 
     /// The G-code files on the printer (`files_of`).
     pub fn files(&mut self) -> Result<Vec<Value>> {
-        let answers = self.call("get", json!({"reqGcodeFile": 1}), Duration::from_secs(8), |_, a| a.iter().any(|v| files_of(v).is_some()))?;
+        let answers =
+            self.call("get", json!({"reqGcodeFile": 1}), Duration::from_secs(8), |_, a| a.iter().any(|v| files_of(v).is_some()))?;
         answers.iter().find_map(files_of).context("the printer did not list its files")
     }
 
@@ -394,7 +402,13 @@ impl Printer {
 
     /// Puts a file on the printer through its web server; the name it has there.
     pub fn upload(&mut self, path: &Path) -> Result<String> {
-        let name: String = path.file_name().unwrap_or_default().to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+        let name: String = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' })
+            .collect();
         let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let bound = noise().iter().map(|b| format!("{b:02x}")).collect::<String>();
         let writes = upload_writes(&name, &data, &bound);
@@ -476,7 +490,9 @@ const UPLOAD_LAST: usize = 1024;
 /// "Content-Disposition"; the last write holding the file's last 1 KiB with the closing
 /// boundary. Files shorter than 37 bytes keep the closing boundary.
 fn upload_writes(name: &str, data: &[u8], bound: &str) -> [Vec<u8>; 3] {
-    let head = format!("--{bound}\r\nContent-Type: application/octet-stream\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n");
+    let head = format!(
+        "--{bound}\r\nContent-Type: application/octet-stream\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n"
+    );
     let tail = format!("\r\n--{bound}--\r\n");
     let mut request = format!("POST /upload/{name} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: multipart/form-data; boundary={bound}\r\nContent-Length: {}\r\nConnection: close\r\n", head.len() + data.len() + tail.len());
     request += &format!("X-Fill: {}\r\n\r\n", "-".repeat(1400usize.saturating_sub(request.len() + 12)));
@@ -691,9 +707,15 @@ mod tests {
         st.take(r#"{ "autohome": "X:0 Y:0 Z:0", "state": 4, "layer": 0 }"#);
         assert_eq!(ack(&want, &st.since, vec![])["acknowledged"], true);
         // a Hi says what it is about to do on the way: 6, then 5; 8, then 1; 7, then 4
-        let mut hi = status(&[HI_COUNT, HI_STATUS, r#"{ "state": 9 }"#, r#"{ "deviceState": 1, "materialStatus": 1 }"#, r#"{ "state": 1 }"#]);
+        let mut hi =
+            status(&[HI_COUNT, HI_STATUS, r#"{ "state": 9 }"#, r#"{ "deviceState": 1, "materialStatus": 1 }"#, r#"{ "state": 1 }"#]);
         for (set, on_the_way, done, state) in [
-            (json!({"pause": 1}), r#"{ "state": 6 }"#, r#"{ "nozzleTemp": "119.400000", "bedTemp0": "59.190000", "state": 5, "targetNozzleTemp": 140 }"#, 5),
+            (
+                json!({"pause": 1}),
+                r#"{ "state": 6 }"#,
+                r#"{ "nozzleTemp": "119.400000", "bedTemp0": "59.190000", "state": 5, "targetNozzleTemp": 140 }"#,
+                5,
+            ),
             (json!({"pause": 0}), r#"{ "state": 8 }"#, r#"{ "nozzleTemp": "121.440000", "state": 1 }"#, 1),
             (json!({"stop": 1}), r#"{ "state": 7 }"#, r#"{ "state": 4 }"#, 4),
         ] {
@@ -719,21 +741,30 @@ mod tests {
         // the K1 family: one text
         let k1c = files_of(&serde_json::from_str(K1C_FILES).unwrap()).unwrap();
         assert_eq!(k1c.len(), 4);
-        assert_eq!(k1c[1], json!({"name": "600S-TEST_Hyper PLA_7m.gcode", "path": "/usr/data/printer_data/gcodes/600S-TEST_Hyper PLA_7m.gcode",
+        assert_eq!(
+            k1c[1],
+            json!({"name": "600S-TEST_Hyper PLA_7m.gcode", "path": "/usr/data/printer_data/gcodes/600S-TEST_Hyper PLA_7m.gcode",
             "size": 2573564, "modified": 1583064014, "layer_height": 0.1, "filament_mm": 2859.0,
-            "thumbnail": "/tmp/creality/local_gcode/humbnail/600S-TEST_Hyper PLA_7m.png"}));
+            "thumbnail": "/tmp/creality/local_gcode/humbnail/600S-TEST_Hyper PLA_7m.png"})
+        );
         assert_eq!(k1c[3]["name"], "3DBenchy.gcode");
         // Creality OS: a list
         let hi = files_of(&serde_json::from_str(HI_FILES).unwrap()).unwrap();
         assert_eq!(hi.len(), 2);
-        assert_eq!(hi[1], json!({"name": "block_PLA_17m.gcode", "path": "/mnt/UDISK/printer_data/gcodes/block_PLA_17m.gcode",
+        assert_eq!(
+            hi[1],
+            json!({"name": "block_PLA_17m.gcode", "path": "/mnt/UDISK/printer_data/gcodes/block_PLA_17m.gcode",
             "size": 610666, "modified": 1750325216, "filament_mm": 1663.23, "seconds": 1078.0,
-            "thumbnail": "/mnt/UDISK/creality/local_gcode/humbnail/block_PLA_17m.png"}));
+            "thumbnail": "/mnt/UDISK/creality/local_gcode/humbnail/block_PLA_17m.png"})
+        );
         // a K3: its own folder; the filament of each of its four tools
         let k3 = files_of(&serde_json::from_str(K3_FILES).unwrap()).unwrap();
-        assert_eq!(k3[0], json!({"name": "Benchy_PLA.gcode", "path": "/mnt/SDCARD/cxsw/printer_data/gcodes/Benchy_PLA.gcode",
+        assert_eq!(
+            k3[0],
+            json!({"name": "Benchy_PLA.gcode", "path": "/mnt/SDCARD/cxsw/printer_data/gcodes/Benchy_PLA.gcode",
             "size": 2882752, "modified": 1796233793, "filament_mm": 3749.92, "seconds": 1884.0,
-            "thumbnail": "/mnt/SDCARD/cxsw/creality/local_gcode/humbnail/Benchy_PLA.png"}));
+            "thumbnail": "/mnt/SDCARD/cxsw/creality/local_gcode/humbnail/Benchy_PLA.png"})
+        );
         // a name with ':' in it; no files; not a list of files
         let odd = files_of(&json!({"retGcodeFileInfo": {"totalNum": 1, "fileInfo": "/usr/data/printer_data/gcodes:a:b.gcode:8324:0.200000:1795904559:3783:/tmp/x/a:b.png;"}})).unwrap();
         assert_eq!((&odd[0]["name"], &odd[0]["size"], &odd[0]["thumbnail"]), (&json!("a:b.gcode"), &json!(8324), &json!("/tmp/x/a:b.png")));

@@ -167,13 +167,21 @@ impl Defs {
     /// Definitions of the lock the library now has a newer revision of: (kind/id, the lock's, the library's). A
     /// board's corrections taken since ("boards/ID@N") count as the lock's.
     pub fn newer_in_library(&self) -> Vec<(String, u64, u64)> {
-        self.locked.iter().filter(|(k, _)| !k.contains('@')).filter_map(|(k, d)| {
-            let (kind, id) = k.split_once('/')?;
-            let later = self.locked.iter().filter(|(l, _)| l.split_once('@').is_some_and(|(base, _)| base == k)).filter_map(|(_, d)| d["rev"].as_u64());
-            let mine = later.chain(d["rev"].as_u64()).max().unwrap_or(0);
-            let lib = library::get(kind, id)?["rev"].as_u64().unwrap_or(0);
-            (lib > mine).then(|| (k.clone(), mine, lib))
-        }).collect()
+        self.locked
+            .iter()
+            .filter(|(k, _)| !k.contains('@'))
+            .filter_map(|(k, d)| {
+                let (kind, id) = k.split_once('/')?;
+                let later = self
+                    .locked
+                    .iter()
+                    .filter(|(l, _)| l.split_once('@').is_some_and(|(base, _)| base == k))
+                    .filter_map(|(_, d)| d["rev"].as_u64());
+                let mine = later.chain(d["rev"].as_u64()).max().unwrap_or(0);
+                let lib = library::get(kind, id)?["rev"].as_u64().unwrap_or(0);
+                (lib > mine).then(|| (k.clone(), mine, lib))
+            })
+            .collect()
     }
 }
 
@@ -365,8 +373,12 @@ impl Machine {
     }
 }
 
-const TOP_KEYS: &[&str] = &["format", "title", "from", "boards", "nets", "parts", "mechanics", "calibration", "notes", "note", "draft", "ack"];
-const PART_KEYS: &[&str] = &["is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled", "via", "driver"];
+const TOP_KEYS: &[&str] =
+    &["format", "title", "from", "boards", "nets", "parts", "mechanics", "calibration", "notes", "note", "draft", "ack"];
+const PART_KEYS: &[&str] = &[
+    "is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled", "via",
+    "driver",
+];
 
 /// A part's plain name, for a report or a window: the file's own `"label"` where it gives one, else made from what
 /// the part is and does ("X motor", "Hot end heater", "Bed thermistor", "X end switch"), else its id in words.
@@ -440,7 +452,10 @@ fn analogue_inputs(chip: &Value) -> String {
             _ => runs.push((port, n, n)),
         }
     }
-    runs.iter().map(|(port, lo, hi)| if lo == hi { format!("{port}{lo}") } else { format!("{port}{lo}-{port}{hi}") }).collect::<Vec<_>>().join(", ")
+    runs.iter()
+        .map(|(port, lo, hi)| if lo == hi { format!("{port}{lo}") } else { format!("{port}{lo}-{port}{hi}") })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 struct Reading<'a> {
@@ -505,7 +520,8 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     let mut whole = doc.clone();
     for (id, b) in doc.value["boards"].as_object().into_iter().flatten() {
         let mut flags = vec![(format!("boards.{id}.enabled"), None)];
-        flags.extend(b["chips"].as_object().into_iter().flatten().map(|(c, _)| (format!("boards.{id}.chips.{c}.enabled"), Some(c.clone()))));
+        flags
+            .extend(b["chips"].as_object().into_iter().flatten().map(|(c, _)| (format!("boards.{id}.chips.{c}.enabled"), Some(c.clone()))));
         for (path, chip) in flags {
             let parent = path.rsplit_once('.').map(|(p, _)| p.to_string()).unwrap_or_default();
             match jsonc::at(&doc.value, &path) {
@@ -513,12 +529,25 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 Value::Bool(false) => {
                     let is = b["is"].as_str().unwrap_or("");
                     if chip.is_none() && defs.board(b).is_some_and(|d| !d["host"].is_null()) {
-                        said.push(Issue { level: Level::Error, line: doc.line(&path), path, what: format!("board \"{id}\" ({is}) is the printer's own computer: it cannot be disabled (nothing would run)") });
+                        said.push(Issue {
+                            level: Level::Error,
+                            line: doc.line(&path),
+                            path,
+                            what: format!("board \"{id}\" ({is}) is the printer's own computer: it cannot be disabled (nothing would run)"),
+                        });
                     } else {
                         off.push(Off { board: id.clone(), chip, path, chips: Vec::new(), parts: Vec::new() });
                     }
                 }
-                other => said.push(Issue { level: Level::Error, line: doc.line(&path), path, what: format!("true (fitted; also when nothing is said) or false (kept in the file, not built into the machine), not {}", jsonc::compact(other)) }),
+                other => said.push(Issue {
+                    level: Level::Error,
+                    line: doc.line(&path),
+                    path,
+                    what: format!(
+                        "true (fitted; also when nothing is said) or false (kept in the file, not built into the machine), not {}",
+                        jsonc::compact(other)
+                    ),
+                }),
             }
             // (read as if fitted: the flag is this function's to act on)
             if let Some(o) = jsonc::at(&doc.value, &parent).as_object() {
@@ -539,10 +568,18 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     issues.extend(said.iter().cloned());
     let Some(mut m) = machine.filter(|_| said.is_empty()) else { return (None, issues) };
     // the chips that are not built, and the parts with a line on one of them
-    let gone: Vec<usize> = m.chips.iter().enumerate().filter(|(_, c)| off.iter().any(|o| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.def))).map(|(i, _)| i).collect();
+    let gone: Vec<usize> = m
+        .chips
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| off.iter().any(|o| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.def)))
+        .map(|(i, _)| i)
+        .collect();
     for o in &mut off {
-        o.chips = m.chips.iter().filter(|c| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.def)).map(|c| c.id.clone()).collect();
-        let mine: Vec<usize> = m.chips.iter().enumerate().filter(|(_, c)| o.board == c.board && o.chips.contains(&c.id)).map(|(i, _)| i).collect();
+        o.chips =
+            m.chips.iter().filter(|c| o.board == c.board && o.chip.as_ref().is_none_or(|x| *x == c.def)).map(|c| c.id.clone()).collect();
+        let mine: Vec<usize> =
+            m.chips.iter().enumerate().filter(|(_, c)| o.board == c.board && o.chips.contains(&c.id)).map(|(i, _)| i).collect();
         o.parts = m.parts.iter().filter(|p| p.signals.values().any(|pin| mine.contains(&pin.chip))).map(|p| p.id.clone()).collect();
     }
     let (kept, dropped): (Vec<Part>, Vec<Part>) = m.parts.drain(..).partition(|p| !p.signals.values().any(|pin| gone.contains(&pin.chip)));
@@ -594,7 +631,11 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     }
     // the config check's findings that are known and meant (`lint`): a list of their keys
     if !v["ack"].is_null() && !v["ack"].as_array().is_some_and(|a| a.iter().all(Value::is_string)) {
-        r.say(Level::Warning, "ack", "\"ack\" is a list of the config check's keys (texts), as `scribbler hw ID ack KEY` writes them: not used as it is".into());
+        r.say(
+            Level::Warning,
+            "ack",
+            "\"ack\" is a list of the config check's keys (texts), as `scribbler hw ID ack KEY` writes them: not used as it is".into(),
+        );
     }
 
     // ---- the boards and their chips, in the file's order
@@ -609,13 +650,22 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             continue;
         };
         if !b["rev"].is_null() && b["rev"].as_u64().is_none() {
-            r.error(&format!("{path}.rev"), format!("a board's revision is a whole number (the board correction taken: `hw ID` says it), not {}", jsonc::compact(&b["rev"])));
+            r.error(
+                &format!("{path}.rev"),
+                format!(
+                    "a board's revision is a whole number (the board correction taken: `hw ID` says it), not {}",
+                    jsonc::compact(&b["rev"])
+                ),
+            );
             continue;
         }
         let key = defs.board_id(b).unwrap_or_else(|| is.to_string());
         let Some(def) = defs.get("boards", &key) else {
             if key != is {
-                r.error(&format!("{path}.rev"), format!("this printer's lock has no revision {} of the board \"{is}\" (it keeps the revisions it took)", b["rev"]));
+                r.error(
+                    &format!("{path}.rev"),
+                    format!("this printer's lock has no revision {} of the board \"{is}\" (it keeps the revisions it took)", b["rev"]),
+                );
                 continue;
             }
             let all: Vec<String> = library::list("boards").into_iter().map(|(id, _)| id).collect();
@@ -625,7 +675,11 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         r.used("boards", &key);
         for (key, _) in b.as_object().into_iter().flatten() {
             if !["is", "rev", "chips", "set", "note", "enabled"].contains(&key.as_str()) {
-                r.say(Level::Warning, &format!("{path}.{key}"), format!("\"{key}\" is not a key of a board this version knows: kept, not used"));
+                r.say(
+                    Level::Warning,
+                    &format!("{path}.{key}"),
+                    format!("\"{key}\" is not a key of a board this version knows: kept, not used"),
+                );
             }
         }
         for c in def["chips"].as_array().into_iter().flatten() {
@@ -635,21 +689,38 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 continue;
             }
             r.used("chips", family);
-            r.chips.push(Chip { board: id.clone(), id: cid.to_string(), def: cid.to_string(), core: c["core"] == true, family: family.to_string(),
-                                firmware: c["firmware"]["stock"].as_str().map(str::to_string),
-                                firmware_file: c["firmware"]["file"].as_str().map(str::to_string), wiring: c["wiring"].as_str().map(str::to_string),
-                                stand_in: c["stand_in"]["of"].as_str().map(|of| (of.to_string(), c["stand_in"]["cfg_name"].as_str().unwrap_or(cid).to_string())), serial: None,
-                                run: crate::simchips::EMULATED.to_string(), unproven: false, dict: None });
+            r.chips.push(Chip {
+                board: id.clone(),
+                id: cid.to_string(),
+                def: cid.to_string(),
+                core: c["core"] == true,
+                family: family.to_string(),
+                firmware: c["firmware"]["stock"].as_str().map(str::to_string),
+                firmware_file: c["firmware"]["file"].as_str().map(str::to_string),
+                wiring: c["wiring"].as_str().map(str::to_string),
+                stand_in: c["stand_in"]["of"]
+                    .as_str()
+                    .map(|of| (of.to_string(), c["stand_in"]["cfg_name"].as_str().unwrap_or(cid).to_string())),
+                serial: None,
+                run: crate::simchips::EMULATED.to_string(),
+                unproven: false,
+                dict: None,
+            });
         }
         for (cid, c) in b["chips"].as_object().into_iter().flatten() {
             let cpath = format!("{path}.chips.{cid}");
             if r.chip_index(id, cid).is_none() {
-                let names: Vec<String> = def["chips"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
+                let names: Vec<String> =
+                    def["chips"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
                 r.error(&cpath, format!("board \"{id}\" ({is}) has no chip {cid}{}", meant(cid, names.iter())));
             }
             for (key, _) in c.as_object().into_iter().flatten() {
                 if !["run", "unproven", "dict", "firmware", "note", "enabled", "name"].contains(&key.as_str()) {
-                    r.say(Level::Warning, &format!("{cpath}.{key}"), format!("\"{key}\" is not a key of a chip this version knows: kept, not used"));
+                    r.say(
+                        Level::Warning,
+                        &format!("{cpath}.{key}"),
+                        format!("\"{key}\" is not a key of a chip this version knows: kept, not used"),
+                    );
                 }
             }
             // its name in this machine, where the board is used more than once (the configuration's name for it)
@@ -662,7 +733,13 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                         r.chips[i].id = name.clone();
                     }
                 }
-                other => r.error(&format!("{cpath}.name"), format!("a chip's name is lower-case letters, digits and _ (as the configuration names it: \"e1\"), not {}", jsonc::compact(other))),
+                other => r.error(
+                    &format!("{cpath}.name"),
+                    format!(
+                        "a chip's name is lower-case letters, digits and _ (as the configuration names it: \"e1\"), not {}",
+                        jsonc::compact(other)
+                    ),
+                ),
             }
             // how it runs: the file's to say (absent: emulated, as every printer was)
             match &c["run"] {
@@ -673,7 +750,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                     }
                 }
                 other => {
-                    let hint = other.as_str().map(|o| meant(o, [crate::simchips::EMULATED.to_string(), crate::simchips::SIMULATED.to_string()].iter())).unwrap_or_default();
+                    let hint = other
+                        .as_str()
+                        .map(|o| meant(o, [crate::simchips::EMULATED.to_string(), crate::simchips::SIMULATED.to_string()].iter()))
+                        .unwrap_or_default();
                     r.error(&format!("{cpath}.run"), format!("a controller chip runs \"emulated\" (the device's actual firmware in an emulated processor: the most accurate) or \"simulated\" (our own translation of the firmware into scribbler's engine: fast, only as accurate as our translation), not {other}{hint}"));
                 }
             }
@@ -697,7 +777,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                                                                    crate::simdict::DIR, jsonc::compact(other))),
             }
             if c["firmware"].as_str().is_some_and(|f| f != "stock") {
-                r.error(&format!("{cpath}.firmware"), format!("only \"stock\" firmware (the printer's own fw/ folder) in this version, not {}", c["firmware"]));
+                r.error(
+                    &format!("{cpath}.firmware"),
+                    format!("only \"stock\" firmware (the printer's own fw/ folder) in this version, not {}", c["firmware"]),
+                );
             }
         }
         r.boards.insert(id.clone(), (is.to_string(), def));
@@ -746,7 +829,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         if let [(ba, a), (bb, b)] = &found[..] {
             if a["type"] == "line" && b["type"] == "line" {
                 // a plain line between two chips (the trace Creality's prtouch tests): its two pins
-                let pins: Vec<Option<Pin>> = [(ba, a), (bb, b)].iter().map(|(board, c)| c["signals"]["signal"].as_str().and_then(|t| r.board_pin(board, t))).collect();
+                let pins: Vec<Option<Pin>> = [(ba, a), (bb, b)]
+                    .iter()
+                    .map(|(board, c)| c["signals"]["signal"].as_str().and_then(|t| r.board_pin(board, t)))
+                    .collect();
                 match (&pins[0], &pins[1]) {
                     (Some(pa), Some(pb)) => r.wires.push(Wire { a: pa.clone(), b: pb.clone(), ends: [ends[0].to_string(), ends[1].to_string()] }),
                     _ => r.error(&path, "a board's definition gives one of these \"line\" connectors no pin of a chip of its own (\"signals\": {\"signal\": \"mcu.PC10\"})".into()),
@@ -754,13 +840,25 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 continue;
             }
             if a["type"] != b["type"] {
-                r.error(&path, format!("{} is a {} connector and {} a {}: they cannot be joined", ends[0], a["type"].as_str().unwrap_or("?"), ends[1], b["type"].as_str().unwrap_or("?")));
+                r.error(
+                    &path,
+                    format!(
+                        "{} is a {} connector and {} a {}: they cannot be joined",
+                        ends[0],
+                        a["type"].as_str().unwrap_or("?"),
+                        ends[1],
+                        b["type"].as_str().unwrap_or("?")
+                    ),
+                );
                 continue;
             }
             // the controller's end names the device; the other end's board is the chips' whose line it is
             let (host, far) = if a["role"] == "controller" { (a, bb) } else { (b, ba) };
             if host["role"] != "controller" || a["role"] == b["role"] {
-                r.error(&path, "a line needs one end that is the host's (role \"controller\") and one that is a chip's (role \"device\")".into());
+                r.error(
+                    &path,
+                    "a line needs one end that is the host's (role \"controller\") and one that is a chip's (role \"device\")".into(),
+                );
                 continue;
             }
             let device = host["device"].as_str().map(str::to_string);
@@ -771,7 +869,13 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     }
     for c in r.chips.clone() {
         if c.serial.is_none() {
-            r.error(&format!("boards.{}", c.board), format!("chip {} of board \"{}\" has no line to a host board: add a net such as {{\"join\": [\"host.UART1\", \"{}.HOST\"]}}", c.id, c.board, c.board));
+            r.error(
+                &format!("boards.{}", c.board),
+                format!(
+                    "chip {} of board \"{}\" has no line to a host board: add a net such as {{\"join\": [\"host.UART1\", \"{}.HOST\"]}}",
+                    c.id, c.board, c.board
+                ),
+            );
         }
     }
 
@@ -801,7 +905,11 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         for (key, _) in p.as_object().into_iter().flatten() {
             if !PART_KEYS.contains(&key.as_str()) {
                 let hint = meant(key, PART_KEYS.iter().map(|s| s.to_string()).collect::<Vec<_>>().iter());
-                r.say(Level::Warning, &format!("{path}.{key}"), format!("\"{key}\" is not a key of a part this version knows: kept, not used{hint}"));
+                r.say(
+                    Level::Warning,
+                    &format!("{path}.{key}"),
+                    format!("\"{key}\" is not a key of a part this version knows: kept, not used{hint}"),
+                );
             }
         }
         let Some(is) = p["is"].as_str() else {
@@ -841,7 +949,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             if let Some(allowed) = decl["values"].as_array() {
                 if !allowed.contains(value) {
-                    r.error(&spath, format!("{value} is not one of {}", allowed.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")));
+                    r.error(
+                        &spath,
+                        format!("{value} is not one of {}", allowed.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")),
+                    );
                     continue;
                 }
             } else if decl["default"].is_number() {
@@ -880,8 +991,15 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 if is_chip {
                     // a raw pin: for a part with one signal
                     if wants.len() != 1 {
-                        r.error(&on_path, format!("a {is} has {} signals ({}): on raw pins write \"on\": {{{}}}", wants.len(), wants.join(", "),
-                                                 wants.iter().map(|w| format!("\"{w}\": \"{board}.{}.P..\"", words[1])).collect::<Vec<_>>().join(", ")));
+                        r.error(
+                            &on_path,
+                            format!(
+                                "a {is} has {} signals ({}): on raw pins write \"on\": {{{}}}",
+                                wants.len(),
+                                wants.join(", "),
+                                wants.iter().map(|w| format!("\"{w}\": \"{board}.{}.P..\"", words[1])).collect::<Vec<_>>().join(", ")
+                            ),
+                        );
                         continue;
                     }
                     match r.raw_pin(&on_path, text) {
@@ -890,7 +1008,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                         }
                         None => {
                             if !r.issues.last().is_some_and(|i| i.path == on_path) {
-                                r.error(&on_path, format!("\"{text}\": a raw pin is written board.chip.PIN, such as {board}.{}.PA8", words[1]));
+                                r.error(
+                                    &on_path,
+                                    format!("\"{text}\": a raw pin is written board.chip.PIN, such as {board}.{}.PA8", words[1]),
+                                );
                             }
                             continue;
                         }
@@ -907,21 +1028,37 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                         // one signal of a connector: "main.TH0.signal"
                         let Some(pin) = c["signals"][*one].as_str().and_then(|t| r.board_pin(board, t)) else {
                             let names: Vec<String> = c["signals"].as_object().map(|c| c.keys().cloned().collect()).unwrap_or_default();
-                            r.error(&on_path, format!("connector {name} of board \"{board}\" has no signal {one}{}", meant(one, names.iter())));
+                            r.error(
+                                &on_path,
+                                format!("connector {name} of board \"{board}\" has no signal {one}{}", meant(one, names.iter())),
+                            );
                             continue;
                         };
                         if wants.len() != 1 {
-                            r.error(&on_path, format!("a {is} has {} signals ({}): one signal of a connector is not enough", wants.len(), wants.join(", ")));
+                            r.error(
+                                &on_path,
+                                format!(
+                                    "a {is} has {} signals ({}): one signal of a connector is not enough",
+                                    wants.len(),
+                                    wants.join(", ")
+                                ),
+                            );
                             continue;
                         }
                         signals.insert(wants[0].clone(), pin);
                         connector = c.clone();
                     } else {
                         if nl["plugs"].as_str() != Some(ctype) {
-                            r.error(&on_path, format!("{board}.{name} is a connector of type \"{ctype}\"; a {is} plugs into {}", match nl["plugs"].as_str() {
-                                Some(t) => format!("one of type \"{t}\""),
-                                None => "no connector (it is soldered onto a board)".to_string(),
-                            }));
+                            r.error(
+                                &on_path,
+                                format!(
+                                    "{board}.{name} is a connector of type \"{ctype}\"; a {is} plugs into {}",
+                                    match nl["plugs"].as_str() {
+                                        Some(t) => format!("one of type \"{t}\""),
+                                        None => "no connector (it is soldered onto a board)".to_string(),
+                                    }
+                                ),
+                            );
                             continue;
                         }
                         connector = c.clone();
@@ -944,7 +1081,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                                         signals.insert(signal.clone(), pin);
                                     }
                                     None => {
-                                        r.error(&on_path, format!("board definition {bis}: {did}'s {signal} pin {text} is not a pin of one of its chips"));
+                                        r.error(
+                                            &on_path,
+                                            format!("board definition {bis}: {did}'s {signal} pin {text} is not a pin of one of its chips"),
+                                        );
                                         ok = false;
                                     }
                                 }
@@ -954,22 +1094,38 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                             for (pname, decl) in dty["netlist"]["params"].as_object().into_iter().flatten() {
                                 dparams.insert(pname.clone(), d["set"].get(pname).unwrap_or(&decl["default"]).clone());
                                 if decl["set_by"] == "firmware" {
-                                    by_firmware.push((pname.clone(), decl["klipper"]["key"].as_str().unwrap_or(pname).to_string(), decl["klipper"]["section"] == "driver"));
+                                    by_firmware.push((
+                                        pname.clone(),
+                                        decl["klipper"]["key"].as_str().unwrap_or(pname).to_string(),
+                                        decl["klipper"]["section"] == "driver",
+                                    ));
                                 }
                             }
                             // (a figure of the old part description that the simulator reads: the driver's IOIN version)
                             if let Some(version) = dty["params"]["version"].as_i64() {
                                 dparams.insert("version".into(), json!(version));
                             }
-                            driver = Some(Driver { id: did.to_string(), is: dis.to_string(), interface: dty["netlist"]["interface"].as_str().unwrap_or("none").to_string(),
-                                                   params: dparams, by_firmware, cfg: d["cfg"].as_str().map(str::to_string) });
+                            driver = Some(Driver {
+                                id: did.to_string(),
+                                is: dis.to_string(),
+                                interface: dty["netlist"]["interface"].as_str().unwrap_or("none").to_string(),
+                                params: dparams,
+                                by_firmware,
+                                cfg: d["cfg"].as_str().map(str::to_string),
+                            });
                             // The part's own word on a line of its on-board driver ("driver": {"diag": "main.mcu.PB12",
                             // "uart_tx": null}): where THIS printer's firmware is configured to use the driver's lines
                             // otherwise than the board file has them - a raw pin of any chip of the machine (board.chip.PIN),
                             // or null for a line it does not use. The board file stays the board; the difference is the
                             // printer's (its firmware's configuration), written where it can be seen and changed.
-                            let lines: Vec<String> = dty["netlist"]["signals"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string))
-                                .chain(d["pins"].as_object().into_iter().flatten().map(|(k, _)| k.clone())).chain(["diag".to_string(), "uart_tx".to_string()]).collect();
+                            let lines: Vec<String> = dty["netlist"]["signals"]
+                                .as_array()
+                                .into_iter()
+                                .flatten()
+                                .filter_map(|s| s.as_str().map(str::to_string))
+                                .chain(d["pins"].as_object().into_iter().flatten().map(|(k, _)| k.clone()))
+                                .chain(["diag".to_string(), "uart_tx".to_string()])
+                                .collect();
                             for (signal, target) in p["driver"].as_object().into_iter().flatten() {
                                 let spath = format!("parts.{id}.driver.{signal}");
                                 if !lines.contains(signal) {
@@ -1019,7 +1175,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 for (signal, target) in map {
                     let spath = format!("{on_path}.{signal}");
                     if !wants.contains(signal) {
-                        r.error(&spath, format!("a {is} has no signal \"{signal}\"{} (it has: {})", meant(signal, wants.iter()), wants.join(", ")));
+                        r.error(
+                            &spath,
+                            format!("a {is} has no signal \"{signal}\"{} (it has: {})", meant(signal, wants.iter()), wants.join(", ")),
+                        );
                         ok = false;
                         continue;
                     }
@@ -1040,7 +1199,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                     let pin = if words.get(1).is_some_and(|w| r.chip_index(board, w).is_some()) {
                         r.raw_pin(&spath, text)
                     } else {
-                        words.get(2).and_then(|one| bdef["connectors"][words[1]]["signals"][*one].as_str()).and_then(|t| r.board_pin(board, t))
+                        words
+                            .get(2)
+                            .and_then(|one| bdef["connectors"][words[1]]["signals"][*one].as_str())
+                            .and_then(|t| r.board_pin(board, t))
                     };
                     match pin {
                         Some(pin) => {
@@ -1094,7 +1256,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             match taken.get(&key) {
                 Some((other, other_shared)) if !(shared && *other_shared) => {
                     let c = &r.chips[pin.chip];
-                    let what = format!("{}.{}.{} is already used by part \"{other}\" (add \"shared\": true to both if that is meant)", c.board, c.id, pin.pin);
+                    let what = format!(
+                        "{}.{}.{} is already used by part \"{other}\" (add \"shared\": true to both if that is meant)",
+                        c.board, c.id, pin.pin
+                    );
                     r.error(&on_path, what);
                     ok = false;
                 }
@@ -1107,8 +1272,17 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         if !ok {
             continue;
         }
-        parts.push(Part { id: id.clone(), is: is.to_string(), rule: rule.to_string(), signals, connector, params, driver, raw: p.clone(),
-                          cfg: p["cfg"].as_str().unwrap_or(id).to_string() });
+        parts.push(Part {
+            id: id.clone(),
+            is: is.to_string(),
+            rule: rule.to_string(),
+            signals,
+            connector,
+            params,
+            driver,
+            raw: p.clone(),
+            cfg: p["cfg"].as_str().unwrap_or(id).to_string(),
+        });
     }
 
     // ---- what refers to parts and joints
@@ -1168,7 +1342,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         }
         // what a tool changer names: its lock's motor and switch, each holder's two switches, each holder's tool
         let changer = &mech["changer"];
-        let mut names: Vec<(String, &Value)> = vec![("mechanics.changer.lock.motor".to_string(), &changer["lock"]["motor"]), ("mechanics.changer.lock.stop".to_string(), &changer["lock"]["stop"])];
+        let mut names: Vec<(String, &Value)> = vec![
+            ("mechanics.changer.lock.motor".to_string(), &changer["lock"]["motor"]),
+            ("mechanics.changer.lock.stop".to_string(), &changer["lock"]["stop"]),
+        ];
         // (the K3's nozzle changer: the head's switch, the clamp's switch and motor, the calibration buttons)
         names.push(("mechanics.changer.head".to_string(), &changer["head"]));
         names.push(("mechanics.changer.clamp.stop".to_string(), &changer["clamp"]["stop"]));
@@ -1180,7 +1357,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             names.push((format!("mechanics.changer.docks[{n}].docked"), &k["docked"]));
             names.push((format!("mechanics.changer.docks[{n}].grabbed"), &k["grabbed"]));
             if !mech["tools"].as_array().is_some_and(|tools| tools.iter().any(|t| t["id"] == k["tool"])) {
-                r.error(&format!("mechanics.changer.docks[{n}].tool"), format!("the machine has no tool {} (\"tools\": [{{\"id\": ...}}])", k["tool"]));
+                r.error(
+                    &format!("mechanics.changer.docks[{n}].tool"),
+                    format!("the machine has no tool {} (\"tools\": [{{\"id\": ...}}])", k["tool"]),
+                );
             }
         }
         for (path, name) in names {
@@ -1258,7 +1438,11 @@ pub fn read_text(text: &str, defs: &Defs) -> anyhow::Result<(Machine, Vec<Issue>
 
 /// The definitions a printer's machine is read with: its lock file's, or the library's.
 pub fn defs_of(dir: &Path) -> Defs {
-    std::fs::read_to_string(dir.join(LOCK)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).map(|l| Defs::from_lock(&l)).unwrap_or_default()
+    std::fs::read_to_string(dir.join(LOCK))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .map(|l| Defs::from_lock(&l))
+        .unwrap_or_default()
 }
 
 /// Writes the lock file where it is missing or lacks a definition the machine uses now (a part
@@ -1301,7 +1485,10 @@ pub(crate) fn lowered_text_with(dir: &Path, config: &Path, text: &str, defs: Def
     let file = config.join("printer.cfg");
     let cfg = file.is_file().then(|| crate::cfg::read(&file)).filter(|c| !c.is_empty());
     let out = bridge::lower(&machine, &defs, Some(&dir.join("fw")), cfg.as_ref()).map_err(|refused| {
-        anyhow::anyhow!("today's runtime cannot run this machine; nothing was changed:\n{}", refused.iter().map(|r| format!("{}  {r}", super::FILE)).collect::<Vec<_>>().join("\n"))
+        anyhow::anyhow!(
+            "today's runtime cannot run this machine; nothing was changed:\n{}",
+            refused.iter().map(|r| format!("{}  {r}", super::FILE)).collect::<Vec<_>>().join("\n")
+        )
     })?;
     Ok(Compiled { machine, issues, out })
 }
@@ -1317,7 +1504,8 @@ pub fn compile(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
     let doc = jsonc::parse(&text).unwrap_or_default();
     let mut cannot = Vec::new();
     for c in machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED) {
-        let entry = out.description["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
+        let entry =
+            out.description["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
         if let Err(why) = crate::simchips::can_simulate(&entry) {
             let path = format!("{}.run", c.path());
             cannot.push(Issue { level: Level::Error, line: doc.line(&path), path, what: format!("{why}; use \"emulated\"") }.say());
@@ -1369,7 +1557,11 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
         eprintln!("note: the setting hardware=stock is not needed any more and is ignored: this printer runs from its {}, whatever its printer.cfg says", super::FILE);
     }
     if !c.out.report.is_empty() {
-        eprintln!("note: {} of this printer's parts are not carried by today's runtime (`scribbler hw {}` lists them)", c.out.report.len(), m.id);
+        eprintln!(
+            "note: {} of this printer's parts are not carried by today's runtime (`scribbler hw {}` lists them)",
+            c.out.report.len(),
+            m.id
+        );
     }
     // the config check: one line where printer.cfg and the machine disagree; it stops the start only when asked (strict)
     lint::at_start(m)?;
@@ -1434,11 +1626,15 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     let v = jsonc::parse(&text).map(|d| d.value).unwrap_or_default();
     let defs = defs_of(&m.dir);
     let from = match v["from"].as_str() {
-        Some(f) => format!("template {f} ({}), {}", rev_of(&defs, "printers", f), match changes_from_template(&v, &defs) {
-            Some(ch) if ch.is_empty() => "unchanged".to_string(),
-            Some(ch) => format!("{} change(s): {}", ch.len(), ch.join(", ")),
-            None => "the template is not in the lock or the library any more".to_string(),
-        }),
+        Some(f) => format!(
+            "template {f} ({}), {}",
+            rev_of(&defs, "printers", f),
+            match changes_from_template(&v, &defs) {
+                Some(ch) if ch.is_empty() => "unchanged".to_string(),
+                Some(ch) => format!("{} change(s): {}", ch.len(), ch.join(", ")),
+                None => "the template is not in the lock or the library any more".to_string(),
+            }
+        ),
         None => "no template".to_string(),
     };
     let mut out = vec![format!("{} - runs from its {} (format {FORMAT}); {from}", c.machine.title, super::FILE)];
@@ -1450,26 +1646,60 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         let chips: Vec<&Chip> = c.machine.chips.iter().filter(|c| &c.board == id).collect();
         let off: Vec<&Off> = c.machine.off.iter().filter(|o| &o.board == id).collect();
         let rev = defs.board(b).and_then(|d| d["rev"].as_u64()).map(|r| format!("rev {r}")).unwrap_or_else(|| "no rev".into());
-        out.push(format!("  board {id} = {is} ({rev}){}",
-                         if off.iter().any(|o| o.chip.is_none()) { "   DISABLED (kept in the file, not built into the machine, with its chips and every part on it: \"enabled\": false)" }
-                         else if chips.is_empty() && off.is_empty() { "   the printer's own computer: always emulated" } else { "" }));
+        out.push(format!(
+            "  board {id} = {is} ({rev}){}",
+            if off.iter().any(|o| o.chip.is_none()) {
+                "   DISABLED (kept in the file, not built into the machine, with its chips and every part on it: \"enabled\": false)"
+            } else if chips.is_empty() && off.is_empty() {
+                "   the printer's own computer: always emulated"
+            } else {
+                ""
+            }
+        ));
         for o in off.iter().filter(|o| o.chip.is_some()) {
-            out.push(format!("    chip {} DISABLED (kept in the file, not built into the machine, with every part on it: \"enabled\": false)", o.chip.as_deref().unwrap_or("")));
+            out.push(format!(
+                "    chip {} DISABLED (kept in the file, not built into the machine, with every part on it: \"enabled\": false)",
+                o.chip.as_deref().unwrap_or("")
+            ));
         }
         for chip in chips {
-            let firmware = c.out.description["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str())
-                .and_then(|e| e["firmware"].as_str()).map(|f| format!(" firmware={f}")).unwrap_or_default();
-            out.push(format!("    chip {} = {} on {} run={}{}{}{firmware}", chip.id, chip.family, chip.serial.as_deref().unwrap_or("?"), chip.run,
-                             if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) { " (unproven on this model, asked for)" } else { "" },
-                             chip.dict.as_deref().filter(|_| chip.run == crate::simchips::SIMULATED).map(|d| format!(" ({})", crate::simdict::said(d).trim_start_matches("simulated "))).unwrap_or_default()));
+            let firmware = c.out.description["mcus"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|e| e["name"] == chip.id.as_str())
+                .and_then(|e| e["firmware"].as_str())
+                .map(|f| format!(" firmware={f}"))
+                .unwrap_or_default();
+            out.push(format!(
+                "    chip {} = {} on {} run={}{}{}{firmware}",
+                chip.id,
+                chip.family,
+                chip.serial.as_deref().unwrap_or("?"),
+                chip.run,
+                if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) {
+                    " (unproven on this model, asked for)"
+                } else {
+                    ""
+                },
+                chip.dict
+                    .as_deref()
+                    .filter(|_| chip.run == crate::simchips::SIMULATED)
+                    .map(|d| format!(" ({})", crate::simdict::said(d).trim_start_matches("simulated ")))
+                    .unwrap_or_default()
+            ));
         }
     }
     for (id, p) in &c.machine.disabled {
         let with = c.machine.off.iter().find(|o| o.parts.contains(id) && p["enabled"] != false);
-        out.push(format!("  {id} = {} DISABLED ({})", p["is"].as_str().unwrap_or("?"), match with {
-            Some(o) => format!("it is on {}, which is disabled", o.name()),
-            None => "kept in the file, not built into the machine: \"enabled\": false".to_string(),
-        }));
+        out.push(format!(
+            "  {id} = {} DISABLED ({})",
+            p["is"].as_str().unwrap_or("?"),
+            match with {
+                Some(o) => format!("it is on {}, which is disabled", o.name()),
+                None => "kept in the file, not built into the machine: \"enabled\": false".to_string(),
+            }
+        ));
     }
     for p in &c.machine.parts {
         let on = match &p.raw["on"] {
@@ -1492,11 +1722,24 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         out.push(format!("{line:78} [{}]", pins.join(", ")));
     }
     for w in &c.machine.wires {
-        out.push(format!("  line {} - {}{:>pad$}[{} {}, {} {}]", w.ends[0], w.ends[1], "", c.machine.chips[w.a.chip].id, w.a.pin, c.machine.chips[w.b.chip].id, w.b.pin,
-                         pad = 78usize.saturating_sub(10 + w.ends[0].len() + w.ends[1].len()).max(1)));
+        out.push(format!(
+            "  line {} - {}{:>pad$}[{} {}, {} {}]",
+            w.ends[0],
+            w.ends[1],
+            "",
+            c.machine.chips[w.a.chip].id,
+            w.a.pin,
+            c.machine.chips[w.b.chip].id,
+            w.b.pin,
+            pad = 78usize.saturating_sub(10 + w.ends[0].len() + w.ends[1].len()).max(1)
+        ));
     }
     let locked: Vec<String> = defs.locked.iter().map(|(k, d)| format!("{k} rev {}", d["rev"].as_u64().unwrap_or(0))).collect();
-    out.push(if locked.is_empty() { format!("lock: no {LOCK} (the next start writes it from the library as it is then)") } else { format!("lock ({LOCK}): {}", locked.join(", ")) });
+    out.push(if locked.is_empty() {
+        format!("lock: no {LOCK} (the next start writes it from the library as it is then)")
+    } else {
+        format!("lock ({LOCK}): {}", locked.join(", "))
+    });
     for i in &c.issues {
         out.push(format!("{}: {}", if i.level == Level::Warning { "warning" } else { "note" }, i.say()));
     }
@@ -1535,22 +1778,34 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
     }
     match checked(m, &m.dir.join("cfg-now")) {
         Ok(c) => {
-            s["boards"] = Value::Object(v["boards"].as_object().into_iter().flatten().map(|(id, b)| {
-                let def = defs.board(b);
-                let mut e = json!({"is": b["is"], "rev": def.and_then(|d| d["rev"].as_u64())});
-                // (said only where it is so: a printer's status stays what it was otherwise)
-                if b["enabled"] == false {
-                    e["enabled"] = json!(false);
-                }
-                if let Some(name) = def.and_then(|d| d["name"].as_str()) {
-                    e["name"] = json!(name);
-                }
-                if def.is_some_and(|d| !d["host"].is_null()) {
-                    e["host"] = json!(true);
-                }
-                (id.clone(), e)
-            }).collect());
-            s["chips"] = c.machine.chips.iter().map(|c| json!({"name": c.id, "board": c.board, "family": c.family, "serial": c.serial, "run": c.run})).collect();
+            s["boards"] = Value::Object(
+                v["boards"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .map(|(id, b)| {
+                        let def = defs.board(b);
+                        let mut e = json!({"is": b["is"], "rev": def.and_then(|d| d["rev"].as_u64())});
+                        // (said only where it is so: a printer's status stays what it was otherwise)
+                        if b["enabled"] == false {
+                            e["enabled"] = json!(false);
+                        }
+                        if let Some(name) = def.and_then(|d| d["name"].as_str()) {
+                            e["name"] = json!(name);
+                        }
+                        if def.is_some_and(|d| !d["host"].is_null()) {
+                            e["host"] = json!(true);
+                        }
+                        (id.clone(), e)
+                    })
+                    .collect(),
+            );
+            s["chips"] = c
+                .machine
+                .chips
+                .iter()
+                .map(|c| json!({"name": c.id, "board": c.board, "family": c.family, "serial": c.serial, "run": c.run}))
+                .collect();
             let doc = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).unwrap_or_default();
             // (what the window's Hardware page shows of a part: its plain name and kind, Klipper's name, its values with what they may be)
             let about = |id: &str, is: &str, raw: &Value| {
@@ -1564,24 +1819,37 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
                 }
                 entry
             };
-            s["parts"] = c.machine.parts.iter().map(|p| {
-                let mut e = with(json!({"id": p.id, "is": p.is, "on": p.raw["on"], "enabled": true,
+            s["parts"] = c
+                .machine
+                .parts
+                .iter()
+                .map(|p| {
+                    let mut e = with(
+                        json!({"id": p.id, "is": p.is, "on": p.raw["on"], "enabled": true,
                     "pins": p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>(),
-                    "driver": p.driver.as_ref().map(|d| json!({"id": d.id, "is": d.is, "interface": d.interface}))}), about(&p.id, &p.is, &p.raw));
-                // (said only where there is one: the parameters today's simulated machine does not use, each with why)
-                let unused = bridge::not_used(&c.machine, p);
-                if !unused.is_empty() {
-                    e["not_used"] = Value::Object(unused.into_iter().map(|(k, why)| (k, json!(why))).collect());
-                }
-                e
-            }).collect();
+                    "driver": p.driver.as_ref().map(|d| json!({"id": d.id, "is": d.is, "interface": d.interface}))}),
+                        about(&p.id, &p.is, &p.raw),
+                    );
+                    // (said only where there is one: the parameters today's simulated machine does not use, each with why)
+                    let unused = bridge::not_used(&c.machine, p);
+                    if !unused.is_empty() {
+                        e["not_used"] = Value::Object(unused.into_iter().map(|(k, why)| (k, json!(why))).collect());
+                    }
+                    e
+                })
+                .collect();
             let ghosts = lint::ghosts(&doc, &defs);
             s["disabled"] = c.machine.disabled.iter().map(|(id, p)| with(json!({"id": id, "is": p["is"], "on": p["on"], "enabled": false,
                 "pins": ghosts.iter().find(|g| &g.id == id).map(|g| g.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect::<Vec<_>>())}),
                 about(id, p["is"].as_str().unwrap_or(""), p))).collect();
             s["acknowledged"] = doc.value["ack"].clone();
             // boards and chips kept in the file and not built, each with what went with it
-            s["off"] = c.machine.off.iter().map(|o| json!({"name": o.name(), "board": o.board, "chip": o.chip, "chips": o.chips, "parts": o.parts})).collect();
+            s["off"] = c
+                .machine
+                .off
+                .iter()
+                .map(|o| json!({"name": o.name(), "board": o.board, "chip": o.chip, "chips": o.chips, "parts": o.parts}))
+                .collect();
             s["not_carried"] = json!(c.out.report);
         }
         Err(e) => s["error"] = json!(format!("{e:#}")),

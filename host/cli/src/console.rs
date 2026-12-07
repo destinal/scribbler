@@ -60,14 +60,18 @@ pub fn run(m: &Machine, which: &str) -> Result<()> {
     let have = term::terminals(m);
     // a board with one spare UART whose printer was made with adb on it: the shell is adb's
     let which = if which == "shell" && !have.iter().any(|(id, _)| *id == "shell") && scribbler_core::adb::uart_port(m).is_some() {
-        eprintln!("this printer's spare UART carries adb, not a shell of its own: this is a shell through adb (the same as `scribbler adb ID`)");
+        eprintln!(
+            "this printer's spare UART carries adb, not a shell of its own: this is a shell through adb (the same as `scribbler adb ID`)"
+        );
         "adb"
     } else {
         which
     };
     let Some((which, title)) = have.iter().find(|(id, _)| *id == which) else {
-        bail!("this printer has no \"{which}\" (it has: {}; the shell is for a printer made with shell=on, on a board with a spare UART)",
-              have.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", "));
+        bail!(
+            "this printer has no \"{which}\" (it has: {}; the shell is for a printer made with shell=on, on a board with a spare UART)",
+            have.iter().map(|(id, _)| *id).collect::<Vec<_>>().join(", ")
+        );
     };
     let name = m.name();
     // "adb": not a port of the board's but a shell through the printer's adb service
@@ -175,7 +179,15 @@ pub fn run(m: &Machine, which: &str) -> Result<()> {
     port.0.shutdown();
     drop(raw);
     drop(port);
-    println!("{}", if left { format!("Left the {which} of \"{name}\"; the printer goes on.") } else if through_adb { format!("The shell on \"{name}\" ended{status}.") }
-                   else { format!("The {which} of \"{name}\" closed: the printer was switched off.") });
+    println!(
+        "{}",
+        if left {
+            format!("Left the {which} of \"{name}\"; the printer goes on.")
+        } else if through_adb {
+            format!("The shell on \"{name}\" ended{status}.")
+        } else {
+            format!("The {which} of \"{name}\" closed: the printer was switched off.")
+        }
+    );
     Ok(())
 }

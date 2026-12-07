@@ -74,10 +74,14 @@ pub fn supported(model: &Value) -> bool {
 /// model, and what it skips.
 pub fn offer(model: &Value) -> Value {
     match kind(model) {
-        Some(Kind::SnapmakerU1) => json!({"can": true, "skips": "the first-start pages (language, region, terms, network, account) and the Device Calibration (nozzle cleaning, tool head offsets, bed leveling, vibration compensation)",
-                                          "writes": "gui_config.json and snapmaker/extruder_base_position.json, bed_mesh_default.json, input_shaper.json in /oem/printer_data/config"}),
-        Some(Kind::K1) => json!({"can": true, "skips": "the first-start pages (language, shipping screws, welcome, privacy policy, network, time zone, Creality Cloud) and the self-check (nozzle and bed heating, fans, input shaping)",
-                                 "writes": "/usr/data/creality/userdata/config/system_config.json (a new printer's /usr/data is blank: a file system is made on it first, as the firmware would)"}),
+        Some(Kind::SnapmakerU1) => {
+            json!({"can": true, "skips": "the first-start pages (language, region, terms, network, account) and the Device Calibration (nozzle cleaning, tool head offsets, bed leveling, vibration compensation)",
+                                          "writes": "gui_config.json and snapmaker/extruder_base_position.json, bed_mesh_default.json, input_shaper.json in /oem/printer_data/config"})
+        }
+        Some(Kind::K1) => {
+            json!({"can": true, "skips": "the first-start pages (language, shipping screws, welcome, privacy policy, network, time zone, Creality Cloud) and the self-check (nozzle and bed heating, fans, input shaping)",
+                                 "writes": "/usr/data/creality/userdata/config/system_config.json (a new printer's /usr/data is blank: a file system is made on it first, as the firmware would)"})
+        }
         None => json!({"can": false, "why": "Not worked out for this printer yet."}),
     }
 }
@@ -137,7 +141,10 @@ fn u1_gui_config(old: &[u8]) -> Value {
                "calibration": {"offset_pass": 1, "bedmesh_pass": 1, "shaper_pass": 1, "motor_denoise_pass": 0},
                "factory": {"full_test_pass": 0}})
     });
-    for (section, keys) in [("system", &["guide_pass", "top_cover_guide", "wifi_opened"][..]), ("calibration", &["offset_pass", "bedmesh_pass", "shaper_pass"][..])] {
+    for (section, keys) in [
+        ("system", &["guide_pass", "top_cover_guide", "wifi_opened"][..]),
+        ("calibration", &["offset_pass", "bedmesh_pass", "shaper_pass"][..]),
+    ] {
         if !c[section].is_object() {
             c[section] = json!({});
         }
@@ -153,7 +160,10 @@ fn u1_gui_config(old: &[u8]) -> Value {
 /// a nozzle that sits further +X is found further -X in the hole, as the calibration found
 /// them on u1-stock (to 0.003 mm). A hole elsewhere moves them all.
 fn u1_base_positions(desc: &Value) -> Result<Value> {
-    let heads = desc["docks"]["heads"].as_array().filter(|h| !h.is_empty()).ok_or_else(|| anyhow!("the printer's description has no tool heads"))?;
+    let heads = desc["docks"]["heads"]
+        .as_array()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| anyhow!("the printer's description has no tool heads"))?;
     let hole = [desc["docks"]["hole"]["x"].as_f64().unwrap_or(U1_HOLE[0]), desc["docks"]["hole"]["y"].as_f64().unwrap_or(U1_HOLE[1])];
     let mut out = json!({});
     for (n, h) in heads.iter().enumerate() {
@@ -208,7 +218,12 @@ fn u1_write(image: &Path, scratch: &Path, desc: &Value, fs_ok: &dyn Fn(&disk::Fs
         }
     }
     let _ = std::fs::remove_file(&tmp);
-    let said = |n: &str| bases[n]["base_position"].as_array().map(|a| a.iter().map(|v| format!("{:.3}", v.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join("/")).unwrap_or_default();
+    let said = |n: &str| {
+        bases[n]["base_position"]
+            .as_array()
+            .map(|a| a.iter().map(|v| format!("{:.3}", v.as_f64().unwrap_or(0.0))).collect::<Vec<_>>().join("/"))
+            .unwrap_or_default()
+    };
     Ok(vec![
         "the screen's first start done: guide passed, top cover hints shown, offset, bed leveling and vibration calibrations passed (gui_config.json)".into(),
         format!("tool head offsets: the nozzles found in the calibration hole at {} mm (heads 1 to 4, X/Y/Z), as the offset calibration measures the simulated heads",
@@ -302,7 +317,8 @@ fn k1_write(image: &Path, scratch: &Path, on: bool, fs_ok: &dyn Fn(&disk::Fs) ->
 
 /// Writes the state on a printer that is off; `on` false removes it again. Lines of what was done.
 pub fn apply(m: &Machine, on: bool) -> Result<Vec<String>> {
-    let k = kind(&m.model()).ok_or_else(|| anyhow!("{KEY}: not worked out for the {} yet", m.model()["name"].as_str().unwrap_or("model")))?;
+    let k =
+        kind(&m.model()).ok_or_else(|| anyhow!("{KEY}: not worked out for the {} yet", m.model()["name"].as_str().unwrap_or("model")))?;
     if m.running() {
         bail!("{KEY}: the printer's storage is written, so only while it is off");
     }
@@ -345,7 +361,10 @@ mod tests {
         let c = k1_config(own, &K1_DONE);
         assert_eq!(c["device_info"]["model"], 1007);
         assert_eq!(c["user_info"]["time_zone"], "UTC+08:00");
-        assert_eq!((c["user_info"]["self_test_sw"].clone(), c["user_info"]["agree_privacy"].clone(), c["user_info"]["language"].clone()), (json!(0), json!(1), json!(1)));
+        assert_eq!(
+            (c["user_info"]["self_test_sw"].clone(), c["user_info"]["agree_privacy"].clone(), c["user_info"]["language"].clone()),
+            (json!(0), json!(1), json!(1))
+        );
         assert_eq!(k1_config(own, &K1_NEW)["user_info"]["self_test_sw"], 1);
     }
 
@@ -366,8 +385,12 @@ mod tests {
         let desc = json!({"docks": {"heads": [{"offset": [0.0, 0.0, 0.0]}, {"offset": [0.12, -0.08, 0.04]}, {"offset": [-0.15, 0.10, -0.06]}, {"offset": [0.07, 0.18, 0.09]}],
                                     "hole": {"x": 13.0, "y": 234.5}}});
         let b = u1_base_positions(&desc).unwrap();
-        let measured = [[12.997671334996772, 234.50047786028827, -2.684583333297013], [12.87572205417304, 234.57945275409094, -2.724583333294312],
-                        [13.14576350918881, 234.40039910375555, -2.624583333291855], [12.925942435222057, 234.31993208071646, -2.774583333289539]];
+        let measured = [
+            [12.997671334996772, 234.50047786028827, -2.684583333297013],
+            [12.87572205417304, 234.57945275409094, -2.724583333294312],
+            [13.14576350918881, 234.40039910375555, -2.624583333291855],
+            [12.925942435222057, 234.31993208071646, -2.774583333289539],
+        ];
         for (n, want) in measured.iter().enumerate() {
             let name = if n == 0 { "extruder".to_string() } else { format!("extruder{n}") };
             for i in 0..3 {
@@ -378,11 +401,18 @@ mod tests {
         assert_eq!(u1_mesh()["profile"]["points"].as_array().unwrap().len(), 13);
         assert_eq!(u1_shaper()["axis_y"]["freq"], 44.0);
         assert!(supported(&json!({"id": "snapmaker-u1"})) && !supported(&json!({"id": "k3"})));
-        assert!(supported(&json!({"id": "k1c"})) && !supported(&json!({"id": "k1c-cfsc", "line_of": "k1c", "development": "initramfs"})) && !supported(&json!({"id": "k1-max"})));
+        assert!(
+            supported(&json!({"id": "k1c"}))
+                && !supported(&json!({"id": "k1c-cfsc", "line_of": "k1c", "development": "initramfs"}))
+                && !supported(&json!({"id": "k1-max"}))
+        );
         assert!(check(&json!("on")).unwrap() && !check(&json!("off")).unwrap() && check(&json!("maybe")).is_err());
         // what is offered says which files it writes on the printer's disk, by the paths used here
         let (u1, k1) = (offer(&json!({"id": "snapmaker-u1"})), offer(&json!({"id": "k1c"})));
-        assert!(u1["writes"].as_str().unwrap().contains("gui_config.json") && U1_RESULTS.iter().all(|f| u1["writes"].as_str().unwrap().contains(f)));
+        assert!(
+            u1["writes"].as_str().unwrap().contains("gui_config.json")
+                && U1_RESULTS.iter().all(|f| u1["writes"].as_str().unwrap().contains(f))
+        );
         assert!(k1["writes"].as_str().unwrap().contains("system_config.json") && offer(&json!({"id": "k3"}))["writes"].is_null());
     }
 }

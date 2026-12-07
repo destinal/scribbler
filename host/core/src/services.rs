@@ -48,7 +48,12 @@ static FIRST: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(Non
 pub fn set_web_first(first: &str) -> anyhow::Result<()> {
     let f = match first.trim().to_lowercase().as_str() {
         "" => None,
-        k => Some(*WEB_FIRST.iter().find(|w| **w == k).ok_or_else(|| anyhow::anyhow!("no web interface \"{first}\" to prefer (mainsail, fluidd)"))?),
+        k => Some(
+            *WEB_FIRST
+                .iter()
+                .find(|w| **w == k)
+                .ok_or_else(|| anyhow::anyhow!("no web interface \"{first}\" to prefer (mainsail, fluidd)"))?,
+        ),
     };
     *FIRST.lock().unwrap_or_else(|e| e.into_inner()) = f;
     Ok(())

@@ -28,7 +28,14 @@ mod win {
         pub fn SetProcessInformation(process: Handle, class: i32, info: *mut c_void, size: u32) -> i32;
         pub fn Sleep(ms: u32);
         pub fn CreateWaitableTimerExW(attributes: *const c_void, name: *const u16, flags: u32, access: u32) -> Handle;
-        pub fn SetWaitableTimer(timer: Handle, due: *const i64, period: i32, routine: *const c_void, arg: *const c_void, resume: i32) -> i32;
+        pub fn SetWaitableTimer(
+            timer: Handle,
+            due: *const i64,
+            period: i32,
+            routine: *const c_void,
+            arg: *const c_void,
+            resume: i32,
+        ) -> i32;
         pub fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
         pub fn CloseHandle(handle: Handle) -> i32;
     }
@@ -61,8 +68,11 @@ mod win {
     /// The clock tick in force, in milliseconds.
     pub fn tick_ms() -> Option<(f64, f64, f64)> {
         let (mut coarsest, mut finest, mut current) = (0u32, 0u32, 0u32);
-        (unsafe { NtQueryTimerResolution(&mut coarsest, &mut finest, &mut current) } == 0)
-            .then_some((coarsest as f64 / 1e4, finest as f64 / 1e4, current as f64 / 1e4))
+        (unsafe { NtQueryTimerResolution(&mut coarsest, &mut finest, &mut current) } == 0).then_some((
+            coarsest as f64 / 1e4,
+            finest as f64 / 1e4,
+            current as f64 / 1e4,
+        ))
     }
 
     /// A high-resolution waitable timer (Windows 10 1803 and later): a wait that ends when asked,
@@ -231,7 +241,9 @@ fn probe(out: &mut String) -> Result<()> {
         // Sleep() takes whole milliseconds, as the emulators' main loop did: 0.25 ms is asked as 1
         let plain = |d: Duration| unsafe { win::Sleep(d.as_micros().div_ceil(1000) as u32) };
         let tick = |what: &str| match win::tick_ms() {
-            Some((coarsest, finest, now)) => format!("clock tick {what}: {now:.3} ms (this computer's coarsest {coarsest:.3}, finest {finest:.3})\n"),
+            Some((coarsest, finest, now)) => {
+                format!("clock tick {what}: {now:.3} ms (this computer's coarsest {coarsest:.3}, finest {finest:.3})\n")
+            }
             None => format!("clock tick {what}: not told\n"),
         };
         let before = tick("as this program found it");
@@ -250,7 +262,10 @@ fn probe(out: &mut String) -> Result<()> {
         sleep_row(out, "this program's own sleep", &|d| std::thread::sleep(d));
         out.push_str(&before);
         out.push_str(&tick("with the 1 ms tick asked for"));
-        out.push_str(&format!("Windows 11's throttling of programs without a window declined: {}\n", if win::decline_throttling() { "yes" } else { "no (refused, or not this Windows)" }));
+        out.push_str(&format!(
+            "Windows 11's throttling of programs without a window declined: {}\n",
+            if win::decline_throttling() { "yes" } else { "no (refused, or not this Windows)" }
+        ));
         drop(fine);
     }
     #[cfg(not(windows))]
@@ -328,7 +343,11 @@ fn field<'a>(state: &'a str, key: &str) -> Option<&'a str> {
 /// messages. A row of the table.
 fn emulators(out: &mut String, name: &str, guest: &[u8], secs: u64, env: &[(&str, &str)]) -> Result<()> {
     static RUNS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let run = std::env::temp_dir().join(format!("scribbler-timing-{}-{}", std::process::id(), RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
+    let run = std::env::temp_dir().join(format!(
+        "scribbler-timing-{}-{}",
+        std::process::id(),
+        RUNS.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    ));
     std::fs::create_dir_all(&run)?;
     let result = (|| -> Result<()> {
         std::fs::write(run.join("printer.json"), r#"{"name": "timing", "mcus": [{"name": "a"}, {"name": "b"}]}"#)?;
@@ -359,7 +378,8 @@ fn emulators(out: &mut String, name: &str, guest: &[u8], secs: u64, env: &[(&str
                     return Ok(Line(s));
                 }
                 if let Some(c) = kill.0.iter_mut().find_map(|c| c.try_wait().ok().flatten()) {
-                    let said: String = ["a", "b"].iter().filter_map(|n| std::fs::read_to_string(run.join(format!("{n}.err"))).ok()).collect();
+                    let said: String =
+                        ["a", "b"].iter().filter_map(|n| std::fs::read_to_string(run.join(format!("{n}.err"))).ok()).collect();
                     bail!("an emulator ended at once ({c}): {}", said.trim());
                 }
                 if start.elapsed() > Duration::from_secs(20) {
@@ -371,8 +391,8 @@ fn emulators(out: &mut String, name: &str, guest: &[u8], secs: u64, env: &[(&str
         let mut lines = [connect(&ends.get("a"), &mut kill)?, connect(&ends.get("b"), &mut kill)?];
         let qmp = ends.get("a-qmp");
         std::thread::sleep(Duration::from_millis(1500)); // the chips' watch of each other begins a second after the start
-        // at rest: each chip's clock against this computer's, and what the emulators say of themselves
-        // (the cycle counter wraps every 35.8 s: summed from one reading to the next)
+                                                         // at rest: each chip's clock against this computer's, and what the emulators say of themselves
+                                                         // (the cycle counter wraps every 35.8 s: summed from one reading to the next)
         let mut first = Vec::new();
         let mut last = Vec::new();
         for l in &mut lines {
@@ -392,16 +412,20 @@ fn emulators(out: &mut String, name: &str, guest: &[u8], secs: u64, env: &[(&str
             }
             let state = crate::qmp::ask(&qmp, "qom-get", serde_json::json!({ "path": "/machine", "property": "state" }))?;
             let state = state.as_str().unwrap_or_default();
-            let behind = field(state, "behind=").map(|b| b.trim_end_matches("ms").split('/').filter_map(|x| x.parse::<f64>().ok()).fold(0f64, f64::max));
+            let behind = field(state, "behind=")
+                .map(|b| b.trim_end_matches("ms").split('/').filter_map(|x| x.parse::<f64>().ok()).fold(0f64, f64::max));
             let factor = field(state, "factor=").and_then(|f| f.parse::<f64>().ok());
-            let (Some(behind), Some(factor)) = (behind, factor) else { bail!("the emulator's state has no \"behind\" and \"factor\": {state}") };
+            let (Some(behind), Some(factor)) = (behind, factor) else {
+                bail!("the emulator's state has no \"behind\" and \"factor\": {state}")
+            };
             behind_sum += behind;
             behind_max = behind_max.max(behind);
             factor_sum += factor;
             factor_max = factor_max.max(factor);
             slowed += (factor > 1.005) as u32;
             lag_sum += field(state, "slowed=").and_then(|f| f.parse::<f64>().ok()).unwrap_or(1.0);
-            watch_sum += field(state, "deadlines=").map(|d| d.split('/').filter_map(|x| x.parse::<f64>().ok()).fold(1f64, f64::max)).unwrap_or(1.0);
+            watch_sum +=
+                field(state, "deadlines=").map(|d| d.split('/').filter_map(|x| x.parse::<f64>().ok()).fold(1f64, f64::max)).unwrap_or(1.0);
             n += 1;
         }
         let (mut rate, mut tick_rate) = (Vec::new(), Vec::new());
@@ -421,14 +445,30 @@ fn emulators(out: &mut String, name: &str, guest: &[u8], secs: u64, env: &[(&str
             trips += 1;
         }
         let per_s = trips as f64 / start.elapsed().as_secs_f64();
-        out.push_str(&format!("  {name:<30} {:>7.4} {:>7.4} {:>7.4} {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>5.0}% {:>8.0} {:>7.3} {:>7.3}",
-                              rate[0], rate[1], tick_rate[0].min(tick_rate[1]), behind_sum / n.max(1) as f64, behind_max,
-                              factor_sum / n.max(1) as f64, factor_max, slowed as f64 * 100.0 / n.max(1) as f64, per_s, 1e3 / per_s, worst));
+        out.push_str(&format!(
+            "  {name:<30} {:>7.4} {:>7.4} {:>7.4} {:>6.2} {:>6.2} {:>6.2} {:>6.2} {:>5.0}% {:>8.0} {:>7.3} {:>7.3}",
+            rate[0],
+            rate[1],
+            tick_rate[0].min(tick_rate[1]),
+            behind_sum / n.max(1) as f64,
+            behind_max,
+            factor_sum / n.max(1) as f64,
+            factor_max,
+            slowed as f64 * 100.0 / n.max(1) as f64,
+            per_s,
+            1e3 / per_s,
+            worst
+        ));
         if cfg!(target_os = "macos") {
             // (the emulators say each stall they saw end, and once if their new wait does not work)
             let said: String = ["a", "b"].iter().filter_map(|n| std::fs::read_to_string(run.join(format!("{n}.err"))).ok()).collect();
-            out.push_str(&format!(" {:>6.2} {:>6.2} {:>6}{}", lag_sum / n.max(1) as f64, watch_sum / n.max(1) as f64, said.matches("stall at ").count(),
-                                  if said.contains("did not end the main loop's wait") { "  (the new wait did not work: whole ms)" } else { "" }));
+            out.push_str(&format!(
+                " {:>6.2} {:>6.2} {:>6}{}",
+                lag_sum / n.max(1) as f64,
+                watch_sum / n.max(1) as f64,
+                said.matches("stall at ").count(),
+                if said.contains("did not end the main loop's wait") { "  (the new wait did not work: whole ms)" } else { "" }
+            ));
         }
         out.push('\n');
         Ok(())
@@ -439,8 +479,13 @@ fn emulators(out: &mut String, name: &str, guest: &[u8], secs: u64, env: &[(&str
 
 /// `scribbler timing [--emulators] [--seconds N] [--guest FILE]`: the tables, written as they are measured.
 pub fn report(with_emulators: bool, secs: u64, guest: Option<&std::path::Path>, to: &mut dyn Write) -> Result<()> {
-    let mut out = format!("scribbler {} timing on {} {}, {} processors\n\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH,
-                          std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0));
+    let mut out = format!(
+        "scribbler {} timing on {} {}, {} processors\n\n",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0)
+    );
     #[cfg(target_os = "macos")]
     out.push_str(&format!("{}\n", crate::timing_macos::describe()));
     probe(&mut out)?;
@@ -458,8 +503,13 @@ pub fn report(with_emulators: bool, secs: u64, guest: Option<&std::path::Path>, 
         };
         out.push_str(&format!("\nTwo chips' emulators at rest for {secs} s (a guest of our own that sleeps between timer interrupts 0.5 ms apart), then 2 s of messages\n"));
         out.push_str("  chip s / real s: the chips' clocks against this computer's (1 = real time); timers: interrupts counted / due;\n");
-        out.push_str("  behind: how far the emulators say they are behind (over 1.5 ms slows the printer); factor: the slow-down in force\n");
-        out.push_str(&format!("  {:<30} {:>7} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>8} {:>7} {:>7}\n", "", "chip a", "chip b", "timers", "behind", "max", "factor", "max", "slowed", "msgs/s", "mean ms", "longest"));
+        out.push_str(
+            "  behind: how far the emulators say they are behind (over 1.5 ms slows the printer); factor: the slow-down in force\n",
+        );
+        out.push_str(&format!(
+            "  {:<30} {:>7} {:>7} {:>7} {:>6} {:>6} {:>6} {:>6} {:>6} {:>8} {:>7} {:>7}\n",
+            "", "chip a", "chip b", "timers", "behind", "max", "factor", "max", "slowed", "msgs/s", "mean ms", "longest"
+        ));
         if cfg!(target_os = "macos") {
             out.pop();
             out.push_str(&format!(" {:>6} {:>6} {:>6}\n", "by lag", "watch", "stalls"));
@@ -474,9 +524,16 @@ pub fn report(with_emulators: bool, secs: u64, guest: Option<&std::path::Path>, 
         } else if cfg!(target_os = "macos") {
             // each part of what the emulators do about macOS's put-off waits by itself, then all; then the same
             // with the chips' watch of each other's sign of life on (it is off without Klipper: =2 has it on)
-            let ways: [(&str, &str); 8] = [("as before (0)", "0"), ("threads user-initiated (i)", "i"), ("threads user-interactive (q)", "q"),
-                ("task's tiers best (t)", "t"), ("activity (a)", "a"), ("waits that end when asked (w)", "w"), ("all (itawr)", "itawr"),
-                ("as started (wr)", "")];
+            let ways: [(&str, &str); 8] = [
+                ("as before (0)", "0"),
+                ("threads user-initiated (i)", "i"),
+                ("threads user-interactive (q)", "q"),
+                ("task's tiers best (t)", "t"),
+                ("activity (a)", "a"),
+                ("waits that end when asked (w)", "w"),
+                ("all (itawr)", "itawr"),
+                ("as started (wr)", ""),
+            ];
             for (name, parts) in ways {
                 let env: &[(&str, &str)] = if parts.is_empty() { &[] } else { &[("SCRIBBLER_MAC_TIMING", parts)] };
                 if let Err(e) = emulators(&mut out, name, &guest, secs, env) {
@@ -484,7 +541,12 @@ pub fn report(with_emulators: bool, secs: u64, guest: Option<&std::path::Path>, 
                 }
                 say(&mut out)?;
             }
-            for (name, parts) in [("stall watch on: as before (0)", "0"), ("stall watch on: w", "w"), ("stall watch on: all (itawr)", "itawr"), ("stall watch on: as started", "")] {
+            for (name, parts) in [
+                ("stall watch on: as before (0)", "0"),
+                ("stall watch on: w", "w"),
+                ("stall watch on: all (itawr)", "itawr"),
+                ("stall watch on: as started", ""),
+            ] {
                 let both = [("SCRIBBLER_MAC_TIMING", parts), ("SCRIBBLER_STALL_WATCH", "2")];
                 if let Err(e) = emulators(&mut out, name, &guest, secs, if parts.is_empty() { &both[1..] } else { &both[..] }) {
                     out.push_str(&format!("  {name:<30} failed: {e:#}\n"));

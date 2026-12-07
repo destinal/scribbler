@@ -34,7 +34,10 @@ pub fn root() -> PathBuf {
 
 /// A snapshot's name: lower-case letters, digits, '-', '_' and '.', not starting with '.'.
 pub fn valid_name(name: &str) -> bool {
-    !name.is_empty() && name.len() <= 80 && !name.starts_with('.') && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c))
+    !name.is_empty()
+        && name.len() <= 80
+        && !name.starts_with('.')
+        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-_.".contains(c))
 }
 
 fn now() -> f64 {
@@ -98,7 +101,9 @@ pub fn say_duration(secs: f64) -> String {
 /// the note of who owns it and its lock, the start's log) and the terminals' locks.
 fn left_out(name: &str) -> bool {
     // (and the crash reports: about this printer's own runs, crash.rs)
-    matches!(name, "run" | "run.owner" | "run.lock" | "launch.log" | "machine.json.new" | META | crate::crash::REPORTS) || name.ends_with(".hold") || name.ends_with(".holder")
+    matches!(name, "run" | "run.owner" | "run.lock" | "launch.log" | "machine.json.new" | META | crate::crash::REPORTS)
+        || name.ends_with(".hold")
+        || name.ends_with(".holder")
 }
 
 #[cfg(target_os = "linux")]
@@ -107,7 +112,13 @@ fn reflink(from: &Path, to: &Path) -> bool {
     // FICLONE: _IOW(0x94, 9, int), as the architectures of a desktop encode it
     #[cfg(any(target_arch = "mips", target_arch = "mips64", target_arch = "powerpc", target_arch = "powerpc64", target_arch = "sparc64"))]
     const FICLONE: u64 = 0x8004_9409;
-    #[cfg(not(any(target_arch = "mips", target_arch = "mips64", target_arch = "powerpc", target_arch = "powerpc64", target_arch = "sparc64")))]
+    #[cfg(not(any(
+        target_arch = "mips",
+        target_arch = "mips64",
+        target_arch = "powerpc",
+        target_arch = "powerpc64",
+        target_arch = "sparc64"
+    )))]
     const FICLONE: u64 = 0x4004_9409;
     let (Ok(src), Ok(dst)) = (std::fs::File::open(from), std::fs::File::create(to)) else { return false };
     let ok = unsafe { libc::ioctl(dst.as_raw_fd(), FICLONE as _, src.as_raw_fd()) } == 0;
@@ -182,12 +193,8 @@ fn copy_file(from: &Path, to: &Path, c: &mut Copied) -> Result<()> {
         return Ok(());
     }
     c.copied += 1;
-    if len >= 16 << 20 {
-        copy_sparse(from, to)
-    } else {
-        std::fs::copy(from, to).map(drop).map_err(Into::into)
-    }
-    .with_context(|| format!("copying {}", from.display()))
+    if len >= 16 << 20 { copy_sparse(from, to) } else { std::fs::copy(from, to).map(drop).map_err(Into::into) }
+        .with_context(|| format!("copying {}", from.display()))
 }
 
 /// A copy of one image file, copy-on-write where the file system can (else its bytes, holes kept). Whether it was copy-on-write.
@@ -200,7 +207,8 @@ pub(crate) fn copy_image(from: &Path, to: &Path) -> Result<bool> {
 /// A printer's directory, or a snapshot's files, into `to` (made), without what `left_out`.
 fn copy_tree(from: &Path, to: &Path, top: bool, c: &mut Copied, say: &dyn Fn(&str)) -> Result<()> {
     std::fs::create_dir_all(to)?;
-    let mut entries: Vec<_> = std::fs::read_dir(from).with_context(|| format!("reading {}", from.display()))?.collect::<std::io::Result<_>>()?;
+    let mut entries: Vec<_> =
+        std::fs::read_dir(from).with_context(|| format!("reading {}", from.display()))?.collect::<std::io::Result<_>>()?;
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let name = e.file_name().to_string_lossy().to_string();
@@ -236,7 +244,8 @@ impl Snapshot {
             bail!("no such snapshot: {name}");
         }
         let dir = root().join(name);
-        let meta: Value = serde_json::from_slice(&std::fs::read(dir.join(META)).map_err(|_| anyhow!("no such snapshot: {name} (scribbler snapshots)"))?)?;
+        let meta: Value =
+            serde_json::from_slice(&std::fs::read(dir.join(META)).map_err(|_| anyhow!("no such snapshot: {name} (scribbler snapshots)"))?)?;
         Ok(Snapshot { name: name.to_string(), dir, meta })
     }
 
@@ -260,7 +269,8 @@ impl Snapshot {
 
 /// The catalogue, by name: each snapshot's snapshot.json.
 pub fn list() -> Vec<Value> {
-    let mut names: Vec<String> = std::fs::read_dir(root()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let mut names: Vec<String> =
+        std::fs::read_dir(root()).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
     names.sort();
     names.iter().filter_map(|n| Snapshot::open(n).ok()).map(|s| s.meta).collect()
 }
@@ -396,7 +406,11 @@ pub fn create_from(name: &str, snapshot: &str, settings: &Value, say: &dyn Fn(&s
     let _ = std::fs::remove_dir_all(&partial);
     let mut c = Copied::default();
     let made = (|| -> Result<()> {
-        say(&format!("from the snapshot {snapshot} ({}, {})", s.meta["model_name"].as_str().unwrap_or("?"), s.meta["date"].as_str().unwrap_or("")));
+        say(&format!(
+            "from the snapshot {snapshot} ({}, {})",
+            s.meta["model_name"].as_str().unwrap_or("?"),
+            s.meta["date"].as_str().unwrap_or("")
+        ));
         copy_tree(&s.files(), &partial, true, &mut c, say)?;
         let mut meta = fresh_meta(taken.clone());
         meta["name"] = json!(name);
@@ -500,7 +514,8 @@ pub fn restore(m: &Machine, snapshot: &str, say: &dyn Fn(&str)) -> Result<()> {
             continue;
         }
         let p = e.path();
-        if e.file_type()?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }.with_context(|| format!("removing {}", p.display()))?;
+        if e.file_type()?.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) }
+            .with_context(|| format!("removing {}", p.display()))?;
     }
     for e in std::fs::read_dir(&staged)?.flatten() {
         std::fs::rename(e.path(), m.dir.join(e.file_name()))?;
@@ -565,7 +580,12 @@ mod tests {
         drop(f);
         let mut c = Copied::default();
         copy_tree(&src, &t.join("q"), true, &mut c, &|_| {}).unwrap();
-        assert!(t.join("q/chip-flash/mcu.bin").is_file() && t.join("q/chip-flash/history/mcu/history.json").is_file() && !t.join("q/run").exists() && !t.join("q/shell.hold").exists());
+        assert!(
+            t.join("q/chip-flash/mcu.bin").is_file()
+                && t.join("q/chip-flash/history/mcu/history.json").is_file()
+                && !t.join("q/run").exists()
+                && !t.join("q/shell.hold").exists()
+        );
         let img = std::fs::read(t.join("q/disk.img")).unwrap();
         assert_eq!(img.len(), 20 << 20);
         assert_eq!(&img[5 << 20..(5 << 20) + 4], b"data");

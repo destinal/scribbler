@@ -121,17 +121,23 @@ pub fn pins_in_use(hw: &Value) -> Vec<(String, String)> {
 }
 
 fn chip_family(hw: &Value, chip: &str) -> Option<String> {
-    hw["boards"].as_array()?.iter().flat_map(|b| b["chips"].as_array().cloned().unwrap_or_default())
-        .find(|c| c["id"] == chip && c["run"] != "absent").and_then(|c| c["family"].as_str().map(str::to_string))
+    hw["boards"]
+        .as_array()?
+        .iter()
+        .flat_map(|b| b["chips"].as_array().cloned().unwrap_or_default())
+        .find(|c| c["id"] == chip && c["run"] != "absent")
+        .and_then(|c| c["family"].as_str().map(str::to_string))
 }
 
 /// A pin as printer.cfg writes it -> the machine file's reference and whether it is inverted;
 /// checked: the chip is fitted and has the pin (an analogue input where one is asked for), and no
 /// part of the machine file is on it (`also_in_config`: pins printer.cfg uses, as "chip:PIN").
 fn pin(hw: &Value, names: &Names, key: &str, text: &str, analog: bool, taken: &[String]) -> Result<(String, bool)> {
-    let (r, mods) = names.pin_ref(text).ok_or_else(|| anyhow!("{key}: \"{text}\" is not a pin as printer.cfg writes one (PA1, nozzle_mcu:PC0)"))?;
+    let (r, mods) =
+        names.pin_ref(text).ok_or_else(|| anyhow!("{key}: \"{text}\" is not a pin as printer.cfg writes one (PA1, nozzle_mcu:PC0)"))?;
     let (chip, p) = super::split_ref(&r).unwrap();
-    let fam = chip_family(hw, chip).ok_or_else(|| anyhow!("{key}: the printer has no chip \"{}\"", text.split(':').next().unwrap_or("")))?;
+    let fam =
+        chip_family(hw, chip).ok_or_else(|| anyhow!("{key}: the printer has no chip \"{}\"", text.split(':').next().unwrap_or("")))?;
     if !library::chip_has_pin(&fam, p) {
         bail!("{key}: a {fam} has no pin {p}");
     }
@@ -160,10 +166,14 @@ pub fn id_of(template: &str, name: &str) -> String {
 /// Adds a part made from a template, with `values` (its params: pins as printer.cfg writes
 /// them). `taken`: the pins printer.cfg already uses, as references. Returns the part's id.
 pub fn add(hw: &mut Value, template_id: &str, values: &Map<String, Value>, names: &Names, taken: &[String]) -> Result<String> {
-    let t = template(template_id).ok_or_else(|| anyhow!("no template \"{template_id}\" ({})", TEMPLATES.iter().map(|t| t.id).collect::<Vec<_>>().join(", ")))?;
+    let t = template(template_id)
+        .ok_or_else(|| anyhow!("no template \"{template_id}\" ({})", TEMPLATES.iter().map(|t| t.id).collect::<Vec<_>>().join(", ")))?;
     let get = |k: &str| -> String {
         let p = t.params.iter().find(|p| p.key == k);
-        values.get(k).map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())).unwrap_or_else(|| p.map(|p| p.default.to_string()).unwrap_or_default())
+        values
+            .get(k)
+            .map(|v| v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))
+            .unwrap_or_else(|| p.map(|p| p.default.to_string()).unwrap_or_default())
     };
     for k in values.keys() {
         if !t.params.iter().any(|p| p.key == k) {
@@ -175,8 +185,9 @@ pub fn add(hw: &mut Value, template_id: &str, values: &Map<String, Value>, names
         bail!("name: \"{name}\" - letters, digits and _ only");
     }
     let id = id_of(t.id, &name);
-    if hw["parts"].as_array().into_iter().flatten().any(|p| p["id"] == id.as_str() || p["klipper"]["section"] == id.as_str()
-        || (p["kind"] == t.kind && p["sim"]["section"] == id.as_str())) {
+    if hw["parts"].as_array().into_iter().flatten().any(|p| {
+        p["id"] == id.as_str() || p["klipper"]["section"] == id.as_str() || (p["kind"] == t.kind && p["sim"]["section"] == id.as_str())
+    }) {
         bail!("the machine has a part \"{id}\" already");
     }
     for p in t.params.iter().filter(|p| p.what == "pin" || p.what == "analog") {
@@ -210,7 +221,8 @@ pub fn add(hw: &mut Value, template_id: &str, values: &Map<String, Value>, names
                 bail!("heater_pin and sensor_pin are one pin");
             }
             let kind = get("sensor_type");
-            let points = thermistor_points(&kind).ok_or_else(|| anyhow!("sensor_type: \"{kind}\" - one of {}", thermistor_types().join(", ")))?;
+            let points =
+                thermistor_points(&kind).ok_or_else(|| anyhow!("sensor_type: \"{kind}\" - one of {}", thermistor_types().join(", ")))?;
             klipper.insert("sensor_type".into(), json!(kind));
             klipper.insert("control".into(), json!(get("control")));
             if get("control") == "pid" {
@@ -286,7 +298,8 @@ pub fn find(hw: &Value, name: &str) -> Result<String> {
     if parts.iter().any(|p| p["id"] == name) {
         return Ok(name.to_string());
     }
-    let by: Vec<&str> = parts.iter().filter_map(|p| p["id"].as_str()).filter(|id| id.split_once(' ').is_some_and(|(_, n)| n == name)).collect();
+    let by: Vec<&str> =
+        parts.iter().filter_map(|p| p["id"].as_str()).filter(|id| id.split_once(' ').is_some_and(|(_, n)| n == name)).collect();
     match by.as_slice() {
         [one] => Ok(one.to_string()),
         [] => bail!("no part \"{name}\" (scribbler hw ID lists them)"),
@@ -310,7 +323,9 @@ pub fn remove(hw: &mut Value, name: &str) -> Result<Value> {
     let slot = slot_of_part(kind, p["use"].as_str().unwrap_or(""));
     parts.remove(at);
     if let Some(s) = slot {
-        let others = parts.iter().any(|q| slot_of_part(q["kind"].as_str().unwrap_or(""), q["use"].as_str().unwrap_or("")).is_some_and(|t| t.key == s.key));
+        let others = parts
+            .iter()
+            .any(|q| slot_of_part(q["kind"].as_str().unwrap_or(""), q["use"].as_str().unwrap_or("")).is_some_and(|t| t.key == s.key));
         if !others && p["klipper"].is_null() && s.shape == super::Shape::Many {
             // the stock part was the slot's last: an empty list, as cfg.rs would make it
             parts.push(json!({"id": format!("no_{}", s.key), "kind": kind, "use": p["use"], "empty": true}));
@@ -348,7 +363,9 @@ pub fn set(hw: &mut Value, name: &str, key: &str, value: &str, names: &Names, ta
     let id = find(hw, name)?;
     let at = hw["parts"].as_array().unwrap().iter().position(|p| p["id"] == id.as_str()).unwrap();
     let old_sim = hw["parts"][at]["sim"].clone();
-    if old_sim.get(key).is_some_and(|v| v.as_str().is_some_and(|s| super::split_ref(s).is_some()) || (v.is_null() && matches!(key, "tach" | "stop" | "diag"))) {
+    if old_sim.get(key).is_some_and(|v| {
+        v.as_str().is_some_and(|s| super::split_ref(s).is_some()) || (v.is_null() && matches!(key, "tach" | "stop" | "diag"))
+    }) {
         // a pin: checked as for a new part, its own old pin not counted
         let mut without = hw.clone();
         without["parts"][at]["sim"][key] = Value::Null;
@@ -357,7 +374,9 @@ pub fn set(hw: &mut Value, name: &str, key: &str, value: &str, names: &Names, ta
         hw["parts"][at]["sim"][key] = json!(r);
         if low {
             match key {
-                "pin" if hw["parts"][at]["kind"] == "heater" && hw["parts"][at]["use"] == "generic" => hw["parts"][at]["sim"]["heat_low"] = json!(true),
+                "pin" if hw["parts"][at]["kind"] == "heater" && hw["parts"][at]["use"] == "generic" => {
+                    hw["parts"][at]["sim"]["heat_low"] = json!(true)
+                }
                 "drive0" => hw["parts"][at]["sim"]["drive_low"] = json!(true),
                 _ => {}
             }
@@ -367,7 +386,8 @@ pub fn set(hw: &mut Value, name: &str, key: &str, value: &str, names: &Names, ta
     if hw["parts"][at]["klipper"].get(key).is_some() {
         hw["parts"][at]["klipper"][key] = number(key, value).unwrap_or_else(|_| json!(value));
         if key == "sensor_type" {
-            let points = thermistor_points(value).ok_or_else(|| anyhow!("sensor_type: \"{value}\" - one of {}", thermistor_types().join(", ")))?;
+            let points =
+                thermistor_points(value).ok_or_else(|| anyhow!("sensor_type: \"{value}\" - one of {}", thermistor_types().join(", ")))?;
             if hw["parts"][at]["sim"].get("sensor").is_some() {
                 hw["parts"][at]["sim"]["sensor"]["points"] = points;
             }
@@ -378,6 +398,15 @@ pub fn set(hw: &mut Value, name: &str, key: &str, value: &str, names: &Names, ta
         hw["parts"][at]["sim"][key] = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
         return Ok(id);
     }
-    bail!("part \"{id}\" has no \"{key}\" (its keys: {})",
-          old_sim.as_object().into_iter().flatten().map(|(k, _)| k.as_str()).chain(hw["parts"][at]["klipper"].as_object().into_iter().flatten().map(|(k, _)| k.as_str()).filter(|k| *k != "section")).collect::<Vec<_>>().join(", "))
+    bail!(
+        "part \"{id}\" has no \"{key}\" (its keys: {})",
+        old_sim
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, _)| k.as_str())
+            .chain(hw["parts"][at]["klipper"].as_object().into_iter().flatten().map(|(k, _)| k.as_str()).filter(|k| *k != "section"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
 }

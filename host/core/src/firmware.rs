@@ -66,7 +66,10 @@ pub fn find(patterns: &[String]) -> Option<PathBuf> {
 
 /// How a model's firmware becomes an image: its board's way ("creality-ingenic", "creality-allwinner").
 pub fn image_kind(model: &Value) -> String {
-    crate::board::Board::of_model(model).or_else(|| crate::board::Board::by_id("nebula")).map(|b| b.image_kind().to_string()).unwrap_or_else(|| "creality-ingenic".into())
+    crate::board::Board::of_model(model)
+        .or_else(|| crate::board::Board::by_id("nebula"))
+        .map(|b| b.image_kind().to_string())
+        .unwrap_or_else(|| "creality-ingenic".into())
 }
 
 /// Creality's public firmware list, asked as its download page asks (the same request, with
@@ -115,8 +118,11 @@ pub fn newest_listed(records: &[Value], internal: &str, prefix: &str) -> Option<
         .filter_map(|r| {
             let (file, url) = (r["name"].as_str()?, r["downloadUrl"].as_str()?);
             // "....img", or with a mark after it ("....img_GJ", as the Ender-3 V4's is named)
-            (file.rsplit('.').next().is_some_and(|e| e == "img" || e.starts_with("img_")) && file.contains("_ota_") && file.starts_with(prefix) && url.starts_with("https://"))
-                .then(|| (r["createTime"].as_i64().unwrap_or(0), (url.to_string(), file.to_string(), r["firmwareSize"].as_u64().unwrap_or(0))))
+            (file.rsplit('.').next().is_some_and(|e| e == "img" || e.starts_with("img_"))
+                && file.contains("_ota_")
+                && file.starts_with(prefix)
+                && url.starts_with("https://"))
+            .then(|| (r["createTime"].as_i64().unwrap_or(0), (url.to_string(), file.to_string(), r["firmwareSize"].as_u64().unwrap_or(0))))
         })
         .max_by_key(|(t, _)| *t)
         .map(|(_, f)| f)
@@ -156,16 +162,31 @@ pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
             let c = catalog::load(Some(&dir));
             let (_, f) = catalog::find(&c, key, "latest")?;
             path = Some(catalog::download(&f.url, &f.file, f.size, &dir.join("firmware"))?);
-        } else if let (Some(url), Some(file), Some(sha256)) = (fw["fetch"]["url"].as_str(), fw["fetch"]["file"].as_str(), fw["fetch"]["sha256"].as_str()) {
+        } else if let (Some(url), Some(file), Some(sha256)) =
+            (fw["fetch"]["url"].as_str(), fw["fetch"]["file"].as_str(), fw["fetch"]["sha256"].as_str())
+        {
             // one file by its address and its SHA-256 (Snapmaker's, which publishes a description with the hash beside each update)
             say(&format!("fetching the {name}'s firmware from {}", model["maker"].as_str().unwrap_or("its maker")));
-            path = Some(fetch_checked(url, file, fw["fetch"]["size"].as_u64().unwrap_or(0), sha256, fw["fetch"]["description"].as_str(), &catalog::default_data_dir().join("firmware"), say)?);
+            path = Some(fetch_checked(
+                url,
+                file,
+                fw["fetch"]["size"].as_u64().unwrap_or(0),
+                sha256,
+                fw["fetch"]["description"].as_str(),
+                &catalog::default_data_dir().join("firmware"),
+                say,
+            )?);
         } else if let (Some(url), Some(file)) = (fw["fetch"]["url"].as_str(), fw["fetch"]["file"].as_str()) {
             say(&format!("fetching the {name}'s firmware from Creality"));
             if catalog::url_md5(url).is_none() {
                 bail!("the address of {file} carries no checksum to verify the download with; nothing was downloaded");
             }
-            path = Some(catalog::download(url, file, fw["fetch"]["size"].as_u64().unwrap_or(0), &catalog::default_data_dir().join("firmware"))?);
+            path = Some(catalog::download(
+                url,
+                file,
+                fw["fetch"]["size"].as_u64().unwrap_or(0),
+                &catalog::default_data_dir().join("firmware"),
+            )?);
         } else if fw["fetch"].is_object() {
             say(&format!("fetching the {name}'s firmware from Creality"));
             path = Some(fetch_listed(&fw["fetch"])?);
@@ -174,7 +195,11 @@ pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
     let Some(path) = path else {
         // a maker that publishes no address a program could fetch from: where a person finds the file
         let whence = fw["where"].as_str().map(|w| format!(" {w}")).unwrap_or_default();
-        bail!("no firmware for the {name}: put one of {} into {}.{whence}", strings(&fw["files"]).join(", "), crate::paths::firmware_dirs()[0].display());
+        bail!(
+            "no firmware for the {name}: put one of {} into {}.{whence}",
+            strings(&fw["files"]).join(", "),
+            crate::paths::firmware_dirs()[0].display()
+        );
     };
     Ok(path)
 }
@@ -259,7 +284,8 @@ fn nocryboot(fam: FamilyId, say: &dyn Fn(&str)) -> Result<Vec<u8>> {
         FamilyId::K1 => "k1",
     };
     let dir = crate::paths::cache().join("nocryboot");
-    let version_of = |p: &Path| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.rsplit('-').next()).map(str::to_string).unwrap_or_default();
+    let version_of =
+        |p: &Path| p.file_stem().and_then(|s| s.to_str()).and_then(|s| s.rsplit('-').next()).map(str::to_string).unwrap_or_default();
     let file = match selfupdate::latest() {
         Ok(offer) => {
             let (_, version, asset) = offer
@@ -380,7 +406,15 @@ pub fn description_agrees(description: &Value, sha256: &str) -> Result<()> {
 /// (`sha256`: what this program knows the file by). `description`: the address of the maker's
 /// own description of the file, asked first - it must state the same hash. A copy already in
 /// `dir` with that hash is used as it is. Nothing of this computer or its user is sent.
-pub fn fetch_checked(url: &str, file: &str, size: u64, sha256: &str, description: Option<&str>, dir: &Path, say: &dyn Fn(&str)) -> Result<PathBuf> {
+pub fn fetch_checked(
+    url: &str,
+    file: &str,
+    size: u64,
+    sha256: &str,
+    description: Option<&str>,
+    dir: &Path,
+    say: &dyn Fn(&str),
+) -> Result<PathBuf> {
     use sha2::{Digest, Sha256};
     use std::io::Write;
     if !url.starts_with("https://") || description.is_some_and(|d| !d.starts_with("https://")) {
@@ -396,13 +430,19 @@ pub fn fetch_checked(url: &str, file: &str, size: u64, sha256: &str, description
     }
     let agent = "scribbler (printer emulator)";
     if let Some(d) = description {
-        let resp = ureq::get(d).set("User-Agent", agent).timeout(std::time::Duration::from_secs(30)).call()
+        let resp = ureq::get(d)
+            .set("User-Agent", agent)
+            .timeout(std::time::Duration::from_secs(30))
+            .call()
             .with_context(|| format!("could not reach the maker's server for {file} (no internet connection?)"))?;
         let v: Value = serde_json::from_reader(resp.into_reader().take(1 << 20)).context("unexpected answer from the maker's server")?;
         description_agrees(&v, sha256)?;
     }
     std::fs::create_dir_all(dir)?;
-    let resp = ureq::get(url).set("User-Agent", agent).timeout(std::time::Duration::from_secs(3600)).call()
+    let resp = ureq::get(url)
+        .set("User-Agent", agent)
+        .timeout(std::time::Duration::from_secs(3600))
+        .call()
         .with_context(|| format!("could not download {file} (no internet connection?)"))?;
     let total = resp.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(size);
     let part = dest.with_extension("part");
@@ -449,7 +489,14 @@ pub const IMAGE_BYTES: u64 = 7_819_231_232; // the 8 GB eMMC of these boards
 
 /// A new eMMC image with the firmware on it, as it leaves the factory: boot area, both system
 /// slots, an identity record with a generated serial number, empty data partitions.
-pub fn new_image(image: &Path, os: &Path, boot: Option<Vec<u8>>, model: Option<&str>, board: Option<&str>, say: &dyn Fn(&str)) -> Result<()> {
+pub fn new_image(
+    image: &Path,
+    os: &Path,
+    boot: Option<Vec<u8>>,
+    model: Option<&str>,
+    board: Option<&str>,
+    say: &dyn Fn(&str),
+) -> Result<()> {
     let f = std::fs::File::create(image)?;
     crate::disk::make_sparse(&f);
     f.set_len(IMAGE_BYTES)?;
@@ -524,7 +571,8 @@ mod tests {
     #[test]
     fn hex_records() {
         // data records only, in order; a bad or foreign line (one not text at all) is passed over
-        let text = b":0400000001020304F2\r\n:020000040801F1\nnot hex \xe2\x82\xac\xff:\n:\xe2\x82\xac\xe2\x82\xac\n:02000000AABB99\n:00000001FF\n";
+        let text =
+            b":0400000001020304F2\r\n:020000040801F1\nnot hex \xe2\x82\xac\xff:\n:\xe2\x82\xac\xe2\x82\xac\n:02000000AABB99\n:00000001FF\n";
         assert_eq!(hex_data(text), [1, 2, 3, 4, 0xaa, 0xbb]);
     }
 
@@ -533,7 +581,11 @@ mod tests {
         // the U1's update: an address, the maker's description beside it, the SHA-256 it is known by
         let f = &crate::machine::model("snapmaker-u1").unwrap()["firmware"]["fetch"];
         let sha = f["sha256"].as_str().unwrap();
-        assert!(sha.len() == 64 && f["url"].as_str().unwrap().starts_with("https://") && f["description"].as_str().unwrap().ends_with("_firmware_desc.json"));
+        assert!(
+            sha.len() == 64
+                && f["url"].as_str().unwrap().starts_with("https://")
+                && f["description"].as_str().unwrap().ends_with("_firmware_desc.json")
+        );
         assert!(description_agrees(&json!({"size": 217567786, "sha256": sha.to_uppercase()}), sha).is_ok());
         assert!(description_agrees(&json!({"sha256": "00"}), sha).is_err() && description_agrees(&json!({"md5": "1a"}), sha).is_err());
         // a copy at hand with that hash is used without asking anybody; nothing is fetched over plain http
@@ -556,12 +608,17 @@ mod tests {
         let m = crate::machine::model("snapmaker-u1").unwrap();
         let f = &m["firmware"]["fetch"];
         let (url, file, sha) = (f["url"].as_str().unwrap(), f["file"].as_str().unwrap(), f["sha256"].as_str().unwrap());
-        let got = fetch_checked(url, file, f["size"].as_u64().unwrap(), sha, f["description"].as_str(), &dir, &|l| println!("{l}")).unwrap();
+        let got =
+            fetch_checked(url, file, f["size"].as_u64().unwrap(), sha, f["description"].as_str(), &dir, &|l| println!("{l}")).unwrap();
         assert_eq!(got.metadata().unwrap().len(), f["size"].as_u64().unwrap());
         assert!(crate::snapmaker::is_update(&got));
         // a wrong hash: the maker's description disagrees, nothing is downloaded
         let wrong = "0".repeat(64);
-        assert!(fetch_checked(url, "other.bin", 0, &wrong, f["description"].as_str(), &dir, &|_| {}).is_err() && !dir.join("other.bin").exists() && !dir.join("other.part").exists());
+        assert!(
+            fetch_checked(url, "other.bin", 0, &wrong, f["description"].as_str(), &dir, &|_| {}).is_err()
+                && !dir.join("other.bin").exists()
+                && !dir.join("other.part").exists()
+        );
     }
 
     #[test]
@@ -582,7 +639,8 @@ mod tests {
     fn firmware_lines_and_addresses() {
         let all = crate::machine::models_listed();
         let of = |id: &str| all.as_array().unwrap().iter().find(|m| m["id"] == id).unwrap().clone();
-        let ids = |m: &Value| m["lines"].as_array().into_iter().flatten().map(|l| l["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let ids =
+            |m: &Value| m["lines"].as_array().into_iter().flatten().map(|l| l["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
         // a printer's lines are listed by each of them, its own first
         assert_eq!(ids(&of("k1c")), ["k1c", "k1c-cfsc"]);
         assert_eq!(ids(&of("k1c-cfsc")), ["k1c", "k1c-cfsc"]);
@@ -597,7 +655,13 @@ mod tests {
                 let file = m["firmware"]["fetch"]["file"].as_str().unwrap();
                 if m["firmware"]["fetch"]["sha256"].is_string() {
                     // (or with a SHA-256 of its own: `fetch_checked`, kept under its own name)
-                    assert!(url.starts_with("https://") && url.ends_with(file) && strings(&m["firmware"]["files"]).iter().any(|p| crate::cfg::wildcard(p, file)), "{}", m["id"]);
+                    assert!(
+                        url.starts_with("https://")
+                            && url.ends_with(file)
+                            && strings(&m["firmware"]["files"]).iter().any(|p| crate::cfg::wildcard(p, file)),
+                        "{}",
+                        m["id"]
+                    );
                     continue;
                 }
                 assert!(url.starts_with("https://") && url.ends_with(file) && catalog::url_md5(url).is_some(), "{}", m["id"]);

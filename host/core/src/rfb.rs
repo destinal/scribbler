@@ -135,8 +135,20 @@ impl Screen {
     /// Watches the screen behind `at` from now on, on a thread of its own; while the printer
     /// is not running it keeps trying.
     pub fn open(find: impl Fn() -> Option<Endpoint> + Send + 'static) -> Screen {
-        let sc = Screen { frame: Default::default(), generation: Default::default(), connected: Default::default(), closed: Default::default(), out: Default::default() };
-        let me = Screen { frame: sc.frame.clone(), generation: sc.generation.clone(), connected: sc.connected.clone(), closed: sc.closed.clone(), out: sc.out.clone() };
+        let sc = Screen {
+            frame: Default::default(),
+            generation: Default::default(),
+            connected: Default::default(),
+            closed: Default::default(),
+            out: Default::default(),
+        };
+        let me = Screen {
+            frame: sc.frame.clone(),
+            generation: sc.generation.clone(),
+            connected: sc.connected.clone(),
+            closed: sc.closed.clone(),
+            out: sc.out.clone(),
+        };
         std::thread::spawn(move || {
             while !me.closed.load(Ordering::SeqCst) {
                 if let Some(Ok(s)) = find().map(|e| e.connect()) {

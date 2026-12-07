@@ -31,14 +31,23 @@ fn fixtures() -> Vec<(&'static str, &'static str, Value, Value)> {
         ("desc-sv08.json", "sovol-sv08", none.clone(), none.clone()),
         ("desc-u1.json", "snapmaker-u1", none.clone(), none.clone()),
         ("full-hi-cfs-stock.json", "hi", json!({"network": "wifi", "cfs": "on"}), none.clone()),
-        ("full-k1c-simpleaf-cfs-afc.json", "k1c", json!({"network": "ethernet", "hardware": "stock", "cfs_kit": "on", "cfs": 1}), none.clone()),
+        (
+            "full-k1c-simpleaf-cfs-afc.json",
+            "k1c",
+            json!({"network": "ethernet", "hardware": "stock", "cfs_kit": "on", "cfs": 1}),
+            none.clone(),
+        ),
         ("full-k1c-stock.json", "k1c", json!({"network": "ethernet"}), none.clone()),
         ("full-k3-stock.json", "k3", json!({"network": "wifi"}), none.clone()),
         ("full-u1-stock.json", "snapmaker-u1", json!({"network": "wifi"}), none.clone()),
         ("full-k1max-cfsc-stock.json", "k1max-cfsc", json!({"network": "both"}), none.clone()),
-        ("run-probe-ke.json", "ender3-v3-ke", json!({"network": "wifi"}),
-         json!({"adapters": [], "units": [], "probes": [{"name": "bltouch", "type": "bltouch", "on": "crtouch-port", "pins": ["0:PC13", "0:PC14"],
-                "x_offset": 0.0, "y_offset": 27.0, "z": 2.0, "spread": 0.003, "drift": 0.0, "seed": 50206, "unplugs": "built-in CR-Touch"}]})),
+        (
+            "run-probe-ke.json",
+            "ender3-v3-ke",
+            json!({"network": "wifi"}),
+            json!({"adapters": [], "units": [], "probes": [{"name": "bltouch", "type": "bltouch", "on": "crtouch-port", "pins": ["0:PC13", "0:PC14"],
+                "x_offset": 0.0, "y_offset": 27.0, "z": 2.0, "spread": 0.003, "drift": 0.0, "seed": 50206, "unplugs": "built-in CR-Touch"}]}),
+        ),
     ]
 }
 
@@ -50,7 +59,11 @@ fn fixture(name: &str) -> (String, Value) {
 }
 
 fn machine_file(d: &Value, model: &str, settings: &Value, attachments: &Value) -> Value {
-    let cx = import::Context { model: crate::machine::model(model).unwrap_or_else(|| panic!("no model {model}")), settings: settings.clone(), attachments: attachments.clone() };
+    let cx = import::Context {
+        model: crate::machine::model(model).unwrap_or_else(|| panic!("no model {model}")),
+        settings: settings.clone(),
+        attachments: attachments.clone(),
+    };
     let mut hw = import::from_description(d, &cx).unwrap();
     import::settings(&mut hw, settings, &cx.model);
     import::attachments(&mut hw, attachments);
@@ -62,14 +75,22 @@ fn every_description_comes_back_byte_for_byte() {
     for (name, model, settings, attachments) in fixtures() {
         let (text, d) = fixture(name);
         // (the fixture as serde_json writes it: describe's output, printer.json)
-        assert_eq!(serde_json::to_string_pretty(&d).unwrap().trim_end(), text.trim_end(), "{name}: the fixture is not as serde_json writes it");
+        assert_eq!(
+            serde_json::to_string_pretty(&d).unwrap().trim_end(),
+            text.trim_end(),
+            "{name}: the fixture is not as serde_json writes it"
+        );
         let hw = machine_file(&d, model, &settings, &attachments);
         // written and read back, as a printer's hardware.json is
         let back: Value = serde_json::from_str(&serde_json::to_string_pretty(&hw).unwrap()).unwrap();
         let made = compile::printer_json(&back).unwrap_or_else(|e| panic!("{name}: {e:#}"));
         assert_eq!(serde_json::to_string_pretty(&made).unwrap(), serde_json::to_string_pretty(&d).unwrap(), "{name}");
         // (run-probe-ke.json was written by an older build, its "guesses" amid the keys: kept by "sim_order")
-        assert_eq!(hw.get("sim_order").is_some(), name == "run-probe-ke.json", "{name}: the description's keys in an order compile does not make by itself");
+        assert_eq!(
+            hw.get("sim_order").is_some(),
+            name == "run-probe-ke.json",
+            "{name}: the description's keys in an order compile does not make by itself"
+        );
     }
 }
 
@@ -208,8 +229,12 @@ fn analogue_inputs_by_pin() {
     assert_eq!(library::adc_channel("n32g455", "PA8"), None);
     assert!(library::chip_has_pin("n32g455", "PE15") && library::chip_has_pin("n32g455", "PG0"));
     assert!(!library::chip_has_pin("n32g455", "PF2"));
-    assert!(library::chip_has_pin("n32g430", "PC14") && library::chip_has_pin("n32g430", "PD0") && library::chip_has_pin("n32g430", "PB15"));
-    assert!(!library::chip_has_pin("n32g430", "PC5") && !library::chip_has_pin("n32g430", "PD2") && !library::chip_has_pin("n32g430", "PE0"));
+    assert!(
+        library::chip_has_pin("n32g430", "PC14") && library::chip_has_pin("n32g430", "PD0") && library::chip_has_pin("n32g430", "PB15")
+    );
+    assert!(
+        !library::chip_has_pin("n32g430", "PC5") && !library::chip_has_pin("n32g430", "PD2") && !library::chip_has_pin("n32g430", "PE0")
+    );
     let f = crate::hw::show::functions("n32g455", "PB10");
     assert!(f.contains(&"USART3 TX".to_string()) && f.contains(&"I2C2 SCL".to_string()), "{f:?}");
     assert!(crate::hw::show::functions("n32g455", "PA4").contains(&"ADC2 IN1".to_string()));
@@ -222,7 +247,11 @@ fn creator5_pins_are_known() {
     let (_, d) = fixture("desc-c5pro.json");
     let hw = machine_file(&d, "flashforge-creator5-pro", &json!({}), &json!({}));
     let issues = check::check(&hw);
-    let bad: Vec<String> = issues.iter().filter(|i| i.what.contains("not in the library") || i.what.contains("has no pin")).map(|i| format!("{}: {}", i.at, i.what)).collect();
+    let bad: Vec<String> = issues
+        .iter()
+        .filter(|i| i.what.contains("not in the library") || i.what.contains("has no pin"))
+        .map(|i| format!("{}: {}", i.at, i.what))
+        .collect();
     assert!(bad.is_empty(), "{bad:#?}");
     // all four simulated: the mainboard's GD32H737 too (the Creator 5's has a simulated engine)
     let mut hw = hw;
@@ -266,9 +295,13 @@ fn labels_of_a_board_resolve() {
 #[test]
 fn settings_and_attachments_go_into_the_machine_file() {
     let (_, d) = fixture("desc-k1c.json");
-    let hw = machine_file(&d, "k1c", &json!({"chips": "simulated", "usb_hub": "on", "cfs": 2, "hardware": "stock", "fast_heat": "on"}),
-                          &json!({"probes": [{"name": "bltouch", "type": "bltouch", "pins": ["PC13", "nozzle_mcu:PA8"], "x_offset": -30.0, "y_offset": 0.0}],
-                                  "cameras": [{"name": "cam", "type": "webcam", "pos": [0, -50, 200], "look": [110, 110, 0], "on": "frame"}]}));
+    let hw = machine_file(
+        &d,
+        "k1c",
+        &json!({"chips": "simulated", "usb_hub": "on", "cfs": 2, "hardware": "stock", "fast_heat": "on"}),
+        &json!({"probes": [{"name": "bltouch", "type": "bltouch", "pins": ["PC13", "nozzle_mcu:PA8"], "x_offset": -30.0, "y_offset": 0.0}],
+                                  "cameras": [{"name": "cam", "type": "webcam", "pos": [0, -50, 200], "look": [110, 110, 0], "on": "frame"}]}),
+    );
     let chips: Vec<&Value> = hw["boards"].as_array().unwrap().iter().flat_map(|b| b["chips"].as_array().unwrap()).collect();
     assert!(chips.iter().filter(|c| c["core"] != true).all(|c| c["run"] == "simulated"), "{chips:?}");
     assert_eq!(hw["boards"][0]["options"]["usb_hub"], "on");

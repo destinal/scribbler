@@ -12,7 +12,12 @@ pub fn is(word: &str) -> bool {
 }
 
 pub fn run(m: &Machine, words: &[&String], json: bool) -> Result<()> {
-    let chip = || words.get(1).map(|s| s.as_str()).ok_or_else(|| anyhow::anyhow!("which chip? ({})", scribbler_core::simchips::names(&m.desc()).join(", ")));
+    let chip = || {
+        words
+            .get(1)
+            .map(|s| s.as_str())
+            .ok_or_else(|| anyhow::anyhow!("which chip? ({})", scribbler_core::simchips::names(&m.desc()).join(", ")))
+    };
     match words.first().map(|s| s.as_str()).unwrap_or("status") {
         "status" => {
             let s = chipsview::status(m);
@@ -26,7 +31,12 @@ pub fn run(m: &Machine, words: &[&String], json: bool) -> Result<()> {
         }
         "reset" => println!("{}", chipsview::reset(m, chip()?)?),
         "power-cycle" => {
-            let off = words.iter().position(|w| *w == "--off-ms").and_then(|i| words.get(i + 1)).and_then(|n| n.parse::<u64>().ok()).unwrap_or(1000);
+            let off = words
+                .iter()
+                .position(|w| *w == "--off-ms")
+                .and_then(|i| words.get(i + 1))
+                .and_then(|n| n.parse::<u64>().ok())
+                .unwrap_or(1000);
             println!("{}", chipsview::power_cycle(m, chip()?, std::time::Duration::from_millis(off))?);
         }
         "boot" | "boot-loader" => println!("{}", chipsview::boot_loader(m, chip()?)?),

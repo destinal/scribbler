@@ -68,7 +68,10 @@ pub(crate) fn gpt(head: &[u8]) -> Result<Gpt> {
     if alt_lba == 0 || alt_lba >= DISK_MAX / SECTOR || size < 128 || size > 4096 || count > 1024 {
         bail!("the GPT's header does not make sense (disk size, entry count or size): not a dump of a Creator 5's eMMC?");
     }
-    let from = entries_lba.checked_mul(SECTOR).filter(|f| *f < head.len() as u64).ok_or_else(|| anyhow!("the GPT's partition entries are not in the dump of the eMMC's start"))? as usize;
+    let from = entries_lba
+        .checked_mul(SECTOR)
+        .filter(|f| *f < head.len() as u64)
+        .ok_or_else(|| anyhow!("the GPT's partition entries are not in the dump of the eMMC's start"))? as usize;
     let len = count as usize * size as usize;
     if from + len > head.len() {
         bail!("the GPT's partition entries are not in the dump of the eMMC's start");
@@ -168,7 +171,11 @@ pub fn image_from_dumps(dumps: &Path, out: &Path, say: &dyn Fn(&str)) -> Result<
             continue;
         }
         let n = copy_into(&src, &mut f, first * SECTOR, limit, &format!("p{num} {name}"))?;
-        say(&format!("p{num} {name}: {} MiB{}", n >> 20, if n < limit { format!(" of {} MiB (the rest zeros)", limit >> 20) } else { String::new() }));
+        say(&format!(
+            "p{num} {name}: {} MiB{}",
+            n >> 20,
+            if n < limit { format!(" of {} MiB (the rest zeros)", limit >> 20) } else { String::new() }
+        ));
     }
     let (entries_lba, b) = backup_gpt(&g);
     f.seek(SeekFrom::Start(entries_lba * SECTOR))?;
@@ -197,7 +204,8 @@ pub fn machine_of(image: &Path) -> Option<String> {
 
 /// The chips' firmware files the model names (models.json "chips"), in a stable order.
 fn chip_files(model: &Value) -> Vec<String> {
-    let mut f: Vec<String> = model["chips"].as_object().into_iter().flatten().filter_map(|(_, c)| c["firmware"].as_str().map(str::to_string)).collect();
+    let mut f: Vec<String> =
+        model["chips"].as_object().into_iter().flatten().filter_map(|(_, c)| c["firmware"].as_str().map(str::to_string)).collect();
     f.sort();
     f
 }
@@ -210,7 +218,11 @@ pub fn chip_firmware(model: &Value, image: &Path, chips: Option<&Path>, fw: &Pat
     if let Some(dir) = chips {
         let missing: Vec<&String> = files.iter().filter(|f| !dir.join(f).is_file()).collect();
         if !missing.is_empty() {
-            bail!("the chips' firmware folder {} lacks {}", dir.display(), missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+            bail!(
+                "the chips' firmware folder {} lacks {}",
+                dir.display(),
+                missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
+            );
         }
         for f in &files {
             std::fs::copy(dir.join(f), fw.join(f)).with_context(|| format!("copying {f}"))?;
@@ -224,7 +236,8 @@ pub fn chip_firmware(model: &Value, image: &Path, chips: Option<&Path>, fw: &Pat
         versions.sort_by(|a, b| version_key(b).cmp(&version_key(a)));
         for v in versions {
             let dir = format!("/PROGRAM/control/{v}");
-            let there: Vec<String> = fs.list(&dir).into_iter().filter(|e| !e.dir && e.bytes > 0 && e.bytes < 8 << 20).map(|e| e.name).collect();
+            let there: Vec<String> =
+                fs.list(&dir).into_iter().filter(|e| !e.dir && e.bytes > 0 && e.bytes < 8 << 20).map(|e| e.name).collect();
             if files.iter().all(|f| there.contains(f)) {
                 for f in &files {
                     std::fs::write(fw.join(f), fs.read(&format!("{dir}/{f}")))?;
@@ -234,8 +247,11 @@ pub fn chip_firmware(model: &Value, image: &Path, chips: Option<&Path>, fw: &Pat
             }
         }
     }
-    bail!("no firmware for the controller chips: the image has no FlashForge chip firmware (/PROGRAM/control/<version>/ on usershare); \
-           give a folder with {} (chips=DIR: OpenCreator's Kalico builds or FlashForge's own .hex files)", files.join(", "))
+    bail!(
+        "no firmware for the controller chips: the image has no FlashForge chip firmware (/PROGRAM/control/<version>/ on usershare); \
+           give a folder with {} (chips=DIR: OpenCreator's Kalico builds or FlashForge's own .hex files)",
+        files.join(", ")
+    )
 }
 
 /// "1.3.0" sorts below "1.10.0".
@@ -262,7 +278,8 @@ pub fn calibration_in(m: &crate::machine::Machine, image: &Path) -> Option<Strin
 }
 
 /// Where Klipper's configuration is on a Creator 5's eMMC: (partition, directory, whose).
-const CONFIGS: [(&str, &str, &str); 2] = [("userdata", "/opencreator/klipper/config", "OpenCreator's"), ("usershare", "/klipper/runConfig", "FlashForge's")];
+const CONFIGS: [(&str, &str, &str); 2] =
+    [("userdata", "/opencreator/klipper/config", "OpenCreator's"), ("usershare", "/klipper/runConfig", "FlashForge's")];
 
 /// Copies a directory of the image's file system (files up to CFG_FILE_MAX, three levels).
 fn copy_tree(fs: &disk::Fs, from: &str, to: &Path, depth: u32) -> Result<usize> {
@@ -297,20 +314,35 @@ pub fn config(model: &Value, image: &Path, cfg: &Path, say: &dyn Fn(&str)) -> Re
         let n = copy_tree(&fs, dir, cfg, 2)?;
         let pro = model["id"].as_str().is_some_and(|id| id.ends_with("-pro"));
         if cfg.join("printer.pro.cfg").is_file() {
-            std::fs::write(cfg.join("printer.model.cfg"), if pro { "# The Creator 5 Pro (scribbler's description)\n[include printer.pro.cfg]\n" }
-                                                           else { "# The Creator 5 (scribbler's description): no chamber heater, chamber fans or aux fan\n" })?;
+            std::fs::write(
+                cfg.join("printer.model.cfg"),
+                if pro {
+                    "# The Creator 5 Pro (scribbler's description)\n[include printer.pro.cfg]\n"
+                } else {
+                    "# The Creator 5 (scribbler's description): no chamber heater, chamber fans or aux fan\n"
+                },
+            )?;
         }
         say(&format!("Klipper's configuration: {whose} ({n} files, {part}:{dir})"));
         return Ok(whose.to_string());
     }
-    bail!("the image has no Klipper configuration where OpenCreator or FlashForge keep it ({})",
-          CONFIGS.iter().map(|(p, d, _)| format!("{p}:{d}")).collect::<Vec<_>>().join(", "))
+    bail!(
+        "the image has no Klipper configuration where OpenCreator or FlashForge keep it ({})",
+        CONFIGS.iter().map(|(p, d, _)| format!("{p}:{d}")).collect::<Vec<_>>().join(", ")
+    )
 }
 
 /// A new printer's directory: its eMMC (`disk.img`) from the dumps or the image `source`, the
 /// chips' firmware (`chips`, or the image's) and the configuration. Returns the firmware's
 /// name for the printer's record.
-pub fn new_printer(model: &Value, source: &Path, chips: Option<&Path>, dir: &Path, keep_machine_line: bool, say: &dyn Fn(&str)) -> Result<String> {
+pub fn new_printer(
+    model: &Value,
+    source: &Path,
+    chips: Option<&Path>,
+    dir: &Path,
+    keep_machine_line: bool,
+    say: &dyn Fn(&str),
+) -> Result<String> {
     let image = dir.join("disk.img");
     let from = if is_dumps(source) {
         say(&format!("putting the eMMC together from the dumps in {}", source.display()));
@@ -457,7 +489,8 @@ pub fn join_wifi(image: &Path, say: &dyn Fn(&str)) -> Result<()> {
         say("Wi-Fi: the image's own networks (usershare /wifi/wpa_supplicant.conf) kept");
         return Ok(());
     }
-    let text = format!("ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n\nnetwork={{\n\tssid=\"{WIFI_SSID}\"\n\tkey_mgmt=NONE\n}}\n");
+    let text =
+        format!("ctrl_interface=/var/run/wpa_supplicant\nupdate_config=1\n\nnetwork={{\n\tssid=\"{WIFI_SSID}\"\n\tkey_mgmt=NONE\n}}\n");
     let tmp = std::env::temp_dir().join(format!("scribbler-c5-wifi-{}", std::process::id()));
     std::fs::write(&tmp, &text)?;
     let r = fs.mkdirs("/wifi").and_then(|_| fs.write(WIFI_CONF, &tmp));
@@ -533,7 +566,12 @@ pub fn machine_differs(image: &Path, model: &Value) -> Option<String> {
     let fs = disk::Fs::open(image, "usershare")?;
     let text = String::from_utf8_lossy(&fs.read(STARTUP)).to_string();
     with_machine(&text, machine_value(model))?;
-    Some(text.lines().find_map(|l| l.trim().strip_prefix("MACHINE=")).map(|m| m.chars().take_while(|c| c.is_ascii_alphanumeric()).collect()).unwrap_or_default())
+    Some(
+        text.lines()
+            .find_map(|l| l.trim().strip_prefix("MACHINE="))
+            .map(|m| m.chars().take_while(|c| c.is_ascii_alphanumeric()).collect())
+            .unwrap_or_default(),
+    )
 }
 
 /// Only with the setting `KEEP_MACHINE` on (off unless chosen: it changes a file of the printer's).
@@ -550,7 +588,11 @@ pub fn keep_machine(image: &Path, model: &Value) -> Result<Option<String>> {
     let text = String::from_utf8_lossy(&old).to_string();
     let machine = machine_value(model);
     let Some(new) = with_machine(&text, machine) else { return Ok(None) };
-    let was = text.lines().find_map(|l| l.trim().strip_prefix("MACHINE=")).map(|m| m.chars().take_while(|c| c.is_ascii_alphanumeric()).collect()).unwrap_or_default();
+    let was = text
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("MACHINE="))
+        .map(|m| m.chars().take_while(|c| c.is_ascii_alphanumeric()).collect())
+        .unwrap_or_default();
     if fs.read(STARTUP_BACKUP).is_empty() {
         put_text(&fs, STARTUP_BACKUP, &text, "0100644")?;
     }
@@ -564,7 +606,8 @@ const MJPG_DIR: &str = "/mjpg-streamer";
 /// OpenCreator's choice of camera streamer, read at boot (userdata: /usr/data on the printer).
 const CAMERA_CONF: &str = "/opencreator/klipper/config/camera.conf";
 /// The line that chooses ustreamer, and why it was written.
-const USTREAMER_LINES: &str = "# scribbler: ustreamer, as this eMMC has no FlashForge mjpg_streamer (/usr/prog/mjpg-streamer)\nstreamer: ustreamer\n";
+const USTREAMER_LINES: &str =
+    "# scribbler: ustreamer, as this eMMC has no FlashForge mjpg_streamer (/usr/prog/mjpg-streamer)\nstreamer: ustreamer\n";
 
 /// `text` (camera.conf) choosing ustreamer: its streamer line put in its place, or added; None
 /// where it chooses ustreamer already.
@@ -590,7 +633,9 @@ fn with_ustreamer(text: &str) -> Option<String> {
             }
             Some(out)
         }
-        None if text.is_empty() => Some(format!("# Camera streamer, read at boot: mjpg_streamer, or ustreamer (experimental)\n{USTREAMER_LINES}")),
+        None if text.is_empty() => {
+            Some(format!("# Camera streamer, read at boot: mjpg_streamer, or ustreamer (experimental)\n{USTREAMER_LINES}"))
+        }
         None => Some(format!("{}{}{USTREAMER_LINES}", text, if text.ends_with('\n') { "" } else { "\n" })),
     }
 }
@@ -723,8 +768,11 @@ pub fn record_older(meta: &mut Value) -> bool {
 /// `record_older` for a printer about to start (nothing for any other board).
 pub fn before_start_record(m: &mut crate::machine::Machine) {
     if is_ours(m) && record_older(&mut m.meta) {
-        println!("this Creator 5 was made before {KEEP_MACHINE} and {CAMERA_FIX} were settings: both are on for it, as it behaved before \
-                  (they change files on the printer's disk; set {} {KEEP_MACHINE}=off / {CAMERA_FIX}=off switches them off)", m.id);
+        println!(
+            "this Creator 5 was made before {KEEP_MACHINE} and {CAMERA_FIX} were settings: both are on for it, as it behaved before \
+                  (they change files on the printer's disk; set {} {KEEP_MACHINE}=off / {CAMERA_FIX}=off switches them off)",
+            m.id
+        );
     }
 }
 
@@ -744,7 +792,8 @@ pub fn setting_state(m: &crate::machine::Machine, key: &str) -> String {
     let found = if !is_ours(m) || m.running() {
         None
     } else if key == KEEP_MACHINE {
-        machine_differs(&m.image(), &m.model()).map(|was| format!("the start-up says MACHINE={was}, this printer is a {}", machine_value(&m.model())))
+        machine_differs(&m.image(), &m.model())
+            .map(|was| format!("the start-up says MACHINE={was}, this printer is a {}", machine_value(&m.model())))
     } else {
         camera_fix(&m.image(), false).ok().flatten().map(|_| "this eMMC has no FlashForge mjpg_streamer".to_string())
     };
@@ -789,8 +838,11 @@ pub fn before_start(m: &crate::machine::Machine) {
     // FlashForge's start-up names the model, and OpenCreator picks its Klipper configuration by it at each boot
     if setting_on(&m.meta, KEEP_MACHINE) {
         match keep_machine(&image, &model) {
-            Ok(Some(was)) => println!("model: FlashForge's start-up said MACHINE={was}; set to {} for a {name} (usershare /app_startup.sh, that line only; \
-                                       the file as it was kept as app_startup.sh.scribbler-orig) - {KEEP_MACHINE} is on", machine_value(&model)),
+            Ok(Some(was)) => println!(
+                "model: FlashForge's start-up said MACHINE={was}; set to {} for a {name} (usershare /app_startup.sh, that line only; \
+                                       the file as it was kept as app_startup.sh.scribbler-orig) - {KEEP_MACHINE} is on",
+                machine_value(&model)
+            ),
             Ok(None) => {}
             Err(e) => eprintln!("model: FlashForge's start-up could not be checked ({e:#}): OpenCreator follows what it says"),
         }
@@ -945,7 +997,10 @@ mod tests {
         let back = with_machine(ff, "Creator5").unwrap();
         assert_eq!(with_machine(&back, "Creator5Pro").unwrap(), ff);
         // the first only, its indent and what follows the value kept
-        assert_eq!(with_machine("  MACHINE=Creator5 # x\nMACHINE=Other\n", "Creator5Pro").unwrap(), "  MACHINE=Creator5Pro # x\nMACHINE=Other\n");
+        assert_eq!(
+            with_machine("  MACHINE=Creator5 # x\nMACHINE=Other\n", "Creator5Pro").unwrap(),
+            "  MACHINE=Creator5Pro # x\nMACHINE=Other\n"
+        );
         assert_eq!(with_machine("X=1\n", "Creator5"), None);
         assert_eq!(with_machine("", "Creator5"), None);
     }

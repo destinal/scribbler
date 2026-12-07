@@ -141,8 +141,15 @@ pub unsafe extern "C" fn nvm_term_again(t: *const nvm_term) {
 // ---- the connection to a printer's adb service: one for each printer in this program
 
 pub(crate) fn adb_link(id: &str) -> std::sync::Arc<scribbler_core::adb::Link> {
-    static LINKS: std::sync::Mutex<Option<std::collections::HashMap<String, std::sync::Arc<scribbler_core::adb::Link>>>> = std::sync::Mutex::new(None);
-    LINKS.lock().unwrap().get_or_insert_with(Default::default).entry(id.to_string()).or_insert_with(|| scribbler_core::adb::Link::new(id)).clone()
+    static LINKS: std::sync::Mutex<Option<std::collections::HashMap<String, std::sync::Arc<scribbler_core::adb::Link>>>> =
+        std::sync::Mutex::new(None);
+    LINKS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(Default::default)
+        .entry(id.to_string())
+        .or_insert_with(|| scribbler_core::adb::Link::new(id))
+        .clone()
 }
 
 /// Connects (blocks for some seconds at most): {"ok":true} or the reason.

@@ -219,8 +219,12 @@ fn find_initramfs(v: &[u8]) -> Result<(usize, usize, usize)> {
                 while so + 4 <= v.len() && so - end < (1 << 20) && le32(v, so) == 0 {
                     so += 4;
                 }
-                if (end - s) % 4 == 0 && so % 8 == 0 && so + 4 <= v.len() && le32(v, so) as usize == end - s
-                    && v[end - 4..end - 2] == flags && crc32(&v[end - 8..end - 2]) == le32(v, end - 12)
+                if (end - s) % 4 == 0
+                    && so % 8 == 0
+                    && so + 4 <= v.len()
+                    && le32(v, so) as usize == end - s
+                    && v[end - 4..end - 2] == flags
+                    && crc32(&v[end - 8..end - 2]) == le32(v, end - 12)
                 {
                     if found.is_some() {
                         bail!("more than one XZ stream could be the initramfs");
@@ -377,7 +381,9 @@ pub fn unxz(x: &[u8]) -> Result<Vec<u8>> {
             return Err(bad("a block is out of place"));
         }
         let at = out.len();
-        lzma_rust2::Lzma2Reader::new(&x[b + hs..end], dict, None).read_to_end(&mut out).map_err(|e| bad(&format!("does not unpack ({e})")))?;
+        lzma_rust2::Lzma2Reader::new(&x[b + hs..end], dict, None)
+            .read_to_end(&mut out)
+            .map_err(|e| bad(&format!("does not unpack ({e})")))?;
         let check = (end + 3) & !3;
         if out.len() - at != size || crc32(&out[at..]) != le32(x, check) {
             return Err(bad("a block's size or CRC32 is wrong"));
@@ -510,8 +516,13 @@ pub fn rebuild(d: &[u8], items: &[Entry]) -> Result<(Vec<u8>, Report)> {
     // read back, the long way
     let chk = open(&out).context("the rebuilt kernel does not read back")?;
     let same_header = |a: &[u8; 64], b: &[u8; 64]| a[8..24] == b[8..24] && a[28..] == b[28..];
-    if out.len() != img.len || !same_header(&chk.header, &img.header) || chk.initramfs.0 != s || chk.initramfs.1 != blob.len()
-        || chk.initramfs.2 != so || chk.gzip_at != img.gzip_at || chk.gzip_len != img.gzip_len
+    if out.len() != img.len
+        || !same_header(&chk.header, &img.header)
+        || chk.initramfs.0 != s
+        || chk.initramfs.1 != blob.len()
+        || chk.initramfs.2 != so
+        || chk.gzip_at != img.gzip_at
+        || chk.gzip_len != img.gzip_len
         || chk.payload[..img.gzip_at] != img.payload[..img.gzip_at]
         || chk.payload[img.gzip_at + img.gzip_len..] != img.payload[img.gzip_at + img.gzip_len..]
     {
@@ -549,8 +560,15 @@ mod tests {
     fn synthetic() -> (Vec<u8>, Vec<u8>) {
         let load = 0x80f0_0000u32;
         let mut cpio = Vec::new();
-        let items: Vec<Entry> = (0..40).map(|k| Entry::file(&format!("bin/tool{k}"), 0o755,
-            format!("#!/bin/sh\n# tool {k}\necho {}\n", "busybox applet ".repeat(k + 3)).as_bytes())).collect();
+        let items: Vec<Entry> = (0..40)
+            .map(|k| {
+                Entry::file(
+                    &format!("bin/tool{k}"),
+                    0o755,
+                    format!("#!/bin/sh\n# tool {k}\necho {}\n", "busybox applet ".repeat(k + 3)).as_bytes(),
+                )
+            })
+            .collect();
         cpio.extend_from_slice(&make_cpio(&items));
         let x = stored_xz(&cpio);
         // vmlinux: code, the initramfs, zeros up to the 8-byte boundary, its size, more code
@@ -574,7 +592,12 @@ mod tests {
         let start = load + at;
         let hi = (start >> 16) + if start & 0x8000 != 0 { 1 } else { 0 };
         let mut p = vec![0u8; 0x40];
-        for w in [0x3c04_0000 | hi, 0x2484_0000 | (start & 0xffff), 0x3c05_0000 | (g.len() as u32 >> 16), 0x34a5_0000 | (g.len() as u32 & 0xffff)] {
+        for w in [
+            0x3c04_0000 | hi,
+            0x2484_0000 | (start & 0xffff),
+            0x3c05_0000 | (g.len() as u32 >> 16),
+            0x34a5_0000 | (g.len() as u32 & 0xffff),
+        ] {
             p.extend_from_slice(&w.to_le_bytes());
         }
         p.resize(at as usize, 0x55);
@@ -632,7 +655,14 @@ mod tests {
         let (img, _) = synthetic();
         // random data does not compress: more than the room
         let mut r = 0x1234_5678u32;
-        let noise: Vec<u8> = (0..200_000).map(|_| { r ^= r << 13; r ^= r >> 17; r ^= r << 5; r as u8 }).collect();
+        let noise: Vec<u8> = (0..200_000)
+            .map(|_| {
+                r ^= r << 13;
+                r ^= r >> 17;
+                r ^= r << 5;
+                r as u8
+            })
+            .collect();
         let e = rebuild(&img, &[Entry::file("big", 0o644, &noise)]).unwrap_err().to_string();
         assert!(e.contains("longer than the room"), "{e}");
     }

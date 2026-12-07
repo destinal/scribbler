@@ -144,7 +144,12 @@ mod tests {
     /// The cgroup a process is in (Linux): the line of the unified hierarchy.
     #[cfg(target_os = "linux")]
     fn cgroup(pid: u32) -> String {
-        std::fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap_or_default().lines().find(|l| l.starts_with("0::")).unwrap_or("").to_string()
+        std::fs::read_to_string(format!("/proc/{pid}/cgroup"))
+            .unwrap_or_default()
+            .lines()
+            .find(|l| l.starts_with("0::"))
+            .unwrap_or("")
+            .to_string()
     }
 
     /// A program started this way is in a scope of its own, not in this test's cgroup, and is

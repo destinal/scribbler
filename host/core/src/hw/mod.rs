@@ -133,7 +133,8 @@ pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>, wri
     let made = compile::printer_json_upto(&hw, Stage::Config)?;
     if made != d {
         // (which of the description's keys: a part cfg.rs does not read - a fan_generic's speed signal - is one)
-        let mut keys: Vec<&str> = made.as_object().into_iter().flatten().filter(|(k, v)| d.get(k.as_str()) != Some(*v)).map(|(k, _)| k.as_str()).collect();
+        let mut keys: Vec<&str> =
+            made.as_object().into_iter().flatten().filter(|(k, v)| d.get(k.as_str()) != Some(*v)).map(|(k, _)| k.as_str()).collect();
         keys.extend(d.as_object().into_iter().flatten().filter(|(k, _)| made.get(k.as_str()).is_none()).map(|(k, _)| k.as_str()));
         eprintln!("note: printer.json is made from the machine file (hardware.json), which differs from what printer.cfg says now ({}): the machine file is what counts \
                    (`scribbler hw ID export-config` gives the lines printer.cfg would need)", keys.join(", "));
@@ -191,7 +192,8 @@ pub(crate) fn is_port_pin(pin: &str) -> bool {
 /// part is a name (lower case, digits, "_").
 pub(crate) fn split_ref(s: &str) -> Option<(&str, &str)> {
     let (chip, rest) = s.split_once(':')?;
-    let ok_chip = !chip.is_empty() && chip.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+    let ok_chip = !chip.is_empty()
+        && chip.chars().next().is_some_and(|c| c.is_ascii_lowercase())
         && chip.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
     let ok_rest = !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || "-_.+/".contains(c));
     (ok_chip && ok_rest).then_some((chip, rest))
@@ -309,24 +311,70 @@ pub(crate) const SLOTS: &[Slot] = &[
 /// `prepare`, then the run), each with the stage that makes it. Keys made in a later stage than
 /// one that made them already keep their place (a JSON object's key keeps its position).
 pub(crate) const ORDER: &[(&str, Stage)] = &[
-    ("name", Stage::Config), ("kinematics", Stage::Config), ("corexy", Stage::Config), ("mcus", Stage::Config),
-    ("absent", Stage::Config), ("core", Stage::Config), ("axes", Stage::Config), ("drivers", Stage::Config),
-    ("travel", Stage::Config), ("frame_give", Stage::Config), ("sensorless", Stage::Config), ("z_stall_at", Stage::Config),
-    ("bed_size", Stage::Config), ("height", Stage::Config), ("start", Stage::Config), ("hotend", Stage::Config),
-    ("bed", Stage::Config), ("hotends", Stage::Config), ("chamber", Stage::Config), ("thermistors", Stage::Config),
-    ("heaters", Stage::Config), ("chamber_fans", Stage::Config),
-    ("docks", Stage::Config), ("coils", Stage::Config), ("mains", Stage::Config), ("feeders", Stage::Config),
-    ("analog", Stage::Config), ("touch", Stage::Config), ("gauge_per_mm", Stage::Config), ("wire", Stage::Config),
-    ("cutter", Stage::Config), ("cut_switch", Stage::Config), ("cut_switch_high", Stage::Config), ("wiper", Stage::Config),
-    ("z_limits", Stage::Config), ("gauges", Stage::Config), ("probe", Stage::Config), ("leds", Stage::Config),
-    ("lcd", Stage::Config), ("buzzer", Stage::Config), ("held_low", Stage::Config), ("selector", Stage::Config),
-    ("fans", Stage::Config), ("accel", Stage::Config), ("accels", Stage::Config), ("i2c", Stage::Config),
-    ("changer", Stage::Config), ("x_stop", Stage::Config), ("eddy", Stage::Config), ("z_motors", Stage::Config),
-    ("gantry_points", Stage::Config), ("probe_offset", Stage::Config), ("pad", Stage::Config),
-    ("thermistor_tables", Stage::Config), ("held_high", Stage::Config), ("accel_spi", Stage::Config),
+    ("name", Stage::Config),
+    ("kinematics", Stage::Config),
+    ("corexy", Stage::Config),
+    ("mcus", Stage::Config),
+    ("absent", Stage::Config),
+    ("core", Stage::Config),
+    ("axes", Stage::Config),
+    ("drivers", Stage::Config),
+    ("travel", Stage::Config),
+    ("frame_give", Stage::Config),
+    ("sensorless", Stage::Config),
+    ("z_stall_at", Stage::Config),
+    ("bed_size", Stage::Config),
+    ("height", Stage::Config),
+    ("start", Stage::Config),
+    ("hotend", Stage::Config),
+    ("bed", Stage::Config),
+    ("hotends", Stage::Config),
+    ("chamber", Stage::Config),
+    ("thermistors", Stage::Config),
+    ("heaters", Stage::Config),
+    ("chamber_fans", Stage::Config),
+    ("docks", Stage::Config),
+    ("coils", Stage::Config),
+    ("mains", Stage::Config),
+    ("feeders", Stage::Config),
+    ("analog", Stage::Config),
+    ("touch", Stage::Config),
+    ("gauge_per_mm", Stage::Config),
+    ("wire", Stage::Config),
+    ("cutter", Stage::Config),
+    ("cut_switch", Stage::Config),
+    ("cut_switch_high", Stage::Config),
+    ("wiper", Stage::Config),
+    ("z_limits", Stage::Config),
+    ("gauges", Stage::Config),
+    ("probe", Stage::Config),
+    ("leds", Stage::Config),
+    ("lcd", Stage::Config),
+    ("buzzer", Stage::Config),
+    ("held_low", Stage::Config),
+    ("selector", Stage::Config),
+    ("fans", Stage::Config),
+    ("accel", Stage::Config),
+    ("accels", Stage::Config),
+    ("i2c", Stage::Config),
+    ("changer", Stage::Config),
+    ("x_stop", Stage::Config),
+    ("eddy", Stage::Config),
+    ("z_motors", Stage::Config),
+    ("gantry_points", Stage::Config),
+    ("probe_offset", Stage::Config),
+    ("pad", Stage::Config),
+    ("thermistor_tables", Stage::Config),
+    ("held_high", Stage::Config),
+    ("accel_spi", Stage::Config),
     ("unwired_sensors", Stage::Config),
-    ("held_low", Stage::Kit), ("cut_switch", Stage::Kit), ("cut_switch_high", Stage::Kit), ("kit", Stage::Kit),
-    ("box", Stage::Start), ("guesses", Stage::Start), ("heat", Stage::Start),
+    ("held_low", Stage::Kit),
+    ("cut_switch", Stage::Kit),
+    ("cut_switch_high", Stage::Kit),
+    ("kit", Stage::Kit),
+    ("box", Stage::Start),
+    ("guesses", Stage::Start),
+    ("heat", Stage::Start),
     ("probes", Stage::Run),
 ];
 

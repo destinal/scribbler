@@ -92,9 +92,20 @@ struct Shared {
 pub struct nvm_copy(Arc<Shared>);
 
 #[no_mangle]
-pub unsafe extern "C" fn nvm_copy_start(id: *const c_char, upload: c_int, sources_json: *const c_char, dest: *const c_char) -> *mut nvm_copy {
+pub unsafe extern "C" fn nvm_copy_start(
+    id: *const c_char,
+    upload: c_int,
+    sources_json: *const c_char,
+    dest: *const c_char,
+) -> *mut nvm_copy {
     let (id, sources, dest) = (text(id), text(sources_json), text(dest));
-    let shared = Arc::new(Shared { ctl: Control::new(), asking: Default::default(), answered: Condvar::new(), over: AtomicBool::new(false), error: Default::default() });
+    let shared = Arc::new(Shared {
+        ctl: Control::new(),
+        asking: Default::default(),
+        answered: Condvar::new(),
+        over: AtomicBool::new(false),
+        error: Default::default(),
+    });
     let me = shared.clone();
     std::thread::spawn(move || {
         let work = std::panic::AssertUnwindSafe(|| -> anyhow::Result<()> {
@@ -142,10 +153,18 @@ pub unsafe extern "C" fn nvm_copy_state_json(c: *const nvm_copy) -> *mut c_char 
         let over = s.over.load(Ordering::SeqCst);
         let ((bytes, bytes_total), (files, files_total)) = (p.bytes(), p.files());
         let asking = s.asking.lock().unwrap().question.as_ref().map(|q| json!({"from": q.from, "to": q.to}));
-        let items: Vec<Value> = p.items.iter().map(|i| json!({"name": i.name, "state": i.state, "bytes": i.bytes as f64, "bytes_total": i.bytes_total as f64,
-            "files": i.files, "files_total": i.files_total, "skipped": i.skipped, "errors": i.errors, "notes": i.notes})).collect();
-        Ok(json!({"over": over, "phase": p.phase, "items": items, "current": p.current, "bytes": bytes as f64, "bytes_total": bytes_total as f64, "files": files,
-                  "files_total": files_total, "cancelled": p.cancelled, "fatal": p.fatal, "left": p.left, "asking": asking, "error": *s.error.lock().unwrap()}))
+        let items: Vec<Value> = p
+            .items
+            .iter()
+            .map(|i| {
+                json!({"name": i.name, "state": i.state, "bytes": i.bytes as f64, "bytes_total": i.bytes_total as f64,
+            "files": i.files, "files_total": i.files_total, "skipped": i.skipped, "errors": i.errors, "notes": i.notes})
+            })
+            .collect();
+        Ok(
+            json!({"over": over, "phase": p.phase, "items": items, "current": p.current, "bytes": bytes as f64, "bytes_total": bytes_total as f64, "files": files,
+                  "files_total": files_total, "cancelled": p.cancelled, "fatal": p.fatal, "left": p.left, "asking": asking, "error": *s.error.lock().unwrap()}),
+        )
     })
 }
 

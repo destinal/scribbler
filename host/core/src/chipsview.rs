@@ -29,7 +29,8 @@ pub const LOG: &str = "chip-actions.log";
 /// The same for the run, in its folder: {"CHIP": {"time", "action", "resets"}}.
 pub const ACTIONS: &str = "chip-actions.json";
 /// What a simulated chip is, in a line.
-pub const SIMULATED_NOTE: &str = "Simulated: scribbler's own model speaks Klipper's protocol by this program's dictionary; the program's code is not run.";
+pub const SIMULATED_NOTE: &str =
+    "Simulated: scribbler's own model speaks Klipper's protocol by this program's dictionary; the program's code is not run.";
 pub const EMULATED_NOTE: &str = "Emulated: the program itself runs in an emulated processor.";
 const OLD_EMULATOR: &str = "not reported by this emulator build (it is older than the Chips view)";
 
@@ -48,11 +49,14 @@ fn number(said: &str, key: &str) -> Option<u64> {
 /// Klipper's name for the chip ("mcu", "nozzle_mcu") and its section ("mcu", "mcu nozzle_mcu").
 fn klipper_name(chip: &Value) -> (String, String) {
     let name = chip["name"].as_str().unwrap_or("mcu");
-    let cfg = chip["cfg_name"].as_str().unwrap_or(match name {
-        "nozzle" => "nozzle_mcu",
-        "bed" => "leveling_mcu",
-        n => n,
-    }).to_string();
+    let cfg = chip["cfg_name"]
+        .as_str()
+        .unwrap_or(match name {
+            "nozzle" => "nozzle_mcu",
+            "bed" => "leveling_mcu",
+            n => n,
+        })
+        .to_string();
     let section = if cfg == "mcu" { "mcu".to_string() } else { format!("mcu {cfg}") };
     (cfg, section)
 }
@@ -84,7 +88,10 @@ fn shares_power(m: &Machine, chip: &str) -> Value {
     let Ok(board) = m.board() else {
         return unknown("the printer's board is not known");
     };
-    let reset = board.chip_reset_pin(chip).map(|p| format!(" Its reset line is the computer's pin {p}: held low, the chip waits.")).unwrap_or_default();
+    let reset = board
+        .chip_reset_pin(chip)
+        .map(|p| format!(" Its reset line is the computer's pin {p}: held low, the chip waits."))
+        .unwrap_or_default();
     match board.chip_supply_pin(chip) {
         Some(pin) => {
             let (all, by) = board.supply_chips();
@@ -113,7 +120,8 @@ fn file_facts(file: &Path) -> Value {
         return known;
     }
     let mut f = json!({"size": size});
-    f["sha256"] = crate::firmware::file_sha256(file).map(|s| json!(s)).unwrap_or_else(|e| unknown(format!("the file could not be read: {e}")));
+    f["sha256"] =
+        crate::firmware::file_sha256(file).map(|s| json!(s)).unwrap_or_else(|e| unknown(format!("the file could not be read: {e}")));
     match crate::firmware::dictionary(file) {
         Some(d) => {
             f["version"] = json!({"app": d["app"].as_str().unwrap_or("Klipper"), "version": d["version"], "build": d["build_versions"],
@@ -136,8 +144,11 @@ fn program(m: &Machine, chip: &Value) -> Value {
     let name = chip["name"].as_str().unwrap_or("");
     let package_file = chip["firmware"].as_str().unwrap_or("");
     let Some(file) = simchips::firmware_file(&m.dir, chip) else {
-        return unknown(if package_file.is_empty() { "the printer's description names no firmware file for this chip".to_string() }
-                       else { format!("the chip's firmware file is not in the printer's folder (fw/{package_file})") });
+        return unknown(if package_file.is_empty() {
+            "the printer's description names no firmware file for this chip".to_string()
+        } else {
+            format!("the chip's firmware file is not in the printer's folder (fw/{package_file})")
+        });
     };
     let mut p = file_facts(&file);
     p["file"] = json!(file.to_string_lossy());
@@ -151,12 +162,16 @@ fn program(m: &Machine, chip: &Value) -> Value {
     let entry = entries.iter().enumerate().rev().find(|(_, e)| e["sha256"] == p["sha256"]);
     p["origin"] = if flashed {
         match entry {
-            Some((i, e)) => json!({"kind": "flashed", "date": e["date"], "time": e["time"], "how": e["how"], "entry": i + 1, "entries": entries.len(), "stamp": e["stamp"],
+            Some((i, e)) => {
+                json!({"kind": "flashed", "date": e["date"], "time": e["time"], "how": e["how"], "entry": i + 1, "entries": entries.len(), "stamp": e["stamp"],
                                    "package": package,
                                    "words": format!("Flashed into the chip on {} ({}; history entry {} of {}).", e["date"].as_str().unwrap_or("?"),
-                                                    e["how"].as_str().unwrap_or("how is not recorded"), i + 1, entries.len())}),
-            None => json!({"kind": "flashed", "package": package, "date": unknown("the flash history has no entry for this program yet (it is looked at once a second while the printer runs)"),
-                           "words": "Written into the chip through its boot loader; the flash history has no entry for it yet."}),
+                                                    e["how"].as_str().unwrap_or("how is not recorded"), i + 1, entries.len())})
+            }
+            None => {
+                json!({"kind": "flashed", "package": package, "date": unknown("the flash history has no entry for this program yet (it is looked at once a second while the printer runs)"),
+                           "words": "Written into the chip through its boot loader; the flash history has no entry for it yet."})
+            }
         }
     } else if let Some(given) = m.meta["chip_programs"][name].as_object() {
         // a program the firmware package does not carry, taken from a file at `create` (`machine::chip_programs`: the Ender-3 V3 SE's mainboard)
@@ -221,7 +236,9 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
         l["bytes_in"] = get("rx");
         l["bytes_out"] = get("tx");
     } else {
-        l["bytes_in"] = unknown("the emulator counts a serial line's bytes only; this chip's line is USB or CAN (Klipper's own count is under Klipper)");
+        l["bytes_in"] = unknown(
+            "the emulator counts a serial line's bytes only; this chip's line is USB or CAN (Klipper's own count is under Klipper)",
+        );
         l["bytes_out"] = l["bytes_in"].clone();
     }
     l["baud"] = match number(ctl_text, "baud") {
@@ -241,10 +258,14 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
     let last = &done[name];
     l["resets"] = resets.map(|r| json!(r.saturating_sub(1))).unwrap_or_else(|| unknown(OLD_EMULATOR));
     l["last_reset"] = match (resets, last["resets"].as_u64()) {
-        (None, _) if last.is_object() => json!({"time": last["time"], "cause": format!("{} from here; whether the chip was reset again since is {OLD_EMULATOR}", last["action"].as_str().unwrap_or("an action"))}),
+        (None, _) if last.is_object() => {
+            json!({"time": last["time"], "cause": format!("{} from here; whether the chip was reset again since is {OLD_EMULATOR}", last["action"].as_str().unwrap_or("an action"))})
+        }
         (None, _) => unknown(OLD_EMULATOR),
         (Some(1), None) => json!({"time": m.meta["started"], "cause": "the printer's start"}),
-        (Some(r), Some(at)) if r == at => json!({"time": last["time"], "cause": format!("{} from here", last["action"].as_str().unwrap_or("an action"))}),
+        (Some(r), Some(at)) if r == at => {
+            json!({"time": last["time"], "cause": format!("{} from here", last["action"].as_str().unwrap_or("an action"))})
+        }
         (Some(r), at) => json!({"time": unknown("the emulator does not keep the time of a reset"),
                                 "cause": format!("not from here: the chip's own program (Klipper's FIRMWARE_RESTART, a loader starting a new program) or the printer's computer reset it; {} reset(s) since {}",
                                                  r - at.unwrap_or(1), if at.is_some() { "the last action from here" } else { "the printer's start" })}),
@@ -254,7 +275,9 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
         l["simulated"] = json!({"state": sim["state"], "commands": sim["commands"], "steps": sim["steps"], "late": sim["late"],
                                 "commands_without_model": sim["unmodelled"], "error": sim["error"], "flashed": sim["flashed"]});
         if word(ctl_text, "loadfail").is_some() {
-            l["simulated"]["chosen_failed"] = json!("The chosen program has no Klipper dictionary; the simulated chip goes on as before (it speaks by the program it had).");
+            l["simulated"]["chosen_failed"] = json!(
+                "The chosen program has no Klipper dictionary; the simulated chip goes on as before (it speaks by the program it had)."
+            );
         }
     }
     // -- Klipper's view
@@ -279,7 +302,8 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
             if matches!(state, "shutdown" | "error") && !message.is_empty() {
                 let names_it = message.contains(&format!("'{cfg}'")) || message.contains(&format!("\"{cfg}\""));
                 // (a message that names another chip and not this one is that chip's: this one is not shown as shut down)
-                let other = others.iter().find(|o| *o != &cfg && (message.contains(&format!("'{o}'")) || message.contains(&format!("\"{o}\""))));
+                let other =
+                    others.iter().find(|o| *o != &cfg && (message.contains(&format!("'{o}'")) || message.contains(&format!("\"{o}\""))));
                 match other {
                     Some(o) if !names_it => l["klipper"]["over"] = json!(o),
                     _ => shutdown = json!({"state": state, "reason": message, "names_this_chip": names_it}),
@@ -301,28 +325,47 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
     let board = m.board().ok();
     let supply_pin = board.as_ref().and_then(|b| b.chip_supply_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default();
     let (state, words) = if l["power"] == "off" {
-        ("unpowered", match off_by.as_deref() {
-            Some("board") => format!("Without power: the printer's computer has switched the chips' supply off{supply_pin}"),
-            Some("hand+board") => format!("Without power (switched off from here; and the printer's computer has switched the chips' supply off{supply_pin})"),
-            _ => "Without power (switched off from here)".to_string(),
-        })
+        (
+            "unpowered",
+            match off_by.as_deref() {
+                Some("board") => format!("Without power: the printer's computer has switched the chips' supply off{supply_pin}"),
+                Some("hand+board") => format!(
+                    "Without power (switched off from here; and the printer's computer has switched the chips' supply off{supply_pin})"
+                ),
+                _ => "Without power (switched off from here)".to_string(),
+            },
+        )
     } else if l["power"] == "held" {
-        ("held", format!("Held in reset by the printer's computer{}",
-                         board.as_ref().and_then(|b| b.chip_reset_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default()))
+        (
+            "held",
+            format!(
+                "Held in reset by the printer's computer{}",
+                board.as_ref().and_then(|b| b.chip_reset_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default()
+            ),
+        )
     } else if l["dead"].is_object() && l["in_loader"] != true {
         // (the state key stays "dead": scripts read it; the words say what happened and why)
         ("dead", crate::crash::dead_words(crash.as_ref().filter(|c| c["kind"] == "dead"), l["dead"]["pc"].as_str()))
     } else if l["in_loader"] == true {
-        ("loader", match l["loader"].as_str() {
-            Some("rom") => "In the chip's ROM boot loader",
-            Some("stage") => "In FlashForge's boot stage (it says \"Ready\" until the printer's system starts the program or sends a new one)",
-            Some("listening") => "Started; its boot loader still answers on the line (until Klipper's first message)",
-            _ => "In its boot loader",
-        }.to_string())
+        (
+            "loader",
+            match l["loader"].as_str() {
+                Some("rom") => "In the chip's ROM boot loader",
+                Some("stage") => {
+                    "In FlashForge's boot stage (it says \"Ready\" until the printer's system starts the program or sends a new one)"
+                }
+                Some("listening") => "Started; its boot loader still answers on the line (until Klipper's first message)",
+                _ => "In its boot loader",
+            }
+            .to_string(),
+        )
     } else if shutdown["names_this_chip"] == true {
         ("shutdown", format!("Shut down: {}", shutdown["reason"].as_str().unwrap_or("")))
     } else if shutdown.is_object() {
-        ("shutdown", format!("Klipper is in {}: {}", shutdown["state"].as_str().unwrap_or("shutdown"), shutdown["reason"].as_str().unwrap_or("")))
+        (
+            "shutdown",
+            format!("Klipper is in {}: {}", shutdown["state"].as_str().unwrap_or("shutdown"), shutdown["reason"].as_str().unwrap_or("")),
+        )
     } else if sim["running_as"] == SIMULATED && sim["state"] == "waiting" {
         ("waiting", "Started; Klipper has not configured it (yet)".to_string())
     } else if let Some(c) = crash.as_ref().filter(|c| c["kind"] == "loop") {
@@ -330,8 +373,14 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
     } else if l["klipper"]["connected"] == true {
         ("running", "Running; Klipper is connected".to_string())
     } else if l["klipper"]["state"].is_string() {
-        ("running", format!("Running; Klipper is {}{}", l["klipper"]["state"].as_str().filter(|s| !s.is_empty()).unwrap_or("not answering"),
-                            l["klipper"]["over"].as_str().map(|o| format!(" over another chip ({o})")).unwrap_or_default()))
+        (
+            "running",
+            format!(
+                "Running; Klipper is {}{}",
+                l["klipper"]["state"].as_str().filter(|s| !s.is_empty()).unwrap_or("not answering"),
+                l["klipper"]["over"].as_str().map(|o| format!(" over another chip ({o})")).unwrap_or_default()
+            ),
+        )
     } else {
         ("running", "Running; whether Klipper talks to it is not known".to_string())
     };
@@ -370,8 +419,10 @@ fn can(m: &Machine, chip: &Value, sim: &Value, running: bool) -> Value {
     let load = ctl.as_deref().and_then(|c| word(c, "load"));
     // the printer's computer has the chips' supply off (the K1 family's PB28): nothing a hand does here brings this one back
     if ctl.as_deref().and_then(|c| word(c, "off")).is_some_and(|by| by.contains("board")) {
-        let why = format!("The printer's computer has switched the chips' supply off{}: the chip has no power until it switches it on again.",
-                          m.board().ok().and_then(|b| b.chip_supply_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default());
+        let why = format!(
+            "The printer's computer has switched the chips' supply off{}: the chip has no power until it switches it on again.",
+            m.board().ok().and_then(|b| b.chip_supply_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default()
+        );
         return json!({"reset": {"ok": false, "why": why}, "power_cycle": {"ok": false, "why": why}, "boot": {"ok": false, "why": why},
                       "use": {"now": false, "words": format!("{why} The chosen program runs from the printer's next start (stop, start).")}});
     }
@@ -387,21 +438,28 @@ fn can(m: &Machine, chip: &Value, sim: &Value, running: bool) -> Value {
         json!({"ok": true, "words": format!("Power off for a second, then on: the chip loses its memory and starts from nothing. {}", shares_power(m, name).as_str().unwrap_or(""))})
     };
     let boot = match family {
-        "gd32f303" | "gd32e230" if chip["board"] != "creator5" =>
-            json!({"ok": true, "same_as_reset": true, "words": "This chip's boot loader (Creality's) runs at every reset and hands over to the program by itself: the same as Reset."}),
-        "gd32h737" if chip["board"] == "creator5" =>
-            json!({"ok": true, "words": "Reset with the BOOT0 pin high: the chip's ROM loader has the serial line until a flasher starts a program or the chip is reset again."}),
-        "n32g455" | "n32g430" =>
-            json!({"ok": true, "words": "Reset into FlashForge's boot stage, which stays (\"Ready\") until the printer's system starts the program or sends a new one - at the printer's next start at the latest."}),
+        "gd32f303" | "gd32e230" if chip["board"] != "creator5" => {
+            json!({"ok": true, "same_as_reset": true, "words": "This chip's boot loader (Creality's) runs at every reset and hands over to the program by itself: the same as Reset."})
+        }
+        "gd32h737" if chip["board"] == "creator5" => {
+            json!({"ok": true, "words": "Reset with the BOOT0 pin high: the chip's ROM loader has the serial line until a flasher starts a program or the chip is reset again."})
+        }
+        "n32g455" | "n32g430" => {
+            json!({"ok": true, "words": "Reset into FlashForge's boot stage, which stays (\"Ready\") until the printer's system starts the program or sends a new one - at the printer's next start at the latest."})
+        }
         _ => json!({"ok": false, "why": format!("No way into a boot loader of this chip ({family}) from its board is modelled.")}),
     };
     // "Run this one" while the printer runs: in place where the chip's emulator can take another program at a reset
-    let next = |why: &str| json!({"now": false, "words": format!("{why} The chosen program runs from the printer's next start (stop, start).")});
+    let next =
+        |why: &str| json!({"now": false, "words": format!("{why} The chosen program runs from the printer's next start (stop, start).")});
     let now = |how: &str| json!({"now": true, "words": format!("In place: the chip is held, {how}, and let go - it starts the chosen program. Klipper loses the chip and says so; FIRMWARE_RESTART brings it back on the new program.")});
     let using = if family == "rp2040" {
         next("An RP2040's flash cannot be replaced while the printer runs yet.")
     } else if simulated && kind != "serial" {
-        next(&format!("A simulated chip on {} is made from its program's dictionary once, at the printer's start.", if kind == "usb" { "USB" } else { "CAN" }))
+        next(&format!(
+            "A simulated chip on {} is made from its program's dictionary once, at the printer's start.",
+            if kind == "usb" { "USB" } else { "CAN" }
+        ))
     } else {
         match load.as_deref() {
             Some("flash") => now("its flash replaced by the chosen program"),
@@ -431,9 +489,13 @@ pub fn status(m: &Machine) -> Value {
         let Some(name) = c["name"].as_str() else { continue };
         let sim = sims.as_array().into_iter().flatten().find(|s| s["name"] == name).cloned().unwrap_or(Value::Null);
         let (cfg, section) = klipper_name(c);
-        let board = hw["boards"].as_array().into_iter().flatten()
+        let board = hw["boards"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .find(|b| b["chips"].as_array().into_iter().flatten().any(|k| k["id"] == name))
-            .and_then(|b| b["name"].as_str().or(b["id"].as_str()).or(b["part"].as_str())).map(|b| json!(b))
+            .and_then(|b| b["name"].as_str().or(b["id"].as_str()).or(b["part"].as_str()))
+            .map(|b| json!(b))
             .unwrap_or_else(|| unknown("the printer has no machine file (hardware.json) that says which board the chip is on"));
         let program = program(m, c);
         let set = sim["kind"].as_str().unwrap_or(simchips::EMULATED);
@@ -477,19 +539,27 @@ fn chip_of(m: &Machine, name: &str) -> Result<(Value, Endpoint)> {
         bail!("this printer's chips are {}", simchips::names(&desc).join(", "));
     };
     if !m.running() {
-        bail!("The printer is off: a chip that is not running cannot be reset. Its program and history can be looked at (chips {} status).", m.id);
+        bail!(
+            "The printer is off: a chip that is not running cannot be reset. Its program and history can be looked at (chips {} status).",
+            m.id
+        );
     }
     let chip = desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == known.as_str()).cloned().unwrap_or(Value::Null);
-    let q = Endpoints::load(&m.run_dir()).find(&format!("{known}-qmp")).ok_or_else(|| anyhow!("chip \"{known}\" has no emulator of its own in this run"))?;
+    let q = Endpoints::load(&m.run_dir())
+        .find(&format!("{known}-qmp"))
+        .ok_or_else(|| anyhow!("chip \"{known}\" has no emulator of its own in this run"))?;
     Ok((chip, q))
 }
 
 fn ctl(q: &Endpoint, what: &str) -> Result<()> {
-    crate::qmp::ask(q, "qom-set", json!({"path": "/machine", "property": "chip-ctl", "value": what})).map(|_| ())
-        .map_err(|e| {
-            let text = format!("{e:#}");
-            if text.contains("not found") { anyhow!("this emulator build cannot do that (it is older than the Chips view); Reset works with it") } else { anyhow!("{text}") }
-        })
+    crate::qmp::ask(q, "qom-set", json!({"path": "/machine", "property": "chip-ctl", "value": what})).map(|_| ()).map_err(|e| {
+        let text = format!("{e:#}");
+        if text.contains("not found") {
+            anyhow!("this emulator build cannot do that (it is older than the Chips view); Reset works with it")
+        } else {
+            anyhow!("{text}")
+        }
+    })
 }
 
 /// The action into the log and the run's record.
@@ -532,8 +602,12 @@ pub fn power_cycle(m: &Machine, name: &str, off: Duration) -> Result<String> {
     ctl(&q, "off")?;
     std::thread::sleep(off);
     ctl(&q, "on")?;
-    let said = format!("chip \"{known}\" was without power for {} ms and has it again: it starts from nothing. Shared supply: {} {}",
-                       off.as_millis(), shares_power(m, &known).as_str().unwrap_or(""), klipper_will(m));
+    let said = format!(
+        "chip \"{known}\" was without power for {} ms and has it again: it starts from nothing. Shared supply: {} {}",
+        off.as_millis(),
+        shares_power(m, &known).as_str().unwrap_or(""),
+        klipper_will(m)
+    );
     record(m, &known, "Power cycle", &said, &q);
     Ok(said)
 }
@@ -571,15 +645,29 @@ pub fn use_program(m: &Machine, name: &str, which: &str, now: bool) -> Result<St
     let sim = simchips::status(m).as_array().into_iter().flatten().find(|s| s["name"] == known.as_str()).cloned().unwrap_or(Value::Null);
     let using = can(m, &chip, &sim, true)["use"].clone();
     if using["now"] != true {
-        bail!("{} (Without --now: chips {} use {known} {which}, with the printer off.)", using["words"].as_str().unwrap_or("Not while the printer runs."), m.id);
+        bail!(
+            "{} (Without --now: chips {} use {known} {which}, with the printer off.)",
+            using["words"].as_str().unwrap_or("Not while the printer runs."),
+            m.id
+        );
     }
     let before = simchips::firmware_file(&m.dir, &chip);
     // a simulated chip speaks by the program's dictionary: a program without one cannot be chosen for it (nothing is changed)
     if sim["running_as"] == SIMULATED {
         let all = crate::flashhist::summary(&m.dir);
-        let entry = all.as_array().into_iter().flatten().find(|c| c["chip"] == known.as_str())
-            .and_then(|c| c["entries"].as_array()).into_iter().flatten()
-            .find(|e| which == "factory" && e["stamp"] == "factory" || e["stamp"].as_str().is_some_and(|s| which != "factory" && s.starts_with(which))).cloned();
+        let entry = all
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["chip"] == known.as_str())
+            .and_then(|c| c["entries"].as_array())
+            .into_iter()
+            .flatten()
+            .find(|e| {
+                which == "factory" && e["stamp"] == "factory"
+                    || e["stamp"].as_str().is_some_and(|s| which != "factory" && s.starts_with(which))
+            })
+            .cloned();
         if entry.as_ref().is_some_and(|e| e["version"].is_null()) {
             bail!("The chosen program has no Klipper dictionary, and a simulated chip speaks by its program's dictionary: nothing was changed. Set the chip to emulated to run that program (set {} chip.{known}=emulated, from the printer's next start).", m.id);
         }
@@ -603,9 +691,13 @@ pub fn use_program(m: &Machine, name: &str, which: &str, now: bool) -> Result<St
         record(m, &known, "Run this one (from the next start)", &said, &q);
         bail!("{said}");
     }
-    let said = format!("{} now: the chip was held, its program replaced{} and the chip let go. {}",
-                       said.trim_end_matches(" from its next start").replace(" already: nothing changed", " (it was the chip's program already; loaded again)"),
-                       if before.as_deref() == Some(file.as_path()) { "" } else { " (another file)" }, klipper_will(m));
+    let said = format!(
+        "{} now: the chip was held, its program replaced{} and the chip let go. {}",
+        said.trim_end_matches(" from its next start")
+            .replace(" already: nothing changed", " (it was the chip's program already; loaded again)"),
+        if before.as_deref() == Some(file.as_path()) { "" } else { " (another file)" },
+        klipper_will(m)
+    );
     record(m, &known, "Run this one", &said, &q);
     Ok(said)
 }
@@ -628,10 +720,14 @@ pub fn use_file(m: &Machine, name: &str, file: &Path, now: bool) -> Result<Strin
     let running = m.running();
     let q = if now && running {
         let (_, q) = chip_of(m, &known)?;
-        let sim = simchips::status(m).as_array().into_iter().flatten().find(|s| s["name"] == known.as_str()).cloned().unwrap_or(Value::Null);
+        let sim =
+            simchips::status(m).as_array().into_iter().flatten().find(|s| s["name"] == known.as_str()).cloned().unwrap_or(Value::Null);
         let using = can(m, &chip, &sim, true)["use"].clone();
         if using["now"] != true || using["not_factory"] == true {
-            bail!("{} (Without \"now\": with the printer off, from its next start.)", using["words"].as_str().unwrap_or("Not while the printer runs."));
+            bail!(
+                "{} (Without \"now\": with the printer off, from its next start.)",
+                using["words"].as_str().unwrap_or("Not while the printer runs.")
+            );
         }
         Some(q)
     } else {
@@ -677,12 +773,29 @@ pub fn text(status: &Value, only: Option<&str>) -> String {
         let l = &c["live"];
         line("chip", format!("{} ({}, part {}), board: {}", say(&c["name"]), say(&c["family"]), say(&c["part"]), say(&c["board"])));
         line("Klipper's", format!("[{}]", say(&c["klipper_section"])));
-        line("line", if c["link"]["kind"].is_string() { format!("{} {}, to {}", say(&c["link"]["kind"]), say(&c["link"]["device"]), say(&c["link"]["to"])) } else { say(&c["link"]) });
-        line("runs as", format!("{}{}", say(&c["run"]["note"]), c["run"]["change"].as_str().map(|n| format!(" ({n})")).unwrap_or_default()));
+        line(
+            "line",
+            if c["link"]["kind"].is_string() {
+                format!("{} {}, to {}", say(&c["link"]["kind"]), say(&c["link"]["device"]), say(&c["link"]["to"]))
+            } else {
+                say(&c["link"])
+            },
+        );
+        line(
+            "runs as",
+            format!("{}{}", say(&c["run"]["note"]), c["run"]["change"].as_str().map(|n| format!(" ({n})")).unwrap_or_default()),
+        );
         let p = &c["program"];
         if p["file"].is_string() {
             let v = &p["version"];
-            line("version", if v["version"].is_string() { format!("{} {} (build: {})", say(&v["app"]), say(&v["version"]), say(&v["build"])) } else { say(v) });
+            line(
+                "version",
+                if v["version"].is_string() {
+                    format!("{} {} (build: {})", say(&v["app"]), say(&v["version"]), say(&v["build"]))
+                } else {
+                    say(v)
+                },
+            );
             line("loader's name", say(&p["loader_name"]));
             line("file", format!("{} ({} bytes)", say(&p["file_in_printer"]), p["size"]));
             line("sha256", say(&p["sha256"]));
@@ -690,25 +803,56 @@ pub fn text(status: &Value, only: Option<&str>) -> String {
         } else {
             line("program", say(p));
         }
-        line("chip reports", match &c["reports"] {
-            r if r["same"] == true => "the same version".to_string(),
-            r if r["version"].is_string() => format!("{} - NOT the file's version", say(&r["version"])),
-            r => say(r),
-        });
+        line(
+            "chip reports",
+            match &c["reports"] {
+                r if r["same"] == true => "the same version".to_string(),
+                r if r["version"].is_string() => format!("{} - NOT the file's version", say(&r["version"])),
+                r => say(r),
+            },
+        );
         if l["state"].is_string() {
             line("state", say(&l["state_words"]));
             if l["crash"].is_object() {
-                line("crash", format!("{} ({}) - report {}", say(&l["crash"]["diagnosis"]), l["crash"]["evidence"].as_array().into_iter().flatten()
-                    .filter_map(Value::as_str).collect::<Vec<_>>().join(", "), say(&l["crash"]["report"])));
+                line(
+                    "crash",
+                    format!(
+                        "{} ({}) - report {}",
+                        say(&l["crash"]["diagnosis"]),
+                        l["crash"]["evidence"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+                        say(&l["crash"]["report"])
+                    ),
+                );
             }
             if l["shutdown"].is_object() {
                 line("shutdown", say(&l["shutdown"]["reason"]));
             }
             let k = &l["klipper"];
-            line("Klipper", if k["state"].is_string() { format!("{}; read {} / wrote {} bytes, {} retransmitted", say(&k["state"]), say(&k["bytes_read"]), say(&k["bytes_write"]), say(&k["bytes_retransmit"])) } else { say(k) });
+            line(
+                "Klipper",
+                if k["state"].is_string() {
+                    format!(
+                        "{}; read {} / wrote {} bytes, {} retransmitted",
+                        say(&k["state"]),
+                        say(&k["bytes_read"]),
+                        say(&k["bytes_write"]),
+                        say(&k["bytes_retransmit"])
+                    )
+                } else {
+                    say(k)
+                },
+            );
             line("baud", say(&l["baud"]));
             line("clock", format!("{} Hz", say(&l["clock_hz"])));
-            line("behind by", format!("{} ms; time slowed {}x{}", say(&l["behind_ms"]), say(&l["time_slowed"]), l["slowed_for"].as_str().map(|w| format!(" ({w})")).unwrap_or_default()));
+            line(
+                "behind by",
+                format!(
+                    "{} ms; time slowed {}x{}",
+                    say(&l["behind_ms"]),
+                    say(&l["time_slowed"]),
+                    l["slowed_for"].as_str().map(|w| format!(" ({w})")).unwrap_or_default()
+                ),
+            );
             line("last reset", if l["last_reset"]["cause"].is_string() { say(&l["last_reset"]["cause"]) } else { say(&l["last_reset"]) });
             line("bytes", format!("in {}, out {}", say(&l["bytes_in"]), say(&l["bytes_out"])));
             if l["simulated"].is_object() {
@@ -722,8 +866,12 @@ pub fn text(status: &Value, only: Option<&str>) -> String {
         line("", String::new());
     }
     let out = lines.join("\n");
-    format!("{} - {}\n{}\n", status["name"].as_str().unwrap_or(status["printer"].as_str().unwrap_or("")),
-            if status["running"] == true { "running" } else { "off" }, out)
+    format!(
+        "{} - {}\n{}\n",
+        status["name"].as_str().unwrap_or(status["printer"].as_str().unwrap_or("")),
+        if status["running"] == true { "running" } else { "off" },
+        out
+    )
 }
 
 #[cfg(test)]
@@ -735,7 +883,10 @@ mod tests {
         assert_eq!(klipper_name(&json!({"name": "nozzle"})), ("nozzle_mcu".to_string(), "mcu nozzle_mcu".to_string()));
         assert_eq!(klipper_name(&json!({"name": "mcu"})).1, "mcu");
         assert_eq!(klipper_name(&json!({"name": "eboard", "cfg_name": "eBoard"})).1, "mcu eBoard");
-        assert_eq!(link(&json!({"serial": "/dev/ttyS7"})), json!({"kind": "serial", "device": "/dev/ttyS7", "to": "the printer computer's serial port 7"}));
+        assert_eq!(
+            link(&json!({"serial": "/dev/ttyS7"})),
+            json!({"kind": "serial", "device": "/dev/ttyS7", "to": "the printer computer's serial port 7"})
+        );
         assert_eq!(link(&json!({"serial": "/dev/serial/by-id/usb-Klipper_stm32f103xe-if00"}))["kind"], "usb");
         assert!(link(&json!({}))["unknown"].is_string());
     }
@@ -760,7 +911,12 @@ mod tests {
                         "loader_name": "mcu0_120_G32-mcu0_004_000", "origin": {"words": "The firmware package's own: file a.bin."}},
             "reports": unknown("the printer is off"), "live": unknown("the printer is off"), "shares_power": "Not modelled."}]});
         let t = text(&s, None);
-        assert!(t.contains("not known - no Klipper dictionary") && t.contains("fw/a.bin (10 bytes)") && t.contains("not known - the printer is off"), "{t}");
+        assert!(
+            t.contains("not known - no Klipper dictionary")
+                && t.contains("fw/a.bin (10 bytes)")
+                && t.contains("not known - the printer is off"),
+            "{t}"
+        );
         assert!(!t.contains("/home/"), "{t}");
         assert!(text(&s, Some("nozzle")).lines().count() <= 2);
     }

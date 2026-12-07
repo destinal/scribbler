@@ -98,7 +98,11 @@ impl Cfg {
                     }
                     cur = None;
                 } else {
-                    self.sections.entry(section.clone()).or_insert_with(|| Sec { file: name.to_string(), line: n + 1, keys: IndexMap::new() });
+                    self.sections.entry(section.clone()).or_insert_with(|| Sec {
+                        file: name.to_string(),
+                        line: n + 1,
+                        keys: IndexMap::new(),
+                    });
                     cur = Some(section);
                 }
             } else if let Some(sec) = cur.as_ref().and_then(|c| self.sections.get_mut(c)) {
@@ -316,21 +320,41 @@ impl Report {
         if n > 0 {
             out.push(String::new());
         }
-        out.push(format!("{} pin{} and figure{} agree{}{}", self.ok, if self.ok == 1 { "" } else { "s" }, if self.ok == 1 { "" } else { "s" },
-                         if self.host > 0 { format!("; {} on the printer's own computer (Klipper's host process), not a chip of this machine: not checked", self.host) } else { String::new() },
-                         match self.acknowledged() {
-                             0 => String::new(),
-                             k if all => format!("; {k} acknowledged, shown above"),
-                             k => format!("; {k} acknowledged and not shown (`scribbler hw {id} lint --all` shows them)"),
-                         }));
+        out.push(format!(
+            "{} pin{} and figure{} agree{}{}",
+            self.ok,
+            if self.ok == 1 { "" } else { "s" },
+            if self.ok == 1 { "" } else { "s" },
+            if self.host > 0 {
+                format!("; {} on the printer's own computer (Klipper's host process), not a chip of this machine: not checked", self.host)
+            } else {
+                String::new()
+            },
+            match self.acknowledged() {
+                0 => String::new(),
+                k if all => format!("; {k} acknowledged, shown above"),
+                k => format!("; {k} acknowledged and not shown (`scribbler hw {id} lint --all` shows them)"),
+            }
+        ));
         if !self.calibration.is_empty() {
             let missing = self.calibration.iter().filter(|c| c.ends_with("the hardware file's own figure is used")).count();
             let saved = self.calibration.iter().filter(|c| c.contains("saved calibration")).count();
-            out.push(format!("{} calibration figure{} read {} at each start, not compared{}{}", self.calibration.len() - missing,
-                             if self.calibration.len() - missing == 1 { " is" } else { "s are" },
-                             if saved == 0 { "from the configuration".to_string() } else { format!("from the printer's saved calibration ({saved}) and its configuration") },
-                             if missing > 0 { format!("; {missing} the configuration does not have (the hardware file's own figure is used)") } else { String::new() },
-                             if all { ":" } else { " (`--all` lists them)" }));
+            out.push(format!(
+                "{} calibration figure{} read {} at each start, not compared{}{}",
+                self.calibration.len() - missing,
+                if self.calibration.len() - missing == 1 { " is" } else { "s are" },
+                if saved == 0 {
+                    "from the configuration".to_string()
+                } else {
+                    format!("from the printer's saved calibration ({saved}) and its configuration")
+                },
+                if missing > 0 {
+                    format!("; {missing} the configuration does not have (the hardware file's own figure is used)")
+                } else {
+                    String::new()
+                },
+                if all { ":" } else { " (`--all` lists them)" }
+            ));
             if all {
                 out.extend(self.calibration.iter().map(|c| format!("    {c}")));
             }
@@ -339,7 +363,10 @@ impl Report {
             out.push(format!("note: {}", c.replace("hw ID ", &format!("hw {id} "))));
         }
         for k in &self.stale {
-            out.push(format!("note: \"{k}\" is acknowledged in the hardware file and no longer found (`scribbler hw {id} unack {}` takes it out)", arg(k)));
+            out.push(format!(
+                "note: \"{k}\" is acknowledged in the hardware file and no longer found (`scribbler hw {id} unack {}` takes it out)",
+                arg(k)
+            ));
         }
         if all {
             let not: Vec<&str> = table()["not_compared"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -382,7 +409,11 @@ impl Report {
 
 /// A key as a word for a command line (quoted where the shell would split it).
 fn arg(key: &str) -> String {
-    if key.contains([' ', '!', '*', '?', '"', '$', '(', ')']) { format!("'{key}'") } else { key.to_string() }
+    if key.contains([' ', '!', '*', '?', '"', '$', '(', ')']) {
+        format!("'{key}'")
+    } else {
+        key.to_string()
+    }
 }
 
 /// A pin as a configuration writes it: "^!nozzle_mcu:PA5".
@@ -397,14 +428,19 @@ fn pin_refs(value: &str) -> Vec<PinRef> {
     // ("nozzle_mcu: PB8", as Creality's files write some: the chip and its pin are one word)
     static COLON: OnceLock<regex::Regex> = OnceLock::new();
     let value = COLON.get_or_init(|| regex::Regex::new(r":\s+").expect("a pattern")).replace_all(value, ":");
-    value.split([',', ' ', '\t', '\n']).filter(|w| !w.is_empty()).map(|word| {
-        let bare = word.trim_start_matches(['^', '~', '!']);
-        let inverted = word[..word.len() - bare.len()].contains('!');
-        match bare.split_once(':') {
-            Some((chip, pin)) => PinRef { chip: chip.trim().to_string(), pin: pin.trim().to_string(), inverted },
-            None => PinRef { chip: "mcu".to_string(), pin: bare.to_string(), inverted },
-        }
-    }).filter(|p| !p.pin.is_empty()).collect()
+    value
+        .split([',', ' ', '\t', '\n'])
+        .filter(|w| !w.is_empty())
+        .map(|word| {
+            let bare = word.trim_start_matches(['^', '~', '!']);
+            let inverted = word[..word.len() - bare.len()].contains('!');
+            match bare.split_once(':') {
+                Some((chip, pin)) => PinRef { chip: chip.trim().to_string(), pin: pin.trim().to_string(), inverted },
+                None => PinRef { chip: "mcu".to_string(), pin: bare.to_string(), inverted },
+            }
+        })
+        .filter(|p| !p.pin.is_empty())
+        .collect()
 }
 
 /// A section's kind ("tmc2208 stepper_x" -> "tmc2208") and the rest of its name.
@@ -414,7 +450,10 @@ fn kind_of(section: &str) -> (&str, &str) {
 
 fn spec_for(section: &str) -> Option<&'static Value> {
     let (kind, _) = kind_of(section);
-    table()["sections"].as_array()?.iter().find(|s| s["kind"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|k| crate::cfg::wildcard(k, kind)))
+    table()["sections"]
+        .as_array()?
+        .iter()
+        .find(|s| s["kind"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|k| crate::cfg::wildcard(k, kind)))
 }
 
 fn noun(rule: &str) -> String {
@@ -519,10 +558,28 @@ impl Check<'_> {
         format!("{}{}{line}", part_form(p), if disabled { " DISABLED" } else { "" })
     }
 
-    fn find(&mut self, class: Class, key: String, says: String, at: Option<&Val>, what: String, part: Option<(&Part, bool)>) -> &mut Finding {
+    fn find(
+        &mut self,
+        class: Class,
+        key: String,
+        says: String,
+        at: Option<&Val>,
+        what: String,
+        part: Option<(&Part, bool)>,
+    ) -> &mut Finding {
         let part_form = part.map(|(p, d)| self.form(p, d));
-        self.out.findings.push(Finding { class, key: format!("{}:{}", class.word(), key.replace(' ', "/")), says, at: at.map(|v| (v.file.clone(), v.line)), what, hints: Vec::new(),
-                                         part: part.map(|(p, _)| p.id.clone()), part_form, fix: None, acked: false });
+        self.out.findings.push(Finding {
+            class,
+            key: format!("{}:{}", class.word(), key.replace(' ', "/")),
+            says,
+            at: at.map(|v| (v.file.clone(), v.line)),
+            what,
+            hints: Vec::new(),
+            part: part.map(|(p, _)| p.id.clone()),
+            part_form,
+            fix: None,
+            acked: false,
+        });
         self.out.findings.last_mut().unwrap()
     }
 
@@ -556,8 +613,14 @@ impl Check<'_> {
         };
         let line = self.doc.line(&format!("parts.{}.enabled", p.id)).map(|l| format!(", {}:{l}", crate::hw::FILE)).unwrap_or_default();
         let id = p.id.clone();
-        let f = self.find(Class::Disabled, tail, says, Some(val),
-                          format!("needs {id}'s {signal} line on {pin}, and {id} is disabled in the hardware file (\"enabled\": false{line}): {effect}"), Some((&p, true)));
+        let f = self.find(
+            Class::Disabled,
+            tail,
+            says,
+            Some(val),
+            format!("needs {id}'s {signal} line on {pin}, and {id} is disabled in the hardware file (\"enabled\": false{line}): {effect}"),
+            Some((&p, true)),
+        );
         f.fix = Some(Fix { say: format!("enables {id} again"), edits: vec![(format!("parts.{id}.enabled"), json!(true))] });
     }
 
@@ -573,7 +636,11 @@ impl Check<'_> {
             return;
         };
         let family = self.m.chips[chip].family.clone();
-        let written = format!("{}{}", if r.inverted { "!" } else { "" }, if r.chip == "mcu" { r.pin.clone() } else { format!("{}:{}", r.chip, r.pin) });
+        let written = format!(
+            "{}{}",
+            if r.inverted { "!" } else { "" },
+            if r.chip == "mcu" { r.pin.clone() } else { format!("{}:{}", r.chip, r.pin) }
+        );
         let says = format!("[{section}] {key} {written}");
         let tail = format!("{section}.{key}:{}.{}", self.chip_text(chip), r.pin);
         // (Creality's [creality_extra_endstop] takes the word None for "no further end switch": the CFS-C line's
@@ -583,7 +650,14 @@ impl Check<'_> {
         }
         // (a SoC's own core - the SPARKX i8's own board: the library does not list its pins, any is taken)
         if !self.m.chips[chip].core && !library::chip_has_pin(&family, &r.pin) {
-            self.find(Class::NoStart, tail, says, Some(val), format!("a {family} has no pin {}: Klipper will stop with an error at its start", r.pin), None);
+            self.find(
+                Class::NoStart,
+                tail,
+                says,
+                Some(val),
+                format!("a {family} has no pin {}: Klipper will stop with an error at its start", r.pin),
+                None,
+            );
             return;
         }
         let at = (chip, r.pin.clone());
@@ -600,7 +674,14 @@ impl Check<'_> {
             } else if let Some(g) = ghost {
                 self.disabled(g, tail, says, val, &r.pin, "");
             } else {
-                self.find(Class::Nothing, tail, says, Some(val), format!("nothing is connected to {} of chip {} in the hardware file", r.pin, self.chip_text(chip)), None);
+                self.find(
+                    Class::Nothing,
+                    tail,
+                    says,
+                    Some(val),
+                    format!("nothing is connected to {} of chip {} in the hardware file", r.pin, self.chip_text(chip)),
+                    None,
+                );
             }
             return;
         };
@@ -609,7 +690,11 @@ impl Check<'_> {
         if rule == "line" {
             // one end of a line to another chip: is there such a net, and does it end where the section's other key says?
             let other_key = spec["other"].as_str().unwrap_or("");
-            let partner = self.cfg.get(section, other_key).and_then(|v| pin_refs(&v.text).into_iter().next()).and_then(|o| Some(((*self.mcus.get(&o.chip)?)?, o.pin)));
+            let partner = self
+                .cfg
+                .get(section, other_key)
+                .and_then(|v| pin_refs(&v.text).into_iter().next())
+                .and_then(|o| Some(((*self.mcus.get(&o.chip)?)?, o.pin)));
             match (self.lines.get(&at).cloned(), partner) {
                 (Some(far), Some(p)) if far != p => {
                     self.find(Class::Wrong, tail, says, Some(val), format!("the firmware takes this line to end on {} of chip {} ([{section}] {other_key}); in the hardware file it ends on {} of chip {} (\"nets\"): the firmware's test of the line will fail",
@@ -642,8 +727,12 @@ impl Check<'_> {
             // (an end switch whose pin an [hd_home X|Y] shares - [duplicate_pin_override], the Creator 5's X: a shared
             // pin is read with its first user's polarity, and Kalico sets up hd_home first; that section's own key
             // is the one compared)
-            let others = key == "endstop_pin" && self.cfg.sections.contains_key("duplicate_pin_override")
-                && self.cfg.sections.iter().any(|(s, sec)| kind_of(s).0 == "hd_home" && sec.keys.get("pin").is_some_and(|v| pin_refs(&v.text).iter().any(|o| o.chip == r.chip && o.pin == r.pin)));
+            let others = key == "endstop_pin"
+                && self.cfg.sections.contains_key("duplicate_pin_override")
+                && self.cfg.sections.iter().any(|(s, sec)| {
+                    kind_of(s).0 == "hd_home"
+                        && sec.keys.get("pin").is_some_and(|v| pin_refs(&v.text).iter().any(|o| o.chip == r.chip && o.pin == r.pin))
+                });
             match machine_inverted {
                 Some(mi) if mi != r.inverted && !others => {
                     let means = inv["means"].as_str().unwrap_or("it will act the other way round");
@@ -651,12 +740,28 @@ impl Check<'_> {
                         Some(param) => {
                             let now = p.params.get(param).cloned().unwrap_or(Value::Null);
                             let other = if now == inv["is"] { inv["else"].clone() } else { inv["is"].clone() };
-                            (format!("the configuration {} this line; the hardware file's {} has {param} {now}, which goes with {}: {means}",
-                                     if r.inverted { "inverts (\"!\")" } else { "does not invert (no \"!\")" }, p.id, if mi { "a \"!\"" } else { "no \"!\"" }),
-                             Some(Fix { say: format!("sets {}'s {param} to {other}", p.id), edits: vec![(format!("parts.{}.set.{param}", p.id), other)] }))
+                            (
+                                format!(
+                                    "the configuration {} this line; the hardware file's {} has {param} {now}, which goes with {}: {means}",
+                                    if r.inverted { "inverts (\"!\")" } else { "does not invert (no \"!\")" },
+                                    p.id,
+                                    if mi { "a \"!\"" } else { "no \"!\"" }
+                                ),
+                                Some(Fix {
+                                    say: format!("sets {}'s {param} to {other}", p.id),
+                                    edits: vec![(format!("parts.{}.set.{param}", p.id), other)],
+                                }),
+                            )
                         }
-                        None => (format!("the configuration {} this line; the board's connector for {} is active {}: {means}",
-                                         if r.inverted { "inverts (\"!\")" } else { "does not invert (no \"!\")" }, p.id, if mi { "low, which goes with a \"!\"" } else { "high, which goes with no \"!\"" }), None),
+                        None => (
+                            format!(
+                                "the configuration {} this line; the board's connector for {} is active {}: {means}",
+                                if r.inverted { "inverts (\"!\")" } else { "does not invert (no \"!\")" },
+                                p.id,
+                                if mi { "low, which goes with a \"!\"" } else { "high, which goes with no \"!\"" }
+                            ),
+                            None,
+                        ),
                     };
                     let f = self.find(Class::Wrong, format!("{tail}:polarity"), says, Some(val), what, Some((&p, false)));
                     f.fix = fix;
@@ -668,7 +773,21 @@ impl Check<'_> {
         if let Some((i, _)) = fits.first() {
             // the right kind of part, but another section's
             let (p, own) = (self.m.parts[*i].clone(), self.m.parts[mine[0]].clone());
-            let f = self.find(Class::Wrong, tail, says, Some(val), format!("{} is {}'s {signal} ([{}]'s part); [{section}]'s own is {}, on {}", r.pin, p.id, p.cfg, own.id, self.place(&own, signal)), Some((&own, false)));
+            let f = self.find(
+                Class::Wrong,
+                tail,
+                says,
+                Some(val),
+                format!(
+                    "{} is {}'s {signal} ([{}]'s part); [{section}]'s own is {}, on {}",
+                    r.pin,
+                    p.id,
+                    p.cfg,
+                    own.id,
+                    self.place(&own, signal)
+                ),
+                Some((&own, false)),
+            );
             f.hints.push(format!("printer.cfg's [{section}] would act on {}, not on {}", p.id, own.id));
             return;
         }
@@ -680,10 +799,12 @@ impl Check<'_> {
             // (an end the section's own part gives otherwise: the K3's X and Y are homed by their motors' own stall
             // bits - [stepper_x] endstop_pin PJ7, which the chip reads where a pin would be - and its [extruder]'s
             // end is the nozzle changer's clamp switch, which the extruder's motor works)
-            if key == "endstop_pin" && here.iter().any(|(i, s)| {
-                let p = &self.m.parts[*i];
-                p.cfg == owner && ((p.rule == "motor" && s == "stall") || (p.rule == "switch" && s == "signal"))
-            }) {
+            if key == "endstop_pin"
+                && here.iter().any(|(i, s)| {
+                    let p = &self.m.parts[*i];
+                    p.cfg == owner && ((p.rule == "motor" && s == "stall") || (p.rule == "switch" && s == "signal"))
+                })
+            {
                 self.out.ok += 1;
                 return;
             }
@@ -692,7 +813,11 @@ impl Check<'_> {
             let own = mine.first().map(|i| self.m.parts[*i].clone());
             let f = self.find(Class::Wrong, tail, says, Some(val), what, Some((&p, false)));
             if let Some(own) = own {
-                f.hints.push(format!("[{section}]'s own part, {}, is on {}", own.id, own.signals.get(signal).map(|x| x.pin.clone()).unwrap_or_default()));
+                f.hints.push(format!(
+                    "[{section}]'s own part, {}, is on {}",
+                    own.id,
+                    own.signals.get(signal).map(|x| x.pin.clone()).unwrap_or_default()
+                ));
             }
             return;
         }
@@ -704,7 +829,20 @@ impl Check<'_> {
             // the section's part is elsewhere
             let own = self.m.parts[*i].clone();
             let to = self.where_is(&own, chip, &r.pin);
-            let f = self.find(Class::Wrong, tail, says, Some(val), format!("expects {}'s {signal} line on {}; the hardware file has it on {}, and nothing on {}", own.id, r.pin, self.place(&own, signal), r.pin), Some((&own, false)));
+            let f = self.find(
+                Class::Wrong,
+                tail,
+                says,
+                Some(val),
+                format!(
+                    "expects {}'s {signal} line on {}; the hardware file has it on {}, and nothing on {}",
+                    own.id,
+                    r.pin,
+                    self.place(&own, signal),
+                    r.pin
+                ),
+                Some((&own, false)),
+            );
             if let Some(to) = to {
                 f.fix = Some(Fix { say: format!("moves {} to {to}", own.id), edits: vec![(format!("parts.{}.on", own.id), json!(to))] });
             }
@@ -719,7 +857,19 @@ impl Check<'_> {
             "out" => "an output: harmless, it drives nothing",
             _ => "the firmware will find nothing there",
         };
-        self.find(Class::Nothing, tail, says, Some(val), format!("expects {}'s {signal} line; nothing is connected to {} of chip {} in the hardware file ({effect})", noun(rule), r.pin, self.chip_text(chip)), None);
+        self.find(
+            Class::Nothing,
+            tail,
+            says,
+            Some(val),
+            format!(
+                "expects {}'s {signal} line; nothing is connected to {} of chip {} in the hardware file ({effect})",
+                noun(rule),
+                r.pin,
+                self.chip_text(chip)
+            ),
+            None,
+        );
     }
 
     /// The figures of a section that the machine has too.
@@ -730,22 +880,43 @@ impl Check<'_> {
         let joint = motor.as_ref().and_then(|p| p.raw["drives"].as_str()).map(str::to_string);
         // a joint's mm a turn that the machine reads from the configuration at each start ("calibration": the K1 Max's
         // CFS-C firmware changes its configuration between 40 and 72 itself) is the configuration's: listed, not compared
-        let calibrated = joint.as_ref().is_some_and(|j| self.m.calibration.iter().any(|c| c.sets == format!("mechanics.joints.{j}.mm_per_rev") && c.section == section && c.key == "rotation_distance"));
-        if let (true, Some(p), Some(j), Some(rd)) = (checks.contains(&"steps") && !calibrated, &motor, &joint, cfg.number(section, "rotation_distance")) {
+        let calibrated = joint.as_ref().is_some_and(|j| {
+            self.m
+                .calibration
+                .iter()
+                .any(|c| c.sets == format!("mechanics.joints.{j}.mm_per_rev") && c.section == section && c.key == "rotation_distance")
+        });
+        if let (true, Some(p), Some(j), Some(rd)) =
+            (checks.contains(&"steps") && !calibrated, &motor, &joint, cfg.number(section, "rotation_distance"))
+        {
             // steps per mm: Klipper's full_steps_per_rotation x microsteps x gear / rotation_distance
             let val = cfg.get(section, "rotation_distance").unwrap();
-            let gear: f64 = cfg.get(section, "gear_ratio").map(|g| g.text.split(',').filter_map(|pair| {
-                let (a, b) = pair.split_once(':')?;
-                Some(a.trim().parse::<f64>().ok()? / b.trim().parse::<f64>().ok()?)
-            }).product()).unwrap_or(1.0);
+            let gear: f64 = cfg
+                .get(section, "gear_ratio")
+                .map(|g| {
+                    g.text
+                        .split(',')
+                        .filter_map(|pair| {
+                            let (a, b) = pair.split_once(':')?;
+                            Some(a.trim().parse::<f64>().ok()? / b.trim().parse::<f64>().ok()?)
+                        })
+                        .product()
+                })
+                .unwrap_or(1.0);
             let full = cfg.number(section, "full_steps_per_rotation").unwrap_or(200.0);
             let micro = cfg.number(section, "microsteps").unwrap_or(16.0);
-            let (spr, mm) = (p.params.get("steps_per_rev").and_then(Value::as_f64).unwrap_or(200.0), self.m.mechanics["joints"][j]["mm_per_rev"].as_f64().unwrap_or(0.0));
+            let (spr, mm) = (
+                p.params.get("steps_per_rev").and_then(Value::as_f64).unwrap_or(200.0),
+                self.m.mechanics["joints"][j]["mm_per_rev"].as_f64().unwrap_or(0.0),
+            );
             let (theirs, ours) = (full * micro * gear / rd, spr * micro / mm);
             if mm > 0.0 && (theirs - ours).abs() > 1e-6 * ours.abs().max(1.0) {
                 let fix = (full == spr).then(|| {
                     let new = rd / gear;
-                    Fix { say: format!("sets the {j} joint's mm_per_rev to {new}"), edits: vec![(format!("mechanics.joints.{j}.mm_per_rev"), json!(new))] }
+                    Fix {
+                        say: format!("sets the {j} joint's mm_per_rev to {new}"),
+                        edits: vec![(format!("mechanics.joints.{j}.mm_per_rev"), json!(new))],
+                    }
                 });
                 let f = self.find(Class::Wrong, format!("{section}.rotation_distance={}", val.text), format!("[{section}] rotation_distance {}", val.text), Some(val),
                                   format!("gives {theirs:.2} steps/mm (at {micro} microsteps); the hardware file's {j} joint moves {mm} mm a turn of {} ({ours:.2} steps/mm): moves will be {:.1}% of what the firmware thinks", p.id, 100.0 * theirs / ours),
@@ -763,14 +934,18 @@ impl Check<'_> {
                 if (v - end) * beyond > 1e-6 {
                     let f = self.find(Class::Wrong, format!("{section}.{key}={}", val.text), format!("[{section}] {key} {}", val.text), Some(val),
                                       format!("the firmware allows moves to {v}; the hardware file's {j} joint ends at {end} (\"range\"): the simulated machine stops there and the firmware does not know"), None);
-                    f.fix = Some(Fix { say: format!("sets the {j} joint's range to reach {v}"), edits: vec![(format!("mechanics.joints.{j}.range[{index}]"), json!(v))] });
+                    f.fix = Some(Fix {
+                        say: format!("sets the {j} joint's range to reach {v}"),
+                        edits: vec![(format!("mechanics.joints.{j}.range[{index}]"), json!(v))],
+                    });
                 } else {
                     self.out.ok += 1;
                 }
             }
         }
         if checks.contains(&"endstop") {
-            let virtual_stop = cfg.get(section, "endstop_pin").is_some_and(|v| pin_refs(&v.text).iter().any(|r| !self.mcus.contains_key(&r.chip)));
+            let virtual_stop =
+                cfg.get(section, "endstop_pin").is_some_and(|v| pin_refs(&v.text).iter().any(|r| !self.mcus.contains_key(&r.chip)));
             if let (false, Some(sw), Some(v)) = (virtual_stop, part(self, "endstop"), cfg.number(section, "position_endstop")) {
                 let val = cfg.get(section, "position_endstop").unwrap();
                 let pos = sw.raw["at"]["pos"].as_f64().unwrap_or(0.0);
@@ -789,21 +964,32 @@ impl Check<'_> {
                 self.out.ok += 1;
             } else {
                 // a type of the library that Klipper calls so, if there is one
-                let other = table()["sensor_types"].as_object().into_iter().flatten().find(|(_, n)| n.as_array().is_some_and(|n| n.iter().any(|x| x == val.text.trim()))).map(|(k, _)| k.clone());
+                let other = table()["sensor_types"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .find(|(_, n)| n.as_array().is_some_and(|n| n.iter().any(|x| x == val.text.trim())))
+                    .map(|(k, _)| k.clone());
                 let f = self.find(Class::Wrong, format!("{section}.sensor_type={}", val.text.trim()), format!("[{section}] sensor_type {}", val.text.trim()), Some(val),
                                   format!("the firmware reads the thermistor as \"{}\"; the hardware file's {} is a {} (Klipper's \"{}\"): the temperature will read wrong", val.text.trim(), t.id, t.is, names.join("\" or \"")), Some((&t, false)));
                 if let Some(other) = other {
-                    f.fix = Some(Fix { say: format!("makes {} a {other}", t.id), edits: vec![(format!("parts.{}.is", t.id), json!(other))] });
+                    f.fix =
+                        Some(Fix { say: format!("makes {} a {other}", t.id), edits: vec![(format!("parts.{}.is", t.id), json!(other))] });
                 }
             }
         }
-        if let (true, Some(j), Some(val)) = (checks.contains(&"sensorless"), joint.as_ref().filter(|j| *j == "x" || *j == "y"), cfg.get(section, "endstop_pin")) {
+        if let (true, Some(j), Some(val)) =
+            (checks.contains(&"sensorless"), joint.as_ref().filter(|j| *j == "x" || *j == "y"), cfg.get(section, "endstop_pin"))
+        {
             // homing against the frame (endstop_pin: tmc2209_stepper_x:virtual_endstop): the joint must have a frame to meet
             let stall = pin_refs(&val.text).iter().any(|r| r.chip.starts_with("tmc") && r.pin.contains("virtual_endstop"));
             if stall && self.m.mechanics["joints"][j]["hard_stops"] != true {
                 let f = self.find(Class::Wrong, format!("{section}.endstop_pin={}", val.text.trim()), format!("[{section}] endstop_pin {}", val.text.trim()), Some(val),
                                   format!("the firmware homes this axis by running it against the frame until its driver says \"stalled\"; the hardware file's {j} joint has no frame to meet (no \"hard_stops\": true with the range the frame allows): the homing will not end"), None);
-                f.fix = Some(Fix { say: format!("gives the {j} joint hard stops at the ends of its range"), edits: vec![(format!("mechanics.joints.{j}.hard_stops"), json!(true))] });
+                f.fix = Some(Fix {
+                    say: format!("gives the {j} joint hard stops at the ends of its range"),
+                    edits: vec![(format!("mechanics.joints.{j}.hard_stops"), json!(true))],
+                });
             } else if stall {
                 self.out.ok += 1;
             }
@@ -819,7 +1005,10 @@ impl Check<'_> {
             } else {
                 let f = self.find(Class::Wrong, format!("{section}.axes_map={theirs}"), format!("[{section}] axes_map {theirs}"), Some(&at),
                                   format!("the firmware takes the chip to sit as \"{theirs}\"; the hardware file's {} sits as \"{ours}\" (its axes_map): the firmware will take one axis's shaking for another's", a.id), Some((&a, false)));
-                f.fix = Some(Fix { say: format!("sets {}'s axes_map to {theirs}", a.id), edits: vec![(format!("parts.{}.set.axes_map", a.id), json!(theirs))] });
+                f.fix = Some(Fix {
+                    say: format!("sets {}'s axes_map to {theirs}", a.id),
+                    edits: vec![(format!("parts.{}.set.axes_map", a.id), json!(theirs))],
+                });
             }
         }
         if let (true, Some(p)) = (checks.contains(&"driver"), &motor) {
@@ -833,8 +1022,17 @@ impl Check<'_> {
                               format!("the firmware talks to a {kind} for {}; its driver on the board ({}) is a {} with no line to talk over: Klipper will get no answer and stop", p.id, d.id, d.is), Some((p, false)));
                 }
                 Some(d) if !expected.is_empty() && !expected.contains(&d.is.as_str()) => {
-                    self.find(Class::Wrong, format!("{section}:driver"), format!("[{section}]"), Some(&at),
-                              format!("the firmware takes {}'s driver for a {kind}; on the board ({}) it is a {}: its registers are another driver's", p.id, d.id, d.is), Some((p, false)));
+                    self.find(
+                        Class::Wrong,
+                        format!("{section}:driver"),
+                        format!("[{section}]"),
+                        Some(&at),
+                        format!(
+                            "the firmware takes {}'s driver for a {kind}; on the board ({}) it is a {}: its registers are another driver's",
+                            p.id, d.id, d.is
+                        ),
+                        Some((p, false)),
+                    );
                 }
                 Some(_) => self.out.ok += 1,
                 None => {}
@@ -850,8 +1048,22 @@ fn is_host(cfg: &Cfg, section: &str) -> bool {
 
 /// The check: a machine (with the parts its file keeps disabled, `ghosts`) against a configuration.
 pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &Cfg, source: &str) -> Report {
-    let mut c = Check { m, doc, defs, cfg, ghosts, mcus: IndexMap::new(), on: HashMap::new(), ghost_on: HashMap::new(), unmodelled: HashMap::new(), lines: HashMap::new(), mentioned: HashSet::new(), aliases: HashMap::new(), via: HashMap::new(),
-                        out: Report { source: source.to_string(), files: cfg.files.clone(), ..Report::default() } };
+    let mut c = Check {
+        m,
+        doc,
+        defs,
+        cfg,
+        ghosts,
+        mcus: IndexMap::new(),
+        on: HashMap::new(),
+        ghost_on: HashMap::new(),
+        unmodelled: HashMap::new(),
+        lines: HashMap::new(),
+        mentioned: HashSet::new(),
+        aliases: HashMap::new(),
+        via: HashMap::new(),
+        out: Report { source: source.to_string(), files: cfg.files.clone(), ..Report::default() },
+    };
     for (i, p) in m.parts.iter().enumerate() {
         for (signal, pin) in &p.signals {
             c.on.entry((pin.chip, pin.pin.clone())).or_default().push((i, signal.clone()));
@@ -916,16 +1128,37 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
             }
             (None, Some(val)) if !is_host(cfg, section) => {
                 let chips: Vec<String> = m.chips.iter().map(|c| format!("{} on {}", c.id, c.serial.as_deref().unwrap_or("?"))).collect();
-                c.find(Class::NoStart, format!("{section}.serial={}", val.text.trim()), format!("[{section}] serial {}", val.text.trim()), Some(val),
-                       format!("the hardware file has no chip \"{name}\" (its chips: {}): Klipper will wait for one and stop", chips.join(", ")), None);
+                c.find(
+                    Class::NoStart,
+                    format!("{section}.serial={}", val.text.trim()),
+                    format!("[{section}] serial {}", val.text.trim()),
+                    Some(val),
+                    format!(
+                        "the hardware file has no chip \"{name}\" (its chips: {}): Klipper will wait for one and stop",
+                        chips.join(", ")
+                    ),
+                    None,
+                );
             }
             _ => {}
         }
     }
     for (i, chip) in m.chips.iter().enumerate() {
         if !c.mcus.values().any(|x| *x == Some(i)) {
-            c.find(Class::Unused, format!("chip.{}", chip.id), String::new(), None, format!("chip {} ({}, on {}): no [mcu] section of the configuration names it", chip.id, chip.family, chip.serial.as_deref().unwrap_or("?")), None)
-                .part_form = Some(format!("chip {} = {} on board {}", chip.id, chip.family, chip.board));
+            c.find(
+                Class::Unused,
+                format!("chip.{}", chip.id),
+                String::new(),
+                None,
+                format!(
+                    "chip {} ({}, on {}): no [mcu] section of the configuration names it",
+                    chip.id,
+                    chip.family,
+                    chip.serial.as_deref().unwrap_or("?")
+                ),
+                None,
+            )
+            .part_form = Some(format!("chip {} = {} on board {}", chip.id, chip.family, chip.board));
         }
     }
 
@@ -934,7 +1167,11 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         if kind_of(section).0 != "board_pins" {
             continue;
         }
-        let chips: Vec<String> = sec.keys.get("mcu").map(|v| v.text.split(',').map(|c| c.trim().to_string()).collect()).unwrap_or_else(|| vec!["mcu".to_string()]);
+        let chips: Vec<String> = sec
+            .keys
+            .get("mcu")
+            .map(|v| v.text.split(',').map(|c| c.trim().to_string()).collect())
+            .unwrap_or_else(|| vec!["mcu".to_string()]);
         for item in sec.keys.get("aliases").map(|v| v.text.as_str()).unwrap_or("").split([',', '\n']) {
             if let Some((alias, pin)) = item.split_once('=') {
                 for chip in &chips {
@@ -971,8 +1208,17 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         }
         if spec.is_none() && !untabled.is_empty() {
             let at = Val { text: String::new(), file: sec.file.clone(), line: sec.line };
-            c.find(Class::Note, section.to_string(), format!("[{section}]"), Some(&at),
-                   format!("the check has no table for this kind of section: its pins ({}) were only checked for something being connected", untabled.join(", ")), None);
+            c.find(
+                Class::Note,
+                section.to_string(),
+                format!("[{section}]"),
+                Some(&at),
+                format!(
+                    "the check has no table for this kind of section: its pins ({}) were only checked for something being connected",
+                    untabled.join(", ")
+                ),
+                None,
+            );
         }
         if let Some(spec) = spec {
             let checks: Vec<&str> = spec["checks"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -990,10 +1236,25 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         // (nor one whose own section is there and is of a kind that names no pin - the table's "pins_in_code": the firmware has that pin in its code - the
         // Creator 5's [ff_eddy levelboard], whose chip counts its coil on a pin of the chip's own choosing)
         let in_code = cfg.sections.contains_key(&p.cfg) && spec_for(&p.cfg).is_some_and(|s| s["pins_in_code"] == true);
-        if !pins.is_empty() && !in_code && !pins.iter().any(|pin| c.mentioned.contains(&(pin.chip, pin.pin.clone()))) && !c.out.findings.iter().any(|f| f.part.as_deref() == Some(p.id.as_str())) {
+        if !pins.is_empty()
+            && !in_code
+            && !pins.iter().any(|pin| c.mentioned.contains(&(pin.chip, pin.pin.clone())))
+            && !c.out.findings.iter().any(|f| f.part.as_deref() == Some(p.id.as_str()))
+        {
             let names: Vec<String> = pins.iter().map(|pin| pin.pin.clone()).collect();
             let form = c.form(p, false);
-            let f = c.find(Class::Unused, p.id.clone(), String::new(), None, format!("{} is fitted, and no section of the configuration mentions {}: the firmware does not know it", p.id, names.join(" or ")), Some((p, false)));
+            let f = c.find(
+                Class::Unused,
+                p.id.clone(),
+                String::new(),
+                None,
+                format!(
+                    "{} is fitted, and no section of the configuration mentions {}: the firmware does not know it",
+                    p.id,
+                    names.join(" or ")
+                ),
+                Some((p, false)),
+            );
             f.part_form = Some(form);
         }
     }
@@ -1003,19 +1264,32 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         if !c.mentioned.contains(&(w.a.chip, w.a.pin.clone())) && !c.mentioned.contains(&(w.b.chip, w.b.pin.clone())) {
             let form = format!("line {} - {}", w.ends[0], w.ends[1]);
             let what = format!("a line joins {} of chip {} and {} of chip {}, and no section of the configuration mentions either pin: the firmware does not know it", w.a.pin, m.chips[w.a.chip].id, w.b.pin, m.chips[w.b.chip].id);
-            c.find(Class::Unused, format!("line.{}.{}", m.chips[w.a.chip].id, w.a.pin), String::new(), None, what, None).part_form = Some(form);
+            c.find(Class::Unused, format!("line.{}.{}", m.chips[w.a.chip].id, w.a.pin), String::new(), None, what, None).part_form =
+                Some(form);
         }
     }
 
     // ---- the figures a calibration finds: where the configuration has each (the bridge reads them at each start)
     for cal in &m.calibration {
         let keys: Vec<&String> = std::iter::once(&cal.key).chain(&cal.minus).collect();
-        let at: Vec<String> = keys.iter().filter_map(|k| cfg.get(&cal.section, k).map(|v| format!("[{}] {k} = {} ({}:{})", cal.section, v.text, v.file, v.line))).collect();
-        let complete = at.len() == keys.len() || (cal.or.is_some() && cfg.sections.contains_key(&cal.section) && at.len() + 1 == keys.len() && cfg.get(&cal.section, &cal.key).is_none());
+        let at: Vec<String> = keys
+            .iter()
+            .filter_map(|k| cfg.get(&cal.section, k).map(|v| format!("[{}] {k} = {} ({}:{})", cal.section, v.text, v.file, v.line)))
+            .collect();
+        let complete = at.len() == keys.len()
+            || (cal.or.is_some()
+                && cfg.sections.contains_key(&cal.section)
+                && at.len() + 1 == keys.len()
+                && cfg.get(&cal.section, &cal.key).is_none());
         c.out.calibration.push(if complete {
             format!("{}: read from the configuration - {}", cal.sets, at.join(", "))
         } else {
-            format!("{}: the configuration has no [{}] {}: the hardware file's own figure is used", cal.sets, cal.section, keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" / "))
+            format!(
+                "{}: the configuration has no [{}] {}: the hardware file's own figure is used",
+                cal.sets,
+                cal.section,
+                keys.iter().map(|k| k.as_str()).collect::<Vec<_>>().join(" / ")
+            )
         });
     }
 
@@ -1026,7 +1300,12 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
     }
     c.out.stale = acks.into_iter().filter(|a| !c.out.findings.iter().any(|f| &f.key == a)).collect();
     // the worst first, each class in the configuration's order
-    let rank = |c: Class| [Class::NoStart, Class::Wrong, Class::Disabled, Class::Nothing, Class::Unused, Class::Note].iter().position(|x| *x == c).unwrap_or(9);
+    let rank = |c: Class| {
+        [Class::NoStart, Class::Wrong, Class::Disabled, Class::Nothing, Class::Unused, Class::Note]
+            .iter()
+            .position(|x| *x == c)
+            .unwrap_or(9)
+    };
     c.out.findings.sort_by_key(|f| rank(f.class));
     c.out
 }
@@ -1051,7 +1330,14 @@ pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Re
         (m.config_last_seen(), "as the printer's last start read it".to_string())
     };
     if !files.get("printer.cfg").is_some_and(|t| !t.trim().is_empty()) {
-        return Ok(Report { no_config: Some(if fresh && !source.is_empty() { format!("no printer.cfg: {source}") } else { "this printer has no printer.cfg yet".to_string() }), ..Report::default() });
+        return Ok(Report {
+            no_config: Some(if fresh && !source.is_empty() {
+                format!("no printer.cfg: {source}")
+            } else {
+                "this printer has no printer.cfg yet".to_string()
+            }),
+            ..Report::default()
+        });
     }
     let mut report = check(&machine, &doc, &defs, &ghosts(&doc, &defs), &Cfg::read(&files), &source);
     report.corrections = super::update::boards_not_taken(&m.dir);
@@ -1064,10 +1350,16 @@ pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Re
         if let Some(from) = c.get(crate::cfg::CALIBRATION_FROM) {
             for (line, cal) in report.calibration.iter_mut().zip(&machine.calibration).filter(|(_, cal)| cal.section == SECTION) {
                 let keys: Vec<&String> = std::iter::once(&cal.key).chain(&cal.minus).collect();
-                let saved: Vec<String> = keys.iter().filter_map(|k| from.get(*k).map(|t| format!("{t} = {} (for {k})", c[SECTION][*k]))).collect();
+                let saved: Vec<String> =
+                    keys.iter().filter_map(|k| from.get(*k).map(|t| format!("{t} = {} (for {k})", c[SECTION][*k]))).collect();
                 if !saved.is_empty() {
-                    *line = format!("{}: read from the printer's saved calibration ({}, as its last start read it out of its storage) - {}{}", cal.sets,
-                                    crate::cfg::CALIBRATION_ON_PRINTER, saved.join(", "), if saved.len() < keys.len() { "; the rest from the configuration" } else { "" });
+                    *line = format!(
+                        "{}: read from the printer's saved calibration ({}, as its last start read it out of its storage) - {}{}",
+                        cal.sets,
+                        crate::cfg::CALIBRATION_ON_PRINTER,
+                        saved.join(", "),
+                        if saved.len() < keys.len() { "; the rest from the configuration" } else { "" }
+                    );
                 }
             }
         }
@@ -1099,7 +1391,12 @@ pub fn at_start(m: &crate::machine::Machine) -> anyhow::Result<()> {
     if strict(m) && !blocking.is_empty() {
         let mut said = vec![format!("not started (strict config check): printer.cfg and the hardware file disagree in {} place(s) that would keep Klipper from starting or make the printer misbehave:", blocking.len())];
         for f in blocking {
-            said.push(format!("  {} {}: {}", f.class.label(), if f.says.is_empty() { f.part.clone().unwrap_or_default() } else { f.says.clone() }, f.what));
+            said.push(format!(
+                "  {} {}: {}",
+                f.class.label(),
+                if f.says.is_empty() { f.part.clone().unwrap_or_default() } else { f.says.clone() },
+                f.what
+            ));
         }
         said.push(format!("`scribbler hw {0} lint` says more; `scribbler hw {0} ack KEY` for what is meant; without --strict (and with the setting lint=report) the printer starts whatever the check says", m.id));
         anyhow::bail!("{}", said.join("\n"));
@@ -1111,9 +1408,16 @@ pub fn at_start(m: &crate::machine::Machine) -> anyhow::Result<()> {
 fn chosen<'a>(report: &'a Report, word: &str, all: bool) -> anyhow::Result<&'a Finding> {
     let shown: Vec<&Finding> = report.findings.iter().filter(|f| all || !f.acked).collect();
     if let Ok(n) = word.parse::<usize>() {
-        return shown.get(n.wrapping_sub(1)).copied().ok_or_else(|| anyhow::anyhow!("the check has {} finding(s) to show; there is no number {n}", shown.len()));
+        return shown
+            .get(n.wrapping_sub(1))
+            .copied()
+            .ok_or_else(|| anyhow::anyhow!("the check has {} finding(s) to show; there is no number {n}", shown.len()));
     }
-    report.findings.iter().find(|f| f.key == word).ok_or_else(|| anyhow::anyhow!("no finding has the key \"{word}\" now (`lint` lists them with their keys)"))
+    report
+        .findings
+        .iter()
+        .find(|f| f.key == word)
+        .ok_or_else(|| anyhow::anyhow!("no finding has the key \"{word}\" now (`lint` lists them with their keys)"))
 }
 
 /// `hw ID ack KEY|N|all`: the finding is known and meant - its key goes into the file's "ack"
@@ -1136,12 +1440,19 @@ pub fn ack(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<String
     let mut out = Vec::new();
     for k in &keys {
         text = jsonc::append(&text, "ack", &json!(k)).map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
-        let line = jsonc::parse(&text).ok().and_then(|d| d.line(&format!("ack[{}]", d.value["ack"].as_array().map(Vec::len).unwrap_or(1) - 1))).map(|l| format!(" ({}:{l})", crate::hw::FILE)).unwrap_or_default();
+        let line = jsonc::parse(&text)
+            .ok()
+            .and_then(|d| d.line(&format!("ack[{}]", d.value["ack"].as_array().map(Vec::len).unwrap_or(1) - 1)))
+            .map(|l| format!(" ({}:{l})", crate::hw::FILE))
+            .unwrap_or_default();
         out.push(format!("acknowledged: {k}{line}"));
     }
     super::read_text(&text, &super::defs_of(&m.dir))?;
     super::run::save(&m.dir, &text)?;
-    out.push(format!("kept in the hardware file's \"ack\" list: counted and not reported again; `scribbler hw {} unack KEY` takes it back", m.id));
+    out.push(format!(
+        "kept in the hardware file's \"ack\" list: counted and not reported again; `scribbler hw {} unack KEY` takes it back",
+        m.id
+    ));
     Ok(out)
 }
 
@@ -1186,7 +1497,14 @@ pub fn fix(m: &crate::machine::Machine, word: Option<&str>) -> anyhow::Result<Ve
         };
         done.push(f.key.clone());
         let Some(cure) = &f.fix else {
-            anyhow::bail!("{}: this finding has no one-step cure - {}. Edit {} by hand, or acknowledge it (`scribbler hw {} ack {}`)", f.key, f.what, crate::hw::FILE, m.id, arg(&f.key));
+            anyhow::bail!(
+                "{}: this finding has no one-step cure - {}. Edit {} by hand, or acknowledge it (`scribbler hw {} ack {}`)",
+                f.key,
+                f.what,
+                crate::hw::FILE,
+                m.id,
+                arg(&f.key)
+            );
         };
         let mut text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
         for (path, value) in &cure.edits {
@@ -1205,7 +1523,14 @@ pub fn fix(m: &crate::machine::Machine, word: Option<&str>) -> anyhow::Result<Ve
     if out.is_empty() {
         out.push("nothing to fix: no finding that is not acknowledged has a one-step cure".to_string());
     } else if out.iter().any(|l| l.starts_with("fixed")) {
-        out.push(format!("the hardware file was changed (printer.cfg was not); {}", if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id) } else { "from the printer's next start".to_string() }));
+        out.push(format!(
+            "the hardware file was changed (printer.cfg was not); {}",
+            if m.running() {
+                format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id)
+            } else {
+                "from the printer's next start".to_string()
+            }
+        ));
         out.push(of_printer(m, true)?.line(&m.id));
     }
     Ok(out)

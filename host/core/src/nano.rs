@@ -66,7 +66,7 @@ pub fn supported(model: &Value) -> bool {
 /// The printer's settings fit it with the unit.
 pub fn fitted(model: &Value, settings: &Value) -> bool {
     if !supported(model) || crate::cfs::count(model, settings) > 0 {
-        return false;   // (a printer that can have either has the filament box when both are asked for)
+        return false; // (a printer that can have either has the filament box when both are asked for)
     }
     match &settings["feed_unit"] {
         Value::Bool(b) => *b,
@@ -88,7 +88,11 @@ pub fn firmware(model: &Value, settings: &Value) -> bool {
 
 /// Which board the unit is, with its own program: "300" or "200" on a K3; "015" (the CAN builds) on a printer with one tool head.
 pub fn hardware_of(model: &Value, settings: &Value) -> &'static str {
-    if one_head(model) { "015" } else { hardware(settings) }
+    if one_head(model) {
+        "015"
+    } else {
+        hardware(settings)
+    }
 }
 
 /// ... the setting alone ("300" or "200").
@@ -121,7 +125,11 @@ pub const LOADER_CAN: &[u8] = include_bytes!("../../../firmware/unit-boot/nano-c
 
 /// The loader for this printer's unit.
 pub fn loader(model: &Value) -> &'static [u8] {
-    if one_head(model) { LOADER_CAN } else { LOADER }
+    if one_head(model) {
+        LOADER_CAN
+    } else {
+        LOADER
+    }
 }
 
 /// mm from the unit to the tool head's filament switch, where the model does not say: more than
@@ -134,8 +142,11 @@ pub const PACKAGE_DIRS: [&str; 2] = ["cfs_nano", "cfsnano"];
 /// The program for this board among the files of a firmware package's fw/cfs_nano: its name.
 pub fn program_in(dir: &Path, hardware: &str) -> Option<String> {
     let prefix = format!("cfs4_{hardware}_");
-    let mut names: Vec<String> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(&prefix) && n.ends_with(".bin") && n.len() == 29).collect();
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with(&prefix) && n.ends_with(".bin") && n.len() == 29)
+        .collect();
     names.sort();
     names.pop()
 }
@@ -144,7 +155,8 @@ pub fn program_in(dir: &Path, hardware: &str) -> Option<String> {
 /// `version` is the 25 characters of the program's file name - the board and the program.
 pub fn unit_description(model: &Value, settings: &Value, version: &str) -> String {
     let mask = spools(settings).unwrap_or(0x0f);
-    let mut out = String::from("# Filament feed unit (CFS nano) running its own program. Made by the launcher at each start: do not edit.\n");
+    let mut out =
+        String::from("# Filament feed unit (CFS nano) running its own program. Made by the launcher at each start: do not edit.\n");
     out += &format!("unit 4e414e4f0000000000000001 {version}\n");
     for i in 0..4 {
         out += &format!("inlet {} {}\n", (b'A' + i) as char, if mask >> i & 1 == 1 { "spool" } else { "none" });
@@ -161,17 +173,43 @@ pub fn unit_description(model: &Value, settings: &Value, version: &str) -> Strin
 /// The command line of the unit's emulator, after the program's name: the chip counts its
 /// instructions as the printer's other chips do; its RS-485 line and the program's console.
 /// The K3's unit on RS-485 is the machine cfs-nano-unit; the i7's on CAN creality-unit with board=nano-can (unit_frame.c).
-pub fn unit_args(model: &Value, dir: &Path, run: &Path, program: Option<&Path>, ends: &mut crate::qmp::Endpoints) -> Vec<std::ffi::OsString> {
+pub fn unit_args(
+    model: &Value,
+    dir: &Path,
+    run: &Path,
+    program: Option<&Path>,
+    ends: &mut crate::qmp::Endpoints,
+) -> Vec<std::ffi::OsString> {
     let comma = |p: &Path| p.display().to_string().replace(',', ",,");
     let kind = if one_head(model) { "creality-unit,board=nano-can" } else { "cfs-nano-unit" };
-    let mut machine = format!("{kind},desc={},flash={},loader={},link={},store={}", comma(&dir.join(UNIT_FILE)), comma(&dir.join(UNIT_FLASH)),
-                              comma(&run.join("nano-boot.bin")), comma(&run.join(crate::cfs::LINK)), comma(&dir.join(UNIT_STORE)));
+    let mut machine = format!(
+        "{kind},desc={},flash={},loader={},link={},store={}",
+        comma(&dir.join(UNIT_FILE)),
+        comma(&dir.join(UNIT_FLASH)),
+        comma(&run.join("nano-boot.bin")),
+        comma(&run.join(crate::cfs::LINK)),
+        comma(&dir.join(UNIT_STORE))
+    );
     if let Some(p) = program {
         machine += &format!(",program={}", comma(p));
     }
     let mut a: Vec<std::ffi::OsString> = Vec::new();
-    for s in ["-display", "none", "-icount", "shift=3,sleep=on,align=on", "-M", &machine, "-serial", &ends.get("unit").qemu_server(),
-              "-serial", &format!("file:{UNIT_CONSOLE}"), "-monitor", &ends.get("unit-mon").qemu_server(), "-qmp", &ends.get("unit-qmp").qemu_server()] {
+    for s in [
+        "-display",
+        "none",
+        "-icount",
+        "shift=3,sleep=on,align=on",
+        "-M",
+        &machine,
+        "-serial",
+        &ends.get("unit").qemu_server(),
+        "-serial",
+        &format!("file:{UNIT_CONSOLE}"),
+        "-monitor",
+        &ends.get("unit-mon").qemu_server(),
+        "-qmp",
+        &ends.get("unit-qmp").qemu_server(),
+    ] {
         a.push(s.into());
     }
     a
@@ -204,7 +242,11 @@ fn tags(settings: &Value) -> Result<Option<[String; 4]>, String> {
     let with_filament = spools(settings)?;
     let mut out: [String; 4] = std::array::from_fn(|i| {
         let (material, colour) = crate::cfs::DEFAULT_SLOTS[i];
-        if with_filament >> i & 1 == 1 { format!("{} 100", crate::cfs::tag(material, colour, i + 1)) } else { "none".into() }
+        if with_filament >> i & 1 == 1 {
+            format!("{} 100", crate::cfs::tag(material, colour, i + 1))
+        } else {
+            "none".into()
+        }
     });
     let text = settings["feed_unit_tags"].as_str().unwrap_or("").trim();
     if text.eq_ignore_ascii_case("off") {
@@ -214,7 +256,9 @@ fn tags(settings: &Value) -> Result<Option<[String; 4]>, String> {
         return Ok(Some(std::array::from_fn(|_| "none".into())));
     }
     for word in text.split([',', ' ']).filter(|w| !w.is_empty()) {
-        let (place, what) = word.split_once('=').ok_or(format!("feed_unit_tags: \"{word}\": an inlet A to D, \"=\", its spool's tag (A=pla/FF0000/80, B=none); or \"none\", or \"off\""))?;
+        let (place, what) = word.split_once('=').ok_or(format!(
+            "feed_unit_tags: \"{word}\": an inlet A to D, \"=\", its spool's tag (A=pla/FF0000/80, B=none); or \"none\", or \"off\""
+        ))?;
         let i = match place.to_uppercase().as_bytes() {
             [c @ b'A'..=b'D'] => (c - b'A') as usize,
             _ => return Err(format!("feed_unit_tags: \"{word}\": the inlet is A to D")),
@@ -261,7 +305,8 @@ pub fn description(model: &Value, settings: &Value) -> Option<String> {
     }
     let version = model["feed_unit"]["version"].as_str()?;
     let mask = spools(settings).unwrap_or(0x0f);
-    let mut out = String::from("# Filament feed unit (CFS nano). Made by the launcher from the printer's settings at each start: do not edit.\n");
+    let mut out =
+        String::from("# Filament feed unit (CFS nano). Made by the launcher from the printer's settings at each start: do not edit.\n");
     if firmware(model, settings) {
         // the unit is an emulator of its own (`unit_description`): here only what else is on the line
         out += "# (the unit itself runs its own program in an emulator of its own: unit.txt)\n";
@@ -304,7 +349,12 @@ pub fn machine_options(model: &Value, settings: &Value, dir: &Path, run: &Path) 
     }
     let comma = |p: &Path| p.display().to_string().replace(',', ",,");
     let unit = if firmware(model, settings) { ",rs485-unit=unit" } else { "" };
-    format!(",cfs={},cfs-link={},cfs-store={}{unit}", comma(&dir.join(crate::cfs::FILE)), comma(&run.join(crate::cfs::LINK)), comma(&dir.join(crate::cfs::STORE)))
+    format!(
+        ",cfs={},cfs-link={},cfs-store={}{unit}",
+        comma(&dir.join(crate::cfs::FILE)),
+        comma(&run.join(crate::cfs::LINK)),
+        comma(&dir.join(crate::cfs::STORE))
+    )
 }
 
 /// Of what a person does to the running printer ("filament0=out nano_a=out"), the words that
@@ -320,7 +370,8 @@ pub fn tag_control_words(words: &str) -> Result<(String, String), String> {
     let (tags, rest): (Vec<&str>, Vec<&str>) = words.split_whitespace().partition(|w| w.to_lowercase().starts_with("tag"));
     let mut out = Vec::new();
     for word in tags {
-        let (key, value) = word.split_once('=').ok_or(format!("\"{word}\": tag_a=off, =on, or a spool (tag_a=pla/FF0000/80); tags=off, =on"))?;
+        let (key, value) =
+            word.split_once('=').ok_or(format!("\"{word}\": tag_a=off, =on, or a spool (tag_a=pla/FF0000/80); tags=off, =on"))?;
         let key = key.to_lowercase();
         if matches!(value.to_lowercase().as_str(), "off" | "on" | "none") || key == "tags" {
             out.push(format!("{key}={}", value.to_lowercase()));
@@ -349,14 +400,28 @@ mod tests {
         assert!(!fitted(&none, &json!({"feed_unit": "on"})));
         assert!(description(&off, &json!({})).is_none());
         assert_eq!(machine_options(&off, &json!({}), Path::new("/m"), Path::new("/m/run")), "");
-        assert_eq!(machine_options(&on, &json!({}), Path::new("/m"), Path::new("/m/run")), ",cfs=/m/cfs.txt,cfs-link=/m/run/world.cfs,cfs-store=/m/cfs-state.txt");
+        assert_eq!(
+            machine_options(&on, &json!({}), Path::new("/m"), Path::new("/m/run")),
+            ",cfs=/m/cfs.txt,cfs-link=/m/run/world.cfs,cfs-store=/m/cfs-state.txt"
+        );
 
         let d = description(&on, &json!({"feed_unit_spools": "a,C"})).unwrap();
         let lines: Vec<&str> = d.lines().filter(|l| !l.starts_with('#')).collect();
-        assert_eq!(lines, ["unit 4e414e4f0000000000000001 cfs4_300_G31-cfs4_326_000", "inlet A spool", "inlet B none", "inlet C spool", "inlet D none",
-                           "boot fb 04 544147530000000000000001 rfd0_010_G21-rfd0_000_014",
-                           "tag A AB1240276A21010010E539350330000001000000 100", "tag B none",
-                           "tag C AB1240276A21010010FDD8350330000003000000 100", "tag D none"]);
+        assert_eq!(
+            lines,
+            [
+                "unit 4e414e4f0000000000000001 cfs4_300_G31-cfs4_326_000",
+                "inlet A spool",
+                "inlet B none",
+                "inlet C spool",
+                "inlet D none",
+                "boot fb 04 544147530000000000000001 rfd0_010_G21-rfd0_000_014",
+                "tag A AB1240276A21010010E539350330000001000000 100",
+                "tag B none",
+                "tag C AB1240276A21010010FDD8350330000003000000 100",
+                "tag D none"
+            ]
+        );
         assert!(description(&on, &json!({})).unwrap().contains("inlet D spool"));
         assert!(description(&on, &json!({"feed_unit_spools": "none"})).unwrap().contains("inlet A none"));
 
@@ -379,24 +444,65 @@ mod tests {
         let d = description(&k3, &fw).unwrap();
         assert!(!d.lines().any(|l| l.starts_with("unit ") || l.starts_with("inlet ") || l.starts_with("path ")), "{d}");
         assert!(d.contains("boot fb 04 ") && d.contains("tag A ") && d.contains("tag B none"));
-        assert_eq!(machine_options(&k3, &fw, Path::new("/m"), Path::new("/m/run")), ",cfs=/m/cfs.txt,cfs-link=/m/run/world.cfs,cfs-store=/m/cfs-state.txt,rs485-unit=unit");
+        assert_eq!(
+            machine_options(&k3, &fw, Path::new("/m"), Path::new("/m/run")),
+            ",cfs=/m/cfs.txt,cfs-link=/m/run/world.cfs,cfs-store=/m/cfs-state.txt,rs485-unit=unit"
+        );
         assert!(tag_board(&k3, &fw));
         let u = unit_description(&k3, &fw, "cfs4_300_G31-cfs4_326_000");
         let lines: Vec<&str> = u.lines().filter(|l| !l.starts_with('#')).collect();
-        assert_eq!(lines, ["unit 4e414e4f0000000000000001 cfs4_300_G31-cfs4_326_000", "inlet A spool", "inlet B none", "inlet C spool", "inlet D none", "path 700", "order reversed"]);
-        assert_eq!((hardware(&json!({})), hardware(&json!({"feed_unit_hardware": "200"})), hardware(&json!({"feed_unit_hardware": 200}))), ("300", "200", "200"));
+        assert_eq!(
+            lines,
+            [
+                "unit 4e414e4f0000000000000001 cfs4_300_G31-cfs4_326_000",
+                "inlet A spool",
+                "inlet B none",
+                "inlet C spool",
+                "inlet D none",
+                "path 700",
+                "order reversed"
+            ]
+        );
+        assert_eq!(
+            (hardware(&json!({})), hardware(&json!({"feed_unit_hardware": "200"})), hardware(&json!({"feed_unit_hardware": 200}))),
+            ("300", "200", "200")
+        );
         assert!(blank(&json!({"feed_unit_program": "blank"})) && !blank(&json!({})));
-        assert!(check_setting(&k3, "feed_unit_emulation", &json!("firmware")).is_ok() && check_setting(&k3, "feed_unit_emulation", &json!("real")).is_err());
-        assert!(check_setting(&i7, "feed_unit_emulation", &json!("firmware")).is_ok() && check_setting(&i7, "feed_unit_emulation", &json!("model")).is_ok());
-        assert!(check_setting(&i7, "feed_unit_hardware", &json!("300")).is_err() && hardware_of(&i7, &json!({})) == "015" && hardware_of(&k3, &json!({})) == "300");
-        assert!(check_setting(&k3, "feed_unit_hardware", &json!("200")).is_ok() && check_setting(&k3, "feed_unit_hardware", &json!("015")).is_err());
-        assert!(check_setting(&k3, "feed_unit_program", &json!("blank")).is_ok() && check_setting(&k3, "feed_unit_program", &json!("mine")).is_err());
+        assert!(
+            check_setting(&k3, "feed_unit_emulation", &json!("firmware")).is_ok()
+                && check_setting(&k3, "feed_unit_emulation", &json!("real")).is_err()
+        );
+        assert!(
+            check_setting(&i7, "feed_unit_emulation", &json!("firmware")).is_ok()
+                && check_setting(&i7, "feed_unit_emulation", &json!("model")).is_ok()
+        );
+        assert!(
+            check_setting(&i7, "feed_unit_hardware", &json!("300")).is_err()
+                && hardware_of(&i7, &json!({})) == "015"
+                && hardware_of(&k3, &json!({})) == "300"
+        );
+        assert!(
+            check_setting(&k3, "feed_unit_hardware", &json!("200")).is_ok()
+                && check_setting(&k3, "feed_unit_hardware", &json!("015")).is_err()
+        );
+        assert!(
+            check_setting(&k3, "feed_unit_program", &json!("blank")).is_ok()
+                && check_setting(&k3, "feed_unit_program", &json!("mine")).is_err()
+        );
         // the loader is ours and small: below the page a sibling unit's program writes to
         assert!(LOADER.len() > 1000 && LOADER.len() < 0x3800 && &LOADER[0x100..0x10c] == b"cfs4_300_G31");
         // the emulator's command line
         let mut ends = crate::qmp::Endpoints::new(Path::new("/m/run"));
-        let line: Vec<String> = unit_args(&k3, Path::new("/m"), Path::new("/m/run"), Some(Path::new("/m/fw-units/cfs_nano/cfs4_300_G31-cfs4_326_000.bin")), &mut ends)
-            .iter().map(|a| a.to_string_lossy().to_string()).collect();
+        let line: Vec<String> = unit_args(
+            &k3,
+            Path::new("/m"),
+            Path::new("/m/run"),
+            Some(Path::new("/m/fw-units/cfs_nano/cfs4_300_G31-cfs4_326_000.bin")),
+            &mut ends,
+        )
+        .iter()
+        .map(|a| a.to_string_lossy().to_string())
+        .collect();
         if cfg!(unix) {
             assert_eq!(line.join(" "), "-display none -icount shift=3,sleep=on,align=on -M cfs-nano-unit,desc=/m/unit.txt,flash=/m/unit-flash.bin,loader=/m/run/nano-boot.bin,\
 link=/m/run/world.cfs,store=/m/unit-state.txt,program=/m/fw-units/cfs_nano/cfs4_300_G31-cfs4_326_000.bin -serial unix:unit.sock,server=on,wait=off \
@@ -409,7 +515,8 @@ link=/m/run/world.cfs,store=/m/unit-state.txt,program=/m/fw-units/cfs_nano/cfs4_
         let d = description(&i7, &fw7).unwrap();
         assert!(!d.lines().any(|l| l.starts_with("unit ") || l.starts_with("heads")), "{d}");
         assert!(machine_options(&i7, &fw7, Path::new("/m"), Path::new("/m/run")).ends_with(",rs485-unit=unit"));
-        let line: Vec<String> = unit_args(&i7, Path::new("/m"), Path::new("/m/run"), None, &mut ends).iter().map(|a| a.to_string_lossy().to_string()).collect();
+        let line: Vec<String> =
+            unit_args(&i7, Path::new("/m"), Path::new("/m/run"), None, &mut ends).iter().map(|a| a.to_string_lossy().to_string()).collect();
         assert!(line.join(" ").contains("-M creality-unit,board=nano-can,desc="));
         assert!(loader(&i7) == LOADER_CAN && loader(&k3) == LOADER && &LOADER_CAN[0x100..0x10c] == b"cfs4_015_G31");
     }
@@ -425,7 +532,10 @@ link=/m/run/world.cfs,store=/m/unit-state.txt,program=/m/fw-units/cfs_nano/cfs4_
         for m in models.as_array().unwrap() {
             assert!(m["id"] == "k3" || m["id"] == "sparkx-i7" || !supported(m));
             assert!(m["id"] == "sparkx-i7" || !(supported(m) && crate::cfs::supported(m)));
-            assert!(!(fitted(m, &json!({"feed_unit": "on", "cfs": "on"})) && crate::cfs::count(m, &json!({"feed_unit": "on", "cfs": "on"})) > 0));
+            assert!(
+                !(fitted(m, &json!({"feed_unit": "on", "cfs": "on"}))
+                    && crate::cfs::count(m, &json!({"feed_unit": "on", "cfs": "on"})) > 0)
+            );
         }
     }
 
@@ -436,8 +546,18 @@ link=/m/run/world.cfs,store=/m/unit-state.txt,program=/m/fw-units/cfs_nano/cfs4_
         assert!(supported(i7) && one_head(i7));
         let d = description(i7, &json!({"feed_unit": "on", "feed_unit_spools": "AB"})).unwrap();
         let lines: Vec<&str> = d.lines().filter(|l| !l.starts_with('#')).collect();
-        assert_eq!(lines, ["unit 4e414e4f0000000000000001 cfs4_015_G31-cfs4_154_000", "inlet A spool", "inlet B spool", "inlet C none", "inlet D none",
-                           "heads 1", "path 550"]);
+        assert_eq!(
+            lines,
+            [
+                "unit 4e414e4f0000000000000001 cfs4_015_G31-cfs4_154_000",
+                "inlet A spool",
+                "inlet B spool",
+                "inlet C none",
+                "inlet D none",
+                "heads 1",
+                "path 550"
+            ]
+        );
         assert!(!tag_board(i7, &json!({"feed_unit": "on"})));
         assert!(check_setting(i7, "feed_unit_tags", &json!("A=pla")).is_err());
         assert!(check_setting(i7, "feed_unit", &json!("on")).is_ok());
@@ -449,7 +569,12 @@ link=/m/run/world.cfs,store=/m/unit-state.txt,program=/m/fw-units/cfs_nano/cfs4_
     fn the_spools_tags() {
         let on = json!({"feed_unit": {"version": "cfs4_300_G31-cfs4_326_000", "default": true}});
         let lines = |settings: Value| -> Vec<String> {
-            description(&on, &settings).unwrap().lines().filter(|l| l.starts_with("tag ") || l.starts_with("boot ")).map(String::from).collect()
+            description(&on, &settings)
+                .unwrap()
+                .lines()
+                .filter(|l| l.starts_with("tag ") || l.starts_with("boot "))
+                .map(String::from)
+                .collect()
         };
         // four spools of Hyper PLA in four colours
         let d = lines(json!({}));
@@ -472,7 +597,10 @@ link=/m/run/world.cfs,store=/m/unit-state.txt,program=/m/fw-units/cfs_nano/cfs4_
         assert!(check_setting(&on, "feed_unit_tags", &json!("A=wood")).is_err());
         assert!(check_setting(&on, "feed_unit_tags", &json!("pla")).is_err());
 
-        assert_eq!(tag_control_words("nano_a=out TAG_A=off tag_b=on tags=OFF fan0=blocked").unwrap(), ("tag_a=off tag_b=on tags=off".into(), "nano_a=out fan0=blocked".into()));
+        assert_eq!(
+            tag_control_words("nano_a=out TAG_A=off tag_b=on tags=OFF fan0=blocked").unwrap(),
+            ("tag_a=off tag_b=on tags=off".into(), "nano_a=out fan0=blocked".into())
+        );
         assert_eq!(tag_control_words("tag_c=pla/ff0000/80").unwrap().0, "tag_c=AB1240276A21010010FF00000330000003000000/80");
         assert!(tag_control_words("tag_c=wood").is_err());
         assert!(tag_control_words("tag_c").is_err());
@@ -480,7 +608,10 @@ link=/m/run/world.cfs,store=/m/unit-state.txt,program=/m/fw-units/cfs_nano/cfs4_
 
     #[test]
     fn words_for_the_unit() {
-        assert_eq!(control_words("filament0=out NANO_A=out fan0=blocked nano=off"), ("nano_a=out nano=off".into(), "filament0=out fan0=blocked".into()));
+        assert_eq!(
+            control_words("filament0=out NANO_A=out fan0=blocked nano=off"),
+            ("nano_a=out nano=off".into(), "filament0=out fan0=blocked".into())
+        );
         assert_eq!(control_words("cfs1a=out"), ("".into(), "cfs1a=out".into()));
         assert_eq!(control_words("nano_b=clog tag_b=off"), ("nano_b=clog".into(), "tag_b=off".into()));
     }

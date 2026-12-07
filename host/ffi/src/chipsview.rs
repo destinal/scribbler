@@ -23,18 +23,22 @@ pub unsafe extern "C" fn nvm_chips_json(id: *const c_char, op: *const c_char) ->
         match op["op"].as_str().unwrap_or("status") {
             "status" => {
                 let mut s = chipsview::status(&m);
-                let texts: Vec<Value> = s["chips"].as_array().into_iter().flatten()
-                    .map(|c| json!(chipsview::text(&s, c["name"].as_str()))).collect();
+                let texts: Vec<Value> =
+                    s["chips"].as_array().into_iter().flatten().map(|c| json!(chipsview::text(&s, c["name"].as_str()))).collect();
                 for (c, t) in s["chips"].as_array_mut().into_iter().flatten().zip(texts) {
                     c["text"] = t;
                 }
                 Ok(s)
             }
             "reset" => Ok(json!({"lines": [chipsview::reset(&m, &chip)?]})),
-            "power-cycle" => Ok(json!({"lines": [chipsview::power_cycle(&m, &chip, std::time::Duration::from_millis(op["off_ms"].as_u64().unwrap_or(1000)))?]})),
+            "power-cycle" => Ok(
+                json!({"lines": [chipsview::power_cycle(&m, &chip, std::time::Duration::from_millis(op["off_ms"].as_u64().unwrap_or(1000)))?]}),
+            ),
             "boot" => Ok(json!({"lines": [chipsview::boot_loader(&m, &chip)?]})),
             "use" => Ok(json!({"lines": [chipsview::use_program(&m, &chip, op["which"].as_str().unwrap_or(""), op["now"] == true)?]})),
-            "use-file" => Ok(json!({"lines": [chipsview::use_file(&m, &chip, std::path::Path::new(op["file"].as_str().unwrap_or("")), op["now"] == true)?]})),
+            "use-file" => Ok(
+                json!({"lines": [chipsview::use_file(&m, &chip, std::path::Path::new(op["file"].as_str().unwrap_or("")), op["now"] == true)?]}),
+            ),
             o => anyhow::bail!("no such chips operation \"{o}\""),
         }
     })

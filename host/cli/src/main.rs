@@ -5,17 +5,17 @@ use anyhow::{bail, Result};
 use scribbler_core::machine::{self, Machine};
 use std::path::Path;
 
+mod attach;
+mod can;
+mod chips;
+mod chipsview;
 mod console;
 mod files;
+mod hw;
 mod jobs;
 mod recipes;
 mod tweaks;
 mod usb;
-mod attach;
-mod can;
-mod hw;
-mod chips;
-mod chipsview;
 
 const USAGE: &str = "usage: scribbler <command>
   version                            this program's version (also --version, -V)
@@ -658,7 +658,9 @@ fn chip_pairs(args: &[String]) -> Result<serde_json::Value> {
     let mut v = pairs(&args.iter().filter(|a| !a.starts_with("dict=")).cloned().collect::<Vec<_>>());
     for (i, a) in args.iter().enumerate() {
         let Some(file) = a.strip_prefix("dict=") else {
-            if let Some((k, f)) = a.split_once('=').filter(|(k, f)| k.starts_with("chip.") && k.ends_with(".dict") && !f.is_empty() && *f != "null") {
+            if let Some((k, f)) =
+                a.split_once('=').filter(|(k, f)| k.starts_with("chip.") && k.ends_with(".dict") && !f.is_empty() && *f != "null")
+            {
                 v[k] = serde_json::json!(whole_path(f).display().to_string());
             }
             continue;
@@ -707,11 +709,21 @@ fn go(args: &[String]) -> Result<()> {
                 }
                 let c = &crash["chip_crash"];
                 let note = match c["kind"].as_str() {
-                    Some("loop") => format!("  ! chip \"{}\" {}", c["klipper_name"].as_str().unwrap_or(""), c["short"].as_str().unwrap_or("")),
-                    Some(_) => format!("  ! chip \"{}\" crashed: {}", c["klipper_name"].as_str().unwrap_or(""), c["short"].as_str().unwrap_or("")),
+                    Some("loop") => {
+                        format!("  ! chip \"{}\" {}", c["klipper_name"].as_str().unwrap_or(""), c["short"].as_str().unwrap_or(""))
+                    }
+                    Some(_) => {
+                        format!("  ! chip \"{}\" crashed: {}", c["klipper_name"].as_str().unwrap_or(""), c["short"].as_str().unwrap_or(""))
+                    }
                     None => String::new(),
                 };
-                println!("{:<24} {:<16} {}  {}{note}", m.id, m.model()["name"].as_str().unwrap_or("?"), if running { "running" } else { "off    " }, m.name());
+                println!(
+                    "{:<24} {:<16} {}  {}{note}",
+                    m.id,
+                    m.model()["name"].as_str().unwrap_or("?"),
+                    if running { "running" } else { "off    " },
+                    m.name()
+                );
             }
         }
         "models" => {
@@ -721,7 +733,13 @@ fn go(args: &[String]) -> Result<()> {
                     continue;
                 }
                 if m["can_make"] != true {
-                    println!("{:<16} {:<16} {:<9} {}", m["id"].as_str().unwrap_or(""), m["name"].as_str().unwrap_or(""), m["state"].as_str().unwrap_or(""), m["why"].as_str().unwrap_or(""));
+                    println!(
+                        "{:<16} {:<16} {:<9} {}",
+                        m["id"].as_str().unwrap_or(""),
+                        m["name"].as_str().unwrap_or(""),
+                        m["state"].as_str().unwrap_or(""),
+                        m["why"].as_str().unwrap_or("")
+                    );
                     continue;
                 }
                 // a printer with several firmware lines: which this one is
@@ -729,8 +747,19 @@ fn go(args: &[String]) -> Result<()> {
                     (true, Some(l)) => format!("; firmware line {l}"),
                     _ => String::new(),
                 };
-                println!("{:<16} {:<16} {:<9} firmware {}{line}", m["id"].as_str().unwrap_or(""), m["name"].as_str().unwrap_or(""), m["state"].as_str().unwrap_or(""),
-                    if m["firmware_at_hand"] == true { "at hand" } else if m["can_fetch"] == true { "can be fetched" } else { "missing" });
+                println!(
+                    "{:<16} {:<16} {:<9} firmware {}{line}",
+                    m["id"].as_str().unwrap_or(""),
+                    m["name"].as_str().unwrap_or(""),
+                    m["state"].as_str().unwrap_or(""),
+                    if m["firmware_at_hand"] == true {
+                        "at hand"
+                    } else if m["can_fetch"] == true {
+                        "can be fetched"
+                    } else {
+                        "missing"
+                    }
+                );
             }
         }
         "timing" => {
@@ -756,8 +785,11 @@ fn go(args: &[String]) -> Result<()> {
         }
         "create" if args.iter().skip(2).any(|a| a.starts_with("from=")) => jobs::create_from(args, pairs)?,
         "create" => {
-            let (Some(name), Some(model)) = (args.get(1), args.get(2)) else { bail!("create NAME MODEL [IMAGE|DUMPS] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [run=simulated|emulated|mixed]") };
-            let (options, image): (Vec<String>, Vec<String>) = args[3..].iter().cloned().partition(|a| a.contains('=') && !Path::new(a).exists());
+            let (Some(name), Some(model)) = (args.get(1), args.get(2)) else {
+                bail!("create NAME MODEL [IMAGE|DUMPS] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [run=simulated|emulated|mixed]")
+            };
+            let (options, image): (Vec<String>, Vec<String>) =
+                args[3..].iter().cloned().partition(|a| a.contains('=') && !Path::new(a).exists());
             let mut chosen = serde_json::json!({});
             // the two dials (print=accurate|balanced|fast, hardware=emulated|mixed|simulated): set once it is made
             let mut dials = serde_json::json!({});
@@ -849,14 +881,19 @@ fn go(args: &[String]) -> Result<()> {
         "set" => id()?.set_settings(&chip_pairs(&args[2..])?)?,
         "tweaks" => tweaks::list(args)?,
         "tweak" => tweaks::set(args, pairs)?,
-        "log" => println!("{}", id()?.log(args.get(2).map(String::as_str).unwrap_or("klippy"), args.get(3).and_then(|n| n.parse().ok()).unwrap_or(60))),
+        "log" => println!(
+            "{}",
+            id()?.log(args.get(2).map(String::as_str).unwrap_or("klippy"), args.get(3).and_then(|n| n.parse().ok()).unwrap_or(60))
+        ),
         "files" => show(&id()?.files()),
         "upload" => {
             let Some(f) = args.get(2) else { bail!("upload ID FILE") };
             println!("stored as {}", id()?.upload(Path::new(f))?);
         }
         "gcode" => {
-            if args.len() < 3 { bail!("gcode ID COMMAND") }
+            if args.len() < 3 {
+                bail!("gcode ID COMMAND")
+            }
             show(&id()?.gcode(&args[2..].join(" "))?);
         }
         "messages" => jobs::messages(&id()?.id, args.iter().any(|a| a == "--follow"))?,
@@ -870,7 +907,9 @@ fn go(args: &[String]) -> Result<()> {
                 via = v.clone();
                 rest.drain(i..i + 2);
             }
-            let Some(action) = rest.first() else { bail!("lan ID [--via creality|moonraker] status|files|send FILE|upload FILE|print NAME|pause|resume|stop|gcode CMD|nozzle N|bed N") };
+            let Some(action) = rest.first() else {
+                bail!("lan ID [--via creality|moonraker] status|files|send FILE|upload FILE|print NAME|pause|resume|stop|gcode CMD|nozzle N|bed N")
+            };
             show(&id()?.lan_via(action, &rest[1..].join(" "), &via)?);
         }
         "describe" => {
@@ -938,14 +977,27 @@ fn go(args: &[String]) -> Result<()> {
             if let Some(one) = args.get(2) {
                 let folder = if library::KINDS.contains(&kind) { kind.to_string() } else { "devices".to_string() };
                 let id = if folder == "devices" && !library::KINDS.contains(&kind) { format!("{kind}/{one}") } else { one.clone() };
-                let Some(p) = library::get(&folder, &id).or_else(|| library::get(&folder, one)) else { bail!("no part \"{one}\" among {kind}") };
+                let Some(p) = library::get(&folder, &id).or_else(|| library::get(&folder, one)) else {
+                    bail!("no part \"{one}\" among {kind}")
+                };
                 show(p);
                 return Ok(());
             }
             let list = library::list(kind);
             if list.is_empty() {
-                bail!("no parts of kind \"{kind}\": chips, boards, devices, or a device kind ({})",
-                      library::list("devices").iter().filter_map(|(id, _)| id.split('/').next()).fold(Vec::<&str>::new(), |mut a, k| { if !a.contains(&k) { a.push(k) } a }).join(", "));
+                bail!(
+                    "no parts of kind \"{kind}\": chips, boards, devices, or a device kind ({})",
+                    library::list("devices")
+                        .iter()
+                        .filter_map(|(id, _)| id.split('/').next())
+                        .fold(Vec::<&str>::new(), |mut a, k| {
+                            if !a.contains(&k) {
+                                a.push(k)
+                            }
+                            a
+                        })
+                        .join(", ")
+                );
             }
             for (id, p) in list {
                 println!("{id:40} {}", p["name"].as_str().unwrap_or(""));
@@ -957,7 +1009,11 @@ fn go(args: &[String]) -> Result<()> {
             // output and errors as they come, each to its own; the command's exit status is this
             // program's where the daemon tells it (nocry-adbd; android-tools' adbd does not: 0)
             let status = scribbler_core::adb::Connection::to(&id()?)?.exec(&args[2..].join(" "), &mut |err, b| {
-                let _ = if err { std::io::stderr().write_all(b) } else { std::io::stdout().write_all(b).and_then(|_| std::io::stdout().flush()) };
+                let _ = if err {
+                    std::io::stderr().write_all(b)
+                } else {
+                    std::io::stdout().write_all(b).and_then(|_| std::io::stdout().flush())
+                };
             })?;
             if let Some(s) = status.filter(|s| *s != 0) {
                 std::process::exit(s);
@@ -984,8 +1040,11 @@ fn go(args: &[String]) -> Result<()> {
                 std::fs::write(file, scribbler_core::sound::wav(&t, 48000, 250.0))?;
                 println!("{} tones in {file}", t.len());
             } else if args.iter().any(|a| a == "--json") {
-                show(&serde_json::json!(scribbler_core::sound::tones_of(&run).iter().map(|t| serde_json::json!({
-                    "source": t.source, "hz": t.hz, "duty": t.duty, "at_ms": t.machine_ms, "ms": t.ms, "here_ms": t.here_ms})).collect::<Vec<_>>()));
+                show(&serde_json::json!(scribbler_core::sound::tones_of(&run)
+                    .iter()
+                    .map(|t| serde_json::json!({
+                    "source": t.source, "hz": t.hz, "duty": t.duty, "at_ms": t.machine_ms, "ms": t.ms, "here_ms": t.here_ms}))
+                    .collect::<Vec<_>>()));
             } else {
                 let mut log = scribbler_core::sound::Log::new(&run, false);
                 let mut events = log.poll();
@@ -1035,8 +1094,10 @@ mod tests {
     fn dict_goes_with_the_chip_before_it() {
         let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let whole = whole_path("k.hex").display().to_string();
-        assert_eq!(chip_pairs(&args(&["chip.mcu=simulated", "dict=k.hex", "fast_heat=on"])).unwrap(),
-                   serde_json::json!({"chip.mcu": format!("simulated dict={whole}"), "fast_heat": "on"}));
+        assert_eq!(
+            chip_pairs(&args(&["chip.mcu=simulated", "dict=k.hex", "fast_heat=on"])).unwrap(),
+            serde_json::json!({"chip.mcu": format!("simulated dict={whole}"), "fast_heat": "on"})
+        );
         assert_eq!(chip_pairs(&args(&["chip.mcu.dict=k.hex"])).unwrap(), serde_json::json!({"chip.mcu.dict": whole}));
         assert_eq!(chip_pairs(&args(&["chip.mcu.dict=null"])).unwrap(), serde_json::json!({"chip.mcu.dict": null}));
         // (alone, or after something else: said)

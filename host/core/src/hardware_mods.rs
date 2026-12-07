@@ -38,8 +38,11 @@ fn on(v: &Value) -> bool {
 pub fn check_setting(model: &Value, key: &str, value: &Value) -> Result<(), String> {
     let m = by_setting(key).ok_or_else(|| format!("{key}: not a fitted part"))?;
     if !applies(&m, model) {
-        return Err(format!("{key}: the {} fits only {}", m["name"].as_str().unwrap_or(""),
-                           m["applies"]["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+        return Err(format!(
+            "{key}: the {} fits only {}",
+            m["name"].as_str().unwrap_or(""),
+            m["applies"]["models"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        ));
     }
     if model["cfs"].is_object() {
         return Err(format!("{key}: this printer's firmware has boxes of its own"));
@@ -88,7 +91,9 @@ pub fn cfs_kit(model: &Value, settings: &Value) -> Option<Value> {
 pub fn model_with(mut model: Value, settings: &Value) -> Value {
     if let Some(k) = cfs_kit(&model, settings) {
         // (the boxes of its RS-485 bus: the units' kind, version, tube, self-start)
-        if let Some(u) = k["buses"].as_array().into_iter().flatten().find(|b| b["kind"] == "rs485" && b["units"]["kind"] == "cfs0").map(|b| &b["units"]) {
+        if let Some(u) =
+            k["buses"].as_array().into_iter().flatten().find(|b| b["kind"] == "rs485" && b["units"]["kind"] == "cfs0").map(|b| &b["units"])
+        {
             model["cfs"] = json!({"version": u["version"], "tube": u["tube"], "self_start_s": u["self_start_s"], "fitted": k["id"]});
         }
     }
@@ -127,9 +132,16 @@ pub fn describe(d: &mut Value, model: &Value, settings: &Value) -> Vec<String> {
         d["cut_switch"] = json!(p);
         d["cut_switch_high"] = json!(false);
     }
-    let regions: Vec<Value> = head["regions"].as_array().into_iter().flatten().map(|r| json!({
+    let regions: Vec<Value> = head["regions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            json!({
         "name": r["name"], "x0": r["x"][0], "x1": r["x"][1], "y_from": r["y_from"],
-        "min_z": r["min_z"].as_f64().unwrap_or(0.0), "side": r["enter"] == "y"})).collect();
+        "min_z": r["min_z"].as_f64().unwrap_or(0.0), "side": r["enter"] == "y"})
+        })
+        .collect();
     d["kit"] = json!({"id": k["id"], "lever": {"x0": c["x"][0], "x1": c["x"][1], "touch": c["touch"], "home": c["home"], "end": c["end"]},
                       "regions": regions});
     if let Some(v) = k["values"][model["id"].as_str().unwrap_or("")].as_str() {
@@ -154,11 +166,21 @@ pub fn box_coupling(d: &Value, model: &Value, settings: &Value) -> Option<Value>
 /// `hardware` (the kit's boxes run the box program of a Hi's or a K2's package - the K1's has
 /// none): its root. The Hi's and the K2's packages first, then any other.
 pub fn program_root(dir: &str, hardware: &str) -> Option<std::path::PathBuf> {
-    let mut roots: Vec<std::path::PathBuf> = std::fs::read_dir(crate::paths::cache()).ok()?
+    let mut roots: Vec<std::path::PathBuf> = std::fs::read_dir(crate::paths::cache())
+        .ok()?
         .filter_map(|e| e.ok().map(|e| e.path().join("root")))
         .filter(|r| crate::units::program_in(&r.join("usr/share/klipper/fw").join(dir), hardware).is_some())
         .collect();
-    let rank = |r: &std::path::PathBuf| { let n = r.to_string_lossy(); if n.contains("CR4NU200360C20") { 0 } else if n.contains("F021") { 1 } else { 2 } };
+    let rank = |r: &std::path::PathBuf| {
+        let n = r.to_string_lossy();
+        if n.contains("CR4NU200360C20") {
+            0
+        } else if n.contains("F021") {
+            1
+        } else {
+            2
+        }
+    };
     roots.sort_by_key(|r| (rank(r), r.clone()));
     roots.into_iter().next()
 }
@@ -166,7 +188,11 @@ pub fn program_root(dir: &str, hardware: &str) -> Option<std::path::PathBuf> {
 /// The board's machine options for the fitted devices: the kit's CH340 on the X2000E's USB.
 pub fn machine_options(model: &Value, settings: &Value) -> String {
     let Some(k) = cfs_kit(model, settings) else { return String::new() };
-    if k["devices"].as_array().into_iter().flatten().any(|d| d["bus"] == "usb-host" && d["type"] == "ch341") { ",cfs-usb=ch341".into() } else { String::new() }
+    if k["devices"].as_array().into_iter().flatten().any(|d| d["bus"] == "usb-host" && d["type"] == "ch341") {
+        ",cfs-usb=ch341".into()
+    } else {
+        String::new()
+    }
 }
 
 #[cfg(test)]

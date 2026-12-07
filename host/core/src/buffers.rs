@@ -61,10 +61,18 @@ fn store(m: &mut Machine, buffers: Vec<Value>) -> Result<()> {
 
 /// The pins the attached buffers use ("N:PA1"), each with the buffer's name.
 pub fn pins_taken(m: &Machine) -> Vec<(String, String)> {
-    stored(m).iter().flat_map(|b| {
-        let name = text(b, "name").to_string();
-        b["pins"].as_array().cloned().unwrap_or_default().into_iter().filter_map(move |p| p.as_str().map(|p| (p.to_string(), name.clone())))
-    }).collect()
+    stored(m)
+        .iter()
+        .flat_map(|b| {
+            let name = text(b, "name").to_string();
+            b["pins"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(move |p| p.as_str().map(|p| (p.to_string(), name.clone())))
+        })
+        .collect()
 }
 
 /// The head (0..) a buffer is in, where one is.
@@ -102,11 +110,16 @@ fn config_uses(cfg: &crate::cfg::Config, desc: &Value, pin: &str) -> Option<Stri
     let (n, p) = pin.split_once(':').unwrap_or(("0", pin));
     let n: usize = n.parse().unwrap_or(0);
     let chip = desc["mcus"][n]["name"].as_str().unwrap_or("mcu");
-    let names: Vec<String> = if n == 0 { vec![p.to_string(), format!("mcu:{p}"), format!("{chip}:{p}")] }
-                             else { vec![format!("{chip}:{p}"), format!("{chip}_mcu:{p}")] };
+    let names: Vec<String> = if n == 0 {
+        vec![p.to_string(), format!("mcu:{p}"), format!("{chip}:{p}")]
+    } else {
+        vec![format!("{chip}:{p}"), format!("{chip}_mcu:{p}")]
+    };
     for (section, keys) in cfg {
         for v in keys.values() {
-            let uses = v.split(|c: char| c.is_whitespace() || c == ',').map(|t| t.trim_start_matches(['^', '!', '~']).trim())
+            let uses = v
+                .split(|c: char| c.is_whitespace() || c == ',')
+                .map(|t| t.trim_start_matches(['^', '!', '~']).trim())
                 .any(|t| names.iter().any(|x| x.eq_ignore_ascii_case(t)));
             if uses {
                 return Some(section.clone());
@@ -121,7 +134,9 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
     const KNOWN: &[&str] = &["on", "advance", "trailing", "fps", "travel", "name"];
     for w in words {
         if !KNOWN.iter().any(|k| w.starts_with(&format!("{k}="))) {
-            bail!("\"{w}\"? a buffer takes on=HEAD advance=PIN trailing=PIN (two switches) or fps=PIN (a pressure sensor), travel=MM, name=");
+            bail!(
+                "\"{w}\"? a buffer takes on=HEAD advance=PIN trailing=PIN (two switches) or fps=PIN (a pressure sensor), travel=MM, name="
+            );
         }
     }
     let option = |key: &str| words.iter().find_map(|a| a.strip_prefix(key).and_then(|v| v.strip_prefix('=')));
@@ -130,30 +145,38 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
         bail!("this printer has filament boxes of its own: a buffer goes into the tube of an attached box routed to a head of a printer without boxes");
     }
     let head = match option("on") {
-        Some(w) => w.strip_prefix('t').unwrap_or(w).parse::<usize>().ok().filter(|h| *h < heads.len())
-            .ok_or_else(|| anyhow!("on={w}? the head whose tube it is in: {}", (0..heads.len()).map(|h| format!("t{h}")).collect::<Vec<_>>().join(", ")))?,
+        Some(w) => w.strip_prefix('t').unwrap_or(w).parse::<usize>().ok().filter(|h| *h < heads.len()).ok_or_else(|| {
+            anyhow!("on={w}? the head whose tube it is in: {}", (0..heads.len()).map(|h| format!("t{h}")).collect::<Vec<_>>().join(", "))
+        })?,
         None if heads.len() == 1 => 0,
-        None => bail!("on=HEAD: the head whose tube it is in ({})", (0..heads.len()).map(|h| format!("t{h}")).collect::<Vec<_>>().join(", ")),
+        None => {
+            bail!("on=HEAD: the head whose tube it is in ({})", (0..heads.len()).map(|h| format!("t{h}")).collect::<Vec<_>>().join(", "))
+        }
     };
     let mut buffers = stored(m);
     if let Some(b) = buffers.iter().find(|b| b["head"].as_u64() == Some(head as u64)) {
         bail!("t{head}'s tube has the buffer {} already", text(b, "name"));
     }
     if let Some(u) = crate::attach::firmware_feeding(m, head) {
-        bail!("{u} feeds t{head} and runs its own program: where its filament is in the tube only the box knows, so a buffer in that tube \
-               would not move (a buffer goes where our model of the box feeds the head: kind=model)");
+        bail!(
+            "{u} feeds t{head} and runs its own program: where its filament is in the tube only the box knows, so a buffer in that tube \
+               would not move (a buffer goes where our model of the box feeds the head: kind=model)"
+        );
     }
     let desc = m.desc();
     let travel = match option("travel") {
-        Some(v) => v.parse::<f64>().ok().filter(|x| *x >= TRAVEL_RANGE.0 && *x <= TRAVEL_RANGE.1)
-            .ok_or_else(|| anyhow!("travel={v}? mm the buffer moves from stretched to compressed, {} to {}", TRAVEL_RANGE.0, TRAVEL_RANGE.1))?,
+        Some(v) => v.parse::<f64>().ok().filter(|x| *x >= TRAVEL_RANGE.0 && *x <= TRAVEL_RANGE.1).ok_or_else(|| {
+            anyhow!("travel={v}? mm the buffer moves from stretched to compressed, {} to {}", TRAVEL_RANGE.0, TRAVEL_RANGE.1)
+        })?,
         None => TRAVEL,
     };
     let (kind, words_pins): (&str, Vec<&str>) = match (option("advance"), option("trailing"), option("fps")) {
         (Some(a), Some(t), None) => ("switches", vec![a, t]),
         (None, None, Some(f)) => ("fps", vec![f]),
-        _ => bail!("its outputs: advance=PIN trailing=PIN (two switches to ground) or fps=PIN (a pressure sensor on a converter input) - \
-                    free pins as printer.cfg names them (PA1, nozzle_mcu:PB0)"),
+        _ => bail!(
+            "its outputs: advance=PIN trailing=PIN (two switches to ground) or fps=PIN (a pressure sensor on a converter input) - \
+                    free pins as printer.cfg names them (PA1, nozzle_mcu:PB0)"
+        ),
     };
     let pins: Vec<String> = words_pins.iter().map(|w| crate::probes::desc_pin(&desc, w)).collect::<Result<_>>()?;
     if pins.len() == 2 && pins[0] == pins[1] {
@@ -178,16 +201,29 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
         let (chip, pin) = pins[0].split_once(':').unwrap_or(("0", &pins[0]));
         let n: usize = chip.parse().unwrap_or(0);
         let family = desc["mcus"][n]["family"].as_str().unwrap_or("");
-        let channel = adc_channel(family, pin).ok_or_else(|| anyhow!("fps={}: not a converter input this emulator knows on its chip ({}): \
-                                                                     PA0-7, PB0-1, PC0-5 on the STM32F1/F4 kin", words_pins[0], if family.is_empty() { "unknown" } else { family }))?;
+        let channel = adc_channel(family, pin).ok_or_else(|| {
+            anyhow!(
+                "fps={}: not a converter input this emulator knows on its chip ({}): \
+                                                                     PA0-7, PB0-1, PC0-5 on the STM32F1/F4 kin",
+                words_pins[0],
+                if family.is_empty() { "unknown" } else { family }
+            )
+        })?;
         adc = Some((n, channel));
     }
-    let taken = |x: &str| buffers.iter().any(|b| text(b, "name") == x) || crate::attach::name_taken(m, x)
-        || crate::probes::stored(m).iter().any(|p| text(p, "name") == x);
+    let taken = |x: &str| {
+        buffers.iter().any(|b| text(b, "name") == x)
+            || crate::attach::name_taken(m, x)
+            || crate::probes::stored(m).iter().any(|p| text(p, "name") == x)
+    };
     let name = match option("name") {
         Some(x) => {
             let b = x.as_bytes();
-            if b.is_empty() || b.len() > 16 || !b[0].is_ascii_lowercase() || !b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_') {
+            if b.is_empty()
+                || b.len() > 16
+                || !b[0].is_ascii_lowercase()
+                || !b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_')
+            {
                 bail!("name: a lower-case letter, then letters, digits and '_', 16 at most: not \"{x}\"");
             }
             if taken(x) {
@@ -205,7 +241,9 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
     store(m, buffers)?;
     say(&format!("{name}: {}{}", words_of(m, &b), if m.running() { " - fitted at the printer's next start" } else { "" }));
     if !crate::attach::feeds_head(m, head) {
-        say(&format!("no attached box feeds t{head} yet: its filament goes through the buffer once one does (scribbler attach ID BOX feeds=t{head})"));
+        say(&format!(
+            "no attached box feeds t{head} yet: its filament goes through the buffer once one does (scribbler attach ID BOX feeds=t{head})"
+        ));
     }
     // as they go into the file: not indented (an indented line is the line before it continued)
     say("AFC's config for it (yours to add to AFC's own files, after its sections; scribbler writes none):");
@@ -218,14 +256,22 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
 /// A buffer in words.
 fn words_of(m: &Machine, b: &Value) -> String {
     let desc = m.desc();
-    let pins: Vec<String> = b["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|p| crate::probes::cfg_pin(&desc, p)).collect();
-    format!("a buffer with {} mm of travel in t{}'s tube, 100 mm before the head; {}", b["travel"].as_f64().unwrap_or(TRAVEL), b["head"],
-            if text(b, "kind") == "fps" {
-                format!("a pressure sensor on {} (compressed: high)", pins.join(""))
-            } else {
-                format!("its switches to ground on {} (advance: closed compressed) and {} (trailing: closed stretched)",
-                        pins.first().cloned().unwrap_or_default(), pins.get(1).cloned().unwrap_or_default())
-            })
+    let pins: Vec<String> =
+        b["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|p| crate::probes::cfg_pin(&desc, p)).collect();
+    format!(
+        "a buffer with {} mm of travel in t{}'s tube, 100 mm before the head; {}",
+        b["travel"].as_f64().unwrap_or(TRAVEL),
+        b["head"],
+        if text(b, "kind") == "fps" {
+            format!("a pressure sensor on {} (compressed: high)", pins.join(""))
+        } else {
+            format!(
+                "its switches to ground on {} (advance: closed compressed) and {} (trailing: closed stretched)",
+                pins.first().cloned().unwrap_or_default(),
+                pins.get(1).cloned().unwrap_or_default()
+            )
+        }
+    )
 }
 
 /// The lines AFC's configuration needs for it (the user's to write: scribbler writes no config).
@@ -234,7 +280,8 @@ pub fn config_lines(m: &Machine, b: &Value) -> Vec<String> {
 }
 
 fn lines_for(desc: &Value, b: &Value) -> Vec<String> {
-    let pins: Vec<String> = b["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|p| crate::probes::cfg_pin(desc, p)).collect();
+    let pins: Vec<String> =
+        b["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|p| crate::probes::cfg_pin(desc, p)).collect();
     let mut out = vec![format!("[AFC_buffer {}]", text(b, "name"))];
     if text(b, "kind") == "fps" {
         out.push("type: FPS_PSF".into());
@@ -274,17 +321,20 @@ pub fn fit(m: &Machine, desc: &mut Value) {
 
 /// The buffers as the run's description has them (printer_boards.c "feed" "buffers").
 fn desc_list(buffers: &[Value]) -> Vec<Value> {
-    buffers.iter().map(|b| {
-        let mut d = json!({"head": b["head"], "travel": b["travel"]});
-        if text(b, "kind") == "fps" {
-            d["adc_mcu"] = b["adc"]["mcu"].clone();
-            d["adc_channel"] = b["adc"]["channel"].clone();
-        } else {
-            d["advance"] = b["pins"][0].clone();
-            d["trailing"] = b["pins"][1].clone();
-        }
-        d
-    }).collect()
+    buffers
+        .iter()
+        .map(|b| {
+            let mut d = json!({"head": b["head"], "travel": b["travel"]});
+            if text(b, "kind") == "fps" {
+                d["adc_mcu"] = b["adc"]["mcu"].clone();
+                d["adc_channel"] = b["adc"]["channel"].clone();
+            } else {
+                d["advance"] = b["pins"][0].clone();
+                d["trailing"] = b["pins"][1].clone();
+            }
+            d
+        })
+        .collect()
 }
 
 /// The boxes' description lines for the buffers in the tubes of these heads ("xbuf PATH MM": creality_cfs.c).
@@ -293,8 +343,11 @@ pub fn xbuf_lines(m: &Machine, heads: &[usize]) -> String {
 }
 
 fn xbuf_lines_of(buffers: &[Value], heads: &[usize]) -> String {
-    buffers.iter().filter(|b| b["head"].as_u64().is_some_and(|h| heads.contains(&(h as usize))))
-        .map(|b| format!("xbuf {} {}\n", b["head"], b["travel"].as_f64().unwrap_or(TRAVEL))).collect()
+    buffers
+        .iter()
+        .filter(|b| b["head"].as_u64().is_some_and(|h| heads.contains(&(h as usize))))
+        .map(|b| format!("xbuf {} {}\n", b["head"], b["travel"].as_f64().unwrap_or(TRAVEL)))
+        .collect()
 }
 
 /// As `attach ID` and the status show them: each buffer's settings, its pins as printer.cfg names
@@ -302,15 +355,24 @@ fn xbuf_lines_of(buffers: &[Value], heads: &[usize]) -> String {
 pub fn tree(m: &Machine) -> Value {
     let desc = m.desc();
     let running = m.running();
-    json!(stored(m).iter().map(|b| {
-        let mut t = b.clone();
-        t["pins_cfg"] = json!(b["pins"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|p| crate::probes::cfg_pin(&desc, p)).collect::<Vec<_>>());
-        t["about"] = json!(words_of(m, b));
-        if running {
-            t["now"] = now(m, b);
-        }
-        t
-    }).collect::<Vec<_>>())
+    json!(stored(m)
+        .iter()
+        .map(|b| {
+            let mut t = b.clone();
+            t["pins_cfg"] = json!(b["pins"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(|p| crate::probes::cfg_pin(&desc, p))
+                .collect::<Vec<_>>());
+            t["about"] = json!(words_of(m, b));
+            if running {
+                t["now"] = now(m, b);
+            }
+            t
+        })
+        .collect::<Vec<_>>())
 }
 
 /// Where a buffer stands now: {"through": bool, "compressed": mm, "advance", "trailing"} (the switches' closing, as printer_boards.c has it).
@@ -318,7 +380,9 @@ pub fn now(m: &Machine, b: &Value) -> Value {
     let head = b["head"].as_u64().unwrap_or(0) as usize;
     let travel = b["travel"].as_f64().unwrap_or(TRAVEL);
     let file = crate::attach::feed_file(&m.run_dir(), head);
-    let um = std::fs::read(&file).ok().filter(|d| d.len() >= 56 && d[..4] != [0, 0, 0, 0])
+    let um = std::fs::read(&file)
+        .ok()
+        .filter(|d| d.len() >= 56 && d[..4] != [0, 0, 0, 0])
         .map(|d| i32::from_le_bytes([d[48], d[49], d[50], d[51]]));
     match um {
         Some(u) if u >= 0 => {
@@ -337,8 +401,12 @@ pub fn tree_lines(t: &Value) -> Vec<String> {
     let mut out = vec!["Buffers in the tubes".to_string()];
     for b in &list {
         let now = match b["now"].as_object() {
-            Some(n) if n["through"] == true => format!(" - now {} mm compressed{}{}", n["compressed"],
-                                                      if n["advance"] == true { ", advance closed" } else { "" }, if n["trailing"] == true { ", trailing closed" } else { "" }),
+            Some(n) if n["through"] == true => format!(
+                " - now {} mm compressed{}{}",
+                n["compressed"],
+                if n["advance"] == true { ", advance closed" } else { "" },
+                if n["trailing"] == true { ", trailing closed" } else { "" }
+            ),
             Some(_) => " - no filament through it".into(),
             None => String::new(),
         };
@@ -348,8 +416,10 @@ pub fn tree_lines(t: &Value) -> Vec<String> {
 }
 
 pub fn catalogue_lines() -> Vec<String> {
-    vec!["Buffers (in the tube of an attached box routed to a head; AFC's [AFC_buffer]):".to_string(),
-         format!("  buffer    on=tN advance=PIN trailing=PIN (two switches) | fps=PIN (a pressure sensor), travel=MM ({TRAVEL} by default)")]
+    vec![
+        "Buffers (in the tube of an attached box routed to a head; AFC's [AFC_buffer]):".to_string(),
+        format!("  buffer    on=tN advance=PIN trailing=PIN (two switches) | fps=PIN (a pressure sensor), travel=MM ({TRAVEL} by default)"),
+    ]
 }
 
 #[cfg(test)]
@@ -369,8 +439,10 @@ mod tests {
     #[test]
     fn config_pins() {
         let desc = json!({"mcus": [{"name": "mcu"}, {"name": "e0"}]});
-        let cfg = crate::cfg::parse("[fan_generic exhaust_fan]\npin: !PA8\n[filament_motion_sensor e0_filament]\nswitch_pin: e0:PA1\n#x: PA2\n",
-                                    std::path::Path::new("."));
+        let cfg = crate::cfg::parse(
+            "[fan_generic exhaust_fan]\npin: !PA8\n[filament_motion_sensor e0_filament]\nswitch_pin: e0:PA1\n#x: PA2\n",
+            std::path::Path::new("."),
+        );
         assert_eq!(config_uses(&cfg, &desc, "0:PA8").as_deref(), Some("fan_generic exhaust_fan"));
         assert_eq!(config_uses(&cfg, &desc, "1:PA1").as_deref(), Some("filament_motion_sensor e0_filament"));
         assert_eq!(config_uses(&cfg, &desc, "0:PA1"), None);
@@ -387,7 +459,13 @@ mod tests {
         assert_eq!(xbuf_lines_of(&[sw.clone(), fps.clone()], &[0, 1]), "xbuf 0 40\n");
         let desc = json!({"mcus": [{"name": "mcu"}, {"name": "nozzle"}]});
         let c = lines_for(&desc, &sw).join("\n");
-        assert!(c.contains("advance_pin: ^!PA1") && c.contains("trailing_pin: ^!nozzle_mcu:PB3") && c.starts_with("[AFC_buffer buffer1]\n") && c.contains("[AFC_extruder extruder]\npin_tool_start: buffer\nbuffer: buffer1"), "{c}");
+        assert!(
+            c.contains("advance_pin: ^!PA1")
+                && c.contains("trailing_pin: ^!nozzle_mcu:PB3")
+                && c.starts_with("[AFC_buffer buffer1]\n")
+                && c.contains("[AFC_extruder extruder]\npin_tool_start: buffer\nbuffer: buffer1"),
+            "{c}"
+        );
         assert!(lines_for(&desc, &fps).join("\n").contains("type: FPS_PSF\nadc_pin: PA3"));
     }
 }

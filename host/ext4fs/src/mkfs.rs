@@ -173,7 +173,11 @@ pub fn make(image: &mut File, offset: u64, bytes: u64, label: &str) -> Result<()
     // the inodes there are: the root directory (2), the journal (8), lost+found (11)
     let journal_inode = inode(0o100600, 1, journal * bs, journal_block, journal, bs, now);
     let mut inodes = vec![0u8; (12 * INODE_SIZE) as usize];
-    for (n, i) in [(2, inode(0o040755, 3, bs, root_block, 1, bs, now)), (8, journal_inode.clone()), (11, inode(0o040700, 2, bs, lost_block, 1, bs, now))] {
+    for (n, i) in [
+        (2, inode(0o040755, 3, bs, root_block, 1, bs, now)),
+        (8, journal_inode.clone()),
+        (11, inode(0o040700, 2, bs, lost_block, 1, bs, now)),
+    ] {
         let at = ((n - 1) * INODE_SIZE) as usize;
         inodes[at..at + INODE_SIZE as usize].copy_from_slice(&i);
     }
@@ -281,7 +285,12 @@ mod tests {
         assert!(!needs_recovery(&path, 0));
         if let Some(fsck) = tool("e2fsck") {
             let out = Command::new(fsck).arg("-fn").arg(&path).output().unwrap();
-            assert!(out.status.success(), "e2fsck on {bytes} bytes: {}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            assert!(
+                out.status.success(),
+                "e2fsck on {bytes} bytes: {}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
         } else {
             eprintln!("no e2fsck here: the file system was made but not checked");
         }
@@ -340,7 +349,8 @@ mod tests {
         open(&path, at).write_file("/kept", &mut &b"kept\n"[..], 0o644, 0, 0).unwrap();
         // the blocks a new file changes, as they are now, into the journal as one committed
         // transaction not yet written to its place (what a pulled plug leaves)
-        let ask = |cmd: &str| String::from_utf8_lossy(&Command::new(&debugfs).args(["-c", "-R", cmd, &dev]).output().unwrap().stdout).to_string();
+        let ask =
+            |cmd: &str| String::from_utf8_lossy(&Command::new(&debugfs).args(["-c", "-R", cmd, &dev]).output().unwrap().stdout).to_string();
         let stats = ask("stats");
         let bs: u64 = stats.lines().find_map(|l| l.strip_prefix("Block size:")).unwrap().trim().parse().unwrap();
         let g0 = stats.lines().find(|l| l.trim_start().starts_with("Group  0:")).unwrap();
@@ -367,7 +377,12 @@ mod tests {
         for p in [&path, &src, &journaled, &script] {
             let _ = std::fs::remove_file(p);
         }
-        assert!(replay.status.success() && check.status.success(), "e2fsck: {}{}", String::from_utf8_lossy(&replay.stdout), String::from_utf8_lossy(&check.stdout));
+        assert!(
+            replay.status.success() && check.status.success(),
+            "e2fsck: {}{}",
+            String::from_utf8_lossy(&replay.stdout),
+            String::from_utf8_lossy(&check.stdout)
+        );
         assert_eq!(new, b"new\n");
         assert_eq!(kept, b"kept\n");
     }

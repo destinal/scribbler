@@ -102,13 +102,15 @@ impl<'a> Fs<'a> {
     fn writer(&self) -> Result<ext4fs::Fs> {
         self.settle()?;
         let part = ext4fs::Part::open(self.image, self.offset, None, true).with_context(|| format!("opening {}", self.image.display()))?;
-        ext4fs::Fs::open_rw(Box::new(part)).map_err(|e| anyhow::anyhow!("The printer's storage cannot be written to here: {e}. Nothing was changed in it."))
+        ext4fs::Fs::open_rw(Box::new(part))
+            .map_err(|e| anyhow::anyhow!("The printer's storage cannot be written to here: {e}. Nothing was changed in it."))
     }
 
     fn run(&self, command: &str, write: bool) -> Result<Vec<u8>> {
         let mut c = Command::new(crate::paths::tool("debugfs"));
         c.arg(if write { "-w" } else { "-c" }).arg("-R").arg(command).arg(format!("{}?offset={}", self.image.display(), self.offset));
-        let out = quiet(&mut c).output().context("debugfs (from e2fsprogs) is needed to look into a printer's storage and was not found")?;
+        let out =
+            quiet(&mut c).output().context("debugfs (from e2fsprogs) is needed to look into a printer's storage and was not found")?;
         Ok(out.stdout)
     }
 
@@ -134,7 +136,12 @@ impl<'a> Fs<'a> {
                 if p.len() < 7 || p[5] == "." || p[5] == ".." || p[5].is_empty() {
                     return None;
                 }
-                Some(Entry { name: p[5].to_string(), dir: p[2].starts_with("04"), bytes: p[6].parse().unwrap_or(0), link: p[2].starts_with("12") })
+                Some(Entry {
+                    name: p[5].to_string(),
+                    dir: p[2].starts_with("04"),
+                    bytes: p[6].parse().unwrap_or(0),
+                    link: p[2].starts_with("12"),
+                })
             })
             .collect()
     }
@@ -146,7 +153,15 @@ impl<'a> Fs<'a> {
         }
         // debugfs' stat: "mtime: 0x5e5ba4a0 -- ..."
         let text = String::from_utf8_lossy(&self.run(&format!("stat {path}"), false).ok()?).to_string();
-        let hex = text.lines().find_map(|l| l.trim().strip_prefix("mtime:"))?.split_whitespace().next()?.trim_start_matches("0x").split(':').next()?.to_string();
+        let hex = text
+            .lines()
+            .find_map(|l| l.trim().strip_prefix("mtime:"))?
+            .split_whitespace()
+            .next()?
+            .trim_start_matches("0x")
+            .split(':')
+            .next()?
+            .to_string();
         u32::from_str_radix(&hex, 16).ok()
     }
 
@@ -180,7 +195,9 @@ impl<'a> Fs<'a> {
         // a short one is in the inode ("Fast link dest: "..."), a long one is the file's contents
         match text.lines().find_map(|l| l.trim().strip_prefix("Fast link dest: ")) {
             Some(t) => Some(t.trim().trim_matches('"').to_string()),
-            None => Some(String::from_utf8_lossy(&self.run(&format!("cat {path}"), false).unwrap_or_default()).trim_end_matches('\0').to_string()),
+            None => Some(
+                String::from_utf8_lossy(&self.run(&format!("cat {path}"), false).unwrap_or_default()).trim_end_matches('\0').to_string(),
+            ),
         }
     }
 
@@ -223,9 +240,11 @@ impl<'a> Fs<'a> {
             return Ok(());
         }
         if let Err(e) = crate::jbd2::replay_path(self.image, self.offset) {
-            bail!("The printer was switched off while its storage was in use: its last changes are still only in the \
+            bail!(
+                "The printer was switched off while its storage was in use: its last changes are still only in the \
                    file system's journal, and they could not be put in place first ({e:#}). Nothing was written into \
-                   its storage, as the printer would undo it at its next start and damage the file system.");
+                   its storage, as the printer would undo it at its next start and damage the file system."
+            );
         }
         Ok(())
     }
@@ -243,7 +262,8 @@ impl<'a> Fs<'a> {
             };
             #[cfg(not(unix))]
             let mode = 0o644;
-            fs.write_file(path, &mut file, mode, 0, 0).map_err(|e| anyhow::anyhow!("could not store {path} in the printer's storage: {e}"))?;
+            fs.write_file(path, &mut file, mode, 0, 0)
+                .map_err(|e| anyhow::anyhow!("could not store {path} in the printer's storage: {e}"))?;
             fs.sync()?;
             return Ok(());
         }
@@ -279,14 +299,21 @@ impl<'a> Fs<'a> {
                 let at = |p: &str| if p.starts_with('/') { p.to_string() } else { format!("{cwd}/{p}") };
                 let number = |v: &str| v.parse::<u32>().map_err(|_| anyhow::anyhow!("not a number in: {line}"));
                 let r = match w[..] {
-                    ["sif", path, "mode", mode] => fs.set_mode(&at(path), (u32::from_str_radix(mode, 8).map_err(|_| anyhow::anyhow!("not a mode in: {line}"))? & 0o7777) as u16),
+                    ["sif", path, "mode", mode] => fs.set_mode(
+                        &at(path),
+                        (u32::from_str_radix(mode, 8).map_err(|_| anyhow::anyhow!("not a mode in: {line}"))? & 0o7777) as u16,
+                    ),
                     ["sif", path, "uid", uid] => fs.set_owner(&at(path), Some(number(uid)?), None),
                     ["sif", path, "gid", gid] => fs.set_owner(&at(path), None, Some(number(gid)?)),
                     ["sif", path, "mtime", t] => fs.set_times(&at(path), None, Some(number(t)?)),
                     ["rm", path] | ["unlink", path] => fs.remove(&at(path)).or_else(|e| if e.kind == NotFound { Ok(()) } else { Err(e) }),
                     ["rmdir", path] => fs.rmdir(&at(path)).or_else(|e| if e.kind == NotFound { Ok(()) } else { Err(e) }),
-                    ["mkdir", path] => fs.mkdir(&at(path), 0o755, 0, 0).map(drop).or_else(|e| if e.kind == Exists { Ok(()) } else { Err(e) }),
-                    ["symlink", link, target] => fs.symlink(&at(link), target.as_bytes(), 0, 0).map(drop).or_else(|e| if e.kind == Exists { Ok(()) } else { Err(e) }),
+                    ["mkdir", path] => {
+                        fs.mkdir(&at(path), 0o755, 0, 0).map(drop).or_else(|e| if e.kind == Exists { Ok(()) } else { Err(e) })
+                    }
+                    ["symlink", link, target] => {
+                        fs.symlink(&at(link), target.as_bytes(), 0, 0).map(drop).or_else(|e| if e.kind == Exists { Ok(()) } else { Err(e) })
+                    }
                     ["cd", dir] => {
                         let to = at(dir);
                         match fs.stat_path(&to) {
@@ -405,7 +432,16 @@ pub fn make_sparse(f: &File) {
         use std::ptr::null_mut;
         #[link(name = "kernel32")]
         extern "system" {
-            fn DeviceIoControl(h: *mut std::ffi::c_void, code: u32, inb: *mut std::ffi::c_void, inl: u32, outb: *mut std::ffi::c_void, outl: u32, ret: *mut u32, ov: *mut std::ffi::c_void) -> i32;
+            fn DeviceIoControl(
+                h: *mut std::ffi::c_void,
+                code: u32,
+                inb: *mut std::ffi::c_void,
+                inl: u32,
+                outb: *mut std::ffi::c_void,
+                outl: u32,
+                ret: *mut u32,
+                ov: *mut std::ffi::c_void,
+            ) -> i32;
         }
         let mut ret = 0u32;
         // FSCTL_SET_SPARSE
@@ -446,7 +482,12 @@ mod tests {
                 fs.script(&all("/upper/usr/bin/nocry-adbd")).unwrap();
                 fs.write("/upper/etc/init.d/S99scribbler-adbd", &text).unwrap();
                 fs.script(&all("/upper/etc/init.d/S99scribbler-adbd")).unwrap();
-                fs.script(&["cd /upper/etc/init.d".to_string(), "mknod S99test_gone c 0 0".to_string(), "mknod S98other_gone c 0 0".to_string()]).unwrap();
+                fs.script(&[
+                    "cd /upper/etc/init.d".to_string(),
+                    "mknod S99test_gone c 0 0".to_string(),
+                    "mknod S98other_gone c 0 0".to_string(),
+                ])
+                .unwrap();
                 fs.mkdirs("/upper/usr/share/klipper/klippy/extras").unwrap();
                 fs.write("/upper/usr/share/klipper/klippy/extras/scribbler_test.py", &text).unwrap();
                 let data = Fs::open(&image, "userdata").unwrap();
@@ -464,8 +505,12 @@ mod tests {
                     fs.mkdirs("/upper/etc/init.d").unwrap();
                     fs.mkdirs("/upper/etc/rc.d").unwrap();
                     fs.write(&format!("/upper/etc/init.d/{name}"), &text).unwrap();
-                    fs.script(&[format!("sif /upper/etc/init.d/{name} mode 0100755"), format!("rm /upper/etc/rc.d/S{order}{name}"),
-                                format!("symlink /upper/etc/rc.d/S{order}{name} ../init.d/{name}")]).unwrap();
+                    fs.script(&[
+                        format!("sif /upper/etc/init.d/{name} mode 0100755"),
+                        format!("rm /upper/etc/rc.d/S{order}{name}"),
+                        format!("symlink /upper/etc/rc.d/S{order}{name} ../init.d/{name}"),
+                    ])
+                    .unwrap();
                 }
                 fs.script(&["cd /upper/etc/rc.d".to_string(), "mknod S50test_gone c 0 0".to_string()]).unwrap();
                 fs.mkdirs("/upper/usr/bin").unwrap();

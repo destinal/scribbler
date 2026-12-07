@@ -67,10 +67,11 @@ fn for_model(t: &Value, model: &Value) -> bool {
         Some(ids) => ids.iter().any(|m| *m == model["id"]),
         None => true,
     };
-    named && match t["applies"]["emulator"].as_array() {
-        Some(names) => crate::board::Board::of_model(model).is_some_and(|b| names.iter().any(|n| n == b.emulator())),
-        None => true,
-    }
+    named
+        && match t["applies"]["emulator"].as_array() {
+            Some(names) => crate::board::Board::of_model(model).is_some_and(|b| names.iter().any(|n| n == b.emulator())),
+            None => true,
+        }
 }
 
 /// The tweak applies to this printer's model (`for_model`): for a setting machine.rs checks itself.
@@ -81,10 +82,14 @@ pub fn applies_to(id: &str, model: &Value) -> bool {
 /// The tweaks that are on, away from their defaults (each less faithful than the printer, or a
 /// speed-up): [{"id", "label", "value"}] - for the printer's window to show while they are.
 pub fn active(settings: &Value) -> Value {
-    json!(all().iter().filter(|t| !settings[t["id"].as_str().unwrap_or("")].is_null()).filter_map(|t| {
-        let v = value_in(t, settings);
-        (!same_value(t, &v, &t["value"]["default"])).then(|| json!({"id": t["id"], "label": t["label"], "value": say_value(t, &v)}))
-    }).collect::<Vec<_>>())
+    json!(all()
+        .iter()
+        .filter(|t| !settings[t["id"].as_str().unwrap_or("")].is_null())
+        .filter_map(|t| {
+            let v = value_in(t, settings);
+            (!same_value(t, &v, &t["value"]["default"])).then(|| json!({"id": t["id"], "label": t["label"], "value": say_value(t, &v)}))
+        })
+        .collect::<Vec<_>>())
 }
 
 fn switch(v: &Value) -> Option<&'static str> {
@@ -176,7 +181,12 @@ fn unit_applies(key: &str, model: &Value) -> bool {
 
 /// The settings a dial's preset stands for on this model ({key: value | null (the default)}).
 pub fn expand(dial: &str, preset: &str, model: &Value) -> Result<Value> {
-    let p = presets()[dial].get(preset).ok_or_else(|| anyhow!("{dial}: {}", presets()[format!("{dial}_order")].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")))?;
+    let p = presets()[dial].get(preset).ok_or_else(|| {
+        anyhow!(
+            "{dial}: {}",
+            presets()[format!("{dial}_order")].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        )
+    })?;
     if dial == "print" {
         return Ok(p["settings"].clone());
     }
@@ -198,7 +208,13 @@ fn matches(dial: &str, preset: &str, model: &Value, settings: &Value) -> bool {
     want.as_object().into_iter().flatten().all(|(k, w)| match by_id(k) {
         Some(t) => same_value(t, &value_in(t, settings), &if w.is_null() { t["value"]["default"].clone() } else { w.clone() }),
         // a unit's setting: as the preset has it, or not set where it leaves the model's default
-        None => if w.is_null() { settings[k].is_null() } else { settings[k] == *w },
+        None => {
+            if w.is_null() {
+                settings[k].is_null()
+            } else {
+                settings[k] == *w
+            }
+        }
     })
 }
 
@@ -256,13 +272,16 @@ pub fn model_view(model: &Value, settings: &Value) -> Value {
     for dial in ["print", "hardware"] {
         ps[dial] = json!({});
         for (name, p) in presets()[dial].as_object().into_iter().flatten() {
-            ps[dial][name] = json!({"label": p["label"], "about": p["about"], "settings": expand(dial, name, model).unwrap_or(Value::Null)});
+            ps[dial][name] =
+                json!({"label": p["label"], "about": p["about"], "settings": expand(dial, name, model).unwrap_or(Value::Null)});
         }
         ps[format!("{dial}_order")] = presets()[format!("{dial}_order")].clone();
     }
     // a model that is made on a hardware file of its own (one with a template, `hw::netlist`): its new printers start
     // with their controller chips simulated where that is proven - the dial the New printer dialog preselects
-    let default_hardware = (crate::simchips::proven(model) && model["id"].as_str().is_some_and(|id| crate::hw::netlist::adopt::template_for(id).is_some())).then_some("simulated");
+    let default_hardware = (crate::simchips::proven(model)
+        && model["id"].as_str().is_some_and(|id| crate::hw::netlist::adopt::template_for(id).is_some()))
+    .then_some("simulated");
     json!({"settings": list, "presets": ps, "dials": dials(model, settings), "chips_note": presets()["chips_note"], "default_hardware": default_hardware})
 }
 
@@ -324,8 +343,17 @@ fn moonraker(m: &Machine) -> Option<Moonraker> {
 }
 
 fn ask(mk: &Moonraker) -> Live {
-    let mut names: Vec<String> = ["webhooks", "print_stats", "idle_timeout", "toolhead=homed_axes", "configfile=save_config_pending,save_config_pending_items",
-                                  "gcode_macro _START_END_PARAMS"].iter().map(|s| q(s)).collect();
+    let mut names: Vec<String> = [
+        "webhooks",
+        "print_stats",
+        "idle_timeout",
+        "toolhead=homed_axes",
+        "configfile=save_config_pending,save_config_pending_items",
+        "gcode_macro _START_END_PARAMS",
+    ]
+    .iter()
+    .map(|s| q(s))
+    .collect();
     for t in all() {
         if let Some(o) = t["read"]["object"].as_str() {
             let n = q(o);
@@ -372,7 +400,11 @@ fn firmware_from_config(m: &Machine) -> &'static str {
         return f;
     }
     let (files, own) = m.read_config();
-    let f = if own && (files.contains_key("start_end.cfg") || files.values().any(|t| t.contains("Bed_Warp_Stabilisation"))) { "simpleaf" } else { "stock" };
+    let f = if own && (files.contains_key("start_end.cfg") || files.values().any(|t| t.contains("Bed_Warp_Stabilisation"))) {
+        "simpleaf"
+    } else {
+        "stock"
+    };
     seen.push((m.id.clone(), Instant::now(), f));
     f
 }
@@ -415,7 +447,8 @@ fn restart_state(m: &Machine, l: &Live) -> Value {
     }
     let mut items: Vec<Value> = staged["items"].as_array().cloned().unwrap_or_default();
     if pending && items.is_empty() {
-        let sections: Vec<String> = l.objects["configfile"]["save_config_pending_items"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
+        let sections: Vec<String> =
+            l.objects["configfile"]["save_config_pending_items"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).collect();
         items.push(json!({"tweak": null, "what": format!("changes Klipper holds for SAVE_CONFIG ({})", sections.join(", ")), "gcode": "SAVE_CONFIG"}));
     }
     let needed = !items.is_empty() && l.there;
@@ -471,13 +504,23 @@ pub fn list(m: &Machine) -> Value {
                 let now = match id {
                     "accel_ideal" => json!(if run["accel_ideal"] == true { "on" } else { "off" }),
                     // (the setting this run's description was made with: resonance::describe)
-                    "resonance" => if run["resonance_setting"].is_null() { json!("model") } else { run["resonance_setting"].clone() },
+                    "resonance" => {
+                        if run["resonance_setting"].is_null() {
+                            json!("model")
+                        } else {
+                            run["resonance_setting"].clone()
+                        }
+                    }
                     _ => saved.clone(),
                 };
                 let waits = running && matches!(id, "accel_ideal" | "resonance") && now != saved;
-                e["state"] = json!(if !running { "from the next start".to_string() }
-                                   else if waits { format!("takes effect at the next start (this run: {})", say_value(t, &now)) }
-                                   else { "a change takes effect at the next start".to_string() });
+                e["state"] = json!(if !running {
+                    "from the next start".to_string()
+                } else if waits {
+                    format!("takes effect at the next start (this run: {})", say_value(t, &now))
+                } else {
+                    "a change takes effect at the next start".to_string()
+                });
                 e["pending"] = json!(waits);
             }
             Some("emulator") => {
@@ -486,7 +529,9 @@ pub fn list(m: &Machine) -> Value {
                     "fast_heat" => run_heat["fast"].as_f64().unwrap_or(1.0),
                     _ => run_heat["scale"].as_f64().unwrap_or(1.0),
                 };
-                let wanted = machine::heat_description(settings).map(|h| if id == "fast_heat" { h["fast"].as_f64().unwrap_or(1.0) } else { h["scale"].as_f64().unwrap_or(1.0) }).unwrap_or(1.0);
+                let wanted = machine::heat_description(settings)
+                    .map(|h| if id == "fast_heat" { h["fast"].as_f64().unwrap_or(1.0) } else { h["scale"].as_f64().unwrap_or(1.0) })
+                    .unwrap_or(1.0);
                 e["state"] = json!(if !running {
                     "from the next start".to_string()
                 } else if (now - wanted).abs() > 1e-9 {
@@ -502,7 +547,11 @@ pub fn list(m: &Machine) -> Value {
                 // a file on the printer's disk changed before each start, only while this is on (`flashforge`)
                 if id == "adb" {
                     // chosen when the printer is made, never afterwards: shown, not offered
-                    e["state"] = json!(if m.meta["settings"]["adb"] == true { "on: nocry-adbd is on the printer's disk (chosen when it was made)" } else { "off: the printer was made without it" });
+                    e["state"] = json!(if m.meta["settings"]["adb"] == true {
+                        "on: nocry-adbd is on the printer's disk (chosen when it was made)"
+                    } else {
+                        "off: the printer was made without it"
+                    });
                     e["enabled"] = json!(false);
                     e["why_not"] = json!("Can only be chosen when the printer is made: it installs nocry-adbd on the printer's disk.");
                 } else {
@@ -512,7 +561,11 @@ pub fn list(m: &Machine) -> Value {
             Some("image") => {
                 // written into the printer's storage while it is off (`first_start`)
                 let done = m.meta["first_start"]["written"].as_array().map(Vec::len).unwrap_or(0) > 0;
-                e["state"] = json!(if saved == "on" && done { "on: its first start was written as done".to_string() } else { format!("{}", say_value(t, &saved)) });
+                e["state"] = json!(if saved == "on" && done {
+                    "on: its first start was written as done".to_string()
+                } else {
+                    format!("{}", say_value(t, &saved))
+                });
                 if running {
                     e["enabled"] = json!(false);
                     e["why_not"] = json!("The printer is on: this is written into its storage, so only while it is off.");
@@ -526,8 +579,10 @@ pub fn list(m: &Machine) -> Value {
                     e["state"] = json!(format!("saved: {}", say_value(t, &saved)));
                 } else if !l.ready() {
                     e["enabled"] = json!(false);
-                    e["why_not"] = json!(format!("Klipper is not ready yet ({}): the saved setting is applied once it is.",
-                                                if l.klippy.is_empty() { "Moonraker does not answer" } else { &l.klippy }));
+                    e["why_not"] = json!(format!(
+                        "Klipper is not ready yet ({}): the saved setting is applied once it is.",
+                        if l.klippy.is_empty() { "Moonraker does not answer" } else { &l.klippy }
+                    ));
                     e["state"] = json!(format!("saved: {}", say_value(t, &saved)));
                 } else if !l.has(object) {
                     e["enabled"] = json!(false);
@@ -535,10 +590,14 @@ pub fn list(m: &Machine) -> Value {
                     e["state"] = json!("not on this printer");
                 } else if let Some(values) = t["read"]["values"].as_object() {
                     let v = &l.objects[object][t["read"]["field"].as_str().unwrap_or("value")];
-                    let read = values.iter().find(|(_, x)| x.as_f64() == v.as_f64()).map(|(k, _)| k.clone()).unwrap_or_else(|| v.to_string());
+                    let read =
+                        values.iter().find(|(_, x)| x.as_f64() == v.as_f64()).map(|(k, _)| k.clone()).unwrap_or_else(|| v.to_string());
                     e["read"] = json!(read);
-                    e["state"] = json!(if read == saved.as_str().unwrap_or("") { format!("{read} (read from Klipper)") }
-                                       else { format!("{read} in Klipper; saved: {}", say_value(t, &saved)) });
+                    e["state"] = json!(if read == saved.as_str().unwrap_or("") {
+                        format!("{read} (read from Klipper)")
+                    } else {
+                        format!("{read} in Klipper; saved: {}", say_value(t, &saved))
+                    });
                 }
                 if !t["needs_agent"].is_null() {
                     e["enabled"] = json!(false);
@@ -572,13 +631,25 @@ pub fn set(m: &mut Machine, id: &str, value: &Value) -> Result<Value> {
     let mut notes = Vec::new();
     let mut applied = false;
     match t["layer"].as_str() {
-        Some("emulator") => notes.push(if m.running() { "takes effect at the printer's next start" } else { "from the next start" }.to_string()),
-        Some("disk") => notes.push(if value_in(t, &m.meta["settings"]) == "on" { "on: the printer's disk is changed where needed before each start, from the next" }
-                                   else { "off: nothing is changed on the printer's disk (what was changed before stays as it is)" }.to_string()),
+        Some("emulator") => {
+            notes.push(if m.running() { "takes effect at the printer's next start" } else { "from the next start" }.to_string())
+        }
+        Some("disk") => notes.push(
+            if value_in(t, &m.meta["settings"]) == "on" {
+                "on: the printer's disk is changed where needed before each start, from the next"
+            } else {
+                "off: nothing is changed on the printer's disk (what was changed before stays as it is)"
+            }
+            .to_string(),
+        ),
         Some("image") => {
-            let lines: Vec<String> = m.meta["first_start"]["written"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
-            notes.push(if lines.is_empty() { "undone in the printer's storage: the next start shows its first-start pages".to_string() }
-                       else { format!("written into the printer's storage, from the next start: {}", lines.join("; ")) });
+            let lines: Vec<String> =
+                m.meta["first_start"]["written"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+            notes.push(if lines.is_empty() {
+                "undone in the printer's storage: the next start shows its first-start pages".to_string()
+            } else {
+                format!("written into the printer's storage, from the next start: {}", lines.join("; "))
+            });
         }
         _ => {
             if let Some(why) = t["needs_agent"].as_str() {
@@ -624,7 +695,9 @@ pub fn prepare(m: &Machine, id: &str) -> Result<Value> {
         bail!("not while printing");
     }
     let mut done = Vec::new();
-    if p.get("home_first").and_then(Value::as_bool) == Some(true) && !l.objects["toolhead"]["homed_axes"].as_str().unwrap_or("").contains("xyz") {
+    if p.get("home_first").and_then(Value::as_bool) == Some(true)
+        && !l.objects["toolhead"]["homed_axes"].as_str().unwrap_or("").contains("xyz")
+    {
         m.gcode("G28")?;
         done.push("G28".to_string());
     }
@@ -657,7 +730,13 @@ pub fn restart(m: &Machine) -> Result<Value> {
     if r["allowed"] != true {
         bail!("{}", r["why"].as_str().unwrap_or("not now"));
     }
-    let gcode = if r["items"].as_array().into_iter().flatten().any(|i| i["gcode"] == "SAVE_CONFIG") || l.objects["configfile"]["save_config_pending"] == true { "SAVE_CONFIG" } else { "RESTART" };
+    let gcode = if r["items"].as_array().into_iter().flatten().any(|i| i["gcode"] == "SAVE_CONFIG")
+        || l.objects["configfile"]["save_config_pending"] == true
+    {
+        "SAVE_CONFIG"
+    } else {
+        "RESTART"
+    };
     let began = Instant::now();
     // (Klipper restarts while answering: Moonraker may report the request as lost)
     let sent = m.gcode(gcode);
@@ -716,7 +795,8 @@ pub fn keep_applied(id: String) {
         loop {
             std::thread::sleep(Duration::from_secs(3));
             let Ok(m) = Machine::open(&id) else { return };
-            let wanted: Vec<(&Value, Value)> = all().iter()
+            let wanted: Vec<(&Value, Value)> = all()
+                .iter()
                 .filter(|t| t["reapply"] == "klipper-ready" && !m.meta["settings"][t["id"].as_str().unwrap_or("")].is_null())
                 .map(|t| (t, value_in(t, &m.meta["settings"])))
                 .collect();
@@ -761,10 +841,15 @@ pub fn keep_applied(id: String) {
 
 /// The speed-up settings that are on, in words (for run-test's result and snapshots' notes).
 pub fn speedups(settings: &Value) -> Vec<String> {
-    all().iter().filter(|t| t["speedup"] == true && !settings[t["id"].as_str().unwrap_or("")].is_null()).filter_map(|t| {
-        let v = value_in(t, settings);
-        (!same_value(t, &v, &t["value"]["default"])).then(|| format!("{}={}", t["id"].as_str().unwrap_or(""), say_value(t, &v).replace(' ', "")))
-    }).collect()
+    all()
+        .iter()
+        .filter(|t| t["speedup"] == true && !settings[t["id"].as_str().unwrap_or("")].is_null())
+        .filter_map(|t| {
+            let v = value_in(t, settings);
+            (!same_value(t, &v, &t["value"]["default"]))
+                .then(|| format!("{}={}", t["id"].as_str().unwrap_or(""), say_value(t, &v).replace(' ', "")))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -820,7 +905,9 @@ mod tests {
         }
         assert!(active(&json!({})).as_array().unwrap().iter().all(|a| a["id"] != "mips_big_tlb"));
         assert!(active(&json!({"mips_big_tlb": "on"})).as_array().unwrap().iter().any(|a| a["id"] == "mips_big_tlb"), "shown while on");
-        for (id, mips) in [("k1c", true), ("ender3-v3-ke", true), ("flashforge-creator5", true), ("hi", false), ("k2", false), ("snapmaker-u1", false)] {
+        for (id, mips) in
+            [("k1c", true), ("ender3-v3-ke", true), ("flashforge-creator5", true), ("hi", false), ("k2", false), ("snapmaker-u1", false)]
+        {
             assert_eq!(applies_to("mips_big_tlb", &crate::machine::model(id).unwrap()), mips, "{id}");
         }
     }

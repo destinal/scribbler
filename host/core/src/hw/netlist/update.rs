@@ -63,7 +63,11 @@ fn without_run(v: &Value) -> Value {
 
 fn short(v: &Value) -> String {
     let s = if v.is_null() { "nothing".to_string() } else { jsonc::compact(v) };
-    if s.chars().count() > 60 { format!("{}...", s.chars().take(60).collect::<String>()) } else { s }
+    if s.chars().count() > 60 {
+        format!("{}...", s.chars().take(60).collect::<String>())
+    } else {
+        s
+    }
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -182,8 +186,15 @@ pub fn lines(dir: &Path) -> Vec<String> {
             if without_run(jsonc::at(&file.value, t["path"].as_str().unwrap_or(""))) != t["now"] {
                 continue;
             }
-            out.push(format!("template correction taken at a start ({} rev {} -> {}): {} {} -> {}", last["template"].as_str().unwrap_or(""), last["from_rev"], last["to_rev"],
-                             t["path"].as_str().unwrap_or(""), short(&t["was"]), short(&t["now"])));
+            out.push(format!(
+                "template correction taken at a start ({} rev {} -> {}): {} {} -> {}",
+                last["template"].as_str().unwrap_or(""),
+                last["from_rev"],
+                last["to_rev"],
+                t["path"].as_str().unwrap_or(""),
+                short(&t["was"]),
+                short(&t["now"])
+            ));
         }
     }
     out.extend(open(dir).iter().map(kept_line));
@@ -202,14 +213,24 @@ pub fn update(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<Str
     let open = open(&m.dir);
     let chosen: Vec<&Value> = open.iter().filter(|k| word == "all" || k["path"] == word).collect();
     if chosen.is_empty() {
-        anyhow::bail!("{}", if open.is_empty() { "there is no template correction that was left for you to take".to_string() }
-                            else { format!("no such correction: {word}. There are: {}", open.iter().filter_map(|k| k["path"].as_str()).collect::<Vec<_>>().join(", ")) });
+        anyhow::bail!(
+            "{}",
+            if open.is_empty() {
+                "there is no template correction that was left for you to take".to_string()
+            } else {
+                format!(
+                    "no such correction: {word}. There are: {}",
+                    open.iter().filter_map(|k| k["path"].as_str()).collect::<Vec<_>>().join(", ")
+                )
+            }
+        );
     }
     let mut text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
     let mut lines = Vec::new();
     for k in chosen {
         let path = k["path"].as_str().unwrap_or("");
-        text = if k["now"].is_null() { jsonc::remove_member(&text, path) } else { jsonc::set(&text, path, &k["now"]) }.map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
+        text = if k["now"].is_null() { jsonc::remove_member(&text, path) } else { jsonc::set(&text, path, &k["now"]) }
+            .map_err(|e| anyhow::anyhow!("{path}: {e}"))?;
         lines.push(format!("{path}: {} -> {} (the template's)", short(&k["yours"]), short(&k["now"])));
     }
     super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &text)?;
@@ -224,7 +245,10 @@ pub fn update(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<Str
 /// The boards the library has a newer revision of that a start did not take (`hw ID update boards.NAME|all`), or
 /// that were taken back since: the library's taken.
 fn update_boards(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<String>> {
-    let (mut text, mut lock) = (std::fs::read_to_string(m.dir.join(crate::hw::FILE))?, read_json(&m.dir.join(LOCK)).ok_or_else(|| anyhow::anyhow!("{LOCK} does not read"))?);
+    let (mut text, mut lock) = (
+        std::fs::read_to_string(m.dir.join(crate::hw::FILE))?,
+        read_json(&m.dir.join(LOCK)).ok_or_else(|| anyhow::anyhow!("{LOCK} does not read"))?,
+    );
     let config = m.dir.join("cfg-now");
     let mut lines = Vec::new();
     for (name, is, from, to) in boards_left(&text, &lock) {
@@ -235,7 +259,10 @@ fn update_boards(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<
         lines.push(format!("boards.{name}: {is} rev {from} -> {to} (the library's)"));
     }
     if lines.is_empty() {
-        anyhow::bail!("there is no board correction that was left for you to take{}", if word == "all" { String::new() } else { format!(" as {word}") });
+        anyhow::bail!(
+            "there is no board correction that was left for you to take{}",
+            if word == "all" { String::new() } else { format!(" as {word}") }
+        );
     }
     lines.push(format!("from the printer's next start; `scribbler hw {} undo` takes it back", m.id));
     Ok(lines)
@@ -244,7 +271,8 @@ fn update_boards(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<
 /// The boards whose library revision is newer than the one the file uses and was not taken: left at a start, or
 /// taken back since. (name, is, the revision used, the library's)
 fn boards_left(text: &str, lock: &Value) -> Vec<(String, String, u64, u64)> {
-    let mut out: Vec<(String, String, u64, u64)> = board_corrections(text, lock).into_iter().filter(|c| c.4.is_some()).map(|(n, i, f, t, _)| (n, i, f, t)).collect();
+    let mut out: Vec<(String, String, u64, u64)> =
+        board_corrections(text, lock).into_iter().filter(|c| c.4.is_some()).map(|(n, i, f, t, _)| (n, i, f, t)).collect();
     out.extend(taken_back(text, lock));
     out
 }
@@ -253,20 +281,29 @@ fn boards_left(text: &str, lock: &Value) -> Vec<(String, String, u64, u64)> {
 fn taken_back(text: &str, lock: &Value) -> Vec<(String, String, u64, u64)> {
     let Ok(doc) = jsonc::parse(text) else { return Vec::new() };
     let defs = Defs::from_lock(lock);
-    doc.value["boards"].as_object().into_iter().flatten().filter_map(|(name, b)| {
-        let (is, key) = (b["is"].as_str()?, defs.board_id(b)?);
-        let lib = library::get("boards", is)?["rev"].as_u64()?;
-        let uses = lock["definitions"][format!("boards/{key}")]["rev"].as_u64().unwrap_or(0);
-        (uses < lib && held(lock, is).iter().any(|(_, r)| *r == lib)).then(|| (name.clone(), is.to_string(), uses, lib))
-    }).collect()
+    doc.value["boards"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, b)| {
+            let (is, key) = (b["is"].as_str()?, defs.board_id(b)?);
+            let lib = library::get("boards", is)?["rev"].as_u64()?;
+            let uses = lock["definitions"][format!("boards/{key}")]["rev"].as_u64().unwrap_or(0);
+            (uses < lib && held(lock, is).iter().any(|(_, r)| *r == lib)).then(|| (name.clone(), is.to_string(), uses, lib))
+        })
+        .collect()
 }
 
 /// The revisions of a board the lock holds: (its key, the revision), the first taken first.
 fn held(lock: &Value, is: &str) -> Vec<(String, u64)> {
     let first = format!("boards/{is}");
-    let mut out: Vec<(String, u64)> = lock["definitions"].as_object().into_iter().flatten()
+    let mut out: Vec<(String, u64)> = lock["definitions"]
+        .as_object()
+        .into_iter()
+        .flatten()
         .filter(|(k, _)| **k == first || k.strip_prefix(&first).is_some_and(|rest| rest.starts_with('@')))
-        .map(|(k, v)| (k.clone(), v["rev"].as_u64().unwrap_or(0))).collect();
+        .map(|(k, v)| (k.clone(), v["rev"].as_u64().unwrap_or(0)))
+        .collect();
     out.sort_by_key(|(k, _)| *k != first);
     out
 }
@@ -280,7 +317,10 @@ fn board_corrections(text: &str, lock: &Value) -> Vec<(String, String, u64, u64,
     for (name, b) in doc.value["boards"].as_object().into_iter().flatten() {
         let (Some(is), Some(key)) = (b["is"].as_str(), defs.board_id(b)) else { continue };
         let held = held(lock, is);
-        let (Some(lib), Some(newest)) = (library::get("boards", is).and_then(|d| d["rev"].as_u64()), held.iter().map(|(_, r)| *r).max()) else { continue };
+        let (Some(lib), Some(newest)) = (library::get("boards", is).and_then(|d| d["rev"].as_u64()), held.iter().map(|(_, r)| *r).max())
+        else {
+            continue;
+        };
         let uses = lock["definitions"][format!("boards/{key}")]["rev"].as_u64().unwrap_or(0);
         if lib <= newest || held.iter().any(|(_, r)| *r == lib) {
             continue;
@@ -301,9 +341,16 @@ fn board_corrections(text: &str, lock: &Value) -> Vec<(String, String, u64, u64,
 fn board_changes(old: &Value, new: &Value) -> String {
     let mut diffs = Vec::new();
     differences(old, new, "", &mut diffs);
-    let said: Vec<String> = diffs.iter().filter(|(p, _, _)| p != "rev" && !p.starts_with("sources") && !p.ends_with(".note") && p != "about")
-        .map(|(p, was, now)| format!("{p} {} -> {}", short(was), short(now))).collect();
-    if said.is_empty() { "its notes".to_string() } else { said.join(", ") }
+    let said: Vec<String> = diffs
+        .iter()
+        .filter(|(p, _, _)| p != "rev" && !p.starts_with("sources") && !p.ends_with(".note") && p != "about")
+        .map(|(p, was, now)| format!("{p} {} -> {}", short(was), short(now)))
+        .collect();
+    if said.is_empty() {
+        "its notes".to_string()
+    } else {
+        said.join(", ")
+    }
 }
 
 /// The board's library revision taken into the lock and the file (the entry's "rev"): one save in the history.
@@ -312,7 +359,8 @@ fn take_board(dir: &Path, config: &Path, text: &str, lock: &mut Value, name: &st
     let mut new_lock = lock.clone();
     new_lock["definitions"][format!("boards/{is}@{lib_rev}")] = json!({"rev": lib_rev, "hash": super::hash(&lib), "definition": lib});
     let new_text = jsonc::set(text, &format!("boards.{name}.rev"), &json!(lib_rev))?;
-    super::lowered_text_with(dir, config, &new_text, Defs::from_lock(&new_lock)).map_err(|e| format!("the hardware file would not run with it ({})", format!("{e:#}").lines().next().unwrap_or("")))?;
+    super::lowered_text_with(dir, config, &new_text, Defs::from_lock(&new_lock))
+        .map_err(|e| format!("the hardware file would not run with it ({})", format!("{e:#}").lines().next().unwrap_or("")))?;
     write_json(&dir.join(LOCK), &new_lock).map_err(|e| format!("{LOCK} could not be written ({e})"))?;
     if let Err(e) = super::run::save(dir, &new_text) {
         let _ = write_json(&dir.join(LOCK), lock);
@@ -324,12 +372,17 @@ fn take_board(dir: &Path, config: &Path, text: &str, lock: &mut Value, name: &st
 
 /// At a start (after the template's corrections): the boards the library has a newer revision of.
 fn boards_at_start(dir: &Path, config: &Path) -> Vec<String> {
-    let (Ok(mut text), Some(mut lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) else { return Vec::new() };
+    let (Ok(mut text), Some(mut lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) else {
+        return Vec::new();
+    };
     let mut lines = Vec::new();
     let mut record: Vec<Value> = read_json(&dir.join(RECORD)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let before = record.len();
     for (name, is, from, to, why) in board_corrections(&text, &lock) {
-        let old = Defs::from_lock(&lock).board(&jsonc::parse(&text).map(|d| d.value["boards"][&name].clone()).unwrap_or_default()).cloned().unwrap_or_default();
+        let old = Defs::from_lock(&lock)
+            .board(&jsonc::parse(&text).map(|d| d.value["boards"][&name].clone()).unwrap_or_default())
+            .cloned()
+            .unwrap_or_default();
         let lib = library::get("boards", &is).cloned().unwrap_or_default();
         let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         let why = match why {
@@ -367,24 +420,43 @@ fn board_kept_line(name: &str, is: &str, from: u64, to: u64, why: &str) -> Strin
 /// For `hw ID` and the config check: the board corrections that stand untaken, and those taken at a start that the
 /// file still has.
 pub fn board_lines(dir: &Path) -> Vec<String> {
-    let (Ok(text), Some(lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) else { return Vec::new() };
+    let (Ok(text), Some(lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) else {
+        return Vec::new();
+    };
     let record: Vec<Value> = read_json(&dir.join(RECORD)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
     let doc = jsonc::parse(&text).map(|d| d.value).unwrap_or_default();
     let mut out = Vec::new();
     for r in record.iter().filter(|r| r["board"].is_string() && r["kept"].is_null()) {
         let name = r["board"].as_str().unwrap_or("");
         // the newest record of the board only, and only while the file still names that revision
-        if record.iter().rev().find(|x| x["board"] == r["board"]).is_some_and(|x| std::ptr::eq(x, r)) && doc["boards"][name]["rev"] == r["to_rev"] {
-            out.push(format!("board correction taken at a start ({} rev {} -> {}, board {name}): {}", r["is"].as_str().unwrap_or(""), r["from_rev"], r["to_rev"], r["changed"].as_str().unwrap_or("")));
+        if record.iter().rev().find(|x| x["board"] == r["board"]).is_some_and(|x| std::ptr::eq(x, r))
+            && doc["boards"][name]["rev"] == r["to_rev"]
+        {
+            out.push(format!(
+                "board correction taken at a start ({} rev {} -> {}, board {name}): {}",
+                r["is"].as_str().unwrap_or(""),
+                r["from_rev"],
+                r["to_rev"],
+                r["changed"].as_str().unwrap_or("")
+            ));
         }
     }
-    out.extend(board_corrections(&text, &lock).into_iter().filter_map(|(name, is, from, to, why)| why.map(|w| board_kept_line(&name, &is, from, to, &w))));
+    out.extend(
+        board_corrections(&text, &lock)
+            .into_iter()
+            .filter_map(|(name, is, from, to, why)| why.map(|w| board_kept_line(&name, &is, from, to, &w))),
+    );
     out.extend(taken_back(&text, &lock).into_iter().map(|(name, is, from, to)| format!("board correction taken back ({is} rev {to} -> {from}, board {name}): the file uses rev {from}; `scribbler hw ID update boards.{name}` takes rev {to} again")));
     out
 }
 
 /// For the config check: the board corrections a start did not take, that still stand.
 pub fn boards_not_taken(dir: &Path) -> Vec<String> {
-    let (Ok(text), Some(lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) else { return Vec::new() };
-    board_corrections(&text, &lock).into_iter().filter_map(|(name, is, from, to, why)| why.map(|w| board_kept_line(&name, &is, from, to, &w))).collect()
+    let (Ok(text), Some(lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) else {
+        return Vec::new();
+    };
+    board_corrections(&text, &lock)
+        .into_iter()
+        .filter_map(|(name, is, from, to, why)| why.map(|w| board_kept_line(&name, &is, from, to, &w)))
+        .collect()
 }

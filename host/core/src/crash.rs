@@ -131,15 +131,39 @@ impl Lockup {
         }
         let f = &l["frame"];
         let frame = f.is_object().then(|| Frame {
-            r0: n32(&f["r0"]).unwrap_or(0), r1: n32(&f["r1"]).unwrap_or(0), r2: n32(&f["r2"]).unwrap_or(0), r3: n32(&f["r3"]).unwrap_or(0),
-            r12: n32(&f["r12"]).unwrap_or(0), lr: n32(&f["lr"]).unwrap_or(0), pc: n32(&f["pc"]).unwrap_or(0), xpsr: n32(&f["xpsr"]).unwrap_or(0),
+            r0: n32(&f["r0"]).unwrap_or(0),
+            r1: n32(&f["r1"]).unwrap_or(0),
+            r2: n32(&f["r2"]).unwrap_or(0),
+            r3: n32(&f["r3"]).unwrap_or(0),
+            r12: n32(&f["r12"]).unwrap_or(0),
+            lr: n32(&f["lr"]).unwrap_or(0),
+            pc: n32(&f["pc"]).unwrap_or(0),
+            xpsr: n32(&f["xpsr"]).unwrap_or(0),
         });
         Some(Lockup {
-            from_emulator: true, chip_ms: l["chip_ms"].as_u64(), kind: n32(&l["kind"]), exc: n32(&l["exc"]), taking: n32(&l["taking"]),
-            cause: l["cause"].as_str().map(str::to_string), pc: n32(&l["pc"]), sp: n32(&l["sp"]), lr: n32(&l["lr"]),
-            xpsr: n32(&l["xpsr"]), active: n32(&l["active"]), vtor: n32(&l["vtor"]), cfsr: n32(&l["cfsr"]), hfsr: n32(&l["hfsr"]),
-            mmfar: n32(&l["mmfar"]), bfar: n32(&l["bfar"]), shcsr: n32(&l["shcsr"]), frame, pc_half: n32(&l["pc_half"]),
-            vec_sp: n32(&l["vec_sp"]), vec_reset: n32(&l["vec_reset"]), vec_hardfault: n32(&l["vec_hardfault"]), vec_active: n32(&l["vec_active"]),
+            from_emulator: true,
+            chip_ms: l["chip_ms"].as_u64(),
+            kind: n32(&l["kind"]),
+            exc: n32(&l["exc"]),
+            taking: n32(&l["taking"]),
+            cause: l["cause"].as_str().map(str::to_string),
+            pc: n32(&l["pc"]),
+            sp: n32(&l["sp"]),
+            lr: n32(&l["lr"]),
+            xpsr: n32(&l["xpsr"]),
+            active: n32(&l["active"]),
+            vtor: n32(&l["vtor"]),
+            cfsr: n32(&l["cfsr"]),
+            hfsr: n32(&l["hfsr"]),
+            mmfar: n32(&l["mmfar"]),
+            bfar: n32(&l["bfar"]),
+            shcsr: n32(&l["shcsr"]),
+            frame,
+            pc_half: n32(&l["pc_half"]),
+            vec_sp: n32(&l["vec_sp"]),
+            vec_reset: n32(&l["vec_reset"]),
+            vec_hardfault: n32(&l["vec_hardfault"]),
+            vec_active: n32(&l["vec_active"]),
         })
     }
 
@@ -314,7 +338,8 @@ impl Program {
     /// first 16 and the interrupts' up to where the written part ends.
     pub fn vectors_erased(&self) -> Vec<(u32, u32)> {
         let n = (self.written() / 4).clamp(16, 256) as u32;
-        (1..n).filter_map(|i| self.vector(i).map(|v| (i, v)))
+        (1..n)
+            .filter_map(|i| self.vector(i).map(|v| (i, v)))
             .filter(|&(_, v)| v != 0 && v & 1 == 1 && (v == 0xffff_ffff || self.erased(v)))
             .collect()
     }
@@ -325,7 +350,8 @@ impl Program {
 pub fn guess_base(data: &[u8], family: &str) -> u32 {
     let flash = if family.starts_with("rp2040") { 0x1000_0000 } else { 0x0800_0000 };
     let words: Vec<u32> = data.chunks_exact(4).take(64).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
-    let handlers: Vec<u32> = words.iter().skip(1).copied().filter(|&v| v & 1 == 1 && v != 0xffff_ffff && v >= flash && v < flash + 0x0100_0000).collect();
+    let handlers: Vec<u32> =
+        words.iter().skip(1).copied().filter(|&v| v & 1 == 1 && v != 0xffff_ffff && v >= flash && v < flash + 0x0100_0000).collect();
     let Some(&low) = handlers.iter().min() else { return flash };
     let room = (low & !1).saturating_sub(0x40);
     if room < flash {
@@ -366,7 +392,12 @@ pub fn expected(p: &Program, known: &[Known]) -> Option<Expected> {
     if let Some(i) = known.iter().enumerate().rev().find(|(_, k)| crate::flashhist::strict_prefix(&p.data, &k.data)).map(|(i, _)| i) {
         return Some(Expected { index: i, prefix: true });
     }
-    known.iter().enumerate().rev().find(|(_, k)| k.from == "history" && k.sha256 != p.sha256).map(|(i, _)| Expected { index: i, prefix: false })
+    known
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, k)| k.from == "history" && k.sha256 != p.sha256)
+        .map(|(i, _)| Expected { index: i, prefix: false })
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -422,8 +453,8 @@ pub fn diagnose(l: &Lockup, p: Option<&Program>, whole: bool) -> Diagnosis {
             Some(half) => half == 0xffff,
             None => erased(pc),
         };
-        let entry_of = [(active, vec_active), (Some(3), vec_hardfault)].into_iter()
-            .find_map(|(n, v)| v.filter(|v| v & !1 == pc & !1).and(n));
+        let entry_of =
+            [(active, vec_active), (Some(3), vec_hardfault)].into_iter().find_map(|(n, v)| v.filter(|v| v & !1 == pc & !1).and(n));
         if pc_erased {
             match entry_of {
                 Some(n) => {
@@ -472,11 +503,20 @@ pub fn diagnose(l: &Lockup, p: Option<&Program>, whole: bool) -> Diagnosis {
         named(&mut d, "partial-program", "jump-erased");
     }
     // 4. otherwise: a fault inside the fault handler - the program's own
-    let stack = l.cfsr_has(1 << 4) || l.cfsr_has(1 << 12) || l.cfsr_has(1 << 20) || l.cause.as_deref() == Some("STKOF")
+    let stack = l.cfsr_has(1 << 4)
+        || l.cfsr_has(1 << 12)
+        || l.cfsr_has(1 << 20)
+        || l.cause.as_deref() == Some("STKOF")
         || (l.from_emulator && l.sp.is_some_and(|sp| !ram(sp.wrapping_sub(4)) || l.frame.is_none()));
     let code_there = l.pc.is_some_and(|pc| !erased(pc)) && l.pc_half != Some(0xffff);
-    let not_code = code_there && (l.cfsr_has(1 << 16) || l.cfsr_has(1 << 17) || l.cfsr_has(1) || matches!(l.cause.as_deref(), Some("UNDEFINSTR" | "INVSTATE" | "IACCVIOL")));
-    let bad = (l.cfsr_has(1 << 9) && l.cfsr_has(1 << 15)).then_some(l.bfar).flatten()
+    let not_code = code_there
+        && (l.cfsr_has(1 << 16)
+            || l.cfsr_has(1 << 17)
+            || l.cfsr_has(1)
+            || matches!(l.cause.as_deref(), Some("UNDEFINSTR" | "INVSTATE" | "IACCVIOL")));
+    let bad = (l.cfsr_has(1 << 9) && l.cfsr_has(1 << 15))
+        .then_some(l.bfar)
+        .flatten()
         .or_else(|| (l.cfsr_has(1 << 1) && l.cfsr_has(1 << 7)).then_some(l.mmfar).flatten());
     let program_whole = p.is_some_and(|p| !p.partial && (whole || (p.vectors_erased().is_empty() && !p.whole_flash_erased())));
     if d.diagnosis == "unknown" && (p.is_some() || l.from_emulator) {
@@ -524,8 +564,13 @@ pub struct Loop {
 /// The ring's resets within the chip's last `LOOP_MS` that a loop is made of (not the start, none from here).
 fn recent(fault: &Value) -> Vec<&Value> {
     let Some(now) = fault["chip_ms"].as_u64() else { return Vec::new() };
-    fault["resets"].as_array().into_iter().flatten()
-        .filter(|r| r["chip_ms"].as_u64().is_some_and(|t| t + LOOP_MS >= now) && r["by"] != "host" && r["why"] != "start" && r["why"] != "host")
+    fault["resets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["chip_ms"].as_u64().is_some_and(|t| t + LOOP_MS >= now) && r["by"] != "host" && r["why"] != "start" && r["why"] != "host"
+        })
         .collect()
 }
 
@@ -550,7 +595,12 @@ pub fn loop_of(fault: &Value) -> Option<Loop> {
     counts.sort_by(|a, b| b.1.cmp(&a.1));
     let times: Vec<u64> = ring.iter().filter_map(|r| r["chip_ms"].as_u64()).collect();
     let every = (times.len() >= 2).then(|| (times[times.len() - 1] - times[0]) as f64 / 1000.0 / (times.len() - 1) as f64);
-    Some(Loop { count: ring.len(), why: counts[0].0.clone(), every, after_lockup: ring.iter().filter(|r| r["after_lockup"] == true).count() * 2 > ring.len() })
+    Some(Loop {
+        count: ring.len(),
+        why: counts[0].0.clone(),
+        every,
+        after_lockup: ring.iter().filter(|r| r["after_lockup"] == true).count() * 2 > ring.len(),
+    })
 }
 
 /// The ring as the record keeps it: [{"t": chip seconds, "why", "by", "after_lockup"}], oldest first.
@@ -627,7 +677,9 @@ fn k_said(r: &Value) -> String {
     match r["klipper"]["message"].as_str() {
         Some(m) => format!("Klipper reports this as \"{m}\"."),
         // (a chip Klipper never had - dead from power-on, or a reset loop: its start cannot connect)
-        None if r["kind"] == "loop" || r["klipper_had_it"] == false => format!("Klipper will report this as \"mcu '{k}': Unable to connect\"."),
+        None if r["kind"] == "loop" || r["klipper_had_it"] == false => {
+            format!("Klipper will report this as \"mcu '{k}': Unable to connect\".")
+        }
         None => format!("Klipper will report this as \"Lost communication with MCU '{k}'\"."),
     }
 }
@@ -660,7 +712,11 @@ pub fn fill_words(r: &mut Value) {
     let (words, short, mut fix) = match diagnosis.as_str() {
         "partial-program" => ("its program is only partly written", "partly written program", "Flash the chip again."),
         "empty-flash" => ("its flash is empty", "empty flash", "Flash a program into the chip."),
-        "fault-in-handler" => ("a fault inside its own fault handler", "fault in its fault handler", "Flash another program; the same one will crash the same way."),
+        "fault-in-handler" => (
+            "a fault inside its own fault handler",
+            "fault in its fault handler",
+            "Flash another program; the same one will crash the same way.",
+        ),
         "resets-itself" => ("", "", "Flash the earlier program again, or look at the chip's program."),
         "reset-by-board" => ("", "", "Look at what on the printer's computer resets the chip."),
         _ => ("its processor locked up", "locked up", "Look at the chip's program; a reset runs the same program again."),
@@ -685,8 +741,13 @@ pub fn fill_words(r: &mut Value) {
         more += &format!(" {}", k_said(r));
         if p["file"].is_string() {
             let entry = p["history_entry"].as_u64();
-            more += &format!(" It runs {}{}.", p["file"].as_str().unwrap_or(""),
-                             entry.map(|e| format!(" (history entry {e}{})", p["version"].as_str().map(|v| format!(", {v}")).unwrap_or_default())).unwrap_or_default());
+            more += &format!(
+                " It runs {}{}.",
+                p["file"].as_str().unwrap_or(""),
+                entry
+                    .map(|e| format!(" (history entry {e}{})", p["version"].as_str().map(|v| format!(", {v}")).unwrap_or_default()))
+                    .unwrap_or_default()
+            );
         }
         if diagnosis == "reset-by-board" {
             more += " The chip's program is not the cause; look at what on the printer's computer resets it.";
@@ -701,37 +762,57 @@ pub fn fill_words(r: &mut Value) {
         let handler_at = l["pc_offset"].as_u64();
         match diagnosis.as_str() {
             "partial-program" if has("handler-erased") => {
-                more += &format!(" Its fault handler's code is missing: the handler is {} bytes into the flash, but the flash is erased{}{unfinished}.",
-                                 handler_at.map(grouped).unwrap_or_else(|| "?".into()),
-                                 if ends.is_empty() { " there".to_string() } else { format!(" from {ends} bytes on") });
+                more += &format!(
+                    " Its fault handler's code is missing: the handler is {} bytes into the flash, but the flash is erased{}{unfinished}.",
+                    handler_at.map(grouped).unwrap_or_else(|| "?".into()),
+                    if ends.is_empty() { " there".to_string() } else { format!(" from {ends} bytes on") }
+                );
             }
             "partial-program" if has("vector-erased") => {
-                more += &format!(" Its vector table names handlers in erased flash{}{unfinished}.",
-                                 if ends.is_empty() { String::new() } else { format!(" (the program ends at {ends} bytes)") });
+                more += &format!(
+                    " Its vector table names handlers in erased flash{}{unfinished}.",
+                    if ends.is_empty() { String::new() } else { format!(" (the program ends at {ends} bytes)") }
+                );
             }
             "partial-program" => {
                 let to = r["jump"]["to"].as_str().map(str::to_string);
                 let via = if r["jump"]["through_erased"] == true { " called through a word of erased flash" } else { "" };
                 let _ = via;
                 match to {
-                    Some(to) => more += &format!(" It ran into code at {to}{}, where the flash is erased: the program ends at {ends} bytes{unfinished}.",
-                                                 r["jump"]["offset"].as_u64().map(|o| format!(" ({} bytes in)", grouped(o))).unwrap_or_default()),
-                    None => more += &format!(" It called through a word of erased flash (the address 0xFFFFFFFF): the program ends at {ends} bytes{unfinished}."),
+                    Some(to) => {
+                        more += &format!(
+                            " It ran into code at {to}{}, where the flash is erased: the program ends at {ends} bytes{unfinished}.",
+                            r["jump"]["offset"].as_u64().map(|o| format!(" ({} bytes in)", grouped(o))).unwrap_or_default()
+                        )
+                    }
+                    None => {
+                        more += &format!(
+                        " It called through a word of erased flash (the address 0xFFFFFFFF): the program ends at {ends} bytes{unfinished}."
+                    )
+                    }
                 }
             }
-            "empty-flash" => more += " Its flash is empty: the vector table holds 0xFFFFFFFF, so the processor faulted as soon as it started.",
+            "empty-flash" => {
+                more += " Its flash is empty: the vector table holds 0xFFFFFFFF, so the processor faulted as soon as it started."
+            }
             "fault-in-handler" => {
                 let whole = if has("program-whole") {
                     match p["history_entry"].as_u64() {
-                        Some(e) => format!("Its program is whole - it is flash history entry {e}{} - so this is the program's own fault, not the flash's",
-                                           p["flashed"].as_str().map(|d| format!(", flashed on {}", &d[..d.len().min(10)])).unwrap_or_default()),
+                        Some(e) => format!(
+                            "Its program is whole - it is flash history entry {e}{} - so this is the program's own fault, not the flash's",
+                            p["flashed"].as_str().map(|d| format!(", flashed on {}", &d[..d.len().min(10)])).unwrap_or_default()
+                        ),
                         None => "Its program is whole, so this is the program's own fault, not the flash's".to_string(),
                     }
                 } else {
                     "Its program's code is there where it ran, so this looks like the program's own fault".to_string()
                 };
                 let what = if has("stack") {
-                    if l["kind"] == 1 { "its stack ran out, and the processor could not even enter the fault handler".to_string() } else { "its stack ran out".to_string() }
+                    if l["kind"] == 1 {
+                        "its stack ran out, and the processor could not even enter the fault handler".to_string()
+                    } else {
+                        "its stack ran out".to_string()
+                    }
                 } else if has("not-code") {
                     "it ran into code that is not code".to_string()
                 } else if has("bad-access") {
@@ -781,13 +862,28 @@ pub fn fill_words(r: &mut Value) {
     if l.is_object() {
         let pc = l["pc"].as_str().unwrap_or("?");
         let where_ = if has("handler-erased") {
-            format!("PC {pc}: the first instruction of the {} handler (the vector table names {}). The flash there is erased (0xFFFF).",
-                    l["handler_words"].as_str().unwrap_or("fault"), l["handler_vector"].as_str().unwrap_or("?"))
+            format!(
+                "PC {pc}: the first instruction of the {} handler (the vector table names {}). The flash there is erased (0xFFFF).",
+                l["handler_words"].as_str().unwrap_or("fault"),
+                l["handler_vector"].as_str().unwrap_or("?")
+            )
         } else if l["pc_erased"] == true {
-            format!("PC {pc}{}, where the flash is erased (0xFFFF).", l["pc_offset"].as_u64().map(|o| format!(", {} bytes in", grouped(o))).unwrap_or_default())
+            format!(
+                "PC {pc}{}, where the flash is erased (0xFFFF).",
+                l["pc_offset"].as_u64().map(|o| format!(", {} bytes in", grouped(o))).unwrap_or_default()
+            )
         } else {
-            format!("PC {pc}{}.", if l["kind"] == 1 { format!(", while taking the {} (a fault while taking an exception)", l["taking_words"].as_str().or(l["exc_words"].as_str()).unwrap_or("exception")) }
-                                  else { l["active_words"].as_str().map(|a| format!(", in {a}")).unwrap_or_default() })
+            format!(
+                "PC {pc}{}.",
+                if l["kind"] == 1 {
+                    format!(
+                        ", while taking the {} (a fault while taking an exception)",
+                        l["taking_words"].as_str().or(l["exc_words"].as_str()).unwrap_or("exception")
+                    )
+                } else {
+                    l["active_words"].as_str().map(|a| format!(", in {a}")).unwrap_or_default()
+                }
+            )
         };
         row("Where it stopped", where_);
         if let Some(f) = l["stacked"].as_object() {
@@ -795,21 +891,38 @@ pub fn fill_words(r: &mut Value) {
             let in_exc = f.get("xpsr").and_then(Value::as_str).and_then(hex).map(|x| x & 0x1ff).filter(|&e| e > 0).map(exception);
             let from = f.get("lr").and_then(Value::as_str).and_then(hex).filter(|lr| lr & 0xffff_ff00 != 0xffff_ff00);
             let what = if r["jump"]["through_erased"] == true {
-                format!("{} called {fpc}: an address read from erased flash (0xFFFFFFFF).", in_exc.clone().unwrap_or_else(|| "The program".into()))
+                format!(
+                    "{} called {fpc}: an address read from erased flash (0xFFFFFFFF).",
+                    in_exc.clone().unwrap_or_else(|| "The program".into())
+                )
             } else {
                 format!("{} was at {fpc}.", in_exc.clone().unwrap_or_else(|| "The program".into()))
             };
-            row("What faulted first", format!("{what}{}", from.map(|lr| format!(" The call was made at {} (LR {}).", h((lr & !1).wrapping_sub(2)), h(lr))).unwrap_or_default()));
+            row(
+                "What faulted first",
+                format!(
+                    "{what}{}",
+                    from.map(|lr| format!(" The call was made at {} (LR {}).", h((lr & !1).wrapping_sub(2)), h(lr))).unwrap_or_default()
+                ),
+            );
         }
         if l["from"] == "emulator" {
             let regs = |name: &str, key: &str| -> Option<String> {
                 let v = l[key].as_str()?;
-                let b: Vec<String> = l[format!("{key}_bits")].as_array().into_iter().flatten().filter_map(|x| x.as_str())
-                    .map(|n| format!("{n} ({})", CFSR_BITS.iter().chain(HFSR_BITS.iter()).find(|(_, b, _)| *b == n).map(|x| x.2).unwrap_or(""))).collect();
+                let b: Vec<String> = l[format!("{key}_bits")]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|x| x.as_str())
+                    .map(|n| {
+                        format!("{n} ({})", CFSR_BITS.iter().chain(HFSR_BITS.iter()).find(|(_, b, _)| *b == n).map(|x| x.2).unwrap_or(""))
+                    })
+                    .collect();
                 Some(format!("{name} {v}{}", if b.is_empty() { String::new() } else { format!(" {}", b.join(", ")) }))
             };
             let mut parts: Vec<String> = [regs("CFSR", "cfsr"), regs("HFSR", "hfsr")].into_iter().flatten().collect();
-            let mmfar_bfar: Vec<String> = [("MMFAR", "mmfar"), ("BFAR", "bfar")].iter().filter_map(|(n, k)| l[*k].as_str().map(|v| format!("{n} {v}"))).collect();
+            let mmfar_bfar: Vec<String> =
+                [("MMFAR", "mmfar"), ("BFAR", "bfar")].iter().filter_map(|(n, k)| l[*k].as_str().map(|v| format!("{n} {v}"))).collect();
             parts.push(if mmfar_bfar.is_empty() { "MMFAR, BFAR not valid".to_string() } else { mmfar_bfar.join(" - ") });
             if has("stack") {
                 if let Some(sp) = l["sp"].as_str() {
@@ -835,7 +948,11 @@ pub fn fill_words(r: &mut Value) {
             let esha = exp["sha256"].as_str().map(|s| &s[..s.len().min(8)]).unwrap_or("");
             v += &format!(" Expected: {} bytes, SHA-256 {esha}... ({}).", grouped(exp["size"].as_u64().unwrap_or(0)), expected_words(exp));
             if exp["prefix"] == true {
-                v += &format!(" The file is the first {} bytes of that program ({} %).", grouped(p["written_len"].as_u64().unwrap_or(0)), exp["percent"]);
+                v += &format!(
+                    " The file is the first {} bytes of that program ({} %).",
+                    grouped(p["written_len"].as_u64().unwrap_or(0)),
+                    exp["percent"]
+                );
             }
         }
         row("The program", v);
@@ -846,8 +963,18 @@ pub fn fill_words(r: &mut Value) {
 
 /// Everything the record needs, put together (pure but for the facts given).
 #[allow(clippy::too_many_arguments)]
-pub fn make_record(chip: &Chip, since: f64, run_started: Option<f64>, lockup: Option<&Lockup>, lp: Option<&Loop>, fault: &Value,
-                   ctl: &Ctl, program: Option<&Program>, known: &[Known], history: &Value) -> Value {
+pub fn make_record(
+    chip: &Chip,
+    since: f64,
+    run_started: Option<f64>,
+    lockup: Option<&Lockup>,
+    lp: Option<&Loop>,
+    fault: &Value,
+    ctl: &Ctl,
+    program: Option<&Program>,
+    known: &[Known],
+    history: &Value,
+) -> Value {
     let whole = program.is_some_and(|p| known.iter().any(|k| k.sha256 == p.sha256));
     let d = lockup.map(|l| diagnose(l, program, whole));
     let exp = program.and_then(|p| expected(p, known));
@@ -940,20 +1067,33 @@ pub fn make_record(chip: &Chip, since: f64, run_started: Option<f64>, lockup: Op
     // Flash again: which program to offer
     let offer_earlier = || known.iter().rev().find(|k| k.from == "history" && program.is_none_or(|p| k.sha256 != p.sha256));
     let pick = |k: &Known, why: &str, words: String| json!({"offer": true, "stamp": k.stamp.clone().or(Some("factory".into())), "why": why, "words": words});
-    let label = |k: &Known| format!("{}{}", k.entry.map(|e| format!("History entry {e}")).unwrap_or_else(|| "The firmware package's own program".into()),
-                                    k.version.as_ref().map(|v| format!(" ({v})")).unwrap_or_default());
+    let label = |k: &Known| {
+        format!(
+            "{}{}",
+            k.entry.map(|e| format!("History entry {e}")).unwrap_or_else(|| "The firmware package's own program".into()),
+            k.version.as_ref().map(|v| format!(" ({v})")).unwrap_or_default()
+        )
+    };
     r["flash_again"] = match diagnosis {
         "partial-program" | "empty-flash" => match &exp {
-            Some(e) if e.prefix && known[e.index].from == "history" => pick(&known[e.index], "prefix", format!("{}: the file is its first {} bytes.", label(&known[e.index]), grouped(program.map_or(0, |p| p.written() as u64)))),
+            Some(e) if e.prefix && known[e.index].from == "history" => pick(
+                &known[e.index],
+                "prefix",
+                format!("{}: the file is its first {} bytes.", label(&known[e.index]), grouped(program.map_or(0, |p| p.written() as u64))),
+            ),
             _ => match known.iter().rev().find(|k| k.from == "history" && program.is_none_or(|p| k.sha256 != p.sha256)) {
                 Some(k) => pick(k, "last-whole", format!("{}, the last whole program.", label(k))),
-                None => json!({"offer": true, "stamp": Value::Null, "why": Value::Null, "words": "No whole program in the chip's history: choose a file."}),
+                None => {
+                    json!({"offer": true, "stamp": Value::Null, "why": Value::Null, "words": "No whole program in the chip's history: choose a file."})
+                }
             },
         },
         "reset-by-board" => json!({"offer": false, "stamp": Value::Null, "why": Value::Null, "words": "The program is not the cause."}),
         _ => match offer_earlier() {
             Some(k) => pick(k, "earlier", format!("{}, the whole program before this one.", label(k))),
-            None => json!({"offer": true, "stamp": Value::Null, "why": Value::Null, "words": "No other whole program in the chip's history: choose a file."}),
+            None => {
+                json!({"offer": true, "stamp": Value::Null, "why": Value::Null, "words": "No other whole program in the chip's history: choose a file."})
+            }
         },
     };
     r["klipper"] = Value::Null;
@@ -985,25 +1125,59 @@ pub fn iso(t: f64) -> String {
 pub fn report_text(r: &Value) -> String {
     let mut o = String::from("scribbler chip crash report\n");
     let wb = &r["written_by"];
-    o += &format!("written {} by scribbler {} ({} {}){}\n\n", r["written"].as_f64().map(|t| crate::flashhist::date(t).0).unwrap_or_default(),
-                  wb["scribbler"].as_str().unwrap_or("?"), wb["os"].as_str().unwrap_or("?"), wb["arch"].as_str().unwrap_or("?"),
-                  wb["emulator"].as_str().map(|e| format!(", emulator build {e}")).unwrap_or_default());
+    o += &format!(
+        "written {} by scribbler {} ({} {}){}\n\n",
+        r["written"].as_f64().map(|t| crate::flashhist::date(t).0).unwrap_or_default(),
+        wb["scribbler"].as_str().unwrap_or("?"),
+        wb["os"].as_str().unwrap_or("?"),
+        wb["arch"].as_str().unwrap_or("?"),
+        wb["emulator"].as_str().map(|e| format!(", emulator build {e}")).unwrap_or_default()
+    );
     let pr = &r["printer"];
     let line = |o: &mut String, k: &str, v: String| *o += &format!("{k:<13}{v}\n");
     let more = |o: &mut String, v: &str| *o += &format!("{:<13}{v}\n", "");
-    line(&mut o, "Printer", format!("{} ({}), model {}{}", pr["name"].as_str().unwrap_or("?"), pr["id"].as_str().unwrap_or("?"), pr["model"].as_str().unwrap_or("?"),
-                                     pr["firmware"].as_str().map(|f| format!(", firmware {f}")).unwrap_or_default()));
+    line(
+        &mut o,
+        "Printer",
+        format!(
+            "{} ({}), model {}{}",
+            pr["name"].as_str().unwrap_or("?"),
+            pr["id"].as_str().unwrap_or("?"),
+            pr["model"].as_str().unwrap_or("?"),
+            pr["firmware"].as_str().map(|f| format!(", firmware {f}")).unwrap_or_default()
+        ),
+    );
     if let (Some(s), Some(t)) = (r["run_started"].as_f64(), r["since"].as_f64()) {
         let secs = (t - s).max(0.0) as u64;
-        line(&mut o, "Run", format!("started {}; the {} came {} into it", clock(s), if r["kind"] == "loop" { "loop" } else { "crash" }, span(secs)));
+        line(
+            &mut o,
+            "Run",
+            format!("started {}; the {} came {} into it", clock(s), if r["kind"] == "loop" { "loop" } else { "crash" }, span(secs)),
+        );
     }
-    line(&mut o, "Chip", format!("{} - Klipper's \"{}\"; {}{}{}; emulated", r["chip"].as_str().unwrap_or(""), r["klipper_name"].as_str().unwrap_or(""),
-                                  r["board"].as_str().map(|b| format!("the {b}'s ")).unwrap_or_default(), maker(r["family"].as_str().unwrap_or("")),
-                                  r["part"].as_str().unwrap_or("chip")));
+    line(
+        &mut o,
+        "Chip",
+        format!(
+            "{} - Klipper's \"{}\"; {}{}{}; emulated",
+            r["chip"].as_str().unwrap_or(""),
+            r["klipper_name"].as_str().unwrap_or(""),
+            r["board"].as_str().map(|b| format!("the {b}'s ")).unwrap_or_default(),
+            maker(r["family"].as_str().unwrap_or("")),
+            r["part"].as_str().unwrap_or("chip")
+        ),
+    );
     let at = r["since"].as_f64().map(clock).unwrap_or_default();
     if r["kind"] == "loop" {
-        line(&mut o, "State", format!("RESET LOOP: {} resets in the last 20 s (chip time), {} at {at}",
-                                      r["loop"]["count"], if r["over"].is_null() { "still going" } else { "seen" }));
+        line(
+            &mut o,
+            "State",
+            format!(
+                "RESET LOOP: {} resets in the last 20 s (chip time), {} at {at}",
+                r["loop"]["count"],
+                if r["over"].is_null() { "still going" } else { "seen" }
+            ),
+        );
     } else {
         line(&mut o, "State", format!("CRASHED AND STOPPED (lockup) at {at}. The chip stays stopped, as a real one would,"));
         more(&mut o, "until it is reset or its power is cycled. Nothing was done to it by scribbler.");
@@ -1031,10 +1205,22 @@ pub fn report_text(r: &Value) -> String {
     if l.is_object() {
         o += "\nLockup\n";
         let kv = |o: &mut String, k: &str, v: String| *o += &format!("  {k:<11}{v}\n");
-        kv(&mut o, "why", format!("{}{}", l["why_words"].as_str().unwrap_or(""),
-                                  l["cause"].as_str().map(|c| format!(" ({c}: {})", cause_words(c))).unwrap_or_default()));
+        kv(
+            &mut o,
+            "why",
+            format!(
+                "{}{}",
+                l["why_words"].as_str().unwrap_or(""),
+                l["cause"].as_str().map(|c| format!(" ({c}: {})", cause_words(c))).unwrap_or_default()
+            ),
+        );
         let pc_note = if l["handler"].is_number() {
-            format!("   {} handler, entry {} of the vector table ({}); erased", l["handler_words"].as_str().unwrap_or(""), l["handler"], l["handler_vector"].as_str().unwrap_or("?"))
+            format!(
+                "   {} handler, entry {} of the vector table ({}); erased",
+                l["handler_words"].as_str().unwrap_or(""),
+                l["handler"],
+                l["handler_vector"].as_str().unwrap_or("?")
+            )
         } else if l["pc_erased"] == true {
             "   erased flash".to_string()
         } else {
@@ -1042,28 +1228,83 @@ pub fn report_text(r: &Value) -> String {
         };
         kv(&mut o, "PC", format!("{}{pc_note}", l["pc"].as_str().unwrap_or("not known")));
         if l["from"] == "emulator" {
-            kv(&mut o, "SP", format!("{}   LR {}   xPSR {}   VTOR {}", l["sp"].as_str().unwrap_or("?"), l["lr"].as_str().unwrap_or("?"),
-                                     l["xpsr"].as_str().unwrap_or("?"), l["vtor"].as_str().unwrap_or("?")));
+            kv(
+                &mut o,
+                "SP",
+                format!(
+                    "{}   LR {}   xPSR {}   VTOR {}",
+                    l["sp"].as_str().unwrap_or("?"),
+                    l["lr"].as_str().unwrap_or("?"),
+                    l["xpsr"].as_str().unwrap_or("?"),
+                    l["vtor"].as_str().unwrap_or("?")
+                ),
+            );
             kv(&mut o, "active", format!("exception {} ({})", l["active"], l["active_words"].as_str().unwrap_or("?")));
             o += "\nFault registers at the lockup\n";
             for (name, key, table) in [("CFSR", "cfsr", &CFSR_BITS[..]), ("HFSR", "hfsr", &HFSR_BITS[..])] {
                 let v = l[key].as_str().and_then(hex);
                 let b = bits(v, table);
-                kv(&mut o, name, format!("{}{}", l[key].as_str().unwrap_or("not known"),
-                                         if b.is_empty() { String::new() } else { format!("   {}", b.iter().map(|(n, w)| format!("{n}: {w}")).collect::<Vec<_>>().join("; ")) }));
+                kv(
+                    &mut o,
+                    name,
+                    format!(
+                        "{}{}",
+                        l[key].as_str().unwrap_or("not known"),
+                        if b.is_empty() {
+                            String::new()
+                        } else {
+                            format!("   {}", b.iter().map(|(n, w)| format!("{n}: {w}")).collect::<Vec<_>>().join("; "))
+                        }
+                    ),
+                );
             }
             for (name, key, valid) in [("MMFAR", "mmfar", "MMARVALID"), ("BFAR", "bfar", "BFARVALID")] {
-                kv(&mut o, name, match l[key].as_str() { Some(v) => v.to_string(), None => format!("(not valid: {valid} clear)") });
+                kv(
+                    &mut o,
+                    name,
+                    match l[key].as_str() {
+                        Some(v) => v.to_string(),
+                        None => format!("(not valid: {valid} clear)"),
+                    },
+                );
             }
             kv(&mut o, "SHCSR", l["shcsr"].as_str().unwrap_or("not known").to_string());
             if let Some(f) = l["stacked"].as_object() {
                 let g = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("?").to_string();
                 o += &format!("\nWhat faulted first (the frame stacked at SP {})\n", l["sp"].as_str().unwrap_or("?"));
-                let note = if r["jump"]["through_erased"] == true { "   a call through an address read from erased flash (0xFFFFFFFF)".to_string() }
-                           else if r["jump"]["to"].is_string() { "   in erased flash".to_string() } else { String::new() };
+                let note = if r["jump"]["through_erased"] == true {
+                    "   a call through an address read from erased flash (0xFFFFFFFF)".to_string()
+                } else if r["jump"]["to"].is_string() {
+                    "   in erased flash".to_string()
+                } else {
+                    String::new()
+                };
                 kv(&mut o, "PC", format!("{}{note}", g("pc")));
-                kv(&mut o, "LR", format!("{}{}", g("lr"), hex(&g("lr")).filter(|v| v & 0xffff_ff00 != 0xffff_ff00).map(|v| format!("   called from {}", h((v & !1).wrapping_sub(2)))).unwrap_or_default()));
-                kv(&mut o, "xPSR", format!("{}{}", g("xpsr"), hex(&g("xpsr")).map(|x| x & 0x1ff).filter(|&e| e > 0).map(|e| format!("   in exception {e} ({})", exception(e))).unwrap_or_default()));
+                kv(
+                    &mut o,
+                    "LR",
+                    format!(
+                        "{}{}",
+                        g("lr"),
+                        hex(&g("lr"))
+                            .filter(|v| v & 0xffff_ff00 != 0xffff_ff00)
+                            .map(|v| format!("   called from {}", h((v & !1).wrapping_sub(2))))
+                            .unwrap_or_default()
+                    ),
+                );
+                kv(
+                    &mut o,
+                    "xPSR",
+                    format!(
+                        "{}{}",
+                        g("xpsr"),
+                        hex(&g("xpsr"))
+                            .map(|x| x & 0x1ff)
+                            .filter(|&e| e > 0)
+                            .map(|e| format!("   in exception {e} ({})", exception(e)))
+                            .unwrap_or_default()
+                    ),
+                );
                 let bare = |k: &str| g(k).trim_start_matches("0x").to_string();
                 o += &format!("  r0 {}  r1 {}  r2 {}  r3 {}  r12 {}\n", bare("r0"), bare("r1"), bare("r2"), bare("r3"), bare("r12"));
             } else if l["stack_readable"] == false {
@@ -1078,31 +1319,82 @@ pub fn report_text(r: &Value) -> String {
     if p.is_object() {
         let kv = |o: &mut String, k: &str, v: String| *o += &format!("  {k:<11}{v}\n");
         let sha = p["sha256"].as_str().unwrap_or("");
-        kv(&mut o, "file", format!("{}    {} bytes   SHA-256 {}   {}", p["file"].as_str().unwrap_or(""), grouped(p["size"].as_u64().unwrap_or(0)), short_sha(sha),
-                                   if p["partial"] == true { "mark: .partial" } else { "whole (no .partial mark)" }));
+        kv(
+            &mut o,
+            "file",
+            format!(
+                "{}    {} bytes   SHA-256 {}   {}",
+                p["file"].as_str().unwrap_or(""),
+                grouped(p["size"].as_u64().unwrap_or(0)),
+                short_sha(sha),
+                if p["partial"] == true { "mark: .partial" } else { "whole (no .partial mark)" }
+            ),
+        );
         if let Some(e) = p["history_entry"].as_u64() {
-            kv(&mut o, "", format!("= flash history entry {e}{}{}", p["version"].as_str().map(|v| format!(", {v}")).unwrap_or_default(),
-                                   p["flashed"].as_str().map(|d| format!(", flashed {}", &d[..d.len().min(10)])).unwrap_or_default()));
+            kv(
+                &mut o,
+                "",
+                format!(
+                    "= flash history entry {e}{}{}",
+                    p["version"].as_str().map(|v| format!(", {v}")).unwrap_or_default(),
+                    p["flashed"].as_str().map(|d| format!(", flashed {}", &d[..d.len().min(10)])).unwrap_or_default()
+                ),
+            );
         }
         let e = &p["expected"];
         if e.is_object() {
             let before = e["prefix"] != true && p["history_entry"].is_number();
-            kv(&mut o, if e["prefix"] == true { "expected" } else if before { "before it" } else { "last whole" }, format!("{} bytes   SHA-256 {}{}", grouped(e["size"].as_u64().unwrap_or(0)), short_sha(e["sha256"].as_str().unwrap_or("")),
-                                                    e["version"].as_str().map(|v| format!("   {v}")).unwrap_or_default()));
-            kv(&mut o, "", if e["prefix"] == true {
-                format!("({}: the file is its first {} bytes, {} %)", expected_words_plain(e), grouped(p["written_len"].as_u64().unwrap_or(0)), e["percent"])
-            } else if before {
-                format!("({}: the whole program before this one)", expected_words_plain(e))
-            } else {
-                format!("({}: the newest whole program in the history; the file is not its beginning)", expected_words_plain(e))
-            });
+            kv(
+                &mut o,
+                if e["prefix"] == true {
+                    "expected"
+                } else if before {
+                    "before it"
+                } else {
+                    "last whole"
+                },
+                format!(
+                    "{} bytes   SHA-256 {}{}",
+                    grouped(e["size"].as_u64().unwrap_or(0)),
+                    short_sha(e["sha256"].as_str().unwrap_or("")),
+                    e["version"].as_str().map(|v| format!("   {v}")).unwrap_or_default()
+                ),
+            );
+            kv(
+                &mut o,
+                "",
+                if e["prefix"] == true {
+                    format!(
+                        "({}: the file is its first {} bytes, {} %)",
+                        expected_words_plain(e),
+                        grouped(p["written_len"].as_u64().unwrap_or(0)),
+                        e["percent"]
+                    )
+                } else if before {
+                    format!("({}: the whole program before this one)", expected_words_plain(e))
+                } else {
+                    format!("({}: the newest whole program in the history; the file is not its beginning)", expected_words_plain(e))
+                },
+            );
         }
         let written = p["written_len"].as_u64().unwrap_or(0);
-        kv(&mut o, "erased", format!("from {} ({} bytes in) to the end of the flash", p["erased_from"].as_str().unwrap_or("?"), grouped(written)));
+        kv(
+            &mut o,
+            "erased",
+            format!("from {} ({} bytes in) to the end of the flash", p["erased_from"].as_str().unwrap_or("?"), grouped(written)),
+        );
         let ve: Vec<&str> = p["vectors_erased"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-        kv(&mut o, "vectors", if ve.is_empty() { "every handler of the vector table points into the written part".to_string() }
-                              else if ve.len() <= 4 { format!("{} in erased flash", ve.join(", ")) }
-                              else { format!("{} and {} other handlers in erased flash", ve[..2].join(", "), ve.len() - 2) });
+        kv(
+            &mut o,
+            "vectors",
+            if ve.is_empty() {
+                "every handler of the vector table points into the written part".to_string()
+            } else if ve.len() <= 4 {
+                format!("{} in erased flash", ve.join(", "))
+            } else {
+                format!("{} and {} other handlers in erased flash", ve[..2].join(", "), ve.len() - 2)
+            },
+        );
     } else {
         o += "  not known (the chip's program file is not in the printer's folder)\n";
     }
@@ -1115,26 +1407,58 @@ pub fn report_text(r: &Value) -> String {
     for (i, e) in hist.iter().enumerate() {
         let sha = e["sha256"].as_str().unwrap_or("");
         in_history |= p["sha256"].as_str() == Some(sha);
-        o += &format!("{}\n", format!("  {:<2} {:<8} {}  {:>9} bytes  {}  {}", i + 1, e["how"].as_str().unwrap_or(""), e["date"].as_str().map(|d| &d[..d.len().min(10)]).unwrap_or("?"),
-                      grouped(e["size"].as_u64().unwrap_or(0)), short_sha(sha), e["label"].as_str().or(e["version"].as_str()).unwrap_or("")).trim_end());
+        o += &format!(
+            "{}\n",
+            format!(
+                "  {:<2} {:<8} {}  {:>9} bytes  {}  {}",
+                i + 1,
+                e["how"].as_str().unwrap_or(""),
+                e["date"].as_str().map(|d| &d[..d.len().min(10)]).unwrap_or("?"),
+                grouped(e["size"].as_u64().unwrap_or(0)),
+                short_sha(sha),
+                e["label"].as_str().or(e["version"].as_str()).unwrap_or("")
+            )
+            .trim_end()
+        );
     }
     if p.is_object() && !in_history {
-        o += &format!("  -  now      {}  {:>9} bytes  {}  {}\n", r["since"].as_f64().map(|t| crate::flashhist::date(t).0[..10].to_string()).unwrap_or_default(),
-                      grouped(p["size"].as_u64().unwrap_or(0)), short_sha(p["sha256"].as_str().unwrap_or("")),
-                      if p["partial"] == true { "not finished (not in the history: only whole programs are)" } else { "not in the history" });
+        o += &format!(
+            "  -  now      {}  {:>9} bytes  {}  {}\n",
+            r["since"].as_f64().map(|t| crate::flashhist::date(t).0[..10].to_string()).unwrap_or_default(),
+            grouped(p["size"].as_u64().unwrap_or(0)),
+            short_sha(p["sha256"].as_str().unwrap_or("")),
+            if p["partial"] == true { "not finished (not in the history: only whole programs are)" } else { "not in the history" }
+        );
     }
     let resets = r["resets"].as_array().cloned().unwrap_or_default();
     if !resets.is_empty() {
         o += &format!("\nResets (the last {}, newest last; chip time since the printer's start)\n", resets.len());
-        let cells: Vec<String> = resets.iter().map(|x| format!("{:.1} s {}{}", x["t"].as_f64().unwrap_or(0.0), x["why"].as_str().unwrap_or("?"),
-                                                           if x["after_lockup"] == true { " (after a lockup)" } else { "" })).collect();
+        let cells: Vec<String> = resets
+            .iter()
+            .map(|x| {
+                format!(
+                    "{:.1} s {}{}",
+                    x["t"].as_f64().unwrap_or(0.0),
+                    x["why"].as_str().unwrap_or("?"),
+                    if x["after_lockup"] == true { " (after a lockup)" } else { "" }
+                )
+            })
+            .collect();
         for c in cells.chunks(4) {
             o += &format!("  {}\n", c.join("   "));
         }
     }
     o += "\n";
     match r["klipper"]["message"].as_str() {
-        Some(m) => line(&mut o, "Klipper", format!("{}: \"{m}\"{}", r["klipper"]["state"].as_str().unwrap_or(""), r["klipper"]["at"].as_f64().map(|t| format!(" ({})", clock(t))).unwrap_or_default())),
+        Some(m) => line(
+            &mut o,
+            "Klipper",
+            format!(
+                "{}: \"{m}\"{}",
+                r["klipper"]["state"].as_str().unwrap_or(""),
+                r["klipper"]["at"].as_f64().map(|t| format!(" ({})", clock(t))).unwrap_or_default()
+            ),
+        ),
         None => line(&mut o, "Klipper", "had not said anything about it when this was written".to_string()),
     }
     o += "\n";
@@ -1144,7 +1468,11 @@ pub fn report_text(r: &Value) -> String {
         _ => fix.to_string(),
     };
     for (i, l) in wrap(&how, 92).into_iter().enumerate() {
-        if i == 0 { line(&mut o, "To fix it", l) } else { more(&mut o, &l) }
+        if i == 0 {
+            line(&mut o, "To fix it", l)
+        } else {
+            more(&mut o, &l)
+        }
     }
     o
 }
@@ -1157,7 +1485,11 @@ fn expected_words_plain(e: &Value) -> String {
 }
 
 fn short_sha(s: &str) -> String {
-    if s.len() >= 16 { format!("{} {}...", &s[..8], &s[8..16]) } else { s.to_string() }
+    if s.len() >= 16 {
+        format!("{} {}...", &s[..8], &s[8..16])
+    } else {
+        s.to_string()
+    }
 }
 
 fn span(secs: u64) -> String {
@@ -1191,13 +1523,17 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 /// The run's records file: {"version", "printer", "run_started", "chips": {name: record}}.
 pub fn read(run: &Path) -> Value {
-    std::fs::read(run.join(FILE)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).filter(|v| v["chips"].is_object())
+    std::fs::read(run.join(FILE))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .filter(|v| v["chips"].is_object())
         .unwrap_or_else(|| json!({"version": 1, "chips": {}}))
 }
 
 /// The current records (not over), earliest first.
 pub fn current_in(all: &Value) -> Vec<Value> {
-    let mut v: Vec<Value> = all["chips"].as_object().into_iter().flatten().map(|(_, r)| r.clone()).filter(|r| r["over"].is_null()).collect();
+    let mut v: Vec<Value> =
+        all["chips"].as_object().into_iter().flatten().map(|(_, r)| r.clone()).filter(|r| r["over"].is_null()).collect();
     v.sort_by(|a, b| a["since"].as_f64().partial_cmp(&b["since"].as_f64()).unwrap_or(std::cmp::Ordering::Equal));
     v
 }
@@ -1215,7 +1551,11 @@ pub fn current(m: &Machine) -> Vec<Value> {
 pub fn reason(r: &Value) -> String {
     let k = r["klipper_name"].as_str().unwrap_or("");
     if r["kind"] == "loop" {
-        return format!("chip \"{k}\" keeps resetting ({}): {}", r["words"].as_str().unwrap_or(""), r["diagnosis"].as_str().unwrap_or("").replace('-', " "));
+        return format!(
+            "chip \"{k}\" keeps resetting ({}): {}",
+            r["words"].as_str().unwrap_or(""),
+            r["diagnosis"].as_str().unwrap_or("").replace('-', " ")
+        );
     }
     let at = r["lockup"]["pc"].as_str().map(|pc| format!(" (lockup at {pc})")).unwrap_or_default();
     let p = &r["program"];
@@ -1246,7 +1586,10 @@ pub fn summary_of(r: &Value, count: usize) -> Value {
 
 /// A chip's latest crash report: (its name relative to the printer's folder, its text).
 pub fn latest_report(m: &Machine, chip: Option<&str>) -> Option<(String, String)> {
-    let mut names: Vec<String> = std::fs::read_dir(m.dir.join(REPORTS)).into_iter().flatten().flatten()
+    let mut names: Vec<String> = std::fs::read_dir(m.dir.join(REPORTS))
+        .into_iter()
+        .flatten()
+        .flatten()
         .map(|e| e.file_name().to_string_lossy().to_string())
         .filter(|n| n.ends_with(".txt") && chip.is_none_or(|c| n.strip_suffix(".txt").is_some_and(|s| s.ends_with(&format!("Z_{c}")))))
         .collect();
@@ -1274,16 +1617,26 @@ pub fn klipper_stop(state: &str, message: &str, chips: &[String], slow: Option<f
         None => format!("Klipper {}: {}", if state == "shutdown" { "shut down" } else { "is in error" }, first_line(message)),
     };
     let mut more = if state == "shutdown" {
-        format!("The chip{} itself runs; Klipper stopped {}, and with it the heaters and motors.", if chip.is_some() { "" } else { "s" },
-                if chip.is_some() { "it" } else { "them" })
+        format!(
+            "The chip{} itself runs; Klipper stopped {}, and with it the heaters and motors.",
+            if chip.is_some() { "" } else { "s" },
+            if chip.is_some() { "it" } else { "them" }
+        )
     } else {
-        format!("The chip{} itself runs; Klipper gave up on {} when it started, and with it on the heaters and motors.", if chip.is_some() { "" } else { "s" },
-                if chip.is_some() { "it" } else { "them" })
+        format!(
+            "The chip{} itself runs; Klipper gave up on {} when it started, and with it on the heaters and motors.",
+            if chip.is_some() { "" } else { "s" },
+            if chip.is_some() { "it" } else { "them" }
+        )
     };
     if let Some(s) = slow {
         more += &format!(" Time in the emulator ran at {:.0} % of real speed (a chip fell behind: this computer was busy).", s * 100.0);
     }
-    more += if state == "shutdown" { " RESTART, or FIRMWARE_RESTART, in Klipper brings it back." } else { " Klipper's log says more; FIRMWARE_RESTART after fixing the cause." };
+    more += if state == "shutdown" {
+        " RESTART, or FIRMWARE_RESTART, in Klipper brings it back."
+    } else {
+        " Klipper's log says more; FIRMWARE_RESTART after fixing the cause."
+    };
     Some(json!({"state": state, "message": message, "chip": chip, "slow": slow, "title": title, "more": more}))
 }
 
@@ -1293,7 +1646,8 @@ fn first_line(s: &str) -> &str {
 
 // ---- Klipper's lines annotated
 
-const TRIGGERS: [&str; 5] = ["lost communication with mcu", "no communication with mcu", "timeout with mcu", "unable to connect", "timeout on connect"];
+const TRIGGERS: [&str; 5] =
+    ["lost communication with mcu", "no communication with mcu", "timeout with mcu", "unable to connect", "timeout on connect"];
 
 /// Klipper's quoted names in a line ('mcu', "nozzle_mcu").
 fn quoted(line: &str) -> Vec<String> {
@@ -1327,7 +1681,10 @@ fn triggers(line: &str) -> bool {
 fn alive(line: &str, k: &str) -> bool {
     let l = line.to_ascii_lowercase();
     let k = k.to_ascii_lowercase();
-    l.contains(&format!("configured mcu '{k}'")) || l.contains(&format!("loaded mcu '{k}'")) || l.contains("klipper state: ready") || l.contains("printer is ready")
+    l.contains(&format!("configured mcu '{k}'"))
+        || l.contains(&format!("loaded mcu '{k}'"))
+        || l.contains("klipper state: ready")
+        || l.contains("printer is ready")
 }
 
 /// The words under each of Klipper's lines that a current crash explains (None for the others).
@@ -1387,10 +1744,13 @@ pub fn annotation(current: &[&Value], r: &Value, line: &str) -> Option<Value> {
 pub fn annotate_values(m: &Machine, lines: &[Value]) -> Vec<Option<Value>> {
     let all = read(&m.run_dir());
     let records = if m.running() { current_in(&all) } else { Vec::new() };
-    let lines: Vec<(String, Option<f64>)> = lines.iter().map(|l| match l {
-        Value::String(s) => (s.clone(), None),
-        o => (o["text"].as_str().or(o["message"].as_str()).unwrap_or("").to_string(), o["time"].as_f64()),
-    }).collect();
+    let lines: Vec<(String, Option<f64>)> = lines
+        .iter()
+        .map(|l| match l {
+            Value::String(s) => (s.clone(), None),
+            o => (o["text"].as_str().or(o["message"].as_str()).unwrap_or("").to_string(), o["time"].as_f64()),
+        })
+        .collect();
     annotate(&records, all["run_started"].as_f64(), &lines)
 }
 
@@ -1427,8 +1787,10 @@ impl Annotator {
 pub fn dead_words(r: Option<&Value>, pc: Option<&str>) -> String {
     let tail = "The chip stays stopped, as a real one would, until it is reset or its power is cycled";
     let Some(r) = r else {
-        return format!("Crashed and stopped (lockup){}: the processor locked up. {tail}; a reset runs the same program again.",
-                       pc.map(|p| format!(" at {p}")).unwrap_or_default());
+        return format!(
+            "Crashed and stopped (lockup){}: the processor locked up. {tail}; a reset runs the same program again.",
+            pc.map(|p| format!(" at {p}")).unwrap_or_default()
+        );
     };
     let l = &r["lockup"];
     let at = r["since"].as_f64().map(|t| format!(" at {}", clock(t))).unwrap_or_default();
@@ -1447,15 +1809,36 @@ pub fn dead_words(r: Option<&Value>, pc: Option<&str>) -> String {
         _ => String::new(),
     };
     let broken = if matches!(r["diagnosis"].as_str(), Some("partial-program" | "empty-flash")) { "broken " } else { "" };
-    format!("Crashed and stopped (lockup){at}: {where_} - {}{of}. {tail}; a reset runs the same {broken}program again. {}",
-            r["words"].as_str().unwrap_or(""), r["fix"].as_str().unwrap_or(""))
+    format!(
+        "Crashed and stopped (lockup){at}: {where_} - {}{of}. {tail}; a reset runs the same {broken}program again. {}",
+        r["words"].as_str().unwrap_or(""),
+        r["fix"].as_str().unwrap_or("")
+    )
 }
 
 /// The record's facts for the Chips view's `live.crash` (`scribbler chips ID`).
 pub fn live_crash(r: &Value) -> Value {
     let mut c = json!({});
-    for k in ["kind", "since", "since_utc", "diagnosis", "evidence", "words", "short", "title", "more", "fix", "flash_again", "lockup", "loop",
-              "resets_20s", "reset_why", "emulator", "report", "over"] {
+    for k in [
+        "kind",
+        "since",
+        "since_utc",
+        "diagnosis",
+        "evidence",
+        "words",
+        "short",
+        "title",
+        "more",
+        "fix",
+        "flash_again",
+        "lockup",
+        "loop",
+        "resets_20s",
+        "reset_why",
+        "emulator",
+        "report",
+        "over",
+    ] {
         if let Some(v) = r.get(k) {
             c[k] = v.clone();
         }
@@ -1524,7 +1907,13 @@ fn qom_get(e: &Endpoint, property: &str) -> Result<String> {
     if property == "@version" {
         let v = crate::qmp::ask(e, "query-version", Value::Null)?;
         let q = &v["qemu"];
-        return Ok(format!("qemu {}.{}.{}{}", q["major"], q["minor"], q["micro"], v["package"].as_str().filter(|p| !p.trim().is_empty()).map(|p| format!(" ({})", p.trim())).unwrap_or_default()));
+        return Ok(format!(
+            "qemu {}.{}.{}{}",
+            q["major"],
+            q["minor"],
+            q["micro"],
+            v["package"].as_str().filter(|p| !p.trim().is_empty()).map(|p| format!(" ({})", p.trim())).unwrap_or_default()
+        ));
     }
     let v = crate::qmp::ask(e, "qom-get", json!({"path": "/machine", "property": property}))?;
     v.as_str().map(str::to_string).ok_or_else(|| anyhow::anyhow!("{property}: not a string"))
@@ -1540,9 +1929,18 @@ impl Watch {
         // a crash of an earlier run is not current
         let _ = std::fs::remove_file(run.join(FILE));
         let n = chips.len();
-        Watch { printer: printer.to_path_buf(), run: run.to_path_buf(), run_started, chips, states: (0..n).map(|_| State::default()).collect(), last: None,
-                ask, klipper, records: json!({"version": 1, "printer": printer.file_name().map(|n| n.to_string_lossy().to_string()), "run_started": run_started, "chips": {}}),
-                written: 0 }
+        Watch {
+            printer: printer.to_path_buf(),
+            run: run.to_path_buf(),
+            run_started,
+            chips,
+            states: (0..n).map(|_| State::default()).collect(),
+            last: None,
+            ask,
+            klipper,
+            records: json!({"version": 1, "printer": printer.file_name().map(|n| n.to_string_lossy().to_string()), "run_started": run_started, "chips": {}}),
+            written: 0,
+        }
     }
 
     /// Called often (the runner's loop): once a second, each chip.
@@ -1558,7 +1956,11 @@ impl Watch {
 
     fn fault(&mut self, i: usize) -> Value {
         let e = self.chips[i].endpoint.clone();
-        (self.ask)(&e, "chip-fault").ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object).unwrap_or(Value::Null)
+        (self.ask)(&e, "chip-fault")
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .filter(Value::is_object)
+            .unwrap_or(Value::Null)
     }
 
     fn look(&mut self, i: usize) {
@@ -1651,9 +2053,16 @@ impl Watch {
         for (n, e) in entries.iter().enumerate() {
             let Some(f) = crate::flashhist::entry_file(&self.printer, name, e) else { continue };
             let Some(data) = crate::flashhist::image(&f) else { continue };
-            known.push(Known { entry: Some(n + 1), stamp: e["stamp"].as_str().map(str::to_string), date: e["date"].as_str().map(str::to_string),
-                               version: e["version"].as_str().map(str::to_string), how: e["how"].as_str().map(str::to_string),
-                               sha256: e["sha256"].as_str().unwrap_or("").to_string(), data, from: "history" });
+            known.push(Known {
+                entry: Some(n + 1),
+                stamp: e["stamp"].as_str().map(str::to_string),
+                date: e["date"].as_str().map(str::to_string),
+                version: e["version"].as_str().map(str::to_string),
+                how: e["how"].as_str().map(str::to_string),
+                sha256: e["sha256"].as_str().unwrap_or("").to_string(),
+                data,
+                from: "history",
+            });
         }
         if let Some(pkg) = w.package.as_ref().and_then(|p| crate::flashhist::image(p)) {
             let sha = sha256(&pkg);
@@ -1661,26 +2070,35 @@ impl Watch {
                 known.insert(0, Known { sha256: sha, data: pkg, from: "package", ..Known::default() });
             }
         }
-        let history = json!(entries.iter().map(|e| json!({"stamp": e["stamp"], "date": e["date"], "size": e["size"], "sha256": e["sha256"],
-                                                           "version": e["version"], "label": crate::flashhist::label(e), "how": e["how"]})).collect::<Vec<_>>());
+        let history = json!(entries
+            .iter()
+            .map(|e| json!({"stamp": e["stamp"], "date": e["date"], "size": e["size"], "sha256": e["sha256"],
+                                                           "version": e["version"], "label": crate::flashhist::label(e), "how": e["how"]}))
+            .collect::<Vec<_>>());
         let program = file.and_then(|f| {
             let (at, data) = crate::flashhist::image_at(&f)?;
             let partial = PathBuf::from(format!("{}.partial", f.display())).exists();
-            let rel = f.strip_prefix(&self.printer).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| f.file_name().unwrap_or_default().to_string_lossy().to_string());
+            let rel = f
+                .strip_prefix(&self.printer)
+                .map(|r| r.to_string_lossy().replace('\\', "/"))
+                .unwrap_or_else(|_| f.file_name().unwrap_or_default().to_string_lossy().to_string());
             // where it is: an Intel HEX file says; else VTOR where the file's reset vector is the chip's; else a guess
             let file_reset = data.get(4..8).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
-            let base = at.or(vtor.filter(|_| vec_reset.is_none() || vec_reset == file_reset)).unwrap_or_else(|| guess_base(&data, &w.chip.family));
+            let base =
+                at.or(vtor.filter(|_| vec_reset.is_none() || vec_reset == file_reset)).unwrap_or_else(|| guess_base(&data, &w.chip.family));
             Some(Program::new(&rel, data, base, partial))
         });
         (program, known, history)
     }
 
     fn crashed(&mut self, i: usize, ctl: &Ctl, fault: &Value, lp: Option<&Loop>) {
-        let lockup = Lockup::from_fault(&fault["lockup"]).filter(|_| ctl.dead || lp.is_some_and(|l| l.after_lockup))
+        let lockup = Lockup::from_fault(&fault["lockup"])
+            .filter(|_| ctl.dead || lp.is_some_and(|l| l.after_lockup))
             .or_else(|| ctl.dead.then(|| Lockup::from_pc(ctl.pc)));
         let (program, known, history) = self.program(i, lockup.as_ref().and_then(|l| l.vtor), lockup.as_ref().and_then(|l| l.vec_reset));
         let since = crate::tools::unix_now();
-        let mut r = make_record(&self.chips[i].chip, since, self.run_started, lockup.as_ref(), lp, fault, ctl, program.as_ref(), &known, &history);
+        let mut r =
+            make_record(&self.chips[i].chip, since, self.run_started, lockup.as_ref(), lp, fault, ctl, program.as_ref(), &known, &history);
         r["written"] = json!(since);
         r["written_by"] = json!({"scribbler": env!("CARGO_PKG_VERSION"), "os": std::env::consts::OS, "arch": std::env::consts::ARCH,
                                  "emulator": (self.ask)(&self.chips[i].endpoint.clone(), "@version").ok()});
@@ -1694,10 +2112,20 @@ impl Watch {
             }
         }
         let fresh = r["crashes"] == 1;
-        println!("chip \"{name}\" {} ({}): {} - {}", if r["kind"] == "loop" { "keeps resetting" } else { "crashed" },
-                 match r["lockup"]["pc"].as_str() { Some(pc) if r["kind"] == "dead" => format!("lockup at {pc}"), _ => r["words"].as_str().unwrap_or("").to_string() },
-                 if r["kind"] == "loop" { r["diagnosis"].as_str().unwrap_or("").replace('-', " ") } else { r["words"].as_str().unwrap_or("").to_string() },
-                 r["report"].as_str().unwrap_or(""));
+        println!(
+            "chip \"{name}\" {} ({}): {} - {}",
+            if r["kind"] == "loop" { "keeps resetting" } else { "crashed" },
+            match r["lockup"]["pc"].as_str() {
+                Some(pc) if r["kind"] == "dead" => format!("lockup at {pc}"),
+                _ => r["words"].as_str().unwrap_or("").to_string(),
+            },
+            if r["kind"] == "loop" {
+                r["diagnosis"].as_str().unwrap_or("").replace('-', " ")
+            } else {
+                r["words"].as_str().unwrap_or("").to_string()
+            },
+            r["report"].as_str().unwrap_or("")
+        );
         if !fresh {
             println!("  (the {} time in this run; its report is rewritten)", ordinal(r["crashes"].as_u64().unwrap_or(2)));
         }
@@ -1784,8 +2212,13 @@ fn ordinal(n: u64) -> String {
 
 /// Only the newest `keep` reports stay.
 fn prune(dir: &Path, keep: usize) {
-    let mut names: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "txt")).collect();
+    let mut names: Vec<PathBuf> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+        .collect();
     names.sort();
     while names.len() > keep {
         let _ = std::fs::remove_file(names.remove(0));
@@ -1818,14 +2251,24 @@ pub fn add_to_summary(v: &mut Value, run_dir: &Path) {
 
 /// Klipper's names of the printer's chips ("mcu", "nozzle_mcu").
 pub fn klipper_names(desc: &Value) -> Vec<String> {
-    desc["mcus"].as_array().into_iter().flatten().filter_map(|c| {
-        let name = c["name"].as_str()?;
-        Some(c["cfg_name"].as_str().unwrap_or(match name {
-            "nozzle" => "nozzle_mcu",
-            "bed" => "leveling_mcu",
-            n => n,
-        }).to_string())
-    }).collect()
+    desc["mcus"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|c| {
+            let name = c["name"].as_str()?;
+            Some(
+                c["cfg_name"]
+                    .as_str()
+                    .unwrap_or(match name {
+                        "nozzle" => "nozzle_mcu",
+                        "bed" => "leveling_mcu",
+                        n => n,
+                    })
+                    .to_string(),
+            )
+        })
+        .collect()
 }
 
 /// The chips of a started printer for the watch: those with an emulator of their own that runs
@@ -1838,7 +2281,14 @@ pub fn watched(m: &Machine, run_dir: &Path, simulated: &dyn Fn(&str) -> bool) ->
 }
 
 /// The same from the printer's description, its hardware file and its endpoints.
-pub fn chips_to_watch(desc: &Value, hw: &Value, find: &dyn Fn(&str) -> Option<Endpoint>, simulated: &dyn Fn(&str) -> bool, dir: &Path, printer: Value) -> Vec<Watched> {
+pub fn chips_to_watch(
+    desc: &Value,
+    hw: &Value,
+    find: &dyn Fn(&str) -> Option<Endpoint>,
+    simulated: &dyn Fn(&str) -> bool,
+    dir: &Path,
+    printer: Value,
+) -> Vec<Watched> {
     let mut out = Vec::new();
     for c in desc["mcus"].as_array().into_iter().flatten() {
         let Some(name) = c["name"].as_str() else { continue };
@@ -1847,16 +2297,27 @@ pub fn chips_to_watch(desc: &Value, hw: &Value, find: &dyn Fn(&str) -> Option<En
         }
         let Some(endpoint) = find(&format!("{name}-qmp")) else { continue };
         let family = c["family"].as_str().unwrap_or("").to_string();
-        let klipper_name = c["cfg_name"].as_str().unwrap_or(match name {
-            "nozzle" => "nozzle_mcu",
-            "bed" => "leveling_mcu",
-            n => n,
-        }).to_string();
-        let board = hw["boards"].as_array().into_iter().flatten()
+        let klipper_name = c["cfg_name"]
+            .as_str()
+            .unwrap_or(match name {
+                "nozzle" => "nozzle_mcu",
+                "bed" => "leveling_mcu",
+                n => n,
+            })
+            .to_string();
+        let board = hw["boards"]
+            .as_array()
+            .into_iter()
+            .flatten()
             .find(|b| b["chips"].as_array().into_iter().flatten().any(|k| k["id"] == name))
             .and_then(|b| b["name"].as_str().map(str::to_string).or_else(|| b["id"].as_str().map(board_words)));
         let package = c["firmware"].as_str().filter(|f| !f.is_empty()).map(|f| dir.join("fw").join(f));
-        out.push(Watched { rp2040: family.starts_with("rp2040"), chip: Chip { name: name.to_string(), klipper_name, family, board, printer: printer.clone() }, endpoint, package });
+        out.push(Watched {
+            rp2040: family.starts_with("rp2040"),
+            chip: Chip { name: name.to_string(), klipper_name, family, board, printer: printer.clone() },
+            endpoint,
+            package,
+        });
     }
     out
 }

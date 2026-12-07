@@ -75,7 +75,11 @@ fn survey(fs: &mut Fs, dir: u32, path: &str, s: &mut Survey, depth: usize) {
             }
             FileKind::File => {
                 s.files += 1;
-                if st.flags & 0x80000 != 0 { s.extent_files += 1 } else { s.blockmap_files += 1 }
+                if st.flags & 0x80000 != 0 {
+                    s.extent_files += 1
+                } else {
+                    s.blockmap_files += 1
+                }
                 if st.links > 1 {
                     s.hard_links += 1;
                 }
@@ -136,7 +140,10 @@ fn main() {
         "survey" => {
             let mut fs = open(arg(1), false);
             let i = fs.info();
-            println!("block {} inode {} blocks {} ({} free) inodes {} ({} free) groups {}", i.block_size, i.inode_size, i.blocks, i.free_blocks, i.inodes, i.free_inodes, i.groups);
+            println!(
+                "block {} inode {} blocks {} ({} free) inodes {} ({} free) groups {}",
+                i.block_size, i.inode_size, i.blocks, i.free_blocks, i.inodes, i.free_inodes, i.groups
+            );
             println!("compat: {}\nincompat: {}\nro_compat: {}", i.compat.join(","), i.incompat.join(","), i.ro_compat.join(","));
             let mut s = Survey::default();
             survey(&mut fs, 2, "/", &mut s, 0);

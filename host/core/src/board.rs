@@ -185,8 +185,12 @@ impl Board {
     /// `settings`: the printer's; a part that is fitted there ("belt_modules": true) can put
     /// another file in an option's place (the board's "fitted").
     pub fn data_options(&self, settings: &Value) -> Vec<(String, String, &'static str)> {
-        let mut files: Vec<(String, String)> = self.v["data_options"].as_object().into_iter().flatten()
-            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+        let mut files: Vec<(String, String)> = self.v["data_options"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+            .collect();
         for (part, instead) in self.v["fitted"].as_object().into_iter().flatten() {
             let on = matches!(&settings[part], Value::Bool(true)) || matches!(settings[part].as_str(), Some("on" | "true" | "yes" | "1"));
             for (option, file) in instead.as_object().into_iter().flatten().filter(|_| on) {
@@ -194,7 +198,13 @@ impl Board {
                 files.push((option.clone(), file.as_str().unwrap_or("").to_string()));
             }
         }
-        files.into_iter().filter_map(|(k, name)| { let text = data_file(&name)?; Some((k, name, text)) }).collect()
+        files
+            .into_iter()
+            .filter_map(|(k, name)| {
+                let text = data_file(&name)?;
+                Some((k, name, text))
+            })
+            .collect()
     }
 
     /// The parts a printer on this board can be fitted with besides (settings of a printer: "belt_modules=on").
@@ -257,7 +267,10 @@ impl Board {
             _ => return None,
         };
         // (a panel the machine is told the size of: "screen=480x640")
-        let told = self.machine_options().split(',').find_map(|o| o.strip_prefix("screen=")?.split_once('x'))
+        let told = self
+            .machine_options()
+            .split(',')
+            .find_map(|o| o.strip_prefix("screen=")?.split_once('x'))
             .and_then(|(w, h)| Some([w.parse::<u32>().ok()?, h.parse::<u32>().ok()?]));
         Some(serde_json::json!({"as_built": self.rotate().unwrap_or(own), "panel": told.unwrap_or(panel), "names": self.v["mounts"]}))
     }
@@ -362,7 +375,8 @@ impl Board {
     /// has the Wi-Fi network once the settings give it one.
     pub fn network_with(&self, kind: &str, settings: &Value) -> Option<(&str, Option<&str>)> {
         self.network(kind).or_else(|| {
-            let n = self.v["wifi"]["networks"].get(kind).filter(|_| matches!(self.wifi_chip(settings), Some((_, chip)) if chip != "none"))?;
+            let n =
+                self.v["wifi"]["networks"].get(kind).filter(|_| matches!(self.wifi_chip(settings), Some((_, chip)) if chip != "none"))?;
             Some((n["nic"].as_str().unwrap_or("user"), n["option"].as_str()))
         })
     }
@@ -435,8 +449,12 @@ impl Board {
     /// as well ("chips": {"usb_also": {"mcu": {"bus": ..., "port": ...}}}: the U1's main chip, whose
     /// USB port says which firmware it has): (chip, bus, port).
     pub fn usb_also(&self) -> Vec<(&str, &str, &str)> {
-        self.v["chips"]["usb_also"].as_object().into_iter().flatten()
-            .filter_map(|(chip, u)| Some((chip.as_str(), u["bus"].as_str()?, u["port"].as_str()?))).collect()
+        self.v["chips"]["usb_also"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(chip, u)| Some((chip.as_str(), u["bus"].as_str()?, u["port"].as_str()?)))
+            .collect()
     }
 
     /// The bus of the socket a user's USB stick goes into ("usb": {"stick": {"bus": ...}}); the
@@ -572,8 +590,10 @@ mod tests {
     #[test]
     fn k1_chip_supply_and_reset_lines() {
         let k1 = Board::by_id("k1").unwrap();
-        assert_eq!((k1.chip_supply_pin("mcu"), k1.chip_supply_pin("nozzle"), k1.chip_supply_pin("bed"), k1.chip_supply_pin("eddy")),
-                   (Some("PB28"), Some("PB28"), Some("PB28"), None));
+        assert_eq!(
+            (k1.chip_supply_pin("mcu"), k1.chip_supply_pin("nozzle"), k1.chip_supply_pin("bed"), k1.chip_supply_pin("eddy")),
+            (Some("PB28"), Some("PB28"), Some("PB28"), None)
+        );
         assert_eq!((k1.chip_reset_pin("mcu"), k1.chip_reset_pin("nozzle")), (Some("PA07"), None));
         assert_eq!(k1.supply_chips().0, ["mcu", "nozzle", "bed"]);
         assert!(k1.supply_chips().1.is_some_and(|by| by.contains("mcu_reset.sh")));
@@ -588,7 +608,10 @@ mod tests {
         let at = |pad: &str, variant: Option<&str>| Board::of(pad, variant).unwrap().screen_mount();
         // the Nebula Pad: portrait as built (its 480 x 272 panel a quarter turn), a landscape holder known
         let n = at("nebula", None).unwrap();
-        assert_eq!((n["as_built"].as_i64(), n["panel"].clone(), n["names"]["0"].as_str()), (Some(90), serde_json::json!([480, 272]), Some("Landscape holder")));
+        assert_eq!(
+            (n["as_built"].as_i64(), n["panel"].clone(), n["names"]["0"].as_str()),
+            (Some(90), serde_json::json!([480, 272]), Some("Landscape holder"))
+        );
         // a board that leaves it to the machine: the emulator's own default
         assert_eq!(at("k1", None).unwrap()["as_built"], 270);
         assert_eq!(at("t113", Some("hi")).unwrap()["panel"], serde_json::json!([240, 320]));

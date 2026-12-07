@@ -31,7 +31,11 @@ impl Fs {
                 let ino = (g * self.ipg + i as u64 + 1) as u32;
                 // in use: it has names, was not deleted, and is a kind of file
                 let kind = le16(raw, 0) & 0xf000;
-                if (ino < first_ino && ino != 2) || le16(raw, 26) == 0 || le32(raw, 0x14) != 0 || !matches!(kind, 0x1000 | 0x2000 | 0x4000 | 0x6000 | 0x8000 | 0xa000 | 0xc000) {
+                if (ino < first_ino && ino != 2)
+                    || le16(raw, 26) == 0
+                    || le32(raw, 0x14) != 0
+                    || !matches!(kind, 0x1000 | 0x2000 | 0x4000 | 0x6000 | 0x8000 | 0xa000 | 0xc000)
+                {
                     continue;
                 }
                 let inode = Inode { ino, raw: raw.to_vec() };

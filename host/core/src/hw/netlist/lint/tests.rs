@@ -104,7 +104,10 @@ spi_bus: spidev2.0
 const MACROS: &str = "[gcode_macro LOAD]\nvariable_pin: 5\ngcode:\n  SET_PIN PIN=fan0 VALUE=1\n  G1 E10\n";
 
 fn files(printer_cfg: &str) -> IndexMap<String, String> {
-    [("printer.cfg", printer_cfg), ("macros.cfg", MACROS), ("factory_printer.cfg", "[stepper_x]\nstep_pin: PA9\n")].into_iter().map(|(n, t)| (n.to_string(), t.to_string())).collect()
+    [("printer.cfg", printer_cfg), ("macros.cfg", MACROS), ("factory_printer.cfg", "[stepper_x]\nstep_pin: PA9\n")]
+        .into_iter()
+        .map(|(n, t)| (n.to_string(), t.to_string()))
+        .collect()
 }
 
 fn ke() -> String {
@@ -156,22 +159,34 @@ fn the_stock_ke_checks_clean() {
     let j = r.json("ke");
     assert_eq!((j["clean"].as_bool(), j["problems"].as_u64(), j["agree"].as_u64()), (Some(true), Some(0), Some(49)));
     // what Klipper saves and what a macro says changes nothing
-    let saved = PRINTER_CFG.replace("z_offset = 1.696", "z_offset = 2.5").replace("#*# [bed_mesh default]", "#*# [input_shaper]\n#*# shaper_freq_x = 40\n#*# [bed_mesh default]");
+    let saved = PRINTER_CFG
+        .replace("z_offset = 1.696", "z_offset = 2.5")
+        .replace("#*# [bed_mesh default]", "#*# [input_shaper]\n#*# shaper_freq_x = 40\n#*# [bed_mesh default]");
     assert!(keys(&lint(&ke(), &saved)).is_empty());
 }
 
 #[test]
 fn a_part_moved_in_the_hardware_file_is_named_with_its_line_and_its_cure() {
     // the X motor plugged into the Y socket, the Y motor into the X socket
-    let swapped = ke().replace("\"on\": \"main.X_MOTOR\"", "\"on\": \"main.T_MOTOR\"").replace("\"on\": \"main.Y_MOTOR\"", "\"on\": \"main.X_MOTOR\"").replace("\"on\": \"main.T_MOTOR\"", "\"on\": \"main.Y_MOTOR\"");
+    let swapped = ke()
+        .replace("\"on\": \"main.X_MOTOR\"", "\"on\": \"main.T_MOTOR\"")
+        .replace("\"on\": \"main.Y_MOTOR\"", "\"on\": \"main.X_MOTOR\"")
+        .replace("\"on\": \"main.T_MOTOR\"", "\"on\": \"main.Y_MOTOR\"");
     let r = lint(&swapped, PRINTER_CFG);
     let k = keys(&r);
-    assert!(k.contains(&"wrong:stepper_x.step_pin:mcu.PC2".to_string()) && k.contains(&"wrong:tmc2208/stepper_y.uart_pin:mcu.PB13".to_string()), "{k:#?}");
+    assert!(
+        k.contains(&"wrong:stepper_x.step_pin:mcu.PC2".to_string()) && k.contains(&"wrong:tmc2208/stepper_y.uart_pin:mcu.PB13".to_string()),
+        "{k:#?}"
+    );
     let f = r.findings.iter().find(|f| f.key == "wrong:stepper_x.step_pin:mcu.PC2").unwrap();
     assert_eq!(f.says, "[stepper_x] step_pin PC2");
     assert_eq!(f.at, Some(("printer.cfg".to_string(), 16)));
     assert_eq!(f.what, "PC2 is stepper_y's step ([stepper_y]'s part); [stepper_x]'s own is stepper_x, on PB8 (main.Y_MOTOR)");
-    assert!(f.part_form.as_deref().unwrap().starts_with("stepper_x = motor/stepper on main.Y_MOTOR drives=x sense=-1   (hardware.json:"), "{:?}", f.part_form);
+    assert!(
+        f.part_form.as_deref().unwrap().starts_with("stepper_x = motor/stepper on main.Y_MOTOR drives=x sense=-1   (hardware.json:"),
+        "{:?}",
+        f.part_form
+    );
     assert_eq!(r.blocking().len(), k.len());
     // the bed's thermistor moved to a raw pin: the section's pin has nothing, and the cure is to move it back
     let moved = ke().replace("\"on\": \"main.TH_BED\"", "\"on\": \"main.mcu.PC0\"");
@@ -180,10 +195,16 @@ fn a_part_moved_in_the_hardware_file_is_named_with_its_line_and_its_cure() {
     assert_eq!((f.class, f.key.as_str()), (Class::Wrong, "wrong:heater_bed.sensor_pin:mcu.PC4"));
     assert_eq!(f.what, "expects bed_temp's signal line on PC4; the hardware file has it on PC0 (main.mcu.PC0), and nothing on PC4");
     let fix = f.fix.as_ref().unwrap();
-    assert_eq!((fix.say.as_str(), &fix.edits), ("moves bed_temp to main.TH_BED", &vec![("parts.bed_temp.on".to_string(), json!("main.TH_BED"))]));
+    assert_eq!(
+        (fix.say.as_str(), &fix.edits),
+        ("moves bed_temp to main.TH_BED", &vec![("parts.bed_temp.on".to_string(), json!("main.TH_BED"))])
+    );
     assert_eq!(r.line("ke"), "config check: 1 problem: `scribbler hw ke lint`");
     // the two thermistors swapped: each section's pin has the other's
-    let crossed = ke().replace("\"on\": \"main.TH_BED\"", "\"on\": \"main.TH9\"").replace("\"on\": \"main.TH0\"", "\"on\": \"main.TH_BED\"").replace("\"on\": \"main.TH9\"", "\"on\": \"main.TH0\"");
+    let crossed = ke()
+        .replace("\"on\": \"main.TH_BED\"", "\"on\": \"main.TH9\"")
+        .replace("\"on\": \"main.TH0\"", "\"on\": \"main.TH_BED\"")
+        .replace("\"on\": \"main.TH9\"", "\"on\": \"main.TH0\"");
     let r = lint(&crossed, PRINTER_CFG);
     assert_eq!(keys(&r), ["wrong:extruder.sensor_pin:mcu.PC5", "wrong:heater_bed.sensor_pin:mcu.PC4"]);
     assert_eq!(r.findings[0].what, "PC5 is bed_temp's signal ([heater_bed]'s part); [extruder]'s own is hotend_temp, on PC4 (main.TH_BED)");
@@ -215,7 +236,13 @@ fn what_the_configuration_changed_is_named() {
     let r = lint(&ke(), &PRINTER_CFG.replace("dir_pin: !PB9", "dir_pin: PB9"));
     let f = one(&r);
     assert_eq!(f.key, "wrong:stepper_x.dir_pin:mcu.PB9:polarity");
-    assert!(f.what.contains("does not invert (no \"!\")") && f.what.contains("stepper_x has sense -1") && f.what.ends_with("the motor would turn the other way than the firmware thinks"), "{}", f.what);
+    assert!(
+        f.what.contains("does not invert (no \"!\")")
+            && f.what.contains("stepper_x has sense -1")
+            && f.what.ends_with("the motor would turn the other way than the firmware thinks"),
+        "{}",
+        f.what
+    );
     assert_eq!(f.fix.as_ref().unwrap().edits, [("parts.stepper_x.set.sense".to_string(), json!(1))]);
     let r = lint(&ke(), &PRINTER_CFG.replace("endstop_pin: !PA6", "endstop_pin: ^PA6"));
     assert_eq!(one(&r).key, "wrong:stepper_y.endstop_pin:mcu.PA6:polarity");
@@ -225,21 +252,45 @@ fn what_the_configuration_changed_is_named() {
     let r = lint(&ke(), &PRINTER_CFG.replace("rotation_distance: 60", "rotation_distance: 40"));
     let f = one(&r);
     assert_eq!(f.key, "wrong:stepper_y.rotation_distance=40");
-    assert!(f.what.starts_with("gives 80.00 steps/mm (at 16 microsteps); the hardware file's y joint moves 60 mm a turn of stepper_y (53.33 steps/mm)"), "{}", f.what);
+    assert!(
+        f.what.starts_with(
+            "gives 80.00 steps/mm (at 16 microsteps); the hardware file's y joint moves 60 mm a turn of stepper_y (53.33 steps/mm)"
+        ),
+        "{}",
+        f.what
+    );
     assert_eq!(f.fix.as_ref().unwrap().edits, [("mechanics.joints.y.mm_per_rev".to_string(), json!(40.0))]);
-    assert!(keys(&lint(&ke(), &PRINTER_CFG.replace("rotation_distance: 60", "rotation_distance: 120\ngear_ratio: 2:1"))).is_empty(), "a gear that gives the same steps");
-    assert_eq!(one(&lint(&ke(), &PRINTER_CFG.replace("position_endstop: -12", "position_endstop: -10"))).key, "wrong:stepper_x.position_endstop=-10");
+    assert!(
+        keys(&lint(&ke(), &PRINTER_CFG.replace("rotation_distance: 60", "rotation_distance: 120\ngear_ratio: 2:1"))).is_empty(),
+        "a gear that gives the same steps"
+    );
+    assert_eq!(
+        one(&lint(&ke(), &PRINTER_CFG.replace("position_endstop: -12", "position_endstop: -10"))).key,
+        "wrong:stepper_x.position_endstop=-10"
+    );
     assert_eq!(one(&lint(&ke(), &PRINTER_CFG.replace("position_max: 246", "position_max: 260"))).key, "wrong:stepper_z.position_max=260");
-    assert!(keys(&lint(&ke(), &PRINTER_CFG.replace("position_max: 246", "position_max: 200"))).is_empty(), "less travel than the machine has harms nothing");
-    let r = lint(&ke(), &PRINTER_CFG.replace("sensor_pin: PC4", "sensor_pin: PC4\nsensor_type: Generic 3950").replace("sensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC4", "sensor_pin: PC4"));
+    assert!(
+        keys(&lint(&ke(), &PRINTER_CFG.replace("position_max: 246", "position_max: 200"))).is_empty(),
+        "less travel than the machine has harms nothing"
+    );
+    let r = lint(
+        &ke(),
+        &PRINTER_CFG
+            .replace("sensor_pin: PC4", "sensor_pin: PC4\nsensor_type: Generic 3950")
+            .replace("sensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC4", "sensor_pin: PC4"),
+    );
     assert_eq!(one(&r).key, "wrong:heater_bed.sensor_type=Generic/3950");
     let r = lint(&ke(), &format!("{PRINTER_CFG}\n[tmc2209 extruder]\nuart_pin: PB15\n"));
     assert_eq!(keys(&r), ["nostart:tmc2209/extruder:driver", "nothing:tmc2209/extruder.uart_pin:mcu.PB15"]);
     // microsteps are the firmware's to say (the declared exception): not a finding
-    assert!(keys(&lint(&ke(), &PRINTER_CFG.replace("microsteps: 16\nrotation_distance: 40", "microsteps: 32\nrotation_distance: 40"))).is_empty());
+    assert!(keys(&lint(&ke(), &PRINTER_CFG.replace("microsteps: 16\nrotation_distance: 40", "microsteps: 32\nrotation_distance: 40")))
+        .is_empty());
     // a section the check has no table for: its pins are looked at all the same, and it is a note
     let r = lint(&ke(), &format!("{PRINTER_CFG}\n[neopixel light]\npin: PA0\n[static_digital_output x]\npins: PA10, !PA11\n"));
-    assert_eq!(keys(&r), ["nothing:static_digital_output/x.pins:mcu.PA10", "nothing:static_digital_output/x.pins:mcu.PA11", "note:neopixel/light"]);
+    assert_eq!(
+        keys(&r),
+        ["nothing:static_digital_output/x.pins:mcu.PA10", "nothing:static_digital_output/x.pins:mcu.PA11", "note:neopixel/light"]
+    );
     assert_eq!(r.summary(), "2 with nothing there");
     // a section removed: its part is fitted and nothing mentions it
     let r = lint(&ke(), &PRINTER_CFG.replace("[heater_fan nozzle_fan]\npin: PC1\n", "[heater_fan nozzle_fan]\n"));
@@ -264,7 +315,10 @@ fn a_disabled_part_is_absent_and_the_sections_that_need_it_are_reported() {
     // a motor disabled: each of its lines that a section uses
     let off = ke().replace("\"on\": \"main.Y_MOTOR\",", "\"on\": \"main.Y_MOTOR\", \"enabled\": false,");
     let r = lint(&off, PRINTER_CFG);
-    assert_eq!(keys(&r), ["disabled:stepper_y.step_pin:mcu.PB8", "disabled:stepper_y.dir_pin:mcu.PB7", "disabled:tmc2208/stepper_y.uart_pin:mcu.PB13"]);
+    assert_eq!(
+        keys(&r),
+        ["disabled:stepper_y.step_pin:mcu.PB8", "disabled:stepper_y.dir_pin:mcu.PB7", "disabled:tmc2208/stepper_y.uart_pin:mcu.PB13"]
+    );
 }
 
 #[test]
@@ -273,7 +327,10 @@ fn an_acknowledged_finding_is_counted_and_not_reported() {
     let acked = jsonc::append(&moved, "ack", &json!("wrong:heater_bed.sensor_pin:mcu.PC4")).unwrap();
     let r = lint(&acked, PRINTER_CFG);
     assert!(keys(&r).is_empty() && r.blocking().is_empty());
-    assert_eq!((r.acknowledged(), r.line("ke")), (1, "config check: clean (1 acknowledged) - printer.cfg and the hardware file agree".to_string()));
+    assert_eq!(
+        (r.acknowledged(), r.line("ke")),
+        (1, "config check: clean (1 acknowledged) - printer.cfg and the hardware file agree".to_string())
+    );
     let shown = r.lines("KE", "ke", false).join("\n");
     assert!(!shown.contains("WRONG") && shown.contains("1 acknowledged and not shown"), "{shown}");
     assert!(r.lines("KE", "ke", true).join("\n").contains("[acknowledged]"));
@@ -321,7 +378,11 @@ fn printer(name: &str, settings: Value) -> crate::machine::Machine {
         std::fs::write(dir.join("cfg-now").join(n), t).unwrap();
     }
     std::fs::write(dir.join(crate::hw::FILE), ke().replace("{\n", "// my KE\n{\n")).unwrap();
-    let m = crate::machine::Machine { id: format!("lint-test-{name}"), dir, meta: json!({"name": name, "model": "ender3-v3-ke", "settings": settings}) };
+    let m = crate::machine::Machine {
+        id: format!("lint-test-{name}"),
+        dir,
+        meta: json!({"name": name, "model": "ender3-v3-ke", "settings": settings}),
+    };
     m.save().unwrap();
     m
 }
@@ -342,15 +403,26 @@ fn a_start_reports_and_only_a_strict_one_refuses() {
     let mut strict_m = crate::machine::Machine { id: m.id.clone(), dir: m.dir.clone(), meta: m.meta.clone() };
     strict_m.meta["settings"]["lint"] = json!("strict");
     let e = at_start(&strict_m).unwrap_err().to_string();
-    assert!(e.starts_with("not started (strict config check)") && e.contains("WRONG [heater_bed] sensor_pin PC4: expects bed_temp's signal line on PC4"), "{e}");
+    assert!(
+        e.starts_with("not started (strict config check)")
+            && e.contains("WRONG [heater_bed] sensor_pin PC4: expects bed_temp's signal line on PC4"),
+        "{e}"
+    );
     // acknowledged: a strict start goes on
     let text = jsonc::append(&hardware(&m), "ack", &json!("wrong:heater_bed.sensor_pin:mcu.PC4")).unwrap();
     std::fs::write(m.dir.join(crate::hw::FILE), text).unwrap();
     assert!(at_start(&strict_m).is_ok());
     // a disabled part does not stop a strict start either
-    std::fs::write(m.dir.join(crate::hw::FILE), hardware(&m).replace("\"is\": \"filament/switch\",", "\"is\": \"filament/switch\", \"enabled\": false,")).unwrap();
+    std::fs::write(
+        m.dir.join(crate::hw::FILE),
+        hardware(&m).replace("\"is\": \"filament/switch\",", "\"is\": \"filament/switch\", \"enabled\": false,"),
+    )
+    .unwrap();
     assert!(at_start(&strict_m).is_ok());
-    assert_eq!(of_printer(&m, false).unwrap().line(&m.id), "config check: 1 disabled (1 acknowledged): `scribbler hw lint-test-start lint`");
+    assert_eq!(
+        of_printer(&m, false).unwrap().line(&m.id),
+        "config check: 1 disabled (1 acknowledged): `scribbler hw lint-test-start lint`"
+    );
     // no printer.cfg: nothing to check, and no error
     std::fs::remove_file(m.dir.join("cfg-now/printer.cfg")).unwrap();
     assert!(at_start(&strict_m).is_ok());
@@ -366,13 +438,19 @@ fn status_and_hw_id_carry_the_count() {
     std::fs::write(m.dir.join(crate::hw::FILE), hardware(&m).replace("\"on\": \"main.TH_BED\"", "\"on\": \"main.mcu.PC0\"")).unwrap();
     let s = crate::hw::netlist::status(&m).unwrap();
     let c = &s["config_check"];
-    assert_eq!((c["problems"].as_u64(), c["will_misbehave"].as_u64(), c["clean"].as_bool(), c["strict"].as_bool()), (Some(1), Some(1), Some(false), Some(false)));
+    assert_eq!(
+        (c["problems"].as_u64(), c["will_misbehave"].as_u64(), c["clean"].as_bool(), c["strict"].as_bool()),
+        (Some(1), Some(1), Some(false), Some(false))
+    );
     assert_eq!(c["findings"][0]["key"], "wrong:heater_bed.sensor_pin:mcu.PC4");
     assert_eq!((c["findings"][0]["file"].as_str(), c["findings"][0]["part"].as_str()), (Some("printer.cfg"), Some("bed_temp")));
     assert_eq!(crate::hw::netlist::show(&m).unwrap()[1], "config check: 1 problem: `scribbler hw lint-test-status lint`");
     // what the window's Hardware page needs of a part
     let p = s["parts"].as_array().unwrap().iter().find(|p| p["id"] == "hotend").unwrap();
-    assert_eq!((p["name"].as_str().is_some(), p["kind"].as_str(), p["cfg"].as_str(), p["enabled"].as_bool()), (true, Some("heater"), Some("extruder"), Some(true)));
+    assert_eq!(
+        (p["name"].as_str().is_some(), p["kind"].as_str(), p["cfg"].as_str(), p["enabled"].as_bool()),
+        (true, Some("heater"), Some("extruder"), Some(true))
+    );
     assert_eq!(p["params"]["watts"]["unit"], "W");
     let _ = run::enable(&m, "filament_sensor", false).unwrap();
     let s = crate::hw::netlist::status(&m).unwrap();
@@ -391,7 +469,10 @@ fn the_ke_template_against_a_real_configuration() {
         eprintln!("SCRIBBLER_LINT_CFG is not set: nothing to check");
         return;
     };
-    let files: IndexMap<String, String> = crate::cfg::matching(&dir, "*.cfg").into_iter().map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read_to_string(&p).unwrap_or_default())).collect();
+    let files: IndexMap<String, String> = crate::cfg::matching(&dir, "*.cfg")
+        .into_iter()
+        .map(|p| (p.file_name().unwrap().to_string_lossy().to_string(), std::fs::read_to_string(&p).unwrap_or_default()))
+        .collect();
     // (SCRIBBLER_LINT_TEMPLATE: another template than the KE's, such as creality/k1c)
     let id = std::env::var("SCRIBBLER_LINT_TEMPLATE").unwrap_or_else(|_| KE.to_string());
     let t = crate::hw::library::get("printers", &id).expect("the template");
@@ -559,7 +640,10 @@ fn what_differs_on_a_k1c_is_named() {
     // the accelerometer turned in the configuration: one step takes it
     let r = lint(&hw, &K1C_CFG.replace("axes_map: x,-z,y", "axes_map: x, y, z"));
     let f = one(&r);
-    assert_eq!((f.class, f.key.as_str(), f.fix.as_ref().map(|x| x.edits.clone())), (Class::Wrong, "wrong:adxl345.axes_map=x,y,z", Some(vec![("parts.accel.set.axes_map".to_string(), json!("x,y,z"))])));
+    assert_eq!(
+        (f.class, f.key.as_str(), f.fix.as_ref().map(|x| x.edits.clone())),
+        (Class::Wrong, "wrong:adxl345.axes_map=x,y,z", Some(vec![("parts.accel.set.axes_map".to_string(), json!("x,y,z"))]))
+    );
     // a joint without a frame to meet, under a firmware that homes against it
     let r = lint(&hw.replace("\"range\": [-5.5, 229.2], \"hard_stops\": true", "\"range\": [-5.5, 229.2]"), K1C_CFG);
     let f = one(&r);
@@ -577,11 +661,17 @@ fn what_differs_on_a_k1c_is_named() {
     let line = |id: &str| hw.lines().find(|l| l.trim_start().starts_with(&format!("\"{id}\":"))).unwrap().to_string();
     let off = |id: &str| hw.replace(&line(id), &line(id).replacen('{', "{\"enabled\": false, ", 1));
     let r = lint(&off("chamber_temp"), K1C_CFG);
-    assert_eq!(keys(&r), ["disabled:temperature_sensor/chamber_temp.sensor_pin:mcu.PC5", "disabled:temperature_fan/chamber_fan.sensor_pin:mcu.PC5"]);
+    assert_eq!(
+        keys(&r),
+        ["disabled:temperature_sensor/chamber_temp.sensor_pin:mcu.PC5", "disabled:temperature_fan/chamber_fan.sensor_pin:mcu.PC5"]
+    );
     let r = lint(&off("board_fan"), K1C_CFG);
     assert_eq!(keys(&r), ["disabled:multi_pin/heater_fans.pins:mcu.PB2", "disabled:fan_feedback.fan1_pin:mcu.PC6"]);
     // the bed board disabled: its chip is what the configuration misses (the pins on it are not gone over one by one)
-    let r = lint(&hw.replace("\"bed\": {\"is\": \"creality/k1-bed-board\"", "\"bed\": {\"enabled\": false, \"is\": \"creality/k1-bed-board\""), K1C_CFG);
+    let r = lint(
+        &hw.replace("\"bed\": {\"is\": \"creality/k1-bed-board\"", "\"bed\": {\"enabled\": false, \"is\": \"creality/k1-bed-board\""),
+        K1C_CFG,
+    );
     assert_eq!(keys(&r), ["disabled:mcu/leveling_mcu.serial=/dev/ttyS9", "nothing:prtouch_v2.step_swap_pin:mcu.PC10"]);
 }
 
@@ -609,13 +699,22 @@ fn a_figure_read_from_the_configuration_at_each_start_is_not_compared() {
 fn a_shared_pin_is_read_as_its_first_user_reads_it_and_an_alias_is_its_pin() {
     let id = "flashforge/creator5-pro";
     let hardware = adopt::text_of(&adopt::machine_from(id, library::get("printers", id).expect("the template"), Some("C5")), &[]);
-    let cfg = "[mcu]\nserial: /dev/ttyS2\n[mcu eboard]\nserial: /dev/ttyS5\n[board_pins main]\naliases: X_STEP=PJ4, X_DIR=PJ5,\n  X_EN=PJ6\n\
+    let cfg =
+        "[mcu]\nserial: /dev/ttyS2\n[mcu eboard]\nserial: /dev/ttyS5\n[board_pins main]\naliases: X_STEP=PJ4, X_DIR=PJ5,\n  X_EN=PJ6\n\
                [stepper_x]\nstep_pin: X_STEP\ndir_pin: X_DIR\nenable_pin: !X_EN\nendstop_pin: PA15\n[hd_home X]\npin: !PA15\n";
-    let wrong = |r: &Report| keys(r).into_iter().filter(|k| k.starts_with("wrong:") || k.starts_with("nothing:") || k.starts_with("nostart:")).collect::<Vec<_>>();
+    let wrong = |r: &Report| {
+        keys(r)
+            .into_iter()
+            .filter(|k| k.starts_with("wrong:") || k.starts_with("nothing:") || k.starts_with("nostart:"))
+            .collect::<Vec<_>>()
+    };
     assert_eq!(wrong(&lint(&hardware, &format!("{cfg}[duplicate_pin_override]\npins: PA15\n"))), Vec::<String>::new());
     // without the override the axis's own key is the firmware's
     assert_eq!(wrong(&lint(&hardware, cfg)), ["wrong:stepper_x.endstop_pin:mcu.PA15:polarity"]);
     // the switch the other way round in the file: hd_home's key says so
-    let r = lint(&hardware.replace("\"x_stop\": {", "\"x_stop\": {\"set\": {\"pressed\": \"high\"}, "), &format!("{cfg}[duplicate_pin_override]\npins: PA15\n"));
+    let r = lint(
+        &hardware.replace("\"x_stop\": {", "\"x_stop\": {\"set\": {\"pressed\": \"high\"}, "),
+        &format!("{cfg}[duplicate_pin_override]\npins: PA15\n"),
+    );
     assert_eq!(wrong(&r), ["wrong:hd_home/X.pin:mcu.PA15:polarity"]);
 }

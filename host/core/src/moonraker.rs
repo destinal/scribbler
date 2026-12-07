@@ -21,7 +21,10 @@ fn refusal(e: ureq::Error) -> anyhow::Error {
         ureq::Error::Status(code, r) => {
             let v: Value = r.into_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
             let m = v["error"]["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("Moonraker refused it ({code})"));
-            let m = serde_json::from_str::<Value>(&m.replace('\'', "\"")).ok().and_then(|e| e["message"].as_str().map(str::to_string)).unwrap_or(m);
+            let m = serde_json::from_str::<Value>(&m.replace('\'', "\""))
+                .ok()
+                .and_then(|e| e["message"].as_str().map(str::to_string))
+                .unwrap_or(m);
             anyhow!("{m}")
         }
         e => anyhow!("Moonraker does not answer: {e}"),
@@ -50,12 +53,15 @@ impl Moonraker {
 
     fn post(&self, path: &str, body: Option<Value>, wait: Duration) -> Result<Value> {
         let r = client(Duration::from_secs(3), wait).post(&format!("{}{path}", self.base));
-        read(match body {
-            Some(b) => r.set("Content-Type", "application/json").send_string(&b.to_string()),
-            // an empty body, with its "Content-Length: 0": Creality's Moonraker (the K1 Max on the
-            // CFS-C firmware) answers a POST without a length with 411
-            None => r.send_bytes(&[]),
-        }.map_err(refusal)?)
+        read(
+            match body {
+                Some(b) => r.set("Content-Type", "application/json").send_string(&b.to_string()),
+                // an empty body, with its "Content-Length: 0": Creality's Moonraker (the K1 Max on the
+                // CFS-C firmware) answers a POST without a length with 411
+                None => r.send_bytes(&[]),
+            }
+            .map_err(refusal)?,
+        )
     }
 
     /// Moonraker's /server/info (klippy_state, components, ...): that it answers at all is
@@ -114,13 +120,15 @@ impl Moonraker {
         let mut left = 0.0;
         if !file.is_empty() && state != "idle" {
             // the slicer's word on the file: its layers and how long it takes
-            let meta = self.get(&format!("/server/files/metadata?filename={}", query(&file)), Duration::from_secs(3)).unwrap_or(Value::Null);
+            let meta =
+                self.get(&format!("/server/files/metadata?filename={}", query(&file)), Duration::from_secs(3)).unwrap_or(Value::Null);
             if layers <= 0.0 {
                 layers = meta["layer_count"].as_f64().unwrap_or(0.0);
             }
             if layer <= 0.0 && layers > 0.0 {
                 // where the head is, against the file's layer height
-                let (z, first, h) = (o["gcode_move"]["gcode_position"][2].as_f64(), meta["first_layer_height"].as_f64(), meta["layer_height"].as_f64());
+                let (z, first, h) =
+                    (o["gcode_move"]["gcode_position"][2].as_f64(), meta["first_layer_height"].as_f64(), meta["layer_height"].as_f64());
                 if let (Some(z), Some(f), Some(h)) = (z, first, h) {
                     layer = (((z - f) / h).floor() + 1.0).clamp(0.0, layers);
                 }
@@ -137,11 +145,22 @@ impl Moonraker {
     /// Puts a G-code file on the printer (its gcodes folder) and, with `print`, starts it; the
     /// name it has there.
     pub fn upload(&self, path: &Path, print: bool) -> Result<String> {
-        let name: String = path.file_name().unwrap_or_default().to_string_lossy().chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+        let name: String = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' })
+            .collect();
         let data = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let bound = format!("scribbler{:016x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1));
+        let bound = format!(
+            "scribbler{:016x}",
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
+        );
         let mut body = Vec::with_capacity(data.len() + 512);
-        let mut field = |name: &str, value: &str| body.extend(format!("--{bound}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").bytes());
+        let mut field = |name: &str, value: &str| {
+            body.extend(format!("--{bound}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").bytes())
+        };
         field("root", "gcodes");
         if print {
             field("print", "true");
@@ -170,7 +189,10 @@ impl Moonraker {
 
     /// Starts printing a file that is in the printer's gcodes folder.
     pub fn start(&self, name: &str) -> Result<()> {
-        let name = name.trim_start_matches("/usr/data/printer_data/gcodes/").trim_start_matches("/mnt/UDISK/printer_data/gcodes/").trim_start_matches('/');
+        let name = name
+            .trim_start_matches("/usr/data/printer_data/gcodes/")
+            .trim_start_matches("/mnt/UDISK/printer_data/gcodes/")
+            .trim_start_matches('/');
         self.post(&format!("/printer/print/start?filename={}", query(name)), None, Duration::from_secs(30)).map(drop)
     }
 
@@ -214,7 +236,9 @@ impl Moonraker {
 
 /// A file name as a URL's query value.
 fn query(s: &str) -> String {
-    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+    s.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~/".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
 }
 
 /// What the Snapmaker U1's firmware waits for a hand to do: {"step", "plate": "off" | "on",
@@ -240,8 +264,13 @@ pub fn asks_of(step: &str, exceptions: &Value) -> Option<Value> {
         s if s.ends_with("_wait_cooled") => Some(("off", true)),
         _ => None,
     };
-    let mut heads: Vec<u64> = exceptions.as_array().into_iter().flatten()
-        .filter(|e| e["id"] == 523 && e["code"] == 40).filter_map(|e| e["index"].as_u64()).collect();
+    let mut heads: Vec<u64> = exceptions
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|e| e["id"] == 523 && e["code"] == 40)
+        .filter_map(|e| e["index"].as_u64())
+        .collect();
     heads.sort();
     heads.dedup();
     if plate.is_none() && heads.is_empty() {
@@ -262,10 +291,18 @@ mod tests {
         use super::asks_of;
         use serde_json::json;
         let none = json!([]);
-        assert_eq!(asks_of("extruder3_wait_cooled", &none).unwrap(), json!({"step": "extruder3_wait_cooled", "plate": "off", "soon": true, "heads": []}));
+        assert_eq!(
+            asks_of("extruder3_wait_cooled", &none).unwrap(),
+            json!({"step": "extruder3_wait_cooled", "plate": "off", "soon": true, "heads": []})
+        );
         assert_eq!(asks_of("plate_detection_error", &none).unwrap()["plate"], "off");
-        assert_eq!(asks_of("save_result_completed", &none).unwrap(), json!({"step": "save_result_completed", "plate": "on", "soon": false, "heads": []}));
-        for step in ["", "idle", "plate_detecting", "plate_detected", "extruder_wait_cooling", "extruder1_nozzle_clean", "extruder_calibrating"] {
+        assert_eq!(
+            asks_of("save_result_completed", &none).unwrap(),
+            json!({"step": "save_result_completed", "plate": "on", "soon": false, "heads": []})
+        );
+        for step in
+            ["", "idle", "plate_detecting", "plate_detected", "extruder_wait_cooling", "extruder1_nozzle_clean", "extruder_calibrating"]
+        {
             assert!(asks_of(step, &none).is_none(), "{step}");
         }
         // the firmware's list as seen: a head taken away, then a pickup from a jammed dock

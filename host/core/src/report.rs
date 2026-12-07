@@ -45,7 +45,10 @@ pub enum Kind {
     Text,
     Json,
     /// a log: its first `head` and last `tail` bytes
-    Log { head: usize, tail: usize },
+    Log {
+        head: usize,
+        tail: usize,
+    },
 }
 
 /// A file of the bundle as it is saved.
@@ -89,7 +92,13 @@ pub fn groups_of(v: &Value) -> Value {
 
 /// Bytes in words: "5.8 MB", "256 KB", "2 MB".
 pub fn size_words(n: usize) -> String {
-    let (v, unit) = if n >= MB { (n as f64 / MB as f64, "MB") } else if n >= KB { (n as f64 / KB as f64, "KB") } else { return format!("{n} bytes") };
+    let (v, unit) = if n >= MB {
+        (n as f64 / MB as f64, "MB")
+    } else if n >= KB {
+        (n as f64 / KB as f64, "KB")
+    } else {
+        return format!("{n} bytes");
+    };
     let s = format!("{v:.1}");
     format!("{} {unit}", s.strip_suffix(".0").unwrap_or(&s))
 }
@@ -117,7 +126,15 @@ pub fn cut(data: &[u8], head: usize, tail: usize) -> (Vec<u8>, Option<String>) {
 /// The bundle from its sources: cut, redacted with one redactor (the same stand-in for the same
 /// value in every file), README.txt first, zipped. Over MAX_ZIP: the logs cut further, by half
 /// each time, and README says so.
-pub fn assemble(printer: &str, running: bool, made: f64, groups: &Value, sources: &[Source], missing: &[(String, String)], env: &Env) -> Result<Bundle> {
+pub fn assemble(
+    printer: &str,
+    running: bool,
+    made: f64,
+    groups: &Value,
+    sources: &[Source],
+    missing: &[(String, String)],
+    env: &Env,
+) -> Result<Bundle> {
     let mut scale = 1usize;
     loop {
         let b = assemble_at(printer, running, made, groups, sources, missing, env, scale)?;
@@ -129,7 +146,16 @@ pub fn assemble(printer: &str, running: bool, made: f64, groups: &Value, sources
 }
 
 #[allow(clippy::too_many_arguments)]
-fn assemble_at(printer: &str, running: bool, made: f64, groups: &Value, sources: &[Source], missing: &[(String, String)], env: &Env, scale: usize) -> Result<Bundle> {
+fn assemble_at(
+    printer: &str,
+    running: bool,
+    made: f64,
+    groups: &Value,
+    sources: &[Source],
+    missing: &[(String, String)],
+    env: &Env,
+    scale: usize,
+) -> Result<Bundle> {
     let mut r = Redactor::new(env.clone());
     let mut files = Vec::new();
     let mut notes = Vec::new();
@@ -160,14 +186,36 @@ fn assemble_at(printer: &str, running: bool, made: f64, groups: &Value, sources:
         files.push(Entry { name: s.name.clone(), group: s.group.to_string(), what: s.what.clone(), text, kinds, cut: what_cut });
     }
     if scale > 1 {
-        notes.push(format!("the zip would have been over {}: the logs were cut to a {} of their usual share", size_words(MAX_ZIP),
-                           if scale == 2 { "half".to_string() } else { format!("1/{scale}") }));
+        notes.push(format!(
+            "the zip would have been over {}: the logs were cut to a {} of their usual share",
+            size_words(MAX_ZIP),
+            if scale == 2 { "half".to_string() } else { format!("1/{scale}") }
+        ));
     }
     let totals = r.totals.clone();
-    let mut b = Bundle { printer: printer.to_string(), running, made, groups: groups.clone(), files, notes, totals, missing: missing.to_vec(), zip: Vec::new() };
+    let mut b = Bundle {
+        printer: printer.to_string(),
+        running,
+        made,
+        groups: groups.clone(),
+        files,
+        notes,
+        totals,
+        missing: missing.to_vec(),
+        zip: Vec::new(),
+    };
     let readme = readme(&b);
-    b.files.insert(0, Entry { name: "README.txt".into(), group: "always".into(), what: "what this is, what was taken out".into(), text: readme,
-                              kinds: BTreeMap::new(), cut: None });
+    b.files.insert(
+        0,
+        Entry {
+            name: "README.txt".into(),
+            group: "always".into(),
+            what: "what this is, what was taken out".into(),
+            text: readme,
+            kinds: BTreeMap::new(),
+            cut: None,
+        },
+    );
     b.zip = zip_of(&b)?;
     Ok(b)
 }
@@ -176,8 +224,14 @@ fn readme(b: &Bundle) -> String {
     let (when, _) = crate::flashhist::date(b.made);
     let mut t = String::new();
     t += "scribbler printer report\n========================\n\n";
-    t += &format!("Printer {} ({} when this was made), {when}, by scribbler {} ({} {}).\n\n", b.printer, if b.running { "running" } else { "switched off" },
-                  env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH);
+    t += &format!(
+        "Printer {} ({} when this was made), {when}, by scribbler {} ({} {}).\n\n",
+        b.printer,
+        if b.running { "running" } else { "switched off" },
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    );
     t += "This is what scribbler knows about the printer, to attach to a bug report: versions, its settings and hardware\n\
           file, its chips' states and crash reports, the logs, Klipper's messages. It holds none of the chips' programs,\n\
           no disk image, no screenshots and no G-code files.\n\n";
@@ -225,7 +279,19 @@ fn zip_of(b: &Bundle) -> Result<Vec<u8>> {
         let num = |s: &str| s.parse::<u16>().unwrap_or(0);
         // "2026-12-07T14-02-31"
         let p: Vec<&str> = n.split(['-', 'T']).collect();
-        let time = (p.len() == 6).then(|| zip::DateTime::from_date_and_time(num(p[0]), num(p[1]) as u8, num(p[2]) as u8, num(p[3]) as u8, num(p[4]) as u8, num(p[5]) as u8).ok()).flatten();
+        let time = (p.len() == 6)
+            .then(|| {
+                zip::DateTime::from_date_and_time(
+                    num(p[0]),
+                    num(p[1]) as u8,
+                    num(p[2]) as u8,
+                    num(p[3]) as u8,
+                    num(p[4]) as u8,
+                    num(p[5]) as u8,
+                )
+                .ok()
+            })
+            .flatten();
         let mut o = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).unix_permissions(0o644);
         if let Some(t) = time {
             o = o.last_modified_time(t);
@@ -241,7 +307,15 @@ fn zip_of(b: &Bundle) -> Result<Vec<u8>> {
 
 // ---- what goes in
 
-fn read_source(name: &str, group: &'static str, what: &str, path: &Path, kind: Kind, sources: &mut Vec<Source>, missing: &mut Vec<(String, String)>) {
+fn read_source(
+    name: &str,
+    group: &'static str,
+    what: &str,
+    path: &Path,
+    kind: Kind,
+    sources: &mut Vec<Source>,
+    missing: &mut Vec<(String, String)>,
+) {
     match std::fs::read(path) {
         Ok(data) => sources.push(Source { name: name.into(), group, what: what.into(), data, kind }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -261,18 +335,56 @@ pub fn gather(m: &Machine, groups: &Value, client: &Value) -> (bool, Vec<Source>
     let mut s = Vec::new();
     let mut missing = Vec::new();
     // the running emulators' own word (QEMU's version and package)
-    let mut answers: Vec<String> = if running { m.endpoints().all_qmp().iter().filter_map(|e| crate::crash::emulator_version(e).ok()).collect() } else { Vec::new() };
+    let mut answers: Vec<String> =
+        if running { m.endpoints().all_qmp().iter().filter_map(|e| crate::crash::emulator_version(e).ok()).collect() } else { Vec::new() };
     answers.sort();
     answers.dedup();
-    s.push(Source { name: "versions.txt".into(), group: "always", what: "scribbler, the emulators, Qt, the operating system".into(),
-                    data: versions(client, &answers).into_bytes(), kind: Kind::Text });
+    s.push(Source {
+        name: "versions.txt".into(),
+        group: "always",
+        what: "scribbler, the emulators, Qt, the operating system".into(),
+        data: versions(client, &answers).into_bytes(),
+        kind: Kind::Text,
+    });
     if on("hardware") {
-        read_source("printer/machine.json", "hardware", "the printer's settings", &m.dir.join("machine.json"), Kind::Json, &mut s, &mut missing);
-        read_source("printer/hardware.json", "hardware", "the hardware file", &m.dir.join(crate::hw::FILE), Kind::Json, &mut s, &mut missing);
-        read_source("printer/printer.json", "hardware", "the printer's description", &m.dir.join("printer.json"), Kind::Json, &mut s, &mut missing);
+        read_source(
+            "printer/machine.json",
+            "hardware",
+            "the printer's settings",
+            &m.dir.join("machine.json"),
+            Kind::Json,
+            &mut s,
+            &mut missing,
+        );
+        read_source(
+            "printer/hardware.json",
+            "hardware",
+            "the hardware file",
+            &m.dir.join(crate::hw::FILE),
+            Kind::Json,
+            &mut s,
+            &mut missing,
+        );
+        read_source(
+            "printer/printer.json",
+            "hardware",
+            "the printer's description",
+            &m.dir.join("printer.json"),
+            Kind::Json,
+            &mut s,
+            &mut missing,
+        );
         let now = m.dir.join("cfg-now");
         if let Some(p) = [now.join(crate::machine::AS_ON_PRINTER), now.join("printer.cfg")].into_iter().find(|p| p.is_file()) {
-            read_source("printer/printer.cfg", "hardware", "Klipper's configuration as the last start read it", &p, Kind::Text, &mut s, &mut missing);
+            read_source(
+                "printer/printer.cfg",
+                "hardware",
+                "Klipper's configuration as the last start read it",
+                &p,
+                Kind::Text,
+                &mut s,
+                &mut missing,
+            );
         }
     }
     let run = m.run_dir();
@@ -280,36 +392,81 @@ pub fn gather(m: &Machine, groups: &Value, client: &Value) -> (bool, Vec<Source>
         let mut chips = crate::chipsview::status(m);
         strip_can(&mut chips);
         s.push(json_source("chips/chips.json", "chips", "chip states, programs' sizes and SHA-256 (no programs)", &chips));
-        s.push(json_source("chips/flash-history.json", "chips", "every chip's flash history, without the programs", &crate::flashhist::summary(&m.dir)));
+        s.push(json_source(
+            "chips/flash-history.json",
+            "chips",
+            "every chip's flash history, without the programs",
+            &crate::flashhist::summary(&m.dir),
+        ));
         let crashes = crate::crash::read(&run);
         if crashes["chips"].as_object().is_some_and(|c| !c.is_empty()) {
             s.push(json_source("chips/chip-crash.json", "chips", "the last run's crashed chips", &crashes));
         }
-        let mut reports: Vec<PathBuf> = std::fs::read_dir(m.dir.join(crate::crash::REPORTS)).into_iter().flatten().flatten().map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "txt")).collect();
+        let mut reports: Vec<PathBuf> = std::fs::read_dir(m.dir.join(crate::crash::REPORTS))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "txt"))
+            .collect();
         reports.sort();
         for p in reports {
             let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            read_source(&format!("{}/{n}", crate::crash::REPORTS), "chips", "a crash report of this printer", &p, Kind::Text, &mut s, &mut missing);
+            read_source(
+                &format!("{}/{n}", crate::crash::REPORTS),
+                "chips",
+                "a crash report of this printer",
+                &p,
+                Kind::Text,
+                &mut s,
+                &mut missing,
+            );
         }
     }
     if on("logs") {
         for (name, what, head) in [("klippy.log", "Klipper's log", KLIPPY_HEAD), ("moonraker.log", "Moonraker's log", 0)] {
             match crate::tools::printer_log(m, name, running) {
-                Ok((data, _)) => s.push(Source { name: format!("logs/{name}"), group: "logs", what: what.into(), data, kind: Kind::Log { head, tail: LOG_TAIL } }),
+                Ok((data, _)) => s.push(Source {
+                    name: format!("logs/{name}"),
+                    group: "logs",
+                    what: what.into(),
+                    data,
+                    kind: Kind::Log { head, tail: LOG_TAIL },
+                }),
                 Err(e) => missing.push((format!("logs/{name}"), format!("{e:#}"))),
             }
         }
         let log = Kind::Log { head: 0, tail: LOG_TAIL };
         read_source("logs/launch.log", "logs", "the run (scribbler run)", &m.dir.join("launch.log"), log, &mut s, &mut missing);
-        let mut errs: Vec<String> = std::fs::read_dir(&run).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| n.ends_with(".err")).collect();
+        let mut errs: Vec<String> = std::fs::read_dir(&run)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.ends_with(".err"))
+            .collect();
         errs.sort();
         for n in errs {
             read_source(&format!("logs/emulators/{n}"), "logs", "the emulators' own messages", &run.join(&n), log, &mut s, &mut missing);
         }
-        read_source("logs/console.log", "logs", "the board's serial console", &run.join("console.log"), Kind::Log { head: 0, tail: CONSOLE_TAIL }, &mut s, &mut missing);
-        read_source("logs/chip-actions.log", "logs", "what was done to the chips from scribbler", &m.dir.join(crate::chipsview::LOG), log, &mut s, &mut missing);
+        read_source(
+            "logs/console.log",
+            "logs",
+            "the board's serial console",
+            &run.join("console.log"),
+            Kind::Log { head: 0, tail: CONSOLE_TAIL },
+            &mut s,
+            &mut missing,
+        );
+        read_source(
+            "logs/chip-actions.log",
+            "logs",
+            "what was done to the chips from scribbler",
+            &m.dir.join(crate::chipsview::LOG),
+            log,
+            &mut s,
+            &mut missing,
+        );
     }
     s.push(json_source("status.json", "always", "scribbler's status of the printer", &m.status()));
     if on("messages") {
@@ -353,10 +510,18 @@ pub fn versions(client: &Value, running: &[String]) -> String {
         match crate::paths::emulator(name) {
             Ok(p) => {
                 let meta = std::fs::metadata(&p).ok();
-                let date = meta.as_ref().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| crate::flashhist::date(d.as_secs_f64()).0).unwrap_or_default();
+                let date = meta
+                    .as_ref()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| crate::flashhist::date(d.as_secs_f64()).0)
+                    .unwrap_or_default();
                 let sha = sha_of(&p).map(|s| s[..16].to_string()).unwrap_or_else(|| "?".into());
-                t += &format!("emulator {name}: {} ({}, {date}, sha256 {sha}...)\n", p.display(), size_words(meta.map_or(0, |m| m.len() as usize)));
+                t += &format!(
+                    "emulator {name}: {} ({}, {date}, sha256 {sha}...)\n",
+                    p.display(),
+                    size_words(meta.map_or(0, |m| m.len() as usize))
+                );
             }
             Err(e) => t += &format!("emulator {name}: not found ({e})\n"),
         }
@@ -390,16 +555,17 @@ fn sha_now(p: &Path) -> Option<String> {
 
 /// A system tool's answer (a fixed command, no shell), its first line.
 fn ask_system(cmd: &str, args: &[&str]) -> Option<String> {
-    let o = std::process::Command::new(cmd).args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
+    let o =
+        std::process::Command::new(cmd).args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?;
     let s = String::from_utf8_lossy(&o.stdout).lines().map(str::trim).find(|l| !l.is_empty())?.to_string();
     Some(s)
 }
 
 fn os_words() -> String {
     if cfg!(target_os = "linux") {
-        let pretty = std::fs::read_to_string("/etc/os-release").ok().and_then(|t| {
-            t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string()))
-        });
+        let pretty = std::fs::read_to_string("/etc/os-release")
+            .ok()
+            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())));
         let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease").ok().map(|k| k.trim().to_string());
         format!("{}{}", pretty.unwrap_or_else(|| "Linux".into()), kernel.map(|k| format!(", kernel {k}")).unwrap_or_default())
     } else if cfg!(target_os = "macos") {
@@ -414,7 +580,9 @@ fn os_words() -> String {
 fn cpu_words() -> Option<String> {
     if cfg!(target_os = "linux") {
         let t = std::fs::read_to_string("/proc/cpuinfo").ok()?;
-        t.lines().find_map(|l| l.split_once(':').filter(|(k, _)| matches!(k.trim(), "model name" | "Model" | "Hardware")).map(|(_, v)| v.trim().to_string()))
+        t.lines().find_map(|l| {
+            l.split_once(':').filter(|(k, _)| matches!(k.trim(), "model name" | "Model" | "Hardware")).map(|(_, v)| v.trim().to_string())
+        })
     } else if cfg!(target_os = "macos") {
         ask_system("sysctl", &["-n", "machdep.cpu.brand_string"])
     } else {
@@ -451,15 +619,26 @@ pub fn default_name(id: &str, t: f64) -> String {
 
 /// The Documents folder (else the home folder).
 pub fn documents() -> PathBuf {
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home =
+        std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
     let docs = home.join("Documents");
-    if docs.is_dir() { docs } else { home }
+    if docs.is_dir() {
+        docs
+    } else {
+        home
+    }
 }
 
 /// The preview answer (crashvis FORMAT.md, `nvm_report_json` "preview").
 pub fn preview_of(b: &Bundle) -> Value {
-    let files: Vec<Value> = b.files.iter().map(|f| json!({"name": f.name, "bytes": f.text.len(), "what": f.what, "group": f.group,
-        "taken_out": f.kinds.values().sum::<usize>(), "kinds": f.kinds, "cut": f.cut})).collect();
+    let files: Vec<Value> = b
+        .files
+        .iter()
+        .map(|f| {
+            json!({"name": f.name, "bytes": f.text.len(), "what": f.what, "group": f.group,
+        "taken_out": f.kinds.values().sum::<usize>(), "kinds": f.kinds, "cut": f.cut})
+        })
+        .collect();
     let kinds: serde_json::Map<String, Value> = KINDS.iter().map(|(k, w)| (k.to_string(), json!(w))).collect();
     json!({"printer": b.printer, "running": b.running, "default_name": default_name(&b.printer, b.made), "files": files,
            "bytes": b.files.iter().map(|f| f.text.len()).sum::<usize>(), "packed_estimate": b.zip.len(), "taken_out": b.totals, "kinds": kinds,
@@ -502,7 +681,8 @@ pub fn write_to(b: &Bundle, to: &Path) -> Result<Value> {
     if !dir.is_dir() {
         bail!("{} is not a folder", dir.display());
     }
-    let tmp = dir.join(format!(".{}.part-{}", to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), std::process::id()));
+    let tmp =
+        dir.join(format!(".{}.part-{}", to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), std::process::id()));
     std::fs::write(&tmp, &b.zip).with_context(|| format!("writing {}", tmp.display()))?;
     if let Err(e) = std::fs::rename(&tmp, to) {
         let _ = std::fs::remove_file(&tmp);

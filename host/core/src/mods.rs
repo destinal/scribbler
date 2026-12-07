@@ -78,7 +78,10 @@ pub fn disable_section(text: &str, id: &str, section: &str) -> String {
 
 /// The mods whose lines a printer.cfg carries.
 pub fn installed(text: &str) -> Vec<String> {
-    text.lines().filter_map(|l| l.strip_prefix("# >>> scribbler mod: ")).map(|s| s.split_whitespace().next().unwrap_or("").to_string()).collect()
+    text.lines()
+        .filter_map(|l| l.strip_prefix("# >>> scribbler mod: "))
+        .map(|s| s.split_whitespace().next().unwrap_or("").to_string())
+        .collect()
 }
 
 /// Pins the configuration names, as (mcu, "PA1").
@@ -211,7 +214,10 @@ fn runout(p: &Value) -> String {
 }
 
 fn temp_sensor(p: &Value) -> String {
-    format!("[temperature_sensor enclosure]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: {}\nmin_temp: 0\nmax_temp: 100\n", p["pin"].as_str().unwrap_or(""))
+    format!(
+        "[temperature_sensor enclosure]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: {}\nmin_temp: 0\nmax_temp: 100\n",
+        p["pin"].as_str().unwrap_or("")
+    )
 }
 
 pub static MODS: &[Mod] = &[
@@ -323,7 +329,8 @@ mod tests {
 
     #[test]
     fn marks_are_found_and_taken_out() {
-        let now = add_block(&disable_section("[printer]\n\n[neopixel x]\npin: PA1\n", "led", "neopixel x"), "led", "[neopixel led]\npin: PB2");
+        let now =
+            add_block(&disable_section("[printer]\n\n[neopixel x]\npin: PA1\n", "led", "neopixel x"), "led", "[neopixel led]\npin: PB2");
         assert!(now.contains("# >>> scribbler mod: led") && now.contains("#scribbler:led:[neopixel x]"), "{now}");
         assert_eq!(installed(&now), vec!["led".to_string()]);
         assert!(strip(&now, "led").contains("[neopixel x]\npin: PA1") && !strip(&now, "led").contains("PB2"));

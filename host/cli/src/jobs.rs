@@ -5,7 +5,7 @@
 use anyhow::{anyhow, bail, Result};
 use scribbler_core::machine::Machine;
 use scribbler_core::snapshot::{self, Taking};
-use scribbler_core::tools::{self, Outcome, Want, Waiting};
+use scribbler_core::tools::{self, Outcome, Waiting, Want};
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -67,7 +67,9 @@ pub fn wait(args: &[String]) -> Result<()> {
     let r = (|| -> Result<i32> {
         let (words, opts) = options(&args[1..], &["timeout", "grace"])?;
         check(&opts, &["timeout", "grace", "quiet"])?;
-        let (Some(id), Some(state)) = (words.first(), words.get(1)) else { bail!("wait ID {} [--timeout SECONDS] [--grace SECONDS]", tools::WANTS) };
+        let (Some(id), Some(state)) = (words.first(), words.get(1)) else {
+            bail!("wait ID {} [--timeout SECONDS] [--grace SECONDS]", tools::WANTS)
+        };
         let want: Want = state.parse()?;
         Machine::open(id)?;
         let mut w = Waiting::default();
@@ -75,7 +77,11 @@ pub fn wait(args: &[String]) -> Result<()> {
         w.grace = seconds(&opts, "grace")?.unwrap_or(w.grace);
         let quiet = opt(&opts, "quiet").is_some();
         let began = std::time::Instant::now();
-        let o = tools::wait(id, want, w, &mut |s| if !quiet { eprintln!("{:>7.1}s  {}", began.elapsed().as_secs_f64(), s.line()) })?;
+        let o = tools::wait(id, want, w, &mut |s| {
+            if !quiet {
+                eprintln!("{:>7.1}s  {}", began.elapsed().as_secs_f64(), s.line())
+            }
+        })?;
         match &o {
             Outcome::Reached(s) => println!("{state}: {}", s.line()),
             Outcome::TimedOut(s) => println!("timed out after {}: {}", snapshot::say_duration(w.timeout.as_secs_f64()), s.line()),
@@ -202,10 +208,13 @@ pub fn report(m: &Machine, args: &[String]) -> Result<()> {
         eprintln!("{:<44} not in it: {}", x["name"].as_str().unwrap_or(""), x["why"].as_str().unwrap_or(""));
     }
     let kinds = &p["kinds"];
-    let taken: Vec<String> = p["taken_out"].as_object().into_iter().flatten()
-        .map(|(k, n)| format!("{} {n}", kinds[k].as_str().unwrap_or(k))).collect();
+    let taken: Vec<String> =
+        p["taken_out"].as_object().into_iter().flatten().map(|(k, n)| format!("{} {n}", kinds[k].as_str().unwrap_or(k))).collect();
     eprintln!("taken out: {}", if taken.is_empty() { "nothing found".to_string() } else { taken.join(", ") });
-    eprintln!("about {} packed; only the kinds listed in README.txt are looked for - read the files before you share them", size(&p["packed_estimate"]));
+    eprintln!(
+        "about {} packed; only the kinds listed in README.txt are looked for - read the files before you share them",
+        size(&p["packed_estimate"])
+    );
     if list {
         return Ok(());
     }
@@ -288,11 +297,15 @@ pub fn freeze(args: &[String]) -> Result<()> {
         match &cmd {
             Some(cmd) if !cmd.is_empty() => {
                 eprintln!("running: {}", cmd.join(" "));
-                let status = std::process::Command::new(&cmd[0]).args(&cmd[1..]).status().map_err(|e| anyhow!("running {}: {e}", cmd[0]))?;
+                let status =
+                    std::process::Command::new(&cmd[0]).args(&cmd[1..]).status().map_err(|e| anyhow!("running {}: {e}", cmd[0]))?;
                 Ok(Some(status.code().unwrap_or(1)))
             }
             _ => {
-                eprintln!("attach your tool now; auto-thaws in {}, or press Enter / run `scribbler thaw {id}` to resume now", snapshot::say_duration(timeout.as_secs_f64()));
+                eprintln!(
+                    "attach your tool now; auto-thaws in {}, or press Enter / run `scribbler thaw {id}` to resume now",
+                    snapshot::say_duration(timeout.as_secs_f64())
+                );
                 hold_frozen(&m, id, timeout);
                 Ok(None)
             }
@@ -323,15 +336,22 @@ fn taking(opts: &[(String, String)]) -> Result<Taking> {
 }
 
 fn said(meta: &serde_json::Value) {
-    println!("snapshot {} of a {} ({}), {}{}", meta["name"].as_str().unwrap_or(""), meta["model_name"].as_str().unwrap_or("?"),
-             meta["date"].as_str().unwrap_or(""), snapshot::human_bytes(meta["bytes"].as_u64().unwrap_or(0)),
-             format!(", {}", meta["copy"].as_str().unwrap_or("")));
+    println!(
+        "snapshot {} of a {} ({}), {}{}",
+        meta["name"].as_str().unwrap_or(""),
+        meta["model_name"].as_str().unwrap_or("?"),
+        meta["date"].as_str().unwrap_or(""),
+        snapshot::human_bytes(meta["bytes"].as_u64().unwrap_or(0)),
+        format!(", {}", meta["copy"].as_str().unwrap_or(""))
+    );
 }
 
 pub fn snapshot(args: &[String]) -> Result<()> {
     let (words, opts) = options(&args[1..], &["note", "took", "speedups"])?;
     check(&opts, &["note", "took", "speedups"])?;
-    let (Some(id), Some(name)) = (words.first(), words.get(1)) else { bail!("snapshot ID NAME [--note TEXT] [--took DURATION] [--speedups TEXT]") };
+    let (Some(id), Some(name)) = (words.first(), words.get(1)) else {
+        bail!("snapshot ID NAME [--note TEXT] [--took DURATION] [--speedups TEXT]")
+    };
     let meta = snapshot::take(&Machine::open(id)?, name, &taking(&opts)?, &|l| eprintln!("{l}"))?;
     said(&meta);
     Ok(())
@@ -340,7 +360,9 @@ pub fn snapshot(args: &[String]) -> Result<()> {
 pub fn snapshot_import(args: &[String]) -> Result<()> {
     let (words, opts) = options(&args[1..], &["note", "took", "speedups"])?;
     check(&opts, &["note", "took", "speedups"])?;
-    let (Some(dir), Some(name)) = (words.first(), words.get(1)) else { bail!("snapshot-import FOLDER NAME [--note TEXT] [--took DURATION] [--speedups TEXT]") };
+    let (Some(dir), Some(name)) = (words.first(), words.get(1)) else {
+        bail!("snapshot-import FOLDER NAME [--note TEXT] [--took DURATION] [--speedups TEXT]")
+    };
     let meta = snapshot::import(std::path::Path::new(dir), name, &taking(&opts)?, &|l| eprintln!("{l}"))?;
     said(&meta);
     Ok(())
@@ -356,8 +378,15 @@ pub fn snapshots(args: &[String]) -> Result<()> {
         println!("no snapshots yet (scribbler snapshot ID NAME; they are kept in {})", snapshot::root().display());
     }
     for s in &all {
-        println!("{:<28} {:<5} {:<14} {}  saves {:<8} {}", s["name"].as_str().unwrap_or(""), s["kind"].as_str().unwrap_or(""), s["model_name"].as_str().unwrap_or("?"),
-                 s["date"].as_str().unwrap_or(""), s["took"].as_str().unwrap_or("?"), s["note"].as_str().unwrap_or(""));
+        println!(
+            "{:<28} {:<5} {:<14} {}  saves {:<8} {}",
+            s["name"].as_str().unwrap_or(""),
+            s["kind"].as_str().unwrap_or(""),
+            s["model_name"].as_str().unwrap_or("?"),
+            s["date"].as_str().unwrap_or(""),
+            s["took"].as_str().unwrap_or("?"),
+            s["note"].as_str().unwrap_or("")
+        );
     }
     Ok(())
 }

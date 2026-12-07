@@ -26,7 +26,8 @@ fn coefficients(p: [[f64; 2]; 3]) -> [f64; 3] {
     let it: Vec<f64> = p.iter().map(|q| 1.0 / (q[0] + 273.15)).collect();
     let l: Vec<f64> = p.iter().map(|q| q[1].ln()).collect();
     let l3: Vec<f64> = l.iter().map(|v| v * v * v).collect();
-    let c3 = ((it[0] - it[1]) - (it[0] - it[2]) * (l[0] - l[1]) / (l[0] - l[2])) / ((l3[0] - l3[1]) - (l3[0] - l3[2]) * (l[0] - l[1]) / (l[0] - l[2]));
+    let c3 = ((it[0] - it[1]) - (it[0] - it[2]) * (l[0] - l[1]) / (l[0] - l[2]))
+        / ((l3[0] - l3[1]) - (l3[0] - l3[2]) * (l[0] - l[1]) / (l[0] - l[2]));
     if c3 <= 0.0 {
         let c2 = (it[0] - it[2]) / (l[0] - l[2]);
         return [it[0] - c2 * l[0], c2, 0.0];
@@ -66,10 +67,12 @@ impl Answer {
     /// A description's thermistor ({"points": [[degrees, ohms] x 3], "pullup"}: "thermistor_tables",
     /// a further heater's "sensor"); the built-in one where it has none.
     pub fn of(table: &Value) -> Answer {
-        let points: Vec<[f64; 2]> = table["points"].as_array().into_iter().flatten()
-            .filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?])).collect();
+        let points: Vec<[f64; 2]> =
+            table["points"].as_array().into_iter().flatten().filter_map(|p| Some([p[0].as_f64()?, p[1].as_f64()?])).collect();
         match (points.as_slice(), table["pullup"].as_f64()) {
-            ([a, b, c], Some(pullup)) if pullup > 0.0 && [a, b, c].iter().all(|p| p[1] > 0.0) => Answer { curve: coefficients([*a, *b, *c]), pullup },
+            ([a, b, c], Some(pullup)) if pullup > 0.0 && [a, b, c].iter().all(|p| p[1] > 0.0) => {
+                Answer { curve: coefficients([*a, *b, *c]), pullup }
+            }
             _ => Answer::built_in(),
         }
     }
@@ -125,12 +128,15 @@ impl Reading {
             v.try_into().ok()
         };
         // (Klipper's getboolean: true, yes, on or 1, in any case)
-        let flag = section.get("temp_offset_flag").is_some_and(|v| ["true", "yes", "on", "1"].contains(&v.trim().to_ascii_lowercase().as_str()));
+        let flag =
+            section.get("temp_offset_flag").is_some_and(|v| ["true", "yes", "on", "1"].contains(&v.trim().to_ascii_lowercase().as_str()));
         let table = if flag {
             // Creality's defaults where the lists are not given
             let default = [25.0, 100.0, 180.0, 200.0, 220.0, 300.0];
-            let (adc, actual) = (section.get("adc_temp_list").map(|_| list("adc_temp_list")).unwrap_or(Some(default)),
-                                 section.get("actual_temp_list").map(|_| list("actual_temp_list")).unwrap_or(Some(default)));
+            let (adc, actual) = (
+                section.get("adc_temp_list").map(|_| list("adc_temp_list")).unwrap_or(Some(default)),
+                section.get("actual_temp_list").map(|_| list("actual_temp_list")).unwrap_or(Some(default)),
+            );
             Some((adc?, actual?))
         } else {
             None
@@ -182,12 +188,14 @@ impl Readings {
         };
         // the chamber's air: what `cfg` gives the simulator as the chamber's input, the first
         // [temperature_sensor ...chamber...] - read on the built-in curve - else a chamber heater's sensor
-        r.chamber = c.keys().find(|n| n.starts_with("temperature_sensor ") && n.contains("chamber")).and_then(|n| pair(n, Answer::built_in()));
+        r.chamber =
+            c.keys().find(|n| n.starts_with("temperature_sensor ") && n.contains("chamber")).and_then(|n| pair(n, Answer::built_in()));
         let chamber_in = (desc["chamber"]["mcu"].as_i64(), desc["chamber"]["channel"].as_i64());
         for h in desc["heaters"].as_array().into_iter().flatten() {
             let (Some(name), Some(section)) = (h["name"].as_str(), h["section"].as_str()) else { continue };
             // (a chamber heater whose sensor is the chamber's own input is answered on the built-in curve)
-            let shared = h["role"] == "chamber" && chamber_in.0.is_some() && (h["adc_mcu"].as_i64(), h["adc_channel"].as_i64()) == chamber_in;
+            let shared =
+                h["role"] == "chamber" && chamber_in.0.is_some() && (h["adc_mcu"].as_i64(), h["adc_channel"].as_i64()) == chamber_in;
             if let Some((answer, reading)) = pair(section, if shared { Answer::built_in() } else { Answer::of(&h["sensor"]) }) {
                 if r.chamber.is_none() && h["role"] == "chamber" {
                     r.chamber = Some((answer.clone(), reading.clone()));
@@ -208,11 +216,16 @@ impl Readings {
                 o[key] = round(reading.shows(answer, t));
             }
         }
-        let heaters: Vec<Value> = printer["heaters"].as_array().into_iter().flatten().filter_map(|h| {
-            let (name, t) = (h["name"].as_str()?, h["temp"].as_f64()?);
-            let (_, answer, reading) = self.heaters.iter().find(|(n, _, _)| n == name)?;
-            Some(json!({"name": name, "temp": round(reading.shows(answer, t))}))
-        }).collect();
+        let heaters: Vec<Value> = printer["heaters"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|h| {
+                let (name, t) = (h["name"].as_str()?, h["temp"].as_f64()?);
+                let (_, answer, reading) = self.heaters.iter().find(|(n, _, _)| n == name)?;
+                Some(json!({"name": name, "temp": round(reading.shows(answer, t))}))
+            })
+            .collect();
         if !heaters.is_empty() {
             o["heaters"] = json!(heaters);
         }
@@ -233,19 +246,32 @@ pub fn from_klipper(klipper: &Map<String, Value>, printer: &Value) -> Value {
             o[key] = t;
         }
     }
-    let heater_of = |name: &str| [format!("heater_generic {name}"), format!("heater_chamber {name}"), name.to_string()].into_iter().find(|n| klipper.contains_key(n));
+    let heater_of = |name: &str| {
+        [format!("heater_generic {name}"), format!("heater_chamber {name}"), name.to_string()].into_iter().find(|n| klipper.contains_key(n))
+    };
     if printer["chamber"].is_number() {
         let sensor = klipper.keys().find(|n| n.starts_with("temperature_sensor ") && n.contains("chamber")).cloned();
-        let heater = || printer["heaters"].as_array()?.iter().filter_map(|h| h["name"].as_str())
-            .filter(|n| n.to_ascii_lowercase().contains("chamber") || *n == "heater_chamber").find_map(heater_of);
+        let heater = || {
+            printer["heaters"]
+                .as_array()?
+                .iter()
+                .filter_map(|h| h["name"].as_str())
+                .filter(|n| n.to_ascii_lowercase().contains("chamber") || *n == "heater_chamber")
+                .find_map(heater_of)
+        };
         if let Some(t) = sensor.or_else(heater).and_then(|n| round(&klipper[&n])) {
             o["chamber"] = t;
         }
     }
-    let heaters: Vec<Value> = printer["heaters"].as_array().into_iter().flatten().filter_map(|h| {
-        let name = h["name"].as_str()?;
-        Some(json!({"name": name, "temp": round(&klipper[&heater_of(name)?])?}))
-    }).collect();
+    let heaters: Vec<Value> = printer["heaters"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|h| {
+            let name = h["name"].as_str()?;
+            Some(json!({"name": name, "temp": round(&klipper[&heater_of(name)?])?}))
+        })
+        .collect();
     if !heaters.is_empty() {
         o["heaters"] = json!(heaters);
     }
@@ -289,9 +315,11 @@ mod tests {
     #[test]
     fn a_standard_thermistor_shows_what_it_is_at() {
         // the K1C's: EPCOS on both, no table - what the simulator answers with; and a Generic 3950 bed
-        let c = config("[extruder]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: PA1\n[heater_bed]\nsensor_type: EPCOS 100K B57560G104F\n\
+        let c = config(
+            "[extruder]\nsensor_type: EPCOS 100K B57560G104F\nsensor_pin: PA1\n[heater_bed]\nsensor_type: EPCOS 100K B57560G104F\n\
                         sensor_pin: PA0\n[heater_generic dryer]\nsensor_type: Generic 3950\nsensor_pin: PA3\npullup_resistor: 10000\n\
-                        [temperature_sensor mcu_temp]\nsensor_type: temperature_mcu\n");
+                        [temperature_sensor mcu_temp]\nsensor_type: temperature_mcu\n",
+        );
         let desc = json!({"heaters": [{"name": "dryer", "section": "heater_generic dryer", "role": "body",
                                        "sensor": {"points": [[25.0, 100000.0], [150.0, 1770.0], [250.0, 230.0]], "pullup": 10000.0}}]});
         let r = Readings::of(&c, &desc);
@@ -327,16 +355,24 @@ mod tests {
         let i7 = map(json!({"extruder": 24.123456, "heater_bed": 58.7049, "temperature_sensor mcu_temp": 41.0}));
         assert_eq!(from_klipper(&i7, &json!({"hotend": 26.0, "bed": 69.5})), json!({"from": "klipper", "hotend": 24.12, "bed": 58.7}));
         // no chamber where the simulator has none, though Klipper has a sensor of that name
-        let k2 = map(json!({"extruder": 200.0, "heater_bed": 60.0, "heater_generic chamber_heater": 45.0, "temperature_sensor chamber_temp": 44.5}));
+        let k2 = map(
+            json!({"extruder": 200.0, "heater_bed": 60.0, "heater_generic chamber_heater": 45.0, "temperature_sensor chamber_temp": 44.5}),
+        );
         assert!(from_klipper(&k2, &json!({"hotend": 200.0, "bed": 60.0})).get("chamber").is_none());
         // the chamber: its [temperature_sensor ...chamber...]; each further heater by its section
         let sim = json!({"hotend": 200.0, "bed": 60.0, "heaters": [{"name": "chamber_heater", "temp": 45.2}], "chamber": 44.9});
-        assert_eq!(from_klipper(&k2, &sim), json!({"from": "klipper", "hotend": 200.0, "bed": 60.0, "chamber": 44.5,
-                                                   "heaters": [{"name": "chamber_heater", "temp": 45.0}]}));
+        assert_eq!(
+            from_klipper(&k2, &sim),
+            json!({"from": "klipper", "hotend": 200.0, "bed": 60.0, "chamber": 44.5,
+                                                   "heaters": [{"name": "chamber_heater", "temp": 45.0}]})
+        );
         // no chamber sensor: the chamber heater's own reads the chamber's air; [heater_chamber] by its bare name
         let c5 = map(json!({"extruder": 30.0, "heater_chamber": 33.0}));
         let sim = json!({"heaters": [{"name": "heater_chamber", "temp": 33.1}], "chamber": 33.1});
-        assert_eq!(from_klipper(&c5, &sim), json!({"from": "klipper", "hotend": 30.0, "chamber": 33.0, "heaters": [{"name": "heater_chamber", "temp": 33.0}]}));
+        assert_eq!(
+            from_klipper(&c5, &sim),
+            json!({"from": "klipper", "hotend": 30.0, "chamber": 33.0, "heaters": [{"name": "heater_chamber", "temp": 33.0}]})
+        );
         assert_eq!(from_klipper(&map(json!({})), &json!({"hotend": 20.0, "bed": 20.0})), json!({"from": "klipper"}));
     }
 }

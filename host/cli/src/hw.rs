@@ -66,8 +66,14 @@ fn export_config(m: &Machine, args: &[String]) -> Result<()> {
     match out {
         Some(file) => {
             std::fs::write(&file, &text).map_err(|err| anyhow::anyhow!("{file}: {err}"))?;
-            eprintln!("{}: {} ({} change(s) in {}; configuration {})", file, if diff { "a unified diff" } else { "the lines" }, e.changes.len(),
-                      if e.is_empty() { "no file".to_string() } else { e.after.keys().cloned().collect::<Vec<_>>().join(", ") }, e.source);
+            eprintln!(
+                "{}: {} ({} change(s) in {}; configuration {})",
+                file,
+                if diff { "a unified diff" } else { "the lines" },
+                e.changes.len(),
+                if e.is_empty() { "no file".to_string() } else { e.after.keys().cloned().collect::<Vec<_>>().join(", ") },
+                e.source
+            );
             eprintln!("written on this computer only: nothing was changed on the printer");
         }
         None => print!("{text}"),
@@ -126,7 +132,9 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
     if let Some(op @ ("enable" | "disable")) = args.first().map(String::as_str) {
         // a part - or a board, or one chip of a board, with everything on it - kept in the hardware file but not
         // built into the machine ("enabled": false), and back
-        let (Some(part), 2) = (args.get(1), args.len()) else { bail!("hw ID {op} PART|BOARD|BOARD.CHIP   (a board or a chip takes everything on it with it; the printer's own computer cannot be disabled)") };
+        let (Some(part), 2) = (args.get(1), args.len()) else {
+            bail!("hw ID {op} PART|BOARD|BOARD.CHIP   (a board or a chip takes everything on it with it; the printer's own computer cannot be disabled)")
+        };
         for l in hw::netlist::run::enable(m, part, op == "enable")? {
             println!("{l}");
         }
@@ -158,7 +166,9 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
     }
     if let Some(op @ ("ack" | "unack")) = args.first().map(String::as_str) {
         // a finding of the config check that is known and meant: kept in the hardware file's "ack" list, in place
-        let (Some(key), 2) = (args.get(1), args.len()) else { bail!("hw ID {op} KEY{}|all   (the keys: `scribbler hw ID lint`)", if op == "ack" { "|NUMBER" } else { "" }) };
+        let (Some(key), 2) = (args.get(1), args.len()) else {
+            bail!("hw ID {op} KEY{}|all   (the keys: `scribbler hw ID lint`)", if op == "ack" { "|NUMBER" } else { "" })
+        };
         let lines = if op == "ack" { hw::netlist::lint::ack(m, key)? } else { hw::netlist::lint::unack(m, key)? };
         for l in lines {
             println!("{l}");
@@ -167,7 +177,11 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("fix") {
         // the hardware file takes what printer.cfg expects, for one finding or for all that have a one-step cure
-        let (Some(key), 2) = (args.get(1), args.len()) else { bail!("hw ID fix KEY|NUMBER|--all-from-config   (changes the hardware file, never printer.cfg; the keys: `scribbler hw ID lint`)") };
+        let (Some(key), 2) = (args.get(1), args.len()) else {
+            bail!(
+                "hw ID fix KEY|NUMBER|--all-from-config   (changes the hardware file, never printer.cfg; the keys: `scribbler hw ID lint`)"
+            )
+        };
         for l in hw::netlist::lint::fix(m, (key != "--all-from-config").then_some(key.as_str()))? {
             println!("{l}");
         }

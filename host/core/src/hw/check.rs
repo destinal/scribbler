@@ -3,7 +3,7 @@
 //! what cannot run, a warning for what runs but differs from the parts or the firmware, info for
 //! consequences. Never blocks a prototype that can run.
 
-use super::{compile, kinds, library, split_ref, is_port_pin, FORMAT};
+use super::{compile, is_port_pin, kinds, library, split_ref, FORMAT};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -47,7 +47,12 @@ pub fn check(hw: &Value) -> Vec<Issue> {
     }
     match hw["kinematics"]["type"].as_str() {
         Some("cartesian" | "corexy") => {}
-        Some(k @ ("corexz" | "delta" | "hybrid_corexy" | "idex")) => issue(&mut out, "error", "kinematics.type", format!("\"{k}\": the simulator moves cartesian and corexy machines only (phase 6)")),
+        Some(k @ ("corexz" | "delta" | "hybrid_corexy" | "idex")) => issue(
+            &mut out,
+            "error",
+            "kinematics.type",
+            format!("\"{k}\": the simulator moves cartesian and corexy machines only (phase 6)"),
+        ),
         other => issue(&mut out, "error", "kinematics.type", format!("{other:?} is not a kinematics")),
     }
     // boards and chips
@@ -110,7 +115,8 @@ pub fn check(hw: &Value) -> Vec<Issue> {
     let known = kinds();
     let mut ids: Vec<&str> = Vec::new();
     let mut pins_used: HashMap<String, Vec<String>> = HashMap::new();
-    let drivers: Vec<&str> = hw["parts"].as_array().into_iter().flatten().filter(|p| p["kind"] == "stepper-driver").filter_map(|p| p["id"].as_str()).collect();
+    let drivers: Vec<&str> =
+        hw["parts"].as_array().into_iter().flatten().filter(|p| p["kind"] == "stepper-driver").filter_map(|p| p["id"].as_str()).collect();
     for (i, p) in hw["parts"].as_array().into_iter().flatten().enumerate() {
         let id = p["id"].as_str().unwrap_or("");
         let at = format!("parts.{}", if id.is_empty() { i.to_string() } else { id.to_string() });
@@ -123,7 +129,15 @@ pub fn check(hw: &Value) -> Vec<Issue> {
             issue(&mut out, "error", &at, format!("kind \"{kind}\" is not a part kind ({})", known.join(", ")));
         }
         if kind == "unknown" {
-            issue(&mut out, "info", &at, format!("\"{}\" of the description is kept as it is: this program does not know what it is", p["key"].as_str().unwrap_or("")));
+            issue(
+                &mut out,
+                "info",
+                &at,
+                format!(
+                    "\"{}\" of the description is kept as it is: this program does not know what it is",
+                    p["key"].as_str().unwrap_or("")
+                ),
+            );
         }
         let dev = p["part"].as_str().map(|r| (r, library::device(r)));
         match dev {
@@ -151,8 +165,12 @@ pub fn check(hw: &Value) -> Vec<Issue> {
             let pin = if is_port_pin(pin) {
                 pin.to_string()
             } else {
-                let board = hw["boards"].as_array().into_iter().flatten()
-                    .find(|b| b["chips"].as_array().into_iter().flatten().any(|c| c["id"] == chip)).and_then(|b| b["part"].as_str());
+                let board = hw["boards"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .find(|b| b["chips"].as_array().into_iter().flatten().any(|c| c["id"] == chip))
+                    .and_then(|b| b["part"].as_str());
                 match board.and_then(|b| library::label_pin(b, chip, pin)) {
                     Some(p) => p,
                     None => {
@@ -178,16 +196,24 @@ pub fn check(hw: &Value) -> Vec<Issue> {
             }
         }
     }
-    let mut shared: Vec<(&String, &Vec<String>)> = pins_used.iter().filter(|(_, by)| {
-        let mut u = (*by).clone();
-        u.dedup();
-        u.len() > 1
-    }).collect();
+    let mut shared: Vec<(&String, &Vec<String>)> = pins_used
+        .iter()
+        .filter(|(_, by)| {
+            let mut u = (*by).clone();
+            u.dedup();
+            u.len() > 1
+        })
+        .collect();
     shared.sort();
     for (pin, by) in shared {
         let mut u = by.clone();
         u.dedup();
-        issue(&mut out, "warning", pin.as_str(), format!("used by {}: shared on purpose (a test trace, a stall line), or two parts on one pin", u.join(", ")));
+        issue(
+            &mut out,
+            "warning",
+            pin.as_str(),
+            format!("used by {}: shared on purpose (a test trace, a stall line), or two parts on one pin", u.join(", ")),
+        );
     }
     // and it compiles
     if !out.iter().any(|i| i.level == "error") {

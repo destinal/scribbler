@@ -42,10 +42,14 @@ fn chip_pin(text: &str) -> Option<(&str, &str)> {
 /// board's connectors with what is plugged into them, and each chip's pins with nothing on them.
 fn choices(m: &Machine, file: &Value) -> Value {
     let defs = netlist::defs_of(&m.dir);
-    let types: Vec<Value> = hw::library::list("devices").into_iter().filter(|(_, d)| d["netlist"]["rule"].is_string()).map(|(id, d)| {
-        json!({"id": id, "name": d["name"], "kind": d["kind"], "about": d["about"], "plugs": d["netlist"]["plugs"],
+    let types: Vec<Value> = hw::library::list("devices")
+        .into_iter()
+        .filter(|(_, d)| d["netlist"]["rule"].is_string())
+        .map(|(id, d)| {
+            json!({"id": id, "name": d["name"], "kind": d["kind"], "about": d["about"], "plugs": d["netlist"]["plugs"],
                "signals": d["netlist"]["signals"], "params": d["netlist"]["params"]})
-    }).collect();
+        })
+        .collect();
     // where each part is: a connector ("main.X_MOTOR"), or pins ("main.mcu.PA8", or signal by signal)
     let mut plugged: Vec<(String, String, bool)> = Vec::new();
     for (id, p) in file["parts"].as_object().into_iter().flatten() {
@@ -59,15 +63,20 @@ fn choices(m: &Machine, file: &Value) -> Value {
     let (mut connectors, mut pins) = (Vec::new(), Vec::new());
     for (board, b) in file["boards"].as_object().into_iter().flatten() {
         let Some(def) = defs.get("boards", b["is"].as_str().unwrap_or("")) else { continue };
-        let mut used: Vec<String> = Vec::new();     // "mcu.PC2": pins a connector, a driver or a part has
+        let mut used: Vec<String> = Vec::new(); // "mcu.PC2": pins a connector, a driver or a part has
         for d in def["onboard"].as_object().into_iter().flatten() {
             used.extend(d.1["pins"].as_object().into_iter().flatten().filter_map(|(_, v)| v.as_str()).map(str::to_string));
         }
         for (name, c) in def["connectors"].as_object().into_iter().flatten() {
             // its lines: its own signals, or those of the on-board driver it comes from ("drv_x.motor")
             let from = c["from"].as_str().and_then(|f| f.split_once('.')).map(|(d, _)| &def["onboard"][d]["pins"]);
-            let signals: Vec<(String, String)> = c["signals"].as_object().or(from.and_then(Value::as_object)).into_iter().flatten()
-                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect();
+            let signals: Vec<(String, String)> = c["signals"]
+                .as_object()
+                .or(from.and_then(Value::as_object))
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect();
             used.extend(signals.iter().map(|(_, p)| p.clone()));
             let wh = format!("{board}.{name}");
             let part = plugged.iter().find(|(w, _, _)| *w == wh);
@@ -86,7 +95,10 @@ fn choices(m: &Machine, file: &Value) -> Value {
                 for n in 0..per {
                     let pin = format!("P{port}{n}");
                     let (on_board, as_part) = (format!("{cid}.{pin}"), format!("{board}.{cid}.{pin}"));
-                    if used.contains(&on_board) || plugged.iter().any(|(w, _, on)| *on && *w == as_part) || !def["unmodelled"][&on_board].is_null() {
+                    if used.contains(&on_board)
+                        || plugged.iter().any(|(w, _, on)| *on && *w == as_part)
+                        || !def["unmodelled"][&on_board].is_null()
+                    {
                         continue;
                     }
                     free.push(json!({"pin": pin, "analog": !cdef["adc"][&pin].is_null()}));
@@ -113,7 +125,11 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
             "kept": m.dir.join(netlist::KEPT).is_file()});
         if adopted {
             out["hardware_file"] = netlist::status(&m).unwrap_or(Value::Null);
-            let file = std::fs::read_to_string(m.dir.join(hw::FILE)).ok().and_then(|t| netlist::jsonc::parse(&t).ok()).map(|d| d.value).unwrap_or_default();
+            let file = std::fs::read_to_string(m.dir.join(hw::FILE))
+                .ok()
+                .and_then(|t| netlist::jsonc::parse(&t).ok())
+                .map(|d| d.value)
+                .unwrap_or_default();
             out["choices"] = choices(&m, &file);
         }
         Ok(out)
@@ -135,7 +151,12 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
         let mut m = Machine::open(&id)?;
         let word = |k: &str| op[k].as_str().unwrap_or("").to_string();
         let pairs = || -> Vec<(String, String)> {
-            op["values"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()
+            op["values"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())))
+                .collect()
         };
         let mut out = json!({});
         let lines = match op["op"].as_str().unwrap_or("") {

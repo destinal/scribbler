@@ -112,11 +112,13 @@ pub fn add_shell(image: &Path, scratch: &Path) -> Result<()> {
          [Unit]\nDescription=scribbler development shell on {SHELL_UART}\n\n\
          [Service]\nEnvironment=TERM=linux HOME=/root\nWorkingDirectory=/root\nExecStart=/bin/bash\n\
          StandardInput=tty\nStandardOutput=tty\nStandardError=tty\nTTYPath=/dev/{SHELL_UART}\nTTYReset=yes\n\
-         Restart=always\nRestartSec=1\n\n[Install]\nWantedBy=multi-user.target\n");
+         Restart=always\nRestartSec=1\n\n[Install]\nWantedBy=multi-user.target\n"
+    );
     let tmp = scratch.join("shell-unit.tmp");
     std::fs::write(&tmp, unit)?;
     let fs = root(image)?;
-    let r = fs.write(&format!("/etc/systemd/system/{SHELL_UNIT}"), &tmp)
+    let r = fs
+        .write(&format!("/etc/systemd/system/{SHELL_UNIT}"), &tmp)
         .and_then(|_| fs.script(&[format!("symlink {WANTS}/{SHELL_UNIT} /etc/systemd/system/{SHELL_UNIT}")]));
     let _ = std::fs::remove_file(tmp);
     r
@@ -138,7 +140,8 @@ pub fn add_adb(image: &Path, scratch: &Path, adbd: &Path, uart: Option<u32>, kee
     std::fs::write(&tmp, unit)?;
     let fs = root(image)?;
     fs.mkdirs("/usr/local/sbin")?;
-    let r = fs.write(ADBD, adbd)
+    let r = fs
+        .write(ADBD, adbd)
         .and_then(|_| fs.script(&[format!("sif {ADBD} mode 0100755"), format!("sif {ADBD} uid 0"), format!("sif {ADBD} gid 0")]))
         .and_then(|_| fs.write(&format!("/etc/systemd/system/{ADB_UNIT}"), &tmp))
         .and_then(|_| fs.script(&[format!("symlink {WANTS}/{ADB_UNIT} /etc/systemd/system/{ADB_UNIT}")]));
@@ -160,7 +163,8 @@ fn adb_unit(uart: Option<u32>, keep: bool) -> String {
         "# scribbler: adb for development (not Sovol's): nocry-adbd, no authentication\n\
          [Unit]\nDescription=scribbler development adb\n\n\
          [Service]\nEnvironment=HOME=/root\nWorkingDirectory=/root\nExecStart={start}\n\
-         Restart=always\nRestartSec=2\n\n[Install]\nWantedBy=multi-user.target\n")
+         Restart=always\nRestartSec=2\n\n[Install]\nWantedBy=multi-user.target\n"
+    )
 }
 
 fn put16(b: &mut [u8], at: usize, v: u16) {
@@ -269,8 +273,13 @@ mod tests {
         assert!(super::adb_unit(None, true).contains("\nExecStart=/usr/local/sbin/nocry-adbd --tcp 0.0.0.0:5555\n"));
         // the unit's shell holds the line; the daemon is started again under it
         let kept = super::adb_unit(Some(3), true);
-        assert!(kept.contains("\nExecStart=/bin/sh -c 'while ! [ -c /dev/ttyS3 ]; do sleep 1; done; exec 3<>/dev/ttyS3; \
-                               while :; do /usr/local/sbin/nocry-adbd --tcp 0.0.0.0:5555 --tty /dev/ttyS3; sleep 1; done'\n"), "{kept}");
+        assert!(
+            kept.contains(
+                "\nExecStart=/bin/sh -c 'while ! [ -c /dev/ttyS3 ]; do sleep 1; done; exec 3<>/dev/ttyS3; \
+                               while :; do /usr/local/sbin/nocry-adbd --tcp 0.0.0.0:5555 --tty /dev/ttyS3; sleep 1; done'\n"
+            ),
+            "{kept}"
+        );
     }
 
     use super::*;
@@ -324,13 +333,15 @@ pub fn chip_firmware(model: &serde_json::Value, fw: &Path) -> Result<()> {
         return Ok(());
     }
     let whence = model["chip_firmware_where"].as_str().unwrap_or("");
-    let files: Vec<String> = model["firmware"]["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
+    let files: Vec<String> =
+        model["firmware"]["files"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
     let mut dirs: Vec<std::path::PathBuf> = crate::paths::firmware_dirs();
     if let Some(image) = crate::firmware::find(&files) {
         let own = image.parent().map(Path::to_path_buf).unwrap_or_default();
         if let Some(above) = own.parent() {
             dirs.insert(0, above.to_path_buf());
-            let mut beside: Vec<std::path::PathBuf> = std::fs::read_dir(above).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && *p != own).collect();
+            let mut beside: Vec<std::path::PathBuf> =
+                std::fs::read_dir(above).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && *p != own).collect();
             beside.sort();
             dirs.extend(beside);
         }

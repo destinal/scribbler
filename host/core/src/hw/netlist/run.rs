@@ -69,8 +69,13 @@ pub fn settings(m: &Machine) -> Value {
 }
 
 pub(crate) fn history_files(dir: &Path) -> Vec<std::path::PathBuf> {
-    let mut files: Vec<_> = std::fs::read_dir(dir.join(HISTORY)).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    let mut files: Vec<_> = std::fs::read_dir(dir.join(HISTORY))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
     files.sort();
     files
 }
@@ -159,7 +164,16 @@ fn targets<'a>(chips: &'a [Chip], which: Option<&str>) -> anyhow::Result<Vec<&'a
     Ok(targets)
 }
 
-pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>, kind: &str, proven: bool, unproven_ok: bool, how_to: &str) -> anyhow::Result<(String, Vec<String>)> {
+pub fn set_in_text(
+    text: &str,
+    chips: &[Chip],
+    mcus: &Value,
+    which: Option<&str>,
+    kind: &str,
+    proven: bool,
+    unproven_ok: bool,
+    how_to: &str,
+) -> anyhow::Result<(String, Vec<String>)> {
     let targets = targets(chips, which)?;
     let mut out = text.to_string();
     let mut lines = Vec::new();
@@ -168,7 +182,9 @@ pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>
             let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
             crate::simchips::can_simulate(&entry).map_err(|e| anyhow::anyhow!(e))?;
             if !proven && !unproven_ok {
-                anyhow::bail!("simulated chips have not been seen through a print on this model yet. To try one all the same, say so: {how_to}");
+                anyhow::bail!(
+                    "simulated chips have not been seen through a print on this model yet. To try one all the same, say so: {how_to}"
+                );
             }
         }
         let path = c.path();
@@ -176,8 +192,16 @@ pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>
         if kind == SIMULATED && !proven {
             out = jsonc::set(&out, &format!("{path}.unproven"), &json!(true)).map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
         }
-        let line = jsonc::parse(&out).ok().and_then(|d| d.line(&format!("{path}.run"))).map(|l| format!(" ({}:{l})", crate::hw::FILE)).unwrap_or_default();
-        lines.push(if c.run == kind { format!("chip {}: {kind} already{line}", c.id) } else { format!("chip {}: {kind} (it was {}){line}", c.id, c.run) });
+        let line = jsonc::parse(&out)
+            .ok()
+            .and_then(|d| d.line(&format!("{path}.run")))
+            .map(|l| format!(" ({}:{l})", crate::hw::FILE))
+            .unwrap_or_default();
+        lines.push(if c.run == kind {
+            format!("chip {}: {kind} already{line}", c.id)
+        } else {
+            format!("chip {}: {kind} (it was {}){line}", c.id, c.run)
+        });
         if kind == SIMULATED {
             let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
             if let Some(gaps) = crate::simchips::model_gaps(&entry) {
@@ -193,7 +217,10 @@ pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>
 /// firmware file (one chip; `simdict`); without it a simulated chip speaks by its own program's.
 pub fn set(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dict: Option<&Path>) -> anyhow::Result<Vec<String>> {
     if !adopted(&m.dir) {
-        anyhow::bail!("this printer follows its printer.cfg (Legacy): its chips are set with `scribbler set {} chips=...` or chip.NAME=...", m.id);
+        anyhow::bail!(
+            "this printer follows its printer.cfg (Legacy): its chips are set with `scribbler set {} chips=...` or chip.NAME=...",
+            m.id
+        );
     }
     let done = set_file(m, which, kind, unproven_ok, dict);
     // (a copy no chip speaks by any more - or one taken for a change that was then not written - goes)
@@ -205,11 +232,20 @@ fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dic
     let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
     let l = super::lowered(&m.dir, &m.dir.join("cfg-now"))?;
     let mcus = &l.out.description["mcus"];
-    let how_to = format!("scribbler hw {} run {} simulated{} --unproven", m.id, which.unwrap_or("all"), if dict.is_some() { " dict=FILE" } else { "" });
-    let (mut new, mut lines) = set_in_text(&text, &l.machine.chips, mcus, which, kind, crate::simchips::proven(&m.model()), unproven_ok, &how_to)?;
+    let how_to = format!(
+        "scribbler hw {} run {} simulated{} --unproven",
+        m.id,
+        which.unwrap_or("all"),
+        if dict.is_some() { " dict=FILE" } else { "" }
+    );
+    let (mut new, mut lines) =
+        set_in_text(&text, &l.machine.chips, mcus, which, kind, crate::simchips::proven(&m.model()), unproven_ok, &how_to)?;
     let targets = targets(&l.machine.chips, which)?;
     if dict.is_some() && (kind != SIMULATED || which.is_none() || targets.len() != 1) {
-        anyhow::bail!("dict= goes with one chip set simulated (hw {} run CHIP simulated dict=FILE): each chip's dictionary is of its own program", m.id);
+        anyhow::bail!(
+            "dict= goes with one chip set simulated (hw {} run CHIP simulated dict=FILE): each chip's dictionary is of its own program",
+            m.id
+        );
     }
     for c in &targets {
         let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
@@ -219,7 +255,10 @@ fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dic
             Some(file) => {
                 let rel = crate::simdict::take(&m.dir, &entry, file).map_err(|e| anyhow::anyhow!(e))?;
                 new = super::jsonc::set(&new, &path, &json!(rel)).map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
-                lines.push(format!("  {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash stay as they are", crate::simdict::said(&rel)));
+                lines.push(format!(
+                    "  {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash stay as they are",
+                    crate::simdict::said(&rel)
+                ));
             }
             None => {
                 // simulated by its own program's dictionary: said now if there is none
@@ -228,7 +267,11 @@ fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dic
                 }
                 if super::jsonc::parse(&new).is_ok_and(|d| d.spans.contains_key(&path)) {
                     new = super::jsonc::remove_member(&new, &path).map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
-                    lines.push(format!("  chip {}: the chosen dictionary is no longer used{}", c.id, if kind == SIMULATED { " - it speaks by its own program's again" } else { "" }));
+                    lines.push(format!(
+                        "  chip {}: the chosen dictionary is no longer used{}",
+                        c.id,
+                        if kind == SIMULATED { " - it speaks by its own program's again" } else { "" }
+                    ));
                 }
             }
         }
@@ -237,7 +280,11 @@ fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dic
     read_text(&new, &defs_of(&m.dir))?;
     if new != text {
         save(&m.dir, &new)?;
-        lines.push(if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id) } else { "from the printer's next start".to_string() });
+        lines.push(if m.running() {
+            format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id)
+        } else {
+            "from the printer's next start".to_string()
+        });
     }
     Ok(lines)
 }
@@ -250,7 +297,8 @@ fn flag(text: &str, path: &str, on: bool) -> anyhow::Result<String> {
         (true, true) => super::jsonc::remove_member(text, path),
         (true, false) => Ok(text.to_string()),
         (false, _) => super::jsonc::set(text, path, &Value::Bool(false)),
-    }.map_err(|e| anyhow::anyhow!("hardware.json: {e}"))
+    }
+    .map_err(|e| anyhow::anyhow!("hardware.json: {e}"))
 }
 
 /// `hw ID enable|disable PART`: the part stays in the file, with everything written of it, and is
@@ -259,12 +307,19 @@ fn flag(text: &str, path: &str, on: bool) -> anyhow::Result<String> {
 /// part - Klipper without a motor or a thermistor - is the printer's, as with the part unplugged).
 pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> {
     if !adopted(&m.dir) {
-        anyhow::bail!("this printer follows its printer.cfg (Legacy): a part is disabled in a hardware file of its own (`scribbler hw {} adopt`)", m.id);
+        anyhow::bail!(
+            "this printer follows its printer.cfg (Legacy): a part is disabled in a hardware file of its own (`scribbler hw {} adopt`)",
+            m.id
+        );
     }
     let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
     let doc = super::jsonc::parse(&text).map_err(|e| anyhow::anyhow!("hardware.json:{}  {}", e.line, e.what))?;
     let defs = defs_of(&m.dir);
-    let when = if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id) } else { "from the printer's next start".to_string() };
+    let when = if m.running() {
+        format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0})", m.id)
+    } else {
+        "from the printer's next start".to_string()
+    };
     // a board ("main") or one of a board's chips ("main.mcu"): everything on it goes with it
     let (board, chip) = part.split_once('.').map(|(b, c)| (b, Some(c))).unwrap_or((part, None));
     if doc.value["parts"].get(part).is_none() && doc.value["boards"].get(board).is_some() {
@@ -274,9 +329,17 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
         let path = match chip {
             None => format!("boards.{board}.enabled"),
             Some(c) => {
-                let chips: Vec<&str> = def.into_iter().flat_map(|d| d["chips"].as_array().into_iter().flatten()).filter_map(|c| c["id"].as_str()).collect();
+                let chips: Vec<&str> =
+                    def.into_iter().flat_map(|d| d["chips"].as_array().into_iter().flatten()).filter_map(|c| c["id"].as_str()).collect();
                 if !chips.contains(&c) {
-                    anyhow::bail!("board {board} ({is}) has no chip \"{c}\": {}", if chips.is_empty() { "it has no controller chips (it is the printer's own computer)".to_string() } else { chips.join(", ") });
+                    anyhow::bail!(
+                        "board {board} ({is}) has no chip \"{c}\": {}",
+                        if chips.is_empty() {
+                            "it has no controller chips (it is the printer's own computer)".to_string()
+                        } else {
+                            chips.join(", ")
+                        }
+                    );
                 }
                 format!("boards.{board}.chips.{c}.enabled")
             }
@@ -292,7 +355,9 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
             return Ok(vec![format!("{what}: {} already", if on { "enabled" } else { "disabled" })]);
         }
         let new = flag(&text, &path, on)?;
-        let l = super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &new).map_err(|e| anyhow::anyhow!("{what} was NOT {}: the machine could not be built so - {e:#}", if on { "enabled" } else { "disabled" }))?;
+        let l = super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &new).map_err(|e| {
+            anyhow::anyhow!("{what} was NOT {}: the machine could not be built so - {e:#}", if on { "enabled" } else { "disabled" })
+        })?;
         save(&m.dir, &new)?;
         let mut out = Vec::new();
         if on {
@@ -301,8 +366,14 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
             let off = l.machine.off.iter().find(|o| o.board == board && o.chip.as_deref() == chip);
             let (chips, parts) = off.map(|o| (o.chips.clone(), o.parts.clone())).unwrap_or_default();
             out.push(format!("{what}: disabled - it stays in the file with all that is written of it, and is not built into the machine (as if unplugged); back with `scribbler hw {} enable {part}`", m.id));
-            out.push(format!("  with it go: {} ({}), and the {} part(s) on {}: {}", if chips.len() == 1 { "its chip" } else { "its chips" }, chips.join(", "), parts.len(),
-                             if chips.len() == 1 { "it" } else { "them" }, if parts.is_empty() { "none".to_string() } else { parts.join(", ") }));
+            out.push(format!(
+                "  with it go: {} ({}), and the {} part(s) on {}: {}",
+                if chips.len() == 1 { "its chip" } else { "its chips" },
+                chips.join(", "),
+                parts.len(),
+                if chips.len() == 1 { "it" } else { "them" },
+                if parts.is_empty() { "none".to_string() } else { parts.join(", ") }
+            ));
             out.push(format!("  the firmware is not told: Klipper will look for {} on {} serial line, find nothing, and say so (as with the board unplugged)", chips.join(", "), if chips.len() == 1 { "its" } else { "their" }));
         }
         out.push(when);
@@ -311,7 +382,11 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
     let Some(p) = doc.value["parts"].get(part) else {
         let names: Vec<String> = doc.value["parts"].as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default();
         let boards: Vec<String> = doc.value["boards"].as_object().map(|p| p.keys().cloned().collect()).unwrap_or_default();
-        anyhow::bail!("the hardware file has no part \"{part}\": {}; its boards (BOARD, or BOARD.CHIP for one chip): {}", names.join(", "), boards.join(", "));
+        anyhow::bail!(
+            "the hardware file has no part \"{part}\": {}; its boards (BOARD, or BOARD.CHIP for one chip): {}",
+            names.join(", "),
+            boards.join(", ")
+        );
     };
     if p["enabled"].as_bool().unwrap_or(true) == on {
         return Ok(vec![format!("{part}: {} already", if on { "enabled" } else { "disabled" })]);
@@ -322,9 +397,14 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
         anyhow::bail!("{part} was NOT {}: the machine could not be built without it - {e:#}", if on { "enabled" } else { "disabled" });
     }
     save(&m.dir, &new)?;
-    Ok(vec![if on { format!("{part}: enabled - built into the machine again, as written") }
-            else { format!("{part}: disabled - it stays in the file with all that is written of it, and is not built into the machine (as if not fitted); back with `scribbler hw {} enable {part}`", m.id) },
-            when])
+    Ok(vec![
+        if on {
+            format!("{part}: enabled - built into the machine again, as written")
+        } else {
+            format!("{part}: disabled - it stays in the file with all that is written of it, and is not built into the machine (as if not fitted); back with `scribbler hw {} enable {part}`", m.id)
+        },
+        when,
+    ])
 }
 
 /// `scribbler set ID chips=...` / `chip.NAME=...` on a printer that runs from its hardware file:

@@ -58,22 +58,18 @@ const WIFI_STORE: &str = "/printer_data/gui/wpa_supplicant.conf";
 
 /// The wrapper's byte substitution (a fact of the format: what each stored byte stands for).
 const DATA_MAP: [u8; 256] = [
-    0x00, 0xa2, 0xe9, 0x0e, 0xde, 0x64, 0xee, 0x12, 0x46, 0x3b, 0xe7, 0x79, 0xa5, 0x80, 0x55, 0x33,
-    0x32, 0x3c, 0x0b, 0x7e, 0xce, 0xcc, 0x59, 0x37, 0x01, 0x9b, 0x4e, 0xc1, 0xab, 0x18, 0x72, 0x11,
-    0x9c, 0x5b, 0xe5, 0x8d, 0xe8, 0x0d, 0x69, 0x97, 0x29, 0xd9, 0xc5, 0xaf, 0x4a, 0x61, 0x7a, 0x63,
-    0x39, 0xc6, 0xbc, 0xd0, 0x92, 0xae, 0x7f, 0xdd, 0x6c, 0x07, 0x3a, 0xb9, 0x91, 0xf7, 0xc7, 0x45,
-    0x34, 0x40, 0xb5, 0x28, 0x44, 0xe6, 0xcb, 0x4d, 0x3d, 0x9e, 0x94, 0x2b, 0x60, 0xd2, 0x2f, 0x3e,
-    0x67, 0xd6, 0x52, 0xd3, 0xa8, 0xd4, 0xf8, 0x1a, 0xda, 0xec, 0x70, 0x7c, 0xa0, 0x1d, 0x06, 0x4f,
-    0x6e, 0x2d, 0xb8, 0x36, 0xf0, 0x43, 0x22, 0xbd, 0xb4, 0x82, 0x9d, 0xeb, 0xa4, 0x56, 0x76, 0xe4,
-    0x25, 0x15, 0x98, 0x71, 0xc3, 0x50, 0x49, 0x77, 0x08, 0xfb, 0x47, 0x23, 0xaa, 0x8a, 0x20, 0xfc,
-    0xf6, 0x8c, 0x85, 0x30, 0x1e, 0xc9, 0x62, 0xba, 0x53, 0x0f, 0xf2, 0x57, 0x51, 0x7b, 0x13, 0x1f,
-    0x96, 0xc0, 0x35, 0x73, 0x87, 0xdb, 0xb7, 0xa3, 0xed, 0x90, 0x5f, 0x9a, 0xdc, 0xe3, 0xe1, 0x0a,
-    0x1b, 0x17, 0xea, 0x41, 0xfe, 0x58, 0x26, 0xcd, 0x05, 0xc2, 0x02, 0x88, 0x6a, 0x9f, 0x93, 0x74,
-    0xe2, 0x2a, 0x09, 0xac, 0x81, 0x5c, 0x1c, 0xf3, 0x8b, 0xfa, 0x84, 0xa1, 0xd7, 0x5d, 0xbe, 0x75,
-    0x38, 0xe0, 0xa6, 0x2c, 0x2e, 0x66, 0x86, 0xef, 0x54, 0x68, 0xb6, 0xa9, 0xf5, 0x0c, 0xf9, 0xb3,
-    0xbf, 0x14, 0xb2, 0xfd, 0xbb, 0xd5, 0x04, 0xf4, 0xa7, 0x48, 0xf1, 0x6d, 0x6b, 0x99, 0x7d, 0x4b,
-    0xb0, 0xad, 0x21, 0x95, 0xd1, 0xcf, 0xc4, 0x24, 0xca, 0x8e, 0xb1, 0x83, 0x16, 0xdf, 0x19, 0x10,
-    0x27, 0x4c, 0x6f, 0x31, 0x3f, 0x5a, 0x65, 0x78, 0xc8, 0xd8, 0x03, 0x89, 0x5e, 0x8f, 0x42, 0xff,
+    0x00, 0xa2, 0xe9, 0x0e, 0xde, 0x64, 0xee, 0x12, 0x46, 0x3b, 0xe7, 0x79, 0xa5, 0x80, 0x55, 0x33, 0x32, 0x3c, 0x0b, 0x7e, 0xce, 0xcc,
+    0x59, 0x37, 0x01, 0x9b, 0x4e, 0xc1, 0xab, 0x18, 0x72, 0x11, 0x9c, 0x5b, 0xe5, 0x8d, 0xe8, 0x0d, 0x69, 0x97, 0x29, 0xd9, 0xc5, 0xaf,
+    0x4a, 0x61, 0x7a, 0x63, 0x39, 0xc6, 0xbc, 0xd0, 0x92, 0xae, 0x7f, 0xdd, 0x6c, 0x07, 0x3a, 0xb9, 0x91, 0xf7, 0xc7, 0x45, 0x34, 0x40,
+    0xb5, 0x28, 0x44, 0xe6, 0xcb, 0x4d, 0x3d, 0x9e, 0x94, 0x2b, 0x60, 0xd2, 0x2f, 0x3e, 0x67, 0xd6, 0x52, 0xd3, 0xa8, 0xd4, 0xf8, 0x1a,
+    0xda, 0xec, 0x70, 0x7c, 0xa0, 0x1d, 0x06, 0x4f, 0x6e, 0x2d, 0xb8, 0x36, 0xf0, 0x43, 0x22, 0xbd, 0xb4, 0x82, 0x9d, 0xeb, 0xa4, 0x56,
+    0x76, 0xe4, 0x25, 0x15, 0x98, 0x71, 0xc3, 0x50, 0x49, 0x77, 0x08, 0xfb, 0x47, 0x23, 0xaa, 0x8a, 0x20, 0xfc, 0xf6, 0x8c, 0x85, 0x30,
+    0x1e, 0xc9, 0x62, 0xba, 0x53, 0x0f, 0xf2, 0x57, 0x51, 0x7b, 0x13, 0x1f, 0x96, 0xc0, 0x35, 0x73, 0x87, 0xdb, 0xb7, 0xa3, 0xed, 0x90,
+    0x5f, 0x9a, 0xdc, 0xe3, 0xe1, 0x0a, 0x1b, 0x17, 0xea, 0x41, 0xfe, 0x58, 0x26, 0xcd, 0x05, 0xc2, 0x02, 0x88, 0x6a, 0x9f, 0x93, 0x74,
+    0xe2, 0x2a, 0x09, 0xac, 0x81, 0x5c, 0x1c, 0xf3, 0x8b, 0xfa, 0x84, 0xa1, 0xd7, 0x5d, 0xbe, 0x75, 0x38, 0xe0, 0xa6, 0x2c, 0x2e, 0x66,
+    0x86, 0xef, 0x54, 0x68, 0xb6, 0xa9, 0xf5, 0x0c, 0xf9, 0xb3, 0xbf, 0x14, 0xb2, 0xfd, 0xbb, 0xd5, 0x04, 0xf4, 0xa7, 0x48, 0xf1, 0x6d,
+    0x6b, 0x99, 0x7d, 0x4b, 0xb0, 0xad, 0x21, 0x95, 0xd1, 0xcf, 0xc4, 0x24, 0xca, 0x8e, 0xb1, 0x83, 0x16, 0xdf, 0x19, 0x10, 0x27, 0x4c,
+    0x6f, 0x31, 0x3f, 0x5a, 0x65, 0x78, 0xc8, 0xd8, 0x03, 0x89, 0x5e, 0x8f, 0x42, 0xff,
 ];
 
 fn decoded(b: &[u8]) -> Vec<u8> {
@@ -220,7 +216,11 @@ impl Rockchip {
     /// Whether the image is for the U1's chip: by the outer header where it names a chip, else
     /// by the archive's board name.
     pub fn for_rk3562(&self) -> bool {
-        if self.names_a_chip() { self.chip == "3562" } else { self.model.eq_ignore_ascii_case("RK3562") }
+        if self.names_a_chip() {
+            self.chip == "3562"
+        } else {
+            self.model.eq_ignore_ascii_case("RK3562")
+        }
     }
 
     /// Whether the outer header names a chip by its four digits, as Rockchip's packer writes it.
@@ -303,7 +303,9 @@ pub fn parameter(text: &str) -> Result<(Vec<Partition>, Option<[u8; 16]>)> {
     let mut parts = Vec::new();
     let mut root = None;
     for line in text.lines().map(str::trim) {
-        if let Some(list) = line.strip_prefix("CMDLINE:").and_then(|l| l.split_once("mtdparts=")).and_then(|(_, l)| l.split_once(':')).map(|(_, l)| l) {
+        if let Some(list) =
+            line.strip_prefix("CMDLINE:").and_then(|l| l.split_once("mtdparts=")).and_then(|(_, l)| l.split_once(':')).map(|(_, l)| l)
+        {
             for item in list.split(',').map(str::trim).filter(|i| !i.is_empty()) {
                 let bad = || anyhow!("the update's partition table has an entry this program cannot read: {item}");
                 let (size, rest) = item.split_once('@').ok_or_else(bad)?;
@@ -446,7 +448,8 @@ pub struct FitImage {
 /// FIT's start; "data-offset": from the tree's end, rounded up to four bytes).
 pub fn fit_images(tree: &[u8], len: u64) -> Result<Vec<FitImage>> {
     let bad = || anyhow!("the update's boot image is not a FIT this program can read");
-    let word = |at: usize| -> Result<usize> { tree.get(at..at + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()) as usize).ok_or_else(bad) };
+    let word =
+        |at: usize| -> Result<usize> { tree.get(at..at + 4).map(|b| u32::from_be_bytes(b.try_into().unwrap()) as usize).ok_or_else(bad) };
     if tree.len() < 40 || word(0)? != 0xd00d_feed {
         return Err(bad());
     }
@@ -475,7 +478,13 @@ pub fn fit_images(tree: &[u8], len: u64) -> Result<Vec<FitImage>> {
                 path.push(String::from_utf8_lossy(&s[..n]).to_string());
                 at += (n + 4) & !3;
                 if path.len() == 3 && path[1] == "images" {
-                    images.push(FitImage { name: path[2].clone(), kind: String::new(), compression: String::new(), span: Span { at: 0, len: 0 }, sha256: None });
+                    images.push(FitImage {
+                        name: path[2].clone(),
+                        kind: String::new(),
+                        compression: String::new(),
+                        span: Span { at: 0, len: 0 },
+                        sha256: None,
+                    });
                     relative.push(false);
                 }
                 if path.len() == 4 {
@@ -722,7 +731,11 @@ pub fn squashfs_dir(file: &Path, at: u64, dir: &str) -> Result<Vec<(String, Vec<
         }
         if let (InnerNode::File(f), Some(name)) = (&node.inner, rel.file_name().and_then(|n| n.to_str())) {
             let mut data = Vec::new();
-            fs.file(f).reader().take(1 << 20).read_to_end(&mut data).map_err(|e| anyhow!("reading {name} out of the update's root file system: {e}"))?;
+            fs.file(f)
+                .reader()
+                .take(1 << 20)
+                .read_to_end(&mut data)
+                .map_err(|e| anyhow!("reading {name} out of the update's root file system: {e}"))?;
             out.push((name.to_string(), data));
         }
     }
@@ -742,7 +755,11 @@ pub fn squashfs_files(file: &Path, at: u64, paths: &[&str]) -> Result<Vec<(Strin
         let Some(path) = paths.iter().find(|p| rel == Path::new(p)) else { continue };
         if let InnerNode::File(f) = &node.inner {
             let mut data = Vec::new();
-            fs.file(f).reader().take(64 << 10).read_to_end(&mut data).map_err(|e| anyhow!("reading {path} out of the update's root file system: {e}"))?;
+            fs.file(f)
+                .reader()
+                .take(64 << 10)
+                .read_to_end(&mut data)
+                .map_err(|e| anyhow!("reading {path} out of the update's root file system: {e}"))?;
             out.push((path.to_string(), data));
         }
     }
@@ -793,7 +810,13 @@ fn maker_full_version(s: &str) -> bool {
 impl Origin {
     /// From what was read out of the file: the wrapper's version, whether the Rockchip image's
     /// header names its chip, and the root file system's version files (None: not there).
-    pub fn from_parts(wrapper_version: &str, header_names_chip: bool, full: Option<&str>, base: Option<&str>, profile: Option<&str>) -> Origin {
+    pub fn from_parts(
+        wrapper_version: &str,
+        header_names_chip: bool,
+        full: Option<&str>,
+        base: Option<&str>,
+        profile: Option<&str>,
+    ) -> Origin {
         let clean = |s: &str| s.trim().chars().filter(|c| !c.is_control()).take(80).collect::<String>();
         let mut signs = Vec::new();
         if !maker_version(wrapper_version) {
@@ -803,7 +826,9 @@ impl Origin {
             signs.push("the image for the Linux board was not packed with Rockchip's packer (its header names no chip)".to_string());
         }
         match full {
-            Some(f) if !maker_full_version(f.trim()) => signs.push(format!("the firmware calls itself \"{}\", which is not a {MAKER} version", clean(f))),
+            Some(f) if !maker_full_version(f.trim()) => {
+                signs.push(format!("the firmware calls itself \"{}\", which is not a {MAKER} version", clean(f)))
+            }
             Some(_) => {}
             None => signs.push("the firmware has no version file (/etc/FULLVERSION)".to_string()),
         }
@@ -991,7 +1016,10 @@ fn unpack(update: &Path, dir: &Path, fresh: bool, say: &dyn Fn(&str)) -> Result<
     let soc = w.part("update.img").ok_or_else(|| anyhow!("the update has no image for the Linux board"))?;
     let rk = rockchip(&mut f, &soc.span)?;
     if !rk.for_rk3562() {
-        bail!("the update's image is for another board (Rockchip \"{}\", not the U1's RK3562)", if rk.model.is_empty() { &rk.chip } else { &rk.model });
+        bail!(
+            "the update's image is for another board (Rockchip \"{}\", not the U1's RK3562)",
+            if rk.model.is_empty() { &rk.chip } else { &rk.model }
+        );
     }
     // said before anything is written: a file that is not the maker's own build (gone on with)
     let origin = origin_of(update, &w, &rk)?;
@@ -1106,7 +1134,9 @@ pub fn join_wifi(image: &Path, scratch: &Path, debug: bool) -> Result<()> {
     }
     let _ = std::fs::remove_file(tmp);
     r?;
-    if fs.read(WIFI_STORE) != wifi_store().as_bytes() || (debug && fs.read(&format!("{UPPER}{DEBUG_WIFI_STORE}")) != wifi_store().as_bytes()) {
+    if fs.read(WIFI_STORE) != wifi_store().as_bytes()
+        || (debug && fs.read(&format!("{UPPER}{DEBUG_WIFI_STORE}")) != wifi_store().as_bytes())
+    {
         bail!("could not put the Wi-Fi network into the printer's storage");
     }
     Ok(())
@@ -1168,16 +1198,27 @@ fn put_adb(fs: &disk::Fs, scratch: &Path, adbd: &Path, service: &str) -> Result<
     let empty = scratch.join("adb-switch.tmp");
     std::fs::write(&tmp, service)?;
     std::fs::write(&empty, b"")?;
-    let r = fs.mkdirs(&format!("{UPPER}/usr/bin"))
+    let r = fs
+        .mkdirs(&format!("{UPPER}/usr/bin"))
         .and_then(|_| fs.mkdirs(&format!("{UPPER}/etc/init.d")))
         .and_then(|_| fs.write(&daemon, adbd))
         .and_then(|_| fs.write(&script, &tmp))
         .and_then(|_| fs.write(DEBUG_SWITCH, &empty))
-        .and_then(|_| fs.script(&[daemon.as_str(), script.as_str()].iter().flat_map(|f| [format!("sif {f} mode 0100755"), format!("sif {f} uid 0"), format!("sif {f} gid 0")]).collect::<Vec<_>>()));
+        .and_then(|_| {
+            fs.script(
+                &[daemon.as_str(), script.as_str()]
+                    .iter()
+                    .flat_map(|f| [format!("sif {f} mode 0100755"), format!("sif {f} uid 0"), format!("sif {f} gid 0")])
+                    .collect::<Vec<_>>(),
+            )
+        });
     let _ = std::fs::remove_file(tmp);
     let _ = std::fs::remove_file(empty);
     r?;
-    if fs.read(&daemon) != std::fs::read(adbd)? || fs.read(&script) != service.as_bytes() || !fs.list("/").iter().any(|e| e.name == DEBUG_SWITCH.trim_start_matches('/')) {
+    if fs.read(&daemon) != std::fs::read(adbd)?
+        || fs.read(&script) != service.as_bytes()
+        || !fs.list("/").iter().any(|e| e.name == DEBUG_SWITCH.trim_start_matches('/'))
+    {
         bail!("could not put the adb daemon on the printer");
     }
     Ok(())
@@ -1279,15 +1320,19 @@ pub fn slot_append(dir: &Path, append: &str) -> String {
     if current_slot(dir) != 'b' {
         return append.to_string();
     }
-    append.split(' ').map(|w| {
-        if w.starts_with("root=") {
-            "root=PARTLABEL=system_b".to_string()
-        } else if w.starts_with("android_slotsufix=") {
-            "android_slotsufix=_b".to_string()
-        } else {
-            w.to_string()
-        }
-    }).collect::<Vec<_>>().join(" ")
+    append
+        .split(' ')
+        .map(|w| {
+            if w.starts_with("root=") {
+                "root=PARTLABEL=system_b".to_string()
+            } else if w.starts_with("android_slotsufix=") {
+                "android_slotsufix=_b".to_string()
+            } else {
+                w.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// What the firmware in a slot is, after `switch_slot`.
@@ -1317,12 +1362,19 @@ pub fn switch_slot(dir: &Path, slot: char, say: &dyn Fn(&str)) -> Result<Switche
     let (full, base, profile) = (of(VERSION_FILES[0]), of(VERSION_FILES[1]), of(VERSION_FILES[2]));
     let version = full.clone().unwrap_or_default();
     let number = version.split('_').next().unwrap_or("").to_string();
-    let origin = Origin::from_parts(if maker_full_version(&version) { &number } else { &version }, true, full.as_deref(), base.as_deref(), profile.as_deref());
+    let origin = Origin::from_parts(
+        if maker_full_version(&version) { &number } else { &version },
+        true,
+        full.as_deref(),
+        base.as_deref(),
+        profile.as_deref(),
+    );
     // what of ours was in the old overlay: our adb daemon and its script
     let fs = disk::Fs::open(&image, "oem").ok_or_else(|| anyhow!("the printer's storage has no oem partition"))?;
     fs.settle()?;
     let (adbd, service) = (fs.read(&format!("{UPPER}{ADBD}")), fs.read(&format!("{UPPER}{ADB_SCRIPT}")));
-    let adb = (!adbd.is_empty() && service.starts_with(b"#!/bin/sh\n") && String::from_utf8_lossy(&service).contains(ADBD)).then_some((adbd, service));
+    let adb = (!adbd.is_empty() && service.starts_with(b"#!/bin/sh\n") && String::from_utf8_lossy(&service).contains(ADBD))
+        .then_some((adbd, service));
     remove_tree(&fs, OVERLAY)?;
     // (the kernel last: a switch cut off half-way is done again at the next start)
     std::fs::write(dir.join(DTB), &dtb)?;
@@ -1407,7 +1459,11 @@ mod tests {
     fn the_adb_script_on_a_u1() {
         // rcS runs it with "start" and waits for it: it must come back at once (as the Ingenic boards')
         let s = adb_service(None, true);
-        assert!(s.starts_with("#!/bin/sh\n") && s.contains("\tstart-stop-daemon -S -b -m -p /tmp/nocry-adbd.pid -a /bin/sh -- -c \\\n") && !s.contains(" &\n"));
+        assert!(
+            s.starts_with("#!/bin/sh\n")
+                && s.contains("\tstart-stop-daemon -S -b -m -p /tmp/nocry-adbd.pid -a /bin/sh -- -c \\\n")
+                && !s.contains(" &\n")
+        );
         assert!(s.contains("; while :; do /usr/bin/nocry-adbd --tcp 0.0.0.0:5555; sleep 2; done'\n") && !s.contains("ttyS"));
         // with the line: opened by the script's shell before the loop, and named to the daemon
         let s = adb_service(Some(1), true);
@@ -1516,12 +1572,20 @@ mod tests {
 
     #[test]
     fn the_wrapper_and_its_parts() {
-        let parts = vec![("update.img", vec![1u8; 300]), ("at32f403a.bin", vec![2u8; 40]), ("at32f415.bin", vec![3u8; 50]), ("MCU_DESC", b"20261110105617-27a6d37c18\n".to_vec()),
-                         ("gd32h757.bin", vec![5u8; 60])];
+        let parts = vec![
+            ("update.img", vec![1u8; 300]),
+            ("at32f403a.bin", vec![2u8; 40]),
+            ("at32f415.bin", vec![3u8; 50]),
+            ("MCU_DESC", b"20261110105617-27a6d37c18\n".to_vec()),
+            ("gd32h757.bin", vec![5u8; 60]),
+        ];
         let file = wrapped(&parts);
         let w = wrapper(&mut Cursor::new(&file), file.len() as u64).unwrap();
         assert_eq!((w.version.as_str(), w.date.as_str()), ("2.1.2.159", "20261110113009"));
-        assert_eq!(w.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["update.img", "at32f403a.bin", "at32f415.bin", "MCU_DESC", "gd32h757.bin"]);
+        assert_eq!(
+            w.parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+            ["update.img", "at32f403a.bin", "at32f415.bin", "MCU_DESC", "gd32h757.bin"]
+        );
         for (p, (_, data)) in w.parts.iter().zip(&parts) {
             assert_eq!(&file[p.span.at as usize..(p.span.at + p.span.len) as usize], &data[..], "{}", p.name);
             assert_eq!(md5_of(&mut Cursor::new(&file), &p.span).unwrap(), p.md5, "{}", p.name);
@@ -1542,8 +1606,13 @@ mod tests {
 
     #[test]
     fn rockchips_image_and_its_partitions() {
-        let image = rkfw(&[("package-file", "package-file", b"# NAME PATH\n".to_vec(), 0xffff_ffff), ("parameter", "parameter.txt", PARAMETER.as_bytes().to_vec(), 0),
-                           ("uboot_a", "uboot.img", vec![7u8; 5000], 0x4000), ("uboot_b", "uboot.img", vec![7u8; 5000], 0x6000), ("oem", "oem.img", vec![9u8; 100], 0x156000)]);
+        let image = rkfw(&[
+            ("package-file", "package-file", b"# NAME PATH\n".to_vec(), 0xffff_ffff),
+            ("parameter", "parameter.txt", PARAMETER.as_bytes().to_vec(), 0),
+            ("uboot_a", "uboot.img", vec![7u8; 5000], 0x4000),
+            ("uboot_b", "uboot.img", vec![7u8; 5000], 0x6000),
+            ("oem", "oem.img", vec![9u8; 100], 0x156000),
+        ]);
         let mut file = vec![0xeeu8; 192];
         file.extend(&image);
         let span = Span { at: 192, len: image.len() as u64 };
@@ -1599,13 +1668,19 @@ mod tests {
         assert_eq!(u32::from_le_bytes(h[88..92].try_into().unwrap()), crc32(&head[1024..]));
         assert_eq!(&tail[..128 * 128], &head[1024..]);
         let backup = &tail[128 * 128..];
-        assert_eq!((u64::from_le_bytes(backup[24..32].try_into().unwrap()), u64::from_le_bytes(backup[72..80].try_into().unwrap())), (total - 1, total - 33));
+        assert_eq!(
+            (u64::from_le_bytes(backup[24..32].try_into().unwrap()), u64::from_le_bytes(backup[72..80].try_into().unwrap())),
+            (total - 1, total - 33)
+        );
         // userdata takes the rest, up to the backup table
         assert_eq!(table[8], ("userdata".to_string(), 0x356000, total - 34 + 1 - 0x356000));
         // system_a has the identity the kernel's command line names (PARTUUID=614e0000-0000)
         let e = &head[1024 + 5 * 128..1024 + 6 * 128];
         assert_eq!(&e[16..20], &[0x00, 0x00, 0x4e, 0x61]);
-        assert_eq!(String::from_utf16_lossy(&e[56..72].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()), "system_a");
+        assert_eq!(
+            String::from_utf16_lossy(&e[56..72].chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()),
+            "system_a"
+        );
         // every partition its own identity, the same each time
         let ids: std::collections::HashSet<&[u8]> = (0..9).map(|n| &head[1024 + n * 128 + 16..1024 + n * 128 + 32]).collect();
         assert_eq!(ids.len(), 9);
@@ -1623,7 +1698,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
         // too small an eMMC, overlapping partitions
         assert!(gpt(&parts, root, 0x100000).is_err());
-        let overlap = vec![Partition { name: "a".into(), first: 0x4000, sectors: Some(0x2000) }, Partition { name: "b".into(), first: 0x5000, sectors: Some(0x2000) }];
+        let overlap = vec![
+            Partition { name: "a".into(), first: 0x4000, sectors: Some(0x2000) },
+            Partition { name: "b".into(), first: 0x5000, sectors: Some(0x2000) },
+        ];
         assert!(gpt(&overlap, None, total).is_err());
     }
 
@@ -1674,15 +1752,43 @@ mod tests {
         use sha2::{Digest, Sha256};
         let (dtb, kernel) = (vec![0xd0u8; 100], vec![0x4bu8; 3000]);
         // as Rockchip's mkimage -E -p 0x800 leaves it: the data at stated places behind the tree
-        let tree = fdt(&Node("", vec![("description", b"FIT\0".to_vec())], vec![
-            Node("images", vec![], vec![
-                Node("fdt", vec![("type", b"flat_dt\0".to_vec()), ("compression", b"none\0".to_vec()), ("data-size", be(100)), ("data-position", be(0x800))],
-                     vec![Node("hash", vec![("algo", b"sha256\0".to_vec()), ("value", Sha256::digest(&dtb).to_vec())], vec![])]),
-                Node("kernel", vec![("type", b"kernel\0".to_vec()), ("compression", b"lz4\0".to_vec()), ("data-size", be(3000)), ("data-position", be(0xa00))],
-                     vec![Node("hash", vec![("algo", b"crc32\0".to_vec()), ("value", vec![1, 2, 3, 4])], vec![])]),
-            ]),
-            Node("configurations", vec![("default", b"conf\0".to_vec())], vec![Node("conf", vec![("kernel", b"kernel\0".to_vec())], vec![])]),
-        ]));
+        let tree = fdt(&Node(
+            "",
+            vec![("description", b"FIT\0".to_vec())],
+            vec![
+                Node(
+                    "images",
+                    vec![],
+                    vec![
+                        Node(
+                            "fdt",
+                            vec![
+                                ("type", b"flat_dt\0".to_vec()),
+                                ("compression", b"none\0".to_vec()),
+                                ("data-size", be(100)),
+                                ("data-position", be(0x800)),
+                            ],
+                            vec![Node("hash", vec![("algo", b"sha256\0".to_vec()), ("value", Sha256::digest(&dtb).to_vec())], vec![])],
+                        ),
+                        Node(
+                            "kernel",
+                            vec![
+                                ("type", b"kernel\0".to_vec()),
+                                ("compression", b"lz4\0".to_vec()),
+                                ("data-size", be(3000)),
+                                ("data-position", be(0xa00)),
+                            ],
+                            vec![Node("hash", vec![("algo", b"crc32\0".to_vec()), ("value", vec![1, 2, 3, 4])], vec![])],
+                        ),
+                    ],
+                ),
+                Node(
+                    "configurations",
+                    vec![("default", b"conf\0".to_vec())],
+                    vec![Node("conf", vec![("kernel", b"kernel\0".to_vec())], vec![])],
+                ),
+            ],
+        ));
         let mut fit = tree.clone();
         fit.resize(0x800, 0);
         fit.extend(&dtb);
@@ -1690,16 +1796,30 @@ mod tests {
         fit.extend(&kernel);
         let images = fit_images(&fit[..tree.len()], fit.len() as u64).unwrap();
         assert_eq!(images.len(), 2);
-        assert_eq!((images[0].name.as_str(), images[0].kind.as_str(), images[0].compression.as_str(), &images[0].span), ("fdt", "flat_dt", "none", &Span { at: 0x800, len: 100 }));
+        assert_eq!(
+            (images[0].name.as_str(), images[0].kind.as_str(), images[0].compression.as_str(), &images[0].span),
+            ("fdt", "flat_dt", "none", &Span { at: 0x800, len: 100 })
+        );
         assert_eq!(images[0].sha256.as_deref(), Some(&Sha256::digest(&dtb)[..]));
-        assert_eq!((images[1].kind.as_str(), images[1].compression.as_str(), &images[1].span, &images[1].sha256), ("kernel", "lz4", &Span { at: 0xa00, len: 3000 }, &None));
+        assert_eq!(
+            (images[1].kind.as_str(), images[1].compression.as_str(), &images[1].span, &images[1].sha256),
+            ("kernel", "lz4", &Span { at: 0xa00, len: 3000 }, &None)
+        );
         // data that would lie outside the FIT
         assert!(fit_images(&fit[..tree.len()], 0xa00 + 2999).is_err());
         // the data in the tree itself, and counted from the tree's end
-        let tree = fdt(&Node("", vec![], vec![Node("images", vec![], vec![
-            Node("a", vec![("type", b"flat_dt\0".to_vec()), ("data", vec![1, 2, 3, 4, 5])], vec![]),
-            Node("b", vec![("type", b"kernel\0".to_vec()), ("data-offset", be(8)), ("data-size", be(16))], vec![]),
-        ])]));
+        let tree = fdt(&Node(
+            "",
+            vec![],
+            vec![Node(
+                "images",
+                vec![],
+                vec![
+                    Node("a", vec![("type", b"flat_dt\0".to_vec()), ("data", vec![1, 2, 3, 4, 5])], vec![]),
+                    Node("b", vec![("type", b"kernel\0".to_vec()), ("data-offset", be(8)), ("data-size", be(16))], vec![]),
+                ],
+            )],
+        ));
         let images = fit_images(&tree, tree.len() as u64 + 100).unwrap();
         assert_eq!(&tree[images[0].span.at as usize..][..5], &[1, 2, 3, 4, 5]);
         assert_eq!(images[1].span, Span { at: (tree.len() as u64).div_ceil(4) * 4 + 8, len: 16 });
@@ -1787,7 +1907,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let text: Vec<u8> = (0..200_000u32).flat_map(|i| format!("line {} of the kernel\n", i % 977).into_bytes()).collect();
         std::fs::write(dir.join("plain"), &text).unwrap();
-        if let Ok(o) = std::process::Command::new("lz4").arg("-9").arg("-f").arg("-q").arg(dir.join("plain")).arg(dir.join("packed")).output() {
+        if let Ok(o) =
+            std::process::Command::new("lz4").arg("-9").arg("-f").arg("-q").arg(dir.join("plain")).arg(dir.join("packed")).output()
+        {
             if o.status.success() {
                 assert_eq!(unlz4(&std::fs::read(dir.join("packed")).unwrap(), 64 << 20).unwrap(), text);
             }
@@ -1844,16 +1966,29 @@ mod tests {
         for d in ["/overlay/upper/etc/nginx/sites-enabled", "/overlay/upper/home/lava/a/b/c", "/overlay/work/work", "/printer_data/gui"] {
             fs.mkdirs(d).unwrap();
         }
-        for f in ["/overlay/upper/etc/nginx/nginx.conf", "/overlay/upper/home/lava/a/b/c/x", "/overlay/upper/home/lava/a/y", "/printer_data/gui/wpa_supplicant.conf"] {
+        for f in [
+            "/overlay/upper/etc/nginx/nginx.conf",
+            "/overlay/upper/home/lava/a/b/c/x",
+            "/overlay/upper/home/lava/a/y",
+            "/printer_data/gui/wpa_supplicant.conf",
+        ] {
             fs.write(f, &some).unwrap();
         }
         // a link and a whiteout, as an overlay's upper directory has them
-        fs.script(&["symlink /overlay/upper/etc/nginx/sites-enabled/fluidd /etc/nginx/sites-available/fluidd".to_string(), "cd /overlay/upper/etc".to_string(), "mknod gone c 0 0".to_string()]).unwrap();
+        fs.script(&[
+            "symlink /overlay/upper/etc/nginx/sites-enabled/fluidd /etc/nginx/sites-available/fluidd".to_string(),
+            "cd /overlay/upper/etc".to_string(),
+            "mknod gone c 0 0".to_string(),
+        ])
+        .unwrap();
         assert_eq!(fs.list("/overlay/upper/etc").len(), 3);
         remove_tree(&fs, OVERLAY).unwrap();
         fs.script(&[format!("rm {DEBUG_SWITCH}")]).unwrap();
         assert!(fs.list(OVERLAY).is_empty());
-        assert_eq!(fs.list("/").iter().map(|e| e.name.as_str()).filter(|n| *n != "lost+found").collect::<Vec<_>>(), ["overlay", "printer_data"]);
+        assert_eq!(
+            fs.list("/").iter().map(|e| e.name.as_str()).filter(|n| *n != "lost+found").collect::<Vec<_>>(),
+            ["overlay", "printer_data"]
+        );
         assert_eq!(fs.read("/printer_data/gui/wpa_supplicant.conf"), b"kept\n");
         let cleared = Command::new(&fsck).arg("-fn").arg(&path).output().unwrap();
         // an empty directory is left alone
@@ -1874,7 +2009,13 @@ mod tests {
         assert!(own.makers() && own.warning().is_none());
         assert_eq!(own.says, "2.1.2.159_20261110113009");
         // built by others from it, as two such files were seen: every sign
-        let theirs = Origin::from_parts("2.0.0.2050de1a77", false, Some("2.0.0-paxx12-24\n"), Some("2.0.0.205_20260914173503\n"), Some("extended\n"));
+        let theirs = Origin::from_parts(
+            "2.0.0.2050de1a77",
+            false,
+            Some("2.0.0-paxx12-24\n"),
+            Some("2.0.0.205_20260914173503\n"),
+            Some("extended\n"),
+        );
         assert!(!theirs.makers());
         assert_eq!(theirs.signs.len(), 5);
         assert_eq!(theirs.warning().unwrap(),
@@ -1887,12 +2028,19 @@ mod tests {
         assert!(!Origin::from_parts("2.1.2.159", true, Some("2.1.2.159_20261110113009"), None, Some("x")).makers());
         let none = Origin::from_parts("2.1.2.159", true, None, None, None);
         assert_eq!((none.makers(), none.says.as_str()), (false, "2.1.2.159"));
-        assert_eq!(none.warning().unwrap(), "note: this update file says it is \"2.1.2.159\". It was not built by Snapmaker; scribbler goes on with it as it is.");
+        assert_eq!(
+            none.warning().unwrap(),
+            "note: this update file says it is \"2.1.2.159\". It was not built by Snapmaker; scribbler goes on with it as it is."
+        );
         // what a file says is shown without its control characters, and not at any length
         let odd = Origin::from_parts("1", true, Some(&format!("a\x1b[31mb\n{}", "x".repeat(500))), None, None);
         assert!(odd.says.starts_with("a[31mb") && odd.says.chars().count() == 80);
         assert!(maker_version("10.0.12.3") && !maker_version("2.1.2") && !maker_version("2.1.2.") && !maker_version("2.1.2.x"));
-        assert!(maker_full_version("2.0.0.205_20260914173503") && !maker_full_version("2.0.0.205_2026") && !maker_full_version("2.0.0-paxx12-24"));
+        assert!(
+            maker_full_version("2.0.0.205_20260914173503")
+                && !maker_full_version("2.0.0.205_2026")
+                && !maker_full_version("2.0.0-paxx12-24")
+        );
     }
 
     /// Whose build a real update file is: SCRIBBLER_U1_UPDATE=<the file> cargo test --release -- --ignored --nocapture a_real_updates_origin

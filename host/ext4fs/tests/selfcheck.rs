@@ -100,10 +100,17 @@ fn in_a_partition_of_an_image_file() {
         f.set_len(offset + bytes + (1 << 20)).unwrap();
         ext4fs::mkfs::make(&mut f, offset, bytes, "selfcheck").unwrap();
     }
-    exercise(&|write| {
-        let part = Part::open(&path, offset, Some(bytes), write).unwrap();
-        if write { Fs::open_rw(Box::new(part)).unwrap() } else { Fs::open(Box::new(part)).unwrap() }
-    }, "in a file");
+    exercise(
+        &|write| {
+            let part = Part::open(&path, offset, Some(bytes), write).unwrap();
+            if write {
+                Fs::open_rw(Box::new(part)).unwrap()
+            } else {
+                Fs::open(Box::new(part)).unwrap()
+            }
+        },
+        "in a file",
+    );
     assert_eq!(Fs::open(Box::new(Part::open(&path, offset, Some(bytes), false).unwrap())).unwrap().info().label, "selfcheck");
     let _ = std::fs::remove_file(path);
 }
@@ -130,7 +137,8 @@ fn refusals() {
     fs.write_file("/a", &mut &b"a"[..], 0o644, 0, 0).unwrap();
     assert_eq!(fs.read_path("/a").unwrap(), b"a");
     // incompat: inline data, encryption, an unknown bit - not even read
-    for (bit, name) in [(0x8000u32, "inline_data"), (0x10000, "encrypt"), (0x20000, "casefold"), (0x100, "mmp"), (0x400_0000, "0x4000000")] {
+    for (bit, name) in [(0x8000u32, "inline_data"), (0x10000, "encrypt"), (0x20000, "casefold"), (0x100, "mmp"), (0x400_0000, "0x4000000")]
+    {
         let e = Fs::open(Box::new(with(96, bit))).err().expect("opened");
         assert_eq!(e.kind, ErrorKind::Unsupported);
         assert!(e.message.contains(name), "{}: no word of {name}", e.message);

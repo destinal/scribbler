@@ -43,7 +43,7 @@ use crate::machine::{self, Machine};
 use crate::paths;
 use crate::qmp;
 use crate::snapshot::{self, Taking};
-use crate::tools::{self, Outcome, Want, Waiting};
+use crate::tools::{self, Outcome, Waiting, Want};
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
@@ -75,20 +75,41 @@ const SHIPPED: &[(&str, &str)] = &[
 
 /// The kinds of step.
 const KINDS: &[&str] = &[
-    "start", "stop", "power_cycle", "wait", "gcode", "adb", "adb_bg", "push", "git", "control", "set", "tap", "swipe", "wait_log", "mark", "message", "sleep", "note",
-    "fetch", "install_update", "attach",
+    "start",
+    "stop",
+    "power_cycle",
+    "wait",
+    "gcode",
+    "adb",
+    "adb_bg",
+    "push",
+    "git",
+    "control",
+    "set",
+    "tap",
+    "swipe",
+    "wait_log",
+    "mark",
+    "message",
+    "sleep",
+    "note",
+    "fetch",
+    "install_update",
+    "attach",
 ];
 
 /// What else a step may say.
 const COMMON: &[&str] = &[
-    "say", "timeout", "tries", "optional", "if", "when", "within", "expect", "capture", "until", "every", "settle", "grace", "log", "to", "ref", "origin",
-    "match", "fail", "after", "again", "screen", "connect", "comment", "back", "file", "sha256", "size", "local",
+    "say", "timeout", "tries", "optional", "if", "when", "within", "expect", "capture", "until", "every", "settle", "grace", "log", "to",
+    "ref", "origin", "match", "fail", "after", "again", "screen", "connect", "comment", "back", "file", "sha256", "size", "local",
 ];
 
 /// A log's path that begins so is a file this computer keeps of the printer (`Run::host_log`).
 const HOST_LOG: &str = "host:";
 
-const TOP: &[&str] = &["id", "title", "about", "models", "firmware", "from", "settings", "speedups", "params", "logs", "screen", "steps", "result", "comment"];
+const TOP: &[&str] = &[
+    "id", "title", "about", "models", "firmware", "from", "settings", "speedups", "params", "logs", "screen", "steps", "result", "comment",
+];
 
 pub struct Recipe {
     pub id: String,
@@ -150,10 +171,12 @@ fn swipe_points(v: &Value) -> Option<[f64; 4]> {
 
 /// The points a swipe moves through after it is pressed: SWIPE_STEPS of them, the last its end.
 fn swipe_path(p: [f64; 4]) -> Vec<(f64, f64)> {
-    (1..=SWIPE_STEPS).map(|i| {
-        let t = i as f64 / SWIPE_STEPS as f64;
-        (p[0] + (p[2] - p[0]) * t, p[1] + (p[3] - p[1]) * t)
-    }).collect()
+    (1..=SWIPE_STEPS)
+        .map(|i| {
+            let t = i as f64 / SWIPE_STEPS as f64;
+            (p[0] + (p[2] - p[0]) * t, p[1] + (p[3] - p[1]) * t)
+        })
+        .collect()
 }
 
 /// Whether a step's "if" (its parameters put in) asks for the step: text that is not empty, "false",
@@ -203,7 +226,14 @@ pub fn validate(v: &Value) -> Result<()> {
                 bail!("{id}: step {}: unknown key \"{k}\"", i + 1);
             }
         }
-        for (k, re) in [("expect", &s["expect"]["match"]), ("until", &s["until"]), ("match", &s["match"]), ("fail", &s["fail"]), ("after", &s["after"]["match"]), ("when", &s["when"]["match"])] {
+        for (k, re) in [
+            ("expect", &s["expect"]["match"]),
+            ("until", &s["until"]),
+            ("match", &s["match"]),
+            ("fail", &s["fail"]),
+            ("after", &s["after"]["match"]),
+            ("when", &s["when"]["match"]),
+        ] {
             if let Some(r) = re.as_str() {
                 regex::Regex::new(r).map_err(|e| anyhow!("{id}: step {}: {k}: {e}", i + 1))?;
             }
@@ -215,7 +245,13 @@ pub fn validate(v: &Value) -> Result<()> {
                 }
             }
         }
-        if let Some(l) = s["wait_log"].as_str().or(s["mark"].as_str()).or(s["expect"]["log"].as_str()).or(s["after"]["log"].as_str()).or(s["when"]["log"].as_str()) {
+        if let Some(l) = s["wait_log"]
+            .as_str()
+            .or(s["mark"].as_str())
+            .or(s["expect"]["log"].as_str())
+            .or(s["after"]["log"].as_str())
+            .or(s["when"]["log"].as_str())
+        {
             if !v["logs"][l].is_string() {
                 bail!("{id}: step {}: no log \"{l}\" in \"logs\"", i + 1);
             }
@@ -224,7 +260,10 @@ pub fn validate(v: &Value) -> Result<()> {
             bail!("{id}: step {}: swipe: [x1, y1, x2, y2], where it is pressed and where it is let go", i + 1);
         }
         if s.get("attach").is_some() && s["attach"].as_str().map_or(true, |a| a.trim().is_empty()) {
-            bail!("{id}: step {}: attach: what is attached and its words, as `scribbler attach ID` takes them (\"cfs to=rs485a feeds=t0\")", i + 1);
+            bail!(
+                "{id}: step {}: attach: what is attached and its words, as `scribbler attach ID` takes them (\"cfs to=rs485a feeds=t0\")",
+                i + 1
+            );
         }
         if s.get("wait").is_some() {
             s["wait"].as_str().unwrap_or("").parse::<Want>().map_err(|e| anyhow!("{id}: step {}: {e}", i + 1))?;
@@ -232,8 +271,13 @@ pub fn validate(v: &Value) -> Result<()> {
         if s.get("fetch").is_some() {
             // only a file that is pinned: an address that always gives the same bytes, and their hash
             let sha = s["sha256"].as_str().unwrap_or("");
-            if !s["fetch"].as_str().is_some_and(|u| u.starts_with("https://")) || s["file"].as_str().map_or(true, str::is_empty)
-                || sha.len() != 64 || !sha.bytes().all(|c| c.is_ascii_hexdigit()) || !s["size"].is_u64() || !s["capture"].is_string() {
+            if !s["fetch"].as_str().is_some_and(|u| u.starts_with("https://"))
+                || s["file"].as_str().map_or(true, str::is_empty)
+                || sha.len() != 64
+                || !sha.bytes().all(|c| c.is_ascii_hexdigit())
+                || !s["size"].is_u64()
+                || !s["capture"].is_string()
+            {
                 bail!("{id}: step {}: fetch: an https address, with \"file\" (the name to keep it under), \"sha256\" (64 hex digits), \"size\" (bytes) and \"capture\" (the name the file's path gets)", i + 1);
             }
         }
@@ -248,7 +292,10 @@ pub fn validate(v: &Value) -> Result<()> {
 /// the place of a shipped one of the same id). One that cannot be read is left out, said on stderr.
 pub fn all() -> Vec<Recipe> {
     let mut out: Vec<Recipe> = Vec::new();
-    let mut add = |text: &str, source: String| match serde_json::from_str::<Value>(text).map_err(anyhow::Error::from).and_then(|v| validate(&v).map(|_| v)) {
+    let mut add = |text: &str, source: String| match serde_json::from_str::<Value>(text)
+        .map_err(anyhow::Error::from)
+        .and_then(|v| validate(&v).map(|_| v))
+    {
         Ok(v) => {
             let id = v["id"].as_str().unwrap_or("").to_string();
             out.retain(|r| r.id != id);
@@ -259,8 +306,13 @@ pub fn all() -> Vec<Recipe> {
     for (name, text) in SHIPPED {
         add(text, format!("shipped ({name})"));
     }
-    let mut files: Vec<PathBuf> = std::fs::read_dir(paths::work().join("recipes")).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(paths::work().join("recipes"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        .collect();
     files.sort();
     for f in files {
         if let Ok(text) = std::fs::read_to_string(&f) {
@@ -371,8 +423,10 @@ pub fn find_adbd(model: &str, given: Option<&Path>) -> Result<PathBuf> {
 /// of its own with the exit status - on a line of its own also when the output did not end in a
 /// newline (curl's answer does not), else the marker would be glued to the last line and not seen.
 fn bg_script(recipe: &str, cmd: &str, log: &str) -> String {
-    format!("#!/bin/sh\n# scribbler recipe {recipe}: the command of one step, left running by itself\ncd /\n(\n{cmd}\n) > {log} 2>&1\n\
-             r=$?\nt=$(tail -c 1 {log} 2>/dev/null) || t=x\n[ -z \"$t\" ] || echo >> {log}\necho \"SCRIBBLER-RECIPE-EXIT=$r\" >> {log}\n")
+    format!(
+        "#!/bin/sh\n# scribbler recipe {recipe}: the command of one step, left running by itself\ncd /\n(\n{cmd}\n) > {log} 2>&1\n\
+             r=$?\nt=$(tail -c 1 {log} 2>/dev/null) || t=x\n[ -z \"$t\" ] || echo >> {log}\necho \"SCRIBBLER-RECIPE-EXIT=$r\" >> {log}\n"
+    )
 }
 
 // ---- running a recipe
@@ -479,7 +533,12 @@ impl<'a> Run<'a> {
     fn push_file(&self, from: &Path, to: &str) -> Result<u64> {
         let c = self.adb(Duration::from_secs(180))?;
         let mut f = std::fs::File::open(from).with_context(|| format!("{}", from.display()))?;
-        let mtime = std::fs::metadata(from).ok().and_then(|m| m.modified().ok()).and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as u32).unwrap_or(0);
+        let mtime = std::fs::metadata(from)
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as u32)
+            .unwrap_or(0);
         let mut s = adbfiles::Sync::open(&c)?;
         let n = s.send(to, 0o100644, mtime, &mut f, &mut |_| true)?;
         s.quit();
@@ -522,7 +581,8 @@ impl<'a> Run<'a> {
             return Ok(lines.len() as u64);
         }
         let p = self.log_path(name)?;
-        let out = self.sh(&format!("if [ -f {p} ]; then wc -l < {p}; else echo 0; fi"), Duration::from_secs(30), Duration::from_secs(600))?;
+        let out =
+            self.sh(&format!("if [ -f {p} ]; then wc -l < {p}; else echo 0; fi"), Duration::from_secs(30), Duration::from_secs(600))?;
         Ok(out.trim().parse().unwrap_or(0))
     }
 
@@ -555,7 +615,8 @@ impl<'a> Run<'a> {
             }
             return;
         }
-        let kept: Value = std::fs::read(m.dir.join(CURSORS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
+        let kept: Value =
+            std::fs::read(m.dir.join(CURSORS)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_else(|| json!({}));
         for n in names {
             if let Some(c) = self.log_path(&n).ok().and_then(|p| kept[&p].as_u64()) {
                 self.cursors.insert(n, c);
@@ -589,7 +650,11 @@ impl<'a> Run<'a> {
             return Ok(Vec::new());
         }
         // each line marked, so that the output's trimming loses no empty ones and the count stays true
-        let out = self.sh(&format!("tail -n +{} {p} | head -n {} | sed 's/^/|/'", at + 1, n - at), Duration::from_secs(60), Duration::from_secs(60))?;
+        let out = self.sh(
+            &format!("tail -n +{} {p} | head -n {} | sed 's/^/|/'", at + 1, n - at),
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        )?;
         let lines: Vec<String> = out.lines().filter_map(|l| l.strip_prefix('|')).map(str::to_string).collect();
         self.cursors.insert(name.to_string(), at + lines.len() as u64);
         Ok(lines)
@@ -633,7 +698,13 @@ impl<'a> Run<'a> {
     // -- the screen
 
     fn screen_size(&self, step: &Value) -> (f64, f64) {
-        let s = if step["screen"].is_array() { &step["screen"] } else if self.r.v["screen"].is_array() { &self.r.v["screen"] } else { &Value::Null };
+        let s = if step["screen"].is_array() {
+            &step["screen"]
+        } else if self.r.v["screen"].is_array() {
+            &self.r.v["screen"]
+        } else {
+            &Value::Null
+        };
         if let (Some(w), Some(h)) = (s[0].as_f64(), s[1].as_f64()) {
             return (w, h);
         }
@@ -651,7 +722,10 @@ impl<'a> Run<'a> {
         let mut q = qmp::Qmp::connect(&e, Duration::from_secs(5))?;
         let ax = ((x * 32768.0 / w) as i64).clamp(0, 32767);
         let ay = ((y * 32768.0 / h) as i64).clamp(0, 32767);
-        q.cmd("input-send-event", json!({"events": [{"type": "abs", "data": {"axis": "x", "value": ax}}, {"type": "abs", "data": {"axis": "y", "value": ay}}]}))?;
+        q.cmd(
+            "input-send-event",
+            json!({"events": [{"type": "abs", "data": {"axis": "x", "value": ax}}, {"type": "abs", "data": {"axis": "y", "value": ay}}]}),
+        )?;
         q.cmd("input-send-event", json!({"events": [{"type": "btn", "data": {"button": "left", "down": true}}]}))?;
         std::thread::sleep(Duration::from_millis(250));
         q.cmd("input-send-event", json!({"events": [{"type": "btn", "data": {"button": "left", "down": false}}]}))?;
@@ -715,7 +789,14 @@ impl<'a> Run<'a> {
         let kind = KINDS.iter().find(|k| s.get(**k).is_some()).copied().unwrap_or("?");
         let label = match s["say"].as_str() {
             Some(t) => self.s(&json!(t))?,
-            None => format!("{kind} {}", match &s[kind] { Value::String(t) => t.clone(), Value::Bool(_) => String::new(), v => v.to_string() }),
+            None => format!(
+                "{kind} {}",
+                match &s[kind] {
+                    Value::String(t) => t.clone(),
+                    Value::Bool(_) => String::new(),
+                    v => v.to_string(),
+                }
+            ),
         };
         if let Some(cond) = s.get("if") {
             if !asked(&self.s(cond)?) {
@@ -782,7 +863,10 @@ impl<'a> Run<'a> {
                 }
             }
             "gcode" => {
-                let list: Vec<Value> = match v { Value::Array(a) => a.clone(), x => vec![x.clone()] };
+                let list: Vec<Value> = match v {
+                    Value::Array(a) => a.clone(),
+                    x => vec![x.clone()],
+                };
                 for g in list {
                     let g = self.s(&g)?;
                     self.quiet(&format!("G-code: {g}"));
@@ -849,7 +933,11 @@ impl<'a> Run<'a> {
                     Some(line) => {
                         self.quiet(&line);
                         if let Some(var) = s["capture"].as_str() {
-                            let got = re.captures(&line).and_then(|c| c.get(1)).map(|g| g.as_str().to_string()).unwrap_or_else(|| line.trim().to_string());
+                            let got = re
+                                .captures(&line)
+                                .and_then(|c| c.get(1))
+                                .map(|g| g.as_str().to_string())
+                                .unwrap_or_else(|| line.trim().to_string());
                             self.vars.insert(var.to_string(), got.clone());
                             return Ok(format!("{var} = {got}"));
                         }
@@ -867,7 +955,11 @@ impl<'a> Run<'a> {
                 let r = machine::install_update(&mut m, &file, &|l| lines.borrow_mut().push(l.to_string()));
                 for l in lines.into_inner() {
                     // (what the user is told about the file - not the maker's own build - is said here too)
-                    if l.starts_with("note: ") { self.line(&format!("      {l}")) } else { self.quiet(&l) }
+                    if l.starts_with("note: ") {
+                        self.line(&format!("      {l}"))
+                    } else {
+                        self.quiet(&l)
+                    }
                 }
                 r?;
                 Ok(format!("firmware {}", text(&m.meta["firmware_version"])))
@@ -887,7 +979,13 @@ impl<'a> Run<'a> {
             show_in_launcher(&self.id);
         }
         // (the board's console as this computer keeps it begins anew with each start: read from its first line)
-        let host: Vec<String> = self.r.v["logs"].as_object().into_iter().flatten().filter(|(_, p)| p.as_str().is_some_and(|p| p.starts_with(HOST_LOG))).map(|(k, _)| k.clone()).collect();
+        let host: Vec<String> = self.r.v["logs"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, p)| p.as_str().is_some_and(|p| p.starts_with(HOST_LOG)))
+            .map(|(k, _)| k.clone())
+            .collect();
         for n in host {
             self.cursors.insert(n, 0);
         }
@@ -916,7 +1014,10 @@ impl<'a> Run<'a> {
 
     fn adb_step(&mut self, s: &Value) -> Result<String> {
         let cmd = self.s(&s["adb"])?;
-        let until = match s["until"].as_str() { Some(u) => Some(regex::Regex::new(&self.s(&json!(u))?)?), None => None };
+        let until = match s["until"].as_str() {
+            Some(u) => Some(regex::Regex::new(&self.s(&json!(u))?)?),
+            None => None,
+        };
         let limit = dur(&s["timeout"], if until.is_some() { 1800.0 } else { 600.0 });
         let connect = dur(&s["connect"], 600.0);
         let every = dur(&s["every"], 10.0);
@@ -928,9 +1029,17 @@ impl<'a> Run<'a> {
                 (None, r) => break r?,
                 (Some(re), Ok(out)) if re.is_match(&out) => break out,
                 (Some(re), r) => {
-                    let last = match r { Ok(o) => o, Err(e) => format!("{e:#}") };
+                    let last = match r {
+                        Ok(o) => o,
+                        Err(e) => format!("{e:#}"),
+                    };
                     if Instant::now() >= deadline {
-                        bail!("its output did not say /{}/ within {}; last: {}", re.as_str(), snapshot::say_duration(limit.as_secs_f64()), last.chars().take(300).collect::<String>());
+                        bail!(
+                            "its output did not say /{}/ within {}; last: {}",
+                            re.as_str(),
+                            snapshot::say_duration(limit.as_secs_f64()),
+                            last.chars().take(300).collect::<String>()
+                        );
                     }
                     std::thread::sleep(every);
                 }
@@ -946,7 +1055,11 @@ impl<'a> Run<'a> {
             }
         }
         if let Some(var) = s["capture"].as_str() {
-            let got = match s["expect"].as_str().and_then(|e| regex::Regex::new(e).ok()).and_then(|re| re.captures(&out).and_then(|c| c.get(1).map(|g| g.as_str().to_string()))) {
+            let got = match s["expect"]
+                .as_str()
+                .and_then(|e| regex::Regex::new(e).ok())
+                .and_then(|re| re.captures(&out).and_then(|c| c.get(1).map(|g| g.as_str().to_string())))
+            {
                 Some(g) => g,
                 None => out.trim().to_string(),
             };
@@ -968,7 +1081,11 @@ impl<'a> Run<'a> {
         let limit = dur(&s["timeout"], 3600.0);
         let script = format!("/tmp/scribbler-recipe-{}.sh", std::process::id());
         self.push_text(&bg_script(&self.r.id, &cmd, &log), &script)?;
-        self.sh(&format!("rm -f {log}; nohup sh {script} > /dev/null 2>&1 & echo started"), Duration::from_secs(60), Duration::from_secs(60))?;
+        self.sh(
+            &format!("rm -f {log}; nohup sh {script} > /dev/null 2>&1 & echo started"),
+            Duration::from_secs(60),
+            Duration::from_secs(60),
+        )?;
         let (deadline, mut at, mut tail): (Instant, u64, Vec<String>) = (Instant::now() + limit, 0, Vec::new());
         let mut said = Instant::now();
         let mut fails = 0;
@@ -1087,7 +1204,9 @@ impl<'a> Run<'a> {
         let (url, file, sha) = (self.s(&s["fetch"])?, self.s(&s["file"])?, self.s(&s["sha256"])?);
         // (its progress as it comes; the outcome is the step's line in the log)
         let say = self.say;
-        let p = crate::firmware::fetch_checked(&url, &file, s["size"].as_u64().unwrap_or(0), &sha, None, &fetch_dir(), &|l| say(&format!("      {l}")))?;
+        let p = crate::firmware::fetch_checked(&url, &file, s["size"].as_u64().unwrap_or(0), &sha, None, &fetch_dir(), &|l| {
+            say(&format!("      {l}"))
+        })?;
         self.vars.insert(var.clone(), p.to_string_lossy().to_string());
         Ok(format!("{var} = {} (SHA-256 as the recipe names it)", p.display()))
     }
@@ -1098,7 +1217,10 @@ impl<'a> Run<'a> {
         let deadline = Instant::now() + limit;
         let m = self.m()?;
         // what Klipper said before this step is no news
-        let mut since = tools::klipper_messages(&m, 0.0).ok().and_then(|v| v["messages"].as_array().and_then(|a| a.iter().filter_map(|x| x["time"].as_f64()).reduce(f64::max))).unwrap_or(0.0);
+        let mut since = tools::klipper_messages(&m, 0.0)
+            .ok()
+            .and_then(|v| v["messages"].as_array().and_then(|a| a.iter().filter_map(|x| x["time"].as_f64()).reduce(f64::max)))
+            .unwrap_or(0.0);
         loop {
             if let Ok(v) = tools::klipper_messages(&self.m()?, since) {
                 for x in v["messages"].as_array().into_iter().flatten() {
@@ -1129,7 +1251,10 @@ impl<'a> Run<'a> {
         let within = dur(&s["within"], 15.0);
         let expect = &s["expect"];
         let log = expect["log"].as_str().map(str::to_string);
-        let re = match expect["match"].as_str() { Some(m) => Some(regex::Regex::new(&self.s(&json!(m))?)?), None => None };
+        let re = match expect["match"].as_str() {
+            Some(m) => Some(regex::Regex::new(&self.s(&json!(m))?)?),
+            None => None,
+        };
         let change = expect == "change";
         if let Some(l) = &log {
             if !self.cursors.contains_key(l) {
@@ -1141,7 +1266,10 @@ impl<'a> Run<'a> {
         // "after": each touch waits for a fresh line of a log first (a page that comes and goes: touched while it is
         // there); "again": a second touch that long after the first (a question that wants a touch to confirm)
         let after = &s["after"];
-        let after_re = match after["match"].as_str() { Some(m) => Some(regex::Regex::new(&self.s(&json!(m))?)?), None => None };
+        let after_re = match after["match"].as_str() {
+            Some(m) => Some(regex::Regex::new(&self.s(&json!(m))?)?),
+            None => None,
+        };
         let again = s["again"].as_str().map(|_| dur(&s["again"], 2.0));
         for k in 1..=tries {
             if let (Some(l), Some(re)) = (after["log"].as_str(), &after_re) {
@@ -1166,7 +1294,13 @@ impl<'a> Run<'a> {
                 self.touch(x, y, w, h)?;
             }
             let ok = match (&log, &re, before) {
-                (Some(l), Some(re), _) => self.seek(&l.clone(), re, within)?.map(|line| { self.quiet(&line); true }).unwrap_or(false),
+                (Some(l), Some(re), _) => self
+                    .seek(&l.clone(), re, within)?
+                    .map(|line| {
+                        self.quiet(&line);
+                        true
+                    })
+                    .unwrap_or(false),
                 (_, _, Some(b)) => {
                     let until = Instant::now() + within;
                     let mut changed = false;
@@ -1214,7 +1348,10 @@ pub fn run_on(id: &str, r: &Recipe, o: &Options, say: &dyn Fn(&str)) -> Result<D
     let fw = m.meta["firmware"].as_str().unwrap_or("").to_string();
     if let Some(globs) = r.v["firmware"].as_array() {
         if !globs.iter().filter_map(Value::as_str).any(|g| glob(g, &fw)) {
-            say(&format!("note: the recipe was written for firmware {}; this printer has {fw}", globs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")));
+            say(&format!(
+                "note: the recipe was written for firmware {}; this printer has {fw}",
+                globs.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+            ));
         }
     }
     let mut vars: HashMap<String, String> = HashMap::new();
@@ -1223,7 +1360,11 @@ pub fn run_on(id: &str, r: &Recipe, o: &Options, say: &dyn Fn(&str)) -> Result<D
     }
     for (k, v) in &o.params {
         if !r.v["params"][k].is_object() {
-            bail!("the recipe {} has no parameter \"{k}\" ({})", r.id, r.v["params"].as_object().map(|p| p.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default());
+            bail!(
+                "the recipe {} has no parameter \"{k}\" ({})",
+                r.id,
+                r.v["params"].as_object().map(|p| p.keys().cloned().collect::<Vec<_>>().join(", ")).unwrap_or_default()
+            );
         }
         vars.insert(k.clone(), text(v));
     }
@@ -1245,12 +1386,21 @@ pub fn run_on(id: &str, r: &Recipe, o: &Options, say: &dyn Fn(&str)) -> Result<D
     }
     std::fs::create_dir_all(logs_dir())?;
     let stamp = snapshot::date(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0))
-        .replace([' ', ':'], "-").trim_end_matches("-UTC").to_string();
+        .replace([' ', ':'], "-")
+        .trim_end_matches("-UTC")
+        .to_string();
     let log_path = logs_dir().join(format!("{stamp}-{}-{id}.log", r.id));
     let log = std::fs::File::create(&log_path).ok();
     let mut run = Run {
-        id: id.to_string(), r, vars, cursors: HashMap::new(), began: Instant::now(), log, say,
-        o: o.clone(), shot: std::env::temp_dir().join(format!("scribbler-recipe-{}.ppm", std::process::id())),
+        id: id.to_string(),
+        r,
+        vars,
+        cursors: HashMap::new(),
+        began: Instant::now(),
+        log,
+        say,
+        o: o.clone(),
+        shot: std::env::temp_dir().join(format!("scribbler-recipe-{}.ppm", std::process::id())),
     };
     run.line(&format!("recipe {} ({}) on {id}; its log: {}", r.id, r.title(), log_path.display()));
     run.first_cursors();
@@ -1304,7 +1454,8 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
         bail!("there is a golden printer {snap} already (scribbler snapshots); --replace puts the new one in its place");
     }
     let began = Instant::now();
-    let tag = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 0x10000);
+    let tag =
+        format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) % 0x10000);
     let printer_name = format!("recipe {} {tag}", r.id);
     // what it starts from: a new printer, or the golden printer of the recipe before it
     let f = &r.v["from"];
@@ -1337,8 +1488,10 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
                     first.keep = false;
                     make(&first, say)?;
                 }
-                Some(b) => bail!("it starts from the golden printer {base}, which is not there: scribbler golden make {b}{} first (or --with-base)",
-                                 if r.models().len() > 1 { format!(" --model {model}") } else { String::new() }),
+                Some(b) => bail!(
+                    "it starts from the golden printer {base}, which is not there: scribbler golden make {b}{} first (or --with-base)",
+                    if r.models().len() > 1 { format!(" --model {model}") } else { String::new() }
+                ),
                 None => bail!("it starts from the snapshot {base}, which is not there"),
             }
         }
@@ -1353,8 +1506,15 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
         if m.running() {
             say("switching it off for the snapshot");
             let mut stop = Run {
-                id: id.clone(), r: &r, vars: HashMap::new(), cursors: HashMap::new(), began: Instant::now(), log: None, say,
-                o: o.run.clone(), shot: PathBuf::new(),
+                id: id.clone(),
+                r: &r,
+                vars: HashMap::new(),
+                cursors: HashMap::new(),
+                began: Instant::now(),
+                log: None,
+                say,
+                o: o.run.clone(),
+                shot: PathBuf::new(),
             };
             stop.stop()?;
             m = Machine::open(&id)?;
@@ -1372,13 +1532,20 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
         let note = subst(r.v["result"]["note"].as_str().unwrap_or(""), &vars)?;
         let note = format!("{note} Made by recipe {} (scribbler golden make {}).", r.id, r.id);
         let speedups = match r.v["speedups"].as_object() {
-            Some(s) if !s.is_empty() => s.iter().map(|(k, v)| format!("{k}={}", text(v))).collect::<Vec<_>>().join(", ") + " while it was made (off in it)",
+            Some(s) if !s.is_empty() => {
+                s.iter().map(|(k, v)| format!("{k}={}", text(v))).collect::<Vec<_>>().join(", ") + " while it was made (off in it)"
+            }
             _ => "none".into(),
         };
         if o.replace && snapshot::Snapshot::open(&snap).is_ok() {
             snapshot::delete(&snap)?;
         }
-        let meta = snapshot::take(&m, &snap, &Taking { note: Some(note), took: Some(base_took + began.elapsed().as_secs_f64()), speedups: Some(speedups) }, &|l| say(&format!("  {l}")))?;
+        let meta = snapshot::take(
+            &m,
+            &snap,
+            &Taking { note: Some(note), took: Some(base_took + began.elapsed().as_secs_f64()), speedups: Some(speedups) },
+            &|l| say(&format!("  {l}")),
+        )?;
         Ok(meta)
     })();
     match result {
@@ -1389,8 +1556,11 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
                 m.delete()?;
                 say(&format!("the printer it was made on ({id}) is deleted"));
             }
-            say(&format!("golden printer {snap} made in {} (from a new printer: {})", snapshot::say_duration(began.elapsed().as_secs_f64()),
-                         snapshot::say_duration(base_took + began.elapsed().as_secs_f64())));
+            say(&format!(
+                "golden printer {snap} made in {} (from a new printer: {})",
+                snapshot::say_duration(began.elapsed().as_secs_f64()),
+                snapshot::say_duration(base_took + began.elapsed().as_secs_f64())
+            ));
             Ok(meta)
         }
         Err(e) => {
@@ -1415,9 +1585,11 @@ mod tests {
     fn bg_script_marker_on_its_own_line() {
         let dir = std::env::temp_dir().join(format!("scribbler-bg-script-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (cmd, want) in [("printf '{\"result\": \"ok\"}'", "{\"result\": \"ok\"}\nSCRIBBLER-RECIPE-EXIT=0\n"),
-                            ("echo done; exit 3", "done\nSCRIBBLER-RECIPE-EXIT=3\n"),
-                            ("true", "SCRIBBLER-RECIPE-EXIT=0\n")] {
+        for (cmd, want) in [
+            ("printf '{\"result\": \"ok\"}'", "{\"result\": \"ok\"}\nSCRIBBLER-RECIPE-EXIT=0\n"),
+            ("echo done; exit 3", "done\nSCRIBBLER-RECIPE-EXIT=3\n"),
+            ("true", "SCRIBBLER-RECIPE-EXIT=0\n"),
+        ] {
             let log = dir.join("out.log");
             let script = dir.join("step.sh");
             std::fs::write(&script, bg_script("test", cmd, log.to_str().unwrap())).unwrap();
@@ -1435,7 +1607,11 @@ mod tests {
             assert_eq!(format!("{}.json", v["id"].as_str().unwrap()), *name);
             // a recipe it starts from is shipped too, for the same models
             if let Some(b) = v["from"]["recipe"].as_str() {
-                let base: Value = SHIPPED.iter().find(|(n, _)| *n == format!("{b}.json")).map(|(_, t)| serde_json::from_str(t).unwrap()).unwrap_or_else(|| panic!("{name}: no recipe {b}"));
+                let base: Value = SHIPPED
+                    .iter()
+                    .find(|(n, _)| *n == format!("{b}.json"))
+                    .map(|(_, t)| serde_json::from_str(t).unwrap())
+                    .unwrap_or_else(|| panic!("{name}: no recipe {b}"));
                 for m in v["models"].as_array().unwrap() {
                     assert!(base["models"].as_array().unwrap().contains(m), "{name}: {b} is not for {m}");
                 }
@@ -1495,8 +1671,19 @@ mod tests {
 
     #[test]
     fn if_and_its_negation() {
-        for (c, want) in [("", false), ("on", true), ("off", false), ("0", false), ("false", false), ("/a/file.bin", true),
-                          ("!", true), ("!on", false), ("!off", true), ("!/a/file.bin", false), ("!  ", true)] {
+        for (c, want) in [
+            ("", false),
+            ("on", true),
+            ("off", false),
+            ("0", false),
+            ("false", false),
+            ("/a/file.bin", true),
+            ("!", true),
+            ("!on", false),
+            ("!off", true),
+            ("!/a/file.bin", false),
+            ("!  ", true),
+        ] {
             assert_eq!(asked(c), want, "{c:?}");
         }
     }
@@ -1523,9 +1710,20 @@ mod tests {
         // a fetch: only over https and only pinned by its hash and size
         let fetch = json!({"fetch": "https://example.invalid/a.bin", "file": "a.bin", "size": 3, "capture": "update",
                            "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"});
-        let with = |f: Value| { let mut b = good.clone(); b["steps"] = json!([f, {"install_update": "${update}"}]); b };
+        let with = |f: Value| {
+            let mut b = good.clone();
+            b["steps"] = json!([f, {"install_update": "${update}"}]);
+            b
+        };
         validate(&with(fetch.clone())).unwrap();
-        for (k, v) in [("fetch", json!("http://example.invalid/a.bin")), ("sha256", json!("ba78")), ("sha256", Value::Null), ("size", Value::Null), ("file", json!("")), ("capture", Value::Null)] {
+        for (k, v) in [
+            ("fetch", json!("http://example.invalid/a.bin")),
+            ("sha256", json!("ba78")),
+            ("sha256", Value::Null),
+            ("size", Value::Null),
+            ("file", json!("")),
+            ("capture", Value::Null),
+        ] {
             let mut f = fetch.clone();
             f[k] = v;
             assert!(validate(&with(f)).is_err(), "{k}");

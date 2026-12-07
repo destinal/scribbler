@@ -90,7 +90,14 @@ pub fn chips(desc: &Value) -> Result<Vec<Chip>> {
 pub fn core(desc: &Value, n: usize) -> Option<Chip> {
     let c = desc.get("core")?;
     let uart = c["serial"].as_str()?.strip_prefix("/dev/ttyS")?.parse().ok()?;
-    Some(Chip { n, name: c["name"].as_str()?.to_string(), firmware: c["firmware"].as_str()?.to_string(), uart, usb: false, stand_in_as: None })
+    Some(Chip {
+        n,
+        name: c["name"].as_str()?.to_string(),
+        firmware: c["firmware"].as_str()?.to_string(),
+        uart,
+        usb: false,
+        stand_in_as: None,
+    })
 }
 
 /// The machine option and character device by which the board's emulator holds and releases
@@ -152,10 +159,10 @@ fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf) -> Result<()> 
     let t0 = Instant::now();
     let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
     let _ = std::fs::write(format!("{}.t0", log.display()), format!("{unix:.6}\n")); // when the log's clock started
-    // The log is written by a thread of its own, from a queue: a write to a file can take a
-    // tenth of a second now and then (the file system's own business), and a line that waited
-    // for it here held back the bytes behind it - seen on the SV08, whose two chips must pass
-    // each other's word within 25 ms while homing: one chip's line stood for 100 ms.
+                                                                                     // The log is written by a thread of its own, from a queue: a write to a file can take a
+                                                                                     // tenth of a second now and then (the file system's own business), and a line that waited
+                                                                                     // for it here held back the bytes behind it - seen on the SV08, whose two chips must pass
+                                                                                     // each other's word within 25 ms while homing: one chip's line stood for 100 ms.
     let (lines, written) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         let Ok(f) = File::create(&log) else { return };
@@ -226,7 +233,7 @@ fn record_motion(from: Endpoint, log: std::path::PathBuf, id: String) {
                     for l in heads.line(&line, &id) {
                         let _ = writeln!(out, "{l}");
                     }
-                    last.clear();           // (the axes' next line is written: where the head changed hands)
+                    last.clear(); // (the axes' next line is written: where the head changed hands)
                     continue;
                 }
                 let Some((ms, rest)) = line.split_once(' ') else { continue };
@@ -268,7 +275,9 @@ impl FeedWatch {
         self.looked = Some(Instant::now());
         // CfsLink (qemu/hw/arm/creality_cfs.h): at_toolhead at byte 4, in_head at byte 36
         let attached = link.with_file_name("world.feed0");
-        let b = std::fs::read(link).ok().filter(|b| b.len() >= 40)
+        let b = std::fs::read(link)
+            .ok()
+            .filter(|b| b.len() >= 40)
             .or_else(|| std::fs::read(&attached).ok().filter(|b| self.one_head && b.len() >= 40))?;
         let int = |at: usize| i32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
         let routed = !link.exists();
@@ -281,7 +290,10 @@ impl FeedWatch {
         let m = Machine::open(id);
         let status = m.as_ref().map(|m| m.status()).unwrap_or(Value::Null);
         // (an attached box's number in the head's file is its place on its bus: as the printer's boxes number it)
-        let at = match &m { Ok(m) if routed => crate::attach::at_head_global(m, 0), _ => now.0 };
+        let at = match &m {
+            Ok(m) if routed => crate::attach::at_head_global(m, 0),
+            _ => now.0,
+        };
         let fed = crate::motion::feed_of(&status, at, now.1);
         if self.said == Some(fed) {
             return None;
@@ -306,7 +318,9 @@ impl HeadWatch {
     /// The lines to write for the simulator's `line`.
     fn line(&mut self, line: &str, id: &str) -> Vec<String> {
         let w: Vec<&str> = line.split_whitespace().collect();
-        let (Some(ms), Some(carried), Some(dock)) = (w.get(1), w.get(2).and_then(|n| n.parse::<i32>().ok()), w.get(3).and_then(|n| n.parse::<i32>().ok())) else {
+        let (Some(ms), Some(carried), Some(dock)) =
+            (w.get(1), w.get(2).and_then(|n| n.parse::<i32>().ok()), w.get(3).and_then(|n| n.parse::<i32>().ok()))
+        else {
             return Vec::new();
         };
         let colours = self.colours.get_or_insert_with(|| {
@@ -322,16 +336,24 @@ impl HeadWatch {
                             m.meta["net_port"].as_u64().filter(|_| m.meta["settings"]["network"].as_str().unwrap_or("none") != "none")
                         });
                         // the fourth of the forwarded ports is Moonraker's (GUEST_PORTS)
-                        if let Some(o) = port.and_then(|p| crate::moonraker::Moonraker::at(p as u16 + 3).objects(&["print_task_config"]).ok()) {
+                        if let Some(o) =
+                            port.and_then(|p| crate::moonraker::Moonraker::at(p as u16 + 3).objects(&["print_task_config"]).ok())
+                        {
                             printer = crate::motion::head_colours(&o);
                         }
                     }
                     round += 1;
                     // a head an attached box feeds: the colour of the spool whose filament is at its switch
                     let mut now = printer.clone();
-                    if let Some(m) = m.filter(|m| m.meta["attachments"]["units"].as_array().is_some_and(|u| u.iter().any(|u| u["feeds"].is_string()))) {
+                    if let Some(m) =
+                        m.filter(|m| m.meta["attachments"]["units"].as_array().is_some_and(|u| u.iter().any(|u| u["feeds"].is_string())))
+                    {
                         for f in m.status()["feeds"].as_array().into_iter().flatten() {
-                            let (Some(h), Some(c)) = (f["head"].as_u64(), f["colour"].as_str().and_then(|c| u32::from_str_radix(c, 16).ok())) else { continue };
+                            let (Some(h), Some(c)) =
+                                (f["head"].as_u64(), f["colour"].as_str().and_then(|c| u32::from_str_radix(c, 16).ok()))
+                            else {
+                                continue;
+                            };
                             if now.len() <= h as usize {
                                 now.resize(h as usize + 1, None);
                             }
@@ -374,7 +396,8 @@ fn plug_stick(console: std::path::PathBuf, pad: Endpoint) {
             let up = std::fs::read(&console).map(|b| b.windows(6).any(|w| w == b"login:")).unwrap_or(false);
             if up {
                 std::thread::sleep(Duration::from_secs(15));
-                let _ = crate::qmp::ask(&pad, "device_add", serde_json::json!({"driver": "usb-storage", "drive": STICK, "id": "netstickdev"}));
+                let _ =
+                    crate::qmp::ask(&pad, "device_add", serde_json::json!({"driver": "usb-storage", "drive": STICK, "id": "netstickdev"}));
                 return;
             }
         }
@@ -461,7 +484,9 @@ pub fn run(m: &Machine) -> Result<()> {
         let r = match Machine::open(&m.id) {
             Ok(mut now) => {
                 if let Err(e) = crate::machine::follow_slot(&mut now, &|l| println!("{l}")) {
-                    eprintln!("the printer's storage names another slot to start from, which could not be taken ({e:#}): it starts as it was");
+                    eprintln!(
+                        "the printer's storage names another slot to start from, which could not be taken ({e:#}): it starts as it was"
+                    );
                 }
                 run_once(&now, &run)
             }
@@ -506,11 +531,13 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
     if desc["mcus"].as_array().is_some_and(|c| !c.is_empty()) {
         match m.box_member() {
             Some(b) => desc["box"] = b,
-            None => { desc.as_object_mut().map(|o| o.remove("box")); }
+            None => {
+                desc.as_object_mut().map(|o| o.remove("box"));
+            }
         }
     }
-    crate::probes::fit(m, &mut desc);          // bed probes the user attached (`attach ID bltouch` ...)
-    crate::attach::fit(m, &mut desc, run);     // the heads boxes the user attached can feed (`attach ID cfs feeds=t0`)
+    crate::probes::fit(m, &mut desc); // bed probes the user attached (`attach ID bltouch` ...)
+    crate::attach::fit(m, &mut desc, run); // the heads boxes the user attached can feed (`attach ID cfs feeds=t0`)
     std::fs::write(run.join("printer.json"), serde_json::to_vec_pretty(&desc)?)?;
     let chips = chips(&desc)?;
     let fw = m.dir.join("fw");
@@ -581,7 +608,9 @@ fn lock_held(file: &Path) -> bool {
 #[cfg(unix)]
 fn process_lives(pid: u32) -> bool {
     // (no signal is sent; EPERM would mean somebody else's process: there)
-    pid > 0 && pid <= i32::MAX as u32 && (unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
+    pid > 0
+        && pid <= i32::MAX as u32
+        && (unsafe { libc::kill(pid as libc::pid_t, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM))
 }
 
 #[cfg(not(unix))]
@@ -678,7 +707,14 @@ pub fn chip_args(board: &Board, settings: &Value, c: &Chip, kernel: &Path, ends:
 }
 
 /// As `chip_args`, with a boot loader that takes a new program (`ChipFlash`).
-pub fn chip_args_with(board: &Board, settings: &Value, c: &Chip, kernel: &Path, ends: &mut Endpoints, flash: Option<&ChipFlash>) -> Vec<OsString> {
+pub fn chip_args_with(
+    board: &Board,
+    settings: &Value,
+    c: &Chip,
+    kernel: &Path,
+    ends: &mut Endpoints,
+    flash: Option<&ChipFlash>,
+) -> Vec<OsString> {
     let mut a: Vec<OsString> = Vec::new();
     let mut add = |s: &str| a.push(s.into());
     for s in ["-display", "none", "-icount", "shift=3,sleep=on,align=on", "-M"] {
@@ -686,15 +722,26 @@ pub fn chip_args_with(board: &Board, settings: &Value, c: &Chip, kernel: &Path, 
     }
     // on a board whose printer speaks to Creality's boot loader first, the chip starts in it
     // ... and where it is asked for, its serial line carries bytes at the baud rate
-    let writable = flash.map(|f| format!("{},boot-flash={}", if f.hw.is_empty() { String::new() } else { format!(",boot-hw={}", f.hw) }, f.file.display())).unwrap_or_default();
+    let writable = flash
+        .map(|f| format!("{},boot-flash={}", if f.hw.is_empty() { String::new() } else { format!(",boot-hw={}", f.hw) }, f.file.display()))
+        .unwrap_or_default();
     // a simulated chip (`simchips`): the firmware file is read for its dictionary and not run - no -kernel
     // (QEMU's option parser takes "," as a separator: one in the path is doubled)
-    let sim = crate::simchips::simulated(settings, &c.name).then(|| format!(",sim={}", kernel.display().to_string().replace(',', ",,"))).unwrap_or_default();
+    let sim = crate::simchips::simulated(settings, &c.name)
+        .then(|| format!(",sim={}", kernel.display().to_string().replace(',', ",,")))
+        .unwrap_or_default();
     // ... and where the board's computer switches its supply or drives its reset line (the K1 family's PB28, PA07), it follows them
-    let lines = format!("{}{}", if board.chip_supply_pin(&c.name).is_some() { ",supply-net=on" } else { "" },
-                        if board.chip_reset_pin(&c.name).is_some() { ",reset-line=on" } else { "" });
-    add(&format!("printer-boards,desc=printer.json,chip={},world=world{}{}{lines}{writable}{sim}", c.n, if board.chips_bootloader() { ",bootloader=on" } else { "" },
-                 if board.chips_line_rate() { ",line-rate=on" } else { "" }));
+    let lines = format!(
+        "{}{}",
+        if board.chip_supply_pin(&c.name).is_some() { ",supply-net=on" } else { "" },
+        if board.chip_reset_pin(&c.name).is_some() { ",reset-line=on" } else { "" }
+    );
+    add(&format!(
+        "printer-boards,desc=printer.json,chip={},world=world{}{}{lines}{writable}{sim}",
+        c.n,
+        if board.chips_bootloader() { ",bootloader=on" } else { "" },
+        if board.chips_line_rate() { ",line-rate=on" } else { "" }
+    ));
     if sim.is_empty() {
         add("-kernel");
         a.push(kernel.into());
@@ -784,7 +831,9 @@ fn setting(settings: &Value, key: &str, default: &str) -> String {
 }
 
 fn on(settings: &Value, key: &str) -> bool {
-    matches!(&settings[key], Value::Bool(true)) || matches!(settings[key].as_str(), Some("on" | "true" | "yes" | "1")) || settings[key].as_i64() == Some(1)
+    matches!(&settings[key], Value::Bool(true))
+        || matches!(settings[key].as_str(), Some("on" | "true" | "yes" | "1"))
+        || settings[key].as_i64() == Some(1)
 }
 
 /// The monitor the printer's run keeps for itself, to move the port forwards of a printer with two
@@ -851,16 +900,29 @@ fn follow_network(end: Endpoint, run: std::path::PathBuf, links: (String, String
             let to = names[there].to_string();
             let mut said = Vec::new();
             for (h, _) in &fwd {
-                said.push(qmp.cmd("human-monitor-command", serde_json::json!({"command-line": format!("hostfwd_remove {on} tcp:127.0.0.1:{h}")})));
+                said.push(
+                    qmp.cmd("human-monitor-command", serde_json::json!({"command-line": format!("hostfwd_remove {on} tcp:127.0.0.1:{h}")})),
+                );
             }
             for (h, g) in &fwd {
-                said.push(qmp.cmd("human-monitor-command", serde_json::json!({"command-line": format!("hostfwd_add {to} tcp:127.0.0.1:{h}-:{g}")})));
+                said.push(
+                    qmp.cmd(
+                        "human-monitor-command",
+                        serde_json::json!({"command-line": format!("hostfwd_add {to} tcp:127.0.0.1:{h}-:{g}")}),
+                    ),
+                );
             }
-            let errors: Vec<String> = said.into_iter().filter_map(|r| match r {
-                Ok(v) => v.as_str().map(str::trim).filter(|t| !t.is_empty() && !t.ends_with("removed")).map(str::to_string),
-                Err(e) => Some(e.to_string()),
-            }).collect();
-            log(format!("{on} out of use, {to} in use: the forwards moved to {to}{}", if errors.is_empty() { String::new() } else { format!(" ({})", errors.join("; ")) }));
+            let errors: Vec<String> = said
+                .into_iter()
+                .filter_map(|r| match r {
+                    Ok(v) => v.as_str().map(str::trim).filter(|t| !t.is_empty() && !t.ends_with("removed")).map(str::to_string),
+                    Err(e) => Some(e.to_string()),
+                })
+                .collect();
+            log(format!(
+                "{on} out of use, {to} in use: the forwards moved to {to}{}",
+                if errors.is_empty() { String::new() } else { format!(" ({})", errors.join("; ")) }
+            ));
             on = to;
             let _ = std::fs::write(run.join("net-via"), &on);
         }
@@ -937,7 +999,11 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     if let Some((kernel, dtb, append)) = board.kernel() {
         // the board's boot chain is not run: the emulator starts the kernel itself (the Snapmaker U1)
         // (the slot the kernel came from, where the printer updated itself: snapmaker::slot_append)
-        for (flag, value) in [("-kernel", s.dir.join(kernel).display().to_string()), ("-dtb", s.dir.join(dtb).display().to_string()), ("-append", crate::snapmaker::slot_append(s.dir, append))] {
+        for (flag, value) in [
+            ("-kernel", s.dir.join(kernel).display().to_string()),
+            ("-dtb", s.dir.join(dtb).display().to_string()),
+            ("-append", crate::snapmaker::slot_append(s.dir, append)),
+        ] {
             add(flag);
             add(&value);
         }
@@ -1060,19 +1126,19 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
             add("-device");
             add(&format!("{device},netdev=net0"));
         } else {
-        add("-nic");
-        match board.network_pair(&network) {
-            Some((first, second, second_nic)) => {
-                // two networks at once (the K1 Max's Ethernet and Wi-Fi), each its own: the forwards
-                // start on the first and follow the one in use (`follow_network`, on the "pad-net" monitor)
-                add(&format!("{nic},id={first},{}", fwd.join(",")));
-                add("-nic");
-                add(&format!("{second_nic},id={second}"));
-                add("-qmp");
-                add(&ends.get(NET_QMP).qemu_server());
+            add("-nic");
+            match board.network_pair(&network) {
+                Some((first, second, second_nic)) => {
+                    // two networks at once (the K1 Max's Ethernet and Wi-Fi), each its own: the forwards
+                    // start on the first and follow the one in use (`follow_network`, on the "pad-net" monitor)
+                    add(&format!("{nic},id={first},{}", fwd.join(",")));
+                    add("-nic");
+                    add(&format!("{second_nic},id={second}"));
+                    add("-qmp");
+                    add(&ends.get(NET_QMP).qemu_server());
+                }
+                None => add(&format!("{nic},{}", fwd.join(","))),
             }
-            None => add(&format!("{nic},{}", fwd.join(","))),
-        }
         }
         if let Some(stick) = board.network_stick(&network).filter(|f| s.dir.join(f).is_file()) {
             // a USB stick that tells the printer this network (the SV08's wifi.cfg): its
@@ -1081,7 +1147,8 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
             add(&format!("file={},format=raw,if=none,id={STICK},cache=writeback", comma(&s.dir.join(stick))));
         }
     }
-    if let (Some((device, guest)), Some(port), true) = (board.adb().filter(|_| !board.adb_on_network()), s.adb_port, on(s.settings, "adb")) {
+    if let (Some((device, guest)), Some(port), true) = (board.adb().filter(|_| !board.adb_on_network()), s.adb_port, on(s.settings, "adb"))
+    {
         // development: a network adapter of its own for the adb daemon put on the printer
         add("-netdev");
         add(&format!("user,id=adb,hostfwd=tcp:127.0.0.1:{port}-:{guest}"));
@@ -1101,7 +1168,15 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
 /// Starts the printer's emulators and watches them until the printer is stopped. Ok(true): the
 /// board restarted into the other slot of its storage (an update it made itself) - to be
 /// started again from there by the caller.
-fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends: &mut Endpoints, children: &mut Vec<Child>) -> Result<bool> {
+fn start(
+    m: &Machine,
+    desc: &Value,
+    chips: &[Chip],
+    fw: &Path,
+    run: &Path,
+    ends: &mut Endpoints,
+    children: &mut Vec<Child>,
+) -> Result<bool> {
     let setting = |key: &str, default: &str| setting(&m.meta["settings"], key, default);
     let board = m.board()?;
     // Time slows by itself, as far as it takes (up to lag_slow): the emulators see a chip falling
@@ -1109,11 +1184,15 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     // system/cpu-timers.c). No model has fixed factors any more; a printer's own "slow" (throughout),
     // "busy_slow" (while an accelerometer measures) and "probe_slow" (while probing on another
     // chip) stay as floors for a computer too slow even for that.
-    let slow = [("SCRIBBLER_SLOW", setting("slow", "1")), ("SCRIBBLER_BUSY_SLOW", setting("busy_slow", "1")),
-                ("SCRIBBLER_PROBE_SLOW", setting("probe_slow", "1")), ("SCRIBBLER_LAG_SLOW", setting("lag_slow", "20")),
-                // for tests only (`set ID n32_stage_timeout=N`, n32g4xx.c n32_leave()): a Nations chip's boot stage starts
-                // the application by itself after N seconds; "0": it waits for ever, as modelled
-                ("SCRIBBLER_N32_STAGE_TIMEOUT", setting(crate::machine::N32_STAGE_TIMEOUT, "0"))];
+    let slow = [
+        ("SCRIBBLER_SLOW", setting("slow", "1")),
+        ("SCRIBBLER_BUSY_SLOW", setting("busy_slow", "1")),
+        ("SCRIBBLER_PROBE_SLOW", setting("probe_slow", "1")),
+        ("SCRIBBLER_LAG_SLOW", setting("lag_slow", "20")),
+        // for tests only (`set ID n32_stage_timeout=N`, n32g4xx.c n32_leave()): a Nations chip's boot stage starts
+        // the application by itself after N seconds; "0": it waits for ever, as modelled
+        ("SCRIBBLER_N32_STAGE_TIMEOUT", setting(crate::machine::N32_STAGE_TIMEOUT, "0")),
+    ];
     // Nothing of this printer runs (see `run`): only then may the files its emulators share be
     // made anew. An emulator keeps the clock file it opened; a new one under it and the two
     // would no longer slow down together.
@@ -1130,7 +1209,10 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     }
 
     // the programs flashed into the chips through their loaders: a history of each (flashhist.rs)
-    let mut flashes = crate::flashhist::Watch::new(&m.dir, chips.iter().filter_map(|c| chip_flash(&board, &m.dir, c).map(|f| (c.name.clone(), fw.join(&c.firmware), f.hw))).collect());
+    let mut flashes = crate::flashhist::Watch::new(
+        &m.dir,
+        chips.iter().filter_map(|c| chip_flash(&board, &m.dir, c).map(|f| (c.name.clone(), fw.join(&c.firmware), f.hw))).collect(),
+    );
     // the chips that run their program (not the simulated): watched for a crash (crash.rs), by their monitors
     let mut simulated_chips: Vec<String> = Vec::new();
     let mut chip_monitors: std::collections::HashMap<String, Endpoint> = std::collections::HashMap::new();
@@ -1138,7 +1220,8 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         let kernel = match &c.stand_in_as {
             // the boot loader says the file's name: the stand-in under a name of the chip's own
             Some(name) => {
-                std::fs::copy(fw.join(&c.firmware), run.join(name)).with_context(|| format!("the stand-in firmware of chip \"{}\"", c.name))?;
+                std::fs::copy(fw.join(&c.firmware), run.join(name))
+                    .with_context(|| format!("the stand-in firmware of chip \"{}\"", c.name))?;
                 run.join(name)
             }
             None => fw.join(&c.firmware),
@@ -1149,8 +1232,15 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         // an attached chip whose attachment says how it runs (probes.rs: an Eddy's kind=): that, whatever the chips setting
         // (a printer that runs from its hardware file: how each chip runs is the file's to say - `hw::netlist::run`)
         let mut settings = crate::hw::netlist::run::settings(m);
-        if let Some(kind) = desc["mcus"].as_array().into_iter().flatten().find(|d| d["name"] == c.name.as_str() && d["attached"].is_string()).and_then(|d| d["kind"].as_str()) {
-            settings[format!("chip.{}", c.name)] = serde_json::json!(if kind == crate::simchips::SIMULATED { crate::simchips::SIMULATED } else { crate::simchips::EMULATED });
+        if let Some(kind) = desc["mcus"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|d| d["name"] == c.name.as_str() && d["attached"].is_string())
+            .and_then(|d| d["kind"].as_str())
+        {
+            settings[format!("chip.{}", c.name)] =
+                serde_json::json!(if kind == crate::simchips::SIMULATED { crate::simchips::SIMULATED } else { crate::simchips::EMULATED });
         }
         if crate::simchips::simulated(&settings, &c.name) {
             simulated_chips.push(c.name.clone());
@@ -1160,8 +1250,12 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         let kernel = match crate::simchips::dict_of(&settings, &c.name) {
             Some(rel) => match crate::simdict::file_of(&m.dir, rel).filter(|f| f.is_file()) {
                 Some(f) => f,
-                None => bail!("chip \"{}\" is to be {}, and that file's copy ({rel}) is not in the printer's folder: choose the file again \
-                               (dict=FILE), or set the chip emulated", c.name, crate::simdict::said(rel)),
+                None => bail!(
+                    "chip \"{}\" is to be {}, and that file's copy ({rel}) is not in the printer's folder: choose the file again \
+                               (dict=FILE), or set the chip emulated",
+                    c.name,
+                    crate::simdict::said(rel)
+                ),
             },
             None => kernel,
         };
@@ -1205,10 +1299,24 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
 
     let name = m.name();
     let image = m.image();
-    let unwired: Vec<u32> = m.model()["unwired_uarts"].as_array().into_iter().flatten().filter_map(|u| u.as_u64().map(|u| u as u32)).collect();
+    let unwired: Vec<u32> =
+        m.model()["unwired_uarts"].as_array().into_iter().flatten().filter_map(|u| u.as_u64().map(|u| u as u32)).collect();
     let net_more = m.net_more();
-    let (machine, args) = board_args(&board, &BoardStart { name: &name, dir: &m.dir, image: &image, settings: &m.meta["settings"],
-                                                           net_port: m.meta["net_port"].as_u64(), net_more: &net_more, adb_port: m.meta["adb_port"].as_u64(), chips, unwired: &unwired }, ends);
+    let (machine, args) = board_args(
+        &board,
+        &BoardStart {
+            name: &name,
+            dir: &m.dir,
+            image: &image,
+            settings: &m.meta["settings"],
+            net_port: m.meta["net_port"].as_u64(),
+            net_more: &net_more,
+            adb_port: m.meta["adb_port"].as_u64(),
+            chips,
+            unwired: &unwired,
+        },
+        ends,
+    );
     if let Some(bios) = board.bios() {
         if !m.dir.join(bios).is_file() {
             bail!("the printer's directory has no \"{bios}\" (its firmware's boot package)");
@@ -1251,7 +1359,9 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     // on the stock firmware of the K1 family and the Nebula Pad our camera udev rule in or out of its storage first)
     crate::composite::sync_udev(m, &|l| eprintln!("{l}"))?;
     let composite = crate::composite::start(m, &board, &|l| eprintln!("{l}"))?;
-    if let Some(kind) = board.usb_hub().and(m.meta["settings"]["usb_hub"].as_str()).filter(|k| Some(*k) != board.usb_hub() && composite.is_none()) {
+    if let Some(kind) =
+        board.usb_hub().and(m.meta["settings"]["usb_hub"].as_str()).filter(|k| Some(*k) != board.usb_hub() && composite.is_none())
+    {
         machine += &format!(",usb-hub={kind}");
         args[1] = machine.clone().into();
     }
@@ -1282,8 +1392,12 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         std::fs::write(m.dir.join(crate::cfs::FILE), text).context("writing the test's description of the filament units")?;
         if !machine.contains(",cfs=") {
             let comma = |p: &Path| p.display().to_string().replace(',', ",,");
-            machine += &format!(",cfs={},cfs-link={},cfs-store={}", comma(&m.dir.join(crate::cfs::FILE)), comma(&run.join(crate::cfs::LINK)),
-                                comma(&m.dir.join(crate::cfs::STORE)));
+            machine += &format!(
+                ",cfs={},cfs-link={},cfs-store={}",
+                comma(&m.dir.join(crate::cfs::FILE)),
+                comma(&run.join(crate::cfs::LINK)),
+                comma(&m.dir.join(crate::cfs::STORE))
+            );
             args[1] = machine.clone().into();
         }
     }
@@ -1293,7 +1407,8 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         let settings = &m.meta["settings"];
         let program = m.unit_program(crate::nano::hardware_of(&m.model(), settings))?;
         let version: String = program.file_name().unwrap_or_default().to_string_lossy().chars().take(25).collect();
-        std::fs::write(m.dir.join(crate::nano::UNIT_FILE), crate::nano::unit_description(&m.model(), settings, &version)).context("writing the feed unit's description")?;
+        std::fs::write(m.dir.join(crate::nano::UNIT_FILE), crate::nano::unit_description(&m.model(), settings, &version))
+            .context("writing the feed unit's description")?;
         std::fs::write(run.join("nano-boot.bin"), crate::nano::loader(&m.model()))?;
         let mut cmd = emulator("qemu-system-arm", run)?;
         cmd.args(crate::nano::unit_args(&m.model(), &m.dir, run, (!crate::nano::blank(settings)).then_some(program.as_path()), ends))
@@ -1320,10 +1435,17 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
             std::fs::write(m.dir.join(crate::cfs::FILE), crate::units::without_firmware_boxes(&boxes, &m.model(), settings))?;
         } else {
             // nothing else on the bus: an empty description, so that the board has the bus's hook
-            std::fs::write(m.dir.join(crate::cfs::FILE), "# Filament units: only those that run their own program (see the units' files).
-")?;
-            machine += &format!(",cfs={},cfs-link={},cfs-store={}", comma(&m.dir.join(crate::cfs::FILE)), comma(&run.join(crate::cfs::LINK)),
-                                comma(&m.dir.join(crate::cfs::STORE)));
+            std::fs::write(
+                m.dir.join(crate::cfs::FILE),
+                "# Filament units: only those that run their own program (see the units' files).
+",
+            )?;
+            machine += &format!(
+                ",cfs={},cfs-link={},cfs-store={}",
+                comma(&m.dir.join(crate::cfs::FILE)),
+                comma(&run.join(crate::cfs::LINK)),
+                comma(&m.dir.join(crate::cfs::STORE))
+            );
         }
         for u in &own_units {
             let program = m.units_program(u)?;
@@ -1372,14 +1494,17 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     // their time slowed with the printer's (the shared clock: Klipper on the board reckons in the board's slowed time)
     for (name, chip) in crate::attach::start_chips(m, run, ends)? {
         let mut cmd = emulator("qemu-system-arm", run)?;
-        cmd.args(chip).env("SCRIBBLER_CLOCK_FILE", run.join("clock")).stdout(Stdio::null()).stderr(File::create(run.join(format!("{name}.err")))?);
+        cmd.args(chip)
+            .env("SCRIBBLER_CLOCK_FILE", run.join("clock"))
+            .stdout(Stdio::null())
+            .stderr(File::create(run.join(format!("{name}.err")))?);
         ends.save()?;
         children.push(cmd.spawn().context("starting the emulator of an attached board")?);
         let qmp = ends.get(&format!("{name}-qmp"));
         wait_for("an attached board", 30, children.last_mut().unwrap(), || Qmp::connect(&qmp, Duration::from_secs(1)).is_ok())?;
     }
     args.extend(crate::attach::start_args(m, &m.board()?, run, ends, &|l| eprintln!("{l}")));
-    crate::webcam::serve(m, ends);      // the cameras' socket (webcam.rs): pictures only while one is read
+    crate::webcam::serve(m, ends); // the cameras' socket (webcam.rs): pictures only while one is read
     args.extend(crate::webcam::start_args(m, ends, &|l| eprintln!("{l}")));
     if composite.is_some() {
         crate::composite::check_bus(&m.board()?, &args)?;
@@ -1405,8 +1530,13 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         let b = m.board()?;
         if let (Some(_), Some(port)) = (adb_uart(&b, &m.meta["settings"]), m.meta["adb_uart_port"].as_u64()) {
             // the adb line: held here while the printer runs, served to every adb client on that port
-            if let Err(e) = crate::adblink::serve(ends.get(crate::adblink::END), port as u16, Some(ends.get(crate::adblink::RESET_QMP)),
-                                                  run.join(crate::adblink::STATE_FILE), Default::default()) {
+            if let Err(e) = crate::adblink::serve(
+                ends.get(crate::adblink::END),
+                port as u16,
+                Some(ends.get(crate::adblink::RESET_QMP)),
+                run.join(crate::adblink::STATE_FILE),
+                Default::default(),
+            ) {
                 eprintln!("the adb line is not served (port {port}: {e}); adb over the network goes on");
             }
         }
@@ -1415,8 +1545,17 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
             plug_stick(run.join("console.log"), ends.get("pad-qmp"));
         }
         if let (Some((first, second, _)), true) = (b.network_pair(&network), m.meta["net_port"].is_u64()) {
-            let start = BoardStart { name: &name, dir: &m.dir, image: &image, settings: &m.meta["settings"], net_port: m.meta["net_port"].as_u64(),
-                                     net_more: &net_more, adb_port: m.meta["adb_port"].as_u64(), chips, unwired: &unwired };
+            let start = BoardStart {
+                name: &name,
+                dir: &m.dir,
+                image: &image,
+                settings: &m.meta["settings"],
+                net_port: m.meta["net_port"].as_u64(),
+                net_more: &net_more,
+                adb_port: m.meta["adb_port"].as_u64(),
+                chips,
+                unwired: &unwired,
+            };
             follow_network(ends.get(NET_QMP), run.to_path_buf(), (first.to_string(), second.to_string()), net_forwards(&b, &start));
         }
     }
@@ -1424,13 +1563,26 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
     let mut crashes = {
         let hw = crate::hw::load(&m.dir).ok().flatten().unwrap_or(serde_json::Value::Null);
         let printer = serde_json::json!({"id": m.id, "name": m.name(), "model": m.model()["name"].as_str().or(m.meta["model"].as_str()), "firmware": m.meta["firmware_version"]});
-        let watched = crate::crash::chips_to_watch(desc, &hw, &|n| chip_monitors.get(n).cloned(), &|n| simulated_chips.iter().any(|s| s == n), &m.dir, printer);
+        let watched = crate::crash::chips_to_watch(
+            desc,
+            &hw,
+            &|n| chip_monitors.get(n).cloned(),
+            &|n| simulated_chips.iter().any(|s| s == n),
+            &m.dir,
+            printer,
+        );
         let id = m.id.clone();
-        crate::crash::Watch::new(&m.dir, run, m.meta["started"].as_f64(), watched, Box::new(move || {
-            let m = Machine::open(&id).ok()?;
-            let k = crate::tools::moonraker(&m)?.objects(&["webhooks"]).ok()?;
-            Some((k["webhooks"]["state"].as_str()?.to_string(), k["webhooks"]["state_message"].as_str().unwrap_or("").to_string()))
-        }))
+        crate::crash::Watch::new(
+            &m.dir,
+            run,
+            m.meta["started"].as_f64(),
+            watched,
+            Box::new(move || {
+                let m = Machine::open(&id).ok()?;
+                let k = crate::tools::moonraker(&m)?.objects(&["webhooks"]).ok()?;
+                Some((k["webhooks"]["state"].as_str()?.to_string(), k["webhooks"]["state_message"].as_str().unwrap_or("").to_string()))
+            }),
+        )
     };
     // a board that updates itself into its other slot (the U1, snapmaker::switch_slot): its restart is watched for
     let mut restarts = crate::snapmaker::RestartWatch::new(m, run);
@@ -1462,7 +1614,11 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
                     continue;
                 }
                 let err = std::fs::read_to_string(run.join(format!("{}.err", c.name))).unwrap_or_default();
-                let why = format!("the emulator of chip \"{}\" ended ({st}) while the printer ran: the printer is stopped. {}", c.name, err.lines().last().unwrap_or(""));
+                let why = format!(
+                    "the emulator of chip \"{}\" ended ({st}) while the printer ran: the printer is stopped. {}",
+                    c.name,
+                    err.lines().last().unwrap_or("")
+                );
                 return Err(anyhow!(why)); // into the run's log, by the caller
             }
         }
@@ -1542,14 +1698,30 @@ mod tests {
         let ke = Chip { firmware: "mcu0_001_G32-mcu0_005_000.bin".into(), ..chip(0, "mcu", 1) };
         let flash = chip_flash(&nebula, &d, &ke).expect("the KE's chip keeps a program its loader takes");
         assert_eq!((flash.hw.as_str(), flash.file.as_path()), ("mcu0_001_G32", d.join(CHIP_FLASH).join("mcu.bin").as_path()));
-        assert!(line(&chip_args_with(&nebula, &Value::Null, &ke, &flash.file, &mut ends, Some(&flash)))
-                .contains(&format!("chip=0,world=world,bootloader=on,boot-hw=mcu0_001_G32,boot-flash={} -kernel {} ", flash.file.display(), flash.file.display())));
+        assert!(line(&chip_args_with(&nebula, &Value::Null, &ke, &flash.file, &mut ends, Some(&flash))).contains(&format!(
+            "chip=0,world=world,bootloader=on,boot-hw=mcu0_001_G32,boot-flash={} -kernel {} ",
+            flash.file.display(),
+            flash.file.display()
+        )));
         // (a chip whose firmware file has no such name - a board of the user's own on the pad - gets the loader, and keeps nothing)
         assert!(chip_flash(&nebula, &d, &chips[0]).is_none());
         let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "wifi"});
-        let (machine, args) = board_args(&nebula, &BoardStart { name: "My KE, the first", dir: Path::new("/m"), image: Path::new("/m/disk,1.img"), settings: &settings,
-                                                                net_port: Some(8401), net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &nebula,
+            &BoardStart {
+                name: "My KE, the first",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk,1.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "nebula,rotate=90");
         assert_eq!(line(&args),
                    "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: My KE  the first -drive file=/m/disk,,1.img,format=raw,if=sd,cache=writeback \
@@ -1566,8 +1738,10 @@ mod tests {
         assert_eq!(line(&chip_args(&k1, &Value::Null, &chips[1], Path::new("/m/fw/nozzle.bin"), &mut ends)),
                    "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=1,world=world,bootloader=on,line-rate=on,supply-net=on -kernel /m/fw/nozzle.bin \
                     -serial unix:nozzle.sock,server=on,wait=off -monitor unix:nozzle-mon.sock,server=on,wait=off -qmp unix:nozzle-qmp.sock,server=on,wait=off");
-        assert!(line(&chip_args(&k1, &Value::Null, &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends)).contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on -kernel "));
-        assert!(line(&chip_args(&k1, &Value::Null, &chips[3], Path::new("/m/fw/spare.bin"), &mut ends)).contains("chip=3,world=world,bootloader=on,line-rate=on -kernel "));
+        assert!(line(&chip_args(&k1, &Value::Null, &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends))
+            .contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on -kernel "));
+        assert!(line(&chip_args(&k1, &Value::Null, &chips[3], Path::new("/m/fw/spare.bin"), &mut ends))
+            .contains("chip=3,world=world,bootloader=on,line-rate=on -kernel "));
         // the K1's chips start in Creality's loader, which takes a new program (SimpleAF's Kalico)
         let flash = ChipFlash { hw: "noz0_120_G30".into(), file: Path::new("/m/chip-flash/nozzle.bin").into() };
         assert!(line(&chip_args_with(&k1, &Value::Null, &chips[1], Path::new("/m/chip-flash/nozzle.bin"), &mut ends, Some(&flash)))
@@ -1580,8 +1754,21 @@ mod tests {
         assert!(chip_flash(&k1, &d, &Chip { firmware: "klipper.bin".into(), ..chip(0, "mcu", 1) }).is_none());
         let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "none", "tb_size": 512});
-        let (machine, args) = board_args(&k1, &BoardStart { name: "K1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: None, net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "k1");
         assert_eq!(line(&args),
                    "-M k1 -accel tcg,tb-size=512 -name scribbler: K1 -drive file=/m/disk.img,format=raw,if=sd,cache=writeback \
@@ -1590,18 +1777,57 @@ mod tests {
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
         // Ethernet and a turned screen, as the settings have them
         let settings = json!({"network": "ethernet", "rotate": 180});
-        let (machine, args) = board_args(&k1, &BoardStart { name: "K1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: Some(8405), net_more: &[], adb_port: None, chips: &chips[..1], unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8405),
+                net_more: &[],
+                adb_port: None,
+                chips: &chips[..1],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "k1,rotate=180,ethernet=on");
         // the Ethernet PHY's trace and the K1 Max's CFS-C fault
         let fault = json!({"network": "ethernet", "eth_trace": "on", "eth_fault": "pb28_phy_wedge"});
-        let (machine, _) = board_args(&k1, &BoardStart { name: "K1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &fault,
-                                                         net_port: Some(8405), net_more: &[], adb_port: None, chips: &chips[..1], unwired: &[] }, &mut ends);
+        let (machine, _) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &fault,
+                net_port: Some(8405),
+                net_more: &[],
+                adb_port: None,
+                chips: &chips[..1],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "k1,ethernet=on,eth-trace=/m/eth-trace.log,eth-phy-power=PB28,eth-phy-wedge=on");
         assert!(line(&args).ends_with("-nic user,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,hostfwd=tcp:127.0.0.1:8408-:7125"));
         // a port added since (Mainsail's 4409), at a port of this computer of its own: the others as they were
-        let (_, args) = board_args(&k1, &BoardStart { name: "K1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                      net_port: Some(8405), net_more: &[(4409, 8701)], adb_port: None, chips: &chips[..1], unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8405),
+                net_more: &[(4409, 8701)],
+                adb_port: None,
+                chips: &chips[..1],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(line(&args).ends_with("-nic user,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:8701-:4409"));
 
         // the Creator 5: its chips plain (no Creality loader), on ttyS2/4/5/7 in printer.cfg's order; the board's
@@ -1610,22 +1836,43 @@ mod tests {
         let c5 = Board::by_id("creator5").unwrap();
         let chips = [chip(0, "eboard", 5), chip(1, "mcu", 2), chip(2, "eheaterboard", 4), chip(3, "levelboard", 7)];
         assert!(line(&chip_args(&c5, &Value::Null, &chips[1], Path::new("/m/fw/mainBoardGD.hex"), &mut ends))
-                .contains("-M printer-boards,desc=printer.json,chip=1,world=world -kernel /m/fw/mainBoardGD.hex "));
+            .contains("-M printer-boards,desc=printer.json,chip=1,world=world -kernel /m/fw/mainBoardGD.hex "));
         // its chips' loaders (the GD32's ROM loader, FlashForge's boot stage, played in the chips' emulators): what
         // they take is kept in chip-flash and run from then on
         let d = std::env::temp_dir().join(format!("scribbler-c5-loader-{}", std::process::id()));
         let flash = chip_flash(&c5, &d, &chips[1]).expect("a Creator 5's chip keeps a program its loader takes");
         assert_eq!(flash.file, d.join(CHIP_FLASH).join("mcu.bin"));
-        assert!(line(&chip_args_with(&c5, &Value::Null, &chips[1], &flash.file, &mut ends, Some(&flash)))
-                .contains(&format!("chip=1,world=world,boot-flash={} -kernel {} ", flash.file.display(), flash.file.display())));
+        assert!(line(&chip_args_with(&c5, &Value::Null, &chips[1], &flash.file, &mut ends, Some(&flash))).contains(&format!(
+            "chip=1,world=world,boot-flash={} -kernel {} ",
+            flash.file.display(),
+            flash.file.display()
+        )));
         let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "ethernet", "adb": true});
-        let (machine, args) = board_args(&c5, &BoardStart { name: "C5", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: Some(8405), net_more: &[], adb_port: Some(5560), chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &c5,
+            &BoardStart {
+                name: "C5",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8405),
+                net_more: &[],
+                adb_port: Some(5560),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "creator5");
         let l = line(&args);
-        assert!(l.contains("-serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial unix:pad-eheaterboard.sock \
-                            -serial unix:pad-eboard.sock -serial null -serial unix:pad-levelboard.sock "), "{l}");
+        assert!(
+            l.contains(
+                "-serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial unix:pad-eheaterboard.sock \
+                            -serial unix:pad-eboard.sock -serial null -serial unix:pad-levelboard.sock "
+            ),
+            "{l}"
+        );
         assert!(l.ends_with("-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,\
                              hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:5560-:5555 -device usb-net,bus=usb-bus.0,port=1.7,netdev=net0"), "{l}");
         assert!(!l.contains("-nic"));
@@ -1637,8 +1884,21 @@ mod tests {
         // ... and on its own Wi-Fi (the models' default): the RTL8821CU module on the second controller's one port,
         // the same forwards and adb on its network, no USB Ethernet adapter
         let settings = json!({"network": "wifi", "adb": true});
-        let (_, args) = board_args(&c5, &BoardStart { name: "C5", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                      net_port: Some(8405), net_more: &[], adb_port: Some(5560), chips: &chips, unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &c5,
+            &BoardStart {
+                name: "C5",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8405),
+                net_more: &[],
+                adb_port: Some(5560),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         let l = line(&args);
         assert!(l.ends_with("-netdev user,id=net0,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,\
                              hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:5560-:5555 -device rtl8821cu,bus=usb-bus.1,port=1,netdev=net0"), "{l}");
@@ -1653,26 +1913,81 @@ mod tests {
         let k2 = Board::of_model(&model).unwrap();
         let chips = vec![chip(0, "mcu", 2), chip(1, "nozzle", 3)];
         let settings = json!({"network": "none", "shell": true});
-        let (machine, args) = board_args(&k2, &BoardStart { name: "K2", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: None, net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &k2,
+            &BoardStart {
+                name: "K2",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,rotate=270,debug-uart=on,rs485-store=/m/drives.txt,rs485-boards=/m/rs485-k2.txt");
         let l = line(&args);
         assert!(l.contains("-serial chardev:uart3 -serial null -monitor"), "{l}");
         assert!(k2.data_options(&settings).iter().all(|(_, _, text)| text.contains("boot fd") && !text.contains("belt ")));
         // a K2 fitted with the belt-tension modules (the K2 Plus has them; a K2 very probably not)
         let fitted = json!({"network": "none", "belt_modules": "on"});
-        let (machine, _) = board_args(&k2, &BoardStart { name: "K2", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &fitted,
-                                                         net_port: None, net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, _) = board_args(
+            &k2,
+            &BoardStart {
+                name: "K2",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &fitted,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(machine.ends_with(",rs485-boards=/m/rs485-k2-belts.txt"), "{machine}");
         assert!(k2.data_options(&fitted).iter().all(|(_, _, text)| text.contains("belt 21 ")));
         // a K2 with the other Wi-Fi chip its firmware has a driver for; a chip the board does not know changes nothing
         let realtek = json!({"network": "wifi", "wifi": "rtl8189fs"});
-        let (machine, args) = board_args(&k2, &BoardStart { name: "K2", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &realtek,
-                                                            net_port: Some(8401), net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
-        assert!(machine.starts_with("creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,wifi=rtl8189fs,rotate=270,"), "{machine}");
+        let (machine, args) = board_args(
+            &k2,
+            &BoardStart {
+                name: "K2",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &realtek,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
+        assert!(
+            machine.starts_with("creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,wifi=rtl8189fs,rotate=270,"),
+            "{machine}"
+        );
         assert!(line(&args).contains("-nic user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15,hostfwd="), "{}", line(&args));
-        let (machine, _) = board_args(&k2, &BoardStart { name: "K2", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &json!({"network": "wifi", "wifi": "bcm"}),
-                                                         net_port: Some(8401), net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, _) = board_args(
+            &k2,
+            &BoardStart {
+                name: "K2",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &json!({"network": "wifi", "wifi": "bcm"}),
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(!machine.contains("wifi="), "{machine}");
         // the Hi by its model, and by the name its board entry had
         let hi = Board::of_model(&json!({"pad": "t113", "variant": "hi"})).unwrap();
@@ -1687,8 +2002,21 @@ mod tests {
         let mut ends = Endpoints::new(Path::new("/run/x"));
         let k3 = Board::of_model(&json!({"pad": "t113", "variant": "k3"})).unwrap();
         let settings = json!({"network": "none"});
-        let (machine, args) = board_args(&k3, &BoardStart { name: "K3", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: None, net_more: &[], adb_port: None, chips: &[], unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &k3,
+            &BoardStart {
+                name: "K3",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &[],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt");
         assert_eq!(line(&args),
                    "-M creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt \
@@ -1698,20 +2026,63 @@ mod tests {
         assert!(k3.nand() && k3.networks() == ["wifi"] && k3.shell().is_none());
         // development: adb on a network adapter, the daemon on a USB stick the firmware runs a script from
         let settings = json!({"network": "none", "adb": true});
-        let (_, args) = board_args(&k3, &BoardStart { name: "K3", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                      net_port: None, net_more: &[], adb_port: Some(5555), chips: &[], unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &k3,
+            &BoardStart {
+                name: "K3",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: Some(5555),
+                chips: &[],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(line(&args).ends_with("-nic none -netdev user,id=adb,hostfwd=tcp:127.0.0.1:5555-:5555 -device usb-net,netdev=adb,id=adbnet \
                                        -drive file=/m/dev-stick.img,format=raw,if=none,id=devstick,cache=writeback -device usb-storage,drive=devstick,id=devstickdev"), "{}", line(&args));
         // on its Wi-Fi network (the launcher's default for a K3)
         let settings = json!({"network": "wifi"});
-        let (machine, args) = board_args(&k3, &BoardStart { name: "K3", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: Some(8401), net_more: &[], adb_port: None, chips: &[], unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &k3,
+            &BoardStart {
+                name: "K3",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: None,
+                chips: &[],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt");
         // and without the chip, where a printer's settings say so
-        let (machine, _) = board_args(&k3, &BoardStart { name: "K3", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &json!({"network": "none", "wifi": "none"}),
-                                                         net_port: None, net_more: &[], adb_port: None, chips: &[], unwired: &[] }, &mut ends);
+        let (machine, _) = board_args(
+            &k3,
+            &BoardStart {
+                name: "K3",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &json!({"network": "none", "wifi": "none"}),
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &[],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(machine.contains(",wifi=none,"), "{machine}");
-        assert!(line(&args).contains("-nic user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15,hostfwd=tcp:127.0.0.1:8401-:80,"), "{}", line(&args));
+        assert!(
+            line(&args).contains("-nic user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15,hostfwd=tcp:127.0.0.1:8401-:80,"),
+            "{}",
+            line(&args)
+        );
         // without its controllers (not emulated yet) the board runs alone
         assert!(chips(&json!({"mcus": [], "controllers": "absent"})).unwrap().is_empty());
     }
@@ -1724,8 +2095,21 @@ mod tests {
         let i7 = Board::of_model(&json!({"pad": "t113", "variant": "i7"})).unwrap();
         let chips = vec![chip(0, "mcu", 1), chip(1, "nozzle", 3), chip(2, "bed", 4)];
         let settings = json!({"network": "none", "shell": true});
-        let (machine, args) = board_args(&i7, &BoardStart { name: "i7", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: None, net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &i7,
+            &BoardStart {
+                name: "i7",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90");
         assert_eq!(line(&args),
                    "-M creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90 \
@@ -1751,16 +2135,34 @@ mod tests {
         let mut chips = super::chips(&desc).unwrap();
         let c = core(&desc, chips.len()).unwrap();
         assert_eq!((c.n, c.name.as_str(), c.uart, c.firmware.as_str()), (2, "mcu", 5, "amp_rv0.bin"));
-        assert_eq!(line(&core_args(&c, Path::new("/m/fw/amp_rv0.bin"), &mut ends)),
-                   "-display none -icount shift=3,sleep=on,align=on -M t113-c906,control=ctl -S -kernel /m/fw/amp_rv0.bin \
+        assert_eq!(
+            line(&core_args(&c, Path::new("/m/fw/amp_rv0.bin"), &mut ends)),
+            "-display none -icount shift=3,sleep=on,align=on -M t113-c906,control=ctl -S -kernel /m/fw/amp_rv0.bin \
                     -chardev socket,id=ctl,path=mcu-ctl.sock,server=on,wait=off -serial unix:mcu.sock,server=on,wait=off \
-                    -monitor unix:mcu-mon.sock,server=on,wait=off -qmp unix:mcu-qmp.sock,server=on,wait=off");
+                    -monitor unix:mcu-mon.sock,server=on,wait=off -qmp unix:mcu-qmp.sock,server=on,wait=off"
+        );
         chips.push(c);
         let settings = json!({"network": "none"});
-        let (machine, args) = board_args(&i8, &BoardStart { name: "i8", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: None, net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
-        assert_eq!(machine, "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=2,touch-pin=PD19,eeprom-twi=3,chip-id=6000,ledc=on,can=0,\
-                             g2d=on,storage=nand,wifi=none,sd=1,console-uart=3,buzzer-pwm=0,rotate=90");
+        let (machine, args) = board_args(
+            &i8,
+            &BoardStart {
+                name: "i8",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
+        assert_eq!(
+            machine,
+            "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=2,touch-pin=PD19,eeprom-twi=3,chip-id=6000,ledc=on,can=0,\
+                             g2d=on,storage=nand,wifi=none,sd=1,console-uart=3,buzzer-pwm=0,rotate=90"
+        );
         assert!(line(&args).ends_with("-bios /m/uboot -name scribbler: i8 -drive file=/m/disk.img,format=raw,if=mtd,cache=writeback \
                     -drive file=/m/sdcard.img,format=raw,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console \
@@ -1790,12 +2192,25 @@ mod tests {
         let flash = chip_flash(&hi, &d, &mcu).expect("the Hi's chip keeps a program its loader takes");
         assert_eq!((flash.hw.as_str(), flash.file.as_path()), ("mcu0_110_G32", d.join(CHIP_FLASH).join("mcu.bin").as_path()));
         assert!(line(&chip_args_with(&hi, &Value::Null, &mcu, &flash.file, &mut ends, Some(&flash)))
-                .contains(&format!("chip=0,world=world,bootloader=on,line-rate=on,boot-hw=mcu0_110_G32,boot-flash={} ", flash.file.display())));
+            .contains(&format!("chip=0,world=world,bootloader=on,line-rate=on,boot-hw=mcu0_110_G32,boot-flash={} ", flash.file.display())));
         assert!(chip_flash(&hi, &d, &chips[2]).is_none());
         let _ = std::fs::remove_dir_all(&d);
         let settings = json!({"network": "wifi"});
-        let (_, args) = board_args(&hi, &BoardStart { name: "Hi", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                      net_port: Some(8401), net_more: &[], adb_port: Some(5555), chips: &chips, unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &hi,
+            &BoardStart {
+                name: "Hi",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: Some(5555),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         // no -serial for ttyS5: the RS-485 line's far end is in the emulator
         assert_eq!(line(&args),
                    "-M creality-hi,rs485-store=/m/drives.txt -bios /m/uboot -name scribbler: Hi -drive file=/m/disk.img,format=raw,if=sd,cache=writeback \
@@ -1808,14 +2223,40 @@ mod tests {
         // a printer on this board without the motor drives: nothing on its RS-485 line
         // (the Ender-3 V4: also its panel, mounted the other way round - its pictures are the Hi's turned by 180 degrees)
         let v4 = Board::of_model(&json!({"pad": "t113", "variant": "v4"})).unwrap();
-        let (machine, args) = board_args(&v4, &BoardStart { name: "V4", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &json!({}),
-                                                            net_port: None, net_more: &[], adb_port: None, chips: &chips, unwired: &[5] }, &mut ends);
+        let (machine, args) = board_args(
+            &v4,
+            &BoardStart {
+                name: "V4",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &json!({}),
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[5],
+            },
+            &mut ends,
+        );
         assert!(line(&args).contains("reconnect-ms=500 -serial chardev:uart4 -serial null -monitor"), "{}", line(&args));
         assert_eq!(machine, "creality-hi,rotate=90,rs485-store=/m/drives.txt");
         // the development services: the second UART and a shell on it, a network adapter for adb
         let settings = json!({"network": "none", "shell": true, "adb": true, "rotate": 90});
-        let (machine, args) = board_args(&hi, &BoardStart { name: "Hi", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: None, net_more: &[], adb_port: Some(5556), chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &hi,
+            &BoardStart {
+                name: "Hi",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: Some(5556),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "creality-hi,rotate=90,debug-uart=on,rs485-store=/m/drives.txt");
         let l = line(&args);
         assert!(l.contains("-chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -chardev socket,id=uart2"), "{l}");
@@ -1827,27 +2268,62 @@ mod tests {
         // a board started with its kernel (no boot chain yet), Wi-Fi on the machine's one network; first without its chips
         let mut ends = Endpoints::new(Path::new("/run/x"));
         let u1 = Board::of_model(&crate::machine::model("snapmaker-u1").unwrap()).unwrap();
-        assert_eq!((u1.emulator(), u1.image_kind(), u1.data_partition(), u1.console()), ("qemu-system-aarch64", crate::snapmaker::KIND, "oem", 0));
+        assert_eq!(
+            (u1.emulator(), u1.image_kind(), u1.data_partition(), u1.console()),
+            ("qemu-system-aarch64", crate::snapmaker::KIND, "oem", 0)
+        );
         assert_eq!(u1.kernel().map(|(k, d, _)| (k, d)), Some((crate::snapmaker::KERNEL, crate::snapmaker::DTB)));
         assert!(chips(&json!({"mcus": [], "controllers": "absent"})).unwrap().is_empty());
         let settings = json!({"network": "wifi"});
-        let (machine, args) = board_args(&u1, &BoardStart { name: "U1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: Some(8401), net_more: &[], adb_port: None, chips: &[], unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &u1,
+            &BoardStart {
+                name: "U1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: None,
+                chips: &[],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "snapmaker-u1,hwver=1");
         let l = line(&args);
         assert!(l.starts_with("-M snapmaker-u1,hwver=1 -kernel /m/kernel.img -dtb /m/board.dtb -append earlycon=uart8250,mmio32,0xff210000 root=PARTUUID=614e0000-0000 rootfstype=squashfs ro rootwait "), "{l}");
         assert!(l.contains(" vertype=rel androidboot.fwver=ddr-v1.07-6e9ae14bbb,bl31-v1.21,bl32-v1.07,uboot-scribbler -accel tcg,tb-size=1024 -name scribbler: U1 -drive file=/m/disk.img,format=raw,if=sd,cache=writeback "), "{l}");
         // the console (UART0, the firmware's own root shell), UART1 to UART6 with nothing on them
-        assert!(l.contains("-serial chardev:console -serial null -serial null -serial null -serial null -serial null -serial null -monitor"), "{l}");
+        assert!(
+            l.contains("-serial chardev:console -serial null -serial null -serial null -serial null -serial null -serial null -monitor"),
+            "{l}"
+        );
         // with its chips: the main one on UART6 and, by its USB port, in the full-speed host's port; the four
         // tool heads behind the xHCI's hub, each in the port Klipper's configuration finds it by
         let by_path = |port: u32| format!("/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.{port}:1.0");
         let five = chips(&json!({"mcus": [{"name": "mcu", "firmware": "at32f403a.bin", "serial": "/dev/ttyS6"},
             {"name": "e0", "firmware": "at32f415.bin", "serial": by_path(3)}, {"name": "e1", "firmware": "at32f415.bin", "serial": by_path(4)},
             {"name": "e2", "firmware": "at32f415.bin", "serial": by_path(2)}, {"name": "e3", "firmware": "at32f415.bin", "serial": by_path(1)}]})).unwrap();
-        assert_eq!(five.iter().map(|c| (c.uart, c.usb)).collect::<Vec<_>>(), [(6, false), (NO_UART, true), (NO_UART, true), (NO_UART, true), (NO_UART, true)]);
-        let (_, args) = board_args(&u1, &BoardStart { name: "U1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                      net_port: Some(8401), net_more: &[], adb_port: None, chips: &five, unwired: &[] }, &mut ends);
+        assert_eq!(
+            five.iter().map(|c| (c.uart, c.usb)).collect::<Vec<_>>(),
+            [(6, false), (NO_UART, true), (NO_UART, true), (NO_UART, true), (NO_UART, true)]
+        );
+        let (_, args) = board_args(
+            &u1,
+            &BoardStart {
+                name: "U1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: None,
+                chips: &five,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         let l = line(&args);
         assert!(l.contains("-serial null -chardev socket,id=uart6,path=pad-mcu.sock,reconnect-ms=500 -serial chardev:uart6 \
                             -chardev socket,id=usb-e3,path=pad-e3.sock,reconnect-ms=500 -device scribbler-usb-chip,chardev=usb-e3,bus=usb-bus.0,port=1.1 \
@@ -1865,12 +2341,28 @@ mod tests {
         let flash = chip_flash(&u1, &d, &five[1]).expect("a U1's head keeps a program its loader takes");
         assert_eq!(flash.file, d.join(CHIP_FLASH).join("e0.bin"));
         let head = line(&chip_args_with(&u1, &settings, &five[1], &flash.file, &mut ends, Some(&flash)));
-        assert!(head.contains(&format!("chip=1,world=world,boot-flash={} -kernel {} ", flash.file.display(), flash.file.display())), "{head}");
+        assert!(
+            head.contains(&format!("chip=1,world=world,boot-flash={} -kernel {} ", flash.file.display(), flash.file.display())),
+            "{head}"
+        );
         let _ = std::fs::remove_dir_all(&d);
         assert!(l.ends_with("-nic user,hostfwd=tcp:127.0.0.1:8401-:80,hostfwd=tcp:127.0.0.1:8402-:9999,hostfwd=tcp:127.0.0.1:8403-:4408,hostfwd=tcp:127.0.0.1:8404-:7125"), "{l}");
         let none = json!({"network": "none"});
-        let (_, args) = board_args(&u1, &BoardStart { name: "U1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &none,
-                                                      net_port: None, net_more: &[], adb_port: None, chips: &[], unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &u1,
+            &BoardStart {
+                name: "U1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &none,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &[],
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(line(&args).ends_with("-nic none"), "{}", line(&args));
     }
 
@@ -1882,12 +2374,29 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut ends = Endpoints::new(Path::new("/run/x"));
         let sv08 = Board::of_model(&crate::machine::model("sovol-sv08").unwrap()).unwrap();
-        assert_eq!((sv08.emulator(), sv08.image_kind(), sv08.data_home()), ("qemu-system-aarch64", crate::sovol::KIND, Some(("/home/sovol", 2))));
+        assert_eq!(
+            (sv08.emulator(), sv08.image_kind(), sv08.data_home()),
+            ("qemu-system-aarch64", crate::sovol::KIND, Some(("/home/sovol", 2)))
+        );
         let image = dir.join("disk.img");
         let settings = json!({"network": "wifi", "screen": "knob"});
         let start = |settings: &'static str, ends: &mut Endpoints| {
             let settings: Value = serde_json::from_str(settings).unwrap();
-            board_args(&sv08, &BoardStart { name: "SV08", dir: &dir, image: &image, settings: &settings, net_port: Some(8401), net_more: &[], adb_port: None, chips: &[], unwired: &[] }, ends)
+            board_args(
+                &sv08,
+                &BoardStart {
+                    name: "SV08",
+                    dir: &dir,
+                    image: &image,
+                    settings: &settings,
+                    net_port: Some(8401),
+                    net_more: &[],
+                    adb_port: None,
+                    chips: &[],
+                    unwired: &[],
+                },
+                ends,
+            )
         };
         let _ = settings;
         // before the stick is there (an older printer directory): no stick
@@ -1902,7 +2411,11 @@ mod tests {
         crate::sovol::wifi_stick(&dir.join("wifi-stick.img")).unwrap();
         let (_, args) = start(r#"{"network": "wifi"}"#, &mut ends);
         // (the stick's contents only: the stick is put in when the printer is up, `plug_stick`)
-        assert!(line(&args).ends_with(&format!("-:7125 -drive file={d}/wifi-stick.img,format=raw,if=none,id=netstick,cache=writeback")), "{}", line(&args));
+        assert!(
+            line(&args).ends_with(&format!("-:7125 -drive file={d}/wifi-stick.img,format=raw,if=none,id=netstick,cache=writeback")),
+            "{}",
+            line(&args)
+        );
         // without a network: no adapter and no stick; with the development shell: the spare serial port
         let (_, args) = start(r#"{"network": "none", "shell": true}"#, &mut ends);
         assert!(line(&args).ends_with("-chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial null -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell \
@@ -1914,21 +2427,55 @@ mod tests {
         let c = chips(&d).unwrap();
         assert!(c.iter().all(|c| c.usb && c.uart == NO_UART));
         let settings = json!({"network": "none"});
-        let (_, args) = board_args(&sv08, &BoardStart { name: "SV08", dir: &dir, image: &image, settings: &settings, net_port: None, net_more: &[], adb_port: None, chips: &c, unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &sv08,
+            &BoardStart {
+                name: "SV08",
+                dir: &dir,
+                image: &image,
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: None,
+                chips: &c,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(line(&args).contains("-chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial null -serial null \
                    -chardev socket,id=usb-extra_mcu,path=pad-extra_mcu.sock,reconnect-ms=500 -device scribbler-usb-chip,chardev=usb-extra_mcu,bus=usb-bus.5,port=1 \
                    -chardev socket,id=usb-mcu,path=pad-mcu.sock,reconnect-ms=500 -device scribbler-usb-chip,chardev=usb-mcu,bus=usb-bus.5,port=2 -monitor"), "{}", line(&args));
         // the main chip draws the printer's screen: its emulator shows it where the launcher looks for the screen
-        assert!(line(&chip_args(&sv08, &settings, &c[0], Path::new("/m/fw/x.bin"), &mut ends)).ends_with("-qmp unix:mcu-qmp.sock,server=on,wait=off -vnc unix:vnc.sock"));
+        assert!(line(&chip_args(&sv08, &settings, &c[0], Path::new("/m/fw/x.bin"), &mut ends))
+            .ends_with("-qmp unix:mcu-qmp.sock,server=on,wait=off -vnc unix:vnc.sock"));
         // the HDMI touch screen: the board's display, alone the printer's screen (the LCD is not
         // connected and the chip shows it nowhere), beside the LCD on an endpoint of its own
-        for (screen, board_vnc, chip_vnc) in [("touch", "vnc", None), ("both", "touch-vnc", Some("vnc")), ("stock", "pad-vnc", Some("vnc"))] {
+        for (screen, board_vnc, chip_vnc) in [("touch", "vnc", None), ("both", "touch-vnc", Some("vnc")), ("stock", "pad-vnc", Some("vnc"))]
+        {
             let settings = json!({"network": "none", "screen": screen});
-            let (machine, args) = board_args(&sv08, &BoardStart { name: "SV08", dir: &dir, image: &image, settings: &settings, net_port: None, net_more: &[], adb_port: None, chips: &c, unwired: &[] }, &mut ends);
+            let (machine, args) = board_args(
+                &sv08,
+                &BoardStart {
+                    name: "SV08",
+                    dir: &dir,
+                    image: &image,
+                    settings: &settings,
+                    net_port: None,
+                    net_more: &[],
+                    adb_port: None,
+                    chips: &c,
+                    unwired: &[],
+                },
+                &mut ends,
+            );
             assert_eq!(machine, if screen == "stock" { "sovol-sv08" } else { "sovol-sv08,touch-screen=on" }, "{screen}");
             assert!(line(&args).contains(&format!("-display none -vnc unix:{board_vnc}.sock -chardev")), "{screen}: {}", line(&args));
             let chip = line(&chip_args(&sv08, &settings, &c[0], Path::new("/m/fw/x.bin"), &mut ends));
-            assert_eq!(chip.split_once(" -vnc ").map(|(_, v)| v.to_string()), chip_vnc.map(|v| format!("unix:{v}.sock")), "{screen}: {chip}");
+            assert_eq!(
+                chip.split_once(" -vnc ").map(|(_, v)| v.to_string()),
+                chip_vnc.map(|v| format!("unix:{v}.sock")),
+                "{screen}: {chip}"
+            );
         }
         assert_eq!(line(&chip_args(&sv08, &settings, &c[1], Path::new("/m/fw/Sv08_klipper_7.22.bin"), &mut ends)),
                    "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=1,world=world -kernel /m/fw/Sv08_klipper_7.22.bin \
@@ -1987,8 +2534,21 @@ mod tests {
         assert!(nebula.adb_on_network() && nebula.adb() == Some(("", 5555)) && nebula.adb_arch() == Some("mips"));
         let chips = [chip(0, "mcu", 1)];
         let settings = json!({"network": "wifi", "shell": true, "adb": true});
-        let (machine, args) = board_args(&nebula, &BoardStart { name: "KE", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                                net_port: Some(8401), net_more: &[], adb_port: Some(5557), chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &nebula,
+            &BoardStart {
+                name: "KE",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: Some(5557),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "nebula,rotate=90");
         assert_eq!(line(&args),
                    "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: KE -drive file=/m/disk.img,format=raw,if=sd,cache=writeback \
@@ -1998,32 +2558,92 @@ mod tests {
                     -nic user,hostfwd=tcp:127.0.0.1:8401-:80,hostfwd=tcp:127.0.0.1:8402-:9999,hostfwd=tcp:127.0.0.1:8403-:4408,hostfwd=tcp:127.0.0.1:8404-:7125,hostfwd=tcp:127.0.0.1:5557-:5555");
         // without a network there is nothing to forward it on: no adapter is added for it
         let settings = json!({"network": "none", "adb": true});
-        let (_, args) = board_args(&nebula, &BoardStart { name: "KE", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                          net_port: None, net_more: &[], adb_port: Some(5557), chips: &chips, unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &nebula,
+            &BoardStart {
+                name: "KE",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: None,
+                net_more: &[],
+                adb_port: Some(5557),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(line(&args).ends_with("-qmp unix:pad-qmp.sock,server=on,wait=off -nic none"), "{}", line(&args));
         // a printer made without them: as before
         let settings = json!({"network": "wifi"});
-        let (_, args) = board_args(&nebula, &BoardStart { name: "KE", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                          net_port: Some(8401), net_more: &[], adb_port: None, chips: &chips, unwired: &[] }, &mut ends);
+        let (_, args) = board_args(
+            &nebula,
+            &BoardStart {
+                name: "KE",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &[],
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert!(!line(&args).contains("5555") && !line(&args).contains("shell"));
 
         let k1 = Board::by_id("k1").unwrap();
         let chips = [chip(0, "mcu", 1), chip(1, "nozzle_mcu", 7), chip(2, "leveling_mcu", 9)];
         let settings = json!({"network": "ethernet", "shell": "on", "adb": true});
-        let (machine, args) = board_args(&k1, &BoardStart { name: "K1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: Some(8405), net_more: &[], adb_port: Some(5555), chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8405),
+                net_more: &[],
+                adb_port: Some(5555),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "k1,ethernet=on");
         let l = line(&args);
         assert!(l.contains("-serial chardev:console -serial null -serial unix:pad-mcu.sock \
                             -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -serial null -serial null -serial null \
                             -serial unix:pad-nozzle_mcu.sock -serial null -serial unix:pad-leveling_mcu.sock -monitor"), "{l}");
-        assert!(l.ends_with("hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:5555-:5555") && !l.contains("usb-net") && !l.contains("-netdev"), "{l}");
+        assert!(
+            l.ends_with("hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:5555-:5555")
+                && !l.contains("usb-net")
+                && !l.contains("-netdev"),
+            "{l}"
+        );
         // Ethernet and Wi-Fi at once (the K1 Max): each its own network, the forwards (adb's too) on
         // Ethernet's to begin with, the fault and trace as on Ethernet, a monitor for moving them
-        assert!(k1.network_pair("both") == Some(("ethernet", "wifi", "user,model=x2000-wifi,net=10.0.3.0/24")) && k1.network_pair("ethernet").is_none());
+        assert!(
+            k1.network_pair("both") == Some(("ethernet", "wifi", "user,model=x2000-wifi,net=10.0.3.0/24"))
+                && k1.network_pair("ethernet").is_none()
+        );
         let settings = json!({"network": "both", "adb": true, "eth_fault": "pb28_phy_wedge"});
-        let (machine, args) = board_args(&k1, &BoardStart { name: "K1", dir: Path::new("/m"), image: Path::new("/m/disk.img"), settings: &settings,
-                                                            net_port: Some(8405), net_more: &[(4409, 8701)], adb_port: Some(5555), chips: &chips, unwired: &[] }, &mut ends);
+        let (machine, args) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8405),
+                net_more: &[(4409, 8701)],
+                adb_port: Some(5555),
+                chips: &chips,
+                unwired: &[],
+            },
+            &mut ends,
+        );
         assert_eq!(machine, "k1,ethernet=on,eth-phy-power=PB28,eth-phy-wedge=on");
         assert!(line(&args).ends_with("-nic user,model=npcm-gmac,id=ethernet,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,\
                                        hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:8701-:4409,hostfwd=tcp:127.0.0.1:5555-:5555 \

@@ -163,7 +163,11 @@ pub fn without(text: &str, vendor: u16, product: u16) -> String {
         out.push(lines[i]);
         i += 1;
     }
-    if out.is_empty() { String::new() } else { out.join("\n") + "\n" }
+    if out.is_empty() {
+        String::new()
+    } else {
+        out.join("\n") + "\n"
+    }
 }
 
 /// What `tee -a` is given: our marker and the rule, each on a line of its own.
@@ -193,7 +197,9 @@ impl Step {
     pub fn shown(&self) -> String {
         let cmd = self.argv.iter().map(|a| quoted(a)).collect::<Vec<_>>().join(" ");
         match &self.stdin {
-            Some(input) if !input.trim().is_empty() => format!("printf '%s\\n' {} | sudo {cmd}", input.lines().filter(|l| !l.is_empty()).map(quoted).collect::<Vec<_>>().join(" ")),
+            Some(input) if !input.trim().is_empty() => {
+                format!("printf '%s\\n' {} | sudo {cmd}", input.lines().filter(|l| !l.is_empty()).map(quoted).collect::<Vec<_>>().join(" "))
+            }
             Some(_) => format!("printf '' | sudo {cmd}"),
             None => format!("sudo {cmd}"),
         }
@@ -221,10 +227,22 @@ pub fn plan_always(t: &Target, rules_now: &str, find: Finder) -> Result<Vec<Step
     let udevadm = need(find, "udevadm")?;
     let mut steps = Vec::new();
     if !ours(rules_now).contains(&(t.vendor, t.product)) {
-        steps.push(Step { argv: vec![need(find, "tee")?, "-a".into(), RULES.into()], stdin: Some(addition(rules_now, t.vendor, t.product)) });
+        steps.push(Step {
+            argv: vec![need(find, "tee")?, "-a".into(), RULES.into()],
+            stdin: Some(addition(rules_now, t.vendor, t.product)),
+        });
     }
     steps.push(Step { argv: vec![udevadm.clone(), "control".into(), "--reload".into()], stdin: None });
-    steps.push(Step { argv: vec![udevadm, "trigger".into(), "--action=change".into(), "--subsystem-match=usb".into(), format!("--sysname-match={}", t.place)], stdin: None });
+    steps.push(Step {
+        argv: vec![
+            udevadm,
+            "trigger".into(),
+            "--action=change".into(),
+            "--subsystem-match=usb".into(),
+            format!("--sysname-match={}", t.place),
+        ],
+        stdin: None,
+    });
     Ok(steps)
 }
 
@@ -275,9 +293,20 @@ pub fn check_node(node: &Path) -> Result<()> {
 pub fn check_same(t: &Target, sys: &Path) -> Result<()> {
     let d = sys.join(&t.place);
     let read = |k: &str| std::fs::read_to_string(d.join(k)).map(|s| s.trim().to_string()).unwrap_or_default();
-    let now = (read("busnum").parse::<u32>().ok(), read("devnum").parse::<u32>().ok(), hex4(&read("idVendor")).ok(), hex4(&read("idProduct")).ok());
+    let now = (
+        read("busnum").parse::<u32>().ok(),
+        read("devnum").parse::<u32>().ok(),
+        hex4(&read("idVendor")).ok(),
+        hex4(&read("idProduct")).ok(),
+    );
     if now != (Some(t.bus), Some(t.addr), Some(t.vendor), Some(t.product)) {
-        bail!("the device at {} is no longer {} at bus {} address {} (unplugged or replaced): nothing was done", t.place, t.id(), t.bus, t.addr);
+        bail!(
+            "the device at {} is no longer {} at bus {} address {} (unplugged or replaced): nothing was done",
+            t.place,
+            t.id(),
+            t.bus,
+            t.addr
+        );
     }
     Ok(())
 }
@@ -458,20 +487,31 @@ pub fn allow(what: &str, mode: Mode, internal_agent: bool, say: &dyn Fn(&str)) -
     }
     let by_hand: Vec<String> = steps.iter().map(Step::shown).collect();
     let Some(elevate) = elevator() else {
-        bail!("there is no pkexec on this computer (polkit), so the password cannot be asked here. As root, by hand:\n  {}", by_hand.join("\n  "));
+        bail!(
+            "there is no pkexec on this computer (polkit), so the password cannot be asked here. As root, by hand:\n  {}",
+            by_hand.join("\n  ")
+        );
     };
     // immediately before: the node is what it is meant to be, and still that device
     check_node(&node)?;
     check_same(&t, Path::new("/sys/bus/usb/devices"))?;
-    say(&format!("asking for the administrator's password ({} command{} as root)...", steps.len(), if steps.len() == 1 { "" } else { "s" }));
+    say(&format!(
+        "asking for the administrator's password ({} command{} as root)...",
+        steps.len(),
+        if steps.len() == 1 { "" } else { "s" }
+    ));
     let o = run(&steps, &elevate, internal_agent);
     let mut r = outcome_json(&o, &steps, &by_hand, &elevate);
     let access = if o == Outcome::Done { wait_access(&node) } else { usbhost::can_open(&node) };
     r["access"] = json!(access);
     let line = match (&o, access) {
         (Outcome::Done, true) => format!("{}: {}", t.id(), summary(mode, &t, uid())),
-        (Outcome::Done, false) => format!("{}: the commands ran, but {} is not open to you yet{}", t.id(), node.display(),
-                                          if mode == Mode::Always { " - unplug the device and plug it in again" } else { "" }),
+        (Outcome::Done, false) => format!(
+            "{}: the commands ran, but {} is not open to you yet{}",
+            t.id(),
+            node.display(),
+            if mode == Mode::Always { " - unplug the device and plug it in again" } else { "" }
+        ),
         _ => r["said"].as_str().unwrap_or("").to_string(),
     };
     say(&line);
@@ -481,7 +521,8 @@ pub fn allow(what: &str, mode: Mode, internal_agent: bool, say: &dyn Fn(&str)) -
 
 /// The devices "Always" has allowed: {"file", "devices": ["154b:1006", ...]}.
 pub fn allowed() -> Value {
-    let list: Vec<String> = if cfg!(target_os = "linux") { ours(&rules_now()).iter().map(|(v, p)| format!("{v:04x}:{p:04x}")).collect() } else { Vec::new() };
+    let list: Vec<String> =
+        if cfg!(target_os = "linux") { ours(&rules_now()).iter().map(|(v, p)| format!("{v:04x}:{p:04x}")).collect() } else { Vec::new() };
     json!({"file": RULES, "devices": list})
 }
 
@@ -501,7 +542,9 @@ pub fn forget(vp: &str, internal_agent: bool, say: &dyn Fn(&str)) -> Result<Valu
     let o = run(&steps, &elevate, internal_agent);
     let mut r = outcome_json(&o, &steps, &by_hand, &elevate);
     if o == Outcome::Done {
-        let line = format!("{v:04x}:{p:04x} is no longer allowed always; a device of it that is plugged in now keeps its permission until it is unplugged");
+        let line = format!(
+            "{v:04x}:{p:04x} is no longer allowed always; a device of it that is plugged in now keeps its permission until it is unplugged"
+        );
         say(&line);
         r["said"] = json!(line);
     } else {
@@ -532,7 +575,9 @@ mod tests {
         for good in ["1-4", "1-4.4.1", "12-1.2.3.4"] {
             assert!(place_ok(good), "{good}");
         }
-        for bad in ["usb1", "1-", "-4", "1-4.", "1-4..1", "1-4;id", "1-4 2", "1-$(id)", "1-4\n", "../1-4", "1-4/..", "1-*", "1-[4]", "1-4:1.0"] {
+        for bad in
+            ["usb1", "1-", "-4", "1-4.", "1-4..1", "1-4;id", "1-4 2", "1-$(id)", "1-4\n", "../1-4", "1-4/..", "1-*", "1-[4]", "1-4:1.0"]
+        {
             assert!(!place_ok(bad), "{bad:?}");
         }
         assert!(Target::new(0x154b, 0x1006, 2, 7, "2-1.4").is_ok());
@@ -547,7 +592,10 @@ mod tests {
     #[test]
     fn the_rules_file() {
         assert_eq!(marker(0x154b, 0x1006), "# added by scribbler (Allow access, always) for 154b:1006");
-        assert_eq!(rule(0x154b, 0x1006), "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"154b\", ATTR{idProduct}==\"1006\", MODE=\"0660\", TAG+=\"uaccess\"");
+        assert_eq!(
+            rule(0x154b, 0x1006),
+            "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"154b\", ATTR{idProduct}==\"1006\", MODE=\"0660\", TAG+=\"uaccess\""
+        );
         let mine = addition("", 0x154b, 0x1006);
         assert_eq!(mine, format!("{}\n{}\n", marker(0x154b, 0x1006), rule(0x154b, 0x1006)));
         // a file without its last newline: ours goes on a line of its own
@@ -576,7 +624,13 @@ mod tests {
     fn the_commands() {
         let t = Target::new(0x154b, 0x1006, 2, 7, "2-1.4").unwrap();
         let once = plan_once(&t, 1000, &found).unwrap();
-        assert_eq!(once, vec![Step { argv: vec!["/usr/bin/setfacl".into(), "-m".into(), "u:1000:rw".into(), "/dev/bus/usb/002/007".into()], stdin: None }]);
+        assert_eq!(
+            once,
+            vec![Step {
+                argv: vec!["/usr/bin/setfacl".into(), "-m".into(), "u:1000:rw".into(), "/dev/bus/usb/002/007".into()],
+                stdin: None
+            }]
+        );
         assert_eq!(once[0].shown(), "sudo /usr/bin/setfacl -m u:1000:rw /dev/bus/usb/002/007");
         let always = plan_always(&t, "", &found).unwrap();
         assert_eq!(always.len(), 3);
@@ -584,7 +638,9 @@ mod tests {
         assert_eq!(always[0].stdin.as_deref(), Some(addition("", 0x154b, 0x1006).as_str()));
         assert_eq!(always[1].argv, ["/usr/bin/udevadm", "control", "--reload"]);
         assert_eq!(always[2].argv, ["/usr/bin/udevadm", "trigger", "--action=change", "--subsystem-match=usb", "--sysname-match=2-1.4"]);
-        assert!(always[0].shown().starts_with("printf '%s\\n' '# added by scribbler (Allow access, always) for 154b:1006' 'SUBSYSTEM==\"usb\""));
+        assert!(always[0]
+            .shown()
+            .starts_with("printf '%s\\n' '# added by scribbler (Allow access, always) for 154b:1006' 'SUBSYSTEM==\"usb\""));
         assert!(always[0].shown().ends_with("| sudo /usr/bin/tee -a /etc/udev/rules.d/70-scribbler-usb.rules"));
         // allowed already: the rule is not written twice
         assert_eq!(plan_always(&t, &addition("", 0x154b, 0x1006), &found).unwrap().len(), 2);
@@ -598,8 +654,16 @@ mod tests {
     // A device that names itself with a shell's characters: its name reaches no command.
     #[test]
     fn a_device_that_names_itself_badly() {
-        let evil = Device { vendor: 0x154b, product: 0x1006, name: "$(touch /tmp/x); `id` | rm -rf / \"'\n".into(), bus: 2, port: "1.4".into(), addr: 7,
-                            place: "2-1.4".into(), ..Device::default() };
+        let evil = Device {
+            vendor: 0x154b,
+            product: 0x1006,
+            name: "$(touch /tmp/x); `id` | rm -rf / \"'\n".into(),
+            bus: 2,
+            port: "1.4".into(),
+            addr: 7,
+            place: "2-1.4".into(),
+            ..Device::default()
+        };
         let t = Target::of(&evil).unwrap();
         for steps in [plan_once(&t, 1000, &found).unwrap(), plan_always(&t, "", &found).unwrap()] {
             for s in steps {
@@ -622,7 +686,9 @@ mod tests {
     #[test]
     fn device_nodes() {
         // outside /dev/bus/usb, a name that is not numbers, a file that is no device
-        for bad in ["/tmp/002/007", "/dev/bus/usb/../../tmp/x", "/dev/bus/usb/002/007/..", "/dev/bus/usb/2/7", "/dev/bus/usb/002/00a", "/dev/null"] {
+        for bad in
+            ["/tmp/002/007", "/dev/bus/usb/../../tmp/x", "/dev/bus/usb/002/007/..", "/dev/bus/usb/2/7", "/dev/bus/usb/002/00a", "/dev/null"]
+        {
             assert!(check_node(Path::new(bad)).is_err(), "{bad}");
         }
         // a character device that is not USB's (/dev/null: major 1) - built as if it were a USB node's name is not possible, so the check of its kind:
@@ -704,7 +770,10 @@ mod tests {
         assert_eq!(j["by_hand"][2], "sudo /usr/bin/udevadm trigger --action=change --subsystem-match=usb --sysname-match=2-1.4");
         // the command failed
         std::fs::write(d.join("code"), "1").unwrap();
-        assert_eq!(run(&plan_once(&t, 1000, &found).unwrap(), &elevate, false), Outcome::Failed { at: 0, said: "setfacl: no such file".into() });
+        assert_eq!(
+            run(&plan_once(&t, 1000, &found).unwrap(), &elevate, false),
+            Outcome::Failed { at: 0, said: "setfacl: no such file".into() }
+        );
         // no such program
         assert!(matches!(run(&steps, "/nonexistent/pkexec", false), Outcome::Failed { at: 0, .. }));
         let _ = std::fs::remove_dir_all(&d);

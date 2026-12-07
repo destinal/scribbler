@@ -125,7 +125,9 @@ impl Part {
 
     fn check(&self, at: u64, n: usize) -> io::Result<()> {
         match self.len {
-            Some(len) if at.checked_add(n as u64).is_none_or(|end| end > len) => Err(io::Error::new(io::ErrorKind::UnexpectedEof, "beyond the end of the partition")),
+            Some(len) if at.checked_add(n as u64).is_none_or(|end| end > len) => {
+                Err(io::Error::new(io::ErrorKind::UnexpectedEof, "beyond the end of the partition"))
+            }
             _ => Ok(()),
         }
     }

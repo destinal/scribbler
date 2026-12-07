@@ -126,7 +126,9 @@ impl Endpoint {
     /// `reconnect_ms` when the other end went away ("-chardev ...", then "-serial chardev:ID").
     pub fn qemu_chardev(&self, id: &str, reconnect_ms: u64) -> String {
         match self {
-            Endpoint::Unix(p) => format!("socket,id={id},path={},reconnect-ms={reconnect_ms}", p.file_name().unwrap_or_default().to_string_lossy()),
+            Endpoint::Unix(p) => {
+                format!("socket,id={id},path={},reconnect-ms={reconnect_ms}", p.file_name().unwrap_or_default().to_string_lossy())
+            }
             Endpoint::Tcp(port) => format!("socket,id={id},host=127.0.0.1,port={port},nodelay=on,reconnect-ms={reconnect_ms}"),
         }
     }
@@ -144,7 +146,9 @@ impl Endpoint {
     /// a serial port one can attach a terminal to ("-chardev ...", then "-serial chardev:ID").
     pub fn qemu_logged_server(&self, id: &str, log: &str) -> String {
         match self {
-            Endpoint::Unix(p) => format!("socket,id={id},path={},server=on,wait=off,logfile={log}", p.file_name().unwrap_or_default().to_string_lossy()),
+            Endpoint::Unix(p) => {
+                format!("socket,id={id},path={},server=on,wait=off,logfile={log}", p.file_name().unwrap_or_default().to_string_lossy())
+            }
             Endpoint::Tcp(port) => format!("socket,id={id},host=127.0.0.1,port={port},nodelay=on,server=on,wait=off,logfile={log}"),
         }
     }

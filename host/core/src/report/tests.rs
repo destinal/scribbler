@@ -5,8 +5,14 @@ use super::*;
 use std::io::Read;
 
 fn env() -> Env {
-    Env { home: Some("/home/quinnlee".into()), users: vec!["quinnlee".into()], host: Some("workbench7".into()),
-          work: Some("/home/quinnlee/scribbler-work/vm".into()), tmp: vec!["/tmp".into()], fold_case: false }
+    Env {
+        home: Some("/home/quinnlee".into()),
+        users: vec!["quinnlee".into()],
+        host: Some("workbench7".into()),
+        work: Some("/home/quinnlee/scribbler-work/vm".into()),
+        tmp: vec!["/tmp".into()],
+        fold_case: false,
+    }
 }
 
 const PRIVATE: [&str; 6] = ["quinnlee", "workbench7", "192.168.1.23", "52:54:00:12:34:56", "HomeNet", "s3cretpass"];
@@ -29,7 +35,16 @@ fn sources() -> Vec<Source> {
 
 #[test]
 fn the_bundle_and_its_preview() {
-    let b = assemble("c5pro", true, 1796652151.0, &groups_of(&Value::Null), &sources(), &[("messages.json".into(), "the printer is off".into())], &env()).unwrap();
+    let b = assemble(
+        "c5pro",
+        true,
+        1796652151.0,
+        &groups_of(&Value::Null),
+        &sources(),
+        &[("messages.json".into(), "the printer is off".into())],
+        &env(),
+    )
+    .unwrap();
     let names: Vec<&str> = b.files.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["README.txt", "versions.txt", "printer/machine.json", "logs/klippy.log", "logs/launch.log"]);
     let p = preview_of(&b);
@@ -41,7 +56,11 @@ fn the_bundle_and_its_preview() {
     let launch = &b.files[4].text;
     assert!(klippy.contains("client <lan-ip-1>") && launch.contains("<mac-1> <lan-ip-1>"));
     assert!(launch.starts_with("run folder <tmp>/scribbler-<user>/c5pro on <host>"));
-    assert!(klippy.contains("usb-Klipper_stm32_<serial-2>-if00"), "the first 256 KB kept (the settings' serial was the first): the configuration: {}", &klippy[..200]);
+    assert!(
+        klippy.contains("usb-Klipper_stm32_<serial-2>-if00"),
+        "the first 256 KB kept (the settings' serial was the first): the configuration: {}",
+        &klippy[..200]
+    );
     assert!(klippy.contains("[scribbler: ") && klippy.ends_with("Lost communication with MCU 'mcu'\n"));
     assert!(b.totals["lan-ip"] > 1000 && b.totals["wifi"] == 2 && b.totals["serial"] == 2);
     assert_eq!(p["files"][2]["kinds"], json!({"home": 1, "serial": 1, "wifi": 2}));
@@ -107,7 +126,10 @@ fn caps_and_words() {
     assert!(s.starts_with("[scribbler: ") && s.lines().nth(1) == Some("line 0990") && s.ends_with("line 0999\n"), "{s}");
     assert_eq!(w.as_deref(), Some("the last 100 bytes of 9.8 KB"));
     let (c, _) = cut(&log, 25, 20);
-    assert_eq!(String::from_utf8(c).unwrap().lines().collect::<Vec<_>>(), ["line 0000", "line 0001", "[scribbler: 9.7 KB left out here]", "line 0998", "line 0999"]);
+    assert_eq!(
+        String::from_utf8(c).unwrap().lines().collect::<Vec<_>>(),
+        ["line 0000", "line 0001", "[scribbler: 9.7 KB left out here]", "line 0998", "line 0999"]
+    );
     assert_eq!(cut(&log, 0, 1 << 20).1, None, "a small log whole");
     assert_eq!(groups_of(&json!({"logs": false})), json!({"logs": false, "hardware": true, "chips": true, "messages": true}));
 }
@@ -119,7 +141,8 @@ fn a_report_of_a_printer_that_is_off() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join(crate::crash::REPORTS)).unwrap();
     let home = Env::system().home.unwrap();
-    std::fs::write(dir.join("machine.json"), json!({"name": "Test", "model": "k1c", "settings": {"api_key": "QWERTY123456"}}).to_string()).unwrap();
+    std::fs::write(dir.join("machine.json"), json!({"name": "Test", "model": "k1c", "settings": {"api_key": "QWERTY123456"}}).to_string())
+        .unwrap();
     std::fs::write(dir.join("printer.json"), json!({"mcus": []}).to_string()).unwrap();
     std::fs::write(dir.join("launch.log"), format!("starting in {home}/x from 192.168.77.5\n")).unwrap();
     std::fs::write(dir.join(crate::crash::REPORTS).join("2026-12-07T14-02-31Z_mcu.txt"), "chip \"mcu\" crashed\n").unwrap();
@@ -128,8 +151,17 @@ fn a_report_of_a_printer_that_is_off() {
     let p = preview(&m, &json!({"groups": {"messages": true}})).unwrap();
     assert_eq!(p["running"], false);
     let names: Vec<&str> = p["files"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap()).collect();
-    for n in ["README.txt", "versions.txt", "printer/machine.json", "printer/printer.json", "chips/chips.json", "chips/flash-history.json",
-              "crash-reports/2026-12-07T14-02-31Z_mcu.txt", "logs/launch.log", "status.json"] {
+    for n in [
+        "README.txt",
+        "versions.txt",
+        "printer/machine.json",
+        "printer/printer.json",
+        "chips/chips.json",
+        "chips/flash-history.json",
+        "crash-reports/2026-12-07T14-02-31Z_mcu.txt",
+        "logs/launch.log",
+        "status.json",
+    ] {
         assert!(names.contains(&n), "{n} in {names:?}");
     }
     assert!(!names.iter().any(|n| n.ends_with(".bin")), "no program");

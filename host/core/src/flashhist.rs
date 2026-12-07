@@ -174,7 +174,9 @@ pub(crate) fn image_at(path: &Path) -> Option<(Option<u32>, Vec<u8>)> {
     let hex = |b: &[u8]| std::str::from_utf8(b).ok().and_then(|t| u8::from_str_radix(t, 16).ok());
     let (mut base, mut parts): (u32, Vec<(u32, Vec<u8>)>) = (0, Vec::new());
     for line in raw.split(|&b| b == b'\n') {
-        let Some(rec) = line.trim_ascii().strip_prefix(b":").and_then(|h| h.chunks_exact(2).map(hex).collect::<Option<Vec<u8>>>()) else { continue };
+        let Some(rec) = line.trim_ascii().strip_prefix(b":").and_then(|h| h.chunks_exact(2).map(hex).collect::<Option<Vec<u8>>>()) else {
+            continue;
+        };
         if rec.len() < 5 || rec.len() != rec[0] as usize + 5 {
             continue;
         }
@@ -201,7 +203,8 @@ pub(crate) fn image_at(path: &Path) -> Option<(Option<u32>, Vec<u8>)> {
 /// The facts of a program, as an entry, without its stamp and place.
 fn facts(data: &[u8], sha: &str, loader: &str, time: f64, how: &str, run: Option<f64>) -> Value {
     let (version, reports) = says(data, loader);
-    let mut e = json!({"time": time, "date": date(time).0, "sha256": sha, "size": data.len(), "version": version, "reports": reports, "how": how});
+    let mut e =
+        json!({"time": time, "date": date(time).0, "sha256": sha, "size": data.len(), "version": version, "reports": reports, "how": how});
     if let Some(r) = run {
         e["run"] = json!(date(r).0);
     }
@@ -227,7 +230,9 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
     if flashed.is_none() && entries(&index).is_empty() {
         return Ok(None);
     }
-    let rel = |p: &Path| p.strip_prefix(printer).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| p.to_string_lossy().to_string());
+    let rel = |p: &Path| {
+        p.strip_prefix(printer).map(|r| r.to_string_lossy().replace('\\', "/")).unwrap_or_else(|_| p.to_string_lossy().to_string())
+    };
     let pkg = package.and_then(|p| image(p).map(|d| (p.to_path_buf(), d)));
     if entries(&index).is_empty() {
         // the starting point: what the chip ran before its first flash, by reference
@@ -252,8 +257,12 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
     // the first part of a program the history knows, the rest erased: a flash cut off half-way whose `.partial`
     // mark was lost (an emulator build from before the GD32H737's fix dropped it at the chip's reset): no entry
     if !is_package && !entries(&index).iter().any(|e| e["sha256"] == sha.as_str()) {
-        let others = entries(&index).iter().rev().filter_map(|e| entry_file(printer, chip, e).and_then(|f| image(&f)).map(|d| (label(e), d)));
-        if let Some((of, _)) = others.chain(pkg.iter().map(|(_, d)| ("the firmware package's own program".to_string(), d.clone()))).find(|(_, whole)| strict_prefix(data, whole)) {
+        let others =
+            entries(&index).iter().rev().filter_map(|e| entry_file(printer, chip, e).and_then(|f| image(&f)).map(|d| (label(e), d)));
+        if let Some((of, _)) = others
+            .chain(pkg.iter().map(|(_, d)| ("the firmware package's own program".to_string(), d.clone())))
+            .find(|(_, whole)| strict_prefix(data, whole))
+        {
             println!("chip \"{chip}\": its program is the first {} bytes of {of}, the rest erased: a flash cut off, not kept as a new program in its history", written_len(data));
             return Ok(None);
         }
@@ -308,8 +317,13 @@ pub fn strict_prefix(part: &[u8], whole: &[u8]) -> bool {
 
 /// The chips with a history or a flashed program in the printer's folder.
 pub fn chips(printer: &Path) -> Vec<String> {
-    let mut out: Vec<String> = std::fs::read_dir(flash_dir(printer).join(HISTORY)).into_iter().flatten().flatten()
-        .filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    let mut out: Vec<String> = std::fs::read_dir(flash_dir(printer).join(HISTORY))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().is_dir())
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .collect();
     for e in std::fs::read_dir(flash_dir(printer)).into_iter().flatten().flatten() {
         let n = e.file_name().to_string_lossy().to_string();
         if let Some(c) = n.strip_suffix(".bin") {
@@ -331,7 +345,13 @@ fn find<'a>(index: &'a Value, which: &str) -> Result<&'a Value> {
     if let Some(e) = all.iter().find(|e| e["stamp"] == which) {
         return Ok(e);
     }
-    let hits: Vec<&Value> = all.iter().filter(|e| e["stamp"].as_str().is_some_and(|s| s.starts_with(which)) || e["sha256"].as_str().is_some_and(|s| which.len() >= 6 && s.starts_with(which))).collect();
+    let hits: Vec<&Value> = all
+        .iter()
+        .filter(|e| {
+            e["stamp"].as_str().is_some_and(|s| s.starts_with(which))
+                || e["sha256"].as_str().is_some_and(|s| which.len() >= 6 && s.starts_with(which))
+        })
+        .collect();
     match hits.len() {
         1 => Ok(hits[0]),
         0 => bail!("no entry \"{which}\" in the chip's history (scribbler chips ID history CHIP)"),
@@ -358,7 +378,8 @@ pub fn use_version(printer: &Path, chip: &str, which: &str) -> Result<String> {
             std::fs::remove_file(&file)?;
         }
     } else {
-        let from = entry_file(printer, chip, &e).ok_or_else(|| anyhow!("the program of {} is gone (its file is missing or changed)", e["stamp"].as_str().unwrap_or("?")))?;
+        let from = entry_file(printer, chip, &e)
+            .ok_or_else(|| anyhow!("the program of {} is gone (its file is missing or changed)", e["stamp"].as_str().unwrap_or("?")))?;
         let tmp = PathBuf::from(format!("{}.new", file.display()));
         std::fs::write(&tmp, image(&from).unwrap_or_default())?;
         std::fs::rename(&tmp, &file)?;
@@ -471,13 +492,18 @@ pub fn summary(printer: &Path) -> Value {
         let index = read(printer, &chip);
         let all = entries(&index);
         let Some(newest) = all.last() else { continue };
-        let list: Vec<Value> = all.iter().rev().enumerate().map(|(i, e)| {
-            let mut e = e.clone();
-            e["label"] = json!(label(&e));
-            e["current"] = json!(i == 0);
-            e["gone"] = json!(entry_file(printer, &chip, &e).is_none());
-            e
-        }).collect();
+        let list: Vec<Value> = all
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(i, e)| {
+                let mut e = e.clone();
+                e["label"] = json!(label(&e));
+                e["current"] = json!(i == 0);
+                e["gone"] = json!(entry_file(printer, &chip, &e).is_none());
+                e
+            })
+            .collect();
         out.push(json!({"chip": chip, "program": label(newest), "date": newest["date"], "time": newest["time"], "how": newest["how"], "versions": all.len(), "entries": list}));
     }
     json!(out)
@@ -533,9 +559,20 @@ impl Watch {
         Watch::start(printer, chips, watch_folder)
     }
 
-    fn start(printer: &Path, chips: Vec<(String, PathBuf, String)>, watch: impl FnOnce(&Path) -> notify::Result<(notify::RecommendedWatcher, Events)>) -> Watch {
+    fn start(
+        printer: &Path,
+        chips: Vec<(String, PathBuf, String)>,
+        watch: impl FnOnce(&Path) -> notify::Result<(notify::RecommendedWatcher, Events)>,
+    ) -> Watch {
         let n = chips.len();
-        let mut w = Watch { printer: printer.to_path_buf(), seen: vec![None; n], chips, run: now(), mode: Mode::Poll { last: Some(Instant::now()) }, looks: vec![0; n] };
+        let mut w = Watch {
+            printer: printer.to_path_buf(),
+            seen: vec![None; n],
+            chips,
+            run: now(),
+            mode: Mode::Poll { last: Some(Instant::now()) },
+            looks: vec![0; n],
+        };
         if n > 0 {
             // the watch first, then the first look: nothing written in between is missed
             let folder = flash_dir(printer);
@@ -552,7 +589,12 @@ impl Watch {
         let (chip, package, loader) = &self.chips[i];
         self.looks[i] += 1;
         match look(&self.printer, chip, Some(package), loader, how, Some(self.run)) {
-            Ok(Some(e)) => println!("chip \"{chip}\": a new program, {} ({}), kept in its history as {}", label(&e), e["sha256"].as_str().map_or("", |s| &s[..12]), e["stamp"].as_str().unwrap_or("")),
+            Ok(Some(e)) => println!(
+                "chip \"{chip}\": a new program, {} ({}), kept in its history as {}",
+                label(&e),
+                e["sha256"].as_str().map_or("", |s| &s[..12]),
+                e["stamp"].as_str().unwrap_or("")
+            ),
             Ok(None) => {}
             Err(e) => eprintln!("chip \"{chip}\": its program's history could not be written: {e:#}"),
         }
@@ -573,7 +615,10 @@ impl Watch {
 
     /// From now on until the run ends: once a second, starting at once (what changed meanwhile is found).
     fn to_poll(&mut self, why: &str) {
-        println!("the chips' program history: {} - {why}; looking at it once a second for the rest of this run instead", flash_dir(&self.printer).display());
+        println!(
+            "the chips' program history: {} - {why}; looking at it once a second for the rest of this run instead",
+            flash_dir(&self.printer).display()
+        );
         self.seen = vec![None; self.chips.len()];
         self.mode = Mode::Poll { last: None };
     }
@@ -603,7 +648,11 @@ impl Watch {
         for (i, (chip, _, _)) in self.chips.iter().enumerate() {
             let own = format!("{chip}.bin");
             // <chip>.bin, <chip>.bin.partial, and the temporary files a program is written as (<chip>.bin.new, .XXXXXX)
-            let named = ev.paths.iter().any(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n == own || n.strip_prefix(own.as_str()).is_some_and(|r| r.starts_with('.'))));
+            let named = ev.paths.iter().any(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n == own || n.strip_prefix(own.as_str()).is_some_and(|r| r.starts_with('.')))
+            });
             if named || ev.paths.is_empty() {
                 due[i] = Some(at);
             }
@@ -705,7 +754,10 @@ mod tests {
         let index = read(&d, "mcu");
         let all = entries(&index);
         assert_eq!(all.len(), 2);
-        assert_eq!((all[0]["stamp"].as_str(), all[0]["ref"].as_str(), all[0]["file"].is_null()), (Some(FACTORY), Some("fw/mcu0_001_G32-mcu0_005_000.bin"), true));
+        assert_eq!(
+            (all[0]["stamp"].as_str(), all[0]["ref"].as_str(), all[0]["file"].is_null()),
+            (Some(FACTORY), Some("fw/mcu0_001_G32-mcu0_005_000.bin"), true)
+        );
         assert_eq!(all[0]["reports"], "mcu0_001_G32-mcu0_005_000");
         assert_eq!(e["reports"], "mcu0_001_G32-mcu0_021_000");
         let copy = dir(&d, "mcu").join(e["file"].as_str().unwrap());
@@ -795,7 +847,10 @@ mod tests {
         assert_eq!(image(&d.join("fw/eBoard.hex")).unwrap(), [1, 2, 3, 4, 0xff, 0xff, 0xaa, 0xbb]);
         let pkg = d.join("fw/eBoard.hex");
         flash(&d, &[1, 2, 3, 4, 0xff, 0xff, 0xaa, 0xbb]);
-        assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_none(), "the package's own program flashed: no second entry");
+        assert!(
+            look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_none(),
+            "the package's own program flashed: no second entry"
+        );
         assert_eq!(entries(&read(&d, "mcu")).len(), 1);
         flash(&d, &[9, 9]);
         assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_some());
@@ -876,7 +931,10 @@ mod tests {
         flash_whole(&d, "mcu", &prog(b"mcu0_021_000"));
         std::fs::remove_file(d.join("chip-flash/mcu.bin.partial")).unwrap();
         assert!(until(&mut w, &d, "mcu", 2, 5.0));
-        assert_eq!(std::fs::read(entry_file(&d, "mcu", entries(&read(&d, "mcu")).last().unwrap()).unwrap()).unwrap(), prog(b"mcu0_021_000"));
+        assert_eq!(
+            std::fs::read(entry_file(&d, "mcu", entries(&read(&d, "mcu")).last().unwrap()).unwrap()).unwrap(),
+            prog(b"mcu0_021_000")
+        );
         drop(w);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -992,7 +1050,10 @@ mod tests {
         let mut cut = whole[..1024].to_vec();
         cut.extend(std::iter::repeat_n(0xffu8, 3072));
         flash(&d, &cut);
-        assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_none(), "a strict prefix of a known program is not an entry");
+        assert!(
+            look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_none(),
+            "a strict prefix of a known program is not an entry"
+        );
         assert_eq!(entries(&read(&d, "mcu")).len(), 2);
         // ... nor of the package's own
         flash(&d, &prog(b"mcu0_005_000")[..0x210]);

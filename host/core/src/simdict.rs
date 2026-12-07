@@ -31,19 +31,21 @@ pub struct Found {
 /// from the lowest address on, gaps 0xff. None: not one.
 fn hex_image(raw: &[u8]) -> Option<Vec<u8>> {
     let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-    let records = || raw.split(|&b| b == b'\n').filter_map(move |line| {
-        let line = line.strip_prefix(b"\r").unwrap_or(line);
-        let start = line.iter().position(|&b| b != b' ' && b != b'\r')?;
-        let line = line[start..].strip_prefix(b":")?;
-        let mut rec = Vec::new();
-        for pair in line.chunks(2).take(300) {
-            match (pair.first().copied().and_then(digit), pair.get(1).copied().and_then(digit)) {
-                (Some(h), Some(l)) => rec.push(h << 4 | l),
-                _ => break,
+    let records = || {
+        raw.split(|&b| b == b'\n').filter_map(move |line| {
+            let line = line.strip_prefix(b"\r").unwrap_or(line);
+            let start = line.iter().position(|&b| b != b' ' && b != b'\r')?;
+            let line = line[start..].strip_prefix(b":")?;
+            let mut rec = Vec::new();
+            for pair in line.chunks(2).take(300) {
+                match (pair.first().copied().and_then(digit), pair.get(1).copied().and_then(digit)) {
+                    (Some(h), Some(l)) => rec.push(h << 4 | l),
+                    _ => break,
+                }
             }
-        }
-        (rec.len() >= 5 && rec.len() >= 5 + rec[0] as usize).then_some(rec)
-    });
+            (rec.len() >= 5 && rec.len() >= 5 + rec[0] as usize).then_some(rec)
+        })
+    };
     let mut lowest = u32::MAX;
     let mut base = 0u32;
     for rec in records() {
@@ -67,7 +69,7 @@ fn hex_image(raw: &[u8]) -> Option<Vec<u8>> {
                 let at = base.wrapping_add(u32::from(rec[1]) << 8 | u32::from(rec[2])).wrapping_sub(lowest) as usize;
                 let n = rec[0] as usize;
                 if at + n > 16 << 20 {
-                    continue;       // (not one chip's flash)
+                    continue; // (not one chip's flash)
                 }
                 if img.len() < at + n {
                     img.resize(at + n, 0xff);
@@ -83,7 +85,8 @@ fn hex_image(raw: &[u8]) -> Option<Vec<u8>> {
 /// A UF2 file (an RP2040's) as the flash it writes (klipper_sim_board.c.inc sim_uf2_image). None: not one.
 fn uf2_image(raw: &[u8]) -> Option<Vec<u8>> {
     let le = |b: &[u8], at: usize| u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]);
-    let block = |b: &[u8]| le(b, 0) == 0x0a32_4655 && le(b, 4) == 0x9e5d_5157 && le(b, 508) == 0x0ab1_6f30 && le(b, 16) <= 476 && le(b, 8) & 1 == 0;
+    let block =
+        |b: &[u8]| le(b, 0) == 0x0a32_4655 && le(b, 4) == 0x9e5d_5157 && le(b, 508) == 0x0ab1_6f30 && le(b, 16) <= 476 && le(b, 8) & 1 == 0;
     if raw.len() < 512 || raw.len() % 512 != 0 || !block(&raw[..512]) {
         return None;
     }
@@ -147,7 +150,11 @@ pub fn in_file(path: &Path) -> Result<Option<Found>, String> {
         return Err(format!("{}: not a file", path.display()));
     }
     if meta.len() > MAX_FILE {
-        return Err(format!("{}: {} MB is more than one chip's program (a whole update package?): choose the chip's own file from it", path.display(), meta.len() >> 20));
+        return Err(format!(
+            "{}: {} MB is more than one chip's program (a whole update package?): choose the chip's own file from it",
+            path.display(),
+            meta.len() >> 20
+        ));
     }
     let raw = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(find(&image(&raw)))
@@ -225,11 +232,12 @@ fn flashforge_stock(d: &Value) -> bool {
 /// Whether the dictionary's MCU is one of the family's (the parts library's chip file, "klipper_mcu").
 pub fn mcu_of_family(family: &str, mcu: &str) -> bool {
     let mcu = mcu.to_ascii_lowercase();
-    crate::hw::library::chip(family).and_then(|c| c["klipper_mcu"].as_array()).into_iter().flatten().filter_map(Value::as_str)
-        .any(|p| match p.strip_suffix('*') {
+    crate::hw::library::chip(family).and_then(|c| c["klipper_mcu"].as_array()).into_iter().flatten().filter_map(Value::as_str).any(|p| {
+        match p.strip_suffix('*') {
             Some(prefix) => mcu.starts_with(&prefix.to_ascii_lowercase()),
             None => mcu == p.to_ascii_lowercase(),
-        })
+        }
+    })
 }
 
 /// Whether a simulated chip can speak by dictionary `d` as chip `chip` (an entry of the
@@ -285,10 +293,17 @@ pub fn check(chip: &Value, own: Option<&Value>, d: &Value, shown: &str) -> Resul
     if mcu_of_family(family, m) || own_mcu.is_some_and(|o| o.eq_ignore_ascii_case(m)) {
         return Ok(());
     }
-    Err(format!("the dictionary in {shown} is for {}, and chip \"{name}\" is {} ({}): a dictionary for the same chip family, please",
-                if m.is_empty() { "a chip it does not name".to_string() } else { format!("a {m}") },
-                crate::hw::library::chip(family).and_then(|c| c["name"].as_str()).map(|n| format!("a {n}")).unwrap_or_else(|| format!("a {family}")),
-                own_mcu.map(|o| format!("its own program's dictionary says {o}")).unwrap_or_else(|| "its own program has no dictionary to compare with".to_string())))
+    Err(format!(
+        "the dictionary in {shown} is for {}, and chip \"{name}\" is {} ({}): a dictionary for the same chip family, please",
+        if m.is_empty() { "a chip it does not name".to_string() } else { format!("a {m}") },
+        crate::hw::library::chip(family)
+            .and_then(|c| c["name"].as_str())
+            .map(|n| format!("a {n}"))
+            .unwrap_or_else(|| format!("a {family}")),
+        own_mcu
+            .map(|o| format!("its own program's dictionary says {o}"))
+            .unwrap_or_else(|| "its own program has no dictionary to compare with".to_string())
+    ))
 }
 
 /// The chosen file's copy as the printer's folder has it ("chip-dict/mcu/mainBoardGD.hex"): the
@@ -316,12 +331,25 @@ pub fn said(rel: &str) -> String {
 pub fn take(dir: &Path, chip: &Value, file: &Path) -> Result<String, String> {
     let name = chip["name"].as_str().filter(|n| crate::hw::netlist::is_id(n)).ok_or("the chip has no name")?;
     // (the copy's name: the file's own, with what a path on another system would read as a folder or a drive left out)
-    let shown = file.file_name().map(|f| f.to_string_lossy().replace([':', '\\', '/'], "_")).filter(|f| !f.starts_with('.'))
+    let shown = file
+        .file_name()
+        .map(|f| f.to_string_lossy().replace([':', '\\', '/'], "_"))
+        .filter(|f| !f.starts_with('.'))
         .ok_or_else(|| format!("{}: not a file", file.display()))?;
-    let found = in_file(file)?.ok_or_else(|| format!("no Klipper dictionary in {shown}: a simulated chip speaks by its firmware's dictionary, and this file has none \
-                                                      (a program that is not Klipper, an encrypted update package, or a program cut short)"))?;
+    let found = in_file(file)?.ok_or_else(|| {
+        format!(
+            "no Klipper dictionary in {shown}: a simulated chip speaks by its firmware's dictionary, and this file has none \
+                                                      (a program that is not Klipper, an encrypted update package, or a program cut short)"
+        )
+    })?;
     let own = crate::simchips::firmware_file(dir, chip).and_then(|f| in_file(&f).ok().flatten());
-    check(chip, own.as_ref().map(|o| &o.dict), &found.dict, &shown).map_err(|e| if e.contains(&format!("chip \"{name}\"")) { e } else { format!("chip \"{name}\": {e}") })?;
+    check(chip, own.as_ref().map(|o| &o.dict), &found.dict, &shown).map_err(|e| {
+        if e.contains(&format!("chip \"{name}\"")) {
+            e
+        } else {
+            format!("chip \"{name}\": {e}")
+        }
+    })?;
     let folder = dir.join(DIR).join(name);
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
@@ -343,7 +371,7 @@ pub fn tidy(dir: &Path, keep: &[String]) {
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
-    let _ = std::fs::remove_dir(dir.join(DIR));   // (only when empty)
+    let _ = std::fs::remove_dir(dir.join(DIR)); // (only when empty)
 }
 
 /// Simulated without `dict=`: the chip speaks by its own program's dictionary, so its own
@@ -419,7 +447,14 @@ pub(crate) mod tests {
         let mut out = Vec::new();
         for (n, chunk) in bytes.chunks(256).enumerate() {
             let mut b = vec![0u8; 512];
-            for (at, v) in [(0, 0x0a32_4655u32), (4, 0x9e5d_5157), (8, 0x2000), (12, base + n as u32 * 256), (16, chunk.len() as u32), (508, 0x0ab1_6f30)] {
+            for (at, v) in [
+                (0, 0x0a32_4655u32),
+                (4, 0x9e5d_5157),
+                (8, 0x2000),
+                (12, base + n as u32 * 256),
+                (16, chunk.len() as u32),
+                (508, 0x0ab1_6f30),
+            ] {
                 b[at..at + 4].copy_from_slice(&v.to_le_bytes());
             }
             b[32..32 + chunk.len()].copy_from_slice(chunk);
@@ -476,7 +511,8 @@ pub(crate) mod tests {
         let eboard = json!({"name": "eboard", "family": "n32g455", "serial": "/dev/ttyS5", "firmware": "eBoard.hex"});
         let heater = json!({"name": "eheaterboard", "family": "n32g455", "serial": "/dev/ttyS4", "firmware": "heaterBoard.hex"});
         let level = json!({"name": "levelboard", "family": "n32g430", "serial": "/dev/ttyS7", "firmware": "levelBoard.hex"});
-        let kalico_main = made_up("gd32h737vgt6", json!({"C5_MAINBOARD_STEP_BOTH_EDGE": 1}), &["config_mclib oid=%c stepper=%u rs=%u ls=%u km=%u"], &[]);
+        let kalico_main =
+            made_up("gd32h737vgt6", json!({"C5_MAINBOARD_STEP_BOTH_EDGE": 1}), &["config_mclib oid=%c stepper=%u rs=%u ls=%u km=%u"], &[]);
         let kalico_e = made_up("n32g455ccl7", json!({"C5_EBOARD_TMC_UART": 1}), &[], &[]);
         let kalico_heater = made_up("n32g455rel7", json!({}), &[], &[]);
         let kalico_level = made_up("n32g430f8s7", json!({}), &["get_basic_param num=%u"], &[]);
@@ -489,7 +525,12 @@ pub(crate) mod tests {
         assert!(e.contains("heaterBoard") && e.contains("eBoard"), "{e}");
         assert!(check(&eboard, None, &kalico_heater, "h.hex").is_err());
         // FlashForge's own firmware (its own report response; MCU names of other chips): not modelled, said so
-        let stock = made_up("gd32h757zg", json!({}), &["config_mclib oid=%c stepper=%u rs=%u ls=%u km=%u"], &["GDMainboard close=%hu Close_num=%hu Temp_waketime=%hu"]);
+        let stock = made_up(
+            "gd32h757zg",
+            json!({}),
+            &["config_mclib oid=%c stepper=%u rs=%u ls=%u km=%u"],
+            &["GDMainboard close=%hu Close_num=%hu Temp_waketime=%hu"],
+        );
         let e = check(&main, None, &stock, "mainBoardGD.hex").unwrap_err();
         assert!(e.contains("FlashForge's own firmware") && e.contains("OpenCreator"), "{e}");
         let stock_e = made_up("stm32f103xe", json!({}), &[], &["Eboard close=%hu Close_num=%hu Temp_waketime=%hu"]);
@@ -499,7 +540,12 @@ pub(crate) mod tests {
     #[test]
     fn the_k3s_mainboard_takes_creality_k3_firmware() {
         let k3 = json!({"name": "mcu", "family": "gd32h737", "serial": "/dev/ttyS2", "firmware": "mcu0_110_G41-mcu0_121_000.bin"});
-        let theirs = made_up("gd32h737xg", json!({}), &["arm_imu_home_motion oid=%c", "config_mclib oid=%c a=%u b=%u c=%u d=%u e=%u f=%u g=%u h=%u"], &[]);
+        let theirs = made_up(
+            "gd32h737xg",
+            json!({}),
+            &["arm_imu_home_motion oid=%c", "config_mclib oid=%c a=%u b=%u c=%u d=%u e=%u f=%u g=%u h=%u"],
+            &[],
+        );
         assert!(check(&k3, None, &theirs, "k3.bin").is_ok());
         let kalico = made_up("gd32h737vgt6", json!({"C5_MAINBOARD_STEP_BOTH_EDGE": 1}), &[], &[]);
         assert!(check(&k3, None, &kalico, "kalico.bin").unwrap_err().contains("K3's mainboard"));

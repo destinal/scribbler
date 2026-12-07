@@ -112,16 +112,38 @@ pub fn wanted(model: &Value, settings: &Value) -> Vec<Unit> {
         // (a &'static str: the few hardware halves there are)
         let hardware: &'static str = if hardware == "cfs0_050_G32" { "cfs0_050_G32" } else { "cfs0_050_G30" };
         for b in 0..crate::cfs::count(model, settings) {
-            out.push(Unit { id: BOX_IDS[b], board: "cfs", index: 1 + b as u32, loader: LOADER_CFS, package_dir: "cfs", hardware,
-                            prefix: format!("cfs{}", b + 1) });
+            out.push(Unit {
+                id: BOX_IDS[b],
+                board: "cfs",
+                index: 1 + b as u32,
+                loader: LOADER_CFS,
+                package_dir: "cfs",
+                hardware,
+                prefix: format!("cfs{}", b + 1),
+            });
         }
     }
     if lite_firmware(model, settings) {
-        out.push(Unit { id: "lite", board: "lite", index: 1, loader: LOADER_LITE, package_dir: "cfslite", hardware: "cfs2_030_G31", prefix: "cfs1".into() });
+        out.push(Unit {
+            id: "lite",
+            board: "lite",
+            index: 1,
+            loader: LOADER_LITE,
+            package_dir: "cfslite",
+            hardware: "cfs2_030_G31",
+            prefix: "cfs1".into(),
+        });
     }
     if mini(model, settings) {
-        out.push(Unit { id: "mini", board: "mini", index: 2, loader: LOADER_MINI, package_dir: "cfsmini", hardware: "cfs3_013_G31",
-                        prefix: format!("cfs{}", mini_box(model, settings)) });
+        out.push(Unit {
+            id: "mini",
+            board: "mini",
+            index: 2,
+            loader: LOADER_MINI,
+            package_dir: "cfsmini",
+            hardware: "cfs3_013_G31",
+            prefix: format!("cfs{}", mini_box(model, settings)),
+        });
     }
     out
 }
@@ -152,20 +174,35 @@ pub fn is_setting(key: &str) -> bool {
 
 /// The unit's program among the files of a folder: the newest of this hardware.
 pub fn program_in(dir: &Path, hardware: &str) -> Option<String> {
-    let mut names: Vec<String> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok())
-        .filter(|n| n.starts_with(hardware) && n.ends_with(".bin") && n.len() == 29).collect();
+    let mut names: Vec<String> = std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with(hardware) && n.ends_with(".bin") && n.len() == 29)
+        .collect();
     names.sort();
     names.pop()
 }
 
 /// Files of the printer for a unit.
-pub fn desc_file(u: &Unit) -> String { format!("{}.txt", u.id) }
-pub fn flash_file(u: &Unit) -> String { format!("{}-flash.bin", u.id) }
-pub fn store_file(u: &Unit) -> String { format!("{}-state.txt", u.id) }
-pub fn console_file(u: &Unit) -> String { format!("{}-console.log", u.id) }
-pub fn loader_file(u: &Unit) -> String { format!("{}-boot.bin", u.id) }
+pub fn desc_file(u: &Unit) -> String {
+    format!("{}.txt", u.id)
+}
+pub fn flash_file(u: &Unit) -> String {
+    format!("{}-flash.bin", u.id)
+}
+pub fn store_file(u: &Unit) -> String {
+    format!("{}-state.txt", u.id)
+}
+pub fn console_file(u: &Unit) -> String {
+    format!("{}-console.log", u.id)
+}
+pub fn loader_file(u: &Unit) -> String {
+    format!("{}-boot.bin", u.id)
+}
 /// Where its programs are kept in the printer's directory.
-pub fn programs_dir(u: &Unit) -> String { format!("fw-units/{}", u.package_dir) }
+pub fn programs_dir(u: &Unit) -> String {
+    format!("fw-units/{}", u.package_dir)
+}
 
 /// The slots with filament of the box the model's description gives (cfs.txt's "slot 1 A ..." lines), a bit each.
 fn slots_of(boxes: &str, number: usize) -> u8 {
@@ -190,7 +227,11 @@ pub fn description(u: &Unit, model: &Value, settings: &Value, version: &str, box
             let b = box_at(u);
             let line = boxes.lines().filter(|l| l.starts_with("box ")).nth(b).unwrap_or("");
             let w: Vec<&str> = line.split_whitespace().collect();
-            let uid = w.get(1).copied().filter(|x| x.len() == 24).map(str::to_string)
+            let uid = w
+                .get(1)
+                .copied()
+                .filter(|x| x.len() == 24)
+                .map(str::to_string)
                 .unwrap_or_else(|| format!("434653{:02x}00000000000000{:02x}", b'A' + b as u8, 0x0a + b));
             out += &format!("unit {uid} {version}\nselfstart {CFS_SELF_START}\n");
             if let Some(serial) = w.get(3) {
@@ -202,7 +243,11 @@ pub fn description(u: &Unit, model: &Value, settings: &Value, version: &str, box
                     let left = s.get(4).and_then(|p| p.parse::<u32>().ok()).filter(|p| *p <= 100);
                     // a tagged spool's record goes on its card (cfs_board.c writes it as Creality's tags are
                     // written); "unknown": a spool without a card
-                    let card = if s[3].len() == 40 && s[3].bytes().all(|c| c.is_ascii_alphanumeric()) { format!(" {}", s[3]) } else { String::new() };
+                    let card = if s[3].len() == 40 && s[3].bytes().all(|c| c.is_ascii_alphanumeric()) {
+                        format!(" {}", s[3])
+                    } else {
+                        String::new()
+                    };
                     out += &match (s[3], left) {
                         ("none", _) => format!("slot {} none\n", s[2]),
                         (_, Some(p)) => format!("slot {} spool{card} {p}\n", s[2]),
@@ -256,8 +301,11 @@ pub fn without_firmware_boxes(text: &str, model: &Value, settings: &Value) -> St
             out.push('\n');
         }
     }
-    out += if cfs0_firmware(model, settings) { "# (the boxes run their own program, each in an emulator of its own: box1.txt ...)\n" }
-           else { "# (box 1, a CFS lite, runs its own program in an emulator of its own: lite.txt)\n" };
+    out += if cfs0_firmware(model, settings) {
+        "# (the boxes run their own program, each in an emulator of its own: box1.txt ...)\n"
+    } else {
+        "# (box 1, a CFS lite, runs its own program in an emulator of its own: lite.txt)\n"
+    };
     out
 }
 
@@ -267,19 +315,46 @@ pub fn args(u: &Unit, dir: &Path, run: &Path, program: Option<&Path>, ends: &mut
 }
 
 /// `args` with the file the unit shares with the machine at `link` (an attached box routed to a head: attach::unit_link).
-pub fn args_linked(u: &Unit, dir: &Path, run: &Path, link: &Path, program: Option<&Path>, ends: &mut crate::qmp::Endpoints) -> Vec<std::ffi::OsString> {
+pub fn args_linked(
+    u: &Unit,
+    dir: &Path,
+    run: &Path,
+    link: &Path,
+    program: Option<&Path>,
+    ends: &mut crate::qmp::Endpoints,
+) -> Vec<std::ffi::OsString> {
     let comma = |p: &Path| p.display().to_string().replace(',', ",,");
     let box_ = box_at(u);
-    let mut machine = format!("creality-unit,board={},index={},box={box_},desc={},flash={},loader={},link={},store={}", u.board, u.index,
-                              comma(&dir.join(desc_file(u))), comma(&dir.join(flash_file(u))), comma(&run.join(loader_file(u))),
-                              comma(link), comma(&dir.join(store_file(u))));
+    let mut machine = format!(
+        "creality-unit,board={},index={},box={box_},desc={},flash={},loader={},link={},store={}",
+        u.board,
+        u.index,
+        comma(&dir.join(desc_file(u))),
+        comma(&dir.join(flash_file(u))),
+        comma(&run.join(loader_file(u))),
+        comma(link),
+        comma(&dir.join(store_file(u)))
+    );
     if let Some(p) = program {
         machine += &format!(",program={}", comma(p));
     }
     let mut a: Vec<std::ffi::OsString> = Vec::new();
-    for s in ["-display", "none", "-icount", "shift=3,sleep=on,align=on", "-M", &machine, "-serial", &ends.get(u.id).qemu_server(),
-              "-serial", &format!("file:{}", console_file(u)), "-monitor", &ends.get(&format!("{}-mon", u.id)).qemu_server(),
-              "-qmp", &ends.get(&format!("{}-qmp", u.id)).qemu_server()] {
+    for s in [
+        "-display",
+        "none",
+        "-icount",
+        "shift=3,sleep=on,align=on",
+        "-M",
+        &machine,
+        "-serial",
+        &ends.get(u.id).qemu_server(),
+        "-serial",
+        &format!("file:{}", console_file(u)),
+        "-monitor",
+        &ends.get(&format!("{}-mon", u.id)).qemu_server(),
+        "-qmp",
+        &ends.get(&format!("{}-qmp", u.id)).qemu_server(),
+    ] {
         a.push(s.into());
     }
     a
@@ -294,8 +369,14 @@ pub fn program(u: &Unit, dir: &Path, package_root: Option<&Path>) -> anyhow::Res
     }
     let from = package_root.map(|r| r.join("usr/share/klipper/fw").join(u.package_dir));
     let Some((from, name)) = from.as_ref().and_then(|f| program_in(f, u.hardware).map(|n| (f.clone(), n))) else {
-        anyhow::bail!("the {}'s own program ({}-...bin) was not found: put the files of the printer's firmware package's \
-                       usr/share/klipper/fw/{} into {}", u.board, u.hardware, u.package_dir, here.display());
+        anyhow::bail!(
+            "the {}'s own program ({}-...bin) was not found: put the files of the printer's firmware package's \
+                       usr/share/klipper/fw/{} into {}",
+            u.board,
+            u.hardware,
+            u.package_dir,
+            here.display()
+        );
     };
     std::fs::create_dir_all(&here)?;
     std::fs::copy(from.join(&name), here.join(&name))?;
@@ -325,7 +406,8 @@ pub fn as_box(status: &Value, kind: &str) -> Value {
 pub fn control_words(u: &Unit, words: &str) -> (String, String) {
     let (mine, rest): (Vec<&str>, Vec<&str>) = words.split_whitespace().partition(|w| {
         let w = w.to_lowercase();
-        w.starts_with(&format!("{}=", u.prefix)) || (w.starts_with(&u.prefix) && w.len() > u.prefix.len() + 1 && w.as_bytes()[u.prefix.len() + 1] == b'=')
+        w.starts_with(&format!("{}=", u.prefix))
+            || (w.starts_with(&u.prefix) && w.len() > u.prefix.len() + 1 && w.as_bytes()[u.prefix.len() + 1] == b'=')
     });
     let board = if u.id == "mini" { "mini" } else { "cfs1" };
     let mine: Vec<String> = mine.iter().map(|w| format!("{board}{}", &w.to_lowercase()[u.prefix.len()..])).collect();
@@ -346,7 +428,10 @@ mod tests {
         let w = wanted(i7, &both);
         assert_eq!(w.iter().map(|u| (u.id, u.index, u.prefix.as_str())).collect::<Vec<_>>(), [("lite", 1, "cfs1"), ("mini", 2, "cfs2")]);
         assert_eq!(wanted(i7, &json!({"cfs_mini": "on"}))[0].prefix, "cfs1");
-        assert!(check_setting(i7, "cfs_emulation", &json!("firmware")).is_ok() && check_setting(k2, "cfs_emulation", &json!("firmware")).is_ok());
+        assert!(
+            check_setting(i7, "cfs_emulation", &json!("firmware")).is_ok()
+                && check_setting(k2, "cfs_emulation", &json!("firmware")).is_ok()
+        );
         let k1c = models.as_array().unwrap().iter().find(|m| m["id"] == "k1c-cfsc").unwrap();
         assert!(check_setting(k1c, "cfs_emulation", &json!("firmware")).is_err());
         assert!(check_setting(i7, "cfs_mini", &json!("on")).is_ok() && check_setting(k2, "cfs_mini", &json!("on")).is_err());
@@ -355,11 +440,17 @@ mod tests {
         assert!(d.contains("slot A spool\nslot B none\nslot C spool\nslot D none\npath 550\n"), "{d}");
         let rest = without_firmware_boxes(boxes, i7, &both);
         assert!(rest.contains("tube 550") && !rest.lines().any(|l| l.starts_with("box ") || l.starts_with("slot ")));
-        assert_eq!(control_words(&w[0], "cfs1a=out cfs2b=jam fan0=blocked cfs1=off"), ("cfs1a=out cfs1=off".into(), "cfs2b=jam fan0=blocked".into()));
+        assert_eq!(
+            control_words(&w[0], "cfs1a=out cfs2b=jam fan0=blocked cfs1=off"),
+            ("cfs1a=out cfs1=off".into(), "cfs2b=jam fan0=blocked".into())
+        );
         assert_eq!(control_words(&w[1], "cfs2b=jam cfs2=off"), ("minib=jam mini=off".into(), "".into()));
         let mut ends = crate::qmp::Endpoints::new(Path::new("/m/run"));
-        let line: Vec<String> = args(&w[1], Path::new("/m"), Path::new("/m/run"), None, &mut ends).iter().map(|a| a.to_string_lossy().to_string()).collect();
-        assert!(line.join(" ").contains("-M creality-unit,board=mini,index=2,box=1,desc=/m/mini.txt,flash=/m/mini-flash.bin,loader=/m/run/mini-boot.bin,"));
+        let line: Vec<String> =
+            args(&w[1], Path::new("/m"), Path::new("/m/run"), None, &mut ends).iter().map(|a| a.to_string_lossy().to_string()).collect();
+        assert!(line
+            .join(" ")
+            .contains("-M creality-unit,board=mini,index=2,box=1,desc=/m/mini.txt,flash=/m/mini-flash.bin,loader=/m/run/mini-boot.bin,"));
         assert!(&LOADER_LITE[0x100..0x10d] == b"cfs2_030_G31\x05" && &LOADER_MINI[0x100..0x10d] == b"cfs3_013_G31\x06");
         assert!(&LOADER_CFS[0x100..0x10e] == b"cfs0_050_G30\x01\x00");
     }
@@ -371,8 +462,10 @@ mod tests {
         let fw = json!({"cfs": "2", "cfs_emulation": "firmware", "cfs_slots": "1B=none 1C=unknown"});
         assert!(wanted(hi, &json!({"cfs": "2"})).is_empty());
         let w = wanted(hi, &fw);
-        assert_eq!(w.iter().map(|u| (u.id, u.board, u.index, u.prefix.as_str(), u.hardware)).collect::<Vec<_>>(),
-                   [("box1", "cfs", 1, "cfs1", "cfs0_050_G30"), ("box2", "cfs", 2, "cfs2", "cfs0_050_G30")]);
+        assert_eq!(
+            w.iter().map(|u| (u.id, u.board, u.index, u.prefix.as_str(), u.hardware)).collect::<Vec<_>>(),
+            [("box1", "cfs", 1, "cfs1", "cfs0_050_G30"), ("box2", "cfs", 2, "cfs2", "cfs0_050_G30")]
+        );
         assert_eq!(box_at(&w[1]), 1);
         let boxes = crate::cfs::description(hi, &fw).unwrap();
         let d = description(&w[1], hi, &fw, "cfs0_050_G30-cfs0_000_152", &boxes);

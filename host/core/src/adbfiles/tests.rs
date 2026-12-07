@@ -151,7 +151,11 @@ impl FakeSync {
                         let mut all = vec![(".".to_string(), n.clone()), ("..".to_string(), n)];
                         all.extend(children(&fs, &at));
                         for (name, n) in all {
-                            out.extend(if v2 { FakeSync::stat2(Some(&n), b"DNT2", Some(&name)) } else { FakeSync::stat1(Some(&n), b"DENT", Some(&name)) });
+                            out.extend(if v2 {
+                                FakeSync::stat2(Some(&n), b"DNT2", Some(&name))
+                            } else {
+                                FakeSync::stat1(Some(&n), b"DENT", Some(&name))
+                            });
                         }
                     }
                     out.extend(b"DONE");
@@ -251,7 +255,10 @@ fn shell(fs: &Fs, command: &str) -> (String, i32) {
         let (names, rest) = rest.split_once("; do ").unwrap();
         assert_eq!(rest, "readlink -- \"$f\" || echo; done");
         let dir = words(dir).remove(0);
-        return (words(names).iter().map(|n| fs.get(&join(&dir, n)).map(|n| n.link.clone()).unwrap_or_default()).collect::<Vec<_>>().join("\n"), 0);
+        return (
+            words(names).iter().map(|n| fs.get(&join(&dir, n)).map(|n| n.link.clone()).unwrap_or_default()).collect::<Vec<_>>().join("\n"),
+            0,
+        );
     }
     let w = words(command);
     let w: Vec<&str> = w.iter().map(String::as_str).collect();
@@ -351,7 +358,13 @@ fn printer(v2: bool) -> (Fs, Connection) {
     let fs = Arc::new(Mutex::new(fs));
     // the new daemon's way (version without sums, 1 MiB a message, its features), or the old one's
     let (port, _) = if v2 {
-        fake_daemon_with(VERSION, MAX_PAYLOAD, false, "device::ro.product.name=x;features=shell_v2,stat_v2,ls_v2", Some(services(&fs, true)))
+        fake_daemon_with(
+            VERSION,
+            MAX_PAYLOAD,
+            false,
+            "device::ro.product.name=x;features=shell_v2,stat_v2,ls_v2",
+            Some(services(&fs, true)),
+        )
     } else {
         fake_daemon_with(VERSION_SUMS, 4096, false, "device::", Some(services(&fs, false)))
     };
@@ -366,8 +379,39 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 const NASTY: &[&str] = &[
-    "plain", "two words", "it's", "''", "'", "a'b'c", "\"double\"", "$HOME", "`id`", "$(reboot)", "a;b", "a&b", "a|b", "back\\slash", "tab\there",
-    "line\nfeed", "-rf", "--", "-", " lead", "trail ", "*", "?", "[x]", "~", "#", "né ü 日本 🙂", "a\\'b", "!bang", "%s", "{a,b}", "<in>", "\r",
+    "plain",
+    "two words",
+    "it's",
+    "''",
+    "'",
+    "a'b'c",
+    "\"double\"",
+    "$HOME",
+    "`id`",
+    "$(reboot)",
+    "a;b",
+    "a&b",
+    "a|b",
+    "back\\slash",
+    "tab\there",
+    "line\nfeed",
+    "-rf",
+    "--",
+    "-",
+    " lead",
+    "trail ",
+    "*",
+    "?",
+    "[x]",
+    "~",
+    "#",
+    "né ü 日本 🙂",
+    "a\\'b",
+    "!bang",
+    "%s",
+    "{a,b}",
+    "<in>",
+    "\r",
 ];
 
 #[test]
@@ -390,7 +434,10 @@ fn quoting() {
 #[test]
 fn quoting_as_sh_reads_it() {
     let line = NASTY.iter().map(|n| quote(n).unwrap()).collect::<Vec<_>>().join(" ");
-    let Ok(out) = std::process::Command::new("sh").arg("-c").arg(format!("for a in {line}; do printf '%s\\0' \"$a\"; done")).output() else { return };
+    let Ok(out) = std::process::Command::new("sh").arg("-c").arg(format!("for a in {line}; do printf '%s\\0' \"$a\"; done")).output()
+    else {
+        return;
+    };
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let back: Vec<&[u8]> = out.stdout.split(|b| *b == 0).collect();
     assert_eq!(back.len(), NASTY.len() + 1);
@@ -406,9 +453,14 @@ fn paths_names_and_answers() {
     assert_eq!(clean("/").unwrap(), "/");
     assert!(clean("a/b").is_err() && clean("/a/../b").is_err() && clean("/a/./b").is_err() && clean("/a\0").is_err());
     assert!(clean(&format!("/{}", "x".repeat(1100))).is_err());
-    assert_eq!((parent("/a/b"), parent("/a"), parent("/"), base("/a/b"), base("/"), join("/", "a"), join("/a", "b")), ("/a", "/", "/", "b", "", "/a".to_string(), "/a/b".to_string()));
-    assert_eq!((mode_text(0o040755), mode_text(0o100644), mode_text(0o120777), mode_text(0o041777), mode_text(0o104755)),
-               ("drwxr-xr-x".to_string(), "-rw-r--r--".to_string(), "lrwxrwxrwx".to_string(), "drwxrwxrwt".to_string(), "-rwsr-xr-x".to_string()));
+    assert_eq!(
+        (parent("/a/b"), parent("/a"), parent("/"), base("/a/b"), base("/"), join("/", "a"), join("/a", "b")),
+        ("/a", "/", "/", "b", "", "/a".to_string(), "/a/b".to_string())
+    );
+    assert_eq!(
+        (mode_text(0o040755), mode_text(0o100644), mode_text(0o120777), mode_text(0o041777), mode_text(0o104755)),
+        ("drwxr-xr-x".to_string(), "-rw-r--r--".to_string(), "lrwxrwxrwx".to_string(), "drwxrwxrwt".to_string(), "-rwsr-xr-x".to_string())
+    );
     // names this computer cannot have
     for bad in ["", ".", "..", "a/b"] {
         assert!(host_name_for(bad, false).is_err());
@@ -424,11 +476,19 @@ fn paths_names_and_answers() {
     }
     // df, as busybox writes it (-P: one line for each file system)
     assert_eq!(space_from("Filesystem           1024-blocks    Used Available Capacity Mounted on\n/dev/by-name/rootfs_data    499656      2604    486568   1% /overlay").unwrap(), (499656 * 1024, 486568 * 1024));
-    assert_eq!(space_from("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/by-name/UDISK\n   5520332 33884 5470064 1% /mnt/UDISK").unwrap().1, 5470064 * 1024);
+    assert_eq!(
+        space_from("Filesystem 1K-blocks Used Available Use% Mounted on\n/dev/by-name/UDISK\n   5520332 33884 5470064 1% /mnt/UDISK")
+            .unwrap()
+            .1,
+        5470064 * 1024
+    );
     assert!(space_from("df: /x: No such file or directory").is_err());
     // a command's end: the marker's last appearance counts, the terminal's CR LF is undone
     assert_eq!(ended("a\r\nb\r\nM-1:0\r\n", "M-1").unwrap(), ("a\nb".to_string(), 0));
-    assert_eq!(ended("rm: can't remove 'x': Read-only file system\r\nM-1:1\r\n", "M-1").unwrap(), ("rm: can't remove 'x': Read-only file system".to_string(), 1));
+    assert_eq!(
+        ended("rm: can't remove 'x': Read-only file system\r\nM-1:1\r\n", "M-1").unwrap(),
+        ("rm: can't remove 'x': Read-only file system".to_string(), 1)
+    );
     assert_eq!(ended("M-1:7 is in the output\nM-1:0\n", "M-1").unwrap().1, 0);
     assert!(ended("half an answ", "M-1").is_err() && ended("M-1:\n", "M-1").is_err());
 }
@@ -450,7 +510,9 @@ fn stat_and_list() {
     assert!(s.list("/data/empty").unwrap().is_empty());
     // a link to a folder lists as that folder
     assert_eq!(names(s.list("/data/gcodes/to-dir").unwrap()), ["empty", "gcodes", "pipe"]);
-    for (path, why) in [("/nothing", "no such folder"), ("/data/gcodes/benchy.gcode", "not a folder"), ("/data/gcodes/to-file", "leads to no folder")] {
+    for (path, why) in
+        [("/nothing", "no such folder"), ("/data/gcodes/benchy.gcode", "not a folder"), ("/data/gcodes/to-file", "leads to no folder")]
+    {
         let e = s.list(path).unwrap_err().to_string();
         assert!(e.contains(why), "{e}");
     }
@@ -462,7 +524,10 @@ fn stat_and_list() {
     // with targets, as the window shows it
     let l = list(&c, "/data/gcodes/").unwrap();
     assert_eq!((l.path.as_str(), l.entries.len()), ("/data/gcodes", 5));
-    assert_eq!((l.targets["to-dir"].as_str(), l.targets["to-file"].as_str(), l.targets["to-nothing"].as_str()), ("/data", "/data/gcodes/benchy.gcode", "/gone"));
+    assert_eq!(
+        (l.targets["to-dir"].as_str(), l.targets["to-file"].as_str(), l.targets["to-nothing"].as_str()),
+        ("/data", "/data/gcodes/benchy.gcode", "/gone")
+    );
     assert_eq!(count(&c, "/data", 1000).unwrap(), (11, false));
     assert_eq!(count(&c, "/data", 4).unwrap(), (4, true));
     assert_eq!(count(&c, "/data/gcodes/benchy.gcode", 10).unwrap(), (1, false));
@@ -478,7 +543,10 @@ fn the_second_version_where_the_daemon_has_it() {
     assert_eq!(s.stat("/data/huge.img").unwrap().unwrap().size, 5 << 30);
     assert!(s.stat("/nothing").unwrap().is_none());
     let l = s.list("/data").unwrap();
-    assert_eq!(l.iter().map(|e| (e.name.as_str(), e.kind(), e.size)).collect::<Vec<_>>(), [("empty", "dir", 0), ("gcodes", "dir", 0), ("huge.img", "file", 5 << 30), ("pipe", "other", 0)]);
+    assert_eq!(
+        l.iter().map(|e| (e.name.as_str(), e.kind(), e.size)).collect::<Vec<_>>(),
+        [("empty", "dir", 0), ("gcodes", "dir", 0), ("huge.img", "file", 5 << 30), ("pipe", "other", 0)]
+    );
     assert!(s.list("/nothing").is_err());
     // the first version wraps such a size
     let (fs, c) = printer(false);
@@ -571,7 +639,10 @@ fn folders_there_and_back_with(v2: bool) {
     let p = ctl.progress();
     assert_eq!((p.phase, p.cancelled, p.fatal.as_str()), ("done", false, ""));
     let links = if cfg!(unix) { 1 } else { 0 };
-    assert_eq!((p.items[0].state, p.items[0].files, p.items[0].files_total, p.items[0].bytes), ("done", 3 + links, 3 + links, 300_005 + links * 300_000));
+    assert_eq!(
+        (p.items[0].state, p.items[0].files, p.items[0].files_total, p.items[0].bytes),
+        ("done", 3 + links, 3 + links, 300_005 + links * 300_000)
+    );
     assert_eq!(p.items[0].notes.len() as u64, links * 2, "{:?}", p.items[0].notes);
     assert_eq!((p.items[1].state, p.items[1].files, p.items[1].bytes, p.items[1].bytes_total), ("done", 1, 4, 4));
     assert_eq!(p.items[2].state, "failed");
@@ -583,7 +654,13 @@ fn folders_there_and_back_with(v2: bool) {
         assert!(fs.contains_key("/tmp/my tree/deep/er/-dash") && fs["/tmp/my tree/empty"].mode & S_IFMT == S_IFDIR);
         assert_eq!(fs["/tmp/single.gcode"].data, b"G28\n");
         // the file's time went with it
-        let t = std::fs::metadata(here.join("single.gcode")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let t = std::fs::metadata(here.join("single.gcode"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
         assert_eq!(fs["/tmp/single.gcode"].mtime as u64, t);
         // a link to a file went as the file, one to a folder did not go
         assert_eq!(fs.contains_key("/tmp/my tree/to-big"), cfg!(unix));
@@ -593,12 +670,22 @@ fn folders_there_and_back_with(v2: bool) {
     let back = here.join("back");
     std::fs::create_dir(&back).unwrap();
     let ctl = Control::new();
-    pull(&c, &["/tmp/my tree".to_string(), "/data/gcodes".to_string(), "/data/pipe".to_string(), "/nothing".to_string()], &back, &never, &ctl).unwrap();
+    pull(
+        &c,
+        &["/tmp/my tree".to_string(), "/data/gcodes".to_string(), "/data/pipe".to_string(), "/nothing".to_string()],
+        &back,
+        &never,
+        &ctl,
+    )
+    .unwrap();
     let p = ctl.progress();
     assert_eq!(p.items.iter().map(|i| i.state).collect::<Vec<_>>(), ["done", "failed", "done", "failed"], "{p:?}");
     assert_eq!(tree(&back.join("my tree")), tree(&src));
     let got = tree(&back.join("gcodes"));
-    assert_eq!(got.keys().map(String::as_str).collect::<Vec<_>>(), ["benchy.gcode", "sub/", "sub/.hidden", "sub/it's \"quoted\" - né.gcode", "to-file"]);
+    assert_eq!(
+        got.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["benchy.gcode", "sub/", "sub/.hidden", "sub/it's \"quoted\" - né.gcode", "to-file"]
+    );
     // a link to a file came as the file; the one to a folder is noted, the one to nothing is an error in the daemon's words
     assert_eq!(got["to-file"], b"G28\nG1 X10\n");
     assert!(p.items[1].notes[0].contains("to-dir: a link to a folder, not followed"), "{:?}", p.items[1]);
@@ -607,7 +694,13 @@ fn folders_there_and_back_with(v2: bool) {
     assert!(p.items[3].errors[0].contains("not there"));
     assert_eq!((p.bytes().0, p.bytes().1), (300_005 + links * 300_000 + 200_000 + 22, p.bytes().0));
     // the time came along, and no half-written names are left
-    let t = std::fs::metadata(back.join("gcodes/benchy.gcode")).unwrap().modified().unwrap().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let t = std::fs::metadata(back.join("gcodes/benchy.gcode"))
+        .unwrap()
+        .modified()
+        .unwrap()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
     assert_eq!(t, 1_700_000_100);
     assert!(!tree(&back).keys().any(|k| k.contains("scribbler-part")));
     let _ = std::fs::remove_dir_all(&here);
@@ -639,7 +732,10 @@ fn files_that_are_there_already_with(v2: bool) {
     push(&c, &[here.join("benchy.gcode"), here.join("sub")], "/data/gcodes", &answer(Answer::Skip), &ctl).unwrap();
     let p = ctl.progress();
     assert_eq!(p.items.iter().map(|i| (i.state, i.files, i.skipped)).collect::<Vec<_>>(), [("skipped", 0, 1), ("skipped", 0, 1)]);
-    assert_eq!(asked.lock().unwrap().iter().map(|c| (c.to.clone(), c.upload)).collect::<Vec<_>>(), [("/data/gcodes/benchy.gcode".to_string(), true), ("/data/gcodes/sub/.hidden".to_string(), true)]);
+    assert_eq!(
+        asked.lock().unwrap().iter().map(|c| (c.to.clone(), c.upload)).collect::<Vec<_>>(),
+        [("/data/gcodes/benchy.gcode".to_string(), true), ("/data/gcodes/sub/.hidden".to_string(), true)]
+    );
     assert_eq!(fs.lock().unwrap()["/data/gcodes/benchy.gcode"].data, b"G28\nG1 X10\n");
     assert_eq!(p.bytes(), (0, 0));
     let ctl = Control::new();
@@ -670,7 +766,13 @@ fn files_that_are_there_already_with(v2: bool) {
     fs.lock().unwrap().get_mut("/data/gcodes/sub/.hidden").unwrap().data = b"the printer's".to_vec();
     pull(&c, &["/data/gcodes/sub".to_string()], &here, &answer(Answer::Skip), &ctl).unwrap();
     assert_eq!((ctl.progress().items[0].state, ctl.progress().items[0].files, ctl.progress().items[0].skipped), ("done", 1, 1));
-    assert_eq!((std::fs::read(here.join("sub/.hidden")).unwrap().as_slice(), std::fs::read(here.join("sub/it's \"quoted\" - né.gcode")).unwrap().len()), (&b"mine too"[..], 200_000));
+    assert_eq!(
+        (
+            std::fs::read(here.join("sub/.hidden")).unwrap().as_slice(),
+            std::fs::read(here.join("sub/it's \"quoted\" - né.gcode")).unwrap().len()
+        ),
+        (&b"mine too"[..], 200_000)
+    );
     let ctl = Control::new();
     pull(&c, &["/data/gcodes/sub".to_string()], &here, &answer(Answer::Overwrite), &ctl).unwrap();
     assert_eq!(std::fs::read(here.join("sub/.hidden")).unwrap(), b"the printer's");
@@ -728,7 +830,10 @@ fn a_failure_in_the_middle_with(v2: bool) {
     assert_eq!((p.items[1].state, p.fatal.as_str()), ("done", ""));
     assert!(!fs.lock().unwrap().contains_key("/tmp/nospace") && fs.lock().unwrap()["/tmp/fine"].data == b"fine");
     // no such folder to copy into: said before anything is done
-    assert!(push(&c, &[here.join("fine")], "/data/nothing", &never, &Control::new()).unwrap_err().to_string().contains("no such folder on the printer"));
+    assert!(push(&c, &[here.join("fine")], "/data/nothing", &never, &Control::new())
+        .unwrap_err()
+        .to_string()
+        .contains("no such folder on the printer"));
     assert!(pull(&c, &["/tmp/fine".to_string()], &here.join("nothing"), &never, &Control::new()).is_err());
     // a file of 4 GiB or more is not sent to a daemon that counts in 32 bits (a sparse file: no such space is used);
     // to the new one it would be (not tried here: 4 GiB through the test)
@@ -796,7 +901,11 @@ fn a_cancel_with(v2: bool) {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(fs.lock().unwrap().contains_key("/tmp/first") && !fs.lock().unwrap().contains_key("/tmp/large") && !fs.lock().unwrap().contains_key("/tmp/last"));
+    assert!(
+        fs.lock().unwrap().contains_key("/tmp/first")
+            && !fs.lock().unwrap().contains_key("/tmp/large")
+            && !fs.lock().unwrap().contains_key("/tmp/last")
+    );
     // the connection is as good as before
     assert_eq!(stat(&c, "/tmp/first").unwrap().unwrap().size, 5);
     // from the printer, in the middle of the large file: no half file here, what was here stays
@@ -810,7 +919,10 @@ fn a_cancel_with(v2: bool) {
     t.join().unwrap();
     let p = ctl.progress();
     assert_eq!((p.cancelled, p.items[0].state, p.items[1].state), (true, "done", "cancelled"));
-    assert_eq!(tree(&back).into_iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>(), [("first".to_string(), 5), ("large".to_string(), 13)]);
+    assert_eq!(
+        tree(&back).into_iter().map(|(k, v)| (k, v.len())).collect::<Vec<_>>(),
+        [("first".to_string(), 5), ("large".to_string(), 13)]
+    );
     // a cancel before it began
     let ctl = Control::new();
     ctl.cancel();

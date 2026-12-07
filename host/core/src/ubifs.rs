@@ -446,7 +446,10 @@ fn decompress(compr: u16, data: &[u8], size: usize) -> Result<Vec<u8>> {
         COMPR_ZLIB => {
             use std::io::Read;
             let mut out = Vec::with_capacity(size);
-            flate2::read::DeflateDecoder::new(data).take(size as u64 + 1).read_to_end(&mut out).map_err(|_| anyhow!("damaged zlib data"))?;
+            flate2::read::DeflateDecoder::new(data)
+                .take(size as u64 + 1)
+                .read_to_end(&mut out)
+                .map_err(|_| anyhow!("damaged zlib data"))?;
             out
         }
         COMPR_ZSTD => bail!("data compressed with zstd, which this program does not read"),
@@ -536,11 +539,21 @@ impl Super {
         if !self.min_io.is_power_of_two() || self.min_io < 8 || self.min_io > self.leb_size || leb % self.min_io as usize != 0 {
             bail!("a minimal I/O unit of {} bytes", self.min_io);
         }
-        if self.log_lebs < 2 || self.lpt_lebs < 2 || self.orph_lebs < 1 || self.jhead_cnt < 1 || self.fanout < 3
-            || idx_size(self.fanout as usize) > leb || self.max_leb_cnt < self.leb_cnt || self.max_leb_cnt > 1 << 20
+        if self.log_lebs < 2
+            || self.lpt_lebs < 2
+            || self.orph_lebs < 1
+            || self.jhead_cnt < 1
+            || self.fanout < 3
+            || idx_size(self.fanout as usize) > leb
+            || self.max_leb_cnt < self.leb_cnt
+            || self.max_leb_cnt > 1 << 20
             || self.lsave_cnt > 1 << 20
-            || self.leb_cnt < self.main_first() + 9 || self.leb_cnt > volume_lebs || self.default_compr > COMPR_ZSTD
-            || self.time_gran == 0 || self.time_gran > 1_000_000_000 {
+            || self.leb_cnt < self.main_first() + 9
+            || self.leb_cnt > volume_lebs
+            || self.default_compr > COMPR_ZSTD
+            || self.time_gran == 0
+            || self.time_gran > 1_000_000_000
+        {
             bail!("a UBIFS superblock that does not make sense (or a volume too small for it)");
         }
         Ok(())
@@ -708,7 +721,9 @@ impl Fs {
         if is_empty(&vol) {
             bail!("the volume holds no file system yet");
         }
-        let sb_node = vol.get(..SB_SZ).filter(|_| node_at(&vol[..leb_size], 0) == Some((N_SB, SB_SZ)))
+        let sb_node = vol
+            .get(..SB_SZ)
+            .filter(|_| node_at(&vol[..leb_size], 0) == Some((N_SB, SB_SZ)))
             .ok_or_else(|| anyhow!("no UBIFS superblock"))?;
         let sb = Super::parse(sb_node);
         if sb.leb_size as usize != leb_size {
@@ -717,8 +732,18 @@ impl Fs {
         sb.check(sb_node, lebs)?;
         let hash: fn(&[u8]) -> u32 = if sb.key_hash == 0 { r5 } else { test_hash };
         let master = Self::find_master(&vol, leb_size)?;
-        let mut fs = Fs { vol, master: master.clone(), tnc: BTreeMap::new(), max_sqnum: master.sqnum, highest_inum: master.highest_inum,
-                          replayed: 0, unclean: master.flags & MST_DIRTY != 0, sb, hash, sizes: HashMap::new() };
+        let mut fs = Fs {
+            vol,
+            master: master.clone(),
+            tnc: BTreeMap::new(),
+            max_sqnum: master.sqnum,
+            highest_inum: master.highest_inum,
+            replayed: 0,
+            unclean: master.flags & MST_DIRTY != 0,
+            sb,
+            hash,
+            sizes: HashMap::new(),
+        };
         fs.check_master()?;
         fs.read_index().context("the index")?;
         fs.replay().context("the journal")?;
@@ -753,8 +778,14 @@ impl Fs {
     fn check_master(&self) -> Result<()> {
         let (m, s) = (&self.master, &self.sb);
         let log_last = LOG_LNUM + s.log_lebs;
-        if m.log_lnum < LOG_LNUM || m.log_lnum >= log_last || m.root.0 < s.main_first() || m.root.0 >= s.leb_cnt
-            || m.root.1 % 8 != 0 || m.root.1 as usize + m.root.2 as usize > s.leb_size as usize || m.cmt_no >= m.sqnum.max(1) {
+        if m.log_lnum < LOG_LNUM
+            || m.log_lnum >= log_last
+            || m.root.0 < s.main_first()
+            || m.root.0 >= s.leb_cnt
+            || m.root.1 % 8 != 0
+            || m.root.1 as usize + m.root.2 as usize > s.leb_size as usize
+            || m.cmt_no >= m.sqnum.max(1)
+        {
             bail!("a master node that does not make sense");
         }
         Ok(())
@@ -812,9 +843,13 @@ impl Fs {
                 let b = IDX_SZ + i * BRANCH;
                 let child = Zbr { lnum: le32(n, b), offs: le32(n, b + 4), len: le32(n, b + 8) };
                 let key = Key::read(n, b + 12);
-                if child.lnum < self.sb.main_first() || child.lnum >= self.sb.leb_cnt || child.offs % 8 != 0
-                    || child.offs as usize + child.len as usize > self.sb.leb_size as usize || key.kind() > K_XENT
-                    || last.is_some_and(|l| l > key || (l == key && !key.hashed())) {
+                if child.lnum < self.sb.main_first()
+                    || child.lnum >= self.sb.leb_cnt
+                    || child.offs % 8 != 0
+                    || child.offs as usize + child.len as usize > self.sb.leb_size as usize
+                    || key.kind() > K_XENT
+                    || last.is_some_and(|l| l > key || (l == key && !key.hashed()))
+                {
                     bail!("a damaged index node (erase block {}, offset {})", at.lnum, at.offs);
                 }
                 last = Some(key);
@@ -876,7 +911,12 @@ impl Fs {
                     N_REF => {
                         let r = &leb[n.offs..n.offs + n.len];
                         let (bl, bo, jhead) = (le32(r, CH), le32(r, CH + 4), le32(r, CH + 8));
-                        if bl < s.main_first() || bl >= s.leb_cnt || bo as usize >= s.leb_size as usize || bo % s.min_io != 0 || jhead >= s.jhead_cnt + 2 {
+                        if bl < s.main_first()
+                            || bl >= s.leb_cnt
+                            || bo as usize >= s.leb_size as usize
+                            || bo % s.min_io != 0
+                            || jhead >= s.jhead_cnt + 2
+                        {
                             bail!("a damaged reference in the log");
                         }
                         if !buds.iter().any(|&(l, _)| l == bl) {
@@ -1133,7 +1173,8 @@ impl Fs {
         if !self.inode(inum)?.is_dir() {
             bail!("{path}: not a directory");
         }
-        let mut out: Vec<DirEntry> = self.entries(inum, false)?.into_iter().map(|(name, inum, kind)| DirEntry { name, inum, kind }).collect();
+        let mut out: Vec<DirEntry> =
+            self.entries(inum, false)?.into_iter().map(|(name, inum, kind)| DirEntry { name, inum, kind }).collect();
         out.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(out)
     }
@@ -1239,8 +1280,23 @@ impl Fs {
                 _ => Content::Other(i.data.clone()),
             };
             let xattrs = self.xattrs(inum)?.into_iter().collect();
-            nodes.insert(inum, TNode { mode: i.mode, uid: i.uid, gid: i.gid, atime: i.atime, ctime: i.ctime, mtime: i.mtime, flags: i.flags & !FL_XATTR,
-                                        creat_sqnum: i.creat_sqnum, compr_type: i.compr_type, size: i.size, content, xattrs });
+            nodes.insert(
+                inum,
+                TNode {
+                    mode: i.mode,
+                    uid: i.uid,
+                    gid: i.gid,
+                    atime: i.atime,
+                    ctime: i.ctime,
+                    mtime: i.mtime,
+                    flags: i.flags & !FL_XATTR,
+                    creat_sqnum: i.creat_sqnum,
+                    compr_type: i.compr_type,
+                    size: i.size,
+                    content,
+                    xattrs,
+                },
+            );
         }
         let next = nodes.keys().max().copied().unwrap_or(0).max(self.highest_inum).max(FIRST_INO).saturating_add(1);
         Ok(Tree { nodes, next })
@@ -1369,7 +1425,16 @@ impl LptGeo {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn calc(main_lebs: u32, leb_cnt: u32, max_leb_cnt: u32, lpt_lebs: u32, leb_size: u32, min_io: u32, lsave_cnt: u32, big: bool) -> LptGeo {
+    fn calc(
+        main_lebs: u32,
+        leb_cnt: u32,
+        max_leb_cnt: u32,
+        lpt_lebs: u32,
+        leb_size: u32,
+        min_io: u32,
+        lsave_cnt: u32,
+        big: bool,
+    ) -> LptGeo {
         let max_pnode_cnt = (main_lebs + max_leb_cnt - leb_cnt).div_ceil(4);
         let mut hght = 1;
         let mut n = 4;
@@ -1407,8 +1472,22 @@ impl LptGeo {
         }
         waste += align(sz, min_io as usize) - sz;
         lpt_sz += waste;
-        LptGeo { big, hght, pnode_cnt: pnode_cnt as usize, space_bits, lpt_lnum_bits, lpt_offs_bits, lpt_spc_bits, pcnt_bits, lnum_bits,
-                 pnode_sz, nnode_sz, ltab_sz, lsave_sz, lpt_sz }
+        LptGeo {
+            big,
+            hght,
+            pnode_cnt: pnode_cnt as usize,
+            space_bits,
+            lpt_lnum_bits,
+            lpt_offs_bits,
+            lpt_spc_bits,
+            pcnt_bits,
+            lnum_bits,
+            pnode_sz,
+            nnode_sz,
+            ltab_sz,
+            lsave_sz,
+            lpt_sz,
+        }
     }
 }
 
@@ -1516,7 +1595,20 @@ impl Tree {
 
     fn fresh(mode: u32, content: Content) -> TNode {
         let t = now();
-        TNode { mode, uid: 0, gid: 0, atime: t, ctime: t, mtime: t, flags: FL_COMPR, creat_sqnum: 0, compr_type: COMPR_LZO, size: 0, content, xattrs: BTreeMap::new() }
+        TNode {
+            mode,
+            uid: 0,
+            gid: 0,
+            atime: t,
+            ctime: t,
+            mtime: t,
+            flags: FL_COMPR,
+            creat_sqnum: 0,
+            compr_type: COMPR_LZO,
+            size: 0,
+            content,
+            xattrs: BTreeMap::new(),
+        }
     }
 
     /// The inode number at a path.
@@ -1786,10 +1878,28 @@ impl Geometry {
         let mut uuid = crate::ext4::random16();
         uuid[6] = uuid[6] & 0x0f | 0x40;
         uuid[8] = uuid[8] & 0x3f | 0x80;
-        let sb = Super { key_hash: 0, flags: if big { SB_BIGLPT } else { 0 }, min_io, leb_size, leb_cnt, max_leb_cnt: leb_cnt,
-                         max_bud_bytes: max_buds as u64 * leb_size as u64, log_lebs, lpt_lebs, orph_lebs, jhead_cnt: 1, fanout: 8,
-                         lsave_cnt: 256, fmt_version: 4, default_compr: COMPR_LZO, rp_uid: 0, rp_gid: 0, rp_size: 0,
-                         time_gran: 1_000_000_000, uuid };
+        let sb = Super {
+            key_hash: 0,
+            flags: if big { SB_BIGLPT } else { 0 },
+            min_io,
+            leb_size,
+            leb_cnt,
+            max_leb_cnt: leb_cnt,
+            max_bud_bytes: max_buds as u64 * leb_size as u64,
+            log_lebs,
+            lpt_lebs,
+            orph_lebs,
+            jhead_cnt: 1,
+            fanout: 8,
+            lsave_cnt: 256,
+            fmt_version: 4,
+            default_compr: COMPR_LZO,
+            rp_uid: 0,
+            rp_gid: 0,
+            rp_size: 0,
+            time_gran: 1_000_000_000,
+            uuid,
+        };
         if main < 9 || max_buds as u64 * leb_size as u64 > main as u64 * leb_size as u64 {
             bail!("a volume too small for a UBIFS");
         }
@@ -1829,12 +1939,16 @@ impl Area {
     /// Each erase block padded to its next unit of writing: (contents, free, dirty).
     fn finish(self) -> Vec<(Vec<u8>, u32, u32)> {
         let (leb_size, min_io) = (self.leb_size, self.min_io);
-        self.lebs.into_iter().zip(self.used).map(|(mut l, used)| {
-            l.resize(align(l.len(), 8), 0);
-            let end = align(l.len(), min_io);
-            pad(&mut l, end);
-            ((l), (leb_size - end) as u32, (end - used) as u32)
-        }).collect()
+        self.lebs
+            .into_iter()
+            .zip(self.used)
+            .map(|(mut l, used)| {
+                l.resize(align(l.len(), 8), 0);
+                let end = align(l.len(), min_io);
+                pad(&mut l, end);
+                ((l), (leb_size - end) as u32, (end - used) as u32)
+            })
+            .collect()
     }
 }
 
@@ -1987,7 +2101,10 @@ pub fn write(tree: &Tree, g: &Geometry) -> Result<Vec<Vec<u8>>> {
                     }
                 }
                 for (&b, blk) in blocks {
-                    if blk.size as usize > BLOCK || blk.data.len() > BLOCK || (blk.compr == COMPR_NONE && blk.data.len() != blk.size as usize) {
+                    if blk.size as usize > BLOCK
+                        || blk.data.len() > BLOCK
+                        || (blk.compr == COMPR_NONE && blk.data.len() != blk.size as usize)
+                    {
                         bail!("inode {inum}: a block this file system cannot hold");
                     }
                     let key = Key::new(inum as u32, K_DATA, b);
@@ -2015,9 +2132,30 @@ pub fn write(tree: &Tree, g: &Geometry) -> Result<Vec<Vec<u8>>> {
             next_inum += 1;
             let key = Key::new(inum as u32, K_XENT, hash(name));
             leaves.push((key, name.clone(), N_XENT, entry_node(key, x, IT_REG, name)));
-            let xnode = TNode { mode: S_IFREG | 0o777, uid: t.uid, gid: t.gid, atime: t.ctime, ctime: t.ctime, mtime: t.ctime, flags: FL_XATTR,
-                                creat_sqnum: 0, compr_type: t.compr_type, size: value.len() as u64, content: Content::Other(Vec::new()), xattrs: BTreeMap::new() };
-            let xi = InodeOut { inum: x, node: &xnode, nlink: 1, size: value.len() as u64, data: value, xattr_cnt: 0, xattr_size: 0, xattr_names: 0 };
+            let xnode = TNode {
+                mode: S_IFREG | 0o777,
+                uid: t.uid,
+                gid: t.gid,
+                atime: t.ctime,
+                ctime: t.ctime,
+                mtime: t.ctime,
+                flags: FL_XATTR,
+                creat_sqnum: 0,
+                compr_type: t.compr_type,
+                size: value.len() as u64,
+                content: Content::Other(Vec::new()),
+                xattrs: BTreeMap::new(),
+            };
+            let xi = InodeOut {
+                inum: x,
+                node: &xnode,
+                nlink: 1,
+                size: value.len() as u64,
+                data: value,
+                xattr_cnt: 0,
+                xattr_size: 0,
+                xattr_names: 0,
+            };
             leaves.push((Key::ino(x as u32), Vec::new(), N_INO, ino_node(&xi, sq)));
             xcnt += 1;
             xsize += dent_size(name.len()) + align(INO_SZ + value.len() + 1, 8) as u64;
@@ -2047,7 +2185,8 @@ pub fn write(tree: &Tree, g: &Geometry) -> Result<Vec<Vec<u8>>> {
     let leaf_lebs = area.finish();
     let first_idx = main_first + leaf_lebs.len() as u32;
     let mut idx = Area::new(leb_size, min_io);
-    let mut level_nodes: Vec<(Key, (u32, u32, u32))> = branches.iter().map(|(k, (l, o, n))| (*k, (main_first + *l as u32, *o as u32, *n as u32))).collect();
+    let mut level_nodes: Vec<(Key, (u32, u32, u32))> =
+        branches.iter().map(|(k, (l, o, n))| (*k, (main_first + *l as u32, *o as u32, *n as u32))).collect();
     let fanout = s.fanout as usize;
     let mut level = 0u16;
     let mut index_size = 0u64;
@@ -2081,8 +2220,12 @@ pub fn write(tree: &Tree, g: &Geometry) -> Result<Vec<Vec<u8>>> {
     let used = leaf_lebs.len() + idx_lebs.len() + 1;
     // room for the journal's heads to begin with, besides
     if used + 3 > main_lebs as usize {
-        bail!("the files do not fit the volume: {} erase blocks of {} KiB are needed for them, it has {} for files",
-              used + 3, leb_size / 1024, main_lebs);
+        bail!(
+            "the files do not fit the volume: {} erase blocks of {} KiB are needed for them, it has {} for files",
+            used + 3,
+            leb_size / 1024,
+            main_lebs
+        );
     }
 
     // the LEB properties of the main area, and the tree that holds them
@@ -2094,7 +2237,15 @@ pub fn write(tree: &Tree, g: &Geometry) -> Result<Vec<Vec<u8>>> {
 
     let dead_wm = align(MIN_WRITE as usize, min_io) as u32;
     let dark_wm = align(MAX_NODE as usize, min_io) as u32;
-    let dark = |spc: u32| if spc < dark_wm { spc } else if spc - dark_wm < MIN_WRITE { spc - MIN_WRITE } else { dark_wm };
+    let dark = |spc: u32| {
+        if spc < dark_wm {
+            spc
+        } else if spc - dark_wm < MIN_WRITE {
+            spc - MIN_WRITE
+        } else {
+            dark_wm
+        }
+    };
     let (mut free, mut dirty, mut used_b, mut dead, mut darkb, mut empty, mut nidx) = (0u64, 0u64, 0u64, 0u64, 0u64, 0u32, 0u32);
     for &(f, d, i) in &lprops {
         free += f as u64;
@@ -2207,7 +2358,8 @@ fn write_lpt(s: &Super, lprops: &[(u32, u32, bool)]) -> Result<LptOut> {
     let main = lprops.len() as u32;
     let big = s.flags & SB_BIGLPT != 0;
     let geo = LptGeo::new(s, main, big);
-    if !big && geo.lpt_sz > s.leb_size as usize || geo.lpt_sz * 2 > (s.lpt_lebs * s.leb_size) as usize || geo.ltab_sz > s.leb_size as usize {
+    if !big && geo.lpt_sz > s.leb_size as usize || geo.lpt_sz * 2 > (s.lpt_lebs * s.leb_size) as usize || geo.ltab_sz > s.leb_size as usize
+    {
         bail!("the LEB properties do not fit this file system's room for them");
     }
     let (leb_size, min_io) = (s.leb_size as usize, s.min_io as usize);
@@ -2527,7 +2679,8 @@ pub(crate) mod tests {
     #[test]
     fn lzo_both_ways() {
         let mut r = Rng::new(9);
-        let mut cases: Vec<Vec<u8>> = vec![Vec::new(), vec![0], vec![0; 4096], text(4096, 2), text(130, 3), r.bytes(4096), b"abcabcabcabcabcabcabc".to_vec()];
+        let mut cases: Vec<Vec<u8>> =
+            vec![Vec::new(), vec![0], vec![0; 4096], text(4096, 2), text(130, 3), r.bytes(4096), b"abcabcabcabcabcabcabc".to_vec()];
         for n in [1, 2, 3, 4, 17, 18, 21, 238, 239, 255, 256, 1000, 3000] {
             cases.push(text(n, n as u64));
             cases.push(r.bytes(n));
@@ -2564,7 +2717,23 @@ pub(crate) mod tests {
         let fs = round_trip(&t, &k3());
         // what the reader's own calls say
         let names: Vec<String> = fs.list("/").unwrap().iter().map(|e| String::from_utf8_lossy(&e.name).to_string()).collect();
-        assert_eq!(names, [".fs_state", ".fs_state_not", "big.gcode", "block", "block-and-1", "dev-null", "fifo", "many", "random.bin", "sparse", "upper", "work"]);
+        assert_eq!(
+            names,
+            [
+                ".fs_state",
+                ".fs_state_not",
+                "big.gcode",
+                "block",
+                "block-and-1",
+                "dev-null",
+                "fifo",
+                "many",
+                "random.bin",
+                "sparse",
+                "upper",
+                "work"
+            ]
+        );
         assert_eq!(fs.read_link("/.fs_state").unwrap(), "2");
         assert_eq!(fs.read_link("/upper/etc/rc.d/S80adbd").unwrap(), "../init.d/adbd");
         assert_eq!(fs.read_file("/big.gcode").unwrap(), text(300_000, 1));

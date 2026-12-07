@@ -62,7 +62,11 @@ const GREETING_MAX: u32 = 4096;
 const LINE_PAYLOAD: u32 = 16 * 1024;
 
 fn line_payload() -> u32 {
-    std::env::var("SCRIBBLER_ADB_LINE_PAYLOAD").ok().and_then(|v| v.parse().ok()).map(|v: u32| v.clamp(4096, MAX_PAYLOAD)).unwrap_or(LINE_PAYLOAD)
+    std::env::var("SCRIBBLER_ADB_LINE_PAYLOAD")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .map(|v: u32| v.clamp(4096, MAX_PAYLOAD))
+        .unwrap_or(LINE_PAYLOAD)
 }
 
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
@@ -140,7 +144,8 @@ fn now() -> u64 {
 
 impl Shared {
     fn status(&self, st: &State) -> Value {
-        let banner = st.session.as_ref().map(|s| String::from_utf8_lossy(&s.banner).trim_end_matches(['\0', ';']).to_string()).unwrap_or_default();
+        let banner =
+            st.session.as_ref().map(|s| String::from_utf8_lossy(&s.banner).trim_end_matches(['\0', ';']).to_string()).unwrap_or_default();
         json!({"serial": if st.session.is_some() { "up" } else { "down" }, "phase": st.phase, "port": self.port,
                "instance": instance(&banner), "banner": banner, "clients": st.clients.len(), "streams": st.routes.len(),
                "sessions": st.sessions, "since": st.since})
@@ -223,10 +228,24 @@ pub fn serve(line: Endpoint, port: u16, resets: Option<Endpoint>, state_file: Pa
 
 /// `serve` on a port already bound (`listener`): one the system chose (port 0) is known before
 /// the link starts, and no other program can take it in between.
-pub fn serve_on(listener: TcpListener, line: Endpoint, resets: Option<Endpoint>, state_file: PathBuf, stop: Arc<AtomicBool>) -> std::io::Result<()> {
+pub fn serve_on(
+    listener: TcpListener,
+    line: Endpoint,
+    resets: Option<Endpoint>,
+    state_file: PathBuf,
+    stop: Arc<AtomicBool>,
+) -> std::io::Result<()> {
     let port = listener.local_addr()?.port();
-    let sh = Arc::new(Shared { st: Default::default(), changed: Condvar::new(), current: AtomicU64::new(0), stop, reset: AtomicBool::new(false),
-                               reconnect: AtomicBool::new(false), state_file, port });
+    let sh = Arc::new(Shared {
+        st: Default::default(),
+        changed: Condvar::new(),
+        current: AtomicU64::new(0),
+        stop,
+        reset: AtomicBool::new(false),
+        reconnect: AtomicBool::new(false),
+        state_file,
+        port,
+    });
     sh.note(&mut sh.st.lock().unwrap(), "the printer's adb service has not spoken yet");
     if let Some(end) = resets {
         let sh = sh.clone();
@@ -299,7 +318,12 @@ fn hold_line(mut s: Box<dyn Stream>, sh: &Arc<Shared>, seen: &mut bool) {
                     match w.write(left) {
                         Ok(0) => break 'line,
                         Ok(n) => left = &left[n..],
-                        Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => {
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted
+                            ) =>
+                        {
                             if sh.stop.load(Ordering::SeqCst) {
                                 break 'line;
                             }
@@ -375,7 +399,11 @@ fn hold_line(mut s: Box<dyn Stream>, sh: &Arc<Shared>, seen: &mut bool) {
         match s.read(&mut chunk) {
             Ok(0) => break,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) => continue,
+            Err(e)
+                if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut | std::io::ErrorKind::Interrupted) =>
+            {
+                continue
+            }
             Err(_) => break,
         }
         loop {
@@ -389,7 +417,10 @@ fn hold_line(mut s: Box<dyn Stream>, sh: &Arc<Shared>, seen: &mut bool) {
                 Next::Skip if up => {
                     // the session's bytes are out of step: it is over, and ours starts the next
                     let hex: String = buf.iter().take(48).map(|b| format!("{b:02x}")).collect();
-                    sh.log(&format!("in a session, what came is no message ({} bytes at hand, the first: {hex}): starting over", buf.len()));
+                    sh.log(&format!(
+                        "in a session, what came is no message ({} bytes at hand, the first: {hex}): starting over",
+                        buf.len()
+                    ));
                     buf.clear();
                     phase = greet(sh);
                     break;
@@ -425,7 +456,12 @@ fn hold_line(mut s: Box<dyn Stream>, sh: &Arc<Shared>, seen: &mut bool) {
                         sh.note(&mut st, "connected");
                         Phase::Up(Instant::now(), true)
                     }
-                    Phase::Up(since, true) if since.elapsed() < CROSSED_WITHIN && sh.st.lock().unwrap().session.as_ref().is_some_and(|se| se.banner == m.data) => Phase::Up(since, false),
+                    Phase::Up(since, true)
+                        if since.elapsed() < CROSSED_WITHIN
+                            && sh.st.lock().unwrap().session.as_ref().is_some_and(|se| se.banner == m.data) =>
+                    {
+                        Phase::Up(since, false)
+                    }
                     Phase::Up(..) => {
                         sh.log("the daemon's CNXN in a session: it started over (restarted, or it could not follow)");
                         greet(sh)

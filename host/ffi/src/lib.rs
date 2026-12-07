@@ -6,17 +6,17 @@ use serde_json::{json, Value};
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 
+mod attach;
+mod chipflash;
+mod chipsview;
+mod crash;
 mod files;
+mod hw;
+mod report;
 mod sound;
 mod term;
 mod tweaks;
 mod usb;
-mod attach;
-mod hw;
-mod chipflash;
-mod chipsview;
-mod crash;
-mod report;
 mod vib;
 
 fn out(v: Value) -> *mut c_char {
@@ -92,7 +92,13 @@ pub unsafe extern "C" fn nvm_status_json(id: *const c_char) -> *mut c_char {
 pub type LineCb = Option<unsafe extern "C" fn(*const c_char, *mut c_void)>;
 
 #[no_mangle]
-pub unsafe extern "C" fn nvm_create_json(name: *const c_char, model: *const c_char, source: *const c_char, cb: LineCb, user: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn nvm_create_json(
+    name: *const c_char,
+    model: *const c_char,
+    source: *const c_char,
+    cb: LineCb,
+    user: *mut c_void,
+) -> *mut c_char {
     let (name, model, source) = (text(name), text(model), text(source));
     let user = user as usize;
     guarded(move || {
@@ -114,7 +120,14 @@ pub unsafe extern "C" fn nvm_create_json(name: *const c_char, model: *const c_ch
 /// The same with what is chosen when a printer is made (`machine::create_with`): a JSON object,
 /// {"boot": "nocryboot"}; empty or "{}" for none.
 #[no_mangle]
-pub unsafe extern "C" fn nvm_create_with_json(name: *const c_char, model: *const c_char, source: *const c_char, options: *const c_char, cb: LineCb, user: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn nvm_create_with_json(
+    name: *const c_char,
+    model: *const c_char,
+    source: *const c_char,
+    options: *const c_char,
+    cb: LineCb,
+    user: *mut c_void,
+) -> *mut c_char {
     let (name, model, source, options) = (text(name), text(model), text(source), text(options));
     let user = user as usize;
     guarded(move || {
@@ -125,7 +138,8 @@ pub unsafe extern "C" fn nvm_create_with_json(name: *const c_char, model: *const
         };
         let say2 = say.clone();
         nocry_core_events(move |l| say2(l));
-        let mut options: serde_json::Value = if options.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(&options)? };
+        let mut options: serde_json::Value =
+            if options.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(&options)? };
         // "run": how the controller chips run (simulated|emulated|mixed) - not one of create_with's options
         let run = options.as_object_mut().and_then(|o| o.remove("run")).and_then(|r| r.as_str().map(str::to_string));
         let id = machine::create_with(&name, &model, (!source.is_empty()).then(|| Path::new(&source)), &options, &say)?;
@@ -146,7 +160,14 @@ pub extern "C" fn nvm_snapshots_json() -> *mut c_char {
 /// off (`snapshot::take`). what: "from" (of: the snapshot), "copy" (of: the printer's id),
 /// "take" (of: the printer's id; name: the snapshot's; note: what it is). Lines go to cb.
 #[no_mangle]
-pub unsafe extern "C" fn nvm_snapshot_do_json(what: *const c_char, of: *const c_char, name: *const c_char, note: *const c_char, cb: LineCb, user: *mut c_void) -> *mut c_char {
+pub unsafe extern "C" fn nvm_snapshot_do_json(
+    what: *const c_char,
+    of: *const c_char,
+    name: *const c_char,
+    note: *const c_char,
+    cb: LineCb,
+    user: *mut c_void,
+) -> *mut c_char {
     let (what, of, name, note) = (text(what), text(of), text(name), text(note));
     let user = user as usize;
     guarded(move || {
@@ -192,7 +213,9 @@ pub unsafe extern "C" fn nvm_install_update_json(id: *const c_char, file: *const
         };
         let mut m = Machine::open(&id)?;
         machine::install_update(&mut m, Path::new(&file), &say)?;
-        Ok(json!({ "firmware": m.meta["firmware"], "firmware_version": m.meta["firmware_version"], "firmware_says": m.meta["firmware_says"] }))
+        Ok(
+            json!({ "firmware": m.meta["firmware"], "firmware_version": m.meta["firmware_version"], "firmware_says": m.meta["firmware_says"] }),
+        )
     })
 }
 
@@ -428,7 +451,14 @@ pub unsafe extern "C" fn nvm_motion_close(m: *mut nvm_motion) {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn nvm_motion_poll(m: *mut nvm_motion, epoch: *mut u32, strands: *mut u64, pos: *mut f64, used: *mut f64, tail: *mut f32) -> c_int {
+pub unsafe extern "C" fn nvm_motion_poll(
+    m: *mut nvm_motion,
+    epoch: *mut u32,
+    strands: *mut u64,
+    pos: *mut f64,
+    used: *mut f64,
+    tail: *mut f32,
+) -> c_int {
     let m = &mut (*m).0;
     m.poll();
     if !epoch.is_null() {
