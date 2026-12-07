@@ -13,6 +13,7 @@
 //!   page of an even block followed by the same page of the next block - and an erase block
 //!   256 KiB, with the EC header in the first half of its first page, the VID header in the
 //!   second half and data from the second page on.
+//!
 //! The partitions are UBI volumes, found by name; U-Boot numbers them by Allwinner's own
 //! partition table, kept in a volume `mbr`. The two UBIFS volumes (rootfs_data, UDISK) are
 //! left empty: the firmware formats them at its first start.

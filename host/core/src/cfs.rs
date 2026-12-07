@@ -10,6 +10,7 @@
 //! - "version": what the box's boot loader says to the printer's update tool: the board's
 //!   name and the box firmware that this printer's firmware ships for it
 //!   (/usr/share/klipper/fw/cfs/version.json), so that the tool finds nothing to write.
+//!
 //! Its board must take the machine options "cfs" and "cfs-link" (the T113 mainboards do).
 //! A version that begins "cfs2" makes it a CFS lite (the SPARKX i7's four-channel feeder on its
 //! CAN bus: one at most; the emulator's creality_cfs.c has what is different). "tube": mm from
@@ -18,10 +19,10 @@
 //! The printer's settings (`scribbler set ID ...`):
 //! - cfs=on | off | 1..4       no box, or so many (on: one). From the next start.
 //! - cfs_slots=1A=pla/FF0000/80,1B=unknown,1C=none,...
-//!       what is in the slots, where it is not the default (four spools of Hyper PLA in four
-//!       colours): box and slot, then MATERIAL/COLOUR/PERCENT-LEFT (the material by a name
-//!       below or the five digits of the printer's material database; colour and percent may
-//!       be left out), or "unknown" (a spool without a tag), or "none" (no spool).
+//!   what is in the slots, where it is not the default (four spools of Hyper PLA in four
+//!   colours): box and slot, then MATERIAL/COLOUR/PERCENT-LEFT (the material by a name
+//!   below or the five digits of the printer's material database; colour and percent may
+//!   be left out), or "unknown" (a spool without a tag), or "none" (no spool).
 //!
 //! While the printer runs, `scribbler control ID cfs1a=out` and the like are the person at the
 //! box (`control_words`), and `status` has the boxes under "cfs".

@@ -1906,6 +1906,7 @@ fn unwired_sensors(p: &Printer, d: &mut serde_json::Map<String, Value>) {
 ///   lock_position (extruder_servo_value), lock_current (motor_value, with the lock motor's
 ///   enable pin and its current's PWM, [manual_stepper gear_stepper] and [output_pin
 ///   A4988_REF]) and heater_current (adc_current_value).
+///
 /// Returns the inputs it took (not thermistors then).
 fn c5_sense(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<String>) -> HashSet<(i64, i64)> {
     let mut taken = HashSet::new();

@@ -29,6 +29,7 @@
 //! - the user id is the process's own (getuid), not the environment's;
 //! - keyboards and mice, hubs, the system's disk (and what else `usbhost::judge` refuses) are
 //!   refused before anything is asked.
+//!
 //! Where there is no pkexec, or no password dialog (a bare window manager, a container), the
 //! commands to run by hand are said. A password dialog closed is: nothing changed.
 

@@ -21,27 +21,27 @@
 //! - feed_unit=on | off        fitted or not. From the next start.
 //! - feed_unit_spools=ABC      the inlets that have filament (default: all four, ABCD; "none").
 //! - feed_unit_tags=A=pla/FF0000/80,B=none ...
-//!       the tags of the four spools, where they are not the default (a spool of Hyper PLA at
-//!       each inlet that has filament, in four colours): the inlet, then
-//!       MATERIAL/COLOUR/PERCENT-LEFT as for a filament box's slot (`cfs`), or "none" (a spool
-//!       without a tag, or no spool). "none" alone: no tag anywhere. "off": the printer
-//!       has no board that reads tags (nothing answers at its address).
+//!   the tags of the four spools, where they are not the default (a spool of Hyper PLA at
+//!   each inlet that has filament, in four colours): the inlet, then
+//!   MATERIAL/COLOUR/PERCENT-LEFT as for a filament box's slot (`cfs`), or "none" (a spool
+//!   without a tag, or no spool). "none" alone: no tag anywhere. "off": the printer
+//!   has no board that reads tags (nothing answers at its address).
 //!
 //! - feed_unit_emulation=model | firmware
-//!       how the unit is emulated. "model" (the default): the unit in the emulator that answers
-//!       the bus as the unit's program would. "firmware": the unit's own program - the file
-//!       the printer's firmware package ships for it, never one of ours - in an emulated chip
-//!       of its own behind a boot loader of ours (firmware/unit-boot, its "nano" variant), with the unit's board
-//!       simulated on the chip's pins (qemu/hw/arm/unit_frame.c, nano_board.c). On the K3 the
-//!       unit is on the RS-485 line (board 300 or 200); on the SPARKX i7 it is board 015 on the
-//!       CAN bus (program cfsnano/cfs4_015_G31-*.bin). From the next start.
+//!   how the unit is emulated. "model" (the default): the unit in the emulator that answers
+//!   the bus as the unit's program would. "firmware": the unit's own program - the file
+//!   the printer's firmware package ships for it, never one of ours - in an emulated chip
+//!   of its own behind a boot loader of ours (firmware/unit-boot, its "nano" variant), with the unit's board
+//!   simulated on the chip's pins (qemu/hw/arm/unit_frame.c, nano_board.c). On the K3 the
+//!   unit is on the RS-485 line (board 300 or 200); on the SPARKX i7 it is board 015 on the
+//!   CAN bus (program cfsnano/cfs4_015_G31-*.bin). From the next start.
 //! - feed_unit_hardware=300 | 200
-//!       with "firmware": which board the unit is, and so which program: cfs4_300 (with a
-//!       buffer a channel; the default) or cfs4_200. The chip's flash is made anew.
+//!   with "firmware": which board the unit is, and so which program: cfs4_300 (with a
+//!   buffer a channel; the default) or cfs4_200. The chip's flash is made anew.
 //! - feed_unit_program=package | blank
-//!       with "firmware": what the chip's flash is made with - the program of the printer's
-//!       firmware package (the default), or nothing but the boot loader, so that the printer's
-//!       power-on tool writes the program. The chip's flash is made anew.
+//!   with "firmware": what the chip's flash is made with - the program of the printer's
+//!   firmware package (the default), or nothing but the boot loader, so that the printer's
+//!   power-on tool writes the program. The chip's flash is made anew.
 //!
 //! The tags are read by a board of their own on the same line (address 0x11, in the emulator
 //! in t113_rs485.c), not by the unit; a printer has it when it has the unit.

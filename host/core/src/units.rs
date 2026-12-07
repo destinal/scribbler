@@ -7,16 +7,16 @@
 //!
 //! The printer's settings (`scribbler set ID ...`, from the next start):
 //! - cfs_emulation=model | firmware
-//!       how the printer's filament box is emulated where it has one (`cfs=on`). "model" (the
-//!       default): the box in the board's emulator that answers the bus as its program would
-//!       (creality_cfs.c). "firmware": the box's own program in an emulated chip, one emulator a
-//!       box (`cfs=2`: two): the CFS of the Hi and the K2 family (fw/cfs/cfs0_050_G30-*.bin, the
-//!       box's loader starting it by itself 5 s after power-on as a real box does), the CFS lite of
-//!       the SPARKX i7 (fw/cfslite/cfs2_030_G31-*.bin, one box).
+//!   how the printer's filament box is emulated where it has one (`cfs=on`). "model" (the
+//!   default): the box in the board's emulator that answers the bus as its program would
+//!   (creality_cfs.c). "firmware": the box's own program in an emulated chip, one emulator a
+//!   box (`cfs=2`: two): the CFS of the Hi and the K2 family (fw/cfs/cfs0_050_G30-*.bin, the
+//!   box's loader starting it by itself 5 s after power-on as a real box does), the CFS lite of
+//!   the SPARKX i7 (fw/cfslite/cfs2_030_G31-*.bin, one box).
 //! - cfs_mini=off | on
-//!       a CFS mini (two slots, on the CAN bus) beside whatever else is fitted: its own program
-//!       (fw/cfsmini/cfs3_013_G31-*.bin) - there is no model of it. The printers whose software
-//!       as shipped knows it: the SPARKX i7 (its box.cfg has `[smart_filament_rack]`).
+//!   a CFS mini (two slots, on the CAN bus) beside whatever else is fitted: its own program
+//!   (fw/cfsmini/cfs3_013_G31-*.bin) - there is no model of it. The printers whose software
+//!   as shipped knows it: the SPARKX i7 (its box.cfg has `[smart_filament_rack]`).
 //!   In the status the firmware lite is box 1 of "cfs" (the model's keys, `"kind": "firmware"`),
 //!   the mini the box after the printer's other boxes; `control ID cfs1a=out` / `cfs2a=out` and so
 //!   on are the person at them, as for the model's boxes (`cfsN=off` pulls its cable).

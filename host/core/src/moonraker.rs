@@ -255,6 +255,7 @@ fn query(s: &str) -> String {
 /// - an error 523 / 40 in the firmware's list (its code 0002-0523-000N-0040, the screen:
 ///   "Toolhead N+1 detached. Manually reinstall the toolhead into its dock"): "heads" has N.
 ///   The list keeps an error after its cause is gone.
+///
 /// The plate and the heads themselves are the simulated machine's (status's docks): whoever
 /// shows this leaves out what is already as asked.
 pub fn asks_of(step: &str, exceptions: &Value) -> Option<Value> {

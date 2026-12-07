@@ -14,6 +14,7 @@
 //!   set (klippy/extras/adc_temperature.py of Creality's firmware: the same code in F009, F022,
 //!   F027, F030 and the Hi's). Where the printer has no Moonraker (the stock K1 family, the KE, the
 //!   CR-10 SE) or it does not answer yet. Without Klipper's lag behind a heater that climbs.
+//!
 //! A heater whose sensor is of no kind known here (a PT1000, a thermocouple ...) has no figure.
 
 use crate::cfg::{self, Config, Section};
