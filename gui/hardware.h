@@ -1588,7 +1588,11 @@ private:
         auto *h = new QHBoxLayout;
         h->setSpacing(8);
         h->addWidget(words(tr("%1 · %2").arg(c.name, c.family.toUpper()), l.text));
-        auto *state = new shell::OneLine(runningAs(t));
+        // (simulated with the dictionary of a chosen file: said beside the choice, running or not)
+        QString st = runningAs(t);
+        if (!t["dictionary_from"].toString().isEmpty())
+            st = st.isEmpty() ? t["said"].toString() : tr("%1 · dictionary from %2").arg(st, t["dictionary_from"].toString());
+        auto *state = new shell::OneLine(st);
         state->setColor(l.softer);
         h->addWidget(state, 1);
         h->addLayout(runButtons(c, t));
@@ -1617,7 +1621,8 @@ private:
         auto *e = button(tr("Emulated"), "pick", "hw");
         s->setCheckable(true);
         e->setCheckable(true);
-        s->setChecked(c.run == "simulated");
+        const QString dictFrom = t["dictionary_from"].toString();
+        s->setChecked(c.run == "simulated" && dictFrom.isEmpty());
         e->setChecked(c.run == "emulated");
         s->setAccessibleName(tr("%1: simulated").arg(c.name));
         e->setAccessibleName(tr("%1: emulated").arg(c.name));
@@ -1632,9 +1637,41 @@ private:
         const QString name = c.name;
         connect(s, &QPushButton::clicked, this, [this, name] { setRun(name, QStringLiteral("simulated")); });
         connect(e, &QPushButton::clicked, this, [this, name] { setRun(name, QStringLiteral("emulated")); });
+        // simulated, speaking by the dictionary of a firmware file the user chooses (dict=FILE)
+        auto *d = button(dictFrom.isEmpty() ? tr("Simulated, from a file…") : tr("Simulated, from %1").arg(dictFrom), "pick", "hw");
+        d->setCheckable(true);
+        d->setChecked(!dictFrom.isEmpty());
+        d->setAccessibleName(tr("%1: simulated with the dictionary of a firmware file").arg(c.name));
+        d->setToolTip(tr("Simulated, speaking by the Klipper dictionary of a firmware file you choose (.bin, .hex, .uf2: a program for the same chip), "
+                         "in place of its own program's. The file is checked now and a copy kept in the printer's folder; the printer's disk and the chip's flash stay as they are."));
+        d->setEnabled(t.isEmpty() || t["can_choose_dictionary"].toBool());
+        connect(d, &QPushButton::clicked, this, [this, name, d, dictFrom] {
+            d->setChecked(!dictFrom.isEmpty());
+            const QString file = QFileDialog::getOpenFileName(this, tr("A firmware file whose dictionary chip %1 speaks by").arg(name), QString(),
+                                                              tr("Chip programs (*.bin *.hex *.uf2);;All files (*)"));
+            if (!file.isEmpty())
+                setRunDict(name, file);
+        });
         h->addWidget(s);
+        h->addWidget(d);
         h->addWidget(e);
         return h;
+    }
+
+    void setRunDict(const QString &chip, const QString &file)
+    {
+        if (adopted())
+            return run(QJsonObject{{"op", "run"}, {"chip", chip}, {"kind", QStringLiteral("simulated")}, {"dict", file}});
+        // a printer that follows its printer.cfg: a setting of the printer
+        const QByteArray i = id.toUtf8(), v = QJsonDocument(QJsonObject{{"chip." + chip, QJsonObject{{"run", QStringLiteral("simulated")}, {"dict", file}}}}).toJson(QJsonDocument::Compact);
+        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chip, file](const QJsonObject &r) {
+            say(r["ok"].toBool() ? tr("Chip %1: simulated with the dictionary from %2 from the printer's next start.").arg(chip, QFileInfo(file).fileName()) : r["error"].toString(), !r["ok"].toBool());
+            if (r["ok"].toBool() && running())
+                changedWhileRunning = true;
+            fetch(true);
+            if (onChanged)
+                onChanged();
+        });
     }
 
     // "Changes take effect at the next start", amber once something was changed while it runs
@@ -2148,6 +2185,9 @@ private:
             h->addStretch(1);
             how->addLayout(h);
             how->addWidget(words(chip.run == "simulated" ? hwui::simulatedMeans() : hwui::emulatedMeans(), l.soft));
+            if (chip.run == "simulated" && !t["dictionary_from"].toString().isEmpty())
+                how->addWidget(words(tr("Simulated with the dictionary from %1, a copy of which is kept in the printer's folder; the printer's disk and the chip's flash "
+                                        "stay as they are. Simulated or Emulated takes it away.").arg(t["dictionary_from"].toString()), l.text));
             const QString now = runningAs(t);
             if (!now.isEmpty() && t["running_as"].toString() != chip.run)
                 how->addWidget(words(tr("It is %1; %2 from the next start.").arg(now, chip.run), l.waitText));

@@ -536,12 +536,14 @@ private:
                     if (c["late"].toInteger() > 0)
                         st += tr(" · %1 late").arg(c["late"].toInteger());
                 }
+                if (as == "simulated" && !c["dictionary_from"].toString().isEmpty())
+                    st += tr(" · dictionary from %1").arg(c["dictionary_from"].toString().toHtmlEscaped());
                 if (!c["note"].toString().isEmpty())
                     st += " · <b>" + c["note"].toString().toHtmlEscaped() + "</b>";
                 if (!c["error"].toString().isEmpty())
                     st += "<br><b>" + tr("Stopped: %1").arg(c["error"].toString().toHtmlEscaped()) + "</b>";
             } else {
-                st = tr("%1 at the next start").arg(kind);
+                st = tr("%1 at the next start").arg(c["said"].toString(kind).toHtmlEscaped());
             }
             w.state->setText(st);
             const QString why = c["why_not"].toString();
