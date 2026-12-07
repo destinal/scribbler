@@ -74,12 +74,13 @@ pub fn image_kind(model: &Value) -> String {
 
 /// Creality's public firmware list, asked as its download page asks (the same request, with
 /// the same headers, as nocry's catalogue makes; nothing of this computer or its user is in it).
-fn creality_search(series: &str) -> Result<Vec<Value>> {
+pub(crate) fn creality_search(series: &str) -> Result<Vec<Value>> {
     let mut out: Vec<Value> = Vec::new();
     for page in 1..=20 {
         let rid = format!("{:032x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
         let body = serde_json::json!({"type": 2, "seriesId": series, "page": page, "pageSize": 100});
-        let resp = ureq::post("https://admin.crealitycloud.com/api/cxy/search/firmwareSearch")
+        let resp = crate::fetch::agent(std::time::Duration::from_secs(30))
+            .post("https://admin.crealitycloud.com/api/cxy/search/firmwareSearch")
             .timeout(std::time::Duration::from_secs(30))
             .set("Content-Type", "application/json")
             .set("User-Agent", "Mozilla/5.0 nocry")
@@ -131,19 +132,29 @@ pub fn newest_listed(records: &[Value], internal: &str, prefix: &str) -> Option<
 /// The newest firmware of a printer that nocry's catalogue does not list, from Creality:
 /// `fetch` is {"series", "internal", "prefix"} of models.json. The download is checked against
 /// the md5 that is part of its address.
-fn fetch_listed(fetch: &Value) -> Result<PathBuf> {
+fn fetch_listed(fetch: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
     let (series, internal) = (fetch["series"].as_str().unwrap_or(""), fetch["internal"].as_str().unwrap_or(""));
     let records = creality_search(series)?;
     let Some((url, file, size)) = newest_listed(&records, internal, fetch["prefix"].as_str().unwrap_or("")) else {
         bail!("Creality's server lists no firmware for {internal}");
     };
-    if catalog::url_md5(&url).is_none() {
-        bail!("the address of {file} carries no checksum to verify the download with; nothing was downloaded");
-    }
-    catalog::download(&url, &file, size, &catalog::default_data_dir().join("firmware"))
+    cdn(&url, &file, size, say)
 }
 
-fn strings(v: &Value) -> Vec<String> {
+/// A file of Creality's file server (its address carries the file's MD5), fetched where nocry's
+/// catalogue keeps it (`catalog::cached_path`) with this program's resumable download; nocry's own
+/// `download` finds it there afterwards and fetches nothing.
+fn cdn(url: &str, file: &str, size: u64, say: &dyn Fn(&str)) -> Result<PathBuf> {
+    let Some(md5) = catalog::url_md5(url) else {
+        bail!("the address of {file} carries no checksum to verify the download with; nothing was downloaded");
+    };
+    let data = catalog::default_data_dir();
+    let dest = catalog::cached_path(&data.join("firmware"), url, file);
+    let want = crate::fetch::Want { size, md5: Some(md5), sha256: catalog::listed_sha256(Some(&data), url) };
+    crate::fetch::resumable(url, &dest, &want, say)
+}
+
+pub(crate) fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
 }
 
@@ -161,7 +172,11 @@ pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
             let dir = catalog::default_data_dir();
             let c = catalog::load(Some(&dir));
             let (_, f) = catalog::find(&c, key, "latest")?;
-            path = Some(catalog::download(&f.url, &f.file, f.size, &dir.join("firmware"))?);
+            path = Some(if catalog::url_md5(&f.url).is_some() {
+                cdn(&f.url, &f.file, f.size, say)?
+            } else {
+                catalog::download(&f.url, &f.file, f.size, &dir.join("firmware"))?
+            });
         } else if let (Some(url), Some(file), Some(sha256)) =
             (fw["fetch"]["url"].as_str(), fw["fetch"]["file"].as_str(), fw["fetch"]["sha256"].as_str())
         {
@@ -178,18 +193,10 @@ pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
             )?);
         } else if let (Some(url), Some(file)) = (fw["fetch"]["url"].as_str(), fw["fetch"]["file"].as_str()) {
             say(&format!("fetching the {name}'s firmware from Creality"));
-            if catalog::url_md5(url).is_none() {
-                bail!("the address of {file} carries no checksum to verify the download with; nothing was downloaded");
-            }
-            path = Some(catalog::download(
-                url,
-                file,
-                fw["fetch"]["size"].as_u64().unwrap_or(0),
-                &catalog::default_data_dir().join("firmware"),
-            )?);
+            path = Some(cdn(url, file, fw["fetch"]["size"].as_u64().unwrap_or(0), say)?);
         } else if fw["fetch"].is_object() {
             say(&format!("fetching the {name}'s firmware from Creality"));
-            path = Some(fetch_listed(&fw["fetch"])?);
+            path = Some(fetch_listed(&fw["fetch"], say)?);
         }
     }
     let Some(path) = path else {
@@ -218,7 +225,7 @@ pub fn boot_loaders(model: &Value) -> Vec<&'static str> {
 
 /// The family of Ingenic boards a model's board belongs to, as nocry knows them: each has one
 /// printer whose factory package stands for all (the Ender-3 V3 KE; the K1).
-fn family(model: &Value) -> Option<FamilyId> {
+pub(crate) fn family(model: &Value) -> Option<FamilyId> {
     match model["pad"].as_str()? {
         "nebula" => Some(FamilyId::Nebula),
         "k1" => Some(FamilyId::K1),
@@ -257,7 +264,13 @@ pub fn boot_area(model: &Value, loader: &str, os: &Path, say: &dyn Fn(&str)) -> 
         say(&format!("an update file has no partition table or boot loader: taking them from Creality's factory package {}", src.file));
         // (kept apart from the firmware folders: there the exemplar's package would be taken
         // for the firmware of its own printer, an older one than Creality's newest update)
-        catalog::boot_area(&crate::paths::cache().join("factory"), fam)?
+        let data = crate::paths::cache().join("factory");
+        if factory_package_needed(fam) {
+            // fetched with this program's resumable download, where nocry looks for it; nocry checks its boot area
+            let dest = catalog::cached_path(&data.join("firmware"), src.url, src.file);
+            crate::fetch::resumable(src.url, &dest, &crate::fetch::Want { size: src.size, ..Default::default() }, say)?;
+        }
+        catalog::boot_area(&data, fam)?
     };
     if loader == "nocryboot" {
         use nocry_core::loader::{check_layout, SPL_OFFSET, SPL_SIZE};
@@ -273,6 +286,15 @@ pub fn boot_area(model: &Value, loader: &str, os: &Path, say: &dyn Fn(&str)) -> 
         area[at..at + SPL_SIZE].copy_from_slice(&spl);
     }
     Ok(Some(area))
+}
+
+/// Whether making a printer of the family would fetch its factory package: its boot area is not
+/// kept yet (nocry's `catalog::boot_area` keeps it once checked).
+pub fn factory_package_needed(fam: FamilyId) -> bool {
+    use sha2::Digest as _;
+    let src = &nocry_core::boards::family(fam).boot;
+    let kept = crate::paths::cache().join("factory").join("boot").join(src.cache_name);
+    !std::fs::read(kept).is_ok_and(|b| format!("{:x}", sha2::Sha256::digest(&b)) == src.boot_sha256)
 }
 
 /// nocryboot for a family: the newest in the nocry project's newest release, kept in the cache;
@@ -405,7 +427,8 @@ pub fn description_agrees(description: &Value, sha256: &str) -> Result<()> {
 /// Fetches one file by its https address into `dir`, kept only if it has the SHA-256 given
 /// (`sha256`: what this program knows the file by). `description`: the address of the maker's
 /// own description of the file, asked first - it must state the same hash. A copy already in
-/// `dir` with that hash is used as it is. Nothing of this computer or its user is sent.
+/// `dir` with that hash is used as it is. A download that was cut goes on where it stopped
+/// (`fetch::resumable`). Nothing of this computer or its user is sent.
 pub fn fetch_checked(
     url: &str,
     file: &str,
@@ -415,8 +438,6 @@ pub fn fetch_checked(
     dir: &Path,
     say: &dyn Fn(&str),
 ) -> Result<PathBuf> {
-    use sha2::{Digest, Sha256};
-    use std::io::Write;
     if !url.starts_with("https://") || description.is_some_and(|d| !d.starts_with("https://")) {
         bail!("refusing to download from a non-https address");
     }
@@ -428,61 +449,16 @@ pub fn fetch_checked(
         say(&format!("already downloaded: {}", dest.display()));
         return Ok(dest);
     }
-    let agent = "scribbler (printer emulator)";
     if let Some(d) = description {
-        let resp = ureq::get(d)
-            .set("User-Agent", agent)
-            .timeout(std::time::Duration::from_secs(30))
+        let resp = crate::fetch::agent(std::time::Duration::from_secs(30))
+            .get(d)
             .call()
             .with_context(|| format!("could not reach the maker's server for {file} (no internet connection?)"))?;
         let v: Value = serde_json::from_reader(resp.into_reader().take(1 << 20)).context("unexpected answer from the maker's server")?;
         description_agrees(&v, sha256)?;
     }
-    std::fs::create_dir_all(dir)?;
-    let resp = ureq::get(url)
-        .set("User-Agent", agent)
-        .timeout(std::time::Duration::from_secs(3600))
-        .call()
-        .with_context(|| format!("could not download {file} (no internet connection?)"))?;
-    let total = resp.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(size);
-    let part = dest.with_extension("part");
-    let got = (|| -> Result<String> {
-        let mut out = std::fs::File::create(&part)?;
-        let mut rd = resp.into_reader();
-        let mut h = Sha256::new();
-        let mut buf = vec![0u8; 256 * 1024];
-        let (mut done, mut last) = (0u64, std::time::Instant::now());
-        loop {
-            nocry_core::events::check_cancelled()?;
-            let n = rd.read(&mut buf).context("the download was interrupted")?;
-            if n == 0 {
-                break;
-            }
-            out.write_all(&buf[..n])?;
-            h.update(&buf[..n]);
-            done += n as u64;
-            if last.elapsed() >= std::time::Duration::from_secs(5) {
-                last = std::time::Instant::now();
-                say(&format!("downloading {file}: {} of {} MiB", done >> 20, total >> 20));
-            }
-        }
-        out.flush()?;
-        Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
-    })();
-    match got {
-        Ok(sum) if sum.eq_ignore_ascii_case(sha256) => {
-            std::fs::rename(&part, &dest)?;
-            Ok(dest)
-        }
-        Ok(sum) => {
-            let _ = std::fs::remove_file(&part);
-            bail!("the downloaded {file} is not the file this program knows (SHA-256 {sum}, not {sha256}); it was thrown away")
-        }
-        Err(e) => {
-            let _ = std::fs::remove_file(&part);
-            Err(e)
-        }
-    }
+    let want = crate::fetch::Want { size, md5: None, sha256: Some(sha256.to_string()) };
+    crate::fetch::resumable(url, &dest, &want, say)
 }
 
 pub const IMAGE_BYTES: u64 = 7_819_231_232; // the 8 GB eMMC of these boards

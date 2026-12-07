@@ -1,0 +1,222 @@
+use super::*;
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::sync::Mutex;
+
+/// How the test server answers one connection.
+#[derive(Clone, Copy)]
+struct Answer {
+    /// answer a Range request with 206 and the rest (else 200 and the whole)
+    range: bool,
+    /// close the connection after this many bytes of the body (a cut)
+    cut: Option<usize>,
+    /// after this many bytes of the body, wait this long before the rest
+    pause: Option<(usize, u64)>,
+}
+
+const WHOLE: Answer = Answer { range: true, cut: None, pause: None };
+
+/// A server on 127.0.0.1 that answers its connections in turn as told (the last answer for any
+/// more), keeping each request's Range header ("" for none).
+fn serve(body: Vec<u8>, answers: Vec<Answer>) -> (String, Arc<Mutex<Vec<String>>>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://127.0.0.1:{}/file.bin", l.local_addr().unwrap().port());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let seen2 = seen.clone();
+    std::thread::spawn(move || {
+        for (i, conn) in l.incoming().enumerate() {
+            let Ok(mut c) = conn else { return };
+            let a = answers[i.min(answers.len() - 1)];
+            let mut r = BufReader::new(c.try_clone().unwrap());
+            let mut range = String::new();
+            loop {
+                let mut line = String::new();
+                if r.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("range:") {
+                    range = v.trim().to_string();
+                }
+            }
+            seen2.lock().unwrap().push(range.clone());
+            let from: usize = range.strip_prefix("bytes=").and_then(|v| v.trim_end_matches('-').parse().ok()).unwrap_or(0);
+            let (head, part) = if a.range && from > 0 {
+                (
+                    format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {from}-{}/{}\r\nConnection: close\r\n\r\n",
+                        body.len() - from,
+                        body.len() - 1,
+                        body.len()
+                    ),
+                    &body[from..],
+                )
+            } else {
+                (format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()), &body[..])
+            };
+            let _ = c.write_all(head.as_bytes());
+            let mut sent = 0;
+            while sent < part.len() {
+                let mut n = (part.len() - sent).min(4096);
+                if let Some(cut) = a.cut {
+                    if sent >= cut {
+                        break;
+                    }
+                    n = n.min(cut - sent);
+                }
+                if let Some((at, ms)) = a.pause {
+                    if sent < at && sent + n >= at {
+                        n = at - sent;
+                        let _ = c.write_all(&part[sent..sent + n]);
+                        sent += n;
+                        let _ = c.flush();
+                        std::thread::sleep(Duration::from_millis(ms));
+                        continue;
+                    }
+                }
+                if c.write_all(&part[sent..sent + n]).is_err() {
+                    break;
+                }
+                sent += n;
+            }
+            let _ = c.flush();
+            let _ = c.shutdown(std::net::Shutdown::Both);
+        }
+    });
+    (url, seen)
+}
+
+fn temp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("scribbler-fetch-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn body() -> Vec<u8> {
+    (0..300_000u32).map(|i| (i * 7 + i / 251) as u8).collect()
+}
+
+fn want_of(b: &[u8]) -> Want {
+    use sha2::Digest as _;
+    let hex = |x: &[u8]| x.iter().map(|y| format!("{y:02x}")).collect::<String>();
+    Want { size: b.len() as u64, md5: Some(hex(&md5::Md5::digest(b))), sha256: Some(hex(&sha2::Sha256::digest(b))) }
+}
+
+/// All in one test, one after the other: the cancel flag is the whole program's.
+#[test]
+fn downloads_go_on_after_a_cut() {
+    let b = body();
+    let want = want_of(&b);
+    let quiet = |_: &str| {};
+
+    // whole, at once
+    let d = temp("whole");
+    let (url, seen) = serve(b.clone(), vec![WHOLE]);
+    let got = resumable(&url, &d.join("f.bin"), &want, &quiet).unwrap();
+    assert_eq!(std::fs::read(&got).unwrap(), b);
+    assert!(!part_of(&got).exists());
+    assert_eq!(*seen.lock().unwrap(), vec![""]);
+    // there and as wanted: not asked again
+    resumable(&url, &d.join("f.bin"), &want, &quiet).unwrap();
+    assert_eq!(seen.lock().unwrap().len(), 1);
+
+    // a cut at 40 %, then on from there with Range
+    let d = temp("cut");
+    let cut = b.len() * 4 / 10;
+    let (url, seen) = serve(b.clone(), vec![Answer { cut: Some(cut), ..WHOLE }, WHOLE]);
+    let said = Mutex::new(Vec::new());
+    let got = resumable(&url, &d.join("f.bin"), &want, &|l| said.lock().unwrap().push(l.to_string())).unwrap();
+    assert_eq!(std::fs::read(&got).unwrap(), b);
+    assert_eq!(*seen.lock().unwrap(), vec![String::new(), format!("bytes={cut}-")]);
+    assert!(said.lock().unwrap().iter().any(|l| l.contains("going on with f.bin")), "{:?}", said.lock().unwrap());
+
+    // a .part left by an earlier run: gone on with
+    let d = temp("left");
+    std::fs::write(part_of(&d.join("f.bin")), &b[..1000]).unwrap();
+    let (url, seen) = serve(b.clone(), vec![WHOLE]);
+    resumable(&url, &d.join("f.bin"), &want, &quiet).unwrap();
+    assert_eq!(*seen.lock().unwrap(), vec!["bytes=1000-"]);
+
+    // a server that does not go on where it stopped: from the start, and still right
+    let d = temp("norange");
+    let (url, seen) = serve(b.clone(), vec![Answer { cut: Some(cut), range: false, pause: None }, Answer { range: false, ..WHOLE }]);
+    let got = resumable(&url, &d.join("f.bin"), &want, &quiet).unwrap();
+    assert_eq!(std::fs::read(&got).unwrap(), b);
+    assert_eq!(seen.lock().unwrap()[1], format!("bytes={cut}-"));
+
+    // cut every time: given up after the tries, the .part kept for the next time
+    let d = temp("gone");
+    let (url, seen) = serve(b.clone(), vec![Answer { cut: Some(1000), range: false, pause: None }]);
+    assert!(resumable(&url, &d.join("f.bin"), &want, &quiet).is_err());
+    assert_eq!(seen.lock().unwrap().len(), TRIES as usize);
+    assert!(part_of(&d.join("f.bin")).exists() && !d.join("f.bin").exists());
+
+    // the wrong file (another hash, or another size): refused, nothing kept
+    let d = temp("wrong");
+    let (url, _) = serve(b.clone(), vec![WHOLE]);
+    let other = Want { sha256: Some("0".repeat(64)), ..want.clone() };
+    let e = resumable(&url, &d.join("f.bin"), &other, &quiet).unwrap_err();
+    assert!(format!("{e:#}").contains("SHA-256"), "{e:#}");
+    assert!(!d.join("f.bin").exists() && !part_of(&d.join("f.bin")).exists());
+    let (url, _) = serve(b.clone(), vec![WHOLE]);
+    let bigger = Want { size: b.len() as u64 + 5, md5: None, sha256: None };
+    assert!(resumable(&url, &d.join("g.bin"), &bigger, &quiet).is_err());
+
+    // progress as JSON to the sink, about four times a second, and once at the end
+    let d = temp("progress");
+    let (url, _) = serve(b.clone(), vec![Answer { pause: Some((100_000, 600)), ..WHOLE }]);
+    let lines = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let l2 = lines.clone();
+    set_sink(Some(Arc::new(move |v: &Value| l2.lock().unwrap().push(v.clone()))));
+    resumable(&url, &d.join("f.bin"), &want, &quiet).unwrap();
+    set_sink(None);
+    let got = lines.lock().unwrap().clone();
+    let last = got.last().unwrap();
+    assert!(last["end"] == true && last["done"] == b.len() as u64 && last["total"] == b.len() as u64, "{got:?}");
+    assert!(got.iter().any(|v| v["end"] == false && v["done"].as_u64().unwrap() >= 100_000), "{got:?}");
+
+    // cancelled mid-way: stopped, the .part kept; the next run goes on from there
+    let d = temp("cancel");
+    let (url, seen) = serve(b.clone(), vec![Answer { pause: Some((50_000, 1500)), ..WHOLE }, WHOLE]);
+    let t = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(500));
+        nocry_core::events::cancel();
+    });
+    let e = resumable(&url, &d.join("f.bin"), &want, &quiet).unwrap_err();
+    t.join().unwrap();
+    nocry_core::events::reset_cancel();
+    assert_eq!(e.to_string(), "cancelled");
+    let kept = std::fs::metadata(part_of(&d.join("f.bin"))).unwrap().len();
+    assert!(kept >= 50_000 && kept < b.len() as u64, "{kept}");
+    resumable(&url, &d.join("f.bin"), &want, &quiet).unwrap();
+    assert_eq!(seen.lock().unwrap()[1], format!("bytes={kept}-"));
+    assert_eq!(std::fs::read(d.join("f.bin")).unwrap(), b);
+
+    for n in ["whole", "cut", "left", "norange", "gone", "wrong", "progress", "cancel"] {
+        let _ = std::fs::remove_dir_all(std::env::temp_dir().join(format!("scribbler-fetch-{n}-{}", std::process::id())));
+    }
+}
+
+#[test]
+fn the_proxy_is_shown_without_its_password() {
+    assert_eq!(without_password("http://user:secret@proxy.example:3128"), "http://proxy.example:3128");
+    assert_eq!(without_password("proxy.example:3128"), "proxy.example:3128");
+}
+
+#[test]
+fn a_want_in_words() {
+    assert_eq!(Want::default().words(), "nothing known of it");
+    assert_eq!(Want { size: 3, md5: Some("x".into()), sha256: None }.words(), "size, MD5");
+}
+
+#[test]
+fn the_systems_proxy_is_read() {
+    let reg = "\nHKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings\n    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    proxy.example:3128\n";
+    assert_eq!(windows_proxy(reg).as_deref(), Some("http://proxy.example:3128"));
+    assert_eq!(windows_proxy(&reg.replace("0x1", "0x0")), None);
+    let both = reg.replace("proxy.example:3128", "http=a.example:80;https=b.example:443");
+    assert_eq!(windows_proxy(&both).as_deref(), Some("http://b.example:443"));
+    let mac = "<dictionary> {\n  HTTPEnable : 0\n  HTTPSEnable : 1\n  HTTPSPort : 8080\n  HTTPSProxy : proxy.example\n}\n";
+    assert_eq!(macos_proxy(mac).as_deref(), Some("http://proxy.example:8080"));
+    assert_eq!(macos_proxy(&mac.replace("HTTPSEnable : 1", "HTTPSEnable : 0")), None);
+}

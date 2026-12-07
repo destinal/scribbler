@@ -346,6 +346,10 @@ pub fn gather(m: &Machine, groups: &Value, client: &Value) -> (bool, Vec<Source>
         data: versions(client, &answers).into_bytes(),
         kind: Kind::Text,
     });
+    // this computer's last check (`scribbler doctor`, the wizard's step 1), where there is one
+    if let Some(v) = crate::doctor::kept() {
+        s.push(json_source("host-check.json", "always", "this computer's last check (scribbler doctor)", &v));
+    }
     if on("hardware") {
         read_source(
             "printer/machine.json",
