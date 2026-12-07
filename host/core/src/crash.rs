@@ -1480,6 +1480,11 @@ pub struct Watch {
     pub written: usize,
 }
 
+/// An emulator's version and package ("qemu 10.1.0 (scribbler ...)").
+pub(crate) fn emulator_version(e: &Endpoint) -> Result<String> {
+    qom_get(e, "@version")
+}
+
 /// One question to a chip's emulator: a property of its machine, or "@version" (QEMU's version and package).
 fn qom_get(e: &Endpoint, property: &str) -> Result<String> {
     if property == "@version" {

@@ -432,6 +432,14 @@ For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an erro
                                      console, every emulator's errors (*.err), motion.log, the start's log, the settings,
                                      the status and Klipper's messages, the run's chip-crash.json and its crash reports,
                                      into DIR, with manifest.json; running or off
+  report ID [FILE.zip] [--list]      the printer report: one zip to attach to a bug report - versions, the hardware file
+                                     and settings, the logs (each capped), the chips' states and crash reports, Klipper's
+                                     messages - with private details taken out (user name and home folder, this
+                                     computer's name, tokens and keys, Wi-Fi names and passwords, serial numbers, MAC and
+                                     IP addresses, e-mail addresses: only what is listed is looked for). Never the
+                                     programs, the disk image, screenshots or G-code files. Without FILE: into Documents,
+                                     scribbler-report-ID-DATE.zip. --list: what would go in and what was taken out, nothing
+                                     written. Running or off (then from what the last run left)
 Snapshots, \"golden printers\" (kept in the work directory's snapshots; copy-on-write where the file system can):
   snapshot ID NAME [--note TEXT] [--took DURATION] [--speedups TEXT]
                                      keep the switched-off printer as it is: storage, chips' and units' flash and state,
@@ -820,6 +828,7 @@ fn go(args: &[String]) -> Result<()> {
             show(&id()?.gcode(&args[2..].join(" "))?);
         }
         "messages" => jobs::messages(&id()?.id, args.iter().any(|a| a == "--follow"))?,
+        "report" => jobs::report(&id()?, &args[2.min(args.len())..])?,
         "lan" => {
             // --via creality|moonraker: that service, whatever else the printer has (as $SCRIBBLER_LAN_VIA)
             let mut rest: Vec<String> = args[2.min(args.len())..].to_vec();

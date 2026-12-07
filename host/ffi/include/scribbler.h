@@ -146,6 +146,14 @@ char *nvm_chips_json(const char *id, const char *op_json);
  * "again", "report"}]}: the words under each of Klipper's lines that a current crash explains (Klipper's files are not
  * changed). */
 char *nvm_crash_json(const char *id, const char *op_json);
+/* The printer report (Export printer report; nothing is written until "write"):
+ * {"op": "preview", "groups": {"logs","hardware","chips","messages": bool, left out = true}, "refresh": bool,
+ *  "client": {"gui": "...", "qt": "..."} (put into versions.txt)} -> {"printer", "running", "default_name", "files": [{"name",
+ * "bytes", "what", "group", "taken_out", "kinds", "cut"}], "bytes", "packed_estimate", "taken_out", "kinds", "notes", "missing"};
+ * {"op": "file", "name"} -> {"name", "bytes", "segments": [{"t"} | {"t", "kind"}], "truncated"?};
+ * {"op": "write", "to"} (no "to": the Documents folder, default_name) -> {"file", "bytes", "files"}. The bundle is made once
+ * per preview and kept for the printer: what was previewed is what is written. */
+char *nvm_report_json(const char *id, const char *op_json);
 
 /* {"ok":true,"mods":[{"id","name","group","summary","simulated","available":bool,"why_not",
  * "params":[{"key","label","kind":"pin|int|choice",...}],"installed":bool,"values":{}}],

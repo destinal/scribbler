@@ -809,7 +809,7 @@ fn moonraker_file(m: &Machine, path: &str) -> Result<Vec<u8>> {
 }
 
 /// A log of the printer's: through Moonraker, else adb, else (klippy.log) out of its image.
-fn printer_log(m: &Machine, name: &str, running: bool) -> Result<(Vec<u8>, &'static str)> {
+pub(crate) fn printer_log(m: &Machine, name: &str, running: bool) -> Result<(Vec<u8>, &'static str)> {
     if running {
         for p in [format!("logs/{name}"), name.to_string()] {
             if let Ok(d) = moonraker_file(m, &p) {

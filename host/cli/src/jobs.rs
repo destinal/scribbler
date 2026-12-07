@@ -182,6 +182,38 @@ pub fn messages(id: &str, follow: bool) -> Result<()> {
     Ok(())
 }
 
+/// `report ID [FILE.zip] [--list]`: the printer report (scribbler_core::report); --list: what would go in and what was
+/// taken out, nothing written.
+pub fn report(m: &Machine, args: &[String]) -> Result<()> {
+    let list = args.iter().any(|a| a == "--list");
+    let file = args.iter().find(|a| !a.starts_with("--"));
+    if let Some(a) = args.iter().find(|a| a.starts_with("--") && *a != "--list") {
+        bail!("report ID [FILE.zip] [--list]: not \"{a}\"");
+    }
+    let p = scribbler_core::report::preview(m, &serde_json::json!({"refresh": true}))?;
+    let size = |n: &serde_json::Value| scribbler_core::report::size_words(n.as_u64().unwrap_or(0) as usize);
+    for f in p["files"].as_array().into_iter().flatten() {
+        let kinds: Vec<String> = f["kinds"].as_object().into_iter().flatten().map(|(k, n)| format!("{k} {n}")).collect();
+        let taken = if kinds.is_empty() { String::new() } else { format!("  taken out: {}", kinds.join(", ")) };
+        let cut = f["cut"].as_str().map(|c| format!("  ({c})")).unwrap_or_default();
+        eprintln!("{:<44} {:>10}{cut}{taken}", f["name"].as_str().unwrap_or(""), size(&f["bytes"]));
+    }
+    for x in p["missing"].as_array().into_iter().flatten() {
+        eprintln!("{:<44} not in it: {}", x["name"].as_str().unwrap_or(""), x["why"].as_str().unwrap_or(""));
+    }
+    let kinds = &p["kinds"];
+    let taken: Vec<String> = p["taken_out"].as_object().into_iter().flatten()
+        .map(|(k, n)| format!("{} {n}", kinds[k].as_str().unwrap_or(k))).collect();
+    eprintln!("taken out: {}", if taken.is_empty() { "nothing found".to_string() } else { taken.join(", ") });
+    eprintln!("about {} packed; only the kinds listed in README.txt are looked for - read the files before you share them", size(&p["packed_estimate"]));
+    if list {
+        return Ok(());
+    }
+    let w = scribbler_core::report::write(m, &serde_json::json!({"to": file}))?;
+    println!("{}", w["file"].as_str().unwrap_or(""));
+    Ok(())
+}
+
 // ---- freeze and thaw
 
 /// The default safety timeout: a frozen printer resumes by itself this long after `freeze`, so it

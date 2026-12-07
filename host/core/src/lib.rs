@@ -13,6 +13,8 @@ pub mod cfg;
 pub mod cfs;
 pub mod chipsview;
 pub mod crash;
+pub mod redact;
+pub mod report;
 pub mod composite;
 pub mod detach;
 pub mod developer;
