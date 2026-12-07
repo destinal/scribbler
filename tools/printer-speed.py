@@ -15,7 +15,10 @@ What it reports (a table on standard output, the same in --out):
   most it is slowed), read 20 times a second from the printer's shared clock file, over time
   (each 10 s: least, median, most) and in all; and the same, the reasons and each chip's lag
   apart for the time before and after OCFS said all chips were flashed (a chip erased, locked up
-  or in its ROM loader is one case, a chip running Kalico another);
+  or in its ROM loader is one case, a chip running Kalico another), with each emulator's CPU use
+  in each (read every 10 s: Linux /proc; macOS ps; Windows GetProcessTimes on the processes one
+  PowerShell call found; on macOS and Windows every qemu-system process on the computer is counted,
+  and the report says so - a CI runner has only this printer's);
 - who asks for it: the board's watch (its processors busy, or short of this computer's CPU:
   board_pct, with its busy and share figures), the chips' lag control ("slowed"), the chips'
   deadline and stall watch (deadlines), the SoC's co-processor;
@@ -58,6 +61,7 @@ from pathlib import Path
 PREFIX = "test-ciprinter-"
 # OCFS's line on the board's console when its first start has flashed all chips ("ocfs chips: all chips are on ...")
 FLASHED = "all chips are on"
+CPU_EVERY = 10      # seconds between the readings of each emulator's CPU time
 MODEL = "flashforge-creator5-ocfs"
 
 # The printer's shared clock file (run/clock), as the emulators lay it out (patches/qemu-*.patch,
@@ -163,6 +167,134 @@ def read_clock(path):
     if len(b) < CLOCK.size:
         return None
     return dict(zip(CLOCK_FIELDS, CLOCK.unpack(b)))
+
+
+class EmulatorCpu:
+    """The CPU time (s) each of the printer's emulators has used so far, by its name: "board", or a chip's
+    number ("chip=N" in its command line). Linux: /proc, only processes whose folder is the printer's run
+    folder. macOS: ps. Windows: the processes found once by one PowerShell call (again when one has ended,
+    or at most once a minute while fewer than one per chip and board are known - a simulated chip or a
+    printer not yet started has none), their times then read in this process (GetProcessTimes) - a PowerShell
+    every 10 s would itself take a good share of a 4-CPU runner. On macOS and Windows every qemu-system
+    process on the computer is counted (machine_wide): on a CI runner only the printer's run."""
+
+    def __init__(self, run, expected):
+        self.run, self.expected = run, expected
+        self.machine_wide = not sys.platform.startswith("linux")
+        self.win = {}           # pid -> (name, start time) (Windows)
+        self.win_found = None   # when the processes were last looked for (Windows)
+        self.k32 = None
+
+    @staticmethod
+    def name_of(cmd):
+        m = re.search(r"chip=(\d+)", cmd)
+        return f"chip{m.group(1)}" if m else "board"
+
+    def read(self):
+        """{name: CPU seconds}; {} where it cannot be read."""
+        found = {}
+        try:
+            if sys.platform.startswith("linux"):
+                tick = os.sysconf("SC_CLK_TCK")
+                here = os.path.realpath(self.run)
+                for d in Path("/proc").iterdir():
+                    if not d.name.isdigit():
+                        continue
+                    try:
+                        if not (d / "comm").read_text().startswith("qemu-system") or os.path.realpath(d / "cwd") != here:
+                            continue
+                        stat = (d / "stat").read_text()
+                        f = stat[stat.rfind(")") + 2:].split()
+                        n = self.name_of((d / "cmdline").read_bytes().replace(b"\0", b" ").decode(errors="replace"))
+                        found[n] = found.get(n, 0.0) + (int(f[11]) + int(f[12])) / tick
+                    except OSError:
+                        continue
+            elif sys.platform == "darwin":
+                ps = subprocess.run(["ps", "-axww", "-o", "time=,command="], capture_output=True, text=True, timeout=10).stdout
+                for l in ps.splitlines():
+                    parts = l.strip().split(None, 1)
+                    if len(parts) == 2 and "qemu-system" in parts[1].split(" ", 1)[0]:
+                        tm = parts[0].replace("-", ":").split(":")         # [[dd-]hh:]mm:ss.ss
+                        secs = 0.0
+                        for x, mul in zip(reversed(tm), (1, 60, 3600, 86400)):
+                            secs += float(x) * mul
+                        n = self.name_of(parts[1])
+                        found[n] = found.get(n, 0.0) + secs
+            elif sys.platform == "win32":
+                found = self._read_windows()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {}
+        return found
+
+    def _find_windows(self):
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name like 'qemu-system%'\" | "
+              "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                             capture_output=True, text=True, timeout=30).stdout
+        self.win, self.win_found = {}, time.monotonic()
+        for l in out.splitlines():
+            if "\t" in l:
+                pid, cmd = l.split("\t", 1)
+                self.win[int(pid)] = (self.name_of(cmd), None)
+
+    def _times(self, pid):
+        """(created, CPU seconds) of a running process, or None (ended, or not to be opened)."""
+        if self.k32 is None:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.OpenProcess.restype = wintypes.HANDLE
+            k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            k32.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+            k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+            k32.CloseHandle.argtypes = [wintypes.HANDLE]
+            self.k32, self.ct = k32, (ctypes, wintypes)
+        k32, (ctypes, wintypes) = self.k32, self.ct
+        h = k32.OpenProcess(0x1000, False, pid)             # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        try:
+            code = wintypes.DWORD()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(code)) or code.value != 259:    # STILL_ACTIVE
+                return None
+            ft = [wintypes.FILETIME() for _ in range(4)]    # created, exited, kernel, user; 100 ns
+            if not k32.GetProcessTimes(h, *[ctypes.byref(x) for x in ft]):
+                return None
+            v = [x.dwHighDateTime << 32 | x.dwLowDateTime for x in ft]
+            return v[0], (v[2] + v[3]) / 1e7
+        finally:
+            k32.CloseHandle(h)
+
+    def _read_windows(self):
+        if self.win_found is None or (len(self.win) < self.expected and time.monotonic() - self.win_found >= 60):
+            self._find_windows()
+        for attempt in range(2):
+            found, gone = {}, False
+            for pid, (n, created) in list(self.win.items()):
+                r = self._times(pid)
+                if r is None or (created is not None and r[0] != created):
+                    gone = True                 # ended (an emulator started again, or the printer stopped)
+                    continue
+                self.win[pid] = (n, r[0])       # its start time: a number used again is another process
+                found[n] = found.get(n, 0.0) + r[1]
+            if not gone or attempt:
+                break
+            self._find_windows()
+        return found
+
+
+def cpu_between(samples, lo, hi):
+    """Each emulator's CPU use between the samples nearest lo and hi (per cent of one CPU); an emulator
+    whose count went down (it was started again) is counted from its new start."""
+    inside = [s for s in samples if lo <= s[0] <= hi]
+    if len(inside) < 2 or inside[-1][0] - inside[0][0] < 5:
+        return None, 0.0
+    use = {}
+    for (t0, c0), (t1, c1) in zip(inside, inside[1:]):
+        for name, v in c1.items():
+            use[name] = use.get(name, 0.0) + (v - c0[name] if c0.get(name, v + 1) <= v else v)
+    span = inside[-1][0] - inside[0][0]
+    return {n: 100.0 * v / span for n, v in use.items()}, span
 
 
 def field(line, key):
@@ -272,6 +404,8 @@ def main():
     progress = []               # (t, line): OCFS's own lines on the board's console
     console_at = 0
     state_samples = []          # (t, chip, state line)
+    cpu_samples = []            # (t, {emulator: CPU seconds so far}), every CPU_EVERY s
+    emu_cpu = EmulatorCpu(run, len(chips) + 1) if run else None
     errors = {}
     t_start = time.monotonic()
     next_t = 0.0
@@ -303,6 +437,10 @@ def main():
                 state_samples.append((t, c, line))
             except (OSError, ValueError):
                 errors[f"state {c}"] = errors.get(f"state {c}", 0) + 1
+        if emu_cpu and next_t % CPU_EVERY == 0:
+            c = emu_cpu.read()
+            if c:
+                cpu_samples.append((time.monotonic() - t_start, c))
         next_t += 1.0
         time.sleep(max(0.0, next_t - (time.monotonic() - t_start)))
     stop.set()
@@ -497,6 +635,15 @@ def main():
             b = [x[i] for x in behind if len(x) > i]
             name = chips[i] if i < len(chips) else f"chip {i}"
             out(f"    {name:<14} behind median {statistics.median(b):7.1f} ms, most {max(b):7.1f}")
+        use, span = cpu_between(cpu_samples, lo, hi)
+        if use:
+            def label_of(n):
+                return chips[int(n[4:])] if n.startswith("chip") and int(n[4:]) < len(chips) else n
+            out(f"    CPU (per cent of one of this computer's {os.cpu_count()}, over {span:.0f} s"
+                + ("; every qemu-system process on this computer, not only this printer's" if emu_cpu.machine_wide else "") + "): "
+                + ", ".join(f"{label_of(n)} {v:.0f}" for n, v in sorted(use.items())) + f"; in all {sum(use.values()):.0f}")
+        else:
+            out("    CPU: not read")
     out()
     fs = [max(c["map_pct"], 100) / 100.0 for _, c in clock_samples]
     if fs:
