@@ -49,6 +49,9 @@ unsafe fn text(p: *const c_char) -> String {
     }
 }
 
+/// # Safety
+///
+/// `s` is NULL or a string returned by this library that has not been freed before.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_string_free(s: *mut c_char) {
     if !s.is_null() {
@@ -61,6 +64,9 @@ pub extern "C" fn nvm_about_json() -> *mut c_char {
     guarded(|| Ok(json!({"work": paths::work().display().to_string(), "version": env!("CARGO_PKG_VERSION")})))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_set_web_ui_json(first: *const c_char) -> *mut c_char {
     let first = text(first);
@@ -83,6 +89,9 @@ pub extern "C" fn nvm_machines_json() -> *mut c_char {
     guarded(|| Ok(json!({"machines": machine::list().iter().map(Machine::summary).collect::<Vec<_>>()})))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_status_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
@@ -91,6 +100,12 @@ pub unsafe extern "C" fn nvm_status_json(id: *const c_char) -> *mut c_char {
 
 pub type LineCb = Option<unsafe extern "C" fn(*const c_char, *mut c_void)>;
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
+/// `cb`, if not NULL, must be safe to call from any thread with `user` and a line (valid only during
+/// that call) while this call runs, and after it: it stays the receiver of the firmware's progress
+/// lines until another `nvm_create_json` or `nvm_create_with_json` replaces it.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_create_json(
     name: *const c_char,
@@ -119,6 +134,13 @@ pub unsafe extern "C" fn nvm_create_json(
 
 /// The same with what is chosen when a printer is made (`machine::create_with`): a JSON object,
 /// {"boot": "nocryboot"}; empty or "{}" for none.
+///
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
+/// `cb`, if not NULL, must be safe to call from any thread with `user` and a line (valid only during
+/// that call) while this call runs, and after it: it stays the receiver of the firmware's progress
+/// lines until another `nvm_create_json` or `nvm_create_with_json` replaces it.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_create_with_json(
     name: *const c_char,
@@ -159,6 +181,12 @@ pub extern "C" fn nvm_snapshots_json() -> *mut c_char {
 /// a copy of a printer that is off (`snapshot::duplicate`), a snapshot taken of a printer that is
 /// off (`snapshot::take`). what: "from" (of: the snapshot), "copy" (of: the printer's id),
 /// "take" (of: the printer's id; name: the snapshot's; note: what it is). Lines go to cb.
+///
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
+/// `cb`, if not NULL, must be safe to call from any thread with `user` and a line (valid only during
+/// that call) while this call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_snapshot_do_json(
     what: *const c_char,
@@ -193,6 +221,10 @@ pub unsafe extern "C" fn nvm_snapshot_do_json(
 /// before it makes a printer from the file or installs it: "warning" is the line to show when
 /// the file is not the maker's own build (absent for the maker's) - the same line
 /// `nvm_create_with_json` and `nvm_install_update_json` pass to their callback.
+///
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_update_file_json(model: *const c_char, file: *const c_char) -> *mut c_char {
     let (model, file) = (text(model), text(file));
@@ -201,6 +233,12 @@ pub unsafe extern "C" fn nvm_update_file_json(model: *const c_char, file: *const
 
 /// Installs a firmware update file on a switched-off printer, keeping the printer's own data
 /// (`machine::install_update`; the command line's install-update). Lines go to cb.
+///
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
+/// `cb`, if not NULL, must be safe to call from any thread with `user` and a line (valid only during
+/// that call) while this call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_install_update_json(id: *const c_char, file: *const c_char, cb: LineCb, user: *mut c_void) -> *mut c_char {
     let (id, file) = (text(id), text(file));
@@ -223,6 +261,9 @@ fn nocry_core_events(say: impl Fn(&str) + Send + Sync + 'static) {
     scribbler_core::firmware::on_progress(say);
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_start_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
@@ -269,42 +310,63 @@ pub extern "C" fn nvm_tie_starts(on: c_int) {
     }
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_stop_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || Machine::open(&id)?.stop().map(|_| json!({})))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_pause_json(id: *const c_char, on: c_int) -> *mut c_char {
     let id = text(id);
     guarded(move || Machine::open(&id)?.pause(on != 0).map(|_| json!({})))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_delete_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || Machine::open(&id)?.delete().map(|_| json!({})))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_control_json(id: *const c_char, words: *const c_char) -> *mut c_char {
     let (id, words) = (text(id), text(words));
     guarded(move || Machine::open(&id)?.control(&words).map(|_| json!({})))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_hardware_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || Ok(Machine::open(&id)?.hardware()))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_mods_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || Ok(Machine::open(&id)?.mods()))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_set_mod_json(id: *const c_char, m: *const c_char, install: c_int, values: *const c_char) -> *mut c_char {
     let (id, m, values) = (text(id), text(m), text(values));
@@ -316,6 +378,9 @@ pub unsafe extern "C" fn nvm_set_mod_json(id: *const c_char, m: *const c_char, i
     })
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_set_settings_json(id: *const c_char, settings: *const c_char) -> *mut c_char {
     let (id, settings) = (text(id), text(settings));
@@ -325,48 +390,72 @@ pub unsafe extern "C" fn nvm_set_settings_json(id: *const c_char, settings: *con
     })
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_logs_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || Ok(json!({ "logs": Machine::open(&id)?.logs() })))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_log_json(id: *const c_char, which: *const c_char, lines: c_int) -> *mut c_char {
     let (id, which) = (text(id), text(which));
     guarded(move || Ok(json!({ "text": Machine::open(&id)?.log(&which, lines.max(1) as usize) })))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_files_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || Ok(json!({ "files": Machine::open(&id)?.files() })))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_upload_json(id: *const c_char, path: *const c_char) -> *mut c_char {
     let (id, path) = (text(id), text(path));
     guarded(move || Ok(json!({ "name": Machine::open(&id)?.upload(Path::new(&path))? })))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_lan_json(id: *const c_char, action: *const c_char, arg: *const c_char) -> *mut c_char {
     let (id, action, arg) = (text(id), text(action), text(arg));
     guarded(move || Machine::open(&id)?.lan(&action, &arg))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_gcode_json(id: *const c_char, script: *const c_char) -> *mut c_char {
     let (id, script) = (text(id), text(script));
     guarded(move || Machine::open(&id)?.gcode(&script))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_gcode_messages_json(id: *const c_char, since: f64) -> *mut c_char {
     let id = text(id);
     guarded(move || Machine::open(&id)?.gcode_messages(since))
 }
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_klipper_messages_json(id: *const c_char, since: f64) -> *mut c_char {
     let id = text(id);
@@ -378,6 +467,9 @@ pub unsafe extern "C" fn nvm_klipper_messages_json(id: *const c_char, since: f64
 #[allow(non_camel_case_types)]
 pub struct nvm_screen(rfb::Screen);
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_open(id: *const c_char) -> *mut nvm_screen {
     let id = text(id);
@@ -386,12 +478,20 @@ pub unsafe extern "C" fn nvm_screen_open(id: *const c_char) -> *mut nvm_screen {
 
 /// Another of the printer's screens than its own ("vnc"): the endpoint of that name (status
 /// "touch_screen" names the SV08's HDMI touch screen beside its knob LCD).
+///
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_open_at(id: *const c_char, endpoint: *const c_char) -> *mut nvm_screen {
     let (id, endpoint) = (text(id), text(endpoint));
     Box::into_raw(Box::new(nvm_screen(rfb::Screen::open(move || Machine::open(&id).ok()?.endpoints().find(&endpoint)))))
 }
 
+/// # Safety
+///
+/// `s` is NULL or a handle from `nvm_screen_open` or `nvm_screen_open_at` that has not been
+/// closed before; it must not be used after this call.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_close(s: *mut nvm_screen) {
     if !s.is_null() {
@@ -400,16 +500,26 @@ pub unsafe extern "C" fn nvm_screen_close(s: *mut nvm_screen) {
     }
 }
 
+/// # Safety
+///
+/// `s` is a handle from `nvm_screen_open` or `nvm_screen_open_at` that has not been closed.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_generation(s: *const nvm_screen) -> u64 {
     (*s).0.generation()
 }
 
+/// # Safety
+///
+/// `s` is a handle from `nvm_screen_open` or `nvm_screen_open_at` that has not been closed.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_connected(s: *const nvm_screen) -> c_int {
     (*s).0.connected() as c_int
 }
 
+/// # Safety
+///
+/// `s` is a handle from `nvm_screen_open` or `nvm_screen_open_at` that has not been closed.
+/// `width` and `height` point to writable ints.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_size(s: *const nvm_screen, width: *mut c_int, height: *mut c_int) {
     let (w, h) = (*s).0.size();
@@ -417,16 +527,26 @@ pub unsafe extern "C" fn nvm_screen_size(s: *const nvm_screen, width: *mut c_int
     *height = h as c_int;
 }
 
+/// # Safety
+///
+/// `s` is a handle from `nvm_screen_open` or `nvm_screen_open_at` that has not been closed.
+/// `to` points to `cap` writable bytes.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_copy(s: *const nvm_screen, to: *mut u8, cap: u64) -> c_int {
     (*s).0.copy(std::slice::from_raw_parts_mut(to, cap as usize)) as c_int
 }
 
+/// # Safety
+///
+/// `s` is a handle from `nvm_screen_open` or `nvm_screen_open_at` that has not been closed.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_pointer(s: *const nvm_screen, x: c_int, y: c_int, down: c_int) {
     (*s).0.pointer(x, y, down != 0);
 }
 
+/// # Safety
+///
+/// `s` is a handle from `nvm_screen_open` or `nvm_screen_open_at` that has not been closed.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_screen_wheel(s: *const nvm_screen, x: c_int, y: c_int, steps: c_int) {
     (*s).0.wheel(x, y, steps);
@@ -437,12 +557,19 @@ pub unsafe extern "C" fn nvm_screen_wheel(s: *const nvm_screen, x: c_int, y: c_i
 #[allow(non_camel_case_types)]
 pub struct nvm_motion(motion::Model);
 
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_open(id: *const c_char) -> *mut nvm_motion {
     let path = Machine::open(&text(id)).map(|m| m.run_dir().join("motion.log")).unwrap_or_default();
     Box::into_raw(Box::new(nvm_motion(motion::Model::new(path))))
 }
 
+/// # Safety
+///
+/// `m` is NULL or a handle from `nvm_motion_open` that has not been closed before; it must
+/// not be used after this call.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_close(m: *mut nvm_motion) {
     if !m.is_null() {
@@ -450,6 +577,12 @@ pub unsafe extern "C" fn nvm_motion_close(m: *mut nvm_motion) {
     }
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
+/// Each other pointer is NULL or points to writable memory: one value for `epoch`,
+/// `strands` and `used`, 7 doubles for `pos`, 7 floats for `tail`.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_poll(
     m: *mut nvm_motion,
@@ -484,6 +617,11 @@ pub unsafe extern "C" fn nvm_motion_poll(
     }
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
+/// `to` has room for `count` * 7 floats.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_strands(m: *const nvm_motion, from: u64, count: u64, to: *mut f32) -> u64 {
     let s = &(*m).0.strands;
@@ -493,11 +631,20 @@ pub unsafe extern "C" fn nvm_motion_strands(m: *const nvm_motion, from: u64, cou
     n as u64
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_clear(m: *mut nvm_motion) {
     (*m).0.clear();
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
+/// `to` has room for `count` words.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_feeds(m: *const nvm_motion, from: u64, count: u64, to: *mut u32) -> u64 {
     let f = &(*m).0.feeds;
@@ -507,11 +654,20 @@ pub unsafe extern "C" fn nvm_motion_feeds(m: *const nvm_motion, from: u64, count
     n as u64
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_feed_now(m: *const nvm_motion) -> u32 {
     (*m).0.feed
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
+/// `carried` and `dock` are each NULL or point to a writable int.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_head(m: *const nvm_motion, carried: *mut c_int, dock: *mut c_int) -> c_int {
     match (*m).0.head {
@@ -528,11 +684,20 @@ pub unsafe extern "C" fn nvm_motion_head(m: *const nvm_motion, carried: *mut c_i
     }
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_purge_count(m: *const nvm_motion) -> u64 {
     (*m).0.purges.len() as u64
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
+/// `to` has room for `count` * 4 floats; `feeds` is NULL or has room for `count` words.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_purges(m: *const nvm_motion, from: u64, count: u64, to: *mut f32, feeds: *mut u32) -> u64 {
     let (p, f) = (&(*m).0.purges, &(*m).0.purge_feeds);
@@ -545,6 +710,11 @@ pub unsafe extern "C" fn nvm_motion_purges(m: *const nvm_motion, from: u64, coun
     n as u64
 }
 
+/// # Safety
+///
+/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
+/// during the call.
+/// `to` is NULL or has room for 4 floats.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_motion_purge_now(m: *const nvm_motion, to: *mut f32) -> c_int {
     match (*m).0.purge_now() {
