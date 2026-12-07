@@ -309,7 +309,8 @@ inline State describe(const QJsonObject &status, const QJsonObject &job, bool st
         return st;
     }
     const QString klippy = svc["klippy"].toString();
-    if (job.isEmpty() && service == "moonraker" && klippy != "ready") {
+    // (Klipper stopped - an error or a shutdown - whatever its last job said: Moonraker keeps that job's state "standby")
+    if (service == "moonraker" && klippy != "ready" && (job.isEmpty() || klippy == "error" || klippy == "shutdown")) {
         st.kind = State::Wait;
         st.waitLog = true;
         if (klippy == "error" || klippy == "shutdown") {

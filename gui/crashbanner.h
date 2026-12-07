@@ -313,6 +313,7 @@ public:
         setStyleSheet(shell::sheet(l));
         auto *v = new QVBoxLayout(this);
         v->setSpacing(10);
+        v->setSizeConstraint(QLayout::SetMinimumSize);      // (never smaller than its choices: they come later, from the core)
         const QString board = rec.value(QLatin1String("board")).toString(), part = rec.value(QLatin1String("part")).toString();
         lead = new QLabel(board.isEmpty() && part.isEmpty() ? tr("Choose the whole program the chip gets:")
                           : tr("The %1's chip%2. Choose the whole program it gets:").arg(board.isEmpty() ? tr("printer") : board, part.isEmpty() ? QString() : QStringLiteral(", ") + part));
@@ -355,6 +356,15 @@ public:
     }
 
     // (the self-test's: the choices as given, without asking the core)
+    // for the self-test: choose the entry with this stamp (empty: the one chosen already) and press Flash
+    void press(const QString &stamp)
+    {
+        for (QAbstractButton *b : group->buttons())
+            if (!stamp.isEmpty() && b->property("stamp").toString() == stamp)
+                b->setChecked(true);
+        flashNow();
+    }
+
     void fake(const QJsonArray &entries, bool bootOk)
     {
         fill(entries, bootOk, QString());
@@ -406,8 +416,13 @@ private:
             QStringList second;
             if (e["size"].isDouble())
                 second << tr("%1 bytes").arg(QLocale().toString(e["size"].toInteger()));
-            if (!e["date"].toString().isEmpty())
+            // when: the entry's Unix time in this computer's local time (else its words as given)
+            if (e["time"].isDouble() && e["time"].toDouble() > 0) {
+                const QDateTime at = QDateTime::fromMSecsSinceEpoch(qint64(e["time"].toDouble() * 1000));
+                second << (factory ? at.toString(QStringLiteral("yyyy-MM-dd")) : tr("flashed %1 at %2").arg(at.toString(QStringLiteral("yyyy-MM-dd")), at.toString(QStringLiteral("HH:mm"))));
+            } else if (!e["date"].toString().isEmpty()) {
                 second << (factory ? e["date"].toString() : tr("flashed %1%2").arg(e["date"].toString(), e["time"].toString().isEmpty() ? QString() : tr(" at %1").arg(e["time"].toString().left(5))));
+            }
             if (!e["how"].toString().isEmpty() && !factory)
                 second << e["how"].toString();
             second << tr("flash history entry %1").arg(n--);
@@ -444,6 +459,7 @@ private:
         boot->setEnabled(bootOk);
         boot->setToolTip(bootWhy);
         hint->setVisible(bootOk);
+        layout()->activate();
         adjustSize();
     }
 
