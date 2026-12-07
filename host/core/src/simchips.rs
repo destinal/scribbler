@@ -98,7 +98,22 @@ pub fn chip_named(desc: &Value, name: &str) -> Option<String> {
 /// The chip families the simulated chip has a model of on a serial port of the board.
 const ON_SERIAL: &[&str] = &["gd32f303", "gd32e230", "at32f403a", "n32g455", "n32g430"];
 /// ... and on USB alone (klipper_sim_usb.c.inc).
-const ON_USB: &[&str] = &["stm32f103", "at32f415", "rp2040"];
+const ON_USB: &[&str] = &["stm32f103", "at32f415", "rp2040", "stm32f446", "stm32g0b1"];
+/// ... and on a CAN bus, by the canbus_uuid printer.cfg names (klipper_sim_can.c.inc; F5's generic boards: the EBB36).
+const ON_CAN: &[&str] = &["stm32g0b1", "stm32f446"];
+/// The families that have a simulated model only, no emulated one yet (F5: qemu/hw/arm/generic_chips.c.inc): a printer
+/// with one of them runs it simulated, and setting it to emulated is refused.
+const SIMULATED_ONLY: &[&str] = &["stm32f446", "stm32g0b1"];
+
+/// Whether a chip family has no emulated model yet (it can only be simulated).
+pub fn simulated_only(family: &str) -> bool {
+    SIMULATED_ONLY.contains(&family)
+}
+
+/// Whether the chip (an entry of the description's "mcus") is on a CAN bus: printer.cfg names it by its canbus_uuid.
+pub fn on_can(chip: &Value) -> bool {
+    chip["canbus_uuid"].as_str().is_some_and(|u| !u.is_empty())
+}
 
 /// Whether a chip family has a simulated model at all - what the parts library's chip files say as
 /// `"simulated"` (`hw::library` sets it from here, so there is one list). Whether a given chip can be
@@ -162,7 +177,11 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
     let on_usb = serial.strip_prefix("/dev/ttyACM").is_some_and(|n| n.parse::<u32>().is_ok())
         || serial.starts_with("/dev/serial/by-id/usb-")
         || (serial.starts_with("/dev/serial/by-path/") && serial.contains("-usb-"));
-    if ON_USB.contains(&family) {
+    if on_can(chip) {
+        if !ON_CAN.contains(&family) {
+            return Err(format!("chip \"{name}\" ({family}) is on CAN: only the STM32G0B1 and STM32F446 can be simulated there yet"));
+        }
+    } else if ON_USB.contains(&family) {
         if !on_usb {
             return Err(format!("chip \"{name}\" ({family}) is not on USB: only on its USB port can it be simulated yet"));
         }
@@ -247,6 +266,12 @@ pub fn check_setting(desc: &Value, settings: &Value, key: &str, value: &Value) -
             for c in &chips {
                 can_simulate(c)?;
             }
+        } else if let Some(c) = chips.iter().find(|c| c["family"].as_str().is_some_and(simulated_only)) {
+            return Err(format!(
+                "chips: chip \"{}\" ({}) has no emulated model yet: it can only be simulated",
+                c["name"].as_str().unwrap_or("?"),
+                c["family"].as_str().unwrap_or("")
+            ));
         }
         out["chips"] = json!(kind);
         for k in settings.as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| k.starts_with("chip.")) {
@@ -258,8 +283,11 @@ pub fn check_setting(desc: &Value, settings: &Value, key: &str, value: &Value) -
     let Some(name) = chip_named(desc, asked) else {
         return Err(format!("{key}: this printer's chips are {}", names(desc).join(", ")));
     };
+    let chip = chips.iter().find(|c| c["name"] == name.as_str()).unwrap_or(&Value::Null);
     if kind == SIMULATED {
-        can_simulate(chips.iter().find(|c| c["name"] == name.as_str()).unwrap_or(&Value::Null))?;
+        can_simulate(chip)?;
+    } else if let Some(family) = chip["family"].as_str().filter(|f| simulated_only(f)) {
+        return Err(format!("{key}: chip \"{name}\" ({family}) has no emulated model yet: it can only be simulated"));
     }
     out[format!("chip.{name}")] = json!(kind);
     out[dict_key(&name)] = dict.map(Value::String).unwrap_or(Value::Null);

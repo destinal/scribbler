@@ -1,0 +1,295 @@
+{
+  "schema": "board",
+  "id": "bigtreetech/octopus-v1.1",
+  "name": "BigTreeTech Octopus v1.1 (STM32F446)",
+  "about": "A Voron's usual mainboard: eight socketed stepper drivers, four hot-end heaters and the bed's, five thermistors, six fans, on USB to the host computer. The F446 version (BTT also made one with an STM32F429: not this file). Its chip is simulated only for now.",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "stm32f446"
+    }
+  ],
+  "fits": [],
+  "connectors": {},
+  "pins": {
+    "PF13": {
+      "uses": ["driver 0 step"]
+    },
+    "PF12": {
+      "uses": ["driver 0 dir"]
+    },
+    "PF14": {
+      "uses": ["driver 0 enable (low: on)"]
+    },
+    "PC4": {
+      "uses": ["driver 0 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG6": {
+      "uses": ["endstop 0 (or driver 0's DIAG with its jumper)"]
+    },
+    "PG0": {
+      "uses": ["driver 1 step"]
+    },
+    "PG1": {
+      "uses": ["driver 1 dir"]
+    },
+    "PF15": {
+      "uses": ["driver 1 enable (low: on)"]
+    },
+    "PD11": {
+      "uses": ["driver 1 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG9": {
+      "uses": ["endstop 1 (or driver 1's DIAG with its jumper)"]
+    },
+    "PF11": {
+      "uses": ["driver 2 step"]
+    },
+    "PG3": {
+      "uses": ["driver 2 dir"]
+    },
+    "PG5": {
+      "uses": ["driver 2 enable (low: on)"]
+    },
+    "PC6": {
+      "uses": ["driver 2 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG10": {
+      "uses": ["endstop 2 (or driver 2's DIAG with its jumper)"]
+    },
+    "PG4": {
+      "uses": ["driver 3 step"]
+    },
+    "PC1": {
+      "uses": ["driver 3 dir"]
+    },
+    "PA0": {
+      "uses": ["driver 3 enable (low: on)"]
+    },
+    "PC7": {
+      "uses": ["driver 3 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG11": {
+      "uses": ["endstop 3 (or driver 3's DIAG with its jumper)"]
+    },
+    "PF9": {
+      "uses": ["driver 4 step"]
+    },
+    "PF10": {
+      "uses": ["driver 4 dir"]
+    },
+    "PG2": {
+      "uses": ["driver 4 enable (low: on)"]
+    },
+    "PF2": {
+      "uses": ["driver 4 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG12": {
+      "uses": ["endstop 4 (or driver 4's DIAG with its jumper)"]
+    },
+    "PC13": {
+      "uses": ["driver 5 step"]
+    },
+    "PF0": {
+      "uses": ["driver 5 dir"]
+    },
+    "PF1": {
+      "uses": ["driver 5 enable (low: on)"]
+    },
+    "PE4": {
+      "uses": ["driver 5 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG13": {
+      "uses": ["endstop 5 (or driver 5's DIAG with its jumper)"]
+    },
+    "PE2": {
+      "uses": ["driver 6 step"]
+    },
+    "PE3": {
+      "uses": ["driver 6 dir"]
+    },
+    "PD4": {
+      "uses": ["driver 6 enable (low: on)"]
+    },
+    "PE1": {
+      "uses": ["driver 6 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG14": {
+      "uses": ["endstop 6 (or driver 6's DIAG with its jumper)"]
+    },
+    "PE6": {
+      "uses": ["driver 7 step"]
+    },
+    "PA14": {
+      "uses": ["driver 7 dir"]
+    },
+    "PE0": {
+      "uses": ["driver 7 enable (low: on)"]
+    },
+    "PD3": {
+      "uses": ["driver 7 UART (TMC2209) or chip select (SPI drivers)"]
+    },
+    "PG15": {
+      "uses": ["endstop 7 (or driver 7's DIAG with its jumper)"]
+    },
+    "PA2": {
+      "uses": ["heater HE0"]
+    },
+    "PA3": {
+      "uses": ["heater HE1"]
+    },
+    "PB10": {
+      "uses": ["heater HE2"]
+    },
+    "PB11": {
+      "uses": ["heater HE3"]
+    },
+    "PA1": {
+      "uses": ["bed heater"]
+    },
+    "PF4": {
+      "uses": ["thermistor T0 (analogue)"]
+    },
+    "PF5": {
+      "uses": ["thermistor T1 (analogue)"]
+    },
+    "PF6": {
+      "uses": ["thermistor T2 (analogue)"]
+    },
+    "PF7": {
+      "uses": ["thermistor T3 (analogue)"]
+    },
+    "PF3": {
+      "uses": ["bed thermistor TB (analogue)"]
+    },
+    "PA8": {
+      "uses": ["fan 0"]
+    },
+    "PE5": {
+      "uses": ["fan 1"]
+    },
+    "PD12": {
+      "uses": ["fan 2"]
+    },
+    "PD13": {
+      "uses": ["fan 3"]
+    },
+    "PD14": {
+      "uses": ["fan 4"]
+    },
+    "PD15": {
+      "uses": ["fan 5"]
+    },
+    "PB6": {
+      "uses": ["probe header: servo / BLTouch control"]
+    },
+    "PB7": {
+      "uses": ["probe header: probe signal"]
+    },
+    "PB0": {
+      "uses": ["RGB (neopixel)"]
+    },
+    "PA5": {
+      "uses": ["SPI drivers' bus: clock"]
+    },
+    "PA6": {
+      "uses": ["SPI drivers' bus: MISO"]
+    },
+    "PA7": {
+      "uses": ["SPI drivers' bus: MOSI"]
+    },
+    "PE8": {
+      "uses": ["EXP1_1 (display header)"]
+    },
+    "PE7": {
+      "uses": ["EXP1_2 (display header)"]
+    },
+    "PE9": {
+      "uses": ["EXP1_3 (display header)"]
+    },
+    "PE10": {
+      "uses": ["EXP1_4 (display header)"]
+    },
+    "PE12": {
+      "uses": ["EXP1_5 (display header)"]
+    },
+    "PE13": {
+      "uses": ["EXP1_6 (display header)"]
+    },
+    "PE14": {
+      "uses": ["EXP1_7 (display header)"]
+    },
+    "PE15": {
+      "uses": ["EXP1_8 (display header)"]
+    },
+    "PB1": {
+      "uses": ["EXP2_3 (display header)"]
+    },
+    "PA4": {
+      "uses": ["EXP2_4 (display header)"]
+    },
+    "PB2": {
+      "uses": ["EXP2_5 (display header)"]
+    },
+    "PC15": {
+      "uses": ["EXP2_7 (display header)"]
+    },
+    "PC5": {
+      "uses": ["EXP2_10 (display header)"]
+    },
+    "PA11": {
+      "uses": ["USB D- (to the host)"]
+    },
+    "PA12": {
+      "uses": ["USB D+ (to the host)"]
+    }
+  },
+  "soldered": [],
+  "slots": [
+    {
+      "for": "driver 0",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    },
+    {
+      "for": "driver 1",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    },
+    {
+      "for": "driver 2",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    },
+    {
+      "for": "driver 3",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    },
+    {
+      "for": "driver 4",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    },
+    {
+      "for": "driver 5",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    },
+    {
+      "for": "driver 6",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    },
+    {
+      "for": "driver 7",
+      "kinds": ["driver/tmc2209", "driver/tmc2208", "driver/a4988", "driver/standalone"]
+    }
+  ],
+  "power": {
+    "in_v": 24
+  },
+  "firmware": {
+    "klipper": "Klipper for an STM32F446, 32 KiB boot loader, 12 MHz crystal, USB on PA11/PA12 (Klipper's config/generic-bigtreetech-octopus-v1.1.cfg)",
+    "file": "the user's klipper.bin"
+  },
+  "labels_known": false,
+  "labels_about": "the board's printed connector labels are not checked yet (BTT's pin diagram is a picture): the pins are named by what Klipper's generic configuration puts on them",
+  "sources": [
+    "Klipper's config/generic-bigtreetech-octopus-v1.1.cfg (v0.12.0-125: every pin above, the driver slots, the display headers)",
+    "BTT's BIGTREETECH-OCTOPUS-V1.0 repository (github.com/bigtreetech/BIGTREETECH-OCTOPUS-V1.0)"
+  ]
+}

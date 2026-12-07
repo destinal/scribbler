@@ -1,0 +1,114 @@
+{
+  "schema": "board",
+  "id": "bigtreetech/ebb36-v1.2",
+  "name": "BigTreeTech EBB36 CAN v1.2 (STM32G0B1)",
+  "about": "A tool head board on CAN (or USB): the extruder's driver (a TMC2209, soldered), the hot end's heater and thermistor, two fans, an ADXL345, probe and endstop inputs. Its chip is simulated only for now.",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "stm32g0b1"
+    }
+  ],
+  "fits": [],
+  "connectors": {},
+  "pins": {
+    "PD0": {
+      "uses": ["extruder driver step"]
+    },
+    "PD1": {
+      "uses": ["extruder driver dir"]
+    },
+    "PD2": {
+      "uses": ["extruder driver enable (low: on)"]
+    },
+    "PA15": {
+      "uses": ["extruder driver's UART (TMC2209, soldered)"]
+    },
+    "PB13": {
+      "uses": ["hot-end heater (v1.2; PA2 on v1.1)"]
+    },
+    "PA3": {
+      "uses": ["thermistor (analogue)"]
+    },
+    "PA4": {
+      "uses": ["PT100/PT1000 converter's chip select (MAX31865, spi1)"]
+    },
+    "PA0": {
+      "uses": ["fan 0"]
+    },
+    "PA1": {
+      "uses": ["fan 1"]
+    },
+    "PD3": {
+      "uses": ["RGB (neopixel)"]
+    },
+    "PB8": {
+      "uses": ["BLTouch signal"]
+    },
+    "PB9": {
+      "uses": ["BLTouch control"]
+    },
+    "PB4": {
+      "uses": ["filament switch"]
+    },
+    "PB3": {
+      "uses": ["filament motion sensor"]
+    },
+    "PB5": {
+      "uses": ["endstop / probe input"]
+    },
+    "PB6": {
+      "uses": ["endstop / probe input"]
+    },
+    "PB7": {
+      "uses": ["endstop / probe input"]
+    },
+    "PB12": {
+      "uses": ["ADXL345 chip select (soldered)"]
+    },
+    "PB10": {
+      "uses": ["ADXL345 clock"]
+    },
+    "PB11": {
+      "uses": ["ADXL345 MOSI"]
+    },
+    "PB2": {
+      "uses": ["ADXL345 MISO"]
+    },
+    "PB0": {
+      "uses": ["CAN rx"]
+    },
+    "PB1": {
+      "uses": ["CAN tx"]
+    },
+    "PA11": {
+      "uses": ["USB D-"]
+    },
+    "PA12": {
+      "uses": ["USB D+"]
+    }
+  },
+  "soldered": [
+    {
+      "part": "driver/tmc2209",
+      "for": "extruder",
+      "pins": {
+        "tx": "PA15",
+        "rx": "PA15"
+      }
+    }
+  ],
+  "power": {
+    "in_v": 24
+  },
+  "firmware": {
+    "klipper": "Klipper for an STM32G0B1, 8 MHz crystal, CAN bus on PB0/PB1 (or USB on PA11/PA12), with or without BTT's boot loader (Klipper's config/sample-bigtreetech-ebb-canbus-v1.2.cfg)",
+    "file": "the user's klipper.bin"
+  },
+  "labels_known": false,
+  "labels_about": "the board's printed connector labels are not checked yet (BTT's pin diagram is a picture): the pins are named by what Klipper's sample configuration puts on them; PB5-PB7 by the board's documented endstop/probe inputs, not checked",
+  "sources": [
+    "Klipper's config/sample-bigtreetech-ebb-canbus-v1.2.cfg (v0.12.0-125)",
+    "BTT's EBB repository README (github.com/bigtreetech/EBB): STM32G0B1CBT6; v1.2's heater on PB13 (PA2 on v1.1); CAN on PB0/PB1, USB on PA11/PA12"
+  ]
+}

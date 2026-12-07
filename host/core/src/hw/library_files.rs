@@ -2,6 +2,8 @@
 // the test `library_files_listed` fails otherwise.
 const FILES: &[(&str, &str)] = &[
     ("boards/bigtreetech/btt-eddy-usb.json", include_str!("../../parts/boards/bigtreetech/btt-eddy-usb.json")),
+    ("boards/bigtreetech/ebb36-v1.2.json", include_str!("../../parts/boards/bigtreetech/ebb36-v1.2.json")),
+    ("boards/bigtreetech/octopus-v1.1.json", include_str!("../../parts/boards/bigtreetech/octopus-v1.1.json")),
     ("boards/creality/cr10se-mainboard.json", include_str!("../../parts/boards/creality/cr10se-mainboard.json")),
     ("boards/creality/cr10se-toolhead.json", include_str!("../../parts/boards/creality/cr10se-toolhead.json")),
     ("boards/creality/e3v3se-mainboard.json", include_str!("../../parts/boards/creality/e3v3se-mainboard.json")),
@@ -53,6 +55,8 @@ const FILES: &[(&str, &str)] = &[
     ("chips/n32g455.json", include_str!("../../parts/chips/n32g455.json")),
     ("chips/rp2040.json", include_str!("../../parts/chips/rp2040.json")),
     ("chips/stm32f103.json", include_str!("../../parts/chips/stm32f103.json")),
+    ("chips/stm32f446.json", include_str!("../../parts/chips/stm32f446.json")),
+    ("chips/stm32g0b1.json", include_str!("../../parts/chips/stm32g0b1.json")),
     ("chips/sun8iw20p1.json", include_str!("../../parts/chips/sun8iw20p1.json")),
     ("devices/accel/adxl345-spi.json", include_str!("../../parts/devices/accel/adxl345-spi.json")),
     ("devices/accel/adxl345.json", include_str!("../../parts/devices/accel/adxl345.json")),

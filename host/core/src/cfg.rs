@@ -232,6 +232,9 @@ struct Printer<'a> {
     n32g455: HashSet<String>,
     /// [board_pins]: (chip, name) -> the pin it stands for
     aliases: HashMap<(String, String), String>,
+    /// chips of generic Klipper boards (F5: the Octopus's STM32F446, the EBB36's STM32G0B1) -> their family,
+    /// whose library chip file numbers their analogue inputs
+    generic: HashMap<String, &'static str>,
 }
 
 /// The analogue inputs of a GD32H737 as Creality's firmware numbers them (its table of pins,
@@ -331,7 +334,7 @@ impl<'a> Printer<'a> {
                 }
             }
         }
-        Printer { cfg, mcus, h737, n32g455, aliases }
+        Printer { cfg, mcus, h737, n32g455, aliases, generic: HashMap::new() }
     }
 
     /// "!nozzle_mcu: PB7" -> "1:PB7"; None for no pin or one that is not a chip's
@@ -363,6 +366,11 @@ impl<'a> Printer<'a> {
         let p = self.pin(text)?;
         let (mcu, name) = p.split_once(':')?;
         let chip = self.mcus.get(mcu.parse::<usize>().ok()?)?;
+        if let Some(family) = self.generic.get(chip) {
+            // (F5's chips: the library's chip file has each input, 32 x converter + input - generic_chips.c.inc likewise)
+            let input = crate::hw::library::chip(family)?["adc"][name].as_i64()?;
+            return Some((mcu.parse().ok()?, input));
+        }
         if self.h737.contains(chip) || self.n32g455.contains(chip) {
             let table: &[(&str, i64, i64)] = if self.h737.contains(chip) { &H737_ADC } else { &N32G455_ADC };
             let (_, unit, input) = table.iter().find(|(pin, _, _)| *pin == name)?;
@@ -567,6 +575,37 @@ pub fn describe(path: &Path, fw: Option<&Path>) -> Result<(Value, Vec<String>)> 
     describe_with(path, fw, &Hints::default())
 }
 
+/// F5's generic boards' chip families (the library's chip files with no emulated model: `simchips::simulated_only`)
+/// by the MCU a firmware's dictionary names ("stm32f446xx").
+fn generic_family(mcu: &str) -> Option<&'static str> {
+    ["stm32f446", "stm32g0b1"].into_iter().find(|f| crate::simchips::simulated_only(f) && mcu.starts_with(f))
+}
+
+/// A generic printer's chip as its printer.cfg knows it (F5): its canbus_uuid on CAN; on USB, the number in its
+/// /dev/serial/by-id name (usb-Klipper_stm32f446xx_<24 hex digits>-if00), the chip's own, which its USB serial number
+/// is made of. The simulated chip then has the number the configuration expects (qemu/hw/arm/generic_chips.c.inc).
+fn generic_identity(m: &mut Map<String, Value>, section: Option<&Section>, dict: &Value) {
+    let get = |k: &str| section.and_then(|s| s.get(k)).map(|v| v.trim().to_string());
+    if let Some(uuid) = get("canbus_uuid").filter(|u| u.len() == 12 && u.chars().all(|c| c.is_ascii_hexdigit())) {
+        m.insert("canbus_uuid".into(), json!(uuid.to_ascii_lowercase()));
+        m.insert("serial".into(), Value::Null);
+        // (the bus runs at the rate the firmware was built for: CANBUS_FREQUENCY of its dictionary)
+        if let Some(rate) =
+            dict["config"]["CANBUS_FREQUENCY"].as_u64().or_else(|| dict["config"]["CANBUS_FREQUENCY"].as_str()?.parse().ok())
+        {
+            m.insert("can_bitrate".into(), json!(rate));
+        }
+        return;
+    }
+    let uid = get("serial")
+        .and_then(|s| s.strip_prefix("/dev/serial/by-id/usb-Klipper_").map(str::to_string))
+        .and_then(|rest| rest.rsplit_once('_').map(|(_, id)| id.split('-').next().unwrap_or("").to_string()))
+        .filter(|id| id.len() == 24 && id.chars().all(|c| c.is_ascii_hexdigit()));
+    if let Some(uid) = uid {
+        m.insert("uid".into(), json!(uid.to_ascii_uppercase()));
+    }
+}
+
 pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(Value, Vec<String>)> {
     let cfg = read(path);
     let mcus: Vec<String> = cfg
@@ -595,6 +634,7 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
     let mut core: Option<Value> = None;
     let mut h737: HashSet<String> = HashSet::new();
     let mut n32g455: HashSet<String> = HashSet::new();
+    let mut generic: HashMap<String, &'static str> = HashMap::new();
     for name in &p.mcus {
         let (short, prefix) = chip_names(name);
         let section = if name == "mcu" { "mcu".to_string() } else { format!("mcu {name}") };
@@ -624,7 +664,9 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 chips.push(Value::Object(m));
                 continue;
             }
-            let mut found = newest_firmware(fw, prefix);
+            // a generic printer's chip (F5): the program given for it at create, under its printer.cfg name
+            let own = fw.join(format!("{name}.bin"));
+            let mut found = if own.is_file() { Some(own) } else { newest_firmware(fw, prefix) };
             if found.is_none() && prefix.ends_with("0_") {
                 // a later board's files count on: the K3's tool head is "noz1_..."
                 found = newest_firmware(fw, &format!("{}?_", &prefix[..prefix.len() - 2]));
@@ -664,13 +706,23 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 continue;
             };
             let file = f.file_name().unwrap().to_string_lossy().to_string();
-            let chip = crate::firmware::dictionary(&f).and_then(|d| d["config"]["MCU"].as_str().map(str::to_string)).unwrap_or_default();
+            let dict = crate::firmware::dictionary(&f).unwrap_or_default();
+            let chip = dict["config"]["MCU"].as_str().map(str::to_string).unwrap_or_default();
+            // F5's generic boards: their families by the library's chip files (`klipper_mcu`)
+            if let Some(family) = generic_family(&chip) {
+                generic.insert(name.clone(), family);
+                m.insert("family".into(), json!(family));
+                m.insert("firmware".into(), json!(file));
+                generic_identity(&mut m, cfg.get(&section), &dict);
+                chips.push(Value::Object(m));
+                continue;
+            }
             if !chip.starts_with("gd32e23")
                 && !chip.starts_with("gd32f30")
                 && !chip.starts_with("gd32h737")
                 && !chip.starts_with("stm32f103")
             {
-                bail!("{file} is for a \"{chip}\": the simulator has GD32F303, GD32E230, GD32H737 and STM32F103 chips only");
+                bail!("{file} is for a \"{chip}\": the simulator has GD32F303, GD32E230, GD32H737, STM32F103, STM32F446 and STM32G0B1 chips only");
             }
             if chip.starts_with("gd32h737") {
                 h737.insert(name.clone());
@@ -707,7 +759,8 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         d.insert("core".into(), core);
     }
     // pins are numbered by the chips that are there
-    let p = Printer::new(&cfg, p.mcus.iter().filter(|m| !absent.contains(m)).cloned().collect(), h737, n32g455);
+    let mut p = Printer::new(&cfg, p.mcus.iter().filter(|m| !absent.contains(m)).cloned().collect(), h737, n32g455);
+    p.generic = generic;
 
     // the axes: X, Y, Z, extruder
     let mut axes = Vec::new();

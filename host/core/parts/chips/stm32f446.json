@@ -1,0 +1,92 @@
+{
+  "schema": "chip",
+  "id": "stm32f446",
+  "name": "ST STM32F446",
+  "core": "cortex-m4",
+  "clock_hz": 180000000,
+  "ports": "A-H",
+  "pins_per_port": 16,
+  "adc": {
+    "PA0": 0,
+    "PA1": 1,
+    "PA2": 2,
+    "PA3": 3,
+    "PA4": 4,
+    "PA5": 5,
+    "PA6": 6,
+    "PA7": 7,
+    "PB0": 8,
+    "PB1": 9,
+    "PC0": 10,
+    "PC1": 11,
+    "PC2": 12,
+    "PC3": 13,
+    "PC4": 14,
+    "PC5": 15,
+    "PF3": 73,
+    "PF4": 78,
+    "PF5": 79,
+    "PF6": 68,
+    "PF7": 69,
+    "PF8": 70,
+    "PF9": 71,
+    "PF10": 72
+  },
+  "peripherals": {
+    "usart0": {
+      "tx": ["PA9", "PB6"],
+      "rx": ["PA10", "PB7"]
+    },
+    "usart1": {
+      "tx": ["PA2", "PD5"],
+      "rx": ["PA3", "PD6"]
+    },
+    "usart2": {
+      "tx": ["PB10", "PD8"],
+      "rx": ["PB11", "PD9"]
+    },
+    "spi0": {
+      "sck": ["PA5", "PB3"],
+      "miso": ["PA6", "PB4"],
+      "mosi": ["PA7", "PB5"]
+    },
+    "spi1": {
+      "sck": ["PB13"],
+      "miso": ["PB14"],
+      "mosi": ["PB15"]
+    },
+    "spi2": {
+      "sck": ["PC10"],
+      "miso": ["PC11"],
+      "mosi": ["PC12"]
+    },
+    "i2c0": {
+      "scl": ["PB6", "PB8"],
+      "sda": ["PB7", "PB9"]
+    },
+    "can0": {
+      "rx": ["PA11", "PB8", "PD0"],
+      "tx": ["PA12", "PB9", "PD1"]
+    },
+    "usbd": {
+      "dm": ["PA11"],
+      "dp": ["PA12"]
+    }
+  },
+  "emulator": {
+    "program": "qemu-system-arm",
+    "machine": "printer-boards",
+    "family": "stm32f446",
+    "model": "none yet: simulated only (qemu/hw/arm/generic_chips.c.inc: its analogue inputs, number, calibration words)"
+  },
+  "simulated": true,
+  "klipper_mcu": ["stm32f446*"],
+  "about": "The BigTreeTech Octopus v1.1's chip (F5: generic Klipper printers). Simulated only: no emulated model yet.",
+  "sources": [
+    "Klipper's src/stm32/adc.c (the analogue pins of an STM32F446: ADC1 inputs 0-15, ADC3 inputs 4-9, 14, 15 on PF6-PF10, PF3, PF4, PF5)",
+    "Klipper's src/stm32/serial.c, spi.c, i2c.c and can.c (the pins its STM32F4 build offers for each bus)",
+    "analogue inputs as the simulator numbers them: 32 x converter + input (cfg.rs; qemu/hw/arm/generic_chips.c.inc): ADC3's are 64 + input",
+    "RM0390 (STM32F446xx reference manual) and DS10693 (datasheet: pin definitions, temperature sensor)",
+    "Klipper's config/generic-bigtreetech-octopus-v1.1.cfg (the pins the Octopus uses)"
+  ]
+}
