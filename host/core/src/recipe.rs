@@ -440,6 +440,10 @@ pub struct Options {
     pub show: bool,
     /// every line of long commands' logs on the terminal too (always in the run's log file)
     pub verbose: bool,
+    /// the steps as JSON events (`golden make --progress json`, `making`)
+    pub progress: Option<crate::making::Progress>,
+    /// the recipe's speed-ups ("speedups": fast heating ...) left off: it runs at the printer's own pace
+    pub no_speedups: bool,
 }
 
 struct Run<'a> {
@@ -453,6 +457,8 @@ struct Run<'a> {
     say: &'a dyn Fn(&str),
     o: Options,
     shot: PathBuf,
+    /// each step's time in the recipe's last good run (`making::expected`)
+    expected: Vec<Option<f64>>,
 }
 
 /// Beside a printer: where its logs ended when a recipe last switched it off.
@@ -476,6 +482,14 @@ impl<'a> Run<'a> {
             let _ = writeln!(f, "{l}");
         }
         (self.say)(&l);
+    }
+
+    /// A step's event, for `--progress json` (`making`).
+    fn event(&self, i: usize, n: usize, kind: &str, label: &str, state: &str, took: Option<f64>) {
+        if let Some(p) = &self.o.progress {
+            p(&json!({"kind": "step", "step": i + 1, "of": n, "type": kind, "label": label, "state": state, "took_s": took,
+                      "expected_s": self.expected.get(i).copied().flatten(), "at_s": self.began.elapsed().as_secs_f64()}));
+        }
     }
 
     /// Only into the log file (and to the terminal with --verbose).
@@ -801,6 +815,7 @@ impl<'a> Run<'a> {
         if let Some(cond) = s.get("if") {
             if !asked(&self.s(cond)?) {
                 self.line(&format!("{}/{n} {label}: skipped (not asked for)", i + 1));
+                self.event(i, n, kind, &label, "skipped", None);
                 return Ok(());
             }
         }
@@ -811,12 +826,20 @@ impl<'a> Run<'a> {
             self.back(log, &w["back"]);
             if self.seek(log, &re, dur(&w["within"], 30.0))?.is_none() {
                 self.line(&format!("{}/{n} {label}: skipped (the {log} log did not say /{}/)", i + 1, re.as_str()));
+                self.event(i, n, kind, &label, "skipped", None);
                 return Ok(());
             }
         }
         self.line(&format!("{}/{n} {label}", i + 1));
+        self.event(i, n, kind, &label, "running", None);
         let t = Instant::now();
         let r = self.do_step(kind, s);
+        let state = match &r {
+            Ok(_) => "ok",
+            Err(_) if s["optional"] == true => "ok",
+            Err(_) => "failed",
+        };
+        self.event(i, n, kind, &label, state, Some(t.elapsed().as_secs_f64()));
         match r {
             Ok(note) => {
                 let took = t.elapsed().as_secs_f64();
@@ -1373,7 +1396,7 @@ pub fn run_on(id: &str, r: &Recipe, o: &Options, say: &dyn Fn(&str)) -> Result<D
     vars.insert("model".into(), model.clone());
     // the settings the recipe needs, from the printer's next start
     let mut settings = subst_value(&r.v["settings"], &vars)?;
-    if let Some(sp) = r.v["speedups"].as_object() {
+    if let Some(sp) = r.v["speedups"].as_object().filter(|_| !o.no_speedups) {
         for (k, v) in sp {
             settings[k] = v.clone();
         }
@@ -1401,7 +1424,14 @@ pub fn run_on(id: &str, r: &Recipe, o: &Options, say: &dyn Fn(&str)) -> Result<D
         say,
         o: o.clone(),
         shot: std::env::temp_dir().join(format!("scribbler-recipe-{}.ppm", std::process::id())),
+        expected: Vec::new(),
     };
+    let expected = crate::making::expected(&r.id);
+    if let Some(p) = &o.progress {
+        p(&json!({"kind": "recipe", "recipe": r.id, "title": r.title(), "printer": id, "log": log_path.display().to_string(),
+                  "steps": r.v["steps"].as_array().map(Vec::len).unwrap_or(0), "expected_s": expected.as_ref().map(|e| e.1)}));
+    }
+    run.expected = expected.map(|e| e.0).unwrap_or_default();
     run.line(&format!("recipe {} ({}) on {id}; its log: {}", r.id, r.title(), log_path.display()));
     run.first_cursors();
     let steps = r.v["steps"].as_array().cloned().unwrap_or_default();
@@ -1435,9 +1465,8 @@ pub struct Make {
     pub run: Options,
 }
 
-/// Makes a golden printer: a new printer (or one from the recipe's base snapshot), the recipe
-/// run on it, a snapshot taken, the printer deleted. The snapshot's snapshot.json.
-pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
+/// The recipe, the model and the golden printer's name of a `Make`.
+fn target(o: &Make) -> Result<(Recipe, String, String)> {
     let r = find(&o.recipe)?;
     let models = r.models();
     let model = match &o.model {
@@ -1447,6 +1476,38 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
         None => bail!("the recipe {} is for several models ({}): say which with --model", r.id, models.join(", ")),
     };
     let snap = o.name.clone().unwrap_or_else(|| r.snapshot_name(&model));
+    Ok((r, model, snap))
+}
+
+/// Makes a golden printer: a new printer (or one from the recipe's base snapshot), the recipe
+/// run on it, a snapshot taken, the printer deleted. The snapshot's snapshot.json. While it is
+/// made, others see it (`making::jobs`: the launcher's "Being made").
+pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
+    let (r, model, snap) = target(o)?;
+    if !snapshot::valid_name(&snap) || (snapshot::Snapshot::open(&snap).is_ok() && !o.replace) {
+        return make_it(o, say);
+    }
+    let job = std::sync::Arc::new(std::sync::Mutex::new(crate::making::Job::begin(
+        &snap,
+        &r.id,
+        &model,
+        crate::making::expected(&r.id).map(|e| e.1),
+    )));
+    let mut tracked = o.clone();
+    let (outer, j2) = (o.run.progress.clone(), job.clone());
+    tracked.run.progress = Some(std::sync::Arc::new(move |e: &Value| {
+        j2.lock().unwrap().event(e);
+        if let Some(p) = &outer {
+            p(e)
+        }
+    }));
+    let got = make_it(&tracked, say);
+    job.lock().unwrap().end(got.as_ref().err().map(|e| format!("{e:#}")));
+    got
+}
+
+fn make_it(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
+    let (r, model, snap) = target(o)?;
     if !snapshot::valid_name(&snap) {
         bail!("{snap}: not a snapshot's name");
     }
@@ -1515,6 +1576,7 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
                 say,
                 o: o.run.clone(),
                 shot: PathBuf::new(),
+                expected: Vec::new(),
             };
             stop.stop()?;
             m = Machine::open(&id)?;
@@ -1531,7 +1593,7 @@ pub fn make(o: &Make, say: &dyn Fn(&str)) -> Result<Value> {
         vars.insert("took".into(), snapshot::say_duration(done.took.as_secs_f64()));
         let note = subst(r.v["result"]["note"].as_str().unwrap_or(""), &vars)?;
         let note = format!("{note} Made by recipe {} (scribbler golden make {}).", r.id, r.id);
-        let speedups = match r.v["speedups"].as_object() {
+        let speedups = match r.v["speedups"].as_object().filter(|_| !o.run.no_speedups) {
             Some(s) if !s.is_empty() => {
                 s.iter().map(|(k, v)| format!("{k}={}", text(v))).collect::<Vec<_>>().join(", ") + " while it was made (off in it)"
             }

@@ -48,6 +48,7 @@ pub use ext4fs::jbd2;
 pub mod kimage;
 pub mod lan;
 pub mod machine;
+pub mod making;
 pub mod mods;
 pub mod moonraker;
 pub mod motion;

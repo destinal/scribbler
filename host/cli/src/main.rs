@@ -463,7 +463,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
   recipe run PRINTER ID [name=value ...] [--hidden] [--verbose]
                                      run a recipe's steps on a printer of yours (screen taps checked against the screen
                                      app's own log, installers over adb, G-code, controls); name=value: its parameters
-  golden make ID [--model M] [--as NAME] [--replace] [--keep] [--with-base] [--adbd FILE] [name=value ...]
+  golden make ID [--model M] [--as NAME] [--replace] [--keep] [--with-base] [--adbd FILE] [--no-speedups] [--progress json] [name=value ...]
                                      make a golden printer from your own firmware: a new printer (or one from the golden
                                      printer the recipe starts from; --with-base makes that first), the recipe run on it,
                                      a snapshot taken, the printer deleted (--keep: kept). A failed run keeps the printer,
@@ -471,7 +471,10 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      that comes with this program, as create's adb=on). Each run's log in <work>/recipe-logs
                                      Recipes for firmware built by others fetch it themselves: only a release that stays
                                      as it is, named in the recipe by its SHA-256 and size (u1-extended: the project's
-                                     tagged release; update_file=FILE installs a file of yours in its place, as it is)
+                                     tagged release; update_file=FILE installs a file of yours in its place, as it is).
+                                     --no-speedups: the recipe's speed-ups (fast heating) left off. --progress json: one
+                                     JSON object a line on standard output (the window's runner); while it is made, the
+                                     launcher lists it under \"Being made\"
   golden list                        each recipe's golden printer and whether it has been made
   lan ID [--via creality|moonraker] status | files | send FILE | upload FILE | print NAME | pause | resume | stop |
          gcode CMD | nozzle N | bed N

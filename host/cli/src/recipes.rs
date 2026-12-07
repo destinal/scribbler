@@ -92,7 +92,8 @@ pub fn recipe(args: &[String]) -> Result<()> {
                 bail!("recipe run PRINTER RECIPE [name=value ...] [--hidden] [--verbose]")
             };
             let r = recipe::find(id)?;
-            let o = Options { params, show: opt(&opts, "hidden").is_none(), verbose: opt(&opts, "verbose").is_some() };
+            let o =
+                Options { params, show: opt(&opts, "hidden").is_none(), verbose: opt(&opts, "verbose").is_some(), ..Default::default() };
             let done = recipe::run_on(printer, &r, &o, &say)?;
             println!("{} done on {printer} in {}", r.id, scribbler_core::snapshot::say_duration(done.took.as_secs_f64()));
         }
@@ -102,9 +103,9 @@ pub fn recipe(args: &[String]) -> Result<()> {
 }
 
 /// `golden make RECIPE [--model M] [--as NAME] [--replace] [--keep] [--with-base] [--adbd FILE]
-/// [--hidden] [--verbose] [param=value ...]`; `golden list`
+/// [--hidden] [--verbose] [--no-speedups] [--progress json] [param=value ...]`; `golden list`
 pub fn golden(args: &[String]) -> Result<()> {
-    let (words, opts, params) = split(&args[1..], &["model", "as", "adbd"])?;
+    let (words, opts, params) = split(&args[1..], &["model", "as", "adbd", "progress"])?;
     match words.first().map(String::as_str).unwrap_or("list") {
         "list" => {
             for r in recipe::all() {
@@ -119,11 +120,23 @@ pub fn golden(args: &[String]) -> Result<()> {
             }
         }
         "make" => {
-            check(&opts, &["model", "as", "replace", "keep", "with-base", "adbd", "hidden", "verbose"])?;
+            check(&opts, &["model", "as", "replace", "keep", "with-base", "adbd", "hidden", "verbose", "no-speedups", "progress"])?;
             let Some(id) = words.get(1) else {
-                bail!("golden make RECIPE [--model M] [--as NAME] [--replace] [--keep] [--with-base] [--adbd FILE] [name=value ...]")
+                bail!("golden make RECIPE [--model M] [--as NAME] [--replace] [--keep] [--with-base] [--adbd FILE] [--no-speedups] [--progress json] [name=value ...]")
             };
-            let o = Make {
+            // --progress json: one JSON object a line on standard output ({"kind": "recipe" | "step" | "line" | "done" | "failed"}), for the window
+            let json_lines = match opt(&opts, "progress") {
+                None => false,
+                Some("json") => true,
+                Some(o) => bail!("--progress json (not \"{o}\")"),
+            };
+            let emit = |v: &serde_json::Value| {
+                use std::io::Write;
+                let mut out = std::io::stdout().lock();
+                let _ = writeln!(out, "{v}");
+                let _ = out.flush();
+            };
+            let mut o = Make {
                 recipe: id.clone(),
                 model: opt(&opts, "model").map(str::to_string),
                 name: opt(&opts, "as").map(str::to_string),
@@ -131,10 +144,31 @@ pub fn golden(args: &[String]) -> Result<()> {
                 keep: opt(&opts, "keep").is_some(),
                 with_base: opt(&opts, "with-base").is_some(),
                 adbd: opt(&opts, "adbd").map(PathBuf::from),
-                run: Options { params, show: opt(&opts, "hidden").is_none(), verbose: opt(&opts, "verbose").is_some() },
+                run: Options {
+                    params,
+                    show: opt(&opts, "hidden").is_none(),
+                    verbose: opt(&opts, "verbose").is_some(),
+                    no_speedups: opt(&opts, "no-speedups").is_some(),
+                    ..Default::default()
+                },
             };
-            let meta = recipe::make(&o, &say)?;
-            println!("{}", serde_json::to_string_pretty(&meta)?);
+            if !json_lines {
+                let meta = recipe::make(&o, &say)?;
+                println!("{}", serde_json::to_string_pretty(&meta)?);
+                return Ok(());
+            }
+            o.run.progress = Some(std::sync::Arc::new(emit));
+            let said = |l: &str| {
+                say(l);
+                emit(&serde_json::json!({"kind": "line", "text": l}));
+            };
+            match recipe::make(&o, &said) {
+                Ok(meta) => emit(&serde_json::json!({"kind": "done", "snapshot": meta})),
+                Err(e) => {
+                    emit(&serde_json::json!({"kind": "failed", "error": format!("{e:#}")}));
+                    return Err(e);
+                }
+            }
         }
         w => bail!("golden list | make RECIPE ... (not \"{w}\")"),
     }
