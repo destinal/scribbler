@@ -1436,7 +1436,8 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         let is = b["is"].as_str().unwrap_or("?");
         let chips: Vec<&Chip> = c.machine.chips.iter().filter(|c| &c.board == id).collect();
         let off: Vec<&Off> = c.machine.off.iter().filter(|o| &o.board == id).collect();
-        out.push(format!("  board {id} = {is} ({}){}", rev_of(&defs, "boards", is),
+        let rev = defs.board(b).and_then(|d| d["rev"].as_u64()).map(|r| format!("rev {r}")).unwrap_or_else(|| "no rev".into());
+        out.push(format!("  board {id} = {is} ({rev}){}",
                          if off.iter().any(|o| o.chip.is_none()) { "   DISABLED (kept in the file, not built into the machine, with its chips and every part on it: \"enabled\": false)" }
                          else if chips.is_empty() && off.is_empty() { "   the printer's own computer: always emulated" } else { "" }));
         for o in off.iter().filter(|o| o.chip.is_some()) {

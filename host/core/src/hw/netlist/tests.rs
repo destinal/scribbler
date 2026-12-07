@@ -1397,6 +1397,7 @@ fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
     assert_eq!(compile(&m.dir, &cfg_now(&m)).unwrap().out.description, lowered_with(&text, None, &m.dir.join("fw")).description);
     assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("board correction taken at a start (creality/i7-toolhead rev 0 -> 1, board head)")));
     assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty() && defs_of(&m.dir).newer_in_library().is_empty());
+    assert!(show(&m).unwrap().iter().any(|l| l.starts_with("  board head = creality/i7-toolhead (rev 1)")), "{:?}", show(&m));
     // undone: the first revision again, and not taken again; `update` takes it when asked
     edit::undo(&m).unwrap();
     assert_eq!((file(&m), hot_end_low(&m)), (text.clone(), json!(false)));
