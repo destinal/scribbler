@@ -782,6 +782,18 @@ static int kw_moves(KWatch *k, int64_t ns, int64_t *free_in)
 #define KW_LEAD_TIGHT       (60 * 1000000LL)       /* ns */
 #define KW_LEAD_GUARD       (40 * 1000000LL)
 #define KW_PRESS_NS         1000000000LL
+/*
+ * And while steps are queued whose reach (kw_step_ahead()) has fallen under KW_REACH_LOW: Klipper
+ * keeps a second or two of moves queued while it moves on (its toolhead's buffer: refilled under
+ * 1 s), so a reach running out is a board falling behind before any late message can show it - a
+ * K1C's input-shaping sweep, Klipper busy with the accelerometer's readings, sent nothing for 0.7 s
+ * and the next steps came 711 ms after their time ("Move queue overflow"; 2026-12-06, with the
+ * busy board slowed only for lateness).  The last half second of every move reads so as well: a
+ * busy board is slowed then too, briefly.  Not while a deadline is open on the chip (a homing or a
+ * probe: its moves are short and many - a K1C's G28 with a loop busy on the board's other core took
+ * 305 s so, 45 without - and its renewals and the deadline's own guard tell whether Klipper is late).
+ */
+#define KW_REACH_LOW        (500 * 1000000LL)
 #define KW_TRS_TIGHT_PM     600
 /*
  * Klipper's start-up with a chip - its dictionary asked for, the configuration sent, the clocks
@@ -1161,6 +1173,19 @@ static int64_t kw_step_ahead(KWatch *k, int64_t ns)
     return (int64_t)(d / k->rate);
 }
 
+/* steps queued whose reach has fallen under KW_REACH_LOW: the board falling behind (see there) */
+static bool kw_reach_short(KWatch *k, int64_t ns)
+{
+    int64_t ahead = kw_step_ahead(k, ns);
+
+    return ahead > 0 && ahead < KW_REACH_LOW;
+}
+
+/* whether this chip finds the board late (ScribblerClock.pressed): a late command (kw_lead()), or - no deadline open here - its steps running short */
+static bool kw_board_late(KWatch *k, int64_t ns, bool open)
+{
+    return k->pressed_until > ns || (!open && kw_reach_short(k, ns));
+}
 /* the factor a deadline asks for, per cent: the span the board was given over what is left of it */
 static int kw_want_pct(int64_t left, int64_t span, int max_pct)
 {
@@ -1302,6 +1327,16 @@ static int lag_rise_add(LagRise *r, int lag_us, int pct)
  * host makes the chips fall behind is lag's to answer (lag_tick()), and a deadline's
  * (kw_want_pct()), each in proportion.  A chip silent for STALL_GONE_NS is taken to be gone
  * (switched off).  Returns the chip, its silence and the host's allowance (ns), or -1.
+ *   The board's emulator is watched the same way, as one more entry after the chips (stall_pct():
+ * its beat is ScribblerClock.board_beat_rt, written by the board's watch thread; it has no
+ * processor tick here).  Until 2026-12-06 nobody watched it: a board stopped for 150 ms - its
+ * whole emulator not run by a busy host, the watch's thread with it - while the chips ran on found all of
+ * Klipper's timers late when it ran again, and the next command it sent lay in its chip's past:
+ * "a command came -58.7 ms before its time", then "MCU 'mcu' shutdown: Timer too close" (a
+ * Snapmaker U1 probing its bed, the host's load at 9-11); a homing between two chips, whose
+ * deadline is 25 ms, ends in "Communication timeout during homing" the same way.  With time at
+ * 1/20 from STALL_NS into the silence until the board runs again, 150 ms stopped are 15 ms of the
+ * printer's time.
  */
 #define STALL_NS        8000000
 #define STALL_GONE_NS   2000000000
@@ -3877,8 +3912,20 @@ int main(void)
          * its count's range past their end - an end kept would read as 15.8 s ahead (the board's watch
          * saw "moving" for half of every 35.8 s after the last move).  Seen from 3 s on: forgotten.
          */
+        CHECK(kw_reach_short(&k, 2800000000 + 50000000) && !kw_reach_short(&k, 3000000000),
+              "kw: steps 100 ms ahead are running short; none left, not");
         CHECK(kw_step_ahead(&k, 3000000000) == 0 && kw_step_ahead(&k, 22800000000LL) == 0,
               "kw: steps whose end has passed are not ahead 20 s on (%.3f s)", kw_step_ahead(&k, 22800000000LL) / 1e9);
+        /* a homing's move queued whole, 2 s of steps from 3.2 s (clock 384000000): not short until its last 500 ms */
+        kw_test_send(&k, 0, 3100000000, "\x17", 6, 384000000u, -1, -1);
+        kw_test_send(&k, 0, 3100000000, "\x16", 6, 120000, 2000, 0);
+        CHECK(!kw_reach_short(&k, 3100000000) && !kw_reach_short(&k, 4500000000LL) && kw_reach_short(&k, 4800000000LL) &&
+              !kw_reach_short(&k, 5300000000LL), "kw: a move queued whole is short only in its last 500 ms");
+        kw_test_send(&k, 0, 5400000000LL, "\x17", 6, kw_clock(&k, 5400000000LL) + 12000000u, -1, -1);
+        kw_test_send(&k, 0, 5400000000LL, "\x16", 6, 120000, 200, 0);
+        k.pressed_until = 0;
+        CHECK(kw_board_late(&k, 5500000000LL, false) && !kw_board_late(&k, 5500000000LL, true),
+              "kw: steps running short read as late - not with a deadline open on the chip (a homing's moves)");
         /* Klipper's shutdown (the chip's "shutdown"): the homing's deadline, the steps, configuring, the board late - all ended */
         kw_format(&k, false, 31, "shutdown clock=%u static_string_id=%hu");
         kw_test_send(&k, 0, 23000000000LL, "\x15", 3, kw_clock(&k, 23000000000LL) + 50 * 120000, -1, -1);
@@ -3894,6 +3941,23 @@ int main(void)
         kw_test_send(&k, 0, 23100000000LL, "\x15", 3, kw_clock(&k, 23100000000LL) + 50 * 120000, -1, -1);
         kw_close(&k);
         CHECK(!k.trs_on[3] && k.have_clk && k.fmt[0][KW_ID(21)].kind == KW_TRSYNC_SET_TIMEOUT, "kw: a reset ends the deadline, keeps what is known of the chip");
+    }
+    {
+        /* the board's emulator as the entry after two chips (stall_pct()): stopped 150 ms; with no beat at all; on a late host */
+        const int64_t T = 10000000000;
+        int64_t beat[3] = { T, T - 400000, T - 150000000 }, run[3] = { T, T - 300000, 0 };
+        int32_t late[3] = { 150, 200, 100 };
+        int64_t silence = 0, allowed = 0;
+
+        CHECK(stall_silent(3, 0, T, beat, run, late, &silence, &allowed) == 2 && silence == 150000000,
+              "stall: the board stopped for 150 ms with the chips on time is a stall (silence %.1f ms)", silence / 1e6);
+        beat[2] = 0;
+        CHECK(stall_silent(3, 0, T, beat, run, late, &silence, &allowed) == -1, "stall: a board without a beat (none, or an older emulator) is not watched");
+        beat[2] = T - 20000000;
+        late[0] = 30000; late[1] = 26000;
+        CHECK(stall_silent(3, 0, T, beat, run, late, &silence, &allowed) == -1, "stall: the board 20 ms silent while the host puts the chips off by 26-30 ms: not a stall");
+        beat[2] = T - 3000000000;
+        CHECK(stall_silent(3, 0, T, beat, run, late, &silence, &allowed) == -1, "stall: a board silent for 3 s is switched off, not stalled");
     }
     {
         /*
@@ -8313,12 +8377,23 @@ static void *stall_beat(void *opaque)
     return NULL;
 }
 
+/* SCRIBBLER_STALL_BOARD=0: the board's emulator is not watched for stalls, as until 2026-12-06 */
+static bool stall_board_on(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        on = !scribbler_getenv("STALL_BOARD") || atoi(scribbler_getenv("STALL_BOARD"));
+    }
+    return on;
+}
+
 static int stall_pct(BoardState *s, int64_t rt, int max_pct)
 {
     static int on = -1;
-    int64_t now = get_clock_realtime(), beat[NMCU], run[NMCU], silence = 0, allowed = 0;
-    int32_t late[NMCU];
-    int i, n, c;
+    int64_t now = get_clock_realtime(), beat[NMCU + 1], run[NMCU + 1], silence = 0, allowed = 0;
+    int32_t late[NMCU + 1];
+    int i, n, c, board;
 
     if (on < 0) {
         on = !scribbler_getenv("STALL_WATCH") ? 1 : atoi(scribbler_getenv("STALL_WATCH"));
@@ -8332,8 +8407,13 @@ static int stall_pct(BoardState *s, int64_t rt, int max_pct)
         run[i] = qatomic_read(&s->w->run_rt[i]);
         late[i] = qatomic_read(&s->w->beat_late_us[i]);
     }
+    /* the board's emulator, as one more after the chips (0: no board runs with them, or one of before it had a beat) */
+    board = n;
+    beat[board] = stall_board_on() ? qatomic_read(&cpu_clock_shared()->board_beat_rt) : 0;
+    run[board] = 0;
+    late[board] = qatomic_read(&cpu_clock_shared()->board_beat_late_us);
     if (s->stall_chip < 0) {
-        c = stall_silent(n, s->chip, now, beat, run, late, &silence, &allowed);
+        c = stall_silent(n + 1, s->chip, now, beat, run, late, &silence, &allowed);
         if (c >= 0) {
             s->stall_chip = c;
             s->stall_rt = now - silence;
@@ -8348,10 +8428,16 @@ static int stall_pct(BoardState *s, int64_t rt, int max_pct)
         if (!s->stall_back_rt && last > s->stall_rt) {
             /* it runs again: now it must catch up, which its next lag reports tell */
             s->stall_back_rt = last;
-            s->stall_seq = qatomic_read(&s->w->lag_seq[c]);
+            s->stall_seq = c == board ? 0 : qatomic_read(&s->w->lag_seq[c]);
         }
         if (!s->stall_back_rt && now - last >= STALL_GONE_NS) {
             s->stall_chip = -1;             /* gone (switched off), not stalled */
+        } else if (s->stall_back_rt && c == board) {
+            /* the board runs again: it has nothing to catch up - its clock is the host's, slowed meanwhile */
+            fprintf(stderr, "stall at %.3f s: the printer's computer (its emulator) did not run for %.1f ms of the host's time "
+                    "(a stall past %.1f); time slowed to 1/%.3g meanwhile\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
+                    (s->stall_back_rt - s->stall_rt) / 1e6, s->stall_allowed / 1e6, max_pct / 100.0);
+            s->stall_chip = -1;
         } else if (s->stall_back_rt &&
                    ((qatomic_read(&s->w->lag_seq[c]) != s->stall_seq && qatomic_read(&s->w->lag_us[c]) <= LAG_FREE_US) ||
                     now - s->stall_back_rt > STALL_CATCH_NS)) {
@@ -8424,7 +8510,7 @@ static void kw_tick(void *opaque)
     /* for the board's watch: whether something moves here, whether the board is late (kw_lead()) */
     moving = kw_step_ahead(&s->kw, now) > 0 || (s->w && (qatomic_read(&s->w->slow) & SLOW_ACCEL_ON(s->chip))) ||
              s->kw.config_until > now;
-    pressed = s->kw.pressed_until > now;
+    pressed = kw_board_late(&s->kw, now, open);
     if (moving != s->kw_moving) {
         s->kw_moving = moving;
         if (moving) {
@@ -12509,8 +12595,9 @@ static char *boards_get_state(Object *obj, Error **errp)
         /* the factor in force and who asks for what: the board, being busy; each chip, for Klipper's deadlines */
         const ScribblerClock *c = cpu_clock_shared();
 
-        g_string_append_printf(out, " factor=%.2f board=%d%%busy/%.2f", MAX(cpu_clock_slow_pct, 100) / 100.0,
-                               qatomic_read(&c->board_busy) / 10, MAX(qatomic_read(&c->board_pct), 100) / 100.0);
+        g_string_append_printf(out, " factor=%.2f board=%d%%busy/%.2f/short%.2f", MAX(cpu_clock_slow_pct, 100) / 100.0,
+                               qatomic_read(&c->board_busy) / 10, MAX(qatomic_read(&c->board_pct), 100) / 100.0,
+                               MAX(qatomic_read(&c->board_bound_pct), 100) / 100.0);
         for (i = 0; i < d->nmcu && i < SCRIBBLER_CLOCK_CHIPS; i++) {
             g_string_append_printf(out, "%s%.2f", i ? "/" : " deadlines=", MAX(qatomic_read(&c->chip_pct[i]), 100) / 100.0);
         }
@@ -12723,7 +12810,8 @@ static char *boards_get_status(Object *obj, Error **errp)
         if (w->slow & SLOW_PROBE) {
             why[nwhy++] = "probing";
         }
-        if (w->lag_pct > 100) {
+        if (w->lag_pct > 100 || qatomic_read(&cpu_clock_shared()->board_bound_pct) > 100) {
+            /* a chip's emulator behind; the board's computing and short of the host's CPU (cpu-timers.c board_bound_pct) */
             why[nwhy++] = "your computer is busy";
         }
         if (qatomic_read(&cpu_clock_shared()->board_pct) > 100) {

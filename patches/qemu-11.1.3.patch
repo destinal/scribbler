@@ -3903,10 +3903,10 @@ index 9a62ac8..3e4aab6 100644
   * qemu_soonest_timeout:
   * @timeout1: first timeout in nanoseconds (or -1 for infinite)
 diff --git a/include/system/cpu-timers.h b/include/system/cpu-timers.h
-index a1abed0..4fc43e7 100644
+index a1abed0..a9b9650 100644
 --- a/include/system/cpu-timers.h
 +++ b/include/system/cpu-timers.h
-@@ -35,6 +35,43 @@ int64_t cpu_get_ticks(void);
+@@ -35,6 +35,50 @@ int64_t cpu_get_ticks(void);
   * the time between vm_start and vm_stop
   */
  int64_t cpu_get_clock(void);
@@ -3943,6 +3943,13 @@ index a1abed0..4fc43e7 100644
 +    int32_t moving;         /* steps queued ahead of its clock, or an accelerometer measuring */
 +    int32_t pressed;        /* Klipper's timed commands came lately with less time to spare than it gives them: the board late */
 +    int32_t board_share;    /* (the board's watch) the host's CPU its processors got against what they would take running, per mille */
++    /* the board's emulator alive, for the chips' stall watch (printer_boards.c stall_pct()): the host's time, written each
++     * millisecond by the board's watch thread, and how late the host has lately woken that thread (a peak that decays, us) */
++    int32_t board_beat_late_us;
++    /* (the board's watch) the factor it asks for computing without a break while short of the host's CPU
++     * (hw/misc/scribbler_board_bound.h): 0 or 100 and up */
++    int32_t board_bound_pct;
++    int64_t board_beat_rt;
 +} ScribblerClock;
 +/* the factor in force is the largest of what is asked for */
 +void cpu_clock_ask_slow(int chip, int pct);  /* a chip's own request (Klipper's deadlines on its line); 0: none */
@@ -4029,7 +4036,7 @@ index 53b9c83..3365525 100644
 +    return &none;
 +}
 diff --git a/system/cpu-timers.c b/system/cpu-timers.c
-index 9919b46..6df9689 100644
+index 9919b46..9c535c4 100644
 --- a/system/cpu-timers.c
 +++ b/system/cpu-timers.c
 @@ -23,6 +23,9 @@
@@ -4042,7 +4049,7 @@ index 9919b46..6df9689 100644
  #include "qemu/cutils.h"
  #include "migration/vmstate.h"
  #include "qapi/error.h"
-@@ -31,12 +34,16 @@
+@@ -31,12 +34,17 @@
  #include "qemu/main-loop.h"
  #include "qemu/option.h"
  #include "qemu/seqlock.h"
@@ -4056,10 +4063,11 @@ index 9919b46..6df9689 100644
 +#include "qemu/rcu.h"
 +#include "hw/misc/scribbler_darwin.h"
 +#include "hw/misc/scribbler_cpu_time.h"
++#include "hw/misc/scribbler_board_bound.h"
  
  /* clock and ticks */
  
-@@ -71,13 +78,135 @@ int64_t cpu_get_ticks(void)
+@@ -71,13 +79,137 @@ int64_t cpu_get_ticks(void)
      return ticks;
  }
  
@@ -4143,6 +4151,8 @@ index 9919b46..6df9689 100644
 +    int pct = MAX(MAX(qatomic_read(slow_wanted), qatomic_read(&c->board_pct)), qatomic_read(&c->core_pct)), i, mp;
 +    uint32_t seq;
 +
++    pct = MAX(pct, qatomic_read(&c->board_bound_pct));
++
 +    for (i = 0; i < SCRIBBLER_CLOCK_CHIPS; i++) {
 +        pct = MAX(pct, qatomic_read(&c->chip_pct[i]));
 +    }
@@ -4196,7 +4206,7 @@ index 9919b46..6df9689 100644
      }
  
      return time;
-@@ -110,7 +239,7 @@ void cpu_enable_ticks(void)
+@@ -110,7 +242,7 @@ void cpu_enable_ticks(void)
                         &timers_state.vm_clock_lock);
      if (!timers_state.cpu_ticks_enabled) {
          timers_state.cpu_ticks_offset -= cpu_get_host_ticks();
@@ -4205,7 +4215,7 @@ index 9919b46..6df9689 100644
          timers_state.cpu_ticks_enabled = 1;
      }
      seqlock_write_unlock(&timers_state.vm_clock_seqlock,
-@@ -266,9 +395,270 @@ void qemu_timer_notify_cb(void *opaque, QEMUClockType type)
+@@ -266,9 +398,292 @@ void qemu_timer_notify_cb(void *opaque, QEMUClockType type)
  
  TimersState timers_state;
  
@@ -4296,10 +4306,14 @@ index 9919b46..6df9689 100644
 + * homing z" (key21) 18 times in 8 G28 Z with three busy loops on the printer's five host CPUs.
 + * Counting the starved time as busy alone (10 % a step): 18 in 6; with the step by the share:
 + * none in 8, each G28 Z 37-52 s where it was 70-130 s with the retries.
-+ *   Busy counts only where it matters: while something moves (steps queued ahead on a chip, an
-+ * accelerometer measuring: ScribblerClock.moving) or while the chips find the board late
-+ * (ScribblerClock.pressed: Klipper's timed commands, or a homing's renewals, coming with less of
-+ * their time to spare than Klipper gives them - printer_boards.c kw_lead()).  An idle printer's
++ *   Busy counts only where it matters: while the chips find the board late (ScribblerClock.pressed:
++ * Klipper's timed commands, or a homing's renewals, coming with less of their time to spare than
++ * Klipper gives them - printer_boards.c kw_lead()), moving or not (board_busy_pct(),
++ * hw/misc/scribbler_board_bound.h).  Until 2026-12-06 also whenever something moved (steps
++ * queued ahead on a chip, an accelerometer measuring: ScribblerClock.moving), Klipper late or
++ * not: a K1C with a loop busy on one of its two cores homed in 250 s where it takes 47 - on the
++ * printer a program busy on one core leaves Klipper its own, and Klipper falling behind shows as
++ * pressed (the owner's choice).  An idle printer's
 + * board computes in bursts - Moonraker, the screen, Klipper's own work once a second: on a
 + * SimpleAF K1C the busiest processor at 100 % for 150-300 ms of every second - and its heaters'
 + * commands still came 92-97 ms ahead of their time (Klipper gives them about 100); slowed for
@@ -4315,6 +4329,18 @@ index 9919b46..6df9689 100644
 + * short of CPU for the board is short for the chips' emulators too, and the busy board's slowing
 + * had covered them - without it a K2's self-check (a homing against its cutter, one chip, host
 + * load 35-56) ended in "Stepper too far in past" with its chips' emulators 15-70 ms behind.
++ *   And with nothing moving: a board that computes without a break for a second and more while the
++ * host gives it less than its processors would take is slowed by what it lacks (board_bound_pct,
++ * hw/misc/scribbler_board_bound.h), so that its programs get done in a second of the printer's time
++ * what they get done on a host with room - Klipper with other programs busy on the board, its clock
++ * queries unanswered for 5 s ("Lost communication with MCU").  Only what the host withholds: a board that
++ * computes and gets all it wants is not slowed.  SCRIBBLER_BOARD_BOUND=0: not, as until 2026-12-06.
++ *   The watch also beats: each tick it writes the host's time into the clock file (board_beat_rt), and
++ * the chips' emulators watch that beat as they watch each other's (printer_boards.c stall_pct()).  A
++ * board's emulator that the host does not run at all - stopped, or the watch's own thread not run -
++ * cannot report itself; until 2026-12-06 nobody saw it, the chips ran on, and when the board ran again
++ * every timer of Klipper's was late at once ("a command came -58.7 ms before its time", then "Timer too
++ * close", a Snapmaker U1 probing its bed with the host's load at 9-11).
 + */
 +#define WATCH_TICK_US       1000
 +#define WATCH_WINDOW_NS     (10 * SCALE_MS)
@@ -4322,24 +4348,15 @@ index 9919b46..6df9689 100644
 +#define WATCH_HIGH          930         /* per mille, smoothed: slower above */
 +#define WATCH_LOW           800         /* ... faster below */
 +
-+/* the next factor the board asks for, per cent (0: none), from the last one and how busy it was (per mille, smoothed) */
-+static int board_want_pct(int pct, int busy, int max_pct, bool armed)
-+{
-+    pct = MAX(pct, 100);
-+    if (busy > WATCH_HIGH) {
-+        pct = MIN(max_pct, pct + pct * (armed ? 10 : 3) / 100 + 1);
-+    } else if (busy < WATCH_LOW) {
-+        pct = MAX(100, pct - pct / 100 - 1);
-+    }
-+    return pct > 100 ? pct : 0;
-+}
-+
 +static void *board_watch_thread(void *opaque)
 +{
 +    int64_t start, now;
 +    int samples = 0, run[WATCH_NCPU] = { 0 }, smooth = 0, pct = 0;
 +    CpuShare shares = { 0 };
 +    int64_t tick_ns, used;
++    BoardBound bound = { 0 };
++    int64_t beat_prev = 0, beat_peak = 0;
++    bool bound_on = !scribbler_getenv("BOARD_BOUND") || atoi(scribbler_getenv("BOARD_BOUND"));
 +    const char *lim = scribbler_getenv("LAG_SLOW");
 +    int max_pct = lim && atof(lim) >= 1 ? atof(lim) * 100 + 0.5 : 2000;
 +    CPUState *cpu;
@@ -4353,9 +4370,29 @@ index 9919b46..6df9689 100644
 +        return NULL;
 +    }
 +    used = scribbler_process_cpu_ns(&tick_ns);
++#ifdef __APPLE__
++    /* (macOS puts a thread's waits off by its standing, up to 9 ms: the chips would take a beat that late for a stall) */
++    scribbler_mac_thread_keeps_time(WATCH_TICK_US * 1000);
++#endif
 +    start = get_clock();
 +    for (;;) {
 +        qemu_sleep_ns_precise(WATCH_TICK_US * 1000);    /* (g_usleep() but on Windows: 1 ms there, not 1 to 2 or 15.6) */
++        {
++            /*
++             * the board's beat: this emulator is run by the host.  How late the host woke this thread is kept
++             * as the chips' beats keep theirs (printer_boards.c stall_beat()): a peak that decays, by 1/2000 a
++             * millisecond (as to 1/e in 2 s)
++             */
++            int64_t rt = get_clock_realtime(), gap = beat_prev ? rt - beat_prev : 0;
++
++            if (gap > 0) {
++                beat_peak = MAX(gap - WATCH_TICK_US * 1000, gap >= 2 * NANOSECONDS_PER_SECOND ? 0 :
++                                beat_peak - beat_peak / 1000 * (gap / 1000) / 2000);
++                qatomic_set(&slow_share->board_beat_late_us, (int32_t)MIN(beat_peak / 1000, INT32_MAX));
++            }
++            beat_prev = rt;
++            qatomic_set(&slow_share->board_beat_rt, rt);
++        }
 +        if (runstate_is_running()) {
 +            WITH_RCU_READ_LOCK_GUARD() {
 +                CPU_FOREACH(cpu) {
@@ -4368,7 +4405,7 @@ index 9919b46..6df9689 100644
 +        }
 +        now = get_clock();
 +        if (now - start >= WATCH_WINDOW_NS) {
-+            int i, n = 0, most = 0, sum = 0, busy, share = 1000, armed = qatomic_read(&slow_share->armed);
++            int i, n = 0, most = 0, sum = 0, busy, share = 1000, armed = qatomic_read(&slow_share->armed), got_pm = -1;
 +            bool between = armed & (armed - 1);     /* deadlines open on two chips or more: Klipper's 25 ms */
 +            bool pressed = qatomic_read(&slow_share->pressed), moving = qatomic_read(&slow_share->moving);
 +
@@ -4395,6 +4432,7 @@ index 9919b46..6df9689 100644
 +                int64_t u = scribbler_process_cpu_ns(&tick_ns), got = 0, wanted = 0;
 +
 +                if (u >= 0) {
++                    got_pm = MAX(0, (int)((u - used) * 1000 / MAX(now - start, 1)));
 +                    share = cpu_share_add(&shares, u - used, (int64_t)sum * (now - start) / 1000, now - start, tick_ns,
 +                                          &got, &wanted);
 +                    used = u;
@@ -4408,18 +4446,9 @@ index 9919b46..6df9689 100644
 +            qatomic_set(&slow_share->board_mean, n ? sum / n : 0);
 +            qatomic_set(&slow_share->board_seq, slow_share->board_seq + 1);
 +            smooth += (busy - smooth) / 10;     /* about 100 ms */
-+            if (armed) {
-+                /*
-+                 * a deadline between chips open: busy whether it computes or waits for the host (above) -
-+                 * when the chips find the board late (pressed); with its renewals on time, not slowed for
-+                 */
-+                pct = board_want_pct(pct, pressed ? MAX(smooth, between ? most : busy) : 0, max_pct, true);
-+            } else if (qatomic_read(&slow_share->klipper)) {
-+                /* busy matters while something moves or the chips find the board late; idle and on time, not */
-+                pct = board_want_pct(pct, moving || pressed ? smooth : 0, max_pct, false);
-+            } else {
-+                pct = 0;
-+            }
++            /* busy matters while the chips find Klipper late (pressed) - with a deadline open or not; idle or on time, not */
++            pct = board_busy_pct(pct, smooth, busy, most, armed, between, pressed, qatomic_read(&slow_share->klipper),
++                                 WATCH_HIGH, WATCH_LOW, max_pct);
 +            if ((armed || (moving && qatomic_read(&slow_share->klipper))) && most > WATCH_HIGH && share < 1000) {
 +                /*
 +                 * a deadline open or steps queued, and the board short of the host's CPU for what its
@@ -4428,6 +4457,9 @@ index 9919b46..6df9689 100644
 +                 */
 +                pct = MIN(max_pct, MAX(pct, (between && pressed ? MAX(pct, 100) : 100) * 1000 / MAX(share, 50)));
 +            }
++            /* computing without a break and short of the host's CPU, moving or not: by what it lacks (not compounding with the above) */
++            qatomic_set(&slow_share->board_bound_pct, bound_on && got_pm >= 0 && qatomic_read(&slow_share->klipper) ?
++                        board_bound_pct(&bound, most, got_pm, sum, WATCH_HIGH, WATCH_LOW, max_pct) : 0);
 +            qatomic_set(&slow_share->board_pct, pct);
 +            samples = 0;
 +            start = now;

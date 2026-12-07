@@ -115,6 +115,9 @@ to_patch mips_fp_fast target/mips/tcg/fpu_helper.c \
 # ... before MIPS found its next block from the translated code (gen_jmp_cache_entry)
 to_patch gen_jmp_cache_entry target/mips/tcg/translate.c \
     target/mips/tcg/translate.c
+# ... before the board's watch beat for the chips' stall watch and slowed a board short of the host (board_bound_pct)
+to_patch board_bound_pct include/system/cpu-timers.h \
+    include/system/cpu-timers.h system/cpu-timers.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

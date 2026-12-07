@@ -14165,3 +14165,46 @@ Open:
 
 - No shipped model has a measured profile; every default frequency is a guess (docs/fidelity.md).
 - The recorder reports one point, the sensor's place (on the K1, the head).
+
+## The lag control under host load: the board's beat, a board short of the host, busy only when Klipper is late (2026-12-06, job lagfix)
+
+- **Asked:** printers whose controller links failed under HOST load: (a) a Snapmaker U1 "Lost communication with MCU" at
+  G28 with a CPU test in its Linux right after Klipper was ready; (b) an Ender-3 V3 SE "Missed scheduling of next digital
+  out event" right after a restart of Kalico. Fixed in the dynamic lag control, no fixed slow-downs.
+- **(b) is real Klipper behaviour, not load:** install-cfs.sh restarts Kalico with the hotend heating; the chip holds the
+  old process's last heater command for 5 s (MAX_HEAT_TIME) and shuts down, as on a real printer; never after
+  TURN_OFF_HEATERS (the ram-mode job's runs). Not changed; scribbler_board_bound.h says so.
+- **The board's beat (SCRIBBLER_STALL_BOARD=0: off):** the board's watch (system/cpu-timers.c) writes the host's time into
+  the clock file every 1 ms (board_beat_rt) and how late its own ticks came (board_beat_late_us). The chips' stall watch
+  (printer_boards.c stall_pct()) watches it as one more entry: the board's emulator not run for 8 ms past what the host
+  does to all of them slows time to 1/20 at once, until it runs again ("stall at ...: the printer's computer (its
+  emulator) did not run ..."). Before, nobody saw a stopped board: the chips ran on and every timer of Klipper's came
+  late at once (u1-afc's golden: a command 40.6 ms past its time, then "Timer too close", with the chips' guard
+  reacting only after the late message).
+- **A board short of the host (board_bound_pct, SCRIBBLER_BOARD_BOUND=0: off; qemu/hw/misc/scribbler_board_bound.h):** a
+  board whose busiest processor has computed flat out for a second while the emulator got under 90 % of the host's CPU
+  its processors would take is slowed by wanted/got over the last half second, no more, nothing compounding; a board
+  that gets all it wants is never slowed. Summed over 500 ms, so Windows' 15.6 ms ticks read right.
+- **Busy only when Klipper is late (the owner's choice B, 2026-12-06):** board_busy_pct() (same header) replaces
+  board_want_pct(): the busy board slows only while the chips find Klipper late (ScribblerClock.pressed) - a timed
+  command with under 60 ms ahead, a homing's renewal late, or, with no deadline open on the chip, its queued steps
+  reaching under 500 ms ahead (printer_boards.c kw_board_late(), KW_REACH_LOW). Before, a board busy while anything
+  moved was slowed: a K1C with a loop busy on one core homed in ~250 s (108 s now, 45 with B alone). The reach signal
+  is what keeps the K1's input-shaping sweep from "Move queue overflow" (Klipper crunching the accelerometer's data, its
+  next steps 711 ms late with B alone).
+- **Measured on a K1C (simulated chips, fast heating, host load 4-9, emulators at nice 19):**
+
+  | case | old rule | B | B' 500 | B' 250 | B'' 500 (this) |
+  |---|---|---|---|---|---|
+  | G28 + a loop busy in the guest | ~250 s | 45 s | 305 s | 254 s | 108 s |
+  | SHAPER_CALIBRATE | pass, 943 s | Move queue overflow | pass, 776 s | stepcompress error | pass, 667 s |
+  | two-layer square: host time lost to slowing | - | 34.0 s | 56.8 s | 49.3 s | 16.9 s |
+
+  B' counted the reach signal during homings too. **Left (follow-up, the owner's call):** G28 with a busy loop at
+  108 s, not 45 - the K1C's homing has moves with no deadline open (between prtouch's probes, Z lifts) where the reach
+  signal and the busy core still slow time.
+- **Not yet proven on the U1 (a) under load** (pinned board, SIGSTOP bursts, nice-0 hogs): those runs follow.
+- docs/fidelity.md: "Time on a busy computer" lists every rule, what it shows as, and its switch. gui/main.cpp: the
+  "your computer is busy" tip names the board's case.
+- Tests: `cc -DBOARD_BOUND_TEST -x c qemu/hw/misc/scribbler_board_bound.h` (16 checks), printer_boards.c's own test
+  (board-stall, reach and late checks).

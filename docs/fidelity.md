@@ -337,6 +337,29 @@ What is chosen or left out:
 - **Only with our model of the box:** a box that runs its own program does not tell where its
   filament is in the tube, so a buffer cannot sit in the tube of a head such a box feeds.
 
+## Time on a busy computer
+
+A printer is several emulators (its main computer and each emulated chip) whose clocks must
+agree, as the real parts' do. Their clocks follow this computer's, slowed by one shared factor
+(1.00: real time). The factor rises only to make up for what this computer withholds or for a
+deadline about to be missed, and falls back by itself; the timing view and `scribbler status`
+(`slow`, `slow_for`) say how much and why. Each rule can be switched off for a test by setting
+its variable in the environment `scribbler start` runs in:
+
+| Rule | Slows time when | Shown as | Off with |
+|---|---|---|---|
+| A chip behind | a chip's emulator has fallen behind the clock | "your computer is busy" | - |
+| A chip stalled | a chip's emulator has not run at all for 8 ms past what this computer does to all of them | "keeping chips in sync" | `SCRIBBLER_STALL_WATCH=0` |
+| The main computer stalled | the main computer's emulator has not run at all for 8 ms (the same watch, by the chips) | "keeping chips in sync" | `SCRIBBLER_STALL_BOARD=0` |
+| The main computer short of this computer | Klipper runs, the main computer's processors have worked flat out for a second, and this computer gave them less than 90 % of what they would take: by what they lacked, no more | "your computer is busy" | `SCRIBBLER_BOARD_BOUND=0` |
+| The main computer busy | the chips find Klipper late (a timed command with less than 60 ms to spare, a homing's renewal late, or - outside a homing or probe - the queued moves reaching less than 0.5 s ahead) and its busiest processor is flat out; a program busy on one core while Klipper keeps its lead is not slowed for | "printer's computer busy" | - |
+| Klipper's deadlines | a homing's or probe's deadline between chips is near | "keeping chips in sync" | - |
+
+`SCRIBBLER_LAG_SLOW` (default 20) is the most any rule slows by (1: no slowing at all). None of these makes the
+emulated main computer as fast as the real one: on a computer with room, a main computer that
+computes flat out is not slowed, and its programs then take longer than on the printer (how
+much longer is not measured: no real printer here).
+
 ## Choosing
 
 - **Testing firmware, an update, or a fault on the real device:** level 1 for the parts
