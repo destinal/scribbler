@@ -121,6 +121,9 @@ to_patch board_bound_pct include/system/cpu-timers.h \
 # ... before a page of data taken out of the TLB emptied a part of the jump cache (tb_jmp_cache_note_page)
 to_patch tb_jmp_cache_note_page accel/tcg/tb-hash.h \
     accel/tcg/cpu-exec.c accel/tcg/cputlb.c accel/tcg/tb-hash.h accel/tcg/tb-jmp-cache.h accel/tcg/translate-all.c
+# ... before unwinding from the same host pc reused the last answer (unwind_cached)
+to_patch unwind_cached accel/tcg/translate-all.c \
+    accel/tcg/translate-all.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

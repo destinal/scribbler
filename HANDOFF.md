@@ -14325,3 +14325,11 @@ Open:
   cowg/cowgb = new code made by copy on write and run; ktext = the kernel's kseg0 code rewritten via /dev/mem;
   flushpage incl. evicting variants), all 0; Hi asid/selfmod/stress 0. Broken variants caught 3/3 each: new blocks'
   entries not noted; entries noted under the wrong bit (unseen before the keep flush cleared the filter).
+
+## Unwinding from the same host pc reuses the last answer (2026-12-06, job mipsspeed, fix 2)
+
+- accel/tcg/translate-all.c (shared; marker unwind_cached): per thread the last host pc -> block + restore data,
+  valid while tb_ctx.tb_flush_count and unwind_discards (tb_gen_code's thrown-away block, whose space is reused) are
+  unchanged; cpu_restore_state() and cpu_unwind_state_data() use it.
+- K1C test set (with fix 1, incl. cowg/cowgb, flushpage, ktext) all 0, fptest = real; Hi asid/selfmod/stress 0. Broken variant caught: the cache keyed
+  by the host pc's low 16 bits (the K1C never became ready).
