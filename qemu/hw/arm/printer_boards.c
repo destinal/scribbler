@@ -8160,11 +8160,17 @@ static int slow_factor_pct(const char *name, int otherwise)
     return env && atof(env) >= 1 ? atof(env) * 100 + 0.5 : otherwise;
 }
 
+/* the floor set by hand for an accelerometer measuring (SCRIBBLER_BUSY_SLOW, or the LSM6DSO's SCRIBBLER_IMU_SLOW), % */
+static int accel_floor_pct(BoardState *s)
+{
+    return s->d->accel[0].lsm6dso ? slow_factor_pct("IMU_SLOW", 100) : slow_factor_pct("BUSY_SLOW", 100);
+}
+
 /* the largest of the factors anything asks for is the one in force, for all of the printer's emulators */
 static int board_slow_apply(BoardState *s)
 {
     int32_t now = qatomic_read(&s->w->slow);
-    int pct = MAX(now & SLOW_ACCEL_ANY ? (s->d->accel[0].lsm6dso ? slow_factor_pct("IMU_SLOW", 100) : slow_factor_pct("BUSY_SLOW", 100)) : 0,
+    int pct = MAX(now & SLOW_ACCEL_ANY ? accel_floor_pct(s) : 0,
                   now & SLOW_PROBE ? slow_factor_pct("PROBE_SLOW", 100) : 0);
 
     pct = MAX(pct, qatomic_read(&s->w->lag_pct));
@@ -13016,20 +13022,23 @@ static char *boards_get_status(Object *obj, Error **errp)
     heater_advance(s, &s->bed);
     /*
      * Why time is slowed, in words for the person at the window (gui/main.cpp explains each on
-     * hover): the floors set by hand while the accelerometer measures or a probe comes down,
-     * a chip's emulator behind the host's clock (lag_tick), the board's processors busy
-     * (board-watch), the SoC's own core behind, a deadline of Klipper's between chips near or
-     * a chip's emulator stalled (kw_tick, stall_pct).  Joined by ", ".
+     * hover): a floor set by hand that is in force (an accelerometer measuring with
+     * SCRIBBLER_BUSY_SLOW / IMU_SLOW above 1, a probe coming down with SCRIBBLER_PROBE_SLOW
+     * above 1: board_slow_apply(); each is a floor of its own, so it counts even where another
+     * reason asks for more - without one they slow nothing and are not named), a chip's
+     * emulator behind the host's clock (lag_tick), the board's processors busy (board-watch),
+     * the SoC's own core behind, a deadline of Klipper's between chips near or a chip's
+     * emulator stalled (kw_tick, stall_pct).  Joined by ", ".
      */
     {
         const char *why[8];
         g_autofree char *joined = NULL;
         int nwhy = 0;
 
-        if (w->slow & SLOW_ACCEL_ANY) {
+        if ((w->slow & SLOW_ACCEL_ANY) && accel_floor_pct(s) > 100) {
             why[nwhy++] = "measuring vibrations";
         }
-        if (w->slow & SLOW_PROBE) {
+        if ((w->slow & SLOW_PROBE) && slow_factor_pct("PROBE_SLOW", 100) > 100) {
             why[nwhy++] = "probing";
         }
         if (w->lag_pct > 100) {
