@@ -19,8 +19,10 @@
    "when: cfs, !cfs, unit, !unit (as fitted). mirror: true - the same again the other way round in X. repeat n, step [x, y, z].",
    "Numbers may be little sums: + - * / ( ) of numbers and W, D, H, BX, BY, BZ (the bed's size and the build's height), FLOOR (-base),",
    "TOP (H - base), X0, Y0 (where the bed's front left corner is in the frame's x and y), CFS (boxes fitted), UNIT (1: a feed unit).",
-   "faint (at the top) {on: [anchors]}: the parts fixed to these are cosmetic - drawn as faint shadows when the window's 'See through'",
-   "is ticked, so that nothing hides the print; a part's own \"faint\": true or false overrides. Discs and spools are drawn round.",
+   "faint (at the top) {on: [anchors]}: the parts fixed to these are cosmetic; a part's own \"faint\": true or false overrides. The",
+   "window's 'See through' draws the whole machine as faint shadows, so that nothing hides the print, all but the nozzle that prints",
+   "(its parts with \"nozzle\": true: heater block and tip; a docked head's fade too) and the bed's surface (its plate and lines, the",
+   "parts with \"plate\": true); the print and purges stay solid. Discs and spools are drawn round.",
    "A part on the bed with \"plate\": true belongs to the build plate: it is gone, with the plate and its lines, while the printer's",
    "status says the plate was taken off by hand (the Snapmaker U1: control plate=off).",
    "A bed slinger's bed (plate, frame, carriage, at -3 to -19 under Z 0) rides above its Y rails: rails and base stay below -20.",
@@ -48,9 +50,9 @@
  "colours": {"frame": "#42474f", "base": "#21242a", "rail": "#8c919c", "head": "#333840", "black": "#1b1c1f", "dark": "#26282d", "alu": "#9aa0a8", "silver": "#b8bcc2", "white": "#d8dadd", "glass": "#2c3a46", "screen": "#0d1a26", "spool": "#2a2c31", "hub": "#18191c", "brass": "#d9ad4d", "plastic": "#e07d24", "cfs": "#d0d2d6", "blue": "#3f7fd8"},
  "heads": {
   "nozzle": [
-   {"name": "heater", "c": [0, 0, 12], "s": [16, 14, 10], "col": "#8a8f96"},
-   {"kind": "bar", "from": [0, 0, 7], "to": [0, 0, 0], "w": 1.4, "h": 1.4, "col": "brass"},
-   {"kind": "bar", "from": [0, 0, 8], "to": [0, 0, 7], "w": 6, "h": 6, "col": "brass"}
+   {"name": "heater", "c": [0, 0, 12], "s": [16, 14, 10], "col": "#8a8f96", "nozzle": true},
+   {"kind": "bar", "from": [0, 0, 7], "to": [0, 0, 0], "w": 1.4, "h": 1.4, "col": "brass", "nozzle": true},
+   {"kind": "bar", "from": [0, 0, 8], "to": [0, 0, 7], "w": 6, "h": 6, "col": "brass", "nozzle": true}
   ],
   "sprite": [
    {"use": "nozzle"},
@@ -114,9 +116,9 @@
    {"name": "inlets back", "kind": "bar", "from": [-15, 23, 90], "to": [-15, 23, 112], "w": 4, "h": 4, "col": "white", "mirror": true}
   ],
   "u1-nozzle": [
-   {"name": "nozzle", "kind": "bar", "from": [0, 0, 9], "to": [0, 0, 0], "w": 1.4, "h": 1.4, "col": "brass"},
-   {"name": "nozzle base", "kind": "bar", "from": [0, 0, 10], "to": [0, 0, 7], "w": 5, "h": 5, "col": "brass"},
-   {"name": "sock", "c": [0, 0, 13], "s": [14, 14, 8], "col": "#0c0c0d"}
+   {"name": "nozzle", "kind": "bar", "from": [0, 0, 9], "to": [0, 0, 0], "w": 1.4, "h": 1.4, "col": "brass", "nozzle": true},
+   {"name": "nozzle base", "kind": "bar", "from": [0, 0, 10], "to": [0, 0, 7], "w": 5, "h": 5, "col": "brass", "nozzle": true},
+   {"name": "sock", "c": [0, 0, 13], "s": [14, 14, 8], "col": "#0c0c0d", "nozzle": true}
   ],
   "u1-body": [
    {"name": "body", "c": [0, 0, "9+HEAD_H/2"], "s": ["HEAD_W", "HEAD_D", "HEAD_H"], "col": "#17181a"},
@@ -160,9 +162,9 @@
    {"name": "probe", "kind": "disc", "c": [30, 2, 26], "r": 6, "t": 34, "axis": "z", "col": "#c9a44a"}
   ],
   "c5-head": [
-   {"name": "nozzle", "kind": "bar", "from": [0, 0, 5], "to": [0, 0, 0], "w": 1.4, "h": 1.4, "col": "brass"},
-   {"name": "nozzle base", "kind": "bar", "from": [0, 0, 6], "to": [0, 0, 4], "w": 5, "h": 5, "col": "brass"},
-   {"name": "hot end", "c": [0, 0, 11], "s": [13, 15, 10], "col": "#1b1c1e"},
+   {"name": "nozzle", "kind": "bar", "from": [0, 0, 5], "to": [0, 0, 0], "w": 1.4, "h": 1.4, "col": "brass", "nozzle": true},
+   {"name": "nozzle base", "kind": "bar", "from": [0, 0, 6], "to": [0, 0, 4], "w": 5, "h": 5, "col": "brass", "nozzle": true},
+   {"name": "hot end", "c": [0, 0, 11], "s": [13, 15, 10], "col": "#1b1c1e", "nozzle": true},
    {"name": "heat break", "c": [0, 0, "(16+HOT)/2"], "s": [10, 12, "HOT-16"], "col": "#2b2c2f"},
    {"name": "body", "c": [0, 0, "HOT+HEAD_H/2"], "s": ["HEAD_D", "HEAD_W", "HEAD_H"], "col": "head"},
    {"name": "top", "c": [1, 0, "HOT+HEAD_H-3"], "s": ["HEAD_D-2", "HEAD_W+0.6", 6], "col": "#6c6e72"},

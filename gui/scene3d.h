@@ -211,9 +211,10 @@ public:
     // The machine with its moving bed, or only the bed with the part standing still.
     void setShowMachine(bool on) { showMachine = on; redraw(); }
     bool machineShown() const { return showMachine; }
-    // The machine's cosmetic parts (looks.json "faint": the frame, its panels, the screen, the
-    // spools ...) drawn as faint shadows, so that nothing hides the print; the bed, the print,
-    // the head and what moves stay solid.
+    // See through: the whole machine drawn as faint shadows, so that nothing hides the print -
+    // all but the nozzle that prints (its heater block and tip: looks.json "nozzle": true, and
+    // the hot ends drawn here), the bed's surface (its plate, the plate's lines, the parts with
+    // "plate": true), the print, the strand being laid and the purges.  Off: all of it solid.
     void setSeeThrough(bool on) { seeThrough = on; redraw(); }
     bool seesThrough() const { return seeThrough; }
     // Colours the plastic by height instead of by layer.
@@ -280,7 +281,7 @@ public:
     // ---- drawing a frame ----
     // What draws: begin() starts a frame (the view's projection and camera, the eye, how plastic is
     // coloured, as the 3D view's shaders take them), then boxes are drawn shifted by shift(), the
-    // cosmetic parts last with faint(true) (see-through, hiding nothing). draw(): all the boxes of a
+    // see-through parts last with faint(true) (hiding nothing). draw(): all the boxes of a
     // set or the first `upTo`; of their shape all of it or its first `verts` corners (a coil laid so far).
     struct Painter {
         virtual ~Painter() = default;
@@ -349,20 +350,35 @@ public:
         const float top = float(layers.size()) - 1;
         p.begin(m, from, byHeight, zmax, hasTail ? qMax(top, tailBox.data[11]) : top, cutAt);
         p.shift(QVector3D());
-        if (showMachine) {
-            draw(p, frameStill, fromSide);
-            if (!seeThrough)
+        // the machine: solid, or (see-through) after what stays solid, faint
+        auto machineParts = [&] {
+            p.shift(QVector3D());
+            if (showMachine) {
+                draw(p, frameStill, fromSide);
                 draw(p, faintStill, fromSide);
-        }
-        p.draw(machine);
-        p.draw(machineRound);
-        if (!seeThrough || !showMachine) {
+            }
+            p.draw(machine);
+            p.draw(machineRound);
             p.draw(machineFaint);
             p.draw(machineFaintRound);
-        }
+            if (lookHead) {
+                p.shift(nozzleAt);
+                draw(p, headStill, true);
+            }
+            if (showMachine) {
+                p.shift(bedShift());
+                draw(p, bedParts, true);
+            }
+        };
+        if (!seeThrough)
+            machineParts();
+        // the nozzle that prints, the bed's surface
+        p.shift(QVector3D());
+        p.draw(nozzleBox);
+        p.draw(nozzleRound);
         if (lookHead) {
             p.shift(nozzleAt);
-            draw(p, headStill, true);
+            draw(p, nozzleStill, true);
         }
         p.shift(bedShift());
         draw(p, bedStill, showMachine);
@@ -379,13 +395,10 @@ public:
             p.draw(purgeRound);
             p.draw(purgeLive, size_t(-1), liveVerts);
         }
-        if (showMachine && seeThrough) {
-            // the cosmetic parts last, faint, over what is solid
-            p.shift(QVector3D());
+        if (seeThrough) {
+            // the rest of the machine last, faint, over what is solid
             p.faint(true);
-            draw(p, faintStill, fromSide);
-            p.draw(machineFaint);
-            p.draw(machineFaintRound);
+            machineParts();
             p.faint(false);
         }
         p.end();
@@ -399,7 +412,8 @@ public:
     {
         return {&plastic, &tailBox, &machine, &machineRound, &machineFaint, &machineFaintRound, &purgeRound, &purgeLive, &purgeFall, &purgePile, &purgeBed,
                 &purgePileFar, &purgeBedFar, &frameStill.box, &frameStill.round, &faintStill.box, &faintStill.round,
-                &bedStill.box, &bedStill.round, &headStill.box, &headStill.round};
+                &bedStill.box, &bedStill.round, &headStill.box, &headStill.round, &bedParts.box, &bedParts.round,
+                &nozzleStill.box, &nozzleStill.round, &nozzleBox, &nozzleRound};
     }
 
 protected:
@@ -586,7 +600,8 @@ protected:
         float rgb[3];
         quint8 on, toOn;
         bool round = false;         // a cylinder (discs, spools), not a box
-        bool faint = false;         // a cosmetic part: drawn see-through when the window asks for it
+        bool faint = false;         // a cosmetic part (looks.json "faint"; kept apart, though "See through" now fades all the machine)
+        bool nozzle = false;        // "nozzle": true - the nozzle's heater block or tip: solid on "See through" while it prints
         bool tint = false;          // col "filament": in the colour of its tool head's filament (a changer of kind "heads")
         bool plate = false;         // "plate": true - a part of the build plate, gone when that is taken off (setPlate)
         quint8 shown = 0;           // "shown": "door shut" | "door open" | "lid shut" | "lid open" - only then (setDoors); 0: always
@@ -868,6 +883,7 @@ protected:
             out[k].on = on;
             out[k].toOn = toOn;
             out[k].faint = faint;
+            out[k].nozzle = p["nozzle"].toBool();
             out[k].plate = p["plate"].toBool();
             out[k].shown = quint8(QStringList{"door shut", "door open", "lid shut", "lid open"}.indexOf(p["shown"].toString()) + 1);
             out[k].tint = tint && !(kind == "spool" && k > first);
@@ -902,10 +918,10 @@ protected:
     {
         look = Look();
         placed = 0;         // purges go where this look has its chutes
-        for (Still *s : {&frameStill, &faintStill, &bedStill, &headStill})
+        for (Still *s : {&frameStill, &faintStill, &bedStill, &headStill, &bedParts, &nozzleStill})
             s->clear();
         const QJsonObject all = lookFile();
-        // which parts are cosmetic (see-through on request): those fixed to what the file's
+        // which parts are cosmetic: those fixed to what the file's
         // "faint" names, unless a part says "faint" itself
         static const QHash<QString, quint8> anchorNames = {{"frame", OnFrame}, {"bed", OnBed}, {"gantry", OnGantry}, {"head", OnHead}, {"selector", OnSelector},
                                                            {"gantry_y", OnGantryY}};
@@ -1096,7 +1112,7 @@ protected:
                     continue;               // (taken off with the plate)
                 onBed.push_back(b);         // drawn where the bed is (the shift), after its plate
             } else if (b.on == OnHead && b.toOn == OnHead) {
-                headStill.add(b);           // drawn where the nozzle is
+                (b.nozzle ? nozzleStill : headStill).add(b);    // drawn where the nozzle is
             } else {
                 look.moving.push_back(b);
             }
@@ -1122,8 +1138,8 @@ protected:
         put({0, -3, 0.2f}, {14, -3, 0.2f}, 2, 0.3f, {0.85f, 0.3f, 0.3f});     // X, at the origin
         put({-3, 0, 0.2f}, {-3, 14, 0.2f}, 2, 0.3f, {0.3f, 0.75f, 0.4f});       // Y
         bedStill.markLow();         // (the plate alone: what is drawn without the machine)
-        for (const Bar &b : onBed)
-            bedStill.add(b);
+        for (const Bar &b : onBed)      // (the plate's own parts: the bed's surface, solid on "See through")
+            (b.plate ? bedStill : bedParts).add(b);
         // strands of a tool head whose filament's colour the record does not say: in this look's usual one
         if (!look.tools.rgb.isEmpty()) {
             for (size_t i = 0; i < plastic.count() && i < strandFeed.size(); i++)
@@ -1156,6 +1172,8 @@ protected:
         machineRound.clear();
         machineFaint.clear();
         machineFaintRound.clear();
+        nozzleBox.clear();
+        nozzleRound.clear();
         const float BX = float(bedX), BY = float(bedY), TOP = float(tall), YF = BY / 2;    // YF: the nozzle's line on a KE
         const float x = head().x(), y = head().y(), z = head().z();
         const QVector3D off = bedShift();
@@ -1225,8 +1243,11 @@ protected:
                 const QVector3D at = on ? nozzleAt : QVector3D(float(told ? dockX[i] : T.x[i]) + T.latch[i], dy, nz);
                 float own[3];
                 toolColour(i, own);
-                for (const Bar &b : T.parts[size_t(i)])
-                    (b.round ? machineRound : m).add(at + b.a, at + b.b, b.w, b.h, b.tint ? own : b.rgb, -1);
+                for (const Bar &b : T.parts[size_t(i)]) {
+                    // (the nozzle of the head carried: solid on "See through"; a docked head's fades whole)
+                    Boxes &to = b.nozzle && on ? (b.round ? nozzleRound : nozzleBox) : (b.round ? machineRound : m);
+                    to.add(at + b.a, at + b.b, b.w, b.h, b.tint ? own : b.rgb, -1);
+                }
                 if (!showMachine || above)
                     continue;
                 for (const Look::Tube &t : T.tubes) {
@@ -1245,25 +1266,29 @@ protected:
             return;
         }
         const auto brass = {0.85f, 0.68f, 0.3f};
+        // the nozzle that prints: its heater block and tip (solid on "See through")
+        auto nozzle = [this](QVector3D a, QVector3D b, float w, float h, std::initializer_list<float> c) { nozzleBox.add(a, b, w, h, c.begin(), -1); };
         // the hot end of an ordinary head: heater block and nozzle, its tip at (hx, hy, hz)
         auto hotend = [&](float hx, float hy, float hz, std::initializer_list<float> c) {
-            put({hx - 7, hy, hz + 18}, {hx + 7, hy, hz + 18}, 12, 12, c);
-            put({hx, hy, hz + 6}, {hx, hy, hz}, 1.2f, 1.2f, brass);
-            put({hx, hy, hz + 6.5f}, {hx, hy, hz + 6}, 5, 5, brass);
+            nozzle({hx - 7, hy, hz + 18}, {hx + 7, hy, hz + 18}, 12, 12, c);
+            nozzle({hx, hy, hz + 6}, {hx, hy, hz}, 1.2f, 1.2f, brass);
+            nozzle({hx, hy, hz + 6.5f}, {hx, hy, hz + 6}, 5, 5, brass);
         };
         // A changer's hot end, as on the K3: a bright metal body with its two round windows near
         // the top and a band in the colour of its filament across the front, a small heater
-        // block under it, the nozzle.  Its tip at (hx, hy, hz); the front is towards -Y.
-        auto cartridge = [&](float hx, float hy, float hz, std::initializer_list<float> tint) {
+        // block under it, the nozzle.  Its tip at (hx, hy, hz); the front is towards -Y.  On the
+        // head (`printing`): its heater and nozzle are the nozzle that prints.
+        auto cartridge = [&](float hx, float hy, float hz, std::initializer_list<float> tint, bool printing) {
+            auto tip = [&](QVector3D a, QVector3D b, float w, float h, std::initializer_list<float> c) { (printing ? nozzleBox : m).add(a, b, w, h, c.begin(), -1); };
             const auto silver = {0.78f, 0.79f, 0.81f}, shade = {0.60f, 0.61f, 0.64f}, hole = {0.08f, 0.08f, 0.09f};
             put({hx - 8, hy, hz + 36}, {hx + 8, hy, hz + 36}, 13, 9, shade);             // the lugs at the top
             put({hx - 7, hy, hz + 27}, {hx + 7, hy, hz + 27}, 12, 14, silver);           // the body
             for (float ex : {-4.5f, 4.5f})
                 put({hx + ex - 1.6f, hy - 6.6f, hz + 34}, {hx + ex + 1.6f, hy - 6.6f, hz + 34}, 0.5f, 3.2f, hole);
             put({hx - 7, hy - 6.2f, hz + 22}, {hx + 7, hy - 6.2f, hz + 22}, 0.6f, 4, tint);   // whose it is
-            put({hx - 4, hy, hz + 13}, {hx + 4, hy, hz + 13}, 8, 6, {0.42f, 0.40f, 0.38f});   // the heater
-            put({hx, hy, hz + 7}, {hx, hy, hz}, 1.2f, 1.2f, brass);
-            put({hx, hy, hz + 7.5f}, {hx, hy, hz + 7}, 4, 4, brass);
+            tip({hx - 4, hy, hz + 13}, {hx + 4, hy, hz + 13}, 8, 6, {0.42f, 0.40f, 0.38f});   // the heater
+            tip({hx, hy, hz + 7}, {hx, hy, hz}, 1.2f, 1.2f, brass);
+            tip({hx, hy, hz + 7.5f}, {hx, hy, hz + 7}, 4, 4, brass);
         };
         static const std::initializer_list<float> tints[] = {{0.85f, 0.70f, 0.15f}, {0.86f, 0.86f, 0.88f}, {0.55f, 0.56f, 0.60f},
                                                              {0.45f, 0.30f, 0.85f}, {0.30f, 0.70f, 0.40f}, {0.80f, 0.25f, 0.22f}};
@@ -1315,10 +1340,10 @@ protected:
                     std::copy(tints[n % 6].begin(), tints[n % 6].end(), own);
                 const std::initializer_list<float> tint = {own[0], own[1], own[2]};
                 if (hotendAt[n] >= 0 && hotendAt[n] < places) {
-                    cartridge(float(rackX[hotendAt[n]]), ry, rz, tint);
+                    cartridge(float(rackX[hotendAt[n]]), ry, rz, tint, false);
                     guide(float(rackX[hotendAt[n]]), ry + 12, rz + 94, tint);
                 } else if (hotendAt[n] == places) {
-                    cartridge(nx, ny, nz, tint);
+                    cartridge(nx, ny, nz, tint, true);
                     guide(nx, ny - 6, nz + 92, tint);       // on the head's top, in front of its cable
                     carried = true;
                 }
@@ -1735,8 +1760,8 @@ public:
 protected:
     size_t machineBoxes() const
     {
-        size_t n = machine.count() + machineRound.count();
-        for (const Still *s : {&frameStill, &faintStill, &bedStill, &headStill})
+        size_t n = machine.count() + machineRound.count() + nozzleBox.count() + nozzleRound.count();
+        for (const Still *s : {&frameStill, &faintStill, &bedStill, &headStill, &bedParts, &nozzleStill})
             n += s->box.count() + s->round.count();
         return n;
     }
@@ -1788,16 +1813,18 @@ protected:
     float curLift = 0, zmax = 0.4f;
     bool lifted = false;            // curLift is that of a strand
     Boxes plastic, tailBox, machine, machineRound{true}, purgeRound{true};
-    Boxes machineFaint, machineFaintRound{true};    // the moving parts that are cosmetic (drawn faint on "See through")
+    Boxes machineFaint, machineFaintRound{true};    // the moving parts that are cosmetic (looks.json "faint")
+    Boxes nozzleBox, nozzleRound{true};             // the nozzle that prints, where buildMachine draws it (solid on "See through")
     // purges: coming out, falling; lying on a pile, on the bed - near, and seen from far (coarser)
     Boxes purgeLive{CoilFine}, purgeFall{CoilFine}, purgePile{CoilPlain}, purgeBed{CoilFine}, purgePileFar{CoilTiny}, purgeBedFar{CoilTiny};
     bool purgesFar = false;                     // purgePileFar and purgeBedFar are the ones drawn
     Still frameStill, faintStill;   // the look's parts that stand still: solid ones, cosmetic ones (reshape())
-    Still bedStill, headStill;      // the bed's plate (its low part) and the look's parts on the bed; those on the head: each drawn shifted to where it is
+    Still bedStill, headStill;      // the bed's plate (its low part) and the plate's parts; the look's parts on the head: each drawn shifted to where it is
+    Still bedParts, nozzleStill;    // the look's other parts on the bed; its nozzle's (heater block, tip: "nozzle": true), on the head
     bool plateOn = true;            // the build plate is on the bed (setPlate)
     bool doorOpen = false, lidOpen = false;     // (setDoors)
     QSet<quint8> faintOn;           // the anchors whose parts are cosmetic (looks.json "faint")
-    bool seeThrough = false;        // the cosmetic parts drawn faint (setSeeThrough())
+    bool seeThrough = false;        // all but the nozzle that prints, the bed's surface and the plastic drawn faint (setSeeThrough())
     QVector3D nozzleAt;             // where the head is drawn (buildMachine())
     bool lookHead = false;          // the look's head is drawn (not the plain one, not a changer's)
 

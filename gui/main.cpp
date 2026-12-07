@@ -373,7 +373,7 @@ public:
         auto *byHeight = new QCheckBox(tr("Colour by height"));
         vrow->addWidget(byHeight);
         auto *seeThrough = new QCheckBox(tr("See through"));
-        seeThrough->setToolTip(tr("The frame, panels, screen, spools and other parts that could hide the print as faint shadows"));
+        seeThrough->setToolTip(tr("The whole machine as faint shadows, so that nothing hides the print: all but the nozzle that prints and the bed's surface"));
         // (SCRIBBLER_SEE_THROUGH=0|1: for the self-test's pictures, without touching the setting)
         seeThrough->setChecked(envSet("SEE_THROUGH") ? envInt("SEE_THROUGH") != 0
                                                                                 : QSettings().value("printer-window/see-through", false).toBool());
