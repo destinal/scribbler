@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "creality/i7-toolhead",
+  "rev": 1,
   "name": "SPARKX i7 tool-head board",
   "about": "The i7's tool-head board.",
   "chips": [

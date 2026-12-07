@@ -1352,6 +1352,81 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty() && !m.dir.join(update::RECORD).exists());
 }
 
+/// A board's correction reaches the printers that took the board before it: the SPARKX i7's tool head, whose
+/// hot-end fan runs with its pin low (rev 1; rev 0 had it high). Taken at the next start where the lock's copy is
+/// the library's, one save, said; `undo` takes it back and it is not taken again; a copy edited by hand stays,
+/// said at the start, by `hw ID` and in the config check, until `hw ID update boards.NAME`.
+#[test]
+fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
+    use super::update;
+    const I7: &str = "creality/sparkx-i7";
+    const HEAD: &str = "creality/i7-toolhead";
+    let lib = library::get("boards", HEAD).unwrap();
+    assert_eq!(lib["rev"], json!(1));
+    let mut old = lib.clone();
+    old.as_object_mut().unwrap().remove("rev");
+    old["connectors"]["FAN_HOTEND"].as_object_mut().unwrap().remove("active");
+    let text = template_text(I7, "SPARKX i7");
+    let made = |name: &str, lock_entry: Value| {
+        let m = printer(name, "sparkx-i7", json!({}));
+        for f in std::fs::read_dir(i7_fw()).unwrap().flatten() {
+            std::fs::copy(f.path(), m.dir.join("fw").join(f.file_name())).unwrap();
+        }
+        std::fs::remove_file(m.dir.join("cfg-now/printer.cfg")).unwrap();
+        let (read, _) = read_text(&text, &Defs::library()).unwrap();
+        let mut lock = Defs::library().lock(&read.uses);
+        lock["definitions"][format!("boards/{HEAD}")] = lock_entry;
+        std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
+        run::save(&m.dir, &text).unwrap();
+        m
+    };
+    let cfg_now = |m: &Printer| m.dir.join("cfg-now");
+    let hot_end_low = |m: &Printer| compile(&m.dir, &cfg_now(m)).unwrap().out.description["fans"][0]["drive_low"].clone();
+    let saves = |m: &Printer| std::fs::read_dir(m.dir.join(HISTORY)).map(|d| d.flatten().filter(|e| e.path().is_file()).count()).unwrap_or(0);
+
+    // adopted before the correction (a lock written without fingerprints): the fan ran with its pin high
+    let m = made("bcorr", json!({"rev": 0, "definition": old}));
+    assert_eq!(hot_end_low(&m), json!(false));
+    let before = saves(&m);
+    let said = update::at_start(&m.dir, &cfg_now(&m));
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("board correction taken (creality/i7-toolhead rev 0 -> 1, board head): connectors.FAN_HOTEND.active nothing -> \"low\""), "{said:?}");
+    assert_eq!((saves(&m), &jsonc::parse(&file(&m)).unwrap().value["boards"]["head"]["rev"]), (before + 1, &json!(1)));
+    assert_eq!(hot_end_low(&m), json!(true));
+    // the machine is the library's again, byte for byte
+    assert_eq!(compile(&m.dir, &cfg_now(&m)).unwrap().out.description, lowered_with(&text, None, &m.dir.join("fw")).description);
+    assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("board correction taken at a start (creality/i7-toolhead rev 0 -> 1, board head)")));
+    assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty() && defs_of(&m.dir).newer_in_library().is_empty());
+    // undone: the first revision again, and not taken again; `update` takes it when asked
+    edit::undo(&m).unwrap();
+    assert_eq!((file(&m), hot_end_low(&m)), (text.clone(), json!(false)));
+    assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty());
+    assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("board correction taken back (creality/i7-toolhead rev 1 -> 0, board head)")), "{:?}", update::lines(&m.dir));
+    update::update(&m, "boards.head").unwrap();
+    assert_eq!(hot_end_low(&m), json!(true));
+    assert!(update::update(&m, "boards.head").is_err());
+
+    // the lock's copy edited by hand (its fingerprint no longer fits): never overwritten, said everywhere
+    let mut mine = old.clone();
+    mine["connectors"]["FAN_HOTEND"]["volts"] = json!(12);
+    let m = made("bcorr-own", json!({"rev": 0, "hash": hash(&old), "definition": mine}));
+    let kept = file(&m);
+    let said = update::at_start(&m.dir, &cfg_now(&m));
+    assert!(said.len() == 1 && said[0].starts_with("board correction NOT taken (creality/i7-toolhead rev 0 -> 1, board head): this printer's copy of the board (hardware.lock.json, \"boards/creality/i7-toolhead\") was edited by hand"), "{said:?}");
+    assert_eq!((file(&m), hot_end_low(&m)), (kept, json!(false)));
+    assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("board correction NOT taken")));
+    assert!(update::boards_not_taken(&m.dir)[0].contains("`scribbler hw ID update boards.head`"));
+    assert_eq!(update::at_start(&m.dir, &cfg_now(&m)).len(), 1, "said at each start while it stands");
+    update::update(&m, "all").unwrap();
+    assert_eq!(hot_end_low(&m), json!(true));
+    assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty() && update::boards_not_taken(&m.dir).is_empty());
+    // a lock written now keeps each definition's fingerprint, and the board's entry may only name a revision it holds
+    let lock: Value = serde_json::from_str(&std::fs::read_to_string(m.dir.join(LOCK)).unwrap()).unwrap();
+    assert_eq!(lock["definitions"][format!("boards/{HEAD}@1")]["hash"], json!(hash(lib)));
+    let wrong = read_text(&file(&m).replace("\"rev\": 1", "\"rev\": 7"), &defs_of(&m.dir)).unwrap_err().to_string();
+    assert!(wrong.contains("this printer's lock has no revision 7 of the board \"creality/i7-toolhead\""), "{wrong}");
+}
+
 /// The K1 Max on the CFS-C firmware line: the K1 Max's boards, configured otherwise by that firmware. Its
 /// extruder's driver is configured with a DIAG line on the MAINBOARD's PB12 (a pin without a chip's name - the X
 /// driver's DIAG): the part's own word on its on-board driver's lines ("driver"), both parts "shared".

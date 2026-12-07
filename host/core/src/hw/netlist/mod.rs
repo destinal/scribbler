@@ -132,6 +132,21 @@ impl Defs {
         self.locked.get(&format!("{kind}/{id}")).or_else(|| library::get(kind, id))
     }
 
+    /// The id a board's entry of the file is read with: its "is", or "is@N" where the entry names a revision
+    /// ("rev": N) other than the one the lock first took - a board correction taken since (`update`) is kept
+    /// beside the first ("boards/ID@N"), so that `hw ID undo` (the entry without its "rev") goes back to it.
+    pub fn board_id(&self, entry: &Value) -> Option<String> {
+        let is = entry["is"].as_str()?;
+        let Some(rev) = entry["rev"].as_u64() else { return Some(is.to_string()) };
+        let first = self.get("boards", is).and_then(|d| d["rev"].as_u64()).unwrap_or(0);
+        Some(if first == rev { is.to_string() } else { format!("{is}@{rev}") })
+    }
+
+    /// A board's entry of the file: its definition (`board_id`).
+    pub fn board(&self, entry: &Value) -> Option<&Value> {
+        self.get("boards", &self.board_id(entry)?)
+    }
+
     /// The lock file's contents for these definitions (kind/id): each with its revision and its
     /// whole text, so that a later change of the library does not change this printer unasked.
     pub fn lock(&self, used: &[String]) -> Value {
@@ -139,7 +154,7 @@ impl Defs {
         for key in used {
             let Some((kind, id)) = key.split_once('/') else { continue };
             if let Some(d) = self.get(kind, id) {
-                defs.insert(key.clone(), json!({"rev": d["rev"].as_u64().unwrap_or(0), "definition": d}));
+                defs.insert(key.clone(), json!({"rev": d["rev"].as_u64().unwrap_or(0), "hash": hash(d), "definition": d}));
             }
         }
         json!({
@@ -149,13 +164,32 @@ impl Defs {
         })
     }
 
-    /// Definitions of the lock the library now has a newer revision of: (kind/id, the lock's, the library's).
+    /// Definitions of the lock the library now has a newer revision of: (kind/id, the lock's, the library's). A
+    /// board's corrections taken since ("boards/ID@N") count as the lock's.
     pub fn newer_in_library(&self) -> Vec<(String, u64, u64)> {
-        self.locked.iter().filter_map(|(k, d)| {
+        self.locked.iter().filter(|(k, _)| !k.contains('@')).filter_map(|(k, d)| {
             let (kind, id) = k.split_once('/')?;
-            let (mine, lib) = (d["rev"].as_u64().unwrap_or(0), library::get(kind, id)?["rev"].as_u64().unwrap_or(0));
+            let later = self.locked.iter().filter(|(l, _)| l.split_once('@').is_some_and(|(base, _)| base == k)).filter_map(|(_, d)| d["rev"].as_u64());
+            let mine = later.chain(d["rev"].as_u64()).max().unwrap_or(0);
+            let lib = library::get(kind, id)?["rev"].as_u64().unwrap_or(0);
             (lib > mine).then(|| (k.clone(), mine, lib))
         }).collect()
+    }
+}
+
+/// A definition's fingerprint, kept in the lock beside it ("hash"): where the definition no longer gives it, the
+/// lock was edited by hand, and a correction from the library does not overwrite it (`update`).
+pub fn hash(def: &Value) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(serde_json::to_string(def).unwrap_or_default().as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+impl Defs {
+    /// The lock's entry of a definition was edited by hand since scribbler wrote it (its "hash" no longer fits; a
+    /// lock written before the hash was kept cannot tell, and is taken as written).
+    pub fn edited_by_hand(lock: &Value, key: &str) -> bool {
+        let e = &lock["definitions"][key];
+        e["hash"].as_str().is_some_and(|h| h != hash(&e["definition"]))
     }
 }
 
@@ -475,7 +509,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 Value::Null | Value::Bool(true) => {}
                 Value::Bool(false) => {
                     let is = b["is"].as_str().unwrap_or("");
-                    if chip.is_none() && defs.get("boards", is).is_some_and(|d| !d["host"].is_null()) {
+                    if chip.is_none() && defs.board(b).is_some_and(|d| !d["host"].is_null()) {
                         said.push(Issue { level: Level::Error, line: doc.line(&path), path, what: format!("board \"{id}\" ({is}) is the printer's own computer: it cannot be disabled (nothing would run)") });
                     } else {
                         off.push(Off { board: id.clone(), chip, path, chips: Vec::new(), parts: Vec::new() });
@@ -571,14 +605,23 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             r.error(&path, "no \"is\" (the board's definition in the library, such as \"creality/ke-mainboard\")".into());
             continue;
         };
-        let Some(def) = defs.get("boards", is) else {
+        if !b["rev"].is_null() && b["rev"].as_u64().is_none() {
+            r.error(&format!("{path}.rev"), format!("a board's revision is a whole number (the board correction taken: `hw ID` says it), not {}", jsonc::compact(&b["rev"])));
+            continue;
+        }
+        let key = defs.board_id(b).unwrap_or_else(|| is.to_string());
+        let Some(def) = defs.get("boards", &key) else {
+            if key != is {
+                r.error(&format!("{path}.rev"), format!("this printer's lock has no revision {} of the board \"{is}\" (it keeps the revisions it took)", b["rev"]));
+                continue;
+            }
             let all: Vec<String> = library::list("boards").into_iter().map(|(id, _)| id).collect();
             r.error(&format!("{path}.is"), format!("no board \"{is}\" in the library{}", meant(is, all.iter())));
             continue;
         };
-        r.used("boards", is);
+        r.used("boards", &key);
         for (key, _) in b.as_object().into_iter().flatten() {
-            if !["is", "chips", "set", "note", "enabled"].contains(&key.as_str()) {
+            if !["is", "rev", "chips", "set", "note", "enabled"].contains(&key.as_str()) {
                 r.say(Level::Warning, &format!("{path}.{key}"), format!("\"{key}\" is not a key of a board this version knows: kept, not used"));
             }
         }
@@ -1236,7 +1279,11 @@ pub(crate) fn lowered(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
 
 /// The same for a text the file does not have yet (what a command is about to write).
 pub(crate) fn lowered_text(dir: &Path, config: &Path, text: &str) -> anyhow::Result<Compiled> {
-    let defs = defs_of(dir);
+    lowered_text_with(dir, config, text, defs_of(dir))
+}
+
+/// `lowered_text` with these definitions (a lock not written yet).
+pub(crate) fn lowered_text_with(dir: &Path, config: &Path, text: &str, defs: Defs) -> anyhow::Result<Compiled> {
     let (machine, issues) = read_text(text, &defs)?;
     let file = config.join("printer.cfg");
     let cfg = file.is_file().then(|| crate::cfg::read(&file)).filter(|c| !c.is_empty());
@@ -1334,6 +1381,10 @@ pub fn changes_from_template(file: &Value, defs: &Defs) -> Option<Vec<String>> {
     let t = &defs.get("printers", file["from"].as_str()?)?["machine"];
     let plain = |v: &Value| {
         let mut v = v.clone();
+        // (a board's revision taken by a correction is not a change from the template)
+        if let Some(o) = v.as_object_mut() {
+            o.remove("rev");
+        }
         for c in v["chips"].as_object_mut().into_iter().flatten() {
             if let Some(o) = c.1.as_object_mut() {
                 o.remove("run");
@@ -1470,7 +1521,7 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
     match checked(m, &m.dir.join("cfg-now")) {
         Ok(c) => {
             s["boards"] = Value::Object(v["boards"].as_object().into_iter().flatten().map(|(id, b)| {
-                let def = defs.get("boards", b["is"].as_str().unwrap_or(""));
+                let def = defs.board(b);
                 let mut e = json!({"is": b["is"], "rev": def.and_then(|d| d["rev"].as_u64())});
                 // (said only where it is so: a printer's status stays what it was otherwise)
                 if b["enabled"] == false {

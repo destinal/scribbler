@@ -222,6 +222,8 @@ pub struct Report {
     /// the figures a calibration finds (the file's "calibration"): where the configuration has each - read from
     /// it at each start, never compared
     pub calibration: Vec<String>,
+    /// corrections of the library a start did not take (a board edited by hand: `update`), said beside the check
+    pub corrections: Vec<String>,
 }
 
 impl Report {
@@ -332,6 +334,9 @@ impl Report {
             if all {
                 out.extend(self.calibration.iter().map(|c| format!("    {c}")));
             }
+        }
+        for c in &self.corrections {
+            out.push(format!("note: {}", c.replace("hw ID ", &format!("hw {id} "))));
         }
         for k in &self.stale {
             out.push(format!("note: \"{k}\" is acknowledged in the hardware file and no longer found (`scribbler hw {id} unack {}` takes it out)", arg(k)));
@@ -529,7 +534,7 @@ impl Check<'_> {
             return None;
         }
         let c = &self.m.chips[chip];
-        let def = self.defs.get("boards", self.doc.value["boards"][&c.board]["is"].as_str()?)?;
+        let def = self.defs.board(&self.doc.value["boards"][&c.board])?;
         let wanted = format!("{}.{pin}", c.id);
         for (name, conn) in def["connectors"].as_object().into_iter().flatten() {
             let signals = conn["signals"].as_object();
@@ -872,7 +877,7 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         }
     }
     for (id, b) in doc.value["boards"].as_object().into_iter().flatten() {
-        let Some(def) = b["is"].as_str().and_then(|is| defs.get("boards", is)) else { continue };
+        let Some(def) = defs.board(b) else { continue };
         for (pin, what) in def["unmodelled"].as_object().into_iter().flatten() {
             if let Some((chip, pin)) = pin.split_once('.') {
                 if let Some(i) = m.chips.iter().position(|c| &c.board == id && (c.id == chip || c.def == chip)) {
@@ -1049,6 +1054,7 @@ pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Re
         return Ok(Report { no_config: Some(if fresh && !source.is_empty() { format!("no printer.cfg: {source}") } else { "this printer has no printer.cfg yet".to_string() }), ..Report::default() });
     }
     let mut report = check(&machine, &doc, &defs, &ghosts(&doc, &defs), &Cfg::read(&files), &source);
+    report.corrections = super::update::boards_not_taken(&m.dir);
     // a Creator 5's saved calibration stands over the configuration's figures (`cfg::saved_calibration`): said so
     if let Ok(text) = std::fs::read_to_string(m.dir.join("cfg-now").join(crate::cfg::CALIBRATION)) {
         const SECTION: &str = "creator5_toolchanger";

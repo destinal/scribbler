@@ -193,7 +193,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             // editing the file by command, in place (comments and layout stay); each change is kept in the history
             // the template's corrected value, where the printer's own was left at a start (`hw::netlist::update`)
             Some("update") => {
-                let Some(word) = args.get(1).filter(|_| args.len() == 2) else { bail!("hw ID update PATH|all   (`scribbler hw ID` lists the template corrections that were left)") };
+                let Some(word) = args.get(1).filter(|_| args.len() == 2) else { bail!("hw ID update PATH|boards.NAME|all   (`scribbler hw ID` lists the template's and the boards' corrections that were left)") };
                 for l in hw::netlist::update::update(m, word)? {
                     println!("{l}");
                 }

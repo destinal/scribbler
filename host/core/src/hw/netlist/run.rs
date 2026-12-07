@@ -223,7 +223,7 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
     if doc.value["parts"].get(part).is_none() && doc.value["boards"].get(board).is_some() {
         let b = &doc.value["boards"][board];
         let is = b["is"].as_str().unwrap_or("?");
-        let def = defs.get("boards", is);
+        let def = defs.board(b);
         let path = match chip {
             None => format!("boards.{board}.enabled"),
             Some(c) => {

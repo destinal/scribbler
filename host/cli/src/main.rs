@@ -545,7 +545,9 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
   hw ID update PATH|all              a correction of the model's template is taken at the printer's next start where
                                      the value was still the template's (said at the start and by `hw ID`; `undo`
                                      takes it back, and it is not taken again). A value you set yourself stays and is
-                                     reported: update takes the template's for it.
+                                     reported: update takes the template's for it. A board's newer revision is
+                                     taken the same way; one whose copy in the lock was edited by hand stays:
+                                     `update boards.NAME` takes the library's.
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file

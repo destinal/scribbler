@@ -448,8 +448,23 @@ template says something else since - a figure corrected - then at the printer's 
 What was taken and left is kept in `hardware.updates.json` beside the file (the newest ten
 starts that found any). A correction with which the file would not read or run is not taken,
 and said. A template whose meaning changes gets its `rev` raised; the comparison itself is by
-content. Only templates are followed so; a board's or a device's newer definition is still only
-noted. First use: the Hi's, the K2's and the SPARKX i7's bed, 800 W (rev 2).
+content. First use: the Hi's, the K2's and the SPARKX i7's bed, 800 W (rev 2).
+
+A **board's** newer revision reaches them too (a fault in a board file reaches no printer through
+its template: the SPARKX i7's tool head, whose hot-end fan runs with its pin low, rev 1). Where the
+library has a newer `rev` of a board the printer uses, at its next start:
+
+- the lock keeps the new revision beside the one it took (`"boards/ID@N"`) and the board's entry
+  in the file names it (`"rev": N`): one save in the history per board, a line at the start
+  (`board correction taken (creality/i7-toolhead rev 0 -> 1, board head):
+  connectors.FAN_HOTEND.active nothing -> "low" ...`) and in `scribbler hw ID`; `hw ID undo` takes
+  it back (the entry without `"rev"` reads the first revision again), and it is not taken again;
+- a board whose copy in the lock **was edited by hand** - the lock keeps a fingerprint (`"hash"`)
+  of each definition it writes, and it no longer fits - is not overwritten: said at each start, in
+  `hw ID` and in the config check, and `scribbler hw ID update boards.NAME|all` takes the
+  library's. A lock written before the fingerprint was kept cannot tell, and is taken as written;
+- a board's revision is raised whenever its meaning changes, as a template's. A device's newer
+  definition is still only noted.
 
 ### The T113 family, first part: the Hi, the K2 and the K2 Pro (`printers/creality/hi.json`, `k2.json`, `k2-pro.json`)
 
