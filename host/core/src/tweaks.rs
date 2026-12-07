@@ -450,14 +450,14 @@ pub fn list(m: &Machine) -> Value {
             Some("emulator") if !matches!(id, "fast_heat" | "heat_scale") => {
                 // (the accelerometers' settings: what this run started with is in its description)
                 let run = if running { read_json(&m.run_dir().join("printer.json")) } else { Value::Null };
+                // (the saved value is shown beside it, as saved_text: the state says only when it applies)
                 let now = match id {
                     "accel_ideal" => json!(if run["accel_ideal"] == true { "on" } else { "off" }),
-                    _ => json!(say_value(t, &saved)),
+                    _ => saved.clone(),
                 };
-                let said = say_value(t, &saved);
-                e["state"] = json!(if !running { format!("{said}; from the next start") }
-                                   else if id == "accel_ideal" && now != saved { format!("{said} from the next start (this run: {})", now.as_str().unwrap_or("")) }
-                                   else { format!("{said}; a change takes effect at the next start") });
+                e["state"] = json!(if !running { "from the next start".to_string() }
+                                   else if id == "accel_ideal" && now != saved { format!("takes effect at the next start (this run: {})", now.as_str().unwrap_or("")) }
+                                   else { "a change takes effect at the next start".to_string() });
                 e["pending"] = json!(running && id == "accel_ideal" && now != saved);
             }
             Some("emulator") => {
