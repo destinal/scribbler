@@ -28,16 +28,51 @@ and what wasn't.
 ## Which printers, which sensors
 
 The accelerometer chip is emulated at register level. The printer's own firmware talks to it over
-SPI or I2C exactly as on the real board. Klipper's `ACCELEROMETER_QUERY`, `TEST_RESONANCES`,
+SPI exactly as on the real board. Klipper's `ACCELEROMETER_QUERY`, `TEST_RESONANCES`,
 `SHAPER_CALIBRATE` and the makers' own self-checks (Creality's input-shaping step) all run unchanged.
 
-| Printer | Sensor | Where it sits |
-|---|---|---|
-| K1, K1 Max, K1C, K1 SE (and the CFS-C line) | ADXL345 | the nozzle board, on another chip than the motors |
-| Creality Hi | 2 x LIS2DW12 | X on the tool head's chip, Y on the bed's chip |
-| K2, K2 Pro | LIS2DW12 | |
-| K3 | LSM6DSO | also used for its sensorless "knock" homing |
-| FlashForge Creator 5 / 5 Pro | LIS2DW | |
+Three sensors are modelled: the ADXL345, the LIS2DW12 and the LSM6DSO. Some printers have one that
+is not:
+
+- the ADXL345 on the Nebula Pad itself (Ender-3 V3 KE, Ender-3 V3 SE, the CR-10 SE's second one).
+  It hangs on the pad's own SPI, which is not emulated.
+- the SV08's ADXL345, on a hardware SPI bus of its tool head's chip, which is not emulated either.
+- the SC7A20 that a U1 tool head may carry in place of an LIS2DW12.
+
+In the last column, **emulated** means the chips ran the maker's own firmware, and **simulated**
+means our model of that firmware ran instead (docs/fidelity.md). "Not checked" means no such run
+has been recorded.
+
+| Printer | Sensor(s) | Where | Seen in the emulator |
+|---|---|---|---|
+| Ender-3 V3 KE | ADXL345, not modelled | on the Nebula Pad itself (Klipper's process on the pad, the pad's SPI) | none: Klipper stops at "Invalid adxl345 id", emulated and simulated (2026-12-04) |
+| CR-10 SE | 2 x ADXL345, one modelled | `[adxl345 x]` on the tool head's chip; `[adxl345 y]` on the Nebula Pad, not modelled | X only. Emulated: the self-check's input shaping, mzv 47.2 and 53.6 Hz (2026-12-01). Simulated: `SHAPER_CALIBRATE AXIS=X`, mzv 53.6 Hz (2026-12-04) |
+| Ender-3 V3 SE (SimpleAF) | ADXL345, not modelled | on the Nebula Pad itself, in Creality's configuration for this printer | not checked; what SimpleAF sets up for it was not looked at |
+| K1 | ADXL345 | the nozzle board, on another chip than the motors | Emulated: the self-check's input shaping, ei 52.4 Hz, and a sweep with nothing set by hand, ei 52.2 Hz (2026-12-01). Simulated: not checked |
+| K1 Max | ADXL345 | the nozzle board | Emulated: the self-check's input shaping, ei 52.6 Hz, and a sweep with nothing set by hand, ei 52.2 Hz (2026-12-01). Simulated: not checked |
+| K1C | ADXL345 | the nozzle board | Emulated: the self-check's input shaping and `SHAPER_CALIBRATE` on both axes (2026-12-06, below); with SimpleAF (Kalico), `SHAPER_CALIBRATE AXIS=X` (2026-12-04). Simulated: `SHAPER_CALIBRATE AXIS=X`, ei 63.8 Hz (2026-12-03) |
+| K1 SE | ADXL345 | the nozzle board | Emulated: the self-check's input shaping ended in "Move queue overflow" (2026-12-01), the K1C's fault before the fix of 2026-12-03; not run since. Simulated: not checked |
+| K1C on the CFS-C line | ADXL345 | the nozzle board | Emulated: the self-check's input shaping, ei 53.4 Hz (2026-12-01). Simulated: not checked |
+| Hi | 2 x LIS2DW12 | X on the tool head's chip, Y on the chip under the bed | Emulated: `ACCELEROMETER_QUERY` on both and Creality's INPUTSHAPER (2026-11-29); `SHAPER_CALIBRATE AXIS=X` (2026-12-04); the self-check's input shaping (2026-12-06, below). Simulated: INPUTSHAPER, zv 52.4 / mzv 44.0 Hz (2026-12-05) |
+| Ender-3 V4 | 2 x LIS2DW12 | as on the Hi: X on the tool head's chip, Y on the chip under the bed | Emulated: the self-check's input shaping, zv 52.6 / 43.4 Hz (2026-12-01). Simulated: not offered for this printer |
+| K2 | LIS2DW12 | the tool head's chip | Emulated: the self-check's input shaping (2026-11-29); INPUTSHAPER, zv 52.4 / 43.4 Hz (2026-12-05). Simulated: the same, zv 52.4 / 43.4 Hz (2026-12-05) |
+| K2 Pro | LIS2DW12 | the tool head's chip | Emulated: the self-check's input shaping (2026-11-29); INPUTSHAPER, zv 52.4 / 43.4 Hz (2026-12-05). Simulated: the same (2026-12-05) |
+| K3 | LSM6DSO | the tool head's chip; also used for its sensorless "knock" homing | Emulated: the self-check's input shaping (2026-12-02); knock homing (2026-12-06, below). Simulated: knock homing (2026-12-06); input shaping not checked |
+| SPARKX i7 | 2 x LIS2DW12 | X on the tool head's chip, Y on the chip under the bed | Emulated: the self-check's input shaping (2026-11-30). Simulated: not offered for this printer |
+| SPARKX i8 | 2 x LIS2DW12 | X on the tool head's chip, Y on the chip under the bed (the i7's board) | Emulated: the self-check's input shaping (2026-12-01). Simulated: not offered for this printer |
+| SV08 | ADXL345, not modelled | the tool head's chip, on a hardware SPI bus | none: the emulator has no accelerometer for it |
+| U1 | LIS2DW12 or SC7A20 in each tool head; only the first head's is in Snapmaker's configuration. The LIS2DW12 is modelled, the SC7A20 is not | the tool head's chip, its SPI1 | Emulated: `SHAPER_CALIBRATE`, mzv 53.6 / 44.2 Hz (2026-12-03), and the vibration step of Snapmaker's first-start calibration (2026-12-03). Simulated: `SHAPER_CALIBRATE`, the same (2026-12-05) |
+| Creator 5 | LIS2DW12 | the eBoard on the carriage (an N32G455), its SPI1 | not checked |
+| Creator 5 Pro | LIS2DW12 | the eBoard on the carriage (an N32G455), its SPI1 | On OpenCreator (Kalico). Emulated: `ACCELEROMETER_QUERY`, `SHAPER_CALIBRATE`, mzv 51.4 / 39.6 Hz (2026-12-04). Simulated: `SHAPER_CALIBRATE`, mzv 51.6 / 41.0 Hz (2026-12-04) |
+| Creator 5 (OpenCreator from Scratch) | as the Creator 5 | as the Creator 5 | not checked |
+| Creator 5 Pro (OpenCreator from Scratch) | as the Creator 5 Pro | as the Creator 5 Pro | not checked |
+
+The Creator 5's sensor is the one OpenCreator's configuration names. FlashForge's own
+configuration has its `[adxl345]` commented out; what FlashForge's firmware uses was not looked
+at, and that firmware has not been run.
+
+Not in the table: the K2 Plus, the mBox and the Ender-3 V3 Mega do not start yet (README,
+Printers). Their sensors have not been looked at.
 
 ## What the sensors measure: the resonance model
 
@@ -84,6 +119,8 @@ behaviour, not your printer's numbers.
 ## What has been checked
 
 All of this was on emulated printers, on 2026-12-06, with the printers' own firmware and Klipper.
+What was seen before, printer by printer, is in the table under
+[Which printers, which sensors](#which-printers-which-sensors).
 
 - **K1C (ADXL345):**
   - Creality's own self-check passed, input shaping included (10 min 12 s).
@@ -133,12 +170,14 @@ Everything a real printer offers works there, because it is the printer's own so
   the test moves, and the speed graph in **Graphs** shows whether time had to slow while the
   chips worked.
 
-Settings, on the printer window's **Tweaks** tab:
+Settings, on the launcher's **Settings** page, in the group "Faster, less faithful" (not on the
+printer window's Tweaks tab, which lists only what Klipper is given while it runs):
 
 - **Accelerometers without their noise (less faithful)**: a switch, off by default; it takes
-  effect at the next start.
-- **Resonance profile**: shows which profile is in use, the model's or your own. Choosing a
-  profile file is on the command line for now (`scribbler set ID resonance=FILE`).
+  effect at the next start. It is one of the settings for special cases: click "Show the
+  settings for special cases" to see it while it is off.
+- **Resonance profile**: listed there, but choosing a profile file is on the command line for
+  now (`scribbler set ID resonance=FILE`; `resonance=model` goes back).
 
 Not in the GUI yet: the vibration recorder (`scribbler vib`) and the A/B shaper harness
 (`tools/shaper-ab.py`). Both are command-line tools today.
