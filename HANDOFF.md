@@ -14372,3 +14372,12 @@ Open:
 - target/mips/tcg/translate.c gen_swlr_inline() (marker gen_swlr_inline): the helpers' byte stores in their order,
   the first at the effective address, the rest in the same word. SCRIBBLER_MIPS_SWLR_INLINE=0: the helpers.
 - Tests: the K1C set incl. swlr (every offset), all 0. Broken variants caught (SWR one byte short; a stray 0 byte).
+
+## QEMU's TLB grows when pages keep sharing a place (2026-12-06, job mipsspeed, fix 8)
+
+- accel/tcg/cputlb.c (shared; marker n_conflicts in include/hw/core/cpu.h): CPUTLBDesc.n_conflicts counts victim
+  TLB hits; at >= the table size tlb_grow_locked() doubles the table whatever its use (to 2^15; QEMU's resize
+  shrinks it at a little-used flush). SCRIBBLER_TLB_GROW_CONFLICTS=0: only the full table grows. At most 80 B an
+  entry: 2.5 MiB per MMU index at 2^15 (+ the old table until the next flush).
+- Tests: the K1C set incl. tlbconf (buffers 1-8 MiB apart), all 0; Hi 0. 434 of 448 grows were conflict grows;
+  QEMU's resize shrinks back (16384 -> 2048 after spread). Broken variant caught (wrong page at a grow).

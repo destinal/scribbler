@@ -141,6 +141,9 @@ to_patch DISAS_ERET target/mips/tcg/translate.h \
 # ... before MIPS SWL/SWR became byte stores in the translated code (gen_swlr_inline)
 to_patch gen_swlr_inline target/mips/tcg/translate.c \
     target/mips/tcg/translate.c
+# ... before QEMU's TLB grew when pages kept sharing a place (n_conflicts)
+to_patch n_conflicts include/hw/core/cpu.h \
+    accel/tcg/cputlb.c include/hw/core/cpu.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
