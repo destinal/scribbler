@@ -2359,8 +2359,9 @@ private:
             {"your computer is busy", QT_TRANSLATE_NOOP("Tip", "your computer is busy: the printer's own computer is working and got less of your computer's time than it needs, so time is slowed until it has caught up")},
             {"printer's computer busy", QT_TRANSLATE_NOOP("Tip", "printer's computer busy: the processors of the printer's own computer are working flat out, so time is slowed to give its programs (Klipper) the time they would have on the real board")},
             {"co-processor behind", QT_TRANSLATE_NOOP("Tip", "co-processor behind: the printer's controller core inside its main chip fell behind the clock, so time is slowed until it has caught up")},
-            {"measuring vibrations", QT_TRANSLATE_NOOP("Tip", "measuring vibrations: while the accelerometer measures resonances, time runs slower by the amount given for this printer by hand (busy_slow on the command line)")},
-            {"probing", QT_TRANSLATE_NOOP("Tip", "probing: while the nozzle comes down on a probe that another chip reads, time runs slower by the amount given for this printer by hand (probe_slow on the command line)")},
+            // (named only while a fixed slow-down set by hand is in force: printer_boards.c boards_get_status)
+            {"measuring vibrations", QT_TRANSLATE_NOOP("Tip", "measuring vibrations: an accelerometer is measuring, and a fixed slow-down for that was set for this printer by hand (the launcher's Settings: Fixed slow-down). Without it, time slows only where it must, by itself.")},
+            {"probing", QT_TRANSLATE_NOOP("Tip", "probing: a probe that another chip reads is coming down, and a fixed slow-down for that was set for this printer by hand (the launcher's Settings: Fixed slow-down). Without it, time slows only where it must, by itself.")},
         };
         QStringList lines;
         for (const QString &w : why.split(", ", Qt::SkipEmptyParts)) {

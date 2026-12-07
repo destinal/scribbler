@@ -1,6 +1,7 @@
 // The printer window's Tweaks view (the tweaks engine, host/core tweaks.rs): what is changed
 // while the printer runs. The controller chips, each as it runs now (emulated or simulated: the
-// choice is on the manager's Hardware page, which a button here opens); the tweaks Klipper is given live (SimpleAF's heat soak), each with its
+// choice is on the manager's Hardware page, which a button here opens); where the printer has an
+// accelerometer, its two settings (the resonance profile, noiseless; from the next start); the tweaks Klipper is given live (SimpleAF's heat soak), each with its
 // state as read from the printer; a staged Klipper restart with "Restart now" (not while
 // printing), and whether Klipper came back ready. Everything else that is set for a printer is
 // on the manager's Settings page (settings.h), which a link here opens. Every value is a saved
@@ -8,6 +9,172 @@
 // box that shows each setting.
 #pragma once
 #include "widgets.h"
+
+// The resonance profile (tweak "resonance", kind "profile": host/core resonance.rs), shared by the
+// Tweaks tab's Accelerometers group and the launcher's Settings page: what is in use in one line,
+// the modes behind More, and the buttons that choose a file or go back to the model's. A file is
+// read and checked by the host (nvm_tweak_set_json with its path); a refused one changes nothing.
+namespace resonance {
+
+// a vector of the printer's axes, in words: "X", "X, 0.2 Y"
+inline QString axes(const QJsonArray &v)
+{
+    QStringList out;
+    const char *names[3] = {"X", "Y", "Z"};
+    double top = 0;
+    for (const auto &x : v)
+        top = qMax(top, qAbs(x.toDouble()));
+    for (int i = 0; i < 3 && i < v.size(); i++) {
+        const double x = v[i].toDouble();
+        if (qAbs(x) < 1e-9)
+            continue;
+        out << (qAbs(qAbs(x) - top) < 1e-9 && x > 0 ? QString(names[i]) : QStringLiteral("%1 %2").arg(QString::number(x, 'g', 2), names[i]));
+    }
+    return out.isEmpty() ? QObject::tr("nothing") : out.join(", ");
+}
+
+inline QString modeName(const QJsonObject &m)
+{
+    const QString drive = axes(m["drive"].toArray());
+    return m["base"].toString() == "head" ? QObject::tr("%1 → head").arg(drive) : drive;
+}
+
+// "47.9 Hz X, 43.0 Hz Y, 119.7 Hz on the head"
+inline QString modesShort(const QJsonObject &p)
+{
+    QStringList out;
+    for (const auto &v : p["modes"].toArray()) {
+        const QJsonObject m = v.toObject();
+        out << (m["base"].toString() == "head" ? QObject::tr("%1 Hz on the head") : QObject::tr("%1 Hz %2").arg("%1", axes(m["drive"].toArray())))
+                   .arg(QString::number(m["hz"].toDouble(), 'f', 1));
+    }
+    return out.join(", ");
+}
+
+inline int modeCount(const QJsonValue &p) { return int(p.toObject()["modes"].toArray().size()); }
+
+inline QString modes(int n) { return n == 1 ? QObject::tr("1 mode") : QObject::tr("%1 modes").arg(n); }
+
+// the one line: which profile is in use (and, while a change waits for the next start, so)
+inline QString line(const QJsonObject &t)
+{
+    const QJsonValue saved = t["saved"];
+    const QString file = t["file"].toString().toHtmlEscaped();
+    QString out;
+    if (saved.isObject())
+        out = QObject::tr("Your own: %1%2: %3.").arg(file.isEmpty() ? QString() : "<b>" + file + "</b> · ", modes(modeCount(saved)), modesShort(saved.toObject()).toHtmlEscaped());
+    else if (saved.isArray())
+        out = QObject::tr("Your own, one for each accelerometer%1: %2.").arg(file.isEmpty() ? QString() : " (<b>" + file + "</b>)", t["saved_text"].toString().toHtmlEscaped());
+    else if (t["model_profile"].isObject())
+        out = QObject::tr("The model's: %1, measured: %2.").arg(modes(modeCount(t["model_profile"])), modesShort(t["model_profile"].toObject()).toHtmlEscaped());
+    else {
+        const QJsonArray hz = t["model_hz"].toArray();
+        out = QObject::tr("The model's: one mode a axis, %1 Hz in X and %2 Hz in Y (guesses, not measured on any printer).")
+                  .arg(hz.isEmpty() ? 52 : hz[0].toDouble()).arg(hz.size() < 2 ? 43 : hz[1].toDouble());
+    }
+    // (the state: "takes effect at the next start (this run: X)")
+    const QString st = t["state"].toString();
+    const int at = st.indexOf(QStringLiteral("this run: "));
+    if (t["pending"].toBool() && at >= 0 && st.endsWith(')'))
+        out += QObject::tr(" · this run still uses %1").arg(st.mid(at + 10).chopped(1).toHtmlEscaped());
+    return out;
+}
+
+// behind More: the modes, the file's sources, that a copy is kept; then what it is
+inline QString detail(const QJsonObject &t)
+{
+    const QJsonValue saved = t["saved"];
+    QString out;
+    auto table = [](const QJsonObject &p) {
+        QString h = QObject::tr("<table cellspacing=0 cellpadding=3><tr><th align=left>Mode</th><th align=right>Hz</th><th align=right>Damping</th>"
+                                "<th align=left>Where it rings</th><th align=left>Shows on the sensor in</th><th align=left>Changes over the bed</th></tr>");
+        for (const auto &v : p["modes"].toArray()) {
+            const QJsonObject m = v.toObject(), g = m["grid"].toObject();
+            QString grid = QObject::tr("no");
+            if (!g.isEmpty()) {
+                const int nx = int(g["x"].toArray().size()), ny = int(g["y"].toArray().size());
+                grid = nx && ny ? QObject::tr("yes (%1 × %2)").arg(nx).arg(ny) : nx ? QObject::tr("yes (%1 along X)").arg(nx) : QObject::tr("yes (%1 along Y)").arg(ny);
+            }
+            h += QStringLiteral("<tr><td>%1</td><td align=right>%2</td><td align=right>%3</td><td>%4</td><td>%5</td><td>%6</td></tr>")
+                     .arg(modeName(m).toHtmlEscaped(), QString::number(m["hz"].toDouble(), 'f', 1), QString::number(m["damping"].toDouble(), 'f', 3),
+                          m["base"].toString() == "head" ? QObject::tr("rings on the head") : QObject::tr("on the belts"), axes(m["sense"].toArray()).toHtmlEscaped(), grid);
+        }
+        h += QStringLiteral("</table>");
+        QStringList src;
+        for (const auto &v : p["sources"].toArray())
+            src << v.toString();
+        if (!src.isEmpty())
+            h += QObject::tr("Sources (from the file): %1<br>").arg(("\"" + src.join("\"; \"") + "\"").toHtmlEscaped());
+        return h;
+    };
+    if (saved.isObject()) {
+        out += table(saved.toObject());
+        out += QObject::tr("scribbler keeps its own copy: editing the file later changes nothing until you choose it again.<br><br>");
+    } else if (saved.isArray()) {
+        int i = 0;
+        for (const auto &p : saved.toArray()) {
+            out += QObject::tr("<b>Accelerometer %1</b>: ").arg(++i) + (p.isObject() ? table(p.toObject()) : QObject::tr("the model's<br>"));
+        }
+        out += QObject::tr("scribbler keeps its own copy: editing the file later changes nothing until you choose it again.<br><br>");
+    } else if (t["model_profile"].isObject()) {
+        out += table(t["model_profile"].toObject()) + "<br>";
+    }
+    out += t["description"].toString().toHtmlEscaped();
+    if (!t["warning"].toString().isEmpty())
+        out += "<br><br>" + t["warning"].toString().toHtmlEscaped();
+    if (!t["state"].toString().isEmpty())
+        out += "<br><br>" + QObject::tr("Now: %1.").arg(t["state"].toString().toHtmlEscaped());
+    return out;
+}
+
+// The buttons: "Choose a profile file…", or "Choose another…" and "Use the model's" once one is set.
+// onSet gets the value for nvm_tweak_set_json: the file's path or "model", as JSON.
+class Choice : public QWidget
+{
+public:
+    std::function<void(const QByteArray &)> onSet;
+
+    explicit Choice(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        auto *h = new QHBoxLayout(this);
+        h->setContentsMargins(0, 0, 0, 0);
+        pick = new QPushButton(tr("Choose a profile file…"));
+        pick->setToolTip(tr("A resonance profile in JSON (tools/resonance-fit.py makes one from a real printer's Klipper recordings). "
+                            "It is read and checked now; a copy is kept with the printer's settings."));
+        model = new QPushButton(tr("Use the model's"));
+        model->setToolTip(tr("Back to the model's own profile (resonance=model)"));
+        h->addWidget(pick);
+        h->addWidget(model);
+        connect(pick, &QPushButton::clicked, this, [this] {
+            QSettings st;
+            const QString dir = st.value("resonance/dir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString();
+            const QString f = QFileDialog::getOpenFileName(this, tr("A resonance profile"), dir, tr("Resonance profiles (*.json);;All files (*)"));
+            if (f.isEmpty())
+                return;
+            st.setValue("resonance/dir", QFileInfo(f).absolutePath());
+            const QByteArray quoted = QJsonDocument(QJsonArray{QDir::toNativeSeparators(f)}).toJson(QJsonDocument::Compact);
+            if (onSet)
+                onSet(quoted.mid(1, quoted.size() - 2));        // (["path"] -> "path")
+        });
+        connect(model, &QPushButton::clicked, this, [this] { if (onSet) onSet("\"model\""); });
+    }
+
+    // the buttons for the tweak's state: enabled when the tweak can be set now
+    void show(const QJsonObject &t, bool enabled)
+    {
+        const bool own = t["saved"].isObject() || t["saved"].isArray();
+        pick->setText(own ? tr("Choose another…") : tr("Choose a profile file…"));
+        model->setVisible(own);
+        pick->setEnabled(enabled);
+        model->setEnabled(enabled);
+        pick->setAccessibleName(own ? tr("Choose another resonance profile") : tr("Choose a resonance profile file"));
+    }
+
+private:
+    QPushButton *pick, *model;
+};
+
+}   // namespace resonance
 
 class TweaksPage : public QWidget
 {
@@ -55,6 +222,27 @@ public:
         cbl->addLayout(chipGrid);
         il->addWidget(chipsBox);
         chipsBox->setVisible(false);
+        // the accelerometers' two settings (emulator layer, from the next start), where the printer has one
+        accelBox = new QGroupBox(tr("Accelerometers"));
+        accelGrid = new QGridLayout(accelBox);
+        accelGrid->setColumnStretch(0, 1);
+        accelGrid->setVerticalSpacing(4);
+        auto *accelLead = new QLabel(tr("How the emulated accelerometers measure. Both take effect at the printer's next start."));
+        accelLead->setWordWrap(true);
+        accelLead->setEnabled(false);
+        accelGrid->addWidget(accelLead, 0, 0, 1, 4);
+        resRow = accelRow(1, "resonance");
+        auto *choice = new resonance::Choice;
+        resRow.control = choice;
+        choice->onSet = [this](const QByteArray &v) { setTweak("resonance", v); };
+        accelGrid->addWidget(choice, 1, 3, Qt::AlignTop);
+        idealRow = accelRow(4, "accel_ideal");
+        auto *ideal = new QCheckBox(tr("On"));
+        idealRow.control = ideal;
+        connect(ideal, &QCheckBox::toggled, this, [this](bool on) { setTweak("accel_ideal", on ? "\"on\"" : "\"off\""); });
+        accelGrid->addWidget(ideal, 4, 3, Qt::AlignTop);
+        il->addWidget(accelBox);
+        accelBox->setVisible(false);
         grid = new QGridLayout;
         il->addLayout(grid, 1);
         grid->setColumnStretch(2, 1);
@@ -87,7 +275,7 @@ public:
     }
 
     // For the selftest (PrinterWindow::play): "tweak ID VALUE" (VALUE as JSON or a word), "prepare ID",
-    // "restart", "advanced on|off", "chip NAME simulated|emulated"
+    // "restart", "advanced on|off", "chip NAME simulated|emulated", "more resonance|accel_ideal"
     bool play(const QString &what, const QString &arg)
     {
         if (what == "tweak") {
@@ -101,6 +289,8 @@ public:
             advanced->setChecked(arg == "on");
         } else if (what == "chip") {
             setChip(arg.section(' ', 0, 0), arg.section(' ', 1, 1));
+        } else if (what == "more" && (arg == "resonance" || arg == "accel_ideal")) {     // an Accelerometers row's More
+            (arg == "resonance" ? resRow : idealRow).more->click();
         } else {
             return false;
         }
@@ -127,6 +317,81 @@ private:
         });
     }
 
+    // one of the Accelerometers group's rows, from grid line `line`: its name and line, a tag,
+    // More, its control (column 3, set by the caller); under them a refusal, and what More opens
+    struct AccelRow {
+        QLabel *name = nullptr, *line = nullptr, *tag = nullptr, *error = nullptr, *detail = nullptr;
+        QPushButton *more = nullptr;
+        QWidget *control = nullptr;
+    };
+    AccelRow accelRow(int line, const QString &tid)
+    {
+        AccelRow w;
+        auto *texts = new QVBoxLayout;
+        texts->setSpacing(1);
+        w.name = new QLabel;
+        w.line = new QLabel;
+        w.line->setWordWrap(true);
+        w.line->setTextFormat(Qt::RichText);
+        texts->addWidget(w.name);
+        texts->addWidget(w.line);
+        accelGrid->addLayout(texts, line, 0);
+        w.tag = new QLabel;
+        accelGrid->addWidget(w.tag, line, 1, Qt::AlignTop);
+        w.more = new QPushButton(tr("More"));
+        w.more->setFlat(true);
+        w.more->setCursor(Qt::PointingHandCursor);
+        accelGrid->addWidget(w.more, line, 2, Qt::AlignTop);
+        w.error = new QLabel;
+        w.error->setWordWrap(true);
+        w.error->setStyleSheet(QStringLiteral("color: #d9534f;"));
+        w.error->hide();
+        accelGrid->addWidget(w.error, line + 1, 0, 1, 4);
+        w.detail = new QLabel;
+        w.detail->setWordWrap(true);
+        w.detail->setTextFormat(Qt::RichText);
+        w.detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        w.detail->hide();
+        accelGrid->addWidget(w.detail, line + 2, 0, 1, 4);
+        connect(w.more, &QPushButton::clicked, this, [this, tid] {
+            AccelRow &r = tid == "resonance" ? resRow : idealRow;
+            r.detail->setVisible(!r.detail->isVisible());
+            r.more->setText(r.detail->isVisible() ? tr("Less") : tr("More"));
+        });
+        return w;
+    }
+
+    // the Accelerometers group's values: shown where the printer has an accelerometer
+    void showAccel(const QJsonObject &r)
+    {
+        const QJsonObject res = find("resonance"), ideal = find("accel_ideal");
+        accelBox->setVisible(r["accelerometers"].toInt() > 0 && !res.isEmpty());
+        if (!accelBox->isVisible())
+            return;
+        auto tagOf = [this](AccelRow &w, const QJsonObject &t) {
+            const bool busy = pending.contains(t["id"].toString());
+            const QString tag = busy ? tr("working…") : t["pending"].toBool() ? tr("from the next start") : t["differs"].toBool() ? tr("differs") : QString();
+            w.tag->setText(tag);
+            w.tag->setStyleSheet(busy || tag.isEmpty() ? QString() : QStringLiteral("color: #e0a030; font-weight: 600;"));
+            w.tag->setToolTip(t["state"].toString());
+        };
+        resRow.name->setText("<b>" + res["short"].toString(res["label"].toString()).toHtmlEscaped() + "</b>");
+        resRow.line->setText(resonance::line(res));
+        resRow.detail->setText(resonance::detail(res));
+        tagOf(resRow, res);
+        static_cast<resonance::Choice *>(resRow.control)->show(res, res["enabled"].toBool() && !pending.contains("resonance"));
+        idealRow.name->setText("<b>" + ideal["label"].toString().toHtmlEscaped() + "</b>");
+        idealRow.line->setText(ideal["line"].toString().toHtmlEscaped());
+        idealRow.detail->setText(ideal["description"].toString().toHtmlEscaped() + "<br><br>" + ideal["warning"].toString().toHtmlEscaped()
+                                 + "<br><br>" + tr("Now: %1.").arg(ideal["state"].toString().toHtmlEscaped()));
+        tagOf(idealRow, ideal);
+        auto *on = static_cast<QCheckBox *>(idealRow.control);
+        QSignalBlocker b(on);
+        on->setChecked(ideal["saved"].toString() == "on");
+        on->setEnabled(ideal["enabled"].toBool() && !pending.contains("accel_ideal"));
+        on->setAccessibleName(ideal["label"].toString());
+    }
+
     static QString fw(const QString &f) { return f == "simpleaf" ? tr("SimpleAF (Kalico)") : f == "stock" ? tr("stock firmware") : f; }
 
     void display(const QJsonObject &r)
@@ -142,6 +407,7 @@ private:
         head->setText(h);
         head->setToolTip(presets["chips_note"].toString());
         showChips(r["chips"].toArray(), running);
+        showAccel(r);
 
         // the rows: built anew when the tweaks shown change, else only their values
         // (only what Klipper is given while it runs: the rest is on the Settings page)
@@ -441,6 +707,12 @@ private:
             QStringList notes;
             for (const auto &n : r["notes"].toArray())
                 notes << n.toString();
+            // (a refused profile: the host's reason under its row; nothing changed)
+            AccelRow *ar = tid == "resonance" ? &resRow : tid == "accel_ideal" ? &idealRow : nullptr;
+            if (ar) {
+                ar->error->setText(r["ok"].toBool() ? QString() : tr("Not taken: %1. Nothing changed.").arg(r["error"].toString()));
+                ar->error->setVisible(!r["ok"].toBool());
+            }
             note->setText(r["ok"].toBool() ? tr("%1: %2").arg(find(tid)["label"].toString(), notes.join("; ")) : r["error"].toString());
             fetchSoon();
         });
@@ -481,7 +753,9 @@ private:
     QLabel *head, *note, *restartText;
     QCheckBox *advanced;
     QGridLayout *grid, *chipGrid;
-    QGroupBox *restartBox, *chipsBox;
+    QGroupBox *restartBox, *chipsBox, *accelBox;
+    QGridLayout *accelGrid;
+    AccelRow resRow, idealRow;
     QLabel *chipsHead;
     QMap<QString, ChipRow> chipRows;
     QStringList chipNames;

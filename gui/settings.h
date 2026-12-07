@@ -237,6 +237,7 @@ private:
         QComboBox *choice = nullptr;
         QLineEdit *edit = nullptr;
         QPushButton *button = nullptr;
+        resonance::Choice *profile = nullptr;      // (kind "profile": a file, or the model's)
     };
 
     QLabel *words(const QString &text, const QColor &color, int weight = QFont::Normal, double scale = 1)
@@ -327,6 +328,9 @@ private:
                 hidden = true;
                 continue;
             }
+            // (the accelerometers' settings only where the printer has one; a core that does not count them: all)
+            if (QStringList{"resonance", "accel_ideal"}.contains(t["id"].toString()) && tweaks["accelerometers"].isDouble() && tweaks["accelerometers"].toInt() == 0 && !differs(t))
+                continue;
             (layer == "image" || layer == "disk" ? disk : fast) << QStringLiteral("tweak:") + t["id"].toString();
         }
         if (!tweaks["chips"].toArray().isEmpty())
@@ -460,7 +464,12 @@ private:
                         setTweak(tid, n == t["value"].toObject()["on"].toInt(20) ? QByteArray("\"on\"") : QByteArray::number(n));
                 });
             }
-            if (kind != "number") {
+            if (kind == "profile") {
+                // (a file chosen, or the model's again: the Tweaks tab's control, not a switch)
+                it.profile = new resonance::Choice;
+                it.profile->onSet = [this, tid](const QByteArray &value) { setTweak(tid, value); };
+                h->addWidget(it.profile);
+            } else if (kind != "number") {
                 it.onOff = new Switch;
                 h->addWidget(it.onOff);
                 QSpinBox *spin = it.spin;
@@ -585,6 +594,14 @@ private:
                     detail += QStringLiteral("\n\n") + tr("Now: %1.").arg(t["state"].toString());
                 if (!t["enabled"].toBool() && !t["why_not"].toString().isEmpty())
                     detail += QStringLiteral("\n") + t["why_not"].toString();
+                if (it.profile) {
+                    // (which profile, and its modes: rich text, as on the Tweaks tab)
+                    it.line->setTextFormat(Qt::RichText);
+                    it.detail->setTextFormat(Qt::RichText);
+                    line = resonance::line(t);
+                    detail = resonance::detail(t);
+                    it.profile->show(t, can);
+                }
                 if (it.onOff) {
                     it.onOff->setChecked(isOn(saved));
                     it.onOff->setEnabled(can);
@@ -619,6 +636,9 @@ private:
                     tagTip = t["why_not"].toString();
                 } else if (away && it.onOff && !it.onOff->isChecked()) {
                     tag = tr("differs");        // (something the real printer does is switched off)
+                    amber = true;
+                } else if (away && it.profile) {
+                    tag = tr("differs");        // (a profile of one's own)
                     amber = true;
                 } else if (layer == "live" && running) {
                     tag = tr("at once");
