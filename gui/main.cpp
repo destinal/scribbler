@@ -29,6 +29,7 @@
 #include "quit.h"
 #include "crashbanner.h"
 #include "notify.h"
+#include "report.h"
 
 // SCRIBBLER_CRASH_FIXTURE=FILE.json, for the self-test's pictures: a crash record (FORMAT.md's RECORD), or an object with
 // "chip_crash" and/or "klipper_stop", laid over every running or not running printer's status and list entry
@@ -277,6 +278,11 @@ public:
             if (!screen->image().isNull())
                 QApplication::clipboard()->setImage(screen->image());
         });
+        machine->addSeparator();
+        // one zip for a bug report: versions, hardware file, settings, logs, chips and crash reports, private details taken out (report.h)
+        auto *report = machine->addAction(themed("document-export", QStyle::SP_DialogSaveButton), tr("&Export printer report…"));
+        report->setToolTip(tr("One zip file for a bug report: what is in it is shown first, private details taken out"));
+        connect(report, &QAction::triggered, this, [this] { exportReport(); });
         machine->addSeparator();
         auto *closeAct = machine->addAction(tr("Close the &window"));
         closeAct->setShortcut(QKeySequence::Close);
@@ -718,6 +724,24 @@ public:
             QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(crashDir).filePath(file)));
     }
 
+    // a file written (the report): said on the status line, with "Show in folder" beside it for a minute
+    void saved(const QString &said, const QString &file)
+    {
+        statusBar()->showMessage(said, 60000);
+        auto *b = new QPushButton(tr("Show in folder"));
+        b->setFlat(true);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setStyleSheet(QStringLiteral("QPushButton { color: %1; padding: 0 6px; }").arg(shell::look().link.name()));
+        connect(b, &QPushButton::clicked, this, [file] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath())); });
+        statusBar()->insertPermanentWidget(0, b);      // (a passing message hides the line's other widgets: this one stays)
+        QTimer::singleShot(60000, b, &QObject::deleteLater);
+    }
+
+    // the export dialog (report.h): Machine > Export printer report…
+    void exportReport()
+    {
+        ReportDialog::showFor(id, title, this, [this](const QString &said, const QString &file) { saved(said, file); });
+    }
 
     // The manager's Screen tab: the screen with what can be done at the printer beside it and
     // the logs under it (Klipper, the serial console, the shell, adb), each where it is. No
@@ -1500,6 +1524,24 @@ public:
                 d->grab().save(arg);
                 d->close();
             });
+        } else if (what == "flashagain") {  // "flashagain STAMP|- [FILE.png]": the banner's Flash again, the entry chosen and Flash pressed
+            auto *d = new FlashAgainDialog(id, banner->current(), this);
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            connect(d, &QDialog::accepted, this, [this, d] {
+                statusBar()->showMessage(tr("%1 Klipper still says it lost the chip: FIRMWARE_RESTART brings it back.").arg(d->said), 60000);
+                poll();
+            });
+            d->show();
+            const QString stamp = arg.section(' ', 0, 0), shot = arg.section(' ', 1);
+            QTimer::singleShot(2500, d, [d, stamp, shot] {
+                if (!shot.isEmpty())
+                    d->grab().save(shot);
+                d->press(stamp == "-" ? QString() : stamp);
+            });
+        } else if (what == "report") {      // "report open", "report select NAME", "report grab FILE.png" (report.h)
+            ReportDialog *d = ReportDialog::showFor(id, title, this, [this](const QString &said, const QString &file) { saved(said, file); });
+            if (arg != "open")
+                d->play(arg.section(' ', 0, 0), arg.section(' ', 1));
         } else if (what == "mark") {        // "mark WORDS": something happened now, on the graphs
             graphs->mark(arg);
         } else if (what == "keep") {        // what the window keeps with the printer, written now
@@ -3443,6 +3485,9 @@ public:
         renameAct->setShortcut(QKeySequence(Qt::Key_F2));
         copyAct = new QAction(tr("&Duplicate…"), this);
         copyAct->setToolTip(tr("A second printer like this one, with its storage as it is now (the printer must be off)"));
+        reportAct = new QAction(themed("document-export", QStyle::SP_DialogSaveButton), tr("&Export printer report…"), this);
+        reportAct->setToolTip(tr("One zip file for a bug report: versions, hardware file, settings, logs, chips and crash reports; private details taken out, every file shown first"));
+        connect(reportAct, &QAction::triggered, this, [this] { exportReport(current); });
         snapAct = new QAction(tr("&Take a snapshot…"), this);
         snapAct->setToolTip(tr("Keep this printer's state under a name, to make printers from later (the printer must be off)"));
         connect(fromAct, &QAction::triggered, this, [this] { newFromSnapshot(); });
@@ -3485,6 +3530,8 @@ public:
         auto *abAct = pm->addAction(tr("&Compare input shapers (A/B)…"));
         abAct->setToolTip(tr("No shaping against Klipper's calibration (and your own), on copies of a golden printer: how much the head rings after each move"));
         connect(abAct, &QAction::triggered, this, [this] { ShaperAbDialog::open(current, [this](const QString &other) { openWindow(other); }); });
+        pm->addSeparator();
+        pm->addAction(reportAct);
         pm->addSeparator();
         pm->addAction(removeAct);
         // the list's order
@@ -3549,10 +3596,11 @@ public:
         // ... and a right click on it: the toolbar's actions
         auto *sep = new QAction(this);
         sep->setSeparator(true);
-        auto *sep2 = new QAction(this), *sep3 = new QAction(this);
+        auto *sep2 = new QAction(this), *sep3 = new QAction(this), *sep4 = new QAction(this);
         sep2->setSeparator(true);
         sep3->setSeparator(true);
-        list->addActions({startAct, showAct, offAct, sep, renameAct, copyAct, snapAct, sep2, removeAct, sep3, sortMenu->menuAction()});
+        sep4->setSeparator(true);
+        list->addActions({startAct, showAct, offAct, sep, renameAct, copyAct, snapAct, sep2, reportAct, sep4, removeAct, sep3, sortMenu->menuAction()});
         list->setContextMenuPolicy(Qt::ActionsContextMenu);
         stack = new QStackedWidget;
         auto *empty = new QLabel(tr("<h2>No printers yet</h2><p>Make one from a firmware: it starts as the printer left the factory,<br>and can then be changed the way people change real ones.</p>"));
@@ -3598,6 +3646,7 @@ public:
             if (!status["dir"].toString().isEmpty())
                 QDesktopServices::openUrl(QUrl::fromLocalFile(status["dir"].toString()));
         });
+        header->menu->addAction(reportAct);
         header->menu->addSeparator();
         header->menu->addAction(removeAct);
 
@@ -3830,6 +3879,7 @@ private:
         renameAct->setEnabled(some);
         copyAct->setEnabled(some && !on);
         snapAct->setEnabled(some && !on);
+        reportAct->setEnabled(some);        // (while it runs, or from what its last run left)
         if (had != on) {
             refreshStatus();
             loadTab();
@@ -3973,6 +4023,14 @@ private:
     {
         if (!status["dir"].toString().isEmpty() && !file.isEmpty())
             QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(status["dir"].toString()).filePath(file)));
+    }
+
+    // Export printer report (report.h), of a printer; what was saved on the launcher's line
+    void exportReport(const QString &id)
+    {
+        if (id.isEmpty())
+            return;
+        ReportDialog::showFor(id, id == current ? currentName : id, this, [this](const QString &said, const QString &) { statusBar()->showMessage(said, 30000); });
     }
 
     // ---- Overview
@@ -4874,7 +4932,7 @@ private:
     }
 
     QAction *newAct, *startAct, *showAct, *offAct, *removeAct;
-    QAction *fromAct, *renameAct, *copyAct, *snapAct;
+    QAction *fromAct, *renameAct, *copyAct, *snapAct, *reportAct;
     // the crashes notified on the desktop: printer, chip and the time it was seen (once each); only those seen after
     // this launcher started (a crash from before is said by the list's red row)
     QSet<QString> notified;
