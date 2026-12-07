@@ -3021,7 +3021,7 @@ private:
                 text += "<p>" + m["firmware"].toObject()["where"].toString().toHtmlEscaped() + "</p>";
             else
             text += "<p>" + (m["firmware_at_hand"].toBool() ? tr("Its firmware is at hand.")
-                             : m["can_fetch"].toBool() ? tr("Its firmware will be fetched from Creality (about 150 MB).")
+                             : m["can_fetch"].toBool() ? fetchWords(m["id"].toString())
                              : tr("<b>Its firmware is missing.</b> Put the file into %1").arg(firmwareDir.toHtmlEscaped())) + "</p>";
         }
         about->setText(text);
@@ -3088,6 +3088,42 @@ private:
         });
     }
 
+    // What fetching a model's firmware takes, from its plan (fetch.rs; told without the network): where
+    // from and how much. Asked once a model; the words follow when the answer comes.
+    QHash<QString, QString> fetchSaid;
+    QString fetchWords(const QString &id)
+    {
+        const QString waiting = tr("Its firmware will be fetched from its maker.");
+        if (fetchSaid.contains(id))
+            return fetchSaid[id];
+        fetchSaid.insert(id, waiting);
+        const QByteArray m = id.toUtf8();
+        async(this, [m] { return take(nvm_fetch_json(m.constData(), "{\"op\":\"plan\",\"online\":false}", nullptr, nullptr)); }, [this, id, waiting](const QJsonObject &r) {
+            if (!r["ok"].toBool())
+                return;
+            QStringList hosts;
+            double bytes = 0;
+            bool unknown = false;
+            for (const auto &v : r["files"].toArray()) {
+                const QJsonObject f = v.toObject();
+                if (!f["fetch"].toBool())
+                    continue;
+                if (!f["host"].toString().isEmpty() && !hosts.contains(f["host"].toString()))
+                    hosts << f["host"].toString();
+                bytes += f["size"].toDouble();
+                unknown |= !f["size"].isDouble();
+            }
+            const QString said = hosts.isEmpty() ? waiting
+                                 : bytes > 0   ? tr("Its firmware will be fetched from %1 (%2%3 MB).").arg(hosts.join(", ")).arg(unknown ? tr("over ") : QString()).arg(qRound(bytes / 1e6))
+                                               : tr("Its firmware will be fetched from %1 (its size is told when it is fetched).").arg(hosts.join(", "));
+            fetchSaid.insert(id, said);
+            const int row = models->currentRow();
+            if (row >= 0 && row < list.size() && list.at(row).toObject()["id"].toString() == id && about->text().contains(waiting))
+                about->setText(about->text().replace(waiting, said));
+        });
+        return waiting;
+    }
+
     static void line(const char *text, void *user)
     {
         auto *self = static_cast<NewPrinterDialog *>(user);
@@ -3137,7 +3173,6 @@ private:
             QSettings().setValue("preferences/new-printer-print", dials->printPreset());
         if (dials->hardwarePreset() != "custom")
             QSettings().setValue(hardwareKey, dials->hardwarePreset());
-        buttons->button(QDialogButtonBox::Cancel)->setEnabled(false);
         log->show();
         bar->show();
         working = true;
@@ -3175,8 +3210,13 @@ private:
 
     void reject() override
     {
-        if (!working)       // the work cannot be stopped half-way; it ends by itself
-            QDialog::reject();
+        if (!working)
+            return QDialog::reject();
+        // stopped at its next safe point (a download keeps what it has, to go on from there; the
+        // image being written is left): the dialog stays until the work says so
+        nvm_cancel();
+        buttons->button(QDialogButtonBox::Cancel)->setEnabled(false);
+        log->appendPlainText(tr("Stopping…"));
     }
 
     QListWidget *models;

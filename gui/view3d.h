@@ -116,6 +116,17 @@ protected:
             doneCurrent();
         });
         gl.init(context()->isOpenGLES());
+        // without OpenGL 3.3 (or ES 3) the view stays blank: said in it, once
+        if (!gl.ready() && !findChild<QLabel *>(QStringLiteral("noGl"))) {
+            auto *no = new QLabel(tr("The 3D view needs OpenGL 3.3 (or OpenGL ES 3), which this computer's graphics do not give.\nThe printer runs all the same; File > Check this computer… in the launcher says more."), this);
+            no->setObjectName(QStringLiteral("noGl"));
+            no->setWordWrap(true);
+            no->setAlignment(Qt::AlignCenter);
+            no->setStyleSheet(QStringLiteral("color: #c8ccd4; padding: 16px;"));
+            auto *v = new QVBoxLayout(this);
+            v->addWidget(no);
+            no->show();
+        }
     }
 
     void paintGL() override
