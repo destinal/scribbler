@@ -14208,3 +14208,50 @@ Open:
   "your computer is busy" tip names the board's case.
 - Tests: `cc -DBOARD_BOUND_TEST -x c qemu/hw/misc/scribbler_board_bound.h` (16 checks), printer_boards.c's own test
   (board-stall, reach and late checks).
+
+## The resonance model proven on the K1C, the Hi and the K3 (resonance job, 2026-12-06)
+
+- **How:** one printer at a time, a copy of each golden printer (the K1C's self-check from a new printer), chips
+  emulated, fast heating, a visible view window, the private emulators of the resonance commits. All test printers
+  were deleted afterwards.
+- **K1C (ADXL345):**
+  - Creality's self-check passed. Its input shaping took 10 min 12 s.
+  - SHAPER_CALIBRATE with its defaults: 562 s on the printer, about 950 s real time, no "Move queue overflow".
+    Klipper's PSD peaks at 52.0 Hz in X (width 8.1) and 42.9 Hz in Y (width 7.0). Its ei 63.6 / 52.4 is 1.22 times
+    the peaks: Klipper's own choice, not a shift.
+  - A test profile (48 Hz X, 43 Hz Y, 120 Hz in the head, a position grid) came back from TEST_RESONANCES' raw
+    data through `tools/resonance-fit.py` at 47.9 / 42.97 / 119.65 Hz, with the grid at 0.904 against 0.9.
+  - `tools/shaper-ab.py`, none against Klipper's shaper, two repeats: residual energy after moves 601 against
+    11520 µm²·s (5.2 %), settling RMS 2.6 against 27.7 µm. Calibration took 634 ± 7 s on the printer and
+    1028 ± 9 s real time.
+  - These copies ran at nice 1, not 19. A printer's supervisor detaches from the command that starts it, so
+    it does not inherit that command's nice. A harness that wants nice 19 holds the `scribbler run ID` process
+    by PID (n19.py --pid).
+- **Hi (two LIS2DW, each on its own chip):** the self-check's INPUTSHAPER (G28, then SHAPER_CALIBRATE ROLL_CAL=0).
+  - 348 s on the printer, 441 s real time. No "Move queue overflow" and no "Timer too close".
+  - X through `lis2dw x` on nozzle_mcu: PSD 51.7 Hz, zv 51.8. Y through `lis2dw y` on bed_mcu: 42.9 Hz, mzv 43.8.
+    This is as in the golden's own self-check.
+- **K3 (LSM6DSO, knock homing, the 1.25 ms lag):** G28 three times found every knock. X at 9.5 mm (compensation
+  about -0.59), Y at 9.31 mm (-0.77), as in the golden's own run on the emulators from before. klippy.log had no
+  overflow, Timer too close, Lost communication or MCU shutdown. Its [ERROR] lines (webhooks "Socket Closed",
+  startup "motor timeout", bed_mesh, a reactor "list index out of range", "buf_len ... msglen = 0x21" dumps) are
+  all in the golden's own log too.
+- **Open:**
+  - The Hi: a broad grep of klippy.log ("Lost communication", "MCU.*shutdown" besides overflow and Timer too
+    close) matched one line. The copy was deleted before the line was read. From then on every matched line
+    was kept before a delete.
+  - The Hi's LIS2DW, a separate finding, not the resonance model's:
+    - What Klipper asks: Klipper's lis2dw.py on the Hi asks for 1600 Hz with continuous FIFO and polls every
+      2.5 ms.
+    - What it gets: the firmware takes one measurement per poll, so Klipper gets about 392 a second, and the
+      MCU's limit count ("overflows") rises about 920 a minute on both sensors.
+    - Where the emulator says so: printer_boards.c's LIS2DW comments ("the Hi's older firmware one at a
+      time", "The Hi's firmware fetches one every time it looks").
+    - The PSDs are right. The lag Klipper sees between the motors and a sensor on another chip varies
+      (2.5 to 13 ms, set at 4), because its sample times are estimates against a full queue.
+    - To check against a real Hi's klippy.log.
+  - `scribbler gcode` over Creality's LAN service answers before the command has run. A tool waits with
+    `scribbler wait ID idle`, as shaper-ab.py does. A `--wait` option for `gcode` would save every tool that.
+- **For a private QEMU build used with SCRIBBLER_QEMU:** a board with a screen (the T113 boards of the Hi and the
+  K3) needs the build's generated `pc-bios/keymaps`. Without them qemu-system-arm stops with "could not find
+  keymap file for language 'en-us'".

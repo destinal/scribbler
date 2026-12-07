@@ -191,6 +191,23 @@ So a self-check's input-shaping result (the SPARKX i7's zv 52.4 / 43.2, the CR-1
 53.4) tells how faithfully the measurement and Klipper's arithmetic run. It tells nothing
 about that printer's real frame.
 
+Checked on 2026-12-06 on emulated chips: Klipper's own measurement finds the model's frequencies,
+on one chip and across two. On the K1C (ADXL345) the PSD peaks at 52.0 Hz in X and 42.9 Hz in
+Y. On the Hi, X comes through the tool head's LIS2DW and Y through the bed's, each on its own
+chip: 51.7 Hz and 42.9 Hz. A test profile at 48 / 43 / 120 Hz came back from Klipper's raw
+recordings, fitted by `tools/resonance-fit.py`, at 47.9 / 42.97 / 119.65 Hz. Klipper's
+recommended ei at 52.4 Hz for a 43 Hz mode is its own choice (about 1.22 times the peak), not a
+shift. With the shaper Klipper chose, the K1C's residual vibration after moves was 5.2 % of
+what it was without one (`tools/shaper-ab.py`, two repeats). The K3's knock homing found every
+knock, with the same positions as before the change.
+
+Seen there, not yet explained: the Hi's firmware asks its LIS2DW for 1600 measurements a second.
+It reads one per poll, so Klipper gets about 392 a second, and the chip's queue is full about 15
+times a second (Klipper's "overflows"). The PSDs still come out right. Klipper's sample times
+are then estimates, so the lag it sees between the motors and a sensor on another chip varies
+(2.5 to 13 ms, set at 4). Whether a real Hi does the same is to be checked against a real
+Hi's klippy.log.
+
 A profile measured on a real printer (`tools/resonance-fit.py` on Klipper's raw recordings)
 replaces the guess. A user can opt in with `resonance=FILE`. A shipped model gets one only with
 its source named, marked "measured". The noise and offsets are the datasheets' figures
