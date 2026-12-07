@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "mcu",
-      "family": "at32f403a"
+      "family": "at32f403a",
+      "firmware": {
+        "stock": "at32f403a"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,131 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 921600,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PE9"
+      },
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC2"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH_CAVITY": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_CAVITY": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "mcu.PC8",
+        "tach": "mcu.PC7"
+      },
+      "active": "low",
+      "label": "functional"
+    },
+    "MAINS": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB7"
+      },
+      "note": "the power supply's mains signal ([power_loss_check] pin)",
+      "label": "functional"
+    },
+    "DOCK0": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PB0"
+      },
+      "note": "the first dock's sensor ([park_detector extruder] pin)",
+      "label": "functional"
+    },
+    "DOCK1": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "label": "functional"
+    },
+    "DOCK2": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC5"
+      },
+      "label": "functional"
+    },
+    "DOCK3": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PB1"
+      },
+      "label": "functional"
+    },
+    "FEED_L1": {
+      "type": "feeder",
+      "signals": {
+        "wheel1": "mcu.PE5",
+        "wheel2": "mcu.PE6"
+      },
+      "note": "the left feeder's first channel's two wheels",
+      "label": "functional"
+    },
+    "FEED_L2": {
+      "type": "feeder",
+      "signals": {
+        "wheel1": "mcu.PD1",
+        "wheel2": "mcu.PD0"
+      },
+      "label": "functional"
+    },
+    "FEED_R1": {
+      "type": "feeder",
+      "signals": {
+        "wheel1": "mcu.PD12",
+        "wheel2": "mcu.PD13"
+      },
+      "label": "functional"
+    },
+    "FEED_R2": {
+      "type": "feeder",
+      "signals": {
+        "wheel1": "mcu.PD9",
+        "wheel2": "mcu.PD8"
+      },
+      "label": "functional"
+    }
+  },
   "pins": {
     "PB0": {
       "uses": ["analog[0] analogue in"]
@@ -135,9 +262,73 @@
       }
     }
   ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2240",
+      "pins": {
+        "step": "mcu.PC11",
+        "dir": "mcu.PC12",
+        "en": "mcu.PB2",
+        "cs": "mcu.PB12",
+        "diag": "mcu.PC10"
+      },
+      "set": {
+        "spi": 2,
+        "microsteps": 64
+      },
+      "note": "microsteps: the stock configuration's, used where a printer has no configuration to read it from"
+    },
+    "drv_y": {
+      "is": "driver/tmc2240",
+      "pins": {
+        "step": "mcu.PD2",
+        "dir": "mcu.PB3",
+        "en": "mcu.PB2",
+        "cs": "mcu.PE12",
+        "diag": "mcu.PC14"
+      },
+      "set": {
+        "spi": 4,
+        "microsteps": 64
+      },
+      "note": "microsteps: the stock configuration's, used where a printer has no configuration to read it from"
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PE7",
+        "dir": "mcu.PE8",
+        "en": "mcu.PB2",
+        "uart": "mcu.PB4",
+        "diag": "mcu.PC15"
+      }
+    }
+  },
+  "unmodelled": {
+    "mcu.PA8": "[purifier] exhaust_pin: the air purifier's exhaust fan",
+    "mcu.PA9": "[purifier] inner_pin: its inner fan",
+    "mcu.PA6": "[purifier] inner_tach_pin",
+    "mcu.PE15": "[purifier] power_enable_pin",
+    "mcu.PA7": "[purifier] power_det_pin",
+    "mcu.PC9": "[heater_fan power_fan]: the power supply's fan",
+    "mcu.PA10": "[led cavity_led] white_pin: the chamber light",
+    "mcu.PC1": "[adc_current_sensor I_AD]: the supply current",
+    "mcu.PD7": "[filament_feed left] motor_ch_1_pin",
+    "mcu.PD6": "[filament_feed left] motor_ch_2_pin",
+    "mcu.PD15": "[filament_feed left] motor_tach_pin",
+    "mcu.PD5": "[filament_feed right] motor_ch_1_pin",
+    "mcu.PD4": "[filament_feed right] motor_ch_2_pin",
+    "mcu.PD14": "[filament_feed right] motor_tach_pin",
+    "mcu.PA3": "[filament_feed left] port_ch_1_pin",
+    "mcu.PA2": "[filament_feed left] port_ch_2_pin",
+    "mcu.PA1": "[filament_feed right] port_ch_1_pin",
+    "mcu.PA0": "[filament_feed right] port_ch_2_pin"
+  },
   "labels_known": false,
   "sources": [
     "pins and what is on them: Snapmaker's printer.cfg of the U1 (golden printer u1-stock)",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Snapmaker's printer.cfg of the U1 as the golden printer u1-stock has it (cfg-now): every pin, the drivers (X and Y TMC2240 on spi2 and spi4, Z a TMC2209), the docks' sensors, the feeders' wheels",
+    "what the connectors are called: ours (labels_known false) - nothing of the board's own names is published"
   ]
 }

@@ -14,7 +14,47 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "UART6": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS6",
+      "note": "the main chip's serial line ([mcu] serial, 921600 baud)",
+      "label": "functional"
+    },
+    "USB_1_3": {
+      "type": "usb",
+      "role": "controller",
+      "device": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.3:1.0",
+      "note": "the first tool head's USB port ([mcu e0] serial)",
+      "label": "functional"
+    },
+    "USB_1_4": {
+      "type": "usb",
+      "role": "controller",
+      "device": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.4:1.0",
+      "note": "the second's ([mcu e1])",
+      "label": "functional"
+    },
+    "USB_1_2": {
+      "type": "usb",
+      "role": "controller",
+      "device": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.2:1.0",
+      "note": "the third's ([mcu e2])",
+      "label": "functional"
+    },
+    "USB_1_1": {
+      "type": "usb",
+      "role": "controller",
+      "device": "/dev/serial/by-path/platform-xhci-hcd.0.auto-usb-0:1.1:1.0",
+      "note": "the fourth's ([mcu e3])",
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["host/core/src/boards.json \"rk3562\"", "host/core/src/models.json pad/variant"]
+  "sources": [
+    "host/core/src/boards.json \"rk3562\"",
+    "host/core/src/models.json pad/variant",
+    "Snapmaker's printer.cfg of the U1 as the golden printer u1-stock has it (cfg-now): the serial lines ([mcu ...] serial)"
+  ]
 }

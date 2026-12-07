@@ -607,3 +607,17 @@ template's sources name; the hints are in the templates, as for the others).
   USB connectors (`"type": "usb"`, the device as Sovol's start script writes it at the
   printer's first start: udev's by-id name with the emulated chip's number; the stock image's
   `/dev/ttyACM1` and `/dev/ttyACM0` are what a never-started SV08 has).
+- **Snapmaker U1** (`printers/snapmaker/u1.json`): **one board definition used four times**: a
+  board instance names its chip as the printer does (`"chips": {"e0": {"name": "e1"}}`; a chip is
+  found by either name, two chips of one name are an error). **Drivers on an SPI controller**
+  (`driver/tmc2240`, interface "spi", `set: {"spi": 2}`: `{"cs", "spi", "diag", "diag_low"}`).
+  **Docks along the back** (`mechanics.changer` `"model": "docks-back"`: each dock's `at`, its
+  signed `latch` travel and `retract`; `"hole"`: the bed's calibration hole; each tool's `motor`
+  and `nozzle` offset), the nozzles' coils (`probe/u1-nozzle-coil`, rule "coil": `coils` and the
+  docks' `hz_per_mm`), the mains watch and the heads' power-loss lines (`power/u1-mains-watch`,
+  `power/u1-power-line`: `mains`), the feeders' wheels (`filament/u1-feeder`, rule "feeder", on
+  a connector of type "feeder": `feeders`), the docks' and heads' analogue sensors
+  (`sensor/u1-park-detector`, rule "park", `senses` dock / carriage / latch / filament: `analog`),
+  Z stopped by the frame's bottom (`joints.z.frame_at`: `z_stall_at`); an accelerometer in a
+  carried head says which head (`"head"`). A part's head is the dock whose tool rides on the part's
+  mount body, or the tool its `"tool"` names.

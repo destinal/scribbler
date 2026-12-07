@@ -2,11 +2,14 @@
   "schema": "board",
   "id": "snapmaker/u1-toolhead",
   "name": "Snapmaker U1 tool head (AT32F415)",
-  "about": "Each of the U1's four tool heads: extruder driver, heater, fans, nozzle coil, accelerometer; on USB.",
+  "about": "Each of the U1's four tool heads: extruder driver, heater, fans, nozzle coil, the head's sensors, accelerometer; on USB. One definition for the four: a machine names each head's chip (\"chips\": {\"e0\": {\"name\": \"e1\"}}), as Klipper does",
   "chips": [
     {
       "id": "e0",
-      "family": "at32f415"
+      "family": "at32f415",
+      "firmware": {
+        "stock": "at32f415"
+      }
     }
   ],
   "fits": [
@@ -27,7 +30,100 @@
       "chip": "e3"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "usb",
+      "role": "device",
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "e0.PB5"
+      },
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "e0.PA2"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_NOZZLE": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "e0.PB0",
+        "tach": "e0.PA10"
+      },
+      "active": "low",
+      "note": "the hot end's fan ([heater_fan e0_nozzle_fan])",
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "e0.PB3",
+        "tach": "e0.PB4"
+      },
+      "note": "the part-cooling fan ([fan], [fan_generic e1_fan] ...)",
+      "label": "functional"
+    },
+    "COIL": {
+      "type": "gpio",
+      "signals": {
+        "signal": "e0.PA0"
+      },
+      "note": "the coil around the nozzle, an oscillator the chip counts",
+      "label": "functional"
+    },
+    "ON_CARRIAGE": {
+      "type": "analog",
+      "signals": {
+        "signal": "e0.PB1"
+      },
+      "note": "the head's contact pins on the carriage ([park_detector] active_pin)",
+      "label": "functional"
+    },
+    "LATCH": {
+      "type": "analog",
+      "signals": {
+        "signal": "e0.PA3"
+      },
+      "note": "the head's latch ([park_detector] grab_valid_pin)",
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "analog",
+      "signals": {
+        "signal": "e0.PA1"
+      },
+      "note": "filament in the head ([filament_motion_sensor] switch_pin, on an analogue input)",
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi",
+      "signals": {
+        "cs": "e0.PA4"
+      },
+      "bus": 1,
+      "note": "the accelerometer on the chip's SPI1 (an LIS2DW or an SC7A20: the firmware tries both)",
+      "label": "functional"
+    },
+    "POWER_LOST": {
+      "type": "gpio",
+      "signals": {
+        "signal": "e0.PB8"
+      },
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA0": {
       "uses": [
@@ -185,9 +281,25 @@
       }
     }
   ],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "e0.PA8",
+        "dir": "e0.PA9",
+        "en": "e0.PB2",
+        "uart": "e0.PA15"
+      }
+    }
+  },
+  "unmodelled": {
+    "e0.PB7": "[output_pin e0_heat_sw] (value 1): the heater's supply switch"
+  },
   "labels_known": false,
   "sources": [
     "pins and what is on them: Snapmaker's printer.cfg of the U1 (golden printer u1-stock)",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Snapmaker's printer.cfg of the U1 as the golden printer u1-stock has it (cfg-now): every pin, the drivers (X and Y TMC2240 on spi2 and spi4, Z a TMC2209), the docks' sensors, the feeders' wheels",
+    "what the connectors are called: ours (labels_known false) - nothing of the board's own names is published"
   ]
 }

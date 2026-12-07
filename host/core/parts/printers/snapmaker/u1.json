@@ -1,0 +1,791 @@
+{
+  "schema": "printer",
+  "id": "snapmaker/u1",
+  "rev": 1,
+  "name": "Snapmaker U1",
+  "about": "The Snapmaker U1 as a machine (format 3): a main chip (AT32F403A) on the RK3562's serial line, four identical tool heads (AT32F415 each, on USB) in docks along the back - the carriage takes a head by its sideways travel in the dock - and the docks', heads' and feeders' sensors.",
+  "fits": [
+    {
+      "model": "snapmaker-u1"
+    }
+  ],
+  "sources": [
+    "Snapmaker's printer.cfg of the U1 as the golden printer u1-stock has it (cfg-now): every pin, the serial lines, the drivers (X and Y TMC2240 on SPI, 64 microsteps; Z a TMC2209 through 3:1 at 8 mm a turn), travel, the docks (xy_park_position, extruder_grab_dir, horizontal_move_x, retract_x_dist), the coils' frequencies, the feeders' wheels, the fans' speed signals (tachometer_pin; 2 pulses a turn, Klipper's default)",
+    "where the frame stops X and Y (the joints' ranges, hard_stops) and the bed's bottom (joints.z.frame_at): guesses, cfg.rs's own - 0.2 mm inside what the plain homing calls 0 ([homing_precise_corexy] finds the frame again along the diagonals), 0.5 mm beyond position_max; the bed 0.2 mm below where Z homes",
+    "how each nozzle sits against the first (tools[].nozzle), the docks' tolerances, the sensors' levels, the coils' answer to a touch, the calibration hole's size and depth: guesses, cfg.rs's own (marks)",
+    "the calibration hole's place: the firmware's own figures (the macro XYZ_OFFSET_CALIBRATE's HORIZONTAL_MOVE_X; _DETECT_PLATE's hole_y + 1.5)",
+    "acknowledged (\"ack\"): X and Y reach 0 in the configuration ([stepper_x] position_min 0) while the frame is 0.2 mm inside - cfg.rs's own placing for [homing_precise_corexy], whose zero lies inside the plain homing's; the thermistors' sensor_type NTC_100K_3950_PRECISE is Snapmaker's Klipper's own table, which the simulator answers with Klipper's Generic 3950 curve, as for a printer that follows its printer.cfg",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "the gate: the installed CLI's `describe` of the golden printer u1-stock's configuration (src/testdata/hw/desc-u1-stock.json)"
+  ],
+  "machine": {
+    "title": "Snapmaker U1",
+    "boards": {
+      "host": {
+        "is": "snapmaker/u1-rk3562"
+      },
+      "main": {
+        "is": "snapmaker/u1-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "head0": {
+        "is": "snapmaker/u1-toolhead",
+        "chips": {
+          "e0": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "head1": {
+        "is": "snapmaker/u1-toolhead",
+        "chips": {
+          "e0": {
+            "name": "e1",
+            "firmware": "stock"
+          }
+        }
+      },
+      "head2": {
+        "is": "snapmaker/u1-toolhead",
+        "chips": {
+          "e0": {
+            "name": "e2",
+            "firmware": "stock"
+          }
+        }
+      },
+      "head3": {
+        "is": "snapmaker/u1-toolhead",
+        "chips": {
+          "e0": {
+            "name": "e3",
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART6", "main.HOST"]
+      },
+      {
+        "join": ["host.USB_1_3", "head0.HOST"]
+      },
+      {
+        "join": ["host.USB_1_4", "head1.HOST"]
+      },
+      {
+        "join": ["host.USB_1_2", "head2.HOST"]
+      },
+      {
+        "join": ["host.USB_1_1", "head3.HOST"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/stepper",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_y": {
+        "is": "motor/stepper",
+        "on": "main.Y_MOTOR",
+        "drives": "y"
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z"
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "head0.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "head0"
+        }
+      },
+      "extruder1": {
+        "is": "motor/stepper",
+        "on": "head1.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "head1"
+        }
+      },
+      "extruder2": {
+        "is": "motor/stepper",
+        "on": "head2.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "head2"
+        }
+      },
+      "extruder3": {
+        "is": "motor/stepper",
+        "on": "head3.E_MOTOR",
+        "drives": "e",
+        "mount": {
+          "body": "head3"
+        }
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "head0.HEATER0",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "head0.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "hotend1": {
+        "is": "heater/hotend",
+        "on": "head1.HEATER0",
+        "mount": {
+          "body": "head1"
+        },
+        "cfg": "extruder1",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend1_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "head1.TH0",
+        "senses": "hotend1",
+        "cfg": "extruder1"
+      },
+      "hotend2": {
+        "is": "heater/hotend",
+        "on": "head2.HEATER0",
+        "mount": {
+          "body": "head2"
+        },
+        "cfg": "extruder2",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend2_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "head2.TH0",
+        "senses": "hotend2",
+        "cfg": "extruder2"
+      },
+      "hotend3": {
+        "is": "heater/hotend",
+        "on": "head3.HEATER0",
+        "mount": {
+          "body": "head3"
+        },
+        "cfg": "extruder3",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend3_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "head3.TH0",
+        "senses": "hotend3",
+        "cfg": "extruder3"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "cavity_temp": {
+        "is": "thermistor/generic-3950",
+        "on": "main.TH_CAVITY",
+        "cfg": "temperature_sensor cavity"
+      },
+      "coil0": {
+        "is": "probe/u1-nozzle-coil",
+        "on": "head0.COIL",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "inductance_coil extruder",
+        "set": {
+          "trigger_mm": 0.05
+        }
+      },
+      "coil1": {
+        "is": "probe/u1-nozzle-coil",
+        "on": "head1.COIL",
+        "mount": {
+          "body": "head1"
+        },
+        "cfg": "inductance_coil extruder1",
+        "set": {
+          "trigger_mm": 0
+        }
+      },
+      "coil2": {
+        "is": "probe/u1-nozzle-coil",
+        "on": "head2.COIL",
+        "mount": {
+          "body": "head2"
+        },
+        "cfg": "inductance_coil extruder2",
+        "set": {
+          "trigger_mm": 0
+        }
+      },
+      "coil3": {
+        "is": "probe/u1-nozzle-coil",
+        "on": "head3.COIL",
+        "mount": {
+          "body": "head3"
+        },
+        "cfg": "inductance_coil extruder3",
+        "set": {
+          "trigger_mm": 0
+        }
+      },
+      "mains": {
+        "is": "power/u1-mains-watch",
+        "on": "main.MAINS",
+        "cfg": "power_loss_check"
+      },
+      "power_lost0": {
+        "is": "power/u1-power-line",
+        "on": "head0.POWER_LOST",
+        "cfg": "power_loss_check e0"
+      },
+      "power_lost1": {
+        "is": "power/u1-power-line",
+        "on": "head1.POWER_LOST",
+        "cfg": "power_loss_check e1"
+      },
+      "power_lost2": {
+        "is": "power/u1-power-line",
+        "on": "head2.POWER_LOST",
+        "cfg": "power_loss_check e2"
+      },
+      "power_lost3": {
+        "is": "power/u1-power-line",
+        "on": "head3.POWER_LOST",
+        "cfg": "power_loss_check e3"
+      },
+      "feeder_t1": {
+        "is": "filament/u1-feeder",
+        "on": "main.FEED_L1",
+        "cfg": "filament_feed left",
+        "set": {
+          "tool": 1
+        }
+      },
+      "feeder_t0": {
+        "is": "filament/u1-feeder",
+        "on": "main.FEED_L2",
+        "cfg": "filament_feed left",
+        "set": {
+          "tool": 0
+        }
+      },
+      "feeder_t2": {
+        "is": "filament/u1-feeder",
+        "on": "main.FEED_R1",
+        "cfg": "filament_feed right",
+        "set": {
+          "tool": 2
+        }
+      },
+      "feeder_t3": {
+        "is": "filament/u1-feeder",
+        "on": "main.FEED_R2",
+        "cfg": "filament_feed right",
+        "set": {
+          "tool": 3
+        }
+      },
+      "docked0": {
+        "is": "sensor/u1-park-detector",
+        "on": "main.DOCK0",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "park_detector extruder",
+        "set": {
+          "senses": "dock",
+          "tool": 0
+        }
+      },
+      "carried0": {
+        "is": "sensor/u1-park-detector",
+        "on": "head0.ON_CARRIAGE",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "park_detector extruder",
+        "set": {
+          "senses": "carriage",
+          "tool": 0
+        }
+      },
+      "latched0": {
+        "is": "sensor/u1-park-detector",
+        "on": "head0.LATCH",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "park_detector extruder",
+        "set": {
+          "senses": "latch",
+          "tool": 0
+        }
+      },
+      "docked1": {
+        "is": "sensor/u1-park-detector",
+        "on": "main.DOCK1",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "park_detector extruder1",
+        "set": {
+          "senses": "dock",
+          "tool": 1
+        }
+      },
+      "carried1": {
+        "is": "sensor/u1-park-detector",
+        "on": "head1.ON_CARRIAGE",
+        "mount": {
+          "body": "head1"
+        },
+        "cfg": "park_detector extruder1",
+        "set": {
+          "senses": "carriage",
+          "tool": 1
+        }
+      },
+      "latched1": {
+        "is": "sensor/u1-park-detector",
+        "on": "head1.LATCH",
+        "mount": {
+          "body": "head1"
+        },
+        "cfg": "park_detector extruder1",
+        "set": {
+          "senses": "latch",
+          "tool": 1
+        }
+      },
+      "docked2": {
+        "is": "sensor/u1-park-detector",
+        "on": "main.DOCK2",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "park_detector extruder2",
+        "set": {
+          "senses": "dock",
+          "tool": 2
+        }
+      },
+      "carried2": {
+        "is": "sensor/u1-park-detector",
+        "on": "head2.ON_CARRIAGE",
+        "mount": {
+          "body": "head2"
+        },
+        "cfg": "park_detector extruder2",
+        "set": {
+          "senses": "carriage",
+          "tool": 2
+        }
+      },
+      "latched2": {
+        "is": "sensor/u1-park-detector",
+        "on": "head2.LATCH",
+        "mount": {
+          "body": "head2"
+        },
+        "cfg": "park_detector extruder2",
+        "set": {
+          "senses": "latch",
+          "tool": 2
+        }
+      },
+      "docked3": {
+        "is": "sensor/u1-park-detector",
+        "on": "main.DOCK3",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "park_detector extruder3",
+        "set": {
+          "senses": "dock",
+          "tool": 3
+        }
+      },
+      "carried3": {
+        "is": "sensor/u1-park-detector",
+        "on": "head3.ON_CARRIAGE",
+        "mount": {
+          "body": "head3"
+        },
+        "cfg": "park_detector extruder3",
+        "set": {
+          "senses": "carriage",
+          "tool": 3
+        }
+      },
+      "latched3": {
+        "is": "sensor/u1-park-detector",
+        "on": "head3.LATCH",
+        "mount": {
+          "body": "head3"
+        },
+        "cfg": "park_detector extruder3",
+        "set": {
+          "senses": "latch",
+          "tool": 3
+        }
+      },
+      "filament0": {
+        "is": "sensor/u1-park-detector",
+        "on": "head0.FILAMENT",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "filament_motion_sensor e0_filament",
+        "set": {
+          "senses": "filament",
+          "tool": 0
+        }
+      },
+      "filament1": {
+        "is": "sensor/u1-park-detector",
+        "on": "head1.FILAMENT",
+        "mount": {
+          "body": "head1"
+        },
+        "cfg": "filament_motion_sensor e1_filament",
+        "set": {
+          "senses": "filament",
+          "tool": 1
+        }
+      },
+      "filament2": {
+        "is": "sensor/u1-park-detector",
+        "on": "head2.FILAMENT",
+        "mount": {
+          "body": "head2"
+        },
+        "cfg": "filament_motion_sensor e2_filament",
+        "set": {
+          "senses": "filament",
+          "tool": 2
+        }
+      },
+      "filament3": {
+        "is": "sensor/u1-park-detector",
+        "on": "head3.FILAMENT",
+        "mount": {
+          "body": "head3"
+        },
+        "cfg": "filament_motion_sensor e3_filament",
+        "set": {
+          "senses": "filament",
+          "tool": 3
+        }
+      },
+      "nozzle_fan0": {
+        "is": "fan/fan-tach",
+        "on": "head0.FAN_NOZZLE",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "heater_fan e0_nozzle_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "nozzle_fan1": {
+        "is": "fan/fan-tach",
+        "on": "head1.FAN_NOZZLE",
+        "mount": {
+          "body": "head1"
+        },
+        "cfg": "heater_fan e1_nozzle_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "nozzle_fan2": {
+        "is": "fan/fan-tach",
+        "on": "head2.FAN_NOZZLE",
+        "mount": {
+          "body": "head2"
+        },
+        "cfg": "heater_fan e2_nozzle_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "nozzle_fan3": {
+        "is": "fan/fan-tach",
+        "on": "head3.FAN_NOZZLE",
+        "mount": {
+          "body": "head3"
+        },
+        "cfg": "heater_fan e3_nozzle_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "cavity_fan": {
+        "is": "fan/fan-tach",
+        "on": "main.FAN_CAVITY",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "fan_generic cavity_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "model_fan0": {
+        "is": "fan/fan-tach",
+        "on": "head0.FAN_MODEL",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "model_fan1": {
+        "is": "fan/fan-tach",
+        "on": "head1.FAN_MODEL",
+        "mount": {
+          "body": "head1"
+        },
+        "cfg": "fan_generic e1_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "model_fan2": {
+        "is": "fan/fan-tach",
+        "on": "head2.FAN_MODEL",
+        "mount": {
+          "body": "head2"
+        },
+        "cfg": "fan_generic e2_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "model_fan3": {
+        "is": "fan/fan-tach",
+        "on": "head3.FAN_MODEL",
+        "mount": {
+          "body": "head3"
+        },
+        "cfg": "fan_generic e3_fan",
+        "set": {
+          "ppr": 2,
+          "paired": "configured"
+        }
+      },
+      "accel": {
+        "is": "accel/lis2dw",
+        "on": "head0.ACCEL",
+        "mount": {
+          "body": "head0"
+        },
+        "cfg": "lis2dw e0_lis2dw",
+        "set": {
+          "axes_map": "y,x,z"
+        },
+        "note": "the first head's: the firmware tries an LIS2DW and then an SC7A20 on the same lines ([sensor_accelerometer_identify e0_accelerometer]); the LIS2DW is the one simulated. The other heads' are not in the configuration"
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "corexy",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "carriage": {},
+        "bed": {
+          "size": [270, 270],
+          "plate": 0.6
+        },
+        "chamber": {},
+        "head0": {},
+        "head1": {},
+        "head2": {},
+        "head3": {}
+      },
+      "joints": {
+        "x": {
+          "moves": "carriage",
+          "on": "gantry",
+          "axis": "x",
+          "range": [0.2, 271.5],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "y": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "y",
+          "range": [0.2, 335.5],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "z": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "z",
+          "range": [-6, 275],
+          "frame_at": 275.2,
+          "mm_per_rev": 2.6666666666666665
+        },
+        "e": {
+          "moves": "filament",
+          "on": "carriage",
+          "mm_per_rev": 4.95
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head0",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend",
+          "motor": "extruder"
+        },
+        {
+          "id": 1,
+          "body": "head1",
+          "nozzle": [0.12, -0.08, 0.04],
+          "heater": "hotend1",
+          "motor": "extruder1"
+        },
+        {
+          "id": 2,
+          "body": "head2",
+          "nozzle": [-0.15, 0.1, -0.06],
+          "heater": "hotend2",
+          "motor": "extruder2"
+        },
+        {
+          "id": 3,
+          "body": "head3",
+          "nozzle": [0.07, 0.18, 0.09],
+          "heater": "hotend3",
+          "motor": "extruder3"
+        }
+      ],
+      "changer": {
+        "model": "docks-back",
+        "carriage": "carriage",
+        "docks": [
+          {
+            "tool": 0,
+            "at": [35.0, 332.2],
+            "latch": 10,
+            "retract": 1.5
+          },
+          {
+            "tool": 1,
+            "at": [102.7, 332.2],
+            "latch": -10,
+            "retract": 1.5
+          },
+          {
+            "tool": 2,
+            "at": [170.2, 332.2],
+            "latch": -10,
+            "retract": 1.5
+          },
+          {
+            "tool": 3,
+            "at": [237.7, 332.2],
+            "latch": -10,
+            "retract": 1.5
+          }
+        ],
+        "hole": {
+          "at": [13, 234.5],
+          "radius": 7.5,
+          "depth": 2.1
+        }
+      }
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"],
+    "ack": [
+      "wrong:stepper_x.position_min=0",
+      "wrong:stepper_y.position_min=0",
+      "wrong:heater_bed.sensor_type=NTC_100K_3950_PRECISE",
+      "wrong:temperature_sensor/cavity.sensor_type=NTC_100K_3950_PRECISE",
+      "wrong:extruder.sensor_type=NTC_100K_3950_PRECISE",
+      "wrong:extruder1.sensor_type=NTC_100K_3950_PRECISE",
+      "wrong:extruder2.sensor_type=NTC_100K_3950_PRECISE",
+      "wrong:extruder3.sensor_type=NTC_100K_3950_PRECISE"
+    ]
+  }
+}

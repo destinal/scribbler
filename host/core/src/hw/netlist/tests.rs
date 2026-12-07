@@ -1431,6 +1431,7 @@ fn the_last_stock_models_templates_give_cfg_rs_s_descriptions_byte_for_byte() {
         ("creality/sparkx-i8-own", "sparkx-i8-own", "Creality printer, from F030_CR3SUF030C10_i/printer.cfg",
          &["amp_rv0.bin", "noz0_110_G31-noz0_043_010.bin", "bed0_110_G21-bed0_025_000.bin"], None, "desc-i8own-stock.json"),
         ("sovol/sv08", "sovol-sv08", "Creality printer, from cfg-now/printer.cfg", &["Sv08_klipper_7.22.bin"], None, "desc-sv08-stock.json"),
+        ("snapmaker/u1", "snapmaker-u1", "Creality printer, from cfg-now/printer.cfg", &["at32f403a.bin", "at32f415.bin", "gd32h757.bin"], None, "desc-u1-stock.json"),
     ];
     for (id, model, title, files, cfg, fixture) in cases {
         let cfg = cfg.map(|text| crate::cfg::parse(text, std::path::Path::new(".")));
