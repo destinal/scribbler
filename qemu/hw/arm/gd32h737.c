@@ -201,6 +201,8 @@ struct GD32H7 {
     bool rom;                       /* the ROM loader runs: it has USART0 */
     bool boot0_once;                /* BOOT0 is found high at the next reset whatever the board drives (gd32h737_boot0_once()) */
     bool rom_dirty;                 /* it changed the flash, and the printer's file has not got that yet */
+    bool rom_marked;                /* ... and the .partial mark was made for it (h7_rom_keep()) */
+    bool rom_incomplete_said;       /* "left with the program incomplete" said since the loader last wrote */
     QEMUTimer *rom_keep_timer;
     RomIsp *isp;
 };
@@ -1026,10 +1028,72 @@ static void h7_boot_vectors(GD32H7 *h)
 }
 
 /*
+ * Whether the flash holds a whole program, by a quick look at its vector table - the loader is
+ * left, but a flasher cut off half-way leaves the start of a program and erased flash behind
+ * it: the initial stack pointer in RAM; the system exceptions' vectors (reset, NMI, the faults,
+ * SVCall, DebugMonitor, PendSV, SysTick) 0 or odd, and those into the flash at a halfword inside
+ * its written part that is not 0xFFFF; an interrupt's vector likewise when it points into the
+ * flash (the table's length is the program's: past its end the words are code, not judged).
+ * Not whole: `why` says what is missing.
+ */
+static bool h7_program_whole(GD32H7 *h, char *why, size_t n)
+{
+    static const char *const names[16] = {
+        [1] = "reset", [2] = "NMI", [3] = "HardFault", [4] = "MemManage", [5] = "BusFault", [6] = "UsageFault",
+        [11] = "SVCall", [12] = "DebugMonitor", [14] = "PendSV", [15] = "SysTick",
+    };
+    const uint8_t *flash = memory_region_get_ram_ptr(&h->chip->flash);
+    size_t len = FLASH_SIZE;
+    uint32_t sp, i;
+
+    while (len && flash[len - 1] == 0xff) {
+        len--;
+    }
+    if (len < 8) {
+        snprintf(why, n, "the flash is empty");
+        return false;
+    }
+    sp = ldl_le_p(flash);
+    if (sp <= DTCM_BASE || sp > 0x40000000) {
+        snprintf(why, n, "its initial stack pointer 0x%08x is not in RAM", sp);
+        return false;
+    }
+    for (i = 1; i < 16 + GD32H737_NIRQ; i++) {
+        uint32_t v = ldl_le_p(flash + 4 * i), at;
+        bool sys = i < 16;
+        g_autofree char *irq = sys ? NULL : g_strdup_printf("interrupt %u's", i - 16);
+        const char *name = sys ? names[i] : irq;
+
+        if (sys && !name) {
+            continue;                   /* (reserved) */
+        }
+        if (sys && i > 1 && !v) {
+            continue;                   /* (not used) */
+        }
+        if (sys && (v == 0xffffffff || !(v & 1))) {
+            snprintf(why, n, v == 0xffffffff ? "the %s vector is erased" : "the %s vector 0x%08x is not a Thumb address", name, v);
+            return false;
+        }
+        if (!(v & 1) || v < FLASH_BASE || v - FLASH_BASE >= FLASH_SIZE) {
+            continue;                   /* (elsewhere: the system memory, RAM - not judged) */
+        }
+        at = (v & ~1u) - FLASH_BASE;
+        if (at + 2 > len || lduw_le_p(flash + at) == 0xffff) {
+            snprintf(why, n, "the %s handler at 0x%08x is in erased flash", name, v);
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
  * The flash into the printer's file; whole: the loader is left (Go, a reset), so what it holds is
  * the chip's program - not the keeping two seconds after a change, which may come in the middle
  * of a flasher's work.  Beside the file, <file>.partial from such a keeping until the loader is
  * left: the launcher keeps a history of the whole programs (runner.rs CHIP_FLASH, flashhist.rs).
+ * Left with a program that is not whole (h7_program_whole()) - a flasher cut off, then the
+ * board's reset: the mark stays (and is made), and the chip's log says why.  The chip runs what
+ * its flash holds at its next start either way, as a real one; the mark only tells the launcher.
  */
 static void h7_rom_keep(GD32H7 *h, bool whole)
 {
@@ -1038,11 +1102,22 @@ static void h7_rom_keep(GD32H7 *h, bool whole)
     g_autoptr(GError) err = NULL;
     g_autofree char *mark = s->boot_flash_path ? g_strconcat(s->boot_flash_path, ".partial", NULL) : NULL;
     size_t len = FLASH_SIZE;
+    char why[96];
 
     timer_del(h->rom_keep_timer);
+    /* (a mark from before - this run's, or one an earlier run left - is judged too) */
+    if (whole && mark && (h->rom_dirty || h->rom_marked || g_file_test(mark, G_FILE_TEST_EXISTS)) &&
+        !h7_program_whole(h, why, sizeof(why))) {
+        whole = false;
+        if (!h->rom_incomplete_said) {
+            info_report("ROM loader: left with the program incomplete: %s; the .partial mark stays", why);
+            h->rom_incomplete_said = true;
+        }
+    }
     if (!h->rom_dirty) {
         if (mark && whole) {
             g_unlink(mark);
+            h->rom_marked = false;
         }
         return;
     }
@@ -1054,11 +1129,13 @@ static void h7_rom_keep(GD32H7 *h, bool whole)
     info_report("ROM loader: the flash holds %zu bytes now", len);
     if (mark && !whole) {
         g_file_set_contents(mark, "", 0, NULL);
+        h->rom_marked = true;
     }
     if (s->boot_flash_path && !g_file_set_contents(s->boot_flash_path, (const char *)flash, len, &err)) {
         warn_report("ROM loader: the flash could not be kept in %s: %s", s->boot_flash_path, err->message);
     } else if (mark && whole) {
         g_unlink(mark);
+        h->rom_marked = false;
     }
 }
 
@@ -1070,6 +1147,7 @@ static void h7_rom_keep_timer(void *opaque)
 static void h7_rom_changed(GD32H7 *h)
 {
     h->rom_dirty = true;
+    h->rom_incomplete_said = false;
     timer_mod(h->rom_keep_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ROM_KEEP_NS);
 }
 

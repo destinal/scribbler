@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The emulator's side of "chip crashes made visible": tiny programs that crash a chip on purpose,
 run on a qemu-system-arm build, and what the machine's properties `chip-fault` and `chip-ctl` and
-the chip's log then say.
+the chip's log then say; and the GD32H737 ROM loader's `.partial` mark after a half-written flash.
 
 usage: python3 -I tools/chip-fault/run_fault_tests.py QEMU_SYSTEM_ARM [TEST ...] [-v]
 
@@ -22,6 +22,10 @@ Tests (all by default):
   e  causes    chip-ctl boot, off, on, QMP system_reset and the board's reset line: host, power,
                pin, with who asked
   f  rp2040    an RP2040 whose program's HardFault handler is erased: chip-fault (no reset ring)
+  g  partial-mark  the H737 ROM loader (ST's USART protocol, as the printer's flashers speak it):
+               half a program written, then the board's reset: the .partial mark stays (also
+               after the loader's own 2 s keeping, after a Go, and in a new emulator); a whole
+               program, then reset or Go: the mark goes
 
 No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
 it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
@@ -177,6 +181,23 @@ def img_idle():
     m.word(0x0c, H7_FLASH + 0x1f1)
     m.code(0x100, B_SELF)
     m.code(0x1f0, B_SELF)
+    return m.bytes()
+
+
+def img_whole(size=0x2000, handler=0x1800):
+    """(g): a program of `size` bytes whose HardFault handler lies at `handler` (past half of it);
+    the code between is nops, so no part of it is erased"""
+    m = Img(H7_FLASH, size)
+    m.word(0x00, H7_STACK)
+    m.word(0x04, H7_FLASH + 0x101)
+    m.word(0x08, H7_FLASH + 0x101)
+    m.word(0x0c, H7_FLASH + handler + 1)
+    for v in range(4, 16):
+        m.word(4 * v, 0)
+    for off in range(0x100, size, 2):
+        m.code(off, NOP)
+    m.code(0x100, B_SELF)
+    m.code(handler, B_SELF)
     return m.bytes()
 
 
@@ -601,8 +622,124 @@ def t_rp2040(qemu, tmp, c):
         e.close()
 
 
+# ST's USART boot loader protocol (AN3155), as the printers' flashers speak it to the H737's ROM loader
+class Isp:
+    def __init__(self, e):
+        self.e = e
+
+    def ack(self, what):
+        b = self.e.recv(1)
+        if b != b'\x79':
+            raise RuntimeError('ROM loader: %s: %r, not ACK' % (what, b))
+
+    def sync(self):
+        self.e.drain()
+        self.e.send(b'\x7f')
+        self.ack('sync')
+
+    def cmd(self, code):
+        self.e.send(bytes([code, code ^ 0xff]))
+        self.ack('command %02x' % code)
+
+    def addr(self, a):
+        b = struct.pack('>I', a)
+        self.e.send(b + bytes([b[0] ^ b[1] ^ b[2] ^ b[3]]))
+        self.ack('address %08x' % a)
+
+    def erase_all(self):
+        self.cmd(0x44)
+        self.e.send(b'\xff\xff\x00')
+        self.ack('mass erase')
+
+    def write(self, a, data):
+        for off in range(0, len(data), 256):
+            chunk = data[off:off + 256]
+            self.cmd(0x31)
+            self.addr(a + off)
+            x = len(chunk) - 1
+            for b in chunk:
+                x ^= b
+            self.e.send(bytes([len(chunk) - 1]) + chunk + bytes([x]))
+            self.ack('write %08x' % (a + off))
+
+    def go(self, a):
+        self.cmd(0x21)
+        self.addr(a)
+
+
+def t_partial_mark(qemu, tmp, c):
+    whole = img_whole()
+    half = whole[:0x1000]                       # the HardFault handler (0x1800) not written
+    flash = os.path.join(tmp, 'mcu.bin')
+    mark = flash + '.partial'
+    with open(flash, 'wb') as f:
+        f.write(whole)
+
+    def file_is(data):
+        with open(flash, 'rb') as f:
+            return f.read() == data
+
+    def into_loader(e):
+        e.pulse(boot0=1)
+        if not wait_for(lambda: e.ctl().get('loader') == 'rom'):
+            raise RuntimeError('not in the ROM loader: %s' % e.ctl())
+        isp = Isp(e)
+        isp.sync()
+        isp.erase_all()
+        return isp
+
+    e = Emu(qemu, tmp, H737, flash, world=True, flash=flash, name='g1')
+    try:
+        # 1. half a program, then the board's reset (BOOT0 low): the mark stays, the log says why
+        isp = into_loader(e)
+        isp.write(H7_FLASH, half)
+        e.pulse(boot0=0)
+        c.true('1: the flash file is the half', wait_for(lambda: file_is(half)))
+        c.true('1: .partial after half + reset', os.path.exists(mark))
+        c.true('1: the log says why', 'left with the program incomplete: the HardFault handler at 0x08001801 is in erased flash; the .partial mark stays' in e.log(), e.log()[-800:])
+        # 2. the whole program, then the board's reset: the mark goes
+        isp = into_loader(e)
+        isp.write(H7_FLASH, whole)
+        e.pulse(boot0=0)
+        c.true('2: the flash file is the whole', wait_for(lambda: file_is(whole)))
+        c.true('2: no .partial after whole + reset', wait_for(lambda: not os.path.exists(mark)))
+        # 3. half, the loader's own keeping 2 s later (the mark made), then the reset: it stays (the bug's path)
+        isp = into_loader(e)
+        isp.write(H7_FLASH, half)
+        time.sleep(3)
+        c.true('3: .partial from the 2 s keeping', os.path.exists(mark))
+        e.pulse(boot0=0)
+        time.sleep(0.3)
+        c.true('3: .partial kept after the reset', os.path.exists(mark))
+        # 4. half, then Go: the mark stays, the ring has the Go
+        isp = into_loader(e)
+        isp.write(H7_FLASH, half)
+        isp.go(H7_FLASH)
+        time.sleep(0.3)
+        c.true('4: .partial after half + Go', os.path.exists(mark))
+        f = e.fault()
+        c.eq('4: the Go in the ring', (f['resets'][-1]['why'], f['resets'][-1]['by']), ('loader', 'chip'))
+        c.true('4: the Go is not a chip reset', f['resets_total'] < len([r for r in f['resets']]) + 16, f)
+    finally:
+        e.close()
+    # 5. a new emulator on the half program with the mark an earlier run left: the board's reset keeps it
+    e = Emu(qemu, tmp, H737, flash, world=True, flash=flash, name='g2')
+    try:
+        c.true('5: the file is still the half', file_is(half))
+        e.pulse(boot0=0)
+        c.true('5: .partial kept after a reset in a new run', os.path.exists(mark))
+        # 6. the whole program and Go: the mark goes
+        isp = into_loader(e)
+        isp.write(H7_FLASH, whole)
+        isp.go(H7_FLASH)
+        c.true('6: no .partial after whole + Go', wait_for(lambda: not os.path.exists(mark)))
+        c.true('6: the flash file is the whole', wait_for(lambda: file_is(whole)))
+    finally:
+        e.close()
+
+
 TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
-         ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040)]
+         ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark)]
 
 
 def main(argv):
