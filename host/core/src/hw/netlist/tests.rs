@@ -1432,10 +1432,17 @@ fn the_last_stock_models_templates_give_cfg_rs_s_descriptions_byte_for_byte() {
          &["amp_rv0.bin", "noz0_110_G31-noz0_043_010.bin", "bed0_110_G21-bed0_025_000.bin"], None, "desc-i8own-stock.json"),
         ("sovol/sv08", "sovol-sv08", "Creality printer, from cfg-now/printer.cfg", &["Sv08_klipper_7.22.bin"], None, "desc-sv08-stock.json"),
         ("snapmaker/u1", "snapmaker-u1", "Creality printer, from cfg-now/printer.cfg", &["at32f403a.bin", "at32f415.bin", "gd32h757.bin"], None, "desc-u1-stock.json"),
+        ("creality/k3", "k3", "Creality printer, from cfg-now/printer.cfg",
+         &["mcu0_110_G41-mcu0_121_000.bin", "noz1_100_G30-noz1_110_000.bin", "mot2_022_C30-mot2_002_094.bin"], None, "desc-k3-stock.json"),
     ];
     for (id, model, title, files, cfg, fixture) in cases {
         let cfg = cfg.map(|text| crate::cfg::parse(text, std::path::Path::new(".")));
-        let out = lowered_with(&template_text(id, title), cfg.as_ref(), &fw_with(model, files));
+        let mut out = lowered_with(&template_text(id, title), cfg.as_ref(), &fw_with(model, files));
+        if *model == "k3" {
+            // the extruder's controller behind the tool head's chip, as the K2's (machine.rs adds it for either path)
+            let behind = out.description["mcus"][1].as_object_mut().unwrap().remove("behind");
+            assert_eq!(behind.as_ref().and_then(Value::as_str), crate::board::data_file("rs485-k2-extruder.txt"));
+        }
         let (got, want) = (printer_json(&out, false), data("hw", fixture));
         let first = got.lines().zip(want.lines()).position(|(a, b)| a != b);
         assert!(got == want.trim_end(), "the {model}'s description differs from {fixture} at line {:?}: {:?}", first.map(|n| n + 1),

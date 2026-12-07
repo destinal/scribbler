@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "nozzle",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz1_"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,87 @@
       "chip": "nozzle"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PB7",
+        "tach": "nozzle.PA12"
+      },
+      "note": "the hot end's fan ([multi_pin heater_fans]; [fan_feedback] fan1_pin)",
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PB15",
+        "tach": "nozzle.PC13"
+      },
+      "active": "low",
+      "note": "the part-cooling fan ([output_pin fan0] !PB15; [fan_feedback] fan2_pin)",
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PA11"
+      },
+      "pull": "up",
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "cs1237",
+      "signals": {
+        "clock": "nozzle.PB13",
+        "data": "nozzle.PB14"
+      },
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "label": "functional"
+    },
+    "NOZZLE": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PA8"
+      },
+      "pull": "up",
+      "note": "closed with a hot end in the head ([nozzle_check] extruder_pin)",
+      "label": "functional"
+    },
+    "CLAMP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PA10"
+      },
+      "note": "the head's clamp switch, which the extruder's motor works ([extruder] endstop_pin)",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA4": {
       "uses": ["accels[0].cs"]
@@ -67,9 +150,31 @@
     }
   },
   "soldered": [],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/standalone",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2"
+      },
+      "set": {
+        "microsteps": 16
+      },
+      "note": "not a driver on this board: the motor (motor/closed-loop) has a controller of its own on the RS-485 line and takes steps and a direction from here; its microsteps are the stock configuration's"
+    }
+  },
+  "unmodelled": {
+    "nozzle.PB9": "[cut] switch_pin: the filament cutter's switch (not in today's runtime for this printer)",
+    "nozzle.PB6": "[output_pin fan0_en]",
+    "nozzle.PB1": "[output_pin extruder_fan]",
+    "nozzle.PB12": "[motor_control] motor_e_stall: the extruder drive's stall line"
+  },
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F039_CR0CUF039C13",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg of the K3 as the golden printer k3-stock has it (cfg-now: printer.cfg, box.cfg, printer_params.cfg): every pin ([board_pins mc_board] names port J's motor bits), the [mclib] figures, the nozzle changer's switches and buttons, the eddy sensor, the PCF8574",
+    "what the connectors are called: ours (labels_known false)"
   ]
 }

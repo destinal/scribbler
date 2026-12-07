@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "mcu",
-      "family": "gd32h737"
+      "family": "gd32h737",
+      "firmware": {
+        "stock": "mcu0_"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,197 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_m1.motor",
+      "note": "a CoreXY's two belt motors: named for the configuration's section that steps each",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_m0.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_m2.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD10"
+      },
+      "label": "functional"
+    },
+    "HEATER1": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD11"
+      },
+      "label": "functional"
+    },
+    "HEATER2": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD12"
+      },
+      "label": "functional"
+    },
+    "HEATER3": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD13"
+      },
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC2"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH1": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC3"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH2": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH3": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PA1"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC12"
+      },
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC1"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH_CHAMBER": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FAN_SPEED0": {
+      "type": "gpio",
+      "signals": {
+        "tach": "mcu.PD7"
+      },
+      "note": "a fan's speed signal ([fan_feedback] fan0_pin, \"empty pin\"); which fan gives it is not known",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PB4"
+      },
+      "note": "the trace to the tool head that the probe tests ([prtouch_v3] step_swap_pin)",
+      "label": "functional"
+    },
+    "RACK0": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA3"
+      },
+      "note": "the switch of the rack's first place: closed with a hot end in it ([nozzle_check] nozzle_pins)",
+      "label": "functional"
+    },
+    "RACK1": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA2"
+      },
+      "label": "functional"
+    },
+    "RACK2": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB10"
+      },
+      "label": "functional"
+    },
+    "RACK3": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PE15"
+      },
+      "label": "functional"
+    },
+    "BUTTON_X": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA4"
+      },
+      "note": "the calibration button the head presses going down in X ([nozzle_manager] xy_calib_buttons_pins)",
+      "label": "functional"
+    },
+    "BUTTON_Y1": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB11"
+      },
+      "label": "functional"
+    },
+    "BUTTON_Y2": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA5"
+      },
+      "label": "functional"
+    },
+    "I2C": {
+      "type": "i2c-soft",
+      "signals": {
+        "scl": "mcu.PA8",
+        "sda": "mcu.PD15"
+      },
+      "note": "two pins the firmware makes an I2C bus of ([pcf8574] i2c_software_*)",
+      "label": "functional"
+    },
+    "EDDY": {
+      "type": "eddy",
+      "signals": {
+        "capture": "mcu.PA15",
+        "enable": "mcu.PD4"
+      },
+      "note": "the eddy-current sensor's oscillator: switched on by enable, its frequency timed on capture ([xyz_offset])",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA0": {
       "uses": ["hotends[1] thermistor/analogue in"]
@@ -134,9 +327,87 @@
     "in_v": 24,
     "about": "the printer's 24 V supply"
   },
+  "onboard": {
+    "drv_m1": {
+      "is": "driver/gd32-mclib",
+      "pins": {
+        "step": "mcu.PJ4",
+        "dir": "mcu.PJ5",
+        "en": "mcu.PJ6",
+        "stall": "mcu.PJ7"
+      },
+      "cfg": "mclib stepper_y",
+      "set": {
+        "microsteps": 32,
+        "run_current": 2.0
+      },
+      "note": "the chip's second motor (bits PJ4-PJ7; the board's names Y_STEP, Y_DIR, Y_EN, Y_ENDSTOP): the one the configuration's [stepper_x] steps, with the figures of [mclib stepper_y]; microsteps and current: the stock configuration's, used where a printer has none"
+    },
+    "drv_m0": {
+      "is": "driver/gd32-mclib",
+      "pins": {
+        "step": "mcu.PJ0",
+        "dir": "mcu.PJ1",
+        "en": "mcu.PJ2",
+        "stall": "mcu.PJ3"
+      },
+      "cfg": "mclib stepper_x",
+      "set": {
+        "microsteps": 32,
+        "run_current": 2.0
+      },
+      "note": "the chip's first motor (bits PJ0-PJ3, X_STEP ... X_ENDSTOP): the one [stepper_y] steps, with the figures of [mclib stepper_x]"
+    },
+    "drv_m2": {
+      "is": "driver/gd32-mclib",
+      "pins": {
+        "step": "mcu.PJ8",
+        "dir": "mcu.PJ9",
+        "en": "mcu.PJ10"
+      },
+      "cfg": "mclib stepper_z",
+      "set": {
+        "microsteps": 16,
+        "run_current": 0.8
+      },
+      "note": "the chip's third motor (bits PJ8-PJ10)"
+    }
+  },
+  "unmodelled": {
+    "mcu.PE2": "[heater_fan rack_fan]: the rack's fan",
+    "mcu.PB13": "[heater_fan outer_loop_fan1] / [output_pin fan1]: a chamber fan",
+    "mcu.PE3": "[static_digital_output fan1_power_control]",
+    "mcu.PD1": "[multi_pin heater_fan2]",
+    "mcu.PE6": "[multi_pin heater_fan2]",
+    "mcu.PE4": "[output_pin fan2]: the auxiliary fan",
+    "mcu.PD14": "[output_pin board_fan]",
+    "mcu.PC10": "[gcode_button ac_det]: the mains detection",
+    "mcu.PD3": "[output_pin power]",
+    "mcu.PD5": "[output_pin cfs_power]: the CFS's supply",
+    "mcu.PE9": "[mclib stepper_x] pwm1_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PE11": "[mclib stepper_x] pwm2_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PE13": "[mclib stepper_x] pwm3_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PE14": "[mclib stepper_x] pwm4_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PA6": "[mclib stepper_x] adc_a_pin: the current sense of a coil (the chip's converter) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PA7": "[mclib stepper_x] adc_b_pin: the current sense of a coil (the chip's converter) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PC6": "[mclib stepper_y] pwm1_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PC7": "[mclib stepper_y] pwm2_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PC8": "[mclib stepper_y] pwm3_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PC9": "[mclib stepper_y] pwm4_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PB1": "[mclib stepper_y] adc_a_pin: the current sense of a coil (the chip's converter) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PC4": "[mclib stepper_y] adc_b_pin: the current sense of a coil (the chip's converter) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PB6": "[mclib stepper_z] pwm1_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PB7": "[mclib stepper_z] pwm2_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PB8": "[mclib stepper_z] pwm3_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PB9": "[mclib stepper_z] pwm4_pin: one of the motor's four bridge inputs (the chip's timer PWM) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PB0": "[mclib stepper_z] adc_a_pin: the current sense of a coil (the chip's converter) - the chip drives the motor itself; the simulator models the motor, not these pins",
+    "mcu.PC5": "[mclib stepper_z] adc_b_pin: the current sense of a coil (the chip's converter) - the chip drives the motor itself; the simulator models the motor, not these pins"
+  },
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F039_CR0CUF039C13",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg of the K3 as the golden printer k3-stock has it (cfg-now: printer.cfg, box.cfg, printer_params.cfg): every pin ([board_pins mc_board] names port J's motor bits), the [mclib] figures, the nozzle changer's switches and buttons, the eddy sensor, the PCF8574",
+    "what the connectors are called: ours (labels_known false)"
   ]
 }

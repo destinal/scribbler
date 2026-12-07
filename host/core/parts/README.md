@@ -621,3 +621,15 @@ template's sources name; the hints are in the templates, as for the others).
   Z stopped by the frame's bottom (`joints.z.frame_at`: `z_stall_at`); an accelerometer in a
   carried head says which head (`"head"`). A part's head is the dock whose tool rides on the part's
   mount body, or the tool its `"tool"` names.
+- **K3** (`printers/creality/k3.json`): the K2's way for the extruder (a closed-loop drive with
+  its controller `"behind"` the tool head's chip), the Creator 5's for the motors the mainboard's
+  chip drives itself (their stall lines `stall` on the drivers), and: **a nozzle changer**
+  (`mechanics.changer` `"model": "nozzle-rack"`: the rack's places with their switches, the head's
+  switch, the clamp's switch and motor and travel, `front`, `slot`, the calibration buttons:
+  `changer`), **the PCF8574** on two pins (`io/pcf8574`, rule "i2c", on a connector of type
+  "i2c-soft": `i2c`), **the eddy sensor** (`probe/k3-eddy`, rule "eddy", its `mount.at`: `eddy`),
+  **where the filament cutter stops the head** (`mechanics.cutter_stop`: `x_stop`), the
+  LSM6DSO on a software bus. The config check takes a motor's own stall bit (`[stepper_x] endstop_pin
+  PJ7`) or a switch of the section's own (the clamp's, `[extruder] endstop_pin`) as the section's
+  end, and leaves Creality's `[heater_chamber]` alone (its `outer_loop_fan_pins` names fan
+  sections, not pins).

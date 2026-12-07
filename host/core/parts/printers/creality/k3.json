@@ -1,0 +1,492 @@
+{
+  "schema": "printer",
+  "id": "creality/k3",
+  "rev": 1,
+  "name": "Creality K3",
+  "about": "The K3 as a machine (format 3): the mainboard's GD32H737 drives X, Y and Z itself (GigaDevice's mclib: port J's bits, the motors' coils simulated) and heats four hot ends that a nozzle changer takes from a rack along the back into the one tool head; the tool head's GD32F303 steps the extruder (a closed-loop drive on the RS-485 line) and reads the nozzle's pressure sensor.",
+  "fits": [
+    {
+      "model": "k3"
+    }
+  ],
+  "sources": [
+    "Creality's printer.cfg of the K3 as the golden printer k3-stock has it (cfg-now: printer.cfg, box.cfg, printer_params.cfg): every pin, the serial lines, the [mclib] motor figures, rotation distances and microsteps, travel, the rack's and head's switches, the calibration buttons and where they stand (xy_calib_buttons_pos), the eddy sensor's place (ecs_center_pos), the PCF8574's address",
+    "not in any file (Creality's compiled module's defaults, k3-controller.md 4.2): the rack's places - X 34 mm and every nozzle_interval (58) from there, Y 312 - and how a carried hot end meets the rack (mechanics.changer.front, slot: cfg.rs's figures, 0.7 mm nearer than the module's)",
+    "where the filament cutter stops the head (mechanics.cutter_stop): 0.4 mm short of [cut] default_cut_pos_x, 8 mm about cut_pos_y - cfg.rs's figure",
+    "where the frame stops X and Y, how far the belts give, the clamp's travel (3 mm), the eddy sensor's answer, the PCF8574's levels (four 0.4 mm nozzles), the wiper's push: guesses, cfg.rs's own",
+    "thermistors: the configuration's own tables (my_thermistor, custom_bed_thermistor, ntc_100k_b4300) are answered by the simulator's one built-in curve - as cfg.rs leaves them (ack: the four hot ends' my_thermistor, the bed's custom_bed_thermistor, the chamber's ntc_100k_b4300)",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "the gate: the installed CLI's `describe` of the golden printer k3-stock's configuration (src/testdata/hw/desc-k3-stock.json); the extruder's controller behind the tool head's chip (\"behind\") as the K2's"
+  ],
+  "machine": {
+    "title": "Creality K3",
+    "boards": {
+      "host": {
+        "is": "creality/k3-t113"
+      },
+      "main": {
+        "is": "creality/k3-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "head": {
+        "is": "creality/k3-toolhead",
+        "chips": {
+          "nozzle": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.UART2", "main.HOST"]
+      },
+      {
+        "join": ["host.UART3", "head.HOST"]
+      },
+      {
+        "join": ["main.SWAP", "head.SWAP"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/mclib-stepper",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "ohm": 1.18,
+          "henry": 0.0015,
+          "volt_per_rad_s": 0.1697
+        }
+      },
+      "stepper_y": {
+        "is": "motor/mclib-stepper",
+        "on": "main.Y_MOTOR",
+        "drives": "y",
+        "set": {
+          "sense": -1,
+          "ohm": 1.18,
+          "henry": 0.0015,
+          "volt_per_rad_s": 0.1697
+        }
+      },
+      "stepper_z": {
+        "is": "motor/mclib-stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z",
+        "set": {
+          "ohm": 2.3,
+          "henry": 0.005,
+          "volt_per_rad_s": 0.1729
+        }
+      },
+      "extruder": {
+        "is": "motor/closed-loop",
+        "on": "head.E_MOTOR",
+        "drives": "e",
+        "set": {
+          "behind": "rs485-k2-extruder.txt"
+        }
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "main.HEATER0",
+        "mount": {
+          "body": "nozzle0"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH0",
+        "senses": "hotend",
+        "cfg": "extruder"
+      },
+      "hotend1": {
+        "is": "heater/hotend",
+        "on": "main.HEATER1",
+        "mount": {
+          "body": "nozzle1"
+        },
+        "cfg": "extruder1",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend1_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH1",
+        "senses": "hotend1",
+        "cfg": "extruder1"
+      },
+      "hotend2": {
+        "is": "heater/hotend",
+        "on": "main.HEATER2",
+        "mount": {
+          "body": "nozzle2"
+        },
+        "cfg": "extruder2",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend2_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH2",
+        "senses": "hotend2",
+        "cfg": "extruder2"
+      },
+      "hotend3": {
+        "is": "heater/hotend",
+        "on": "main.HEATER3",
+        "mount": {
+          "body": "nozzle3"
+        },
+        "cfg": "extruder3",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend3_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH3",
+        "senses": "hotend3",
+        "cfg": "extruder3"
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed"
+      },
+      "chamber_temp": {
+        "is": "thermistor/ntc-100k",
+        "on": "main.TH_CHAMBER",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "temperature_sensor chamber_temp"
+      },
+      "nozzle_gauge": {
+        "is": "load-cell/cs1237",
+        "on": "head.STRAIN",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "prtouch_v3"
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "head.FILAMENT",
+        "cfg": "filament_switch_sensor filament_sensor"
+      },
+      "fan_speed0": {
+        "is": "fan/tach-signal",
+        "on": "main.FAN_SPEED0"
+      },
+      "hotend_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_HOTEND",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan hotend_fan"
+      },
+      "model_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_MODEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "output_pin fan0"
+      },
+      "accel": {
+        "is": "accel/lsm6dso",
+        "on": "head.ACCEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "lsm6dsoe",
+        "set": {
+          "axes_map": "y,z,x"
+        }
+      },
+      "nozzle_ids": {
+        "is": "io/pcf8574",
+        "on": "main.I2C",
+        "cfg": "pcf8574",
+        "note": "which nozzle each of the four hot ends has, two bits each; the firmware shuts down when nothing answers"
+      },
+      "eddy": {
+        "is": "probe/k3-eddy",
+        "on": "main.EDDY",
+        "mount": {
+          "body": "frame",
+          "at": [22, 270, 0]
+        },
+        "cfg": "xyz_offset",
+        "marks": {
+          "mount": "where the configuration starts the search for it (ecs_center_pos)"
+        }
+      },
+      "rack0": {
+        "is": "sensor/switch",
+        "on": "main.RACK0",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "nozzle_check"
+      },
+      "rack1": {
+        "is": "sensor/switch",
+        "on": "main.RACK1",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "nozzle_check"
+      },
+      "rack2": {
+        "is": "sensor/switch",
+        "on": "main.RACK2",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "nozzle_check"
+      },
+      "rack3": {
+        "is": "sensor/switch",
+        "on": "main.RACK3",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "nozzle_check"
+      },
+      "nozzle_in_head": {
+        "is": "sensor/switch",
+        "on": "head.NOZZLE",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "nozzle_check"
+      },
+      "clamp": {
+        "is": "sensor/switch",
+        "on": "head.CLAMP",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder"
+      },
+      "button_x": {
+        "is": "sensor/switch",
+        "on": "main.BUTTON_X",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "nozzle_manager"
+      },
+      "button_y1": {
+        "is": "sensor/switch",
+        "on": "main.BUTTON_Y1",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "nozzle_manager"
+      },
+      "button_y2": {
+        "is": "sensor/switch",
+        "on": "main.BUTTON_Y2",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "nozzle_manager"
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "corexy",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        }
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [260, 260]
+        },
+        "chamber": {},
+        "nozzle0": {},
+        "nozzle1": {},
+        "nozzle2": {},
+        "nozzle3": {}
+      },
+      "joints": {
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-1.5, 272.5],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "y": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "y",
+          "range": [-2.3, 324.5],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "z": {
+          "moves": "bed",
+          "on": "frame",
+          "axis": "z",
+          "range": [-10, 270],
+          "mm_per_rev": 2.5
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 6.778
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "nozzle0",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        },
+        {
+          "id": 1,
+          "body": "nozzle1",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend1"
+        },
+        {
+          "id": 2,
+          "body": "nozzle2",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend2"
+        },
+        {
+          "id": 3,
+          "body": "nozzle3",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend3"
+        }
+      ],
+      "wiper": {
+        "x": [33, 40],
+        "y": 298,
+        "reach": 4,
+        "counts": 30000
+      },
+      "changer": {
+        "model": "nozzle-rack",
+        "carriage": "head",
+        "docks": [
+          {
+            "tool": 0,
+            "at": [34, 312],
+            "docked": "rack0"
+          },
+          {
+            "tool": 1,
+            "at": [92, 312],
+            "docked": "rack1"
+          },
+          {
+            "tool": 2,
+            "at": [150, 312],
+            "docked": "rack2"
+          },
+          {
+            "tool": 3,
+            "at": [208, 312],
+            "docked": "rack3"
+          }
+        ],
+        "head": "nozzle_in_head",
+        "clamp": {
+          "stop": "clamp",
+          "motor": "extruder",
+          "travel": 3
+        },
+        "front": 306.2,
+        "slot": [-1, 7.01],
+        "buttons": [
+          {
+            "part": "button_x",
+            "at": [2.4, 310],
+            "axis": "x",
+            "toward": -1
+          },
+          {
+            "part": "button_y1",
+            "at": [9.6, 312.5],
+            "axis": "y",
+            "toward": 1
+          },
+          {
+            "part": "button_y2",
+            "at": [263.5, 312.5],
+            "axis": "y",
+            "toward": 1
+          }
+        ]
+      },
+      "cutter_stop": {
+        "x": 265.6,
+        "y": [222, 238]
+      }
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"],
+    "ack": [
+      "wrong:extruder.sensor_type=my_thermistor",
+      "wrong:heater_bed.sensor_type=custom_bed_thermistor",
+      "wrong:extruder1.sensor_type=my_thermistor",
+      "wrong:extruder2.sensor_type=my_thermistor",
+      "wrong:extruder3.sensor_type=my_thermistor",
+      "wrong:temperature_sensor/chamber_temp.sensor_type=ntc_100k_b4300"
+    ]
+  }
+}
