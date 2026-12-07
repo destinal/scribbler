@@ -138,6 +138,9 @@ to_patch do_interrupt_unlocked include/accel/tcg/cpu-ops.h \
 # ... before MIPS eret went on through the jump cache (DISAS_ERET)
 to_patch DISAS_ERET target/mips/tcg/translate.h \
     target/mips/tcg/system/special_helper.c target/mips/tcg/translate.c target/mips/tcg/translate.h
+# ... before MIPS SWL/SWR became byte stores in the translated code (gen_swlr_inline)
+to_patch gen_swlr_inline target/mips/tcg/translate.c \
+    target/mips/tcg/translate.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

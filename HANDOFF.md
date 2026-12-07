@@ -14366,3 +14366,9 @@ Open:
   interrupt is pending, so it is taken at once. Not with icount, single-step or CF_NO_GOTO_PTR.
   SCRIBBLER_MIPS_ERET_GOTO=0: the exit as before.
 - Tests: the K1C set, all 0. Broken variant caught (no exit asked for with an interrupt pending).
+
+## MIPS SWL/SWR as byte stores in the translated code (2026-12-06, job mipsspeed, fix 7)
+
+- target/mips/tcg/translate.c gen_swlr_inline() (marker gen_swlr_inline): the helpers' byte stores in their order,
+  the first at the effective address, the rest in the same word. SCRIBBLER_MIPS_SWLR_INLINE=0: the helpers.
+- Tests: the K1C set incl. swlr (every offset), all 0. Broken variants caught (SWR one byte short; a stray 0 byte).
