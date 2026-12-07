@@ -6931,8 +6931,20 @@ index ba6b487..262a7e2 100644
      }
  }
  
+diff --git a/target/mips/tcg/system/special_helper.c b/target/mips/tcg/system/special_helper.c
+index b54cbe8..9229b8f 100644
+--- a/target/mips/tcg/system/special_helper.c
++++ b/target/mips/tcg/system/special_helper.c
+@@ -112,6 +112,7 @@ static inline void exception_return(CPUMIPSState *env)
+         env->CP0_Status &= ~(1 << CP0St_EXL);
+     }
+     compute_hflags(env);
++    mips_eret_fill(env);
+     debug_post_eret(env);
+ }
+ 
 diff --git a/target/mips/tcg/system/tlb_helper.c b/target/mips/tcg/system/tlb_helper.c
-index 4398c6f..38c86eb 100644
+index 4398c6f..edae5e8 100644
 --- a/target/mips/tcg/system/tlb_helper.c
 +++ b/target/mips/tcg/system/tlb_helper.c
 @@ -31,11 +31,62 @@
@@ -7188,7 +7200,54 @@ index 4398c6f..38c86eb 100644
  }
  
  static void raise_mmu_exception(CPUMIPSState *env, target_ulong address,
-@@ -1378,6 +1539,8 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
+@@ -966,6 +1127,46 @@ bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
+     do_raise_exception_err(env, cs->exception_index, env->error_code, retaddr);
+ }
+ 
++/*
++ * scribbler: the guest's TLB exception handlers (the refill above all: one per access of a loop
++ * over more memory than the guest TLB maps) end in eret back to the access, which then
++ * misses QEMU's TLB, as the guest's tlbwr/tlbwi only wrote the guest TLB: one more trip
++ * through tlb_fill() and the search of the guest TLB, for the answer that is already
++ * certain.  So after an exception with Cause.ExcCode Mod, TLBL or TLBS, eret puts the page
++ * at BadVAddr into QEMU's TLB for the mode returned to - what mips_cpu_tlb_fill() does for
++ * that access when the guest TLB maps the address now: the same get_physical_address()
++ * (looked up as a load, which gives the page's whole rights: PAGE_WRITE only if dirty,
++ * PAGE_EXEC unless XI; nothing at all if the load would fault - RI, invalid, no entry,
++ * an address error), the same tlb_set_page().  QEMU's TLB holds only what the guest TLB
++ * maps for the current ASID and mode, and every change of those takes it out again; a
++ * store to a page not dirty still misses (no PAGE_WRITE) and raises TLB Mod as before.
++ * The guest sees nothing of it.  SCRIBBLER_MIPS_ERET_FILL=0 switches it off.
++ */
++static int eret_fill_on = -1;
++
++void mips_eret_fill(CPUMIPSState *env)
++{
++    unsigned ec = (env->CP0_Cause >> CP0Ca_EC) & 0x1f;
++    target_ulong address = env->CP0_BadVAddr;
++    int mmu_idx = mips_env_mmu_index(env);
++    hwaddr physical;
++    int prot;
++
++    if (ec < 1 || ec > 3) {             /* ExcCode 1 Mod, 2 TLBL, 3 TLBS */
++        return;
++    }
++    if (unlikely(eret_fill_on < 0)) {
++        const char *v = scribbler_getenv("MIPS_ERET_FILL");
++
++        eret_fill_on = !(v && v[0] == '0');
++    }
++    if (eret_fill_on &&
++        get_physical_address(env, &physical, &prot, address, MMU_DATA_LOAD, mmu_idx) == TLBRET_MATCH) {
++        tlb_set_page(env_cpu(env), address & TARGET_PAGE_MASK, physical & TARGET_PAGE_MASK, prot,
++                     mmu_idx, TARGET_PAGE_SIZE);
++    }
++}
++
+ hwaddr cpu_mips_translate_address(CPUMIPSState *env, target_ulong address,
+                                   MMUAccessType access_type, uintptr_t retaddr)
+ {
+@@ -1378,6 +1579,8 @@ bool mips_cpu_exec_interrupt(CPUState *cs, int interrupt_request)
  void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  {
      CPUState *cs = env_cpu(env);
@@ -7197,7 +7256,7 @@ index 4398c6f..38c86eb 100644
      r4k_tlb_t *tlb;
      target_ulong addr;
      target_ulong end;
-@@ -1407,6 +1570,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1407,6 +1610,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
           */
          env->tlb->mmu.r4k.tlb[env->tlb->tlb_in_use] = *tlb;
          env->tlb->tlb_in_use++;
@@ -7205,7 +7264,7 @@ index 4398c6f..38c86eb 100644
          return;
      }
  
-@@ -1421,7 +1585,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1421,7 +1625,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | (mask >> 1);
          while (addr < end) {
@@ -7214,7 +7273,7 @@ index 4398c6f..38c86eb 100644
              addr += TARGET_PAGE_SIZE;
          }
      }
-@@ -1434,7 +1598,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
+@@ -1434,7 +1638,7 @@ void r4k_invalidate_tlb(CPUMIPSState *env, int idx, int use_extra)
  #endif
          end = addr | mask;
          while (addr - 1 < end) {
@@ -7224,10 +7283,10 @@ index 4398c6f..38c86eb 100644
          }
      }
 diff --git a/target/mips/tcg/tcg-internal.h b/target/mips/tcg/tcg-internal.h
-index 950e6af..b0d23fc 100644
+index 950e6af..c50b7d7 100644
 --- a/target/mips/tcg/tcg-internal.h
 +++ b/target/mips/tcg/tcg-internal.h
-@@ -62,6 +62,8 @@ void mips_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
+@@ -62,10 +62,14 @@ void mips_cpu_do_transaction_failed(CPUState *cs, hwaddr physaddr,
                                      int mmu_idx, MemTxAttrs attrs,
                                      MemTxResult response, uintptr_t retaddr);
  void cpu_mips_tlb_flush(CPUMIPSState *env);
@@ -7236,6 +7295,12 @@ index 950e6af..b0d23fc 100644
  
  bool mips_cpu_tlb_fill(CPUState *cs, vaddr address, int size,
                         MMUAccessType access_type, int mmu_idx,
+                        bool probe, uintptr_t retaddr);
++/* scribbler: at eret, after a TLB exception: BadVAddr's page into QEMU's TLB (tlb_helper.c) */
++void mips_eret_fill(CPUMIPSState *env);
+ 
+ void mips_semihosting(CPUMIPSState *env);
+ 
 diff --git a/target/mips/tcg/translate.c b/target/mips/tcg/translate.c
 index e3467d1..095d430 100644
 --- a/target/mips/tcg/translate.c

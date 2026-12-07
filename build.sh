@@ -124,6 +124,9 @@ to_patch tb_jmp_cache_note_page accel/tcg/tb-hash.h \
 # ... before unwinding from the same host pc reused the last answer (unwind_cached)
 to_patch unwind_cached accel/tcg/translate-all.c \
     accel/tcg/translate-all.c
+# ... before eret after a MIPS TLB exception filled QEMU's TLB (mips_eret_fill)
+to_patch mips_eret_fill target/mips/tcg/system/special_helper.c \
+    target/mips/tcg/system/special_helper.c target/mips/tcg/system/tlb_helper.c target/mips/tcg/tcg-internal.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

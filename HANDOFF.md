@@ -14333,3 +14333,10 @@ Open:
   unchanged; cpu_restore_state() and cpu_unwind_state_data() use it.
 - K1C test set (with fix 1, incl. cowg/cowgb, flushpage, ktext) all 0, fptest = real; Hi asid/selfmod/stress 0. Broken variant caught: the cache keyed
   by the host pc's low 16 bits (the K1C never became ready).
+
+## eret after a MIPS TLB exception fills QEMU's TLB (2026-12-06, job mipsspeed, fix 3)
+
+- target/mips (marker mips_eret_fill): exception_return() -> mips_eret_fill(): after ExcCode Mod/TLBL/TLBS, the page
+  at BadVAddr into QEMU's TLB for the mode returned to, through get_physical_address() as a load and tlb_set_page(),
+  as the retried access's fill would. SCRIBBLER_MIPS_ERET_FILL=0: off.
+- Tests: the K1C set (sc/ in the work folder), all 0. Broken variants caught (always writable; the next page).
