@@ -5326,7 +5326,13 @@ typedef struct Accel {
  * With the queue on, the output registers give its oldest measurement, and an address that
  * counts up goes from 0x2d back to 0x28 (ST's datasheet DS11811, 5.3): a transfer of 48 bytes
  * from 0x28 takes eight measurements (Klipper's and Kalico's newer sensor_lis2dw.c read so;
- * the Hi's older firmware one at a time).  A measurement leaves the queue with its last byte.
+ * the Hi's older firmware one at a time).  A measurement leaves the queue with its last byte
+ * - or, when a new one arrives while it is being read out, at once (accel_sample()).
+ * The Hi's (and the K2's) firmware takes ONE measurement each time it looks, every 2.5 ms, so
+ * about 392 of the 1600 a second, from a queue that stays full: Creality's firmware bug (upstream
+ * Klipper's first sensor_lis2dw.c, whose "queue empty" check is the wrong way round; fixed upstream
+ * in 6269dda56b, 2025), reproduced faithfully here.  Not to be "fixed" in this model: a model that
+ * drained the queue would make the emulated printer faster than the real one.
  * SPI as the ADXL345's but for the address byte: bit 7 read, seven bits of address.
  */
 #define LIS_WHO_AM_I        0x0f
@@ -7947,11 +7953,27 @@ static void accel_sample(void *opaque)
         timer_mod(a->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + period);
         return;
     }
-    if (a->count == ACCEL_FIFO) {               /* full: the oldest is lost */
+    if (a->count == ACCEL_FIFO && a->d->lis2dw && a->taking) {
+        /*
+         * Full, but an LIS2DW's oldest is being read out: on the chip it has already left the
+         * queue for the interface's buffer when the read began, and that read clears the
+         * overflow bit (ST's AN5038, 6.4.3 and 6.2.2).  So the new measurement takes the free
+         * place and nothing is lost.  The set being sent stays in cur; the 0x2d byte then
+         * takes nothing more out.  (Before, this case lost the oldest and left the overflow bit
+         * set, and the Hi's firmware, which asks how many wait right after each read, counted
+         * an overflow about 920 times a minute where a real Hi counts about none.)
+         */
+        a->head = (a->head + 1) % ACCEL_FIFO;
+        a->count--;
+        a->taking = false;
+        a->lost = false;
+        a->unread = 0;
+        accel_slow(a, true, "measuring");
+    } else if (a->count == ACCEL_FIFO) {        /* full: the oldest is lost */
         a->head = (a->head + 1) % ACCEL_FIFO;
         a->count--;
         a->lost = true;
-        a->taking = false;                      /* (an LIS2DW's oldest, being read out, is the one lost) */
+        a->taking = false;
         if (++a->unread * dt > 1) {
             accel_slow(a, false, "nobody reads");
         }
@@ -8632,7 +8654,8 @@ static uint8_t lis2dw_reg_read(Accel *a, int addr)
          * The oldest measurement in the queue, which leaves it with its last byte (0x2d), as
          * on the real chip - a read of 0x28 made ready after the last byte of a transfer
          * that is then ended takes nothing.  From an empty queue: the last one again.  (The
-         * Hi's firmware fetches one every time it looks, then asks how many are left.)
+         * Hi's firmware fetches one every time it looks, then asks how many are left: one a
+         * poll is Creality's firmware bug, reproduced faithfully: see the LIS2DW12 above.)
          */
         a->taking = a->count > 0;
         if (a->taking) {

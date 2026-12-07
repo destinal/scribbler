@@ -318,10 +318,23 @@ measurements.
     faithful.
   - The spectra still come out right. Klipper's sample times are estimates against a full queue,
     so the lag it sees between the motors and a sensor on another chip varies (2.5 to 13 ms).
-  - **Our model's mistake: the overflow count.** In the emulator, Klipper's "overflows" rise
-    about 920 a minute per sensor. On the real chip, reading a sample clears the overflow flag
-    (ST application note AN5038), and this firmware reads the count right after a sample, so a
-    real Hi should show about 0. A fix is planned.
+  - **The overflow count: fixed on 2026-12-07.** On the real chip, reading a sample clears the
+    overflow flag (ST application note AN5038), and this firmware reads the count right after a
+    sample, so a real Hi should show about 0 overflows. The model left the flag set when a new
+    sample arrived while the oldest was being read out, so Klipper's "overflows" rose about
+    920 a minute per sensor. Now that sample leaves the queue when its read begins, as on the
+    chip. Measured on a copy of the golden hi-cfs-stock (chips emulated, fast heating on), 2
+    minutes of Klipper's `lis2dw/dump_lis2dw` with the head still, then
+    `SHAPER_CALIBRATE ROLL_CAL=0` (what the self-check sends):
+
+    | | samples a second (x / y) | overflows a minute (x / y) | PSD peak X, Y | shaper X, Y |
+    |---|---|---|---|---|
+    | before (the same emulator build without the fix) | 392.1 / 392.2 | 931 / 922 | 51.7, 42.8 Hz | zv 51.8, mzv 43.6 Hz |
+    | after | 392.1 / 392.2 | 0 / 0 | 51.7, 42.9 Hz | zv 51.8, mzv 43.8 Hz |
+
+    The firmware is handed the same samples either way. Only the overflow flag changed. A run
+    on the emulators installed at the time gave 916 / 929 overflows a minute, peaks at 52.0 and
+    43.2 Hz, and zv 52.2 / mzv 44.0 Hz. Those emulators were an older build.
   - To see it on a real Hi: in `klippy.log` during `SHAPER_CALIBRATE`, the `samples size N` lines
     show N around 380-400. Or record with `ACCELEROMETER_MEASURE CHIP=x` for a few seconds: the
     time step in the CSV is about 2.5 ms (it would be 0.625 ms without the bug).
