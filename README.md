@@ -1448,8 +1448,7 @@ Seen in runs through the launcher (2026-11-30):
   buffers). `scribbler log my-k3 unit-console` is the program's own log. It is the real
   program in a pretend world: what the program says and does is its own; the mechanics and
   sensor levels around it, and the boot loader, are our assumptions. The model is the
-  default and was corrected from what the program showed
-  (`~/scribbler-work/src/cfs-nano-compare.md` has the comparison).
+  default and was corrected from what the program showed.
 
 - **Which units have a firmware option** (each the program of your printer's own firmware package,
   in an emulated chip behind our loader `firmware/unit-boot`; the model stays the default):
@@ -1678,9 +1677,6 @@ Things the image does by itself, seen here and left as they are: `/etc/rc.local`
 directory points into the computer the image was made on) and takes the scripts rc.local
 started down with it; `hostapd` restarts every two seconds for want of a configuration.
 
-Notes: `~/scribbler-work/src/sv08-board.md` (the study), `sv08-derisk.md` (speed, the 64-bit
-build), `sv08-bringup.md` (the machine).
-
 ### The Snapmaker U1 (update 2.1.2.159)
 
     scribbler create "My U1" snapmaker-u1          # Snapmaker's update file, fetched from Snapmaker and checked
@@ -1853,8 +1849,7 @@ test print. The CFS-C kit (`set cfs=on`): the SoC's USB controller (QEMU's DWC2)
 candleLight USB-to-CAN adapter on it, the kit's CAN bus, its box and its cutter-and-buffer module,
 all inside the emulator; seen: both found and addressed by Klipper, four spools on the home page,
 load, unload with the module's cut, a two-colour test print. Creality's update check of the kit
-fails ("CFS-C upgrade failed" at start; the devices' loaders are not there) (HANDOFF;
-`~/scribbler-work/src/k1c-cfsc.md`).
+fails ("CFS-C upgrade failed" at start; the devices' loaders are not there) (HANDOFF).
 
 The `k1` machine (K1 firmware 1.3.3.5, an image made with `nocry restore --model "CR-K1"
 --board CR4CU220812S12`): loader, boot-logo program, kernel and Creality's interface start;
