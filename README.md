@@ -847,6 +847,8 @@ scribbler detach ID cam
 
 ## Resonances: what the accelerometers feel
 
+(All of this, with what was checked and what is open, on one page: [docs/accelerometers.md](docs/accelerometers.md).)
+
 The emulated accelerometers (ADXL345 on the K1 family, LIS2DW12 on the Hi and K2, LSM6DSO on
 the K3, LIS2DW on the Creator 5) measure a model of what they ride on
 (qemu/hw/arm/printer_boards.c, `ResProfile`):
