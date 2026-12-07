@@ -10,9 +10,11 @@
 // start, which the page says. Nothing here writes the printer's printer.cfg.
 //
 // A printer that still follows its printer.cfg (Legacy) keeps the earlier page (LegacyHardware:
-// the machine as a tree and a pin table), under one action: "Make this printer's hardware
-// editable" where its model has a template, and one line where it has none. Its chips' run mode
-// is set here too (a setting of the printer).
+// the machine as a tree and a pin table), under one action: "Move to template…" where its model
+// has a template - a dialog with what would differ, in words (`hw ID adopt --dry-run`), and Move
+// (Move anyway where it differs) - and one line where it has none. A start moves such a printer
+// by itself where the template gives exactly its hardware (hw::netlist::adopt::at_start). Its
+// chips' run mode is set here too (a setting of the printer).
 #pragma once
 #include "widgets.h"
 #include "shell.h"
@@ -1037,7 +1039,7 @@ public:
 
     // For pictures and tests (the manager's play word "hw"): "select KEY" (a row: board:ID, chip:BOARD.ID,
     // part:ID), "click TEXT" (the page's button of that text), "field KEY VALUE" (a value of the chosen part,
-    // as typed and left), "more KEY" (a "More" opened or closed), "reload", "history" and "unadopt" (the menu's)
+    // as typed and left), "more KEY" (a "More" opened or closed), "reload", "history" and "unadopt" (the menu's), "move" (Move to template…)
     void play(const QString &what, const QString &arg)
     {
         if (what == "select") {
@@ -1072,6 +1074,8 @@ public:
             history();
         } else if (what == "unadopt") {
             unadopt();
+        } else if (what == "move") {
+            moveToTemplate();
         }
     }
 
@@ -1699,20 +1703,24 @@ private:
         const QString t = data["template"].toString();
         const bool opened = openMore.contains(QStringLiteral("adopt"));
         if (t.isEmpty()) {
-            h->addWidget(words(tr("This printer's hardware follows its printer.cfg and is shown read only: there is no template for this model yet, so it cannot be made editable here."), l.text), 1);
+            h->addWidget(words(tr("This printer's hardware follows its printer.cfg (Legacy) and is shown read only: there is no template for this model yet, so it cannot be made editable here."), l.text), 1);
         } else {
-            h->addWidget(words(tr("This printer's hardware follows its printer.cfg and is shown read only."), l.text), 1);
+            h->addWidget(words(data["taken_back"].toBool() ? tr("This printer's hardware follows its printer.cfg (Legacy) and is shown read only. It was taken back to it, so a start does not move it to the template.")
+                                                           : tr("This printer's hardware follows its printer.cfg (Legacy) and is shown read only. A start moves it to its template when that gives exactly the same hardware."),
+                               l.text), 1);
             auto *more = button(opened ? tr("Less") : tr("More"), "link");
-            more->setAccessibleName(tr("More about making the hardware editable"));
+            more->setAccessibleName(tr("More about moving to the template"));
             connect(more, &QPushButton::clicked, this, [this] { play(QStringLiteral("more"), QStringLiteral("adopt")); });
             h->addWidget(more);
-            auto *adopt = button(tr("Make this printer's hardware editable"), "main");
-            connect(adopt, &QPushButton::clicked, this, [this] { adoptNow(); });
+            auto *adopt = button(tr("Move to template…"), "main");
+            adopt->setToolTip(tr("Compares this printer's hardware with the template %1 and shows what would differ before anything is changed").arg(t));
+            connect(adopt, &QPushButton::clicked, this, [this] { moveToTemplate(); });
             h->addWidget(adopt);
         }
         v->addLayout(h);
         if (opened && !t.isEmpty())
-            v->addWidget(words(tr("The printer gets a hardware file of its own, made from the template %1 - only if that gives exactly the machine it runs as now; otherwise nothing changes and the page says what differs. "
+            v->addWidget(words(tr("Moved, the printer gets a hardware file of its own, made from the template %1. A start does this by itself only where the template gives exactly the machine its printer.cfg gives; "
+                                  "\"Move to template\" first shows what would differ, and moves it all the same if you choose. "
                                   "From then on its parts can be changed, added, moved or disabled here, and printer.cfg is only checked against the file, never written. "
                                   "It can be undone while the printer is off: \"Follow printer.cfg again\" in the page's menu.%2")
                                    .arg(t, data["kept"].toBool() ? tr(" A hardware file from an earlier time is kept beside the printer and is taken up again if it still fits.") : QString()),
@@ -1724,24 +1732,84 @@ private:
         }
     }
 
-    void adoptNow()
+    // "Move to template…": what would differ first (a dry run: nothing written), then Move - or Move anyway, where
+    // the template differs from what printer.cfg gives
+    void moveToTemplate()
     {
-        say(tr("Making the hardware file…"));
-        run(QJsonObject{{"op", "adopt"}}, [this](const QJsonObject &r) {
+        say(tr("Comparing this printer's hardware with its template…"));
+        run(QJsonObject{{"op", "adopt"}, {"dry_run", true}}, [this](const QJsonObject &r) {
             if (!r["ok"].toBool())
                 return;
-            QStringList lines;
-            for (const auto &l : r["lines"].toArray())
-                lines << l.toString();
-            if (r["switched"].toBool()) {
-                say(tr("This printer's hardware is editable now: it runs from its own hardware file from its next start. Nothing was written to its printer.cfg."));
-                picked.clear();
-            } else {
-                say(tr("Not made editable: the template does not give exactly the machine this printer runs as. Nothing was changed."), true);
-                QMessageBox box(QMessageBox::Information, tr("Hardware"), tr("The template does not give exactly this printer's machine, so nothing was changed."), QMessageBox::Close, this);
-                box.setDetailedText(lines.join('\n'));
-                box.exec();
+            say(QString());
+            const bool same = r["identical"].toBool();
+            const QJsonArray differ = r["differences"].toArray();
+            const shell::Look l = shell::look();
+            QDialog d(this);
+            d.setWindowTitle(tr("Move to template"));
+            d.resize(680, same ? 220 : 420);
+            auto *v = new QVBoxLayout(&d);
+            v->setSpacing(10);
+            v->addWidget(words(same ? tr("The template %1 gives exactly the hardware this printer's printer.cfg gives.").arg(r["template"].toString())
+                                    : differ.size() == 1 ? tr("The template %1 differs from what this printer's printer.cfg gives in 1 place:").arg(r["template"].toString())
+                                                         : tr("The template %1 differs from what this printer's printer.cfg gives in %2 places:").arg(r["template"].toString()).arg(differ.size()),
+                               l.text, QFont::Medium));
+            if (!same) {
+                auto *list = new QTreeWidget;
+                list->setObjectName(QStringLiteral("hwMoveDifferences"));
+                list->setHeaderLabels({tr("What"), tr("Now (printer.cfg)"), tr("On the template")});
+                list->setRootIsDecorated(false);
+                list->setAlternatingRowColors(true);
+                // "height: 243.0 now, 246.0 on the template" / "assumption: \"...\" now only"
+                static const QRegularExpression both(QStringLiteral("^(.*?): (.*) now, (.*) on the template$")), only(QStringLiteral("^(.*?): (.*) (now|on the template) only$"));
+                for (const auto &x : differ) {
+                    const QString t = x.toString();
+                    QStringList cells{t, QString(), QString()};
+                    if (const auto m = both.match(t); m.hasMatch())
+                        cells = {m.captured(1), m.captured(2), m.captured(3)};
+                    else if (const auto m = only.match(t); m.hasMatch())
+                        cells = m.captured(3) == "now" ? QStringList{m.captured(1), m.captured(2), tr("none")} : QStringList{m.captured(1), tr("none"), m.captured(2)};
+                    auto *it = new QTreeWidgetItem(cells);
+                    for (int c = 0; c < 3; c++)
+                        it->setToolTip(c, cells[c]);
+                    list->addTopLevelItem(it);
+                }
+                list->resizeColumnToContents(0);
+                list->resizeColumnToContents(1);
+                v->addWidget(list, 1);
             }
+            v->addWidget(words(same ? tr("Moved, it runs from a hardware file of its own from its next start, the same machine as now; its parts can then be changed here. "
+                                         "A start would also do this by itself.")
+                                    : tr("Moved, it runs as the template says from its next start, with these differences; the config check then says where printer.cfg disagrees. "
+                                         "Not moved, it stays as it is."),
+                               l.soft));
+            v->addWidget(words(tr("Either way printer.cfg is never written. To undo: \"Follow printer.cfg again\" in this page's menu, while the printer is off - it is then exactly as before."), l.softer));
+            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
+            auto *go = buttons->addButton(same ? tr("Move") : tr("Move anyway"), QDialogButtonBox::AcceptRole);
+            buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
+            go->setAutoDefault(false);
+            connect(buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+            connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+            v->addWidget(buttons);
+            if (d.exec() != QDialog::Accepted)
+                return;
+            say(tr("Moving to the template…"));
+            run(QJsonObject{{"op", "adopt"}, {"anyway", !same}}, [this](const QJsonObject &r) {
+                if (!r["ok"].toBool())
+                    return;
+                if (r["switched"].toBool()) {
+                    say(tr("Moved to the template: this printer runs from its own hardware file from its next start. Nothing was written to its printer.cfg."));
+                    picked.clear();
+                } else {
+                    // (the printer changed between the look and the move: what differs now)
+                    QStringList lines;
+                    for (const auto &x : r["lines"].toArray())
+                        lines << x.toString();
+                    say(tr("Not moved: the printer's hardware changed since it was compared. Nothing was changed."), true);
+                    QMessageBox box(QMessageBox::Information, tr("Hardware"), tr("Not moved: compare again."), QMessageBox::Close, this);
+                    box.setDetailedText(lines.join('\n'));
+                    box.exec();
+                }
+            });
         });
     }
 
@@ -1885,7 +1953,7 @@ private:
         });
         QAction *un = menu->addAction(tr("Follow printer.cfg again…"), this, [this] { unadopt(); });
         un->setEnabled(!running());
-        un->setToolTip(running() ? tr("Only while the printer is off") : tr("Back to how it was before \"Make this printer's hardware editable\": the hardware file is kept beside the printer"));
+        un->setToolTip(running() ? tr("Only while the printer is off") : tr("Back to how it was before it moved to its template: the hardware file is kept beside the printer"));
         menu->setToolTipsVisible(true);
         more->setMenu(menu);
         acts->addWidget(more);
@@ -2745,7 +2813,10 @@ private:
             list->setHeaderLabels({tr("When"), tr("What changed")});
             list->setRootIsDecorated(false);
             static const QRegularExpression line(QStringLiteral("^\\s+(\\d+)\\s+(\\S+) (\\S+) UTC\\s+(.*?)(\\s+<- the file now)?$"));
+            QList<QPair<qint64, QTreeWidgetItem *>> items;
+            bool moves = false;     // (after its saves, the printer's moves to the file and back: shown in their place by time, not gone back to)
             for (const auto &v : r["lines"].toArray()) {
+                moves = moves || v.toString().startsWith(QStringLiteral("moves between"));
                 const auto m = line.match(v.toString());
                 if (!m.hasMatch())
                     continue;
@@ -2753,11 +2824,18 @@ private:
                 t.setTimeZone(QTimeZone::utc());
                 QString what = m.captured(4);
                 what.replace(QStringLiteral("changed: "), QString());
+                if (moves)
+                    what = tr("Moved %1").arg(what);
                 auto *it = new QTreeWidgetItem({QLocale().toString(t.toLocalTime(), QLocale::ShortFormat), m.captured(5).isEmpty() ? what : tr("%1   (the file now)").arg(what)});
                 it->setData(0, Qt::UserRole, m.captured(1));
-                it->setData(0, Qt::UserRole + 1, !m.captured(5).isEmpty());
-                list->insertTopLevelItem(0, it);
+                it->setData(0, Qt::UserRole + 1, moves || !m.captured(5).isEmpty());
+                it->setToolTip(1, what);
+                items << qMakePair(m.captured(1).toLongLong(), it);
             }
+            // (the newest first)
+            std::stable_sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+            for (const auto &p : std::as_const(items))
+                list->addTopLevelItem(p.second);
             list->resizeColumnToContents(0);
             l->addWidget(list, 1);
             auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
@@ -2778,8 +2856,8 @@ private:
     void unadopt()
     {
         if (QMessageBox::question(this, tr("Follow printer.cfg again"),
-                                  tr("Take this printer back to following its printer.cfg, as before its hardware was made editable?\n\n"
-                                     "The hardware file with every change made here is kept beside the printer and is taken up again by \"Make this printer's hardware editable\" if it still fits. "
+                                  tr("Take this printer back to following its printer.cfg, as before it moved to its template?\n\n"
+                                     "The hardware file with every change made here is kept beside the printer and is taken up again by \"Move to template\" if it still fits; a start no longer moves it by itself. "
                                      "How its chips run stays as it is.")) != QMessageBox::Yes)
             return;
         run(QJsonObject{{"op", "unadopt"}}, [this](const QJsonObject &r) {
