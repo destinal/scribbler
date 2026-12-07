@@ -48,6 +48,14 @@
  * reporting in the panel's own coordinates (the image's X turns them with its calibration
  * matrix), fed by the window's pointer.
  *
+ * btt-cb1: the same board as BigTreeTech sells it, the CB1 compute module (F5, a generic
+ * Klipper printer's computer): the system on a card in the SD slot (MMC0), as BTT's and the
+ * community's CB1 images expect, and no eMMC module.  What the boot ROM and the SPL would do is
+ * done from the card (SPL at 8 KiB, boot image at 48 KiB, as on the eMMC), with the boot ROM's
+ * note "started from the SD card" (0): U-Boot then takes the card for its own and boots the
+ * system from it.  "-drive if=sd,file=IMAGE,format=raw" is the card.  Everything else is the
+ * SV08's board above (the CB1's Ethernet PHY is not modelled either).
+ *
  * GPL-2.0-or-later, as QEMU.
  */
 #include "qemu/osdep.h"
@@ -132,6 +140,8 @@ typedef struct H616State {
     MemoryRegion io, low, above;
     uint32_t *soft;
     BlockBackend *emmc;
+    BlockBackend *card;             /* btt-cb1: the card in the SD slot */
+    bool sd_boot;                   /* btt-cb1: started from the SD card (see the top) */
     bool firmware;                  /* started by the board's own firmware (no -kernel) */
     uint32_t sid[64];
     uint32_t sid_key;
@@ -149,6 +159,7 @@ typedef struct H616State {
 } H616State;
 
 #define TYPE_H616_MACHINE MACHINE_TYPE_NAME("sovol-sv08")
+#define TYPE_CB1_MACHINE MACHINE_TYPE_NAME("btt-cb1")
 OBJECT_DECLARE_SIMPLE_TYPE(H616State, H616_MACHINE)
 
 static struct arm_boot_info h616_binfo;
@@ -388,22 +399,25 @@ static void h616_boot(H616State *s)
     int atf_len, uboot_len, dtb_len = 0;
     uint64_t atf_at = 0x40000000, atf_entry = 0x40000000, uboot_at = 0x4a000000;
     uint32_t size;
+    /* where the boot ROM found the SPL: the eMMC (the SV08), or the card in the SD slot (btt-cb1) */
+    BlockBackend *from = s->sd_boot ? s->card : s->emmc;
+    const char *what = s->sd_boot ? "btt-cb1: the SD card's image" : "sovol-sv08: the eMMC image";
 
-    if (!s->emmc || blk_pread(s->emmc, H616_SPL_AT, H616_SPL_SIZE, spl, 0) < 0 || memcmp(spl + 4, "eGON.BT0", 8) ||
-        blk_pread(s->emmc, H616_FIT_AT, sizeof(head), head, 0) < 0 || fdt_check_header(head)) {
-        error_report("sovol-sv08: the eMMC image (-drive if=sd) has no SPL at 8 KiB and boot image at 48 KiB "
-                     "to start from; without one, start a kernel directly with -kernel");
+    if (!from || blk_pread(from, H616_SPL_AT, H616_SPL_SIZE, spl, 0) < 0 || memcmp(spl + 4, "eGON.BT0", 8) ||
+        blk_pread(from, H616_FIT_AT, sizeof(head), head, 0) < 0 || fdt_check_header(head)) {
+        error_report("%s (-drive if=sd) has no SPL at 8 KiB and boot image at 48 KiB "
+                     "to start from; without one, start a kernel directly with -kernel", what);
         exit(1);
     }
     size = fdt_totalsize(head);
     fit = g_malloc(MIN(size, H616_FIT_MAX));
-    if (size > H616_FIT_MAX || blk_pread(s->emmc, H616_FIT_AT, size, fit, 0) < 0 ||
+    if (size > H616_FIT_MAX || blk_pread(from, H616_FIT_AT, size, fit, 0) < 0 ||
         !h616_fit_image(fit, "atf", &atf, &atf_len, &atf_at, &atf_entry) ||
         !h616_fit_image(fit, "uboot", &uboot, &uboot_len, &uboot_at, NULL)) {
-        error_report("sovol-sv08: the eMMC image's boot image at 48 KiB has no \"atf\" and \"uboot\"");
+        error_report("%s's boot image at 48 KiB has no \"atf\" and \"uboot\"", what);
         exit(1);
     }
-    spl[0x28] = 2;              /* the boot ROM's note: started from the eMMC */
+    spl[0x28] = s->sd_boot ? 0 : 2;     /* the boot ROM's note: started from the SD card (0) or the eMMC (2) */
     address_space_write(&address_space_memory, H616_SPL_RAM, MEMTXATTRS_UNSPECIFIED, spl, H616_SPL_SIZE);
     address_space_write(&address_space_memory, atf_at, MEMTXATTRS_UNSPECIFIED, atf, atf_len);
     address_space_write(&address_space_memory, uboot_at, MEMTXATTRS_UNSPECIFIED, uboot, uboot_len);
@@ -999,16 +1013,23 @@ static void h616_init(MachineState *machine)
         }
     }
 
-    /* the SD slot: no card */
-    h616_mmc(s, H616_MMC0, H616_IRQ_MMC0, TYPE_AW_SDHOST_SUN50I_A100);
+    /* the SD slot: no card on the SV08; btt-cb1's system ("-drive if=sd,file=IMAGE,format=raw") */
+    mmc = h616_mmc(s, H616_MMC0, H616_IRQ_MMC0, TYPE_AW_SDHOST_SUN50I_A100);
+    if (s->sd_boot && dinfo) {
+        DeviceState *card = qdev_new(TYPE_SD_CARD);
+
+        s->card = blk_by_legacy_dinfo(dinfo);
+        qdev_prop_set_drive_err(card, "drive", s->card, &error_fatal);
+        qdev_realize_and_unref(card, qdev_get_child_bus(mmc, "sd-bus"), &error_fatal);
+    }
     /* the Wi-Fi chip, an SDIO card; wifi=off leaves the controller empty */
     mmc = h616_mmc(s, H616_MMC1, H616_IRQ_MMC1, TYPE_AW_SDHOST_SUN50I_A100);
     if (s->wifi) {
         rtl8189fs_init(qdev_get_child_bus(mmc, "sd-bus"), qdev_get_gpio_in_named(mmc, "sdio-irq", 0), "sv08-wifi");
     }
-    /* the eMMC module: "-drive if=sd,file=IMAGE,format=raw" */
+    /* the eMMC module: "-drive if=sd,file=IMAGE,format=raw" (btt-cb1: none) */
     mmc = h616_mmc(s, H616_MMC2, H616_IRQ_MMC2, TYPE_AW_SDHOST_SUN50I_A100_EMMC);
-    if (dinfo) {
+    if (dinfo && !s->sd_boot) {
         DeviceState *card = qdev_new(TYPE_EMMC);
 
         s->emmc = blk_by_legacy_dinfo(dinfo);
@@ -1125,6 +1146,17 @@ static void h616_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "temperature", "The processor's temperature in thousandths of a degree (42000)");
 }
 
+/* btt-cb1: BigTreeTech's CB1 itself, started from the SD card (see the top) */
+static void cb1_instance_init(Object *obj)
+{
+    H616_MACHINE(obj)->sd_boot = true;
+}
+
+static void cb1_machine_class_init(ObjectClass *oc, const void *data)
+{
+    MACHINE_CLASS(oc)->desc = "BigTreeTech CB1 (Allwinner H616), started from its SD card: a generic Klipper printer's computer";
+}
+
 static const TypeInfo h616_types[] = {
     {
         .name = TYPE_H616_MACHINE,
@@ -1132,6 +1164,12 @@ static const TypeInfo h616_types[] = {
         .instance_size = sizeof(H616State),
         .instance_init = h616_instance_init,
         .class_init = h616_machine_class_init,
+        .interfaces = aarch64_machine_interfaces,
+    }, {
+        .name = TYPE_CB1_MACHINE,
+        .parent = TYPE_H616_MACHINE,
+        .instance_init = cb1_instance_init,
+        .class_init = cb1_machine_class_init,
         .interfaces = aarch64_machine_interfaces,
     }, {
         .name = TYPE_H616_AXP1530,
