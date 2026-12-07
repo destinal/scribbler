@@ -1155,6 +1155,16 @@ fn start(m: &Machine, desc: &Value, chips: &[Chip], fw: &Path, run: &Path, ends:
         if crate::simchips::simulated(&settings, &c.name) {
             simulated_chips.push(c.name.clone());
         }
+        // simulated with the dictionary of a file chosen for it (`simdict`): its copy is what the emulator reads for
+        // the dictionary; the chip's flash file stays its boot loader's to write, as before
+        let kernel = match crate::simchips::dict_of(&settings, &c.name) {
+            Some(rel) => match crate::simdict::file_of(&m.dir, rel).filter(|f| f.is_file()) {
+                Some(f) => f,
+                None => bail!("chip \"{}\" is to be {}, and that file's copy ({rel}) is not in the printer's folder: choose the file again \
+                               (dict=FILE), or set the chip emulated", c.name, crate::simdict::said(rel)),
+            },
+            None => kernel,
+        };
         chip_monitors.insert(format!("{}-qmp", c.name), ends.get(&format!("{}-qmp", c.name)));
         cmd.args(chip_args_with(&board, &settings, c, &kernel, ends, flash.as_ref()))
             .args(crate::attach::chip_args(m, &c.name, ends))

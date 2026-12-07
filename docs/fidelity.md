@@ -47,7 +47,15 @@ physical models as level 1.
 
 - **Tied to the real build:** a simulated chip reads the data dictionary out of the
   printer's own firmware file. It reports that build's commands, constants, buffer sizes
-  and version, so Klipper sees the chip it expects.
+  and version, so Klipper sees the chip it expects. Another build's dictionary can be chosen
+  by hand (`hw ID run CHIP simulated dict=FILE`): opt-in, said in the window and `status`
+  ("simulated with the dictionary from FILE"), checked up front for the chip's family (and on
+  the Creator 5 and K3 for the board the model is of). FlashForge's own Creator 5 firmware is
+  refused: the engine's Creator 5 models are of OpenCreator's Kalico builds, recognised by
+  their build constants, so with FlashForge's dictionaries the mainboard's steps would not move
+  the axes and the eddy detectors would be missing. A chip whose own program holds no
+  dictionary (written only in part: the dictionary sits after the code) is refused at once,
+  not at the start.
 - **Faithful to:** what Klipper sees of the chip. **Not faithful to:** the firmware's
   internals. Firmware bugs are absent, a firmware update is not installed, and vendor
   additions must be written into the engine and checked. A command the engine has no model

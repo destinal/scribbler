@@ -238,6 +238,9 @@ pub struct Chip {
     pub run: String,
     /// the file says "unproven": true beside it: simulated although not seen through a print on this model
     pub unproven: bool,
+    /// simulated with the dictionary of a file chosen for it (`simdict`): its copy in the printer's folder,
+    /// "chip-dict/mcu/FILE" ("dict" beside "run")
+    pub dict: Option<String>,
 }
 
 impl Chip {
@@ -636,7 +639,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                                 firmware: c["firmware"]["stock"].as_str().map(str::to_string),
                                 firmware_file: c["firmware"]["file"].as_str().map(str::to_string), wiring: c["wiring"].as_str().map(str::to_string),
                                 stand_in: c["stand_in"]["of"].as_str().map(|of| (of.to_string(), c["stand_in"]["cfg_name"].as_str().unwrap_or(cid).to_string())), serial: None,
-                                run: crate::simchips::EMULATED.to_string(), unproven: false });
+                                run: crate::simchips::EMULATED.to_string(), unproven: false, dict: None });
         }
         for (cid, c) in b["chips"].as_object().into_iter().flatten() {
             let cpath = format!("{path}.chips.{cid}");
@@ -645,7 +648,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 r.error(&cpath, format!("board \"{id}\" ({is}) has no chip {cid}{}", meant(cid, names.iter())));
             }
             for (key, _) in c.as_object().into_iter().flatten() {
-                if !["run", "unproven", "firmware", "note", "enabled", "name"].contains(&key.as_str()) {
+                if !["run", "unproven", "dict", "firmware", "note", "enabled", "name"].contains(&key.as_str()) {
                     r.say(Level::Warning, &format!("{cpath}.{key}"), format!("\"{key}\" is not a key of a chip this version knows: kept, not used"));
                 }
             }
@@ -682,6 +685,16 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                     }
                 }
                 other => r.error(&format!("{cpath}.unproven"), format!("\"unproven\" is true or false, not {other}")),
+            }
+            match &c["dict"] {
+                Value::Null => {}
+                Value::String(d) if crate::simdict::file_of(Path::new("."), d).is_some() => {
+                    if let Some(i) = r.chip_index(id, cid) {
+                        r.chips[i].dict = Some(d.clone());
+                    }
+                }
+                other => r.error(&format!("{cpath}.dict"), format!("\"dict\" is the chosen dictionary's copy in the printer's folder (\"{}/{cid}/FILE\", as `hw ID run {cid} simulated dict=FILE` writes it), not {}",
+                                                                   crate::simdict::DIR, jsonc::compact(other))),
             }
             if c["firmware"].as_str().is_some_and(|f| f != "stock") {
                 r.error(&format!("{cpath}.firmware"), format!("only \"stock\" firmware (the printer's own fw/ folder) in this version, not {}", c["firmware"]));
@@ -1446,8 +1459,9 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         for chip in chips {
             let firmware = c.out.description["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str())
                 .and_then(|e| e["firmware"].as_str()).map(|f| format!(" firmware={f}")).unwrap_or_default();
-            out.push(format!("    chip {} = {} on {} run={}{}{firmware}", chip.id, chip.family, chip.serial.as_deref().unwrap_or("?"), chip.run,
-                             if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) { " (unproven on this model, asked for)" } else { "" }));
+            out.push(format!("    chip {} = {} on {} run={}{}{}{firmware}", chip.id, chip.family, chip.serial.as_deref().unwrap_or("?"), chip.run,
+                             if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) { " (unproven on this model, asked for)" } else { "" },
+                             chip.dict.as_deref().filter(|_| chip.run == crate::simchips::SIMULATED).map(|d| format!(" ({})", crate::simdict::said(d).trim_start_matches("simulated "))).unwrap_or_default()));
         }
     }
     for (id, p) in &c.machine.disabled {

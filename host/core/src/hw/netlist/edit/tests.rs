@@ -11,7 +11,8 @@ fn printer(name: &str) -> Machine {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("fw")).unwrap();
     std::fs::create_dir_all(dir.join("cfg-now")).unwrap();
-    std::fs::write(dir.join("fw/mcu0_001_G32-mcu0_005_000.bin"), b"").unwrap();
+    // (a made-up program with a Klipper dictionary in it: simulated takes a chip whose program has one)
+    std::fs::write(dir.join("fw/mcu0_001_G32-mcu0_005_000.bin"), crate::simdict::tests::program(&crate::simdict::tests::made_up("gd32f303xe", json!({}), &[], &[]))).unwrap();
     std::fs::write(dir.join("cfg-now/printer.cfg"), "[mcu]\nserial: /dev/ttyS1\n[heater_bed]\nheater_pin: PB2\nsensor_pin: PC4\n[stepper_x]\nmicrosteps: 16\n").unwrap();
     let t = crate::hw::library::get("printers", KE).unwrap();
     let text = adopt::text_of(&adopt::machine_from(KE, t, Some("KE")), &["my KE".to_string()]);
@@ -158,7 +159,7 @@ fn the_history_lists_undoes_and_reverts() {
     assert_eq!(std::fs::read_dir(m.dir.join(HISTORY).join("undone")).unwrap().count(), 3);
     // revert to a save, and to the template (the chips go on running as the file had them)
     set(&m, "hotend", &[("watts".into(), "80".into())]).unwrap();
-    run::set(&m, None, crate::simchips::SIMULATED, false).unwrap();
+    run::set(&m, None, crate::simchips::SIMULATED, false, None).unwrap();
     let stamp = history(&m).unwrap()[1].split_whitespace().next().unwrap().to_string();
     let said = revert(&m, &stamp).unwrap().join("\n");
     assert!(said.contains("changed: boards.main, parts.hotend"), "{said}");

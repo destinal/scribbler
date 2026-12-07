@@ -65,6 +65,7 @@ pub mod services;
 pub mod shaper_ab;
 pub mod shown;
 pub mod simchips;
+pub mod simdict;
 pub mod sovol;
 pub mod term;
 pub mod timing;

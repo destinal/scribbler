@@ -232,6 +232,18 @@ the other models are made with emulated chips. `scribbler hw ID run CHIP|all
 emulated|simulated`, or the Hardware page, changes it later, one chip at a time if wished; it
 takes effect at the next start.
 
+A simulated chip speaks by the Klipper dictionary of its own program. To have it speak by
+another build's - the one a real printer's chip holds, say - choose that firmware file:
+`scribbler hw ID run CHIP simulated dict=FILE` (`scribbler set ID chip.CHIP=simulated
+dict=FILE` on a printer that follows its printer.cfg; on the Hardware page, "Simulated, from a
+file..."). FILE is a chip program (.bin, .hex or .uf2) and is checked at once: it must hold a
+Klipper dictionary for the same chip family (on the Creator 5, an OpenCreator build for the
+same board: FlashForge's own firmware is refused, the simulated chip has no model of it). A copy
+is kept in the printer's folder; the printer's disk and the chip's flash are not touched. The
+window and `status` say "simulated with the dictionary from FILE"; `run CHIP emulated`, or
+simulated without `dict=`, undoes it. Simulated is refused at once when the chip's own program
+has no dictionary (a program written only in part, or one that is not Klipper).
+
 ![The Hardware page of a Creator 5 Pro: its four chips simulated, the parts on each, how each chip is run](docs/hardware-page.png)
 
 `host/target/release/scribbler` is the same from the command line (`scribbler help`); its

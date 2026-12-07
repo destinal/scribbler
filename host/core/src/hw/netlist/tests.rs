@@ -357,7 +357,8 @@ fn printer(name: &str, model: &str, settings: Value) -> Printer {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("fw")).unwrap();
     std::fs::create_dir_all(dir.join("cfg-now")).unwrap();
-    std::fs::write(dir.join("fw").join(KE_FIRMWARE), b"").unwrap();
+    // (a made-up program with a Klipper dictionary in it: simulated takes a chip whose program has one)
+    std::fs::write(dir.join("fw").join(KE_FIRMWARE), crate::simdict::tests::program(&crate::simdict::tests::made_up("gd32f303xe", json!({}), &[], &[]))).unwrap();
     std::fs::write(dir.join("cfg-now/printer.cfg"), "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n").unwrap();
     std::fs::write(dir.join("printer.json"), data("netlist", "ke-stock.printer.json")).unwrap();
     let mut s = json!({"fast_heat": "on"});
@@ -523,10 +524,10 @@ fn the_settings_and_the_dial_change_the_file_in_place() {
     assert_eq!(crate::tweaks::dials(&m.model(), &run::settings(&m))["hardware"], "mixed");
     assert!(m.set_settings(&json!({"run": "fast"})).is_err());
     // `hw ID run`
-    let said = run::set(&m, Some("mcu"), SIMULATED, false).unwrap();
+    let said = run::set(&m, Some("mcu"), SIMULATED, false, None).unwrap();
     assert!(said[0].starts_with("chip mcu: simulated (it was emulated) (hardware.json:") && said[1] == "from the printer's next start", "{said:?}");
     only_run_differs(&m, SIMULATED);
-    assert_eq!(run::set(&m, None, SIMULATED, false).unwrap(), [format!("chip mcu: simulated already (hardware.json:{})", line_of(&file(&m), "\"main\":   {"))]);
+    assert_eq!(run::set(&m, None, SIMULATED, false, None).unwrap(), [format!("chip mcu: simulated already (hardware.json:{})", line_of(&file(&m), "\"main\":   {"))]);
     // what machine.json may still say of the chips (written there by an older version, or by hand) is not read
     m.meta["settings"]["chips"] = json!("emulated");
     m.meta["settings"]["chip.mcu"] = json!("emulated");
@@ -541,7 +542,89 @@ fn the_settings_and_the_dial_change_the_file_in_place() {
     // a printer that follows its printer.cfg: its settings are what they are, and the old way is untouched
     let legacy = printer("presets-legacy", "ender3-v3-ke", json!({"chips": "simulated"}));
     assert_eq!(run::settings(&legacy), legacy.meta["settings"]);
-    assert!(run::set(&legacy, None, EMULATED, false).unwrap_err().to_string().contains("follows its printer.cfg"));
+    assert!(run::set(&legacy, None, EMULATED, false, None).unwrap_err().to_string().contains("follows its printer.cfg"));
+}
+
+/// `hw ID run CHIP simulated dict=FILE` and its setting: the file checked, a copy in the printer's folder, the
+/// hardware file says it beside "run"; emulated (or simulated by its own program) takes it away.
+#[test]
+fn a_chip_is_simulated_with_a_chosen_files_dictionary() {
+    use crate::simdict::tests::{made_up, program};
+    let mut m = printer("dict", "ender3-v3-ke", json!({}));
+    adopt::at_create(&mut m, None, &|_| {}).unwrap();
+    let files = std::env::temp_dir().join(format!("scribbler-netlist-{}-dict-files", std::process::id()));
+    let _ = std::fs::remove_dir_all(&files);
+    std::fs::create_dir_all(&files).unwrap();
+    let mine = files.join("my klipper.bin");
+    std::fs::write(&mine, program(&made_up("gd32f303xe", json!({}), &[], &[]))).unwrap();
+    let said = run::set(&m, Some("mcu"), SIMULATED, false, Some(&mine)).unwrap();
+    assert!(said.iter().any(|l| l.contains("simulated with the dictionary from my klipper.bin") && l.contains("chip's flash stay as they are")), "{said:?}");
+    assert!(file(&m).contains("\"dict\": \"chip-dict/mcu/my klipper.bin\""), "{}", file(&m));
+    assert_eq!(crate::simchips::dict_of(&run::settings(&m), "mcu"), Some("chip-dict/mcu/my klipper.bin"));
+    assert!(m.dir.join("chip-dict/mcu/my klipper.bin").is_file());
+    let status = crate::simchips::status(&m);
+    assert_eq!((status[0]["said"].as_str(), status[0]["dictionary_from"].as_str()), (Some("simulated with the dictionary from my klipper.bin"), Some("my klipper.bin")));
+    assert!(stored_settings(&m).as_object().unwrap().keys().all(|k| !crate::simchips::is_setting(k)));
+    // refused, and the file as it was: a dictionary of another family, dict= with emulated or for all chips
+    let before = file(&m);
+    let bed = files.join("bed.bin");
+    std::fs::write(&bed, program(&made_up("gd32e230x8", json!({}), &[], &[]))).unwrap();
+    assert!(run::set(&m, Some("mcu"), SIMULATED, false, Some(&bed)).unwrap_err().to_string().contains("same chip family"));
+    assert!(run::set(&m, Some("mcu"), EMULATED, false, Some(&mine)).is_err());
+    assert!(run::set(&m, None, SIMULATED, false, Some(&mine)).is_err());
+    assert_eq!(file(&m), before);
+    assert!(m.dir.join("chip-dict/mcu/my klipper.bin").is_file());
+    // emulated undoes it: the file says nothing of a dictionary, the copy is gone
+    run::set(&m, Some("mcu"), EMULATED, false, None).unwrap();
+    assert!(!file(&m).contains("\"dict\"") && !m.dir.join("chip-dict").exists());
+    // the setting's ways; simulated without dict= speaks by its own program's again
+    m.set_settings(&json!({"chip.mcu": format!("simulated dict={}", mine.display())})).unwrap();
+    assert!(file(&m).contains("chip-dict/mcu/my klipper.bin") && run_of(&m) == SIMULATED);
+    m.set_settings(&json!({"chip.mcu": "simulated"})).unwrap();
+    assert!(!file(&m).contains("\"dict\"") && run_of(&m) == SIMULATED && !m.dir.join("chip-dict").exists());
+    m.set_settings(&json!({"chip.mcu.dict": mine.display().to_string()})).unwrap();
+    assert!(file(&m).contains("chip-dict/mcu/my klipper.bin"));
+    m.set_settings(&json!({"chip.mcu.dict": null})).unwrap();
+    assert!(!file(&m).contains("\"dict\"") && run_of(&m) == SIMULATED);
+    // the chip's own flash holds a program written only in part: simulated by it is refused up front, dict= is not
+    std::fs::create_dir_all(m.dir.join(crate::runner::CHIP_FLASH)).unwrap();
+    std::fs::write(m.dir.join(crate::runner::CHIP_FLASH).join("mcu.bin"), &program(&made_up("gd32f303xe", json!({}), &[], &[]))[..800]).unwrap();
+    run::set(&m, Some("mcu"), EMULATED, false, None).unwrap();
+    assert!(run::set(&m, Some("mcu"), SIMULATED, false, None).unwrap_err().to_string().contains("written only in part"));
+    assert_eq!(run_of(&m), EMULATED);
+    run::set(&m, Some("mcu"), SIMULATED, false, Some(&mine)).unwrap();
+    assert_eq!(run_of(&m), SIMULATED);
+    let _ = std::fs::remove_dir_all(&files);
+}
+
+/// The same on a printer that follows its printer.cfg (Legacy): machine.json's settings say it.
+#[test]
+fn a_legacy_printers_chip_is_simulated_with_a_chosen_files_dictionary() {
+    use crate::simdict::tests::{made_up, program};
+    let mut m = printer("dict-legacy", "ender3-v3-ke", json!({}));
+    let files = std::env::temp_dir().join(format!("scribbler-netlist-{}-dict-legacy-files", std::process::id()));
+    let _ = std::fs::remove_dir_all(&files);
+    std::fs::create_dir_all(&files).unwrap();
+    let mine = files.join("klipper.hex");
+    std::fs::write(&mine, program(&made_up("gd32f303xe", json!({}), &[], &[]))).unwrap();
+    m.set_settings(&json!({"chip.mcu": {"run": "simulated", "dict": mine.display().to_string()}})).unwrap();
+    assert_eq!((stored_settings(&m)["chip.mcu"].as_str(), stored_settings(&m)["chip.mcu.dict"].as_str()), (Some(SIMULATED), Some("chip-dict/mcu/klipper.hex")));
+    assert_eq!(crate::simchips::status(&m)[0]["said"], "simulated with the dictionary from klipper.hex");
+    assert!(m.dir.join("chip-dict/mcu/klipper.hex").is_file());
+    let bed = files.join("bed.bin");
+    std::fs::write(&bed, program(&made_up("gd32e230x8", json!({}), &[], &[]))).unwrap();
+    assert!(m.set_settings(&json!({"chip.mcu": format!("simulated dict={}", bed.display())})).unwrap_err().to_string().contains("same chip family"));
+    assert_eq!(stored_settings(&m)["chip.mcu.dict"], "chip-dict/mcu/klipper.hex");
+    // emulated undoes it, with the copy; so does chips=...
+    m.set_settings(&json!({"chip.mcu": "emulated"})).unwrap();
+    assert!(stored_settings(&m)["chip.mcu.dict"].is_null() && !m.dir.join("chip-dict").exists());
+    m.set_settings(&json!({"chip.mcu.dict": mine.display().to_string()})).unwrap();
+    m.set_settings(&json!({"chips": "simulated"})).unwrap();
+    assert!(stored_settings(&m)["chip.mcu.dict"].is_null() && !m.dir.join("chip-dict").exists());
+    m.set_settings(&json!({"chip.mcu.dict": mine.display().to_string()})).unwrap();
+    m.set_settings(&json!({"chip.mcu": null})).unwrap();
+    assert!(stored_settings(&m)["chip.mcu.dict"].is_null() && !m.dir.join("chip-dict").exists());
+    let _ = std::fs::remove_dir_all(&files);
 }
 
 #[test]

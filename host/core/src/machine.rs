@@ -1512,13 +1512,43 @@ impl Machine {
                 }
             } else if v.is_null() {
                 self.meta["settings"].as_object_mut().unwrap().remove(k);
+                if crate::simchips::is_setting(k) && k != "chips" {
+                    // (a chip's own setting gone: its chosen dictionary with it)
+                    let chip = k.trim_start_matches("chip.").trim_end_matches(".dict").to_string();
+                    self.meta["settings"].as_object_mut().unwrap().remove(&crate::simchips::dict_key(&chip));
+                    self.tidy_chip_dicts();
+                }
             } else if crate::simchips::is_setting(k) {
                 // a controller chip as our model of it, or as its firmware in emulation; from the next start
                 // (a printer just made has no description yet: it is made now, as a start would)
                 if !self.desc()["mcus"].is_array() {
                     let _ = self.prepare();
                 }
-                let set = crate::simchips::check_setting(&self.desc(), &self.meta["settings"], k, v).map_err(|e| anyhow!(e))?;
+                let desc = self.desc();
+                let mut set = crate::simchips::check_setting(&desc, &self.meta["settings"], k, v).map_err(|e| anyhow!(e))?;
+                let chip_of = |name: &str| desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == name).cloned().unwrap_or(Value::Null);
+                for (key, value) in set.clone().as_object().into_iter().flatten() {
+                    let Some(name) = key.strip_prefix("chip.").filter(|n| !n.ends_with(".dict")) else {
+                        // chips=simulated: each chip speaks by its own program's dictionary, which must be there
+                        if key == "chips" && value == crate::simchips::SIMULATED {
+                            for c in desc["mcus"].as_array().into_iter().flatten() {
+                                crate::simdict::own_check(&self.dir, c).map_err(|e| anyhow!(e))?;
+                            }
+                        }
+                        continue;
+                    };
+                    match set[crate::simchips::dict_key(name)].as_str() {
+                        // simulated with the dictionary of a chosen file: checked, and a copy kept in the printer's folder
+                        Some(file) => {
+                            let rel = crate::simdict::take(&self.dir, &chip_of(name), Path::new(file)).map_err(|e| anyhow!(e))?;
+                            eprintln!("chip {name}: {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash stay as they are", crate::simdict::said(&rel));
+                            set[crate::simchips::dict_key(name)] = json!(rel);
+                        }
+                        // simulated by its own program's dictionary: said now if there is none
+                        None if value == crate::simchips::SIMULATED => crate::simdict::own_check(&self.dir, &chip_of(name)).map_err(|e| anyhow!(e))?,
+                        None => {}
+                    }
+                }
                 for (key, value) in set.as_object().into_iter().flatten() {
                     if value.is_null() {
                         self.meta["settings"].as_object_mut().unwrap().remove(key);
@@ -1526,6 +1556,7 @@ impl Machine {
                         self.meta["settings"][key] = value.clone();
                     }
                 }
+                self.tidy_chip_dicts();
             } else if crate::hardware_mods::is_setting(k) {
                 // a part fitted to the printer that its firmware does not know (the K1 CFS kit)
                 crate::hardware_mods::check_setting(&self.base_model(), k, v).map_err(|e| anyhow!(e))?;
@@ -1705,6 +1736,13 @@ impl Machine {
             crate::simchips::keep_machine_file(self);
         }
         self.save()
+    }
+
+    /// The copies of chosen dictionaries (`simdict`) that no chip is set to speak by any more go.
+    pub fn tidy_chip_dicts(&self) {
+        let settings = crate::hw::netlist::run::settings(self);
+        let keep: Vec<String> = crate::simchips::names(&self.desc()).into_iter().filter(|n| crate::simchips::dict_of(&settings, n).is_some()).collect();
+        crate::simdict::tidy(&self.dir, &keep);
     }
 
     pub fn delete(self) -> Result<()> {

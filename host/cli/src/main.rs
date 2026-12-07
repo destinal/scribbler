@@ -211,7 +211,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      the dictionary of the printer's own firmware file; it has none of the firmware's
                                      faults, takes no new program, has no processor to overload, and stops with an
                                      error naming the command when Klipper sends one it has no model of (set that chip
-                                     back to emulated). From the next start
+                                     back to emulated). chip.NAME=simulated dict=FILE: simulated, speaking by the
+                                     dictionary of the firmware file FILE (.bin, .hex, .uf2: a chip program for the same
+                                     chip family, checked now) in place of its own program's; a copy is kept in the
+                                     printer's folder, its disk and the chip's flash stay as they are; emulated, or
+                                     simulated without dict=, takes it away. From the next start
                                      print=accurate|balanced|fast, hardware=emulated|mixed|simulated: the presets (below)
                                      For tests only, in no window: n32_stage_timeout=N - the boot stage of the Creator 5's
                                      Nations chips starts the application by itself when nobody has come for N seconds of
@@ -507,7 +511,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      scribbler never writes the printer's configuration or Klipper's files. `hw ID`
                                      notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
                                      files); `hw ID backups`: the files as they were, kept on this computer
-  hw ID adopt [--dry-run] | unadopt | run CHIP|all emulated|simulated [--unproven]
+  hw ID adopt [--dry-run] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven]
                                      adopt: move a printer from following its printer.cfg to a hardware.json of its own
                                      (format 3: boards, parts on connectors or pins, a lock file), made from its model's
                                      template - only if that gives byte for byte the printer.json a start writes now
@@ -521,7 +525,8 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      hardware.json in place (comments and layout stay); `set ID chips=...`,
                                      `chip.NAME=...`, `run=simulated|emulated|mixed` and the Hardware dial do the same
                                      on such a printer. From the next whole start. --unproven: simulated on a model
-                                     where simulated chips have not been seen through a print yet
+                                     where simulated chips have not been seen through a print yet. dict=FILE (one
+                                     chip): simulated with the dictionary of that firmware file, as for set above
   hw ID lint [--strict] [--all] [--json] | ack KEY|N|all | unack KEY|all | fix KEY|N|--all-from-config
                                      the config check, for a printer on its own hardware.json: what printer.cfg (and the
                                      files it includes; read as the printer left it, never written) expects on each chip
@@ -638,6 +643,33 @@ fn pairs(args: &[String]) -> serde_json::Value {
         }
     }
     v
+}
+
+/// A path as given on the command line, made whole against this shell's folder (the core may
+/// run elsewhere: the file must be found from there too).
+pub(crate) fn whole_path(p: &str) -> std::path::PathBuf {
+    std::path::absolute(p).unwrap_or_else(|_| std::path::PathBuf::from(p))
+}
+
+/// `set`'s pairs, where `dict=FILE` after `chip.NAME=simulated` goes with that chip:
+/// {"chip.NAME": "simulated dict=/whole/path/FILE"} (`simchips::parse_setting`); and
+/// `chip.NAME.dict=FILE` names its file whole too.
+fn chip_pairs(args: &[String]) -> Result<serde_json::Value> {
+    let mut v = pairs(&args.iter().filter(|a| !a.starts_with("dict=")).cloned().collect::<Vec<_>>());
+    for (i, a) in args.iter().enumerate() {
+        let Some(file) = a.strip_prefix("dict=") else {
+            if let Some((k, f)) = a.split_once('=').filter(|(k, f)| k.starts_with("chip.") && k.ends_with(".dict") && !f.is_empty() && *f != "null") {
+                v[k] = serde_json::json!(whole_path(f).display().to_string());
+            }
+            continue;
+        };
+        let whole = whole_path(file).display().to_string();
+        match i.checked_sub(1).and_then(|p| args[p].split_once('=')) {
+            Some((k, kind)) if k == "chips" || k.starts_with("chip.") => v[k] = serde_json::json!(format!("{kind} dict={whole}")),
+            _ => bail!("dict=FILE goes right after the chip it is for: set ID chip.NAME=simulated dict=FILE"),
+        }
+    }
+    Ok(v)
 }
 
 fn show(v: &serde_json::Value) {
@@ -814,7 +846,7 @@ fn go(args: &[String]) -> Result<()> {
             let Some(m) = args.get(2) else { bail!("unmod ID MOD") };
             id()?.set_mod(m, false, serde_json::Value::Null)?;
         }
-        "set" => id()?.set_settings(&pairs(&args[2..]))?,
+        "set" => id()?.set_settings(&chip_pairs(&args[2..])?)?,
         "tweaks" => tweaks::list(args)?,
         "tweak" => tweaks::set(args, pairs)?,
         "log" => println!("{}", id()?.log(args.get(2).map(String::as_str).unwrap_or("klippy"), args.get(3).and_then(|n| n.parse().ok()).unwrap_or(60))),
@@ -993,4 +1025,22 @@ fn go(args: &[String]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dict_goes_with_the_chip_before_it() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let whole = whole_path("k.hex").display().to_string();
+        assert_eq!(chip_pairs(&args(&["chip.mcu=simulated", "dict=k.hex", "fast_heat=on"])).unwrap(),
+                   serde_json::json!({"chip.mcu": format!("simulated dict={whole}"), "fast_heat": "on"}));
+        assert_eq!(chip_pairs(&args(&["chip.mcu.dict=k.hex"])).unwrap(), serde_json::json!({"chip.mcu.dict": whole}));
+        assert_eq!(chip_pairs(&args(&["chip.mcu.dict=null"])).unwrap(), serde_json::json!({"chip.mcu.dict": null}));
+        // (alone, or after something else: said)
+        assert!(chip_pairs(&args(&["dict=k.hex"])).is_err() && chip_pairs(&args(&["fast_heat=on", "dict=k.hex"])).is_err());
+        assert!(whole_path("k.hex").is_absolute());
+    }
 }

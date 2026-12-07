@@ -59,6 +59,12 @@ pub fn settings(m: &Machine) -> Value {
             o.insert(format!("chip.{}", c.id), json!(c.run));
         }
     }
+    // (a chip simulated with the dictionary of a chosen file: `simchips::dict_of` reads it here as on any printer)
+    for c in chips.iter().filter(|c| c.run == SIMULATED) {
+        if let Some(d) = &c.dict {
+            o.insert(crate::simchips::dict_key(&c.id), json!(d));
+        }
+    }
     s
 }
 
@@ -130,7 +136,8 @@ pub fn kind_of(v: &Value) -> Option<&'static str> {
 /// None: every chip), and one line for each chip changed. Only the values are touched.
 /// `mcus`: the description's chips (what `simchips::can_simulate` judges by); `proven`: simulated
 /// chips have been seen through a print on this printer's model; `unproven_ok`: asked for by name.
-pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>, kind: &str, proven: bool, unproven_ok: bool, how_to: &str) -> anyhow::Result<(String, Vec<String>)> {
+/// The chips `which` names (a chip as the printer or Klipper names it; None: every controller chip).
+fn targets<'a>(chips: &'a [Chip], which: Option<&str>) -> anyhow::Result<Vec<&'a Chip>> {
     let names: Vec<String> = chips.iter().map(|c| c.id.clone()).collect();
     let targets: Vec<&Chip> = match which {
         // (all: the controller chips - the SoC's own core runs in an emulator of its own)
@@ -149,6 +156,11 @@ pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>
     if targets.is_empty() {
         anyhow::bail!("this printer's hardware file has no controller chips");
     }
+    Ok(targets)
+}
+
+pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>, kind: &str, proven: bool, unproven_ok: bool, how_to: &str) -> anyhow::Result<(String, Vec<String>)> {
+    let targets = targets(chips, which)?;
     let mut out = text.to_string();
     let mut lines = Vec::new();
     for c in targets {
@@ -177,15 +189,50 @@ pub fn set_in_text(text: &str, chips: &[Chip], mcus: &Value, which: Option<&str>
 }
 
 /// Sets how the chips of a printer on its hardware file run, in the file, in place. What was
-/// done, a line a chip, and when it takes effect.
-pub fn set(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool) -> anyhow::Result<Vec<String>> {
+/// done, a line a chip, and when it takes effect. `dict`: simulated with the dictionary of this
+/// firmware file (one chip; `simdict`); without it a simulated chip speaks by its own program's.
+pub fn set(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dict: Option<&Path>) -> anyhow::Result<Vec<String>> {
     if !adopted(&m.dir) {
         anyhow::bail!("this printer follows its printer.cfg (Legacy): its chips are set with `scribbler set {} chips=...` or chip.NAME=...", m.id);
     }
+    let done = set_file(m, which, kind, unproven_ok, dict);
+    // (a copy no chip speaks by any more - or one taken for a change that was then not written - goes)
+    m.tidy_chip_dicts();
+    done
+}
+
+fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dict: Option<&Path>) -> anyhow::Result<Vec<String>> {
     let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
     let l = super::lowered(&m.dir, &m.dir.join("cfg-now"))?;
-    let how_to = format!("scribbler hw {} run {} simulated --unproven", m.id, which.unwrap_or("all"));
-    let (new, mut lines) = set_in_text(&text, &l.machine.chips, &l.out.description["mcus"], which, kind, crate::simchips::proven(&m.model()), unproven_ok, &how_to)?;
+    let mcus = &l.out.description["mcus"];
+    let how_to = format!("scribbler hw {} run {} simulated{} --unproven", m.id, which.unwrap_or("all"), if dict.is_some() { " dict=FILE" } else { "" });
+    let (mut new, mut lines) = set_in_text(&text, &l.machine.chips, mcus, which, kind, crate::simchips::proven(&m.model()), unproven_ok, &how_to)?;
+    let targets = targets(&l.machine.chips, which)?;
+    if dict.is_some() && (kind != SIMULATED || which.is_none() || targets.len() != 1) {
+        anyhow::bail!("dict= goes with one chip set simulated (hw {} run CHIP simulated dict=FILE): each chip's dictionary is of its own program", m.id);
+    }
+    for c in &targets {
+        let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
+        let path = format!("{}.dict", c.path());
+        match dict {
+            // simulated with the dictionary of a chosen file: checked, a copy kept in the printer's folder, the file says it
+            Some(file) => {
+                let rel = crate::simdict::take(&m.dir, &entry, file).map_err(|e| anyhow::anyhow!(e))?;
+                new = super::jsonc::set(&new, &path, &json!(rel)).map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
+                lines.push(format!("  {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash stay as they are", crate::simdict::said(&rel)));
+            }
+            None => {
+                // simulated by its own program's dictionary: said now if there is none
+                if kind == SIMULATED {
+                    crate::simdict::own_check(&m.dir, &entry).map_err(|e| anyhow::anyhow!(e))?;
+                }
+                if super::jsonc::parse(&new).is_ok_and(|d| d.spans.contains_key(&path)) {
+                    new = super::jsonc::remove_member(&new, &path).map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
+                    lines.push(format!("  chip {}: the chosen dictionary is no longer used{}", c.id, if kind == SIMULATED { " - it speaks by its own program's again" } else { "" }));
+                }
+            }
+        }
+    }
     // (what is written reads as a machine, or nothing is written)
     read_text(&new, &defs_of(&m.dir))?;
     if new != text {
@@ -283,14 +330,17 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
 /// `scribbler set ID chips=...` / `chip.NAME=...` on a printer that runs from its hardware file:
 /// an alias that edits the file (nothing of it goes into machine.json).
 pub fn set_by_setting(m: &Machine, key: &str, value: &Value) -> anyhow::Result<Vec<String>> {
-    let Some(kind) = kind_of(value) else {
-        anyhow::bail!("{key}: emulated (the device's actual firmware in an emulated processor: the most accurate, about a core per chip) or simulated (our own translation of the firmware into scribbler's engine: fast, only as accurate as our translation)");
+    let (kind, dict) = match kind_of(value) {
+        // (chip.NAME.dict=null: the chosen dictionary goes - the chip speaks by its own program's again)
+        Some(_) if key.ends_with(".dict") && value.is_null() => (SIMULATED, None),
+        Some(kind) => (kind, None),
+        None => crate::simchips::parse_setting(key, value).map_err(|_| anyhow::anyhow!("{key}: emulated (the device's actual firmware in an emulated processor: the most accurate, about a core per chip), simulated (our own translation of the firmware into scribbler's engine: fast, only as accurate as our translation), or \"simulated dict=FILE\" (simulated, speaking by the dictionary of the firmware file FILE)"))?,
     };
-    let which = key.strip_prefix("chip.");
+    let which = key.strip_prefix("chip.").map(|w| w.strip_suffix(".dict").unwrap_or(w));
     if which.is_none() && key != "chips" {
         anyhow::bail!("{key}: chips=... for all chips, chip.NAME=... for one");
     }
-    let mut lines = set(m, which, kind, false).map_err(|e| anyhow::anyhow!("{key}: {e:#}"))?;
+    let mut lines = set(m, which, kind, false, dict.as_deref().map(Path::new)).map_err(|e| anyhow::anyhow!("{key}: {e:#}"))?;
     lines.insert(0, format!("{key}: this printer runs from its {}, which says how each chip runs: changed there", crate::hw::FILE));
     Ok(lines)
 }

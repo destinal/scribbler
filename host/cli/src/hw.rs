@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|history|undo|revert STAMP|template|--json]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|history|undo|revert STAMP|template|--json]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -110,13 +110,15 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
     }
     if args.first().map(String::as_str) == Some("run") {
         // how a controller chip runs, written into the printer's hardware file in place
-        let rest: Vec<&str> = args[1..].iter().map(String::as_str).filter(|a| *a != "--unproven").collect();
+        let rest: Vec<&str> = args[1..].iter().map(String::as_str).filter(|a| *a != "--unproven" && !a.starts_with("dict=")).collect();
         let unproven = args[1..].iter().any(|a| a == "--unproven");
+        // simulated with the dictionary of a firmware file of the user's choice (as this shell names it: made whole here)
+        let dict = args[1..].iter().find_map(|a| a.strip_prefix("dict=")).map(crate::whole_path);
         let kind = rest.get(1).and_then(|k| hw::netlist::run::kind_of(&json!(k)));
         let (Some(which), Some(kind), 2) = (rest.first(), kind, rest.len()) else {
-            bail!("hw ID run CHIP|all emulated|simulated [--unproven]  (emulated: the device's actual firmware in an emulated processor - most accurate, about a core per chip; simulated: our own translation of the firmware into scribbler's engine - fast, only as accurate as our translation)");
+            bail!("hw ID run CHIP|all emulated|simulated [dict=FILE] [--unproven]  (emulated: the device's actual firmware in an emulated processor - most accurate, about a core per chip; simulated: our own translation of the firmware into scribbler's engine - fast, only as accurate as our translation; dict=FILE: one chip simulated, speaking by the dictionary of that firmware file - .bin, .hex or .uf2 - in place of its own program's)");
         };
-        for l in hw::netlist::run::set(m, (*which != "all").then_some(*which), kind, unproven)? {
+        for l in hw::netlist::run::set(m, (*which != "all").then_some(*which), kind, unproven, dict.as_deref())? {
             println!("{l}");
         }
         return Ok(());

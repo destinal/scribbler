@@ -152,7 +152,9 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
             "run" => {
                 let kind = netlist::run::kind_of(&op["kind"]).ok_or_else(|| anyhow::anyhow!("a chip runs emulated or simulated"))?;
                 let chip = word("chip");
-                netlist::run::set(&m, (chip != "all").then_some(chip.as_str()), kind, op["unproven"] == true)?
+                // ("dict": simulated with the dictionary of that firmware file, `simdict`)
+                let dict = op["dict"].as_str().filter(|d| !d.is_empty()).map(std::path::Path::new);
+                netlist::run::set(&m, (chip != "all").then_some(chip.as_str()), kind, op["unproven"] == true, dict)?
             }
             "undo" => netlist::edit::undo(&m)?,
             "history" => netlist::edit::history(&m)?,

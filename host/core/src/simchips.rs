@@ -161,20 +161,62 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// The setting that holds a chip's chosen dictionary (`simdict`): its copy in the printer's folder.
+pub fn dict_key(name: &str) -> String {
+    format!("chip.{name}.dict")
+}
+
+/// A chip's setting as it may be given: "simulated" | "emulated", "simulated dict=FILE", or
+/// {"run": "simulated", "dict": FILE}; `chip.NAME.dict=FILE` is simulated with that file. The kind
+/// and the file, if one is given.
+pub fn parse_setting(key: &str, value: &Value) -> Result<(&'static str, Option<String>), String> {
+    let kind_of = |v: &str| match v.trim().to_ascii_lowercase().as_str() {
+        "simulated" | "simulation" | "sim" => Some(SIMULATED),
+        "emulated" | "emulation" | "firmware" => Some(EMULATED),
+        _ => None,
+    };
+    let usage = || format!("{key}: simulated (our model of the chip speaks Klipper's protocol), emulated (the chip's firmware in an emulated processor), \
+                            or \"simulated dict=FILE\" (simulated, speaking by the dictionary of the firmware file FILE)");
+    if key.ends_with(".dict") {
+        return match value {
+            Value::String(f) if !f.trim().is_empty() => Ok((SIMULATED, Some(f.trim().to_string()))),
+            _ => Err(format!("{key}: the firmware file whose dictionary the simulated chip speaks by")),
+        };
+    }
+    let (kind, dict) = match value {
+        Value::String(s) => match s.trim().split_once(char::is_whitespace) {
+            Some((k, rest)) => match rest.trim().strip_prefix("dict=") {
+                Some(f) if !f.trim().is_empty() => (kind_of(k), Some(f.trim().to_string())),
+                _ => (None, None),
+            },
+            None => (kind_of(s), None),
+        },
+        Value::Object(o) => (o.get("run").and_then(Value::as_str).and_then(kind_of), o.get("dict").and_then(Value::as_str).filter(|f| !f.is_empty()).map(str::to_string)),
+        _ => (None, None),
+    };
+    match (kind, dict) {
+        (None, _) => Err(usage()),
+        (Some(EMULATED), Some(_)) => Err(format!("{key}: dict= goes with simulated (an emulated chip runs its own program)")),
+        (Some(k), d) => Ok((k, d)),
+    }
+}
+
 /// Checks `key=value` against the printer's description; the settings to store ({key: value},
 /// the chip under its description's name). `chips=...` also takes every chip's own setting away.
+/// A chip simulated with a chosen file: its `dict_key` holds the file as given, for the caller to
+/// check and copy (`simdict::take`); one set any other way: its `dict_key` is taken away (null).
 pub fn check_setting(desc: &Value, settings: &Value, key: &str, value: &Value) -> Result<Value, String> {
-    let kind = match value.as_str().map(|v| v.trim().to_ascii_lowercase()).as_deref() {
-        Some("simulated" | "simulation" | "sim") => SIMULATED,
-        Some("emulated" | "emulation" | "firmware") => EMULATED,
-        _ => return Err(format!("{key}: simulated (our model of the chip speaks Klipper's protocol) or emulated (the chip's firmware in an emulated processor)")),
-    };
+    let (kind, dict) = parse_setting(key, value)?;
+    let key = key.strip_suffix(".dict").unwrap_or(key);
     let chips = desc["mcus"].as_array().cloned().unwrap_or_default();
     if chips.is_empty() {
         return Err(format!("{key}: this printer has no controller chips that are emulated"));
     }
     let mut out = json!({});
     if key == "chips" {
+        if dict.is_some() {
+            return Err("chips: dict= is for one chip (chip.NAME=simulated dict=FILE): each chip's dictionary is of its own program".into());
+        }
         if kind == SIMULATED {
             for c in &chips {
                 can_simulate(c)?;
@@ -194,7 +236,13 @@ pub fn check_setting(desc: &Value, settings: &Value, key: &str, value: &Value) -
         can_simulate(chips.iter().find(|c| c["name"] == name.as_str()).unwrap_or(&Value::Null))?;
     }
     out[format!("chip.{name}")] = json!(kind);
+    out[dict_key(&name)] = dict.map(Value::String).unwrap_or(Value::Null);
     Ok(out)
+}
+
+/// The chosen dictionary's copy ("chip-dict/mcu/FILE") of a chip that is to be simulated with one.
+pub fn dict_of<'a>(settings: &'a Value, name: &str) -> Option<&'a str> {
+    simulated(settings, name).then(|| settings[dict_key(name)].as_str()).flatten()
 }
 
 /// The kind a chip is to be at the next start.
@@ -223,7 +271,12 @@ pub fn status(m: &Machine) -> Value {
     let mut list = Vec::new();
     for (index, c) in desc["mcus"].as_array().into_iter().flatten().enumerate() {
         let Some(name) = c["name"].as_str() else { continue };
-        let mut e = json!({"name": name, "kind": kind(settings, name), "firmware": c["firmware"], "family": c["family"]});
+        let mut e = json!({"name": name, "kind": kind(settings, name), "firmware": c["firmware"], "family": c["family"], "said": kind(settings, name)});
+        // simulated with the dictionary of a file chosen for it (`simdict`): said wherever the kind is
+        if let Some(rel) = dict_of(settings, name) {
+            e["dictionary_from"] = json!(crate::simdict::shown(rel));
+            e["said"] = json!(crate::simdict::said(rel));
+        }
         if let Err(why) = can_simulate(c) {
             e["emulated_only"] = json!(why);
         } else if let Some(gaps) = model_gaps(c) {
@@ -256,7 +309,7 @@ pub fn status(m: &Machine) -> Value {
                     }
                 }
                 if now != kind(settings, name) {
-                    e["note"] = json!(format!("{} from the next start", kind(settings, name)));
+                    e["note"] = json!(format!("{} from the next start", e["said"].as_str().unwrap_or(kind(settings, name))));
                 }
             }
         }
@@ -278,7 +331,8 @@ pub fn firmware_file(dir: &std::path::Path, chip: &Value) -> Option<std::path::P
 }
 
 /// Whether the file has a Klipper dictionary in it (what a simulated chip gives out as its
-/// own). Kept per file, size and time: the window asks every few seconds.
+/// own), found as the chip's emulator finds it (`simdict`). Kept per file, size and time: the
+/// window asks every few seconds.
 fn has_dictionary(file: &std::path::Path) -> bool {
     use std::collections::HashMap;
     use std::sync::Mutex;
@@ -288,7 +342,7 @@ fn has_dictionary(file: &std::path::Path) -> bool {
     if let Some(known) = SEEN.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.get(&key).copied())) {
         return known;
     }
-    let has = crate::firmware::dictionary(file).is_some_and(|d| d["commands"].is_object() && d["responses"].is_object());
+    let has = crate::simdict::in_file(file).ok().flatten().is_some_and(|f| f.dict["commands"].is_object() && f.dict["responses"].is_object());
     if let Ok(mut s) = SEEN.lock() {
         s.get_or_insert_with(HashMap::new).insert(key, has);
     }
@@ -311,10 +365,13 @@ pub fn window(m: &Machine) -> Value {
         } else {
             match firmware_file(&m.dir, &chip) {
                 None => Some(format!("chip \"{name}\": its firmware file is not in the printer's folder (fw/{})", chip["firmware"].as_str().unwrap_or("?"))),
-                Some(f) if !has_dictionary(&f) => Some(format!("chip \"{name}\": no Klipper dictionary was found in its firmware file, and a simulated chip gives out the firmware's own")),
+                Some(f) if !has_dictionary(&f) => Some(crate::simdict::own_check(&m.dir, &chip).err()
+                    .unwrap_or_else(|| format!("chip \"{name}\": no Klipper dictionary was found in its firmware file, and a simulated chip gives out the firmware's own"))),
                 Some(_) => None,
             }
         };
+        // simulated with the dictionary of a chosen file (dict=FILE): wherever the chip has a model, whatever its own program
+        e["can_choose_dictionary"] = json!(e["emulated_only"].is_null());
         // a chip that has a model can be chosen on any printer; where simulated chips have not been seen through a
         // print on the model the window says so beside the choice, it does not take the choice away
         if why.is_none() && !proven(&model) {
@@ -384,10 +441,11 @@ pub fn note(desc: &Value, settings: &Value) -> String {
     if names.is_empty() {
         return "This printer has no controller chips that are emulated.".into();
     }
-    let each: Vec<String> = names.iter().map(|n| format!("{n} {}", kind(settings, n))).collect();
+    let each: Vec<String> = names.iter().map(|n| format!("{n} {}", dict_of(settings, n).map(crate::simdict::said).unwrap_or_else(|| kind(settings, n).to_string()))).collect();
     format!("Controller chips: {}. Each can be our own model of the chip (simulated: no emulated processor, far less of this \
              computer) or its real firmware in emulation: set ID chip.NAME=simulated|emulated, or chips=... for all; from the \
-             printer's next start. {LIMITS}", each.join(", "))
+             printer's next start. A simulated chip speaks by its own program's dictionary, or by that of a firmware file you \
+             choose: set ID chip.NAME=simulated dict=FILE (the printer's disk and the chip's flash stay as they are). {LIMITS}", each.join(", "))
 }
 
 #[cfg(test)]
@@ -398,6 +456,27 @@ mod tests {
         json!({"mcus": [{"name": "mcu", "family": "gd32f303", "serial": "/dev/ttyS7", "firmware": "mcu0_120_G32-mcu0_004_000.bin"},
                         {"name": "nozzle", "family": "gd32f303", "serial": "/dev/ttyS1", "firmware": "noz0_120_G30-noz0_003_000.bin"},
                         {"name": "bed", "family": "gd32e230", "serial": "/dev/ttyS9", "firmware": "bed0_110_G21-bed0_004_000.bin"}]})
+    }
+
+    #[test]
+    fn a_chip_may_be_simulated_with_a_chosen_files_dictionary() {
+        let d = k1();
+        let want = json!({"chip.mcu": "simulated", "chip.mcu.dict": "/x/klipper.bin"});
+        assert_eq!(check_setting(&d, &json!({}), "chip.mcu", &json!("simulated dict=/x/klipper.bin")).unwrap(), want);
+        assert_eq!(check_setting(&d, &json!({}), "chip.mcu", &json!({"run": "simulated", "dict": "/x/klipper.bin"})).unwrap(), want);
+        assert_eq!(check_setting(&d, &json!({}), "chip.mcu.dict", &json!("/x/klipper.bin")).unwrap(), want);
+        // a path with spaces in it stays whole
+        assert_eq!(parse_setting("chip.mcu", &json!("simulated dict=C:\\My Files\\a b.hex")).unwrap(), (SIMULATED, Some("C:\\My Files\\a b.hex".to_string())));
+        assert!(check_setting(&d, &json!({}), "chip.mcu", &json!("emulated dict=/x/klipper.bin")).unwrap_err().contains("goes with simulated"));
+        assert!(check_setting(&d, &json!({}), "chips", &json!("simulated dict=/x/klipper.bin")).unwrap_err().contains("for one chip"));
+        assert!(check_setting(&d, &json!({}), "chip.mcu", &json!("simulated dict=")).is_err());
+        // emulated, or simulated by its own dictionary, takes the choice away; chips=... takes every chip's
+        assert_eq!(check_setting(&d, &json!({}), "chip.mcu", &json!("emulated")).unwrap()["chip.mcu.dict"], Value::Null);
+        let set = json!({"chip.mcu": "simulated", "chip.mcu.dict": "chip-dict/mcu/k.bin"});
+        assert_eq!(check_setting(&d, &set, "chips", &json!("emulated")).unwrap(), json!({"chips": "emulated", "chip.mcu": null, "chip.mcu.dict": null}));
+        assert_eq!(dict_of(&set, "mcu"), Some("chip-dict/mcu/k.bin"));
+        assert_eq!(dict_of(&json!({"chip.mcu": "emulated", "chip.mcu.dict": "chip-dict/mcu/k.bin"}), "mcu"), None);
+        assert!(note(&d, &set).contains("mcu simulated with the dictionary from k.bin"));
     }
 
     #[test]
@@ -412,8 +491,8 @@ mod tests {
     #[test]
     fn settings_are_checked_against_the_printers_chips() {
         let d = k1();
-        assert_eq!(check_setting(&d, &json!({}), "chip.nozzle_mcu", &json!("simulated")).unwrap(), json!({"chip.nozzle": "simulated"}));
-        assert_eq!(check_setting(&d, &json!({}), "chip.leveling_mcu", &json!("Emulated")).unwrap(), json!({"chip.bed": "emulated"}));
+        assert_eq!(check_setting(&d, &json!({}), "chip.nozzle_mcu", &json!("simulated")).unwrap(), json!({"chip.nozzle": "simulated", "chip.nozzle.dict": null}));
+        assert_eq!(check_setting(&d, &json!({}), "chip.leveling_mcu", &json!("Emulated")).unwrap(), json!({"chip.bed": "emulated", "chip.bed.dict": null}));
         assert_eq!(check_setting(&d, &json!({"chip.mcu": "emulated", "network": "wifi"}), "chips", &json!("simulated")).unwrap(),
                    json!({"chips": "simulated", "chip.mcu": null}));
         assert!(check_setting(&d, &json!({}), "chip.extruder", &json!("simulated")).unwrap_err().contains("mcu, nozzle, bed"));
