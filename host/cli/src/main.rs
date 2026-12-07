@@ -100,6 +100,15 @@ const USAGE: &str = "usage: scribbler <command>
                                      it, each accelerometer's readings as the firmware took them
                                      (FILE-accel-CHIP.csv: time, raw counts, mm/s^2, on the printer's axes);
                                      the summary adds their rate and the noise while the head is still
+  shaper-ab GOLDEN [--variants none,klipper,custom] [--repeats N] [--set KEY=VALUE]... [--out DIR]
+                                     compare input shapers: for each variant and repeat a copy of the golden
+                                     printer is made, calibrated (shaping off, SHAPER_CALIBRATE, or yours:
+                                     --custom-gcode FILE, --custom-cmd \"CMD {id}\") and given the same moves
+                                     (--gcode FILE, else a built-in pattern) with the vibration recorder on,
+                                     then deleted (--keep); a table and DIR/report.json (default:
+                                     Documents/scribbler/shaper-ab-TIME). --progress json: a JSON line a
+                                     step; \"stop-after\" or \"stop-now\" on stdin stops it. One at a time.
+                                     --leftovers / --delete-leftovers: copies a stopped comparison left
   control ID WORDS                   do something to the machine by hand: filament0=out, fan0=blocked,
                                      hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=-0.2,
                                      the rest of the bed's shape, in mm up to 1.5: bed_twist=, bed_corner_fl= (_fr, _bl, _br),
@@ -752,6 +761,12 @@ fn go(args: &[String]) -> Result<()> {
         "hardware" => show(&id()?.hardware()),
         "control" => id()?.control(&args[2..].join(" "))?,
         "vib" => show(&scribbler_core::vib::cli(&id()?, &args[2..])?),
+        "shaper-ab" => {
+            let code = scribbler_core::shaper_ab::cli(&args[1..])?;
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            std::process::exit(code);
+        }
         "mods" => show(&id()?.mods()),
         "mod" => {
             let Some(m) = args.get(2) else { bail!("mod ID MOD [key=value ...]") };
