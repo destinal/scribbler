@@ -31,9 +31,12 @@ fn dec_int(data: &[u8], pos: &mut usize) -> Option<i64> {
     Some(v)
 }
 
+/// One message's format: its name, its parameters (name, type) and the whole format text.
+type Format = (String, Vec<(String, String)>, String);
+
 /// Message formats by id, from the dictionary a chip's firmware carries.
 pub struct Dictionary {
-    by_id: HashMap<i64, (String, Vec<(String, String)>, String)>,
+    by_id: HashMap<i64, Format>,
     enum_names: HashMap<String, HashMap<i64, String>>,
 }
 

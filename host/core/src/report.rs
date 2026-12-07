@@ -534,7 +534,9 @@ pub fn versions(client: &Value, running: &[String]) -> String {
 
 /// A file's SHA-256, kept for the process while its size and date stay (the emulators: once).
 fn sha_of(p: &Path) -> Option<String> {
-    static KEPT: OnceLock<Mutex<HashMap<(PathBuf, u64, Option<std::time::SystemTime>), String>>> = OnceLock::new();
+    /// A file as last seen: its path, size and date.
+    type Seen = (PathBuf, u64, Option<std::time::SystemTime>);
+    static KEPT: OnceLock<Mutex<HashMap<Seen, String>>> = OnceLock::new();
     let meta = std::fs::metadata(p).ok()?;
     let key = (p.to_path_buf(), meta.len(), meta.modified().ok());
     if let Some(s) = KEPT.get_or_init(Default::default).lock().unwrap().get(&key) {

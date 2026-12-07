@@ -363,7 +363,9 @@ pub fn firmware_file(dir: &std::path::Path, chip: &Value) -> Option<std::path::P
 fn has_dictionary(file: &std::path::Path) -> bool {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static SEEN: Mutex<Option<HashMap<(std::path::PathBuf, u64, Option<std::time::SystemTime>), bool>>> = Mutex::new(None);
+    /// A file as last seen: its path, size and date.
+    type Seen = (std::path::PathBuf, u64, Option<std::time::SystemTime>);
+    static SEEN: Mutex<Option<HashMap<Seen, bool>>> = Mutex::new(None);
     let meta = std::fs::metadata(file).ok();
     let key = (file.to_path_buf(), meta.as_ref().map_or(0, |m| m.len()), meta.and_then(|m| m.modified().ok()));
     if let Some(known) = SEEN.lock().ok().and_then(|s| s.as_ref().and_then(|s| s.get(&key).copied())) {

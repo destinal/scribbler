@@ -578,7 +578,7 @@ impl Watch {
             let folder = flash_dir(printer);
             match std::fs::create_dir_all(&folder).map_err(notify::Error::io).and_then(|_| watch(&folder)) {
                 Ok((watcher, events)) => w.mode = Mode::Events { _watcher: watcher, events, due: vec![None; n] },
-                Err(e) => w.to_poll(&format!("the system cannot watch it ({e})")),
+                Err(e) => w.fall_back_to_polling(&format!("the system cannot watch it ({e})")),
             }
         }
         w.poll(HOW_FOUND);
@@ -614,7 +614,7 @@ impl Watch {
     }
 
     /// From now on until the run ends: once a second, starting at once (what changed meanwhile is found).
-    fn to_poll(&mut self, why: &str) {
+    fn fall_back_to_polling(&mut self, why: &str) {
         println!(
             "the chips' program history: {} - {why}; looking at it once a second for the rest of this run instead",
             flash_dir(&self.printer).display()
@@ -631,17 +631,17 @@ impl Watch {
             return; // (the rest of a batch after the watch gave up)
         }
         let ev = match ev {
-            Ok(ev) if ev.need_rescan() => return self.to_poll("the system lost track of its changes (its queue overflowed)"),
+            Ok(ev) if ev.need_rescan() => return self.fall_back_to_polling("the system lost track of its changes (its queue overflowed)"),
             Ok(ev) => ev,
-            Err(e) => return self.to_poll(&format!("the system's watch over it failed ({e})")),
+            Err(e) => return self.fall_back_to_polling(&format!("the system's watch over it failed ({e})")),
         };
         // a file opened or read (a look of ours, a chip's emulator loading its program): no change
         if matches!(ev.kind, EventKind::Access(a) if a != AccessKind::Close(AccessMode::Write)) {
             return;
         }
         let folder = flash_dir(&self.printer);
-        if ev.paths.iter().any(|p| *p == folder) && matches!(ev.kind, EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))) {
-            return self.to_poll("the folder itself was moved or removed");
+        if ev.paths.contains(&folder) && matches!(ev.kind, EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))) {
+            return self.fall_back_to_polling("the folder itself was moved or removed");
         }
         let Mode::Events { due, .. } = &mut self.mode else { return };
         let at = Instant::now();
@@ -680,7 +680,7 @@ impl Watch {
             self.take(ev);
         }
         if ended && matches!(self.mode, Mode::Events { .. }) {
-            self.to_poll("the system's watch over it ended");
+            self.fall_back_to_polling("the system's watch over it ended");
         }
         match &mut self.mode {
             Mode::Poll { last } => {

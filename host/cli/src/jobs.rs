@@ -10,8 +10,11 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Words and --options: (the words, the options' values by name; flags without a value: "").
-fn options(args: &[String], with_value: &[&str]) -> Result<(Vec<String>, Vec<(String, String)>)> {
+/// --options' values by name (flags without a value: "").
+type Opts = Vec<(String, String)>;
+
+/// Words and --options: (the words, the options).
+fn options(args: &[String], with_value: &[&str]) -> Result<(Vec<String>, Opts)> {
     let (mut words, mut opts) = (Vec::new(), Vec::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {

@@ -922,12 +922,15 @@ pub(crate) fn printer_log(m: &Machine, name: &str, running: bool) -> Result<(Vec
     bail!("not found (no Moonraker, adb or readable storage)")
 }
 
+/// Where Klipper's messages since a time come from (`Machine::gcode_messages`).
+pub type Messages<'a> = &'a dyn Fn(&Machine, f64) -> Result<Value>;
+
 /// Everything there is to know after a run, into `dir`: klippy.log and moonraker.log (from the
 /// printer), the board's serial console, every emulator's errors (run/*.err), motion.log, the
 /// feed unit's console, the start's log, the printer's settings and description, its status and
 /// Klipper's messages (`messages`: `Machine::gcode_messages`). A manifest says what came from
 /// where and what is missing. While running or off (then from what the last run left).
-pub fn collect_logs(m: &Machine, dir: &Path, messages: Option<&dyn Fn(&Machine, f64) -> Result<Value>>) -> Result<Value> {
+pub fn collect_logs(m: &Machine, dir: &Path, messages: Option<Messages>) -> Result<Value> {
     std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
     let running = m.running();
     let mut got = serde_json::Map::new();
@@ -1137,7 +1140,7 @@ fn creality_job(m: &Machine) -> Option<(bool, bool)> {
 /// logs there: {"state": complete|cancelled|error|klipper-error|chip-crashed|off|timeout|not-ready|refused,
 /// "ok", "file", "seconds" (all of it, wall clock), "print_seconds" (Klipper's), "errors": [...],
 /// ...}; also result.json among the logs. `say` hears how it goes.
-pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> Result<Value>>, say: &mut dyn FnMut(&str)) -> Result<Value> {
+pub fn run_test(id: &str, t: &Test, messages: Option<Messages>, say: &mut dyn FnMut(&str)) -> Result<Value> {
     let began = Instant::now();
     let timeout = t.timeout.unwrap_or(Duration::from_secs(4 * 3600));
     let grace = t.grace.unwrap_or(Waiting::default().grace);

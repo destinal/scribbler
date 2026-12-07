@@ -1146,9 +1146,12 @@ pub fn feed_file(run: &Path, head: usize) -> std::path::PathBuf {
     run.join(format!("world.feed{head}"))
 }
 
-/// For each routed head: the filament at its switch as the box that put it there says it - the
-/// unit, the box's number among the printer's boxes, the slot (0..3) - read from the head's shared file.
-pub fn at_heads(m: &Machine) -> Vec<(usize, Option<(String, usize, usize)>)> {
+/// The filament at a head's switch as the box that put it there says it: the unit, the box's
+/// number among the printer's boxes, the slot (0..3).
+pub type AtSwitch = (String, usize, usize);
+
+/// For each routed head: the filament at its switch (`AtSwitch`), read from the head's shared file.
+pub fn at_heads(m: &Machine) -> Vec<(usize, Option<AtSwitch>)> {
     let all = placed(m);
     let run = m.run_dir();
     let mut out = Vec::new();

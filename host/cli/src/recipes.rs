@@ -5,8 +5,11 @@ use anyhow::{bail, Result};
 use scribbler_core::recipe::{self, Make, Options};
 use std::path::PathBuf;
 
+/// --options' values by name.
+type Opts = Vec<(String, String)>;
+
 /// Words, --options (with a value where named in `with_value`) and name=value parameters.
-fn split(args: &[String], with_value: &[&str]) -> Result<(Vec<String>, Vec<(String, String)>, serde_json::Map<String, serde_json::Value>)> {
+fn split(args: &[String], with_value: &[&str]) -> Result<(Vec<String>, Opts, serde_json::Map<String, serde_json::Value>)> {
     let (mut words, mut opts, mut params) = (Vec::new(), Vec::new(), serde_json::Map::new());
     let mut it = args.iter();
     while let Some(a) = it.next() {

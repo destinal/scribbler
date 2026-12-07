@@ -360,10 +360,13 @@ fn crc32(b: &[u8]) -> u32 {
     c.sum()
 }
 
+/// A partition as placed on a disk: its name, first sector and sectors.
+pub type Placed = (String, u64, u64);
+
 /// The first and the last sectors of a GPT disk of `total` sectors with these partitions:
 /// (protective MBR + header + entries: 34 sectors; entries + header: 33 sectors), and the
-/// partitions as (name, first sector, sectors).
-pub fn gpt(parts: &[Partition], root: Option<[u8; 16]>, total: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<(String, u64, u64)>)> {
+/// partitions as placed.
+pub fn gpt(parts: &[Partition], root: Option<[u8; 16]>, total: u64) -> Result<(Vec<u8>, Vec<u8>, Vec<Placed>)> {
     const LINUX_FS: [u8; 16] = [0xaf, 0x3d, 0xc6, 0x0f, 0x83, 0x84, 0x72, 0x47, 0x8e, 0x79, 0x3d, 0x69, 0xd8, 0x47, 0x7d, 0xe4];
     if total < 2048 || parts.len() > 128 {
         bail!("the partition table does not fit");
