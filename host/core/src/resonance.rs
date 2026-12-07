@@ -218,6 +218,48 @@ pub fn check_setting(v: &Value) -> Result<Value> {
     }
 }
 
+/// The name of the file a `resonance` setting is read from (`check_setting`): its last part, no
+/// folder; None for "model", a profile, or JSON text.
+pub fn file_name(v: &Value) -> Option<String> {
+    let s = v.as_str()?.trim();
+    if s.is_empty() || s.starts_with('{') || s.starts_with('[') || matches!(s.to_ascii_lowercase().as_str(), "model" | "off" | "default") {
+        return None;
+    }
+    let path = s.strip_prefix('@').unwrap_or(s);
+    // (both kinds of separator, whichever system the path was written on)
+    path.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).map(str::to_string)
+}
+
+/// The model's own frequencies, X and Y (Hz): the description's first accelerometer that gives
+/// them ("hz": the Creator 5's), else the emulator's default (RES_DEFAULT_HZ).
+pub fn model_hz(d: &Value) -> [f64; 2] {
+    let mut all = vec![&d["accel"]];
+    all.extend(d["accels"].as_array().into_iter().flatten());
+    for a in all {
+        if let (Some(x), Some(y)) = (a["hz"][0].as_f64(), a["hz"][1].as_f64()) {
+            return [if x > 0.0 { x } else { 52.0 }, if y > 0.0 { y } else { 43.0 }];
+        }
+    }
+    [52.0, 43.0]
+}
+
+/// The model's own profile, where its hardware gives one (an accelerometer part's set.resonance):
+/// the description's first accelerometer that has one; Null where none does (the plain modes),
+/// and where the description was made with the user's own (`describe`: it is on them then).
+pub fn model_profile(d: &Value) -> Value {
+    if !d["resonance_setting"].is_null() {
+        return Value::Null;
+    }
+    let mut all = vec![&d["accel"]];
+    all.extend(d["accels"].as_array().into_iter().flatten());
+    all.into_iter().map(|a| &a["resonance"]).find(|r| r.is_object()).cloned().unwrap_or(Value::Null)
+}
+
+/// How many accelerometers the printer's description has (as the emulator counts them).
+pub fn count(d: &Value) -> usize {
+    usize::from(d["accel"].is_object()) + d["accels"].as_array().map(Vec::len).unwrap_or(0)
+}
+
 /// In a few words, for the list of tweaks that are on.
 pub fn say(v: &Value) -> String {
     let modes = |p: &Value| p["modes"].as_array().map(Vec::len).unwrap_or(0);
@@ -261,6 +303,8 @@ pub fn describe(d: &mut Value, settings: &Value, guesses: &mut Vec<String>) {
                 }
             }
             if n > 0 {
+                // (what this run was started with: the window says when the setting differs from it)
+                d["resonance_setting"] = p.clone();
                 guesses.push(format!("accelerometer{}: how the carriage rings is the printer's own setting (resonance: {})", if n == 1 { "" } else { "s" }, say(&p)));
             }
         }
@@ -280,6 +324,24 @@ mod tests {
                          {"hz": 120, "damping": 0.04, "drive": [1, 0], "sense": [0.5, 0.2, 0], "base": "head",
                           "grid": {"x": [0, 220], "y": [0, 220], "hz": [[1, 0.95], [1.05, 1]], "gain": [[1, 0], [1, 1]]}}],
                "sources": ["test"]})
+    }
+
+    #[test]
+    fn a_profile_s_file_name() {
+        assert_eq!(file_name(&json!("/home/someone/fits/k1c-fit.json")).as_deref(), Some("k1c-fit.json"));
+        assert_eq!(file_name(&json!("@C:\\Users\\someone\\fit.json")).as_deref(), Some("fit.json"));
+        assert_eq!(file_name(&json!("fit.json")).as_deref(), Some("fit.json"));
+        for none in [json!("model"), json!("Default"), json!(""), json!("{\"modes\": []}"), json!({"modes": []}), Value::Null] {
+            assert_eq!(file_name(&none), None, "{none}");
+        }
+        assert_eq!(count(&json!({"accel": {"cs": 1}, "accels": [{}, {}]})), 3);
+        assert_eq!(count(&json!({})), 0);
+        assert_eq!(model_hz(&json!({"accels": [{"cs": 1}, {"hz": [50, 40]}]})), [50.0, 40.0]);
+        assert_eq!(model_hz(&json!({"accel": {"cs": 1}})), [52.0, 43.0]);
+        let measured = json!({"modes": [{"hz": 50, "drive": [1, 0, 0], "sense": [1, 0, 0]}], "sources": ["a K1C"]});
+        assert_eq!(model_profile(&json!({"accels": [{"cs": 1}, {"resonance": measured}]})), measured);
+        assert_eq!(model_profile(&json!({"accel": {"resonance": measured}, "resonance_setting": measured})), Value::Null);
+        assert_eq!(model_profile(&json!({"accel": {"cs": 1}})), Value::Null);
     }
 
     #[test]

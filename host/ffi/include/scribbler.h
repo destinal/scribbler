@@ -184,7 +184,10 @@ char *nvm_klipper_messages_json(const char *id, double since);
  * "tweaks": [{"id", "label", "description", "warning", "layer", "advanced", "value": {kind, min,
  * max, ui_max, default}, "saved", "saved_text", "state", "enabled", "why_not", "pending",
  * "read", "action": {label, enabled, why_not}}], "restart": {"needed", "items", "allowed", "why",
- * "last": {"ready", "state", "seconds"}}, "dials": {"print", "hardware"}}. Tweaks for another
+ * "last": {"ready", "state", "seconds"}}, "dials": {"print", "hardware"}, "accelerometers": N (the
+ * printer's description has so many; 0: its accelerometers' settings are not offered)}; the
+ * "resonance" tweak also has "file" (the name of the file its profile was read from, null) and
+ * "model_hz" ([X, Y]: the model's own frequencies). Tweaks for another
  * firmware are left out. nvm_tweak_set_json: value as JSON ("off", 30, null: the default);
  * applied at once where it is live and Klipper is ready: {"notes", "applied"}.
  * nvm_tweak_prepare_json: a tweak's preparation (the flat bed mesh), staged for a restart; slow.
@@ -200,6 +203,22 @@ char *nvm_tweaks_restart_json(const char *id);
  * was chosen, onto a new printer: {"print": P, "hardware": H, "settings": {...}} -> {"notes"}. */
 char *nvm_tweaks_model_json(const char *model, const char *settings_json);
 char *nvm_tweaks_choose_json(const char *id, const char *choice_json);
+
+/* The vibration recorder (host/core vib.rs; `scribbler vib`). nvm_vib_json: args_json a JSON list
+ * of words as on the command line after the id: ["start"] or ["start", FILE] -> {"recording",
+ * "path", "sensors"}; ["stop"] -> {"stopped", "path", "summary" (FILE.json), "run", "sensors"};
+ * ["status"] -> {"recording": true, "chip", "path", "rows", "sensors": [{"chip", "path", "kind",
+ * "rows"}]} or {"recording": false, "available", "last"}; ["summary", FILE] (no printer needed)
+ * -> {"path", "summary", "run", "sensors", "moves"}. nvm_vib_rows_json: a recording's or a
+ * sensor's whole lines from byte `offset`, at most `max`: {"kind": "recording" | "sensor", "rows":
+ * [[...]], "next": OFFSET} (a recording's row: printer_s, real_s, slow_pct, x, y, dev_x_um,
+ * dev_y_um, acc_x, acc_y; a sensor's: printer_s, raw_x, raw_y, raw_z, x_mms2, y_mms2, z_mms2). */
+char *nvm_vib_json(const char *id, const char *args_json);
+char *nvm_vib_rows_json(const char *path, uint64_t offset, uint32_t max);
+/* The input-shaper comparison (host/core shaper_ab.rs; run as `scribbler shaper-ab`): "leftovers"
+ * -> {"leftovers": [{"id", "name", "running"}], "running" (a comparison runs now)};
+ * "delete-leftovers" -> {"deleted": [id]} (not while one runs); "default-out" -> {"out"}. */
+char *nvm_shaper_ab_json(const char *what);
 
 /* The printer's screen, live. A screen keeps trying to reach its printer until closed. */
 typedef struct nvm_screen nvm_screen;

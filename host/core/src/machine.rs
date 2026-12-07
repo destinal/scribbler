@@ -1629,8 +1629,21 @@ impl Machine {
                 self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
             } else if k == "accel_ideal" || k == "resonance" {
                 // the accelerometers (resonance::describe): from the next start; "model" is the model's own profile again
-                let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
-                self.meta["settings"][k] = if v == "model" || v == "off" { Value::Null } else { v };
+                let checked = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
+                if k == "resonance" {
+                    // the file a profile came from, its name only (never a path: no home folder in the settings): the window says it
+                    match crate::resonance::file_name(v) {
+                        Some(name) if !checked.is_string() => self.meta["settings"]["resonance_file"] = json!(name),
+                        _ => {
+                            if let Some(o) = self.meta["settings"].as_object_mut() {
+                                o.remove("resonance_file");
+                            }
+                        }
+                    }
+                }
+                self.meta["settings"][k] = if checked == "model" || checked == "off" { Value::Null } else { checked };
+            } else if k == "resonance_file" {
+                bail!("resonance_file: written with resonance=FILE (the file's name), not by itself");
             } else if crate::tweaks::is_setting(k) {
                 // a live tweak (heat_soak): saved here, applied by `tweaks`
                 self.meta["settings"][k] = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;

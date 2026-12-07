@@ -456,6 +456,13 @@ pub fn list(m: &Machine) -> Value {
                            "advanced": t["advanced"].as_bool().unwrap_or(false), "value": t["value"], "after": t["after"],
                            "saved": saved, "saved_text": say_value(t, &saved), "set": !settings[id].is_null(), "enabled": true, "why_not": "",
                            "needs_agent": t["needs_agent"]});
+        if id == "resonance" {
+            // (the file the profile was read from, its name only: resonance=FILE writes it; and the model's own frequencies)
+            e["file"] = settings["resonance_file"].clone();
+            let d = m.desc();
+            e["model_hz"] = json!(crate::resonance::model_hz(&d));
+            e["model_profile"] = crate::resonance::model_profile(&d);
+        }
         match t["layer"].as_str() {
             Some("emulator") if !matches!(id, "fast_heat" | "heat_scale") => {
                 // (the accelerometers' settings: what this run started with is in its description)
@@ -463,12 +470,15 @@ pub fn list(m: &Machine) -> Value {
                 // (the saved value is shown beside it, as saved_text: the state says only when it applies)
                 let now = match id {
                     "accel_ideal" => json!(if run["accel_ideal"] == true { "on" } else { "off" }),
+                    // (the setting this run's description was made with: resonance::describe)
+                    "resonance" => if run["resonance_setting"].is_null() { json!("model") } else { run["resonance_setting"].clone() },
                     _ => saved.clone(),
                 };
+                let waits = running && matches!(id, "accel_ideal" | "resonance") && now != saved;
                 e["state"] = json!(if !running { "from the next start".to_string() }
-                                   else if id == "accel_ideal" && now != saved { format!("takes effect at the next start (this run: {})", now.as_str().unwrap_or("")) }
+                                   else if waits { format!("takes effect at the next start (this run: {})", say_value(t, &now)) }
                                    else { "a change takes effect at the next start".to_string() });
-                e["pending"] = json!(running && id == "accel_ideal" && now != saved);
+                e["pending"] = json!(waits);
             }
             Some("emulator") => {
                 // what this run started with: the description's "heat" (absent: real)
@@ -538,7 +548,9 @@ pub fn list(m: &Machine) -> Value {
         }
         out.push(e);
     }
-    json!({"running": running, "klippy": if l.there { json!(l.klippy) } else { Value::Null }, "klippy_message": l.message,
+    // (the accelerometers' settings are offered where the printer has one: the window's group of them)
+    let accelerometers = crate::resonance::count(&m.desc());
+    json!({"running": running, "klippy": if l.there { json!(l.klippy) } else { Value::Null }, "klippy_message": l.message, "accelerometers": accelerometers,
            "printing": l.printing() || l.busy, "firmware": fw, "firmware_how": how, "tweaks": out, "restart": restart,
            "dials": dials(&m.model(), settings),
            // each controller chip with its switch, simulated or emulated (`simchips::window`)

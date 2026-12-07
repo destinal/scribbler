@@ -205,17 +205,30 @@ fn reading_of(v: &[f64]) -> Option<Reading> {
 fn lines_from(path: &Path, offset: u64, max: usize) -> Result<(Vec<String>, u64)> {
     use std::io::{Read, Seek, SeekFrom};
     let mut f = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
-    f.seek(SeekFrom::Start(offset))?;
+    // (from the byte before: an offset inside a line - a window's guess at the last minute of a
+    // long file - begins at the next line)
+    let from = offset.saturating_sub(1);
+    f.seek(SeekFrom::Start(from))?;
     let mut buf = Vec::new();
     // (about 70 bytes a line: enough for max lines, and at most 16 MB at once)
-    f.take((max as u64).saturating_mul(96).clamp(4096, 16 << 20)).read_to_end(&mut buf)?;
-    let (mut out, mut used) = (Vec::new(), 0usize);
+    f.take((max as u64).saturating_mul(96).clamp(4096, 16 << 20) + 1).read_to_end(&mut buf)?;
+    let mut used = if offset == 0 {
+        0
+    } else if buf.first() == Some(&b'\n') {
+        1
+    } else {
+        match buf.iter().position(|&b| b == b'\n') {
+            Some(n) => n + 1,
+            None => return Ok((Vec::new(), offset)),
+        }
+    };
+    let mut out = Vec::new();
     while out.len() < max {
         let Some(n) = buf[used..].iter().position(|&b| b == b'\n') else { break };
         out.push(String::from_utf8_lossy(&buf[used..used + n]).trim_end_matches('\r').to_string());
         used += n + 1;
     }
-    Ok((out, offset + used as u64))
+    Ok((out, from + used as u64))
 }
 
 /// A recording's rows from byte `offset` (see lines_from()): (rows, the next offset).
@@ -240,6 +253,22 @@ pub fn read_accel_from(path: &Path, offset: u64, max: usize) -> Result<(Vec<Read
         }
     }
     Ok((out, next))
+}
+
+/// For a window's live graph: a recording's or a sensor's lines from byte `offset`, at most `max` (its comments count):
+/// {"kind": "recording" | "sensor", "rows": [[...], ...], "next": OFFSET}. A recording's row:
+/// [printer_s, real_s, slow_pct, x, y, dev_x, dev_y, acc_x, acc_y]; a sensor's: [printer_s, raw_x,
+/// raw_y, raw_z, x_mms2, y_mms2, z_mms2]. Told apart by the file's first line.
+pub fn rows_json(path: &Path, offset: u64, max: usize) -> Result<Value> {
+    if sensor_kind(path).is_some() {
+        let (r, next) = read_accel_from(path, offset, max)?;
+        let rows: Vec<Value> = r.iter().map(|r| json!([r.t, r.raw[0], r.raw[1], r.raw[2], r.a[0], r.a[1], r.a[2]])).collect();
+        Ok(json!({"kind": "sensor", "rows": rows, "next": next}))
+    } else {
+        let (r, next) = read_from(path, offset, max)?;
+        let rows: Vec<Value> = r.iter().map(|r| json!([r.t, r.real, r.slow, r.x, r.y, r.dx, r.dy, r.ax, r.ay])).collect();
+        Ok(json!({"kind": "recording", "rows": rows, "next": next}))
+    }
 }
 
 /// A sensor's file whole.
@@ -558,6 +587,10 @@ mod tests {
         let (rows, next2) = read_from(&f, next, 100).unwrap();
         assert_eq!((rows.len(), rows[0].x), (1, 10.02));
         assert_eq!(read_from(&f, next2, 100).unwrap().0.len(), 0);
+        // from inside a line: from the next one
+        let (rows, next3) = read_from(&f, head.len() as u64 + 5, 100).unwrap();
+        assert_eq!((rows.len(), rows[0].x, next3), (1, 10.02, next2));
+        assert_eq!(read_from(&f, next, 100).unwrap().0[0].x, 10.02);
         // at most max lines
         assert_eq!(read_from(&f, 0, 3).unwrap().0.len(), 1);
         std::fs::remove_dir_all(&dir).ok();
@@ -590,6 +623,10 @@ mod tests {
         std::fs::write(dir.join("vib-10-accel-noz.csv"), "not this recording's").unwrap();
         assert_eq!(sensor_files(&rec), [dir.join("vib-1-accel-noz.csv")]);
         assert_eq!(sensor_kind(&dir.join("vib-1-accel-noz.csv")).as_deref(), Some("LIS2DW12"));
+        let r = rows_json(&dir.join("vib-1-accel-noz.csv"), 0, 5).unwrap();
+        assert_eq!((r["kind"].as_str(), r["rows"].as_array().unwrap().len(), r["rows"][1][4].as_f64()), (Some("sensor"), 2, Some(-10.0)));
+        let r = rows_json(&rec, 0, 5).unwrap();
+        assert_eq!((r["kind"].as_str(), r["rows"].as_array().unwrap().len()), (Some("recording"), 4));
         let s = summary(&rec).unwrap();
         let v = &s["sensors"][0];
         assert_eq!(v["readings"], 400);
