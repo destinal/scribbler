@@ -3,8 +3,9 @@
 
 Makes a printer that needs no firmware of a printer maker - a Creator 5 from OpenCreator from
 Scratch (OCFS: public source, GPL; its package is fetched from GitHub by `create`, or given with
---package) - starts it, and watches it for --seconds while its board's Linux comes up and OCFS's
-first start flashes its four controller chips, which run in emulators of their own. That is the
+--package) - starts it, and watches it while its board's Linux comes up and OCFS's first start
+flashes its four controller chips, which run in emulators of their own, and then for --after
+seconds with the chips on their new firmware (at most --seconds in all). That is the
 SoC's emulator, four chips' emulators and the `scribbler run` process together, as a person runs
 them. Nothing inside the printer needs a network (it is made with none); Klipper ready is not
 waited for (OCFS's first start would ask for the model on the touchscreen and then fetch Kalico).
@@ -12,7 +13,9 @@ waited for (OCFS's first start would ask for the model on the touchscreen and th
 What it reports (a table on standard output, the same in --out):
 - the time factor in force (1 = the printer's time passes as this computer's; 20 = 5 % speed, the
   most it is slowed), read 20 times a second from the printer's shared clock file, over time
-  (each 10 s: least, median, most) and in all;
+  (each 10 s: least, median, most) and in all; and the same, the reasons and each chip's lag
+  apart for the time before and after OCFS said all chips were flashed (a chip erased, locked up
+  or in its ROM loader is one case, a chip running Kalico another);
 - who asks for it: the board's watch (its processors busy, or short of this computer's CPU:
   board_pct, with its busy and share figures), the chips' lag control ("slowed"), the chips'
   deadline and stall watch (deadlines), the SoC's co-processor;
@@ -23,7 +26,7 @@ What it reports (a table on standard output, the same in --out):
 
 It only reports: it fails (exit 1) only if the printer cannot be made or started.
 
-  python3 tools/printer-speed.py [--cli PATH] [--package FILE] [--seconds 120] [--out FILE]
+  python3 tools/printer-speed.py [--cli PATH] [--package FILE] [--seconds 420] [--after 120] [--out FILE]
                                  [--name test-ciprinter-c5] [--show] [--keep] [--stall-watch 2|1|0]
                                  [--set KEY=VALUE] [--logs DIR] [--summary FILE]
 
@@ -53,6 +56,8 @@ import time
 from pathlib import Path
 
 PREFIX = "test-ciprinter-"
+# OCFS's line on the board's console when its first start has flashed all chips ("ocfs chips: all chips are on ...")
+FLASHED = "all chips are on"
 MODEL = "flashforge-creator5-ocfs"
 
 # The printer's shared clock file (run/clock), as the emulators lay it out (patches/qemu-*.patch,
@@ -179,7 +184,9 @@ def main():
     ap.add_argument("--package", help="the OCFS package (.ingenic); without it `create` fetches the pinned one from GitHub")
     ap.add_argument("--model", default=MODEL)
     ap.add_argument("--name", default=PREFIX + "c5")
-    ap.add_argument("--seconds", type=float, default=120)
+    ap.add_argument("--seconds", type=float, default=420, help="the longest it is watched")
+    ap.add_argument("--after", type=float, default=120,
+                    help="how long it is watched after OCFS said all chips were flashed (0: to --seconds)")
     ap.add_argument("--out", help="also write the report here")
     ap.add_argument("--show", action="store_true", help="ask an open launcher to show the printer's window")
     ap.add_argument("--keep", action="store_true", help="leave the printer (stopped) instead of deleting it")
@@ -270,6 +277,9 @@ def main():
     next_t = 0.0
     while watch and time.monotonic() - t_start < a.seconds:
         t = time.monotonic() - t_start
+        flashed = next((pt for pt, pl in progress if FLASHED in pl), None)
+        if flashed is not None and a.after > 0 and t - flashed >= a.after:
+            break
         first = endpoint(run, f"{chips[0]}-qmp") if chips else None
         try:
             s = json.loads(qmp(first, "qom-get", {"path": "/machine", "property": "status"}))
@@ -325,7 +335,7 @@ def main():
         f"network none, adb off{''.join(', ' + x for x in a.set)}; SCRIBBLER_STALL_WATCH={env.get('SCRIBBLER_STALL_WATCH', 'unset')}")
     if failure:
         out(f"FAILED: {failure}")
-    out(f"made in {made_s if made_s is None else round(made_s)} s, started in {started_s if started_s is None else round(started_s, 1)} s; watched {a.seconds:.0f} s: {len(clock_samples)} readings of the clock file, "
+    out(f"made in {made_s if made_s is None else round(made_s)} s, started in {started_s if started_s is None else round(started_s, 1)} s; watched {time.monotonic() - t_start:.0f} s: {len(clock_samples)} readings of the clock file, "
         f"{len(status_samples)} of the status, {len(state_samples)} chip state lines" + (f"; failed reads: {errors}" if errors else ""))
     out()
     if clock_samples:
@@ -465,6 +475,29 @@ def main():
     for name in ("pad",):
         for l in errs.get(name, [])[-(15 if failure else 3):]:
             out(f"  {name}.err: {l[:160]}")
+    flashed = next((pt for pt, pl in progress if FLASHED in pl), None)
+    out("-- before and after OCFS said all chips were flashed" + (f" ({flashed:.0f} s)" if flashed is not None else ": it did not say so"))
+    for label, lo, hi in (("before", 0.0, flashed if flashed is not None else float("inf")), ("after", flashed, float("inf"))):
+        if lo is None:
+            continue
+        v = [max(c["map_pct"], 100) / 100.0 for t, c in clock_samples if lo <= t < hi]
+        ss = [x for x in status_samples if lo <= x[0] < hi]
+        if not v:
+            out(f"  {label}: no reading")
+            continue
+        why = {}
+        for _, _, w, _ in ss:
+            for x in [x.strip() for x in w.split(",") if x.strip()] or ["(none)"]:
+                why[x] = why.get(x, 0) + 1
+        out(f"  {label} ({hi - lo if hi != float('inf') else (clock_samples[-1][0] - lo):.0f} s): factor least {min(v):.2f}, median {statistics.median(v):.2f}, "
+            f"most {max(v):.2f}, mean {statistics.mean(v):.2f}, at 20 in {sum(x >= 19.99 for x in v) * 100 / len(v):.0f} %; reasons: "
+            + (", ".join(f"{w} {k * 100 / len(ss):.0f} %" for w, k in sorted(why.items(), key=lambda x: -x[1])) or "-"))
+        behind = [x[3] for x in ss if x[3]]
+        for i in range(max((len(b) for b in behind), default=0)):
+            b = [x[i] for x in behind if len(x) > i]
+            name = chips[i] if i < len(chips) else f"chip {i}"
+            out(f"    {name:<14} behind median {statistics.median(b):7.1f} ms, most {max(b):7.1f}")
+    out()
     fs = [max(c["map_pct"], 100) / 100.0 for _, c in clock_samples]
     if fs:
         verdict = "FULL SPEED" if statistics.median(fs) <= 1.05 else ("AT THE FLOOR (1/20)" if statistics.median(fs) >= 19.99 else "SLOWED")

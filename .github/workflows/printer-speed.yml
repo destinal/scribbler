@@ -1,8 +1,9 @@
 # A whole printer's speed on GitHub's machines (tools/printer-speed.py): a Creator 5 from OpenCreator
 # from Scratch (public source, GPL: no printer maker's firmware), its board's Linux and its four
-# chips' emulators started headless and watched for a minute or two of its first start - the time
-# factor over time, who asked for it and why, the board's watch's own figures (board_busy,
-# board_share, board_pct), the chips' stall and lag lines. A report, not a test that fails: in each
+# chips' emulators started headless and watched through its first start's flashing of the chips and
+# two minutes after (before and after reported apart; at most 7 minutes) - the time factor over
+# time, who asked for it and why, the board's watch's own figures (board_busy, board_share,
+# board_pct), the chips' stall and lag lines. A report, not a test that fails: in each
 # job's log and summary and in the artifact printer-speed-NAME (with the printer's logs: its
 # emulators' .err, the console, the start's launch.log).
 #   By hand (Actions, "printer speed", Run workflow): on a published release's packages, the newest
@@ -18,7 +19,11 @@ on:
         required: false
         default: ""
       seconds:
-        description: "how long the printer is watched"
+        description: "the longest the printer is watched"
+        required: false
+        default: "420"
+      after:
+        description: "how long it is watched after its chips were flashed (0: to the longest)"
         required: false
         default: "120"
       settings:
@@ -61,7 +66,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       SYSTEM: ${{ matrix.name }}
       TAG: ${{ inputs.tag }}
-      WATCH_SECONDS: ${{ inputs.seconds || '120' }}
+      WATCH_SECONDS: ${{ inputs.seconds || '420' }}
+      AFTER_SECONDS: ${{ inputs.after || '120' }}
       SETTINGS: ${{ inputs.settings }}
       WANT_MACOS: ${{ github.event_name != 'workflow_dispatch' || inputs.macos }}
       RUN_ID: ${{ github.event.workflow_run.id }}
@@ -144,7 +150,7 @@ jobs:
           export SCRIBBLER_WORK="$RUNNER_TEMP/w"
           sets=(); for s in $SETTINGS; do sets+=(--set "$s"); done
           rc=0
-          $PY -I tools/printer-speed.py --cli "$CLI" --package "ocfs/$OCFS_FILE" --seconds "$WATCH_SECONDS" "${sets[@]}" \
+          $PY -I tools/printer-speed.py --cli "$CLI" --package "ocfs/$OCFS_FILE" --seconds "$WATCH_SECONDS" --after "$AFTER_SECONDS" "${sets[@]}" \
             --out run.txt --logs "printer-speed-$SYSTEM/logs" --summary "$GITHUB_STEP_SUMMARY" || rc=$?
           mkdir -p "printer-speed-$SYSTEM"
           { echo "packages: $PACKAGES"; cat run.txt 2>/dev/null; } > "printer-speed-$SYSTEM/printer-speed-$SYSTEM.txt"
