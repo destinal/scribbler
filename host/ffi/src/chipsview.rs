@@ -11,7 +11,8 @@ use std::ffi::c_char;
 /// {"op": "status"} -> chipsview::status, with "text" (the whole as text, for "Copy all": no
 /// path outside the printer's folder in it) | {"op": "reset" | "power-cycle" | "boot", "chip",
 /// "off_ms" (power-cycle; 1000)} | {"op": "use", "chip", "which" (a stamp, "factory"), "now": true (in place while
-/// the printer runs, where the chip's "can"."use"."now" says so)} -> {"lines": [what was done]}.
+/// the printer runs, where the chip's "can"."use"."now" says so)} | {"op": "use-file", "chip", "file" (a program file not
+/// in the history: written into the flash as a programmer would), "now"} -> {"lines": [what was done]}.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_chips_json(id: *const c_char, op: *const c_char) -> *mut c_char {
     let (id, op) = (text(id), text(op));
@@ -33,6 +34,7 @@ pub unsafe extern "C" fn nvm_chips_json(id: *const c_char, op: *const c_char) ->
             "power-cycle" => Ok(json!({"lines": [chipsview::power_cycle(&m, &chip, std::time::Duration::from_millis(op["off_ms"].as_u64().unwrap_or(1000)))?]})),
             "boot" => Ok(json!({"lines": [chipsview::boot_loader(&m, &chip)?]})),
             "use" => Ok(json!({"lines": [chipsview::use_program(&m, &chip, op["which"].as_str().unwrap_or(""), op["now"] == true)?]})),
+            "use-file" => Ok(json!({"lines": [chipsview::use_file(&m, &chip, std::path::Path::new(op["file"].as_str().unwrap_or("")), op["now"] == true)?]})),
             o => anyhow::bail!("no such chips operation \"{o}\""),
         }
     })

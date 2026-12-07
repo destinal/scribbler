@@ -74,13 +74,22 @@ pub struct Seen {
     pub busy: bool,
     /// who answered: "moonraker", "creality"
     pub via: String,
+    /// a chip of the run that crashed and is still down (crash.rs: the run's record)
+    pub crash: Option<Value>,
 }
 
 impl Seen {
     pub fn to_json(&self) -> Value {
         json!({"running": self.running, "asked": self.asked, "klippy": self.klippy, "klippy_message": self.klippy_message, "print": self.print,
                "file": self.file, "print_message": self.print_message, "print_duration": self.print_duration,
-               "total_duration": self.total_duration, "busy": self.busy, "via": self.via})
+               "total_duration": self.total_duration, "busy": self.busy, "via": self.via,
+               "chip_crash": self.crash.as_ref().map(|c| crate::crash::summary_of(c, 1))})
+    }
+
+    /// The crash in words, as run-test's errors say it first: "chip \"mcu\" crashed (lockup at 0x08004a30): its program
+    /// is only partly written - 16384 of 36096 bytes; flash it again".
+    pub fn crash_reason(&self) -> Option<String> {
+        self.crash.as_ref().map(crate::crash::reason)
     }
 
     /// A short line: "running, Klipper ready, print complete (cube.gcode)".
@@ -104,6 +113,9 @@ impl Seen {
         }
         if self.busy {
             s += ", busy";
+        }
+        if let Some(c) = &self.crash {
+            s += &format!(", {}", crate::crash::reason(c));
         }
         if !self.via.is_empty() {
             s += &format!(" (via {})", self.via);
@@ -599,6 +611,7 @@ fn from_creality(m: &Machine, s: &mut Seen) -> bool {
 pub fn look(m: &Machine) -> Seen {
     let mut s = Seen { running: m.running(), asked: true, ..Seen::default() };
     if s.running {
+        s.crash = crate::crash::current_in(&crate::crash::read(&m.run_dir())).into_iter().next();
         match way(m) {
             Some("moonraker") => drop(moonraker(m).is_some_and(|mk| from_moonraker(&mk, &mut s))),
             Some("adb") => drop(from_adb(m, &mut s) || from_creality(m, &mut s)),
@@ -654,6 +667,10 @@ pub fn judge(want: Want, s: &Seen) -> Verdict {
     }
     if !s.running {
         return Verdict::Failed("the printer is off".into());
+    }
+    // a chip that crashed stays down until someone acts: no wait ends well
+    if let Some(why) = s.crash_reason() {
+        return Verdict::Failed(why);
     }
     if let Some(why) = s.klippy_failed() {
         return Verdict::Failed(why);
@@ -716,7 +733,8 @@ pub fn wait_with(look: &mut dyn FnMut() -> Result<Seen>, w: Waiting, on_change: 
             Verdict::There => return Ok(Outcome::Reached(s)),
             Verdict::Failed(why) => {
                 let since = *failing.get_or_insert(started);
-                if started.duration_since(since) >= w.grace {
+                // (a crashed chip at once: it does not come back by itself, unlike Klipper restarting)
+                if started.duration_since(since) >= w.grace || s.crash.is_some() {
                     return Ok(Outcome::Failed(why, s));
                 }
             }
@@ -861,6 +879,17 @@ pub fn collect_logs(m: &Machine, dir: &Path, messages: Option<&dyn Fn(&Machine, 
     for n in ["launch.log", "machine.json", "printer.json"] {
         if m.dir.join(n).exists() {
             put(n, std::fs::read(m.dir.join(n)).map(|d| (d, "printer".to_string())).map_err(Into::into));
+        }
+    }
+    // the run's crashed chips: its record and their crash reports (crash.rs)
+    let crashes = crate::crash::read(&run);
+    if crashes["chips"].as_object().is_some_and(|c| !c.is_empty()) {
+        put(crate::crash::FILE, Ok((serde_json::to_vec_pretty(&crashes)?, "run".into())));
+        for r in crashes["chips"].as_object().into_iter().flatten().map(|(_, r)| r) {
+            if let Some(rel) = r["report"].as_str().filter(|r| !r.contains("..")) {
+                let name = rel.rsplit('/').next().unwrap_or(rel).to_string();
+                put(&name, std::fs::read(m.dir.join(rel)).map(|d| (d, "printer".to_string())).map_err(Into::into));
+            }
         }
     }
     let status = m.status();
@@ -1021,7 +1050,7 @@ fn creality_job(m: &Machine) -> Option<(bool, bool)> {
 }
 
 /// Uploads a G-code file, starts it, waits until it has ended and, with `logs`, collects the
-/// logs there: {"state": complete|cancelled|error|klipper-error|off|timeout|not-ready|refused,
+/// logs there: {"state": complete|cancelled|error|klipper-error|chip-crashed|off|timeout|not-ready|refused,
 /// "ok", "file", "seconds" (all of it, wall clock), "print_seconds" (Klipper's), "errors": [...],
 /// ...}; also result.json among the logs. `say` hears how it goes.
 pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> Result<Value>>, say: &mut dyn FnMut(&str)) -> Result<Value> {
@@ -1039,6 +1068,15 @@ pub fn run_test(id: &str, t: &Test, messages: Option<&dyn Fn(&Machine, f64) -> R
     let mut errors: Vec<String> = Vec::new();
     let finish = |result: &mut Value, state: &str, seen: Option<&Seen>, errors: &mut Vec<String>, say: &mut dyn FnMut(&str)| -> Result<()> {
         let m = Machine::open(id)?;
+        // a crashed chip: that state, its reason first among the errors, its record in the result
+        let crash = seen.and_then(|s| s.crash.clone()).or_else(|| crate::crash::current(&m).into_iter().next());
+        let state = if crash.is_some() && state != "complete" { "chip-crashed" } else { state };
+        if let Some(c) = &crash {
+            let why = crate::crash::reason(c);
+            errors.retain(|e| *e != why);
+            errors.insert(0, why);
+            result["chip_crash"] = c.clone();
+        }
         if let Some(s) = seen {
             if let Some(why) = s.klippy_failed() {
                 errors.push(why);
@@ -1493,5 +1531,25 @@ mod tests {
         // never there: timed out
         let o = wait_with(&mut || Ok(seen("ready", "printing")), Waiting { timeout: Duration::from_millis(30), grace: Duration::from_secs(1) }, &mut |_| {}, &mut |s| judge(Want::PrintDone, s), fast).unwrap();
         assert_eq!(o.code(), 1);
+    }
+
+    /// A chip that crashed ends a wait at once (no grace to sit out), with the crash's reason; run-test's state is
+    /// then chip-crashed (`finish`).
+    #[test]
+    fn a_crashed_chip_ends_a_wait_at_once() {
+        let fast = Duration::from_millis(5);
+        let record = json!({"chip": "mcu", "klipper_name": "mcu", "kind": "dead", "diagnosis": "partial-program", "words": "its program is only partly written",
+                            "short": "partly written program", "fix": "Flash the chip again.", "lockup": {"pc": "0x08004a30"},
+                            "program": {"written_len": 16384, "expected": {"size": 36096, "prefix": true}}, "report": "crash-reports/x_mcu.txt"});
+        let crashed = Seen { crash: Some(record), ..seen("shutdown", "printing") };
+        let why = "chip \"mcu\" crashed (lockup at 0x08004a30): its program is only partly written - 16384 of 36096 bytes; flash the chip again";
+        assert_eq!(crashed.crash_reason().as_deref(), Some(why));
+        assert_eq!(judge(Want::PrintDone, &crashed), Verdict::Failed(why.into()), "before Klipper's own shutdown");
+        let t = Instant::now();
+        let o = wait_with(&mut || Ok(crashed.clone()), Waiting { timeout: Duration::from_secs(60), grace: Duration::from_secs(30) }, &mut |_| {}, &mut |s| judge(Want::PrintDone, s), fast).unwrap();
+        assert!(matches!(&o, Outcome::Failed(w, s) if w == why && s.crash.is_some()), "{o:?}");
+        assert!(t.elapsed() < Duration::from_secs(5), "not after the grace");
+        assert!(crashed.line().contains("chip \"mcu\" crashed"));
+        assert_eq!(crashed.to_json()["chip_crash"]["diagnosis"], "partial-program");
     }
 }

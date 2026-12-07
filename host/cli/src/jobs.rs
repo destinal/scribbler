@@ -147,27 +147,37 @@ fn print_message(m: &serde_json::Value) {
     println!("{mark}{}", m["message"].as_str().unwrap_or(""));
 }
 
+/// A message, and under it scribbler's own line where a chip's crash explains it ("# scribbler: ...";
+/// Klipper's files are not changed: `log` stays raw).
+fn print_annotated(m: &Machine, a: &mut scribbler_core::crash::Annotator, x: &serde_json::Value) {
+    print_message(x);
+    if let Some(note) = a.note(m, x["message"].as_str().unwrap_or(""), x["time"].as_f64()) {
+        println!("# scribbler: {note}");
+    }
+}
+
 /// `messages ID [--follow]`: what Klipper said (Moonraker's store; else, live through our adb, what
 /// comes in a few seconds), then with --follow what comes, until the printer is off.
 pub fn messages(id: &str, follow: bool) -> Result<()> {
     let m = Machine::open(id)?;
     let mut last = 0.0;
+    let mut notes = scribbler_core::crash::Annotator::default();
     let first = tools::klipper_messages(&m, 0.0)?;
-    let show = |v: &serde_json::Value, last: &mut f64| {
+    let show = |v: &serde_json::Value, last: &mut f64, notes: &mut scribbler_core::crash::Annotator| {
         for x in v["messages"].as_array().into_iter().flatten() {
-            print_message(x);
+            print_annotated(&m, notes, x);
             *last = x["time"].as_f64().unwrap_or(*last);
         }
     };
-    show(&first, &mut last);
+    show(&first, &mut last, &mut notes);
     if first["via"] != "moonraker" && !follow {
         // live only: what comes in a little while
         std::thread::sleep(Duration::from_secs(5));
-        show(&tools::klipper_messages(&m, last)?, &mut last);
+        show(&tools::klipper_messages(&m, last)?, &mut last, &mut notes);
         return Ok(());
     }
     if follow {
-        tools::follow_messages(id, last, &messages_of, &mut |x| print_message(x), &|| false)?;
+        tools::follow_messages(id, last, &messages_of, &mut |x| print_annotated(&m, &mut notes, x), &|| false)?;
     }
     Ok(())
 }

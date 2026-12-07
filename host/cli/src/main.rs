@@ -19,7 +19,8 @@ mod chipsview;
 
 const USAGE: &str = "usage: scribbler <command>
   version                            this program's version (also --version, -V)
-  list                               the printers
+  list                               the printers; a running one whose chip crashed (locked up, or keeps resetting) says
+                                     so after its name: \"! chip \"mcu\" crashed: partly written program\"
   models [--all]                     the printers that can be made and have been seen to work; --all: also the
                                      untested ones, and those the emulator cannot run yet, with the reason
   create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
@@ -401,7 +402,9 @@ const USAGE: &str = "usage: scribbler <command>
   files ID | upload ID FILE          G-code files on the printer (upload: while it is off)
   gcode ID COMMAND                   a G-code command to the running printer's Klipper (over its network), and its answer
   messages ID [--follow]             what Klipper said and was told lately, as a console shows it (through Moonraker);
-                                     --follow: then what comes, until the printer is off
+                                     --follow: then what comes, until the printer is off. A line a chip's crash explains
+                                     (\"Lost communication with MCU 'mcu'\") gets \"# scribbler: chip \"mcu\" crashed at ...\"
+                                     under it (Klipper's own logs are not changed: `log` shows them raw)
   sound ID [--follow | --json | --wav FILE]
                                      the tones the printer's buzzer has made since it was switched on: when (the
                                      machine's time), which buzzer, pitch, duty, how long; --follow: and those to come;
@@ -414,18 +417,21 @@ For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an erro
                                      ended before) | off. Asks Moonraker about once a second; without it (stock K1 family),
                                      Klipper's own socket through our adb every 5 s; else Creality's LAN service.
                                      An error state - Klipper shut down or in error, the printer off - counts once it has
-                                     lasted --grace (30 s; Klipper restarts itself at times while starting). Timeout 1 h;
+                                     lasted --grace (30 s; Klipper restarts itself at times while starting); a chip that
+                                     crashed counts at once (it does not come back by itself). Timeout 1 h;
                                      durations as 90, 90s, 40m, 1h30m. States as they change go to the error output
   run-test ID FILE.gcode [--timeout S] [--logs DIR] [--start \"START_PRINT ...\"] [--gcode CMD]...
                                      waits for Klipper idle, runs the --gcode commands (SET_PIN PIN=Bed_Warp_Stabilisation
                                      VALUE=0), uploads the file - with --start in place of its own START_PRINT/PRINT_START line,
                                      or first - starts it, waits until it has ended, collects the logs into DIR (as `logs`,
                                      plus result.json), and prints the result: state (complete, cancelled, error,
-                                     klipper-error, off, timeout, not-ready, refused), seconds, print_seconds, errors seen
-                                     (Klipper's error messages, its shutdown reason), the speed-up settings that were on
+                                     klipper-error, chip-crashed, off, timeout, not-ready, refused), seconds, print_seconds,
+                                     errors seen (Klipper's error messages, its shutdown reason; a chip's crash first, and
+                                     the record as chip_crash: the wait stops at once), the speed-up settings that were on
   logs ID DIR                        klippy.log and moonraker.log (from the printer, else from its storage), the serial
                                      console, every emulator's errors (*.err), motion.log, the start's log, the settings,
-                                     the status and Klipper's messages, into DIR, with manifest.json; running or off
+                                     the status and Klipper's messages, the run's chip-crash.json and its crash reports,
+                                     into DIR, with manifest.json; running or off
 Snapshots, \"golden printers\" (kept in the work directory's snapshots; copy-on-write where the file system can):
   snapshot ID NAME [--note TEXT] [--took DURATION] [--speedups TEXT]
                                      keep the switched-off printer as it is: storage, chips' and units' flash and state,
@@ -562,7 +568,8 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      it back): reset (its reset button), power-cycle (off for a second, on: memory lost;
                                      no power net is modelled, so only this chip goes - what shares its supply on the
                                      real board is said), boot (reset into its boot loader where it has one that stays).
-                                     Each is written to the printer's chip-actions.log.
+                                     Each is written to the printer's chip-actions.log. A chip that crashed: its state
+                                     says how and why, and \"crash\" the diagnosis and its report (README: When a chip crashes)
   chips ID use CHIP STAMP|factory --now
                                      the chosen program of the chip's history at once, while the printer runs: the chip
                                      is held, its flash replaced, and let go - it starts that program; Klipper loses the
@@ -570,6 +577,11 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      simulated ones on a serial line (their model is made anew from the program's
                                      dictionary); where a chip cannot (status says which, beforehand), it says so and
                                      nothing is changed: without --now the program runs from the printer's next start.
+  chips ID use-file CHIP FILE [--now]
+                                     a program file that is not in the chip's history (a .bin image or an Intel HEX file)
+                                     written into its flash as a programmer on its debug pins would - the printer's own
+                                     updater is not run - at once with --now as above, else from the next start; it then
+                                     is an entry of the chip's history
   chips ID history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old
                                      the programs flashed into the printer's controller chips (by whatever software on
                                      the printer flashed them: SimpleAF's mcu update, a vendor's, DFU, a loader ...): one
@@ -647,7 +659,19 @@ fn go(args: &[String]) -> Result<()> {
         }
         "list" => {
             for m in machine::list() {
-                println!("{:<24} {:<16} {}  {}", m.id, m.model()["name"].as_str().unwrap_or("?"), if m.running() { "running" } else { "off    " }, m.name());
+                let running = m.running();
+                // a chip of the run that crashed, after the name, with a "!" to grep for
+                let mut crash = serde_json::json!({});
+                if running {
+                    scribbler_core::crash::add_to_summary(&mut crash, &m.run_dir());
+                }
+                let c = &crash["chip_crash"];
+                let note = match c["kind"].as_str() {
+                    Some("loop") => format!("  ! chip \"{}\" {}", c["klipper_name"].as_str().unwrap_or(""), c["short"].as_str().unwrap_or("")),
+                    Some(_) => format!("  ! chip \"{}\" crashed: {}", c["klipper_name"].as_str().unwrap_or(""), c["short"].as_str().unwrap_or("")),
+                    None => String::new(),
+                };
+                println!("{:<24} {:<16} {}  {}{note}", m.id, m.model()["name"].as_str().unwrap_or("?"), if running { "running" } else { "off    " }, m.name());
             }
         }
         "models" => {
@@ -757,6 +781,10 @@ fn go(args: &[String]) -> Result<()> {
             if let Some(until) = scribbler_core::tools::frozen_until(&m) {
                 s["frozen"] = serde_json::json!(true);
                 s["frozen_auto_thaw_in"] = serde_json::json!((until - scribbler_core::tools::unix_now()).max(0.0));
+            }
+            // a crashed chip: one line on stderr, above the JSON, for a person
+            for c in s["chip_crashes"].as_array().into_iter().flatten() {
+                eprintln!("scribbler: {} - see {}", scribbler_core::crash::status_line(c), c["report"].as_str().unwrap_or(""));
             }
             show(&s);
         }

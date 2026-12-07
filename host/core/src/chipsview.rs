@@ -211,6 +211,12 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
     if let Some(how) = word(ctl_text, "dead") {
         l["dead"] = json!({"how": how, "pc": word(ctl_text, "pc")});
     }
+    // the run's record of its crash (crash.rs): the diagnosis and the fault's facts
+    let crash = crate::crash::read(&m.run_dir())["chips"][name].clone();
+    let crash = crash.is_object().then_some(crash).filter(|c| c["over"].is_null());
+    if let Some(c) = &crash {
+        l["crash"] = crate::crash::live_crash(c);
+    }
     if link(chip)["kind"] == "serial" || ctl.is_none() {
         l["bytes_in"] = get("rx");
         l["bytes_out"] = get("tx");
@@ -304,9 +310,8 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
         ("held", format!("Held in reset by the printer's computer{}",
                          board.as_ref().and_then(|b| b.chip_reset_pin(name).map(|p| format!(" (its pin {p} low)"))).unwrap_or_default()))
     } else if l["dead"].is_object() && l["in_loader"] != true {
-        ("dead", format!("Dead: its program is broken - the processor locked up{} and stands still until the chip is reset or its power is cycled \
-                          (a flasher gets its boot loader as on the real board; Boot loader and Run this one here do too)",
-                         l["dead"]["pc"].as_str().map(|pc| format!(" at {pc}")).unwrap_or_default()))
+        // (the state key stays "dead": scripts read it; the words say what happened and why)
+        ("dead", crate::crash::dead_words(crash.as_ref().filter(|c| c["kind"] == "dead"), l["dead"]["pc"].as_str()))
     } else if l["in_loader"] == true {
         ("loader", match l["loader"].as_str() {
             Some("rom") => "In the chip's ROM boot loader",
@@ -320,6 +325,8 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
         ("shutdown", format!("Klipper is in {}: {}", shutdown["state"].as_str().unwrap_or("shutdown"), shutdown["reason"].as_str().unwrap_or("")))
     } else if sim["running_as"] == SIMULATED && sim["state"] == "waiting" {
         ("waiting", "Started; Klipper has not configured it (yet)".to_string())
+    } else if let Some(c) = crash.as_ref().filter(|c| c["kind"] == "loop") {
+        ("running", format!("Keeps resetting: {}. {}", c["words"].as_str().unwrap_or(""), c["more"].as_str().unwrap_or("")))
     } else if l["klipper"]["connected"] == true {
         ("running", "Running; Klipper is connected".to_string())
     } else if l["klipper"]["state"].is_string() {
@@ -603,6 +610,56 @@ pub fn use_program(m: &Machine, name: &str, which: &str, now: bool) -> Result<St
     Ok(said)
 }
 
+/// "Another file": a program file that is not in the chip's history becomes its program - written
+/// into its flash as a programmer on its debug pins would (the printer's own updater is not run),
+/// then an entry of its history as any whole program. While the printer runs and `now`, at once
+/// where the chip's emulator can take it (the chip held, its flash replaced, let go), as `use_program`;
+/// else from the printer's next start (the printer off). A binary image or an Intel HEX file.
+pub fn use_file(m: &Machine, name: &str, file: &Path, now: bool) -> Result<String> {
+    let desc = m.desc();
+    let Some(known) = simchips::chip_named(&desc, name) else {
+        bail!("this printer's chips are {}", simchips::names(&desc).join(", "));
+    };
+    let data = crate::flashhist::image(file).ok_or_else(|| anyhow!("{} cannot be read", file.display()))?;
+    if crate::flashhist::written_len(&data) == 0 {
+        bail!("{} holds no program (it is empty or all 0xFF)", file.display());
+    }
+    let chip = desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == known.as_str()).cloned().unwrap_or(Value::Null);
+    let running = m.running();
+    let q = if now && running {
+        let (_, q) = chip_of(m, &known)?;
+        let sim = simchips::status(m).as_array().into_iter().flatten().find(|s| s["name"] == known.as_str()).cloned().unwrap_or(Value::Null);
+        let using = can(m, &chip, &sim, true)["use"].clone();
+        if using["now"] != true || using["not_factory"] == true {
+            bail!("{} (Without \"now\": with the printer off, from its next start.)", using["words"].as_str().unwrap_or("Not while the printer runs."));
+        }
+        Some(q)
+    } else {
+        if running {
+            bail!("Switch the printer off first (scribbler stop {}), or put the program in at once (now): a chip's program is chosen for its next start.", m.id);
+        }
+        None
+    };
+    let flash = m.dir.join(crate::runner::CHIP_FLASH);
+    std::fs::create_dir_all(&flash)?;
+    let target = flash.join(format!("{known}.bin"));
+    let tmp = flash.join(format!("{known}.bin.new"));
+    std::fs::write(&tmp, &data)?;
+    std::fs::rename(&tmp, &target)?;
+    let _ = std::fs::remove_file(PathBuf::from(format!("{}.partial", target.display())));
+    let shown = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+    let Some(q) = q else {
+        let package = chip["firmware"].as_str().filter(|f| !f.is_empty()).map(|f| m.dir.join("fw").join(f));
+        crate::flashhist::look(&m.dir, &known, package.as_deref(), "", crate::flashhist::HOW_USE, None)?;
+        return Ok(format!("chip \"{known}\" runs {shown} ({} bytes) from its next start; it is in the chip's flash history", data.len()));
+    };
+    ctl(&q, &format!("load={}", target.display()))?;
+    let said = format!("chip \"{known}\" runs {shown} ({} bytes) now: the chip was held, the file written into its flash as a programmer on its debug pins would, \
+                        and the chip let go; it goes into the chip's flash history. {}", data.len(), klipper_will(m));
+    record(m, &known, "Run a file", &said, &q);
+    Ok(said)
+}
+
 /// The status as text, for `scribbler chips ID` and the window's "Copy all": no path outside
 /// the printer's folder in it.
 pub fn text(status: &Value, only: Option<&str>) -> String {
@@ -640,6 +697,10 @@ pub fn text(status: &Value, only: Option<&str>) -> String {
         });
         if l["state"].is_string() {
             line("state", say(&l["state_words"]));
+            if l["crash"].is_object() {
+                line("crash", format!("{} ({}) - report {}", say(&l["crash"]["diagnosis"]), l["crash"]["evidence"].as_array().into_iter().flatten()
+                    .filter_map(Value::as_str).collect::<Vec<_>>().join(", "), say(&l["crash"]["report"])));
+            }
             if l["shutdown"].is_object() {
                 line("shutdown", say(&l["shutdown"]["reason"]));
             }

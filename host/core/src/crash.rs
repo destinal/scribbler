@@ -1196,6 +1196,34 @@ pub fn current(m: &Machine) -> Vec<Value> {
     current_in(&read(&m.run_dir()))
 }
 
+/// A record in a line, as run-test's errors and the waits say it: "chip \"mcu\" crashed (lockup at
+/// 0x08004a30): its program is only partly written - 16384 of 36096 bytes; flash it again".
+pub fn reason(r: &Value) -> String {
+    let k = r["klipper_name"].as_str().unwrap_or("");
+    if r["kind"] == "loop" {
+        return format!("chip \"{k}\" keeps resetting ({}): {}", r["words"].as_str().unwrap_or(""), r["diagnosis"].as_str().unwrap_or("").replace('-', " "));
+    }
+    let at = r["lockup"]["pc"].as_str().map(|pc| format!(" (lockup at {pc})")).unwrap_or_default();
+    let p = &r["program"];
+    let of = match (p["written_len"].as_u64(), p["expected"]["size"].as_u64()) {
+        (Some(w), Some(s)) if p["expected"]["prefix"] == true => format!(" - {w} of {s} bytes"),
+        _ => String::new(),
+    };
+    let fix = r["fix"].as_str().map(|f| format!("; {}", f.trim_end_matches('.').to_lowercase())).unwrap_or_default();
+    format!("chip \"{k}\" crashed{at}: {}{of}{fix}", r["words"].as_str().unwrap_or(""))
+}
+
+/// The record in a line for a person: "chip \"mcu\" crashed at 14:02:31 UTC (lockup): partly written program".
+pub fn status_line(r: &Value) -> String {
+    let k = r["klipper_name"].as_str().unwrap_or("");
+    let at = r["since"].as_f64().map(clock).unwrap_or_default();
+    if r["kind"] == "loop" {
+        format!("chip \"{k}\" {} since {at}", r["short"].as_str().unwrap_or("keeps resetting"))
+    } else {
+        format!("chip \"{k}\" crashed at {at} (lockup): {}", r["short"].as_str().unwrap_or(""))
+    }
+}
+
 /// The record as the list shows it.
 pub fn summary_of(r: &Value, count: usize) -> Value {
     json!({"chip": r["chip"], "klipper_name": r["klipper_name"], "kind": r["kind"], "diagnosis": r["diagnosis"], "words": r["words"],
@@ -1336,6 +1364,80 @@ pub fn annotate_values(m: &Machine, lines: &[Value]) -> Vec<Option<Value>> {
         o => (o["text"].as_str().or(o["message"].as_str()).unwrap_or("").to_string(), o["time"].as_f64()),
     }).collect();
     annotate(&records, all["run_started"].as_f64(), &lines)
+}
+
+/// Klipper's lines one by one (`scribbler messages`, followed): the note under each that a crash
+/// explains - its whole words the first time for a chip, "the same crash" after.
+#[derive(Default)]
+pub struct Annotator {
+    lines: Vec<(String, Option<f64>)>,
+    told: Vec<String>,
+}
+
+impl Annotator {
+    pub fn note(&mut self, m: &Machine, text: &str, time: Option<f64>) -> Option<String> {
+        self.lines.push((text.to_string(), time));
+        if self.lines.len() > 5000 {
+            self.lines.drain(..1000);
+        }
+        let all = read(&m.run_dir());
+        let records = if m.running() { current_in(&all) } else { Vec::new() };
+        let n = annotate(&records, all["run_started"].as_f64(), &self.lines).pop().flatten()?;
+        let chip = n["chip"].as_str().unwrap_or("").to_string();
+        let again = self.told.contains(&chip);
+        if !again {
+            self.told.push(chip);
+        }
+        n[if again { "again" } else { "text" }].as_str().map(str::to_string)
+    }
+}
+
+// ---- the Chips view's words
+
+/// A dead chip's state in words (chipsview: the state key stays "dead"), with its record where the
+/// run has one, else from chip-ctl's PC alone.
+pub fn dead_words(r: Option<&Value>, pc: Option<&str>) -> String {
+    let tail = "The chip stays stopped, as a real one would, until it is reset or its power is cycled";
+    let Some(r) = r else {
+        return format!("Crashed and stopped (lockup){}: the processor locked up. {tail}; a reset runs the same program again.",
+                       pc.map(|p| format!(" at {p}")).unwrap_or_default());
+    };
+    let l = &r["lockup"];
+    let at = r["since"].as_f64().map(|t| format!(" at {}", clock(t))).unwrap_or_default();
+    let pc = l["pc"].as_str().or(pc).unwrap_or("?");
+    let ev: Vec<&str> = r["evidence"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let where_ = if ev.contains(&"handler-erased") {
+        format!("a fault inside its fault handler at {pc}, where the flash is erased")
+    } else if l["pc_erased"] == true {
+        format!("at {pc}, where the flash is erased")
+    } else {
+        format!("{} at {pc}", l["why_words"].as_str().filter(|w| *w != OLD_EMULATOR).unwrap_or("a fault"))
+    };
+    let p = &r["program"];
+    let of = match (p["written_len"].as_u64(), p["expected"]["size"].as_u64()) {
+        (Some(w), Some(s)) if p["expected"]["prefix"] == true => format!(" ({} of {} bytes)", grouped(w), grouped(s)),
+        _ => String::new(),
+    };
+    let broken = if matches!(r["diagnosis"].as_str(), Some("partial-program" | "empty-flash")) { "broken " } else { "" };
+    format!("Crashed and stopped (lockup){at}: {where_} - {}{of}. {tail}; a reset runs the same {broken}program again. {}",
+            r["words"].as_str().unwrap_or(""), r["fix"].as_str().unwrap_or(""))
+}
+
+/// The record's facts for the Chips view's `live.crash` (`scribbler chips ID`).
+pub fn live_crash(r: &Value) -> Value {
+    let mut c = json!({});
+    for k in ["kind", "since", "since_utc", "diagnosis", "evidence", "words", "short", "title", "more", "fix", "flash_again", "lockup", "loop",
+              "resets_20s", "reset_why", "emulator", "report", "over"] {
+        if let Some(v) = r.get(k) {
+            c[k] = v.clone();
+        }
+    }
+    let p = &r["program"];
+    if p.is_object() {
+        c["program"] = json!({"file": p["file"], "size": p["size"], "sha256": p["sha256"], "partial": p["partial"], "written_len": p["written_len"],
+                              "erased_from": p["erased_from"], "expected": p["expected"]});
+    }
+    c
 }
 
 // ---- the watch

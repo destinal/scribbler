@@ -349,9 +349,49 @@ fn fixtures_for_the_window() {
     let mut over = partial_record();
     over["over"] = json!(T + 95.0);
     over["over_why"] = json!("the chip was reset and runs again");
+    let known = vec![known_whole(1, program_bytes(35980).iter().map(|b| b ^ 0x20).collect()), known_whole(2, whole())];
+    let dead = Ctl::parse("resets=1 reset_why=start resets_20s=1 dead=lockup pc=0x8004c7c fault=1");
+    let rec = |l: Option<Lockup>, p: Option<Program>, fault: &Value, ctl: &Ctl| {
+        stamped(make_record(&chip(), T, Some(RUN), l.as_ref(), None, fault, ctl, p.as_ref(), &known, &history(&known)))
+    };
+    // only a jump into erased flash
+    let mut data = program_bytes(19456);
+    data[12..16].copy_from_slice(&0x0800_3e11u32.to_le_bytes());
+    let mut v = real_case();
+    v["pc"] = json!(0x0800_4c7cu32);
+    v["vec_hardfault"] = json!(0x0800_3e11u32);
+    v["vec_active"] = json!(0x0800_3e11u32);
+    v["frame"]["pc"] = json!(0x0800_3e20u32);
+    let jump = rec(Some(l(&v)), Some(Program::new("chip-flash/mcu.bin", data, BASE, true)), &fault_with(v.clone()), &dead);
+    // an empty flash
+    let e = json!({"kind": 2, "exc": 3, "cause": "IACCVIOL", "pc": 0xffff_fffeu32, "sp": 0x2408_0000u32, "active": 3, "vtor": BASE, "cfsr": 1, "hfsr": 0x4000_0000u32,
+                   "frame": null, "pc_half": null, "vec_sp": 0xffff_ffffu32, "vec_reset": 0xffff_ffffu32, "vec_hardfault": 0xffff_ffffu32, "vec_active": 0xffff_ffffu32});
+    let empty = rec(Some(l(&e)), Some(Program::new("chip-flash/mcu.bin", vec![0xff; 4096], BASE, false)), &fault_with(e.clone()), &dead);
+    // an older emulator: the PC and the file; and without the file: not known
+    let old_ctl = Ctl::parse("resets=1 dead=lockup pc=0x8004a30");
+    let old = rec(Some(Lockup::from_pc(Some(0x0800_4a30))), Some(Program::new("chip-flash/mcu.bin", cut(), BASE, true)), &Value::Null, &old_ctl);
+    let unknown = stamped(make_record(&chip(), T, Some(RUN), Some(&Lockup::from_pc(Some(0x0800_4a30))), None, &Value::Null, &old_ctl, None, &[], &json!([])));
+    // a loop by the board's reset line
+    let mut board = loop_record();
+    let mut all = vec![(0u64, "start", "host")];
+    all.extend([41200u64, 43300, 45400, 47500, 49600].iter().map(|t| (*t, "pin", "board")));
+    let ring = ring_of(&all, 50000);
+    let lp = loop_of(&ring).unwrap();
+    board["diagnosis"] = json!("reset-by-board");
+    board["evidence"] = json!(["reset-pin"]);
+    board["loop"] = json!({"count": lp.count, "why": lp.why, "every": lp.every, "after_lockup": false});
+    board["resets"] = super::ring(&ring);
+    board["reset_why"] = json!("pin");
+    board["flash_again"] = json!({"offer": false, "stamp": null, "why": null, "words": "The program is not the cause."});
+    fill_words(&mut board);
     for (n, v) in [("chip-crash-partial-handler.json", run(vec![partial_record()], RUN, "c5pro")),
+                   ("chip-crash-partial-jump.json", run(vec![jump], RUN, "c5pro")),
+                   ("chip-crash-empty-flash.json", run(vec![empty], RUN, "c5pro")),
                    ("chip-crash-fault-in-handler.json", run(vec![in_handler_record()], RUN, "c5pro")),
+                   ("chip-crash-old-emulator.json", run(vec![old], RUN, "c5pro")),
+                   ("chip-crash-unknown.json", run(vec![unknown], RUN, "c5pro")),
                    ("chip-crash-loop.json", run(vec![loop_record()], T - 60.0, "k1c")),
+                   ("chip-crash-loop-board.json", run(vec![board], T - 60.0, "k1c")),
                    ("chip-crash-over.json", run(vec![over], RUN, "c5pro"))] {
         std::fs::write(dir.join(n), serde_json::to_vec_pretty(&v).unwrap()).unwrap();
     }
@@ -625,4 +665,21 @@ fn the_status_and_the_list_say_it() {
                                        "words": "its program is only partly written", "short": "partly written program", "since": T,
                                        "report": "crash-reports/2026-12-07T14-02-31Z_mcu.txt", "count": 2}));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn the_chips_view_says_why() {
+    let r = partial_record();
+    let w = dead_words(Some(&r), Some("0x8004a30"));
+    assert_eq!(w, "Crashed and stopped (lockup) at 14:02:31 UTC: a fault inside its fault handler at 0x08004a30, where the flash is erased - \
+                   its program is only partly written (16 384 of 36 096 bytes). The chip stays stopped, as a real one would, until it is reset or \
+                   its power is cycled; a reset runs the same broken program again. Flash the chip again.");
+    // without the run's record (an older run, or the watch has not looked yet)
+    assert!(dead_words(None, Some("0x8004a30")).starts_with("Crashed and stopped (lockup) at 0x8004a30: the processor locked up."));
+    let c = live_crash(&r);
+    assert_eq!((c["diagnosis"].as_str(), c["program"]["expected"]["entry"].as_u64()), (Some("partial-program"), Some(2)));
+    assert!(c.get("history").is_none() && c.get("printer").is_none());
+    assert_eq!(status_line(&r), "chip \"mcu\" crashed at 14:02:31 UTC (lockup): partly written program");
+    assert_eq!(status_line(&loop_record()), "chip \"nozzle_mcu\" keeps resetting (9 in 20 s) since 14:02:31 UTC");
+    assert_eq!(reason(&loop_record()), "chip \"nozzle_mcu\" keeps resetting (9 resets in the last 20 s): resets itself");
 }

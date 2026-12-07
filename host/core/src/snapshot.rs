@@ -97,7 +97,8 @@ pub fn say_duration(secs: f64) -> String {
 /// What is not copied out of a printer's directory: what a run leaves (its run directory and
 /// the note of who owns it and its lock, the start's log) and the terminals' locks.
 fn left_out(name: &str) -> bool {
-    matches!(name, "run" | "run.owner" | "run.lock" | "launch.log" | "machine.json.new" | META) || name.ends_with(".hold") || name.ends_with(".holder")
+    // (and the crash reports: about this printer's own runs, crash.rs)
+    matches!(name, "run" | "run.owner" | "run.lock" | "launch.log" | "machine.json.new" | META | crate::crash::REPORTS) || name.ends_with(".hold") || name.ends_with(".holder")
 }
 
 #[cfg(target_os = "linux")]
@@ -537,6 +538,7 @@ mod tests {
         assert_eq!(date(0.0), "1970-01-01 00:00 UTC");
         assert_eq!(date(1_796_164_689.0), "2026-12-01 22:38 UTC");
         assert!(left_out("run") && left_out("console.hold") && left_out("launch.log") && !left_out("disk.img") && !left_out("chip-flash"));
+        assert!(left_out("crash-reports"), "a printer's crash reports are about its own runs");
     }
 
     #[test]

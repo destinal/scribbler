@@ -134,7 +134,10 @@ char *nvm_hw_do_json(const char *id, const char *op_json);
  * {"op": "use", "chip", "which": a stamp or "factory"} (printer off) -> {"ok", "lines"}. */
 char *nvm_chip_flash_json(const char *id, const char *op_json);
 /* The Chips view: {"op": "status"} -> {"running", "chips": [each chip: identity, program, origin, live state, what
- * can be done to it, "text"]}; {"op": "reset" | "power-cycle" | "boot", "chip"} -> {"lines"} (scribbler_core::chipsview). */
+ * can be done to it, "text"]}; {"op": "reset" | "power-cycle" | "boot", "chip"} -> {"lines"} (scribbler_core::chipsview);
+ * {"op": "use", "chip", "which" (a history stamp), "now"} and {"op": "use-file", "chip", "file", "now"} (a program file not in
+ * the history, written into the chip's flash as a programmer on its debug pins would) -> {"lines"}. A crashed chip's
+ * live state has "crash" (the diagnosis and the fault's facts). */
 char *nvm_chips_json(const char *id, const char *op_json);
 /* A chip that crashed (scribbler_core::crash; the formats: crashvis FORMAT.md). The run writes the records; this reads
  * them and asks no emulator. {"op": "current"} -> {"ok", "run_started", "chips": {name: record}, "current": [records not

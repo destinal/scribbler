@@ -45,13 +45,18 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
             // (--now: in place while the printer runs, where the chip can - chipsview.rs)
             println!("{}", scribbler_core::chipsview::use_program(m, chip, which, args.iter().any(|a| a == "--now"))?);
         }
+        "use-file" => {
+            let (Some(chip), Some(file)) = (words.get(1), words.get(2)) else { bail!("chips ID use-file CHIP FILE [--now]") };
+            // (a program file not in the history, written into the chip's flash as a programmer on its debug pins would)
+            println!("{}", scribbler_core::chipsview::use_file(m, chip, std::path::Path::new(file.as_str()), args.iter().any(|a| a == "--now"))?);
+        }
         "forget" => {
             let (Some(chip), true) = (words.get(1), words.len() > 2) else { bail!("chips ID forget CHIP STAMP...|old") };
             let which: Vec<String> = words[2..].iter().map(|s| s.to_string()).collect();
             let gone = flashhist::forget_on(m, chip, &which)?;
             println!("forgotten: {}", if gone.is_empty() { "nothing".to_string() } else { gone.join(", ") });
         }
-        w => bail!("chips ID [status [CHIP]] [--json] | reset CHIP | power-cycle CHIP | boot CHIP | history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old (not \"{w}\")"),
+        w => bail!("chips ID [status [CHIP]] [--json] | reset CHIP | power-cycle CHIP | boot CHIP | history [CHIP] [--json] | use CHIP STAMP|factory [--now] | use-file CHIP FILE [--now] | forget CHIP STAMP...|old (not \"{w}\")"),
     }
     Ok(())
 }
