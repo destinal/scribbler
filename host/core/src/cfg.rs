@@ -63,13 +63,17 @@ fn section_name(line: &str) -> Option<String> {
 /// Klipper's format: [section], key: value or key = value, # and ; comments, indented
 /// continuation, [include other.cfg] from the same directory.
 pub fn read(path: &Path) -> Config {
-    let mut seen = HashSet::new();
-    let mut cfg = read_into(path, &mut seen);
+    let mut cfg = read_own(path);
     // a Creator 5's saved calibration, kept beside the configuration's copy at the printer's start
     if let Ok(text) = std::fs::read_to_string(path.parent().unwrap_or(Path::new(".")).join(CALIBRATION)) {
         saved_calibration(&mut cfg, &text);
     }
     cfg
+}
+
+/// The same without a saved calibration beside it: the configuration's own figures.
+pub fn read_own(path: &Path) -> Config {
+    read_into(path, &mut HashSet::new())
 }
 
 /// Beside a configuration's copy (cfg-now): the text of the Creator 5's saved calibration, as the start read
@@ -89,13 +93,13 @@ pub const CALIBRATION_FROM: &str = "scribbler: saved calibration";
 /// comment. Like the firmware: a file that does not read changes nothing; a value that is no finite number
 /// ends the reading there, what was read before it stands.
 /// Returns how many figures the file gave, and how many of them differ from the configuration's.
-pub fn saved_calibration(cfg: &mut Config, text: &str) -> (usize, usize) {
+pub fn saved_calibration(cfg: &mut Config, text: &str) -> (usize, Vec<String>) {
     const SECTION: &str = "creator5_toolchanger";
     if !cfg.contains_key(SECTION) {
-        return (0, 0);
+        return (0, Vec::new());
     }
-    let Some(Ok(Value::Object(data))) = serde_json::Deserializer::from_str(text.trim_start()).into_iter::<Value>().next() else { return (0, 0) };
-    let mut differ = 0;
+    let Some(Ok(Value::Object(data))) = serde_json::Deserializer::from_str(text.trim_start()).into_iter::<Value>().next() else { return (0, Vec::new()) };
+    let mut differ = Vec::new();
     let mut keys: Vec<(String, String)> = Vec::new();
     for tool in 0..4 {
         for axis in ["x", "y", "z"] {
@@ -114,7 +118,9 @@ pub fn saved_calibration(cfg: &mut Config, text: &str) -> (usize, usize) {
         // (Python's float(): a number, or a text that is one)
         let Some(n) = v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|n: &f64| n.is_finite()) else { break };
         let was = cfg[SECTION].insert(ours.clone(), format!("{n}"));
-        differ += (was.and_then(|w| w.trim().parse::<f64>().ok()) != Some(n)) as usize;
+        if was.and_then(|w| w.trim().parse::<f64>().ok()) != Some(n) {
+            differ.push(ours.clone());
+        }
         from.insert(ours, theirs);
     }
     let taken = from.len();
@@ -122,6 +128,24 @@ pub fn saved_calibration(cfg: &mut Config, text: &str) -> (usize, usize) {
         cfg.insert(CALIBRATION_FROM.to_string(), from);
     }
     (taken, differ)
+}
+
+/// What a saved calibration's figures that differ from the configuration's are, in a few words: "T1's holder and
+/// offset, the cup" ([creator5_toolchanger] keys: tN_dock_*: the holder, tN_measure_*: the offset, station_*: the cup).
+pub fn calibration_said(keys: &[String]) -> String {
+    let has = |prefix: &str| keys.iter().any(|k| k.starts_with(prefix));
+    let mut said: Vec<String> = (0..4).filter_map(|t| {
+        let what: Vec<&str> = [("holder", format!("t{t}_dock_")), ("offset", format!("t{t}_measure_"))].iter().filter(|(_, p)| has(p)).map(|(w, _)| *w).collect();
+        (!what.is_empty()).then(|| format!("T{t}'s {}", what.join(" and ")))
+    }).collect();
+    if has("station_") {
+        said.push("the cup".to_string());
+    }
+    match said.len() {
+        0 => String::new(),
+        1 => said.remove(0),
+        n => format!("{} and {}", said[..n - 1].join(", "), said[n - 1]),
+    }
 }
 
 /// The same for a text, with `dir` where its includes are.
@@ -2007,6 +2031,31 @@ cut_pos_offset: -0.1
 cut_pos_min:-16
 cut_pos_max:-10
 ";
+
+    /// A Creator 5's saved calibration over the configuration: what it changed is named at the start ("T1's
+    /// holder and offset ... (t1_measure_x, t1_dock_x, t1_dock_y)"), not only counted.
+    #[test]
+    fn a_saved_calibration_names_what_it_changed() {
+        let cfg = || parse("[creator5_toolchanger]\nt0_measure_x: 15.8\nt1_measure_x: 15.82\nt1_dock_x: 298.605\nt1_dock_y: 107.1\n", Path::new("."));
+        let mut c = cfg();
+        let (taken, differ) = saved_calibration(&mut c, "{\"t0_offset_x\": 15.800, \"t1_offset_x\": 15.967, \"x_check_pos1\": 298.2, \"y_check_pos1\": 108.6}");
+        assert_eq!((taken, differ.as_slice()), (4, ["t1_measure_x", "t1_dock_x", "t1_dock_y"].map(String::from).as_slice()));
+        assert_eq!(calibration_said(&differ), "T1's holder and offset");
+        assert_eq!(c["creator5_toolchanger"]["t1_dock_y"], "108.6");
+        let (taken, differ) = saved_calibration(&mut cfg(), "{\"t0_offset_x\": 15.8, \"t1_offset_x\": 15.82, \"x_check_pos1\": 298.605}");
+        assert!(taken == 3 && differ.is_empty() && calibration_said(&differ).is_empty());
+        let keys = ["t0_measure_z", "t2_dock_x", "station_x", "station_y"].map(String::from);
+        assert_eq!(calibration_said(&keys), "T0's offset, T2's holder and the cup");
+        // as the start compares them: the configuration's own figures, though the saved calibration lies beside it
+        let dir = std::env::temp_dir().join(format!("scribbler-cal-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("printer.cfg"), "[creator5_toolchanger]\nt1_measure_x: 15.82\nt1_dock_x: 298.605\n").unwrap();
+        std::fs::write(dir.join(CALIBRATION), "{\"t1_offset_x\": 15.967, \"x_check_pos1\": 298.605}").unwrap();
+        assert_eq!(read(&dir.join("printer.cfg"))["creator5_toolchanger"]["t1_measure_x"], "15.967");
+        let (taken, differ) = saved_calibration(&mut read_own(&dir.join("printer.cfg")), &std::fs::read_to_string(dir.join(CALIBRATION)).unwrap());
+        assert_eq!((taken, calibration_said(&differ)), (2, "T1's offset".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn the_x_switch_on_the_tool_head_and_the_cutter_by_stallguard() {

@@ -752,13 +752,16 @@ impl Machine {
         }
         if let Some(text) = &calibration {
             std::fs::write(now.join(cfg::CALIBRATION), text)?;
-            let mut with = cfg::read(&now.join("printer.cfg"));
-            with.shift_remove(cfg::CALIBRATION_FROM);
+            // the configuration's own figures (`cfg::read` would take the saved ones beside it: nothing would differ)
+            let mut with = cfg::read_own(&now.join("printer.cfg"));
             let (taken, differ) = cfg::saved_calibration(&mut with, text);
             if taken > 0 && !dry {
                 println!("calibration: {taken} figures of [creator5_toolchanger] are the printer's saved calibration's ({}, read out of its storage {}; nothing written),                           as its firmware takes them over the configuration's: {}", cfg::CALIBRATION_ON_PRINTER,
                          if self.running() { "at its last start - it is running" } else { "now, before the start" },
-                         if differ == 0 { "all as the configuration has them".to_string() } else { format!("{differ} differ from the configuration's - the simulated tool holders, nozzles and cup stand by the saved ones") });
+                         if differ.is_empty() { "each as the configuration has it".to_string() } else {
+                             format!("{} from the saved calibration, other than the configuration's ({}) - the simulated tool holders, nozzles and cup stand by the saved ones",
+                                     cfg::calibration_said(&differ), differ.join(", "))
+                         });
             }
         }
         if differs {
