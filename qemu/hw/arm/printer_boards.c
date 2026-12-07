@@ -11257,6 +11257,8 @@ static void board_reset(void *opaque)
 
 /* ---- a printer's description as a file ---- */
 
+#include "generic_chips.c.inc"         /* F5: the STM32F446 and STM32G0B1 of generic Klipper boards */
+
 static void desc_put_pin(GString *o, const char *key, int pin)
 {
     if (pin == NOPIN) {
@@ -11292,7 +11294,7 @@ static char *boards_get_description(Object *obj, Error **errp)
         g_string_append_printf(o, "%s{\"name\": \"%s\", \"family\": \"%s\"}", i ? ", " : "", d->mcu_name[i],
                                d->rp2040[i] ? "rp2040" :
                                d->at32[i] == AT32_F403A ? "at32f403a" : d->at32[i] == AT32_F415 ? "at32f415" :
-                               d->stm32[i] ? "stm32f103" : d->family[i] == GD32_E230 ? "gd32e230" : d->family[i] == GD32_H737 ? "gd32h737" :
+                               d->stm32[i] ? (gen_family_name(i) ?: "stm32f103") : gen_family_name(i) ? gen_family_name(i) : d->family[i] == GD32_E230 ? "gd32e230" : d->family[i] == GD32_H737 ? "gd32h737" :
                                d->family[i] == GD32_N32G455 ? "n32g455" : d->family[i] == GD32_N32G430 ? "n32g430" : "gd32f303");
     }
     g_string_append_printf(o, "], \"corexy\": %s, \"sensorless\": %s, \"travel\": [[%g, %g], [%g, %g]], \"start\": [%g, %g, %g], ",
@@ -11691,7 +11693,8 @@ static const BoardDesc *desc_load(const char *path)
             if (sub && d->nmcu < NMCU) {
                 d->behind[d->nmcu] = g_strdup(qdict_get_try_str(sub, "behind"));
                 d->mcu_name[d->nmcu] = g_strdup(qdict_get_try_str(sub, "name") ?: "mcu");
-                d->stm32[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "stm32f103");
+                gen_desc_chip(d->nmcu, sub, path);
+                d->stm32[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "stm32f103") || gen_on_usb(d->nmcu, sub);
                 d->rp2040[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "rp2040");
                 d->at32[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "at32f403a") ? AT32_F403A :
                                    !g_strcmp0(qdict_get_try_str(sub, "family"), "at32f415") ? AT32_F415 : 0;
@@ -12641,6 +12644,7 @@ static void boards_init(MachineState *machine)
     if (s->uid_tag) {
         mcu->uid[10] = s->uid_tag;              /* (before gd32_init(), which puts the number where the program reads it) */
     }
+    gen_chip_start(mcu, s->chip, s->sim_fw != NULL, d->mcu_name[s->chip]);     /* (F5's chips: generic_chips.c.inc) */
     mcu->h7_creator5 = d->creator5[s->chip];
     if (mcu->h7_creator5 && d->family[s->chip] == GD32_H737 && s->world_path) {
         /* its reset and BOOT0 from the X2600 (x2600.c), in the file beside the world's: CHIP_LINES_FILE */

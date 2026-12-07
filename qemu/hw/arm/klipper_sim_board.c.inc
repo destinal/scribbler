@@ -247,6 +247,14 @@ static unsigned sim_adc(void *opaque, int pin)
     BoardState *s = c->board;
     int port = pin / 16, n = pin % 16, channel = sim_c5_adc_channel(c, pin);
 
+    if (gen_family[s->chip]) {
+        /* an F5 chip (generic_chips.c.inc): its own sensor, or the input its pin is on */
+        if (pin == ks_pin_number(c->k, "ADC_TEMPERATURE", 15)) {
+            return gen_sensor_reading(s->room + 12);
+        }
+        channel = gen_adc_input(s->chip, pin);
+        return channel < 0 ? 0 : board_adc_read(&s->link[s->chip], channel);
+    }
     if (channel >= 0) {
         return channel < 1000 ? board_adc_read(&s->link[s->chip], channel) : 0;
     }
@@ -891,6 +899,14 @@ static void sim_flash_look(SimChip *c)
                 c->k->freq, path, c->added ? "; commands without a model are named in the dictionary's static strings" : "; the dictionary as the firmware has it");
 }
 
+/* an F5 chip's memory as debug_read reads it: its factory calibration words (generic_chips.c.inc) */
+static bool sim_gen_peek(void *opaque, uint32_t addr, int size, uint32_t *v)
+{
+    SimChip *c = opaque;
+
+    return gen_peek(c->board->chip, addr, size, v);
+}
+
 static void sim_chip_init(BoardState *s)
 {
     static const KsHw hw = {
@@ -923,6 +939,9 @@ static void sim_chip_init(BoardState *s)
         mine.count_hz = sim_c5_count_hz;        /* a U1 head's coil (klipper_sim_snapmaker.c.inc) */
     }
     sim_u1_init(c, &mine);                      /* the U1's main chip: its drivers on SPI */
+    if (gen_family[s->chip]) {
+        mine.peek = sim_gen_peek;               /* an F5 chip's calibration words (generic_chips.c.inc) */
+    }
     c->hw = mine;
     if (!sim_load(c, s->sim_fw, &why, &fw, &fw_len)) {
         error_report("sim: %s", why);
@@ -981,6 +1000,9 @@ static void sim_chip_init(BoardState *s)
         hw_can.opaque = c;
         c->can = g_new0(KsCan, 1);
         kscan_init(c->can, &hw_can, c->mcu->uid);
+        if (gen_has_uuid[s->chip]) {
+            memcpy(c->can->uuid, gen_uuid[s->chip], 6);     /* the canbus_uuid printer.cfg names (generic_chips.c.inc) */
+        }
     } else {
         gd32_sim(c->mcu, sim_rx);
         gd32_sim_baud(c->mcu, c->baud);
