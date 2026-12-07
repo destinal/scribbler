@@ -271,6 +271,21 @@ F303 (`gd32_whole`): Kalico's build (an STM32F103 build) sets the chip's clock i
 runs at the 72 MHz it sets (HXTAL 8 MHz, PLL x9; the dictionary's CLOCK_FREQ is 72000000), not at
 Creality's 120 MHz.
 
+### A chip that crashes
+
+An emulated chip that locks up - a fault inside its fault handler, or a fault the processor
+cannot take - stops as a real Cortex-M does (level 1: the program's own fault), and stays
+stopped until it is reset or its power is cycled; a chip whose program or board resets it again
+and again keeps doing so. scribbler only watches: once a second it reads what the emulator
+reports (`chip-ctl`, and `chip-fault`: the lockup's registers, the vector table, the last
+resets and their causes) and explains it - the window's banner, the Chips view, the list, a
+report in the printer's folder (README: When a chip crashes). Nothing recovers, resets,
+re-flashes or restarts a chip by itself; the explanation is scribbler's, from the registers,
+the program's bytes and the chip's flash history, and the report says what it was worked out
+from. Not watched: simulated chips (they run no program of their own) and an RP2040 (its
+emulator reports no fault registers). An emulator build from before the fault registers gives
+only the PC: the diagnosis says so and goes on the program file alone.
+
 ### The main computer's boot stage (Creator 5)
 
 The Ingenic X2000 boards (the K1 family, the Ender-3 V3 KE's Nebula Pad) run their whole boot

@@ -1108,6 +1108,69 @@ FlashForge flasher, so nothing could be flashed into its chips to switch between
 refusals of simulated USB and CAN chips and of the RP2040; the question asked while a print
 runs.
 
+## When a chip crashes
+
+A chip whose processor locks up (its program faults, and faults again in the fault handler) or
+that keeps resetting stays that way, as a real one would: scribbler never resets, re-flashes or
+restarts it by itself. What it adds is that you see it, and why. While a printer runs, scribbler
+looks at each emulated chip once a second. When one crashes:
+
+- the printer window shows a red banner over its page - what happened in a sentence, what to do
+  ("Flash the chip again"), and Flash again, Copy details and Report buttons; the launcher's list
+  marks the printer red, and one notification says it;
+- the Chips view's state says how and why ("Crashed and stopped (lockup) at 14:02:31 UTC: a fault
+  inside its fault handler at 0x08004a30, where the flash is erased - its program is only partly
+  written (16 384 of 36 096 bytes) ..."); the state key stays `dead` for scripts;
+- Klipper's messages get scribbler's line under each line the crash explains ("Lost
+  communication with MCU 'mcu'"); Klipper's own files are not changed;
+- a report is written into the printer's folder, `crash-reports/<time>_<chip>.txt`: the
+  diagnosis, the fault's registers, the program the chip runs and the one it was meant to be,
+  the chip's flash history and resets. The last 20 are kept; snapshots leave them out.
+
+The diagnosis is worked out from what the emulator reports (the fault registers, the vector
+table, the program's bytes) and the chip's flash history: a program only partly written (the
+fault handler or the code it jumped to is in erased flash, often with the `.partial` mark a
+flash that did not finish leaves), an empty flash, a fault inside the fault handler, or a reset
+loop - by the program itself or by the board's reset line. An older emulator build that does
+not report the fault registers is said to be one, and the diagnosis is made from the PC and the
+program file where it can be. Flash again offers the whole program the partial one was meant to
+be (a history entry it is the beginning of), or another file.
+
+    scribbler list                     # ... ! chip "mcu" crashed: partly written program
+    scribbler status ID                # one line about it on the error output, the record in the JSON
+    scribbler messages ID [--follow]   # "# scribbler: chip "mcu" crashed at ..." under Klipper's lines
+    scribbler chips ID                 # its state, and "crash": the diagnosis and its report
+    scribbler chips ID use CHIP STAMP --now        # a whole program from the history, at once
+    scribbler chips ID use-file CHIP FILE [--now]  # a program file (.bin or Intel HEX) not in the history
+
+`wait` and `run-test` stop at once when a chip crashes - it does not come back by itself -
+run-test with the state `chip-crashed` (exit status 2), the crash's reason first among its
+errors and the record as `chip_crash`; `logs` and run-test's logs take the run's
+`chip-crash.json` and its crash reports. Simulated chips are not watched: they run no program
+of their own that could crash.
+
+## The printer report
+
+Printer > Export printer report in the launcher (also the window's Machine menu, the list's
+right-click menu) or `scribbler report ID [FILE.zip] [--list]` makes one zip to attach to a bug
+report: versions (scribbler, the emulators, the operating system, the processor), the printer's
+settings, hardware file, description and configuration, the chips' states and flash histories,
+its crash reports, klippy.log and moonraker.log, the run's log, the emulators' messages, the
+serial console, the chip actions, the status and Klipper's messages. Never the chips' programs,
+the disk image, screenshots or G-code files. Logs keep their last 2 MB (klippy.log also its
+first 256 KB, where its configuration is), the console its last 1 MB; the zip stays under 25 MB.
+It works with the printer running or off (then from what the last run left).
+
+Private details are taken out before anything goes in, each value replaced by a stand-in such
+as `<lan-ip-1>` - the same one in every file, so the logs still line up: the home folder, the
+printers' folder and the temporary folder (every spelling, on Linux, macOS and Windows), your
+user name, this computer's name, tokens and keys, Wi-Fi names and passwords, serial numbers,
+MAC addresses, IP addresses (not 127.0.0.1, nor the emulators' own 10.0.2.x and 10.0.3.x), and
+e-mail addresses. Only these are looked for; README.txt in the zip lists what was taken out and
+how often, never the values. The window shows every file as it will be saved before anything
+is written; `--list` prints the same and writes nothing. Without FILE the zip goes into
+Documents as `scribbler-report-ID-DATE.zip`.
+
 ## Golden printers and recipes
 
 A **golden printer** is a switched-off printer kept as a snapshot in a useful state: first-start
