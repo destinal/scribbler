@@ -1,0 +1,60 @@
+# The host crates (host/: the command line tool, the library and its C interface for the window):
+# formatted as rustfmt formats them, clean by clippy, and their tests passing. On every push to
+# main and every pull request.
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the Rust the code was made clippy-clean with: raised on purpose, with the new lints fixed
+  RUST_TOOLCHAIN: "1.92.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  host:
+    name: host (fmt, clippy, test)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: host
+    steps:
+      - uses: actions/checkout@v4
+      # e2fsprogs: ext4fs's differential test checks the crate against mke2fs, e2fsck and debugfs (it
+      # skips itself without them); mtools: the Sovol stick test reads its FAT image back with mdir
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y e2fsprogs mtools
+      - name: Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --component clippy,rustfmt
+          rustup default "$RUST_TOOLCHAIN"
+          rustc --version; cargo clippy --version; cargo fmt --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            host/target
+          key: check-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('host/Cargo.lock') }}
+          restore-keys: |
+            check-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-
+      - name: cargo fmt --check
+        run: cargo fmt --all --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: cargo test
+        env:
+          # the printers' work folder the tests may touch: this job's own
+          SCRIBBLER_WORK: ${{ runner.temp }}/work
+        run: cargo test --workspace --locked
