@@ -723,7 +723,10 @@ impl Check<'_> {
         let part = |me: &Self, rule: &str| me.m.parts.iter().find(|p| p.cfg == owner && p.rule == rule).cloned();
         let motor = part(self, "motor");
         let joint = motor.as_ref().and_then(|p| p.raw["drives"].as_str()).map(str::to_string);
-        if let (true, Some(p), Some(j), Some(rd)) = (checks.contains(&"steps"), &motor, &joint, cfg.number(section, "rotation_distance")) {
+        // a joint's mm a turn that the machine reads from the configuration at each start ("calibration": the K1 Max's
+        // CFS-C firmware changes its configuration between 40 and 72 itself) is the configuration's: listed, not compared
+        let calibrated = joint.as_ref().is_some_and(|j| self.m.calibration.iter().any(|c| c.sets == format!("mechanics.joints.{j}.mm_per_rev") && c.section == section && c.key == "rotation_distance"));
+        if let (true, Some(p), Some(j), Some(rd)) = (checks.contains(&"steps") && !calibrated, &motor, &joint, cfg.number(section, "rotation_distance")) {
             // steps per mm: Klipper's full_steps_per_rotation x microsteps x gear / rotation_distance
             let val = cfg.get(section, "rotation_distance").unwrap();
             let gear: f64 = cfg.get(section, "gear_ratio").map(|g| g.text.split(',').filter_map(|pair| {

@@ -585,6 +585,22 @@ fn what_differs_on_a_k1c_is_named() {
     assert_eq!(keys(&r), ["disabled:mcu/leveling_mcu.serial=/dev/ttyS9", "nothing:prtouch_v2.step_swap_pin:mcu.PC10"]);
 }
 
+/// A joint's mm a turn that the machine reads from the configuration at each start ("calibration") is the
+/// configuration's, as the bridge takes it: listed, not compared (the K1 Max's CFS-C firmware changes its own
+/// configuration between 40 and 72 mm a turn; a start of the golden printer found 72).
+#[test]
+fn a_figure_read_from_the_configuration_at_each_start_is_not_compared() {
+    let cfg = K1C_CFG.replacen("rotation_distance: 40", "rotation_distance: 72", 2);
+    let r = lint(&k1c(), &cfg);
+    assert_eq!(keys(&r), ["wrong:stepper_x.rotation_distance=72", "wrong:stepper_y.rotation_distance=72"]);
+    let read = k1c().replacen("\"format\": 3,", "\"format\": 3,\n  \"calibration\": {\"mechanics.joints.x.mm_per_rev\": {\"section\": \"stepper_x\", \"key\": \"rotation_distance\"}, \"mechanics.joints.y.mm_per_rev\": {\"section\": \"stepper_y\", \"key\": \"rotation_distance\"}},", 1);
+    for c in [K1C_CFG, cfg.as_str()] {
+        let r = lint(&read, c);
+        assert!(keys(&r).is_empty(), "{:#?}", r.lines("K1C", "k1c", true));
+        assert_eq!((r.ok, r.calibration.len()), (73, 2), "{:?}", r.calibration);
+    }
+}
+
 // ---- phase 5: the Creator 5
 
 /// The Creator 5's X switch: [stepper_x] and [hd_home X] share its pin with opposite polarities, and Kalico reads it

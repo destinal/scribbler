@@ -533,8 +533,9 @@ parts is an error otherwise). A line the driver has not, or a pin that is none, 
 
 The config check: Creality's `[creality_extra_endstop]` takes the word `None` for "no further end
 switch"; that is not reported as a pin the chip lacks. Against the golden printer k1max-cfsc-stock
-the template is clean (73 pins and figures agree). The K1C on this line has its own template
-(below).
+the template is clean (71 pins and figures agree; X's and Y's mm a turn are listed as read from the
+configuration at each start, not compared - the check does not report the 72 of a start that found
+printer0.cfg's figures as wrong). The K1C on this line has its own template (below).
 
 
 ### An accelerometer's resonance profile (`set.resonance`, `src/resonance.rs`)
