@@ -14255,3 +14255,58 @@ Open:
 - **For a private QEMU build used with SCRIBBLER_QEMU:** a board with a screen (the T113 boards of the Hi and the
   K3) needs the build's generated `pc-bios/keymaps`. Without them qemu-system-arm stops with "could not find
   keymap file for language 'en-us'".
+
+## A Creator 5's GD32H737 behind at 1/20 - its idle time not made up (2026-12-06, job lagfix)
+
+- **Seen:** every OCFS first start held at 1/20 ("your computer is busy") from its first seconds,
+  the erased mcu (GD32H737) the only chip behind: CI after 0.1.19 3.3 ms on Linux, 32 ms on
+  macOS, 39 ms on Windows; with lag_slow=1 a second behind and more, and "mcu: flashed" never
+  came. A user's C5 Pro on Windows (the H737 flashed, Klipper starting) 128 ms behind, at 1/20.
+- **Cause:** gd32_init() (gd32f303.c) gave every GD32 but the H737 the idle catch-up
+  (icount_idle_catch_up; ced948d left the H737 out as not needed - Creality's K3 firmware never
+  sleeps; the simulated H737 got it in 8e5977e for this very symptom). Under -icount sleep=on a
+  chip whose processor is stopped - locked up at 0xfffffffe (erased flash), waiting in its ROM
+  loader, or Kalico sleeping between timers - only moves its time on by warps to its next timer,
+  and what each wake-up of the emulator costs is lost for good. perf on the erased mcu's emulator:
+  almost nothing to do (its processor's thread 0 ticks in 5 s) - lost time, not work. On Windows
+  and macOS the processor's thread does not sleep itself (icount_vcpu_sleeps_itself() is Linux
+  only): each wake goes through the main loop and costs more.
+- **Fix:** the H737 has the catch-up too (`if (!s->whole)`); SCRIBBLER_IDLE_CATCHUP=0 turns it off
+  as for the others. It acts only while the processor is stopped and only makes up time the chip
+  is behind the host - never past its next timer, never ahead; a firmware that never sleeps (the
+  K3's) never takes that path.
+- **The label:** a chip's emulator behind now shows as "a chip fell behind" (tip: most often for a
+  computer busy with other work); "your computer is busy" is left to the board short of the host
+  (board_bound_pct). docs/fidelity.md's table says so.
+- **Measured (Linux, emulators at nice 19, load 4-8; old = the H737 without the catch-up):**
+
+  | case | old | new |
+  |---|---|---|
+  | OCFS first start, all chips erased (mcu locked up, then ROM loader) | 1/20 from the start; mcu 3.7 ms behind, then 8.8-10.7 and rising | 1.0; mcu 0.0; all four chips flashed |
+  | the same, SCRIBBLER_VCPU_SLEEP=0 on the mcu (the Windows/macOS idle path) | 1/20; mcu 5.1 ms behind, 25.5 after 160 s, its flashing not done | 1.0; mcu 0.0-0.2; all four flashed in under 3 min |
+  | C5 Pro (FlashForge's eMMC image, mcu on Kalico d949eb53), idle and G28 | 1.0 at rest, mcu 0.0-0.4; G28 ok 29 s | 1.0, mcu 0.0; G28 ok 26 s |
+  | the same, SCRIBBLER_VCPU_SLEEP=0 on the mcu | 1.0 at rest, mcu at most 2.1; G28 ok 27 s | 1.0 at rest, mcu at most 0.5; G28 ok 28 s |
+  | K3 (copy of k3-stock, Creality's H737 firmware), new only | - | ready, G28 ok 55 s, the 20 mm square complete; no klippy.log error or warning kind not in earlier K3 runs |
+
+- **Not reproduced here:** the user's flashed H737 128 ms behind on Windows. On Linux a flashed
+  H737 running Kalico kept up even without the catch-up, on both idle paths - Kalico keeps that
+  emulator busy (72 % of a CPU at rest) and it makes up lost time while it runs. The user's mcu
+  runs another build (one the simulated chip finds no dictionary in); FlashForge's own
+  mainBoardGD.hex on the mcu is the next comparison. Windows and macOS themselves: printer-speed's
+  run after the 0.1.20 tag.
+- **Follow-ups:** `timing --emulators` rests two GD32F303 chips only (which have the catch-up): a
+  resting H737 too would have caught this. `set chip.mcu=simulated` / `hw run` should refuse up
+  front when the chip's flash has no Klipper dictionary the sim finds (now: the start fails,
+  "no Klipper dictionary in .../chip-flash/mcu.bin").
+
+### The U1 runs of the lag-control stage (2f488c2), 2026-12-06
+
+- (b) the board's emulator stopped 50-200 ms every second (SIGSTOP) through G28: without the
+  board's beat and bound (SCRIBBLER_STALL_BOARD=0 SCRIBBLER_BOARD_BOUND=0) G28 ended in "Timer too
+  close"; with them G28 was ok, 218 of 218 stops caught about 8-9 ms after the board stopped, no
+  late command, 31 "Resetting prediction variance" (harmless).
+- (a) the board pinned to two of the host's CPUs with two busy loops beside it: no failure either
+  way. Off: one command 9.7 ms ahead of its time, mean factor 2.16, G28 136 s, the guest's CPU
+  test 59 s. On: none late, mean factor 1.51 (the board-bound factor above 1 in 13 % of readings,
+  at most 3.82), G28 63 s, the guest's CPU test 287 s (host time).
+- (c) the board's emulator against nice-0 loops on all CPUs: not run (parked).

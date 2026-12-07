@@ -365,7 +365,7 @@ its variable in the environment `scribbler start` runs in:
 
 | Rule | Slows time when | Shown as | Off with |
 |---|---|---|---|
-| A chip behind | a chip's emulator has fallen behind the clock | "your computer is busy" | - |
+| A chip behind | a chip's emulator has fallen behind the clock (most often for a computer busy with other work) | "a chip fell behind" | - |
 | A chip stalled | a chip's emulator has not run at all for 8 ms past what this computer does to all of them | "keeping chips in sync" | `SCRIBBLER_STALL_WATCH=0` |
 | The main computer stalled | the main computer's emulator has not run at all for 8 ms (the same watch, by the chips) | "keeping chips in sync" | `SCRIBBLER_STALL_BOARD=0` |
 | The main computer short of this computer | Klipper runs, the main computer's processors have worked flat out for a second, and this computer gave them less than 90 % of what they would take: by what they lacked, no more | "your computer is busy" | `SCRIBBLER_BOARD_BOUND=0` |

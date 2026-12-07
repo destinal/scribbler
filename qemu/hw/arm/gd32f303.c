@@ -3096,11 +3096,18 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
         s->t2_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, t2_expired, s);
         s->t2_irq = qdev_get_gpio_in(armv7m, 29);
     }
-    if (!h737 && !s->whole) {
+    if (!s->whole) {
         /*
          * Kalico sleeps between its timers (Creality's firmware never does): without this a
          * sleeping chip's time falls behind the host's by ~8 % (each wake-up's cost), its lag
          * shows, and the printer is slowed for it (lag_tick()).  See stm32f103().
+         *   The GD32H737 too (until 2026-12-06 not: Creality's K3 firmware never sleeps, and the
+         * simulated H737 had it on its own, klipper_sim_c5_board.c.inc).  A Creator 5's erased
+         * chip locks up at its first start (armv7m_nvic.c, nvic_lockup()) or waits in its ROM
+         * loader with its processor stopped, and Kalico sleeps once flashed: each wake-up of the
+         * emulator for its timers lost the chip that much time for good.  It fell 3-11 ms behind
+         * (on Windows and macOS 30-60) and held the whole printer at 1/20 through OCFS's first
+         * start; with no slowing allowed (lag_slow=1), a second behind and more.
          */
         icount_idle_catch_up = !scribbler_getenv("IDLE_CATCHUP") || atoi(scribbler_getenv("IDLE_CATCHUP")) != 0;
     }

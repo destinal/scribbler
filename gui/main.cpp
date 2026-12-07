@@ -2337,7 +2337,8 @@ private:
     {
         static const QList<QPair<QString, const char *>> explained = {
             {"keeping chips in sync", QT_TRANSLATE_NOOP("Tip", "keeping chips in sync: during homing and probing the printer's chips must answer each other within a deadline, so the emulator slows time until they do")},
-            {"your computer is busy", QT_TRANSLATE_NOOP("Tip", "your computer is busy: one of the printer's chips fell behind the clock, or the printer's own computer got less of your computer's time than it needs, so time is slowed for all of them until they have caught up")},
+            {"a chip fell behind", QT_TRANSLATE_NOOP("Tip", "a chip fell behind: the emulator of one of the printer's chips fell behind the clock - most often because your computer is busy with other work - so time is slowed for all of them until it has caught up")},
+            {"your computer is busy", QT_TRANSLATE_NOOP("Tip", "your computer is busy: the printer's own computer is working and got less of your computer's time than it needs, so time is slowed until it has caught up")},
             {"printer's computer busy", QT_TRANSLATE_NOOP("Tip", "printer's computer busy: the processors of the printer's own computer are working flat out, so time is slowed to give its programs (Klipper) the time they would have on the real board")},
             {"co-processor behind", QT_TRANSLATE_NOOP("Tip", "co-processor behind: the printer's controller core inside its main chip fell behind the clock, so time is slowed until it has caught up")},
             {"measuring vibrations", QT_TRANSLATE_NOOP("Tip", "measuring vibrations: while the accelerometer measures resonances, time runs slower by the amount given for this printer by hand (busy_slow on the command line)")},

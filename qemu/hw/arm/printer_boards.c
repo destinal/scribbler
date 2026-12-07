@@ -12800,7 +12800,7 @@ static char *boards_get_status(Object *obj, Error **errp)
      * a chip's emulator stalled (kw_tick, stall_pct).  Joined by ", ".
      */
     {
-        const char *why[7];
+        const char *why[8];
         g_autofree char *joined = NULL;
         int nwhy = 0;
 
@@ -12810,8 +12810,12 @@ static char *boards_get_status(Object *obj, Error **errp)
         if (w->slow & SLOW_PROBE) {
             why[nwhy++] = "probing";
         }
-        if (w->lag_pct > 100 || qatomic_read(&cpu_clock_shared()->board_bound_pct) > 100) {
-            /* a chip's emulator behind; the board's computing and short of the host's CPU (cpu-timers.c board_bound_pct) */
+        if (w->lag_pct > 100) {
+            /* a chip's emulator behind (lag_tick()): most often for a host busy with other work, not always - say which */
+            why[nwhy++] = "a chip fell behind";
+        }
+        if (qatomic_read(&cpu_clock_shared()->board_bound_pct) > 100) {
+            /* the board's computing and short of the host's CPU (cpu-timers.c board_bound_pct) */
             why[nwhy++] = "your computer is busy";
         }
         if (qatomic_read(&cpu_clock_shared()->board_pct) > 100) {
