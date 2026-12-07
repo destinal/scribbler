@@ -849,8 +849,9 @@ scribbler detach ID cam
 
 (All of this, with what was checked and what is open, on one page: [docs/accelerometers.md](docs/accelerometers.md).)
 
-The emulated accelerometers (ADXL345 on the K1 family, LIS2DW12 on the Hi and K2, LSM6DSO on
-the K3, LIS2DW on the Creator 5) measure a model of what they ride on
+The emulated accelerometers (ADXL345 on the K1 family and the CR-10 SE's tool head, LIS2DW12 on
+the Hi, Ender-3 V4, K2, SPARKX, U1 and Creator 5, LSM6DSO on the K3; every printer in
+docs/accelerometers.md's table) measure a model of what they ride on
 (qemu/hw/arm/printer_boards.c, `ResProfile`):
 
 - **Modes.** Each is a mass on a spring, with its frequency, damping, how the printer's axes

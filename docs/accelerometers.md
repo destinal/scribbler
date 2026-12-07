@@ -305,7 +305,8 @@ measurements.
 - **The default frequencies are guesses.** No printer model ships a measured profile yet.
 - **Not compared with a real printer.** All results above are model against Klipper's
   measurement of the model. Comparing with a real K1 is planned.
-- **The Hi's sample rate: about 392 a second, as on a real Hi.**
+- **The Hi's sample rate: about 392 a second, as on a real Hi** (the K2's firmware has the same
+  driver and the same rate).
   - Klipper on the Hi asks its LIS2DW for 1600 samples a second and polls every 2.5 ms. Creality's
     accelerometer firmware reads one sample per poll. It polls again at once only when the chip's
     queue is empty: a check the wrong way round. So it gets about 392 a second while the chip's
