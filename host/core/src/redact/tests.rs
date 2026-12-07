@@ -138,6 +138,25 @@ fn a_firmware_version_the_models_name_is_no_address() {
 }
 
 #[test]
+fn versions_are_no_addresses() {
+    table(linux, &[
+        // klippy.log's version line on a K1C, and its chips' versions
+        ("Git version: '1.3.0.40-5-g6977eaff'", "Git version: '1.3.0.40-5-g6977eaff'"),
+        ("Loaded MCU 'nozzle_mcu' 104 commands (1.3.0.40-5-g6977eaff / gcc: (GCC) 5.4.0)", "Loaded MCU 'nozzle_mcu' 104 commands (1.3.0.40-5-g6977eaff / gcc: (GCC) 5.4.0)"),
+        ("Klipper 1.3.0.40-5-g6977eaff", "Klipper 1.3.0.40-5-g6977eaff"),
+        ("Firmware version = wl0: Oct 26 2022 version 7.45.98.118 (r714)", "Firmware version = wl0: Oct 26 2022 version 7.45.98.118 (r714)"),
+        ("ver=1.3.0.40 and v 2.0.1.3 and fw-1.2.3.4 and build 1.3.0.40-dirty", "ver=1.3.0.40 and v 2.0.1.3 and fw-1.2.3.4 and build 1.3.0.40-dirty"),
+        // an address stays an address after other words
+        ("version check from 192.168.1.5 and 1.3.0.40 alone", "version check from <lan-ip-1> and <ip-1> alone"),
+    ]);
+    let mut r = Redactor::new(linux());
+    let (v, _) = r.json(&json!({"version": "1.3.0.40", "mcu_version": "1.3.0.40-5-g6977eaff", "firmware_version": "1.3.0.40",
+                                "host": "192.168.1.5", "list": [{"version": "1.3.0.40"}]}));
+    assert_eq!(v, json!({"version": "1.3.0.40", "mcu_version": "1.3.0.40-5-g6977eaff", "firmware_version": "1.3.0.40",
+                         "host": "<lan-ip-1>", "list": [{"version": "1.3.0.40"}]}));
+}
+
+#[test]
 fn rule_7_email() {
     table(linux, &[("written by someone.else+tag@example.org today", "written by <email> today")]);
 }

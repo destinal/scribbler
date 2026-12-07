@@ -42,6 +42,15 @@ pub const HARDWARE_CFG: &str = "cfg-hw";
 /// printer.cfg as the printer itself has it (not a .cfg: nothing that reads the folder's
 /// configuration files takes it).
 pub const AS_ON_PRINTER: &str = "printer.cfg.as-on-printer";
+
+/// Where Klipper writes its log, in the order looked for - the one place for the CLI's `log`,
+/// the window's Logs tab, `logs`, the report and the annotation of Klipper's lines: on the
+/// printer (through adb), and below the data directory in the printer's storage.
+/// OpenCreator from Scratch (the Creator 5) names it printer.log, in its own folder; the
+/// Snapmaker U1 keeps it in another partition, linked back.
+pub const KLIPPER_LOGS: [&str; 6] = ["/usr/data/printer_data/logs/klippy.log", "/mnt/UDISK/printer_data/logs/klippy.log", "/cxsw/printer_data/logs/klippy.log",
+                                     "/home/*/printer_data/logs/klippy.log", "/usr/data/opencreator/klipper/logs/printer.log", "/oem/klippylogs/klippy.log"];
+pub const KLIPPER_LOGS_STORED: [&str; 3] = ["printer_data/logs/klippy.log", "opencreator/klipper/logs/printer.log", "klippylogs/klippy.log"];
 /// In cfg-now: the names of the files in the printer's configuration folder at the last start.
 pub const NAMES: &str = "names.txt";
 
@@ -1763,12 +1772,9 @@ impl Machine {
                 // read from the image: while the printer runs, what it has not yet written out is missing
                 let image = self.data_image();
                 let Some(fs) = self.data_fs(&image) else { return String::new() };
-                let mut data = fs.read(&format!("{}/printer_data/logs/klippy.log", self.data_dir()));
-                if data.is_empty() {
-                    // (the Snapmaker U1: printer_data/logs is a link into another partition, and
-                    // klippy.log there one back to this place)
-                    data = fs.read(&format!("{}/klippylogs/klippy.log", self.data_dir()));
-                }
+                // (the Snapmaker U1: printer_data/logs is a link into another partition, and klippy.log there one
+                // back to klippylogs; OpenCreator from Scratch: its own folder - KLIPPER_LOGS_STORED)
+                let data = KLIPPER_LOGS_STORED.iter().map(|p| fs.read(&format!("{}/{p}", self.data_dir()))).find(|d| !d.is_empty()).unwrap_or_default();
                 let text = String::from_utf8_lossy(&data[data.len().saturating_sub(if whole { 8_000_000 } else { 400_000 })..]).to_string();
                 let keep: Vec<&str> = text.lines().filter(|l| !l.starts_with("Stats ") && !l.starts_with("Receive: ") && !l.starts_with("Sent ") && !l.get(..90).unwrap_or(l).contains("Stats ") && !l.contains("Resetting prediction variance")).collect();
                 return keep[keep.len().saturating_sub(lines)..].join("\n");

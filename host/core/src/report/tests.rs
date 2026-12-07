@@ -12,7 +12,7 @@ fn env() -> Env {
 const PRIVATE: [&str; 6] = ["quinnlee", "workbench7", "192.168.1.23", "52:54:00:12:34:56", "HomeNet", "s3cretpass"];
 
 fn sources() -> Vec<Source> {
-    let mut klippy = b"Starting Klippy...\n===== Config file =====\n[mcu]\nserial: /dev/serial/by-id/usb-Klipper_stm32_ABCD1234EF56-if00\n".to_vec();
+    let mut klippy = b"Starting Klippy...\nGit version: '1.3.0.40-5-g6977eaff'\n===== Config file =====\n[mcu]\nserial: /dev/serial/by-id/usb-Klipper_stm32_ABCD1234EF56-if00\n".to_vec();
     while klippy.len() < 3 * MB {
         klippy.extend_from_slice(b"Stats 123.4: gcodein=0 mcu: mcu_awake=0.004 bytes_write=1234 client 192.168.1.23\n");
     }
@@ -20,7 +20,7 @@ fn sources() -> Vec<Source> {
     vec![
         Source { name: "versions.txt".into(), group: "always", what: "versions".into(), data: b"scribbler 0.1.23\nKlipper v0.12.0.4\n".to_vec(), kind: Kind::Text },
         Source { name: "printer/machine.json".into(), group: "hardware", what: "settings".into(), kind: Kind::Json,
-                 data: br#"{"settings": {"wifi": {"ssid": "HomeNet", "psk": "s3cretpass"}, "usb": "/home/quinnlee/dev", "sn": "CR4CU2B1234567"}}"#.to_vec() },
+                 data: br#"{"version": "1.3.0.40", "settings": {"wifi": {"ssid": "HomeNet", "psk": "s3cretpass"}, "usb": "/home/quinnlee/dev", "sn": "CR4CU2B1234567"}}"#.to_vec() },
         Source { name: "logs/klippy.log".into(), group: "logs", what: "Klipper's log".into(), data: klippy, kind: Kind::Log { head: KLIPPY_HEAD, tail: LOG_TAIL } },
         Source { name: "logs/launch.log".into(), group: "logs", what: "the run".into(), kind: Kind::Log { head: 0, tail: LOG_TAIL },
                  data: b"run folder /tmp/scribbler-quinnlee/c5pro on workbench7\nnet: 52:54:00:12:34:56 192.168.1.23\n".to_vec() },
@@ -51,8 +51,11 @@ fn the_bundle_and_its_preview() {
     let readme = &b.files[0].text;
     assert!(readme.contains("Wi-Fi names and passwords") && readme.contains("messages.json: the printer is off"));
     assert!(b.files[1].text.contains("Klipper v0.12.0.4"));
+    // versions are not addresses: klippy.log's version line, a JSON "version"
+    assert!(klippy.contains("Git version: '1.3.0.40-5-g6977eaff'"));
     // JSON stays JSON
     let v: Value = serde_json::from_str(&b.files[2].text).unwrap();
+    assert_eq!(v["version"], "1.3.0.40");
     assert_eq!(v["settings"]["wifi"], json!({"ssid": "<wifi-1>", "psk": "<wifi-2>"}));
     // a file for the dialog: its segments make its text
     let f = file_of(&b, "logs/launch.log").unwrap();

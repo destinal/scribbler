@@ -49,6 +49,8 @@ pub struct Ctl {
     pub reset_why: Option<String>,
     pub resets_20s: Option<u64>,
     pub resets: Option<u64>,
+    /// in its boot loader (`loader=` other than none): being flashed, or waiting for a flasher
+    pub in_loader: bool,
 }
 
 fn word<'a>(said: &'a str, key: &str) -> Option<&'a str> {
@@ -69,6 +71,7 @@ impl Ctl {
             reset_why: word(said, "reset_why").map(str::to_string),
             resets_20s: word(said, "resets_20s").and_then(|v| v.parse().ok()),
             resets: word(said, "resets").and_then(|v| v.parse().ok()),
+            in_loader: word(said, "loader").is_some_and(|v| v != "none"),
         }
     }
 }
@@ -590,6 +593,16 @@ fn maker(family: &str) -> &'static str {
     }
 }
 
+/// A board's id as words: "main" -> "mainboard", "eboard_board" -> "eboard", "nozzle" -> "nozzle board".
+pub fn board_words(id: &str) -> String {
+    let w = id.strip_suffix("_board").or_else(|| id.strip_suffix("-board")).unwrap_or(id).replace(['_', '-'], " ");
+    match w.as_str() {
+        "main" => "mainboard".into(),
+        _ if w.ends_with("board") => w,
+        _ => format!("{w} board"),
+    }
+}
+
 /// "The mainboard's chip (GD32H737)".
 fn who(r: &Value) -> String {
     let part = r["part"].as_str().map(|p| format!(" ({p})")).unwrap_or_default();
@@ -613,7 +626,8 @@ fn k_said(r: &Value) -> String {
     let k = r["klipper_name"].as_str().unwrap_or("mcu");
     match r["klipper"]["message"].as_str() {
         Some(m) => format!("Klipper reports this as \"{m}\"."),
-        None if r["kind"] == "loop" => format!("Klipper will report this as \"mcu '{k}': Unable to connect\"."),
+        // (a chip Klipper never had - dead from power-on, or a reset loop: its start cannot connect)
+        None if r["kind"] == "loop" || r["klipper_had_it"] == false => format!("Klipper will report this as \"mcu '{k}': Unable to connect\"."),
         None => format!("Klipper will report this as \"Lost communication with MCU '{k}'\"."),
     }
 }
@@ -1253,12 +1267,19 @@ pub fn klipper_stop(state: &str, message: &str, chips: &[String], slow: Option<f
     let reason = message.rsplit_once(": ").map(|(_, r)| r).filter(|_| chip.is_some()).unwrap_or(message);
     let slow = slow.filter(|s| *s > 1.05).map(|s| ((100.0 / s).round() / 100.0).max(0.01));
     let title = match &chip {
-        Some(c) => format!("Klipper shut chip \"{c}\" down: {}", first_line(reason)),
+        Some(c) if state == "shutdown" => format!("Klipper shut chip \"{c}\" down: {}", first_line(reason)),
+        // (an error: Klipper's start could not use the chip - "Unable to connect" before a FIRMWARE_RESTART)
+        Some(c) => format!("Klipper cannot use chip \"{c}\": {}", first_line(reason)),
         None if message.is_empty() => format!("Klipper is in {state}"),
         None => format!("Klipper {}: {}", if state == "shutdown" { "shut down" } else { "is in error" }, first_line(message)),
     };
-    let mut more = format!("The chip{} itself runs; Klipper stopped {}, and with it the heaters and motors.", if chip.is_some() { "" } else { "s" },
-                           if chip.is_some() { "it" } else { "them" });
+    let mut more = if state == "shutdown" {
+        format!("The chip{} itself runs; Klipper stopped {}, and with it the heaters and motors.", if chip.is_some() { "" } else { "s" },
+                if chip.is_some() { "it" } else { "them" })
+    } else {
+        format!("The chip{} itself runs; Klipper gave up on {} when it started, and with it on the heaters and motors.", if chip.is_some() { "" } else { "s" },
+                if chip.is_some() { "it" } else { "them" })
+    };
     if let Some(s) = slow {
         more += &format!(" Time in the emulator ran at {:.0} % of real speed (a chip fell behind: this computer was busy).", s * 100.0);
     }
@@ -1288,6 +1309,13 @@ fn quoted(line: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether a message of Klipper's is about the chip `k` (Klipper's name): the name quoted in it, or
+/// no name at all and a chip lost.
+fn about(message: &str, k: &str) -> bool {
+    let names = quoted(message);
+    names.iter().any(|n| n == k) || (names.is_empty() && triggers(message))
 }
 
 fn triggers(line: &str) -> bool {
@@ -1456,9 +1484,15 @@ pub struct Watched {
 struct State {
     dead: bool,
     looping: bool,
-    klipper_until: Option<Instant>,
+    /// Klipper's word on the current crash is still wanted: since when
+    klipper_since: Option<Instant>,
     klipper_next: Option<Instant>,
+    /// last seen in its boot loader: a flasher at work, whose resets are no loop
+    loader_seen: Option<Instant>,
 }
+
+/// Seconds after the chip was last seen in its boot loader in which resets are a flasher's, not a loop.
+const LOADER_QUIET: u64 = 30;
 
 /// What the watch asks an emulator: one QMP question (`qmp::ask`), a closure for the tests.
 pub type Ask = Box<dyn FnMut(&Endpoint, &str) -> Result<String> + Send>;
@@ -1559,8 +1593,14 @@ impl Watch {
             self.klipper_word(i);
             return;
         }
-        // a reset loop: chip-ctl's count first, the ring when it could be one (or while one goes on)
-        if !(ctl.resets_20s.is_some_and(|n| n as usize >= LOOP_RESETS) || was_looping) {
+        // a reset loop: chip-ctl's count first, the ring when it could be one (or while one goes on). Not while a
+        // flasher works: the printer's own updater pulses the reset line into the boot loader and out again (OpenCreator
+        // from Scratch's start rewriting the Creator 5's mainboard program) - for 30 s after the loader was last seen
+        if ctl.in_loader {
+            self.states[i].loader_seen = Some(Instant::now());
+        }
+        let flashing = self.states[i].loader_seen.is_some_and(|s| s.elapsed() < Duration::from_secs(LOADER_QUIET));
+        if !(ctl.resets_20s.is_some_and(|n| n as usize >= LOOP_RESETS) || was_looping) || (flashing && !was_looping) {
             return;
         }
         if fault.is_null() {
@@ -1661,8 +1701,13 @@ impl Watch {
         if !fresh {
             println!("  (the {} time in this run; its report is rewritten)", ordinal(r["crashes"].as_u64().unwrap_or(2)));
         }
+        // whether Klipper had the chip when it crashed (ready, or shut down after it had it): its loss then reads "Lost
+        // communication"; else Klipper's start meets a chip that does not answer - "Timeout on connect", "Unable to connect"
+        let had = (self.klipper)().map(|(state, _)| matches!(state.as_str(), "ready" | "shutdown"));
+        r["klipper_had_it"] = json!(had.unwrap_or(false));
+        fill_words(&mut r);
         self.records["chips"][&name] = r;
-        self.states[i].klipper_until = Some(Instant::now() + Duration::from_secs(120));
+        self.states[i].klipper_since = Some(Instant::now());
         self.states[i].klipper_next = None;
         self.save();
         self.write_report(&name);
@@ -1678,31 +1723,32 @@ impl Watch {
             self.save();
             self.write_report(&name);
         }
-        self.states[i].klipper_until = None;
+        self.states[i].klipper_since = None;
     }
 
-    /// Klipper's word on a current crash, every 5 s for 2 min after it, once.
+    /// Klipper's word on a current crash, once: asked for as long as the crash lasts (Klipper may
+    /// speak minutes later - a chip dead from power-on is given up on only after Klipper's connect
+    /// attempts, about 3 min on an emulated Creator 5), every 5 s for 2 min, then every 15 s. Only a
+    /// word about this chip counts: its Klipper name in the message, or a lost chip without a name.
     fn klipper_word(&mut self, i: usize) {
         let st = &mut self.states[i];
-        let Some(until) = st.klipper_until else { return };
-        if Instant::now() > until {
-            st.klipper_until = None;
-            return;
-        }
+        let Some(since) = st.klipper_since else { return };
         if st.klipper_next.is_some_and(|n| Instant::now() < n) {
             return;
         }
-        st.klipper_next = Some(Instant::now() + Duration::from_secs(5));
+        let every = if since.elapsed() < Duration::from_secs(120) { 5 } else { 15 };
+        st.klipper_next = Some(Instant::now() + Duration::from_secs(every));
         let Some((state, message)) = (self.klipper)() else { return };
-        if !matches!(state.as_str(), "shutdown" | "error") || message.trim().is_empty() {
+        let first = message.trim().lines().next().unwrap_or("").trim().to_string();
+        if !matches!(state.as_str(), "shutdown" | "error") || first.is_empty() || !about(&first, &self.chips[i].chip.klipper_name) {
             return;
         }
         let name = self.chips[i].chip.name.clone();
         if let Some(r) = self.records["chips"].get_mut(&name) {
-            r["klipper"] = json!({"state": state, "message": message.trim().lines().next().unwrap_or("").trim(), "at": (crate::tools::unix_now() * 10.0).round() / 10.0});
+            r["klipper"] = json!({"state": state, "message": first, "at": (crate::tools::unix_now() * 10.0).round() / 10.0});
             fill_words(r);
         }
-        self.states[i].klipper_until = None;
+        self.states[i].klipper_since = None;
         self.save();
         self.write_report(&name);
     }
@@ -1808,7 +1854,7 @@ pub fn chips_to_watch(desc: &Value, hw: &Value, find: &dyn Fn(&str) -> Option<En
         }).to_string();
         let board = hw["boards"].as_array().into_iter().flatten()
             .find(|b| b["chips"].as_array().into_iter().flatten().any(|k| k["id"] == name))
-            .and_then(|b| b["name"].as_str().or(b["id"].as_str())).map(str::to_string);
+            .and_then(|b| b["name"].as_str().map(str::to_string).or_else(|| b["id"].as_str().map(board_words)));
         let package = c["firmware"].as_str().filter(|f| !f.is_empty()).map(|f| dir.join("fw").join(f));
         out.push(Watched { rp2040: family.starts_with("rp2040"), chip: Chip { name: name.to_string(), klipper_name, family, board, printer: printer.clone() }, endpoint, package });
     }

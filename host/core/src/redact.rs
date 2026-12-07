@@ -188,6 +188,8 @@ pub struct Redactor {
     own: Vec<(String, Regex, Own)>,
     /// dotted numbers that are firmware versions the models' files name ("1.3.3.5"), not addresses
     versions: Vec<String>,
+    /// a JSON value under a version's key ("version", "mcu_version", "firmware_version"): no addresses in it
+    in_version_field: bool,
     pub totals: BTreeMap<String, usize>,
 }
 
@@ -235,7 +237,7 @@ impl Redactor {
         if let Some(h) = env.host.as_ref().filter(|h| h.chars().count() >= 3 && !words.contains(&h.to_lowercase())) {
             own.push(("host".into(), re(&format!(r"(?i)\b{}\b", regex::escape(h))), Own::Word));
         }
-        Redactor { seen: Vec::new(), own, versions, totals: BTreeMap::new() }
+        Redactor { seen: Vec::new(), own, versions, in_version_field: false, totals: BTreeMap::new() }
     }
 
     /// The stand-in of a value of a kind: the same one for the same value.
@@ -327,7 +329,12 @@ impl Redactor {
                 *counts.entry("serial".to_string()).or_default() += 1;
                 Value::String(self.standin("serial", &n.to_string()))
             }
-            Value::String(s) => Value::String(self.redact(s, counts)),
+            Value::String(s) => {
+                self.in_version_field = key.is_some_and(version_key);
+                let out = self.redact(s, counts);
+                self.in_version_field = false;
+                Value::String(out)
+            }
             Value::Array(a) => Value::Array(a.iter().map(|x| self.walk(x, key, counts)).collect()),
             Value::Object(o) => {
                 let mut m = serde_json::Map::new();
@@ -385,10 +392,7 @@ impl Redactor {
             if o.iter().any(|&x| x > 255) {
                 continue;
             }
-            // a version: after "v" or a letter, or followed by more dotted digits
-            let before = t[..m.start()].chars().next_back();
-            let after: String = t[m.end()..].chars().take(2).collect();
-            if before.is_some_and(|c| c.is_ascii_alphabetic() || c == '.' || c == '-' && t[..m.start()].ends_with("v-")) || (after.starts_with('.') && after[1..].starts_with(|c: char| c.is_ascii_digit())) {
+            if self.in_version_field || is_version(&t[..m.start()], &t[m.end()..]) {
                 continue;
             }
             let Some(kind) = ipv4_kind(&o) else { continue };
@@ -447,6 +451,35 @@ pub fn key_kind(key: &str) -> Option<&'static str> {
         return Some("token");
     }
     None
+}
+
+/// A key whose value is a version: "version", "mcu_version", "firmware_version", "fw_ver", "Git version".
+fn version_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.contains("version") || k == "ver" || k.ends_with("_ver") || k.starts_with("ver_") || k == "firmware" || k == "fw" || k.ends_with("_fw")
+}
+
+/// Whether a dotted quad between `before` and `after` is a version, not an address: right after a
+/// letter, a dot, a "-", or the word "version", "ver" or "v" (with ":", "=", quotes or spaces
+/// between: "Git version: '1.3.0.40'", "version = 7.45.98.118"); or followed by more dotted
+/// digits, or by a build's suffix ("1.3.0.40-5-g6977eaff", "-dirty").
+fn is_version(before: &str, after: &str) -> bool {
+    static WORD: OnceLock<Regex> = OnceLock::new();
+    static SUFFIX: OnceLock<Regex> = OnceLock::new();
+    if before.chars().next_back().is_some_and(|c| c.is_ascii_alphabetic() || c == '.' || c == '-') {
+        return true;
+    }
+    let mut from = before.len().saturating_sub(40);
+    while !before.is_char_boundary(from) {
+        from += 1;
+    }
+    let tail = &before[from..];
+    if WORD.get_or_init(|| re(r#"(?i)\b(?:version|ver|v)[\s:='"]*$"#)).is_match(tail) {
+        return true;
+    }
+    let head: String = after.chars().take(24).collect();
+    (head.starts_with('.') && head[1..].starts_with(|c: char| c.is_ascii_digit()))
+        || SUFFIX.get_or_init(|| re(r"^(?:-\d+)?-g[0-9a-f]{4,}|^-dirty|^-rc\d|^-beta|^-alpha")).is_match(&head)
 }
 
 /// Whether the place is within a stand-in already put in ("<lan-ip-1>").

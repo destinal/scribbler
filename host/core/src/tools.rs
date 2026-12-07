@@ -242,8 +242,7 @@ fn api_requests() -> (Vec<u8>, Vec<u8>) {
 
 /// Where printers keep Klipper's log: klippy.log in a printer_data's logs, OpenCreator's printer.log,
 /// the Snapmaker U1's (its klippy's -l; printer_data/logs reaches it only through two links).
-const KLIPPY_LOGS: [&str; 6] = ["/usr/data/printer_data/logs/klippy.log", "/mnt/UDISK/printer_data/logs/klippy.log", "/cxsw/printer_data/logs/klippy.log",
-                                "/home/*/printer_data/logs/klippy.log", "/usr/data/opencreator/klipper/logs/printer.log", "/oem/klippylogs/klippy.log"];
+use crate::machine::KLIPPER_LOGS as KLIPPY_LOGS;
 
 /// Where Klipper's socket does not open: Klipper's log, followed.
 fn log_follow_cmd() -> String {
@@ -811,7 +810,9 @@ fn moonraker_file(m: &Machine, path: &str) -> Result<Vec<u8>> {
 /// A log of the printer's: through Moonraker, else adb, else (klippy.log) out of its image.
 pub(crate) fn printer_log(m: &Machine, name: &str, running: bool) -> Result<(Vec<u8>, &'static str)> {
     if running {
-        for p in [format!("logs/{name}"), name.to_string()] {
+        // (OpenCreator from Scratch's Klipper log is printer.log: crate::machine::KLIPPER_LOGS)
+        let ocfs = (name == "klippy.log").then(|| "logs/printer.log".to_string());
+        for p in [format!("logs/{name}"), name.to_string()].into_iter().chain(ocfs) {
             if let Ok(d) = moonraker_file(m, &p) {
                 return Ok((d, "moonraker"));
             }

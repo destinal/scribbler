@@ -68,7 +68,8 @@ fn l(v: &Value) -> Lockup {
 #[test]
 fn chip_ctl_is_read() {
     let c = Ctl::parse("power=on loader=none resets=3 rx=1 tx=2 baud=0 hz=600000000 load=flash reset_why=pin resets_20s=2 dead=lockup pc=0x8004a30 fault=1");
-    assert_eq!(c, Ctl { dead: true, pc: Some(0x0800_4a30), fault: true, reset_why: Some("pin".into()), resets_20s: Some(2), resets: Some(3) });
+    assert_eq!(c, Ctl { dead: true, pc: Some(0x0800_4a30), fault: true, reset_why: Some("pin".into()), resets_20s: Some(2), resets: Some(3), in_loader: false });
+    assert!(Ctl::parse("power=on loader=rom resets=3").in_loader);
     // an older build: no reset_why, resets_20s, fault
     let c = Ctl::parse("power=on loader=none resets=1 rx=0 tx=0 baud=0 hz=72000000 load=flash dead=lockup pc=0x80045c0");
     assert!(c.dead && !c.fault && c.resets_20s.is_none() && c.pc == Some(0x0800_45c0));
@@ -548,12 +549,22 @@ fn the_watch_writes_a_crash_once_and_sees_it_end() {
     // still dead: nothing more
     watch_now(&mut w);
     assert_eq!(w.written, 1);
-    // Klipper's word comes: the record and its report say it
-    *said.lock().unwrap() = Some(("shutdown".into(), "Lost communication with MCU 'mcu'".into()));
+    // Klipper did not have the chip when it crashed (nothing answered): its start will not connect
+    assert_eq!(r["klipper_had_it"], false);
+    assert!(r["more"].as_str().unwrap().contains("Klipper will report this as \"mcu 'mcu': Unable to connect\""), "{}", r["more"]);
+    // a word about another chip is not this crash's
+    *said.lock().unwrap() = Some(("error".into(), "mcu 'nozzle_mcu': Unable to connect".into()));
     w.states[0].klipper_next = None;
     watch_now(&mut w);
-    assert_eq!(read(&run)["chips"]["mcu"]["klipper"]["message"], "Lost communication with MCU 'mcu'");
-    assert!(std::fs::read_to_string(&report).unwrap().contains("shutdown: \"Lost communication with MCU 'mcu'\""));
+    assert!(read(&run)["chips"]["mcu"]["klipper"].is_null());
+    // Klipper's word comes minutes later (its connect attempts take about 3): the record and its report say it
+    *said.lock().unwrap() = Some(("error".into(), "mcu 'mcu': Unable to connect\nOnce the underlying issue is corrected, use the \"FIRMWARE_RESTART\" command".into()));
+    w.states[0].klipper_since = Some(Instant::now() - Duration::from_secs(200));
+    w.states[0].klipper_next = None;
+    watch_now(&mut w);
+    assert_eq!(read(&run)["chips"]["mcu"]["klipper"]["message"], "mcu 'mcu': Unable to connect");
+    assert!(std::fs::read_to_string(&report).unwrap().contains("error: \"mcu 'mcu': Unable to connect\""));
+    assert!(w.states[0].klipper_since.is_none(), "once");
     // reset: it runs again - over; the report stays
     emu.set("chip-ctl", "power=on loader=none resets=2 rx=0 tx=0 baud=0 hz=600000000 load=flash reset_why=pin resets_20s=1");
     watch_now(&mut w);
@@ -582,6 +593,23 @@ fn the_watch_sees_a_loop_and_an_old_emulator() {
     emu.set("chip-fault", &ring_of(&all, 70000).to_string());
     watch_now(&mut w);
     assert!(read(&run)["chips"]["nozzle"]["over"].is_number());
+    let _ = std::fs::remove_dir_all(&d);
+
+    // a flasher at work (the printer's own updater): resets by the pin into the boot loader and out again - no loop
+    let (d, run) = printer("flasher");
+    let emu = FakeEmulator::start();
+    let c = Chip { name: "mcu".into(), klipper_name: "mcu".into(), family: "gd32h737".into(), ..chip() };
+    let mut w = Watch::new(&d, &run, Some(RUN), vec![Watched { chip: c, endpoint: Endpoint::Tcp(emu.port), package: None, rp2040: false }], Box::new(|| None));
+    let mut all = vec![(0u64, "start", "host")];
+    all.extend([11800u64, 12300].iter().map(|t| (*t, "pin", "board")));
+    emu.set("chip-ctl", "power=on loader=rom resets=3 reset_why=pin resets_20s=2");
+    emu.set("chip-fault", &ring_of(&all, 12400).to_string());
+    watch_now(&mut w);
+    all.extend([14100u64, 14600].iter().map(|t| (*t, "pin", "board")));
+    emu.set("chip-ctl", "power=on loader=none resets=5 reset_why=pin resets_20s=4");
+    emu.set("chip-fault", &ring_of(&all, 14700).to_string());
+    watch_now(&mut w);
+    assert!(read(&run)["chips"].get("mcu").is_none(), "the loader was seen: a flasher's resets");
     let _ = std::fs::remove_dir_all(&d);
 
     // an emulator without chip-fault: the PC and the file
@@ -665,6 +693,36 @@ fn the_status_and_the_list_say_it() {
                                        "words": "its program is only partly written", "short": "partly written program", "since": T,
                                        "report": "crash-reports/2026-12-07T14-02-31Z_mcu.txt", "count": 2}));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn klipper_had_the_chip_or_not() {
+    // a crash while Klipper had the chip: it loses it
+    let mut r = partial_record();
+    r["klipper"] = Value::Null;
+    r["klipper_had_it"] = json!(true);
+    fill_words(&mut r);
+    assert!(r["more"].as_str().unwrap().contains("\"Lost communication with MCU 'mcu'\""));
+    // a chip dead from power-on: Klipper's start cannot connect
+    r["klipper_had_it"] = json!(false);
+    fill_words(&mut r);
+    assert!(r["more"].as_str().unwrap().contains("\"mcu 'mcu': Unable to connect\""));
+    // the lines it explains, both ways
+    for line in ["mcu 'mcu': Timeout on connect", "mcu 'mcu': Unable to connect", "Lost communication with MCU 'mcu'"] {
+        assert!(about(line, "mcu") && !about(line, "nozzle_mcu"), "{line}");
+    }
+    assert!(about("Lost communication with MCU", "mcu") && !about("Move out of range", "mcu"));
+    let notes = annotate(&[r.clone()], None, &[("mcu 'mcu': Timeout on connect".into(), None), ("mcu 'mcu': Unable to connect".into(), None)]);
+    assert!(notes.iter().all(Option::is_some));
+    // board ids in words
+    assert_eq!((board_words("main"), board_words("eboard_board"), board_words("nozzle"), board_words("levelboard_board")),
+               ("mainboard".into(), "eboard".into(), "nozzle board".into(), "levelboard".into()));
+    // Klipper in error over a chip: it could not use it (not "shut it down")
+    let s = klipper_stop("error", "mcu 'mcu': Unable to connect", &["mcu".into()], None).unwrap();
+    assert_eq!(s["title"], "Klipper cannot use chip \"mcu\": Unable to connect");
+    assert!(s["more"].as_str().unwrap().contains("gave up on it when it started"));
+    assert_eq!(klipper_stop("shutdown", "MCU 'mcu' shutdown: Timer too close", &["mcu".into()], None).unwrap()["title"],
+               "Klipper shut chip \"mcu\" down: Timer too close");
 }
 
 #[test]
