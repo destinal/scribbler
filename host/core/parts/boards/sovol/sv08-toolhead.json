@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "extra_mcu",
-      "family": "stm32f103"
+      "family": "stm32f103",
+      "firmware": {
+        "stock": "Sv08_klipper"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,75 @@
       "chip": "extra_mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "usb",
+      "role": "device",
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "extra_mcu.PB9"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "extra_mcu.PA5"
+      },
+      "pullup_ohm": 11500,
+      "note": "[extruder] pullup_resistor 11500",
+      "label": "functional"
+    },
+    "PROBE": {
+      "type": "gpio",
+      "signals": {
+        "signal": "extra_mcu.PB6"
+      },
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi",
+      "signals": {
+        "cs": "extra_mcu.PB12"
+      },
+      "note": "the ADXL345 on the chip's SPI2 (PB13-PB15)",
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "extra_mcu.PA6",
+        "tach": "extra_mcu.PA1"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_MODEL_BACK": {
+      "type": "power",
+      "signals": {
+        "gate": "extra_mcu.PA7"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_MODEL_FRONT": {
+      "type": "power",
+      "signals": {
+        "gate": "extra_mcu.PB1"
+      },
+      "volts": 24,
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA1": {
       "uses": ["fans[0].tach"]
@@ -52,6 +123,18 @@
   "labels_known": false,
   "sources": [
     "pins and what is on them: the SV08's printer.cfg (community copy of the stock one, rappetor)",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Sovol's printer.cfg of the SV08 as the golden printer sv08-stock has it (image 2.3.3, chip firmware 7.22; its [mcu] serials as Sovol's own start script writes them): every pin here"
+  ],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "extra_mcu.PA8",
+        "dir": "extra_mcu.PB8",
+        "en": "extra_mcu.PB11",
+        "uart": "extra_mcu.PB10"
+      }
+    }
+  }
 }

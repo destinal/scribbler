@@ -594,3 +594,16 @@ template's sources name; the hints are in the templates, as for the others).
   is a net inside the host board (`host.UART5` to `host.CORE`). `i8-own-toolhead` is the head this
   board is configured with (the heater switched low, the switches and selector lines otherwise).
   The config check takes any pin of a core chip (the library does not list them).
+- **Sovol SV08** (`printers/sovol/sv08.json`): **four Z motors** lifting the gantry's corners
+  (`mechanics.kinematics.z_motors`: `[{"motor": part, "at": [x, y]}]`, the first the axis's own;
+  `gantry_points`: the configuration's leveling points, as cfg.rs writes them), a probe beside the
+  nozzle (its `mount.at`: `probe_offset`), the nozzle's pressure switch on the bed
+  (`probe/sv08-pad`, rule "pad"), thermistors with the configuration's own table
+  (`thermistor/table`, param `points`: `thermistor_tables`), a light strip (`led/ws2812`, rule
+  "led": `leds`), the screen and its knob (`display/uc1701`, rule "display": `lcd`, its beeper the
+  machine's `sound/buzzer`), an ADXL345 on a hardware SPI controller (`accel/adxl345-spi`:
+  `accel_spi`), fans whose section names their speed signal (`fan/fan-tach` `"paired":
+  "configured"`: no guess) and their pulses a turn (`"ppr"`). The host's lines to the two chips are
+  USB connectors (`"type": "usb"`, the device as Sovol's start script writes it at the
+  printer's first start: udev's by-id name with the emulated chip's number; the stock image's
+  `/dev/ttyACM1` and `/dev/ttyACM0` are what a never-started SV08 has).

@@ -1,0 +1,333 @@
+{
+  "schema": "printer",
+  "id": "sovol/sv08",
+  "rev": 1,
+  "name": "SV08",
+  "about": "The stock Sovol SV08 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
+  "fits": [
+    {
+      "model": "sovol-sv08"
+    }
+  ],
+  "sources": [
+    "Sovol's printer.cfg of the SV08 as the golden printer sv08-stock has it (image 2.3.3, chip firmware 7.22; its [mcu] serials as Sovol's own start script writes them): every pin here: pins, travel, rotation distances, Z's gear (40 mm a turn through 80:12: 6 mm a turn of the motor)",
+    "the four Z motors' places: [quad_gantry_level] gantry_corners (-60,-10 and 410,420) in Klipper's order - stepper_z the near left corner, stepper_z1 the far left, stepper_z2 the far right, stepper_z3 the near right - as cfg.rs takes them; the points the gantry is probed at ([quad_gantry_level] points) are written as cfg.rs writes them",
+    "the X and Y motors run against the frame to home (sensorless: the drivers' DIAG lines); where the frame stops them (the joints' ranges, hard_stops): a guess, cfg.rs's own - 0.5 mm below 0 and 0.2 mm beyond position_max",
+    "bed size 343 x 350: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
+    "the probe: [probe] beside the nozzle at x_offset -17, y_offset 10, pin without \"!\" (high when triggered); the pressure switch: [z_offset_calibration] endstop_xy_position 289,361, [probe_pressure] pin ^!PE12",
+    "the thermistors: the configuration's own tables ([thermistor my_thermistor_e] with the hot end's 11.5 kOhm pull-up, [thermistor my_thermistor])",
+    "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
+    "[mcu] serial: udev's by-id names of the two chips (usb-Klipper_stm32f103xe_NUMBER-if00), as Sovol's start script writes them into printer.cfg at the printer's first start; the numbers are the emulated chips' (the bytes \"nocry-vm\", then 0 for mcu and 1 for extra_mcu). Sovol's image before its first start has /dev/ttyACM1 and /dev/ttyACM0 there: such a printer's printer.json differs in these two lines until it has been started once (`hw ID lint` names them)",
+    "gate: the bridge's output equals the installed CLI's `describe` of the golden printer's configuration as its storage has it after the first start - the serials Sovol's script wrote (src/testdata/hw/desc-sv08-stock.json)"
+  ],
+  "machine": {
+    "format": 3,
+    "title": "SV08",
+    "boards": {
+      "host": {
+        "is": "sovol/sv08-h616"
+      },
+      "main": {
+        "is": "sovol/sv08-mainboard",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
+      "head": {
+        "is": "sovol/sv08-toolhead",
+        "chips": {
+          "extra_mcu": {
+            "firmware": "stock"
+          }
+        }
+      }
+    },
+    "nets": [
+      {
+        "join": ["host.USB_MAIN", "main.HOST"]
+      },
+      {
+        "join": ["host.USB_HEAD", "head.HOST"]
+      }
+    ],
+    "parts": {
+      "stepper_x": {
+        "is": "motor/stepper",
+        "on": "main.X_MOTOR",
+        "drives": "x",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_y": {
+        "is": "motor/stepper",
+        "on": "main.Y_MOTOR",
+        "drives": "y",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_z": {
+        "is": "motor/stepper",
+        "on": "main.Z_MOTOR",
+        "drives": "z"
+      },
+      "stepper_z1": {
+        "is": "motor/stepper",
+        "on": "main.Z1_MOTOR",
+        "drives": "z",
+        "set": {
+          "sense": -1
+        }
+      },
+      "stepper_z2": {
+        "is": "motor/stepper",
+        "on": "main.Z2_MOTOR",
+        "drives": "z"
+      },
+      "stepper_z3": {
+        "is": "motor/stepper",
+        "on": "main.Z3_MOTOR",
+        "drives": "z",
+        "set": {
+          "sense": -1
+        }
+      },
+      "extruder": {
+        "is": "motor/stepper",
+        "on": "head.E_MOTOR",
+        "drives": "e"
+      },
+      "hotend": {
+        "is": "heater/hotend",
+        "on": "head.HEATER0",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "extruder",
+        "set": {
+          "watts": 60
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "hotend_temp": {
+        "is": "thermistor/table",
+        "on": "head.TH0",
+        "senses": "hotend",
+        "cfg": "extruder",
+        "set": {
+          "points": [
+            [25, 110000],
+            [100, 7008],
+            [220, 435]
+          ]
+        }
+      },
+      "bed_heater": {
+        "is": "heater/bed",
+        "on": "main.HEATER_BED",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "heater_bed",
+        "set": {
+          "watts": 300
+        },
+        "marks": {
+          "watts": "guessed"
+        }
+      },
+      "bed_temp": {
+        "is": "thermistor/table",
+        "on": "main.TH_BED",
+        "senses": "bed_heater",
+        "cfg": "heater_bed",
+        "set": {
+          "points": [
+            [25, 100000],
+            [50, 18085.4],
+            [100, 5362.6]
+          ]
+        }
+      },
+      "probe": {
+        "is": "probe/inductive",
+        "on": "head.PROBE",
+        "mount": {
+          "body": "head",
+          "at": [-17, 10]
+        },
+        "cfg": "probe",
+        "set": {
+          "triggered": "high"
+        }
+      },
+      "pad": {
+        "is": "probe/sv08-pad",
+        "on": "main.PAD",
+        "mount": {
+          "body": "frame",
+          "at": [289, 361]
+        },
+        "cfg": "probe_pressure"
+      },
+      "filament_sensor": {
+        "is": "filament/switch",
+        "on": "main.FILAMENT",
+        "cfg": "filament_switch_sensor filament_sensor",
+        "set": {
+          "present": "high"
+        }
+      },
+      "hotend_fan": {
+        "is": "fan/fan-tach",
+        "on": "head.FAN_HOTEND",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "heater_fan hotend_fan",
+        "set": {
+          "ppr": 1,
+          "paired": "configured"
+        }
+      },
+      "model_fan_back": {
+        "is": "fan/fan",
+        "on": "head.FAN_MODEL_BACK",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "fan_generic fan0"
+      },
+      "model_fan_front": {
+        "is": "fan/fan",
+        "on": "head.FAN_MODEL_FRONT",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "fan_generic fan1"
+      },
+      "exhaust_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_EXHAUST",
+        "mount": {
+          "body": "frame"
+        },
+        "cfg": "fan_generic fan3"
+      },
+      "screen_light": {
+        "is": "led/ws2812",
+        "on": "main.LCD_LIGHT",
+        "cfg": "neopixel Screen_Colour",
+        "set": {
+          "count": 3,
+          "order": "RGB"
+        }
+      },
+      "lcd": {
+        "is": "display/uc1701",
+        "on": "main.LCD",
+        "cfg": "display"
+      },
+      "beeper": {
+        "is": "sound/buzzer",
+        "on": "main.BEEPER",
+        "cfg": "output_pin beeper"
+      },
+      "accel": {
+        "is": "accel/adxl345-spi",
+        "on": "head.ACCEL",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "adxl345"
+      }
+    },
+    "mechanics": {
+      "kinematics": {
+        "type": "corexy",
+        "motors": {
+          "x": "stepper_x",
+          "y": "stepper_y",
+          "z": "stepper_z",
+          "e": "extruder"
+        },
+        "z_motors": [
+          {
+            "motor": "stepper_z",
+            "at": [-60, -10]
+          },
+          {
+            "motor": "stepper_z1",
+            "at": [-60, 420]
+          },
+          {
+            "motor": "stepper_z2",
+            "at": [410, 420]
+          },
+          {
+            "motor": "stepper_z3",
+            "at": [410, -10]
+          }
+        ],
+        "gantry_points": [
+          [36, 10],
+          [36, 320],
+          [346, 320],
+          [346, 10]
+        ]
+      },
+      "bodies": {
+        "frame": {},
+        "gantry": {},
+        "head": {},
+        "bed": {
+          "size": [343, 350]
+        }
+      },
+      "joints": {
+        "x": {
+          "moves": "head",
+          "on": "gantry",
+          "axis": "x",
+          "range": [-0.5, 355.2],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "y": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "y",
+          "range": [-0.5, 364.2],
+          "hard_stops": true,
+          "mm_per_rev": 40
+        },
+        "z": {
+          "moves": "gantry",
+          "on": "frame",
+          "axis": "z",
+          "range": [-5, 347],
+          "mm_per_rev": 6
+        },
+        "e": {
+          "moves": "filament",
+          "on": "head",
+          "mm_per_rev": 6.5
+        }
+      },
+      "tools": [
+        {
+          "id": 0,
+          "body": "head",
+          "nozzle": [0, 0, 0],
+          "heater": "hotend"
+        }
+      ]
+    },
+    "notes": ["heaters: 60 W hotend, 300 W bed"]
+  }
+}

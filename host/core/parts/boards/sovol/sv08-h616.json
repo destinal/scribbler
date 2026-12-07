@@ -14,7 +14,26 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "USB_MAIN": {
+      "type": "usb",
+      "role": "controller",
+      "device": "/dev/serial/by-id/usb-Klipper_stm32f103xe_6E6F6372792D766D00000000-if00",
+      "note": "the mainboard chip's USB line by udev's by-id name, as Sovol's start script writes it into printer.cfg ([mcu] serial) at the printer's first start (the stock image has /dev/ttyACM1); the number in it is the emulated chip's (the bytes \"nocry-vm\" and the chip's 0), a real SV08's is its own chip's",
+      "label": "functional"
+    },
+    "USB_HEAD": {
+      "type": "usb",
+      "role": "controller",
+      "device": "/dev/serial/by-id/usb-Klipper_stm32f103xe_6E6F6372792D766D00000001-if00",
+      "note": "the tool head's USB line ([mcu extra_mcu] serial; the stock image has /dev/ttyACM0; the emulated chip's number ends in 1)",
+      "label": "functional"
+    }
+  },
   "labels_known": false,
-  "sources": ["host/core/src/boards.json \"h616\"", "host/core/src/models.json pad/variant"]
+  "sources": [
+    "host/core/src/boards.json \"h616\"",
+    "host/core/src/models.json pad/variant",
+    "Sovol's printer.cfg of the SV08 as the golden printer sv08-stock has it (image 2.3.3, chip firmware 7.22; its [mcu] serials as Sovol's own start script writes them): every pin here ([mcu], [mcu extra_mcu] serial)"
+  ]
 }

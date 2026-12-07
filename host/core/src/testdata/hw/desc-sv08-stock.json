@@ -1,0 +1,300 @@
+{
+  "name": "Creality printer, from cfg-now/printer.cfg",
+  "kinematics": "corexy",
+  "corexy": true,
+  "mcus": [
+    {
+      "name": "mcu",
+      "family": "stm32f103",
+      "serial": "/dev/serial/by-id/usb-Klipper_stm32f103xe_6E6F6372792D766D00000000-if00",
+      "firmware": "Sv08_klipper_7.22.bin"
+    },
+    {
+      "name": "extra_mcu",
+      "family": "stm32f103",
+      "serial": "/dev/serial/by-id/usb-Klipper_stm32f103xe_6E6F6372792D766D00000001-if00",
+      "firmware": "Sv08_klipper_7.22.bin"
+    }
+  ],
+  "absent": [],
+  "axes": [
+    {
+      "step": "0:PE2",
+      "dir": "0:PE0",
+      "stop": null,
+      "dir_low_is_up": true,
+      "steps_per_mm": 80.0,
+      "driver": 0,
+      "stop_at": 0,
+      "stop_high": false
+    },
+    {
+      "step": "0:PB8",
+      "dir": "0:PB6",
+      "stop": null,
+      "dir_low_is_up": true,
+      "steps_per_mm": 80.0,
+      "driver": 1,
+      "stop_at": 0,
+      "stop_high": false
+    },
+    {
+      "step": "0:PC0",
+      "dir": "0:PE5",
+      "stop": null,
+      "dir_low_is_up": false,
+      "steps_per_mm": 533.3333333333334,
+      "driver": 2,
+      "stop_at": 0,
+      "stop_high": false
+    },
+    {
+      "step": "1:PA8",
+      "dir": "1:PB8",
+      "stop": null,
+      "dir_low_is_up": false,
+      "steps_per_mm": 492.3076923076923,
+      "driver": 3,
+      "stop_at": 0,
+      "stop_high": false
+    }
+  ],
+  "drivers": [
+    {
+      "tx": "0:PE1",
+      "rx": "0:PE1",
+      "diag": "0:PE15",
+      "version": 33
+    },
+    {
+      "tx": "0:PB7",
+      "rx": "0:PB7",
+      "diag": "0:PE13",
+      "version": 33
+    },
+    {
+      "tx": "0:PE6",
+      "rx": "0:PE6",
+      "diag": null,
+      "version": 33
+    },
+    {
+      "tx": "1:PB10",
+      "rx": "1:PB10",
+      "diag": null,
+      "version": 33
+    },
+    {
+      "tx": "0:PD2",
+      "rx": "0:PD2",
+      "diag": null,
+      "version": 33
+    },
+    {
+      "tx": "0:PD6",
+      "rx": "0:PD6",
+      "diag": null,
+      "version": 33
+    },
+    {
+      "tx": "0:PD10",
+      "rx": "0:PD10",
+      "diag": null,
+      "version": 33
+    }
+  ],
+  "travel": [
+    [
+      -0.5,
+      355.2
+    ],
+    [
+      -0.5,
+      364.2
+    ]
+  ],
+  "sensorless": true,
+  "bed_size": [
+    343.0,
+    350.0
+  ],
+  "height": 347.0,
+  "start": [
+    171.5,
+    175.0,
+    20
+  ],
+  "hotend": {
+    "pin": "1:PB9",
+    "adc_mcu": 1,
+    "adc_channel": 5
+  },
+  "bed": {
+    "pin": "0:PA0",
+    "adc_mcu": 0,
+    "adc_channel": 15
+  },
+  "thermistors": [],
+  "gauges": [],
+  "probe": {
+    "pin": "1:PB6",
+    "invert": false,
+    "z": 2.0
+  },
+  "leds": [
+    {
+      "name": "Screen_Colour",
+      "pin": "0:PC10",
+      "count": 3,
+      "order": "RGB"
+    }
+  ],
+  "lcd": {
+    "type": "uc1701",
+    "cs": "0:PA10",
+    "a0": "0:PA9",
+    "rst": "0:PC11",
+    "clk": "0:PB13",
+    "mosi": "0:PB15",
+    "encoder_a": "0:PC6",
+    "encoder_b": "0:PC7",
+    "click": "0:PC9",
+    "click_low": true,
+    "beeper": "0:PA8"
+  },
+  "buzzer": {
+    "pin": "0:PA8",
+    "pwm": false
+  },
+  "held_low": {},
+  "fans": [
+    {
+      "drive0": "1:PA6",
+      "drive1": null,
+      "tach": "1:PA1",
+      "drive_low": false,
+      "ppr": 1.0
+    }
+  ],
+  "z_motors": [
+    {
+      "step": "0:PC0",
+      "dir": "0:PE5",
+      "dir_low_is_up": false,
+      "steps_per_mm": 533.3333333333334,
+      "driver": 2,
+      "x": -60.0,
+      "y": -10.0
+    },
+    {
+      "step": "0:PD3",
+      "dir": "0:PD1",
+      "dir_low_is_up": true,
+      "steps_per_mm": 533.3333333333334,
+      "driver": 4,
+      "x": -60.0,
+      "y": 420.0
+    },
+    {
+      "step": "0:PD7",
+      "dir": "0:PD5",
+      "dir_low_is_up": false,
+      "steps_per_mm": 533.3333333333334,
+      "driver": 5,
+      "x": 410.0,
+      "y": 420.0
+    },
+    {
+      "step": "0:PD11",
+      "dir": "0:PD9",
+      "dir_low_is_up": true,
+      "steps_per_mm": 533.3333333333334,
+      "driver": 6,
+      "x": 410.0,
+      "y": -10.0
+    }
+  ],
+  "gantry_points": [
+    [
+      36.0,
+      10.0
+    ],
+    [
+      36.0,
+      320.0
+    ],
+    [
+      346.0,
+      320.0
+    ],
+    [
+      346.0,
+      10.0
+    ]
+  ],
+  "probe_offset": [
+    -17.0,
+    10.0
+  ],
+  "pad": {
+    "pin": "0:PE12",
+    "low": true,
+    "x": 289.0,
+    "y": 361.0,
+    "reach": 5.0,
+    "z": 0.75
+  },
+  "thermistor_tables": {
+    "hotend": {
+      "points": [
+        [
+          25.0,
+          110000.0
+        ],
+        [
+          100.0,
+          7008.0
+        ],
+        [
+          220.0,
+          435.0
+        ]
+      ],
+      "pullup": 11500.0
+    },
+    "bed": {
+      "points": [
+        [
+          25.0,
+          100000.0
+        ],
+        [
+          50.0,
+          18085.4
+        ],
+        [
+          100.0,
+          5362.6
+        ]
+      ],
+      "pullup": 4700.0
+    }
+  },
+  "held_high": {
+    "0": "0:PE9"
+  },
+  "accel_spi": {
+    "type": "adxl345",
+    "cs": "1:PB12",
+    "bus": "",
+    "axes_map": "x,y,z"
+  },
+  "guesses": [
+    "where the frame stops stepper_x: [-0.5, 355.2]",
+    "where the frame stops stepper_y: [-0.5, 364.2]",
+    "heaters: 60 W hotend, 300 W bed",
+    "the switch probe closes with the nozzle 2 mm over the bed",
+    "four Z motors lift the gantry's corners; how far apart they start is the simulator's to say",
+    "the nozzle's pressure switch stands at X 289 Y 361, its top 0.75 mm above the bed, and closes when the nozzle touches it"
+  ]
+}

@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "mcu",
-      "family": "stm32f103"
+      "family": "stm32f103",
+      "firmware": {
+        "stock": "Sv08_klipper"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,124 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "usb",
+      "role": "device",
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "Z1_MOTOR": {
+      "type": "coils",
+      "from": "drv_z1.motor",
+      "label": "functional"
+    },
+    "Z2_MOTOR": {
+      "type": "coils",
+      "from": "drv_z2.motor",
+      "label": "functional"
+    },
+    "Z3_MOTOR": {
+      "type": "coils",
+      "from": "drv_z3.motor",
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA0"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC5"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PE9"
+      },
+      "note": "[filament_switch_sensor filament_sensor] switch_pin PE9 (no \"!\": high with filament in it)",
+      "label": "functional"
+    },
+    "PAD": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PE12"
+      },
+      "pull": "up",
+      "note": "the nozzle's pressure switch ([probe_pressure] pin ^!PE12)",
+      "label": "functional"
+    },
+    "LCD": {
+      "type": "lcd-knob",
+      "signals": {
+        "cs": "mcu.PA10",
+        "a0": "mcu.PA9",
+        "rst": "mcu.PC11",
+        "clk": "mcu.PB13",
+        "mosi": "mcu.PB15",
+        "encoder_a": "mcu.PC6",
+        "encoder_b": "mcu.PC7",
+        "click": "mcu.PC9"
+      },
+      "note": "the EXP1 and EXP2 headers of the knob screen ([board_pins] aliases: EXP1_3 cs, EXP1_4 a0, EXP1_5 rst, EXP2_2 clock, EXP2_6 data, EXP2_5 and EXP2_3 the encoder, EXP1_2 the knob's switch)",
+      "label": "functional"
+    },
+    "BEEPER": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA8"
+      },
+      "note": "EXP1_1 ([output_pin beeper])",
+      "label": "functional"
+    },
+    "LCD_LIGHT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC10"
+      },
+      "note": "EXP1_6: the screen's lights ([neopixel Screen_Colour])",
+      "label": "functional"
+    },
+    "FAN_EXHAUST": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA2"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "LIGHT": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA3"
+      },
+      "volts": 24,
+      "note": "[output_pin main_led]",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA0": {
       "uses": ["bed.pin"]
@@ -146,6 +266,73 @@
   "labels_known": false,
   "sources": [
     "pins and what is on them: the SV08's printer.cfg (community copy of the stock one, rappetor)",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Sovol's printer.cfg of the SV08 as the golden printer sv08-stock has it (image 2.3.3, chip firmware 7.22; its [mcu] serials as Sovol's own start script writes them): every pin here"
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PE2",
+        "dir": "mcu.PE0",
+        "en": "mcu.PE3",
+        "uart": "mcu.PE1",
+        "diag": "mcu.PE15"
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB6",
+        "en": "mcu.PB9",
+        "uart": "mcu.PB7",
+        "diag": "mcu.PE13"
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PC0",
+        "dir": "mcu.PE5",
+        "en": "mcu.PC1",
+        "uart": "mcu.PE6"
+      },
+      "note": "the board's Z3 socket ([stepper_z])"
+    },
+    "drv_z1": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PD3",
+        "dir": "mcu.PD1",
+        "en": "mcu.PD4",
+        "uart": "mcu.PD2"
+      },
+      "note": "the board's Z1 socket ([stepper_z1])"
+    },
+    "drv_z2": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PD7",
+        "dir": "mcu.PD5",
+        "en": "mcu.PB5",
+        "uart": "mcu.PD6"
+      },
+      "note": "the board's Z2 socket ([stepper_z2])"
+    },
+    "drv_z3": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PD11",
+        "dir": "mcu.PD9",
+        "en": "mcu.PD12",
+        "uart": "mcu.PD10"
+      },
+      "note": "the board's Z4 socket ([stepper_z3])"
+    }
+  },
+  "unmodelled": {
+    "mcu.PB14": "EXP2_1 ([display] spi_software_miso_pin: the screen sends nothing back)",
+    "mcu.PA3": "[output_pin main_led]: the frame's light (a connector of ours; no part type for a light yet)"
+  }
 }
