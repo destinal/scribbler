@@ -173,6 +173,34 @@ you have.
 
 `.github/workflows/release.yml` builds the three packages the same way for each tagged release.
 
+## Getting started
+
+The launcher's first page, while there are no printers, is a wizard (later: File > "Set up a
+printer, step by step…"). Five steps, each saying what it does and why:
+
+1. **This computer**: processor, memory, the free disk where the printers are kept, the
+   emulators, how exactly this computer's waits end (the timing test, about 15 s, measured
+   while you go on), the makers' servers, USB access and, per system, the notification service,
+   the antivirus or the quarantine. Nothing is changed; where something would help, it says what
+   to do. Only too little disk for the chosen printer stops the way.
+2. **The printer**: the models that work here, with what each needs, where its firmware comes
+   from (fetched from the maker, or a file you supply) and whether it has a recipe.
+3. **Its firmware**: fetched from the maker with its progress, checked before it is kept; a
+   download that is cut goes on from where it stopped (the proxy: `HTTPS_PROXY`, `ALL_PROXY`,
+   or the system's on Windows and macOS). A file of your own is checked when it has the name of
+   the one this program knows.
+4. **Make it ready**: the model's recipe takes a new printer through its first-start pages and
+   self-check once, and keeps the result as a golden printer (about half an hour; a process of
+   its own, so it goes on when the wizard or the launcher is closed, and the list shows it
+   under "Being made"). Or just the printer, which starts at its first-start pages.
+5. **Done**: your printer, made from the golden printer in seconds, and Start.
+
+The same from the command line:
+
+    scribbler doctor [--json] [--quick] [--model M] [--offline]   # step 1; exit 0 fine, 1 a warning, 2 a stop
+    scribbler fetch MODEL [--dry-run]                            # step 3
+    scribbler setup [MODEL] [--golden|--plain] [--name N] [--yes] # all of it, asking where not told
+
 ## The launcher
 
 ![The launcher: the printers on the left, the chosen one's overview on the right](docs/launcher.png)
