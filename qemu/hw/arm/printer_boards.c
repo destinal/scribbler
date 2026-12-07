@@ -5393,6 +5393,8 @@ typedef struct Accel {
 #define LSM_WORDS           512
 #define LSM_LSB_2G          (9806.65 * 0.000061)    /* mm/s^2 for one count, at +-2 g */
 
+#include "fault_rules.h"           /* faults on the printer's parts (F3): printer_faults.c.inc */
+
 typedef struct World {
     int64_t pos[4];                 /* each axis: microsteps from coordinate 0 */
     double temp[2];                 /* hotend, bed */
@@ -5468,6 +5470,7 @@ typedef struct World {
        micrometres; 0 no filament through it */
     int32_t feed_xbuf[NPLACE];
     XYHistory xyh[2];               /* X's and Y's motors step by step, by the stepping chip's time, for accelerometers on other chips */
+    FaultWorld faults;              /* faults set on the printer's parts (printer_faults.c.inc) */
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -5680,6 +5683,8 @@ struct BoardState {
     int64_t ap_down_at;
 };
 
+#include "printer_faults.h"
+
 #define IFCNT       0x02
 #define IOIN        0x06
 #define CHOPCONF    0x6c
@@ -5889,10 +5894,10 @@ static void heater_advance_to(BoardState *s, Heater *h, int64_t now)
     double unshared = h->temp;
     /* (a further heater beyond the World's NGENERIC is known to its own emulator only) */
     double *shared = slot < 2 ? &s->w->temp[slot] : g < 0 ? &s->w->temp_more[slot - 2] : g < NGENERIC ? &s->w->gen_temp[g] : &unshared;
-    bool heats = h->on && !(s->w->heater_dead >> slot & 1);
+    double share = s->w->heater_dead >> slot & 1 ? 0 : faults_heater_share(s, slot, h->on);     /* (F3: weak, stuck on) */
     /* what it loses its heat to: the room, or (a chamber heater) the chamber's air - see chamber_advance() */
     double room = !h->in_chamber ? s->room : s->d->chamber_chip == s->chip ? s->air : s->w->chamber_temp;
-    double settle = room + (heats ? h->watts * h->k_per_watt : 0);
+    double settle = room + share * h->watts * h->k_per_watt;
 
     now = MAX(now, h->since);
 
@@ -6217,11 +6222,11 @@ static unsigned board_adc_read(void *opaque, int channel)
             if (h->in_chamber) {
                 double air = chamber_air(s);
 
-                return s->d->chamber_mcu == l->index && s->d->chamber_channel == channel ? thermistor_adc(air)
-                                                                                          : thermistor_reading(h->table, h->pullup, air);
+                return faults_adc(s, heater_slot(s, h), h, s->d->chamber_mcu == l->index && s->d->chamber_channel == channel ? thermistor_adc(air)
+                                                                                          : thermistor_reading(h->table, h->pullup, air), true);
             }
             generic_advance(s, h);
-            return thermistor_reading(h->table, h->pullup, h->temp);
+            return faults_adc(s, heater_slot(s, h), h, thermistor_reading(h->table, h->pullup, h->temp), true);
         }
     }
     for (i = 0; i < 2 + s->d->nhotend_more; i++) {
@@ -6232,7 +6237,7 @@ static unsigned board_adc_read(void *opaque, int channel)
                 return 4095;                    /* unplugged: only the pull-up is left */
             }
             heater_advance(s, h);
-            return h->pullup > 0 ? thermistor_reading(h->table, h->pullup, h->temp) : thermistor_adc(h->temp);
+            return faults_adc(s, i, h, h->pullup > 0 ? thermistor_reading(h->table, h->pullup, h->temp) : thermistor_adc(h->temp), h->pullup > 0);
         }
     }
     if ((i = c5_sense_read(s, l, channel)) >= 0) {
@@ -6566,6 +6571,9 @@ static void driver_pin(Driver *d, int level)
 /* a motor driven against the end of its travel: its driver's DIAG pin says "stalled" for a while */
 static void driver_stall(Driver *d)
 {
+    if (!faults_diag(d->board, d)) {
+        return;                                 /* (F3: its DIAG line never says so) */
+    }
     pin_set(d->board, d->diag_pin, !d->diag_low);
     timer_mod(d->stall_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 50 * SCALE_MS);
 }
@@ -6574,7 +6582,7 @@ static void driver_stall_end(void *opaque)
 {
     Driver *d = opaque;
 
-    pin_set(d->board, d->diag_pin, d->diag_low);
+    pin_set(d->board, d->diag_pin, faults_diag(d->board, d) == 1 ? !d->diag_low : d->diag_low);
 }
 
 /*
@@ -7095,7 +7103,7 @@ static void touch_pulse_end(void *opaque)
 
 static void touch_check(BoardState *s)
 {
-    bool pushed = nozzle_height(s) <= TOUCH_Z;
+    bool pushed = faults_probe_hit(s, nozzle_height(s) <= TOUCH_Z);
 
     if (!s->w->touch_down || s->d->touch_signal == NOPIN) {
         return;
@@ -7160,7 +7168,7 @@ static void gauge_ready(void *opaque)
     Gauge *g = opaque;
     BoardState *s = g->board;
     const BoardDesc *d = s->d;
-    double height = nozzle_height(s), share = 1;
+    double height = faults_probe_height(s, nozzle_height(s)), share = 1;
     int32_t v = GAUGE_REST;
 
 
@@ -7344,7 +7352,7 @@ static void fan_tick(void *opaque)
         if (!pin_here(s, s->d->fan[i].tach)) {
             continue;
         }
-        if ((s->fan_high[i] || now - s->fan_on_at[i] < 100 * SCALE_MS) && !(s->w->fan_blocked >> i & 1)) {
+        if ((s->fan_high[i] || now - s->fan_on_at[i] < 100 * SCALE_MS) && !(s->w->fan_blocked >> i & 1) && !faults_fan_held(s, i)) {
             if (s->d->fan[i].tach_ticks > 1 && ++s->fan_tick_n[i] % s->d->fan[i].tach_ticks) {
                 continue;                       /* fewer pulses a turn: not at every tick */
             }
@@ -9221,9 +9229,11 @@ static void board_look(void *opaque)
     {
         int i;
 
+        int32_t out = faults_filament_bits(s);  /* (with F3's runout) */
+
         for (i = 0; i < 4; i++) {               /* a switch is held low by the filament in it */
-            pin_set(s, d->held_low[i], w->filament_out >> i & 1);
-            pin_set(s, d->held_high[i], !(w->filament_out >> i & 1));   /* ... or high */
+            pin_set(s, d->held_low[i], out >> i & 1);
+            pin_set(s, d->held_high[i], !(out >> i & 1));   /* ... or high */
         }
     }
     changer_update(s);
@@ -9242,6 +9252,7 @@ static void board_look(void *opaque)
     if (!d->box && pin_here(s, d->box_cut_switch)) {
         pin_set(s, d->box_cut_switch, box_lever(s, BOX_LEVER_MM) != d->cut_rest_high);    /* see cutter_update() */
     }
+    faults_look(s);
 }
 
 /* tell the emulator that has this pin, if it is not this one */
@@ -9563,7 +9574,7 @@ static void pad_check(BoardState *s)
 
 static void probe_check(BoardState *s)
 {
-    int hit = height_beside(s, s->d->probe.off[0], s->d->probe.off[1]) <= s->d->probe.z;
+    int hit = faults_probe_hit(s, height_beside(s, s->d->probe.off[0], s->d->probe.off[1]) <= s->d->probe.z);
 
     if (s->d->probe.pin != NOPIN && hit != s->w->probe_hit) {
         s->w->probe_hit = hit;
@@ -9686,7 +9697,9 @@ static void axis_stop_update(BoardState *s, int axis)
 {
     Axis *a = &s->axis[axis];
     bool pressed = a->stop_above ? coordinate(s, axis) >= a->stop_at : coordinate(s, axis) <= a->stop_at;
+    int fault = faults_stop(s, axis);
 
+    pressed = fault < 0 ? pressed : fault;      /* (F3: stuck pressed, never pressed) */
     if (a->stop_pin == NOPIN || pin_here(s, a->stop_pin)) {
         pin_set(s, a->stop_pin, pressed == a->stop_high);
     } else if (s->stop_told[axis] != pressed + 1) {
@@ -10101,6 +10114,9 @@ static void axis_move(BoardState *s, int axis, bool up)
     const BoardDesc *d = s->d;
     Axis *a = &s->axis[axis];
 
+    if (faults_step_lost(s, axis, up)) {
+        return;                                 /* (F3: a skip, a slipping belt, no filament to push) */
+    }
     if (axis <= AXIS_Y && (d->frame_give[0] > 0 || d->frame_give[1] > 0)) {
         axis_step_give(s, axis, up);
         docks_update(s);                        /* (the Creator 5's docks; nothing without docks - the K3) */
@@ -10164,6 +10180,7 @@ static void axis_move(BoardState *s, int axis, bool up)
             zh_step(&s->w->zh, clock_shared_now(), s->w->pos[AXIS_Z]);
         }
         probe_descent(s, up);
+        faults_z(s);
         zlimit_update(s);
         touch_check(s);
         probe_check(s);
@@ -10978,6 +10995,7 @@ static void board_init(BoardState *s)
         memset(s->w->led_bytes, 0, sizeof(s->w->led_bytes));
         s->w->sel_angle = 0;                    /* a filament selector at its first place */
         ap_world_reset(s);                      /* attached probes: stowed, untriggered */
+        memset(&s->w->faults, 0, sizeof(s->w->faults));     /* no faults (F3): they end with the printer's power */
     }
     probe_update(s);
     for (i = 0; i < NAXIS; i++) {
@@ -12857,6 +12875,8 @@ static char *boards_get_state(Object *obj, Error **errp)
  * bed_bump with bed_bump_x/_y/_width, bed_wave with bed_wave_length, bed_warm_bow, bed_warm_gain,
  * bed_warm_temp, bed_noise with bed_noise_seed; bed=flat takes all of the shape away), bed_weight= (grams put on the middle of the bed; 0 takes it away).  Given to any of the printer's emulators; all of them hear of it.
  */
+#include "printer_faults.c.inc"
+
 static void boards_set_control(Object *obj, const char *value, Error **errp)
 {
     BoardState *s = BOARDS_MACHINE(obj);
@@ -12991,6 +13011,10 @@ static void boards_set_control(Object *obj, const char *value, Error **errp)
             }
         } else if (!strcmp(words[i], "bed_weight")) {
             w->bed_load = MAX(g_ascii_strtod(v, NULL), 0);    /* grams on the bed's middle; 0 or "off": taken away */
+        } else if ((n = faults_control(s, words[i], v, errp))) {
+            if (n < 0) {
+                return;                         /* (F3: faultN=..., faults=clear) */
+            }
         } else {
             error_setg(errp, "control: \"%s\" is not something that can be done to the printer", words[i]);
             return;
@@ -13269,6 +13293,7 @@ static char *boards_get_status(Object *obj, Error **errp)
         g_string_append_printf(o, "], \"clamp_open\": %s, \"head_sees\": %s}", w->clamp_open ? "true" : "false",
                                w->head_sees ? "true" : "false");
     }
+    faults_status(s, o);
     g_string_append(o, ", \"leds\": [");
     for (i = n = 0; i < NLED; i++) {
         if (d->led[i].pin != NOPIN) {
