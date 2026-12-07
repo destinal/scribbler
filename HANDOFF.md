@@ -14421,3 +14421,83 @@ Open:
 - Seen with the X chip simulated (chip.mcu=simulated on a Hi): the recorder and the sensor file work.
 - Not done: the FieldShaper export (a later job extends `scribbler vib`); the A/B dialog's "Show the copy's
   window" was not clicked in a test.
+
+## Every model has a template: the Ender-3 V4, the SPARKX i8 (two boards), the SV08, the U1, the K3, the K1C on the CFS-C line (2026-12-07, job netlist9)
+
+Commits 2796e7b (the bridge's rules, the reader's core chips and renamed chips, the config check), af48975 (V4),
+40ac3bf (i8 on the i7's boards and on its own board), 6b147f8 (SV08), 3dbe635 (U1), 617f913 (K3), 9009fba (K1C CFS-C); after the runs e3f8d6f
+(the config check leaves a joint's mm a turn read from the configuration to it).
+What each template carries: host/core/parts/README.md, "The last stock models".
+
+Gates: each template through the bridge equals the installed program's `describe` of the model's stock configuration
+with the model's hints, and its guesses, byte for byte (desc-*-stock.json, desc-k1ccfsc.json). `hw ID adopt --dry-run`
+on copies of the golden printers: byte for byte for sparkx-i8-stock, sv08-stock, u1-stock, k3-stock (and, unchanged,
+k1max-cfsc-stock, sparkx-i7-stock, hi-cfs-stock, k2-stock). describe-all identical to the installed program's. The config
+check of each template against its configuration is clean.
+
+The SV08's serials: Sovol's start script writes udev's by-id names into printer.cfg at the first start (the stock image
+has /dev/ttyACM1 and /dev/ttyACM0). The golden printer's printer.json still had ttyACM (its description was made at that
+first start, before the script ran); every later start reads the by-id names. The template has the by-id names with the
+emulated STM32s' numbers; a never-started SV08 differs in those two lines until its first start.
+
+Seen (this job's CLI of 9009fba, fast heating on, chips emulated unless said):
+- Ender-3 V4: a new printer from the F009 firmware, made on the template, chips emulated. Ready 77 s; G28 22 s (a new V4
+  has no network: G-code through adb to Moonraker); full mesh 7x7 in 222 s; a two-layer 20 mm square printed complete
+  (27 s printing); config check clean; unadopt and adopt --dry-run byte for byte (4520 bytes).
+- SPARKX i8 (the i7's boards): from sparkx-i8-stock, adopted (dry run byte for byte 4332). Ready 66 s; G28 62 s; full
+  mesh 9x9 377 s; `run-test` print complete (26.7 s printing; the firmware answers "Unknown command:PRINT_PREPARING");
+  config check clean; unadopt byte for byte (4332).
+- SPARKX i8 on its own board: made on the template, the nozzle's and bed's chips emulated, the RISC-V core not
+  simulated (models.json: Klipper ready, no homing, no bed heat). Ready 97 s; config check clean (1 note); unadopt byte
+  for byte (3245). No G28, mesh or print: the core runs the X/Y/Z drivers.
+- SV08: from sv08-stock, adopted (5393 bytes byte for byte). Ready 62 s; G28 25 s; BED_MESH_CALIBRATE PROBE_COUNT=3,3
+  ended once in Klipper's "Communication timeout during homing probe" (host load about 5); the same mesh then
+  completed on Legacy (361 s) and adopted again (925 s, slowed by "probing, printer's computer busy"). Print complete
+  (27.1 s printing); config check clean (3 notes); unadopt byte for byte.
+- Snapmaker U1: from u1-stock, adopted (11314 bytes). Ready 53 s; G28 62 s; mesh 3x3 93 s; the U1's own square
+  (u1-hands-job) printed complete (45.4 s printing); config check clean (20 notes); unadopt byte for byte.
+- K3: from k3-stock, adopted (11513 bytes). Ready 127 s; G28 59 s; BED_MESH_CALIBRATE with PROBE_COUNT=3,3 shuts
+  Klipper down inside Creality's compiled prtouch_v3_wrapper (IndexError: list index out of range) - the firmware's,
+  as the K1's prtouch takes no PROBE_COUNT; plain BED_MESH_CALIBRATE: 9x9 in 255 s. Print complete (27.1 s printing);
+  config check clean (4 notes); unadopt byte for byte.
+- K1C on the CFS-C line: a new printer from firmware, on the template, chips simulated. Ready 80 s; G28 38 s; full
+  mesh 7x7 265 s; print complete (27.2 s printing); config check clean (72 agree); unadopt and adopt --dry-run byte
+  for byte (3579 bytes).
+- K1 Max on the CFS-C line (513de0b): from k1max-cfsc-stock, adopted (3602 bytes), chips emulated. Its start found
+  the 72 mm a turn configuration (printer.json 88.89 steps/mm; cfg-now printer.cfg has 72 after the start). Ready 71 s;
+  G28 54 s; full mesh 451 s; print complete (27.2 s printing); unadopt byte for byte. The config check at that start
+  reported X's and Y's rotation_distance 72 as WRONG against the template's fallback 40 although the machine reads
+  them from the configuration: fixed in e3f8d6f (listed as calibration figures, not compared).
+  The K1-family starts (these two) used the emulator build ~/scribbler-work/src/cartdbg-work/vm/build (SCRIBBLER_QEMU):
+  the installed one (Dec 6 12:29) predates a1bb6c6 and refuses "reset-line".
+- Creator 5 Pro saved calibration (c4dfc2f): a new printer from the OpenCreator eMMC image, the four chips simulated
+  (pr1/ocfw). extruder.json changed through the printer (busybox sed over adb; the image has no python3): T1's holder
+  298.605,107.1 -> 298.2,108.6, t1_offset_x 15.820 -> 15.967. The next Legacy start's printer.json had the new holder
+  and T1's offset -0.167; G28, T1, T0 fine. Adopted (9062 bytes byte for byte): the same figures, `hw lint --all` names
+  the three as the saved calibration's over printer.cfg's; G28, T1, T0 fine; unadopt byte for byte. The start's line
+  "calibration: 23 figures ... all as the configuration has them" is said even when three differ: its wording, open.
+- SPARKX i7 hot-end fan (535b691): from sparkx-i7-stock. Legacy: both fans drive_low true; M109 S200 in 23 s, held
+  (200.02), hotend_fan speed 0.9, no shutdown in 60 s. Adopted with the CLI of 5d1961c (template rev 2), started with
+  HEAD's: "template correction taken (creality/sparkx-i7 rev 2 -> 3)" took the ack; but printer.json's hot-end fan
+  stayed drive_low false, and unadopt then reports the two printer.json files differ. The fan's polarity is in the
+  board file creality/i7-toolhead ("active": "low"), whose revision did not change and which the lock keeps as it was
+  (update.rs corrects the printer template only). M109 S200 held the same, no shutdown. OPEN: a board's correction
+  does not reach printers adopted before it (a board revision and a board update path would be needed).
+- The pending thermistor change (netlist8's pending-thermistor.diff: cfg.rs `thermistor_tables` for every printer,
+  the bridge the same at each start) - NOT committed. On HEAD: core tests green (361); describe-all changes only the
+  K2, K2 Pro, K3 and V4 (each gains "thermistor_tables"; the stock i7 and i8 configurations name EPCOS until their
+  first start). Seen with a CLI of 9009fba plus the change, against the same CLI without it:
+  - i7 (started: my_thermistor active), M109 S200: with the change the part sits at 200.1 and Klipper reads 200.07
+    (fast heating on, 22 s to temperature) and 199.9 / 199.91 (fast heating off, 75 s); without it the part is at
+    209.2 while Klipper reads 199.98.
+  - K2, M109 S200 then M190 S60: with the change hot end 200.0 / 200.0 and bed 60.9 / 60.9 (fast heating on: 27 s and
+    58 s), hot end 200.1 / 200.02 and bed 61.1 / 61.12 (off: 77 s and 76 s, the bed's 800 W heated without a stall);
+    without it the hot end is at 199.2 while Klipper reads 200.05, the bed 60.5 / 60.52.
+  No shutdown in any run. Before a commit: the "today's runtime simulates it with its built-in curve" wording of
+  the i7's and the i8 templates' sources lines, and cfg.rs's comment, are no longer true.
+
+Open: whether the Hi's and the V4's tool head are one physical board, and whether the i8's own head is another board
+revision (two files each now); the SV08's gantry points are the configuration's; the config check's two new rules of
+2796e7b (a core chip's pins; an endstop that is the section's own motor's stall or own switch) have no unit test of
+their own; the i8's own board was seen only to Klipper ready (the core is not simulated). Not run: the K2 Pro and K3
+with the thermistor change; the K1 family on the installed emulator (it cannot start them with HEAD's CLI).
