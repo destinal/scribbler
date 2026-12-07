@@ -1166,6 +1166,7 @@ static void h7_rom_go(void *chip, uint32_t addr)
 
     h7_rom_keep(h, true);
     h->rom = false;
+    gd32_reset_note(s, GD32_WHY_LOADER, GD32_BY_CHIP);     /* (the processor starts again; the chip is not reset) */
     cpu->init_svtor = cpu->init_nsvtor = addr;
     async_safe_run_on_cpu(CPU(cpu), h7_rom_go_now, RUN_ON_CPU_HOST_PTR(h));
 }
@@ -1190,6 +1191,7 @@ static void h7_lines_look(void *opaque)
     /* the reset line went low, or high again: the chip resets (gd32h737_reset() takes it from there) */
     h->lines_pulses = pulses;
     h7_rom_keep(h, true);
+    gd32_reset_why(h->chip, GD32_WHY_PIN, GD32_BY_BOARD);
     async_safe_run_on_cpu(CPU(h->chip->armv7m.cpu), h7_lines_reset_now, RUN_ON_CPU_NULL);
 }
 

@@ -39,6 +39,7 @@
 #include "n32g4xx.h"
 #include "t113_rs485.h"
 #include "../misc/scribbler_chip_lines.h"
+#include "chip_fault.c.inc"
 
 #define FLASH_BASE      0x08000000
 #define FLASH_SIZE      (512 * KiB)
@@ -708,6 +709,7 @@ static void boot_install(CPUState *cpu, run_on_cpu_data data)
     s->boot_new = false;
     g_clear_pointer(&s->boot_prog, g_free);
     info_report("boot loader: the new program (%u bytes) starts", s->boot_prog_len);
+    gd32_reset_why(s, GD32_WHY_LOADER, GD32_BY_CHIP);
     qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
 }
 
@@ -2546,6 +2548,7 @@ static bool gd32_supply(GD32State *s, unsigned who, bool off)
             s->boot_lenbytes = 0;
         }
     }
+    gd32_reset_why(s, GD32_WHY_POWER, who == CTL_OFF_HAND ? GD32_BY_HOST : GD32_BY_BOARD);
     qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
     return true;
 }
@@ -2570,6 +2573,7 @@ static void gd32_nrst(GD32State *s, bool low)
         s->boot = true;
         s->boot_cmd = -1;
     }
+    gd32_reset_why(s, GD32_WHY_PIN, GD32_BY_BOARD);
     qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
 }
 
@@ -2705,7 +2709,29 @@ static void gd32_ctl_load_now(CPUState *cpu, run_on_cpu_data data)
     s->boot_new = false;            /* (a program a loader was about to start is not the chip's any more) */
     tb_flush__exclusive_or_serial();
     info_report("chip-ctl: the chip's flash holds the program of %s now; it starts", file);
+    gd32_reset_why(s, GD32_WHY_HOST, GD32_BY_HOST);
     qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
+}
+
+/* the reset ring (gd32_reset_note()): the last entry's cause, and how many entries lie within the last `seconds` of the chip's time */
+static const char *const gd32_why_words[] = { "none", "start", "host", "power", "pin", "loader", "program" };
+static const char *const gd32_by_words[] = { "none", "host", "board", "chip" };
+
+static const char *gd32_why_word(GD32State *s)
+{
+    return gd32_why_words[s->reset_notes ? s->reset_ring[(s->reset_notes - 1) % GD32_RESET_RING].why : 0];
+}
+
+static unsigned gd32_resets_within(GD32State *s, int seconds)
+{
+    int64_t from = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - seconds * NANOSECONDS_PER_SECOND;
+    uint32_t n = MIN(s->reset_notes, GD32_RESET_RING), i;
+    unsigned within = 0;
+
+    for (i = 0; i < n; i++) {
+        within += s->reset_ring[(s->reset_notes - 1 - i) % GD32_RESET_RING].at_ns >= from;
+    }
+    return within;
 }
 
 static void gd32_ctl_get(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
@@ -2722,16 +2748,50 @@ static void gd32_ctl_get(Object *obj, Visitor *v, const char *name, void *opaque
         s->sim_rx ? (s->ctl_sim_load ? "model" : "flash-file") : s->prog_kind ? "flash" : "no",
         s->ctl_load_failed ? " loadfail=1" : "",
         !s->lines ? "" : s->lines_supply && s->lines_nrst ? " wired=supply+nrst" : s->lines_supply ? " wired=supply" : " wired=nrst");
-    char *p = text;
+    char *p;
+    g_autofree char *more = g_strdup_printf("%s reset_why=%s resets_20s=%u", text, gd32_why_word(s), gd32_resets_within(s, 20));
 
+    g_free(text);
+    p = text = g_steal_pointer(&more);
     if (scribbler_lockup_dead) {
-        /* the processor locked up (armv7m_nvic.c): a broken program; dead until a reset or its power is cycled */
-        g_autofree char *dead = g_strdup_printf("%s dead=lockup pc=%#x", text, scribbler_lockup_pc);
+        /* the processor locked up (armv7m_nvic.c): a broken program; dead until a reset or its power is cycled - chip-fault has the rest */
+        g_autofree char *dead = g_strdup_printf("%s dead=lockup pc=%#x fault=1", text, scribbler_lockup_pc);
 
         g_free(text);
         p = text = g_steal_pointer(&dead);
     }
 
+    visit_type_str(v, name, &p, errp);
+}
+
+/*
+ * The machine's property "chip-fault" (qom-get /machine chip-fault, read only): the processor's
+ * last lockup (chip_fault.c.inc) and the ring of the last resets, oldest first, each
+ *   {"chip_ms":N,"why":"start|host|power|pin|loader|program","by":"host|board|chip","after_lockup":bool}
+ * why: the emulator's start; the monitor's system_reset or chip-ctl boot / load=; the chip's
+ * supply off or on (chip-ctl off / on, or the board's switch); the board's reset line; a loader
+ * on the chip starting a program (Creality's, an STM32's DFU, the H737 ROM loader's Go - which
+ * restarts the processor without a reset and is not in resets_total); the chip's own program
+ * (SYSRESETREQ: gd32_sysresetreq()).  by: who asked - scribbler or its user, the printer's
+ * board, the chip itself.
+ */
+
+static void gd32_fault_get(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    GD32State *s = opaque;
+    g_autoptr(GString) j = chip_fault_json(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    uint32_t n = MIN(s->reset_notes, GD32_RESET_RING), i;
+    char *p;
+
+    g_string_append_printf(j, ",\"resets_total\":%" PRIu32 ",\"resets\":[", s->ctl_resets);
+    for (i = 0; i < n; i++) {
+        const struct GD32Reset *r = &s->reset_ring[(s->reset_notes - n + i) % GD32_RESET_RING];
+
+        g_string_append_printf(j, "%s{\"chip_ms\":%" PRId64 ",\"why\":\"%s\",\"by\":\"%s\",\"after_lockup\":%s}", i ? "," : "",
+                               r->at_ns / SCALE_MS, gd32_why_words[r->why], gd32_by_words[r->by], r->after_lockup ? "true" : "false");
+    }
+    g_string_append(j, "]}");
+    p = j->str;
     visit_type_str(v, name, &p, errp);
 }
 
@@ -2746,6 +2806,7 @@ static void gd32_ctl_set(Object *obj, Visitor *v, const char *name, void *opaque
     }
     if (!strcmp(what, "off")) {
         if (!gd32_supply(s, CTL_OFF_HAND, true) && (s->ctl_off & CTL_OFF_HAND)) {
+            gd32_reset_why(s, GD32_WHY_POWER, GD32_BY_HOST);
             qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);    /* (off again: as before, a reset that leaves it off) */
         }
         info_report("chip-ctl: the chip's power is off%s", s->ctl_off & CTL_OFF_BOARD ? " (the printer's board has its supply off too)" : "");
@@ -2818,13 +2879,45 @@ static void gd32_ctl_set(Object *obj, Visitor *v, const char *name, void *opaque
         error_setg(errp, "chip-ctl: off, on, boot or load=FILE (not \"%s\")", what);
         return;
     }
+    gd32_reset_why(s, GD32_WHY_HOST, GD32_BY_HOST);
     qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
+}
+
+void gd32_reset_why(GD32State *s, int why, int by)
+{
+    s->reset_why = why;
+    s->reset_by = by;
+}
+
+void gd32_reset_note(GD32State *s, int why, int by)
+{
+    struct GD32Reset *r = &s->reset_ring[s->reset_notes++ % GD32_RESET_RING];
+
+    r->at_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    r->why = why;
+    r->by = by;
+    r->after_lockup = scribbler_lockup.count != s->reset_lockups;
+    s->reset_lockups = scribbler_lockup.count;
+}
+
+/* the chip's own program asks for a reset (AIRCR.SYSRESETREQ): the reset QEMU's NVIC asks for with nothing on its line, named */
+static void gd32_sysresetreq(void *opaque, int n, int level)
+{
+    GD32State *s = opaque;
+
+    if (level) {
+        gd32_reset_why(s, GD32_WHY_PROGRAM, GD32_BY_CHIP);
+        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+    }
 }
 
 void gd32_reset(GD32State *s)
 {
     int n;
+    int why = s->reset_why ? s->reset_why : s->ctl_resets ? GD32_WHY_HOST : GD32_WHY_START;
 
+    gd32_reset_note(s, why, s->reset_why ? s->reset_by : GD32_BY_HOST);
+    s->reset_why = s->reset_by = 0;
     s->ctl_resets++;
     s->st_ctrl = s->st_load = 0;
     s->st_armed = false;
@@ -3052,6 +3145,8 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     qdev_connect_clock_in(armv7m, "cpuclk", s->sysclk);
     object_property_set_link(OBJECT(armv7m), "memory", OBJECT(&s->mem), &error_abort);
     sysbus_realize(SYS_BUS_DEVICE(armv7m), &error_fatal);
+    /* the program's own reset request: the same reset, its cause kept (gd32_sysresetreq()) */
+    qdev_connect_gpio_out_named(armv7m, "SYSRESETREQ", 0, qemu_allocate_irq(gd32_sysresetreq, s, 0));
 
     /* our SysTick over QEMU's, and the cycle counter where QEMU has nothing */
     s->st_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, systick_expired, s);
@@ -3125,5 +3220,9 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
         object_property_add(owner, "chip-ctl", "str", gd32_ctl_get, gd32_ctl_set, NULL, s);
         object_property_set_description(owner, "chip-ctl", "What the chip has seen (power, loader, resets, bytes, baud); "
                                         "written: off, on (its power), boot (a reset into its boot loader)");
+    }
+    if (!object_property_find(owner, "chip-fault")) {
+        object_property_add(owner, "chip-fault", "str", gd32_fault_get, NULL, NULL, s);
+        object_property_set_description(owner, "chip-fault", "The processor's last lockup and the last resets with their causes (JSON)");
     }
 }

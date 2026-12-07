@@ -385,6 +385,7 @@ static void program_install(CPUState *cpu, run_on_cpu_data data)
     tb_flush__exclusive_or_serial();
     info_report("the chip's new program (%u bytes, from its DFU loader) starts", new_program_len);
     g_clear_pointer(&new_program, g_free);
+    gd32_reset_why(s, GD32_WHY_LOADER, GD32_BY_CHIP);
     qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
 }
 

@@ -2435,7 +2435,7 @@ index daa9714..3b21288 100644
      rc->phases.hold = designware_i2c_hold_reset;
  
 diff --git a/hw/intc/armv7m_nvic.c b/hw/intc/armv7m_nvic.c
-index a7651f8..7b3948e 100644
+index a7651f8..e6a6499 100644
 --- a/hw/intc/armv7m_nvic.c
 +++ b/hw/intc/armv7m_nvic.c
 @@ -25,6 +25,8 @@
@@ -2447,7 +2447,7 @@ index a7651f8..7b3948e 100644
  #include "qemu/module.h"
  #include "trace.h"
  
-@@ -544,6 +546,42 @@ static void armv7m_nvic_clear_pending(NVICState *s, int irq, bool secure)
+@@ -544,6 +546,185 @@ static void armv7m_nvic_clear_pending(NVICState *s, int irq, bool secure)
      }
  }
  
@@ -2460,23 +2460,166 @@ index a7651f8..7b3948e 100644
 + * ends the whole emulator (cpu_abort).  A machine that sets scribbler_lockup_stops gets the
 + * chip instead: the processor is switched off as an A-profile core is by PSCI, which nothing
 + * but a reset undoes, and where it locked up is kept for the machine's status
-+ * (scribbler_lockup_dead, scribbler_lockup_pc; one Cortex-M per emulator).  Not set: as upstream.
++ * (scribbler_lockup_dead, scribbler_lockup_pc; one Cortex-M per emulator), with the state the
++ * processor was in then (scribbler_lockup: registers, the fault registers, the frame on its
++ * stack, the words at PC and in the vector table - read, nothing changed).  Not set: as upstream.
 + */
 +bool scribbler_lockup_stops;
 +bool scribbler_lockup_dead;
 +uint32_t scribbler_lockup_pc;
++ScribblerLockup scribbler_lockup;
 +
-+static bool nvic_lockup(NVICState *s, const char *why)
++static uint32_t nvic_readl(NVICState *s, uint32_t offset, MemTxAttrs attrs);
++
++/* memory the processor sees, read as a debugger would - RAM and ROM only, never a device's registers (no side effects) */
++static bool lockup_read(CPUState *cs, MemTxAttrs attrs, uint32_t addr, void *buf, unsigned len)
++{
++    AddressSpace *as = cpu_get_address_space(cs, cpu_asidx_from_attrs(cs, attrs));
++    hwaddr xlat, plen = len;
++    MemoryRegion *mr;
++    bool ok;
++
++    if ((uint64_t)addr + len > 0x100000000ull) {
++        return false;
++    }
++    RCU_READ_LOCK_GUARD();
++    mr = address_space_translate(as, addr, &xlat, &plen, false, attrs);
++    ok = plen >= len && (memory_region_is_ram(mr) || memory_region_is_romd(mr));
++    return ok && address_space_read(as, addr, attrs, buf, len) == MEMTX_OK;
++}
++
++static const char *lockup_exc_name(int exc)
++{
++    static const char *const names[16] = {
++        [2] = "NMI", [3] = "HardFault", [4] = "MemManage", [5] = "BusFault", [6] = "UsageFault",
++        [7] = "SecureFault", [11] = "SVCall", [12] = "DebugMonitor", [14] = "PendSV", [15] = "SysTick",
++    };
++
++    return exc >= 0 && exc < 16 && names[exc] ? names[exc] : exc >= 16 ? "an interrupt" : "an exception";
++}
++
++/* the fault that could not be taken, as the CFSR bit it would have set (QEMU sets a UsageFault's after pending it) */
++static const char *lockup_cause(CPUState *cs, int exc)
++{
++    switch (cs->exception_index) {
++    case EXCP_UDEF:             return "UNDEFINSTR";
++    case EXCP_INVSTATE:         return "INVSTATE";
++    case EXCP_NOCP:             return "NOCP";
++    case EXCP_STKOF:            return "STKOF";
++    case EXCP_UNALIGNED:        return "UNALIGNED";
++    case EXCP_DIVBYZERO:        return "DIVBYZERO";
++    case EXCP_PREFETCH_ABORT:   return exc == ARMV7M_EXCP_BUS ? "IBUSERR" : "IACCVIOL";
++    case EXCP_DATA_ABORT:       return exc == ARMV7M_EXCP_BUS ? "PRECISERR" : "DACCVIOL";
++    case EXCP_BKPT:             return "BKPT";
++    case EXCP_SWI:              return "SVC";
++    default:                    return NULL;
++    }
++}
++
++static void lockup_snapshot(NVICState *s, int kind, int exc)
++{
++    ARMCPU *cpu = s->cpu;
++    CPUARMState *env = &cpu->env;
++    CPUState *cs = CPU(cpu);
++    MemTxAttrs attrs = { .secure = env->v7m.secure };
++    ScribblerLockup *l = &scribbler_lockup;
++    uint8_t b[32];
++    int i;
++
++    l->count++;
++    l->at_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
++    l->kind = kind;
++    l->exc = exc;
++    l->taking = kind == 1 ? s->vectpending : 0;
++    l->cause = kind == 2 ? lockup_cause(cs, exc) : NULL;
++    l->pc = env->regs[15] & ~1u;
++    l->sp = env->regs[13];
++    l->lr = env->regs[14];
++    l->xpsr = xpsr_read(env);
++    l->active = env->v7m.exception;
++    l->vtor = env->v7m.vecbase[attrs.secure];
++    l->fault_regs = arm_feature(env, ARM_FEATURE_M_MAIN);
++    if (l->fault_regs) {
++        /* CFSR as a read of 0xE000ED28 gives it (nvic_sysreg_read()); the others are nvic_readl()'s, which only reads */
++        l->cfsr = env->v7m.cfsr[attrs.secure];
++        if (!attrs.secure && !(env->v7m.aircr & R_V7M_AIRCR_BFHFNMINS_MASK)) {
++            l->cfsr &= ~R_V7M_CFSR_BFSR_MASK;
++        } else {
++            l->cfsr |= env->v7m.cfsr[M_REG_NS] & R_V7M_CFSR_BFSR_MASK;
++        }
++        l->hfsr = nvic_readl(s, 0xd2c, attrs);
++        l->mmfar = nvic_readl(s, 0xd34, attrs);
++        l->bfar = nvic_readl(s, 0xd38, attrs);
++        l->shcsr = nvic_readl(s, 0xd24, attrs);
++    } else {
++        l->cfsr = l->hfsr = l->mmfar = l->bfar = l->shcsr = 0;
++    }
++    l->frame_ok = lockup_read(cs, attrs, l->sp, b, 32);
++    for (i = 0; i < 8; i++) {
++        l->frame[i] = l->frame_ok ? ldl_le_p(b + 4 * i) : 0;
++    }
++    l->pc_half_ok = lockup_read(cs, attrs, l->pc, b, 2);
++    l->pc_half = l->pc_half_ok ? lduw_le_p(b) : 0;
++    for (i = 0; i < 4; i++) {
++        uint32_t off = i == 0 ? 0 : i == 1 ? 4 : i == 2 ? 0x0c : 4 * l->active;
++
++        l->vec_ok[i] = (i < 3 || l->active) && lockup_read(cs, attrs, l->vtor + off, b, 4);
++        l->vec[i] = l->vec_ok[i] ? ldl_le_p(b) : 0;
++    }
++}
++
++/*
++ * The line in the chip's log: what happened, in words a user can act on, then the registers.  It
++ * keeps "locked up at PC 0x" (scripts look for it).
++ */
++static void lockup_say(void)
++{
++    ScribblerLockup *l = &scribbler_lockup;
++    g_autoptr(GString) m = g_string_new(NULL);
++
++    g_string_append_printf(m, "the chip's processor locked up at PC 0x%08x: ", l->pc);
++    switch (l->kind) {
++    case 1:
++        g_string_append_printf(m, "a fault while it was taking %s", lockup_exc_name(l->taking));
++        break;
++    case 2:
++        g_string_append_printf(m, "a fault inside its %s handler", l->active == ARMV7M_EXCP_NMI ? "NMI" : "HardFault");
++        break;
++    default:
++        g_string_append(m, "a fault while it was stacking its floating-point registers");
++        break;
++    }
++    if (l->pc_half_ok && l->pc_half == 0xffff) {
++        g_string_append(m, "; the instruction there is erased flash (0xFFFF), so the program looks partly written");
++    } else if (!l->pc_half_ok) {
++        g_string_append(m, "; there is no memory to run there");
++    }
++    if (!l->frame_ok) {
++        g_string_append_printf(m, "; its stack pointer 0x%08x points where there is no memory", l->sp);
++    }
++    g_string_append(m, ". The chip stays stopped, as a real one would, until its reset or its power is cycled (");
++    g_string_append_printf(m, "%s%s%s", lockup_exc_name(l->exc), l->cause ? " " : "", l->cause ? l->cause : "");
++    if (l->fault_regs) {
++        g_string_append_printf(m, "; CFSR 0x%08x HFSR 0x%08x", l->cfsr, l->hfsr);
++    }
++    if (l->kind == 2 && l->frame_ok) {
++        g_string_append_printf(m, "; the first fault at 0x%08x", l->frame[6]);
++    }
++    g_string_append(m, ")");
++    warn_report("%s", m->str);
++}
++
++static bool nvic_lockup(NVICState *s, int kind, int exc)
 +{
 +    CPUState *cs = CPU(s->cpu);
 +
 +    if (!scribbler_lockup_stops) {
 +        return false;
 +    }
++    lockup_snapshot(s, kind, exc);
 +    scribbler_lockup_dead = true;
 +    scribbler_lockup_pc = s->cpu->env.regs[15];
-+    warn_report("the chip's processor locked up at PC %#x (%s): its program is broken; "
-+                "the chip is dead until its reset or its power is cycled", scribbler_lockup_pc, why);
++    lockup_say();
 +    s->cpu->power_state = PSCI_OFF;     /* (as arm_set_cpu_power_state() does, which is the target's own) */
 +    s->cpu->env.halt_reason = HALT_PSCI;
 +    cs->halted = 1;
@@ -2490,37 +2633,53 @@ index a7651f8..7b3948e 100644
  static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
                                         bool derived)
  {
-@@ -602,6 +640,9 @@ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
+@@ -602,6 +783,9 @@ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
               * which saves having to have an extra argument is_terminal
               * that we'd only use in one place.
               */
-+            if (nvic_lockup(s, "a fault while taking an exception")) {
++            if (nvic_lockup(s, 1, irq)) {
 +                return;
 +            }
              cpu_abort(CPU(s->cpu),
                        "Lockup: can't take terminal derived exception "
                        "(original exception priority %d)\n",
-@@ -668,6 +709,9 @@ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
+@@ -638,6 +822,7 @@ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
+          */
+         int running = nvic_exec_prio(s);
+         bool escalate = false;
++        int asked = irq;                /* scribbler: the exception before an escalation (nvic_lockup()) */
+ 
+         if (exc_group_prio(s, vec->prio, secure) >= running) {
+             trace_nvic_escalate_prio(irq, vec->prio, running);
+@@ -668,6 +853,9 @@ static void do_armv7m_nvic_set_pending(void *opaque, int irq, bool secure,
                   * Lockup condition due to a guest bug. We don't model
                   * Lockup, so report via cpu_abort() instead.
                   */
-+                if (nvic_lockup(s, "a fault inside the HardFault or NMI handler")) {
++                if (nvic_lockup(s, 2, asked)) {
 +                    return;
 +                }
                  cpu_abort(CPU(s->cpu),
                            "Lockup: can't escalate %d to HardFault "
                            "(current priority %d)\n", irq, running);
-@@ -766,6 +810,9 @@ void armv7m_nvic_set_pending_lazyfp(NVICState *s, int irq, bool secure)
+@@ -706,6 +894,7 @@ void armv7m_nvic_set_pending_lazyfp(NVICState *s, int irq, bool secure)
+     VecInfo *vec;
+     bool targets_secure;
+     bool escalate = false;
++    int asked = irq;                    /* scribbler: the exception before an escalation (nvic_lockup()) */
+     /*
+      * We will only look at bits in fpccr if this is a banked exception
+      * (in which case 'secure' tells us whether it is the S or NS version).
+@@ -766,6 +955,9 @@ void armv7m_nvic_set_pending_lazyfp(NVICState *s, int irq, bool secure)
               * We want to escalate to HardFault but the context the
               * FP state belongs to prevents the exception pre-empting.
               */
-+            if (nvic_lockup(s, "a fault while stacking the FP registers")) {
++            if (nvic_lockup(s, 3, asked)) {
 +                return;
 +            }
              cpu_abort(CPU(s->cpu),
                        "Lockup: can't escalate to HardFault during "
                        "lazy FP register stacking\n");
-@@ -2628,6 +2675,7 @@ static void armv7m_nvic_reset(DeviceState *dev)
+@@ -2628,6 +2820,7 @@ static void armv7m_nvic_reset(DeviceState *dev)
      int resetprio;
      NVICState *s = NVIC(dev);
  
@@ -4044,10 +4203,10 @@ index 4d5ff5d..e79f4d6 100644
      DesignWareI2CStatus status;
  };
 diff --git a/include/hw/intc/armv7m_nvic.h b/include/hw/intc/armv7m_nvic.h
-index e699546..be3b60f 100644
+index e699546..5bc8aff 100644
 --- a/include/hw/intc/armv7m_nvic.h
 +++ b/include/hw/intc/armv7m_nvic.h
-@@ -84,6 +84,14 @@ struct NVICState {
+@@ -84,6 +84,38 @@ struct NVICState {
  };
  
  /* Interface between CPU and Interrupt controller.  */
@@ -4058,6 +4217,30 @@ index e699546..be3b60f 100644
 +extern bool scribbler_lockup_stops;     /* set by the machine: lockup holds the processor */
 +extern bool scribbler_lockup_dead;      /* the processor is in lockup now */
 +extern uint32_t scribbler_lockup_pc;    /* ... where it locked up */
++
++/*
++ * ... and what the processor's state was then: read when it locked up, before it stops, and kept
++ * until the next lockup (the machines' "chip-fault" property, qemu/hw/arm/chip_fault.c.inc).
++ * Pure reads; nothing of the chip changes for it.
++ */
++typedef struct ScribblerLockup {
++    uint32_t count;             /* lockups so far (0: none yet, the rest is not valid) */
++    int64_t at_ns;              /* when (QEMU_CLOCK_VIRTUAL) */
++    int kind;                   /* 1 taking an exception, 2 inside the HardFault/NMI handler, 3 lazy FP stacking */
++    int exc;                    /* the exception it could not take (before the escalation to HardFault) */
++    int taking;                 /* kind 1: the exception it was taking (else 0) */
++    const char *cause;          /* that fault's CFSR bit name, when QEMU's exception says it; else NULL */
++    uint32_t pc, sp, lr, xpsr, active, vtor;
++    bool fault_regs;            /* the next five are there (ARMv7-M's Main Extension; not ARMv6-M) */
++    uint32_t cfsr, hfsr, mmfar, bfar, shcsr;
++    bool frame_ok;              /* the 8 words at SP could be read */
++    uint32_t frame[8];          /* r0 r1 r2 r3 r12 lr pc xpsr */
++    bool pc_half_ok;
++    uint16_t pc_half;           /* the halfword at pc (0xffff: erased flash) */
++    bool vec_ok[4];
++    uint32_t vec[4];            /* the vector table's words at VTOR + 0, 4, 0x0c, 4 * active */
++} ScribblerLockup;
++extern ScribblerLockup scribbler_lockup;
 +
  /**
   * armv7m_nvic_set_pending: mark the specified exception as pending

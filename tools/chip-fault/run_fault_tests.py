@@ -1,0 +1,638 @@
+#!/usr/bin/env python3
+"""The emulator's side of "chip crashes made visible": tiny programs that crash a chip on purpose,
+run on a qemu-system-arm build, and what the machine's properties `chip-fault` and `chip-ctl` and
+the chip's log then say.
+
+usage: python3 -I tools/chip-fault/run_fault_tests.py QEMU_SYSTEM_ARM [TEST ...] [-v]
+
+Tests (all by default):
+  a  partial   a Creator 5 mainboard chip (GD32H737) whose HardFault vector points past the
+               written part, and whose SysTick calls through a word of erased flash - the shape of
+               the real case: lockup kind 2, UsageFault UNDEFINSTR, CFSR IACCVIOL, HFSR FORCED,
+               stacked PC 0xfffffffe, 0xFFFF at the lockup PC; then a reset (QMP system_reset):
+               the ring says host and after_lockup, the snapshot is kept, it locks up again
+  b  stack     a stack overflow: the stack pointer where there is no memory, a fault; HardFault is
+               taken without its frame (CFSR STKERR - a bus error: the model enforces no MPU, so
+               not MSTKERR) and its handler's push faults: kind 2, PRECISERR, no frame
+  b2 vtor      VTOR pointed where there is no memory, then a fault: the HardFault's vector cannot
+               be read - kind 1 (a fault while taking HardFault), the vectors null
+  c  empty     an erased flash: the vector table's words are 0xFFFFFFFF; it locks up at 0xfffffffe
+  d  loop      a program that asks for a system reset (SYSRESETREQ) every 50 ms: reset_why=program,
+               resets_20s climbing, the ring's entries program/chip
+  e  causes    chip-ctl boot, off, on, QMP system_reset and the board's reset line: host, power,
+               pin, with who asked
+  f  rp2040    an RP2040 whose program's HardFault handler is erased: chip-fault (no reset ring)
+
+No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
+it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
+lines on TCP connections to 127.0.0.1 that QEMU makes to this script (Linux, macOS, Windows
+alike).  Exit status 0: every test passed.
+"""
+import json, mmap, os, shutil, socket, struct, subprocess, sys, tempfile, time
+
+ICOUNT = ['-icount', 'shift=3,sleep=on,align=on']
+
+
+# ---- a few Thumb instructions ----
+
+class Img:
+    """A flash image: halfwords and words at offsets from its start (`base` is its address)."""
+
+    def __init__(self, base, size, fill=0xff):
+        self.base, self.b = base, bytearray([fill]) * size
+
+    def word(self, off, v):
+        self.b[off:off + 4] = struct.pack('<I', v & 0xffffffff)
+
+    def code(self, off, *halfwords):
+        for i, h in enumerate(halfwords):
+            self.b[off + 2 * i:off + 2 * i + 2] = struct.pack('<H', h)
+        return off + 2 * len(halfwords)
+
+    def ldr_lit(self, off, rd, lit_off):
+        """ldr rd, [pc, #x] - the literal at lit_off (word aligned, after the instruction)"""
+        pc = (off + 4) & ~3
+        assert lit_off % 4 == 0 and 0 <= lit_off - pc < 1024
+        return self.code(off, 0x4800 | rd << 8 | (lit_off - pc) // 4)
+
+    def bytes(self, upto=None):
+        return bytes(self.b[:upto])
+
+
+def b_cond(cond, at, to):
+    """b<cond> to (16-bit, cond 0xe = always: the 11-bit form)"""
+    d = (to - (at + 4)) // 2
+    if cond == 0xe:
+        return 0xe000 | (d & 0x7ff)
+    return 0xd000 | cond << 8 | (d & 0xff)
+
+
+B_SELF = 0xe7fe         # b .
+NOP = 0xbf00            # nop
+UDF = 0xde00            # udf #0
+BLX_R3 = 0x4798         # blx r3
+LDR_R3_R0 = 0x6803      # ldr r3, [r0]
+STR_R1_R0 = 0x6001      # str r1, [r0]
+STR_R1_R0_4 = 0x6041    # str r1, [r0, #4]
+STR_R1_R0_8 = 0x6081    # str r1, [r0, #8]
+MOVS_R1_0 = 0x2100      # movs r1, #0
+MOVS_R1_7 = 0x2107      # movs r1, #7
+SUBS_R2_1 = 0x3a01      # subs r2, #1
+PUSH_R4_LR = 0xb510     # push {r4, lr}
+
+H7_FLASH = 0x08000000
+H7_STACK = 0x24001000   # in its AXI SRAM
+
+
+def img_partial():
+    """(a): SysTick every 6000 cycles calls through the erased word at 0x08003000; HardFault's
+    vector is 0x08004001, past the written part (0x200 bytes)"""
+    m = Img(H7_FLASH, 0x200)
+    m.word(0x00, H7_STACK)
+    m.word(0x04, H7_FLASH + 0x101)          # reset
+    m.word(0x08, H7_FLASH + 0x1f1)          # NMI (a b . that is there)
+    m.word(0x0c, H7_FLASH + 0x4001)         # HardFault: erased flash
+    for v in range(4, 15):
+        m.word(4 * v, 0)
+    m.word(0x3c, H7_FLASH + 0x121)          # SysTick
+    # reset: SysTick LOAD = 5999, VAL = 0, CTRL = 7 (enable, interrupt, processor clock); then wait
+    o = m.ldr_lit(0x100, 0, 0x180)          # ldr r0, =0xe000e010
+    o = m.ldr_lit(o, 1, 0x184)              # ldr r1, =5999
+    o = m.code(o, STR_R1_R0_4, MOVS_R1_0, STR_R1_R0_8, MOVS_R1_7, STR_R1_R0, B_SELF)
+    # SysTick: a call through a function pointer read from erased flash
+    o = m.ldr_lit(0x120, 0, 0x188)          # ldr r0, =0x08003000
+    m.code(o, LDR_R3_R0, BLX_R3, B_SELF)
+    m.word(0x180, 0xe000e010)
+    m.word(0x184, 5999)
+    m.word(0x188, H7_FLASH + 0x3000)
+    m.code(0x1f0, B_SELF)
+    return m.bytes()
+
+
+def img_stack():
+    """(b): a stack overflow - its stack pointer where there is no memory (between the H737's DTCM
+    and AXI SRAM); udf: HardFault is taken without its frame (STKERR), and its handler, as a C
+    function's, pushes onto that stack"""
+    m = Img(H7_FLASH, 0x200)
+    m.word(0x00, 0x23000000)
+    m.word(0x04, H7_FLASH + 0x101)
+    m.word(0x08, H7_FLASH + 0x1f1)
+    m.word(0x0c, H7_FLASH + 0x1e1)          # HardFault
+    m.code(0x100, UDF, B_SELF)
+    m.code(0x1e0, PUSH_R4_LR, B_SELF)
+    m.code(0x1f0, B_SELF)
+    return m.bytes()
+
+
+def img_vtor():
+    """(b2): the program points VTOR where there is no memory, then faults: the HardFault's vector
+    cannot be read - a fault while taking an exception (lockup kind 1)"""
+    m = Img(H7_FLASH, 0x200)
+    m.word(0x00, H7_STACK)
+    m.word(0x04, H7_FLASH + 0x101)
+    m.word(0x08, H7_FLASH + 0x1f1)
+    m.word(0x0c, H7_FLASH + 0x1f1)
+    o = m.ldr_lit(0x100, 0, 0x180)          # ldr r0, =0xe000ed08 (VTOR)
+    o = m.ldr_lit(o, 1, 0x184)              # ldr r1, =0x23000000
+    m.code(o, STR_R1_R0, UDF, B_SELF)
+    m.word(0x180, 0xe000ed08)
+    m.word(0x184, 0x23000000)
+    m.code(0x1f0, B_SELF)
+    return m.bytes()
+
+
+def img_empty():
+    """(c): an erased flash"""
+    return Img(H7_FLASH, 0x400).bytes()
+
+
+def img_loop(n=3125000):
+    """(d): 50 ms of chip time (two instructions an iteration, 8 ns each at icount shift 3), then
+    AIRCR = 0x05fa0004 (SYSRESETREQ)"""
+    m = Img(H7_FLASH, 0x200)
+    m.word(0x00, H7_STACK)
+    m.word(0x04, H7_FLASH + 0x101)
+    m.word(0x08, H7_FLASH + 0x1f1)
+    m.word(0x0c, H7_FLASH + 0x1f1)
+    o = m.ldr_lit(0x100, 2, 0x180)          # ldr r2, =n
+    loop = o
+    o = m.code(o, SUBS_R2_1)                # 1: subs r2, #1
+    o = m.code(o, b_cond(0x1, o, loop))     #    bne 1b
+    o = m.ldr_lit(o, 0, 0x184)              # ldr r0, =0xe000ed0c
+    o = m.ldr_lit(o, 1, 0x188)              # ldr r1, =0x05fa0004
+    m.code(o, STR_R1_R0, B_SELF)
+    m.word(0x180, n)
+    m.word(0x184, 0xe000ed0c)
+    m.word(0x188, 0x05fa0004)
+    m.code(0x1f0, B_SELF)
+    return m.bytes()
+
+
+def img_idle():
+    """(e): b ."""
+    m = Img(H7_FLASH, 0x200)
+    m.word(0x00, H7_STACK)
+    m.word(0x04, H7_FLASH + 0x101)
+    m.word(0x08, H7_FLASH + 0x1f1)
+    m.word(0x0c, H7_FLASH + 0x1f1)
+    m.code(0x100, B_SELF)
+    m.code(0x1f0, B_SELF)
+    return m.bytes()
+
+
+def crc32_mpeg2(data):
+    crc = 0xffffffff
+    for byte in data:
+        crc ^= byte << 24
+        for _ in range(8):
+            crc = (crc << 1) ^ 0x04c11db7 if crc & 0x80000000 else crc << 1
+            crc &= 0xffffffff
+    return crc
+
+
+def img_rp2040():
+    """(f): boot2 that vectors into the program at 0x10000100; the program's HardFault vector is
+    erased flash; its reset runs udf (on ARMv6-M a HardFault at once)"""
+    base = 0x10000000
+    m = Img(base, 0x200)
+    # boot2: ldr r0,=0x10000100; ldr r1,=0xe000ed08; str r0,[r1]; ldm r0,{r0,r1}; msr msp,r0; bx r1
+    o = m.ldr_lit(0, 0, 0x20)
+    o = m.ldr_lit(o, 1, 0x24)
+    o = m.code(o, 0x6008, 0xc803, 0xf380, 0x8808, 0x4708)
+    m.word(0x20, base + 0x100)
+    m.word(0x24, 0xe000ed08)
+    boot2 = bytes(m.b[:252])
+    m.word(252, crc32_mpeg2(boot2))
+    m.word(0x100, 0x20001000)
+    m.word(0x104, base + 0x141)
+    m.word(0x108, base + 0x1f1)
+    m.word(0x10c, base + 0x4001)            # HardFault: erased
+    m.code(0x140, UDF, B_SELF)
+    m.code(0x1f0, B_SELF)
+    return m.bytes()
+
+
+# ---- an emulator ----
+
+def listener():
+    l = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    l.bind(('127.0.0.1', 0))
+    l.listen(1)
+    l.settimeout(0.1)
+    return l
+
+
+class Emu:
+    def __init__(self, qemu, tmp, desc, fw, world=False, flash=None, name='emu'):
+        self.tmp, self.name = tmp, name
+        desc_path = os.path.join(tmp, 'desc.json')
+        with open(desc_path, 'w') as f:
+            json.dump(desc, f)
+        fw_path = os.path.join(tmp, name + '-fw.bin')
+        if isinstance(fw, str):
+            fw_path = fw
+        else:
+            with open(fw_path, 'wb') as f:
+                f.write(fw)
+        machine = 'printer-boards,desc=' + desc_path
+        self.world = os.path.join(tmp, 'world') if world else None
+        if self.world:
+            machine += ',world=' + self.world
+        if flash:
+            machine += ',boot-flash=' + flash
+        lq, ls = listener(), listener()
+        args = [qemu] + ICOUNT + ['-M', machine, '-kernel', fw_path, '-display', 'none', '-nodefaults',
+                                  '-qmp', 'tcp:127.0.0.1:%d' % lq.getsockname()[1],
+                                  '-chardev', 'socket,id=s0,host=127.0.0.1,port=%d,nodelay=on' % ls.getsockname()[1],
+                                  '-serial', 'chardev:s0']
+        self.err_path = os.path.join(tmp, name + '.err')
+        self.err = open(self.err_path, 'w')
+        self.p = subprocess.Popen(args, stdout=self.err, stderr=subprocess.STDOUT)
+        try:
+            self.q = self._accept(lq)
+            self.s = self._accept(ls)
+        except BaseException:
+            self.close()
+            raise
+        finally:
+            lq.close()
+            ls.close()
+        self.q.settimeout(10)
+        self.s.settimeout(0.05)
+        self.qbuf = b''
+        self._qmp_line()                     # the greeting
+        self.qmp('qmp_capabilities')
+        self.lines = None
+
+    def _accept(self, l):
+        end = time.time() + 15
+        while True:
+            try:
+                c, _ = l.accept()
+                c.setblocking(True)
+                c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                return c
+            except socket.timeout:
+                if time.time() > end or self.p.poll() is not None:
+                    raise RuntimeError('the emulator did not start: ' + self.log())
+
+    def _qmp_line(self):
+        while b'\n' not in self.qbuf:
+            b = self.q.recv(65536)
+            if not b:
+                raise RuntimeError('the emulator closed its QMP line: ' + self.log())
+            self.qbuf += b
+        line, self.qbuf = self.qbuf.split(b'\n', 1)
+        return json.loads(line)
+
+    def qmp(self, cmd, **args):
+        self.q.sendall(json.dumps({'execute': cmd, 'arguments': args} if args else {'execute': cmd}).encode() + b'\n')
+        while True:
+            r = self._qmp_line()
+            if 'return' in r:
+                return r['return']
+            if 'error' in r:
+                raise RuntimeError('%s: %s' % (cmd, r['error'].get('desc')))
+
+    def prop(self, name):
+        return self.qmp('qom-get', path='/machine', property=name)
+
+    def ctl(self):
+        """chip-ctl as a dict of its key=value words"""
+        return dict(w.split('=', 1) for w in self.prop('chip-ctl').split() if '=' in w)
+
+    def fault(self):
+        return json.loads(self.prop('chip-fault'))
+
+    def ctl_set(self, what):
+        self.qmp('qom-set', path='/machine', property='chip-ctl', value=what)
+
+    def send(self, data):
+        self.s.sendall(data)
+
+    def recv(self, n, timeout=5.0):
+        got, end = b'', time.time() + timeout
+        while len(got) < n and time.time() < end:
+            try:
+                b = self.s.recv(n - len(got))
+            except socket.timeout:
+                continue
+            if not b:
+                break
+            got += b
+        return got
+
+    def drain(self):
+        try:
+            while self.s.recv(4096):
+                pass
+        except socket.timeout:
+            pass
+
+    # the board's lines (ChipLines, ../misc/scribbler_chip_lines.h): boot0, nrst_low, pulses, supply_off, supply_cycles
+    def _lines(self):
+        if self.lines is None:
+            self._lf = open(self.world + '.lines', 'r+b')
+            self.lines = mmap.mmap(self._lf.fileno(), 20)
+        return self.lines
+
+    def line_set(self, field, v):
+        i = ['boot0', 'nrst_low', 'pulses', 'supply_off', 'supply_cycles'].index(field)
+        self._lines()[4 * i:4 * i + 4] = struct.pack('<I', v)
+
+    def line_get(self, field):
+        i = ['boot0', 'nrst_low', 'pulses', 'supply_off', 'supply_cycles'].index(field)
+        return struct.unpack('<I', self._lines()[4 * i:4 * i + 4])[0]
+
+    def pulse(self, boot0=None):
+        """the board's reset pulse (with BOOT0 at `boot0`, when given): the chip looks every 20 ms"""
+        if boot0 is not None:
+            self.line_set('boot0', boot0)
+        self.line_set('pulses', self.line_get('pulses') + 1)
+        time.sleep(0.3)
+
+    def log(self):
+        try:
+            self.err.flush()
+            with open(self.err_path, errors='replace') as f:
+                return f.read()
+        except OSError:
+            return ''
+
+    def close(self):
+        if self.p.poll() is None:
+            self.p.kill()
+        self.p.wait()
+        if self.lines is not None:
+            self.lines.close()
+            self._lf.close()
+            self.lines = None
+        for c in ('q', 's'):
+            if hasattr(self, c):
+                getattr(self, c).close()
+        self.err.close()
+
+
+H737 = {'name': 'chip-fault-h737', 'kinematics': 'corexy', 'mcus': [{'name': 'mcu', 'family': 'gd32h737', 'board': 'creator5'}]}
+RP2040 = {'name': 'chip-fault-rp2040', 'kinematics': 'corexy', 'mcus': [{'name': 'eddy', 'family': 'rp2040'}]}
+
+
+def wait_for(fn, timeout=5.0):
+    end = time.time() + timeout
+    while True:
+        v = fn()
+        if v or time.time() > end:
+            return v
+        time.sleep(0.05)
+
+
+class Check:
+    def __init__(self, name, verbose):
+        self.name, self.verbose, self.fails = name, verbose, []
+
+    def eq(self, what, got, want):
+        if got != want:
+            self.fails.append('%s: %r, expected %r' % (what, got, want))
+        elif self.verbose:
+            print('  ok %s = %r' % (what, got))
+
+    def true(self, what, cond, shown=None):
+        if not cond:
+            self.fails.append('%s%s' % (what, '' if shown is None else ': %r' % (shown,)))
+        elif self.verbose:
+            print('  ok %s' % what)
+
+
+def h(v):
+    return None if v is None else '0x%x' % v
+
+
+# ---- the tests ----
+
+def t_partial(qemu, tmp, c):
+    e = Emu(qemu, tmp, H737, img_partial(), world=True)
+    try:
+        f = wait_for(lambda: (lambda f: f if f['dead'] else None)(e.fault()))
+        c.true('dead', f is not None)
+        f = e.fault()
+        l = f.get('lockup', {})
+        c.eq('lockups', f['lockups'], 1)
+        c.eq('kind', l.get('kind'), 2)
+        c.eq('exc', l.get('exc'), 6)
+        c.eq('cause', l.get('cause'), 'UNDEFINSTR')
+        c.eq('pc', h(l.get('pc')), '0x8004000')
+        c.eq('pc_half', h(l.get('pc_half')), '0xffff')
+        c.eq('active', l.get('active'), 3)
+        c.eq('cfsr', h(l.get('cfsr')), '0x1')
+        c.true('hfsr FORCED', (l.get('hfsr') or 0) & 0x40000000, h(l.get('hfsr')))
+        c.eq('vtor', h(l.get('vtor')), '0x8000000')
+        c.eq('vec_hardfault', h(l.get('vec_hardfault')), '0x8004001')
+        c.eq('vec_active', h(l.get('vec_active')), '0x8004001')
+        c.eq('vec_reset', h(l.get('vec_reset')), '0x8000101')
+        c.eq('vec_sp', h(l.get('vec_sp')), h(H7_STACK))
+        fr = l.get('frame') or {}
+        c.eq('frame pc', h(fr.get('pc')), '0xfffffffe')
+        c.eq('frame xpsr exception (SysTick)', (fr.get('xpsr') or 0) & 0x1ff, 15)
+        c.eq('frame r3', h(fr.get('r3')), '0xffffffff')
+        c.eq('frame lr (after the blx)', h(fr.get('lr')), '0x8000127')
+        ctl = e.ctl()
+        c.eq('chip-ctl dead', ctl.get('dead'), 'lockup')
+        c.eq('chip-ctl pc', ctl.get('pc'), '0x8004000')
+        c.eq('chip-ctl fault', ctl.get('fault'), '1')
+        c.eq('chip-ctl reset_why', ctl.get('reset_why'), 'start')
+        c.eq('chip-ctl resets_20s', ctl.get('resets_20s'), '1')
+        c.eq('ring', [(r['why'], r['by'], r['after_lockup']) for r in f['resets']], [('start', 'host', False)])
+        c.eq('resets_total', f['resets_total'], 1)
+        log = e.log()
+        c.true('log: the lockup line', 'locked up at PC 0x08004000: a fault inside its HardFault handler; the instruction there is erased flash (0xFFFF)' in log, log[-600:])
+        c.true('log: the registers', '(UsageFault UNDEFINSTR; CFSR 0x00000001 HFSR 0x40000000; the first fault at 0xfffffffe)' in log, log[-600:])
+        # a reset: the program runs again and locks up again; the ring says who reset it, and that it was dead
+        e.qmp('system_reset')
+        f = wait_for(lambda: (lambda f: f if f['lockups'] == 2 else None)(e.fault()))
+        c.true('locked up again after the reset', f is not None)
+        f = e.fault()
+        c.eq('ring after reset', [(r['why'], r['by'], r['after_lockup']) for r in f['resets']],
+             [('start', 'host', False), ('host', 'host', True)])
+        c.eq('chip-ctl resets', e.ctl().get('resets'), '2')
+        c.eq('resets_total', f['resets_total'], 2)
+        c.true('lockup time after the reset', f['lockup']['chip_ms'] >= f['resets'][1]['chip_ms'], f)
+    finally:
+        e.close()
+
+
+def t_stack(qemu, tmp, c):
+    e = Emu(qemu, tmp, H737, img_stack(), world=True)
+    try:
+        f = wait_for(lambda: (lambda f: f if f['dead'] else None)(e.fault()))
+        c.true('dead', f is not None)
+        f = e.fault()
+        l = f.get('lockup', {})
+        c.eq('kind', l.get('kind'), 2)
+        c.eq('exc', l.get('exc'), 5)
+        c.eq('cause', l.get('cause'), 'PRECISERR')
+        c.eq('pc (the push)', h(l.get('pc')), '0x80001e0')
+        cfsr = l.get('cfsr') or 0
+        c.true('cfsr STKERR (the HardFault taken without its frame)', cfsr & 0x1000, h(cfsr))
+        c.true('cfsr UNDEFINSTR (the first fault)', cfsr & 0x10000, h(cfsr))
+        c.true('cfsr PRECISERR + BFARVALID', cfsr & 0x8200 == 0x8200, h(cfsr))
+        c.true('bfar below sp', 0x20010000 <= (l.get('bfar') or 0) < 0x23000000, h(l.get('bfar')))
+        c.eq('frame', l.get('frame', 'absent'), None)
+        c.true('sp outside memory', 0x20010000 <= (l.get('sp') or 0) < 0x24000000, h(l.get('sp')))
+        log = e.log()
+        c.true('log: the stack', 'points where there is no memory' in log, log[-600:])
+    finally:
+        e.close()
+
+
+def t_vtor(qemu, tmp, c):
+    e = Emu(qemu, tmp, H737, img_vtor(), world=True)
+    try:
+        f = wait_for(lambda: (lambda f: f if f['dead'] else None)(e.fault()))
+        c.true('dead', f is not None)
+        f = e.fault()
+        l = f.get('lockup', {})
+        c.eq('kind', l.get('kind'), 1)
+        c.eq('exc', l.get('exc'), 3)
+        c.eq('taking', l.get('taking'), 3)
+        c.eq('cause', l.get('cause'), None)
+        c.eq('vtor', h(l.get('vtor')), '0x23000000')
+        c.eq('vectors not readable', [l.get(k, 'absent') for k in ('vec_sp', 'vec_reset', 'vec_hardfault')], [None] * 3)
+        c.true('frame readable', isinstance(l.get('frame'), dict), l.get('frame'))
+        c.eq('frame pc (the udf)', h((l.get('frame') or {}).get('pc')), '0x8000106')
+        log = e.log()
+        c.true('log: kind 1', 'a fault while it was taking HardFault' in log, log[-600:])
+    finally:
+        e.close()
+
+
+def t_empty(qemu, tmp, c):
+    e = Emu(qemu, tmp, H737, img_empty(), world=True)
+    try:
+        f = wait_for(lambda: (lambda f: f if f['dead'] else None)(e.fault()))
+        c.true('dead', f is not None)
+        l = e.fault().get('lockup', {})
+        c.eq('vec_sp', h(l.get('vec_sp')), '0xffffffff')
+        c.eq('vec_reset', h(l.get('vec_reset')), '0xffffffff')
+        c.eq('vec_hardfault', h(l.get('vec_hardfault')), '0xffffffff')
+        c.eq('kind', l.get('kind'), 2)
+        c.eq('cause', l.get('cause'), 'IACCVIOL')
+        c.eq('pc', h(l.get('pc')), '0xfffffffe')
+        c.eq('pc_half (nothing there)', l.get('pc_half', 'absent'), None)
+    finally:
+        e.close()
+
+
+def t_loop(qemu, tmp, c):
+    e = Emu(qemu, tmp, H737, img_loop(), world=True)
+    try:
+        ok = wait_for(lambda: int(e.ctl().get('resets_20s', 0)) >= 4, timeout=10)
+        c.true('resets_20s reaches 4', ok, e.ctl())
+        n1 = int(e.ctl()['resets'])
+        time.sleep(0.5)
+        ctl = e.ctl()
+        c.true('resets climbing', int(ctl['resets']) > n1, (n1, ctl.get('resets')))
+        c.eq('reset_why', ctl.get('reset_why'), 'program')
+        f = e.fault()
+        c.eq('dead', f['dead'], False)
+        c.eq('no lockup', 'lockup' in f, False)
+        c.true('ring at most 16', len(f['resets']) <= 16, len(f['resets']))
+        c.true('ring: program/chip after the start',
+               all((r['why'], r['by']) == ('program', 'chip') for r in f['resets'] if r['why'] != 'start'), f['resets'])
+        gaps = [b['chip_ms'] - a['chip_ms'] for a, b in zip(f['resets'], f['resets'][1:]) if b['why'] == 'program']
+        c.true('about 50 ms between resets (chip time)', gaps and all(40 <= g <= 70 for g in gaps[1:]), gaps)
+        c.true('resets_total = chip-ctl resets', f['resets_total'] >= int(ctl['resets']), (f['resets_total'], ctl['resets']))
+    finally:
+        e.close()
+
+
+def t_causes(qemu, tmp, c):
+    e = Emu(qemu, tmp, H737, img_idle(), world=True)
+    try:
+        def last():
+            r = e.fault()['resets'][-1]
+            return (r['why'], r['by'])
+        time.sleep(0.2)
+        e.ctl_set('boot')
+        c.true('boot: the ROM loader', wait_for(lambda: e.ctl().get('loader') == 'rom'), e.ctl())
+        c.eq('boot', last(), ('host', 'host'))
+        e.qmp('system_reset')
+        c.true('system_reset: out of the loader', wait_for(lambda: e.ctl().get('loader') == 'none'), e.ctl())
+        c.eq('system_reset', last(), ('host', 'host'))
+        e.ctl_set('off')
+        c.true('off', wait_for(lambda: e.ctl().get('power') == 'off'), e.ctl())
+        c.eq('off', last(), ('power', 'host'))
+        e.ctl_set('on')
+        c.true('on', wait_for(lambda: e.ctl().get('power') == 'on'), e.ctl())
+        c.eq('on', last(), ('power', 'host'))
+        n = int(e.ctl()['resets'])
+        e.pulse()
+        c.true('the board\'s reset pulse', wait_for(lambda: int(e.ctl()['resets']) > n), e.ctl())
+        c.eq('pulse', last(), ('pin', 'board'))
+        ctl, f = e.ctl(), e.fault()
+        c.eq('reset_why', ctl.get('reset_why'), 'pin')
+        c.eq('resets_total = resets', f['resets_total'], int(ctl['resets']))
+        c.eq('ring', [r['why'] for r in f['resets']], ['start', 'host', 'host', 'power', 'power', 'pin'])
+        c.true('no fault=', 'fault' not in ctl and 'dead' not in ctl, ctl)
+    finally:
+        e.close()
+
+
+def t_rp2040(qemu, tmp, c):
+    e = Emu(qemu, tmp, RP2040, img_rp2040())
+    try:
+        f = wait_for(lambda: (lambda f: f if f['dead'] else None)(e.fault()))
+        c.true('dead', f is not None, e.log()[-600:])
+        f = e.fault()
+        l = f.get('lockup', {})
+        c.eq('kind', l.get('kind'), 2)
+        c.eq('pc_half', h(l.get('pc_half')), '0xffff')
+        c.eq('pc', h(l.get('pc')), '0x10004000')
+        c.eq('cfsr (ARMv6-M has none)', l.get('cfsr', 'absent'), None)
+        c.eq('hfsr', l.get('hfsr', 'absent'), None)
+        c.eq('vtor', h(l.get('vtor')), '0x10000100')
+        c.eq('vec_hardfault', h(l.get('vec_hardfault')), '0x10004001')
+        c.eq('no reset ring', ('resets' in f, 'resets_total' in f), (False, False))
+        try:
+            e.prop('chip-ctl')
+            c.true('no chip-ctl on an RP2040', False)
+        except RuntimeError:
+            pass
+    finally:
+        e.close()
+
+
+TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
+         ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040)]
+
+
+def main(argv):
+    verbose = '-v' in argv
+    argv = [a for a in argv if a != '-v']
+    if not argv or argv[0] in ('-h', '--help'):
+        print(__doc__)
+        return 2
+    qemu, want = argv[0], set(argv[1:])
+    failed = 0
+    for letter, name, fn in TESTS:
+        if want and letter not in want and name not in want:
+            continue
+        c = Check(name, verbose)
+        tmp = tempfile.mkdtemp(prefix='chip-fault-')
+        t0 = time.time()
+        try:
+            if verbose:
+                print('(%s) %s' % (letter, name))
+            fn(qemu, tmp, c)
+        except (OSError, RuntimeError, KeyError, ValueError) as x:
+            c.fails.append('%s: %s' % (type(x).__name__, x))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+        print('(%s) %-13s %s  %.1f s' % (letter, name, 'ok' if not c.fails else 'FAILED', time.time() - t0))
+        for f in c.fails:
+            print('      ' + f)
+        failed += bool(c.fails)
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

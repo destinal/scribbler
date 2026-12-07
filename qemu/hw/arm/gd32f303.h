@@ -229,6 +229,21 @@ struct GD32State {
     QEMUTimer *lines_timer;
     bool board_held;                /* the board holds the reset line low: the processor waits, the line deaf and mute */
     uint32_t ctl_resets;            /* resets so far, the machine's start among them */
+    /*
+     * The last resets with their causes (gd32_reset(), gd32_reset_note()): the machine's
+     * "chip-fault" property and chip-ctl's reset_why=, resets_20s= (chip_fault.c.inc).  Bookkeeping
+     * only.  The cause of a reset the machine asks for itself is set just before it asks
+     * (gd32_reset_why()); a reset nobody named is the monitor's system_reset (GD32_WHY_HOST).
+     */
+#define GD32_RESET_RING 16
+    struct GD32Reset {
+        int64_t at_ns;              /* QEMU_CLOCK_VIRTUAL */
+        uint8_t why, by;            /* GD32_WHY_*, GD32_BY_* */
+        bool after_lockup;          /* the processor was in lockup when it came */
+    } reset_ring[GD32_RESET_RING];
+    uint32_t reset_notes;           /* entries made so far: the ring holds the last GD32_RESET_RING of them */
+    uint8_t reset_why, reset_by;    /* the cause of the reset just asked for; 0: none named */
+    uint32_t reset_lockups;         /* scribbler_lockup.count at the last entry */
     uint64_t ctl_rx, ctl_tx;        /* bytes its serial line has brought and taken away */
     /* ... another program put into its flash while the printer runs (chip-ctl "load=FILE"): how the program was loaded at the start */
     int prog_kind;                  /* 0: none (a chip without a program), 1: gd32_load_app(), 2: gd32_load_image(), 3: stm32_load() */
@@ -259,6 +274,11 @@ void gd32_load_app(GD32State *s, const char *file);
  */
 uint32_t gd32_load_image(GD32State *s, const char *file, uint32_t raw_at);
 void gd32_reset(GD32State *s);
+/* the cause of the reset the machine is about to ask for, or a restart of the processor that is no chip reset */
+enum { GD32_WHY_START = 1, GD32_WHY_HOST, GD32_WHY_POWER, GD32_WHY_PIN, GD32_WHY_LOADER, GD32_WHY_PROGRAM };
+enum { GD32_BY_HOST = 1, GD32_BY_BOARD, GD32_BY_CHIP };
+void gd32_reset_why(GD32State *s, int why, int by);
+void gd32_reset_note(GD32State *s, int why, int by);
 /* the chip has Creality's boot loader, which gives VERSION as the board's and the firmware's (25 characters) */
 void gd32_boot_loader(GD32State *s, const char *version);
 /*

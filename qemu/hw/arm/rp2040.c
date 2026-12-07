@@ -77,6 +77,7 @@
 #include "qemu/timer.h"
 #include "system/cpu-timers.h"
 #include "qapi/error.h"
+#include "qapi/visitor.h"
 #include "hw/core/irq.h"
 #include "hw/arm/armv7m.h"
 #include "hw/intc/armv7m_nvic.h"
@@ -86,6 +87,7 @@
 #include "system/address-spaces.h"
 #include "target/arm/cpu.h"
 #include "rp2040.h"
+#include "chip_fault.c.inc"
 
 #define ROM_SIZE        (16 * KiB)
 #define SVC_BASE        0x00004000
@@ -1747,6 +1749,21 @@ void rp2040_load(Rp2040 *r, const char *file)
     memcpy(r->flash_mem, data, len);
 }
 
+/*
+ * The machine's property "chip-fault" (qom-get /machine chip-fault, read only): the processor's
+ * last lockup (chip_fault.c.inc).  No reset ring here (no reset causes kept for this chip yet),
+ * and no chip-ctl: a reader watches "dead" in this one.
+ */
+static void rp2040_fault_get(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    g_autoptr(GString) j = chip_fault_json(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    char *p;
+
+    g_string_append(j, "}");
+    p = j->str;
+    visit_type_str(v, name, &p, errp);
+}
+
 Rp2040 *rp2040_init(GD32State *s, Object *owner, const char *name, int index, uint8_t tag, Chardev *usb)
 {
     Rp2040 *r = g_new0(Rp2040, 1);
@@ -1812,6 +1829,10 @@ Rp2040 *rp2040_init(GD32State *s, Object *owner, const char *name, int index, ui
     qdev_connect_clock_in(armv7m, "cpuclk", s->sysclk);
     object_property_set_link(OBJECT(armv7m), "memory", OBJECT(&s->mem), &error_abort);
     sysbus_realize(SYS_BUS_DEVICE(armv7m), &error_fatal);
+    if (!object_property_find(owner, "chip-fault")) {
+        object_property_add(owner, "chip-fault", "str", rp2040_fault_get, NULL, NULL, r);
+        object_property_set_description(owner, "chip-fault", "The processor's last lockup (JSON)");
+    }
 
     for (i = 0; i < 4; i++) {
         r->tm_who[i] = (struct Rp2040Alarm){ r, i };
