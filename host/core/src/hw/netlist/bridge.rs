@@ -166,6 +166,27 @@ fn calibrated(m: &Machine, cfg: Option<&Config>) -> (Machine, Vec<String>) {
     (out, said)
 }
 
+/// Each calibration figure of the machine as a start would take it now: (its path, the number, how it is said -
+/// "PATH: N, from ..."). For a figure that leaves the file's "calibration" block (`update.rs`): it keeps that number.
+pub(crate) fn calibration_now(m: &Machine, cfg: Option<&Config>) -> Vec<(String, Value, String)> {
+    let (mut out, said) = calibrated(m, cfg);
+    m.calibration
+        .iter()
+        .filter_map(|c| {
+            let place = match c.sets.split_once('.') {
+                Some(("mechanics", rest)) => slot(&mut out.mechanics, rest)?.clone(),
+                Some(("parts", rest)) => {
+                    let (id, rest) = rest.split_once('.')?;
+                    slot(&mut out.parts.iter_mut().find(|p| p.id == id)?.raw, rest)?.clone()
+                }
+                _ => return None,
+            };
+            let line = said.iter().find(|s| s.starts_with(&format!("{}: ", c.sets)))?.clone();
+            Some((c.sets.clone(), place, line))
+        })
+        .collect()
+}
+
 /// How a figure of the printer's saved calibration is said.
 const SAVED: &str = "from the printer's saved calibration";
 
@@ -187,7 +208,7 @@ pub fn calibration_line(said: &[String]) -> Option<String> {
     let what = if said.iter().all(|s| s.starts_with("mechanics.joints.")) {
         "(mm a turn of a motor: the firmware's configuration decides them)"
     } else {
-        "(tool holders' places, offsets: what a calibration finds)"
+        "(nozzle offsets, the probe's and the cup's places: what a calibration finds)"
     };
     Some(format!(
         "{} calibration figure{} {what} {whence}, as at each start{}",

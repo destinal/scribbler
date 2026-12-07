@@ -718,3 +718,19 @@ fn a_shared_pin_is_read_as_its_first_user_reads_it_and_an_alias_is_its_pin() {
     );
     assert_eq!(wrong(&r), ["wrong:hd_home/X.pin:mcu.PA15:polarity"]);
 }
+
+/// A Creator 5's tool holders are hardware (the template's rev 3): where its firmware believes one is
+/// ([creator5_toolchanger] tN_dock_x/y) is only said, as a note with the configuration's line, where it differs.
+#[test]
+fn a_holder_the_firmware_believes_elsewhere_is_a_note() {
+    let id = "flashforge/creator5-pro";
+    let hardware = adopt::text_of(&adopt::machine_from(id, library::get("printers", id).expect("the template"), Some("C5")), &[]);
+    let factory = "[creator5_toolchanger]\nt0_dock_x: 298.219\nt0_dock_y: 56.472\nt1_dock_x: 298.605\nt1_dock_y: 107.100\n";
+    let holders = |r: &Report| r.findings.iter().filter(|f| f.key.starts_with("note:holder.")).cloned().collect::<Vec<_>>();
+    assert!(holders(&lint(&hardware, factory)).is_empty());
+    let r = lint(&hardware, &factory.replace("t1_dock_x: 298.605", "t1_dock_x: 297.9"));
+    let h = holders(&r);
+    assert_eq!(h.len(), 1);
+    assert_eq!((h[0].class, h[0].key.as_str(), h[0].at.clone()), (Class::Note, "note:holder.t1", Some(("printer.cfg".to_string(), 4))));
+    assert_eq!(h[0].what, "the firmware believes T1's holder at X 297.9 Y 107.1; it is at X 298.605 Y 107.1 (mechanics.changer.docks[1].at): -0.705 mm off in X, 0 in Y. A pickup or a return of T1 meets it that far off, as on a real printer; the firmware's holder calibration finds where it is");
+}

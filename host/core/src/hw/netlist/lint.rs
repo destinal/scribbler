@@ -1294,6 +1294,12 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         });
     }
 
+    // ---- where the firmware believes each tool holder is, against where the file has it
+    let believed = |section: &str, key: &str| {
+        cfg.get(section, key).and_then(|v| Some((v.text.trim().parse::<f64>().ok()?, Some((v.file.clone(), v.line)))))
+    };
+    c.out.findings.extend(holders_believed(m, &believed));
+
     // ---- what the file says is known
     let acks: Vec<String> = doc.value["ack"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(str::to_string)).collect();
     for f in &mut c.out.findings {
@@ -1309,6 +1315,53 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
     };
     c.out.findings.sort_by_key(|f| rank(f.class));
     c.out
+}
+
+/// A configuration's number for a section's key, and where it is written (None: the saved calibration).
+type Believed<'a> = dyn Fn(&str, &str) -> Option<(f64, Option<(String, usize)>)> + 'a;
+
+/// A note for each tool holder the firmware believes elsewhere than it is: a Creator 5's `[creator5_toolchanger]
+/// tN_dock_x/y` (its saved calibration over them) against the holder's place in the file (`mechanics.changer.docks[].at`:
+/// hardware since the template's rev 3). Not an error - a real printer is like that until its holder calibration runs -
+/// but a pickup or a return there is off by as much. `believed(section, key)`: the number and where it is written.
+fn holders_believed(m: &Machine, believed: &Believed) -> Vec<Finding> {
+    if m.mechanics["changer"]["model"] != "carriage-lock" {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for (i, d) in m.mechanics["changer"]["docks"].as_array().into_iter().flatten().enumerate() {
+        let tool = d["tool"].as_u64().unwrap_or(i as u64);
+        let (Some(x), Some(y)) = (d["at"][0].as_f64(), d["at"][1].as_f64()) else { continue };
+        let (Some((bx, at)), Some((by, _))) =
+            (believed("creator5_toolchanger", &format!("t{tool}_dock_x")), believed("creator5_toolchanger", &format!("t{tool}_dock_y")))
+        else {
+            continue;
+        };
+        let (dx, dy) = (bx - x, by - y);
+        if dx.abs() < 0.0005 && dy.abs() < 0.0005 {
+            continue;
+        }
+        let round = |v: f64| (v * 1000.0).round() / 1000.0;
+        out.push(Finding {
+            class: Class::Note,
+            key: format!("note:holder.t{tool}"),
+            says: format!("[creator5_toolchanger] t{tool}_dock_x {} t{tool}_dock_y {}", round(bx), round(by)),
+            at,
+            what: format!(
+                "the firmware believes T{tool}'s holder at X {} Y {}; it is at X {x} Y {y} (mechanics.changer.docks[{i}].at): {} mm off in X, {} in Y. A pickup or a return of T{tool} meets it that far off, as on a real printer; the firmware's holder calibration finds where it is",
+                round(bx),
+                round(by),
+                round(dx),
+                round(dy)
+            ),
+            hints: Vec::new(),
+            part: None,
+            part_form: None,
+            fix: None,
+            acked: false,
+        });
+    }
+    out
 }
 
 /// The check for a printer that runs from its hardware file. `fresh`: read the configuration as
@@ -1363,6 +1416,21 @@ pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Re
                     );
                 }
             }
+            // the holders as the firmware believes them with its saved calibration over the configuration
+            let cfg = Cfg::read(&files);
+            let believed = |section: &str, key: &str| {
+                let saved = from.get(key).and_then(|_| c[SECTION].get(key)).and_then(|v| v.trim().parse::<f64>().ok());
+                match saved {
+                    Some(v) => Some((v, None)),
+                    None => cfg.get(section, key).and_then(|v| Some((v.text.trim().parse::<f64>().ok()?, Some((v.file.clone(), v.line))))),
+                }
+            };
+            let acked: Vec<String> = report.findings.iter().filter(|f| f.acked).map(|f| f.key.clone()).collect();
+            report.findings.retain(|f| !f.key.starts_with("note:holder."));
+            report.findings.extend(holders_believed(&machine, &believed).into_iter().map(|mut f| {
+                f.acked = acked.contains(&f.key);
+                f
+            }));
         }
     }
     Ok(report)

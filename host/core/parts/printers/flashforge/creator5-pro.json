@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "flashforge/creator5-pro",
-  "rev": 2,
+  "rev": 3,
   "name": "Creator 5 Pro",
   "about": "The Creator 5 Pro on OpenCreator's firmware as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. Four controller boards behind the X2600: the mainboard's GD32H737, which drives the X, Y and Z motors with its own H-bridges, the eBoard on the carriage, the heaterBoard and the levelBoard. CoreXY; four tool heads in holders at the right, a lock on the carriage; a probe pin and a calibration cup, each sensed by a coil. With the chamber's heater and fans.",
   "fits": [
@@ -634,38 +634,6 @@
       }
     },
     "calibration": {
-      "mechanics.changer.docks[0].at[0]": {
-        "section": "creator5_toolchanger",
-        "key": "t0_dock_x"
-      },
-      "mechanics.changer.docks[0].at[1]": {
-        "section": "creator5_toolchanger",
-        "key": "t0_dock_y"
-      },
-      "mechanics.changer.docks[1].at[0]": {
-        "section": "creator5_toolchanger",
-        "key": "t1_dock_x"
-      },
-      "mechanics.changer.docks[1].at[1]": {
-        "section": "creator5_toolchanger",
-        "key": "t1_dock_y"
-      },
-      "mechanics.changer.docks[2].at[0]": {
-        "section": "creator5_toolchanger",
-        "key": "t2_dock_x"
-      },
-      "mechanics.changer.docks[2].at[1]": {
-        "section": "creator5_toolchanger",
-        "key": "t2_dock_y"
-      },
-      "mechanics.changer.docks[3].at[0]": {
-        "section": "creator5_toolchanger",
-        "key": "t3_dock_x"
-      },
-      "mechanics.changer.docks[3].at[1]": {
-        "section": "creator5_toolchanger",
-        "key": "t3_dock_y"
-      },
       "mechanics.tools[0].nozzle[2]": {
         "section": "creator5_toolchanger",
         "key": "station_z",
@@ -745,7 +713,7 @@
     "OpenCreator's Kalico configuration for the Creator 5 Pro (printer.base.cfg, printer.cfg, printer.motor.cfg, printer.pro.cfg, printer.creator5.cfg, printer.vibration.cfg, printer.probe.cfg) as a printer made from an OpenCreator eMMC image has it: every pin, the four serial lines (the boards are in the order the configuration names their chips: eboard, mcu, eheaterboard, levelboard), rotation distances (40.4 mm a turn for both belts; Z 8 mm a turn through 2.4:1; the extruders 19.15 mm through 6.5:1), travel, the accelerometer's axes_map",
     "the motors' figures (1.7 ohm, 2.6 mH, 0.1729 V/(rad/s)): the configuration's [mclib stepper_x|y|z] motor_rs, motor_ls, motor_km - the same for all three; the current each runs at is the firmware's (run_current, taken from the configuration at each start)",
     "where the frame stops X and Y (the joints' ranges, hard_stops): a guess, cfg.rs's own - half a millimetre beyond the configuration's travel (-2..310, -5..260); how far the belts give against it (\"give\"): 0.5 and 0.7 mm, the defaults of Creality's accelerometer homing, cfg.rs's own",
-    "the holders' places, the nozzles' offsets, where the probe pin and the calibration cup are: not hardware but what the firmware's calibration finds on each printer and writes into [creator5_toolchanger] (tN_dock_x/y; tN_measure against t0_measure and station_z; t0_measure - station; t0_measure). They are listed under \"calibration\" and read from the printer's configuration at each start; the numbers written in the mechanics are the factory figures of the ONE printer this was read from, used only where a configuration lacks the key",
+    "the tool holders' places (mechanics.changer.docks[].at): hardware - where the holders ARE, the factory figures of [creator5_toolchanger] tN_dock_x/y. Where the firmware THINKS they are is its own: printer.cfg and the saved calibration (extruder.json), which the firmware's holder calibration rewrites; the two may differ, and a holder the firmware is wrong about is missed, as on a real printer (rev 3; before, the holders were built where the configuration said). The nozzles' offsets, where the probe pin and the calibration cup are: not hardware but what the firmware's calibration finds on each printer and writes into [creator5_toolchanger] (tN_measure against t0_measure and station_z; t0_measure - station; t0_measure). They are listed under \"calibration\" and read from the printer's configuration at each start; the numbers written in the mechanics are the factory figures of the ONE printer this was read from, used only where a configuration lacks the key",
     "the lock: [manual_stepper gear_stepper] (20 full steps a turn, 0.00215841 a turn); it holds a head from 0.035 and turns 0.12 at most: half and 12/7 of the firmware's first turn (the macro STEPPER_LOCK's MOVE=0.07), cfg.rs's own guess",
     "the probe's and the cup's coils (2 MHz, 2.2 MHz, 60 kHz a millimetre), the cup's size, the carriage's resonances (50 Hz in X, 40 Hz in Y), heater powers: guesses, cfg.rs's own - none measured on a real printer",
     "bed size 250 x 250: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it; the build plate 1 mm thick: a guess",

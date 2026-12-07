@@ -124,6 +124,35 @@ fn template_at_start(dir: &Path, config: &Path) -> Vec<String> {
             Err(why) => kept.push(json!({"path": path, "yours": has, "was": was, "now": now, "why": why})),
         }
     }
+    // A figure that leaves the "calibration" block keeps the number its last start read (the printer's saved
+    // calibration, else its configuration): from now on it is the file's own - hardware, as the Creator 5's tool
+    // holders' places became (rev 3) - and the printer's holders stay where its firmware believes they are.
+    let mut held = Vec::new();
+    if let Some(t) = taken.iter().find(|t| t["path"] == "calibration") {
+        let left: Vec<String> =
+            t["was"].as_object().into_iter().flatten().map(|(k, _)| k.clone()).filter(|k| t["now"].get(k).is_none()).collect();
+        let file = config.join("printer.cfg");
+        let cfg = file.is_file().then(|| crate::cfg::read(&file)).filter(|c| !c.is_empty());
+        let now = super::read_text(&text, &super::defs_of(dir))
+            .map(|(m, _)| super::bridge::calibration_now(&m, cfg.as_ref()))
+            .unwrap_or_default();
+        for (path, value, said) in now.into_iter().filter(|(p, _, _)| left.contains(p)) {
+            let has = jsonc::parse(&new_text).map(|d| jsonc::at(&d.value, &path).clone()).unwrap_or(Value::Null);
+            if has == value {
+                held.push(json!({"path": path, "value": value, "said": said}));
+                continue;
+            }
+            match jsonc::set(&new_text, &path, &value) {
+                Ok(t) => {
+                    new_text = t;
+                    held.push(json!({"path": path, "was": has, "value": value, "said": said}));
+                }
+                Err(why) => {
+                    lines.push(format!("note: {path} could not be fixed at its last figure ({why}): the file's own {} stands", short(&has)))
+                }
+            }
+        }
+    }
     if !taken.is_empty() {
         // only what still reads and runs
         if let Err(e) = super::lowered_text(dir, config, &new_text) {
@@ -146,12 +175,36 @@ fn template_at_start(dir: &Path, config: &Path) -> Vec<String> {
     for k in &kept {
         lines.push(kept_line(k));
     }
+    lines.extend(held.iter().filter(|h| h.get("was").is_some()).map(held_line));
+    let same: Vec<&str> = held.iter().filter(|h| h.get("was").is_none()).filter_map(|h| h["path"].as_str()).collect();
+    if !same.is_empty() {
+        lines.push(format!(
+            "{} figure{} the hardware file's own now (no longer read from the configuration at each start), at the number{} the file already had, which {} the last start's: {}",
+            same.len(),
+            if same.len() == 1 { " is" } else { "s are" },
+            if same.len() == 1 { "" } else { "s" },
+            if same.len() == 1 { "is" } else { "are" },
+            same.join(", ")
+        ));
+    }
     let mut record: Vec<Value> = read_json(&dir.join(RECORD)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
     record.push(json!({"at": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
-                       "template": id, "from_rev": from_rev, "to_rev": to_rev, "taken": taken, "kept": kept}));
+                       "template": id, "from_rev": from_rev, "to_rev": to_rev, "taken": taken, "kept": kept, "held": held}));
     let skip = record.len().saturating_sub(10);
     let _ = write_json(&dir.join(RECORD), &Value::Array(record.into_iter().skip(skip).collect()));
     lines
+}
+
+/// A figure that left the template's "calibration" block, kept at the number its last start read.
+fn held_line(h: &Value) -> String {
+    let said = h["said"].as_str().unwrap_or("");
+    let whence = said.split_once(", ").map_or("", |(_, w)| w);
+    format!(
+        "{} is the hardware file's own figure now (no longer read from the configuration at each start): kept at {}, its last start's figure ({whence}){}",
+        h["path"].as_str().unwrap_or(""),
+        short(&h["value"]),
+        if h.get("was").is_some() { " - written into the file; `scribbler hw ID undo` takes it back" } else { "" }
+    )
 }
 
 fn kept_line(k: &Value) -> String {
@@ -195,6 +248,11 @@ pub fn lines(dir: &Path) -> Vec<String> {
                 short(&t["was"]),
                 short(&t["now"])
             ));
+        }
+        for h in last["held"].as_array().into_iter().flatten().filter(|h| h.get("was").is_some()) {
+            if *jsonc::at(&file.value, h["path"].as_str().unwrap_or("")) == h["value"] {
+                out.push(held_line(h));
+            }
         }
     }
     out.extend(open(dir).iter().map(kept_line));

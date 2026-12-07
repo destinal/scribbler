@@ -1476,7 +1476,8 @@ fn the_creator_5_s_parts_drive_the_description() {
 }
 
 /// The figures a calibration finds are not hardware: with a configuration they are the configuration's, read at
-/// each start as cfg.rs reads them; the numbers in the file serve only where the configuration has none.
+/// each start as cfg.rs reads them; the numbers in the file serve only where the configuration has none. The tool
+/// holders' places are not among them (rev 3): where a holder IS is hardware, whatever the firmware believes.
 #[test]
 fn calibration_figures_are_the_configuration_s_not_the_file_s() {
     let text = template_text(C5PRO, "C5");
@@ -1488,10 +1489,11 @@ fn calibration_figures_are_the_configuration_s_not_the_file_s() {
     let cfg = crate::cfg::parse(&format!("[stepper_x]\nmicrosteps: 16\n{recalibrated}"), std::path::Path::new("."));
     let out = lowered_with(&text, Some(&cfg), &c5_fw());
     let d = &out.description;
-    // the holders' places; each nozzle against T0's (t0_measure - tN_measure, station_z - tN_measure_z)
+    // the holders stay where the file has them, whatever the configuration says the firmware believes;
+    // each nozzle against T0's (t0_measure - tN_measure, station_z - tN_measure_z)
     assert_eq!(
-        (&d["docks"]["heads"][1]["x"], &d["docks"]["heads"][1]["y"], &d["docks"]["heads"][0]["x"]),
-        (&json!(297.9), &json!(107.35), &json!(298.219))
+        (&d["docks"]["heads"][1]["x"], &d["docks"]["heads"][1]["y"], &d["docks"]["heads"][3]["x"]),
+        (&json!(298.605), &json!(107.1), &json!(298.238))
     );
     assert_eq!(
         (&d["docks"]["heads"][0]["offset"], &d["docks"]["heads"][1]["offset"], &d["docks"]["heads"][2]["offset"]),
@@ -1502,19 +1504,10 @@ fn calibration_figures_are_the_configuration_s_not_the_file_s() {
     assert_eq!((&d["probe_offset"], &d["fixture"]["x"], &d["fixture"]["y"]), (&json!([-12.8, 0.1]), &json!(15.9), &json!(215.1)));
     assert!(out.guesses.iter().any(|g| g.contains("it sits at [-12.8, 0.1] mm from the carriage's place")), "{:?}", out.guesses);
     assert!(out.guesses.iter().any(|g| g.contains("at X 15.9 Y 215.1 (T0's factory calibration)")), "{:?}", out.guesses);
-    // what the configuration lacks stays the file's own figure, and each is said: the fourth holder's Y, and the
-    // fourth tool, which was not measured
-    assert_eq!(
-        (&d["docks"]["heads"][3]["x"], &d["docks"]["heads"][3]["y"], &d["docks"]["heads"][3]["offset"]),
-        (&json!(299.0), &json!(207.14), &json!([-0.064, -0.06, -2.515]))
-    );
-    assert_eq!(out.calibration.len(), 22, "{:?}", out.calibration);
-    assert!(
-        out.calibration
-            .contains(&"mechanics.changer.docks[1].at[0]: 297.9, from printer.cfg's [creator5_toolchanger] t1_dock_x".to_string()),
-        "{:?}",
-        out.calibration
-    );
+    // what the configuration lacks stays the file's own figure, and each is said: the fourth tool, which was not measured
+    assert_eq!(&d["docks"]["heads"][3]["offset"], &json!([-0.064, -0.06, -2.515]));
+    assert_eq!(out.calibration.len(), 14, "{:?}", out.calibration);
+    assert!(!out.calibration.iter().any(|c| c.starts_with("mechanics.changer.docks")), "{:?}", out.calibration);
     assert!(
         out.calibration.contains(
             &"mechanics.tools[1].nozzle[1]: -0.2, from printer.cfg's [creator5_toolchanger] t0_measure_y - t1_measure_y".to_string()
@@ -1522,16 +1515,13 @@ fn calibration_figures_are_the_configuration_s_not_the_file_s() {
         "{:?}",
         out.calibration
     );
-    assert!(out.calibration.contains(&"mechanics.changer.docks[3].at[1]: 207.14, the hardware file's own figure: printer.cfg has no [creator5_toolchanger] t3_dock_y".to_string()), "{:?}", out.calibration);
+    assert!(out.calibration.contains(&"mechanics.tools[3].nozzle[0]: -0.064, the hardware file's own figure: printer.cfg has no [creator5_toolchanger] t0_measure_x - t3_measure_x".to_string()), "{:?}", out.calibration);
     assert_eq!(bridge::calibration_line(&out.calibration).unwrap(),
-               "18 calibration figures (tool holders' places, offsets: what a calibration finds) read from the configuration, as at each start; 4 the configuration does not have: the hardware file's own figure");
+               "11 calibration figures (nozzle offsets, the probe's and the cup's places: what a calibration finds) read from the configuration, as at each start; 3 the configuration does not have: the hardware file's own figure");
     // a figure whose line is taken out of "calibration" is the file's own again, whatever the configuration says
-    let line = text.lines().find(|l| l.contains("\"mechanics.changer.docks[1].at[0]\"")).expect("a figure a line");
+    let line = text.lines().find(|l| l.contains("\"mechanics.tools[1].nozzle[0]\"")).expect("a figure a line");
     let pinned = lowered_with(&text.replace(&format!("{line}\n"), ""), Some(&cfg), &c5_fw());
-    assert_eq!(
-        (&pinned.description["docks"]["heads"][1]["x"], &pinned.description["docks"]["heads"][1]["y"], pinned.calibration.len()),
-        (&json!(298.605), &json!(107.35), 21)
-    );
+    assert_eq!((&pinned.description["docks"]["heads"][1]["offset"][0], pinned.calibration.len()), (&json!(-0.02), 13));
     // without a configuration (and with one that has no such section) the file's own figures stand: the stock printer's
     let bare = lowered_with(&text, None, &c5_fw());
     assert_eq!(bare.description["docks"], lowered_with(&text, Some(&c5_cfg()), &c5_fw()).description["docks"]);
@@ -1542,16 +1532,19 @@ fn calibration_figures_are_the_configuration_s_not_the_file_s() {
     );
     // a part that is disabled takes its figures with it
     let off = lowered_with(&text.replace("\"level_cup\": {", "\"level_cup\": {\"enabled\": false, "), Some(&cfg), &c5_fw());
-    assert_eq!((off.description.get("fixture"), off.calibration.len()), (None, 20));
+    assert_eq!((off.description.get("fixture"), off.calibration.len()), (None, 12));
     // a figure that names nothing of the file, or does not say where the configuration has it: an error with its line
-    let wrong = errors(&text.replace("\"mechanics.changer.docks[1].at[0]\"", "\"mechanics.changer.docks[7].at[0]\""));
+    let wrong = errors(&text.replace("\"mechanics.tools[1].nozzle[0]\"", "\"mechanics.tools[7].nozzle[0]\""));
     assert!(
         wrong.len() == 1
             && wrong[0].contains("calibration")
-            && wrong[0].contains("\"mechanics.changer.docks[7].at[0]\" is not a number of this file's"),
+            && wrong[0].contains("\"mechanics.tools[7].nozzle[0]\" is not a number of this file's"),
         "{wrong:?}"
     );
-    let wrong = errors(&text.replace("{\"section\": \"creator5_toolchanger\", \"key\": \"t1_dock_x\"}", "{\"key\": \"t1_dock_x\"}"));
+    let wrong = errors(&text.replace(
+        "{\"section\": \"creator5_toolchanger\", \"key\": \"t0_measure_x\", \"minus\": \"t1_measure_x\"}",
+        "{\"key\": \"t0_measure_x\", \"minus\": \"t1_measure_x\"}",
+    ));
     assert!(wrong.len() == 1 && wrong[0].contains("a calibration figure says where the configuration has it"), "{wrong:?}");
     // the other templates have no such figures
     for id in [KE, K1C, "creality/hi", "creality/k2"] {
@@ -1749,14 +1742,15 @@ fn a_creator_5_s_saved_calibration_stands_over_its_configuration() {
     let same = lowered();
     assert_eq!(crate::jsonfmt::to_string(&same.description), crate::jsonfmt::to_string(&plain.description));
     assert_eq!(same.guesses, plain.guesses);
-    assert!(same.calibration.contains(&"mechanics.changer.docks[0].at[0]: 298.219, from the printer's saved calibration x_check_pos (over printer.cfg's [creator5_toolchanger] t0_dock_x)".to_string()), "{:?}", same.calibration);
-    // a printer calibrated anew: the second holder, the second tool's measurement, the cup's height
+    assert!(same.calibration.contains(&"mechanics.tools[1].nozzle[2]: -2.545, from printer.cfg's [creator5_toolchanger] station_z, less the saved calibration's t1_offset_z".to_string()), "{:?}", same.calibration);
+    // a printer calibrated anew: the second holder, the second tool's measurement, the cup's height. The holder is
+    // only what the firmware believes: where it IS stays the hardware file's (rev 3)
     std::fs::write(dir.join(crate::cfg::CALIBRATION), "{\"x_check_pos1\": 297.5, \"y_check_pos1\": 107.4, \"t1_offset_x\": 15.9, \"t1_offset_z\": 1.5, \"z_station_pos\": -1.0, \"t2_offset_x\": \"none\", \"x_station_pos\": 30}").unwrap();
     let out = lowered();
     let d = &out.description;
     assert_eq!(
         (&d["docks"]["heads"][1]["x"], &d["docks"]["heads"][1]["y"], &d["docks"]["heads"][0]["x"]),
-        (&json!(297.5), &json!(107.4), &json!(298.219))
+        (&json!(298.605), &json!(107.1), &json!(298.219))
     );
     assert_eq!(&d["docks"]["heads"][1]["offset"], &json!([-0.1, -0.091, -2.578]));
     // (the reading ends at the first value that is no number, as the firmware's does: the cup's place after it is the configuration's)
@@ -1773,7 +1767,8 @@ fn a_creator_5_s_saved_calibration_stands_over_its_configuration() {
         "{:?}",
         bridge::calibration_line(&out.calibration)
     );
-    // the printer that follows its printer.cfg gets the same holders and offsets (cfg.rs, the same reading)
+    // the printer that follows its printer.cfg (Legacy) still builds its holders where the firmware believes them:
+    // its saved calibration over its configuration (cfg.rs, the same reading as before)
     let (legacy, _) = crate::cfg::describe(&dir.join("printer.cfg"), None).unwrap_or_default();
     if !legacy["docks"].is_null() {
         assert_eq!(legacy["docks"]["heads"][1]["x"], json!(297.5));
@@ -1873,6 +1868,78 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     lock["definitions"][format!("printers/{HI}")] = json!({"rev": 2, "definition": lib});
     std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
     assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty() && !m.dir.join(update::RECORD).exists());
+}
+
+/// The Creator 5's tool holders left the "calibration" block (rev 3: where a holder IS is hardware, where the
+/// firmware believes it is is the firmware's). A printer made on the older template keeps its holders where its
+/// last start built them - its saved calibration over its configuration - written into its file as its own
+/// figures, said, undoable; the holders its configuration and the file agree on are only said. The nozzle offsets
+/// stay calibration figures.
+#[test]
+fn holders_leaving_the_calibration_block_keep_their_last_start_s_figures() {
+    use super::update;
+    let lib = library::get("printers", C5PRO).unwrap();
+    // the template as it was (rev 2): the eight holder coordinates read from the configuration at each start
+    let mut old = lib.clone();
+    old["rev"] = json!(2);
+    for t in 0..4 {
+        for (i, axis) in ["x", "y"].iter().enumerate() {
+            old["machine"]["calibration"][format!("mechanics.changer.docks[{t}].at[{i}]")] =
+                json!({"section": "creator5_toolchanger", "key": format!("t{t}_dock_{axis}")});
+        }
+    }
+    let m = printer("c5-holders", "flashforge-creator5-pro", json!({}));
+    for f in std::fs::read_dir(c5_fw()).unwrap().flatten() {
+        std::fs::copy(f.path(), m.dir.join("fw").join(f.file_name())).unwrap();
+    }
+    // its configuration: T1's holder recalibrated in X; the saved calibration over it says T1's Y (as the firmware reads it)
+    std::fs::write(
+        m.dir.join("cfg-now/printer.cfg"),
+        "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n\
+         [creator5_toolchanger]\nt0_dock_x: 298.219\nt0_dock_y: 56.472\nt1_dock_x: 297.9\nt1_dock_y: 107.100\n",
+    )
+    .unwrap();
+    std::fs::write(
+        m.dir.join("cfg-now").join(crate::cfg::CALIBRATION),
+        "{\"x_check_pos\": 298.219, \"y_check_pos\": 56.472, \"x_check_pos1\": 297.9, \"y_check_pos1\": 107.4}",
+    )
+    .unwrap();
+    let text = adopt::text_of(&adopt::machine_from(C5PRO, &old, Some("C5")), &[]);
+    let (read, _) = read_text(&text, &Defs::library()).unwrap();
+    let mut lock = Defs::library().lock(&read.uses);
+    lock["definitions"][format!("printers/{C5PRO}")] = json!({"rev": 2, "definition": old});
+    std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
+    std::fs::write(m.dir.join(crate::hw::FILE), &text).unwrap();
+    // what the last start built: the holders where the firmware believed them
+    let before = compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"].clone();
+    assert_eq!((&before["heads"][1]["x"], &before["heads"][1]["y"]), (&json!(297.9), &json!(107.4)));
+
+    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    let at = |m: &Printer, p: &str| jsonc::at(&jsonc::parse(&file(m)).unwrap().value, p).clone();
+    assert_eq!(
+        (at(&m, "mechanics.changer.docks[1].at"), at(&m, "mechanics.changer.docks[0].at")),
+        (json!([297.9, 107.4]), json!([298.219, 56.472]))
+    );
+    assert!(
+        at(&m, "calibration").get("mechanics.changer.docks[1].at[0]").is_none()
+            && at(&m, "calibration").get("mechanics.tools[1].nozzle[0]").is_some()
+    );
+    assert!(said.iter().any(|l| l.starts_with("template correction taken (flashforge/creator5-pro rev 2 -> 3): calibration")), "{said:?}");
+    assert!(said.iter().any(|l| l == "mechanics.changer.docks[1].at[0] is the hardware file's own figure now (no longer read from the configuration at each start): kept at 297.9, its last start's figure (from the printer's saved calibration x_check_pos1 (over printer.cfg's [creator5_toolchanger] t1_dock_x)) - written into the file; `scribbler hw ID undo` takes it back"), "{said:?}");
+    assert!(
+        said.iter().any(|l| l.starts_with("6 figures are the hardware file's own now") && l.contains("mechanics.changer.docks[3].at[1]")),
+        "{said:?}"
+    );
+    // nothing moved: the start after builds the holders where the last one did
+    assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"], before);
+    assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("mechanics.changer.docks[1].at[1] is the hardware file's own figure now")));
+    // ... and from now on the firmware's belief no longer moves them
+    std::fs::write(m.dir.join("cfg-now").join(crate::cfg::CALIBRATION), "{\"x_check_pos1\": 296.0}").unwrap();
+    assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"]["heads"][1]["x"], json!(297.9));
+    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
+    // undone: the old block and the template's figures again
+    edit::undo(&m).unwrap();
+    assert_eq!(file(&m), text);
 }
 
 /// A board's correction reaches the printers that took the board before it: the SPARKX i7's tool head, whose

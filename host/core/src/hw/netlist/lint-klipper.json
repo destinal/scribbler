@@ -255,7 +255,7 @@
     "a fan's pulses a turn, and which fan the firmware checks a [fan_feedback] signal for",
     "an accelerometer's kind and rate; one on the printer's own computer (cs_pin: rpi:None)",
     "a hardware bus's number (spi_bus) and a driver's address on a shared line (uart_address)",
-    "the figures a calibration finds (the hardware file's \"calibration\": tool holders' places, nozzle offsets, where the probe and the cup are) - read from the configuration at each start, so there is nothing to compare",
+    "the figures a calibration finds (the hardware file's \"calibration\": nozzle offsets, where the probe and the cup are) - read from the configuration at each start, so there is nothing to compare. A tool holder's place is hardware: where the firmware believes it ([creator5_toolchanger] tN_dock_x/y, its saved calibration over them) is only said, as a note, where it differs",
     "the figures the firmware runs a chip-driven motor with ([mclib NAME]: its resistance, inductance, current)"
   ]
 }

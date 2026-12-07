@@ -378,8 +378,9 @@ format:
   **A further heater** (`heater/generic`, rule "heater"): `"heaters"`, by its `role`.
 - **A tool changer**: `mechanics.changer` (`"model": "carriage-lock"`, the lock's motor, switch,
   hold and stroke, each holder's place and its two switches) with `mechanics.tools[].nozzle`
-  (each nozzle's offset) gives `"docks"`. The holders' places and the offsets are calibration
-  figures (below): read from the configuration at each start.
+  (each nozzle's offset) gives `"docks"`. The offsets are calibration figures (below): read from
+  the configuration at each start. The holders' places are hardware (since the templates' rev 3:
+  see the amendment below).
 - **Switches** (`sensor/switch`, rule "switch": the door and the lid by where they are mounted),
   **analogue monitors** (`sensor/c5-monitor`, rule "monitor": `c5_sense`), **the probe**
   (`probe/c5-pin`, rule "probe", its coil a second signal) and **the calibration cup**
@@ -399,13 +400,12 @@ Gates: `desc-c5pro.json`, `desc-c5.json`.
 ### Calibration figures are not hardware (`"calibration"`)
 
 A number that a calibration of the firmware measures on one printer and writes into its
-configuration - a tool holder's place, a nozzle's offset, where the probe and the calibration cup
-are - is not the machine's to fix. The machine file lists each under `"calibration"`, by its path
+configuration - a nozzle's offset, where the probe and the calibration cup are - is not the
+machine's to fix (a tool holder's place was one until the amendment below). The machine file lists each under `"calibration"`, by its path
 in the file, with where the configuration has it:
 
 ```json
 "calibration": {
-  "mechanics.changer.docks[1].at[0]": {"section": "creator5_toolchanger", "key": "t1_dock_x"},
   "mechanics.tools[1].nozzle[0]": {"section": "creator5_toolchanger", "key": "t0_measure_x", "minus": "t1_measure_x"},
   "mechanics.tools[1].nozzle[2]": {"section": "creator5_toolchanger", "key": "station_z", "or": -1.078, "minus": "t1_measure_z"},
   "parts.probe.mount.at[0]": {"section": "creator5_toolchanger", "key": "t0_measure_x", "minus": "station_x"}
@@ -426,8 +426,9 @@ in the file, with where the configuration has it:
 - To fix a figure against the configuration, take its line out of `"calibration"`: the file's
   number then stands. A line whose path is no number of the file is an error with its line.
 - **What counts**: a figure the firmware has a procedure to measure and rewrite, so that two
-  printers of a model rightly differ in it. Today the Creator 5 and Creator 5 Pro's 22 (eight
-  holder coordinates, ten nozzle offsets, the probe's and the cup's two each). Not calibration: an
+  printers of a model rightly differ in it, AND that is not where something physically is. Today
+  the Creator 5 and Creator 5 Pro's 14 (ten nozzle offsets, the probe's and the cup's two each).
+  Not calibration: a tool holder's place (see the amendment below), an
   end switch's place, travel, the bed's size, a wiper's or a cutter's place as the maker's
   configuration states them (hardware; compared by the check), and what is in no description at
   all (a probe's z_offset, a bed mesh, input shaper, PID). The other templates have none.
@@ -442,8 +443,31 @@ in the file, with where the configuration has it:
   (`cfg::saved_calibration`: `tN_offset_x/y/z`, `x/y_check_pos[N]`, `x/y/z_station_pos`). Order of
   trust: the saved file, else the configuration, else the hardware file's own figure. The start,
   `hw ID` and `hw ID lint --all` say which each figure came from. A calibration saved while the
-  printer runs is read at its next start (the simulated holders do not move under a running
-  printer). No file, or the factory's figures in it: the description is byte for byte what it was.
+  printer runs is read at its next start. No file, or the factory's figures in it: the description
+  is byte for byte what it was.
+
+**Amendment (2026-12-07, the owner's decision): a tool holder's place is hardware.** A holder is a
+part bolted to the frame; the firmware's tN_dock_x/y (and its saved calibration's x/y_check_posN)
+are where the firmware BELIEVES it is, which its holder calibration (OpenCreator's
+`EXTRUDER_POSITION_CALIBRATE`, the carriage pushed by hand onto each holder) measures and rewrites.
+Read from the configuration, the simulated holders moved with the belief, so a wrong figure could
+never miss a holder and the calibration had nothing to find. Since the Creator 5 templates' rev 3:
+
+- `mechanics.changer.docks[].at` is the holder's place, the file's own figure; the eight lines are
+  out of `"calibration"`. A new printer gets the factory figures (the same as the configuration's,
+  so nothing differs until someone changes one or the other).
+- **A printer made before keeps its holders where its last start built them.** The template's
+  correction (`update.rs`) takes the eight lines out of its `"calibration"` and writes, for each,
+  the number its last start read - its saved calibration, else its configuration - into
+  `mechanics.changer.docks[N].at`, said at the start and by `hw ID`, kept in the history
+  (`scribbler hw ID undo` takes it back). Where the file already had that number it is only said.
+- The firmware's belief is not compared as a fault: the config check says, as a note, which holder
+  the firmware believes elsewhere and by how much (`note:holder.tN`), and a pickup or a return
+  meets the holder that far off, as on a real printer.
+- A printer that follows its printer.cfg (Legacy) is not changed: its holders are still built where
+  the configuration and the saved calibration say.
+- The rest of the rule stands as it was: the offsets and the probe's and the cup's places are still
+  read from the configuration. (The cup is bolted down too; it was not part of this decision.)
 
 ### A template's correction reaches the printers made from it (`src/hw/netlist/update.rs`)
 
