@@ -17,7 +17,7 @@ and what wasn't.
 - [What the sensors measure: the resonance model](#what-the-sensors-measure-the-resonance-model)
 - [Defaults and opt-in settings](#defaults-and-opt-in-settings)
 - [What has been checked](#what-has-been-checked)
-- [In the launcher (GUI)](#in-the-launcher-gui)
+- [In the GUI](#in-the-gui)
 - [Making a profile from a real printer](#making-a-profile-from-a-real-printer)
 - [Testing input shapers](#testing-input-shapers)
 - [Timing between chips](#timing-between-chips)
@@ -110,27 +110,37 @@ All of this was on emulated printers, on 2026-12-06, with the printers' own firm
 **Not checked yet:** any comparison with a real printer's measurements. See
 [Helping](#helping).
 
-## In the launcher (GUI)
+## In the GUI
 
-Everything a real printer offers works in its window, because it is the printer's own software:
+The GUI has two kinds of window:
+
+- **The launcher**: the main "scribbler" window, with the printer list and the chosen printer's
+  Overview, Screen, Hardware, Settings, Files and Logs pages.
+- **The printer window**: one per printer, opened with "Open screen". It has the Screen, Klipper,
+  Serial console, Shell, adb, Files, USB, Tweaks and Chips tabs, and the Machine (3D) and Graphs
+  panels.
+
+Everything a real printer offers works there, because it is the printer's own software:
 
 - **Run a calibration the way the printer's owner would:**
-  - on the printer's own touchscreen (the **Screen** tab), for example Creality's self-check
-    with its input-shaping step;
+  - on the printer's own touchscreen (the printer window's **Screen** tab, or the launcher's
+    **Screen** page), for example Creality's self-check with its input-shaping step;
   - by typing `SHAPER_CALIBRATE`, `TEST_RESONANCES AXIS=X` or `ACCELEROMETER_QUERY` into the
-    window's Klipper command line;
-  - from Fluidd or Mainsail, through the **Web interface** link on the printer's Overview.
-- **Watch it happen:** the 3D view follows the head through the test moves, and the speed graph
-  shows whether time had to slow while the chips worked.
+    Klipper command line (in the printer window's **Klipper** tab, or under the launcher's
+    Screen page);
+  - from Fluidd or Mainsail, through the **Web interface** link on the launcher's Overview.
+- **Watch it happen**, in the printer window: the **Machine** (3D) panel follows the head through
+  the test moves, and the speed graph in **Graphs** shows whether time had to slow while the
+  chips worked.
 
-Settings, on the printer's **Tweaks** tab:
+Settings, on the printer window's **Tweaks** tab:
 
 - **Accelerometers without their noise (less faithful)**: a switch, off by default; it takes
   effect at the next start.
 - **Resonance profile**: shows which profile is in use, the model's or your own. Choosing a
   profile file is on the command line for now (`scribbler set ID resonance=FILE`).
 
-Not in the launcher yet: the vibration recorder (`scribbler vib`) and the A/B shaper harness
+Not in the GUI yet: the vibration recorder (`scribbler vib`) and the A/B shaper harness
 (`tools/shaper-ab.py`). Both are command-line tools today.
 
 ## Making a profile from a real printer
@@ -265,8 +275,8 @@ measurements.
   - Whether a real Hi does the same, or our sensor model makes the firmware behave that way, is
     being worked out. A real Hi's `klippy.log` from a `SHAPER_CALIBRATE` run would settle it:
     look at the `lis2dw` lines, their overflow counts, and the samples per second.
-- **The launcher has no controls yet** for choosing a profile file, the vibration recorder or the
-  A/B harness; they are command-line tools today.
+- **The GUI has no controls yet** for choosing a profile file, the vibration recorder or the A/B
+  harness; they are command-line tools today.
 
 ## Where it lives in the code
 
