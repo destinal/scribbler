@@ -463,7 +463,13 @@ jobs:
 
   publish:
     name: Publish pre-release
-    if: startsWith(github.ref, 'refs/tags/')
+    # Linux and Windows must have built. macOS may be missing only when GitHub cancelled its job for
+    # want of a Mac (the owner's choice, 2026-12-07): then the release goes out without it and says
+    # so; re-running the macOS job later adds it. A macOS build that FAILED still stops the release.
+    if: >-
+      always() && startsWith(github.ref, 'refs/tags/') &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' &&
+      (needs.macos.result == 'success' || needs.macos.result == 'cancelled')
     needs: [linux, windows, macos]
     runs-on: ubuntu-22.04
     steps:
@@ -476,6 +482,7 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Release notes from CHANGELOG.md
         env:
+          MACOS_RESULT: ${{ needs.macos.result }}
           FIXED_TEXT: |
             **Early.** The manager and the emulators for Linux, Windows and macOS (Apple silicon). Run on Linux by its author, and built from source and run on macOS; the Windows and macOS packages themselves are built and started by this workflow and have not yet been used much by a person.
 
@@ -502,12 +509,16 @@ jobs:
             exit 1
           fi
           { cat changelog-section.md; echo; printf '%s' "$FIXED_TEXT"; } > release-notes.md
+          if [ "$MACOS_RESULT" != success ]; then
+            printf '\n\nmacOS: not built for this release - GitHub had no Mac free. It is added here if the build is run again later.\n' >> release-notes.md
+          fi
           cat release-notes.md
       - uses: actions/download-artifact@v4
         with: { path: dl }
       - run: |
           mkdir out
-          cp dl/linux/* dl/windows/* dl/macos/* out/
+          cp dl/linux/* dl/windows/* out/
+          if [ -d dl/macos ]; then cp dl/macos/* out/; fi
           (cd out && sha256sum * > SHA256SUMS)
           ls -l out
       - uses: softprops/action-gh-release@v2
