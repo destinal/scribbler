@@ -1,0 +1,218 @@
+{
+  "schema": "board",
+  "id": "creality/v4-toolhead",
+  "name": "Ender-3 V4 tool-head board",
+  "about": "The Ender-3 V4's tool-head board: the extruder's driver, the hot end, the nozzle's pressure sensor, the X end switch, the filament and cutter switches, two fans with speed signals, an accelerometer. A board of its own, not the Hi's head configured otherwise: the Hi's head reads its hot-end fan's speed on PA9 (an input) and switches the fan by PB7; the V4's switches its hot-end fan BY PA9 (!PA9, an output, speed on PA8) and uses PB7 as the fan's supply switch - one line cannot be the fan's speed input on one board and its gate on the other. Its fan and switch lines are the SPARKX i7/i8 head's (PA9/PA8, PA11/PB9, PB7); whether it is that board is not known.",
+  "chips": [
+    {
+      "id": "nozzle",
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "noz0_"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "ender3-v4",
+      "chip": "nozzle"
+    }
+  ],
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "nozzle.PB8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "nozzle.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PB0"
+      },
+      "pull": "up",
+      "note": "the chip's firmware copies this input onto SWAP while X is homed ([io_remap] src_pin, remap_pin)",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "nozzle.PA15"
+      },
+      "label": "functional"
+    },
+    "STRAIN": {
+      "type": "cs1237",
+      "signals": {
+        "clock": "nozzle.PB13",
+        "data": "nozzle.PB14"
+      },
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PA1"
+      },
+      "note": "[filament_switch_sensor filament_sensor] switch_pin without \"!\": high with filament in it",
+      "label": "functional"
+    },
+    "CUT_SWITCH": {
+      "type": "gpio",
+      "signals": {
+        "signal": "nozzle.PB1"
+      },
+      "note": "the switch at the filament cutter ([box] switch_pin, no \"!\": high with the blade at rest)",
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA9",
+        "tach": "nozzle.PA8"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "[heater_fan hotend_fan] pin is written inverted (\"!nozzle_mcu:PA9\"): the fan runs with the pin low; it has an enable_pin as well (PB7, \"unmodelled\"); its speed signal: [fan_feedback] fan0_pin",
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "nozzle.PA11",
+        "tach": "nozzle.PB9"
+      },
+      "volts": 24,
+      "active": "low",
+      "note": "[output_pin fan0] !PA11; its speed signal: [fan_feedback] fan1_pin",
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "nozzle.PA4",
+        "clk": "nozzle.PA5",
+        "mosi": "nozzle.PA7",
+        "miso": "nozzle.PA6"
+      },
+      "label": "functional"
+    }
+  },
+  "pins": {
+    "PA0": {
+      "uses": ["hotend thermistor/analogue in"]
+    },
+    "PA1": {
+      "uses": ["held_high.0"]
+    },
+    "PA4": {
+      "uses": ["accels[0].cs"]
+    },
+    "PA5": {
+      "uses": ["accels[0].clk"]
+    },
+    "PA6": {
+      "uses": ["accels[0].miso"]
+    },
+    "PA7": {
+      "uses": ["accels[0].mosi"]
+    },
+    "PA8": {
+      "uses": ["fans[0].tach"]
+    },
+    "PA9": {
+      "uses": ["fans[0].drive0"]
+    },
+    "PA11": {
+      "uses": ["fans[1].drive0"]
+    },
+    "PA15": {
+      "uses": ["wire.1"]
+    },
+    "PB0": {
+      "uses": ["stepper_x stop"]
+    },
+    "PB4": {
+      "uses": ["extruder dir"]
+    },
+    "PB5": {
+      "uses": ["extruder step"]
+    },
+    "PB8": {
+      "uses": ["hotend.pin"]
+    },
+    "PB9": {
+      "uses": ["fans[1].tach"]
+    },
+    "PB10": {
+      "uses": ["drivers[3].tx"]
+    },
+    "PB11": {
+      "uses": ["drivers[3].rx"]
+    },
+    "PB13": {
+      "uses": ["gauges[0].clock"]
+    },
+    "PB14": {
+      "uses": ["gauges[0].data"]
+    }
+  },
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "nozzle.PB5",
+        "dir": "nozzle.PB4",
+        "en": "nozzle.PB2",
+        "uart": "nozzle.PB11",
+        "uart_tx": "nozzle.PB10"
+      },
+      "set": {
+        "microsteps": 8
+      },
+      "note": "microsteps: the stock configuration's [extruder], used where a printer has no configuration to read it from"
+    }
+  },
+  "unmodelled": {
+    "nozzle.PB6": "[output_pin fanp0] (value 1): what it switches is not known",
+    "nozzle.PB7": "[heater_fan hotend_fan] enable_pin: the hot-end fan's supply switch"
+  },
+  "labels_known": false,
+  "sources": [
+    "Creality's printer.cfg F009_CR4NU200360C20 (Ender-3 V4) with its box.cfg and printer_params.cfg: every pin here",
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "a board file of its own: the Ender-3 V4 was listed under the Hi's tool head (hi-toolhead), whose fans are on other pins (the Hi's hot-end fan is switched by PB7, its speed signal on PA9); whether the two are one board with other firmware is not known",
+    "why a board of its own: the Hi's printer.cfg ([heater_fan hotend_fan] pin PB7; its speed signal PA9) against the V4's (F009_CR4NU200360C20: [heater_fan hotend_fan] pin !PA9, enable_pin PB7; its speed signal PA8)"
+  ],
+  "soldered": [
+    {
+      "part": "driver/tmc2209",
+      "for": "extruder",
+      "pins": {
+        "tx": "PB10",
+        "rx": "PB11"
+      }
+    }
+  ]
+}

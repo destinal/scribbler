@@ -1407,6 +1407,37 @@ fn a_printer_without_a_configuration_is_made_on_its_template() {
     assert!(adopt::from_template(&mut none, &|_| {}).unwrap_err().to_string().starts_with("there is no hardware template for the model \"k2-plus\""));
 }
 
+/// A folder as a printer's fw/: the named chip firmware files, empty (their contents are not read).
+fn fw_with(name: &str, files: &[&str]) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-{name}-fw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for f in files {
+        std::fs::write(dir.join(f), b"").unwrap();
+    }
+    dir
+}
+
+/// The templates of the last stock models (parts/README.md): each gives cfg.rs's description of the model's stock
+/// configuration with the model's hints (what the installed program's `describe CFG FW model=ID` printed), and its
+/// guesses, byte for byte. Each fw/ as the model's: the chips' firmware files by name (the U1's and the K3's with a
+/// file no chip takes).
+#[test]
+fn the_last_stock_models_templates_give_cfg_rs_s_descriptions_byte_for_byte() {
+    let cases: &[(&str, &str, &str, &[&str], Option<&str>, &str)] = &[
+        ("creality/ender3-v4", "ender3-v4", "Creality printer, from F009_CR4NU200360C20/printer.cfg",
+         &["mcu0_140_G31-mcu0_022_000.bin", "noz0_110_G30-noz0_019_000.bin"], None, "desc-v4-stock.json"),
+    ];
+    for (id, model, title, files, cfg, fixture) in cases {
+        let cfg = cfg.map(|text| crate::cfg::parse(text, std::path::Path::new(".")));
+        let out = lowered_with(&template_text(id, title), cfg.as_ref(), &fw_with(model, files));
+        let (got, want) = (printer_json(&out, false), data("hw", fixture));
+        let first = got.lines().zip(want.lines()).position(|(a, b)| a != b);
+        assert!(got == want.trim_end(), "the {model}'s description differs from {fixture} at line {:?}: {:?}", first.map(|n| n + 1),
+                first.map(|n| (got.lines().nth(n), want.lines().nth(n))));
+        assert_eq!(adopt::template_for(model).map(|(id, _)| id).as_deref(), Some(*id));
+    }
+}
+
 /// A variant of a model ("variant_of": the Creator 5 and Creator 5 Pro made from an OpenCreator from Scratch package)
 /// is made on its base model's template; "fits" names real hardware only, so the variants are in no template's.
 #[test]

@@ -570,3 +570,16 @@ none does today. The user's own goes in the printer's hardware.json, or, for any
 setting `resonance` (`scribbler set ID resonance=FILE`, a file of the profile or of
 `{"resonance": profile}` as tools/resonance-fit.py writes it; `resonance=model` takes it away),
 which comes before the hardware file's. Both are opt-in and shown among the tweaks.
+
+### The last stock models
+
+Each gate is the installed program's `describe` of the model's stock configuration with the
+model's hints, and its guesses, byte for byte (the fixture `src/testdata/hw/desc-*.json` each
+template's sources name; the hints are in the templates, as for the others).
+
+- **Ender-3 V4** (`printers/creality/ender3-v4.json`): a tool head of its own
+  (`boards/creality/v4-toolhead`: its fans are on the i7 head's pins, not the Hi's), the cutter's
+  switch (`filament/cutter-switch`, rule "cut-switch": `cut_switch`, `cut_switch_high`), a
+  filament switch that is high with filament in it (`"present": "high"`: `held_high`), the Hi's
+  bed board as the stand-in it is. The cutter's lever with `"below": false` and an `"end"` says
+  where X meets the frame at its low end.

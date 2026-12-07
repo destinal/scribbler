@@ -6,7 +6,10 @@
   "chips": [
     {
       "id": "mcu",
-      "family": "gd32f303"
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "mcu0_"
+      }
     }
   ],
   "fits": [
@@ -15,7 +18,70 @@
       "chip": "mcu"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB13"
+      },
+      "pull": "up",
+      "label": "functional"
+    },
+    "SWAP": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PC7"
+      },
+      "note": "the trace to the tool head that the probe tests ([prtouch_v3] step_swap_pin) and over which the tool head's chip sends the X switch while X is homed ([io_remap]; [stepper_x] endstop_pin)",
+      "label": "functional"
+    },
+    "X_DIAG": {
+      "type": "gpio",
+      "signals": {
+        "stalled": "mcu.PA8"
+      },
+      "note": "not a socket: the X driver's DIAG output as the chip's own firmware reads it to find the filament cutter's lever ([limit_pos_detect] endstop_pin)",
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC8"
+      },
+      "volts": 24,
+      "note": "switches the bed's mains heater through a relay ([heater_bed] bed_power_type: AC on the SPARKX i7/i8 boards of the same line; 800 W on 220 V in models.json)",
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    }
+  },
   "pins": {
     "PA4": {
       "uses": ["drivers[2].tx", "drivers[2].rx"]
@@ -97,6 +163,43 @@
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F009_CR4NU200360C20",
-    "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ]
+    "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
+    "Creality's printer.cfg F009_CR4NU200360C20 (Ender-3 V4) with its box.cfg and printer_params.cfg: every pin here"
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB10",
+        "dir": "mcu.PB9",
+        "en": "mcu.PA11",
+        "uart": "mcu.PA9",
+        "diag": "mcu.PA8"
+      },
+      "note": "DIAG on PA8: the line the chip's own firmware finds the cutter's lever by ([limit_pos_detect] endstop_pin); [tmc2209 stepper_x] names no diag_pin, so a printer's part says \"driver\": {\"diag\": null}"
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB7",
+        "en": "mcu.PA11",
+        "uart": "mcu.PA10",
+        "diag": "mcu.PA6"
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2208",
+      "pins": {
+        "step": "mcu.PB6",
+        "dir": "mcu.PB5",
+        "en": "mcu.PA11",
+        "uart": "mcu.PA4"
+      },
+      "set": {
+        "microsteps": 32
+      },
+      "note": "microsteps: the stock configuration's [stepper_z], used where a printer has no configuration to read it from"
+    }
+  }
 }

@@ -1,8 +1,8 @@
 {
   "schema": "board",
   "id": "creality/hi-toolhead",
-  "name": "Hi / Ender-3 V4 tool-head board",
-  "about": "The Hi's and V4's tool-head board.",
+  "name": "Hi tool-head board",
+  "about": "The Hi's tool-head board.",
   "chips": [
     {
       "id": "nozzle",
@@ -15,10 +15,6 @@
   "fits": [
     {
       "model": "hi",
-      "chip": "nozzle"
-    },
-    {
-      "model": "ender3-v4",
       "chip": "nozzle"
     }
   ],
@@ -124,67 +120,61 @@
   },
   "pins": {
     "PA0": {
-      "uses": ["hotend thermistor/analogue in (hi, ender3-v4)"]
-    },
-    "PA1": {
-      "uses": ["held_high.0 (ender3-v4)"]
+      "uses": ["hotend thermistor/analogue in (hi)"]
     },
     "PA4": {
-      "uses": ["accels[0].cs (hi, ender3-v4)"]
+      "uses": ["accels[0].cs (hi)"]
     },
     "PA5": {
-      "uses": ["accels[0].clk (hi, ender3-v4)"]
+      "uses": ["accels[0].clk (hi)"]
     },
     "PA6": {
-      "uses": ["accels[0].miso (hi, ender3-v4)"]
+      "uses": ["accels[0].miso (hi)"]
     },
     "PA7": {
-      "uses": ["accels[0].mosi (hi, ender3-v4)"]
-    },
-    "PA8": {
-      "uses": ["fans[0].tach (ender3-v4)"]
+      "uses": ["accels[0].mosi (hi)"]
     },
     "PA9": {
-      "uses": ["fans[0].tach (hi)", "fans[0].drive0 (ender3-v4)"]
+      "uses": ["fans[0].tach (hi)"]
     },
     "PA10": {
       "uses": ["fans[1].tach (hi)"]
     },
     "PA11": {
-      "uses": ["fans[1].drive0 (hi, ender3-v4)", "fans[2].drive0 (hi)"]
+      "uses": ["fans[1].drive0 (hi)", "fans[2].drive0 (hi)"]
     },
     "PA15": {
-      "uses": ["wire.1 (hi, ender3-v4)"]
+      "uses": ["wire.1 (hi)"]
     },
     "PB0": {
-      "uses": ["stepper_x stop (hi, ender3-v4)"]
+      "uses": ["stepper_x stop (hi)"]
     },
     "PB4": {
-      "uses": ["extruder dir (hi, ender3-v4)"]
+      "uses": ["extruder dir (hi)"]
     },
     "PB5": {
-      "uses": ["extruder step (hi, ender3-v4)"]
+      "uses": ["extruder step (hi)"]
     },
     "PB7": {
       "uses": ["fans[0].drive0 (hi)"]
     },
     "PB8": {
-      "uses": ["hotend.pin (hi, ender3-v4)"]
+      "uses": ["hotend.pin (hi)"]
     },
     "PB9": {
-      "uses": ["fans[2].tach (hi)", "fans[1].tach (ender3-v4)"]
+      "uses": ["fans[2].tach (hi)"]
     },
     "PB10": {
-      "uses": ["drivers[1].tx (hi)", "drivers[3].tx (ender3-v4)"]
+      "uses": ["drivers[1].tx (hi)"]
     },
     "PB11": {
-      "uses": ["drivers[1].rx (hi)", "drivers[3].rx (ender3-v4)"]
+      "uses": ["drivers[1].rx (hi)"]
     },
     "PB13": {
-      "uses": ["gauges[0].clock (hi, ender3-v4)"]
+      "uses": ["gauges[0].clock (hi)"]
     },
     "PB14": {
-      "uses": ["gauges[0].data (hi, ender3-v4)"]
+      "uses": ["gauges[0].data (hi)"]
     },
     "PB15": {
       "uses": ["held_low.0 (hi)"]
@@ -198,22 +188,14 @@
         "tx": "PB10",
         "rx": "PB11"
       }
-    },
-    {
-      "part": "driver/tmc2209",
-      "for": "extruder",
-      "pins": {
-        "tx": "PB10",
-        "rx": "PB11"
-      }
     }
   ],
   "labels_known": false,
   "sources": [
-    "pins and what is on them: Creality's printer.cfg F009_CR4NU200360C20",
     "pins and what is on them: Creality's printer.cfg F018_CR4NU200360C20, Hi firmware 1.1.0.79",
     "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
-    "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here (connectors, the driver and the unmodelled pins are the Hi's; the Ender-3 V4's use of this board is not written here yet)"
+    "Creality's printer.cfg F018 (Hi, firmware 1.1.0.79) with its motor_control.cfg and box.cfg: every pin here",
+    "the Ender-3 V4's tool head is creality/v4-toolhead (its fans are on other pins)"
   ],
   "onboard": {
     "drv_e": {
