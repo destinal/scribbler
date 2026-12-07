@@ -266,15 +266,25 @@ measurements.
 - **The default frequencies are guesses.** No printer model ships a measured profile yet.
 - **Not compared with a real printer.** All results above are model against Klipper's
   measurement of the model. Comparing with a real K1 is planned.
-- **The Hi's sample rate (being investigated):**
-  - Klipper on the Hi asks its LIS2DW for 1600 samples/s with a continuous FIFO, polling every
-    2.5 ms. In the emulator the firmware takes one sample per poll, so Klipper gets about
-    **392 samples/s**, and its overflow count rises about 920 a minute per sensor.
-  - The spectra still come out right. But Klipper's sample times are then estimates, so the lag
-    it sees between the motors and a sensor on another chip varies (2.5 to 13 ms).
-  - Whether a real Hi does the same, or our sensor model makes the firmware behave that way, is
-    being worked out. A real Hi's `klippy.log` from a `SHAPER_CALIBRATE` run would settle it:
-    look at the `lis2dw` lines, their overflow counts, and the samples per second.
+- **The Hi's sample rate: about 392 a second, as on a real Hi.**
+  - Klipper on the Hi asks its LIS2DW for 1600 samples a second and polls every 2.5 ms. Creality's
+    accelerometer firmware reads one sample per poll. It polls again at once only when the chip's
+    queue is empty: a check the wrong way round. So it gets about 392 a second while the chip's
+    32-deep queue stays full, and each sample is about 20 ms old.
+  - This is upstream Klipper's first `sensor_lis2dw.c` (2023). Upstream fixed it in October 2025
+    ("Fix fifo_empty check on lis2dw chips", Klipper PR #7077). Creality's published source
+    (`CrealityOfficial/Hi_Klipper`, `src/sensor_lis2dw.c`) still has it, and so does the firmware
+    the Hi ships with. The emulator runs that firmware, so it shows the same rate. That is
+    faithful.
+  - The spectra still come out right. Klipper's sample times are estimates against a full queue,
+    so the lag it sees between the motors and a sensor on another chip varies (2.5 to 13 ms).
+  - **Our model's mistake: the overflow count.** In the emulator, Klipper's "overflows" rise
+    about 920 a minute per sensor. On the real chip, reading a sample clears the overflow flag
+    (ST application note AN5038), and this firmware reads the count right after a sample, so a
+    real Hi should show about 0. A fix is planned.
+  - To see it on a real Hi: in `klippy.log` during `SHAPER_CALIBRATE`, the `samples size N` lines
+    show N around 380-400. Or record with `ACCELEROMETER_MEASURE CHIP=x` for a few seconds: the
+    time step in the CSV is about 2.5 ms (it would be 0.625 ms without the bug).
 - **The GUI has no controls yet** for choosing a profile file, the vibration recorder or the A/B
   harness; they are command-line tools today.
 
@@ -297,7 +307,7 @@ The single most useful contribution is **raw accelerometer data from a real prin
 printer model and the positions noted. With that, a measured profile can ship for that model, and
 the model can be checked against reality.
 
-For the Creality Hi in particular, a `klippy.log` from a real `SHAPER_CALIBRATE` would answer the
-sample-rate question above.
+For the Creality Hi in particular, a recording from a real Hi (`ACCELEROMETER_MEASURE`, or a
+`klippy.log` from `SHAPER_CALIBRATE`) would confirm the sample-rate finding above.
 
 Issues and data: https://github.com/destinal/scribbler/issues
