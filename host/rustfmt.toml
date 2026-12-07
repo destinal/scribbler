@@ -1,0 +1,3 @@
+# rustfmt settings for the host crates (cargo fmt). Stable options only.
+max_width = 140
+use_small_heuristics = "Max"
