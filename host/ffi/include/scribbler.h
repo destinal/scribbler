@@ -477,6 +477,26 @@ char *nvm_usb_access_json(const char *what, const char *mode, int act);
 char *nvm_attach_json(const char *id, int ask_printer);
 char *nvm_attach_do_json(const char *id, const char *what, const char *words);
 
+/* The first-run wizard (host/ffi wizard.rs). nvm_doctor_json: this computer's checks (core doctor.rs);
+ * op {"op": "check", "quick", "offline", "model", "graphics": "4.6"|"" (the window's OpenGL), "notifications": bool}
+ * -> {"ok", "checks" [{"id", "what", "level": "ok"|"info"|"warn"|"stop", "says", "detail", "action"}], "exit" 0|1|2,
+ * "model", "needs", "facts", "timing_table"} (kept in <work>/host-check.json); {"op": "timing", "emulators", "table"} -> {"check",
+ * "timing_table"} (about 15 s; "table": `scribbler timing --emulators` as the window ran it, read instead; put into the kept result); {"op": "kept"} -> {"result"}; {"op": "text", "result"} -> {"text"}.
+ * nvm_fetch_json: a model's firmware; {"op": "plan", "online"} -> {"files" [{"role": "update"|"factory"|"adbd"|"supplied",
+ * "file", "from", "host", "url", "size", "check", "at_hand", "fetch"}], "where", "fetch_bytes", "folder", "proxy"};
+ * {"op": "fetch"} -> {"files"}, cb getting one JSON object a line: {"kind": "line", "text"} or {"kind": "progress", "file",
+ * "done", "total", "rate", "left_s", "resumed_at", "end"}; {"op": "check_own", "path"} -> {"known", "differs", "expected"}.
+ * nvm_cancel: the running fetch (or the printer being made) stops at its next safe point; a download's .part is kept. */
+char *nvm_doctor_json(const char *op_json);
+char *nvm_fetch_json(const char *model, const char *op_json, nvm_line_cb cb, void *user);
+void nvm_cancel(void);
+/* nvm_wizard_json: {"op": "offers"} -> {"models" [{"id", "name", "maker", "state", "board", "needs", "can_fetch",
+ * "firmware_at_hand", "where", "recipe": {"id", "title", "snapshot", "made", "time_s", "time_from", "speedups"} or null,
+ * "follow_ons" [the same]}]}; {"op": "jobs"} -> {"jobs" [{"snapshot", "recipe", "model", "state": "making"|"failed"|"gone",
+ * "step", "of", "label", "began", "expected_s", "log", "error"}]} (golden printers being made, by any process);
+ * {"op": "forget", "snapshot"} -> {} (a job that ended is no longer listed). */
+char *nvm_wizard_json(const char *op_json);
+
 #ifdef __cplusplus
 }
 #endif

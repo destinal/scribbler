@@ -18,6 +18,7 @@ mod term;
 mod tweaks;
 mod usb;
 mod vib;
+mod wizard;
 
 fn out(v: Value) -> *mut c_char {
     CString::new(v.to_string().replace('\0', "")).unwrap_or_default().into_raw()
@@ -160,6 +161,8 @@ pub unsafe extern "C" fn nvm_create_with_json(
         };
         let say2 = say;
         nocry_core_events(move |l| say2(l));
+        // (the window's Cancel: nvm_cancel; one from before is forgotten)
+        scribbler_core::fetch::reset_cancel();
         let mut options: serde_json::Value =
             if options.trim().is_empty() { serde_json::Value::Null } else { serde_json::from_str(&options)? };
         // "run": how the controller chips run (simulated|emulated|mixed) - not one of create_with's options
