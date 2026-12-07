@@ -318,6 +318,7 @@ public:
         lead = new QLabel(board.isEmpty() && part.isEmpty() ? tr("Choose the whole program the chip gets:")
                           : tr("The %1's chip%2. Choose the whole program it gets:").arg(board.isEmpty() ? tr("printer") : board, part.isEmpty() ? QString() : QStringLiteral(", ") + part));
         lead->setWordWrap(true);
+        lead->setMinimumWidth(596);         // (the dialog's width: its layout keeps it at least as large as its contents)
         v->addWidget(lead);
         choices = new QVBoxLayout;
         choices->setSpacing(6);
@@ -459,6 +460,12 @@ private:
         boot->setEnabled(bootOk);
         boot->setToolTip(bootWhy);
         hint->setVisible(bootOk);
+        // (a wrapped label's minimum is one line: at least what its lines take at the dialog's width, so that
+        // the layout's minimum - the dialog's, SetMinimumSize - is what all of it needs)
+        const int w = qMax(width(), 620) - layout()->contentsMargins().left() - layout()->contentsMargins().right();
+        for (QLabel *q : findChildren<QLabel *>())
+            if (q->wordWrap() && q->isVisibleTo(this))
+                q->setMinimumHeight(q->heightForWidth(w));
         layout()->activate();
         adjustSize();
     }
@@ -481,8 +488,7 @@ private:
         v->addWidget(t);
         for (const QString &s : {second, third})
             if (!s.isEmpty()) {
-                auto *w = new QLabel(s);
-                w->setWordWrap(true);
+                auto *w = new QLabel(s);        // (one line each, not wrapped: the dialog grows to the longest)
                 w->setStyleSheet(QStringLiteral("color: %1;").arg(l.soft.name()));
                 v->addWidget(w);
             }

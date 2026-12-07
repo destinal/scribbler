@@ -1520,7 +1520,7 @@ public:
             if (crashFixture().contains("history"))
                 d->fake(crashFixture()["history"].toArray(), crashFixture()["boot"].toBool(true));
             d->show();
-            QTimer::singleShot(1200, d, [d, arg] {
+            QTimer::singleShot(3000, d, [d, arg] {
                 d->grab().save(arg);
                 d->close();
             });
