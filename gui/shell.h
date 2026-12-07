@@ -16,7 +16,8 @@ struct Look {
     QColor accent, accentOver, link, mark, picked, over;
     QColor okBack, okText, waitBack, waitText, offBack, offText;
     QColor noteBack, noteLine, noteTitle, noteText;
-    QColor dotOn, dotWait, dotOff;
+    QColor badBack, badLine, badText, badMore;      // a crashed chip: the banner, the red row, the pill (crashbanner.h)
+    QColor dotOn, dotWait, dotOff, dotBad;
     int base;       // the theme's text size in pixels; the other sizes are told from it
     int small() const { return qMax(10, qRound(base * 0.87)); }
 };
@@ -57,6 +58,12 @@ inline Look look()
     l.dotOn = l.dark ? QColor(0x5f, 0xd0, 0x8a) : QColor(0x2a, 0xa3, 0x5e);
     l.dotWait = l.dark ? QColor(0xf0, 0xb4, 0x5a) : QColor(0xd8, 0x92, 0x22);
     l.dotOff = l.dark ? QColor(0x5b, 0x64, 0x72) : QColor(0x9a, 0xa1, 0xab);
+    // (the reds chips.h has used for a chip Klipper shut down)
+    l.badBack = l.dark ? QColor(0x3a, 0x1c, 0x1c) : QColor(0xfd, 0xe3, 0xe3);
+    l.badLine = l.dark ? QColor(0x7a, 0x34, 0x34) : QColor(0xe8, 0xa0, 0xa0);
+    l.badText = l.dark ? QColor(0xff, 0x9a, 0x9a) : QColor(0xa1, 0x20, 0x20);
+    l.badMore = l.dark ? QColor(0xe8, 0xc3, 0xc3) : QColor(0x6b, 0x22, 0x22);
+    l.dotBad = l.dark ? QColor(0xef, 0x6f, 0x6f) : QColor(0xc5, 0x30, 0x30);
     l.base = QFontInfo(QApplication::font()).pixelSize();
     return l;
 }
@@ -91,6 +98,13 @@ inline QString sheet(const Look &l)
         "QFrame#shellNote { background: %6; border: 1px solid %7; border-radius: 8px; }")
         .arg(l.window.name(), l.text.name(), l.line.name(), l.mark.name(), l.card.name(), l.noteBack.name(), l.noteLine.name(),
              blend(l.line, l.text, 0.25).name(), l.soft.name(), l.picked.name());
+    // the same note in red: a chip crashed (overview.h, the Logs tab's note); its links and buttons in red too
+    s += QStringLiteral(
+        "QFrame#shellBad { background: %1; border: 1px solid %2; border-radius: 8px; }"
+        "QFrame#shellBad QPushButton[shell=\"notelink\"] { color: %3; }"
+        "QPushButton[shell=\"bad\"] { background: transparent; color: %4; border: 1px solid %2; border-radius: 6px; padding: 0 11px; min-height: 28px; }"
+        "QPushButton[shell=\"bad\"]:hover, QPushButton[shell=\"bad\"]:focus { border-color: %3; }")
+        .arg(l.badBack.name(), l.badLine.name(), l.badText.name(), l.text.name());
     return s;
 }
 
@@ -133,7 +147,7 @@ private:
 
 // What a printer is doing, in the words the list, the header and the Overview all use
 struct State {
-    enum Kind { Off, Wait, On } kind = Off;
+    enum Kind { Off, Wait, On, Trouble } kind = Off;      // Trouble: it runs, but a chip of it crashed
     QString pill;           // "Running · ready"
     QString words;          // the list row's: "ready", "printing 42 %"
     QString now, more;      // the Overview's Now card
@@ -141,7 +155,38 @@ struct State {
     QString wait, waitMore; // the banner's, while it waits for something
     bool waitLog = false;   // the banner offers Klipper's log
     double progress = -1;   // of a print, 0 to 100
+    QJsonObject crash;      // the current crash record (status's chip_crash: FORMAT.md), while Trouble
 };
+
+// A crashed chip's words for the list's row: "chip crashed (mcu)", "chip keeps resetting (nozzle_mcu)".
+// c: a crash record, or the summary's chip_crash (both have klipper_name and kind)
+inline QString crashWords(const QJsonObject &c)
+{
+    const QString chip = c["klipper_name"].toString(c["chip"].toString());
+    const int more = c["count"].toInt(1) - 1;
+    QString w = c["kind"].toString() == "loop" ? QObject::tr("chip keeps resetting (%1)").arg(chip) : QObject::tr("chip crashed (%1)").arg(chip);
+    if (more > 0)
+        w += more == 1 ? QObject::tr(" and 1 more") : QObject::tr(" and %1 more").arg(more);
+    return w;
+}
+
+// The core's words of a crash say its times in UTC ("14:02:31 UTC"): here in this computer's local time ("07:02:31")
+inline QString crashLocal(const QJsonObject &c, QString words)
+{
+    const double t = c["since"].toDouble();
+    if (t > 0) {
+        const QDateTime at = QDateTime::fromMSecsSinceEpoch(qint64(t * 1000));
+        words.replace(at.toUTC().toString(QStringLiteral("HH:mm:ss")) + QStringLiteral(" UTC"), at.toString(QStringLiteral("HH:mm:ss")));
+    }
+    return words;
+}
+
+// The time a crash was seen, in this computer's local time: "14:02:31"
+inline QString crashTime(const QJsonObject &c)
+{
+    const double t = c["since"].toDouble();
+    return t > 0 ? QDateTime::fromMSecsSinceEpoch(qint64(t * 1000)).toString(QStringLiteral("HH:mm:ss")) : QString();
+}
 
 inline QString whenShort(double unixSeconds)
 {
@@ -208,6 +253,27 @@ inline State describe(const QJsonObject &status, const QJsonObject &job, bool st
     st.words = QObject::tr("running");
     st.now = QObject::tr("Running");
     st.more = temps;
+    // a chip that crashed (dead or keeps resetting) first: the printer runs, but it cannot work (crashbanner.h)
+    const QJsonObject crash = status["chip_crash"].toObject();
+    if (!crash.isEmpty() && crash["over"].isNull()) {
+        const bool loop = crash["kind"].toString() == "loop";
+        const QString chip = crash["klipper_name"].toString(crash["chip"].toString());
+        st.kind = State::Trouble;
+        st.crash = crash;
+        st.pill = loop ? QObject::tr("Running · chip keeps resetting") : QObject::tr("Running · chip crashed");
+        st.words = crashWords(QJsonObject{{"klipper_name", chip}, {"kind", crash["kind"]}, {"count", status["chip_crashes"].toArray().size()}});
+        st.now = loop ? QObject::tr("A chip keeps resetting") : QObject::tr("A chip crashed");
+        st.wait = loop ? crash["title"].toString() : QObject::tr("A chip crashed: \"%1\" locked up at %2").arg(chip, crashTime(crash));
+        QString words = crash["words"].toString();
+        if (!words.isEmpty())
+            words[0] = words[0].toUpper();
+        const QString said = crash["klipper"].toObject()["message"].toString();
+        st.waitMore = (words.isEmpty() ? QString() : words + QStringLiteral(". "))
+                      + (said.isEmpty() ? QString() : QObject::tr("Klipper says \"%1\". ").arg(said))
+                      + (loop ? QObject::tr("It goes on until its program or the printer's computer stops resetting it.")
+                              : QObject::tr("The chip stays stopped until it is flashed again or reset."));
+        return st;
+    }
     const double slow = p["slow"].toDouble();
     if (slow > 1.02) {
         st.speed = QObject::tr("Runs at %1 % of real speed").arg(100 / slow, 0, 'f', 0);
@@ -298,6 +364,16 @@ inline QString firmwareShort(const QString &firmware)
     return firmware;
 }
 
+// the pill's colours for a kind of state
+inline QColor pillBack(const Look &l, State::Kind k)
+{
+    return k == State::On ? l.okBack : k == State::Wait ? l.waitBack : k == State::Trouble ? l.badBack : l.offBack;
+}
+inline QColor pillText(const Look &l, State::Kind k)
+{
+    return k == State::On ? l.okText : k == State::Wait ? l.waitText : k == State::Trouble ? l.badText : l.offText;
+}
+
 // ---------------------------------------------------------------------------------------------
 // The list
 
@@ -343,7 +419,7 @@ public:
         }
         const int kind = i.data(KindRole).toInt();
         p->setPen(Qt::NoPen);
-        p->setBrush(kind == State::On ? l.dotOn : kind == State::Wait ? l.dotWait : l.dotOff);
+        p->setBrush(kind == State::On ? l.dotOn : kind == State::Wait ? l.dotWait : kind == State::Trouble ? l.dotBad : l.dotOff);
         p->drawEllipse(QPointF(r.left() + 13, r.center().y()), 5, 5);
         const int x = int(r.left()) + 28, w = int(r.width()) - 36;
         const int h1 = o.fontMetrics.height(), h2 = QFontMetrics(small).height();
@@ -354,7 +430,7 @@ public:
         p->setPen(l.text);
         p->drawText(QRect(x, top, w, h1), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(name).elidedText(i.data(NameRole).toString(), Qt::ElideRight, w));
         p->setFont(small);
-        p->setPen(l.softer);
+        p->setPen(kind == State::Trouble ? l.badText : l.softer);      // (a crashed chip: the row's words in red)
         const QString words = i.data(WordsRole).toString();
         const QString second = words.isEmpty() ? i.data(ModelRole).toString() : i.data(ModelRole).toString() + QStringLiteral(" · ") + words;
         p->drawText(QRect(x, top + h1 + 2, w, h2), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(small).elidedText(second, Qt::ElideRight, w));
@@ -486,14 +562,21 @@ public:
                 const bool run = m["running"].toBool();
                 if (!run)
                     said.remove(id);
-                const QPair<int, QString> told = said.value(id, {run ? int(State::On) : int(State::Off), run ? tr("running") : QString()});
+                QPair<int, QString> told = said.value(id, {run ? int(State::On) : int(State::Off), run ? tr("running") : QString()});
+                // a chip of it crashed: said by the list itself (summary's chip_crash), for every running printer;
+                // once that is over, what was said of it last is no longer true either
+                const QJsonObject crash = run ? m["chip_crash"].toObject() : QJsonObject();
+                if (!crash.isEmpty())
+                    told = {int(State::Trouble), crashWords(crash)};
+                else if (told.first == State::Trouble)
+                    told = {int(State::On), tr("running")};
                 set(it, IdRole, id);
                 set(it, OnRole, run);
                 set(it, NameRole, m["name"].toString());
                 set(it, ModelRole, m["model_name"].toString());
                 set(it, KindRole, group == &on && !run ? int(State::Wait) : told.first);
                 set(it, WordsRole, group == &on && !run ? tr("starting") : told.second);
-                it->setData(Qt::AccessibleTextRole, QStringLiteral("%1, %2, %3").arg(m["name"].toString(), m["model_name"].toString(), run ? tr("running") : tr("off")));
+                it->setData(Qt::AccessibleTextRole, QStringLiteral("%1, %2, %3").arg(m["name"].toString(), m["model_name"].toString(), !crash.isEmpty() ? crashWords(crash) : run ? tr("running") : tr("off")));
                 it->setToolTip(m["name"].toString());
                 if (id == keep)
                     row = i;
@@ -649,8 +732,7 @@ public:
     {
         const Look l = look();
         name->setText(title);
-        const QColor back = st.kind == State::On ? l.okBack : st.kind == State::Wait ? l.waitBack : l.offBack;
-        const QColor text = st.kind == State::On ? l.okText : st.kind == State::Wait ? l.waitText : l.offText;
+        const QColor back = pillBack(l, st.kind), text = pillText(l, st.kind);
         const QString css = QStringLiteral("background: %1; color: %2; border-radius: 10px; padding: 3px 10px; font-size: %3px; font-weight: 600;").arg(back.name(), text.name()).arg(l.small());
         if (css != pill->styleSheet())
             pill->setStyleSheet(css);

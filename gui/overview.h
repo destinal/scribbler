@@ -8,6 +8,8 @@ class OverviewPage : public QScrollArea
 {
 public:
     std::function<void()> onHardware, onDiffers, onLog;     // the links: the Hardware tab, where the tweaks are, Klipper's log
+    std::function<void()> onOpen;                           // a crashed chip's note: the printer's window (with its banner)
+    std::function<void(const QString &)> onReport;          // ... and its crash report (the path in the printer's folder)
 
     OverviewPage()
     {
@@ -39,6 +41,17 @@ public:
         noteLog->setCursor(Qt::PointingHandCursor);
         connect(noteLog, &QPushButton::clicked, this, [this] { if (onLog) onLog(); });
         nl->addWidget(noteLog, 0, Qt::AlignVCenter);
+        // (a crashed chip: the note is red, with the printer's window and the crash report)
+        noteOpen = new QPushButton(tr("Open screen"));
+        noteReport = new QPushButton(tr("Crash report"));
+        for (QPushButton *b : {noteOpen, noteReport}) {
+            b->setProperty("shell", "bad");
+            b->setCursor(Qt::PointingHandCursor);
+            b->hide();
+            nl->addWidget(b, 0, Qt::AlignVCenter);
+        }
+        connect(noteOpen, &QPushButton::clicked, this, [this] { if (onOpen) onOpen(); });
+        connect(noteReport, &QPushButton::clicked, this, [this] { if (onReport) onReport(report); });
         note->hide();
         v->addWidget(note);
 
@@ -101,7 +114,23 @@ public:
         note->setVisible(!st.wait.isEmpty());
         noteTitle->setText(st.wait);
         noteMore->setText(st.waitMore);
-        noteLog->setVisible(st.waitLog);
+        const bool bad = st.kind == shell::State::Trouble;
+        noteLog->setVisible(st.waitLog && !bad);
+        noteOpen->setVisible(bad);
+        report = st.crash["report"].toString();
+        noteReport->setVisible(bad && !report.isEmpty());
+        noteReport->setToolTip(report);
+        const QString look = bad ? QStringLiteral("shellBad") : QStringLiteral("shellNote");
+        if (note->objectName() != look || noteTitle->palette().color(QPalette::WindowText) != (bad ? l.badText : l.noteTitle)) {
+            note->setObjectName(look);
+            note->style()->unpolish(note);
+            note->style()->polish(note);
+            for (auto [w, c] : {std::pair<QLabel *, QColor>{noteTitle, bad ? l.badText : l.noteTitle}, {noteMore, bad ? l.badMore : l.noteText}}) {
+                QPalette p = w->palette();
+                p.setColor(QPalette::WindowText, c);
+                w->setPalette(p);
+            }
+        }
         now->setText(s.isEmpty() ? QString() : st.now);
         nowMore->setText(st.more);
         nowMore->setVisible(!st.more.isEmpty());
@@ -321,7 +350,8 @@ private:
 
     QFrame *note;
     QLabel *noteTitle, *noteMore, *now, *nowMore, *speed, *reachNote, *faithful;
-    QPushButton *noteLog;
+    QPushButton *noteLog, *noteOpen, *noteReport;
+    QString report;
     QProgressBar *bar;
     QGridLayout *grid;
     QVBoxLayout *reach, *what, *differs;

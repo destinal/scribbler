@@ -14,6 +14,9 @@ class ChipsView : public QWidget
 public:
     // whether a print is running (the actions ask first then); set by the window
     std::function<bool()> printing;
+    // a crashed chip's box: Flash again… (its record), the crash report (its path in the printer's folder)
+    std::function<void(const QJsonObject &)> onFlash;
+    std::function<void(const QString &)> onReport;
 
     explicit ChipsView(const QString &id) : id(id)
     {
@@ -73,6 +76,27 @@ public:
         what = words();
         what->setStyleSheet(QStringLiteral("color: %1;").arg(l.soft.name()));
         v->addWidget(what);
+
+        // a crashed chip (the run's crash record, FORMAT.md): its words before everything else, Klipper's reason after
+        crashBox = new QFrame;
+        crashBox->setObjectName(QStringLiteral("chipCrash"));
+        auto *cb = new QVBoxLayout(crashBox);
+        cb->setContentsMargins(10, 7, 10, 7);
+        cb->setSpacing(6);
+        crashWords = words();
+        cb->addWidget(crashWords);
+        auto *cbr = new QHBoxLayout;
+        cbr->setSpacing(6);
+        crashFlash = small(tr("Flash again…"));
+        crashReport = small(tr("Crash report"));
+        cbr->addWidget(crashFlash);
+        cbr->addWidget(crashReport);
+        cbr->addStretch(1);
+        cb->addLayout(cbr);
+        crashBox->hide();
+        v->addWidget(crashBox);
+        connect(crashFlash, &QPushButton::clicked, this, [this] { if (onFlash) onFlash(crashOf(chosen)); });
+        connect(crashReport, &QPushButton::clicked, this, [this] { if (onReport) onReport(crashOf(chosen)["report"].toString()); });
 
         // Klipper's reason when the chip is shut down: before everything else
         shut = words();
@@ -170,6 +194,18 @@ public:
         ask();
     }
 
+    // the run's current crash records (the status's chip_crashes; crash: its chip_crash, for a status without the list)
+    void setCrashes(const QJsonArray &all, const QJsonObject &crash)
+    {
+        QJsonArray now = all;
+        if (now.isEmpty() && !crash.isEmpty() && crash["over"].isNull())
+            now.append(crash);
+        if (now == crashes)
+            return;
+        crashes = now;
+        fill();
+    }
+
     // (for the window's test commands: "chips reset|power-cycle|boot|use NAME [STAMP]" without the question)
     void command(const QString &op, const QString &chipName, const QString &which = QString())
     {
@@ -254,6 +290,14 @@ private:
         return w;
     }
 
+    QJsonObject crashOf(const QString &name) const
+    {
+        for (const QJsonValue &c : crashes)
+            if (c.toObject()["chip"].toString() == name || c.toObject()["klipper_name"].toString() == name)
+                return c.toObject();
+        return {};
+    }
+
     QJsonObject chip() const
     {
         for (const QJsonValue &c : chips)
@@ -284,8 +328,8 @@ private:
         const QString st = c["live"].toObject()["state"].toString();
         if (st == "running")
             return look.dotOn;
-        if (st == "shutdown" || st == "dead")   // (dead: the chip's processor locked up - a broken program)
-            return look.dark ? QColor(0xef, 0x6f, 0x6f) : QColor(0xc5, 0x30, 0x30);
+        if (st == "shutdown" || st == "dead" || !crashOf(c["name"].toString()).isEmpty())   // (dead: the chip's processor locked up - a broken program; or it keeps resetting)
+            return look.dotBad;
         if (st.isEmpty() || st == "unpowered")  // (unpowered: switched off here, or by the printer's computer - a K1's PB28)
             return look.dotOff;
         return look.dotWait;
@@ -358,8 +402,8 @@ private:
             it->setText(QStringLiteral("%1  ·  %2\n%3").arg(c["name"].toString(), kind == "simulated" ? tr("simulated") : tr("emulated"), second));
             it->setIcon(QIcon(disc(dotColor(c), 24)));
             it->setToolTip(live["state"].isString() ? live["state_words"].toString() : tr("The printer is off"));
-            if (live["state"].toString() == "shutdown" || live["state"].toString() == "dead")
-                it->setForeground(dotColor(c));
+            if (live["state"].toString() == "shutdown" || live["state"].toString() == "dead" || !crashOf(c["name"].toString()).isEmpty())
+                it->setForeground(look.dotBad);
             else
                 it->setData(Qt::ForegroundRole, QVariant());
             if (c["name"].toString() == chosen)
@@ -395,6 +439,20 @@ private:
         arm(reset, can["reset"].toObject());
         arm(power, can["power_cycle"].toObject());
         arm(boot, can["boot"].toObject());
+
+        // -- crashed: the run's record first (crashbanner.h has the same words)
+        const QJsonObject crash = crashOf(chosen);
+        crashBox->setVisible(!crash.isEmpty());
+        if (!crash.isEmpty()) {
+            crashBox->setStyleSheet(QStringLiteral("QFrame#chipCrash { background: %1; border: 1px solid %2; border-radius: 6px; } QFrame#chipCrash QLabel { color: %3; background: transparent; }")
+                                        .arg(look.badBack.name(), look.badText.name(), look.badText.name()));
+            const QString at = shell::crashTime(crash);
+            crashWords->setText(QStringLiteral("<b>%1</b>%2<br>%3").arg(crash["title"].toString().toHtmlEscaped(),
+                                    at.isEmpty() ? QString() : tr(" (seen at %1)").arg(at), shell::crashLocal(crash, crash["more"].toString()).toHtmlEscaped()));
+            crashFlash->setVisible(crash["flash_again"].toObject()["offer"].toBool());
+            crashReport->setVisible(!crash["report"].toString().isEmpty());
+            crashReport->setToolTip(crash["report"].toString());
+        }
 
         // -- shut down: the reason first
         const QJsonObject down = live["shutdown"].toObject();
@@ -557,7 +615,10 @@ private:
 
     QString id, chosen, error, historyKey, historyOf;
     shell::Look look;
-    QJsonArray chips, histories;
+    QJsonArray chips, histories, crashes;
+    QFrame *crashBox;
+    QLabel *crashWords;
+    QPushButton *crashFlash, *crashReport;
     bool on = false, asking = false, filling = false;
     QTimer timer;
     QListWidget *list;

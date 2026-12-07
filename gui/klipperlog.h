@@ -5,21 +5,30 @@
 // there is no store: there Klipper's output comes live from its own API socket through our adb (a
 // printer made with adb=), or from its log, and the commands sent from this window are shown here
 // as they go. Once Moonraker answers, its store again.
+// While a chip of the printer has crashed (the run's crash record), Klipper's words for it ("Lost
+// communication with MCU 'mcu'", "Unable to connect") get scribbler's line under them, in its own
+// look (nvm_crash_json "annotate": the core decides which lines). Drawn here only; Klipper's log
+// and Moonraker's store are never changed.
 #pragma once
 #include "widgets.h"
+#include "shell.h"
 
 class KlipperLog : public QWidget
 {
 public:
+    std::function<void(const QString &)> onShowChips, onReport;      // an annotation's links: the chip; the report's path
+
     explicit KlipperLog(const QString &printer, QWidget *parent = nullptr) : QWidget(parent), id(printer)
     {
         auto *l = new QVBoxLayout(this);
         l->setContentsMargins(4, 4, 4, 4);
         text = new QPlainTextEdit;
         text->setReadOnly(true);
-        text->setMaximumBlockCount(3000);       // the oldest lines go
+        text->setMaximumBlockCount(4500);       // the oldest lines go (3000 messages, and notes under some)
         text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
         text->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
+        text->viewport()->installEventFilter(this);     // (an annotation's links)
+        text->viewport()->setMouseTracking(true);
         l->addWidget(text, 1);
         auto *row = new QHBoxLayout;
         line = new QLineEdit;
@@ -31,7 +40,11 @@ public:
         note = new QLabel;
         note->setWordWrap(true);
         l->addWidget(note);
-        connect(clear, &QPushButton::clicked, text, &QPlainTextEdit::clear);
+        connect(clear, &QPushButton::clicked, this, [this] {
+            text->clear();
+            entries.clear();
+            notes = QJsonArray();
+        });
         connect(line, &QLineEdit::returnPressed, this, [this] {
             const QString c = line->text().trimmed();
             if (c.isEmpty())
@@ -58,6 +71,20 @@ public:
         } else {
             timer->stop();
             note->setText(tr("Klipper's messages show here while the printer runs on a network."));
+        }
+    }
+
+    // Whether a chip of the printer has a current crash record: then Klipper's lines are annotated
+    void setCrash(bool on)
+    {
+        if (on == crashed)
+            return;
+        crashed = on;
+        if (on) {
+            annotate();
+        } else if (!notes.isEmpty()) {
+            notes = QJsonArray();
+            redraw();
         }
     }
 
@@ -132,12 +159,117 @@ private:
             }
         });
     }
-    // one message: commands after "> " in blue, Klipper's errors in red, the rest as it came
+    struct Entry {
+        QDateTime when;
+        QString type, message;
+        bool error;
+    };
+
+    // one message, kept (for the annotations) and shown
     void add(const QDateTime &when, const QString &type, const QString &message, bool error = false)
+    {
+        entries.append({when, type, message, error});
+        if (entries.size() > 3000) {
+            entries.removeFirst();
+            if (!notes.isEmpty())
+                notes.removeFirst();
+        }
+        QScrollBar *bar = text->verticalScrollBar();
+        const bool atEnd = bar->value() >= bar->maximum() - 4;
+        draw(entries.last());
+        if (atEnd)
+            bar->setValue(bar->maximum());
+        if (crashed)
+            annotateSoon();
+    }
+
+    // The core's notes for the lines shown (one per line, null for most); drawn again where they changed
+    void annotateSoon()
+    {
+        if (!annotateDue) {
+            annotateDue = true;
+            QTimer::singleShot(200, this, [this] {
+                annotateDue = false;
+                annotate();
+            });
+        }
+    }
+    void annotate()
+    {
+        if (annotating || entries.isEmpty())
+            return;
+        annotating = true;
+        QJsonArray lines;
+        for (const Entry &e : std::as_const(entries))
+            lines.append(QJsonObject{{"text", e.message}, {"time", double(e.when.toMSecsSinceEpoch()) / 1000.0}});
+        const QByteArray i = id.toUtf8(), j = QJsonDocument(QJsonObject{{"op", "annotate"}, {"lines", lines}}).toJson(QJsonDocument::Compact);
+        const qsizetype asked = entries.size();
+        async(this, [i, j] { return take(nvm_crash_json(i.constData(), j.constData())); }, [this, asked](const QJsonObject &r) {
+            annotating = false;
+            if (!crashed || asked != entries.size())
+                return annotateSoon();      // (more came meanwhile: asked again)
+            const QJsonArray got = r["ok"].toBool() ? r["notes"].toArray() : QJsonArray();
+            if (got == notes)
+                return;
+            notes = got;
+            redraw();
+        });
+    }
+
+    // everything again, with the notes under their lines
+    void redraw()
     {
         QScrollBar *bar = text->verticalScrollBar();
         const bool atEnd = bar->value() >= bar->maximum() - 4;
-        error = error || message.startsWith("!!");
+        const int at = bar->value();
+        text->clear();
+        for (qsizetype n = 0; n < entries.size(); n++) {
+            draw(entries[n]);
+            const QJsonObject note = n < notes.size() ? notes[n].toObject() : QJsonObject();
+            if (!note.isEmpty())
+                drawNote(note);
+        }
+        bar->setValue(atEnd ? bar->maximum() : at);
+    }
+
+    // scribbler's line under one of Klipper's: its own look, with the chip and the report as links
+    void drawNote(const QJsonObject &note)
+    {
+        const shell::Look l = shell::look();
+        const bool dark = text->palette().color(QPalette::Base).lightness() < 128;
+        const QString words = shell::crashLocal(note, note["first"].toBool(true) ? note["text"].toString() : note["again"].toString(note["text"].toString()));
+        const QString link = dark ? QStringLiteral("#7db8ff") : QStringLiteral("#1d58b0");
+        QString html = QStringLiteral("<span style=\"background-color:%1; color:%2; font-family:sans-serif;\">&nbsp;<b style=\"color:%3\">▍</b> scribbler: %4&nbsp;</span>")
+                           .arg(dark ? "#2a1a1d" : "#fbe7e7", dark ? "#f1c4c4" : "#6b2222", l.dotBad.name(), words.toHtmlEscaped());
+        html += QStringLiteral(" &nbsp;<a href=\"chips:%1\" style=\"color:%2\">%3</a>").arg(note["chip"].toString().toHtmlEscaped(), link, tr("Show chips"));
+        if (!note["report"].toString().isEmpty())
+            html += QStringLiteral(" &nbsp;<a href=\"report:%1\" style=\"color:%2\">%3</a>").arg(note["report"].toString().toHtmlEscaped(), link, tr("Crash report"));
+        text->appendHtml(html);
+    }
+
+    bool eventFilter(QObject *o, QEvent *e) override
+    {
+        if (o == text->viewport() && (e->type() == QEvent::MouseButtonRelease || e->type() == QEvent::MouseMove)) {
+            const QString a = text->anchorAt(static_cast<QMouseEvent *>(e)->position().toPoint());
+            if (e->type() == QEvent::MouseMove) {
+                text->viewport()->setCursor(a.isEmpty() ? Qt::IBeamCursor : Qt::PointingHandCursor);
+            } else if (a.startsWith(QLatin1String("chips:")) && onShowChips) {
+                onShowChips(a.mid(6));
+                return true;
+            } else if (a.startsWith(QLatin1String("report:")) && onReport) {
+                onReport(a.mid(7));
+                return true;
+            }
+        }
+        return QWidget::eventFilter(o, e);
+    }
+
+    // one message: commands after "> " in blue, Klipper's errors in red, the rest as it came
+    void draw(const Entry &en)
+    {
+        const QDateTime &when = en.when;
+        const QString &type = en.type, &message = en.message;
+        const bool error = en.error || message.startsWith("!!");
         // (light or dark as the field is now: readable in both, 4.5:1 and more)
         const bool dark = text->palette().color(QPalette::Base).lightness() < 128;
         const QString colour = type == "command" ? (dark ? "#5fa8ff" : "#1d58b0") : error ? (dark ? "#ff6b6b" : "#c62828") : QString();
@@ -150,8 +282,6 @@ private:
         if (!colour.isEmpty())
             body = QStringLiteral("<span style=\"color:%1;%2\">%3</span>").arg(colour, error ? "font-weight:bold" : "", body);
         text->appendHtml(QStringLiteral("<span style=\"color:%1\">%2</span> %3").arg(dark ? "#8a919d" : "#646c77", when.toString("HH:mm:ss"), body));
-        if (atEnd)
-            bar->setValue(bar->maximum());
     }
 
     QString id;
@@ -160,6 +290,9 @@ private:
     QLabel *note;
     QTimer *timer;
     bool active = true, asking = false, fromStore = false;
+    QList<Entry> entries;       // the messages shown, oldest first (as many as the text keeps)
+    QJsonArray notes;           // the core's annotation for each (null for most); empty without a crash
+    bool crashed = false, annotating = false, annotateDue = false;
     double last = 0;        // the time of the last message shown (Moonraker's, or this computer's on the adb way)
     QString via;            // which way they come: moonraker, adb, log
 };

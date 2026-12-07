@@ -27,6 +27,49 @@
 #include "bedpanel.h"
 #include "chips.h"
 #include "quit.h"
+#include "crashbanner.h"
+#include "notify.h"
+
+// SCRIBBLER_CRASH_FIXTURE=FILE.json, for the self-test's pictures: a crash record (FORMAT.md's RECORD), or an object with
+// "chip_crash" and/or "klipper_stop", laid over every running or not running printer's status and list entry
+static QJsonObject crashFixture()
+{
+    static const QJsonObject f = [] {
+        QFile file(envValue("CRASH_FIXTURE"));
+        if (!envSet("CRASH_FIXTURE") || !file.open(QIODevice::ReadOnly))
+            return QJsonObject();
+        QJsonObject o = QJsonDocument::fromJson(file.readAll()).object();
+        if (o.contains("chips") && o["chips"].isObject()) {      // (a run's chip-crash.json: its current records, earliest first)
+            QList<QJsonObject> now;
+            for (const QJsonValue &v : o["chips"].toObject())
+                if (v.toObject()["over"].isNull())
+                    now << v.toObject();
+            std::sort(now.begin(), now.end(), [](const QJsonObject &a, const QJsonObject &b) { return a["since"].toDouble() < b["since"].toDouble(); });
+            QJsonArray all;
+            for (const QJsonObject &r : std::as_const(now))
+                all.append(r);
+            if (!all.isEmpty()) {
+                o["chip_crash"] = all.first();
+                o["chip_crashes"] = all;
+            }
+            return o;
+        }
+        return o.contains("chip") ? QJsonObject{{"chip_crash", o}} : o;
+    }();
+    return f;
+}
+// a status (nvm_status_json) with the fixture laid over it: it runs, and has the fixture's crash or Klipper stop
+static QJsonObject withFixture(QJsonObject s)
+{
+    const QJsonObject f = crashFixture();
+    if (f.isEmpty())
+        return s;
+    s["running"] = true;
+    for (const QString &k : {QStringLiteral("chip_crash"), QStringLiteral("chip_crashes"), QStringLiteral("klipper_stop")})
+        if (f.contains(k))
+            s[k] = f[k];
+    return s;
+}
 
 static QString human(double bytes)
 {
@@ -340,6 +383,28 @@ public:
         aboutBox = about;
         bar->addWidget(top);
 
+        // -- a crashed chip: the banner across the window (crashbanner.h), a toolbar of its own under the top row,
+        // not movable, not in the list of views: no arrangement of the panels hides it. Shown while there is
+        // something to say (display).
+        addToolBarBreak();
+        crashBar = addToolBar(tr("Chip crash"));
+        crashBar->setObjectName("crashbanner");
+        crashBar->setMovable(false);
+        crashBar->setFloatable(false);
+        crashBar->setContextMenuPolicy(Qt::PreventContextMenu);
+        crashBar->toggleViewAction()->setVisible(false);
+        crashBar->setStyleSheet(QStringLiteral("QToolBar { border: 0; padding: 0; margin: 0; spacing: 0; }"));
+        banner = new CrashBanner;
+        banner->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        crashBar->addWidget(banner);
+        crashBar->hide();
+        banner->onFlash = [this](const QJsonObject &record) { flashAgain(record); };
+        banner->onShowChips = [this](const QString &chip) { showChip(chip); };
+        banner->onCopy = [this](const QString &chip) { copyCrashReport(chip); };
+        banner->onLog = [this] { showPage("klipper"); };
+        banner->onReport = [this](const QString &file) { openInPrinterFolder(file); };
+        banner->onClosed = [this] { crashBar->hide(); };
+
         // -- at the printer
         handsDock = new QDockWidget(tr("At the printer"), this);
         handsDock->setObjectName("hands");
@@ -450,6 +515,8 @@ public:
         chipsDock->setObjectName("chips");
         chipsView = new ChipsView(id);
         chipsView->printing = [this] { return jobState == "printing" || jobState == "paused"; };
+        chipsView->onFlash = [this](const QJsonObject &record) { flashAgain(record); };
+        chipsView->onReport = [this](const QString &file) { openInPrinterFolder(file); };
         chipsDock->setWidget(chipsView);
         addDockWidget(Qt::RightDockWidgetArea, chipsDock);
         chipsDock->hide();
@@ -621,6 +688,36 @@ public:
         if (!name.isEmpty())
             chipsView->choose(name);
     }
+
+    // Flash again (the banner's, the Chips view's): the dialog; what was done on the status line
+    void flashAgain(const QJsonObject &record)
+    {
+        FlashAgainDialog d(id, record, this);
+        if (d.exec() != QDialog::Accepted)
+            return;
+        statusBar()->showMessage(tr("%1 Klipper still says it lost the chip: FIRMWARE_RESTART brings it back.").arg(d.said), 60000);
+        poll();
+    }
+
+    // Copy details: the chip's crash report, as text (nvm_crash_json "report")
+    void copyCrashReport(const QString &chip)
+    {
+        const QByteArray i = id.toUtf8(), j = QJsonDocument(QJsonObject{{"op", "report"}, {"chip", chip}}).toJson(QJsonDocument::Compact);
+        async(this, [i, j] { return take(nvm_crash_json(i.constData(), j.constData())); }, [this](const QJsonObject &r) {
+            if (r["ok"].toBool())
+                QGuiApplication::clipboard()->setText(r["text"].toString());
+            else
+                statusBar()->showMessage(tr("The crash report could not be read: %1").arg(r["error"].toString()), 10000);
+        });
+    }
+
+    // a file in the printer's folder ("crash-reports/....txt"), opened as the desktop opens it
+    void openInPrinterFolder(const QString &file)
+    {
+        if (!crashDir.isEmpty() && !file.isEmpty())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(crashDir).filePath(file)));
+    }
+
 
     // The manager's Screen tab: the screen with what can be done at the printer beside it and
     // the logs under it (Klipper, the serial console, the shell, adb), each where it is. No
@@ -1268,6 +1365,8 @@ public:
     {
         // Klipper's console: what it says and is told, through Moonraker
         klipperLog = new KlipperLog(id);
+        klipperLog->onShowChips = [this](const QString &chip) { showChip(chip); };
+        klipperLog->onReport = [this](const QString &file) { openInPrinterFolder(file); };
         addPage("klipper", tr("Klipper"), klipperLog, tr("Klipper's messages and the commands it was given, as a web interface's console shows them (through Moonraker, while the printer runs on a network)"));
         const QJsonArray have = take(nvm_terminals_json(id.toUtf8().constData()))["terminals"].toArray();
         for (const auto &v : have) {
@@ -1385,6 +1484,22 @@ public:
                 showChip(chipName);
             else
                 chipsView->command(op, chipName, arg.section(' ', 2, 2));
+        } else if (what == "crash") {       // "crash details|smaller": the banner's Details or Smaller, as if clicked
+            banner->setOpen(arg == "details");
+            if (arg == "smaller")
+                for (QPushButton *b : banner->findChildren<QPushButton *>())
+                    if (b->text() == tr("Smaller"))
+                        b->click();
+        } else if (what == "flashdialog") {  // "flashdialog FILE.png": the Flash again dialog of the banner's record, its picture, closed
+            auto *d = new FlashAgainDialog(id, banner->current().isEmpty() ? crashFixture()["chip_crash"].toObject() : banner->current(), this, !crashFixture().contains("history"));
+            d->setAttribute(Qt::WA_DeleteOnClose);
+            if (crashFixture().contains("history"))
+                d->fake(crashFixture()["history"].toArray(), crashFixture()["boot"].toBool(true));
+            d->show();
+            QTimer::singleShot(1200, d, [d, arg] {
+                d->grab().save(arg);
+                d->close();
+            });
         } else if (what == "mark") {        // "mark WORDS": something happened now, on the graphs
             graphs->mark(arg);
         } else if (what == "keep") {        // what the window keeps with the printer, written now
@@ -2001,8 +2116,9 @@ private:
         statusBar()->showMessage(tr("This printer was deleted: nothing of it runs any more. Close this window."));
     }
 
-    void display(const QJsonObject &s)
+    void display(const QJsonObject &status)
     {
+        const QJsonObject s = withFixture(status);
         title = s["name"].toString();
         running = s["running"].toBool();
         for (auto *t : terminals)
@@ -2017,14 +2133,25 @@ private:
             const shell::Look look = shell::look();
             const shell::State st = shell::describe(s, jobObj, startBusy);
             nameLabel->setText(title);
-            const QColor back = st.kind == shell::State::On ? look.okBack : st.kind == shell::State::Wait ? look.waitBack : look.offBack;
-            const QColor text = st.kind == shell::State::On ? look.okText : st.kind == shell::State::Wait ? look.waitText : look.offText;
+            const QColor back = shell::pillBack(look, st.kind), text = shell::pillText(look, st.kind);
             const QString css = QStringLiteral("background: %1; color: %2; border-radius: 10px; padding: 3px 10px; font-size: %3px; font-weight: 600;").arg(back.name(), text.name()).arg(look.small());
             if (css != pill->styleSheet())
                 pill->setStyleSheet(css);
             pill->setText(st.pill);
         }
         QTimer::singleShot(0, this, [this] { fitTop(); });      // (once the name and its state below are in)
+        // a crashed chip, or a chip Klipper shut down: the banner (and the Chips view's and the Klipper tab's words)
+        {
+            const QJsonObject crash = s["running"].toBool() ? s["chip_crash"].toObject() : QJsonObject();
+            const QJsonObject stop = s["running"].toBool() ? s["klipper_stop"].toObject() : QJsonObject();
+            const bool show = banner->set(crash, stop);
+            if (show != crashBar->isVisible())
+                crashBar->setVisible(show);
+            crashDir = s["dir"].toString();
+            chipsView->setCrashes(s["running"].toBool() ? s["chip_crashes"].toArray() : QJsonArray(), crash);
+            if (klipperLog)
+                klipperLog->setCrash(!crash.isEmpty() && crash["over"].isNull());
+        }
         // a new run: the graphs begin again
         if (running && s["started"].toDouble() != runStarted) {
             runStarted = s["started"].toDouble();
@@ -2380,6 +2507,9 @@ private:
     BedPanel *bedPanel = nullptr;
     QDockWidget *chipsDock = nullptr;
     ChipsView *chipsView = nullptr;
+    QToolBar *crashBar = nullptr;       // the banner's (crashbanner.h)
+    CrashBanner *banner = nullptr;
+    QString crashDir;                   // the printer's folder (the status's dir): where its crash reports are
     QDockWidget *vibDock = nullptr;
     VibrationPane *vibPane = nullptr;
     QPushButton *vibLabel = nullptr, *abLabel = nullptr;
@@ -3659,7 +3789,16 @@ private:
         listBusy = true;
         async(this, [] { return take(nvm_machines_json()); }, [this](const QJsonObject &r) {
             listBusy = false;
-            const QJsonArray ms = r["machines"].toArray();
+            QJsonArray ms = r["machines"].toArray();
+            if (!crashFixture().isEmpty())      // (the self-test's pictures: every printer runs, with the fixture's crash)
+                for (qsizetype n = 0; n < ms.size(); n++) {
+                    QJsonObject m = ms[n].toObject(), c = crashFixture()["chip_crash"].toObject();
+                    m["running"] = true;
+                    if (!c.isEmpty())
+                        m["chip_crash"] = c;
+                    ms[n] = m;
+                }
+            notifyCrashes(ms);
             QString keep = wanted.isEmpty() ? current : wanted;
             wanted.clear();
             // (the rows, running printers first: shell.h)
@@ -3732,7 +3871,17 @@ private:
         async(this, [i] { return take(nvm_status_json(i.constData())); }, [this, asked](const QJsonObject &s) {
             statusBusy = false;
             if (asked == current && s["ok"].toBool()) {
-                status = s;
+                status = withFixture(s);
+                // a chip crashed or runs again: the Logs tab's note and view say it at once
+                const QJsonObject c = status["running"].toBool() ? status.value(QLatin1String("chip_crash")).toObject() : QJsonObject();
+                const QString seen = c["over"].isNull() ? c["chip"].toString() + QString::number(c["since"].toDouble()) : QString();
+                if (seen != crashSeen) {
+                    crashSeen = seen;
+                    if (loaded.contains("logs")) {
+                        readWrong();
+                        readLog();
+                    }
+                }
                 showOverview();
             }
         });
@@ -3782,8 +3931,48 @@ private:
             othersBusy = false;
             const QJsonObject s = r["status"].toObject();
             if (s["ok"].toBool() && id != current)
-                side->say(id, shell::describe(s, r["job"].toObject(), false));
+                side->say(id, shell::describe(withFixture(s), r["job"].toObject(), false));
         });
+    }
+
+    // ---- A chip crashed
+
+    // One desktop notification for each crash the list shows that came after this launcher started (notify.h);
+    // the window's taskbar or Dock entry asks for attention too. Not from a --view window or the self-test.
+    void notifyCrashes(const QJsonArray &ms)
+    {
+        if (quiet)
+            return;
+        for (const QJsonValue &v : ms) {
+            const QJsonObject m = v.toObject(), c = m["chip_crash"].toObject();
+            if (!m["running"].toBool() || c.isEmpty())
+                continue;
+            const QString id = m["id"].toString(), chip = c["klipper_name"].toString(c["chip"].toString());
+            const QString key = QStringLiteral("%1|%2|%3|%4").arg(id, chip, c["kind"].toString()).arg(c["since"].toDouble(), 0, 'f', 3);
+            if (notified.contains(key))
+                continue;
+            notified.insert(key);
+            if (c["since"].toDouble() < launcherStart)
+                continue;       // (it was there before this launcher: the red row says it)
+            const bool loop = c["kind"].toString() == "loop";
+            const QString name = m["name"].toString(id);
+            const QString body = loop ? tr("%1: chip \"%2\" keeps resetting - %3. Klipper cannot reach it.").arg(name, chip, c["words"].toString(c["short"].toString()))
+                                      : tr("%1: chip \"%2\" locked up - %3. Klipper has lost it.").arg(name, chip, c["words"].toString());
+            notify::desktopNotify(loop ? tr("A chip keeps resetting") : tr("A chip crashed"), body, [this, id] {
+                if (PrinterWindow *w = openWindow(id)) {
+                    w->showNormal();
+                    w->raise();
+                    w->activateWindow();
+                }
+            }, this);
+        }
+    }
+
+    // a file in the marked printer's folder ("crash-reports/...txt"), opened as the desktop opens it
+    void openInFolderOf(const QString &file)
+    {
+        if (!status["dir"].toString().isEmpty() && !file.isEmpty())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(status["dir"].toString()).filePath(file)));
     }
 
     // ---- Overview
@@ -3795,6 +3984,8 @@ private:
         overview->onDiffers = [this] { showTab(tr("Settings")); };
         // (Klipper's log is in the printer's own window)
         overview->onLog = [this] { if (PrinterWindow *w = openWindow(current)) w->showPage("klipper"); };
+        overview->onOpen = [this] { openWindow(current); };
+        overview->onReport = [this](const QString &file) { openInFolderOf(file); };
         tabs->addTab(overview, tr("Overview"));
     }
 
@@ -4058,6 +4249,9 @@ private:
         return bad.match(line).hasMatch() && !line.contains(QLatin1String("registering remote method")) && !line.contains(QLatin1String("webhooks:_handle_query"));
     }
 
+    // a line of the log view that is scribbler's annotation, not the log's (its block's user state)
+    enum { ANNOTATION = 7001 };
+
     // In a log: the lines that say something went wrong stand out, the rest is dimmed
     class LogMarks : public QSyntaxHighlighter
     {
@@ -4069,7 +4263,11 @@ private:
         {
             const shell::Look l = shell::look();
             QTextCharFormat f;
-            if (logProblem(text)) {
+            if (currentBlock().userState() == ANNOTATION) {     // (scribbler's line under one of Klipper's: not in the log itself)
+                f.setForeground(l.badText);
+                f.setBackground(l.badBack);
+                f.setFontItalic(true);
+            } else if (logProblem(text)) {
                 f.setForeground(l.waitText);
                 f.setFontWeight(QFont::DemiBold);
             } else {
@@ -4112,6 +4310,25 @@ private:
             row->addWidget(logWrongShow[k]);
             wl->addLayout(row);
         }
+        // ... and why, where a chip crashed (the run's record): in red, with its crash report
+        {
+            auto *row = new QHBoxLayout;
+            row->setSpacing(10);
+            logCrashLine = new shell::OneLine;
+            logCrashLine->setColor(look.badText);
+            row->addWidget(logCrashLine, 1);
+            logCrashShow = new QPushButton(tr("Crash report"));
+            logCrashShow->setProperty("shell", "notelink");
+            logCrashShow->setStyleSheet(QStringLiteral("QPushButton { padding: 2px 0; }"));
+            logCrashShow->setCursor(Qt::PointingHandCursor);
+            connect(logCrashShow, &QPushButton::clicked, this, [this] { openInFolderOf(status.value(QLatin1String("chip_crash")).toObject()["report"].toString()); });
+            row->addWidget(logCrashShow);
+            logCrashRow = new QWidget;
+            row->setContentsMargins(0, 0, 0, 0);
+            logCrashRow->setLayout(row);
+            logCrashRow->hide();
+            wl->addWidget(logCrashRow);
+        }
         logWrong->hide();
         l->addWidget(logWrong);
         logFine = new QLabel;
@@ -4147,7 +4364,7 @@ private:
         logText->setReadOnly(true);
         logText->setLineWrapMode(QPlainTextEdit::NoWrap);
         logText->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-        new LogMarks(logText->document());
+        logMarks = new LogMarks(logText->document());
         l->addWidget(logText, 1);
         connect(logWhich, &QComboBox::currentIndexChanged, this, [this] { readLog(); });
         connect(again, &QPushButton::clicked, this, [this] { readLog(); });
@@ -4182,7 +4399,8 @@ private:
         QTextDocument *doc = logText->document();
         QList<QTextCursor> found;
         for (QTextCursor c = doc->find(want, 0); !c.isNull() && found.size() < 2000; c = doc->find(want, c))
-            found << c;
+            if (c.block().userState() != ANNOTATION)        // (scribbler's own lines are not the log's)
+                found << c;
         if (found.isEmpty()) {
             logText->setExtraSelections(marks);
             logFound->setText(logDeep ? tr("not in the %1 lines of this log").arg(QLocale().toString(doc->blockCount())) : tr("not in this log"));
@@ -4259,6 +4477,19 @@ private:
                 logWrongShow[k]->setVisible(!last.isEmpty());
                 any = any || !last.isEmpty();
             }
+            // a chip crashed in this run: said under Klipper's error, as its cause
+            const QJsonObject crash = status["running"].toBool() ? status.value(QLatin1String("chip_crash")).toObject() : QJsonObject();
+            if (!crash.isEmpty() && crash["over"].isNull()) {
+                const QString chip = crash["klipper_name"].toString(crash["chip"].toString()), words = crash["words"].toString();
+                const bool loop = crash["kind"].toString() == "loop", after = !logWrongText[1].isEmpty();
+                logCrashLine->setText(loop ? (after ? tr("… because chip \"%1\" keeps resetting: %2") : tr("Chip \"%1\" keeps resetting: %2")).arg(chip, words)
+                                           : (after ? tr("… because chip \"%1\" crashed at %2: it locked up, %3") : tr("Chip \"%1\" crashed at %2: it locked up, %3")).arg(chip, shell::crashTime(crash), words));
+                logCrashShow->setVisible(!crash["report"].toString().isEmpty());
+                logCrashRow->show();
+                any = true;
+            } else {
+                logCrashRow->hide();
+            }
             logWrong->setVisible(any);
             logFine->setText(tr("Nothing went wrong, as far as the start's log and Klipper's say."));
             logFine->setVisible(!any);
@@ -4281,18 +4512,62 @@ private:
             if (asked != current + "/" + logWhich->currentData().toString() || deep != !logFind->text().isEmpty())
                 return readLog();
             logDeep = deep;
-            QString t = r["text"].toString();
-            if (t != logText->toPlainText()) {
-                QScrollBar *sb = logText->verticalScrollBar();
-                bool atEnd = sb->value() >= sb->maximum() - 4;
-                int at = sb->value();
-                logText->setPlainText(t);
-                sb->setValue(atEnd || logFollow->isChecked() ? sb->maximum() : at);
-                if (!logFind->text().isEmpty())
-                    findInLog(0);
-            }
-            jumpInLog();
+            const QString t = r["text"].toString();
+            // Klipper's log while a chip of this run crashed: scribbler's lines under Klipper's words for it (the core
+            // says which: nvm_crash_json "annotate"), drawn here only - the log itself is not changed
+            const QJsonObject crash = status["running"].toBool() ? status.value(QLatin1String("chip_crash")).toObject() : QJsonObject();
+            const bool annotate = logWhich->currentData().toString() == "klippy" && !crash.isEmpty() && crash["over"].isNull();
+            const QString key = annotate ? crash["chip"].toString() + QString::number(crash["since"].toDouble()) : QString();
+            if (t == logRaw && key == logAnnotated)
+                return jumpInLog();
+            if (!annotate)
+                return showLog(t, QJsonArray(), key);
+            QJsonArray lines;
+            for (const QString &line : t.split('\n'))
+                lines.append(line);
+            const QByteArray i = current.toUtf8(), j = QJsonDocument(QJsonObject{{"op", "annotate"}, {"lines", lines}}).toJson(QJsonDocument::Compact);
+            logBusy = true;
+            async(this, [i, j] { return take(nvm_crash_json(i.constData(), j.constData())); }, [this, t, key, asked](const QJsonObject &a) {
+                logBusy = false;
+                if (asked != current + "/" + logWhich->currentData().toString())
+                    return readLog();
+                showLog(t, a["ok"].toBool() ? a["notes"].toArray() : QJsonArray(), key);
+            });
         });
+    }
+
+    // the log's text in the view, with scribbler's line under each one the core annotated (notes: one per line)
+    void showLog(const QString &t, const QJsonArray &notes, const QString &key)
+    {
+        logRaw = t;
+        logAnnotated = key;
+        QString shown = t;
+        QList<int> marks;       // (the blocks that are annotations)
+        if (!notes.isEmpty()) {
+            const QStringList lines = t.split('\n');
+            QStringList out;
+            for (qsizetype n = 0; n < lines.size(); n++) {
+                out << lines[n];
+                const QJsonObject note = n < notes.size() ? notes[n].toObject() : QJsonObject();
+                if (note.isEmpty())
+                    continue;
+                marks << int(out.size());
+                out << QStringLiteral("    \u258d scribbler: %1").arg(shell::crashLocal(note, note["first"].toBool(true) ? note["text"].toString() : note["again"].toString(note["text"].toString())));
+            }
+            shown = out.join('\n');
+        }
+        QScrollBar *sb = logText->verticalScrollBar();
+        bool atEnd = sb->value() >= sb->maximum() - 4;
+        int at = sb->value();
+        logText->setPlainText(shown);
+        for (int b : std::as_const(marks))
+            logText->document()->findBlockByNumber(b).setUserState(ANNOTATION);
+        if (!marks.isEmpty())
+            logMarks->rehighlight();
+        sb->setValue(atEnd || logFollow->isChecked() ? sb->maximum() : at);
+        if (!logFind->text().isEmpty())
+            findInLog(0);
+        jumpInLog();
     }
 
     // ---- Settings
@@ -4371,6 +4646,7 @@ private:
                 logWhich->setCurrentIndex(qMax(0, logWhich->findData(keep)));
                 b.unblock();
                 logText->clear();
+                logRaw.clear();
                 readLog();
                 readWrong();
             });
@@ -4599,6 +4875,10 @@ private:
 
     QAction *newAct, *startAct, *showAct, *offAct, *removeAct;
     QAction *fromAct, *renameAct, *copyAct, *snapAct;
+    // the crashes notified on the desktop: printer, chip and the time it was seen (once each); only those seen after
+    // this launcher started (a crash from before is said by the list's red row)
+    QSet<QString> notified;
+    const double launcherStart = double(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
     bool othersBusy = false;
     int othersAt = 0;
     QListWidget *list;
@@ -4628,6 +4908,11 @@ private:
     QLabel *modText, *modNote, *filesLead;
     shell::OneLine *logHint;
     QFrame *logWrong = nullptr;             // the note over the logs: what went wrong
+    QWidget *logCrashRow = nullptr;         // ... and a chip that crashed, as its cause
+    shell::OneLine *logCrashLine = nullptr;
+    QPushButton *logCrashShow = nullptr;
+    QSyntaxHighlighter *logMarks = nullptr;
+    QString logRaw, logAnnotated, crashSeen;           // the log's own text as shown, and the crash its annotations are of
     shell::OneLine *logWrongLine[2] = {};   // ... at its last start, and in Klipper
     QPushButton *logWrongShow[2] = {};
     QString logWrongText[2], logJump;       // the lines themselves; the one to go to once its log is read

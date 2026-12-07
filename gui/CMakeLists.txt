@@ -33,7 +33,7 @@ add_custom_target(nvm_ffi_build
   BYPRODUCTS ${NVM_FFI_LIB}
   COMMENT "cargo build scribbler-ffi" VERBATIM)
 
-set(SOURCES main.cpp env.h widgets.h view3d.h scene3d.h scene3d_gl.h softraster.h camera.h terminal.h files.h klipperlog.h tweaks.h u1hands.h usb.h attach.h hardware.h sound.h shell.h overview.h graphs.h vibration.h shaperab.h bedpanel.h chips.h settings.h quit.h resources.qrc)
+set(SOURCES main.cpp env.h widgets.h view3d.h scene3d.h scene3d_gl.h softraster.h camera.h terminal.h files.h klipperlog.h tweaks.h u1hands.h usb.h attach.h hardware.h sound.h shell.h overview.h graphs.h vibration.h shaperab.h bedpanel.h chips.h settings.h quit.h crashbanner.h notify.h resources.qrc)
 if(WIN32)
   list(APPEND SOURCES packaging/scribbler.rc)
 endif()
@@ -82,7 +82,8 @@ if(APPLE)
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
     MACOSX_BUNDLE_ICON_FILE scribbler.icns)
-  target_link_libraries(scribbler-gui PRIVATE "-framework IOKit" "-framework CoreFoundation" "-framework Security" objc iconv)
+  # (UserNotifications: a crashed chip's desktop notification, notify.h)
+  target_link_libraries(scribbler-gui PRIVATE "-framework IOKit" "-framework CoreFoundation" "-framework Security" "-framework UserNotifications" objc iconv)
 elseif(WIN32)
   target_link_libraries(scribbler-gui PRIVATE ws2_32 userenv ntdll bcrypt advapi32 synchronization dbghelp setupapi ole32 iphlpapi winmm)
 else()
