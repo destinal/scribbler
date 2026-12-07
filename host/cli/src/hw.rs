@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|history|undo|revert STAMP|template|--json]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|history|undo|revert STAMP|template|--json]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -91,15 +91,18 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         args.drain(i..(i + 2).min(args.len()));
     }
     if args.first().map(String::as_str) == Some("adopt") {
-        // to its model's template (a format 3 hardware.json), only if printer.json then stays byte for byte what it is
-        if let Some(other) = args[1..].iter().find(|a| *a != "--dry-run") {
-            bail!("hw ID adopt [--dry-run]: not \"{other}\"");
+        // to its model's template (a format 3 hardware.json), only if printer.json then stays byte for byte what it is;
+        // --anyway: all the same, the template's machine with the differences listed (undone by `unadopt`)
+        if let Some(other) = args[1..].iter().find(|a| *a != "--dry-run" && *a != "--anyway") {
+            bail!("hw ID adopt [--dry-run] [--anyway]: not \"{other}\"  (--dry-run: say what would be done and what differs, change nothing; \
+                   --anyway: move to the template even where it differs from what printer.cfg gives - the differences are listed and kept in the printer's history)");
         }
-        let done = hw::netlist::adopt::adopt(m, args.len() > 1)?;
+        let (dry, anyway) = (args.iter().any(|a| a == "--dry-run"), args.iter().any(|a| a == "--anyway"));
+        let done = hw::netlist::adopt::adopt_with(m, dry, anyway)?;
         for l in &done.lines {
             println!("{l}");
         }
-        if !done.identical {
+        if !done.identical && !anyway {
             std::process::exit(1);
         }
         return Ok(());
@@ -183,6 +186,17 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             )
         };
         for l in hw::netlist::lint::fix(m, (key != "--all-from-config").then_some(key.as_str()))? {
+            println!("{l}");
+        }
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("history") && args.len() == 1 && !hw::netlist::adopted(&m.dir) {
+        // a printer that follows its printer.cfg: its moves to a hardware file of its own and back, if any
+        let said = hw::netlist::adopt::moves_said(m);
+        if said.is_empty() {
+            println!("this printer follows its printer.cfg (Legacy) and has never run from a hardware file of its own");
+        }
+        for l in said {
             println!("{l}");
         }
         return Ok(());

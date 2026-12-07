@@ -511,14 +511,17 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      scribbler never writes the printer's configuration or Klipper's files. `hw ID`
                                      notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
                                      files); `hw ID backups`: the files as they were, kept on this computer
-  hw ID adopt [--dry-run] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven]
+  hw ID adopt [--dry-run] [--anyway] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven]
                                      adopt: move a printer from following its printer.cfg to a hardware.json of its own
                                      (format 3: boards, parts on connectors or pins, a lock file), made from its model's
                                      template - only if that gives byte for byte the printer.json a start writes now
-                                     (--dry-run: say whether, switch nothing). `hw ID` then shows the template and its
+                                     (--dry-run: say whether and list what differs, switch nothing; --anyway: move it
+                                     all the same, taking the template's machine with the differences listed). A start
+                                     does the byte-for-byte move by itself (said at the start; `hw ID history`). `hw ID`
+                                     then shows the template and its
                                      revision, the boards, each chip and how it runs, each part with its connector or
                                      pin, and the lock. unadopt: back to following printer.cfg (the file is kept beside
-                                     and taken up again by a later adopt). run: how a chip runs - emulated (the device's
+                                     and taken up again by a later adopt; a start no longer moves it by itself). run: how a chip runs - emulated (the device's
                                      actual firmware in an emulated processor: most accurate, about a core per chip) or
                                      simulated (our own translation of the firmware into scribbler's engine: fast, only
                                      as accurate as our translation) - written into

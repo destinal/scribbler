@@ -323,7 +323,7 @@ pub fn rename(m: &Machine, name: &str, new: &str) -> anyhow::Result<Vec<String>>
 }
 
 /// When a history file was saved, from its name (milliseconds since 1970): "2026-12-05 14:03:21 UTC".
-fn when(stamp: &str) -> String {
+pub(crate) fn when(stamp: &str) -> String {
     let Ok(ms) = stamp.parse::<u64>() else { return stamp.to_string() };
     let (days, secs) = (ms / 86_400_000, (ms / 1000) % 86_400);
     // (days since 1970 -> a date: the civil-from-days arithmetic)
@@ -399,6 +399,8 @@ pub fn history(m: &Machine) -> anyhow::Result<Vec<String>> {
         out.push(format!("  {stamp}  {}  {what}{}", when(stamp), if *text == now { "   <- the file now" } else { "" }));
     }
     out.push(format!("`scribbler hw {0} undo`: back one save; `scribbler hw {0} revert STAMP`: the file as it was then; `revert template`: the model's template again", m.id));
+    // (how the printer came to run from the file: by itself at a start, by hand, ...)
+    out.extend(adopt::moves_said(m));
     Ok(out)
 }
 

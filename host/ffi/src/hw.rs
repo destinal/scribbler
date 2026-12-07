@@ -113,7 +113,8 @@ fn choices(m: &Machine, file: &Value) -> Value {
 /// The printer's hardware for the window's page: {"running", "adopted" (it runs from a hardware
 /// file of its own), "hardware_file" (`scribbler hw ID --json`), "choices" (what can be added
 /// and where), "template" (the model's, if it has one: `adopt` can be offered), "kept" (a file
-/// of its own from before `unadopt` is beside it)}.
+/// of its own from before `unadopt` is beside it), "moves" (its moves to a file of its own and back, in
+/// words: `adopt::moves_said`), "taken_back" (its user took it back: a start does not move it by itself)}.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
@@ -122,7 +123,7 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
         let adopted = netlist::adopted(&m.dir);
         let mut out = json!({"running": m.running(), "adopted": adopted,
             "template": m.model()["id"].as_str().and_then(netlist::adopt::template_for).map(|(t, _)| t),
-            "kept": m.dir.join(netlist::KEPT).is_file()});
+            "kept": m.dir.join(netlist::KEPT).is_file(), "moves": netlist::adopt::moves_said(&m), "taken_back": netlist::adopt::taken_back(&m.dir)});
         if adopted {
             out["hardware_file"] = netlist::status(&m).unwrap_or(Value::Null);
             let file = std::fs::read_to_string(m.dir.join(hw::FILE))
@@ -141,8 +142,8 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
 /// | "rename" (part, to) | "disable" / "enable" (what: a part, a board, board.chip) | "run"
 /// (chip or "all", kind) | "undo" | "history" | "revert" (to: a stamp or "template") | "lint"
 /// (read anew) | "ack" / "unack" / "fix" (key; fix without one: all from the config) | "adopt"
-/// (dry_run) | "unadopt". The answer: {"lines": what the command says}; adopt adds "identical"
-/// and "switched", lint "report". A refusal is {"ok": false, "error"}.
+/// (dry_run, anyway) | "unadopt". The answer: {"lines": what the command says}; adopt adds "identical",
+/// "switched", "template" and "differences" (in words, one a line), lint "report". A refusal is {"ok": false, "error"}.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) -> *mut c_char {
     let (id, op) = (text(id), text(op));
@@ -189,9 +190,12 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
             "unack" => netlist::lint::unack(&m, &word("key"))?,
             "fix" => netlist::lint::fix(&m, op["key"].as_str())?,
             "adopt" => {
-                let done = netlist::adopt::adopt(&mut m, op["dry_run"] == true)?;
+                // ("anyway": moved even where the template differs - the user saw the differences: "Move to template")
+                let done = netlist::adopt::adopt_with(&mut m, op["dry_run"] == true, op["anyway"] == true)?;
                 out["identical"] = json!(done.identical);
                 out["switched"] = json!(done.switched);
+                out["template"] = json!(done.template);
+                out["differences"] = json!(done.differences);
                 done.lines
             }
             "unadopt" => netlist::adopt::unadopt(&mut m)?,

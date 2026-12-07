@@ -1000,7 +1000,13 @@ impl Machine {
         crate::runner::wait_gone(&self.dir, Duration::from_secs(10));
         // (a Creator 5 made before its changes to the printer's disk became settings: recorded as on, once)
         crate::flashforge::before_start_record(self);
-        let note = self.prepare()?;
+        let mut note = self.prepare()?;
+        // a printer that follows its printer.cfg (Legacy) moves to its model's template here, by itself, where the
+        // template gives byte for byte the printer.json just written (hw::netlist::adopt::at_start; said in the note)
+        let moved = crate::hw::netlist::adopt::at_start(self);
+        if !moved.is_empty() {
+            note = Some(note.into_iter().chain(moved).collect::<Vec<_>>().join("\n"));
+        }
         self.allocate_ports();
         self.meta["started"] = json!(now());
         self.save()?;

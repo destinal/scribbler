@@ -63,6 +63,15 @@ pub const KEPT_LOCK: &str = "hardware.format3.lock.json";
 /// Earlier saves of the file, the newest 20 (`run::save`).
 pub const HISTORY: &str = "hw-history";
 
+/// The printer's moves between following its printer.cfg (Legacy) and a hardware file of its own: when,
+/// how (by itself at a start, by hand, with differences accepted), from which template, and back
+/// (`adopt::moves`; the newest 20).
+pub const MOVES: &str = "hardware.moves.json";
+
+/// The printer.json a printer had, following its printer.cfg, when it moved to its own hardware file: what
+/// `adopt::unadopt` compares the printer.json of its printer.cfg with when it goes back.
+pub const LEGACY_JSON: &str = "printer.legacy.json";
+
 /// Does this printer run from a format 3 hardware file? (Also true for one whose file cannot be
 /// read any more but whose lock file is there: its start must say what is wrong with the file,
 /// not fall back to printer.cfg behind the user's back.)

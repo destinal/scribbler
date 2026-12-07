@@ -221,8 +221,22 @@ and `hardware.format1.json` (the file the printer had before it was adopted).
 - **A new printer of a model with a template** (`scribbler create`, the window's New printer) is
   made on a format 3 file at once - through the same gate as `adopt`: only if the template gives
   byte for byte what the firmware's configuration describes; else it stays as before and says why.
-  Printers made by recipes (`golden make`) and from snapshots (`create NAME from=...`) are what
-  they were: nothing changes them behind the user's back.
+  Printers made by recipes (`golden make`) and from snapshots (`create NAME from=...`) are made as
+  they were; their first start moves them (below).
+- **A printer that follows its printer.cfg (Legacy) moves to its model's template by itself at a
+  start** (the owner's decision of 2026-12-07; `adopt::at_start`, called by `Machine::start_with`
+  right after `prepare`): only where the template gives byte for byte the printer.json that start
+  has just written from printer.cfg. Its chips go on running as its settings said (a chosen
+  dictionary too); the start's note says so. Not moved by itself: a printer its user took back
+  (`unadopt`), one with fitted parts (machine.json `mods`, lines of printer.cfg only), a model
+  without a template. Where the template differs the printer stays Legacy and the start says in
+  how many places; `hw ID adopt --dry-run` lists them in words ("height: 243.0 now, 246.0 on
+  the template"), `hw ID adopt --anyway` and the Hardware page's "Move to template…" move it all
+  the same. Every move and every way back is kept in `hardware.moves.json` (when, how, the
+  template, the differences accepted, the chip settings machine.json had) and shown by
+  `hw ID history`; the Legacy printer.json of the move is kept as `printer.legacy.json`, and
+  `unadopt` compares with it ("byte for byte the same ... the move is undone") and puts the chip
+  settings back word for word. The Legacy path itself stays.
 - **Each controller chip's run mode is the file's**: `"boards": {"main": {"chips": {"mcu":
   {"run": "simulated"}}}}` - `"emulated"` (the device's actual firmware in an emulated processor:
   the most accurate, about a core of the computer per chip; also when nothing is said) or
@@ -243,7 +257,8 @@ and `hardware.format1.json` (the file the printer had before it was adopted).
   `PART = TYPE DISABLED`. What the firmware does without the part is the firmware's.
 - **`scribbler hw ID unadopt`**: back to following printer.cfg. The format 3 file and its lock
   are kept as `hardware.format3.json` and `hardware.format3.lock.json`; a later `adopt` takes
-  them up again if they still give the printer's printer.json.
+  them up again if they still give the printer's printer.json. A start no longer moves such a
+  printer by itself.
 - **`adopt`** compares with the description a start would write now (made anew while the
   printer is off), so settings changed since the last start do not get in the way.
 - `scribbler hw ID` on such a printer: the template with its revision and what was changed from

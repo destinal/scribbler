@@ -79,43 +79,110 @@ fn short(v: &Value) -> String {
     }
 }
 
-/// What differs between the printer.json a printer has and the one its hardware file gives, a
-/// line a key (inside "axes" and the like: an item).
-pub fn differences(has: &Value, made: &Value) -> Vec<String> {
-    let mut out = Vec::new();
-    let (h, m) = (has.as_object().cloned().unwrap_or_default(), made.as_object().cloned().unwrap_or_default());
-    for (k, a) in &h {
-        match m.get(k) {
-            None => out.push(format!("{k}: the printer has {}; the hardware file gives nothing", short(a))),
-            Some(b) if a == b => {}
-            Some(b) => match (a.as_array(), b.as_array()) {
-                (Some(x), Some(y)) if x.len() == y.len() && !x.is_empty() => {
-                    for (i, (xa, yb)) in x.iter().zip(y).enumerate().filter(|(_, (xa, yb))| xa != yb) {
-                        out.push(format!("{k}[{i}]: the printer has {}; the hardware file gives {}", short(xa), short(yb)));
-                    }
+/// printer.json's lists by what one item of them is, for the list of differences ("axes" 2 -> "axis 2").
+const ITEM: &[(&str, &str)] = &[
+    ("name", "title"),
+    ("mcus", "chip"),
+    ("axes", "axis"),
+    ("drivers", "driver"),
+    ("fans", "fan"),
+    ("gauges", "gauge"),
+    ("leds", "LED"),
+    ("thermistors", "thermistor"),
+    ("guesses", "assumption"),
+    ("probes", "probe"),
+    ("heaters", "heater"),
+];
+
+fn word(key: &str) -> String {
+    ITEM.iter().find(|(k, _)| *k == key).map(|(_, w)| w.to_string()).unwrap_or_else(|| key.to_string())
+}
+
+fn said(v: Option<&Value>) -> String {
+    match v {
+        None | Some(Value::Null) => "none".to_string(),
+        Some(v) => short(v),
+    }
+}
+
+/// One difference a line, gone into objects and lists down to the value that differs: an item of a list by its
+/// "name" where every item has one ("chip \"nozzle_mcu\" serial"), else by its number from 1 ("axis 2 steps_per_mm");
+/// a list of texts by the items only one side has.
+fn walk(at: &str, a: Option<&Value>, b: Option<&Value>, words: (&str, &str), out: &mut Vec<String>) {
+    if a == b {
+        return;
+    }
+    let join = |k: &str| if at.is_empty() { word(k) } else { format!("{at} {k}") };
+    let line = |at: &str, x: Option<&Value>, y: Option<&Value>| format!("{at}: {} {}, {} {}", said(x), words.0, said(y), words.1);
+    match (a, b) {
+        (Some(Value::Object(x)), Some(Value::Object(y))) => {
+            for (k, v) in x {
+                walk(&join(k), Some(v), y.get(k), words, out);
+            }
+            for (k, w) in y.iter().filter(|(k, _)| !x.contains_key(*k)) {
+                walk(&join(k), None, Some(w), words, out);
+            }
+        }
+        (Some(Value::Array(x)), Some(Value::Array(y))) => {
+            let named = |v: &Vec<Value>| !v.is_empty() && v.iter().all(|i| i["name"].is_string());
+            let plain = |v: &Vec<Value>| v.iter().all(|i| !i.is_object() && !i.is_array());
+            if named(x) && named(y) {
+                for i in x {
+                    walk(&format!("{at} {}", i["name"]), Some(i), y.iter().find(|j| j["name"] == i["name"]), words, out);
                 }
-                _ => out.push(format!("{k}: the printer has {}; the hardware file gives {}", short(a), short(b))),
-            },
+                for j in y.iter().filter(|j| !x.iter().any(|i| i["name"] == j["name"])) {
+                    walk(&format!("{at} {}", j["name"]), None, Some(j), words, out);
+                }
+            } else if plain(x) && plain(y) && x.len() != y.len() {
+                let before = out.len();
+                for i in x.iter().filter(|i| !y.contains(i)) {
+                    out.push(format!("{at}: {} {} only", short(i), words.0));
+                }
+                for j in y.iter().filter(|j| !x.contains(j)) {
+                    out.push(format!("{at}: {} {} only", short(j), words.1));
+                }
+                if out.len() == before {
+                    out.push(line(at, a, b));
+                }
+            } else if plain(x) && plain(y) {
+                out.push(line(at, a, b));
+            } else {
+                for i in 0..x.len().max(y.len()) {
+                    walk(&format!("{at} {}", i + 1), x.get(i), y.get(i), words, out);
+                }
+            }
         }
+        _ => out.push(line(at, a, b)),
     }
-    for (k, b) in &m {
-        if !h.contains_key(k) {
-            out.push(format!("{k}: the printer has nothing; the hardware file gives {}", short(b)));
-        }
-    }
+}
+
+/// What differs between the printer.json a printer has (`has`) and another (`made`: the one its template or its
+/// hardware file gives), one difference a line in words: "height: 246.0 now, 243.0 on the template". `words`:
+/// what follows each side's value ("now", "on the template").
+pub fn differences(has: &Value, made: &Value, words: (&str, &str)) -> Vec<String> {
+    let mut out = Vec::new();
+    walk("", Some(has), Some(made), words, &mut out);
     if out.is_empty() && has != made {
         out.push("the same values in another order of keys".into());
     }
     out
 }
 
+/// The words of `differences` for "as the printer is now" against "as its model's template makes it".
+pub const NOW_AND_TEMPLATE: (&str, &str) = ("now", "on the template");
+
 /// What `adopt` did or would do.
 pub struct Outcome {
     /// the bridge reproduces the printer's printer.json byte for byte
     pub identical: bool,
-    /// the printer was switched to its hardware file (never when not identical, never in a dry run)
+    /// the printer was switched to its hardware file (never in a dry run; when not identical, only when that was
+    /// asked for: `adopt --anyway`)
     pub switched: bool,
     pub lines: Vec<String>,
+    /// the template's id
+    pub template: String,
+    /// what differs, in words (`differences`): empty when identical
+    pub differences: Vec<String>,
 }
 
 /// Who asks for the printer's own file.
@@ -123,6 +190,9 @@ pub struct Outcome {
 enum By {
     /// `scribbler hw ID adopt`: an existing printer; its chips run as its settings say now
     Adopt,
+    /// a start of a printer that follows its printer.cfg (`at_start`): compared with the printer.json the start
+    /// has just written; its chips run as its settings say
+    Start,
     /// `scribbler create`: a new printer; its chips run as `run` says (None: the default for new
     /// printers - simulated wherever that has been seen through a print, else emulated)
     Create(Option<&'static str>),
@@ -158,10 +228,89 @@ fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::p
 /// off; a running printer's is that of its start). Its chips go on running as they do: what the
 /// settings `chips=` / `chip.NAME=` say is written into the file, and taken out of machine.json.
 pub fn adopt(m: &mut crate::machine::Machine, dry_run: bool) -> anyhow::Result<Outcome> {
-    adopt_by(m, dry_run, By::Adopt)
+    adopt_by(m, dry_run, By::Adopt, false)
 }
 
-fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::Result<Outcome> {
+/// `adopt`, and with `anyway` (`hw ID adopt --anyway`, the Hardware page's "Move to template"): moved even where
+/// the template does not give the printer's printer.json - the user has seen what differs and takes the
+/// template's machine. Undone by `unadopt`, which brings the printer.json of its printer.cfg back.
+pub fn adopt_with(m: &mut crate::machine::Machine, dry_run: bool, anyway: bool) -> anyhow::Result<Outcome> {
+    adopt_by(m, dry_run, By::Adopt, anyway)
+}
+
+fn ms_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// The printer's moves between following its printer.cfg and its own hardware file, oldest first (MOVES).
+pub fn moves(dir: &std::path::Path) -> Vec<Value> {
+    std::fs::read_to_string(dir.join(super::MOVES))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|v| v.as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// One more move in the printer's record (the newest 20 are kept).
+fn record(dir: &std::path::Path, entry: Value) -> std::io::Result<()> {
+    let mut all = moves(dir);
+    all.push(entry);
+    let skip = all.len().saturating_sub(20);
+    let tmp = dir.join(format!("{}.new", super::MOVES));
+    std::fs::write(&tmp, crate::jsonfmt::to_string(&Value::Array(all.split_off(skip))))?;
+    std::fs::rename(&tmp, dir.join(super::MOVES))
+}
+
+/// Was this printer taken back to its printer.cfg by its user (`unadopt`, "Follow printer.cfg again")? Then it is
+/// not moved to its template by itself again: only by hand.
+pub fn taken_back(dir: &std::path::Path) -> bool {
+    dir.join(KEPT).is_file() || moves(dir).last().is_some_and(|e| e["moved"] == "back")
+}
+
+/// The record's moves in words, oldest first, for `hw ID history` and the Hardware page.
+pub fn moves_said(m: &crate::machine::Machine) -> Vec<String> {
+    let all = moves(&m.dir);
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![format!("moves between printer.cfg (Legacy) and a hardware file of its own, oldest first ({}):", super::MOVES)];
+    for e in &all {
+        let when = super::edit::when(&e["stamp"].as_u64().unwrap_or(0).to_string());
+        let what = if e["moved"] == "back" {
+            format!(
+                "back to following its printer.cfg (Legacy), {}{}",
+                e["how"].as_str().unwrap_or("by hand"),
+                match e["same_as_before"].as_bool() {
+                    Some(true) => "; printer.json byte for byte the one it had before it moved",
+                    Some(false) => "; printer.json differs from the one it had before it moved (printer.cfg or a setting changed since)",
+                    None => "",
+                }
+            )
+        } else {
+            let n = e["differences"].as_array().map(Vec::len).unwrap_or(0);
+            format!(
+                "to the template {}, {}{}",
+                e["template"].as_str().unwrap_or("?"),
+                e["how"].as_str().unwrap_or("by hand"),
+                if e["identical"] == true {
+                    format!(": the same hardware byte for byte ({} bytes of printer.json)", e["bytes"])
+                } else {
+                    format!(", with {n} difference(s) accepted")
+                }
+            )
+        };
+        out.push(format!("  {}  {when}  {what}", e["stamp"]));
+        for d in e["differences"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+            out.push(format!("      {d}"));
+        }
+    }
+    if super::adopted(&m.dir) {
+        out.push(format!("back to following its printer.cfg: scribbler hw {} unadopt (while it is off)", m.id));
+    }
+    out
+}
+
+fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool) -> anyhow::Result<Outcome> {
     if super::adopted(&m.dir) {
         anyhow::bail!("this printer runs from its {} already", crate::hw::FILE);
     }
@@ -202,6 +351,8 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     } else if !m.running() && by == By::Adopt {
         m.prepare().map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?;
         lines.push("compared with printer.json as a start writes it now (made anew from the printer's configuration and settings)".into());
+    } else if by == By::Start {
+        lines.push("compared with the printer.json this start wrote from the printer's configuration and settings".into());
     }
     let Some(has) = fresh.or_else(|| std::fs::read(m.dir.join("printer.json")).ok()) else {
         anyhow::bail!("this printer has no printer.json to compare with");
@@ -209,7 +360,11 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     let has_value: Value = serde_json::from_slice(&has)?;
     // (today's description is titled by the configuration's path; the title is the printer's to change afterwards)
     let title = has_value["name"].as_str();
-    let how = if by == By::Adopt { format!("`scribbler hw {} adopt`", m.id) } else { "`scribbler create`".to_string() };
+    let how = match by {
+        By::Adopt => format!("`scribbler hw {} adopt`", m.id),
+        By::Start => "itself at a start: it gave byte for byte the hardware the printer's printer.cfg gave".to_string(),
+        By::Create(_) => "`scribbler create`".to_string(),
+    };
     let from_template = text_of(
         &machine_from(&id, template, title),
         &[
@@ -245,10 +400,14 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     drop(scratch);
     let c = candidates.remove(0);
     let identical = serde_json::to_vec_pretty(&c.made)? == has;
+    let differences = if identical { Vec::new() } else { differences(&has_value, &c.made, NOW_AND_TEMPLATE) };
     lines.extend(c.notes.iter().cloned());
+    let take_anyway = anyway && by == By::Adopt;
     if !identical {
-        lines.push(format!("NOT adopted: the template {id} does not give this printer's printer.json. Nothing was changed. What differs:"));
-        for l in differences(&has_value, &c.made) {
+        lines.push(format!("{}: the template {id} does not give this printer's printer.json. What differs (\"{}\": as the printer is now, from its printer.cfg; \"{}\": as the template makes it):",
+                           if take_anyway && !dry_run { "Moved all the same (--anyway)" } else if take_anyway { "Would be moved all the same (--anyway)" } else { "NOT adopted" },
+                           NOW_AND_TEMPLATE.0, NOW_AND_TEMPLATE.1));
+        for l in &differences {
             lines.push(format!("  {l}"));
         }
         if !m.meta["attachments"]["probes"].as_array().is_none_or(Vec::is_empty) || !has_value["probes"].is_null() {
@@ -260,10 +419,17 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         if has_value["heat"] != c.made["heat"] {
             lines.push("  (\"heat\" comes from the settings fast_heat and heat_scale: they were changed since the running printer's start. Stop it, then adopt it)".into());
         }
-        lines.push("The printer stays as it is (Legacy: it follows its printer.cfg).".into());
-        return Ok(Outcome { identical, switched: false, lines });
+        if !take_anyway {
+            lines.push(if by == By::Adopt {
+                format!("The printer stays as it is (Legacy: it follows its printer.cfg). To move it all the same, taking the template's machine with these differences: scribbler hw {} adopt --anyway", m.id)
+            } else {
+                "The printer stays as it is (Legacy: it follows its printer.cfg).".into()
+            });
+            return Ok(Outcome { identical, switched: false, lines, template: id, differences });
+        }
+    } else {
+        lines.push(format!("the template {id} gives this printer's printer.json byte for byte ({} bytes)", has.len()));
     }
-    lines.push(format!("the template {id} gives this printer's printer.json byte for byte ({} bytes)", has.len()));
     // how each chip runs: into the file
     let proven = crate::simchips::proven(&m.model());
     let mut text = c.text.clone();
@@ -271,7 +437,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         let entry = c.made["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str()).cloned().unwrap_or(Value::Null);
         let can = crate::simchips::can_simulate(&entry);
         let kind = match by {
-            By::Adopt => crate::simchips::kind(&m.meta["settings"], &chip.id),
+            By::Adopt | By::Start => crate::simchips::kind(&m.meta["settings"], &chip.id),
             By::Create(Some(k)) => k,
             By::Create(None) => {
                 if proven && can.is_ok() {
@@ -285,20 +451,44 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
             if let Err(why) = &can {
                 anyhow::bail!("{why}");
             }
-            if !proven && by != By::Adopt {
+            if !proven && matches!(by, By::Create(_)) {
                 anyhow::bail!("simulated chips have not been seen through a print on this model yet: the printer is made with its chips emulated; `scribbler hw {} run all simulated --unproven` tries them", m.id);
             }
         }
         // (a printer set to simulated by hand on such a model was asked for: the file says so)
         let (new, said) = super::run::set_in_text(&text, std::slice::from_ref(chip), &c.made["mcus"], None, kind, proven, true, "")?;
         text = new;
-        lines.extend(said.iter().map(|_| format!("chip {}: {kind}{}", chip.id, if by == By::Adopt { ", as it runs now" } else { "" })));
+        // (simulated with the dictionary of a chosen file: the file says it as the setting did - the copy in the printer's folder stays)
+        let dict = (matches!(by, By::Adopt | By::Start) && kind == crate::simchips::SIMULATED)
+            .then(|| crate::simchips::dict_of(&m.meta["settings"], &chip.id))
+            .flatten();
+        if let Some(d) = dict {
+            text = super::jsonc::set(&text, &format!("{}.dict", chip.path()), &json!(d))
+                .map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
+        }
+        lines.extend(said.iter().map(|_| {
+            format!(
+                "chip {}: {kind}{}{}",
+                chip.id,
+                dict.map(|d| format!(" ({})", crate::simdict::said(d))).unwrap_or_default(),
+                if matches!(by, By::Adopt | By::Start) { ", as it runs now" } else { "" }
+            )
+        }));
     }
     if dry_run {
         lines.push("dry run: the printer was not switched".into());
-        return Ok(Outcome { identical, switched: false, lines });
+        return Ok(Outcome { identical, switched: false, lines, template: id, differences });
     }
     let (read, _) = super::read_text(&text, &c.defs)?;
+    // what the printer was, to go back to byte for byte (`unadopt`): its printer.json, and how its settings said its chips run
+    let chip_settings: Map<String, Value> = m.meta["settings"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(k, _)| crate::simchips::is_setting(k))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    std::fs::write(m.dir.join(super::LEGACY_JSON), &has)?;
     let file = m.dir.join(crate::hw::FILE);
     if file.is_file() {
         std::fs::rename(&file, m.dir.join(BEFORE))?;
@@ -313,10 +503,55 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         s.retain(|k, _| !crate::simchips::is_setting(k));
     }
     m.save()?;
+    let how = match by {
+        By::Start => "by itself at its start",
+        By::Adopt if !identical => "by hand, with its differences accepted",
+        By::Adopt => "by hand",
+        By::Create(_) => "when it was made",
+    };
+    record(
+        &m.dir,
+        json!({"stamp": ms_now(), "moved": "to the template", "template": id, "how": how, "identical": identical, "bytes": has.len(),
+                          "differences": differences, "settings": chip_settings}),
+    )?;
     lines.push(format!("adopted: from its next start the printer runs from {} ({} parts on {} board(s)); its printer.cfg is no longer what builds the machine",
                        file.display(), read.parts.len(), read.uses.iter().filter(|u| u.starts_with("boards/")).count()));
     lines.push(format!("back to following its printer.cfg: scribbler hw {} unadopt", m.id));
-    Ok(Outcome { identical, switched: true, lines })
+    Ok(Outcome { identical, switched: true, lines, template: id, differences })
+}
+
+/// At a start of a printer that follows its printer.cfg (Legacy), once the start has written its printer.json
+/// (`Machine::prepare`): the printer moves to its model's template by itself - ONLY where the template gives byte
+/// for byte that printer.json, the hardware its printer.cfg gives. Its chips go on running as they do; the move is
+/// in its record (`moves`, `hw ID history`) and `unadopt` takes it back. Not moved: a printer its user took back
+/// to its printer.cfg (`taken_back`), one with fitted parts (machine.json "mods": lines only its printer.cfg can
+/// carry), a model with no template. What it says goes into the start's note; nothing here stops a start.
+pub fn at_start(m: &mut crate::machine::Machine) -> Vec<String> {
+    if super::adopted(&m.dir) || m.running() {
+        return Vec::new();
+    }
+    let model = m.meta["model"].as_str().unwrap_or("").to_string();
+    let Some((id, _)) = template_for(&model) else { return Vec::new() };
+    if taken_back(&m.dir) || m.model()["controllers"] == "absent" {
+        return Vec::new();
+    }
+    if let Some(mods) = m.meta["mods"].as_object().filter(|o| !o.is_empty()) {
+        return vec![format!("hardware: follows its printer.cfg (Legacy) and is not moved to the template {id} by itself: its fitted parts ({}) are lines of its printer.cfg only. \
+                             `scribbler hw {} adopt --dry-run` says what moving would change", mods.keys().cloned().collect::<Vec<_>>().join(", "), m.id)];
+    }
+    match adopt_by(m, false, By::Start, false) {
+        Ok(o) if o.switched => {
+            let chips = super::run::chips(&m.dir).unwrap_or_default();
+            vec![format!("hardware: moved to its model's template {id} at this start - the template gives byte for byte the hardware its printer.cfg gives ({}). \
+                          From now on it runs from its own {} (chips: {}); its printer.cfg is read, never written. Back: scribbler hw {} unadopt (the Hardware page: Follow printer.cfg again)",
+                         std::fs::metadata(m.dir.join(super::LEGACY_JSON)).map(|f| format!("{} bytes of printer.json", f.len())).unwrap_or_default(),
+                         crate::hw::FILE, if chips.is_empty() { "none".to_string() } else { chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", ") }, m.id)]
+        }
+        Ok(o) => vec![format!("hardware: follows its printer.cfg (Legacy): its model's template {id} would differ in {} place(s) ({}{}). `scribbler hw {} adopt --dry-run` lists them; \
+                               `adopt --anyway` (the Hardware page: Move to template) moves it all the same",
+                              o.differences.len(), o.differences.first().cloned().unwrap_or_default(), if o.differences.len() > 1 { "; ..." } else { "" }, m.id)],
+        Err(e) => vec![format!("hardware: follows its printer.cfg (Legacy); not moved to its model's template {id}: {e:#}")],
+    }
 }
 
 /// Takes a printer back from its hardware file to following its printer.cfg (Legacy), as it was
@@ -343,9 +578,25 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     if !m.meta["settings"].is_object() {
         m.meta["settings"] = json!({});
     }
+    // how its settings said the chips run when it moved: taken back as they were, word for word, where the file still has
+    // the chips run so (else said anew from the file)
+    let moved = moves(&m.dir).into_iter().next_back().filter(|e| e["moved"] == "to the template");
+    let as_they_were = moved.as_ref().and_then(|e| e["settings"].as_object().cloned()).filter(|was| {
+        let was = Value::Object(was.clone());
+        chips.as_ref().is_ok_and(|chips| {
+            chips.iter().all(|c| crate::simchips::kind(&was, &c.id) == c.run && crate::simchips::dict_of(&was, &c.id) == c.dict.as_deref())
+        })
+    });
     let s = m.meta["settings"].as_object_mut().unwrap();
     s.retain(|k, _| !crate::simchips::is_setting(k));
     match &chips {
+        Ok(chips) if as_they_were.is_some() => {
+            s.extend(as_they_were.clone().unwrap_or_default());
+            lines.push(format!(
+                "chips: {} - the printer's settings again, as they were when it moved (chips=, chip.NAME=)",
+                chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", ")
+            ));
+        }
         Ok(chips) => {
             let simulated: Vec<&super::Chip> = chips.iter().filter(|c| c.run == crate::simchips::SIMULATED).collect();
             if !chips.is_empty() && simulated.len() == chips.len() {
@@ -353,6 +604,12 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
             } else {
                 for c in &simulated {
                     s.insert(format!("chip.{}", c.id), json!(crate::simchips::SIMULATED));
+                }
+            }
+            // (simulated with the dictionary of a chosen file: the setting says it again)
+            for c in &simulated {
+                if let Some(d) = &c.dict {
+                    s.insert(crate::simchips::dict_key(&c.id), json!(d));
                 }
             }
             lines.push(format!(
@@ -394,10 +651,28 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         (Some(b), Some(a)) => {
             lines.push("compared: the printer.json of the printer's last start from its hardware file, with the one its printer.cfg gives now. They differ - as they do when the hardware file was edited away from what printer.cfg says, or a setting changed since that start. From its next start the printer is what printer.cfg says:".into());
             let (b, a): (Value, Value) = (serde_json::from_slice(b).unwrap_or_default(), serde_json::from_slice(a).unwrap_or_default());
-            lines.extend(differences(&b, &a).iter().map(|l| format!("  {}", l.replace("the hardware file gives", "printer.cfg gives").replace("the printer has", "the hardware file gave"))));
+            lines.extend(differences(&b, &a, ("from the hardware file", "from printer.cfg")).iter().map(|l| format!("  {l}")));
         }
         _ => lines.push("(there was no printer.json to compare with)".into()),
     }
+    // ... and with the one it had when it moved: undone byte for byte where printer.cfg and the settings are as they were then
+    let legacy = std::fs::read(m.dir.join(super::LEGACY_JSON)).ok();
+    let same = match (&legacy, &after) {
+        (Some(l), Some(a)) if l == a => {
+            lines.push(format!("and with the printer.json it had when it moved to the template, from its printer.cfg: byte for byte the same ({} bytes) - the move is undone", a.len()));
+            Some(true)
+        }
+        (Some(l), Some(a)) => {
+            lines.push("and with the printer.json it had when it moved to the template, from its printer.cfg: they differ - printer.cfg or a setting changed since:".into());
+            let (l, a): (Value, Value) = (serde_json::from_slice(l).unwrap_or_default(), serde_json::from_slice(a).unwrap_or_default());
+            lines.extend(differences(&l, &a, ("then", "now")).iter().map(|d| format!("  {d}")));
+            Some(false)
+        }
+        _ => None,
+    };
+    let _ = std::fs::remove_file(m.dir.join(super::LEGACY_JSON));
+    record(&m.dir, json!({"stamp": ms_now(), "moved": "back", "how": "by hand", "same_as_before": same}))?;
+    lines.push(format!("it stays so: a start no longer moves it to its template by itself; `scribbler hw {} adopt` does, by hand", m.id));
     Ok(lines)
 }
 
@@ -430,7 +705,7 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
         }
         return Ok(());
     };
-    match adopt_by(m, false, By::Create(run)) {
+    match adopt_by(m, false, By::Create(run), false) {
         Ok(o) if o.switched => {
             let chips = super::run::chips(&m.dir).unwrap_or_default();
             let all_simulated = !chips.is_empty() && chips.iter().all(|c| c.run == crate::simchips::SIMULATED);
