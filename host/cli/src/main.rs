@@ -96,7 +96,10 @@ const USAGE: &str = "usage: scribbler <command>
                                      steps X; only looks, off unless started. FILE: the printer's folder,
                                      vib/vib-SECONDS.csv. stop and summary write FILE.json: per move and for
                                      the run, deviation RMS and peak, the energy left in the 0.2 s after
-                                     each move, its frequency, the printer's and the host's time
+                                     each move, its frequency, the printer's and the host's time. Beside
+                                     it, each accelerometer's readings as the firmware took them
+                                     (FILE-accel-CHIP.csv: time, raw counts, mm/s^2, on the printer's axes);
+                                     the summary adds their rate and the noise while the head is still
   control ID WORDS                   do something to the machine by hand: filament0=out, fan0=blocked,
                                      hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=-0.2,
                                      the rest of the bed's shape, in mm up to 1.5: bed_twist=, bed_corner_fl= (_fr, _bl, _br),

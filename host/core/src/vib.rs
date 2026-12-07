@@ -11,6 +11,14 @@
 //! settling after each (SETTLE_S, or to the next move) and says, per move and for the run:
 //! deviation RMS and peak, the residual energy (the integral of dev_x^2 + dev_y^2, um^2 s) in the
 //! settling, its dominant frequency, and the printer's and the host's time.
+//!
+//! Beside it, each accelerometer's readings as the printer's firmware took them out of the chip
+//! (the emulator of the chip it is on; the "vib" property's "accel STEM T0"): one file per sensor,
+//! `<stem>-accel-<chip>.csv` (a second one on the same chip: `-2`), a line per reading:
+//! `printer_s,raw_x,raw_y,raw_z,x_mms2,y_mms2,z_mms2` - the time on the recorder's scale, the data
+//! registers as read and in mm/s^2, on the printer's axes. Lines only while the firmware reads the
+//! sensor (a test). The summary adds per sensor: readings, readings a second, and the noise RMS
+//! while the head is still (outside the moves and their settling).
 
 use crate::machine::Machine;
 use crate::qmp::ask;
@@ -45,7 +53,26 @@ fn chips(m: &Machine) -> Result<Vec<(String, crate::qmp::Endpoint, Value)>> {
     Ok(out)
 }
 
-/// Starts recording into `file` (default: the printer's folder, vib/vib-SECONDS.csv). -> the file.
+/// The stem of a sensor's readings beside the recording `rec`: `<rec's stem>-accel-<chip>` (the emulator adds .csv).
+pub fn sensor_stem(rec: &Path, chip: &str) -> PathBuf {
+    let chip: String = chip.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    let stem = rec.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "vib".into());
+    rec.with_file_name(format!("{stem}-accel-{chip}"))
+}
+
+/// The sensors' readings written beside the recording `rec` (sensor_stem()), by name.
+pub fn sensor_files(rec: &Path) -> Vec<PathBuf> {
+    let Some(stem) = rec.file_stem().map(|s| format!("{}-accel-", s.to_string_lossy())) else { return Vec::new() };
+    let dir = rec.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let mut out: Vec<PathBuf> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&stem) && n.ends_with(".csv")))
+        .collect();
+    out.sort();
+    out
+}
+
+/// Starts recording into `file` (default: the printer's folder, vib/vib-SECONDS.csv), and every
+/// accelerometer's readings beside it (sensor_stem()). -> the file.
 pub fn start(m: &Machine, file: Option<&Path>) -> Result<PathBuf> {
     let chips = chips(m)?;
     let (name, e, _) = chips.iter().find(|(_, _, s)| s["steps_x"] == true).ok_or_else(|| {
@@ -64,29 +91,54 @@ pub fn start(m: &Machine, file: Option<&Path>) -> Result<PathBuf> {
     let text = path.to_str().ok_or_else(|| anyhow!("{}: not a path the emulator can take", path.display()))?;
     ask(e, "qom-set", json!({"path": "/machine", "property": "vib", "value": format!("start {text}")}))
         .with_context(|| format!("the {name} chip's emulator"))?;
+    // the sensors, on the recorder's time scale: its first line's time in the clock the emulators share
+    let t0 = ask(e, "qom-get", json!({"path": "/machine", "property": "vib"})).ok()
+        .and_then(|v| serde_json::from_str::<Value>(v.as_str()?).ok()).and_then(|v| v["t0"].as_i64());
+    if let Some(t0) = t0 {
+        for (chip, ce, state) in &chips {
+            if state["accels"].as_u64().unwrap_or(0) == 0 {
+                continue;
+            }
+            let stem = sensor_stem(&path, chip);
+            let stem = stem.to_str().ok_or_else(|| anyhow!("{}: not a path the emulator can take", stem.display()))?;
+            if let Err(err) = ask(ce, "qom-set", json!({"path": "/machine", "property": "vib", "value": format!("accel {stem} {t0}")})) {
+                let _ = ask(e, "qom-set", json!({"path": "/machine", "property": "vib", "value": "stop"}));
+                return Err(err).with_context(|| format!("the {chip} chip's emulator: its accelerometer's readings"));
+            }
+        }
+    }
     std::fs::create_dir_all(folder(m))?;
     std::fs::write(folder(m).join("last"), text)?;
     Ok(path)
 }
 
-/// Stops it. -> the file it wrote, if it recorded.
+/// Stops it, and the sensors' readings. -> the file it wrote, if it recorded.
 pub fn stop(m: &Machine) -> Result<Option<PathBuf>> {
     let mut file = None;
     for (name, e, s) in chips(m)? {
-        if s["recording"] == true {
+        let sensors = s["sensors"].as_array().is_some_and(|a| !a.is_empty());
+        if s["recording"] == true || sensors {
             ask(&e, "qom-set", json!({"path": "/machine", "property": "vib", "value": "stop"})).with_context(|| format!("the {name} chip's emulator"))?;
+        }
+        if s["recording"] == true {
             file = s["path"].as_str().map(PathBuf::from);
         }
     }
     Ok(file)
 }
 
-/// Whether it records, where, how many lines so far.
+/// Whether it records, where, how many lines so far; the sensors' files ({"chip", "path", "kind", "rows"}).
 pub fn status(m: &Machine) -> Result<Value> {
     let chips = chips(m)?;
     let rec = chips.iter().find(|(_, _, s)| s["recording"] == true);
+    let sensors: Vec<Value> = chips.iter().flat_map(|(name, _, s)| {
+        s["sensors"].as_array().cloned().unwrap_or_default().into_iter().map(move |mut x| {
+            x["chip"] = json!(name);
+            x
+        })
+    }).collect();
     Ok(match rec {
-        Some((name, _, s)) => json!({"recording": true, "chip": name, "path": s["path"], "rows": s["rows"]}),
+        Some((name, _, s)) => json!({"recording": true, "chip": name, "path": s["path"], "rows": s["rows"], "sensors": sensors}),
         None => json!({"recording": false, "available": chips.iter().any(|(_, _, s)| s["steps_x"] == true), "last": last(m)}),
     })
 }
@@ -110,22 +162,96 @@ pub struct Row {
     pub ay: f64,
 }
 
+/// A line's numbers; None: a comment or an empty line. (The files' one parser: the recorder's and the sensors'.)
+fn numbers(path: &Path, line: &str) -> Result<Option<Vec<f64>>> {
+    if line.starts_with('#') || line.trim().is_empty() {
+        return Ok(None);
+    }
+    line.split(',').map(|w| w.trim().parse::<f64>()).collect::<std::result::Result<Vec<_>, _>>().map(Some)
+        .map_err(|_| anyhow!("{}: not a line of the recorder's: {line}", path.display()))
+}
+
+fn row_of(v: &[f64]) -> Option<Row> {
+    // (fewer: the last line, cut off where the printer stopped)
+    (v.len() >= 9).then(|| Row { t: v[0], real: v[1], slow: v[2], x: v[3], y: v[4], dx: v[5], dy: v[6], ax: v[7], ay: v[8] })
+}
+
 pub fn read(path: &Path) -> Result<Vec<Row>> {
     let text = std::fs::read_to_string(path).with_context(|| format!("{}", path.display()))?;
     let mut rows = Vec::new();
     for line in text.lines() {
-        if line.starts_with('#') || line.trim().is_empty() {
-            continue;
+        if let Some(r) = numbers(path, line)?.as_deref().and_then(row_of) {
+            rows.push(r);
         }
-        let v: Vec<f64> = line.split(',').map(|w| w.trim().parse::<f64>()).collect::<std::result::Result<_, _>>()
-            .map_err(|_| anyhow!("{}: not a line of the recorder's: {line}", path.display()))?;
-        if v.len() < 9 {
-            // (the last line, cut off where the printer stopped)
-            continue;
-        }
-        rows.push(Row { t: v[0], real: v[1], slow: v[2], x: v[3], y: v[4], dx: v[5], dy: v[6], ax: v[7], ay: v[8] });
     }
     Ok(rows)
+}
+
+/// One reading of an accelerometer's, as the firmware took it: the time on the recorder's scale
+/// (s), the data registers as read and in mm/s^2, on the printer's X, Y and Z.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Reading {
+    pub t: f64,
+    pub raw: [i32; 3],
+    pub a: [f64; 3],
+}
+
+fn reading_of(v: &[f64]) -> Option<Reading> {
+    (v.len() >= 7).then(|| Reading { t: v[0], raw: [v[1] as i32, v[2] as i32, v[3] as i32], a: [v[4], v[5], v[6]] })
+}
+
+/// The whole lines of a file that may still grow, from byte `offset`, at most `max` of them:
+/// (the lines, the offset after the last one taken). A line not ended yet waits for the next call.
+fn lines_from(path: &Path, offset: u64, max: usize) -> Result<(Vec<String>, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).with_context(|| format!("{}", path.display()))?;
+    f.seek(SeekFrom::Start(offset))?;
+    let mut buf = Vec::new();
+    // (about 70 bytes a line: enough for max lines, and at most 16 MB at once)
+    f.take((max as u64).saturating_mul(96).clamp(4096, 16 << 20)).read_to_end(&mut buf)?;
+    let (mut out, mut used) = (Vec::new(), 0usize);
+    while out.len() < max {
+        let Some(n) = buf[used..].iter().position(|&b| b == b'\n') else { break };
+        out.push(String::from_utf8_lossy(&buf[used..used + n]).trim_end_matches('\r').to_string());
+        used += n + 1;
+    }
+    Ok((out, offset + used as u64))
+}
+
+/// A recording's rows from byte `offset` (see lines_from()): (rows, the next offset).
+pub fn read_from(path: &Path, offset: u64, max: usize) -> Result<(Vec<Row>, u64)> {
+    let (lines, next) = lines_from(path, offset, max)?;
+    let mut rows = Vec::new();
+    for l in &lines {
+        if let Some(r) = numbers(path, l)?.as_deref().and_then(row_of) {
+            rows.push(r);
+        }
+    }
+    Ok((rows, next))
+}
+
+/// A sensor's readings from byte `offset` (see lines_from()): (readings, the next offset).
+pub fn read_accel_from(path: &Path, offset: u64, max: usize) -> Result<(Vec<Reading>, u64)> {
+    let (lines, next) = lines_from(path, offset, max)?;
+    let mut out = Vec::new();
+    for l in &lines {
+        if let Some(r) = numbers(path, l)?.as_deref().and_then(reading_of) {
+            out.push(r);
+        }
+    }
+    Ok((out, next))
+}
+
+/// A sensor's file whole.
+pub fn read_accel(path: &Path) -> Result<Vec<Reading>> {
+    Ok(read_accel_from(path, 0, usize::MAX)?.0)
+}
+
+/// The sensor a readings file is of ("ADXL345", "LIS2DW12", "LSM6DSO"), from its first line; None: not a sensor's file.
+pub fn sensor_kind(path: &Path) -> Option<String> {
+    let (lines, _) = lines_from(path, 0, 1).ok()?;
+    let rest = lines.first()?.strip_prefix("# scribbler accelerometer readings: ")?;
+    Some(rest.split([' ', '(', ',']).next().unwrap_or("").to_string())
 }
 
 /// The figures of a stretch of rows [a, b): each row stands for the time since the one before it.
@@ -177,20 +303,29 @@ fn r4(x: f64) -> f64 {
     (x * 1e4).round() / 1e4
 }
 
-/// The summary of a recording: {"file", "rows", "run": {...}, "moves": [...]}.
+/// The summary of a recording: {"file", "rows", "run": {...}, "moves": [...], "sensors": [...]}.
 pub fn summary(path: &Path) -> Result<Value> {
     let rows = read(path)?;
     if rows.len() < 2 {
         bail!("{}: nothing recorded yet", path.display());
     }
-    Ok(summarise(&rows, &path.display().to_string()))
+    let mut s = summarise(&rows, &path.display().to_string());
+    let mut sensors = Vec::new();
+    for f in sensor_files(path) {
+        let readings = read_accel(&f)?;
+        let mut v = sensor_summary(&rows, &readings);
+        v["file"] = json!(f.display().to_string());
+        v["kind"] = json!(sensor_kind(&f));
+        sensors.push(v);
+    }
+    s["sensors"] = json!(sensors);
+    Ok(s)
 }
 
-pub fn summarise(rows: &[Row], file: &str) -> Value {
-    let n = rows.len();
-    // the moves: [first row that stepped, row of the last step], pauses under GAP_S within
+/// The moves: [first row that stepped, row of the last step], pauses under GAP_S within.
+fn cut_moves(rows: &[Row]) -> Vec<(usize, usize)> {
     let mut moves: Vec<(usize, usize)> = Vec::new();
-    for i in 1..n {
+    for i in 1..rows.len() {
         if rows[i].x != rows[i - 1].x || rows[i].y != rows[i - 1].y {
             match moves.last_mut() {
                 Some(m) if rows[i].t - rows[m.1].t <= GAP_S => m.1 = i,
@@ -198,6 +333,40 @@ pub fn summarise(rows: &[Row], file: &str) -> Value {
             }
         }
     }
+    moves
+}
+
+/// A sensor's figures against the recording: its readings, how many a second (over the span they
+/// cover), and the noise while the head is still - outside the moves and SETTLE_S after each, within
+/// the recording - as the RMS about the mean of each axis (mm/s^2; null: no reading while still).
+pub fn sensor_summary(rows: &[Row], readings: &[Reading]) -> Value {
+    let busy: Vec<(f64, f64)> = cut_moves(rows).iter().map(|&(a, b)| (rows[a - 1].t, rows[b].t + SETTLE_S)).collect();
+    let (from, to) = (rows.first().map(|r| r.t).unwrap_or(0.0), rows.last().map(|r| r.t).unwrap_or(0.0));
+    let still: Vec<&Reading> = readings.iter().filter(|r| r.t >= from && r.t <= to && !busy.iter().any(|&(a, b)| r.t >= a && r.t <= b)).collect();
+    let noise = (still.len() >= 2).then(|| {
+        let n = still.len() as f64;
+        let mut out = [0.0; 3];
+        for (k, o) in out.iter_mut().enumerate() {
+            let mean = still.iter().map(|r| r.a[k]).sum::<f64>() / n;
+            *o = r4((still.iter().map(|r| (r.a[k] - mean).powi(2)).sum::<f64>() / n).sqrt());
+        }
+        out
+    });
+    let span = match (readings.first(), readings.last()) {
+        (Some(a), Some(b)) if b.t > a.t => b.t - a.t,
+        _ => 0.0,
+    };
+    json!({
+        "readings": readings.len(),
+        "per_s": if span > 0.0 { Some(r4((readings.len() - 1) as f64 / span)) } else { None },
+        "first_s": readings.first().map(|r| r4(r.t)), "last_s": readings.last().map(|r| r4(r.t)),
+        "still": still.len(), "still_rms_mms2": noise,
+    })
+}
+
+pub fn summarise(rows: &[Row], file: &str) -> Value {
+    let n = rows.len();
+    let moves = cut_moves(rows);
     let mut out = Vec::new();
     let (mut e_moves, mut e_settle) = ([0.0; 2], [0.0; 2]);
     let mut settle_hz: Vec<(f64, f64)> = Vec::new();
@@ -270,12 +439,13 @@ pub fn cli(m: &Machine, args: &[String]) -> Result<Value> {
     match args.first().map(String::as_str) {
         Some("start") => {
             let p = start(m, args.get(1).map(Path::new))?;
-            Ok(json!({"recording": true, "path": p}))
+            let sensors = status(m).map(|s| s["sensors"].clone()).unwrap_or(json!([]));
+            Ok(json!({"recording": true, "path": p, "sensors": sensors}))
         }
         Some("stop") => {
             let Some(p) = stop(m)? else { bail!("it was not recording") };
             let s = summary(&p)?;
-            Ok(json!({"stopped": true, "path": p, "summary": write_summary(&p, &s)?, "run": s["run"]}))
+            Ok(json!({"stopped": true, "path": p, "summary": write_summary(&p, &s)?, "run": s["run"], "sensors": s["sensors"]}))
         }
         Some("status") | None => status(m),
         Some("summary") => {
@@ -284,7 +454,7 @@ pub fn cli(m: &Machine, args: &[String]) -> Result<Value> {
                 None => last(m).ok_or_else(|| anyhow!("nothing recorded yet: vib ID start"))?,
             };
             let s = summary(&p)?;
-            Ok(json!({"path": p, "summary": write_summary(&p, &s)?, "run": s["run"]}))
+            Ok(json!({"path": p, "summary": write_summary(&p, &s)?, "run": s["run"], "sensors": s["sensors"]}))
         }
         Some(other) => bail!("vib ID start [FILE] | stop | status | summary [FILE]: not \"{other}\""),
     }
@@ -369,6 +539,66 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[1].x, rows[1].dx, rows[1].ax), (10.01, -0.5, 1000.0));
         assert!(summary(&f).is_ok());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_growing_file_is_read_a_whole_line_at_a_time() {
+        let dir = std::env::temp_dir().join(format!("scribbler-vib-grow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("v.csv");
+        let head = "# scribbler vibration recorder\n#printer_s,real_s,slow_pct,x_mm,y_mm,dev_x_um,dev_y_um,acc_x,acc_y\n";
+        let one = "0.001000,0.001100,100,10.0100,20.0000,-0.500,0.000,1000.0,0.0\n";
+        std::fs::write(&f, format!("{head}{one}0.0020")).unwrap();
+        let (rows, next) = read_from(&f, 0, 100).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(next as usize, head.len() + one.len());
+        // the cut line is taken once it is whole
+        std::fs::write(&f, format!("{head}{one}0.002000,0.002200,100,10.0200,20.0000,-0.250,0.000,500.0,0.0\n")).unwrap();
+        let (rows, next2) = read_from(&f, next, 100).unwrap();
+        assert_eq!((rows.len(), rows[0].x), (1, 10.02));
+        assert_eq!(read_from(&f, next2, 100).unwrap().0.len(), 0);
+        // at most max lines
+        assert_eq!(read_from(&f, 0, 3).unwrap().0.len(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn sensors_beside_a_recording() {
+        let dir = std::env::temp_dir().join(format!("scribbler-vib-sensors-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rec = dir.join("vib-1.csv");
+        assert_eq!(sensor_stem(&rec, "noz"), dir.join("vib-1-accel-noz"));
+        assert_eq!(sensor_stem(&rec, "a b"), dir.join("vib-1-accel-a_b"));
+        // one step at 0.1 s: moving from 0.1 to 0.1 + SETTLE_S; still before and after
+        let rows = step_rows(&[0.1], 1.0);
+        let mut text = String::from("# scribbler vibration recorder\n");
+        for r in &rows {
+            text += &format!("{:.6},{:.6},100,{:.4},{:.4},{:.3},{:.3},0.0,0.0\n", r.t, r.real, r.x, r.y, r.dx, r.dy);
+        }
+        std::fs::write(&rec, text).unwrap();
+        // readings every 1/400 s; +-10 mm/s^2 alternating in X while still, 1000 while moving
+        let mut acc = String::from("# scribbler accelerometer readings: LIS2DW12 (accelerometer 0 of the printer's), ...\n#printer_s,raw_x,raw_y,raw_z,x_mms2,y_mms2,z_mms2\n\
+                                    # LIS2DW12 at 1600 a second, +-16 g: 0.478 mm/s^2 a unit of raw\n");
+        for k in 0..400 {
+            let t = k as f64 / 400.0;
+            let busy = (0.099..=0.301).contains(&t);
+            let x = if busy { 1000.0 } else if k % 2 == 0 { 10.0 } else { -10.0 };
+            acc += &format!("{t:.6},{},0,{},{x:.1},0.0,9806.6\n", (x / 0.478) as i32, (9806.6 / 0.478) as i32);
+        }
+        std::fs::write(dir.join("vib-1-accel-noz.csv"), acc).unwrap();
+        std::fs::write(dir.join("vib-10-accel-noz.csv"), "not this recording's").unwrap();
+        assert_eq!(sensor_files(&rec), [dir.join("vib-1-accel-noz.csv")]);
+        assert_eq!(sensor_kind(&dir.join("vib-1-accel-noz.csv")).as_deref(), Some("LIS2DW12"));
+        let s = summary(&rec).unwrap();
+        let v = &s["sensors"][0];
+        assert_eq!(v["readings"], 400);
+        assert!((v["per_s"].as_f64().unwrap() - 400.0).abs() < 1e-6, "{v}");
+        assert_eq!(v["kind"], "LIS2DW12");
+        // still: the readings outside 0.1-0.3 s; their X swings +-10 about 0
+        assert!((v["still_rms_mms2"][0].as_f64().unwrap() - 10.0).abs() < 0.05, "{v}");
+        assert_eq!(v["still_rms_mms2"][1], 0.0);
+        assert!(v["still"].as_u64().unwrap() > 300 && v["still"].as_u64().unwrap() < 330, "{v}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

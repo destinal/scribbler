@@ -5278,6 +5278,10 @@ typedef struct Accel {
     uint8_t in, out, addr;
     uint8_t reg[0x80];
     int16_t fifo[ACCEL_FIFO][3], cur[3];
+    int64_t fifo_t[ACCEL_FIFO];     /* when each measurement in the queue was made (vib_clock(), the middle of its interval) */
+    int64_t cur_t;                  /* ... and the one in cur */
+    bool cur_log;                   /* cur is a measurement out of the queue whose read has not ended yet (an LIS2DW's) */
+    struct AccelLog *log;           /* its readings as the firmware takes them, beside a vibration recording (`scribbler vib`) */
     int head, count;
     ResFollow f;                    /* how what it sits on rings, and where that is now */
     double offset[3];               /* the chip's zero-g offsets, mm/s^2 (its own axes) */
@@ -5296,6 +5300,7 @@ typedef struct Accel {
     struct {
         uint8_t tag;
         int16_t v[3];
+        int64_t t;
     } *words;
     int word_head, word_count;
     uint8_t word_tag;               /* the tag of the word last taken out (its numbers are in cur) */
@@ -7429,16 +7434,24 @@ static double accel_sigma(Accel *a, int i)
     return accel_noise_sigma(accel_chip(a), i, odr, fs_g, lp, low_noise, div);
 }
 
+/* mm/s^2 for one count of the chip's at its range as set (an LIS2DW's counts: its 14 bits) */
+static double accel_lsb(Accel *a)
+{
+    static const int lsm_range[4] = { 1, 8, 2, 4 };
+    int format = a->reg[0x31];
+
+    return a->d->lsm6dso ? LSM_LSB_2G * lsm_range[a->reg[LSM_CTRL1_XL] >> 2 & 3] :
+           a->d->lis2dw ? LIS_LSB_2G * (1 << (a->reg[LIS_CTRL6] >> 4 & 3)) :
+           ACCEL_LSB * (format & 8 ? 1 : 1 << (format & 3));            /* an ADXL345: full resolution, or 10 bits over its range */
+}
+
 /* what the chip's three axes read for these accelerations along the printer's, mm/s^2: with its
    noise and offsets (none with "accel_ideal"), in its counts, held at its range's ends */
 static void accel_counts(Accel *a, const double *acc, int16_t *e)
 {
-    static const int lsm_range[4] = { 1, 8, 2, 4 };
     bool lis = a->d->lis2dw, lsm = a->d->lsm6dso, ideal = a->board->d->accel_ideal;
     int format = a->reg[0x31], top = lsm ? 32767 : lis ? 8191 : (512 << (format & 8 ? format & 3 : 0)) - 1, i;
-    double lsb = lsm ? LSM_LSB_2G * lsm_range[a->reg[LSM_CTRL1_XL] >> 2 & 3] :
-                 lis ? LIS_LSB_2G * (1 << (a->reg[LIS_CTRL6] >> 4 & 3)) :
-                 ACCEL_LSB * (format & 8 ? 1 : 1 << (format & 3));     /* an ADXL345: full resolution, or 10 bits over its range */
+    double lsb = accel_lsb(a);
 
     for (i = 0; i < 3; i++) {
         int m = a->d->map[i], n;
@@ -7697,12 +7710,26 @@ typedef struct VibRec {
     int nfol;
     int of_axis[2];                 /* which model gives X's and Y's figures */
     uint64_t rows;
-    int64_t t0, rt0;
+    int64_t t0, rt0;                /* the first line's time: this emulator's clock (less accel_late_ns()), the host's */
+    int64_t t0_clock;               /* ... t0 in vib_clock()'s, which the accelerometers' readings on other chips are timed by */
 } VibRec;
 
 static int64_t vib_next(int64_t now)
 {
     return now - now % SCALE_MS + SCALE_MS;
+}
+
+/*
+ * The time the model's motion is at in this emulator, in the clock a printer's emulators share
+ * (xyh_clock(); alone, this emulator's own): a sensor's readings on another chip are put on the
+ * recorder's time scale by it.
+ */
+static int64_t vib_clock(BoardState *s)
+{
+    int64_t t;
+
+    xyh_clock(s, &t);
+    return t - accel_late_ns(s);
 }
 
 static bool vib_steps_here(BoardState *s)
@@ -7730,7 +7757,6 @@ static void vib_tick(void *opaque)
         res_deviation(&f->prof, c, &f->rs, dev[i]);
     }
     if (!r->rows) {
-        r->t0 = now;
         r->rt0 = get_clock_realtime();
     }
     fprintf(r->f, "%.6f,%.6f,%d,%.4f,%.4f,%.3f,%.3f,%.1f,%.1f\n", (now - r->t0) / 1e9, (get_clock_realtime() - r->rt0) / 1e9,
@@ -7825,7 +7851,120 @@ static bool vib_start(BoardState *s, const char *path, Error **errp)
             r->of_axis[0], r->fol[r->of_axis[0]].prof.n, r->of_axis[1], r->fol[r->of_axis[1]].prof.n, accel_late_ns(s) / 1e6);
     s->vib = r;
     r->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, vib_tick, s);
-    timer_mod(r->timer, vib_next(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+    {
+        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), first = vib_next(now);
+
+        /* (the first line is at the first tick: its time is known now, so the other chips can be given it at once) */
+        r->t0 = first - accel_late_ns(s);
+        r->t0_clock = vib_clock(s) + (first - now);
+        timer_mod(r->timer, first);
+    }
+    return true;
+}
+
+/*
+ * ---- an accelerometer's readings beside the vibration recording ("vib": "accel STEM T0") ----
+ * Each measurement as the firmware takes it out of the chip (an ADXL345's data registers, an
+ * LIS2DW's queue at its last byte, an LSM6DSO's queue word of the accelerometer): exactly what
+ * Klipper is given, noise and offsets and all.  A line each: the time it was made on the
+ * recorder's scale (s since T0, the recorder's first line, in vib_clock(); the middle of the
+ * interval the chip averaged over), the three data registers as read (an LIS2DW's 14 bits sit at
+ * the top of 16), turned onto the printer's X, Y and Z by the chip's map, and the same in mm/s^2
+ * at the range set when it was read.  A comment line says the chip's rate and range whenever
+ * they change.  Nothing is written while the firmware reads nothing: outside a test.  Off, it
+ * costs one test of a pointer where a measurement is taken out.
+ */
+typedef struct AccelLog {
+    FILE *f;
+    char *path;
+    int64_t t0;
+    uint64_t rows;
+    double rate;                    /* the rate and range the file last said */
+    int fs_g;
+} AccelLog;
+
+static const char *accel_kind(Accel *a)
+{
+    return a->d->lsm6dso ? "LSM6DSO" : a->d->lis2dw ? "LIS2DW12" : "ADXL345";
+}
+
+static void accel_log(Accel *a, const int16_t *v, int64_t t)
+{
+    AccelLog *l = a->log;
+    int fs_g, i, raw[3] = { 0, 0, 0 };
+    double rate = accel_rate(a, &fs_g), mms2 = accel_lsb(a) / (a->d->lis2dw ? 4 : 1);
+
+    if (rate != l->rate || fs_g != l->fs_g) {
+        l->rate = rate;
+        l->fs_g = fs_g;
+        fprintf(l->f, "# %s at %g a second, +-%d g: %.6g mm/s^2 a unit of raw\n", accel_kind(a), rate, fs_g, mms2);
+    }
+    for (i = 0; i < 3; i++) {
+        int m = a->d->map[i];
+
+        if (m && abs(m) <= 3) {
+            raw[abs(m) - 1] = m < 0 ? -v[i] : v[i];
+        }
+    }
+    fprintf(l->f, "%.6f,%d,%d,%d,%.1f,%.1f,%.1f\n", (t - l->t0) / 1e9, raw[0], raw[1], raw[2],
+            raw[0] * mms2, raw[1] * mms2, raw[2] * mms2);
+    if (++l->rows % 1000 == 0) {
+        fflush(l->f);
+    }
+}
+
+static void accel_log_stop(BoardState *s)
+{
+    int i;
+
+    for (i = 0; i < NACCEL; i++) {
+        AccelLog *l = s->accel[i].log;
+
+        if (l) {
+            s->accel[i].log = NULL;
+            fclose(l->f);
+            g_free(l->path);
+            g_free(l);
+        }
+    }
+}
+
+/* each accelerometer of this chip's: STEM.csv, a second one STEM-2.csv; t0: the recorder's (vib_clock()) */
+static bool accel_log_start(BoardState *s, const char *stem, int64_t t0, Error **errp)
+{
+    int i, k = 0;
+
+    accel_log_stop(s);
+    for (i = 0; i < NACCEL; i++) {
+        Accel *a = &s->accel[i];
+        AccelLog *l;
+
+        if (!a->timer) {
+            continue;
+        }
+        l = g_new0(AccelLog, 1);
+        l->path = k ? g_strdup_printf("%s-%d.csv", stem, k + 1) : g_strdup_printf("%s.csv", stem);
+        l->f = g_fopen(l->path, "w");
+        if (!l->f) {
+            error_setg(errp, "vib: cannot write %s: %s", l->path, strerror(errno));
+            g_free(l->path);
+            g_free(l);
+            accel_log_stop(s);
+            return false;
+        }
+        l->t0 = t0;
+        l->rate = -1;
+        fprintf(l->f, "# scribbler accelerometer readings: %s (accelerometer %d of the printer's), as the firmware took them; "
+                "time on the vibration recorder's scale (s), the middle of the interval the chip averaged over\n"
+                "# raw: the data registers as read, on the printer's axes (the chip's map applied); mm/s^2 at the range then set\n"
+                "#printer_s,raw_x,raw_y,raw_z,x_mms2,y_mms2,z_mms2\n", accel_kind(a), i);
+        a->log = l;
+        k++;
+    }
+    if (!k) {
+        error_setg(errp, "vib: this chip has no accelerometer");
+        return false;
+    }
     return true;
 }
 
@@ -7844,7 +7983,7 @@ static void accel_start(Accel *a)
 }
 
 /* an LSM6DSO queues a word; full (512 words, or the fill level if the queue is held to that): the oldest is lost */
-static void lsm_queue(Accel *a, int tag, const int16_t *v)
+static void lsm_queue(Accel *a, int tag, const int16_t *v, int64_t t)
 {
     int level = a->reg[LSM_FIFO_CTRL1] | (a->reg[LSM_FIFO_CTRL2] & 1) << 8;
     int room = (a->reg[LSM_FIFO_CTRL2] & 0x80) && level ? level : LSM_WORDS;
@@ -7857,6 +7996,7 @@ static void lsm_queue(Accel *a, int tag, const int16_t *v)
     }
     w = &a->words[(a->word_head + a->word_count++) % LSM_WORDS];
     w->tag = tag << 3;
+    w->t = t;
     memcpy(w->v, v, sizeof(w->v));
 }
 
@@ -7912,10 +8052,12 @@ static void accel_sample(void *opaque)
     int period = accel_period(a), i;
     double dt = period / 1e9, acc[3];
     static int debug = -1;
+    int64_t t;
 
     if (!period) {
         return;
     }
+    t = vib_clock(s) - period / 2;          /* (the middle of what it averages over: for its readings beside a recording) */
     if (debug < 0) {
         debug = scribbler_getenv("ACCEL_DEBUG") != NULL;
     }
@@ -7938,13 +8080,13 @@ static void accel_sample(void *opaque)
                 a->noise = a->noise * 1103515245 + 12345;
                 v[i] = (int)(a->noise >> 16 & 7) - 3;
             }
-            lsm_queue(a, 1, v);
+            lsm_queue(a, 1, v, t);
         }
         a->due[0] += lsm_rate(a->reg[LSM_FIFO_CTRL3] & 15) / hz;
         if (a->due[0] >= 0.999) {
             a->due[0] -= 1;
             accel_counts(a, acc, v);
-            lsm_queue(a, 2, v);
+            lsm_queue(a, 2, v, t);
             if (debug) {
                 fprintf(stderr, "accel %.6f head %.4f %.4f counts %d %d %d\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
                         coordinate(s, AXIS_X), coordinate(s, AXIS_Y), v[0], v[1], v[2]);
@@ -7979,6 +8121,7 @@ static void accel_sample(void *opaque)
         }
     }
     accel_counts(a, acc, a->fifo[(a->head + a->count) % ACCEL_FIFO]);
+    a->fifo_t[(a->head + a->count) % ACCEL_FIFO] = t;
     if (debug) {
         const int16_t *v = a->fifo[(a->head + a->count) % ACCEL_FIFO];
 
@@ -8658,11 +8801,19 @@ static uint8_t lis2dw_reg_read(Accel *a, int addr)
          * poll is Creality's firmware bug, reproduced faithfully: see the LIS2DW12 above.)
          */
         a->taking = a->count > 0;
+        a->cur_log = a->taking;
         if (a->taking) {
             memcpy(a->cur, a->fifo[a->head], sizeof(a->cur));
+            a->cur_t = a->fifo_t[a->head];
         }
         return a->cur[0];
     case LIS_OUT + 5:
+        if (a->cur_log) {                       /* (read out whole: also one that left the queue early, accel_sample()) */
+            a->cur_log = false;
+            if (a->log) {
+                accel_log(a, a->cur, a->cur_t);
+            }
+        }
         if (a->taking) {
             a->taking = false;
             a->unread = 0;
@@ -8806,6 +8957,9 @@ static uint8_t lsm_reg_read(Accel *a, int addr)
         if (a->word_count) {
             a->word_tag = a->words[a->word_head].tag;
             memcpy(a->cur, a->words[a->word_head].v, sizeof(a->cur));
+            if (a->log && a->word_tag >> 3 == 2) {    /* the accelerometer's word (1: the gyroscope's) */
+                accel_log(a, a->cur, a->words[a->word_head].t);
+            }
             a->word_head = (a->word_head + 1) % LSM_WORDS;
             a->word_count--;
         }
@@ -8849,6 +9003,9 @@ static uint8_t accel_reg_read(Accel *a, int addr)
                 accel_slow(a, true, "measuring");
             }
             memcpy(a->cur, a->fifo[a->head], sizeof(a->cur));
+            if (a->log) {
+                accel_log(a, a->cur, a->fifo_t[a->head]);
+            }
             a->head = (a->head + 1) % ACCEL_FIFO;
             a->count--;
         }
@@ -8938,6 +9095,7 @@ static bool accel_pin(Accel *a, int pin, int level)
         a->nbit = a->nbyte = 0;
         a->out = 0;
         a->taking = false;                      /* (a measurement made ready to be read and not read out stays) */
+        a->cur_log = false;
     } else if (pin == d->clk) {
         bool clk = level != 0;
 
@@ -12318,21 +12476,13 @@ static void boards_set_uid(Object *obj, Visitor *v, const char *name, void *opaq
 }
 
 /* the vibration recorder: "start PATH", "stop"; read: {"steps_x", "recording", "path", "rows"} */
-static char *boards_get_vib(Object *obj, Error **errp)
+/* a path as a JSON string: quotes, backslashes - a Windows path's - and control characters escaped, UTF-8 as it is */
+static void vib_json_path(GString *o, const char *path)
 {
-    BoardState *s = BOARDS_MACHINE(obj);
-    GString *o = g_string_new(NULL);
     const char *c;
 
-    g_string_append_printf(o, "{\"steps_x\": %s, \"recording\": %s, \"rows\": %" PRIu64 ", \"path\": ",
-                           vib_steps_here(s) ? "true" : "false", s->vib ? "true" : "false", s->vib ? s->vib->rows : 0);
-    if (!s->vib) {
-        g_string_append(o, "null}");
-        return g_string_free(o, false);
-    }
-    /* (as JSON: quotes, backslashes - a Windows path's - and control characters escaped, UTF-8 as it is) */
     g_string_append_c(o, '"');
-    for (c = s->vib->path; *c; c++) {
+    for (c = path; *c; c++) {
         if (*c == '"' || *c == '\\') {
             g_string_append_c(o, '\\');
             g_string_append_c(o, *c);
@@ -12342,7 +12492,43 @@ static char *boards_get_vib(Object *obj, Error **errp)
             g_string_append_c(o, *c);
         }
     }
-    g_string_append(o, "\"}");
+    g_string_append_c(o, '"');
+}
+
+/*
+ * {"steps_x", "recording", "rows", "path", "t0" (the recorder's first line in vib_clock(), ns; null),
+ *  "accels" (this chip's accelerometers), "sensors": [{"path", "kind", "rows"}] (their readings, while written)}
+ */
+static char *boards_get_vib(Object *obj, Error **errp)
+{
+    BoardState *s = BOARDS_MACHINE(obj);
+    GString *o = g_string_new(NULL);
+    int i, n = 0;
+    bool first = true;
+
+    g_string_append_printf(o, "{\"steps_x\": %s, \"recording\": %s, \"rows\": %" PRIu64 ", \"path\": ",
+                           vib_steps_here(s) ? "true" : "false", s->vib ? "true" : "false", s->vib ? s->vib->rows : 0);
+    if (s->vib) {
+        vib_json_path(o, s->vib->path);
+        g_string_append_printf(o, ", \"t0\": %" PRId64, s->vib->t0_clock);
+    } else {
+        g_string_append(o, "null, \"t0\": null");
+    }
+    for (i = 0; i < NACCEL; i++) {
+        n += s->accel[i].timer != NULL;
+    }
+    g_string_append_printf(o, ", \"accels\": %d, \"sensors\": [", n);
+    for (i = 0; i < NACCEL; i++) {
+        AccelLog *l = s->accel[i].log;
+
+        if (l) {
+            g_string_append(o, first ? "{\"path\": " : ", {\"path\": ");
+            vib_json_path(o, l->path);
+            g_string_append_printf(o, ", \"kind\": \"%s\", \"rows\": %" PRIu64 "}", accel_kind(&s->accel[i]), l->rows);
+            first = false;
+        }
+    }
+    g_string_append(o, "]}");
     return g_string_free(o, false);
 }
 
@@ -12352,10 +12538,23 @@ static void boards_set_vib(Object *obj, const char *value, Error **errp)
 
     if (g_str_has_prefix(value, "start ")) {
         vib_start(s, value + 6, errp);
+    } else if (g_str_has_prefix(value, "accel ")) {
+        /* "accel STEM T0": T0 last, so that the stem may hold spaces; without one, from now */
+        g_autofree char *stem = g_strdup(value + 6);
+        char *sp = strrchr(stem, ' '), *end = NULL;
+        int64_t t0 = sp ? g_ascii_strtoll(sp + 1, &end, 10) : 0;
+
+        if (sp && end && end != sp + 1 && !*end) {
+            *sp = 0;
+        } else {
+            t0 = vib_clock(s);
+        }
+        accel_log_start(s, stem, t0, errp);
     } else if (!strcmp(value, "stop")) {
         vib_stop(s);
+        accel_log_stop(s);
     } else {
-        error_setg(errp, "vib: \"start PATH\" or \"stop\"");
+        error_setg(errp, "vib: \"start PATH\", \"accel STEM T0\" or \"stop\"");
     }
 }
 
@@ -13220,7 +13419,8 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "can", boards_get_can, boards_set_can);
     object_class_property_add_str(oc, "vib", boards_get_vib, boards_set_vib);
     object_class_property_set_description(oc, "vib", "The vibration recorder: \"start PATH\" (a CSV line each millisecond: the model's true deviation "
-                                          "of the head from its stepped place, and its acceleration), \"stop\"");
+                                          "of the head from its stepped place, and its acceleration), \"accel STEM T0\" (this chip's "
+                                          "accelerometers' readings as the firmware takes them, STEM.csv, on the recorder's time scale), \"stop\"");
     object_class_property_set_description(oc, "can", "A character device that is the bus of the chip's CAN controller: "
                                           "frames as 16-byte records both ways (bxcan.h)");
     object_class_property_add(oc, "uid", "uint8", boards_get_uid, boards_set_uid, NULL, NULL);
