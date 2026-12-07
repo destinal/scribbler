@@ -14,6 +14,7 @@ mod files;
 mod hw;
 mod jobs;
 mod recipes;
+mod setup;
 mod tweaks;
 mod usb;
 
@@ -21,6 +22,23 @@ const USAGE: &str = "usage: scribbler <command>
   version                            this program's version (also --version, -V)
   list                               the printers; a running one whose chip crashed (locked up, or keeps resetting) says
                                      so after its name: \"! chip \"mcu\" crashed: partly written program\"
+  doctor [--json] [--quick] [--model M] [--offline]
+                                     checks this computer before a first printer: processor, memory, the free disk where
+                                     the printers are kept, the emulators, timing (a 15 s test; --quick leaves it out),
+                                     the internet (a HEAD request to each host the printers' firmware comes from;
+                                     --offline asks none), USB access, per system the antivirus or the quarantine.
+                                     Nothing is changed. --model: that printer's disk, memory and emulator. Kept in
+                                     <work>/host-check.json. Exit status 0 fine, 1 a warning, 2 something that stops a printer
+  fetch MODEL [--dry-run]            the files a printer of MODEL is made from (what create would fetch): its update from
+                                     the maker, for the Ingenic printers once the family's factory package; each with its
+                                     source, size and how it is checked; then fetched. A download that is cut goes on where it
+                                     stopped (also in create). The proxy: HTTPS_PROXY or ALL_PROXY
+  setup [MODEL] [--golden|--plain] [--name N] [--yes] [--no-speedups]
+                                     the way to a first printer, asking where not told: this computer (doctor --quick),
+                                     the printer, its firmware (fetch), its golden printer by the model's recipe
+                                     (golden make; --plain: none, the printer starts at its first-start pages) and a
+                                     printer made from it, named N (\"My <model>\"). --yes asks nothing. Prints the
+                                     equivalent commands at the end
   models [--all]                     the printers that can be made and have been seen to work; --all: also the
                                      untested ones, and those the emulator cannot run yet, with the reason
   create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
@@ -774,6 +792,9 @@ fn go(args: &[String]) -> Result<()> {
             let guest = value("--guest").map(std::path::PathBuf::from);
             scribbler_core::timing::report(args.iter().any(|a| a == "--emulators"), secs, guest.as_deref(), &mut std::io::stdout())?;
         }
+        "doctor" => setup::doctor(args)?,
+        "fetch" => setup::fetch(args)?,
+        "setup" => setup::setup(args)?,
         "where" => {
             println!("{}", scribbler_core::paths::work().display());
             if args.iter().any(|a| a == "--tools") {
