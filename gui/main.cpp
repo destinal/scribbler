@@ -23,6 +23,7 @@
 #include "overview.h"
 #include "settings.h"
 #include "graphs.h"
+#include "vibration.h"
 #include "bedpanel.h"
 #include "chips.h"
 #include "quit.h"
@@ -450,6 +451,22 @@ public:
         addDockWidget(Qt::RightDockWidgetArea, chipsDock);
         chipsDock->hide();
 
+        // -- the vibration recorder and its live graphs (vibration.h): in no layout of the program's
+        // own; the first time it is shown, under the graphs (View > Views, Job > Record vibrations)
+        vibDock = new QDockWidget(tr("Vibration"), this);
+        vibDock->setObjectName("vibration");
+        vibPane = new VibrationPane(id);
+        vibDock->setWidget(vibPane);
+        addDockWidget(Qt::LeftDockWidgetArea, vibDock);
+        splitDockWidget(graphsDock, vibDock, Qt::Vertical);
+        vibDock->hide();
+        vibPane->onRecording = [this](bool on) {
+            QSignalBlocker b(recordAct);
+            recordAct->setChecked(on);
+            vibSaid();
+        };
+        connect(vibDock, &QDockWidget::visibilityChanged, this, [this] { vibSaid(); });
+
         // -- a line to give Klipper a command on, as on a console; Up brings back the ones sent
         commandDock = new QDockWidget(tr("Command"), this);
         commandDock->setObjectName("command");
@@ -494,7 +511,7 @@ public:
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
 
         // the views in View's menu (and a right click's)
-        panels = {machineDock, graphsDock, bedDock, handsDock, commandDock, chipsDock};
+        panels = {machineDock, graphsDock, bedDock, handsDock, commandDock, chipsDock, vibDock};
         // (the tabs first, as they stand in the window, then the panels - all one kind of thing)
         QList<QDockWidget *> every = centre;
         every << panels;
@@ -514,6 +531,15 @@ public:
         tweakLabel = new QLabel;
         tweakLabel->setTextFormat(Qt::RichText);
         statusBar()->addPermanentWidget(tweakLabel);
+        // a recording of vibrations with its pane closed: said, and a click shows the pane again
+        vibLabel = new QPushButton(tr("● Recording vibrations"));
+        vibLabel->setFlat(true);
+        vibLabel->setCursor(Qt::PointingHandCursor);
+        vibLabel->setToolTip(tr("The vibration recorder is on; its pane is closed. Click: show it (Stop is there)."));
+        vibLabel->setStyleSheet(QStringLiteral("QPushButton { color: #d9534f; padding: 0 6px; }"));
+        vibLabel->hide();
+        connect(vibLabel, &QPushButton::clicked, this, [this] { showVibration(); });
+        statusBar()->addPermanentWidget(vibLabel);
         // the temperatures, and the emulation's speed against a real printer's
         tempLabel = new QLabel;
         timeLabel = new QLabel;
@@ -562,6 +588,19 @@ public:
     }
 
     ~PrinterWindow() override { releasePorts(); }
+
+    // the Vibration pane shown (where it was last), in front
+    void showVibration()
+    {
+        vibDock->show();
+        vibDock->raise();
+    }
+    // the status bar's word for a recording whose pane is closed
+    void vibSaid()
+    {
+        if (vibLabel)
+            vibLabel->setVisible(vibPane->isRecording() && !vibDock->isVisible());
+    }
 
     // the Chips view in front, on this chip (the Hardware page's "Details")
     void showChip(const QString &name)
@@ -958,6 +997,10 @@ public:
         // (the chips: a tab among the pages, wide as they are; not shown by any layout - View > Views, a right click, the Hardware page's "Details")
         tabifyDockWidget(centre.last(), chipsDock);
         chipsDock->setVisible(false);
+        // (the vibration recorder: under the graphs, not shown by any layout - View > Views, Job > Record vibrations)
+        addDockWidget(Qt::LeftDockWidgetArea, vibDock);
+        splitDockWidget(graphsDock, vibDock, Qt::Vertical);
+        vibDock->setVisible(false);
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
         machineDock->setVisible(side);
         graphsDock->setVisible(side);
@@ -1364,6 +1407,10 @@ public:
         } else if (what == "sound" && soundButton) {
             // the speaker button: "sound click", "sound volume N", "sound say" (what it is at, on the standard output)
             soundButton->play(arg);
+        } else if (what == "recordvib") {   // "recordvib": Job > Record vibrations, as if chosen
+            recordAct->trigger();
+        } else if (vibPane->play(what, arg)) {
+            // (the Vibration pane's: vib record|stop|span SECONDS|summary FILE|live)
         } else if (tweaksPage && tweaksPage->play(what, arg)) {
             // (the Tweaks page's own words: tweak ID VALUE, prepare ID, restart, advanced on|off)
         } else if (attachSection && attachSection->play(what, arg)) {
@@ -1570,6 +1617,15 @@ private:
                 lastGcode = c;
                 lan("gcode", c, true);
             }
+        });
+        job->addSeparator();
+        // the vibration recorder (vibration.h): its pane is where it is stopped and seen
+        recordAct = job->addAction(tr("Record &vibrations"));
+        recordAct->setCheckable(true);
+        recordAct->setToolTip(tr("The head's motion each millisecond of the printer's time, and the accelerometers' readings, into a file; live graphs in the Vibration pane"));
+        connect(recordAct, &QAction::triggered, this, [this](bool on) {
+            showVibration();
+            vibPane->record(on);
         });
         job->addSeparator();
         jobNote = job->addAction(QString());
@@ -2299,6 +2355,10 @@ private:
     BedPanel *bedPanel = nullptr;
     QDockWidget *chipsDock = nullptr;
     ChipsView *chipsView = nullptr;
+    QDockWidget *vibDock = nullptr;
+    VibrationPane *vibPane = nullptr;
+    QPushButton *vibLabel = nullptr;
+    QAction *recordAct = nullptr;
     QJsonObject bedFake;                // (the selftest's "bedsaid")
     QLabel *nameLabel = nullptr, *pill = nullptr;
     QJsonObject jobObj;                 // the job as the printer's service last said it (empty: not known)
