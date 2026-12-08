@@ -9,6 +9,7 @@
 #include "shell.h"
 #include "widgets.h"
 #include "chipdebug.h"
+#include "klipperrestart.h"
 
 class ChipsView : public QWidget
 {
@@ -146,8 +147,17 @@ public:
         said = words();
         said->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 6px 10px; }")
                                 .arg(l.noteBack.name(), l.noteText.name(), l.noteLine.name()));
-        said->setText(tr("Reset and Power cycle act like the board's reset button or unplugging its power: Klipper loses the chip and reports an error. FIRMWARE_RESTART brings it back."));
-        v->addWidget(said);
+        said->setText(tr("Reset and Power cycle act like the board's reset button or unplugging its power: Klipper loses the chip and reports an error until you restart Klipper."));
+        auto *saidRow = new QHBoxLayout;
+        saidRow->setSpacing(8);
+        saidRow->addWidget(said, 1);
+        auto *restartKlipper = small(klipperrestart::label());
+        restartKlipper->setToolTip(klipperrestart::tip());
+        connect(restartKlipper, &QPushButton::clicked, this, [this] {
+            klipperrestart::run(this, this->id, [this](const QString &line, bool) { said->setText(line.toHtmlEscaped()); });
+        });
+        saidRow->addWidget(restartKlipper, 0, Qt::AlignTop);
+        v->addLayout(saidRow);
 
         auto *hl = new QVBoxLayout;
         hl->setSpacing(4);

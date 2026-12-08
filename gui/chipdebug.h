@@ -8,6 +8,7 @@
 #pragma once
 #include "shell.h"
 #include "widgets.h"
+#include "klipperrestart.h"
 
 class ChipDebugDialog : public QDialog
 {
@@ -84,7 +85,7 @@ public:
         state->hide();
         v->addWidget(state);
         auto *faithful = label(tr("Halting the chip in gdb stops its processor and clock, as a real probe does. Klipper may lose the chip "
-                                  "(\"Timer too close\", \"Lost communication with MCU\") as on a real board; FIRMWARE_RESTART brings it back. "
+                                  "(\"Timer too close\", \"Lost communication with MCU\") as on a real board; Restart Klipper brings it back. "
                                   "Stopping the debugger lets a halted chip run again."));
         faithful->setStyleSheet(QStringLiteral("color: %1;").arg(l.soft.name()));
         v->addWidget(faithful);
@@ -99,6 +100,12 @@ public:
         close->setProperty("shell", "plain");
         buttons->addWidget(start);
         buttons->addWidget(off);
+        auto *restartKlipper = klipperrestart::button(id, this, [this](const QString &line, bool) {
+            state->setText(line);
+            state->show();
+        });
+        restartKlipper->setProperty("shell", "plain");
+        buttons->addWidget(restartKlipper);
         buttons->addStretch(1);
         buttons->addWidget(close);
         v->addLayout(buttons);

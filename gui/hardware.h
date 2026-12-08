@@ -20,6 +20,7 @@
 #include "shell.h"
 #include "settings.h"
 #include "holdertable.h"
+#include "klipperrestart.h"
 
 // A splitter of the Hardware page: its handles a little wider, and shown as a line under the mouse
 inline void hwSplitterLook(QSplitter *s)
@@ -852,8 +853,9 @@ inline void explainRunModes(QWidget *parent)
                     "<p><b>Simulated</b>: scribbler's own translation of the firmware's code into its engine. Fast; only as "
                     "accurate as our translation.</p>"
                     "<p>The printer's own computer (Linux, Klipper, the screen) is always emulated. New printers start with "
-                    "their controller chips simulated where that has been tested through a full print; any chip can be switched, "
-                    "taking effect at the printer's next start.</p>"));
+                    "their controller chips simulated where that has been tested through a full print; any chip can be switched. "
+                    "While the printer runs you can switch a chip right away (Klipper then loses it until you restart Klipper, "
+                    "as with a real chip that is reset) or at the printer's next start.</p>"));
 }
 
 // A row of the tree: a name, a quiet word at its right, indented by its depth
@@ -1412,11 +1414,17 @@ private:
     // "All simulated" on a printer where some chips have no simulated model: the ones that have are set in one go
     void setRunSome(const QStringList &chips, const QStringList &stay)
     {
+        whenToSwitch(QStringLiteral("all"), QStringLiteral("simulated"), [this, chips, stay](bool now, bool duringPrint) { applyRunSome(chips, stay, now, duringPrint); });
+    }
+
+    void applyRunSome(const QStringList &chips, const QStringList &stay, bool now, bool duringPrint)
+    {
+        const bool was = changedWhileRunning;
         QJsonObject o;
         for (const QString &c : chips)
             o["chip." + c] = QStringLiteral("simulated");
         const QByteArray i = id.toUtf8(), v = QJsonDocument(o).toJson(QJsonDocument::Compact);
-        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chips, stay](const QJsonObject &r) {
+        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chips, stay, now, duringPrint, was](const QJsonObject &r) {
             say(r["ok"].toBool() ? tr("%1: simulated from the printer's next start. %2 stays emulated: it has no simulated model yet.").arg(chips.join(QStringLiteral(", ")), stay.join(QStringLiteral(", ")))
                                  : r["error"].toString(), !r["ok"].toBool());
             if (r["ok"].toBool() && running())
@@ -1424,23 +1432,138 @@ private:
             fetch(true);
             if (onChanged)
                 onChanged();
+            if (r["ok"].toBool() && now)
+                switchNow(QStringLiteral("all"), duringPrint, was);
         });
     }
 
     void setRun(const QString &chip, const QString &kind)
     {
+        whenToSwitch(chip, kind, [this, chip, kind](bool now, bool duringPrint) { applyRun(chip, kind, now, duringPrint); });
+    }
+
+    void applyRun(const QString &chip, const QString &kind, bool now, bool duringPrint)
+    {
+        const bool was = changedWhileRunning;
         if (adopted())
-            return run(QJsonObject{{"op", "run"}, {"chip", chip}, {"kind", kind}});
+            return run(QJsonObject{{"op", "run"}, {"chip", chip}, {"kind", kind}}, [this, chip, now, duringPrint, was](const QJsonObject &r) {
+                if (r["ok"].toBool() && now)
+                    switchNow(chip, duringPrint, was);
+            });
         // a printer that follows its printer.cfg: a setting of the printer
         const QByteArray i = id.toUtf8(), v = QJsonDocument(QJsonObject{{chip == "all" ? QStringLiteral("chips") : "chip." + chip, kind}}).toJson(QJsonDocument::Compact);
-        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chip, kind](const QJsonObject &r) {
+        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chip, kind, now, duringPrint, was](const QJsonObject &r) {
             say(r["ok"].toBool() ? (chip == "all" ? tr("All chips: %1 from the printer's next start.").arg(kind) : tr("Chip %1: %2 from the printer's next start.").arg(chip, kind)) : r["error"].toString(), !r["ok"].toBool());
             if (r["ok"].toBool() && running())
                 changedWhileRunning = true;
             fetch(true);
             if (onChanged)
                 onChanged();
+            if (r["ok"].toBool() && now)
+                switchNow(chip, duringPrint, was);
         });
+    }
+
+    // While the printer runs, a change of how a chip runs is made now - the chip is stopped and started again as the
+    // other kind on the running printer, and Klipper loses it as when a real chip is reset - or at the next start.
+    // `apply(now, duringPrint)` makes the change; Cancel: nothing is done. (chip: a chip's name, or "all")
+    void whenToSwitch(const QString &chip, const QString &kind, std::function<void(bool, bool)> apply)
+    {
+        if (!running())
+            return apply(false, false);
+        const QByteArray i = id.toUtf8();
+        async(this, [i] { return take(nvm_chips_json(i.constData(), "{\"op\":\"can-switch\"}")); }, [this, chip, kind, apply](const QJsonObject &r) {
+            if (!r["running"].toBool(true))
+                return apply(false, false);
+            const bool all = chip == "all";
+            QStringList why;
+            int asked = 0;
+            for (const QJsonValue &c : r["chips"].toArray()) {
+                if (!all && c["name"].toString() != chip)
+                    continue;
+                asked++;
+                if (!c["why_not"].toString().isEmpty())
+                    why << c["why_not"].toString();
+            }
+            const bool live = asked > why.size();
+            const bool printing = r["printing"].toBool();
+            QMessageBox box(printing ? QMessageBox::Warning : QMessageBox::Question,
+                            all ? tr("Switch all chips to %1?").arg(kind) : tr("Switch chip \"%1\" to %2?").arg(chip, kind), QString(), QMessageBox::Cancel, this);
+            box.setText(all ? tr("The printer is running. Switch the chips to %1 now, or at its next start?").arg(kind)
+                            : tr("The printer is running. Switch chip \"%1\" to %2 now, or at its next start?").arg(chip, kind));
+            QString more = all ? tr("Switch now: the chips restart as %1 while the printer keeps running, with their flash and wiring unchanged. "
+                                    "Klipper loses them, just as when real chips are reset, and shows an error until you restart Klipper.").arg(kind)
+                               : tr("Switch now: the chip restarts as %1 while the printer keeps running, with its flash and wiring unchanged. "
+                                    "Klipper loses the chip, just as when a real one is reset, and shows an error until you restart Klipper.").arg(kind);
+            if (printing)
+                more = tr("A print is running. Switching now stops it.") + "\n\n" + more;
+            more += "\n\n" + tr("At next start: nothing changes until the printer is switched off and on again.");
+            if (!why.isEmpty())
+                more += "\n\n" + why.join(QStringLiteral("\n")) + " " + (live ? tr("Those change at the next start.") : tr("You can only switch at the next start."));
+            box.setInformativeText(more);
+            auto *now = box.addButton(tr("Switch now"), printing ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole);
+            auto *later = box.addButton(tr("At next start"), QMessageBox::ActionRole);
+            now->setEnabled(live);
+            box.setDefaultButton(live && !printing ? now : later);
+            box.exec();
+            if (box.clickedButton() == later)
+                return apply(false, false);
+            if (box.clickedButton() != now)
+                return;
+            if (printing) {
+                // as the Chips view's actions ask (chips.h sure())
+                QMessageBox sure(QMessageBox::Warning, tr("A print is running"), tr("Switch now and stop the print?"), QMessageBox::Cancel, this);
+                sure.setInformativeText(all ? tr("A print is running. Klipper will lose the chips and stop the print.") : tr("A print is running. Klipper will lose this chip and stop the print."));
+                auto *go = sure.addButton(tr("Continue"), QMessageBox::DestructiveRole);
+                sure.setDefaultButton(QMessageBox::Cancel);
+                sure.exec();
+                if (sure.clickedButton() != go)
+                    return;
+            }
+            apply(true, printing);
+        });
+    }
+
+    // the chips switched while the printer runs (after the change was made); then Restart Klipper offered
+    void switchNow(const QString &chip, bool duringPrint, bool wasChanged)
+    {
+        say(tr("Switching…"));
+        const QByteArray i = id.toUtf8(),
+                         o = QJsonDocument(QJsonObject{{"op", "switch"}, {"chip", chip}, {"during_print", duringPrint}}).toJson(QJsonDocument::Compact);
+        async(this, [i, o] { return take(nvm_chips_json(i.constData(), o.constData())); }, [this, wasChanged, duringPrint](const QJsonObject &r) {
+            if (!r["ok"].toBool(true)) {
+                say(r["error"].toString(), true);
+                QMessageBox::warning(this, tr("Hardware"), tr("The chip was not switched; the change applies at the next start.\n\n%1").arg(r["error"].toString()));
+                return;
+            }
+            QStringList lines;
+            for (const QJsonValue &l : r["lines"].toArray())
+                lines << l.toString();
+            say(lines.join(QStringLiteral("\n")));
+            fetch(true);
+            if (!r["switched"].toBool())
+                return;
+            // (the change is in effect: only what was changed before it waits for the next start)
+            changedWhileRunning = wasChanged;
+            QMessageBox box(QMessageBox::Information, tr("Chip switched"), lines.value(0).left(1).toUpper() + lines.value(0).mid(1) + ".", QMessageBox::NoButton, this);
+            box.setInformativeText(tr("Klipper has lost the chip and will report an error until it is restarted. Restart Klipper now?"));
+            auto *go = box.addButton(klipperrestart::label(), QMessageBox::AcceptRole);
+            go->setToolTip(klipperrestart::tip());
+            box.addButton(tr("Later"), QMessageBox::RejectRole);
+            box.setDefaultButton(go);
+            box.exec();
+            if (box.clickedButton() == go)
+                restartKlipper(duringPrint);
+        });
+    }
+
+    // Restart Klipper (klipperrestart.h); `asked`: the person chose to switch during a print already
+    void restartKlipper(bool asked)
+    {
+        klipperrestart::run(this, id, [this](const QString &line, bool ok) {
+            say(line, !ok);
+            fetch(true);
+        }, asked);
     }
 
     void pick(const QString &key)
@@ -1667,17 +1790,28 @@ private:
 
     void setRunDict(const QString &chip, const QString &file)
     {
+        whenToSwitch(chip, QStringLiteral("simulated"), [this, chip, file](bool now, bool duringPrint) { applyRunDict(chip, file, now, duringPrint); });
+    }
+
+    void applyRunDict(const QString &chip, const QString &file, bool now, bool duringPrint)
+    {
+        const bool was = changedWhileRunning;
         if (adopted())
-            return run(QJsonObject{{"op", "run"}, {"chip", chip}, {"kind", QStringLiteral("simulated")}, {"dict", file}});
+            return run(QJsonObject{{"op", "run"}, {"chip", chip}, {"kind", QStringLiteral("simulated")}, {"dict", file}}, [this, chip, now, duringPrint, was](const QJsonObject &r) {
+                if (r["ok"].toBool() && now)
+                    switchNow(chip, duringPrint, was);
+            });
         // a printer that follows its printer.cfg: a setting of the printer
         const QByteArray i = id.toUtf8(), v = QJsonDocument(QJsonObject{{"chip." + chip, QJsonObject{{"run", QStringLiteral("simulated")}, {"dict", file}}}}).toJson(QJsonDocument::Compact);
-        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chip, file](const QJsonObject &r) {
+        async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, chip, file, now, duringPrint, was](const QJsonObject &r) {
             say(r["ok"].toBool() ? tr("Chip %1: simulated with the dictionary from %2 from the printer's next start.").arg(chip, QFileInfo(file).fileName()) : r["error"].toString(), !r["ok"].toBool());
             if (r["ok"].toBool() && running())
                 changedWhileRunning = true;
             fetch(true);
             if (onChanged)
                 onChanged();
+            if (r["ok"].toBool() && now)
+                switchNow(chip, duringPrint, was);
         });
     }
 
@@ -1686,7 +1820,7 @@ private:
     {
         const shell::Look l = shell::look();
         return words(changedWhileRunning ? tr("Changed while running: switch the printer off and on again for the change to take effect.")
-                     : running() ? tr("The printer is running: changes take effect after it is switched off and on again.")
+                     : running() ? tr("The printer is running: changes take effect after it is switched off and on again. A chip's Emulated or Simulated can also be switched right away.")
                                  : tr("Changes take effect at the printer's next start."),
                      changedWhileRunning ? l.waitText : l.softer);
     }

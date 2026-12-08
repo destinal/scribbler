@@ -15,6 +15,7 @@
 #pragma once
 #include "shell.h"
 #include "widgets.h"
+#include "klipperrestart.h"
 
 class CrashBanner : public QFrame
 {
@@ -25,6 +26,7 @@ public:
     std::function<void()> onLog;                           // Klipper's log (the amber one)
     std::function<void(const QString &)> onReport;         // the report file's link: its path in the printer's folder
     std::function<void(const QString &)> onDebug;          // Debug…: the chip (a debugger reads its memory and registers: chipdebug.h)
+    std::function<void()> onRestartKlipper;                // Restart Klipper (the amber one: klipperrestart.h)
 
     CrashBanner()
     {
@@ -63,9 +65,11 @@ public:
         log = button(tr("Klipper's log"), "plain");
         debug = button(tr("Debug…"), "plain");
         debug->setToolTip(tr("Attach gdb to the crashed chip: its memory and registers are kept as they were when it failed"));
+        restartKlipper = button(klipperrestart::label(), "primary");
+        restartKlipper->setToolTip(klipperrestart::tip());
         details = button(tr("Details"), "link");
         smaller = button(QString(), "link");
-        for (QPushButton *x : {flash, chips, copy, log, debug, details, smaller})
+        for (QPushButton *x : {flash, restartKlipper, chips, copy, log, debug, details, smaller})
             b->addWidget(x);
         h->addLayout(b);
         h->setAlignment(b, Qt::AlignTop);
@@ -81,6 +85,7 @@ public:
             QTimer::singleShot(1500, copy, [this] { copy->setText(tr("Copy details")); });
         });
         connect(log, &QPushButton::clicked, this, [this] { if (onLog) onLog(); });
+        connect(restartKlipper, &QPushButton::clicked, this, [this] { if (onRestartKlipper) onRestartKlipper(); });
         connect(debug, &QPushButton::clicked, this, [this] { if (onDebug) onDebug(record.value(QLatin1String("chip")).toString()); });
         connect(details, &QPushButton::clicked, this, [this] {
             open = !open;
@@ -269,6 +274,7 @@ private:
         chips->setVisible(!small_ && (red || !stop.value(QLatin1String("chip")).toString().isEmpty()));
         copy->setVisible(!small_);
         log->setVisible(!red && !small_);
+        restartKlipper->setVisible(!red && !small_ && onRestartKlipper);
         debug->setVisible(red && !small_ && onDebug);
         details->setVisible(red && n > 0 && !small_);
         details->setText(open ? tr("Less") : tr("Details"));
@@ -278,7 +284,7 @@ private:
             smaller->setToolTip(small_ ? tr("Show the full banner") : tr("Title only: the banner stays while the chip is crashed"));
         } else {
             smaller->setText(QStringLiteral("✕"));
-            smaller->setToolTip(tr("Close: Klipper's message stays in its log; RESTART or FIRMWARE_RESTART in Klipper brings the chip back"));
+            smaller->setToolTip(tr("Close: Klipper's message stays in its log; Restart Klipper brings the chip back"));
         }
         smaller->setAccessibleName(red ? smaller->text() : tr("Close"));
         QTimer::singleShot(0, this, [this] {
@@ -293,7 +299,7 @@ private:
     QLabel *icon, *title, *more;
     QGridLayout *grid;
     QWidget *rowsBox;
-    QPushButton *flash, *chips, *copy, *log, *debug, *details, *smaller;
+    QPushButton *flash, *chips, *copy, *log, *debug, *restartKlipper, *details, *smaller;
 };
 
 // "Flash chip "mcu" again": the chip's whole programs from its flash history, the one the record
@@ -331,7 +337,7 @@ public:
         waiting = new QLabel(tr("Reading the chip's programs…"));
         choices->addWidget(waiting);
         group = new QButtonGroup(this);
-        auto *note = new QLabel(tr("Written directly to the chip's flash, as a programmer on its debug pins would, and the chip is reset. The printer's own updater is not run, and nothing on the printer's storage changes. Klipper loses the chip and reports an error: FIRMWARE_RESTART brings it back."));
+        auto *note = new QLabel(tr("Written directly to the chip's flash, as a programmer on its debug pins would, and the chip is reset. The printer's own updater is not run, and nothing on the printer's storage changes. Klipper loses the chip and reports an error until you restart Klipper (offered once the chip is written)."));
         note->setWordWrap(true);
         note->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 7px 10px; }").arg(l.noteBack.name(), l.noteText.name(), l.noteLine.name()));
         v->addWidget(note);

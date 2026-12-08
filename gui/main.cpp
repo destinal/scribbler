@@ -29,6 +29,7 @@
 #include "capture.h"
 #include "bedpanel.h"
 #include "chips.h"
+#include "klipperrestart.h"
 #include "quit.h"
 #include "crashbanner.h"
 #include "faults.h"
@@ -261,6 +262,11 @@ public:
             async(this, [i] { take(nvm_stop_json(i.constData())); return take(nvm_start_json(i.constData())); },
                   [this](const QJsonObject &r) { statusBar()->clearMessage(); complain(this, r); poll(); });
         });
+        // FIRMWARE_RESTART: Klipper again, with the chips it lost (klipperrestart.h); not the printer's power
+        restartKlipperAct = machine->addAction(klipperrestart::label().replace("Klipper", "&Klipper"));      // (no icon: not the printer's Restart)
+        restartKlipperAct->setToolTip(klipperrestart::tip());
+        restartKlipperAct->setStatusTip(klipperrestart::tip());
+        connect(restartKlipperAct, &QAction::triggered, this, [this] { restartKlipper(); });
         auto *off = machine->addAction(themed("system-shutdown", QStyle::SP_MediaStop), tr("Power &off"));
         offAct = off;
         connect(off, &QAction::triggered, this, [this] { powerOff(true); });
@@ -437,6 +443,7 @@ public:
         faultBar->addWidget(faultBanner);
         faultBar->hide();
         banner->onDebug = [this](const QString &chip) { ChipDebugDialog::open(this->id, chip, true, this); };
+        banner->onRestartKlipper = [this] { restartKlipper(); };
 
         // -- at the printer
         handsDock = new QDockWidget(tr("At the printer"), this);
@@ -678,6 +685,16 @@ public:
         abLabel->hide();
         connect(abLabel, &QPushButton::clicked, this, [this] { ShaperAbDialog::open(this->id, openPrinter); });
         statusBar()->addPermanentWidget(abLabel);
+        // Restart Klipper, offered on the status line after a chip was flashed (offerRestartKlipper)
+        restartKlipperNow = new QPushButton(klipperrestart::label());
+        restartKlipperNow->setToolTip(klipperrestart::tip());
+        restartKlipperNow->setCursor(Qt::PointingHandCursor);
+        restartKlipperNow->hide();
+        connect(restartKlipperNow, &QPushButton::clicked, this, [this] {
+            restartKlipperNow->hide();
+            restartKlipper();
+        });
+        statusBar()->addPermanentWidget(restartKlipperNow);
         // the temperatures, and the emulation's speed against a real printer's
         tempLabel = new QLabel;
         timeLabel = new QLabel;
@@ -755,8 +772,25 @@ public:
         FlashAgainDialog d(id, record, this);
         if (d.exec() != QDialog::Accepted)
             return;
-        statusBar()->showMessage(tr("%1 Klipper still reports the chip as lost: FIRMWARE_RESTART brings it back.").arg(d.said), 60000);
+        offerRestartKlipper(tr("%1 Klipper still reports the chip as lost until you restart Klipper.").arg(d.said));
         poll();
+    }
+
+    // Restart Klipper (FIRMWARE_RESTART: klipperrestart.h), what came of it on the status line
+    void restartKlipper()
+    {
+        klipperrestart::run(this, id, [this](const QString &line, bool) {
+            statusBar()->showMessage(line, 30000);
+            poll();
+        });
+    }
+
+    // a message on the status line with Restart Klipper beside it, for as long as the message stays
+    void offerRestartKlipper(const QString &text)
+    {
+        statusBar()->showMessage(text, 60000);
+        restartKlipperNow->show();
+        QTimer::singleShot(60000, restartKlipperNow, [this] { restartKlipperNow->hide(); });
     }
 
     // Copy details: the chip's crash report, as text (nvm_crash_json "report")
@@ -1593,7 +1627,7 @@ public:
             auto *d = new FlashAgainDialog(id, banner->current(), this);
             d->setAttribute(Qt::WA_DeleteOnClose);
             connect(d, &QDialog::accepted, this, [this, d] {
-                statusBar()->showMessage(tr("%1 Klipper still reports the chip as lost: FIRMWARE_RESTART brings it back.").arg(d->said), 60000);
+                offerRestartKlipper(tr("%1 Klipper still reports the chip as lost until you restart Klipper.").arg(d->said));
                 poll();
             });
             d->show();
@@ -2323,6 +2357,7 @@ private:
         pauseAct->setChecked(paused);
         startAct->setVisible(!running);
         restartAct->setEnabled(running);
+        restartKlipperAct->setEnabled(running);
         offAct->setEnabled(running);
         screen->setInteractive(running && !paused);
         showKnob(s);
@@ -2728,7 +2763,8 @@ private:
     QWidget *handsPanel, *ledBox;
     QVBoxLayout *handsLayout, *ledLayout;
     QFormLayout *probeRow;
-    QAction *pauseAct, *startAct = nullptr, *restartAct = nullptr, *offAct = nullptr;
+    QAction *pauseAct, *startAct = nullptr, *restartAct = nullptr, *offAct = nullptr, *restartKlipperAct = nullptr;
+    QPushButton *restartKlipperNow = nullptr;      // (on the status line while a message there offers it)
     bool startBusy = false;
     QList<QAction *> filamentActs;
     QAction *doorAct = nullptr, *lidAct = nullptr;     // the door switches (status "doors")

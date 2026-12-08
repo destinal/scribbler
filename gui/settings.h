@@ -152,7 +152,7 @@ public:
         rl->setContentsMargins(16, 10, 16, 10);
         restartText = words(QString(), l.noteText);
         rl->addWidget(restartText, 1);
-        restartButton = new QPushButton(tr("Restart Klipper now"));
+        restartButton = new QPushButton(tr("Apply changes (restarts Klipper)"));
         restartButton->setProperty("shell", "notelink");
         restartButton->setCursor(Qt::PointingHandCursor);
         connect(restartButton, &QPushButton::clicked, this, [this] { restartNow(); });

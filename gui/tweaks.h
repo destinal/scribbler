@@ -2,7 +2,7 @@
 // while the printer runs. The controller chips, each as it runs now (emulated or simulated: the
 // choice is on the manager's Hardware page, which a button here opens); where the printer has an
 // accelerometer, its two settings (the resonance profile, noiseless; from the next start); the tweaks Klipper is given live (SimpleAF's heat soak), each with its
-// state as read from the printer; a staged Klipper restart with "Restart now" (not while
+// state as read from the printer; a staged Klipper restart with "Apply changes (restarts Klipper)" (not while
 // printing), and whether Klipper came back ready. Everything else that is set for a printer is
 // on the manager's Settings page (settings.h), which a link here opens. Every value is a saved
 // per-printer setting. Also the create dialog's two preset dials (PresetDials), with an Advanced
@@ -267,7 +267,7 @@ public:
         restartText = new QLabel;
         restartText->setWordWrap(true);
         rl->addWidget(restartText, 1);
-        restartButton = new QPushButton(themed("view-refresh", QStyle::SP_BrowserReload), tr("Restart now"));
+        restartButton = new QPushButton(themed("view-refresh", QStyle::SP_BrowserReload), tr("Apply changes (restarts Klipper)"));
         rl->addWidget(restartButton);
         outer->addWidget(restartBox);
         note = new QLabel;
@@ -487,7 +487,7 @@ private:
                                                             : tr("Last restart (%1): <b>Klipper did not come back ready</b> (%2 %3).").arg(lastRestart["gcode"].toString(), lastRestart["state"].toString(), lastRestart["message"].toString().toHtmlEscaped()));
         restartText->setText(text);
         restartButton->setEnabled(!restarting && rs["needed"].toBool() && rs["allowed"].toBool());
-        restartButton->setToolTip(rs["allowed"].toBool() ? tr("Restart Klipper now (%1): the staged changes take effect").arg(what.join("; ")) : rs["why"].toString());
+        restartButton->setToolTip(rs["allowed"].toBool() ? tr("Apply the staged changes (%1): Klipper restarts for them").arg(what.join("; ")) : rs["why"].toString());
         restartBox->setVisible(running && r["klippy"].isString());
     }
 
