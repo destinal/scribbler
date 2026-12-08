@@ -1071,6 +1071,13 @@ impl Printer for Live {
     }
 }
 
+/// The longest the watch waits for Klipper while the part of a heater's or thermistor's fault still heats up, s.
+pub const REACTION_HEATING_MAX_S: f64 = 900.0;
+
+/// A rise of the part's temperature that counts as still heating, in this long (°C, s).
+const HEATING_RISE_C: f64 = 0.5;
+const HEATING_QUIET_S: f64 = 10.0;
+
 /// Ticked by the run (runner.rs, every 200 ms, beside the crash watch): fires the faults that wait for a layer, a
 /// progress or a line of Klipper's; writes down armed faults that fired in the emulator; and for 10 s after each fault
 /// came, Klipper's first shutdown or error line and how long after.
@@ -1082,9 +1089,30 @@ pub struct Watch {
     started: bool,
     /// when Klipper's state was last written down (every 2 s while there are faults)
     klippy_at: f64,
+    /// a heater's or thermistor's fault: the part's temperature when it last rose, and when (Unix s) - the watch
+    /// waits for Klipper as long as the part still heats up (a heater stuck on reaches max_temp minutes later)
+    heating: std::collections::HashMap<u64, (f64, f64)>,
 }
 
 impl Watch {
+    /// Whether the part of this fault (a heater's or a thermistor's: the emulator says its temperature) has risen
+    /// in the last HEATING_QUIET_S - Klipper's max_temp or its heating checks still to come - within
+    /// REACTION_HEATING_MAX_S of the fault.
+    fn still_heating(&mut self, f: &Value, rules: &[Value], came: f64, now: f64) -> bool {
+        let id = f["id"].as_u64().unwrap_or(0);
+        let Some(c) = rules.iter().find(|r| r["id"] == f["id"] && r["slot"] == f["slot"]).and_then(|r| r["part_c"].as_f64()) else {
+            return false;
+        };
+        if now - came > REACTION_HEATING_MAX_S {
+            return false;
+        }
+        let e = self.heating.entry(id).or_insert((c, now));
+        if c >= e.0 + HEATING_RISE_C {
+            *e = (c, now);
+        }
+        now - e.1 < HEATING_QUIET_S
+    }
+
     pub fn new(m: &Machine, run: &Path) -> Watch {
         Watch::with(run, Box::new(Live(m.id.clone())))
     }
@@ -1097,6 +1125,7 @@ impl Watch {
             since: 0.0,
             started: false,
             klippy_at: 0.0,
+            heating: std::collections::HashMap::new(),
         }
     }
 
@@ -1278,9 +1307,13 @@ impl Watch {
                         }
                         Ok(())
                     });
-                } else if now - came > reaction_window(&f) {
-                    let msg =
-                        format!("no reaction from Klipper to #{id} {} within {} s", f["words"].as_str().unwrap_or(""), reaction_window(&f));
+                } else if now - came > reaction_window(&f) && !self.still_heating(&f, &rules, came, now) {
+                    let msg = format!(
+                        "no reaction from Klipper to #{id} {} within {:.0} s{}",
+                        f["words"].as_str().unwrap_or(""),
+                        now - came,
+                        if self.heating.contains_key(&f["id"].as_u64().unwrap_or(0)) { " (the part had stopped heating up)" } else { "" }
+                    );
                     log(&self.run, pt, &msg);
                     said.push(msg);
                     let _ = change(&self.run, |st| {
@@ -1860,5 +1893,51 @@ mod tests {
         assert_eq!(number("1.5min", "s").unwrap(), 90.0);
         assert!(number("abc", "mm").is_err());
         assert!(number("3kg", "mm").is_err());
+    }
+
+    #[test]
+    fn the_watch_waits_while_a_stuck_heater_still_heats_up() {
+        let run = run_dir("heating");
+        let fake = Arc::new(Fake::default());
+        std::fs::write(
+            run.join(STATE),
+            serde_json::to_vec(
+                &json!({"next_id": 2, "faults": [{"id": 1, "slot": 0, "words": "nozzle_heater=stuck_on", "part": "nozzle_heater",
+                "at": "now", "state": "on", "set_unix": 1000.0, "on_unix": 1000.0, "reaction_usual": "ADC out of range",
+                "emu": "fault0=kind=heater_stuck_on,part=0,seed=1,id=1"}]}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let rule = |c: f64| json!({"now_ms": 1.0, "rules": [{"slot": 0, "id": 1, "on": true, "part_c": c}]});
+        let mut w = Watch::with(&run, Box::new(Shared(fake.clone())));
+        // heating up for two minutes: no "no reaction" yet
+        for (i, t) in (1005..1125).step_by(5).enumerate() {
+            *fake.emu.lock().unwrap() = Some(rule(220.0 + i as f64 * 2.0));
+            let said = w.look(t as f64);
+            assert!(said.iter().all(|s| !s.contains("no reaction")), "at {t}: {said:?}");
+        }
+        // Klipper's max_temp shutdown, 140 s after the fault
+        fake.lines.lock().unwrap().push((1140.0, "!! MCU 'nozzle' shutdown: ADC out of range".into(), true));
+        let said = w.look(1140.5);
+        assert!(said.iter().any(|s| s.contains("reaction to #1") && s.contains("140.0 s after")), "{said:?}");
+
+        // a heater that has stopped heating up (balanced): "no reaction" once it has been quiet for a while
+        let run = run_dir("heating2");
+        std::fs::write(
+            run.join(STATE),
+            serde_json::to_vec(
+                &json!({"next_id": 2, "faults": [{"id": 1, "slot": 0, "words": "nozzle_heater=stuck_on", "part": "nozzle_heater",
+                "at": "now", "state": "on", "set_unix": 1000.0, "on_unix": 1000.0, "reaction_usual": "ADC out of range"}]}),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let fake = Arc::new(Fake::default());
+        *fake.emu.lock().unwrap() = Some(rule(260.0));
+        let mut w = Watch::with(&run, Box::new(Shared(fake.clone())));
+        assert!(w.look(1011.0).iter().all(|s| !s.contains("no reaction")), "it may still be heating: first look");
+        let said = w.look(1022.0);
+        assert!(said.iter().any(|s| s.contains("no reaction") && s.contains("stopped heating up")), "{said:?}");
     }
 }
