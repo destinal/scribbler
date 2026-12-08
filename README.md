@@ -1304,9 +1304,9 @@ It behaves like a real probe: halting the chip in gdb stops its processor and it
 Chips view shows "Chip halted by the debugger". Klipper gets no answer from the chip in the
 meantime and may shut down ("Timer too close", "Lost communication with MCU"), as with a real
 board; FIRMWARE_RESTART brings it back. A crashed chip keeps its memory and registers, so gdb can
-read them where the processor locked up, but it can't make the chip run again. Simulated chips
-are refused, with the reason: none of their program runs. Nothing is added until you ask, and
-after the printer's next start no chip has a debugger.
+read them where the processor locked up, but it can't make the chip run again (stepi and continue
+just wait; press Ctrl+C). Simulated chips are refused, with the reason: none of their program
+runs. Nothing is added until you ask, and after the printer's next start no chip has a debugger.
 
 ## Capturing signals: the logic analyzer
 

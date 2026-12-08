@@ -42,8 +42,8 @@ public:
         v->addWidget(lead);
         if (crashed) {
             auto *c = label(tr("This chip has crashed. Its processor stopped where it failed, and its memory and registers are kept as they were: "
-                               "gdb can read them (info registers, x/16xw $sp; with the program's ELF also bt and source lines). gdb can't make it run again - "
-                               "a locked-up processor stays locked up until the chip is reset or flashed."));
+                               "gdb can read them (info registers, x/16xw $sp; with the program's ELF also bt and source lines). gdb can't make it run again: "
+                               "a locked-up processor stays locked up until the chip is reset or flashed, so stepi and continue just wait (press Ctrl+C)."));
             c->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 6px 10px; }")
                                  .arg(l.badBack.name(), l.badText.name(), l.badLine.name()));
             v->addWidget(c);
@@ -76,6 +76,7 @@ public:
         v->addLayout(row);
         elf = label(QString());
         elf->setStyleSheet(QStringLiteral("color: %1;").arg(l.soft.name()));
+        elf->hide();
         v->addWidget(elf);
         state = label(QString());
         state->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 6px 10px; }")
@@ -190,6 +191,7 @@ private:
                 command->clear();
                 copy->setEnabled(false);
                 elf->clear();
+                elf->hide();
                 state->setText(r["lines"].toArray().first().toString());
                 state->show();
             } else {
@@ -201,6 +203,7 @@ private:
                 if (!r["gdb_installed"].toBool())
                     e += " " + tr("%1 isn't installed here: any gdb that supports ARM Cortex-M works (arm-none-eabi-gdb, gdb-multiarch).").arg(r["gdb"].toString());
                 elf->setText(e);
+                elf->show();
                 QStringList lines;
                 for (const QJsonValue &x : r["lines"].toArray())
                     if (!x.toString().startsWith("  ") && !x.toString().startsWith("ELF:") && !x.toString().startsWith("To stop it:") && !x.toString().startsWith("Halting") && !x.toString().startsWith("("))

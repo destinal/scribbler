@@ -47,7 +47,14 @@ inline void statusLine(const QJsonObject &status, double *shown, QStatusBar *bar
     if (note.isEmpty() || t <= *shown)
         return;
     *shown = t;
-    bar->showMessage(note.value(QLatin1String("words")).toString(), 30000);
+    // (the window is the printer's own: its name in front is left out, so the line fits beside the tweaks)
+    QString words = note.value(QLatin1String("words")).toString();
+    const QString name = status.value(QLatin1String("name")).toString() + QLatin1String(": ");
+    if (name.size() > 2 && words.startsWith(name))
+        words = words.mid(name.size());
+    if (!words.isEmpty())
+        words[0] = words[0].toUpper();
+    bar->showMessage(words, 30000);
 }
 
 }   // namespace flashnote

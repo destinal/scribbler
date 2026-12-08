@@ -368,7 +368,25 @@ pub fn on(m: &Machine, ask: &Ask) -> Result<Value> {
     };
     let mut lines = Vec::new();
     if had != Some(port) {
-        hmp(&q, &format!("gdbserver tcp:127.0.0.1:{port}"))?;
+        if had.is_some() {
+            // a move: the old server goes first (QEMU makes the new one before it lets the old go, and both are "gdb");
+            // a chip its gdb had halted runs again, as with off - unless it is held at its reset for gdb (--wait)
+            hmp(&q, "gdbserver none")?;
+            let status = crate::qmp::ask(&q, "query-status", Value::Null).ok();
+            if status.as_ref().is_some_and(|s| s["running"] == false && s["status"] != "prelaunch") {
+                crate::qmp::ask(&q, "cont", json!({}))?;
+            }
+        }
+        if let Err(e) = hmp(&q, &format!("gdbserver tcp:127.0.0.1:{port}")) {
+            if had.is_some() {
+                // (the old one is gone already: the record says so)
+                if let Some(o) = all.as_object_mut() {
+                    o.remove(&name);
+                }
+                save(&run, &all)?;
+            }
+            return Err(e);
+        }
     }
     let wait = ask.wait;
     if wait {
@@ -463,20 +481,28 @@ pub fn live(run: &Path, name: &str, q: &Endpoint) -> Option<Value> {
         .flatten()
         .any(|c| c["label"] == "gdb" && c["filename"].as_str().is_some_and(|f| f.contains("<->")));
     let halted = status.as_ref().is_some_and(|s| s["running"] == false);
-    let words = match (halted, state.as_str(), attached) {
-        (true, "debug", _) => {
-            format!("Chip halted by the debugger (gdb on 127.0.0.1:{port}): its processor and clock are stopped until gdb continues")
-        }
-        (true, _, true) => {
-            format!("Held at reset; gdb is connected on 127.0.0.1:{port} and starts the chip when it continues")
-        }
-        (true, _, false) => format!("Held at reset until gdb connects to 127.0.0.1:{port} and continues"),
-        (false, _, true) => format!("Running; gdb is connected on 127.0.0.1:{port}"),
-        (false, _, false) => format!("Running; gdb server waiting on 127.0.0.1:{port}"),
-    };
+    let words = state_words(halted, &state, attached, port);
     Some(
         json!({"port": port, "since": d["since"], "wait": d["wait"], "attached": attached, "halted": halted, "status": state, "words": words}),
     )
+}
+
+/// What the chip is doing under its debugger, from QEMU's run state and whether a gdb is connected.
+fn state_words(halted: bool, state: &str, attached: bool, port: u64) -> String {
+    // QEMU's run state: "prelaunch" after --wait's reset (stopped, then reset), "paused" once gdb connects to a running
+    // chip, "debug" after gdb's own stop (a breakpoint, stepi, Ctrl+C)
+    match (halted, state, attached) {
+        (true, "prelaunch", true) => {
+            format!("Held at reset; gdb is connected on 127.0.0.1:{port} and starts the chip when it continues")
+        }
+        (true, "prelaunch", false) => format!("Held at reset until gdb connects to 127.0.0.1:{port} and continues"),
+        (true, "debug", _) | (true, _, true) => {
+            format!("Chip halted by the debugger (gdb on 127.0.0.1:{port}): its processor and clock are stopped until gdb continues")
+        }
+        (true, _, false) => format!("Paused, not by gdb; gdb server waiting on 127.0.0.1:{port}"),
+        (false, _, true) => format!("gdb is connected on 127.0.0.1:{port}"),
+        (false, _, false) => format!("gdb server waiting on 127.0.0.1:{port}"),
+    }
 }
 
 /// A running printer's status gets `chip_debug`: {"CHIP": {"port", ...}} while a chip has a debugger (a small file read).
@@ -607,6 +633,20 @@ mod tests {
         remember_beside(&dir, &dir.join("out/klipper.bin"), &program, "gd32f303");
         assert!(elfs(&dir)[sha256(&program)].as_str().unwrap().ends_with("klipper.elf"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_halt_by_gdb_and_a_hold_at_reset_are_told_apart() {
+        // gdb connected to a running chip: QEMU says "paused"; after gdb's own stop: "debug"
+        assert!(state_words(true, "paused", true, 3333).starts_with("Chip halted by the debugger"));
+        assert!(state_words(true, "debug", true, 3333).starts_with("Chip halted by the debugger"));
+        // --wait: stopped, then reset - "prelaunch" until gdb continues
+        assert!(state_words(true, "prelaunch", false, 3333).starts_with("Held at reset until gdb connects"));
+        assert!(state_words(true, "prelaunch", true, 3333).starts_with("Held at reset; gdb is connected"));
+        // stopped by something else (a freeze), and running: no word of a halt or of running (a locked-up chip runs too)
+        assert!(state_words(true, "paused", false, 3333).starts_with("Paused, not by gdb"));
+        assert_eq!(state_words(false, "running", true, 3333), "gdb is connected on 127.0.0.1:3333");
+        assert_eq!(state_words(false, "running", false, 3334), "gdb server waiting on 127.0.0.1:3334");
     }
 
     #[test]
