@@ -61,6 +61,7 @@ pub mod nand;
 pub mod parts;
 pub mod paths;
 pub mod plastic;
+pub mod ports;
 pub mod proto;
 pub mod qmp;
 pub mod recipe;

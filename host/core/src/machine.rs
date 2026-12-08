@@ -1032,7 +1032,15 @@ impl Machine {
         if !moved.is_empty() {
             note = Some(note.into_iter().chain(moved).collect::<Vec<_>>().join("\n"));
         }
+        // its kept ports that something else listens on now, or another printer keeps: new ones (`ports`)
+        let others: Vec<(String, Value)> = list().into_iter().filter(|m| m.id != self.id).map(|m| (m.id, m.meta)).collect();
+        let adb = self.board().ok().and_then(|b| b.adb().map(|_| ())).is_some() && self.meta["settings"]["adb"] == true;
+        let moved = crate::ports::give_up_taken(&mut self.meta, &others, adb, &crate::ports::free_now);
         self.allocate_ports();
+        let lines = crate::ports::said(&moved, &self.meta);
+        if !lines.is_empty() {
+            note = Some(note.into_iter().chain(lines).collect::<Vec<_>>().join("\n"));
+        }
         self.meta["started"] = json!(now());
         self.save()?;
         let run = self.run_dir();
