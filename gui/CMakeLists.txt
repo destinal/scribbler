@@ -33,7 +33,7 @@ add_custom_target(nvm_ffi_build
   BYPRODUCTS ${NVM_FFI_LIB}
   COMMENT "cargo build scribbler-ffi" VERBATIM)
 
-set(SOURCES main.cpp env.h widgets.h view3d.h scene3d.h scene3d_gl.h softraster.h camera.h terminal.h files.h klipperlog.h tweaks.h u1hands.h handpad.h holdertable.h lookclosely.h usb.h attach.h hardware.h sound.h shell.h overview.h graphs.h vibration.h capture.h shaperab.h bedpanel.h chips.h settings.h quit.h crashbanner.h notify.h chipdebug.h klipperrestart.h flashnote.h report.h wizard.h resources.qrc)
+set(SOURCES main.cpp env.h widgets.h view3d.h scene3d.h scene3d_gl.h softraster.h camera.h terminal.h files.h klipperlog.h tweaks.h u1hands.h handpad.h holdertable.h lookclosely.h usb.h attach.h hardware.h sound.h shell.h overview.h graphs.h vibration.h plastic.h capture.h shaperab.h bedpanel.h chips.h settings.h quit.h crashbanner.h notify.h chipdebug.h klipperrestart.h flashnote.h report.h wizard.h resources.qrc)
 if(WIN32)
   list(APPEND SOURCES packaging/scribbler.rc)
 endif()

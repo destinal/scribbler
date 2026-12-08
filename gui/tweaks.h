@@ -255,6 +255,57 @@ public:
         accelGrid->addWidget(exact, 7, 3, Qt::AlignTop);
         il->addWidget(accelBox);
         accelBox->setVisible(false);
+        // the simulated plastic: scribbler's own, at once (plastic.h draws it); every printer
+        plasticBox = new QGroupBox(tr("Simulated plastic"));
+        auto *pg = new QGridLayout(plasticBox);
+        pg->setColumnStretch(0, 1);
+        pg->setVerticalSpacing(4);
+        auto *plasticLead = new QLabel(tr("How the printed part looks in the 3D view and in exports. Off: the plastic follows the commanded path, as now."));
+        plasticLead->setWordWrap(true);
+        plasticLead->setEnabled(false);
+        pg->addWidget(plasticLead, 0, 0, 1, 4);
+        auto *ptexts = new QVBoxLayout;
+        ptexts->setSpacing(1);
+        auto *pname = new QLabel("<b>" + tr("Show the head's true path").toHtmlEscaped() + "</b>");
+        plasticLine = new QLabel;
+        plasticLine->setWordWrap(true);
+        ptexts->addWidget(pname);
+        ptexts->addWidget(plasticLine);
+        pg->addLayout(ptexts, 1, 0);
+        plasticTag = new QLabel;
+        pg->addWidget(plasticTag, 1, 1, Qt::AlignTop);
+        plasticMore = new QPushButton(tr("More"));
+        plasticMore->setFlat(true);
+        plasticMore->setCursor(Qt::PointingHandCursor);
+        pg->addWidget(plasticMore, 1, 2, Qt::AlignTop);
+        plasticOn = new QCheckBox(tr("On"));
+        plasticOn->setAccessibleName(tr("Show the head's true path"));
+        connect(plasticOn, &QCheckBox::toggled, this, [this](bool on) { setTweak("plastic", on ? "\"on\"" : "\"off\""); });
+        pg->addWidget(plasticOn, 1, 3, Qt::AlignTop);
+        plasticDetail = new QLabel;
+        plasticDetail->setWordWrap(true);
+        plasticDetail->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        plasticDetail->hide();
+        pg->addWidget(plasticDetail, 2, 0, 1, 4);
+        connect(plasticMore, &QPushButton::clicked, this, [this] {
+            plasticDetail->setVisible(!plasticDetail->isVisible());
+            plasticMore->setText(plasticDetail->isVisible() ? tr("Less") : tr("More"));
+        });
+        auto *keepRow = new QHBoxLayout;
+        keepRow->addWidget(new QLabel(tr("Recordings kept")));
+        plasticKeep = new QSpinBox;
+        plasticKeep->setRange(0, 1000);
+        plasticKeep->setSpecialValueText(tr("All"));
+        plasticKeep->setAccessibleName(tr("Recordings kept"));
+        plasticKeep->setToolTip(tr("How many recordings of prints are kept; the oldest are deleted when a new one starts. 0: all"));
+        connect(plasticKeep, &QSpinBox::editingFinished, this, [this] { setKeep(plasticKeep->value()); });
+        keepRow->addWidget(plasticKeep);
+        auto *keepNote = new QLabel(tr("the oldest are deleted when a print starts"));
+        keepNote->setEnabled(false);
+        keepRow->addWidget(keepNote, 1);
+        pg->addLayout(keepRow, 3, 0, 1, 4);
+        il->addWidget(plasticBox);
+        plasticBox->setVisible(false);
         grid = new QGridLayout;
         il->addLayout(grid, 1);
         grid->setColumnStretch(2, 1);
@@ -303,6 +354,10 @@ public:
             setChip(arg.section(' ', 0, 0), arg.section(' ', 1, 1));
         } else if (what == "more" && (arg == "resonance" || arg == "accel_ideal" || arg == "accel_exact")) {     // an Accelerometers row's More
             accelRowOf(arg)->more->click();
+        } else if (what == "more" && arg == "plastic") {
+            plasticMore->click();
+        } else if (what == "keep") {        // "keep N": the simulated plastic's recordings kept
+            setKeep(arg.toInt());
         } else {
             return false;
         }
@@ -417,6 +472,39 @@ private:
     }
 
     AccelRow *accelRowOf(const QString &tid) { return tid == "resonance" ? &resRow : tid == "accel_exact" ? &exactRow : &idealRow; }
+    // the Simulated plastic group's values (the "plastic" tweak: tweaks.json, host/core plastic.rs)
+    void showPlastic()
+    {
+        const QJsonObject t = find("plastic");
+        plasticBox->setVisible(!t.isEmpty());
+        if (t.isEmpty())
+            return;
+        plasticLine->setText(t["line"].toString());
+        plasticDetail->setText(t["description"].toString().toHtmlEscaped() + "<br><br>" + t["warning"].toString().toHtmlEscaped() + "<br><br>"
+                               + tr("Now: %1.").arg(t["state"].toString().toHtmlEscaped()));
+        const bool busy = pending.contains("plastic"), rec = t["recording"].toBool();
+        plasticTag->setText(busy ? tr("working…") : rec ? tr("recording") : QString());
+        plasticTag->setStyleSheet(rec && !busy ? QStringLiteral("color: %1; font-weight: 600;").arg(palette().color(QPalette::Window).lightness() < 128 ? "#e0a030" : "#8a5a00") : QString());
+        plasticTag->setToolTip(t["state"].toString());
+        QSignalBlocker b(plasticOn);
+        plasticOn->setChecked(t["saved"].toString() == "on");
+        plasticOn->setEnabled(t["enabled"].toBool() && !busy);
+        if (!plasticKeep->hasFocus()) {
+            QSignalBlocker k(plasticKeep);
+            plasticKeep->setValue(t["keep"].toInt(5));
+        }
+    }
+    void setKeep(int n)
+    {
+        const QByteArray i = id.toUtf8(), a = QJsonDocument(QJsonArray{QStringLiteral("keep"), QString::number(n)}).toJson(QJsonDocument::Compact);
+        async(this, [i, a] { return take(nvm_plastic_json(i.constData(), a.constData())); }, [this](const QJsonObject &r) {
+            const QJsonArray gone = r["deleted"].toArray();
+            note->setText(!r["ok"].toBool() ? r["error"].toString()
+                          : gone.isEmpty()   ? tr("Simulated plastic: keeps %1").arg(r["keep"].toInt() ? tr("the last %1 recordings").arg(r["keep"].toInt()) : tr("all recordings"))
+                                             : tr("Simulated plastic: keeps the last %1 recordings; deleted %2").arg(r["keep"].toInt()).arg(gone.size()));
+            fetchSoon();
+        });
+    }
 
     static QString fw(const QString &f) { return f == "simpleaf" ? tr("SimpleAF (Kalico)") : f == "stock" ? tr("stock firmware") : f; }
 
@@ -434,6 +522,7 @@ private:
         head->setToolTip(presets["chips_note"].toString());
         showChips(r["chips"].toArray(), running);
         showAccel(r);
+        showPlastic();
 
         // the rows: built anew when the tweaks shown change, else only their values
         // (only what Klipper is given while it runs: the rest is on the Settings page)
@@ -781,7 +870,11 @@ private:
     QLabel *head, *note, *restartText;
     QCheckBox *advanced;
     QGridLayout *grid, *chipGrid;
-    QGroupBox *restartBox, *chipsBox, *accelBox;
+    QGroupBox *restartBox, *chipsBox, *accelBox, *plasticBox;
+    QLabel *plasticLine, *plasticTag, *plasticDetail;
+    QPushButton *plasticMore;
+    QCheckBox *plasticOn;
+    QSpinBox *plasticKeep;
     QGridLayout *accelGrid;
     AccelRow resRow, idealRow, exactRow;
     QLabel *chipsHead;

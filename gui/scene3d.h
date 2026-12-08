@@ -249,6 +249,28 @@ public:
     // called when the number of layers changed (for a slider of them)
     std::function<void(int)> layersChanged;
 
+    // The simulated plastic (plastic.h): boxes along the head's true path (STRIDE floats each), drawn in place of the
+    // record's strands from strand `from` on, up to the height `top`; the record's strands above it (the layer being
+    // laid) still drawn. Empty: the record's strands alone, as before.
+    void setSimulated(std::vector<float> boxes, quint64 from, float top)
+    {
+        sim.data = std::move(boxes);
+        sim.sent = 0;
+        simFrom = from;
+        simTop = top;
+        simAboveOf = size_t(-1);
+        redraw();
+    }
+    // the layer of the record at the height z (the nearest), for a simulated box's colour by layer
+    float layerNear(float z) const
+    {
+        int best = 0;
+        for (int i = 0; i < int(layers.size()); i++)
+            if (std::fabs(layers[size_t(i)].z - z) < std::fabs(layers[size_t(best)].z - z))
+                best = i;
+        return float(best);
+    }
+
     static constexpr int STRIDE = 12;       // floats for one box: a, b, width and height, colour and layer
 
     // The shapes a box can be drawn as: a box; a cylinder; a purge's coil of filament, finely,
@@ -382,7 +404,22 @@ public:
         }
         p.shift(bedShift());
         draw(p, bedStill, showMachine);
-        p.draw(plastic);
+        if (sim.count()) {
+            // (the simulated plastic in place of the record's strands from simFrom up to simTop: plastic.h)
+            if (simAboveOf != plastic.count()) {
+                size_t k = size_t(qMin<quint64>(simFrom, plastic.count()));
+                while (k < plastic.count() && plastic.data[k * STRIDE + 2] <= simTop + 0.01f)
+                    k++;
+                simAbove.data.assign(plastic.data.begin() + std::ptrdiff_t(k * STRIDE), plastic.data.end());
+                simAbove.sent = 0;
+                simAboveOf = plastic.count();
+            }
+            p.draw(plastic, size_t(qMin<quint64>(simFrom, plastic.count())));
+            p.draw(sim);
+            p.draw(simAbove);
+        } else {
+            p.draw(plastic);
+        }
         p.draw(tailBox);
         buildPurges();
         p.draw(purgeBed);
@@ -410,7 +447,7 @@ public:
     // Every set of boxes there is (for a painter to forget what it keeps of them).
     std::vector<Boxes *> allBoxes()
     {
-        return {&plastic, &tailBox, &machine, &machineRound, &machineFaint, &machineFaintRound, &purgeRound, &purgeLive, &purgeFall, &purgePile, &purgeBed,
+        return {&plastic, &sim, &simAbove, &tailBox, &machine, &machineRound, &machineFaint, &machineFaintRound, &purgeRound, &purgeLive, &purgeFall, &purgePile, &purgeBed,
                 &purgePileFar, &purgeBedFar, &frameStill.box, &frameStill.round, &faintStill.box, &faintStill.round,
                 &bedStill.box, &bedStill.round, &headStill.box, &headStill.round, &bedParts.box, &bedParts.round,
                 &nozzleStill.box, &nozzleStill.round, &nozzleBox, &nozzleRound};
@@ -1824,6 +1861,10 @@ protected:
     bool plateOn = true;            // the build plate is on the bed (setPlate)
     bool doorOpen = false, lidOpen = false;     // (setDoors)
     QSet<quint8> faintOn;           // the anchors whose parts are cosmetic (looks.json "faint")
+    Boxes sim, simAbove;            // the simulated plastic, and the record's strands above it (setSimulated)
+    quint64 simFrom = 0;
+    float simTop = 0;
+    size_t simAboveOf = size_t(-1);     // the strands simAbove was made from (made again when there are more)
     bool seeThrough = false;        // all but the nozzle that prints, the bed's surface and the plastic drawn faint (setSeeThrough())
     QVector3D nozzleAt;             // where the head is drawn (buildMachine())
     bool lookHead = false;          // the look's head is drawn (not the plain one, not a changer's)

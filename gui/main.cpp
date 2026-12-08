@@ -26,6 +26,7 @@
 #include "settings.h"
 #include "graphs.h"
 #include "vibration.h"
+#include "plastic.h"
 #include "capture.h"
 #include "bedpanel.h"
 #include "chips.h"
@@ -481,6 +482,7 @@ public:
         // the machine in 3D, or the bed from above (which needs no graphics card to speak of)
         auto *pictures = new QStackedWidget;
         solid = new Machine3D(id);
+        plasticView = new plastic::Plastic(id, solid, this);       // (the simulated plastic: plastic.h)
         plan = new MachineView(id);
         pictures->addWidget(solid);
         pictures->addWidget(plan);
@@ -497,7 +499,11 @@ public:
         frame->setToolTip(tr("Show the machine around the part"));
         frame->setChecked(true);
         vrow->addWidget(frame);
-        auto *byHeight = new QCheckBox(tr("Colour by height"));
+        // how the plastic is coloured: its filament's colour, by height, or (the simulated plastic: plastic.h) by deviation
+        auto *byHeight = new QComboBox;
+        byHeight->addItems({tr("Filament colour"), tr("By height"), tr("By deviation")});
+        byHeight->setAccessibleName(tr("Colour the plastic"));
+        byHeight->setToolTip(tr("How the printed plastic is coloured. By deviation: how far each outer wall is from the commanded path (Simulated plastic, in the Tweaks tab)"));
         vrow->addWidget(byHeight);
         auto *seeThrough = new QCheckBox(tr("See through"));
         seeThrough->setToolTip(tr("Draw the machine faintly so that nothing hides the print (all but the printing nozzle and the bed surface)"));
@@ -508,6 +514,7 @@ public:
         vrow->addWidget(seeThrough);
         vrow->addStretch(1);
         ml->addLayout(vrow);
+        ml->addWidget(plasticView->bar);
         const int flat = views->count() - 1;
         views->setCurrentIndex(QSettings().value("printer-window/view", 0).toInt());
         auto pick = [this, pictures, frame, byHeight, seeThrough, flat](int i) {
@@ -522,9 +529,20 @@ public:
         connect(views, &QComboBox::activated, this, pick);
         pick(views->currentIndex());
         connect(frame, &QCheckBox::toggled, this, [this](bool on) { solid->setShowMachine(on); });
-        connect(byHeight, &QCheckBox::toggled, this, [this](bool on) { solid->setColourByHeight(on); });
-        if (envSet("BY_HEIGHT"))        // (SCRIBBLER_BY_HEIGHT=1: "Colour by height" on, for the self-test's pictures)
-            byHeight->setChecked(envInt("BY_HEIGHT") != 0);
+        connect(byHeight, &QComboBox::currentIndexChanged, this, [this](int i) {
+            solid->setColourByHeight(i == 1);
+            plasticView->setColour(i);
+        });
+        plasticView->onChanged = [this, byHeight] {
+            // (by deviation: only with a simulated part to colour)
+            if (auto *items = qobject_cast<QStandardItemModel *>(byHeight->model()))
+                items->item(2)->setEnabled(plasticView->hasModel());
+            if (byHeight->currentIndex() == 2 && !plasticView->hasModel())
+                byHeight->setCurrentIndex(0);
+        };
+        plasticView->onSaid = [this](const QString &t) { statusBar()->showMessage(t, 20000); };
+        if (envSet("BY_HEIGHT"))        // (SCRIBBLER_BY_HEIGHT=1: colour by height, 2 by deviation, for the self-test's pictures)
+            QTimer::singleShot(envInt("BY_HEIGHT") == 2 ? 2500 : 0, this, [byHeight] { byHeight->setCurrentIndex(qBound(0, envInt("BY_HEIGHT"), 2)); });
         connect(seeThrough, &QCheckBox::toggled, this, [this](bool on) {
             solid->setSeeThrough(on);
             if (!envSet("SEE_THROUGH"))
@@ -537,6 +555,7 @@ public:
         probe = new QLabel;
         form->addRow(tr("Head"), head);
         form->addRow(tr("Filament laid"), fed);
+        form->addRow(plasticView->wallsName, plasticView->walls);
         form->addRow(tr("Probe"), probe);
         probeRow = form;
         ml->addLayout(form);
@@ -549,8 +568,13 @@ public:
         connect(clear, &QPushButton::clicked, this, [this] {
             plan->clearPlastic();
             solid->clearPlastic();
+            plasticView->cleared();
         });
-        ml->addWidget(clear, 0, Qt::AlignLeft);
+        auto *bedRow = new QHBoxLayout;
+        bedRow->addWidget(clear);
+        bedRow->addWidget(plasticView->exportButton);
+        bedRow->addStretch(1);
+        ml->addLayout(bedRow);
         machineDock->setWidget(mw);
         addDockWidget(Qt::RightDockWidgetArea, machineDock);
 
@@ -586,7 +610,9 @@ public:
         vibDock = new QDockWidget(tr("Vibration"), this);
         vibDock->setObjectName("vibration");
         vibPane = new VibrationPane(id);
-        vibDock->setWidget(vibPane);
+        auto *vibModes = new plastic::VibrationModes(vibPane);      // (with the simulated plastic's unrolled wall: plastic.h)
+        plasticView->setModes(vibModes);
+        vibDock->setWidget(vibModes);
         addDockWidget(Qt::LeftDockWidgetArea, vibDock);
         splitDockWidget(graphsDock, vibDock, Qt::Vertical);
         vibDock->hide();
@@ -1689,6 +1715,7 @@ public:
                 d->play(arg.section(' ', 0, 0), arg.section(' ', 1));
         } else if (faultsPanel && faultsPanel->play(what, arg)) {
             // (faults.h: faultdialog PART KIND FILE.png, faultplan FILE.png)
+        } else if (plasticView && plasticView->play(what, arg)) {
         } else if (tweaksPage && tweaksPage->play(what, arg)) {
             // (the Tweaks page's own words: tweak ID VALUE, prepare ID, restart, advanced on|off)
         } else if (attachSection && attachSection->play(what, arg)) {
@@ -2373,6 +2400,8 @@ private:
             sized = true;
         }
         solid->setFitted(s["settings"].toObject());     // a filament box or feed unit, drawn where it goes
+        if (plasticView)
+            plasticView->setOn(s["settings"].toObject()["plastic"].toString() == "on");     // (the simulated plastic: plastic.h)
         {
             QStringList on, tips;
             for (const auto &v : s["tweaks_on"].toArray()) {
@@ -2763,6 +2792,7 @@ private:
     QWidget *handsPanel, *ledBox;
     QVBoxLayout *handsLayout, *ledLayout;
     QFormLayout *probeRow;
+    plastic::Plastic *plasticView = nullptr;    // the simulated plastic (plastic.h)
     QAction *pauseAct, *startAct = nullptr, *restartAct = nullptr, *offAct = nullptr, *restartKlipperAct = nullptr;
     QPushButton *restartKlipperNow = nullptr;      // (on the status line while a message there offers it)
     bool startBusy = false;
