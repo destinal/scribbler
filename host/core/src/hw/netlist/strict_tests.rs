@@ -77,7 +77,7 @@ fn a_key_the_format_does_not_have_is_an_error_with_the_nearest_one() {
             "tittle: \"tittle\" is not a key of the file (did you mean title?)",
             "boards.main.revision: \"revision\" is not a key of a board (it has: is, rev, chips, enabled, note)",
             "boards.main.chips.mcu.runs: \"runs\" is not a key of a chip (did you mean run?)",
-            "nets[0].baud: \"baud\" is not a key of a net (it has: join, shared, device, note)",
+            "nets[0].baud: \"baud\" is not a key of a net (it has: join, shared, device, can, note)",
             "parts.x_stop.at.side: \"side\" is not a key of a place along a joint (it has: joint, pos)",
             "parts.bed_heater.mount.bodi: \"bodi\" is not a key of a mount (did you mean body?)",
             "mechanics.kinematics.motor: \"motor\" is not a key of the kinematics (did you mean motors?)",

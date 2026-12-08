@@ -1,10 +1,11 @@
 {
   "schema": "device",
   "id": "probe/crtouch",
+  "rev": 1,
   "kind": "probe",
   "name": "CR-Touch (attachable)",
   "machine_kinds": ["attached-probe"],
-  "about": "Attachable servo probe.",
+  "about": "Creality's servo probe, wired and driven as a BLTouch ([bltouch] control_pin, sensor_pin). Also attachable (`scribbler attach`).",
   "pins": {
     "control": {
       "dir": "out"
@@ -13,5 +14,11 @@
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/attachments.json probes"]
+  "sources": ["host/core/src/attachments.json probes"],
+  "netlist": {
+    "plugs": "servo-probe",
+    "signals": ["control", "signal"],
+    "rule": "touch",
+    "params": {}
+  }
 }

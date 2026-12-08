@@ -41,10 +41,12 @@ mod draft_tests;
 pub mod edit;
 pub mod export;
 pub mod holders;
+pub mod identity;
 pub mod jsonc;
 pub mod kit;
 pub mod lint;
 pub mod net;
+pub mod own;
 pub mod review;
 pub mod run;
 pub mod schema;
@@ -281,6 +283,12 @@ pub struct Chip {
     /// simulated with the dictionary of a file chosen for it (`simdict`): its copy in the printer's folder,
     /// "chip-dict/mcu/FILE" ("dict" beside "run")
     pub dict: Option<String>,
+    /// its serial number, where the file says it: what Klipper's USB device name ends in (`identity`)
+    pub uid: Option<String>,
+    /// its name on a CAN bus, where it is on one (`identity`)
+    pub canbus_uuid: Option<String>,
+    /// its line to the host is a CAN bus (a net with "can")
+    pub can: Option<identity::Can>,
 }
 
 impl Chip {
@@ -735,6 +743,9 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 run: crate::simchips::EMULATED.to_string(),
                 unproven: false,
                 dict: None,
+                uid: None,
+                canbus_uuid: None,
+                can: None,
             });
         }
         for (cid, c) in b["chips"].as_object().into_iter().flatten() {
@@ -797,6 +808,9 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 other => r.error(&format!("{cpath}.dict"), format!("\"dict\" is the chosen dictionary's copy in the printer's folder (\"{}/{cid}/FILE\", as `hw ID run {cid} simulated dict=FILE` writes it), not {}",
                                                                    crate::simdict::DIR, jsonc::compact(other))),
             }
+            // how Klipper tells it from another chip on USB or CAN (`identity`)
+            let i = r.chip_index(id, cid);
+            identity::chip_keys(&mut r, &cpath, c, i);
             if c["firmware"].as_str().is_some_and(|f| f != "stock") {
                 r.error(
                     &format!("{cpath}.firmware"),
@@ -827,7 +841,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         let path = format!("nets[{n}]");
         let ends: Vec<&str> = net["join"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         // (a line to the host whose socket is not known, the device said by the net: `unknown`)
-        if unknown::host_line(&mut r, &path, net, &ends) {
+        if identity::can_line(&mut r, &path, net, &ends) || unknown::host_line(&mut r, &path, net, &ends) {
             continue;
         }
         if ends.len() != 2 {
@@ -902,8 +916,9 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
         }
     }
+    identity::check(&mut r);
     for c in r.chips.clone() {
-        if c.serial.is_none() {
+        if c.serial.is_none() && c.can.is_none() {
             r.error(
                 &format!("boards.{}", c.board),
                 format!(
@@ -1808,7 +1823,13 @@ pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Com
     let model = m.model();
     if !crate::simchips::proven(&model) {
         let doc = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).unwrap_or_default();
-        let unasked: Vec<String> = c.machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED && !c.unproven).map(|c| {
+        // (a chip that can only be simulated - a generic board's, one with no program of its own - has no other way to
+        // run: nothing to ask for)
+        let mut desc = c.out.description.clone();
+        crate::simchips::mark_simulated_only(&mut desc, &model);
+        let only =
+            |id: &str| desc["mcus"].as_array().into_iter().flatten().any(|e| e["name"] == id && crate::simchips::chip_simulated_only(e));
+        let unasked: Vec<String> = c.machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED && !c.unproven && !only(&c.id)).map(|c| {
             let path = format!("{}.run", c.path());
             Issue { level: Level::Error, line: doc.line(&path), path, what: format!("simulated chips have not been seen through a print on the {} yet: write \"unproven\": true beside it to try one anyway (`scribbler hw {} run {} simulated --unproven`), or use \"emulated\"",
                                                                                    model["name"].as_str().unwrap_or("this model"), m.id, c.id), strict: false }.say()
@@ -2067,7 +2088,11 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
                 "    chip {} = {} on {} run={}{}{}{firmware}",
                 chip.id,
                 chip.family,
-                chip.serial.as_deref().unwrap_or("?"),
+                match (&chip.serial, &chip.can) {
+                    (Some(s), _) => s.clone(),
+                    (None, Some(_)) => format!("CAN (canbus_uuid {})", chip.canbus_uuid.as_deref().unwrap_or("?")),
+                    (None, None) => "?".to_string(),
+                },
                 chip.run,
                 if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) {
                     " (unproven on this model, asked for)"
@@ -2256,7 +2281,17 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
                 .machine
                 .chips
                 .iter()
-                .map(|c| json!({"name": c.id, "board": c.board, "family": c.family, "serial": c.serial, "run": c.run}))
+                .map(|c| {
+                    let mut e = json!({"name": c.id, "board": c.board, "family": c.family, "serial": c.serial, "run": c.run});
+                    // (how Klipper tells it on USB or CAN, where the file says: `identity`)
+                    if let Some(uid) = &c.uid {
+                        e["uid"] = json!(uid);
+                    }
+                    if c.can.is_some() {
+                        e["canbus_uuid"] = json!(c.canbus_uuid);
+                    }
+                    e
+                })
                 .collect();
             let doc = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).unwrap_or_default();
             // (what the window's Hardware page shows of a part: its plain name and kind, Klipper's name, its values with what they may be)
@@ -2340,6 +2375,8 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
     Some(s)
 }
 
+#[cfg(test)]
+mod identity_tests;
 #[cfg(test)]
 mod strict_tests;
 #[cfg(test)]

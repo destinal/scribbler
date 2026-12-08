@@ -12,7 +12,7 @@ behind the code. The same key lists exist as JSON Schema files in `host/core/sch
 - [A small example](#a-small-example)
 - [The file, key by key](#the-file-key-by-key)
 - [References](#references)
-- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, run modes
+- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, chips on USB and CAN, run modes
 - [The files beside it](#the-files-beside-it)
 - [The library](#the-library)
 - [Commands](#commands)
@@ -139,6 +139,8 @@ A chip entry under `chips`:
 | `dict` | text | no | none | For a simulated chip: the Klipper dictionary chosen for it. Written by `hw ID run CHIP simulated dict=FILE`. |
 | `firmware` | `"stock"` | no | `"stock"` | The firmware in the printer's own `fw/` folder. No other value yet. |
 | `name` | text | no | the definition's name | The chip's name in this machine, when one board definition is used several times (four tool heads). It is the name the configuration uses. |
+| `uid` | text | no | none | The chip's serial number, 24 hex digits. Klipper's USB device name ends in it (`/dev/serial/by-id/usb-Klipper_stm32f446xx_<uid>-if00`), and the simulated chip reports it. See [Chips on USB and CAN](#chips-on-usb-and-can). |
+| `canbus_uuid` | text | for a chip on CAN | none | The chip's `canbus_uuid`, 12 hex digits, as `printer.cfg` has it. |
 | `enabled` | true/false | no | true | See [enabled](#enabled). |
 | `note` | text | no | | A remark. |
 
@@ -150,6 +152,8 @@ A chip entry under `chips`:
 |---|---|---|---|---|
 | `join` | list of 2 texts | yes | | The two connectors, each as `board.CONNECTOR`. |
 | `shared` | true/false | no | false | A part uses this net's pins on purpose. See [shared](#shared). |
+| `device` | text | no | | For a line from the host board as a whole (`["host", "main.HOST"]`): the device it ends on, such as `"/dev/serial/by-id/usb-Klipper_..."`. |
+| `can` | object | no | | Makes the line a CAN bus. `bitrate` (bits a second) and `adapter` (`"candlelight"`, the only value). See [Chips on USB and CAN](#chips-on-usb-and-can). |
 | `note` | text | no | | A remark. |
 
 There are two kinds of net. A *serial line* joins a connector with role `controller` (on the
@@ -370,6 +374,32 @@ uses it to find the part's pins in `printer.cfg`, and `export-config` uses it to
 The config check gives each finding a key. `hw ID ack KEY` adds the key to the file's `ack`
 list, which means "known, and meant". Acknowledged findings are no longer counted. `hw ID unack`
 removes one.
+
+### Chips on USB and CAN
+
+On a printer you built yourself, the controller boards are usually on USB or on a CAN bus, not on
+a fixed serial port of the computer. Klipper then finds each chip by a number of its own, and the
+file carries that number so the simulated chip answers to it.
+
+**USB.** The chip's line joins the host board as a whole and names the device. The chip entry has
+the serial number that the device name ends in:
+
+```jsonc
+"boards": {"main": {"is": "bigtreetech/octopus-v1.1", "chips": {"mcu": {"uid": "3A0028001951303439363932"}}}},
+"nets": [{"join": ["host", "main.HOST"], "device": "/dev/serial/by-id/usb-Klipper_stm32f446xx_3A0028001951303439363932-if00"}]
+```
+
+**CAN.** The chip entry has the `canbus_uuid`, and the net has `can` instead of `device`:
+
+```jsonc
+"boards": {"head": {"is": "bigtreetech/ebb36-v1.2", "chips": {"mcu": {"name": "EBBCan", "canbus_uuid": "4b194b3a6c2d"}}}},
+"nets": [{"join": ["host", "head.HOST"], "can": {"bitrate": 1000000}}]
+```
+
+The bus is a USB-CAN adapter in the host's USB socket (`"adapter": "candlelight"`, the default and
+the only kind). The bit rate is set by the chip's firmware: the rate the firmware was built for
+wins, and `bitrate` in the file is used only when the firmware does not say one. scribbler does
+not configure `can0` inside the printer's system; bring it up there as you do on the real computer.
 
 ### Run modes
 

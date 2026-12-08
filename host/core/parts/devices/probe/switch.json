@@ -1,14 +1,27 @@
 {
   "schema": "device",
   "id": "probe/switch",
+  "rev": 1,
   "kind": "probe",
   "name": "Switch probe",
   "machine_kinds": ["probe"],
-  "about": "A probe that closes a switch on the bed.",
+  "about": "A probe that closes a switch over the bed, of no particular make: what Klipper's [probe] section says and nothing more. Where it sits against the nozzle: the part's \"mount\" \"at\": [x, y].",
   "pins": {
     "pin": {
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/cfg.rs [probe]"]
+  "sources": ["host/core/src/cfg.rs [probe]"],
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "probe",
+    "params": {
+      "triggered": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line with the bed under it ([probe] pin with \"!\": low)"
+      }
+    }
+  }
 }

@@ -380,6 +380,8 @@ struct Raise<'a> {
     from: Map<String, Value>,
     /// the motors of Z that lift a gantry's corners, as the mechanics list them
     z_motors: Vec<Value>,
+    /// a printer of the user's own: no model was named
+    own: bool,
 }
 
 impl Raise<'_> {
@@ -681,12 +683,40 @@ impl Raise<'_> {
         self.raised.push("thermistors");
         // ---- the touch probe a chip of the printer drives (a CR Touch on the mainboard)
         if let (Some(control), Some(signal)) = (dpin(&d["touch"]["control"]), dpin(&d["touch"]["signal"])) {
-            let mut p = Proto::new("bltouch", "probe/crtouch-builtin");
+            // (a printer of a known model: the maker's CR Touch; any other: a BLTouch, which the section is named after)
+            let mut p = Proto::new("bltouch", if self.own { "probe/bltouch" } else { "probe/crtouch-builtin" });
+            if self.own {
+                p.marks.insert("is".into(), json!(INFERRED));
+            }
             p.lines.insert("control".into(), control);
             p.lines.insert("signal".into(), signal);
             p.fields.insert("mount".into(), json!({"body": "head"}));
             self.add(p, "bltouch", "sensor_pin");
             self.raised.push("touch");
+        }
+        // ---- a probe that is a switch ([probe] pin): nothing says of what make
+        if let Some(pin) = dpin(&d["probe"]["pin"]).filter(|_| d["probe"].get("coil").is_none()) {
+            let mut p = Proto::new("probe", "probe/switch");
+            p.lines.insert("signal".into(), pin);
+            p.marks.insert("is".into(), json!(GUESSED));
+            if d["probe"]["invert"] == false {
+                p.fields.insert("set".into(), json!({"triggered": "high"}));
+            }
+            // beside the nozzle, where cfg.rs carries that ([probe] x_offset, y_offset with a pressure switch: the SV08's)
+            match d["probe_offset"].as_array() {
+                Some(at) => {
+                    p.fields.insert(
+                        "mount".into(),
+                        json!({"body": "head", "at": [num(at[0].as_f64().unwrap_or(0.0)), num(at[1].as_f64().unwrap_or(0.0))]}),
+                    );
+                    self.raised.push("probe_offset");
+                }
+                None => {
+                    p.fields.insert("mount".into(), json!({"body": "head"}));
+                }
+            }
+            self.add(p, "probe", "pin");
+            self.raised.push("probe");
         }
         // ---- the gauges
         let gauges: Vec<&Value> = d["gauges"].as_array().into_iter().flatten().collect();
@@ -1126,17 +1156,21 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
     // ---- 1. cfg.rs's description, with a family for every chip that can be told one
     let mut hints = o.model.as_ref().map(Hints::of_model).unwrap_or_default();
     let mut found: Vec<Family> = Vec::new();
-    let tmp = std::env::temp_dir().join(format!("scribbler-import-{}-{}", std::process::id(), crate::machine::now() as u64));
+    // (a folder of this call's own: two imports of one program in one second must not share it)
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let tmp = std::env::temp_dir().join(format!(
+        "scribbler-import-{}-{}-{}",
+        std::process::id(),
+        crate::machine::now() as u64,
+        CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
     let fw: Option<PathBuf> = match &o.fw {
         Some(fw) => Some(fw.clone()),
         None => {
             std::fs::create_dir_all(&tmp)?;
             for name in &names {
                 let f = family_of(name, &cfg, &lines, o, &file_name)?;
-                // (a chip on a CAN bus: a hardware file cannot say that line yet, so the chip is left out and said so)
-                let section = if name == "mcu" { "mcu".to_string() } else { format!("mcu {name}") };
-                let on_can = cfg.get(&section).is_some_and(|s| s.get("canbus_uuid").is_some());
-                if let Some(family) = f.family.as_ref().filter(|_| !on_can) {
+                if let Some(family) = f.family.as_ref() {
                     let file = format!("{name}.bin");
                     match o.firmware.get(name) {
                         Some(given) => {
@@ -1186,6 +1220,7 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         raised: Vec::new(),
         from: Map::new(),
         z_motors: Vec::new(),
+        own: o.model.as_ref().is_none_or(crate::generic::is_generic),
     };
     r.run();
     let Raise { mut protos, from: mut came_from, z_motors, raised, .. } = r;
@@ -1195,6 +1230,8 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
     let mut board_ids: Vec<String> = Vec::new();
     let mut machine_boards = Map::new();
     let mut fits: Vec<boards::Fit> = Vec::new();
+    // the chips that Klipper reaches over a CAN bus
+    let mut on_can: Vec<bool> = Vec::new();
     for (i, name) in present.iter().enumerate() {
         let short = d["mcus"][i]["name"].as_str().unwrap_or(name).to_string();
         let family = &families[i];
@@ -1239,6 +1276,19 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         {
             chip.insert("firmware".into(), json!("stock"));
         }
+        // how Klipper tells the chip: its number on USB, its canbus_uuid on CAN (`identity`)
+        let section = if name == "mcu" { "mcu".to_string() } else { format!("mcu {name}") };
+        let uuid = cfg
+            .get(&section)
+            .and_then(|s| s.get("canbus_uuid"))
+            .map(|u| u.trim().to_ascii_lowercase())
+            .filter(|u| u.len() == 12 && u.chars().all(|c| c.is_ascii_hexdigit()));
+        if let Some(uuid) = &uuid {
+            chip.insert("canbus_uuid".into(), json!(uuid));
+        } else if let Some(uid) = d["mcus"][i]["uid"].as_str() {
+            chip.insert("uid".into(), json!(uid));
+        }
+        on_can.push(uuid.is_some());
         if !chip.is_empty() {
             b["chips"] = json!({ def_chip: chip });
         }
@@ -1264,17 +1314,17 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         }
         let how = found.iter().find(|f| &f.name == name);
         let section = if name == "mcu" { "mcu".to_string() } else { format!("mcu {name}") };
-        let on_can = cfg.get(&section).is_some_and(|s| s.get("canbus_uuid").is_some());
+        let can_chip = cfg.get(&section).is_some_and(|s| s.get("canbus_uuid").is_some());
         let why = match how {
-            Some(f) if f.family.is_none() && !on_can => format!(
-                "{}. Say what it is (chip.{name}=FAMILY; the library has {}) or give its firmware (fw.{name}=klipper.bin)",
+            Some(f) if f.family.is_none() => format!(
+                "{}{}. Say what it is (chip.{name}=FAMILY; the library has {}) or give its firmware (fw.{name}=klipper.bin)",
                 f.by,
+                if can_chip { " (it is on a CAN bus)" } else { "" },
                 families_list()
             ),
-            _ if on_can => {
-                "it is on a CAN bus, which a hardware file cannot say yet (a board attached to the printer runs it: `scribbler attach`)"
-                    .to_string()
-            }
+            _ if can_chip => format!(
+                "it is on a CAN bus and the firmware folder has nothing for it (give its firmware, fw.{name}=klipper.bin; a board attached to the printer with `scribbler attach` needs none)"
+            ),
             _ => "the firmware folder has nothing for it".to_string(),
         };
         chips_said.push(json!({"chip": name, "family": null, "family_by": how.map(|f| f.by.clone()), "board": null}));
@@ -1303,6 +1353,14 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             cs.iter().find(|(_, c)| c["role"] == "controller" && c["device"].as_str() == Some(&serials[i])).map(|(k, _)| k.clone())
         });
         match socket {
+            _ if on_can[i] => {
+                // (the bus's bit rate: what the chip's firmware was built for, where the import was given it)
+                let mut can = Map::new();
+                if let Some(rate) = d["mcus"][i]["can_bitrate"].as_u64() {
+                    can.insert("bitrate".into(), json!(rate));
+                }
+                nets.push(json!({"join": ["host", format!("{id}.{line}")], "can": can}));
+            }
             Some(socket) => nets.push(json!({"join": [format!("host.{socket}"), format!("{id}.{line}")]})),
             None if serials[i].is_empty() => undecided.push(json!({"at": format!("boards.{id}"), "what": format!("chip \"{}\" has no serial line in printer.cfg (a chip on CAN?): the draft cannot say how the host reaches it", present[i])})),
             None => nets.push(json!({"join": ["host", format!("{id}.{line}")], "device": serials[i]})),
@@ -1528,9 +1586,9 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         let on_absent = pin_keys.iter().find_map(|(_, v)| v.split(',').map(chip_of).find_map(|c| absent.iter().find(|a| **a == c)));
         let why = match (on_absent, kind) {
             (Some(chip), _) => format!("on chip \"{chip}\", which is left out of the draft"),
-            (_, "probe") => "a probe on a switch input: the library's probe/switch has no format 3 description yet (an inductive probe can be added as probe/inductive)".to_string(),
-            (_, "bltouch") => "a BLTouch or CR Touch: the library's probe/bltouch and probe/crtouch have no format 3 description yet".to_string(),
-            (_, "probe_eddy_current") => "an eddy-current probe: the library's probe/btt-eddy and sensor/ldc1612 have no format 3 description yet".to_string(),
+            (_, "probe") => "a probe whose pin cfg.rs could not read as a switch input".to_string(),
+            (_, "bltouch") => "a BLTouch or CR Touch whose two pins cfg.rs could not read".to_string(),
+            (_, "probe_eddy_current") => "an eddy-current probe: it is simulated only as an attachment (`scribbler attach ID eddy`). It can be added to the file as probe/btt-eddy or sensor/ldc1612, which is kept and not simulated".to_string(),
             (_, "output_pin") => "an output the firmware switches: nothing in the configuration says what is on it".to_string(),
             (_, "gcode_button") | (_, "duplicate_pin_override") | (_, "static_digital_output") | (_, "multi_pin") => "not hardware by itself: a pin given a use by the firmware's configuration".to_string(),
             (_, "stepper_z1" | "stepper_z2" | "stepper_z3" | "extruder1" | "extruder2" | "extruder3" | "extruder_stepper" | "manual_stepper") => "a further motor: the import raises the motors of X, Y, Z and the first extruder only".to_string(),
@@ -1636,9 +1694,13 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
 
     // ---- what cfg.rs reads and the parts do not carry: the bridge's description of the draft beside cfg.rs's
     let mut not_carried: Vec<Value> = Vec::new();
+    // what cfg.rs says it assumed and the parts do not say themselves: the machine's notes (a template's "notes" are
+    // these too), so that a start from the file says what a start from printer.cfg said
+    let mut notes: Vec<String> = Vec::new();
     match bridge::lower(&machine, &defs, None, Some(&cfg)) {
         Ok(_) if !whole => {}
         Ok(out) => {
+            notes = cfg_guesses.iter().filter(|g| !out.guesses.contains(g)).cloned().collect();
             for key in differences(&d, &out.description) {
                 if key == "wire" && raised_wire {
                     continue;
@@ -1690,6 +1752,9 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
     block.insert("not_carried".into(), Value::Array(not_carried.clone()));
     block.insert("lines".into(), Value::Object(came_from));
     file["draft"] = Value::Object(block);
+    if !notes.is_empty() {
+        file["notes"] = json!(notes);
+    }
     let text = crate::jsonfmt::to_string(&file);
     // (the draft with its block must still read)
     super::read_text(&text, &defs)?;

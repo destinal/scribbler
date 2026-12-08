@@ -269,11 +269,13 @@ pub fn new_printer(
     if adbd.is_some() {
         meta["settings"]["adb"] = json!(true);
     }
-    let mach = Machine { id: id.to_string(), dir: dir.to_path_buf(), meta };
+    let mut mach = Machine { id: id.to_string(), dir: dir.to_path_buf(), meta };
     mach.save()?;
     if let Some(note) = mach.prepare()? {
         say(&note);
     }
+    // its hardware file: drafted from its printer.cfg, where that gives the same machine (`hw::netlist::own`)
+    crate::hw::netlist::own::at_create(&mut mach, say);
     say("ready");
     Ok(())
 }

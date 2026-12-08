@@ -217,7 +217,10 @@ fn a_board_the_library_does_not_have_is_a_chip_with_parts_on_raw_pins() {
     // what became no part is listed with why, and the draft still reads
     let unread: Vec<(&str, &str)> =
         f["draft"]["unread"].as_array().unwrap().iter().map(|u| (u["section"].as_str().unwrap(), u["why"].as_str().unwrap())).collect();
-    assert!(unread.iter().any(|(s, why)| *s == "probe" && why.contains("no format 3 description yet")), "{unread:#?}");
+    // the probe is a switch of no particular make, said to be a guess; triggered high as the configuration has its pin
+    assert!(!unread.iter().any(|(s, _)| *s == "probe"), "{unread:#?}");
+    assert_eq!(f["parts"]["probe"]["is"], "probe/switch");
+    assert_eq!(f["parts"]["probe"]["marks"]["is"], "guessed");
     assert!(unread.iter().any(|(s, _)| *s == "output_pin relay"), "{unread:#?}");
     let (m, issues) = super::read_text(&d.text, &super::Defs::library()).unwrap();
     assert!(issues.iter().all(|i| i.level != super::Level::Error), "{issues:#?}");
@@ -225,8 +228,8 @@ fn a_board_the_library_does_not_have_is_a_chip_with_parts_on_raw_pins() {
     let out = super::bridge::lower(&m, &super::Defs::library(), None, None).unwrap();
     assert_eq!(out.description["drivers"][0], json!({"tx": "0:PC10", "rx": "0:PC11", "diag": null, "version": 33}));
     assert_eq!(out.description["mcus"][0]["serial"], f["nets"][0]["device"]);
-    assert_eq!(f["draft"]["not_carried"].as_array().unwrap().len(), 1, "{}", d.said.join("\n"));
-    assert_eq!(f["draft"]["not_carried"][0]["key"], "probe");
+    assert_eq!(f["draft"]["not_carried"].as_array().unwrap().len(), 0, "{}", d.said.join("\n"));
+    assert_eq!(out.description["probe"]["pin"], format!("0:{}", f["parts"]["probe"]["on"].as_str().unwrap().rsplit('.').next().unwrap()));
     // board.NAME= puts it on a library board all the same, the score said
     let forced = drafted("forced", UNKNOWN_BOARD, &[("board.mcu", "generic/chip-stm32g0b1"), ("board.host", "creality/nebula-pad")]);
     assert_eq!(forced.file["boards"]["host"]["is"], "creality/nebula-pad");
@@ -293,6 +296,14 @@ fn a_draft_is_reviewed_confirmed_and_accepted_in_place() {
     let d = drafted("review", UNKNOWN_BOARD, &[]);
     // a comment of the user's must survive everything below
     let text = d.text.replacen("\"parts\": {", "\"parts\": { // my own note", 1);
+    // (this configuration is carried whole; a key that is not, as the import lists one)
+    let carried = "\"not_carried\": []";
+    assert!(text.contains(carried), "{text}");
+    let text = text.replacen(
+        carried,
+        "\"not_carried\": [{\"key\": \"lcd\", \"what\": \"the display\", \"why\": \"the import has no rule for it yet\"}]",
+        1,
+    );
     let file = super::jsonc::parse(&text).unwrap().value;
     let line = review::status_line(&file).unwrap();
     assert!(line.starts_with("Draft: from printer.cfg, not reviewed ("), "{line}");

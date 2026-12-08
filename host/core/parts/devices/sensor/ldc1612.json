@@ -1,10 +1,11 @@
 {
   "schema": "device",
   "id": "sensor/ldc1612",
+  "rev": 1,
   "kind": "sensor",
   "name": "TI LDC1612 inductance-to-digital converter (with its coil)",
   "machine_kinds": ["attached-probe"],
-  "about": "Two-channel LDC on I2C (0x2a), channel 0 converting a flat coil's LC tank; the coil's frequency rises as the bed's metal nears: f = f_far / sqrt(1 - k0 exp(-d / d0)) (defaults 3.0 MHz, 0.12, 2.5 mm).",
+  "about": "Two-channel LDC on I2C (0x2a), channel 0 converting a flat coil's LC tank; the coil's frequency rises as the bed's metal nears: f = f_far / sqrt(1 - k0 exp(-d / d0)) (defaults 3.0 MHz, 0.12, 2.5 mm). On a chip of the printer's own it is simulated only for the machines whose firmware scribbler knows (the Creator 5's level board) and as part of an attached probe (`scribbler attach ID eddy`): as a part of a hardware file it is kept and not built into the simulated machine.",
   "pins": {
     "sda": {
       "dir": "bus"
@@ -21,5 +22,11 @@
     "d0_mm": 2.5,
     "noise_hz": 20
   },
-  "sources": ["TI LDC1612 datasheet (SNOSCZ5)", "qemu/hw/misc/scribbler_ldc1612.h"]
+  "sources": ["TI LDC1612 datasheet (SNOSCZ5)", "qemu/hw/misc/scribbler_ldc1612.h"],
+  "netlist": {
+    "plugs": "i2c",
+    "signals": ["sda", "scl"],
+    "rule": "attachment",
+    "params": {}
+  }
 }

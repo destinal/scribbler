@@ -41,6 +41,8 @@ pub const LIMITS: &[(&str, usize, &str)] = &[
 
 /// Why a part is left out, as a start names it: a fan without a speed signal.
 pub const NO_TACH: &str = "fans without a speed signal";
+/// Why a part is left out, as a start names it: the runtime has it only as an attachment.
+pub const ATTACHED_ONLY: &str = "parts that are simulated only as attachments (`scribbler attach`)";
 /// Why a part or a line is left out, as a start names it: on a pin of the SoC's own core.
 pub const ON_CORE: &str = "on pins of the SoC's own core, not simulated yet";
 
@@ -430,6 +432,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     found = Some(file);
                 }
             }
+            let firmware_file = found.clone();
             match found {
                 Some(file) => {
                     e.insert("firmware".into(), json!(file.file_name().unwrap_or_default().to_string_lossy()));
@@ -446,6 +449,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             if let Some(wiring) = &c.wiring {
                 e.insert("board".into(), json!(wiring));
             }
+            // how Klipper tells the chip on USB or CAN (after its firmware, as cfg.rs writes it)
+            super::identity::lower(c, firmware_file.as_deref(), &mut e, &mut out.from_firmware);
+        } else {
+            super::identity::lower(c, None, &mut e, &mut out.from_firmware);
         }
         chips.push(Value::Object(e));
     }
@@ -1236,6 +1243,14 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             r if super::kit::KIT_RULES.contains(&r) => {}
             // a network device: no part of the simulated machine; the printer's network is the runner's (`super::net`)
             "net" => {}
+            // a part the runtime has only as an attachment (an eddy probe: `scribbler attach`): kept in the file, not built
+            "attachment" => {
+                out.report.push(format!(
+                    "{} ({}): simulated only as an attachment - `scribbler attach` fits one; as a part of the hardware file it is kept and not built into the simulated machine",
+                    p.id, p.is
+                ));
+                out.left_out.push((p.id.clone(), ATTACHED_ONLY));
+            }
             other => refused.push(format!("parts.{}: this version's bridge has no rule for a {} (\"{other}\")", p.id, p.is)),
         }
     }

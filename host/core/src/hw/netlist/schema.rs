@@ -262,6 +262,8 @@ pub fn hardware(whole_file: bool) -> Value {
             ("dict", text(), "For a simulated chip: the dictionary file chosen for it, as `hw ID run CHIP simulated dict=FILE` writes it."),
             ("firmware", text(), "\"stock\": the firmware in the printer's own fw/ folder. The only value."),
             ("name", text(), "The chip's name in this machine (the configuration's name for it), where one board is used several times."),
+            ("uid", text(), "The chip's serial number, 24 hex digits: the number in Klipper's USB device name (/dev/serial/by-id/usb-Klipper_..._<number>-if00). The simulated chip reports it."),
+            ("canbus_uuid", text(), "For a chip on a CAN bus: its canbus_uuid, 12 hex digits, as printer.cfg's [mcu] section has it."),
             ("enabled", flag(), "false: kept in the file, not built, with every part on it. Default true."),
             ("note", text(), NOTE),
         ],
@@ -288,6 +290,18 @@ pub fn hardware(whole_file: bool) -> Value {
             ),
             ("shared", flag(), "true: a part shares this line's pins on purpose. The part must say so too."),
             ("device", text(), "For a line whose socket on the host is not known ([\"host\", \"main.HOST\"]): the device it ends on, as the host names it (\"/dev/ttyACM0\")."),
+            (
+                "can",
+                obj(
+                    "a CAN bus",
+                    vec![
+                        ("bitrate", whole(), "The bus's bit rate in bits a second. The rate the chip's firmware was built for goes first; this is used where the firmware does not say one."),
+                        ("adapter", words(&["candlelight"]), "The adapter that gives the host the bus: \"candlelight\", a USB-CAN adapter in the host's USB socket. The only value, and the default."),
+                    ],
+                    &[],
+                ),
+                "For a line that is a CAN bus ([\"host\", \"head.HOST\"]): the chip board is reached over CAN, by its chip's canbus_uuid.",
+            ),
             ("note", text(), NOTE),
         ],
         &["join"],

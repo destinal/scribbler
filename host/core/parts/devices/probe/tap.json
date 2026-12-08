@@ -1,14 +1,27 @@
 {
   "schema": "device",
   "id": "probe/tap",
+  "rev": 1,
   "kind": "probe",
   "name": "Voron Tap",
   "machine_kinds": ["attached-probe"],
-  "about": "Attachable nozzle probe (optical switch).",
+  "about": "Voron Tap: the whole tool head slides up on a rail when the nozzle touches the bed, and an optical switch sees it ([probe] pin). Also attachable (`scribbler attach`).",
   "pins": {
     "signal": {
       "dir": "in"
     }
   },
-  "sources": ["host/core/src/attachments.json probes"]
+  "sources": ["host/core/src/attachments.json probes"],
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "probe",
+    "params": {
+      "triggered": {
+        "default": "low",
+        "values": ["low", "high"],
+        "about": "the level of its line with the bed under it ([probe] pin with \"!\": low)"
+      }
+    }
+  }
 }

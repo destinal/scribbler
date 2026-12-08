@@ -238,7 +238,7 @@ pub struct Outcome {
 
 /// Who asks for the printer's own file.
 #[derive(Clone, Copy, PartialEq)]
-enum By {
+pub(super) enum By {
     /// `scribbler hw ID adopt`: an existing printer; its chips run as its settings say now
     Adopt,
     /// a start of a printer that follows its printer.cfg (`at_start`): compared with the printer.json the start
@@ -251,19 +251,19 @@ enum By {
 
 /// One candidate for the printer's file, compiled: the text, the definitions it was read with,
 /// the machine, the description with what `prepare` adds, and what there is to say of it.
-struct Candidate {
-    text: String,
-    defs: Defs,
-    read: super::Machine,
-    made: Value,
-    notes: Vec<String>,
+pub(super) struct Candidate {
+    pub(super) text: String,
+    pub(super) defs: Defs,
+    pub(super) read: super::Machine,
+    pub(super) made: Value,
+    pub(super) notes: Vec<String>,
 }
 
 pub(super) fn candidate_made(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::path::Path) -> anyhow::Result<Value> {
     candidate(m, text, defs, now).map(|c| c.made)
 }
 
-fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::path::Path) -> anyhow::Result<Candidate> {
+pub(super) fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::path::Path) -> anyhow::Result<Candidate> {
     // through the text, as a start will read it
     let (read, issues) = super::read_text(&text, &defs)?;
     let cfg = now.is_file().then(|| crate::cfg::read(now)).filter(|c| !c.is_empty());
@@ -301,7 +301,7 @@ pub fn adopt_with(m: &mut crate::machine::Machine, dry_run: bool, anyway: bool) 
     adopt_by(m, dry_run, By::Adopt, anyway)
 }
 
-fn ms_now() -> u64 {
+pub(super) fn ms_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
 
@@ -315,7 +315,7 @@ pub fn moves(dir: &std::path::Path) -> Vec<Value> {
 }
 
 /// One more move in the printer's record (the newest 20 are kept).
-fn record(dir: &std::path::Path, entry: Value) -> std::io::Result<()> {
+pub(super) fn record(dir: &std::path::Path, entry: Value) -> std::io::Result<()> {
     let mut all = moves(dir);
     all.push(entry);
     let skip = all.len().saturating_sub(20);
@@ -352,7 +352,8 @@ pub fn moves_said(m: &crate::machine::Machine) -> Vec<String> {
         } else {
             let n = e["differences"].as_array().map(Vec::len).unwrap_or(0);
             format!(
-                "to the template {}, {}{}",
+                "to {} {}, {}{}",
+                if e["drafted"] == true { "a hardware file that was" } else { "the template" },
                 e["template"].as_str().unwrap_or("?"),
                 e["how"].as_str().unwrap_or("by hand"),
                 if e["identical"] == true {
@@ -378,6 +379,10 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
         anyhow::bail!("this printer runs from its {} already", crate::hw::FILE);
     }
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
+    // (a printer of the user's own has no template: its file is drafted from its printer.cfg - `own`)
+    if template_for(&model).is_none() && super::own::is_own(m) {
+        return super::own::convert(m, dry_run, by, anyway);
+    }
     let Some((id, template)) = template_for(&model) else {
         anyhow::bail!(
             "there is no template for the model \"{model}\" yet: the printer stays unchanged (Legacy: it follows its printer.cfg)"
@@ -624,7 +629,7 @@ pub fn at_start(m: &mut crate::machine::Machine) -> Vec<String> {
         return Vec::new();
     }
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
-    let Some((id, _)) = template_for(&model) else { return Vec::new() };
+    let Some((id, _)) = template_for(&model) else { return super::own::at_start(m) };
     if taken_back(&m.dir) || m.model()["controllers"] == "absent" {
         return Vec::new();
     }

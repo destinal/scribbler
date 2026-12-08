@@ -1112,6 +1112,23 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         c.mcus.insert(name.to_string(), chip);
         let serial = sec.keys.get("serial").or_else(|| sec.keys.get("canbus_uuid"));
         match (chip, serial) {
+            // a chip on a CAN bus: Klipper finds it by its canbus_uuid (`identity`)
+            (Some(i), Some(val)) if m.chips[i].can.is_some() || sec.keys.get("serial").is_none() => {
+                let has = m.chips[i].canbus_uuid.clone().unwrap_or_default();
+                let wants = val.text.trim().to_ascii_lowercase();
+                if m.chips[i].can.is_some() && sec.keys.get("serial").is_none() && has == wants {
+                    c.out.ok += 1;
+                } else if m.chips[i].can.is_some() && sec.keys.get("serial").is_none() {
+                    c.find(Class::NoStart, format!("{section}.canbus_uuid={wants}"), format!("[{section}] canbus_uuid {wants}"), Some(val),
+                           format!("the hardware file has chip {} on its CAN bus as {has} (\"canbus_uuid\" beside the chip): Klipper will not find it as {wants}", m.chips[i].id), None);
+                } else if m.chips[i].can.is_some() {
+                    c.find(Class::NoStart, format!("{section}.serial={}", val.text.trim()), format!("[{section}] serial {}", val.text.trim()), Some(val),
+                           format!("the hardware file has chip {} on a CAN bus (its net has \"can\"), canbus_uuid {has}: Klipper will not reach it on a serial line", m.chips[i].id), None);
+                } else {
+                    c.find(Class::NoStart, format!("{section}.canbus_uuid={wants}"), format!("[{section}] canbus_uuid {wants}"), Some(val),
+                           format!("the hardware file has chip {} on {} (its board's line to the host board, \"nets\"), not on a CAN bus: Klipper will not find it by a canbus_uuid", m.chips[i].id, m.chips[i].serial.clone().unwrap_or_default()), None);
+                }
+            }
             (Some(i), Some(val)) => {
                 let has = m.chips[i].serial.clone().unwrap_or_default();
                 if has == val.text.trim() {
@@ -1129,7 +1146,11 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
                     .fix = Some(Fix { say: format!("enables {} again", o.name()), edits: vec![(o.path.clone(), json!(true))] });
             }
             (None, Some(val)) if !is_host(cfg, section) => {
-                let chips: Vec<String> = m.chips.iter().map(|c| format!("{} on {}", c.id, c.serial.as_deref().unwrap_or("?"))).collect();
+                let chips: Vec<String> = m
+                    .chips
+                    .iter()
+                    .map(|c| format!("{} on {}", c.id, c.serial.as_deref().or(c.can.as_ref().map(|_| "CAN")).unwrap_or("?")))
+                    .collect();
                 c.find(
                     Class::NoStart,
                     format!("{section}.serial={}", val.text.trim()),
@@ -1156,7 +1177,7 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
                     "chip {} ({}, on {}): no [mcu] section of the configuration names it",
                     chip.id,
                     chip.family,
-                    chip.serial.as_deref().unwrap_or("?")
+                    chip.serial.as_deref().or(chip.can.as_ref().map(|_| "a CAN bus")).unwrap_or("?")
                 ),
                 None,
             )
