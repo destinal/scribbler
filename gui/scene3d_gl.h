@@ -48,12 +48,12 @@ void main() {
   gl_Position = (colour.a >= 0. && colour.a > cut) ? vec4(2., 2., 2., 1.) : view * vec4(p, 1.);
 })";
         static const char *fs = R"(
-in vec3 vn; in vec4 vc; in vec3 vp; out vec4 o; uniform vec3 eye; uniform float alpha;
+in vec3 vn; in vec4 vc; in vec3 vp; out vec4 o; uniform vec3 eye; uniform float alpha; uniform float lift;
 void main() {
   vec3 n = normalize(vn), l1 = normalize(vec3(0.35, -0.5, 0.8)), l2 = normalize(vec3(-0.6, 0.4, 0.3));
   float d = 0.36 + 0.52 * max(dot(n, l1), 0.) + 0.2 * max(dot(n, l2), 0.);
   float s = pow(max(dot(reflect(-l1, n), normalize(eye - vp)), 0.), 24.) * 0.18;
-  o = vec4(vc.rgb * d + s, alpha);
+  o = vec4(mix(vc.rgb * d + s, vec3(1.), lift), alpha);
 })";
         // the same text serves OpenGL 3.3 and OpenGL ES 3 (ANGLE, where Windows has no OpenGL)
         const QByteArray head = gles ? "#version 300 es\nprecision highp float;\n" : "#version 330 core\n";
@@ -122,13 +122,19 @@ void main() {
         prog->setUniformValue("now", now);
         prog->setUniformValue("cut", cut);
         prog->setUniformValue("alpha", 1.f);
+        prog->setUniformValue("lift", 0.f);
     }
     void shift(const QVector3D &by) override { prog->setUniformValue("shift", by); }
     void faint(bool on) override
     {
         if (on) {
-            // over what is solid: they hide nothing (no depth written), and the picture's own alpha stays as it was
-            prog->setUniformValue("alpha", 0.16f);
+            // over what is solid: they hide nothing (no depth written), and the picture's own alpha stays as it was.
+            // On the light ground the parts are darker than it and show as shadows; on the dark one most of them are
+            // about as dark as the ground, so there they are drawn lightened, as glass catching the light, and a little
+            // stronger - as readable as on the light ground
+            const bool darkGround = ground[0] + ground[1] + ground[2] < 1.5f;
+            prog->setUniformValue("alpha", darkGround ? FAINT_DARK_ALPHA : 0.16f);
+            prog->setUniformValue("lift", darkGround ? FAINT_DARK_LIFT : 0.f);
             glEnable(GL_BLEND);
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
             glDepthMask(GL_FALSE);
@@ -136,6 +142,7 @@ void main() {
             glDepthMask(GL_TRUE);
             glDisable(GL_BLEND);
             prog->setUniformValue("alpha", 1.f);
+            prog->setUniformValue("lift", 0.f);
         }
     }
     // Sends the boxes the card does not have yet, and draws them all, or the first `upTo`; of
@@ -207,6 +214,8 @@ private:
 
 public:
     float ground[3] = {0.078f, 0.086f, 0.102f};
+    // see-through on the dark ground: how far the parts' colours go toward white, and how strongly they are laid on
+    static constexpr float FAINT_DARK_LIFT = 0.45f, FAINT_DARK_ALPHA = 0.2f;
 
 private:
     QOpenGLShaderProgram *prog = nullptr;
