@@ -147,7 +147,8 @@ fn every_model_has_a_machine_file() {
     for m in &models {
         let id = m["id"].as_str().unwrap();
         // (a variant - the Creator 5 from an OCFS package - makes a printer of its base model: `machine::models`)
-        if described.contains(&id) || m["variant_of"].is_string() {
+        // (... and a generic Klipper printer's boards are its printer.cfg's, F5: `generic`)
+        if described.contains(&id) || m["variant_of"].is_string() || m["generic"] == true {
             continue;
         }
         if m["pad"].is_string() {

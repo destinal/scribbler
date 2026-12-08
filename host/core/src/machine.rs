@@ -132,7 +132,7 @@ pub fn models_listed() -> Value {
     all
 }
 
-fn now() -> f64 {
+pub(crate) fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
@@ -2406,6 +2406,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     let snapmaker = board.image_kind() == crate::snapmaker::KIND;
     // FlashForge's Creator 5: an owner's eMMC (a folder of dumps or an image), the chips' firmware from a folder (`flashforge`)
     let flashforge = board.image_kind() == crate::flashforge::KIND;
+    // a generic Klipper printer (F5): the user's card image, printer.cfg and chip firmware (`generic`)
+    let generic = crate::generic::is_generic(&m);
     // ... or, with no FlashForge firmware at all, from an OpenCreator from Scratch package onto an erased eMMC, its chips
     // erased (`ocfs`): a variant in models.json; the printer made is its base model
     let ocfs = crate::ocfs::is_variant(&m);
@@ -2441,6 +2443,14 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         adb: match crate::developer::adb_option(&options["adb"], &m, &board)? {
             // (a printer from an OCFS package: its usershare has no file system yet, so the daemon goes on before its second start)
             None if options["adb"].is_null() && ocfs => crate::developer::daemon(board.adb_arch().unwrap_or("mips")),
+            // (a generic printer is always made from the user's card image: adb goes onto its copy)
+            None if options["adb"].is_null() && generic => {
+                let d = crate::developer::daemon(board.adb_arch().unwrap_or("aarch64"));
+                if d.is_none() {
+                    say("adb: not put on this printer: no adb daemon for its processor was found (adb=FILE names one)");
+                }
+                d
+            }
             None if options["adb"].is_null() => crate::developer::adb_default(&m, source.is_some(), say),
             given => given,
         },
@@ -2471,7 +2481,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     }
     for k in options.as_object().into_iter().flatten().map(|(k, _)| k) {
         if !(matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY)
-            || (flashforge && crate::flashforge::is_setting(k)))
+            || (flashforge && crate::flashforge::is_setting(k))
+            || (generic && crate::generic::is_option(k)))
         {
             bail!("unknown option \"{k}\" (shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on)");
         }
@@ -2505,14 +2516,14 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
                 m["name"].as_str().unwrap_or("model")
             );
         }
-        if !(allwinner || nand || whole || ingenic || snapmaker || flashforge)
+        if !(allwinner || nand || whole || ingenic || snapmaker || flashforge || generic)
             || (dev.shell && board.shell().is_none())
             || (dev.adb.is_some() && !board.has_adb())
             || ((whole || snapmaker || flashforge) && !dev.without.is_empty())
         {
             bail!("the {} has no such development services", m["name"].as_str().unwrap_or("model"));
         }
-        if source.is_some() && !nand && !whole && !flashforge {
+        if source.is_some() && !nand && !whole && !flashforge && !generic {
             bail!("development services go into a new image only, not into a copy of an existing one");
         }
         if let (Some(adbd), Some(arch)) = (&dev.adb, board.adb_arch()) {
@@ -2525,6 +2536,16 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     let dir = paths::machines().join(&id);
     std::fs::create_dir_all(&dir)?;
     let made = (|| -> Result<()> {
+        if generic {
+            return crate::generic::new_printer(
+                crate::generic::NewPrinter { dir: &dir, id: &id, name, model_id },
+                &m,
+                source,
+                options,
+                dev.adb.as_deref(),
+                say,
+            );
+        }
         if ocfs {
             // an erased eMMC with the package on it, erased chips, no configuration: the machine is the model's template (`ocfs`)
             let package = match source {

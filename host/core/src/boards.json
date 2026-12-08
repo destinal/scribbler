@@ -80,7 +80,15 @@
   "usb": {"stick": {"bus": "usb-bus.0"}},
   "shell": {"uart": 3, "option": ""},
   "adb": {"network": true, "guest_port": 5555, "arch": "aarch64", "uart": 3},
-  "chips": {"reconnect_ms": 500, "usb": {"bus": "usb-bus.5", "order": ["extra_mcu", "mcu"]}, "screen": "mcu"}
+  "chips": {"reconnect_ms": 500, "usb": {"bus": "usb-bus.5", "order": ["extra_mcu", "mcu"]}, "screen": "mcu"},
+  "variants": {
+   "cb1": {"name": "BTT CB1", "machine": "btt-cb1", "uarts": 1, "image": "sd-image",
+           "data": {"dir": "/home/biqu", "mbr_partition": 2},
+           "networks": {"ethernet": {"nic": "user", "device": "usb-net,bus=usb-bus.3,port=2"}},
+           "usb": {"stick": {"bus": "usb-bus.0"}}, "shell": null,
+           "adb": {"network": true, "guest_port": 5555, "arch": "aarch64"},
+           "chips": {"reconnect_ms": 500, "usb": {"bus": "usb-bus.5", "order": ["mcu"]}, "can": {"bus": "usb-bus.1"}}}
+  }
  },
  "rk3562": {
   "name": "U1 main board", "soc": "Rockchip RK3562", "family": "rockchip-rk3562",

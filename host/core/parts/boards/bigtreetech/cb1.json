@@ -1,0 +1,24 @@
+{
+  "schema": "board",
+  "id": "bigtreetech/cb1",
+  "name": "BigTreeTech CB1 (Allwinner H616)",
+  "about": "A host board: the compute module many Klipper printers run on (a Voron's), started from its SD card with the user's image (BTT's or the community's); its emulator and options are boards.json's (h616, variant cb1). Its Ethernet PHY is not emulated: the printer's network is a USB Ethernet adapter.",
+  "host": {
+    "board": "h616",
+    "variant": "cb1"
+  },
+  "chips": [],
+  "fits": [
+    {
+      "model": "generic-cb1",
+      "chip": "host"
+    }
+  ],
+  "connectors": {},
+  "labels_known": false,
+  "sources": [
+    "host/core/src/boards.json \"h616\" variant \"cb1\"",
+    "qemu/hw/arm/h616.c (btt-cb1)",
+    "BTT's CB1 repository (github.com/bigtreetech/CB1): the images start from the SD card; system.cfg and BoardEnv.txt on its BOOT partition"
+  ]
+}

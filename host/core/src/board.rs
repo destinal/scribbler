@@ -433,6 +433,12 @@ impl Board {
 
     /// Chips on USB: the host controller's bus they are plugged into, and their names in the
     /// order of its ports ("chips": {"usb": {"bus": ..., "order": [...]}}).
+    /// The full-speed bus a USB-CAN adapter for the printer's chips on CAN goes on ("chips": {"can": {"bus"}}:
+    /// F5's generic printers, `generic::board_can_args`).
+    pub fn can_bus(&self) -> Option<&str> {
+        self.v["chips"]["can"]["bus"].as_str()
+    }
+
     pub fn usb_chips(&self) -> Option<(&str, Vec<&str>)> {
         let u = self.v["chips"].get("usb")?;
         Some((u["bus"].as_str()?, u["order"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect()))

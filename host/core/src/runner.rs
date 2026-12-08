@@ -71,7 +71,9 @@ pub fn chips(desc: &Value) -> Result<Vec<Chip>> {
         let Some(firmware) = m["firmware"].as_str() else { bail!("chip \"{name}\": no firmware") };
         let serial = m["serial"].as_str().unwrap_or("");
         let usb = usb_serial(serial);
-        let Some(uart) = serial.strip_prefix("/dev/ttyS").and_then(|u| u.parse().ok()).or(usb.then_some(NO_UART)) else {
+        // (a chip on a CAN bus, F5's generic printers: neither on a UART nor on USB - `generic::on_can`)
+        let can = crate::simchips::on_can(m);
+        let Some(uart) = serial.strip_prefix("/dev/ttyS").and_then(|u| u.parse().ok()).or((usb || can).then_some(NO_UART)) else {
             bail!("chip \"{name}\": neither on one of the SoC's UARTs nor on USB ({serial})");
         };
         let stand_in_as = m["stand_in"]["as"].as_str().filter(|n| !n.is_empty() && !n.contains(['/', '\\'])).map(str::to_string);
@@ -768,6 +770,8 @@ pub fn chip_args_with(
     add(&ends.get(&format!("{}-mon", c.name)).qemu_server());
     add("-qmp");
     add(&ends.get(&format!("{}-qmp", c.name)).qemu_server());
+    a.extend(crate::generic::chip_can_args(c, ends)); // (a chip on CAN: its side of the bus)
+    let mut add = |s: &str| a.push(s.into());
     if let (true, (Some(end), _)) = (board.screen_chip() == Some(c.name.as_str()), screen_ends(board, settings)) {
         // the printer's screen is one this chip draws (the SV08's knob LCD): its emulator shows it
         add("-vnc");
@@ -1097,6 +1101,9 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
             add(&format!("scribbler-usb-chip,chardev=usb-{},bus={bus},port={port}", c.name));
         }
     }
+    // chips on CAN (F5's generic printers): a USB-CAN adapter in the board's socket, their bus behind it
+    a.extend(crate::generic::board_can_args(s.dir, s.chips, board.can_bus(), ends));
+    let mut add = |s: &str| a.push(s.into());
     for (chip, bus, port) in board.usb_also() {
         let Some(c) = s.chips.iter().find(|c| c.name == chip) else { continue };
         add("-chardev");

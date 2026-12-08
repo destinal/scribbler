@@ -2,6 +2,7 @@
 // the test `library_files_listed` fails otherwise.
 const FILES: &[(&str, &str)] = &[
     ("boards/bigtreetech/btt-eddy-usb.json", include_str!("../../parts/boards/bigtreetech/btt-eddy-usb.json")),
+    ("boards/bigtreetech/cb1.json", include_str!("../../parts/boards/bigtreetech/cb1.json")),
     ("boards/bigtreetech/ebb36-v1.2.json", include_str!("../../parts/boards/bigtreetech/ebb36-v1.2.json")),
     ("boards/bigtreetech/octopus-v1.1.json", include_str!("../../parts/boards/bigtreetech/octopus-v1.1.json")),
     ("boards/creality/cr10se-mainboard.json", include_str!("../../parts/boards/creality/cr10se-mainboard.json")),
