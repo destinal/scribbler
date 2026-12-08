@@ -5,5 +5,6 @@
   "name": "Coupling to filament boxes",
   "machine_kinds": ["box-coupling"],
   "about": "What the machine shares with filament units (which held-low switch the filament arrives at, the cutter's switch, paths).",
+  "format3": "nothing in the file: a start makes it from the printer's filament units",
   "sources": ["host/core/src/machine.rs box_member", "host/core/src/cfg.rs box_coupling"]
 }

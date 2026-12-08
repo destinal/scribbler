@@ -216,3 +216,35 @@ fn a_generic_printer_whose_draft_would_differ_stays_on_format_1_and_says_why() {
     assert!(!o.switched && !o.identical && o.lines.iter().any(|l| l.starts_with("NOT moved")), "{:#?}", o.lines);
     let _ = std::fs::remove_dir_all(&m.dir);
 }
+
+/// Every part type of the library can be a part of a format 3 machine, or says how a format 3 file says it instead.
+#[test]
+fn every_part_type_has_a_format_3_description_or_says_what_stands_for_it() {
+    let mut pointed = 0;
+    for (id, ty) in crate::hw::library::list("devices") {
+        let has = ty["netlist"]["rule"].is_string();
+        let instead = ty["format3"].as_str();
+        assert!(has != instead.is_some(), "{id}: a \"netlist\" block or a \"format3\" pointer, one of the two");
+        pointed += instead.is_some() as usize;
+    }
+    assert_eq!(pointed, 11);
+    // the reader says the pointer
+    let text = r#"{"format": 3, "boards": {"host": {"is": "creality/nebula-pad"}, "main": {"is": "creality/ke-mainboard"}},
+        "nets": [{"join": ["host.UART1", "main.HOST"]}],
+        "parts": {"wiper": {"is": "toolhead/nozzle-wiper", "on": "main.mcu.PA8"}}, "mechanics": {}}"#;
+    let e = read_text(text, &Defs::library())
+        .map(|(_, i)| i.iter().map(|i| i.say()).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_else(|e| format!("{e:#}"));
+    assert!(e.contains("is a format 1 part type") && e.contains("mechanics.wiper"), "{e}");
+    // the common probes are parts now; an eddy probe is kept in the file and not built
+    for (is, rule) in [
+        ("probe/switch", "probe"),
+        ("probe/tap", "probe"),
+        ("probe/bltouch", "touch"),
+        ("probe/crtouch", "touch"),
+        ("probe/btt-eddy", "attachment"),
+        ("sensor/ldc1612", "attachment"),
+    ] {
+        assert_eq!(crate::hw::library::device(is).unwrap()["netlist"]["rule"], rule, "{is}");
+    }
+}

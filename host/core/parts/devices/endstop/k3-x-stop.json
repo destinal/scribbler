@@ -5,5 +5,6 @@
   "name": "K3 X stop block",
   "machine_kinds": ["x-stop"],
   "about": "Where the K3's carriage meets its stop.",
+  "format3": "mechanics.cutter_stop",
   "sources": ["host/core/src/cfg.rs x_stop"]
 }

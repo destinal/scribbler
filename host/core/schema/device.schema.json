@@ -177,7 +177,11 @@
       },
       "additionalProperties": false,
       "required": ["rule"],
-      "description": "What a format 3 machine needs of it. A type without this block cannot be a part of one yet."
+      "description": "What a format 3 machine needs of it. A type without this block cannot be a part of one."
+    },
+    "format3": {
+      "type": "string",
+      "description": "For a format 1 type without a \"netlist\" block: how a format 3 file says the same thing."
     },
     "sources": {
       "type": "array",

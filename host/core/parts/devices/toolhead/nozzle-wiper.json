@@ -5,5 +5,6 @@
   "name": "Nozzle wiper",
   "machine_kinds": ["nozzle-wiper"],
   "about": "Where the wiper is and how it resists (K2, K3).",
+  "format3": "mechanics.wiper",
   "sources": ["host/core/src/cfg.rs wiper"]
 }

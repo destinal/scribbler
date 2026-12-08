@@ -5,6 +5,7 @@
   "name": "A pin held at a level",
   "machine_kinds": ["fixed-level"],
   "about": "A line the simulator holds low (a filament switch with filament in it) or high.",
+  "format3": "the part that holds the line: a filament/switch with \"present\", a filament/cutter-switch",
   "pins": {
     "pin": {
       "dir": "in"

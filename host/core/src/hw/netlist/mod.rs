@@ -985,7 +985,12 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         };
         let nl = &ty["netlist"];
         let Some(rule) = nl["rule"].as_str() else {
-            r.error(&format!("{path}.is"), format!("the library's \"{is}\" has no netlist description yet (its ports and parameters): it cannot be a part of a format {FORMAT} machine in this version"));
+            // (a format 1 type: where a format 3 file says the same thing, said)
+            let what = match ty["format3"].as_str() {
+                Some(instead) => format!("\"{is}\" is a format 1 part type; a format {FORMAT} file says it otherwise: {instead}"),
+                None => format!("the library's \"{is}\" has no netlist description yet (its ports and parameters): it cannot be a part of a format {FORMAT} machine in this version"),
+            };
+            r.error(&format!("{path}.is"), what);
             continue;
         };
         r.used("devices", is);

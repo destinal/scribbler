@@ -501,7 +501,8 @@ A connector:
 |---|---|---|
 | `schema`, `id`, `rev`, `name`, `about`, `sources` | | As for every library file. |
 | `kind` | text | The folder: `"motor"`, `"fan"`, ... |
-| `netlist` | object | What a format 3 machine needs. A type without it cannot be used in one yet. |
+| `netlist` | object | What a format 3 machine needs. A type without it cannot be used in one. |
+| `format3` | text | On a format 1 type without `netlist`: how a format 3 file says the same thing (`mechanics.wiper`, a net, a kit). |
 | `params` | object | Figures of the part itself that the simulator reads. |
 | `machine_kinds`, `pins`, `interface`, `drive` | | Format 1, being retired. |
 
