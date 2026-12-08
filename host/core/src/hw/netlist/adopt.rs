@@ -343,11 +343,7 @@ pub fn moves_said(m: &crate::machine::Machine) -> Vec<String> {
             let n = e["differences"].as_array().map(Vec::len).unwrap_or(0);
             format!(
                 "given {}, {}{}",
-                if e["drafted"] == true {
-                    "a hardware file drafted from its printer.cfg".to_string()
-                } else {
-                    format!("a copy of the template {}", e["template"].as_str().unwrap_or("?"))
-                },
+                given(e["drafted"] == true, e["template"].as_str().unwrap_or("?")),
                 e["how"].as_str().unwrap_or("by hand"),
                 if e["identical"] == true {
                     format!(": the same machine byte for byte ({} bytes of printer.json)", e["bytes"])
@@ -567,7 +563,11 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         );
     };
     let drafted = source == Source::Draft;
-    let template = if drafted { super::own::DRAFTED.to_string() } else { id.clone().unwrap_or_default() };
+    let template = match source {
+        Source::Draft => super::own::DRAFTED.to_string(),
+        Source::Kept => TAKEN_UP.to_string(),
+        Source::Template => id.clone().unwrap_or_default(),
+    };
     let from = match (source, &id) {
         (Source::Draft, _) => "the hardware file drafted from its printer.cfg".to_string(),
         (_, Some(id)) => format!("the template {id}"),
@@ -719,9 +719,24 @@ fn read_has_kit(read: &super::Machine) -> bool {
     super::kit::fitted_in(read).kit.is_some()
 }
 
+/// What stands for the template in a move's outcome and record when the printer took up the file an earlier
+/// `unadopt` kept.
+const TAKEN_UP: &str = "the hardware file it had before";
+
+/// Which file a printer was given, in words ("a copy of the template creality/k1c").
+fn given(drafted: bool, template: &str) -> String {
+    if drafted {
+        "a hardware file drafted from its printer.cfg".to_string()
+    } else if template == TAKEN_UP || template.is_empty() {
+        format!("{TAKEN_UP} (kept as {KEPT}), taken up again")
+    } else {
+        format!("a copy of the template {template}")
+    }
+}
+
 /// The one line a start or a `create` says of a printer's move to its own hardware file.
 pub(super) fn said_of_move(m: &crate::machine::Machine, o: &Outcome, when: &str) -> String {
-    let what = if o.drafted { "drafted from its printer.cfg".to_string() } else { format!("a copy of the template {}", o.template) };
+    let what = given(o.drafted, &o.template);
     let open = std::fs::read_to_string(m.dir.join(crate::hw::FILE))
         .ok()
         .and_then(|t| super::jsonc::parse(&t).ok())
