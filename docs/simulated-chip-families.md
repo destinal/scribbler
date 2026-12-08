@@ -183,7 +183,7 @@ chip is one of its own (the Creator 5's family looks at the dictionary's constan
 ## Trivial commands without C: a stubs file
 
 Some commands need no behaviour: a setting the simulation has no use for, a status that is
-always the same. These can be described in a JSON file placed beside the firmware file the
+always the same. These can be described in a JSON file placed next to the firmware file the
 chip is simulated from, named `<firmware file>.stubs.json`:
 
 ```json

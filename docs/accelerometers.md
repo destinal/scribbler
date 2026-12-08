@@ -8,8 +8,8 @@ firmware unmodified. This page covers the accelerometers. It explains:
 - how to give the model your own printer's resonances;
 - how to compare input shapers on an emulated printer.
 
-Status as of 2026-12-07 (after release 0.1.20). The project is early, and this page says what was seen
-and what wasn't.
+Status as of 2026-12-07 (after release 0.1.20). The project is early, and this page says what was
+tested and what wasn't.
 
 ## Contents
 
@@ -176,7 +176,7 @@ page, in "Faster, less faithful". Both take effect at the next start.
 
 - **Resonance profile**: the line says which profile is in use, with its modes. **Choose a
   profile file…** reads and checks a JSON profile; a refused file shows the reason, and nothing
-  changes. Then **Choose another…** or **Use the model's**. **More** shows the modes (Hz,
+  changes. Then **Choose another…** or **Use model default**. **More** shows the modes (Hz,
   damping, where each rings, how it shows on the sensor, whether it changes over the bed) and the
   file's `sources`. scribbler keeps its own copy, with the file's name only: editing the file
   later changes nothing until you choose it again. The tag says *from the next start* while the
@@ -188,7 +188,7 @@ page, in "Faster, less faithful". Both take effect at the next start.
 
 **The Vibration pane** (the vibration recorder, below) is not in any of the built-in layouts. Add
 it with View › Views, or by right-clicking a tab bar or a pane's title; the first time, it docks
-under Graphs. It can be pulled out as a window of its own and is kept in saved layouts.
+under Graphs. It can be pulled out as a separate window and is kept in saved layouts.
 **Job › Record vibrations** opens it and starts recording.
 
 - The top line: **Record** / **Stop**, where the file goes (the printer's folder,
@@ -208,8 +208,8 @@ under Graphs. It can be pulled out as a window of its own and is kept in saved l
 **Job › Compare input shapers (A/B)…** (also in the launcher's Printer menu) runs
 `scribbler shaper-ab` (below) from a dialog: the golden printer, the variants, the repeats, the
 moves, the copies' settings and the results folder. While it runs it shows each run and its step,
-with **Stop after this run** and **Stop now**; it can be closed meanwhile (the status bar says a
-comparison runs). The results: one sentence (for example "Klipper's calibration left 4.8 % of the
+with **Stop after this run** and **Stop now**; it can be closed meanwhile (the status bar shows
+that a comparison is running). The results: one sentence (for example "Klipper's calibration left 4.8 % of the
 residual vibration of no shaping"), the table of figures as mean ± spread, the shapers Klipper
 chose, and **Copy the table**. Copies a stopped comparison left behind are offered for deletion.
 `--custom-cmd` and `--start-cmd` run a shell command, so they stay on the command line.
@@ -249,7 +249,7 @@ motion, and a harness that runs A/B comparisons.
 
 ### The vibration recorder
 
-It records what the model says the head truly does, not what a sensor reads. It only observes,
+It records what the model says the head actually does, not what a sensor reads. It only observes,
 and is off unless started.
 
     scribbler vib ID start [FILE]     # a CSV line each millisecond of the printer's time
@@ -266,7 +266,7 @@ Each line holds:
 - the stepped X and Y;
 - the head's deviation from them caused by the modes (µm), and its acceleration (mm/s²).
 
-Beside it, each accelerometer's readings go into a file of its own,
+Alongside it, each accelerometer's readings go into a separate file,
 `FILE-accel-CHIP.csv` (a second sensor on the same chip: `-2`), written by the emulator of the
 chip the sensor is on. A line for each measurement as the firmware takes it out of the chip, so
 exactly what Klipper got, noise and offsets included:
@@ -280,7 +280,7 @@ exactly what Klipper got, noise and offsets included:
 
 A comment line gives the chip's rate and range whenever the firmware changes them. Lines appear
 only while the firmware reads the sensor: during `ACCELEROMETER_MEASURE`, `TEST_RESONANCES` or
-`SHAPER_CALIBRATE`. Seen: a K1C's ADXL345 at 3200 a second and the Hi's two LIS2DW12 at 392 a
+`SHAPER_CALIBRATE`. Tested: a K1C's ADXL345 at 3200 a second and the Hi's two LIS2DW12 at 392 a
 second each, lined up with the recorder's acceleration within a millisecond; the Hi's also with
 its X chip simulated (`chip.mcu=simulated`) instead of emulated.
 

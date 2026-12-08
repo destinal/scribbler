@@ -2,8 +2,8 @@
 
 scribbler runs a printer's own software: the vendor's Linux system with its Klipper, Moonraker
 and screen program. Around that software, each piece of hardware is reproduced at one of four
-levels. Each level trades faithfulness for this computer's processor time. This page says what
-each level is, how each is checked, and how to choose.
+levels. Each level trades faithfulness for this computer's processor time. This page explains
+what each level is, how each is checked, and how to choose.
 
 | Level | What runs | Faithful to | Cost | How it is checked |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ physical models as level 1.
 - **Tied to the real build:** a simulated chip reads the data dictionary out of the
   printer's own firmware file. It reports that build's commands, constants, buffer sizes
   and version, so Klipper sees the chip it expects. Another build's dictionary can be chosen
-  by hand (`hw ID run CHIP simulated dict=FILE`): opt-in, said in the window and `status`
+  by hand (`hw ID run CHIP simulated dict=FILE`): opt-in, shown in the window and `status`
   ("simulated with the dictionary from FILE"), checked up front for the chip's family (and on
   the Creator 5 and K3 for the board the model is of). FlashForge's own Creator 5 firmware is
   refused: the engine's Creator 5 models are of OpenCreator's Kalico builds, recognised by
@@ -68,7 +68,7 @@ physical models as level 1.
   simulated and emulated chips print the same test square to within 0.01 mm. The replay
   tool (`tools/simchip-replay.py`) compares the messages each chip sends.
 - **The Snapmaker U1's main chip** (an AT32F403A on the board's UART) keeps its USB port as
-  the firmware makes it: Klipper's USB-to-CAN bridge, which the printer's start script looks
+  the firmware sets it up: Klipper's USB-to-CAN bridge, which the printer's start script looks
   for and reads the firmware's version from. Frames sent through the bridge are echoed as the
   firmware echoes them. Not modelled: the chip's own node on that CAN bus (nothing on a U1
   talks to it), and what the power-loss watch writes to the chip's flash when the mains
@@ -77,7 +77,7 @@ physical models as level 1.
 - **The K3's mainboard chip** (a GD32H737 that drives X, Y and Z itself with GigaDevice's
   motor library) is simulated as a perfect current loop: each step moves the rotor one
   microstep. Its motors' stall flag, which homes X and Y against the frame, is the
-  firmware's measure and threshold, but reckoned from the true current and speed
+  firmware's measure and threshold, but calculated from the true current and speed
   (current x Km x the shaft's speed, 0 while the frame holds the axis). The firmware has
   its own estimate of the motor's back-EMF (a sliding-mode observer), with its noise and
   lag. **So sensorless homing can be more reliable on the simulated chip than on the
@@ -107,7 +107,7 @@ physical models as level 1.
   (`host/core/src/simchips.rs`, `PROVEN`). By hand: `scribbler set ID chips=simulated`, or
   `chip.NAME=simulated` for one chip; any mix runs. It takes effect from the next start.
 
-## 3. Behavioural model: a device of its own
+## 3. Behavioural model: a dedicated model per device
 
 Hand-written code for one particular device answers its bus the way the device's firmware
 would. It is written from studying the vendor's programs on both ends: the device's own
@@ -139,7 +139,7 @@ labelled as less faithful, listed under "Tweaks on" in the status, and switchabl
 | `heat_soak` off | SimpleAF's heat soak | (a SimpleAF setting, live) |
 | `usb_composite` (experimental) | the USB hub on the Creator 5's camera port | the camera and the USB socket as one device; about 30 % of a core saved while the camera streams |
 | `accel_ideal` | the accelerometers' datasheet noise and zero-g offsets | the model's motion alone, in whole counts within the chip's range |
-| `mips_big_tlb` | most TLB refills of the board's Ingenic MIPS processor (X2000E, X2600): its 288-entry TLB | a TLB of 4096 entries, said in Config1/Config4, which Linux reads at boot; the kernel sees another processor. Programs that touch many pages: 8.6 times; boot, input shaping, prints, the Creator 5's first start: no measurable gain (README) |
+| `mips_big_tlb` | most TLB refills of the board's Ingenic MIPS processor (X2000E, X2600): its 288-entry TLB | a TLB of 4096 entries, reported in Config1/Config4, which Linux reads at boot; the kernel sees another processor. Programs that touch many pages: 8.6 times; boot, input shaping, prints, the Creator 5's first start: no measurable gain (README) |
 
 Three settings change files on the printer's disk. Each is **off unless chosen**, says so in
 its label, names the files in its description, and is listed under "Tweaks on" while on:
@@ -150,11 +150,11 @@ its label, names the files in its description, and is listed under "Tweaks on" w
 | `keep_machine` | Creator 5 (Pro) | the `MACHINE=` line of `/usr/prog/app_startup.sh` (the file as it was kept as `app_startup.sh.scribbler-orig`). Before each start, where it names another model. |
 | `camera_conf` | Creator 5 (Pro) | `/usr/prog/mjpg-streamer` made (empty) and `streamer: ustreamer` in `/usr/data/opencreator/klipper/config/camera.conf`. Before each start, where the eMMC has no FlashForge mjpg_streamer. |
 
-A Creator 5 made before the last two were settings keeps them on (it is recorded in its settings
-at its next start, so it shows) until they are switched off. adb is the one change to the disk that is on by default: every new printer gets it unless made
-with `adb=off`, it can only be chosen when the printer is made, and it is listed under "Tweaks
+A Creator 5 created before the last two became settings keeps them on (this is recorded in its
+settings at its next start, so it is visible) until they are switched off. adb is the one change to the disk that is on by default: every new printer gets it unless created
+with `adb=off`, it can only be chosen when the printer is created, and it is listed under "Tweaks
 on". It puts nocry-adbd and what starts it at boot on the printer's disk (`/usr/bin/nocry-adbd`
-with an init script of its own on Creality's printers and the U1 - there also Snapmaker's debug
+with its own init script on Creality's printers and the U1 - there also Snapmaker's debug
 switch `/oem/.debug` -, `/usr/local/sbin/nocry-adbd` with a unit on the SV08); on a Creator 5 that includes one line in
 its early hook `/usr/prog/module/driver.sh`, put back before a start where an installer rewrote
 the file.
@@ -197,7 +197,7 @@ Its default frequencies are **guesses**, not measurements of any printer:
 | FlashForge Creator 5, Creator 5 Pro | 50 Hz in X, 40 Hz in Y (`resonance_hz`) | guessed (marks: "guessed") |
 
 So a self-check's input-shaping result (the SPARKX i7's zv 52.4 / 43.2, the CR-10 SE's mzv
-53.4) tells how faithfully the measurement and Klipper's arithmetic run. It tells nothing
+53.4) shows how faithfully the measurement and Klipper's arithmetic run. It says nothing
 about that printer's real frame.
 
 Checked on 2026-12-06 on emulated chips: Klipper's own measurement finds the model's frequencies,
@@ -210,12 +210,12 @@ shift. With the shaper Klipper chose, the K1C's residual vibration after moves w
 what it was without one (`tools/shaper-ab.py`, two repeats). The K3's knock homing found every
 knock, with the same positions as before the change.
 
-Seen there, not yet explained: the Hi's firmware asks its LIS2DW for 1600 measurements a second.
+Observed there, not yet explained: the Hi's firmware asks its LIS2DW for 1600 measurements a second.
 It reads one per poll, so Klipper gets about 392 a second, and the chip's queue is full about 15
 times a second (Klipper's "overflows"). The PSDs still come out right. Klipper's sample times
 are then estimates, so the lag it sees between the motors and a sensor on another chip varies
-(2.5 to 13 ms, set at 4). Whether a real Hi does the same is to be checked against a real
-Hi's klippy.log.
+(2.5 to 13 ms, set at 4). Whether a real Hi does the same still needs to be checked against a
+real Hi's klippy.log.
 
 A profile measured on a real printer (`tools/resonance-fit.py` on Klipper's raw recordings)
 replaces the guess. A user can opt in with `resonance=FILE`. A shipped model gets one only with
@@ -234,16 +234,16 @@ sits in front of the chip, whether the chip itself is emulated or simulated.
 | The ROM's USB DFU loader (Snapmaker U1) | `usb_chip_link.c`, played on the board's side | BOOT0 at power-up, DfuSe download |
 | The GD32H737's ROM loader on its USART (FlashForge Creator 5 mainboard) | `chip_loaders.c.inc` (RomIsp), `gd32h737.c`, `x2600.c` | BOOT0 and reset from the X2600's pins; the commands of ST's AN3155: erase, write, read back, go |
 | FlashForge's boot stage (Creator 5 eBoard, heaterBoard, levelBoard) | `chip_loaders.c.inc` (FfStage), `n32g4xx.c` | "Ready", `A` to start, `C` and frames to take a new application |
-| Creality's SD-card loader (Ender-3 V3 SE, C13 mainboard) | `printer_boards.c` (the chip's `"board": "e3v3se"`) | none of its own: only its hand-over is played (below) |
+| Creality's SD-card loader (Ender-3 V3 SE, C13 mainboard) | `printer_boards.c` (the chip's `"board": "e3v3se"`) | nothing itself: only its hand-over is played (below) |
 
 What a loader writes is kept in the printer's folder (`chip-flash/<chip>.bin`) and is the
 chip's program from then on. An emulated chip runs it at once. A simulated chip has no
 program to run: it keeps the file, and when it next starts (the loader's jump, a reset) it
-speaks by the new program's dictionary. The U1's chips do the same through the ROM's DFU
+uses the new program's dictionary. The U1's chips do the same through the ROM's DFU
 loader: the main chip's USB port (Klipper's USB-to-CAN bridge, whose product string names the
-firmware's version to Snapmaker's updater) and a tool head's are made anew from the new
+firmware's version to Snapmaker's updater) and a tool head's are rebuilt from the new
 program. Any other chip on USB or CAN, and a program without a Klipper dictionary, are the
-exceptions: the chip goes on as before, its status says a new
+exceptions: the chip carries on as before, its status says a new
 program was flashed, and the dictionary is taken at the printer's next whole start. Kalico's
 `c5_reset_bootloader` sends a simulated Creator 5 board back to its boot stage as it does an
 emulated one, so all four chips can be flashed on a running printer.
@@ -251,17 +251,17 @@ emulated one, so all four chips can be flashed on a running printer.
 **The K1 family's chip supply.** The X2000E switches the supply of the three controller chips
 with PB28 and drives the mainboard chip's NRST with PA07 (Creality's mcu_reset.sh, the CFS-C
 firmware's check_fw.py at each klippy start). Both pins go to the chips' emulators through the
-file `world.lines` (`x2000.c` writes, `gd32f303.c` looks every 20 ms; a shorter pulse is counted,
-not missed). PB28 low: the three chips lose power - processor off, pins let go, line deaf and
-mute, RAM lost, flash kept; high: they start from nothing, Creality's loader answering first.
-PA07 low holds the mainboard chip in reset. Emulated and simulated chips alike. Inferred, not
-seen on a board: that PB28 feeds all three chips (check_fw.py expects all three loaders after
+file `world.lines` (`x2000.c` writes, `gd32f303.c` checks every 20 ms; a shorter pulse is counted,
+not missed). PB28 low: the three chips lose power - processor off, pins released, serial line
+silent in both directions, RAM lost, flash kept; high: they cold-start, Creality's loader
+answering first. PA07 low holds the mainboard chip in reset. Emulated and simulated chips alike.
+Inferred, not observed on a board: that PB28 feeds all three chips (check_fw.py expects all three loaders after
 one pulse) and that the supply is on while nothing drives PB28. The scripts were read in
 1.3.3.5 (K1, K1C, K1 Max), 1.3.3.46 (K1 SE) and the CFS-C X2000E 1.1.0.27 builds (20251225,
 20260428, 20260703); the K1 SE's 1.3.3.38, .39 and other 1.3.3.4x builds were not checked. The
 model is the board's wiring, not the firmware's, so it is the same for them: whatever those
 builds switch reaches the chips only through PB28 and PA07. The chips' options
-(supply-net, reset-line) come from the board (boards.json) at every start, so printers made
+(supply-net, reset-line) come from the board (boards.json) at every start, so printers created
 before this change have them too.
 Not modelled in any loader: read or write protection, option bytes, the time erasing and
 writing take. `docs/creator5-provenance.md` ("the chips' loaders") has the Creator 5's sources
@@ -269,12 +269,12 @@ and which details are our own choices.
 
 **The Ender-3 V3 SE's mainboard (C13)** has a 28 KiB loader of Creality's at the start of its
 flash that takes an update from the SD card, and the program at 0x08007000. No copy of that
-loader is at hand, and the printer's firmware carries no program for the chip either: the
+loader is available, and the printer's firmware carries no program for the chip either: the
 program (pellcorp's Kalico for SimpleAF, `e3v3se.bin`) comes from a file the user supplies at
 `create`. The emulator puts it at 0x08007000 and copies its stack pointer and entry to the start
 of the flash, so the chip starts it after each reset, as the loader does when the card holds no
 update. Not run: the loader itself, its check of the card, an update from the card (there is no
-card slot), and the moment it takes. Unlike Creality's other GD32F303 boards this chip is a whole
+card slot), and the brief time it takes. Unlike Creality's other GD32F303 boards this chip is a whole
 F303 (`gd32_whole`): Kalico's build (an STM32F103 build) sets the chip's clock itself, and the chip
 runs at the 72 MHz it sets (HXTAL 8 MHz, PLL x9; the dictionary's CLOCK_FREQ is 72000000), not at
 Creality's 120 MHz.
@@ -288,11 +288,11 @@ and again keeps doing so. scribbler only watches: once a second it reads what th
 reports (`chip-ctl`, and `chip-fault`: the lockup's registers, the vector table, the last
 resets and their causes) and explains it - the window's banner, the Chips view, the list, a
 report in the printer's folder (README: When a chip crashes). Nothing recovers, resets,
-re-flashes or restarts a chip by itself; the explanation is scribbler's, from the registers,
-the program's bytes and the chip's flash history, and the report says what it was worked out
-from. Not watched: simulated chips (they run no program of their own) and an RP2040 (its
+re-flashes or restarts a chip automatically; the explanation is scribbler's, from the registers,
+the program's bytes and the chip's flash history, and the report says what it was based on.
+Not watched: simulated chips (they run no program of their own) and an RP2040 (its
 emulator reports no fault registers). An emulator build from before the fault registers gives
-only the PC: the diagnosis says so and goes on the program file alone.
+only the PC: the diagnosis says so and relies on the program file alone.
 
 ### The main computer's boot stage (Creator 5)
 
@@ -310,9 +310,9 @@ leave. The setting `spl` chooses:
 `scribbler set ID spl=run`, from the next start (not in the window yet). Linux sees the same
 in both: the command line (with the SPL's blanks), the clocks (APLL 1152 MHz, MPLL 1800 MHz,
 the memory at 900 MHz, AHB0 360, AHB2 300, APB 150 MHz) and the memory. The efuse, the memory
-controller's training and the PLLs answer as the SPL expects: training completes
-("trained OK"), it is not skipped. Where the real chip differs, the model says so in
-`x2600.c`.
+controller's training and the PLLs respond as the SPL expects: training completes
+("trained OK"), it is not skipped. Where the real chip differs, a comment in `x2600.c` notes
+it.
 
 **The Creator 5 has 512 MiB**, confirmed from a real Creator 5's /proc/meminfo (owner, 2026-12-05:
 MemTotal 483964 kB, HighTotal 262144 kB): 236 MiB low and 256 MiB high at 0x30000000, the
@@ -330,17 +330,17 @@ sensor trips when the tip reaches it. The head's extruder moves it only once it 
 gears. A retract pulls it back out of the gears, and the box reels it in. Boxes routed to one
 head meet at a joiner 150 mm before the head: a second filament stops there (its box's buffer
 fills, and the feed ends as blocked) until the first has been pulled back past it. A spool that
-runs out lets go of its filament's end. The extruder then draws the rest through, and the head's
+runs out releases its filament's end. The extruder then draws the rest through, and the head's
 sensor clears when the end passes it.
 
-What is chosen or left out:
+What was chosen or left out:
 - **Lengths (chosen, not measured):** the tube is 1500 mm on the U1 and 1100 mm elsewhere,
   overridable with `tube=`. The model's own numbers also apply: 25 mm from the switch to the
   gears, 65 mm from the gears to the nozzle, 150 mm for the joiner, 200 mm from a slot's inlet
   to the hub, 30 mm of buffer, and 100 mm/s at the hub. What is printed leaves the path at the
   nozzle, so the filament's end stays there: a retract of 65 mm takes it out of the gears.
 - **The filament is rigid:** it does not stretch, kink or buckle. The tube has no friction, and
-  nothing jams in it by itself (`control cfs1a=jam` jams a slot).
+  nothing jams in it on its own (`control cfs1a=jam` jams a slot).
 - **Tip forming is not modelled:** a filament end has no shape, so there is no stringing and no
   tip that fails to form. On unload, the retract simply takes the filament out of the gears.
 - **No cutter on this path:** a fed head's cuts stay 0. A head without a filament switch has
@@ -366,16 +366,16 @@ the hub pushes against gears that do not turn, and stretched when the extruder p
 switches close to ground: advance when it is compressed, trailing when it is stretched. A pressure
 sensor instead gives how far it is compressed as a voltage on a converter input.
 
-What is chosen or left out:
+What was chosen or left out:
 - **Who takes the slack first (chosen):** the buffer in the tube takes up the difference before the
-  box's own buffer does. Real springs share it by their stiffness, which is not known here. So in
+  box's own buffer does. Real springs share it by their stiffness, which is unknown here. So in
   a print the buffer in the tube swings over its whole travel, and the box's own buffer gives only
   while the buffer in the tube is stretched.
 - **Numbers (chosen):** 40 mm of travel (about a Turtleneck's; `travel=` sets it), placed 100 mm
   before the head. Its switches close within 2 mm of either end. It rests at the middle when no
   filament goes through it, and after a restart.
 - **Ideal parts:** the switches do not bounce. The sensor's output is linear and has no noise.
-- **Only with our model of the box:** a box that runs its own program does not tell where its
+- **Only with our model of the box:** a box that runs its own program does not report where its
   filament is in the tube, so a buffer cannot sit in the tube of a head such a box feeds.
 
 ## Time on a busy computer
@@ -383,8 +383,8 @@ What is chosen or left out:
 A printer is several emulators (its main computer and each emulated chip) whose clocks must
 agree, as the real parts' do. Their clocks follow this computer's, slowed by one shared factor
 (1.00: real time). The factor rises only to make up for what this computer withholds or for a
-deadline about to be missed, and falls back by itself; the timing view and `scribbler status`
-(`slow`, `slow_for`) say how much and why. Each rule can be switched off for a test by setting
+deadline about to be missed, and drops back automatically; the timing view and `scribbler status`
+(`slow`, `slow_for`) show how much and why. Each rule can be switched off for a test by setting
 its variable in the environment `scribbler start` runs in:
 
 | Rule | Slows time when | Shown as | Off with |
@@ -399,7 +399,7 @@ its variable in the environment `scribbler start` runs in:
 `SCRIBBLER_LAG_SLOW` (default 20) is the most any rule slows by (1: no slowing at all). None of these makes the
 emulated main computer as fast as the real one: on a computer with room, a main computer that
 computes flat out is not slowed, and its programs then take longer than on the printer (how
-much longer is not measured: no real printer here).
+much longer was not measured: there is no real printer here).
 
 ## Choosing
 

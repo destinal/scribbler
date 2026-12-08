@@ -28,7 +28,7 @@ No login, no token, no encryption on any of them. Port 80 also serves the printe
 page, which uses the same WebSocket. On the KE's firmware ports 4408, 7125 (Moonraker), 8000
 and 22 are closed.
 
-## WebSocket: what the printer sends by itself
+## WebSocket: what the printer sends unprompted
 
 On connecting, one message with the whole status, a flat JSON object (**tried**; values as
 on an idle printer):
@@ -254,5 +254,5 @@ is needed: 80 and 9999 carry the same without TLS, and that is what Creality Pri
 
 ## Not looked at
 
-How Creality Print finds printers by itself (`Device/LanDeviceProbe.cpp`), the camera, the
+How Creality Print discovers printers on its own (`Device/LanDeviceProbe.cpp`), the camera, the
 cloud (MQTT, `App/CloudDeviceMqtt*.cpp`), firmware updates.

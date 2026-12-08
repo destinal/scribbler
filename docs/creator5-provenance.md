@@ -11,7 +11,7 @@ was found.
 
 Every added or changed hunk of the branch against its merge base (178 hunks, 2170 added lines in
 `qemu/`, `tools/`, `host/core/src/cfg.rs` and `firmware.rs`; the JSON, model and build files
-read by eye) was read beside the files of the open firmware it cites or could draw on:
+read by eye) was read alongside the files of the open firmware it cites or could draw on:
 
 - Kalico (GPL-3.0), https://github.com/FlashForge-C5-Modding-Group/kalico, commit
   `10201bc7361d079f87221bc928552dab7c2aed3e`: for the N32 chips `src/stm32/{n32g45x.c,
@@ -267,7 +267,7 @@ Kalico's is involved.
 |---|---|---|---|
 | L1 | A | chip_loaders.c.inc `RomIsp`; gd32h737.c "the ROM loader" | the USART loader's protocol: ST AN3155 Rev 22 (sections 1, 3.1-3.8, 3.10, 3.12), which GigaDevice's ROM follows; that the GD32H7's loader listens on USART0 PA9/PA10: GigaDevice AN126 Rev 1.0, Foreword. GigaDevice's own description of its ISP protocol could not be had, so the version byte (0x31), the product id (04 37, no real chip's), Extended Erase as the erase command and 4 KiB pages are choices; neither flasher depends on them |
 | L2 | B | x2600.c `x2600_chip_lines()`; gd32h737.c; `qemu/hw/misc/scribbler_chip_lines.h` | BOOT0 on the X2600's PB18 (GPIO 50), reset on PB17 (GPIO 49), BOOT0 high and a reset pulse to enter, BOOT0 low and a pulse to leave: OpenCreator `config-docs/CREATOR5_LIVE_MCU_FLASH.md` (MIT), OCFS `cleanroom/CR5-isp.md`. That the nets rest high (reset) and low (BOOT0) while the X2600 does not drive them is inferred |
-| L3 | B | chip_loaders.c.inc `FfStage`; n32g4xx.c "a new application through the boot stage" | `C` answered 0x06, frames of 1030 bytes (01, block number, count, 1024 bytes, CRC-16/XMODEM little-endian), 0x06 a frame, 0x04 at the end, the application at 0x08010000 / 0x08004000: OCFS `cleanroom/CR4-iap.md` amendments A1 and A2 and the OCFS dirty room's description of the wire for this model (facts in its own words, from the printer's side of the link). What the board does inside is not known: the erase at the first frame, 0x15 for a bad frame, the repeated frame, the time-outs and the start 100 ms after the end are this model's choices, each marked in the file |
+| L3 | B | chip_loaders.c.inc `FfStage`; n32g4xx.c "a new application through the boot stage" | `C` answered 0x06, frames of 1030 bytes (01, block number, count, 1024 bytes, CRC-16/XMODEM little-endian), 0x06 a frame, 0x04 at the end, the application at 0x08010000 / 0x08004000: OCFS `cleanroom/CR4-iap.md` amendments A1 and A2 and the OCFS dirty room's description of the wire for this model (facts in its own words, from the printer's side of the link). What the board does internally is unknown: the erase at the first frame, 0x15 for a bad frame, the repeated frame, the time-outs and the start 100 ms after the end are this model's choices, each marked in the file |
 | L4 | A | x2000_soc.c: the X2600's pulls and quick pin configuration | PxPU 0x80, PxPD 0x90, port E's PEPE/PEPS; PXSPCFG 0x200, PXSPSEL0 0x204, PXMPCFG0 0x208: Ingenic's X2600 SDK (`pinctrl-ingenic.h`, `soc-x2600/gpio.c`) |
 
 What the loaders write is the chip's flash from then on: kept in the printer's folder

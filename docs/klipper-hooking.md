@@ -138,7 +138,7 @@ that behaviour through their **own** hook. scribbler does not install or load an
 
 ```
 host/core/src/instant/scribbler_instant.py        a Klipper [extras] loader: its load_config(config)
-                                                   re-loads the implementation beside it at each start
+                                                   re-loads the implementation next to it at each start
 host/core/src/instant/scribbler_instant_impl.py    the implementation (replays SHAPER_CALIBRATE /
                                                    TEST_RESONANCES / BED_MESH_CALIBRATE results, adds
                                                    SCRIBBLER_MESH_LOAD / SCRIBBLER_MESH_DEFINE)
@@ -158,12 +158,12 @@ from a config of your own (your own `[include]`, not the printer's shipped `prin
 [scribbler_instant]
 shaper: replay          # replay | record | off
 bed_mesh: replay        # replay | record | off
-# data: /path/to/scribbler_instant.json   (default: scribbler_instant.json beside the module)
+# data: /path/to/scribbler_instant.json   (default: scribbler_instant.json next to the module)
 ```
 
 The data file is your model's slice of `recorded.json` - its `{"shaper": [...], "bed_mesh": [...]}`
 arrays (the records have `"kind": "sweep" | "analysis" | "mesh"`) - written as `scribbler_instant.json`
-beside the module, or pointed at with `data:`. `record` mode writes fresh results to
+next to the module, or pointed at with `data:`. `record` mode writes fresh results to
 `/tmp/scribbler_instant_record.jsonl` instead of replaying, which `tools/instant-record.py` turns
 into a `recorded.json` entry. Because this is your hook in your own files, it does not change the
 vanilla printer, and it is yours to maintain.
