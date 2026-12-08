@@ -226,6 +226,54 @@ fn open(dir: &Path) -> Vec<Value> {
     out
 }
 
+/// For `hw ID history`: the corrections the starts took by themselves (the newest 10 starts that found any), each
+/// a line - the template's (a changed value, a part the template gained) and the boards' newer revisions.
+pub fn history_lines(dir: &Path) -> Vec<String> {
+    let record: Vec<Value> = read_json(&dir.join(RECORD)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    let mut out = Vec::new();
+    for r in &record {
+        let when = super::edit::when(&(r["at"].as_u64().unwrap_or(0) * 1000).to_string());
+        let paths =
+            |k: &str| r[k].as_array().into_iter().flatten().filter_map(|t| t["path"].as_str().map(str::to_string)).collect::<Vec<_>>();
+        if let Some(t) = r["template"].as_str() {
+            let (taken, kept) = (paths("taken"), paths("kept"));
+            if taken.is_empty() && kept.is_empty() {
+                continue;
+            }
+            out.push(format!(
+                "  {when}  template correction taken at a start ({t} rev {} -> {}): {}{}",
+                r["from_rev"],
+                r["to_rev"],
+                if taken.is_empty() { "nothing".to_string() } else { taken.join(", ") },
+                if kept.is_empty() { String::new() } else { format!("; yours kept: {}", kept.join(", ")) }
+            ));
+        } else if let Some(b) = r["board"].as_str() {
+            out.push(match r["kept"].as_str() {
+                Some(why) => format!(
+                    "  {when}  board correction NOT taken ({} rev {} -> {}, board {b}): {why}",
+                    r["is"].as_str().unwrap_or(""),
+                    r["from_rev"],
+                    r["to_rev"]
+                ),
+                None => format!(
+                    "  {when}  board correction taken at a start ({} rev {} -> {}, board {b}): {}",
+                    r["is"].as_str().unwrap_or(""),
+                    r["from_rev"],
+                    r["to_rev"],
+                    r["changed"].as_str().unwrap_or("")
+                ),
+            });
+        }
+    }
+    if !out.is_empty() {
+        out.insert(
+            0,
+            format!("corrections the starts took by themselves, oldest first ({RECORD}; `scribbler hw ID undo` takes the last back):"),
+        );
+    }
+    out
+}
+
 /// For `hw ID`: the corrections taken at the last start that found any, and the user's values that were left.
 pub fn lines(dir: &Path) -> Vec<String> {
     let record: Vec<Value> = read_json(&dir.join(RECORD)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
@@ -255,6 +303,32 @@ pub fn lines(dir: &Path) -> Vec<String> {
     }
     out.extend(open(dir).iter().map(kept_line));
     out.extend(board_lines(dir));
+    out
+}
+
+/// The corrections a printer can take (`hw ID update PATH`), for the Hardware page: each board the library has a
+/// newer revision of - {path "boards.NAME", kind "board", board, is, from, to, changes (in words), why (it was not
+/// taken at a start: null where the next start takes it by itself)} - and each correction of the template a value
+/// of the user's own was left out of - {path, kind "template", yours, template, was}.
+pub fn offered(dir: &Path) -> Vec<Value> {
+    let mut out = Vec::new();
+    if let (Ok(text), Some(lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) {
+        let doc = jsonc::parse(&text).map(|d| d.value).unwrap_or_default();
+        let standing = board_corrections(&text, &lock);
+        for (name, is, from, to) in pending_boards(dir) {
+            let why = match standing.iter().find(|c| c.0 == name) {
+                Some(c) => c.4.clone(),
+                None => Some("it was taken back since (Undo)".to_string()),
+            };
+            let old = Defs::from_lock(&lock).board(&doc["boards"][&name]).cloned().unwrap_or_default();
+            let lib = library::get("boards", &is).cloned().unwrap_or_default();
+            out.push(json!({"path": format!("boards.{name}"), "kind": "board", "board": name, "is": is, "from": from, "to": to,
+                            "changes": board_changes(&old, &lib), "why": why}));
+        }
+    }
+    for k in open(dir) {
+        out.push(json!({"path": k["path"], "kind": "template", "yours": k["yours"], "template": k["now"], "was": k["was"]}));
+    }
     out
 }
 

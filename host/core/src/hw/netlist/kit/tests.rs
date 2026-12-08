@@ -316,3 +316,61 @@ fn the_add_sheet_sees_the_kits_parts_before_they_are_written() {
     // nothing written
     assert_eq!(file(&m), before);
 }
+
+#[test]
+fn a_printer_adopted_before_the_network_devices_were_parts_gets_them_at_its_next_start_and_its_history_says_so() {
+    let m = k1c_printer("net-correction", json!({}));
+    // its file and its lock as the K1C template was before (no Wi-Fi module part)
+    let lib = library::get("printers", K1C).unwrap().clone();
+    let mut old = lib.clone();
+    old["rev"] = json!(lib["rev"].as_u64().unwrap() - 1);
+    old["machine"]["parts"].as_object_mut().unwrap().remove("wifi");
+    let text = adopt::text_of(&adopt::machine_from(K1C, &old, Some("Creality printer, from cfg-hw/printer.cfg")), &[]);
+    assert!(!text.contains("net/wifi"));
+    let (read, _) = super::super::read_text(&text, &Defs::library()).unwrap();
+    let mut lock = Defs::library().lock(&read.uses);
+    lock["definitions"][format!("printers/{K1C}")] = json!({"rev": old["rev"], "definition": old});
+    std::fs::write(m.dir.join(super::super::LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
+    std::fs::write(m.dir.join(crate::hw::FILE), &text).unwrap();
+    let said = super::super::update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    assert!(said.iter().any(|l| l.contains("template correction taken") && l.contains("parts.wifi")), "{said:?}");
+    assert!(file(&m).contains("\"net/wifi\""));
+    let h = super::super::update::history_lines(&m.dir);
+    assert!(h.iter().any(|l| l.contains("template correction taken at a start (creality/k1c") && l.contains("parts.wifi")), "{h:?}");
+}
+
+#[test]
+fn the_hardware_page_sees_a_kits_tags_a_hand_edit_and_a_board_correction_to_take() {
+    let m = k1c_printer("page", json!({}));
+    add_kit(&m, KIT, &args(&["boxes=1"]), false).unwrap();
+    let s = super::super::status(&m).unwrap();
+    let part = |id: &str| s["parts"].as_array().unwrap().iter().find(|p| p["id"] == id).cloned().unwrap_or_else(|| panic!("{id}"));
+    assert_eq!((part("cutter_lever")["kit"].as_str(), part("cutter_lever")["marks"]["x"].as_str()), (Some(KIT), Some("guessed")));
+    assert_eq!((part("cfs1")["run"].as_str(), part("cutter_lever")["mount"].as_str()), (Some("model"), Some("head")));
+    assert_eq!(part("filament_sensor_2")["feeds_from"], "cfs_cable");
+    // (keys said only where the file has them)
+    assert!(part("stepper_x").get("kit").is_none() && part("stepper_x").get("marks").is_none());
+    let tp = s["template_parts"].as_array().unwrap();
+    assert!(tp.contains(&json!("stepper_x")) && !tp.contains(&json!("cutter_lever")));
+    assert!(s["corrections"].as_array().unwrap().is_empty(), "{}", s["corrections"]);
+    assert!(s["edited_by_hand"].is_null());
+    assert!(s["nets"].as_array().is_some_and(|n| !n.is_empty()) && s["mechanics"]["kinematics"].is_object());
+    // the file changed by hand since its last save: said, with what changed
+    std::fs::write(m.dir.join(crate::hw::FILE), file(&m).replacen("\"set\": {\"watts\": 60}", "\"set\": {\"watts\": 70}", 1)).unwrap();
+    let hand = super::super::status(&m).unwrap()["edited_by_hand"].as_str().unwrap_or("").to_string();
+    assert!(hand.contains("+") && hand.contains("\"watts\": 70"), "{hand}");
+
+    // a printer whose lock has an earlier revision of the K1 host board (no USB socket): offered, with what it changes
+    let m = k1c_printer("page-board", json!({}));
+    let (read, _) = super::super::read_text(&file(&m), &Defs::library()).unwrap();
+    let mut lock = Defs::library().lock(&read.uses);
+    let mut old = library::get("boards", "creality/k1-x2000").unwrap().clone();
+    old["rev"] = json!(1);
+    old["connectors"].as_object_mut().unwrap().remove("USB");
+    lock["definitions"]["boards/creality/k1-x2000"] = json!({"rev": 1, "hash": super::super::hash(&old), "definition": old});
+    std::fs::write(m.dir.join(super::super::LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
+    let c = super::super::status(&m).unwrap()["corrections"].clone();
+    let b = c.as_array().unwrap().iter().find(|x| x["path"] == "boards.host").unwrap_or_else(|| panic!("{c}"));
+    assert_eq!((b["kind"].as_str(), b["from"].as_u64(), b["to"].as_u64(), b["why"].is_null()), (Some("board"), Some(1), Some(2), true), "{b}");
+    assert!(b["changes"].as_str().unwrap().contains("connectors.USB"), "{b}");
+}

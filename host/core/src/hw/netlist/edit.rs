@@ -544,6 +544,8 @@ pub fn history(m: &Machine) -> anyhow::Result<Vec<String>> {
     out.push(format!("`scribbler hw {0} undo`: back one save; `scribbler hw {0} revert STAMP`: the file as it was then; `revert template`: the model's template again", m.id));
     // (how the printer came to run from the file: by itself at a start, by hand, ...)
     out.extend(adopt::moves_said(m));
+    // (and the corrections of its template and boards that starts took by themselves)
+    out.extend(super::update::history_lines(&m.dir));
     Ok(out)
 }
 

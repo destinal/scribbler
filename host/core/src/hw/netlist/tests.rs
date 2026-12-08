@@ -1959,6 +1959,12 @@ fn holders_leaving_the_calibration_block_keep_their_last_start_s_figures() {
             && at(&m, "calibration").get("mechanics.tools[1].nozzle[0]").is_some()
     );
     assert!(said.iter().any(|l| l.starts_with("template correction taken (flashforge/creator5-pro rev 2 -> 4): calibration")), "{said:?}");
+    // ... and it stands in the printer's hardware history
+    let h = update::history_lines(&m.dir);
+    assert!(
+        h.iter().any(|l| l.ends_with("template correction taken at a start (flashforge/creator5-pro rev 2 -> 4): calibration")),
+        "{h:?}"
+    );
     assert!(said.iter().any(|l| l == "mechanics.changer.docks[1].at[0] is now stored in the hardware file (no longer read from the configuration at each start): kept at 297.9, the value from the last start (from the printer's saved calibration x_check_pos1 (over printer.cfg's [creator5_toolchanger] t1_dock_x)) - written into the file; `scribbler hw ID undo` reverts it"), "{said:?}");
     assert!(
         said.iter()
