@@ -1825,11 +1825,13 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         ));
     }
     for p in &c.machine.parts {
+        // (a part mounted on something, plugged into nothing - the cutter lever: no "on")
         let on = match &p.raw["on"] {
-            Value::String(s) => s.clone(),
-            other => jsonc::compact(other),
+            Value::Null => String::new(),
+            Value::String(s) => format!(" on {s}"),
+            other => format!(" on {}", jsonc::compact(other)),
         };
-        let mut line = format!("  {} = {} on {on}", p.id, p.is);
+        let mut line = format!("  {} = {}{on}", p.id, p.is);
         if let Some(d) = &p.driver {
             line += &format!(" ({} {})", d.is, d.id);
         }

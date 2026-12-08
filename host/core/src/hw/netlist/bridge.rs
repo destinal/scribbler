@@ -288,6 +288,11 @@ const READ: &[(&str, &[&str])] = &[
     ("display", &["click"]),
     ("buzzer", &["pwm"]),
     ("fan", &["ppr", "paired"]),
+    // the K1 CFS kit's, lowered after the rest (`super::kit`)
+    ("struck-lever", &["x", "touch", "home", "end"]),
+    ("region", &["name", "x", "y_from", "min_z", "enter"]),
+    ("usb-adapter", &["chip", "baud"]),
+    ("unit", &["version", "tube", "self_start_s"]),
 ];
 
 /// The parameters of a part that today's simulated machine does not use, each with why: (name, why). A value can
