@@ -287,19 +287,25 @@ public:
         apply();
     }
 
-    // For the selftest: "click", "volume N", "say" (what it is at: one line on the standard output).
+    // For the selftest: "click", "volume N", "lit" (lit as after a beep, for its 0.9 s), "say" (what it is at: one
+    // line on the standard output).
     void play(const QString &arg)
     {
         if (arg == "click") {
             click();
+        } else if (arg == "lit") {
+            flash.start();
+            lit = true;
+            light();
         } else if (arg.startsWith("volume ")) {
             slider->setValue(arg.mid(7).toInt());
             emit slider->sliderReleased();
         } else {
             quint64 tones = 0;
             const bool now = SoundOut::get()->sounding(id, &tones);
-            printf("sound: %s volume %d %s followed=%d tones=%llu sounding=%d trouble=\"%s\"\n", on ? "on" : "off", volume, own ? "own" : "preferences",
-                   int(heard), static_cast<unsigned long long>(tones), int(now), qPrintable(SoundOut::get()->trouble()));
+            printf("sound: %s volume %d %s followed=%d tones=%llu sounding=%d lit=%d size=%dx%d trouble=\"%s\"\n", on ? "on" : "off", volume,
+                   own ? "own" : "preferences", int(heard), static_cast<unsigned long long>(tones), int(now), int(lit), width(), height(),
+                   qPrintable(SoundOut::get()->trouble()));
             fflush(stdout);
         }
     }
@@ -316,7 +322,7 @@ private:
         QSignalBlocker b(slider);
         slider->setValue(volume);
         setChecked(on);
-        setIcon(style()->standardIcon(on ? QStyle::SP_MediaVolume : QStyle::SP_MediaVolumeMuted));
+        light();
         lamp();
     }
     // the tool tip, and the button lit while a buzzer sounds
@@ -341,8 +347,38 @@ private:
         const bool show = now || (flash.isValid() && flash.elapsed() < 900);
         if (show != lit) {
             lit = show;
-            update();
+            light();
         }
+    }
+    // The speaker and the menu arrow: the style's own, or dark on the yellow while lit - a light theme's dark icon reads on
+    // yellow, a dark theme's white one hardly does. Only the colours change (icon and palette, no style sheet): the
+    // button keeps its size.
+    void light()
+    {
+        const QIcon plain = style()->standardIcon(on ? QStyle::SP_MediaVolume : QStyle::SP_MediaVolumeMuted);
+        if (!lit) {
+            setIcon(plain);
+            setPalette(QPalette());     // (the window's again)
+            update();
+            return;
+        }
+        const QColor ink(0x23, 0x26, 0x29);
+        QIcon dark;
+        const qreal ratio = devicePixelRatioF();
+        for (const QIcon::Mode mode : {QIcon::Normal, QIcon::Active}) {
+            QPixmap px = plain.pixmap(iconSize(), ratio, mode);
+            QPainter p(&px);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(px.rect(), ink);
+            p.end();
+            dark.addPixmap(px, mode);
+        }
+        setIcon(dark);
+        QPalette pal = palette();
+        for (const QPalette::ColorRole role : {QPalette::ButtonText, QPalette::WindowText, QPalette::Text})
+            pal.setColor(role, ink);
+        setPalette(pal);
+        update();
     }
     // lit: yellow under the button, painted here - a style sheet would give the button another size each time
     // (with Breeze 48 x 28 plain, 19 x 19 lit), and the status bar and the window around it would move with each beep
