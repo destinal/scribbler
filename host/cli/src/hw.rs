@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|export-config [PART...|--whole] [--out FILE]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|--json]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|export-config [PART...|--whole] [--out FILE]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|review|confirm N|PATH|--all [MARK]|accept|--json]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -89,6 +89,21 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             bail!("--config: {NO_WRITE}");
         }
         args.drain(i..(i + 2).min(args.len()));
+    }
+    // a draft's review (a hardware file made by `hw import`): what the import was unsure of, settled item by item
+    if let Some(word @ ("review" | "confirm" | "accept")) = args.first().map(String::as_str) {
+        if !hw::netlist::adopted(&m.dir) {
+            bail!("{} follows its printer.cfg: there is no draft hardware file to {word} (`scribbler hw import` makes one)", m.id);
+        }
+        let said = match word {
+            "review" => hw::netlist::review::review(&m.dir)?,
+            "confirm" => hw::netlist::review::confirm(&m.dir, &args[1..])?,
+            _ => hw::netlist::review::accept(&m.dir)?,
+        };
+        for l in said {
+            println!("{l}");
+        }
+        return Ok(());
     }
     if args.first().map(String::as_str) == Some("adopt") {
         // to its model's template (a format 3 hardware.json), only if printer.json then stays byte for byte what it is;

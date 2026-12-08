@@ -593,10 +593,26 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      shows one made from its printer.json (not saved). At a start printer.json is made
                                      from the machine file instead of printer.cfg with SCRIBBLER_MACHINE_FILE=1 or
                                      `set ID machine_file=on` (otherwise as before)
-  hw import printer.cfg [fw.NAME=klipper.bin] [chip.NAME=FAMILY] [board.NAME=PART] [--out FILE]
-                                     a draft machine file from any printer's printer.cfg (read only): its chips by
-                                     their firmware, their USB names or chip.NAME= (stm32f446, stm32g0b1), their
-                                     boards from the parts library; anything it could not work out listed as undecided
+  hw import printer.cfg [model=ID] [fw=FOLDER] [fw.CHIP=klipper.bin] [chip.CHIP=FAMILY] [board.CHIP=BOARD]
+            [title=TEXT] [--out FILE] [--format 1]
+                                     draft a hardware file from a printer's printer.cfg (which is only read). Each
+                                     controller chip gets the library board whose connectors match its pins best -
+                                     the match and the runner-up are shown - or, if nothing matches well, a bare
+                                     chip with its parts on raw pins. A chip's family comes from its firmware
+                                     (fw.CHIP=klipper.bin), its USB name, a comment in the file or chip.CHIP=FAMILY;
+                                     a chip nobody can identify is left out and listed, the rest is still drafted.
+                                     Values the config doesn't state are marked guessed, inferred or from-config,
+                                     and sections that couldn't be turned into parts are listed as not read.
+                                     model=ID and fw=FOLDER (a known model and its firmware files) add what that
+                                     model knows. --format 1 writes the older machine file instead
+  hw ID review | confirm N|PATH ...|--all [MARK] | accept
+                                     go through a drafted hardware file. review lists what the import wasn't sure
+                                     of, least certain first, with the line in hardware.json and the printer.cfg
+                                     line it came from. confirm settles an item (by its number or path, or
+                                     everything with one mark: --all guessed); changing a marked value with `set`
+                                     or `plug` settles it as well. accept ends the draft. None of this is required:
+                                     a draft runs as it is, and `hw ID` shows \"Draft: from printer.cfg, not
+                                     reviewed\" until you accept it
   hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ...
                                      change the hardware: add a part (templates: temperature_sensor, heater_generic,
                                      fan_generic; pins as printer.cfg writes them, e.g. `hw ID add heater_generic
