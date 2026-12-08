@@ -6,6 +6,8 @@
 // platform theme colours apart included - so that every widget follows, not only this program's own
 // colours (shell::look(), told from the palette). Styles that draw with the platform's own colours and
 // ignore a palette (Windows' and macOS's, Kvantum) are swapped for Fusion while a set of our own is shown.
+// On KDE the set is also given as a colour scheme of the program's own (kdeSchemeFile): Breeze colours
+// the menu bar and the top toolbars from a scheme, not from the palette.
 //
 // Following the system on Linux: Qt reads the desktop's light or dark preference (the desktop portal's
 // org.freedesktop.appearance color-scheme) only from 6.5 on, and before that has a dark palette only
@@ -18,7 +20,7 @@
 // in labels, one-line labels' colours): those that are one of the program's colours (shell::Look) or the
 // palette's are changed over to their counterparts in the new set, in every open window, and text coloured
 // by a highlighter is coloured again. What paints itself asks shell::look() as it paints. The printer's
-// screen, the terminals and the 3D view stay dark in both, as they always were.
+// screen and the terminals stay dark in both; the 3D view's background follows the set.
 #pragma once
 #include <QtWidgets>
 #include <functional>
@@ -96,6 +98,51 @@ inline QPalette ownPalette(bool dark)
     p.setColor(QPalette::Disabled, QPalette::Accent, p.color(QPalette::Disabled, QPalette::Highlight));
 #endif
     return p;
+}
+
+// KDE: a colour scheme file of the set (the format of /usr/share/color-schemes), for qApp's
+// KDE_COLOR_SCHEME_PATH - KDE's way to give one program a scheme of its own. Breeze paints the menu
+// bar and the top toolbars (its "tools area") in the scheme's Header colours, read from that file
+// or else from the desktop's scheme, not from the palette: without it they kept the desktop's dark
+// (or light) header under scribbler's light (or dark) set. KDE's platform theme also hands the file
+// to KWin for the window's title bar. Its own name for each set: Breeze reads a file once per name.
+inline QString kdeSchemeFile(bool dark, const QPalette &p)
+{
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    const QString path = dir + (dark ? "/scribbler-dark.colors" : "/scribbler-light.colors");
+    const auto rgb = [](const QColor &c) { return QStringLiteral("%1,%2,%3").arg(c.red()).arg(c.green()).arg(c.blue()); };
+    const auto A = QPalette::Active, D = QPalette::Disabled;
+    // a set of colours as KColorScheme has them: background, alternate, text and the rest
+    const auto group = [&](const char *name, const QColor &back, const QColor &alt, const QColor &text) {
+        return QStringLiteral("[Colors:%1]\nBackgroundNormal=%2\nBackgroundAlternate=%3\nForegroundNormal=%4\nForegroundInactive=%5\n"
+                              "ForegroundActive=%6\nForegroundLink=%7\nForegroundVisited=%8\nForegroundNegative=%9\n")
+                   .arg(QString::fromLatin1(name), rgb(back), rgb(alt), rgb(text), rgb(p.color(D, QPalette::Text)), rgb(p.color(A, QPalette::Highlight)),
+                        rgb(p.color(A, QPalette::Link)), rgb(p.color(A, QPalette::LinkVisited)))
+               .arg(rgb(p.color(A, QPalette::BrightText)))
+               + QStringLiteral("ForegroundNeutral=%1\nForegroundPositive=%2\nDecorationFocus=%3\nDecorationHover=%3\n\n")
+                     .arg(dark ? "244,197,115" : "110,73,0", dark ? "127,224,164" : "20,90,52", rgb(p.color(A, QPalette::Highlight)));
+    };
+    const QColor window = p.color(A, QPalette::Window), text = p.color(A, QPalette::WindowText);
+    QString s = QStringLiteral("[General]\nColorScheme=%1\nName=%1\n\n").arg(dark ? "scribbler-dark" : "scribbler-light");
+    s += group("Window", window, p.color(A, QPalette::AlternateBase), text);
+    s += group("Header", window, p.color(A, QPalette::AlternateBase), text);
+    s += group("Header][Inactive", window, p.color(A, QPalette::AlternateBase), text);
+    s += group("View", p.color(A, QPalette::Base), p.color(A, QPalette::AlternateBase), p.color(A, QPalette::Text));
+    s += group("Button", p.color(A, QPalette::Button), p.color(A, QPalette::Midlight), p.color(A, QPalette::ButtonText));
+    s += group("Selection", p.color(A, QPalette::Highlight), p.color(A, QPalette::Highlight), p.color(A, QPalette::HighlightedText));
+    s += group("Tooltip", p.color(A, QPalette::ToolTipBase), p.color(A, QPalette::ToolTipBase), p.color(A, QPalette::ToolTipText));
+    s += group("Complementary", window, p.color(A, QPalette::AlternateBase), text);
+    s += QStringLiteral("[ColorEffects:Disabled]\nColor=56,56,56\nColorAmount=0\nColorEffect=0\nContrastAmount=0.65\nContrastEffect=1\n"
+                        "IntensityAmount=0.1\nIntensityEffect=2\n\n[ColorEffects:Inactive]\nEnable=false\n\n");
+    s += QStringLiteral("[WM]\nactiveBackground=%1\nactiveBlend=%1\nactiveForeground=%2\ninactiveBackground=%1\ninactiveBlend=%1\ninactiveForeground=%3\n")
+             .arg(rgb(window), rgb(text), rgb(p.color(D, QPalette::WindowText)));
+    QFile f(path);
+    if (f.open(QIODevice::ReadOnly) && f.readAll() == s.toUtf8())
+        return path;
+    f.close();
+    if (!QDir().mkpath(dir) || !f.open(QIODevice::WriteOnly | QIODevice::Truncate) || f.write(s.toUtf8()) < 0)
+        return QString();
+    return path;
 }
 
 // The classes a platform theme can colour apart from the rest (QApplicationPrivate::initializeWidgetPalettesFromTheme)
@@ -462,6 +509,12 @@ private:
         if (QApplication::style()->name().compare(originalStyle, Qt::CaseInsensitive) != 0)
             if (QStyle *s = QStyleFactory::create(originalStyle))
                 QApplication::setStyle(s);
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+        if (kdeScheme) {        // (before the palette: Breeze and KDE's theme read it when the palette changes)
+            qApp->setProperty("KDE_COLOR_SCHEME_PATH", QVariant());
+            kdeScheme = false;
+        }
+#endif
         QApplication::setPalette(QPalette());       // (no colour of its own: all the theme's)
         for (auto it = classesKept.cbegin(); it != classesKept.cend(); ++it)
             QApplication::setPalette(it.value(), it.key().constData());
@@ -497,6 +550,17 @@ private:
         schemeAsked = true;
 #endif
         const QPalette p = ownPalette(dark);
+#if defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
+        // KDE (Breeze's menu bar and top toolbars, KWin's title bar): the set as a colour scheme of this program's own
+        if (QApplication::style()->name().startsWith(QLatin1String("breeze"), Qt::CaseInsensitive)
+            || qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains(QLatin1String("KDE"), Qt::CaseInsensitive)) {
+            const QString file = kdeSchemeFile(dark, p);
+            if (!file.isEmpty()) {
+                qApp->setProperty("KDE_COLOR_SCHEME_PATH", file);
+                kdeScheme = true;
+            }
+        }
+#endif
         QApplication::setPalette(p);
         for (auto it = classesKept.cbegin(); it != classesKept.cend(); ++it)
             QApplication::setPalette(p, it.key().constData());
@@ -553,6 +617,7 @@ private:
     QSet<QByteArray> forcedClasses;
     QPalette tipPalette;
     bool tipKept = false;
+    bool kdeScheme = false;     // KDE_COLOR_SCHEME_PATH set to a set of ours (kdeSchemeFile)
     int portal = -1;        // the portal's color-scheme (-1: not asked or no answer)
 #if defined(SCRIBBLER_DBUS) && defined(Q_OS_UNIX) && !defined(Q_OS_DARWIN)
     bool watching = false;
