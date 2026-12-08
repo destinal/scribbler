@@ -184,6 +184,15 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Hi / K2 closed-loop motor boards, belt modules | - | - | only level |
 | Attachable probes other than the BTT Eddy | - | - | only level |
 
+What the simulated machine is made of - which motor is on which pin, where a switch sits, how
+big the bed is - comes from the printer's hardware file (`machines/ID/hardware.json`;
+[hardware-file.md](hardware-file.md)), at every level. A stock model's template was checked
+against the machine that model's own `printer.cfg` describes, and each template keeps the
+description it gives as a reference in the tests. A printer of your own is as right as the file
+drafted from its `printer.cfg`, which lists what it was unsure of. Only values the firmware sets
+itself (microsteps, calibration results, its own thermistor tables) are still taken from
+`printer.cfg` at a start.
+
 Level 2 covers only chips running Klipper or Kalico: the engine speaks Klipper's protocol.
 Devices with a vendor protocol get a level 3 model instead.
 

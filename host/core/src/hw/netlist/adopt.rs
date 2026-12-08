@@ -489,7 +489,12 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .map(|l| Defs::from_lock(&l))
             .unwrap_or_default();
-        match candidate(m, kept, defs, &now) {
+        // (its title is its own: a kept file is the same machine whatever the description was called then)
+        let kept_as = candidate(m, kept, defs, &now).map(|mut c| {
+            c.made["name"] = has_value["name"].clone();
+            c
+        });
+        match kept_as {
             Ok(c) if serde_json::to_vec_pretty(&c.made)? == has => {
                 lines.push(format!("the file this printer had before (kept as {KEPT}) still gives its printer.json: taken up again, with what was written in it"));
                 pick = Some((c, Source::Kept, true, Vec::new()));

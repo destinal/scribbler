@@ -5,6 +5,12 @@ This page is the reference for that file ("format 3") and for the parts library 
 It describes what the program reads today. Things that were designed but never built are listed
 at the end, under [Not built yet](#not-built-yet).
 
+The file is the only description of a printer's hardware. A `printer.cfg` is read once, to draft
+a file from it; after that it is only compared with the file (the config check) and asked for
+the few values that the firmware sets rather than the hardware (see
+[What a start still reads from printer.cfg](#what-a-start-still-reads-from-printercfg)).
+scribbler never writes `printer.cfg`.
+
 The keys on this page are checked against the reader by a test, so the page cannot silently fall
 behind the code. The same key lists exist as JSON Schema files in `host/core/schema/`.
 
@@ -14,6 +20,8 @@ behind the code. The same key lists exist as JSON Schema files in `host/core/sch
 - [References](#references)
 - [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, chips on USB and CAN, run modes
 - [A file drafted from printer.cfg](#a-file-drafted-from-printercfg): import, the draft block, review, confirm, accept
+- [Printers made by an earlier version](#printers-made-by-an-earlier-version)
+- [What a start still reads from printer.cfg](#what-a-start-still-reads-from-printercfg)
 - [The files beside it](#the-files-beside-it)
 - [The library](#the-library)
 - [Commands](#commands)
@@ -433,9 +441,7 @@ has a `run` of its own with the modes its type lists.
 `scribbler hw import printer.cfg` reads a Klipper configuration and writes a format 3 hardware
 file for it. The configuration is only read. A printer of your own (`create NAME generic-cb1
 CARD.img cfg=printer.cfg fw.mcu=klipper.bin ...`) gets its hardware file this way when it is
-made; one made by an earlier version moves at its next start, if the drafted file gives exactly
-the machine its `printer.cfg` gave, and keeps its old file as `hardware.format1.json`. If the two
-would differ, the printer stays as it is and the start says what differs.
+made.
 
 What the import decides, and how it says so:
 
@@ -482,6 +488,49 @@ is accepted.
 - `hw ID accept` ends the draft. The block stays, with `"accepted": true`, so the source lines
   remain.
 
+## Printers made by an earlier version
+
+Earlier versions described a printer from its `printer.cfg` at every start ("Legacy"), or from a
+format 1 `hardware.json`. Both are retired. Such a printer is given its format 3 file by itself
+at its next start (or at once with `hw ID adopt`; `--dry-run` shows what would happen):
+
+1. If its model's template gives exactly the machine its `printer.cfg` described, byte for byte
+   in `printer.json`, the printer gets a copy of the template.
+2. If not, a file is drafted from its own `printer.cfg` (as `hw import` does). If that gives
+   exactly the same machine, the printer gets the draft. This is the usual case for a printer
+   with another firmware's configuration or with parts added to its `printer.cfg`.
+3. If neither is the same machine, the printer gets the nearer of the two, marked as a draft,
+   with every difference listed in the file's `draft` block. The start prints them, and
+   `hw ID review` shows them later.
+
+The start says in one line which of these happened. The printer's chips keep running the way
+they did. The old files are kept beside the new one (`hardware.format1.json`,
+`printer.legacy.json`), and `hw ID moves` tells the story afterwards.
+
+`hw ID unadopt` puts the old files back, for use with an earlier version of scribbler. This
+version does not run a printer without a hardware file, so its next start here gives the printer
+one again (the same one, if it still describes the same machine).
+
+A printer that cannot be given a file - its `printer.cfg` is missing or cannot be read - does
+not start. The error says so and names the command that makes a file by hand
+(`scribbler hw import PRINTER.CFG model=ID --out FILE`).
+
+## What a start still reads from printer.cfg
+
+The hardware file says what the machine is. A few numbers are not properties of the hardware:
+the firmware sets them at run time, or measured them on this one printer. Those are read from
+the printer's `printer.cfg` at each start (read only), and the start lists each one it took:
+
+| What | Where it is read | Why it is not in the file |
+|---|---|---|
+| A stepper driver's `microsteps` (TMC2208, TMC2209, TMC2240, and the motor control built into the Creator 5's and K3's main chip) and that built-in driver's `run_current` | The driver's or stepper's section | The firmware writes them into the driver when Klipper starts. The same driver chip can be set either way; changing the value in `printer.cfg` changes the real machine too. The library marks such a parameter `"set_by": "firmware"`. |
+| The numbers named in the file's [`calibration`](#calibration) block (tool holder positions, nozzle offsets) | The section and key each entry names, and on a Creator 5 the firmware's saved calibration, which overrides them | The firmware's own calibration measured them on this printer and stores them itself. |
+| The hot end's and the bed's thermistor table, where the configuration defines its own (`[thermistor NAME]` with temperature and resistance points) | Those sections | The firmware converts the reading with them; the simulated thermistor must use the same table to show the same temperature. |
+| With filament boxes fitted: which filament switch the boxes feed, and the pin of the switch at the cutter | `[box]` (`filament_sensor`, `switch_pin`), or `[cut]` | This one *is* wiring, and belongs in the file. It is not there yet: see [Not built yet](#not-built-yet). |
+
+If `printer.cfg` lacks a value, the file's own figure or the part type's default is used, and
+the start says that too. Nothing else is taken from `printer.cfg` when a printer starts.
+
 ## The files beside it
 
 All of these are in the printer's folder and are written by scribbler. Do not edit them, with
@@ -491,11 +540,11 @@ the exception noted for the lock.
 |---|---|
 | `hardware.lock.json` | The lock: each library definition the printer uses, with its revision, a fingerprint and its whole text. The printer runs from these. `"strict": true` means the file is held to the strict check (see [What is checked](#what-is-checked)). Editing a definition here by hand is noticed, and library corrections then no longer overwrite it. |
 | `hw-history/` | The previous `hardware.json` at every save, and at every hand edit a start notices. The newest 20. `hw ID history`, `undo` and `revert` use it. |
-| `hardware.moves.json` | A log of the printer's moves between following its `printer.cfg` ("Legacy") and having its own hardware file. The newest 20. |
+| `hardware.moves.json` | A log of how the printer came to its hardware file (and of any `unadopt`). The newest 20. `hw ID moves` reads it. |
 | `hardware.updates.json` | What a start took, and what it left, when the template had a newer revision. The newest 10. |
-| `hardware.format1.json` | The format 1 file the printer had before it moved to format 3. |
-| `hardware.format3.json`, `hardware.format3.lock.json` | The format 3 file and lock, kept when a printer is taken back to its `printer.cfg`. A later `adopt` picks them up again. |
-| `printer.legacy.json` | The `printer.json` the printer had while it followed its `printer.cfg`, kept for going back. |
+| `hardware.format1.json` | The format 1 file the printer had before it was given its format 3 file. Nothing reads it; it is kept for `unadopt`. |
+| `hardware.format3.json`, `hardware.format3.lock.json` | The format 3 file and lock, kept by `unadopt`. The next start picks them up again if they still describe the same machine. |
+| `printer.legacy.json` | The `printer.json` that was made from the printer's `printer.cfg` when it was given its file: what the new file was compared with. Kept for `unadopt`. |
 | `printer.json` | What the emulators read. It is made from the hardware file at each start. |
 
 ## The library
@@ -545,7 +594,6 @@ file's meaning changes.
 | `power` | object | `in_v`, `about`. |
 | `firmware` | object | For boards whose firmware scribbler fetches or builds: `fetch`, `file`, `klipper`, `build`. |
 | `labels_known`, `labels_about` | true/false, text | Whether the connector names are the printed ones, and where they come from. |
-| `slots`, `pins`, `soldered` | | Format 1, being retired. `slots` entries have `for` and `kinds`; `pins` entries have `uses`. |
 
 A connector:
 
@@ -567,10 +615,8 @@ A connector:
 |---|---|---|
 | `schema`, `id`, `rev`, `name`, `about`, `sources` | | As for every library file. |
 | `kind` | text | The folder: `"motor"`, `"fan"`, ... |
-| `netlist` | object | What a format 3 machine needs. A type without it cannot be used in one. |
-| `format3` | text | On a format 1 type without `netlist`: how a format 3 file says the same thing (`mechanics.wiper`, a net, a kit). |
+| `netlist` | object | Required. What a machine needs of the type: its ports, signals, parameters and the rule that builds it. |
 | `params` | object | Figures of the part itself that the simulator reads. |
-| `machine_kinds`, `pins`, `interface`, `drive` | | Format 1, being retired. |
 
 `netlist`:
 
@@ -612,7 +658,7 @@ A connector:
 
 ## Commands
 
-All of these are `scribbler hw ID ...` for a printer that has a format 3 file. Commands that
+All of these are `scribbler hw ID ...`. Commands that
 change the file keep your comments and layout, refuse a change that does not check, and save
 the previous file to the history.
 
@@ -637,7 +683,10 @@ the previous file to the history.
 | `hw ID export-config [PART...\|--all] [--out FILE]` | Writes configuration lines for parts, for you to apply. scribbler never writes `printer.cfg`. |
 | `hw ID update [PATH]` | Takes a correction of the template or a board that a start left alone. |
 | `hw ID history`, `undo`, `revert STAMP` | Lists earlier saves, takes the last change back, or goes back to one. |
-| `hw ID adopt [--dry-run] [--anyway]`, `unadopt` | Moves a printer that follows its `printer.cfg` onto its model's template, and back. A printer of your own (no template) moves onto a file drafted from its `printer.cfg`. |
+| `hw ID adopt [--dry-run]` | Gives a printer made by an earlier version its hardware file now, instead of at its next start. `--dry-run` only shows what it would get and what would differ. See [Printers made by an earlier version](#printers-made-by-an-earlier-version). |
+| `hw ID unadopt` | Puts the files back as they were before that, for an earlier version of scribbler. |
+| `hw ID moves` | How the printer came to its hardware file. |
+| `hw ID backups` | Configuration files that an early version of scribbler changed, as they were before. They are kept on this computer. |
 | `hw import printer.cfg [model=ID] [fw=FOLDER] [fw.CHIP=klipper.bin] [chip.CHIP=FAMILY] [board.CHIP=BOARD] [title=TEXT] [--out FILE]` | Drafts a hardware file from a `printer.cfg`. See [A file drafted from printer.cfg](#a-file-drafted-from-printercfg). |
 | `hw ID review`, `confirm N\|PATH\|--all [MARK]`, `accept` | Goes through a drafted file: lists what is uncertain, settles items, ends the draft. |
 
@@ -722,7 +771,7 @@ checked by scribbler itself.
 
 These are in the design but not in the program. Do not use them in a file.
 
-- **`define`**: a board definition copied into the machine file and changed for one printer
+- **`define`**: a board definition copied into the hardware file and changed for one printer
   (`hw ID fork`), and `scribbler parts export` to turn it into a library file.
 - **Port types and electrical rules**: typed ports (`gpio`, `pwm`, `power`, `coils`, ...) with
   compatibility rules, one driver per net, and voltage warnings. Today a part's `plugs` must
@@ -739,5 +788,7 @@ These are in the design but not in the program. Do not use them in a file.
 - **A thermistor on SPI** (a MAX31865 for a PT100), and a probe that is a coil read over I2C or
   USB (`probe/btt-eddy`, `sensor/ldc1612`) as a part of the machine: such a part is kept in the
   file and not simulated. An eddy probe is simulated as an attachment only.
+- **The filament boxes' coupling as part of the file.** Which filament switch the boxes feed, and
+  the cutter's switch, are still read from `[box]` or `[cut]` in `printer.cfg` at each start.
 - **A user's own library folder.** The library is what is compiled into the program.
 - **`kinematics.motors` derived from `drives`.** Both are written today and must agree.

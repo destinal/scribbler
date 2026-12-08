@@ -264,8 +264,7 @@ takes effect at the next start.
 
 A simulated chip uses the Klipper dictionary of its own program. To make it use another
 build's - for example the one in a real printer's chip - choose that firmware file:
-`scribbler hw ID run CHIP simulated dict=FILE` (`scribbler set ID chip.CHIP=simulated
-dict=FILE` on a printer that follows its printer.cfg; on the Hardware page, "Simulated, from a
+`scribbler hw ID run CHIP simulated dict=FILE` (on the Hardware page, "Simulated, from a
 file..."). FILE is a chip program (.bin, .hex or .uf2) and is checked at once: it must hold a
 Klipper dictionary for the same chip family (on the Creator 5, an OpenCreator build for the
 same board: FlashForge's own firmware is refused, the simulated chip has no model of it). A copy
@@ -279,23 +278,24 @@ has no dictionary (a program written only in part, or one that is not Klipper).
 What the machine is made of - its boards, the parts on their connectors, the mechanics - is one
 file for each printer, `machines/ID/hardware.json`. [docs/hardware-file.md](docs/hardware-file.md)
 is its reference: every key, the parts library, the commands that change it, and how a file is
-drafted from a `printer.cfg`.
+drafted from a `printer.cfg`. That file is the only description of the hardware. A `printer.cfg`
+is read once to draft it, and afterwards only checked against it and asked for the few values
+the firmware sets itself (microsteps, calibration results). A printer made by an earlier version
+is given its file at its next start, and the start says how it went.
 
 `host/target/release/scribbler` does the same from the command line (`scribbler help`); a
 started printer is its `run` command in a separate process, so printers keep running when the
 window is closed.
 
 - **A printer matches its firmware until you fit parts.** Fitting a part works as on a real
-  machine: a part on a free pin, and lines in the printer's `printer.cfg`. scribbler does the
-  first (the part is on the simulated board from the next start); you add the lines yourself:
-  `scribbler hw ID export-config [--out FILE] [--diff]` (the Hardware tab's "Export the config
-  lines…") writes them out on this computer, to paste or to apply with `patch`. scribbler never
-  writes the printer's configuration or Klipper's files, so until you add the lines the
-  firmware does not know about the part (status and the window point this out). Available now: a
-  NeoPixel strip (its colours are decoded from the pin's signal and shown), a second runout
-  switch, an extra thermistor. Listed, with the reason they are not available yet: CR-Touch on a printer not built
-  for one, switch probes, Cartographer/Beacon, a USB camera - reasons older than `scribbler
-  attach`, which now fits probes, a BTT Eddy and a webcam (sections below).
+  machine: a part on a connector or a free pin, and lines in the printer's `printer.cfg`.
+  scribbler does the first: `scribbler hw ID add NAME = TYPE on WHERE` or the Hardware page puts
+  the part into the hardware file, and it is on the simulated board from the next start. You add
+  the lines yourself: `scribbler hw ID export-config PART [--out FILE]` (the Hardware page's
+  "Export the config lines…") writes them out on this computer. scribbler never writes the
+  printer's configuration or Klipper's files, so until you add the lines the firmware does not
+  know about the part; the config check (`scribbler hw ID lint`, and each start) points that
+  out. Probes, a BTT Eddy and a webcam are fitted with `scribbler attach` (sections below).
 - **Things you can do to a running printer** (the window's "At the printer" menu and panel):
   take the filament out, open a door, tilt or bow the bed, work a filament box. What can go
   wrong with a part - an unplugged thermistor, a broken heater, a stalled fan, and more - is
@@ -2395,7 +2395,7 @@ The serial console can be shared: `tools/serial-hub.py` (a read-only watch socke
 | `qemu/hw/misc/scribbler_board_bound.h`, `scribbler_cpu_time.h`, `scribbler_darwin.h` | parts of the time control: a board short of this computer, its processor time on each system, macOS's waits |
 | `qemu/hw/misc/scribbler_jpeg.c` | a baseline JPEG decoder for the T113's video engine |
 | `qemu/hw/arm/gd32f303.c` | the printers' microcontrollers: GD32F303 (KE, K1 and Hi mainboards and tool heads) and GD32E230 (K1 bed) - clocks, GPIO, ADC, USART, timers; Creality's boot loader protocol where the printer asks for it |
-| `qemu/hw/arm/printer_boards.c` | the simulated printer on the chips' pins, from a description made from the printer's machine file or its own Klipper configuration: axes, end and limit switches, stepper drivers' serial lines, heaters, thermistors and a chamber, fans with their speed signals, CR-Touch and attached probes, strain gauges and load cells (HX711, CS1237), accelerometers (ADXL345, LIS2DW, LSM6DSO) and the resonances they measure, the filament cutter's lever, the tool changers' docks, the bed's shape |
+| `qemu/hw/arm/printer_boards.c` | the simulated printer on the chips' pins, from a description made from the printer's hardware file: axes, end and limit switches, stepper drivers' serial lines, heaters, thermistors and a chamber, fans with their speed signals, CR-Touch and attached probes, strain gauges and load cells (HX711, CS1237), accelerometers (ADXL345, LIS2DW, LSM6DSO) and the resonances they measure, the filament cutter's lever, the tool changers' docks, the bed's shape |
 | `qemu/hw/arm/usb_adapter.c` | a USB serial adapter a user plugs into any printer's USB socket (CH340, CDC ACM, FT232R or CP2102) with an RS-485 line of filament units behind it, and a tap of the line |
 | `patches/qemu-11.1.3.patch` | the changes to QEMU's own files: see "Changes to QEMU itself" |
 

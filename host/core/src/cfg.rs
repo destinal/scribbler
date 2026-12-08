@@ -1,6 +1,16 @@
 //! A printer's description for the board simulator, from the printer's own Klipper configuration
 //! (the same work as tools/printer-desc.py, which stays for use by hand).
 //!
+//! Since 2026-12-08 no printer starts from this description: a printer's hardware is its hardware file
+//! (hw::netlist). What is left for this module:
+//! - the importer's reader: `describe_with` is what `hw::netlist::draft` turns into a hardware file (`hw import`,
+//!   `create` of a generic printer), what `hw::netlist::adopt` compares a printer's new file with when it is given
+//!   one, and what the `describe` command prints;
+//! - the Klipper configuration parser everything shares (`read`, `parse`, `Config`, `matching`, `wildcard`);
+//! - what a start still asks a printer.cfg, because the firmware sets it and not the hardware: a driver's
+//!   microsteps and current and the "calibration" block's figures (read by `hw::netlist::bridge`, section and key),
+//!   `saved_calibration`, `thermistor_tables`; and `box_coupling` (wiring, read here until the file has a key for it).
+//!
 //! From printer.cfg come the chips, which pin steps which motor and how far a step goes, the
 //! stepper drivers and their serial lines, end switches or sensorless homing, heaters and
 //! thermistors, the probe, fans with a speed signal, filament switches, lights, the accelerometer.
@@ -537,6 +547,9 @@ pub struct Hints {
     /// printer's attachments: an eddy probe's own chip, a CAN toolhead board), as it names
     /// them: left out of the description without a word about their firmware.
     pub elsewhere: Vec<String>,
+    /// The description's name, where the model gives one (a printer of the user's own: its model's name, as the
+    /// maker's name in the default title would be wrong). None: named by the configuration's path, as ever.
+    pub title: Option<String>,
 }
 
 impl Hints {
@@ -572,6 +585,8 @@ impl Hints {
             chips,
             simulated_only,
             elsewhere: Vec::new(),
+            // (a printer of the user's own is not its board maker's: named by its model)
+            title: (model["generic"] == true).then(|| model["name"].as_str().map(str::to_string)).flatten(),
         }
     }
 }
@@ -631,7 +646,13 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
     }
     let from = path.parent().and_then(|d| d.file_name()).map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
     let mut d = Map::new();
-    d.insert("name".into(), json!(format!("Creality printer, from {from}/{}", path.file_name().unwrap_or_default().to_string_lossy())));
+    d.insert(
+        "name".into(),
+        json!(hints
+            .title
+            .clone()
+            .unwrap_or_else(|| format!("Creality printer, from {from}/{}", path.file_name().unwrap_or_default().to_string_lossy()))),
+    );
     d.insert("kinematics".into(), json!(kin));
     d.insert("corexy".into(), json!(kin == "corexy"));
 

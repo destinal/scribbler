@@ -14533,3 +14533,47 @@ with the thermistor change; the K1 family on the installed emulator (it cannot s
   G28 ok in every run (C5 Pro 26-84 s, K1C 43-74 s, longer at higher load on every path). Idle factors and stall
   lines vary with the host's load on every path alike (a Linux-path K1C run had 1.59 and 12 stalls).
 - **Not tested:** real Windows and macOS (the release build and the printer-speed workflow are the next look).
+
+## hardware.json (format 3) is the only source; Legacy and format 1 retired (2026-12-08, job hwstep4)
+- **What:** step 4 of the hardware-file migration (the owner's decision of 2026-12-08). A printer's hardware is its
+  `machines/ID/hardware.json` and nothing else. The description from printer.cfg at every start (Legacy:
+  `cfg::describe_with` in `Machine::prepare`) and the format 1 machine file (hw/{check,compile,config,edit,import,
+  klipper,show}.rs, generic/import.rs, SCRIBBLER_MACHINE_FILE, machine_file=on, `describe --machine-file`,
+  `hw import --format 1`, the format 1 words of `hw ID`) are gone; each retired command answers with what replaces it.
+- **A printer from before:** `Machine::start_with` gives it its file first (`hw::netlist::adopt::at_start` ->
+  `adopt_by`), then starts from it: (a) the model's template, or the file kept by an earlier `unadopt`, where the
+  bridge then gives byte for byte the printer.json its printer.cfg gave; (b) else a draft from its own printer.cfg
+  (`draft::draft`) where that is byte for byte; (c) else the nearer of the two (the template on a tie), marked as a
+  draft with every difference in `draft.undecided` / `draft.not_carried`, in hardware.moves.json and in the start's
+  line. hardware=stock printers are compared with the stock configuration's copy (cfg-hw). Mods (machine.json
+  "mods") no longer bar the move. A model without a template is drafted. If no file can be made the start stops
+  with the `scribbler hw import` hint: there is no fallback. Old files stay beside (hardware.format1.json,
+  printer.legacy.json); `hw ID unadopt` puts them back for an earlier scribbler (this version moves the printer again
+  at its next start); `hw ID moves` tells the story.
+- **prepare:** `Machine::prepare()` on a printer without a file is an error (`hw::no_file`). `prepare_unmoved()`
+  (crate-private) is the one place that still describes a machine from printer.cfg: the move's comparison and
+  `create` (`prepare_new()`, then `adopt::at_create`). `description_now()` (the dry run) likewise.
+- **What cfg.rs still is:** the importer's reader (`describe_with`: `hw import`, the draft at `create` of a generic
+  printer, the move's comparison, and the `describe` command, which shows what the import reads), the Klipper
+  configuration parser everything shares (read, parse, Config, Section, matching, wildcard), and the readers of
+  what the firmware sets. A start reads from printer.cfg only: drivers' microsteps and the in-chip driver's
+  run_current (`bridge::imposed`, parameters with "set_by": "firmware"); the "calibration" block's figures and a
+  Creator 5's saved calibration (`bridge::calibrated`, `cfg::saved_calibration`); the hot end's and bed's
+  thermistor tables (`cfg::thermistor_tables`); and - NOT a firmware value, left because no key of the file says
+  it yet - the filament boxes' coupling (`cfg::box_coupling` in `Machine::box_member_with`: which filament switch
+  the boxes feed, the cutter's switch pin).
+- **Readers of the old file repointed:** chips view, crash report, runner and capture ask
+  `hw::netlist::view::of_printer` (boards with their chips, parts with their pins). hw/config_now.rs: the read-only
+  look at the configuration as it is now (config check), `unified` diff, `backups`.
+- **Library:** format 1 keys removed from 75 files, 11 format-1-only device files and boards/generic/
+  klipper-can-toolhead removed, a device needs "netlist"; schema files rewritten. No "rev" raised.
+- **Tests:** `hw::netlist::reference_tests`: every template against its own reference printer.json
+  (host/core/src/testdata/templates/, inputs.json + VENDOR-NAME.printer.json; a new template needs both). The
+  byte-for-byte gate against cfg.rs was run one last time on the stock configurations of 20 models before the
+  references were written: 19 identical, the SV08 differs in its chips' serial names only (known).
+- **FFI for the GUI:** nvm_hw_view_json, nvm_hw_change_json, nvm_hw_config_json stay and always return an error
+  that says they are retired; nvm_hw_file_json's "taken_back" is always false; op "adopt" ignores "anyway".
+  gui/ was not touched (job hwgui).
+- **Generic printers' title:** printer.json's name for a generic model is the model's name, not "Creality printer,
+  from cfg-now/printer.cfg" (`cfg::Hints::title`). Templated models are unchanged.
+

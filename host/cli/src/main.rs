@@ -616,17 +616,15 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      or `plug` settles it as well. accept ends the draft. None of this is required:
                                      a draft runs as it is, and `hw ID` shows \"Draft: from printer.cfg, not
                                      reviewed\" until you accept it
-  hw ID adopt [--dry-run] [--anyway] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]
-                                     adopt: move a printer from following its printer.cfg to a hardware.json of its own
-                                     (format 3: boards, parts on connectors or pins, a lock file), made from its model's
-                                     template - only if that gives byte for byte the printer.json a start writes now
-                                     (--dry-run: say whether and list what differs, switch nothing; --anyway: move it
-                                     anyway, taking the template's machine with the differences listed). A start makes
-                                     the byte-for-byte move automatically (reported at the start; `hw ID history`). `hw ID`
-                                     then shows the template and its
-                                     revision, the boards, each chip and how it runs, each part with its connector or
-                                     pin, and the lock. unadopt: back to following printer.cfg (the file is kept beside
-                                     and taken up again by a later adopt; a start no longer moves it automatically). run: how a chip runs - emulated (the device's
+  hw ID adopt [--dry-run] | unadopt | moves | run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]
+                                     adopt: give a printer made by an earlier version its hardware file now (a start
+                                     does the same by itself): its model's template where that is the same machine,
+                                     byte for byte in printer.json; else a draft from its own printer.cfg; else the
+                                     nearer of the two, marked as a draft with what differs listed. --dry-run: show
+                                     what it would get and change nothing. unadopt: put the files back as they were
+                                     before, for an earlier version of scribbler (this version gives the printer a
+                                     hardware file again at its next start). moves: how the printer came to its file.
+                                     run: how a chip runs - emulated (the device's
                                      actual firmware in an emulated processor: most accurate, about a core per chip) or
                                      simulated (our own translation of the firmware into scribbler's engine: fast, only
                                      as accurate as our translation) - written into
