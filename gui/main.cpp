@@ -38,6 +38,7 @@
 #include "flashnote.h"
 #include "report.h"
 #include "wizard.h"
+#include "genericprinter.h"
 
 // SCRIBBLER_CRASH_FIXTURE=FILE.json, for the self-test's pictures: a crash record (FORMAT.md's RECORD), or an object with
 // "chip_crash" and/or "klipper_stop", laid over every running or not running printer's status and list entry
@@ -2974,6 +2975,12 @@ public:
         loader->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         loader->setToolTip(tr("What starts the firmware. Creality's own comes from a factory package for the board's family, with the partition table; nocryboot is the nocry project's open replacement, downloaded from its releases"));
         form->addRow(tr("Boot loader"), loader);
+        // a Klipper printer of the user's own (a generic model): the card image, printer.cfg and the chips' firmware instead
+        for (QWidget *w : {static_cast<QWidget *>(source), static_cast<QWidget *>(lines), static_cast<QWidget *>(loader)})
+            makerRows << w << form->labelForField(w);
+        generic = new GenericFiles(this);
+        generic->addTo(form, 1);
+        generic->changed = [this] { pick(models->currentRow()); };
         l->addLayout(form);
         // the two dials (print experience, hardware) and, with Advanced, each setting they set
         dials = new PresetDials;
@@ -3017,7 +3024,13 @@ public:
         whole->addWidget(bar);
         buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
         make = buttons->addButton(tr("Create"), QDialogButtonBox::AcceptRole);
-        whole->addWidget(buttons);
+        // (why Create waits, beside it: a generic printer's files)
+        auto *foot = new QHBoxLayout;
+        waitReason = new QLabel;
+        waitReason->setEnabled(false);
+        foot->addWidget(waitReason, 1);
+        foot->addWidget(buttons);
+        whole->addLayout(foot);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(make, &QPushButton::clicked, this, [this] { go(); });
         connect(models, &QListWidget::currentRowChanged, this, [this](int row) { pick(row); });
@@ -3070,6 +3083,7 @@ public:
     }
 
     QString made;       // the new printer's id
+    bool madeOwn = false;       // ... a Klipper printer of the user's own (its Hardware page is shown next)
     // For the selftest: "model ID", "name TEXT", "source PATH" and "chips DIR" (an eMMC's printer), "make", and the dials' words (PresetDials::play)
     void play(const QString &what, const QString &arg)
     {
@@ -3102,6 +3116,9 @@ public:
             skipSetup->setChecked(arg == "on" && skipSetup->isEnabled());
         } else if (what == "make") {
             go();
+        } else if (what == "scroll") {      // "scroll end": the choices' bottom in view (a grab of the lower half)
+            scroll->verticalScrollBar()->setValue(arg == "end" ? scroll->verticalScrollBar()->maximum() : 0);
+        } else if (generic->play(what, arg)) {
         } else {
             dials->play(what, arg);
         }
@@ -3172,6 +3189,12 @@ private:
             return;
         }
         const QJsonObject m = list.at(row).toObject();
+        // a Klipper printer of the user's own: its files instead of the maker's storage, firmware line and boot loader
+        const bool own = m["generic"].toBool();
+        generic->setShown(own);
+        for (QWidget *w : std::as_const(makerRows))
+            if (w)
+                w->setVisible(!own);
         // a printer made from its owner's eMMC (the Creator 5): no "new, from the firmware"; its chips' firmware chosen
         const bool fromEmmc = !m["source_needed"].toArray().isEmpty();
         fillSources(fromEmmc);
@@ -3217,7 +3240,7 @@ private:
                 text += tr("<p><b>Tried so far:</b> %1</p>").arg(m["proven"].toString().toHtmlEscaped());
             if (fromEmmc)
                 text += "<p>" + m["firmware"].toObject()["where"].toString().toHtmlEscaped() + "</p>";
-            else
+            else if (!own)
             text += "<p>" + (m["firmware_at_hand"].toBool() ? tr("Firmware ready.")
                              : m["can_fetch"].toBool() ? fetchWords(m["id"].toString())
                              : tr("<b>Firmware missing.</b> Put the file in %1").arg(firmwareDir.toHtmlEscaped())) + "</p>";
@@ -3225,7 +3248,8 @@ private:
         about->setText(text);
         if (!named)
             name->setText(tr("My %1").arg(m["name"].toString()));
-        make->setEnabled(can && (fromEmmc ? sourceChosen : (m["firmware_at_hand"].toBool() || m["can_fetch"].toBool())));
+        make->setEnabled(can && (own ? generic->waiting().isEmpty() : fromEmmc ? sourceChosen : (m["firmware_at_hand"].toBool() || m["can_fetch"].toBool())));
+        waitReason->setText(can && own && !working ? generic->waiting() : QString());
         name->setEnabled(can);
         source->setEnabled(can);
         lines->setEnabled(lines->isEnabled() && can);
@@ -3235,6 +3259,8 @@ private:
             const auto hardware = newPrinterHardware(dialsModel);
             hardwareKey = hardware.first;
             dials->setModel(dialsModel, newPrinterPreset("print"), hardware.second);
+            // (a generic printer's chips: simulated, the only way they run today)
+            dials->holdHardware(own ? QStringLiteral("simulated") : QString(), own ? tr("The only choice for these boards today.") : QString());
         }
         dials->setEnabled(can);
         // developer access: what this model can have of it (greyed with the reason where it
@@ -3336,9 +3362,12 @@ private:
         if (name->text().trimmed().isEmpty())
             return name->setFocus();
         untested->setEnabled(false);
-        QByteArray n = name->text().toUtf8(), m = list.at(models->currentRow()).toObject()["id"].toString().toUtf8(), s = source->currentData().toString().toUtf8();
-        // what is chosen now: the boot loader, where there is a choice
-        QJsonObject chosen;
+        const bool own = list.at(models->currentRow()).toObject()["generic"].toBool();
+        QByteArray n = name->text().toUtf8(), m = list.at(models->currentRow()).toObject()["id"].toString().toUtf8(),
+                   s = (own ? generic->image() : source->currentData().toString()).toUtf8();
+        // what is chosen now: the boot loader, where there is a choice; a generic printer's printer.cfg and firmware
+        QJsonObject chosen = own ? generic->options() : QJsonObject();
+        madeOwn = own;
         if (loader->isEnabled() && !loader->currentData().toString().isEmpty())
             chosen["boot"] = loader->currentData().toString();
         // the chips' firmware folder (a printer made from its eMMC)
@@ -3369,7 +3398,7 @@ private:
         // the dials used: the next new printer's (Preferences)
         if (dials->printPreset() != "custom")
             QSettings().setValue("preferences/new-printer-print", dials->printPreset());
-        if (dials->hardwarePreset() != "custom")
+        if (dials->hardwarePreset() != "custom" && !own)      // (a generic printer's was held, not chosen)
             QSettings().setValue(hardwareKey, dials->hardwarePreset());
         log->show();
         bar->show();
@@ -3418,7 +3447,9 @@ private:
     }
 
     QListWidget *models;
-    QLabel *about;
+    QLabel *about, *waitReason;
+    GenericFiles *generic;
+    QList<QPointer<QWidget>> makerRows;     // the maker's storage, firmware line, boot loader: not a generic printer's
     QLineEdit *name;
     QComboBox *source, *lines, *loader, *chips;
     QWidget *chipsLabel = nullptr;
@@ -5019,6 +5050,9 @@ private:
         if (d.exec() == QDialog::Accepted) {
             wanted = d.made;
             refreshList();
+            // a Klipper printer of the user's own: next, its hardware as read from its printer.cfg (the Hardware page)
+            if (d.madeOwn)
+                showTab(tr("Hardware"));
         }
     }
 
@@ -5627,6 +5661,12 @@ int main(int argc, char **argv)
                 } else
                     d->play(what, arg);
             });
+        // (a "make" that ends - the printer made, or the dialog closed - ends the program too, saying so)
+        QObject::connect(d, &QDialog::finished, [d](int r) {
+            printf("new: %s %s\n", r == QDialog::Accepted ? "made" : "closed", qPrintable(d->made));
+            fflush(stdout);
+            QTimer::singleShot(200, [] { QApplication::exit(0); });
+        });
         QTimer::singleShot(int(args.value(3, "1.5").toDouble() * 1000), [&, d] { QApplication::exit(d->grab().save(args[2]) ? 0 : 1); });
     } else if (args.value(1) == "--selftest-wizard" && args.size() >= 4) {
         // --selftest-wizard OUT.png SCENE [STATE [SECONDS]]: the wizard's step (welcome, host, pick, fw, ready, done) as

@@ -919,6 +919,10 @@ public:
                    "later for each chip; it takes effect at the printer's next start.</p>"));
         });
         hardwareRow->addWidget(difference);
+        held = new QLabel;
+        held->setEnabled(false);
+        held->hide();
+        hardwareRow->addWidget(held);
         hardwareRow->addStretch(1);
         form->addRow(tr("Hardware:"), hardwareRow);
         l->addLayout(form);
@@ -952,6 +956,17 @@ public:
         });
         connect(print, &QComboBox::activated, this, [this] { dialTurned("print", print); });
         connect(hardware, &QComboBox::activated, this, [this] { dialTurned("hardware", hardware); });
+    }
+
+    // A model whose chips have one way to run (a generic printer's: simulated): the Hardware dial set to that
+    // preset and held there, with why beside it; an empty preset lets it go again.
+    void holdHardware(const QString &preset, const QString &why)
+    {
+        if (!preset.isEmpty())
+            turn("hardware", preset);
+        hardware->setEnabled(preset.isEmpty());
+        held->setText(why);
+        held->setVisible(!preset.isEmpty() && !why.isEmpty());
     }
 
     // The model chosen; the dials as the launcher's preferences have them.
@@ -1147,6 +1162,7 @@ private:
     }
 
     QComboBox *print, *hardware;
+    QLabel *held;       // why the Hardware dial is held (holdHardware)
     QLabel *about, *chips;
     QCheckBox *advanced;
     QWidget *settingsBox;
