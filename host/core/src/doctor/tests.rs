@@ -45,7 +45,7 @@ fn all_fine_is_exit_0() {
     }
     assert_eq!(level(&c, "virtualization"), Level::Info);
     assert_eq!(level(&c, "usb"), Level::Info);
-    assert!(text(&c).ends_with("all fine\n"));
+    assert!(text(&c).ends_with("All good\n"));
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn emulators_missing_or_old() {
     f.emulators = vec![emu("qemu-system-arm", Some("10.1.0")), emu("qemu-system-mipsel", Some(QEMU_VERSION))];
     let c = judge(&f, None);
     assert_eq!(level(&c, "emulators"), Level::Warn);
-    assert!(c.iter().find(|x| x.id == "emulators").unwrap().detail.contains("arm is not the build"));
+    assert!(c.iter().find(|x| x.id == "emulators").unwrap().detail.contains("arm is not the version"));
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn internet_graphics_per_system() {
     f.graphics = Some(String::new());
     let c = judge(&f, None);
     assert_eq!(level(&c, "internet"), Level::Warn);
-    assert!(c.iter().find(|x| x.id == "internet").unwrap().says.starts_with("github.com did not answer"));
+    assert!(c.iter().find(|x| x.id == "internet").unwrap().says.starts_with("github.com not reachable"));
     assert_eq!(level(&c, "graphics"), Level::Warn);
     // the command line asks no graphics: no row
     f.graphics = None;

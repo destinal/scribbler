@@ -128,7 +128,7 @@ fn downloads_go_on_after_a_cut() {
     let got = resumable(&url, &d.join("f.bin"), &want, &|l| said.lock().unwrap().push(l.to_string())).unwrap();
     assert_eq!(std::fs::read(&got).unwrap(), b);
     assert_eq!(*seen.lock().unwrap(), vec![String::new(), format!("bytes={cut}-")]);
-    assert!(said.lock().unwrap().iter().any(|l| l.contains("going on with f.bin")), "{:?}", said.lock().unwrap());
+    assert!(said.lock().unwrap().iter().any(|l| l.contains("Resuming f.bin")), "{:?}", said.lock().unwrap());
 
     // a .part left by an earlier run: gone on with
     let d = temp("left");
@@ -205,8 +205,15 @@ fn the_proxy_is_shown_without_its_password() {
 
 #[test]
 fn a_want_in_words() {
-    assert_eq!(Want::default().words(), "nothing known of it");
-    assert_eq!(Want { size: 3, md5: Some("x".into()), sha256: None }.words(), "size, MD5");
+    assert_eq!(Want::default().words(), "nothing to verify against");
+    assert_eq!(Want { size: 3, md5: Some("x".into()), sha256: None }.words(), "size and MD5");
+    assert_eq!(Want { size: 3, md5: Some("x".into()), sha256: Some("y".into()) }.words(), "size, MD5 and SHA-256");
+}
+
+#[test]
+fn a_download_is_shown_by_its_own_name() {
+    assert_eq!(shown_name(Path::new("/d/fd5ef4b38a5ac1e0cf2aec6847137f77_KE_ota.img")), "KE_ota.img");
+    assert_eq!(shown_name(Path::new("/d/Ender-3_V3_KE.img")), "Ender-3_V3_KE.img");
 }
 
 #[test]

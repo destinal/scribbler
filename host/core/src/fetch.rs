@@ -162,7 +162,7 @@ pub struct Want {
 }
 
 impl Want {
-    /// In words, for a plan or a message: "size and the MD5 in the address".
+    /// In words, for a plan or a message: "size and MD5".
     pub fn words(&self) -> String {
         let mut w = Vec::new();
         if self.size > 0 {
@@ -175,10 +175,54 @@ impl Want {
             w.push("SHA-256");
         }
         if w.is_empty() {
-            "nothing known of it".into()
+            "nothing to verify against".into()
+        } else if w.len() == 1 {
+            w[0].into()
         } else {
-            w.join(", ")
+            format!("{} and {}", w[..w.len() - 1].join(", "), w[w.len() - 1])
         }
+    }
+}
+
+/// "local" of a plan's file that is on this computer but has no path to show (the factory package,
+/// of which only the boot area is kept).
+pub const ALREADY: &str = "already downloaded";
+
+/// A download's name as shown: nocry keeps "<md5>_<file>", the name is the file's.
+pub fn shown_name(dest: &Path) -> String {
+    let n = dest.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    match n.split_once('_') {
+        Some((h, rest)) if h.len() == 32 && h.bytes().all(|b| b.is_ascii_hexdigit()) && !rest.is_empty() => rest.to_string(),
+        _ => n,
+    }
+}
+
+/// A plan file's source and check, as shown: "From Creality's file server · latest version (1.1.0.17)
+/// · size and MD5 verified" (once on this computer; before, "verified after download").
+pub fn source_words(f: &Value) -> String {
+    let from = f["from"].as_str().unwrap_or("");
+    let check = f["check"].as_str().unwrap_or("");
+    if check.is_empty() {
+        return from.to_string();
+    }
+    let when = if f["local"].is_string() { "verified" } else { "verified after download" };
+    match check.split_once(" (") {
+        Some((a, b)) => format!("{from} · {a} {when} ({b}"),
+        None => format!("{from} · {check} {when}"),
+    }
+}
+
+/// Where a plan file stands: "saved in FOLDER", "already downloaded", "to download", "nothing to
+/// download" (scribbler's own), "not on this computer yet" (a file you provide).
+pub fn state_words(f: &Value) -> String {
+    if f["role"] == "adbd" {
+        return "nothing to download".into();
+    }
+    match f["local"].as_str() {
+        Some(ALREADY) => ALREADY.into(),
+        Some(p) => format!("saved in {}", Path::new(p).parent().map(|d| d.display().to_string()).unwrap_or_default()),
+        None if f["fetch"] == true => "to download".into(),
+        None => "not on this computer yet".into(),
     }
 }
 
@@ -204,7 +248,7 @@ pub fn sums(path: &Path) -> Result<(String, String)> {
 pub fn differs(path: &Path, want: &Want) -> Result<Option<String>> {
     let len = std::fs::metadata(path)?.len();
     if want.size > 0 && len != want.size {
-        return Ok(Some(format!("{len} bytes, not {}", want.size)));
+        return Ok(Some(format!("it's {len} bytes, expected {}", want.size)));
     }
     if want.md5.is_none() && want.sha256.is_none() {
         return Ok(None);
@@ -212,12 +256,12 @@ pub fn differs(path: &Path, want: &Want) -> Result<Option<String>> {
     let (md5, sha) = sums(path)?;
     if let Some(w) = &want.md5 {
         if !w.eq_ignore_ascii_case(&md5) {
-            return Ok(Some(format!("its MD5 is {md5}, not {w}")));
+            return Ok(Some(format!("MD5 is {md5}, expected {w}")));
         }
     }
     if let Some(w) = &want.sha256 {
         if !w.eq_ignore_ascii_case(&sha) {
-            return Ok(Some(format!("its SHA-256 is {sha}, not {w}")));
+            return Ok(Some(format!("SHA-256 is {sha}, expected {w}")));
         }
     }
     Ok(None)
@@ -239,13 +283,13 @@ const TRIES: u32 = 3;
 /// file that does not check out at the end is thrown away. Cancel: `nocry_core::events::cancel`.
 pub fn resumable(url: &str, dest: &Path, want: &Want, say: &dyn Fn(&str)) -> Result<PathBuf> {
     if !(url.starts_with("https://") || cfg!(test) && url.starts_with("http://127.0.0.1:")) {
-        bail!("refusing to download from a non-https address");
+        bail!("won't download from a non-HTTPS address");
     }
-    let file = dest.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    let file = shown_name(dest);
     if dest.is_file() {
         match differs(dest, want)? {
             None => {
-                say(&format!("already downloaded: {}", dest.display()));
+                say(&format!("{file} is already downloaded"));
                 return Ok(dest.to_path_buf());
             }
             Some(_) => {
@@ -266,7 +310,7 @@ pub fn resumable(url: &str, dest: &Path, want: &Want, say: &dyn Fn(&str)) -> Res
                 break;
             }
             Err(e) if is_cut(&e) && !cancelled(&e) && attempt < TRIES => {
-                say(&format!("the download of {file} was cut ({e:#}); going on from where it stopped"));
+                say(&format!("Download of {file} interrupted ({e:#}); resuming"));
                 std::thread::sleep(Duration::from_secs(2));
                 last_err = Some(e);
             }
@@ -281,10 +325,10 @@ pub fn resumable(url: &str, dest: &Path, want: &Want, say: &dyn Fn(&str)) -> Res
     if let Some(e) = last_err {
         return Err(e);
     }
-    say(&format!("checking {file} ({})", want.words()));
+    say(&format!("Verifying {file}…"));
     if let Some(why) = differs(&part, want)? {
         let _ = std::fs::remove_file(&part);
-        bail!("the downloaded {file} is not the file this program knows ({why}); it was thrown away");
+        bail!("the downloaded {file} doesn't match the expected file ({why}), so it was deleted");
     }
     std::fs::rename(&part, dest)?;
     Ok(dest.to_path_buf())
@@ -329,16 +373,16 @@ fn once(url: &str, part: &Path, file: &str, want: &Want, say: &dyn Fn(&str)) -> 
         Ok(r) => r,
         // the server has no bytes after these: the file is whole (or the part is wrong: checked at the end)
         Err(ureq::Error::Status(416, _)) if have > 0 => return Ok(()),
-        Err(ureq::Error::Status(code, r)) => bail!("{file}: the server answered {code} {}", r.status_text()),
-        Err(ureq::Error::Transport(t)) => return Err(anyhow::Error::new(Cut(format!("could not reach the server for {file}: {t}")))),
+        Err(ureq::Error::Status(code, r)) => bail!("{file}: the server replied {code} {}", r.status_text()),
+        Err(ureq::Error::Transport(t)) => return Err(anyhow::Error::new(Cut(format!("couldn't reach the server for {file}: {t}")))),
     };
     let ranged = resp.status() == 206 && resp.header("Content-Range").is_some_and(|r| r.starts_with(&format!("bytes {have}-")));
     let start = if ranged { have } else { 0 };
     if have > 0 {
         if ranged {
-            say(&format!("going on with {file} at {} MB", have / 1_000_000));
+            say(&format!("Resuming {file} at {} MB", have / 1_000_000));
         } else {
-            say(&format!("the server does not go on where a download stopped: {file} from the start"));
+            say(&format!("The server can't resume downloads, so {file} starts over"));
         }
     }
     let total = resp.header("Content-Length").and_then(|l| l.parse::<u64>().ok()).map(|l| l + start).unwrap_or(want.size).max(want.size);
@@ -364,7 +408,7 @@ fn once(url: &str, part: &Path, file: &str, want: &Want, say: &dyn Fn(&str)) -> 
             Ok(n) => n,
             Err(e) => {
                 out.flush()?;
-                return Err(anyhow::Error::new(Cut(format!("the download of {file} was interrupted: {e}"))));
+                return Err(anyhow::Error::new(Cut(format!("download of {file} interrupted: {e}"))));
             }
         };
         if n == 0 {
@@ -380,10 +424,10 @@ fn once(url: &str, part: &Path, file: &str, want: &Want, say: &dyn Fn(&str)) -> 
             tell(done, false);
         }
     }
-    out.sync_all().context("writing the download")?;
+    out.sync_all().context("saving the download")?;
     tell(done, true);
     if want.size > 0 && done < want.size {
-        return Err(anyhow::Error::new(Cut(format!("the download of {file} ended early ({done} of {} bytes)", want.size))));
+        return Err(anyhow::Error::new(Cut(format!("download of {file} ended early ({done} of {} bytes)", want.size))));
     }
     Ok(())
 }
@@ -392,7 +436,7 @@ fn once(url: &str, part: &Path, file: &str, want: &Want, say: &dyn Fn(&str)) -> 
 
 /// What making a printer of `model` would fetch or take: {"model", "name", "files": [{"role":
 /// "update" | "factory" | "adbd" | "supplied", "file", "from", "host", "url", "size", "check",
-/// "at_hand", "fetch"}], "where", "fetch_bytes"}. `online`: ask Creality's catalogue which update
+/// "tested", "local", "fetch", "detail"}], "where", "fetch_bytes"}. `online`: ask Creality's catalogue which update
 /// is the newest, for the models that take the newest (else that one is "asked when fetched").
 pub fn plan(model: &Value, online: bool) -> Result<Value> {
     use crate::firmware::{find, strings};
@@ -403,92 +447,93 @@ pub fn plan(model: &Value, online: bool) -> Result<Value> {
     let maker = model["maker"].as_str().unwrap_or("its maker");
     let mut files: Vec<Value> = Vec::new();
     let at = |p: Option<PathBuf>| p.map(|p| p.display().to_string());
-    // the update (or package) itself: at hand as `create` looks for it
+    // the update (or package) itself: on this computer, where `create` looks for it
     let named: Vec<String> = f["file"].as_str().map(str::to_string).into_iter().collect();
-    let at_hand = find(&strings(&fw["files"])).or_else(|| if crate::ocfs::is_variant(model) { find(&named) } else { None });
-    let item = |file: &str, from: String, url: &str, size: Option<u64>, check: &str| {
+    let local = find(&strings(&fw["files"])).or_else(|| if crate::ocfs::is_variant(model) { find(&named) } else { None });
+    let item = |file: &str, from: String, url: &str, size: Option<u64>, check: &str, tested: bool| {
         json!({"role": "update", "file": file, "from": from, "host": crate::doctor::host_of(url), "url": (!url.is_empty()).then_some(url),
-               "size": size.filter(|s| *s > 0), "check": check, "at_hand": at(at_hand.clone()), "fetch": at_hand.is_none()})
+               "size": size.filter(|s| *s > 0), "check": check, "tested": tested, "local": at(local.clone()), "fetch": local.is_none()})
     };
     if let Some(key) = f.as_str() {
         let c = catalog::load(Some(&catalog::default_data_dir()));
         let (_, x) = catalog::find(&c, key, "latest")?;
         files.push(item(
             &x.file,
-            format!("{maker}'s file server, the newest in nocry's catalogue ({})", x.version),
+            format!("From {maker}'s file server · latest version ({})", x.version),
             &x.url,
             Some(x.size),
-            "size and the MD5 in Creality's address",
+            "size and MD5",
+            false,
         ));
     } else if let (Some(url), Some(file)) = (f["url"].as_str(), f["file"].as_str()) {
         let check = match (f["sha256"].is_string(), f["description"].is_string()) {
-            (true, true) => "size and SHA-256, as the maker's own description of the file states it too",
+            (true, true) => "size and SHA-256 (also in the maker's description)",
             (true, false) => "size and SHA-256",
-            _ => "size and the MD5 in Creality's address",
+            _ => "size and MD5",
         };
         let from = if crate::ocfs::is_variant(model) {
-            "the project's GitHub releases".to_string()
+            "From the project's GitHub releases".to_string()
         } else {
-            format!("{maker}'s file server, the version this program was tried with")
+            format!("From {maker}'s file server · the version scribbler was tested with")
         };
-        files.push(item(file, from, url, f["size"].as_u64(), check));
+        files.push(item(file, from, url, f["size"].as_u64(), check, true));
     } else if let (Some(series), Some(internal)) = (f["series"].as_str(), f["internal"].as_str()) {
-        let newest = if online && at_hand.is_none() {
+        let newest = if online && local.is_none() {
             crate::firmware::newest_listed(&crate::firmware::creality_search(series)?, internal, f["prefix"].as_str().unwrap_or(""))
         } else {
             None
         };
         match newest {
-            Some((url, file, size)) => files.push(item(
-                &file,
-                format!("{maker}'s file server, the newest it lists"),
-                &url,
-                Some(size),
-                "size and the MD5 in Creality's address",
-            )),
+            Some((url, file, size)) => {
+                files.push(item(&file, format!("From {maker}'s file server · latest version"), &url, Some(size), "size and MD5", false))
+            }
             None => files.push(item(
-                at_hand
+                local
                     .as_ref()
                     .and_then(|p| p.file_name())
                     .map(|f| f.to_string_lossy().to_string())
                     .as_deref()
-                    .unwrap_or("the newest update Creality lists"),
-                format!("{maker}'s file server, the newest it lists (asked when fetched)"),
+                    .unwrap_or("the latest update Creality lists"),
+                format!("From {maker}'s file server · latest version (looked up when downloading)"),
                 "https://file2-cdn.creality.com/",
                 None,
-                "size and the MD5 in Creality's address",
+                "size and MD5",
+                false,
             )),
         }
     } else {
         // a maker that publishes nothing to fetch: the user's file
         let pats = strings(&fw["files"]);
         files.push(json!({"role": "supplied", "file": if pats.is_empty() { "a copy of the printer's eMMC".to_string() } else { pats.join(", ") },
-            "from": "you supply it", "host": null, "url": null, "size": null, "check": "taken as it is", "at_hand": at(at_hand.clone()), "fetch": false}));
+            "from": "You provide this file", "host": null, "url": null, "size": null, "check": "", "tested": false, "local": at(local.clone()), "fetch": false}));
     }
     // the family's factory package (the Ingenic printers: an update has no partition table or boot loader)
     if let Some(fam) = crate::firmware::family(model) {
-        let own = at_hand.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e == "ingenic"));
+        let own = local.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e == "ingenic"));
         let boot = find(&strings(&fw["boot"]));
         let src = &nocry_core::boards::family(fam).boot;
         let need = !own && boot.is_none() && crate::firmware::factory_package_needed(fam);
-        files.push(json!({"role": "factory", "file": src.file, "from": "Creality's releases on GitHub, once for the whole family: its boot loader and partition table",
-            "host": crate::doctor::host_of(src.url), "url": src.url, "size": src.size, "check": "its boot area by SHA-256",
-            "at_hand": if own { at(at_hand.clone()) } else if boot.is_some() { at(boot) } else if need { None } else { Some("kept from before".to_string()) },
+        files.push(json!({"role": "factory", "file": src.file, "from": "From Creality's GitHub releases, shared by the whole printer family · provides the boot loader and partition table",
+            "host": crate::doctor::host_of(src.url), "url": src.url, "size": src.size, "check": "boot area (SHA-256)", "tested": true,
+            "local": if own { at(local.clone()) } else if boot.is_some() { at(boot) } else if need { None } else { Some(ALREADY.to_string()) },
             "fetch": need}));
     }
     // scribbler's adb service, which comes with this program
     if crate::developer::access(model)["adb"] == true {
         if let Ok(p) = crate::developer::find_adbd(model, None) {
-            files.push(json!({"role": "adbd", "file": p.file_name().map(|f| f.to_string_lossy().to_string()), "from": "comes with this program: scribbler's adb service for the printer",
-                "host": null, "url": null, "size": std::fs::metadata(&p).ok().map(|m| m.len()), "check": "shipped", "at_hand": at(Some(p)), "fetch": false}));
+            files.push(json!({"role": "adbd", "file": p.file_name().map(|f| f.to_string_lossy().to_string()), "from": "Included with scribbler · the printer's adb service",
+                "host": null, "url": null, "size": std::fs::metadata(&p).ok().map(|m| m.len()), "check": "", "tested": true, "local": at(Some(p)), "fetch": false}));
         }
+    }
+    for f in files.iter_mut() {
+        f["detail"] = json!(source_words(f));
     }
     let fetch_bytes: u64 = files.iter().filter(|x| x["fetch"] == true).filter_map(|x| x["size"].as_u64()).sum();
     Ok(json!({"model": model["id"], "name": name, "files": files, "where": fw["where"], "fetch_bytes": fetch_bytes,
               "folder": crate::paths::firmware_dirs()[0].display().to_string(), "proxy": proxy_shown()}))
 }
 
-/// Fetches what making a printer of `model` needs and is not at hand (its update, and for the
+/// Fetches what making a printer of `model` needs and is not on this computer yet (its update, and for the
 /// Ingenic printers the family's factory package, its boot area checked and kept). The files.
 pub fn fetch_model(model: &Value, say: &dyn Fn(&str)) -> Result<Vec<PathBuf>> {
     let mut got =
@@ -499,11 +544,11 @@ pub fn fetch_model(model: &Value, say: &dyn Fn(&str)) -> Result<Vec<PathBuf>> {
         if !own && boot.is_none() && crate::firmware::factory_package_needed(fam) {
             let src = &nocry_core::boards::family(fam).boot;
             let data = crate::paths::cache().join("factory");
-            say(&format!("fetching the family's factory package {} (its boot loader and partition table)", src.file));
+            say(&format!("Downloading the printer family's factory package {} (for the boot loader and partition table)", src.file));
             let dest = nocry_core::catalog::cached_path(&data.join("firmware"), src.url, src.file);
             got.push(resumable(src.url, &dest, &Want { size: src.size, ..Default::default() }, say)?);
             nocry_core::catalog::boot_area(&data, fam)?;
-            say("its boot area checked (SHA-256 as known) and kept");
+            say("Boot area verified (SHA-256) and saved");
         }
     }
     Ok(got)

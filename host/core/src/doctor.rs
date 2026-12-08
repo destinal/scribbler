@@ -169,16 +169,18 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
     let mut out = Vec::new();
     // processor
     let cpu = f.cpu.as_deref().map(|c| format!(", {c}")).unwrap_or_default();
-    let per = "A printer takes about 1 to 1.5 of them while it runs: its board's Linux one core or a little more, each chip a few per cent simulated or about a tenth of a core emulated.";
+    let per = "Each running printer uses about 1 to 1.5 of them: a core or a bit more for the printer's Linux board, plus a few per cent per chip when simulated, or about a tenth of a core per chip when emulated.";
     out.push(if f.threads == 0 {
-        Check::new("processor", "Processor", Level::Info, "not told how many threads this computer has", per)
+        Check::new("processor", "Processor", Level::Info, "thread count unknown", per)
     } else if f.threads < 4 {
         Check::new(
             "processor",
             "Processor",
             Level::Warn,
             format!("{} threads{cpu}", f.threads),
-            format!("{per} With fewer than 4 a printer runs slower than the real one, and slows itself down (\"your computer is busy\")."),
+            format!(
+                "{per} With fewer than 4, printers run slower than the real thing and slow themselves down (\"your computer is busy\")."
+            ),
         )
     } else {
         Check::new("processor", "Processor", Level::Ok, format!("{} threads{cpu}, {}", f.threads, f.arch), per)
@@ -186,7 +188,7 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
     // memory
     let mem_need = need.map(|(n, x, _)| (n, x.mem_gb));
     out.push(match f.mem {
-        None => Check::new("memory", "Memory", Level::Info, "not told", "A printer needs between 0.5 and 2.5 GB while it runs, by model."),
+        None => Check::new("memory", "Memory", Level::Info, "unknown", "A printer needs 0.5 to 2.5 GB while running, depending on the model."),
         Some((total, avail)) => {
             let says = format!("{}, {} free", gb(total), gb(avail));
             match mem_need {
@@ -195,38 +197,38 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
                     "Memory",
                     Level::Warn,
                     says,
-                    format!("A {name} needs about {g:.1} GB while it runs (its board's memory and the emulators): close programs before starting it."),
+                    format!("The {name} needs about {g:.1} GB while running (its board's memory plus the emulators). Close some programs before starting it."),
                 ),
                 Some((name, g)) if (avail as f64) < 2.0 * g * GB => Check::new(
                     "memory",
                     "Memory",
                     Level::Ok,
                     says,
-                    format!("A {name} needs about {g:.1} GB while it runs: fine for one printer; close programs before running two."),
+                    format!("The {name} needs about {g:.1} GB while running: enough for one printer. Close some programs before running two."),
                 ),
-                Some((name, g)) => Check::new("memory", "Memory", Level::Ok, says, format!("A {name} needs about {g:.1} GB while it runs.")),
+                Some((name, g)) => Check::new("memory", "Memory", Level::Ok, says, format!("The {name} needs about {g:.1} GB while running.")),
                 None if avail < 1_000_000_000 => Check::new(
                     "memory",
                     "Memory",
                     Level::Warn,
                     says,
-                    "A printer needs between 0.5 and 2.5 GB while it runs, by model: close programs before starting one.",
+                    "A printer needs 0.5 to 2.5 GB while running, depending on the model. Close some programs before starting one.",
                 ),
-                None => Check::new("memory", "Memory", Level::Ok, says, "A printer needs between 0.5 and 2.5 GB while it runs, by model."),
+                None => Check::new("memory", "Memory", Level::Ok, says, "A printer needs 0.5 to 2.5 GB while running, depending on the model."),
             }
         }
     });
     // disk
     let dir = f.disk_dir.display().to_string();
     out.push(match (f.disk_free, need) {
-        (None, _) => Check::new("disk", "Disk", Level::Info, format!("free space in {dir} not told"), "A printer and its golden copy take 2 to 14 GB, by model."),
+        (None, _) => Check::new("disk", "Disk", Level::Info, format!("free space in {dir} unknown"), "A printer and its golden copy take 2 to 14 GB, depending on the model."),
         (Some(free), Some((name, x, _))) if (free as f64) < x.disk_gb * GB => Check::new(
             "disk",
             "Disk",
             Level::Stop,
-            format!("{} free where the printers are kept ({dir})", gb(free)),
+            format!("{} free in the printers folder ({dir})", gb(free)),
             format!(
-                "A {name} with its golden printer needs about {:.0} GB: the firmware, the printer's disk as written, and its golden copy (which shares the disk's blocks where the file system can, else as much again). Free some space, or keep the printers elsewhere (SCRIBBLER_WORK).",
+                "The {name} and its golden printer need about {:.0} GB: the firmware, the printer's disk, and the golden copy (which shares disk blocks with it where the file system allows, otherwise the same again). Free up some space, or keep printers somewhere else (SCRIBBLER_WORK).",
                 x.disk_gb
             ),
         )
@@ -235,23 +237,23 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
             "disk",
             "Disk",
             Level::Ok,
-            format!("{} free where the printers are kept ({dir})", gb(free)),
-            format!("A {name} with its golden printer needs about {:.0} GB.", x.disk_gb),
+            format!("{} free in the printers folder ({dir})", gb(free)),
+            format!("The {name} and its golden printer need about {:.0} GB.", x.disk_gb),
         ),
         (Some(free), None) if free < 5_000_000_000 => Check::new(
             "disk",
             "Disk",
             Level::Warn,
-            format!("{} free where the printers are kept ({dir})", gb(free)),
-            "A printer and its golden copy take 2 to 14 GB, by model: too little for most. Free some space, or keep the printers elsewhere (SCRIBBLER_WORK).",
+            format!("{} free in the printers folder ({dir})", gb(free)),
+            "A printer and its golden copy take 2 to 14 GB, depending on the model: not enough for most. Free up some space, or keep printers somewhere else (SCRIBBLER_WORK).",
         )
         .with("choose-folder"),
         (Some(free), None) => Check::new(
             "disk",
             "Disk",
             Level::Ok,
-            format!("{} free where the printers are kept ({dir})", gb(free)),
-            "A printer and its golden copy take 2 to 14 GB, by model.",
+            format!("{} free in the printers folder ({dir})", gb(free)),
+            "A printer and its golden copy take 2 to 14 GB, depending on the model.",
         ),
     });
     // the emulators
@@ -260,25 +262,25 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
         "virtualization",
         "Virtualization",
         Level::Info,
-        "not needed, and not used",
-        "The printers' processors (MIPS, ARM, the chips' Cortex-M) are translated by QEMU, not run by this computer's processor: KVM, Hyper-V or Apple's Hypervisor play no part, and other virtual machines do not get in the way.",
+        "not needed",
+        "QEMU translates the printers' processors (MIPS, ARM, the chips' Cortex-M) instead of running them on this computer's processor, so KVM, Hyper-V and Apple's Hypervisor aren't used, and other virtual machines won't get in the way.",
     ));
     // timing
     out.push(match &f.timing {
-        None => Check::new("timing", "Timing", Level::Info, "not measured", "The same test as scribbler timing --emulators (about 15 s); it says how exactly this computer's waits end.")
+        None => Check::new("timing", "Timing", Level::Info, "not measured", "Same test as scribbler timing --emulators (about 15 s): how precisely this computer keeps short waits.")
             .with("measure"),
         Some(t) => {
-            let chips = t.chips_rate.map(|r| format!("; two chips at rest keep {r:.2} of real time")).unwrap_or_default();
+            let chips = t.chips_rate.map(|r| format!("; two idle chips run at {r:.2}x real time")).unwrap_or_default();
             let late = t.late_mean_ms > 0.5 || t.chips_rate.is_some_and(|r| !(0.97..=1.03).contains(&r));
             Check::new(
                 "timing",
                 "Timing",
                 if late { Level::Warn } else { Level::Ok },
-                format!("waits of 1 ms end {:.2} ms late on average (longest {:.1} ms){chips}", t.late_mean_ms, t.late_max_ms),
+                format!("1 ms waits run {:.2} ms late on average (worst {:.1} ms){chips}", t.late_mean_ms, t.late_max_ms),
                 if late {
-                    "Printers will slow themselves more often (\"your computer is busy\"). The same test as scribbler timing --emulators; the table is kept for a report."
+                    "Printers will slow themselves down more often (\"your computer is busy\"). Same test as scribbler timing --emulators; the results are saved for reports."
                 } else {
-                    "The same test as scribbler timing --emulators; the table is kept for a report."
+                    "Same test as scribbler timing --emulators; the results are saved for reports."
                 },
             )
             .with("measure")
@@ -292,13 +294,13 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
             "Graphics",
             Level::Warn,
             "no OpenGL 3.3",
-            "The 3D view of the machine needs OpenGL 3.3; without it the view stays empty. Everything else works.",
+            "The 3D view of the printer needs OpenGL 3.3. Without it the view stays blank; everything else works.",
         )),
         Some(v) => out.push(Check::new(
             "graphics",
             "Graphics",
             Level::Ok,
-            format!("OpenGL {v}: the machine is drawn in 3D"),
+            format!("OpenGL {v}, 3D view available"),
             "The 3D view needs OpenGL 3.3.",
         )),
     }
@@ -308,38 +310,38 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
     match f.os.as_str() {
         "linux" => {
             out.push(match f.usb_open {
-                Some(true) => Check::new("usb", "USB devices", Level::Info, "your user may open this computer's USB devices", "Only needed to give one of them (a webcam, a CAN adapter) to a printer."),
+                Some(true) => Check::new("usb", "USB devices", Level::Info, "your account can open this computer's USB devices", "Only needed to pass one of them (a webcam, a CAN adapter) to a printer."),
                 Some(false) => Check::new(
                     "usb",
                     "USB devices",
                     Level::Info,
-                    "your user may not open this computer's USB devices",
-                    "Only needed to give one of them (a webcam, a CAN adapter) to a printer: the USB page's \"Allow access...\" does it then, for this time or always (a udev rule); it asks for your password.",
+                    "your account can't open this computer's USB devices",
+                    "Only needed to pass one of them (a webcam, a CAN adapter) to a printer. When you do, \"Allow access...\" on the USB page sets it up, once or permanently (a udev rule); it asks for your password.",
                 )
                 .with("usb-access"),
-                None => Check::new("usb", "USB devices", Level::Info, "none to look at", "Only needed to give one of this computer's USB devices to a printer."),
+                None => Check::new("usb", "USB devices", Level::Info, "none found", "Only needed to pass one of this computer's USB devices to a printer."),
             });
             out.push(match f.notifications {
                 Some(true) => Check::new(
                     "notifications",
                     "Notifications",
                     Level::Ok,
-                    "the desktop's notification service answers",
-                    "Used to say a chip crashed while the window is not in front.",
+                    "available",
+                    "Used to tell you a chip crashed when the window isn't in front.",
                 ),
                 Some(false) => Check::new(
                     "notifications",
                     "Notifications",
                     Level::Info,
-                    "no notification service answers",
-                    "A chip that crashes is then shown in the window only.",
+                    "no notification service",
+                    "A chip crash will only be shown in the window.",
                 ),
                 None => Check::new(
                     "notifications",
                     "Notifications",
                     Level::Info,
-                    "not asked from the command line",
-                    "The window says a chip crashed through the desktop's notifications.",
+                    "not checked from the command line",
+                    "The window uses desktop notifications to tell you a chip crashed.",
                 ),
             });
         }
@@ -349,17 +351,17 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
                     "antivirus",
                     "Antivirus",
                     Level::Warn,
-                    "Microsoft Defender scans files as they are written, and a printer's disk image is written all the time",
-                    format!("Excluding the printers' folder ({}) from real-time scanning is worth a try if printers are slow. scribbler changes no security setting.", f.disk_dir.display()),
+                    "Microsoft Defender scans files as they're written, and a printer writes its disk image constantly",
+                    format!("If printers are slow, try excluding the printers folder ({}) from real-time scanning. scribbler doesn't change any security settings.", f.disk_dir.display()),
                 )
                 .with("copy-path"),
-                Some(false) => Check::new("antivirus", "Antivirus", Level::Ok, "Defender's real-time scanning is off", ""),
+                Some(false) => Check::new("antivirus", "Antivirus", Level::Ok, "Defender real-time scanning is off", ""),
                 None => Check::new(
                     "antivirus",
                     "Antivirus",
                     Level::Info,
-                    "not told",
-                    format!("An antivirus that scans files as they are written slows printers: excluding the printers' folder ({}) is worth a try.", f.disk_dir.display()),
+                    "unknown",
+                    format!("Antivirus software that scans files as they're written slows printers down: try excluding the printers folder ({}).", f.disk_dir.display()),
                 )
                 .with("copy-path"),
             });
@@ -367,7 +369,7 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
                 "usb",
                 "USB devices",
                 Level::Info,
-                "a device given to a printer needs the WinUSB driver (Zadig sets it)",
+                "a device passed to a printer needs the WinUSB driver (install it with Zadig)",
                 "Only for this computer's own USB devices; the printers' emulated USB needs nothing.",
             ));
         }
@@ -377,17 +379,17 @@ pub fn judge(f: &Facts, need: Option<(&str, &Needs, &str)>) -> Vec<Check> {
                     "quarantine",
                     "Opened",
                     Level::Ok,
-                    "scribbler was allowed under Privacy & Security (\"Open Anyway\")",
-                    "Its emulators start too.",
+                    "scribbler was allowed in Privacy & Security (\"Open Anyway\")",
+                    "Its emulators can start too.",
                 ),
-                _ => Check::new("quarantine", "Opened", Level::Ok, "scribbler runs without a quarantine mark", "Its emulators start too."),
+                _ => Check::new("quarantine", "Opened", Level::Ok, "scribbler isn't quarantined", "Its emulators can start too."),
             });
             out.push(Check::new(
                 "notifications",
                 "Notifications",
                 Level::Info,
-                "asked by macOS the first time scribbler has something to say",
-                "Nothing is asked now. Used to say a chip crashed while the window is not in front.",
+                "macOS asks the first time scribbler sends one",
+                "Nothing to do now. Used to tell you a chip crashed when the window isn't in front.",
             ));
         }
         _ => {}
@@ -401,7 +403,7 @@ fn emulators(f: &Facts, needed: Option<&str>) -> Check {
     let found: Vec<&Emulator> = f.emulators.iter().filter(|e| e.found.is_ok()).collect();
     let old: Vec<&Emulator> = found.iter().copied().filter(|e| e.version.as_deref().is_some_and(|v| v != QEMU_VERSION)).collect();
     let names = |l: &[&Emulator]| l.iter().map(|e| short(&e.name)).collect::<Vec<_>>().join(", ");
-    let what = "They hold the boards and chips scribbler models; nothing else is needed.";
+    let what = "They run the boards and chips scribbler emulates; nothing else is needed.";
     if found.is_empty() {
         return Check::new(
             "emulators",
@@ -420,7 +422,7 @@ fn emulators(f: &Facts, needed: Option<&str>) -> Check {
             "The emulators",
             Level::Stop,
             format!("{} is missing (found: {})", short(n), names(&found)),
-            "The chosen printer's board runs in it: reinstall scribbler.",
+            "The chosen printer's board runs in it. Reinstall scribbler.",
         );
     }
     let says = format!("found: {} (QEMU {})", names(&found), found.iter().find_map(|e| e.version.clone()).unwrap_or_else(|| "?".into()));
@@ -431,7 +433,7 @@ fn emulators(f: &Facts, needed: Option<&str>) -> Check {
             Level::Warn,
             says,
             format!(
-                "{} {} not the build this program expects (QEMU {QEMU_VERSION}): reinstall scribbler.",
+                "{} {} not the version scribbler expects (QEMU {QEMU_VERSION}). Reinstall scribbler.",
                 names(&old),
                 if old.len() == 1 { "is" } else { "are" }
             ),
@@ -443,16 +445,22 @@ fn emulators(f: &Facts, needed: Option<&str>) -> Check {
             "The emulators",
             Level::Info,
             says,
-            format!("{what} Not there: {} (needed only by printers on that processor).", names(&missing)),
+            format!("{what} Missing: {} (only needed for printers with that processor).", names(&missing)),
         );
     }
     Check::new("emulators", "The emulators", Level::Ok, says, what)
 }
 
 fn internet(f: &Facts) -> Check {
-    let proxy = f.proxy.as_deref().map(|p| format!(" Downloads go through the proxy {p}.")).unwrap_or_default();
+    let proxy = f.proxy.as_deref().map(|p| format!(" Downloads use the proxy {p}.")).unwrap_or_default();
     let Some(hosts) = &f.internet else {
-        return Check::new("internet", "Internet", Level::Info, "not asked", format!("Only needed to fetch a maker's firmware.{proxy}"));
+        return Check::new(
+            "internet",
+            "Internet",
+            Level::Info,
+            "not checked",
+            format!("Only needed to download a maker's firmware.{proxy}"),
+        );
     };
     let bad: Vec<&(String, Result<(), String>)> = hosts.iter().filter(|(_, r)| r.is_err()).collect();
     let good: Vec<&str> = hosts.iter().filter(|(_, r)| r.is_ok()).map(|(h, _)| h.as_str()).collect();
@@ -461,8 +469,10 @@ fn internet(f: &Facts) -> Check {
             "internet",
             "Internet",
             Level::Ok,
-            format!("{} answer", good.join(", ")),
-            format!("Only these hosts were asked (a HEAD request each), the ones the printers' firmware comes from; nothing else is sent.{proxy}"),
+            format!("{} reachable", good.join(", ")),
+            format!(
+                "Only the servers the printers' firmware comes from were contacted (one HEAD request each); nothing else is sent.{proxy}"
+            ),
         )
     } else {
         Check::new(
@@ -470,12 +480,12 @@ fn internet(f: &Facts) -> Check {
             "Internet",
             Level::Warn,
             format!(
-                "{} did not answer{}",
+                "{} not reachable{}",
                 bad.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>().join(", "),
-                if good.is_empty() { String::new() } else { format!(" ({} did)", good.join(", ")) }
+                if good.is_empty() { String::new() } else { format!(" ({} reachable)", good.join(", ")) }
             ),
             format!(
-                "Needed to fetch firmware from there ({}). A file downloaded on another computer can be given instead.{proxy}",
+                "Needed to download firmware from there ({}). You can download the file on another computer and add it instead.{proxy}",
                 bad.iter().map(|(_, r)| r.as_ref().err().cloned().unwrap_or_default()).collect::<Vec<_>>().join("; ")
             ),
         )
@@ -498,7 +508,7 @@ pub fn text(checks: &[Check]) -> String {
 
 /// The same of a result as JSON (`run`'s, or the kept one).
 pub fn text_of(v: &Value) -> String {
-    let mut s = String::from("this computer\n");
+    let mut s = String::from("Your computer\n");
     for c in v["checks"].as_array().into_iter().flatten() {
         s.push_str(&format!(
             "  {:<5} {:<15} {}\n",
@@ -508,9 +518,9 @@ pub fn text_of(v: &Value) -> String {
         ));
     }
     s.push_str(match v["exit"].as_i64().unwrap_or(0) {
-        0 => "all fine\n",
-        1 => "fine, with something to look at (--json, or the window's step 1, for the details)\n",
-        _ => "something here stops a printer (see the lines marked stop)\n",
+        0 => "All good\n",
+        1 => "Ready, with warnings (details: --json, or step 1 in the window)\n",
+        _ => "A problem here stops printers from running (see the lines marked stop)\n",
     });
     s
 }
@@ -897,7 +907,7 @@ pub fn gather(o: &Options) -> Facts {
 
 /// The chosen model's name, needs and board's emulator.
 fn model_need(model: &str) -> anyhow::Result<(String, Needs, String)> {
-    let m = crate::machine::model(model).ok_or_else(|| anyhow::anyhow!("unknown model {model} (scribbler models --all)"))?;
+    let m = crate::machine::model(model).ok_or_else(|| anyhow::anyhow!("unknown model {model} (see scribbler models --all)"))?;
     let emu = crate::board::Board::of_model(&m).map(|b| b.emulator().to_string()).unwrap_or_default();
     Ok((m["name"].as_str().unwrap_or(model).to_string(), Needs::of(&m), emu))
 }

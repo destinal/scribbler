@@ -28,7 +28,7 @@ pub fn doctor(args: &[String]) -> Result<()> {
         ..Default::default()
     };
     if !o.quick && !has(args, "--json") {
-        eprintln!("checking this computer (the timing test takes about 15 s; --quick leaves it out)");
+        eprintln!("Checking your computer (the timing test takes about 15 s; --quick skips it)");
     }
     let v = doctor::run(&o)?;
     if has(args, "--json") {
@@ -46,57 +46,52 @@ pub fn doctor(args: &[String]) -> Result<()> {
 /// A firmware plan as lines.
 fn plan_text(p: &Value) -> String {
     let mut s = format!(
-        "the {}'s firmware (fetched files are kept in {})\n",
+        "Firmware for the {} (downloads are saved in {})\n",
         p["name"].as_str().unwrap_or("?"),
         p["folder"].as_str().unwrap_or("?")
     );
     for f in p["files"].as_array().into_iter().flatten() {
-        let state = match (f["at_hand"].as_str(), f["fetch"] == true) {
-            (Some(at), _) => format!("at hand: {at}"),
-            (None, true) => "to fetch".to_string(),
-            (None, false) => "not at hand".to_string(),
-        };
         s.push_str(&format!(
-            "  {:<8} {}{}\n           from {}; checked by {}\n           {state}\n",
+            "  {:<8} {}{}\n           {}\n           {}\n",
             f["role"].as_str().unwrap_or(""),
             f["file"].as_str().unwrap_or(""),
             f["size"].as_u64().map(|b| format!(" ({})", mb(b))).unwrap_or_default(),
-            f["from"].as_str().unwrap_or(""),
-            f["check"].as_str().unwrap_or(""),
+            fetch::source_words(f),
+            fetch::state_words(f),
         ));
         if let Some(u) = f["url"].as_str().filter(|_| f["fetch"] == true) {
             s.push_str(&format!("           {u}\n"));
         }
     }
     if let Some(w) = p["where"].as_str() {
-        s.push_str(&format!("  where: {w}\n"));
+        s.push_str(&format!("  where to get it: {w}\n"));
     }
     let n = p["fetch_bytes"].as_u64().unwrap_or(0);
-    s.push_str(&if n > 0 { format!("to fetch: {}\n", mb(n)) } else { "nothing to fetch\n".to_string() });
+    s.push_str(&if n > 0 { format!("To download: {}\n", mb(n)) } else { "Nothing to download\n".to_string() });
     if let Some(proxy) = p["proxy"].as_str() {
-        s.push_str(&format!("through the proxy {proxy}\n"));
+        s.push_str(&format!("Using the proxy {proxy}\n"));
     }
     s
 }
 
-/// `fetch MODEL [--dry-run]`: the files a printer of MODEL is made from, fetched now (what `create` would fetch).
+/// `fetch MODEL [--dry-run]`: downloads the files a printer of MODEL is made from (what `create` would download).
 pub fn fetch(args: &[String]) -> Result<()> {
-    let Some(model) = args.get(1).filter(|a| !a.starts_with("--")) else { bail!("fetch MODEL [--dry-run] (scribbler models)") };
-    let m = machine::model(model).ok_or_else(|| anyhow::anyhow!("unknown model {model} (scribbler models --all)"))?;
+    let Some(model) = args.get(1).filter(|a| !a.starts_with("--")) else { bail!("usage: fetch MODEL [--dry-run] (see scribbler models)") };
+    let m = machine::model(model).ok_or_else(|| anyhow::anyhow!("unknown model {model} (see scribbler models --all)"))?;
     let p = fetch::plan(&m, true)?;
     print!("{}", plan_text(&p));
     if has(args, "--dry-run") {
         return Ok(());
     }
-    if p["files"].as_array().into_iter().flatten().any(|f| f["role"] == "supplied" && f["at_hand"].is_null()) {
+    if p["files"].as_array().into_iter().flatten().any(|f| f["role"] == "supplied" && f["local"].is_null()) {
         bail!(
-            "the {} is made from a file you supply: {}",
+            "the {} needs a firmware file you provide: {}",
             m["name"].as_str().unwrap_or(model),
             p["where"].as_str().unwrap_or("see the README")
         );
     }
     for f in fetch::fetch_model(&m, &|l| println!("{l}"))? {
-        println!("ready: {}", f.display());
+        println!("Ready: {}", f.display());
     }
     Ok(())
 }
@@ -106,7 +101,7 @@ fn ask(question: &str) -> Result<String> {
     std::io::stdout().flush()?;
     let mut line = String::new();
     if std::io::stdin().lock().read_line(&mut line)? == 0 {
-        bail!("no answer (standard input ended): give the answers on the command line (setup MODEL --golden|--plain --yes)");
+        bail!("no answer (input ended); give the answers on the command line instead: setup MODEL --golden|--plain --yes");
     }
     Ok(line.trim().to_string())
 }
@@ -121,7 +116,7 @@ fn minutes(s: f64) -> String {
 pub fn setup(args: &[String]) -> Result<()> {
     let yes = has(args, "--yes");
     if has(args, "--golden") && has(args, "--plain") {
-        bail!("--golden or --plain, not both");
+        bail!("use --golden or --plain, not both");
     }
     let mut done: Vec<String> = Vec::new();
     // 1. this computer (quick: no timing test)
@@ -131,13 +126,10 @@ pub fn setup(args: &[String]) -> Result<()> {
     match check["exit"].as_i64() {
         Some(2) => {
             print!("{}", doctor::text_of(&check));
-            bail!("this computer cannot take the printer (see the lines marked stop)");
+            bail!("this computer can't run the printer (see the lines marked stop)");
         }
-        Some(1) => println!(
-            "this computer: fine, {notes} thing{} to look at (scribbler doctor for the details)",
-            if notes == 1 { "" } else { "s" }
-        ),
-        _ => println!("this computer: fine (timing not measured: scribbler doctor measures it)"),
+        Some(1) => println!("Your computer: ready, with {notes} warning{} (details: scribbler doctor)", if notes == 1 { "" } else { "s" }),
+        _ => println!("Your computer: ready (timing not measured; scribbler doctor measures it)"),
     }
     done.push("scribbler doctor --quick".into());
     // 2. the printer
@@ -145,11 +137,11 @@ pub fn setup(args: &[String]) -> Result<()> {
     let list: Vec<&Value> = offers["models"].as_array().into_iter().flatten().filter(|m| m["state"] == "works").collect();
     let model = match model_arg {
         Some(m) => m,
-        None if yes => bail!("which printer? setup MODEL ... (scribbler models)"),
+        None if yes => bail!("which printer? Use setup MODEL ... (see scribbler models)"),
         None => {
-            println!("which printer? (scribbler models for the list)");
+            println!("Which printer? (scribbler models lists them all)");
             for (i, m) in list.iter().enumerate() {
-                let fw = if m["can_fetch"] == true { "firmware fetched from the maker" } else { "you supply the firmware" };
+                let fw = if m["can_fetch"] == true { "firmware downloaded from the maker" } else { "you provide the firmware" };
                 let golden = match &m["recipe"] {
                     Value::Null => "no recipe yet".to_string(),
                     r => {
@@ -171,24 +163,24 @@ pub fn setup(args: &[String]) -> Result<()> {
         .flatten()
         .find(|m| m["id"] == model.as_str())
         .cloned()
-        .ok_or_else(|| anyhow::anyhow!("{model}: not a printer that can be made (scribbler models --all)"))?;
+        .ok_or_else(|| anyhow::anyhow!("{model}: not a printer scribbler can make (see scribbler models --all)"))?;
     let m = machine::model(&model).ok_or_else(|| anyhow::anyhow!("unknown model {model}"))?;
     let name_of = offer["name"].as_str().unwrap_or(&model).to_string();
     if check["model"].is_null() {
         let again = doctor::run(&doctor::Options { quick: true, offline: true, model: Some(model.clone()), ..Default::default() })?;
         if again["exit"] == 2 {
             print!("{}", doctor::text_of(&again));
-            bail!("this computer cannot take a {name_of} (see the lines marked stop)");
+            bail!("this computer can't run the {name_of} (see the lines marked stop)");
         }
     }
     // 3. its firmware
     let p = fetch::plan(&m, true)?;
-    if p["files"].as_array().into_iter().flatten().any(|f| f["role"] == "supplied" && f["at_hand"].is_null()) {
+    if p["files"].as_array().into_iter().flatten().any(|f| f["role"] == "supplied" && f["local"].is_null()) {
         print!("{}", plan_text(&p));
-        bail!("the {name_of} is made from a file you supply: {}", p["where"].as_str().unwrap_or("see the README"));
+        bail!("the {name_of} needs a firmware file you provide: {}", p["where"].as_str().unwrap_or("see the README"));
     }
     for f in fetch::fetch_model(&m, &|l| println!("{l}"))? {
-        println!("firmware: {}", f.display());
+        println!("Firmware: {}", f.display());
     }
     done.push(format!("scribbler fetch {model}"));
     // 4. a golden printer by its recipe, or the printer alone
@@ -196,7 +188,7 @@ pub fn setup(args: &[String]) -> Result<()> {
     let r = &offer["recipe"];
     let golden = if r.is_null() {
         if has(args, "--golden") {
-            bail!("the {name_of} has no recipe yet: --plain makes the printer, which starts at its first-start pages");
+            bail!("the {name_of} has no recipe yet; --plain makes the printer, which then starts at its first-run setup screens");
         }
         false
     } else if has(args, "--golden") {
@@ -207,7 +199,7 @@ pub fn setup(args: &[String]) -> Result<()> {
         true
     } else {
         let a = ask(&format!(
-            "make the golden printer {} now (about {}, its window opens)? [Y/n]",
+            "Build the golden printer {} now (about {}; its window opens)? [Y/n]",
             r["snapshot"].as_str().unwrap_or(""),
             r["time_s"].as_f64().map(minutes).unwrap_or_else(|| "?".into())
         ))?;
@@ -217,14 +209,14 @@ pub fn setup(args: &[String]) -> Result<()> {
         let rid = r["id"].as_str().unwrap_or("").to_string();
         let snap = r["snapshot"].as_str().unwrap_or("").to_string();
         if r["made"] == true {
-            println!("golden printer {snap}: made before, taken as it is");
+            println!("Golden printer {snap}: already built, using it");
         } else {
             let no_speedups = has(args, "--no-speedups");
             if let Some(s) = r["speedups"].as_array().filter(|s| !s.is_empty()) {
                 let words: Vec<String> = s.iter().map(|x| x["label"].as_str().unwrap_or("?").to_lowercase()).collect();
                 println!(
-                    "{}: {} while the recipe runs ({}); the golden printer has it off again",
-                    if no_speedups { "left off" } else { "less faithful" },
+                    "{}: {} while the recipe runs ({}); it's turned off again in the golden printer",
+                    if no_speedups { "Not used" } else { "Less faithful" },
                     words.join(", "),
                     s[0]["line"].as_str().unwrap_or("")
                 );
@@ -236,19 +228,19 @@ pub fn setup(args: &[String]) -> Result<()> {
                 ..Default::default()
             };
             recipe::make(&o, &|l| eprintln!("{l}"))?;
-            println!("golden printer {snap}: made");
+            println!("Golden printer {snap}: built");
             done.push(format!("scribbler golden make {rid} --model {model}{}", if no_speedups { " --no-speedups" } else { "" }));
         }
         let id = snapshot::create_from(&name, &snap, &serde_json::json!({}), &|l| println!("{l}"))?;
-        println!("printer \"{name}\" made from {snap}: {id}");
+        println!("Printer \"{name}\" created from {snap}: {id}");
         done.push(format!("scribbler create \"{name}\" from={snap}"));
     } else {
         let id = machine::create_with(&name, &model, None, &serde_json::json!({}), &|l| println!("{l}"))?;
         scribbler_core::hw::netlist::adopt::at_create(&mut machine::Machine::open(&id)?, None, &|l| println!("{l}"))?;
-        println!("printer \"{name}\" made: {id} (it starts at its first-start pages)");
+        println!("Printer \"{name}\" created: {id} (it starts at its first-run setup screens)");
         done.push(format!("scribbler create \"{name}\" {model}"));
     }
-    println!("# the same as: {}", done.join("; "));
+    println!("# Same as: {}", done.join("; "));
     Ok(())
 }
 
@@ -259,13 +251,17 @@ mod tests {
     #[test]
     fn a_plan_in_lines() {
         let p = serde_json::json!({"name": "K1C", "folder": "/f", "fetch_bytes": 261_000_000u64, "proxy": null, "where": null,
-            "files": [{"role": "update", "file": "u.img", "size": 130_539_786u64, "from": "Creality's file server", "check": "size and MD5",
-                       "at_hand": null, "fetch": true, "url": "https://x/u.img"},
-                      {"role": "adbd", "file": "nocry-adbd", "size": null, "from": "comes with this program", "check": "shipped",
-                       "at_hand": "/p/nocry-adbd", "fetch": false, "url": null}]});
+            "files": [{"role": "update", "file": "u.img", "size": 130_539_786u64, "from": "From Creality's file server", "check": "size and MD5",
+                       "local": null, "fetch": true, "url": "https://x/u.img"},
+                      {"role": "adbd", "file": "nocry-adbd", "size": null, "from": "Included with scribbler", "check": "",
+                       "local": "/p/nocry-adbd", "fetch": false, "url": null}]});
         let t = plan_text(&p);
-        assert!(t.starts_with("the K1C's firmware (fetched files are kept in /f)\n"), "{t}");
-        assert!(t.contains("  update   u.img (130.5 MB)\n") && t.contains("to fetch\n           https://x/u.img\n"), "{t}");
-        assert!(t.contains("at hand: /p/nocry-adbd") && t.ends_with("to fetch: 261.0 MB\n"), "{t}");
+        assert!(t.starts_with("Firmware for the K1C (downloads are saved in /f)\n"), "{t}");
+        assert!(
+            t.contains("  update   u.img (130.5 MB)\n           From Creality's file server · size and MD5 verified after download\n"),
+            "{t}"
+        );
+        assert!(t.contains("to download\n           https://x/u.img\n"), "{t}");
+        assert!(t.contains("Included with scribbler\n           nothing to download\n") && t.ends_with("To download: 261.0 MB\n"), "{t}");
     }
 }
