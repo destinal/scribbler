@@ -73,10 +73,8 @@ static bool sim_c5_stage_open(SimChip *c);
 static void sim_u1_restart(SimChip *c);
 static bool sim_usb_reload(SimChip *c, const char *path, char **why);
 
-static void sim_send(void *opaque, const uint8_t *buf, int len)
+static void sim_send_now(SimChip *c, const uint8_t *buf, int len)
 {
-    SimChip *c = opaque;
-
     if (c->usb) {
         if (c->mcu->line_bytes) {
             c->mcu->line_bytes(c->mcu->board, false, buf, len);
@@ -95,6 +93,15 @@ static void sim_send(void *opaque, const uint8_t *buf, int len)
         return;                         /* the boot stage has the line: the program has not begun */
     }
     gd32_sim_send(c->mcu, buf, len);
+}
+
+static void sim_send(void *opaque, const uint8_t *buf, int len)
+{
+    SimChip *c = opaque;
+
+    CAP_SIM_AT(c->k ? sim_ns(c, c->k->now) : 0);       /* (a capture: the bytes at the engine's time for them) */
+    sim_send_now(c, buf, len);
+    CAP_SIM_DONE();
 }
 
 /* ---- a chip on a CAN bus ---- */
@@ -212,7 +219,9 @@ static void sim_pin_out(void *opaque, int pin, int level)
     SimChip *c = opaque;
 
     c->driven[pin >> 6 & 3] |= 1ull << (pin & 63);
+    CAP_SIM_AT(c->k ? sim_ns(c, c->k->now) : 0);       /* (a capture: the edge at the engine's time for it) */
     gd32_sim_pin(c->mcu, pin, level > 0, false);
+    CAP_SIM_DONE();
 }
 
 static void sim_pin_input(void *opaque, int pin, int pull)
@@ -256,7 +265,7 @@ static unsigned sim_adc(void *opaque, int pin)
         return channel < 0 ? 0 : board_adc_read(&s->link[s->chip], channel);
     }
     if (channel >= 0) {
-        return channel < 1000 ? board_adc_read(&s->link[s->chip], channel) : 0;
+        return channel < 1000 ? board_adc_read_seen(&s->link[s->chip], channel) : 0;
     }
     if (s->rp) {
         /* an RP2040: gpio26-29 are inputs 0-3 (the BTT Eddy's thermistor on 0); its temperature sensor 4, 0.706 V at 27 C, -1.721 mV/C */
@@ -276,7 +285,7 @@ static unsigned sim_adc(void *opaque, int pin)
     } else if (port == 2 && n < 6) {
         channel = 10 + n;
     }
-    return channel < 0 ? 0 : board_adc_read(&s->link[s->chip], channel);
+    return channel < 0 ? 0 : board_adc_read_seen(&s->link[s->chip], channel);
 }
 
 /*

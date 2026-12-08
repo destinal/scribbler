@@ -69,6 +69,7 @@
 #include <math.h>
 #endif
 #include "../misc/scribbler_sound.h"
+#include "scribbler_capture.c.inc"
 
 /*
  * ---- what needs nothing of the emulator: geometry and tables, with a test of their own ----
@@ -933,6 +934,7 @@ static void kw_message(KWatch *k, int dir, int kind, const int64_t *v, const int
             fprintf(k->trace, "%.6f shutdown: %d moves waiting of %d, the emulator %.3f ms behind\n", ns / 1e9, kw_moves(k, ns, NULL), k->mv_room, k->lag_us / 1e3);
             fflush(k->trace);
         }
+        CAP_KLIPPER_SHUTDOWN();
         kw_close(k);
         break;
     case KW_QUEUE_STEP:
@@ -5726,6 +5728,8 @@ static uint8_t accel_spi_byte(struct Accel *a, uint8_t in);
 enum { SENSE_HEAD, SENSE_DOCK, SENSE_ACTIVE, SENSE_LATCHED, SENSE_FILAMENT };
 static bool head_sense(BoardState *s, int head, int sense);
 
+#include "scribbler_capture_ctl.c.inc"
+
 static GD32State *pin_mcu(BoardState *s, int pin)
 {
     return &s->mcu[pin >> 8];
@@ -5740,6 +5744,7 @@ static bool pin_here(BoardState *s, int pin)
 static void pin_set(BoardState *s, int pin, int level)
 {
     if (pin_here(s, pin)) {
+        CAP_PIN_IN(pin & 0xff, level);
         gd32_set_pin(pin_mcu(s, pin), pin & 0xff, level);
     }
 }
@@ -6341,6 +6346,8 @@ static void driver_datagram(Driver *d, const uint8_t *msg, int len, uint64_t bt,
 {
     bool ok = tmc_crc(msg, len - 1) == msg[len - 1] && (msg[0] & 0xf) == 5;
 
+    CAP_TMC(d - d->board->driver, 0, msg, len);
+
     if (tmc_trace) {
         fprintf(stderr, "tmc %d datagram bt=%" PRIu64 " %02x %02x %02x %02x", (int)(d - d->board->driver), bt,
                 msg[0], msg[1], msg[2], msg[3]);
@@ -6378,6 +6385,7 @@ static void driver_reply(Driver *d, int reg, uint8_t ans[8])
     ans[2] = reg;
     stl_be_p(ans + 3, v);
     ans[7] = tmc_crc(ans, 7);
+    CAP_TMC(d - d->board->driver, 1, ans, 8);
 }
 
 /* the chip let go of the line at `now` to listen: the answer to its read */
@@ -8434,11 +8442,21 @@ static void kw_dictionary(BoardState *s)
     }
 }
 
+/* board_adc_read(), the reading recorded while a capture records */
+static unsigned board_adc_read_seen(void *opaque, int channel)
+{
+    unsigned v = board_adc_read(opaque, channel);
+
+    CAP_ADC(channel, v);
+    return v;
+}
+
 static void board_line_bytes(void *board, bool to_chip, const uint8_t *buf, int size)
 {
     BoardState *s = ((McuLink *)board)->board;
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
+    CAP_LINE(to_chip, buf, size);
     s->kw.lag_us = (qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT) - now) / 1000;
     kw_bytes(&s->kw, !to_chip, buf, size, now);
     if (s->kw.zdone) {
@@ -10483,6 +10501,7 @@ static void board_pin_out(void *opaque, int chip_pin, int level)
     const BoardDesc *d = s->d;
     int pin = l->index << 8 | chip_pin, i, k;
 
+    CAP_PIN_OUT(chip_pin, level);
     if (pin == d->lcd.clk) {
         lcd_clock(s, level);
         return;
@@ -12623,7 +12642,7 @@ static void boards_init(MachineState *machine)
     s->link[s->chip] = (McuLink){ s, s->chip };
     mcu->board = &s->link[s->chip];
     mcu->pin_out = board_pin_out;
-    mcu->adc_read = board_adc_read;
+    mcu->adc_read = board_adc_read_seen;
     mcu->motor_sense = board_motor_sense;
     mcu->capture_hz = board_capture_hz;
     mcu->spi_bus_byte = board_spi_bus_byte;
@@ -13456,6 +13475,8 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "sim", "The chip is simulated: this is its firmware file, read for its dictionary and not run (no -kernel)");
     object_class_property_add_str(oc, "can", boards_get_can, boards_set_can);
     object_class_property_add_str(oc, "vib", boards_get_vib, boards_set_vib);
+    object_class_property_add_str(oc, "capture", boards_get_capture, boards_set_capture);
+    object_class_property_set_description(oc, "capture", "The logic analyzer's capture (scribbler_capture_ctl.c.inc): \"start OPTIONS DIR\", \"stop\", \"save\", \"mark TEXT\"");
     object_class_property_set_description(oc, "vib", "The vibration recorder: \"start PATH\" (a CSV line each millisecond: the model's true deviation "
                                           "of the head from its stepped place, and its acceleration), \"accel STEM T0\" (this chip's "
                                           "accelerometers' readings as the firmware takes them, STEM.csv, on the recorder's time scale), \"stop\"");
