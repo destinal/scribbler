@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds upstream Klipper's firmware for a generic Klipper board, as its user would with
 # "make menuconfig" (F5: generic Klipper printers) - for tests, and for a user who has no
-# klipper.bin of their own at hand. Klipper is GPL-3.0; it is fetched and built here, not kept in
+# klipper.bin of their own. Klipper is GPL-3.0; it is fetched and built here, not kept in
 # this repository. A real printer's own klipper.bin (the one flashed into the board) is what a
 # printer should be made with where there is one.
 #

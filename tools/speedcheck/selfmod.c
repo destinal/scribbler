@@ -32,7 +32,7 @@
  * Exit status 0: nothing stale; 1: stale code was run; 2: the test could not run.  Last line:
  *   "selfmod: N calls checked, M stale".
  * Static, no files written.  Builds for ARM (A32; Thumb code generated with -T), AArch64, MIPS32 little endian and x86-64
- * (the last to try the test itself on the computer at hand).  Run as /init of a bare initramfs it powers off after;
+ * (the last to try the test itself on the computer it runs on).  Run as /init of a bare initramfs it powers off after;
  * its options then come from the kernel's command line after "--".  speedcheck.py runs it.
  */
 #define _GNU_SOURCE

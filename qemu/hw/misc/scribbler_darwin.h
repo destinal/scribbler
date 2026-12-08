@@ -31,7 +31,7 @@
  *      leeway), not poll()'s whole milliseconds and nanosleep()
  *   r  the threads that only keep time (the chips' sign of life, the board's watch) under the
  *      real-time policy that audio threads have (THREAD_TIME_CONSTRAINT_POLICY)
- * `scribbler timing --emulators` measures each on the computer at hand.
+ * `scribbler timing --emulators` measures each on the computer it runs on.
  */
 #ifndef HW_MISC_SCRIBBLER_DARWIN_H
 #define HW_MISC_SCRIBBLER_DARWIN_H

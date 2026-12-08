@@ -540,7 +540,7 @@ void gd32_gpio_e230_write(GD32State *s, int n, unsigned reg, uint32_t val)
  * and then clears bits 29 and 31.  Read as: 24/25 "the sending FIFO is empty / below its
  * threshold", 29/31 the interrupt enables of those two, 7 "the sending FIFO is full" (the
  * names are inferred from that use and from GigaDevice's naming of the receiving side's bits;
- * the header was not at hand).  Here a byte written is sent at once: the FIFO is always empty.
+ * we had no copy of the header).  Here a byte written is sent at once: the FIFO is always empty.
  */
 #define US_FCS_TX_FLAGS (1u << 24 | 1u << 25)
 /*
