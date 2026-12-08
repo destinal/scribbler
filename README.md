@@ -1023,6 +1023,59 @@ What this measures and what it does not:
     and compares variants with each other only;
   - print quality.
 
+## Simulated plastic
+
+What the part would look like if the head moved as the resonance model says. The emulator
+already knows where the steppers put the head and how far the model's frame lets it swing
+(the same model the accelerometers feel, above). Recording both, with the extruder, gives
+the path the nozzle really took. scribbler turns that into the printed part, with the ringing
+on its walls. It is a **simulation**, only as close to a real print as the printer's
+resonance profile (the default profiles are guesses: docs/fidelity.md).
+
+```
+scribbler plastic ID start          # record (off until started; nothing is recorded otherwise)
+scribbler plastic ID status         # recording?, rows, what it costs the emulator
+scribbler plastic ID stop
+scribbler plastic ID export part.ply [--exaggerate 20] [--tier 0|1|2] [--outer] [--layers A-B]
+scribbler plastic ID ringing [--band 10 | --bands 1-5,6-15]
+scribbler plastic ID wall wall.png
+```
+
+- **The recording**: the chip that steps X writes, each millisecond while the head moves, the
+  stepped place, the model's deviation from it, the extruder's steps, the hotend's temperature and
+  the fan, into `plastic/plastic-SECONDS.raw` in the printer's folder. The extruder's steps come
+  with their true times, even when another chip steps the extruder (on a K1C, the tool head's).
+  Reading the firmware's state only: nothing is sent to Klipper, and no printer file is touched.
+- **The part**: beads are found where the extruder pushes filament while the head moves, and
+  their width from the filament used. Outer walls are found from the layer's own beads (no
+  slicer comments are needed). Outer walls follow the true path; the rest the stepped one. The
+  detail is kept to 2 µm (tier 2), 10 µm (tier 1), or none (tier 0: the commanded path).
+  While recording, the model is built a layer at a time beside the recording
+  (`plastic/plastic-SECONDS.bin`); `export` builds it again from the recording.
+- **Exports**: PLY (binary; each vertex carries `deviation_um`, the outward deviation from the
+  steps, and a colour: blue inward, red outward), STL, and 3MF (with the colours).
+  `--exaggerate N` multiplies the deviation across the path, so 50 µm of ringing can be seen.
+- **ringing**: after each corner of an outer wall, the frequency, the peak, how fast it decays
+  and the wavelength it leaves on the wall, per band of layers, against the profile.
+- **wall**: the outer wall unrolled into a picture, along the wall across and layers up,
+  coloured by the outward deviation.
+
+Checked on 2026-12-07 on an emulated K1C: a hollow 40 mm tower with two walls, 100 mm/s, five
+acceleration bands (1500, 3000, 5000 and 7000 mm/s², then 7000 with Klipper's ei shaper at
+52.4 Hz), pressure advance 0; fast heating on. The walls along X rang at 43.01 Hz and those
+along Y at 51.74 Hz (the profile: 43 and 52 Hz), with e-fold times of 52.5 and 43.0 ms (the
+profile's damping gives 52.9 and 43.7). The peak rose with the acceleration (walls along X:
+11, 67, 126 and 195 µm) and fell back to 12 µm with the shaper on. The exported PLY
+(128,320 vertices, 256,200 triangles) was read back by an independent reader: whole, no
+degenerate faces.
+
+Recording cost the emulator **0.22 to 0.35 % of one core** while printing (its own count of the
+time it spends, `status`), on a host with a load average of 14 to 30; about 32 KB a second
+of recording while the head moves. With the recording off, the extruder's steps cost one test
+each and nothing is written: the same tower printed with it off left the extruder's history
+empty, and took as long (200.8 s printing both times). The model of the whole tower (330,139
+records) is built in 0.2 s.
+
 ## Tweaks and presets
 
 Settings that speed a printer up or change how it is emulated, saved with the printer (its

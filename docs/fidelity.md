@@ -222,6 +222,23 @@ replaces the guess. A user can opt in with `resonance=FILE`. A shipped model get
 its source named, marked "measured". The noise and offsets are the datasheets' figures
 (ADXL345, LIS2DW12 AN5038, LSM6DSO), on by default.
 
+### Simulated plastic
+
+`scribbler plastic` (README, "Simulated plastic") shows the part as the resonance model would
+print it. The steps, the extruder's steps and their times are the emulated firmware's, exactly.
+The swing of the head is the model's, so the ringing on the walls is only as true as the
+profile above, and the default profiles are guesses. What it does not simulate yet: the
+melt (each bead is a rounded tube as wide as the filament used gives and as tall as the layer,
+not a squashed melt), the
+nozzle's lag and pressure in the hotend, cooling, sag on overhangs, the motors' own ripple
+(VFA) and the belt's teeth. Outer walls are found from the beads' layout, not from the
+slicer's comments.
+
+Checked on 2026-12-07 on an emulated K1C (ringing tower, five acceleration bands): the ringing
+measured on the walls came out at 43.01 and 51.74 Hz for a profile of 43 and 52 Hz, and
+decayed as the profile's damping says (52.5 against 52.9 ms, 43.0 against 43.7 ms). This
+checks the chain from the model to the part, not a real printer.
+
 ### The chips' boot loaders
 
 A printer's system re-programs its controller chips through a loader in each chip. No
