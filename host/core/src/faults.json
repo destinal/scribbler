@@ -1,0 +1,159 @@
+{
+  "about": "The faults scribbler can set on a printer's parts (faults.rs). Each part type is resolved from the printer's description: one row per part this printer has. A kind's 'emu' is the emulator's rule (qemu/hw/arm/fault_rules.h); its params fill the rule's a and b, or its on_ms and every_ms; 'reaction' is what the firmware usually says (Klipper's own words) - the dialog's text and run-test --expect usual.",
+  "groups": ["Temperature", "Motion", "Filament", "Power", "Cables and networks", "Storage", "Chips"],
+  "parts": [
+    {
+      "type": "thermistor",
+      "group": "Temperature",
+      "label": "{name} thermistor",
+      "acts_on": "the thermistor's reading at the chip's analogue input",
+      "kinds": [
+        {"id": "open", "emu": "thermistor_open", "label": "Open",
+         "effect": "A wire broken or the plug out: the chip reads the pull-up alone (full scale), which Klipper reads as far below min_temp.",
+         "reaction": "ADC out of range"},
+        {"id": "short", "emu": "thermistor_short", "label": "Short",
+         "effect": "The two wires touching: the reading near zero, which Klipper reads as far above max_temp.",
+         "reaction": "ADC out of range"},
+        {"id": "stuck", "emu": "thermistor_stuck", "label": "Stuck",
+         "effect": "The reading frozen at what it is now, while the part's real temperature goes its own way.",
+         "reaction": "not heating at expected rate"},
+        {"id": "intermittent", "emu": "thermistor_open", "label": "Intermittent",
+         "effect": "A loose wire: open in short bursts (on for a while in every period, at places drawn from the seed).",
+         "params": [{"key": "on_ms", "unit": "ms", "default": 200, "label": "open for"},
+                    {"key": "every_ms", "unit": "ms", "default": 5000, "label": "in every"}],
+         "reaction": "ADC out of range"},
+        {"id": "off_block", "emu": "thermistor_off_block", "label": "Off the block", "only": "hotend",
+         "effect": "The thermistor slips out of the heater block: it reads the air beside it, which follows the block slowly and stays cooler. Klipper heats harder; the block overheats until a check trips.",
+         "params": [{"key": "a", "unit": "pct", "default": 60, "label": "of the block's rise reaches it"},
+                    {"key": "b", "unit": "s", "default": 30, "label": "its time constant"}],
+         "reaction": "not heating at expected rate"}
+      ]
+    },
+    {
+      "type": "heater",
+      "group": "Temperature",
+      "label": "{name} heater",
+      "acts_on": "the heater's power in the thermal model",
+      "kinds": [
+        {"id": "dead", "emu": "heater_dead", "label": "Dead",
+         "effect": "The heater does not heat (its cartridge or its wire broken).",
+         "reaction": "not heating at expected rate"},
+        {"id": "weak", "emu": "heater_weak", "label": "Weak",
+         "effect": "The heater gives only a share of its power (a cartridge going bad, low voltage).",
+         "params": [{"key": "a", "unit": "pct", "default": 50, "label": "of its power"}],
+         "reaction": "not heating at expected rate"},
+        {"id": "stuck_on", "emu": "heater_stuck_on", "label": "Stuck on",
+         "effect": "Its switch welded: the heater runs at full power whatever the chip's pin says - also after Klipper's shutdown, up to where its losses equal its power. No thermal fuse is modelled.",
+         "reaction": "ADC out of range", "danger": true}
+      ]
+    },
+    {
+      "type": "fan",
+      "group": "Temperature",
+      "label": "Fan {n} (speed signal {tach})",
+      "acts_on": "the fan's speed signal (its cooling is not modelled)",
+      "kinds": [
+        {"id": "held", "emu": "fan_held", "label": "Held still",
+         "effect": "The fan does not turn: no speed signal.",
+         "reaction": "the firmware's fan check"}
+      ]
+    },
+    {
+      "type": "endstop",
+      "group": "Motion",
+      "label": "{axis} endstop",
+      "acts_on": "the end switch's pin, or the driver's DIAG line (sensorless homing)",
+      "kinds": [
+        {"id": "stuck", "emu": "stop_pressed", "label": "Stuck pressed",
+         "effect": "The switch says pressed all the time.",
+         "reaction": "Endstop {axis_lc} still triggered after retract"},
+        {"id": "never", "emu": "stop_never", "label": "Never pressed",
+         "effect": "The switch never says pressed (its wire broken).",
+         "reaction": "No trigger on {axis_lc} after full movement"}
+      ]
+    },
+    {
+      "type": "probe",
+      "group": "Motion",
+      "label": "Probe ({what})",
+      "acts_on": "the probe's signal (a switch, a CR-Touch's line, or the strain gauges' force)",
+      "kinds": [
+        {"id": "stuck", "emu": "probe_pressed", "label": "Stuck triggered",
+         "effect": "The probe says triggered all the time.",
+         "reaction": "Probe triggered prior to movement"},
+        {"id": "never", "emu": "probe_never", "label": "Never triggers",
+         "effect": "The probe never says triggered.",
+         "reaction": "No trigger on probe after full movement"}
+      ]
+    },
+    {
+      "type": "motor",
+      "group": "Motion",
+      "label": "{axis} motor",
+      "acts_on": "the carriage's place: the chip sends every step, the carriage does not follow them all",
+      "kinds": [
+        {"id": "skip", "emu": "motor_skip", "label": "Skip steps once (a layer shift)",
+         "effect": "The carriage stays behind by this much, all at once, as a motor that stalls against a snag. Everything printed afterwards is shifted; Klipper is not told (no encoder).",
+         "params": [{"key": "a", "unit": "mm", "default": 2, "label": "behind"}],
+         "reaction": ""},
+        {"id": "slip", "emu": "motor_slip", "label": "Belt slip",
+         "effect": "Above an acceleration, a share of the steps is lost, in whole teeth (2 mm a tooth): fast moves drift.",
+         "params": [{"key": "a", "unit": "pct", "default": 2, "label": "of the steps"},
+                    {"key": "b", "unit": "mm/s2", "default": 8000, "label": "above, mm/s²"}],
+         "reaction": ""}
+      ]
+    },
+    {
+      "type": "filament_switch",
+      "group": "Filament",
+      "label": "Filament switch{n_sp}",
+      "acts_on": "the filament switch's pin",
+      "kinds": [
+        {"id": "out", "emu": "filament_out", "label": "Filament taken out",
+         "effect": "The switch says there is no filament (the switch alone: the extruder still extrudes).",
+         "reaction": "runout"}
+      ]
+    },
+    {
+      "type": "spool",
+      "group": "Filament",
+      "label": "Spool{n_sp}",
+      "acts_on": "the filament switch, then the extruder: no filament moves",
+      "kinds": [
+        {"id": "runout", "emu": "filament_runout", "label": "Runs out",
+         "effect": "The tail passes the switch now; once the extruder has pushed it this much further, it pushes nothing.",
+         "params": [{"key": "a", "unit": "mm", "default": 50, "label": "from the switch to the gears"}],
+         "reaction": "runout"}
+      ]
+    },
+    {
+      "type": "nozzle",
+      "group": "Filament",
+      "label": "Nozzle",
+      "acts_on": "the extruder: its gears turn, no filament moves",
+      "kinds": [
+        {"id": "clog", "emu": "nozzle_clog", "label": "Clogged",
+         "effect": "The extruder pushes, nothing comes out (no plastic is laid). Most printers have nothing that notices.",
+         "reaction": ""}
+      ]
+    },
+    {
+      "type": "power",
+      "group": "Power",
+      "label": "Mains",
+      "acts_on": "the whole printer: the mains signal first (where the printer watches it), the supply's hold-up time, then every emulator stopped at one moment",
+      "kinds": [
+        {"id": "cut", "emu": "", "label": "Cut the power",
+         "effect": "As if the plug were pulled: what was in the chips' and the computer's memory is gone, what reached the storage stays. Resume is the firmware's own.",
+         "params": [{"key": "hold_ms", "unit": "ms", "default": 30, "label": "the supply holds for (chosen, a typical supply)"}],
+         "reaction": ""}
+      ]
+    }
+  ],
+  "aliases": {
+    "hotend_sensor=open": "nozzle_thermistor=open",
+    "bed_sensor=open": "bed_thermistor=open",
+    "hotend_heater=dead": "nozzle_heater=dead",
+    "bed_heater=dead": "bed_heater=dead"
+  }
+}

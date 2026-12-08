@@ -695,6 +695,7 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
                         logs: Some(out.join(format!("{name}-logs"))),
                         start: None,
                         before: Vec::new(),
+                        faults: Default::default(),
                     };
                     let r = tools::run_test(&id, &test, Some(&tools::klipper_messages), &mut |_| {})?;
                     check(c)?;

@@ -107,10 +107,11 @@ fn messages_of(m: &Machine, since: f64) -> Result<serde_json::Value> {
 
 pub fn run_test(args: &[String]) -> Result<()> {
     let r = (|| -> Result<i32> {
-        let (words, opts) = options(&args[1..], &["timeout", "grace", "logs", "start", "gcode"])?;
-        check(&opts, &["timeout", "grace", "logs", "start", "gcode"])?;
+        let known = ["timeout", "grace", "logs", "start", "gcode", "fault", "faults", "expect", "within"];
+        let (words, opts) = options(&args[1..], &known)?;
+        check(&opts, &known)?;
         let (Some(id), Some(file)) = (words.first(), words.get(1)) else {
-            bail!("run-test ID FILE.gcode [--timeout SECONDS] [--logs DIR] [--start \"START_PRINT ...\"] [--gcode CMD]...")
+            bail!("run-test ID FILE.gcode [--timeout SECONDS] [--logs DIR] [--start \"START_PRINT ...\"] [--gcode CMD]... [--fault \"PART=KIND --at WHEN\"]... [--faults PLAN.json] [--expect TEXT|usual --within TIME]")
         };
         let t = tools::Test {
             file: PathBuf::from(file),
@@ -119,12 +120,13 @@ pub fn run_test(args: &[String]) -> Result<()> {
             logs: opt(&opts, "logs").map(PathBuf::from),
             start: opt(&opts, "start").map(str::to_string),
             before: opts.iter().filter(|(n, _)| n == "gcode").map(|(_, v)| v.clone()).collect(),
+            faults: test_faults(id, &opts)?,
         };
         let began = std::time::Instant::now();
         let result = tools::run_test(id, &t, Some(&messages_of), &mut |l| eprintln!("{:>7.1}s  {l}", began.elapsed().as_secs_f64()))?;
         println!("{}", serde_json::to_string_pretty(&result)?);
         Ok(match result["state"].as_str().unwrap_or("") {
-            "complete" => 0,
+            "complete" | "fault-caught" => 0,
             "timeout" | "not-ready" => 1,
             _ => 2,
         })
@@ -136,6 +138,32 @@ pub fn run_test(args: &[String]) -> Result<()> {
             exit(3)
         }
     }
+}
+
+/// run-test's --fault (any number), --faults PLAN, --expect, --within (`faults::TestFaults`).
+fn test_faults(id: &str, opts: &[(String, String)]) -> Result<scribbler_core::faults::TestFaults> {
+    use scribbler_core::faults;
+    let mut list = Vec::new();
+    for (_, line) in opts.iter().filter(|(n, _)| n == "fault") {
+        list.push(faults::fault_line(line)?);
+    }
+    if let Some(plan) = opt(opts, "faults") {
+        let p = PathBuf::from(plan);
+        let p = if p.exists() { p } else { Machine::open(id)?.dir.join(faults::PLANS).join(plan) };
+        list.extend(faults::plan_read(&p)?);
+    }
+    if !list.is_empty() {
+        faults::plan_check(&faults::parts(&Machine::open(id)?.desc()), &list)?;
+    }
+    let expect = opt(opts, "expect").map(str::to_string);
+    if expect.is_some() && list.is_empty() {
+        bail!("--expect goes with --fault or --faults");
+    }
+    let within = match opt(opts, "within") {
+        None => 60.0,
+        Some(v) => snapshot::parse_duration(v).ok_or_else(|| anyhow::anyhow!("--within: seconds, or as 90s, 2m"))?,
+    };
+    Ok(faults::TestFaults { faults: list, expect, within })
 }
 
 pub fn logs(args: &[String]) -> Result<()> {

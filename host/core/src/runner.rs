@@ -1594,6 +1594,8 @@ fn start(
     };
     // a board that updates itself into its other slot (the U1, snapmaker::switch_slot): its restart is watched for
     let mut restarts = crate::snapmaker::RestartWatch::new(m, run);
+    // faults that wait for a layer, a progress or a line of Klipper's; Klipper's reaction to each (`faults`)
+    let mut faults = crate::faults::Watch::new(m, run);
     let mut stopping: Option<Instant> = None;
     loop {
         if let Some(st) = children[at].try_wait()? {
@@ -1632,6 +1634,7 @@ fn start(
         }
         flashes.tick();
         crashes.tick();
+        faults.tick();
         std::thread::sleep(Duration::from_millis(200));
     }
 }

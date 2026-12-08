@@ -1378,6 +1378,8 @@ impl Machine {
             }
             // a chip that crashed (crash.rs: the run's record, a file read), or else Klipper's shutdown of a healthy chip
             crate::crash::add_to_status(&mut s, &self.run_dir(), &self.desc(), &|port| self.klipper_message(port));
+            // faults set on its parts: on, armed, waiting, and Klipper's latest reaction (`faults`)
+            crate::faults::add_to_status(&mut s, &self.run_dir());
         }
         s
     }

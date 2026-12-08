@@ -29,7 +29,8 @@
 //! install_update (a firmware update file installed on the switched-off printer, as
 //! `scribbler install-update`), attach (something plugged into the printer, as `scribbler attach ID
 //! WHAT WORDS...`: "usb-rs485 name=rs485a", "cfs to=rs485a feeds=t0"; from the printer's next start
-//! where attach says so). Common: say, timeout, tries, optional, if ("${param}" not empty;
+//! where attach says so), fault (a fault on the printer's parts, as `scribbler fault ID set`:
+//! "nozzle_thermistor=open --at layer=5 --for 10s"; "clear all", "clear N"). Common: say, timeout, tries, optional, if ("${param}" not empty;
 //! "!${param}": empty),
 //! when ({"log", "match", "within"}: only if that line comes). "${name}" in any string: a
 //! parameter, a value captured by an earlier step, or id / name / model.
@@ -96,6 +97,7 @@ const KINDS: &[&str] = &[
     "fetch",
     "install_update",
     "attach",
+    "fault",
 ];
 
 /// What else a step may say.
@@ -267,6 +269,12 @@ pub fn validate(v: &Value) -> Result<()> {
         }
         if s.get("wait").is_some() {
             s["wait"].as_str().unwrap_or("").parse::<Want>().map_err(|e| anyhow!("{id}: step {}: {e}", i + 1))?;
+        }
+        if let Some(f) = s.get("fault") {
+            let f = f.as_str().unwrap_or("");
+            if !f.contains("${") && !f.starts_with("clear") {
+                crate::faults::fault_line(f).map_err(|e| anyhow!("{id}: step {}: fault: {e}", i + 1))?;
+            }
         }
         if s.get("fetch").is_some() {
             // only a file that is pinned: an address that always gives the same bytes, and their hash
@@ -899,6 +907,24 @@ impl<'a> Run<'a> {
             }
             "control" => {
                 self.m()?.control(&self.s(v)?)?;
+                Ok(String::new())
+            }
+            "fault" => {
+                let line = self.s(v)?;
+                let m = self.m()?;
+                if let Some(which) = line.strip_prefix("clear") {
+                    crate::faults::clear(&m, which.trim(), "recipe")?;
+                } else {
+                    let f = crate::faults::fault_line(&line)?;
+                    crate::faults::set(
+                        &m,
+                        f["set"].as_str().unwrap_or(""),
+                        f["at"].as_str().unwrap_or("now"),
+                        f["for"].as_str().unwrap_or(""),
+                        f["seed"].as_u64().map(|x| x as u32),
+                        "recipe",
+                    )?;
+                }
                 Ok(String::new())
             }
             "set" => {

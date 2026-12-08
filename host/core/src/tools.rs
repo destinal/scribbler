@@ -517,6 +517,14 @@ fn link_run(id: String, link: std::sync::Arc<Link>) {
     links().lock().unwrap().retain(|_, l| !std::sync::Arc::ptr_eq(l, &link));
 }
 
+/// Klipper's print_stats as the adb link has it, on a printer without Moonraker (the fault watch's layer).
+pub fn adb_print_stats(m: &Machine) -> Option<Value> {
+    (way(m) == Some("adb")).then_some(())?;
+    let l = link(m)?;
+    let st = l.state.lock().unwrap();
+    st.status["print_stats"].is_object().then(|| st.status["print_stats"].clone())
+}
+
 /// The printer's Klipper link, started if need be: on a printer made with adb=ADBD.
 fn link(m: &Machine) -> Option<std::sync::Arc<Link>> {
     crate::adb::has(m).then_some(())?;
@@ -998,6 +1006,8 @@ pub struct Test {
     pub start: Option<String>,
     /// G-code run before the print (SET_PIN PIN=Bed_Warp_Stabilisation VALUE=0)
     pub before: Vec<String>,
+    /// faults set once the print has begun, and what the firmware is expected to say (`faults::TestWatch`)
+    pub faults: crate::faults::TestFaults,
 }
 
 /// The file with `start` in place of its own start line, or first.
@@ -1185,7 +1195,7 @@ pub fn run_test(id: &str, t: &Test, messages: Option<Messages>, say: &mut dyn Fn
             }
             errors.dedup();
             result["state"] = json!(state);
-            result["ok"] = json!(state == "complete");
+            result["ok"] = json!(state == "complete" || state == "fault-caught");
             result["seconds"] = json!((began.elapsed().as_secs_f64() * 10.0).round() / 10.0);
             result["errors"] = json!(errors);
             if let Some(dir) = &t.logs {
@@ -1313,6 +1323,11 @@ pub fn run_test(id: &str, t: &Test, messages: Option<Messages>, say: &mut dyn Fn
         finish(&mut result, "refused", Some(&s), &mut errors, say)?;
         return Ok(result);
     }
+    // faults on the printer's parts, from now on; whether the firmware catches them (`faults`)
+    let mut faults = crate::faults::TestWatch::new(&t.faults);
+    if !t.faults.faults.is_empty() {
+        errors.extend(faults.start(&m, say));
+    }
     // ours has begun: printing it, or already ended with it (a short file) where the state was another before
     let mut ours = false;
     let mut collect = |m: &Machine, errors: &mut Vec<String>| {
@@ -1350,6 +1365,11 @@ pub fn run_test(id: &str, t: &Test, messages: Option<Messages>, say: &mut dyn Fn
                 }
                 last_collect = Instant::now();
             }
+            if let Ok(m) = Machine::open(id) {
+                if faults.step(&m, &s.klippy_message) != crate::faults::Caught::Waiting {
+                    return Verdict::There; // the firmware caught the fault, or did not within the time
+                }
+            }
             match judge(Want::PrintDone, s) {
                 Verdict::There if ours => Verdict::There,
                 Verdict::There => Verdict::NotYet,
@@ -1369,6 +1389,14 @@ pub fn run_test(id: &str, t: &Test, messages: Option<Messages>, say: &mut dyn Fn
             (if s.running { "klipper-error" } else { "off" }.to_string(), s)
         }
     };
+    let (verdict, decided) = faults.result();
+    let state = decided.map(str::to_string).unwrap_or(state);
+    if !t.faults.faults.is_empty() {
+        result["fault"] = verdict;
+        if let Ok(m) = Machine::open(id) {
+            result["faults"] = crate::faults::status(&m);
+        }
+    }
     finish(&mut result, &state, Some(seen), &mut errors, say)?;
     Ok(result)
 }
