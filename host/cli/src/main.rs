@@ -486,7 +486,9 @@ const USAGE: &str = "usage: scribbler <command>
   detach ID NAME                     take an adapter (with its units), a port, or one unit away
   attach --list                      what can be attached: adapters, their chips, units; each printer family's kernel drivers
   files ID | upload ID FILE          G-code files on the printer (upload: while it is off)
-  gcode ID COMMAND                   a G-code command to the running printer's Klipper (over its network), and its answer
+  gcode ID COMMAND                   a G-code command to the running printer's Klipper (over its network, or through its adb
+                                     link where the network doesn't answer), and its answer. FIRMWARE_RESTART tries Moonraker,
+                                     Creality's service, then the adb link, and says which took it
   messages ID [--follow]             recent messages to and from Klipper, as a console shows them (through Moonraker);
                                      --follow: then new ones as they arrive, until the printer is off. A line explained by a chip's crash
                                      (\"Lost communication with MCU 'mcu'\") gets \"# scribbler: chip \"mcu\" crashed at ...\"
@@ -603,7 +605,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      scribbler never writes the printer's configuration or Klipper's files. `hw ID`
                                      notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
                                      files); `hw ID backups`: the original files, kept on this computer
-  hw ID adopt [--dry-run] [--anyway] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven]
+  hw ID adopt [--dry-run] [--anyway] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]
                                      adopt: move a printer from following its printer.cfg to a hardware.json of its own
                                      (format 3: boards, parts on connectors or pins, a lock file), made from its model's
                                      template - only if that gives byte for byte the printer.json a start writes now
@@ -619,7 +621,13 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      as accurate as our translation) - written into
                                      hardware.json in place (comments and layout stay); `set ID chips=...`,
                                      `chip.NAME=...`, `run=simulated|emulated|mixed` and the Hardware dial do the same
-                                     on such a printer. From the next whole start. --unproven: simulated on a model
+                                     on such a printer. From the next whole start, or with --now at once while the
+                                     printer runs: the chip's emulator is stopped and one of the other kind started on
+                                     the same line with the same flash, the printer's computer keeps running, and
+                                     Klipper loses the chip as when a real one is reset (FIRMWARE_RESTART brings it
+                                     back; --restart-klipper does that afterwards). Refused while a print runs unless
+                                     --during-print (the print stops); chips on USB or CAN: from the next start.
+                                     --unproven: simulated on a model
                                      where simulated chips have not been seen through a print yet. dict=FILE (one
                                      chip): simulated with the dictionary of that firmware file, as for set above
   hw ID lint [--strict] [--all] [--json] | ack KEY|N|all | unack KEY|all | fix KEY|N|--all-from-config

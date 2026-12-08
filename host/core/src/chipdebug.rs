@@ -81,6 +81,11 @@ impl Ask {
     }
 }
 
+/// Whether a debugger is on the chip in this run (`liveswap`: such a chip is not switched while it runs).
+pub fn debugged(run: &Path, name: &str) -> bool {
+    record(run)[name]["port"].is_u64()
+}
+
 fn record(run: &Path) -> Value {
     std::fs::read(run.join(FILE))
         .ok()

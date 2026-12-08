@@ -1944,6 +1944,24 @@ impl Watch {
     }
 
     /// Called often (the runner's loop): once a second, each chip.
+    /// The chips to watch after some were started anew while the printer runs (`liveswap`: `fresh`):
+    /// a crash of one of those is over; the others are watched on as they were.
+    pub fn rewatch(&mut self, chips: Vec<Watched>, fresh: &[String]) {
+        for i in 0..self.chips.len() {
+            let st = &self.states[i];
+            if fresh.contains(&self.chips[i].chip.name) && (st.dead || st.looping) {
+                self.over(i, "the chip was started anew (switched between emulated and simulated)");
+            }
+        }
+        let mut states = Vec::new();
+        for c in &chips {
+            let kept = self.chips.iter().position(|o| o.chip.name == c.chip.name).filter(|_| !fresh.contains(&c.chip.name));
+            states.push(kept.map(|i| std::mem::take(&mut self.states[i])).unwrap_or_default());
+        }
+        self.chips = chips;
+        self.states = states;
+    }
+
     pub fn tick(&mut self) {
         if self.last.is_some_and(|l| l.elapsed() < Duration::from_secs(1)) {
             return;

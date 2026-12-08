@@ -21,6 +21,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+#[path = "runner_live.rs"]
+mod live;
+
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The file in the run directory that `Machine::stop` puts there before it quits the emulators:
@@ -156,7 +159,9 @@ pub(crate) fn emulator(name: &str, run: &Path) -> Result<Command> {
 
 /// Sits on the serial line between Klipper and a chip and writes down what passes: each line
 /// seconds, '>' (to the chip) or '<', the bytes in hex.
-fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf) -> Result<()> {
+/// `line`: a serial line - the board's side stays connected while the chip's emulator is started
+/// anew (`live::line`); else (a USB cable) it goes with the chip's, and the board's takes it up again.
+fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, line: bool) -> Result<()> {
     let l = listen.listen()?;
     let t0 = Instant::now();
     let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
@@ -179,6 +184,10 @@ fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf) -> Result<()> 
     });
     std::thread::spawn(move || {
         while let Ok(pad) = l.accept() {
+            if line {
+                live::line(pad, &chip, &lines, t0);
+                continue;
+            }
             let mcu = loop {
                 match chip.connect() {
                     Ok(s) => break s,
@@ -1230,65 +1239,17 @@ fn start(
     // the chips that run their program (not the simulated): watched for a crash (crash.rs), by their monitors
     let mut simulated_chips: Vec<String> = Vec::new();
     let mut chip_monitors: std::collections::HashMap<String, Endpoint> = std::collections::HashMap::new();
+    let starting = live::Starting { m, desc, fw, run, slow: &slow };
     for c in chips {
-        let kernel = match &c.stand_in_as {
-            // the boot loader says the file's name: the stand-in under a name of the chip's own
-            Some(name) => {
-                std::fs::copy(fw.join(&c.firmware), run.join(name))
-                    .with_context(|| format!("the stand-in firmware of chip \"{}\"", c.name))?;
-                run.join(name)
-            }
-            None => fw.join(&c.firmware),
-        };
-        let flash = chip_flash(&board, &m.dir, c);
-        let kernel = flash.as_ref().filter(|f| f.file.is_file()).map(|f| f.file.clone()).unwrap_or(kernel);
-        let mut cmd = emulator("qemu-system-arm", run)?;
-        // an attached chip whose attachment says how it runs (probes.rs: an Eddy's kind=): that, whatever the chips setting
-        // (a printer that runs from its hardware file: how each chip runs is the file's to say - `hw::netlist::run`)
-        let mut settings = crate::hw::netlist::run::settings(m);
-        if let Some(kind) = desc["mcus"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|d| d["name"] == c.name.as_str() && d["attached"].is_string())
-            .and_then(|d| d["kind"].as_str())
-        {
-            settings[format!("chip.{}", c.name)] =
-                serde_json::json!(if kind == crate::simchips::SIMULATED { crate::simchips::SIMULATED } else { crate::simchips::EMULATED });
-        }
-        if crate::simchips::simulated(&settings, &c.name) {
+        let (child, simulated) = live::start_chip(&starting, c, ends, false)?;
+        if simulated {
             simulated_chips.push(c.name.clone());
         }
-        // simulated with the dictionary of a file chosen for it (`simdict`): its copy is what the emulator reads for
-        // the dictionary; the chip's flash file stays its boot loader's to write, as before
-        let kernel = match crate::simchips::dict_of(&settings, &c.name) {
-            Some(rel) => match crate::simdict::file_of(&m.dir, rel).filter(|f| f.is_file()) {
-                Some(f) => f,
-                None => bail!(
-                    "chip \"{}\" is to be {}, and that file's copy ({rel}) is not in the printer's folder: choose the file again \
-                               (dict=FILE), or set the chip emulated",
-                    c.name,
-                    crate::simdict::said(rel)
-                ),
-            },
-            None => kernel,
-        };
         chip_monitors.insert(format!("{}-qmp", c.name), ends.get(&format!("{}-qmp", c.name)));
-        cmd.args(chip_args_with(&board, &settings, c, &kernel, ends, flash.as_ref()))
-            .args(crate::attach::chip_args(m, &c.name, ends))
-            .envs(slow.iter().map(|(k, v)| (*k, v.as_str())))
-            .env("SCRIBBLER_CLOCK_FILE", run.join("clock"))
-            .stdout(Stdio::null())
-            .stderr(File::create(run.join(format!("{}.err", c.name)))?);
-        ends.save()?;
-        children.push(cmd.spawn().with_context(|| format!("starting the emulator of chip \"{}\"", c.name))?);
-        let child = children.last_mut().unwrap();
-        if c.n == 0 {
-            wait_for("the mainboard's chip", 30, child, || std::fs::metadata(run.join("world")).map(|md| md.len() > 0).unwrap_or(false))?;
-        }
-        let qmp = ends.get(&format!("{}-qmp", c.name));
-        wait_for(&format!("chip \"{}\"", c.name), 30, child, || Qmp::connect(&qmp, Duration::from_secs(1)).is_ok())?;
-        tap(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)))?;
+        children.push(child);
+        // (a chip on one of the SoC's UARTs: the board keeps its side of the line while the chip's emulator is started anew)
+        let line = !c.usb && c.uart != NO_UART;
+        tap(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)), line)?;
     }
     if !chips.is_empty() {
         record_motion(ends.get("motion"), run.join("motion.log"), m.id.clone());
@@ -1307,7 +1268,7 @@ fn start(
         children.push(cmd.spawn().with_context(|| format!("starting the emulator of the RISC-V core (chip \"{}\")", c.name))?);
         let qmp = ends.get(&format!("{}-qmp", c.name));
         wait_for(&format!("chip \"{}\"", c.name), 30, children.last_mut().unwrap(), || Qmp::connect(&qmp, Duration::from_secs(1)).is_ok())?;
-        tap(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)))?;
+        tap(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)), false)?;
     }
     let all: Vec<Chip> = chips.iter().cloned().chain(core.clone()).collect();
     let chips = &all[..];
@@ -1576,17 +1537,20 @@ fn start(
         }
     }
     // a chip that crashes: found, explained and written down (run/chip-crash.json, crash-reports/), nothing done to it
-    let mut crashes = {
+    let watched = |simulated_chips: &[String]| {
         let hw = crate::hw::load(&m.dir).ok().flatten().unwrap_or(serde_json::Value::Null);
         let printer = serde_json::json!({"id": m.id, "name": m.name(), "model": m.model()["name"].as_str().or(m.meta["model"].as_str()), "firmware": m.meta["firmware_version"]});
-        let watched = crate::crash::chips_to_watch(
+        crate::crash::chips_to_watch(
             desc,
             &hw,
             &|n| chip_monitors.get(n).cloned(),
             &|n| simulated_chips.iter().any(|s| s == n),
             &m.dir,
             printer,
-        );
+        )
+    };
+    let mut crashes = {
+        let watched = watched(&simulated_chips);
         let id = m.id.clone();
         crate::crash::Watch::new(
             &m.dir,
@@ -1641,6 +1605,12 @@ fn start(
                 );
                 return Err(anyhow!(why)); // into the run's log, by the caller
             }
+        }
+        // a chip switched between emulated and simulated while the printer runs (`liveswap`): started anew on its line
+        if let Some((id, asked)) = crate::liveswap::asked(run) {
+            let done = live::switch(&starting, chips, &asked, ends, children, &mut simulated_chips);
+            crashes.rewatch(watched(&simulated_chips), &asked);
+            crate::liveswap::answer(run, id, &done);
         }
         flashes.tick();
         flash_notes.tick();

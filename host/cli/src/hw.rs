@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|export-config [PART...|--whole] [--out FILE]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|--json]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|export-config [PART...|--whole] [--out FILE]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|--json]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -118,17 +118,44 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("run") {
-        // how a controller chip runs, written into the printer's hardware file in place
-        let rest: Vec<&str> = args[1..].iter().map(String::as_str).filter(|a| *a != "--unproven" && !a.starts_with("dict=")).collect();
-        let unproven = args[1..].iter().any(|a| a == "--unproven");
+        // how a controller chip runs, written into the printer's hardware file in place; with --now also switched while it runs
+        let flag = |f: &str| args[1..].iter().any(|a| a == f);
+        let (unproven, now, restart, during_print) = (flag("--unproven"), flag("--now"), flag("--restart-klipper"), flag("--during-print"));
+        let rest: Vec<&str> = args[1..].iter().map(String::as_str).filter(|a| !a.starts_with("--") && !a.starts_with("dict=")).collect();
+        let unknown: Vec<&str> = args[1..]
+            .iter()
+            .map(String::as_str)
+            .filter(|a| a.starts_with("--") && !["--unproven", "--now", "--restart-klipper", "--during-print"].contains(a))
+            .collect();
         // simulated with the dictionary of a firmware file of the user's choice (as this shell names it: made whole here)
         let dict = args[1..].iter().find_map(|a| a.strip_prefix("dict=")).map(crate::whole_path);
         let kind = rest.get(1).and_then(|k| hw::netlist::run::kind_of(&json!(k)));
-        let (Some(which), Some(kind), 2) = (rest.first(), kind, rest.len()) else {
-            bail!("hw ID run CHIP|all emulated|simulated [dict=FILE] [--unproven]  (emulated: the device's actual firmware in an emulated processor - most accurate, about a core per chip; simulated: our own translation of the firmware into scribbler's engine - fast, only as accurate as our translation; dict=FILE: one chip simulated, speaking by the dictionary of that firmware file - .bin, .hex or .uf2 - in place of its own program's)");
+        let (Some(which), Some(kind), 2, true) = (rest.first(), kind, rest.len(), unknown.is_empty()) else {
+            bail!("hw ID run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]  (emulated: the device's actual firmware in an emulated processor - most accurate, about a core per chip; simulated: our own translation of the firmware into scribbler's engine - fast, only as accurate as our translation; dict=FILE: one chip simulated, speaking by the dictionary of that firmware file - .bin, .hex or .uf2 - in place of its own program's; --now: switch it while the printer runs - Klipper loses the chip, as when a real one is reset, until FIRMWARE_RESTART; --restart-klipper: do that FIRMWARE_RESTART afterwards; --during-print: switch even though a print is running, which stops the print)");
         };
-        for l in hw::netlist::run::set(m, (*which != "all").then_some(*which), kind, unproven, dict.as_deref())? {
-            println!("{l}");
+        if (restart || during_print) && !now {
+            bail!("--restart-klipper and --during-print go with --now");
+        }
+        let which = (*which != "all").then_some(*which);
+        if now && m.running() && !during_print && scribbler_core::liveswap::printing(m) {
+            bail!("A print is running: switching a chip now stops it, as Klipper loses the chip. Nothing was changed. Add --during-print to switch anyway, or leave out --now to make the change from the printer's next start.");
+        }
+        for l in hw::netlist::run::set(m, which, kind, unproven, dict.as_deref())? {
+            // (the switch says when it takes effect)
+            if !(now && m.running() && l.starts_with("from the printer's next start")) {
+                println!("{l}");
+            }
+        }
+        if now && m.running() {
+            let (lines, switched) = scribbler_core::liveswap::now(m, which, true)?;
+            for l in lines {
+                println!("{l}");
+            }
+            if switched && restart {
+                println!("{}", scribbler_core::liveswap::restart_klipper(m)?);
+            } else if switched {
+                println!("{}", scribbler_core::liveswap::klipper_lost(which.is_none()));
+            }
         }
         return Ok(());
     }

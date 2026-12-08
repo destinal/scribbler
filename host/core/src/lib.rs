@@ -54,6 +54,7 @@ pub use ext4fs::jbd2;
 pub mod kimage;
 pub mod klippy_socket;
 pub mod lan;
+pub mod liveswap;
 pub mod machine;
 pub mod making;
 pub mod mods;

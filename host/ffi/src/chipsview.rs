@@ -55,6 +55,29 @@ pub unsafe extern "C" fn nvm_chips_json(id: *const c_char, op: *const c_char) ->
                     scribbler_core::chipdebug::on(&m, &ask)
                 }
             }
+            // switched while the printer runs to how each is set now (liveswap): {"chip": NAME | "all", "during_print"} ->
+            // {"lines", "switched"}; "can-switch" -> {"printing", "chips": [{"name", "differs", "why_not"}]}; "printing"
+            "switch" => {
+                let which = (!chip.is_empty() && chip != "all").then_some(chip.as_str());
+                let (lines, switched) = scribbler_core::liveswap::now(&m, which, op["during_print"] == true)?;
+                Ok(json!({"lines": lines, "switched": switched}))
+            }
+            "can-switch" => {
+                let desc = m.desc();
+                let differ = scribbler_core::liveswap::differing(&m, None);
+                let chips: Vec<Value> = desc["mcus"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| {
+                        let name = c["name"].as_str()?;
+                        Some(json!({"name": name, "differs": differ.iter().any(|d| d == name), "why_not": scribbler_core::liveswap::why_not(&m, c)}))
+                    })
+                    .collect();
+                Ok(json!({"running": m.running(), "printing": m.running() && scribbler_core::liveswap::printing(&m), "chips": chips}))
+            }
+            // whether a print runs (the shared Restart Klipper asks first then: gui/klipperrestart.h)
+            "printing" => Ok(json!({"printing": m.running() && scribbler_core::liveswap::printing(&m)})),
             o => anyhow::bail!("no such chips operation \"{o}\""),
         }
     })

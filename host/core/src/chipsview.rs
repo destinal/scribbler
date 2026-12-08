@@ -573,8 +573,8 @@ fn ctl(q: &Endpoint, what: &str) -> Result<()> {
     })
 }
 
-/// The action into the log and the run's record.
-fn record(m: &Machine, chip: &str, action: &str, said: &str, q: &Endpoint) {
+/// The action into the log and the run's record (also `liveswap`'s switch).
+pub(crate) fn record(m: &Machine, chip: &str, action: &str, said: &str, q: &Endpoint) {
     use std::io::Write;
     let now = crate::tools::unix_now();
     let resets = qom(q, "chip-ctl").ok().and_then(|c| number(&c, "resets"));
