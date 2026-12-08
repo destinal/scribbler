@@ -227,3 +227,13 @@ fn the_systems_proxy_is_read() {
     assert_eq!(macos_proxy(mac).as_deref(), Some("http://proxy.example:8080"));
     assert_eq!(macos_proxy(&mac.replace("HTTPSEnable : 1", "HTTPSEnable : 0")), None);
 }
+
+#[test]
+fn the_tested_version_and_a_files_version() {
+    let m = serde_json::json!({"proven": "Re-tested 2026-12-01 (1.1.0.12, from this program): boot. Earlier (2026-11-28): 1.1.0.9."});
+    assert_eq!(tested_version(&m).as_deref(), Some("1.1.0.12"));
+    assert_eq!(tested_version(&serde_json::json!({})), None);
+    assert_eq!(version_in("Ender-3_V3_KE_F005_ota_img_V1.1.0.17.img").as_deref(), Some("1.1.0.17"));
+    assert_eq!(version_in("NEBULA_ota_img_V8.1.1.0.29.img").as_deref(), Some("8.1.1.0.29"));
+    assert_eq!(version_in("printer.img"), None);
+}

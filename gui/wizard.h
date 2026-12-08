@@ -1297,7 +1297,7 @@ private:
         else if (fwState == "fetch")
             fwLead->setText(tr("Downloading from the maker. Each file is verified before it's kept, and an interrupted download picks up where it left off."));
         else if (fwState == "here")
-            fwLead->setText(tr("Everything needed to make your %1 is downloaded and verified.").arg(name));
+            fwLead->setText(tr("Everything needed for the %1 is downloaded and verified.").arg(name));
         else
             fwLead->setText(plan.isEmpty() ? tr("Checking what's needed…") : QString());
         // the rows: made once for the plan's files, then only their words, marks and bars change
@@ -1413,12 +1413,24 @@ private:
             tint(fwNote, fwState == "cancelled" ? "info" : "warn");
             fwNote->show();
         } else if (fwState == "here") {
-            bool tested = true;
-            for (const auto &fv : plan["files"].toArray())
-                tested &= fv.toObject()["tested"].toBool();
-            fwNote->setText(tested ? tr("These are the exact files scribbler was tested with.")
-                                   : tr("Some of these files haven't been tested with scribbler, but they'll be used as they are."));
-            tint(fwNote, tested ? "ok" : "info");
+            // green only when every file is the one scribbler was tested with; else say which isn't
+            QStringList untested;
+            for (const auto &fv : plan["files"].toArray()) {
+                const QJsonObject f = fv.toObject();
+                if (f["tested"].toBool())
+                    continue;
+                const QString v = f["version"].toString(), t = f["tested_version"].toString();
+                const QString what = f["role"] == "update" ? tr("The update file") : f["role"] == "factory" ? tr("The factory package") : tr("Your file");
+                const int cmp = v.isEmpty() || t.isEmpty() ? 0 : QVersionNumber::compare(QVersionNumber::fromString(v), QVersionNumber::fromString(t));
+                if (cmp > 0)
+                    untested << tr("%1 %2 is newer than the one scribbler was tested with (%3); it will be used as is.").arg(what, v, t);
+                else if (cmp < 0)
+                    untested << tr("%1 %2 is older than the one scribbler was tested with (%3); it will be used as is.").arg(what, v, t);
+                else
+                    untested << tr("%1 %2 hasn't been tested with scribbler; it will be used as is.").arg(what, v.isEmpty() ? f["file"].toString() : v);
+            }
+            fwNote->setText(untested.isEmpty() ? tr("These are the exact files scribbler was tested with.") : untested.join(' ').toHtmlEscaped());
+            tint(fwNote, untested.isEmpty() ? "ok" : "warn");
             fwNote->show();
         }
         if (fwState == "fetch" && plan["fetch_bytes"].toDouble() > 0 && fwHint->text().isEmpty())

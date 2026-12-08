@@ -162,7 +162,9 @@ public:
         rows.clear();
         if (!s.isEmpty()) {
             rows << QStringList{tr("Model"), s["state"].toString() == "works" ? s["model_name"].toString() : tr("%1 (untested in emulation)").arg(s["model_name"].toString())};
-            rows << QStringList{tr("Firmware"), s["boot_loader"].toString() == "nocryboot" ? tr("%1, started by nocryboot").arg(s["firmware"].toString()) : s["firmware"].toString()};
+            // (the file's own name: a download is kept as "<md5>_name")
+            const QString fw = s["firmware"].toString().remove(QRegularExpression(QStringLiteral("^[0-9a-f]{32}_")));
+            rows << QStringList{tr("Firmware"), s["boot_loader"].toString() == "nocryboot" ? tr("%1, started by nocryboot").arg(fw) : fw};
             const QJsonObject board = s["board"].toObject();
             if (!board["name"].toString().isEmpty())
                 rows << QStringList{tr("Host board"), board["soc"].toString().isEmpty() ? board["name"].toString() : QStringLiteral("%1, %2").arg(board["name"].toString(), board["soc"].toString())};

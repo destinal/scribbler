@@ -212,6 +212,21 @@ pub fn source_words(f: &Value) -> String {
     }
 }
 
+/// The firmware version a model was tested with: the first version (1.2.3.4, four parts or more) its "proven" text names.
+pub fn tested_version(model: &Value) -> Option<String> {
+    model["proven"].as_str().and_then(|p| version_re().find(p)).map(|m| m.as_str().to_string())
+}
+
+/// The version (1.2.3.4) in a firmware file's name: the last one in it.
+pub fn version_in(file: &str) -> Option<String> {
+    version_re().find_iter(file).last().map(|m| m.as_str().to_string())
+}
+
+fn version_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"\d+(?:\.\d+){3,}").unwrap())
+}
+
 /// Where a plan file stands: "saved in FOLDER", "already downloaded", "to download", "nothing to
 /// download" (scribbler's own), "not on this computer yet" (a file you provide).
 pub fn state_words(f: &Value) -> String {
@@ -436,7 +451,7 @@ fn once(url: &str, part: &Path, file: &str, want: &Want, say: &dyn Fn(&str)) -> 
 
 /// What making a printer of `model` would fetch or take: {"model", "name", "files": [{"role":
 /// "update" | "factory" | "adbd" | "supplied", "file", "from", "host", "url", "size", "check",
-/// "tested", "local", "fetch", "detail"}], "where", "fetch_bytes"}. `online`: ask Creality's catalogue which update
+/// "tested", "local", "fetch", "detail", and for an update "version" and "tested_version" when known}], "where", "fetch_bytes"}. `online`: ask Creality's catalogue which update
 /// is the newest, for the models that take the newest (else that one is "asked when fetched").
 pub fn plan(model: &Value, online: bool) -> Result<Value> {
     use crate::firmware::{find, strings};
@@ -457,14 +472,16 @@ pub fn plan(model: &Value, online: bool) -> Result<Value> {
     if let Some(key) = f.as_str() {
         let c = catalog::load(Some(&catalog::default_data_dir()));
         let (_, x) = catalog::find(&c, key, "latest")?;
-        files.push(item(
+        let mut it = item(
             &x.file,
             format!("From {maker}'s file server · latest version ({})", x.version),
             &x.url,
             Some(x.size),
             "size and MD5",
             false,
-        ));
+        );
+        it["version"] = json!(x.version);
+        files.push(it);
     } else if let (Some(url), Some(file)) = (f["url"].as_str(), f["file"].as_str()) {
         let check = match (f["sha256"].is_string(), f["description"].is_string()) {
             (true, true) => "size and SHA-256 (also in the maker's description)",
@@ -523,6 +540,21 @@ pub fn plan(model: &Value, online: bool) -> Result<Value> {
         if let Ok(p) = crate::developer::find_adbd(model, None) {
             files.push(json!({"role": "adbd", "file": p.file_name().map(|f| f.to_string_lossy().to_string()), "from": "Included with scribbler · the printer's adb service",
                 "host": null, "url": null, "size": std::fs::metadata(&p).ok().map(|m| m.len()), "check": "", "tested": true, "local": at(Some(p)), "fetch": false}));
+        }
+    }
+    // an update with a version: the one scribbler was tested with, or which it is next to
+    let tested = tested_version(model);
+    for f in files.iter_mut().filter(|f| f["role"] == "update") {
+        if !f["version"].is_string() {
+            if let Some(v) = f["file"].as_str().and_then(version_in) {
+                f["version"] = json!(v);
+            }
+        }
+        if let Some(t) = &tested {
+            f["tested_version"] = json!(t);
+            if f["version"] == json!(t) {
+                f["tested"] = json!(true);
+            }
         }
     }
     for f in files.iter_mut() {

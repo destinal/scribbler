@@ -158,8 +158,8 @@ pub(crate) fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
 }
 
-/// The system firmware for a model of models.json; fetched from Creality's servers when not at
-/// hand: through nocry's catalogue ("fetch": a key of it), as the newest Creality lists for the
+/// The system firmware for a model of models.json; fetched from Creality's servers when it isn't
+/// on this computer: through nocry's catalogue ("fetch": a key of it), as the newest Creality lists for the
 /// printer ({"series", "internal", "prefix"}), or one file by its address ({"file", "url",
 /// "size"}: the version a model was tried with; its address carries its md5).
 pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
@@ -168,7 +168,7 @@ pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
     let mut path = find(&strings(&fw["files"]));
     if path.is_none() {
         if let Some(key) = fw["fetch"].as_str() {
-            say(&format!("fetching the {name}'s firmware from Creality"));
+            say(&format!("Downloading the {name} firmware from Creality"));
             let dir = catalog::default_data_dir();
             let c = catalog::load(Some(&dir));
             let (_, f) = catalog::find(&c, key, "latest")?;
@@ -181,7 +181,7 @@ pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
             (fw["fetch"]["url"].as_str(), fw["fetch"]["file"].as_str(), fw["fetch"]["sha256"].as_str())
         {
             // one file by its address and its SHA-256 (Snapmaker's, which publishes a description with the hash beside each update)
-            say(&format!("fetching the {name}'s firmware from {}", model["maker"].as_str().unwrap_or("its maker")));
+            say(&format!("Downloading the {name} firmware from {}", model["maker"].as_str().unwrap_or("its maker")));
             path = Some(fetch_checked(
                 url,
                 file,
@@ -192,10 +192,10 @@ pub fn for_model(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
                 say,
             )?);
         } else if let (Some(url), Some(file)) = (fw["fetch"]["url"].as_str(), fw["fetch"]["file"].as_str()) {
-            say(&format!("fetching the {name}'s firmware from Creality"));
+            say(&format!("Downloading the {name} firmware from Creality"));
             path = Some(cdn(url, file, fw["fetch"]["size"].as_u64().unwrap_or(0), say)?);
         } else if fw["fetch"].is_object() {
-            say(&format!("fetching the {name}'s firmware from Creality"));
+            say(&format!("Downloading the {name} firmware from Creality"));
             path = Some(fetch_listed(&fw["fetch"], say)?);
         }
     }
