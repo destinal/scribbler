@@ -723,4 +723,23 @@ mod tests {
                 && proven(&json!({"id": "k3"}))
         );
     }
+
+    /// The Ender-5 Max's leveling board has no program of its own: it is marked from the model, and emulating it
+    /// (alone or with every chip) is refused, while simulating it is not.
+    #[test]
+    fn a_chip_without_a_program_is_only_simulated() {
+        let model = crate::machine::model("ender5-max").unwrap();
+        let mut desc = json!({"mcus": [
+            {"name": "mcu", "family": "gd32f303", "serial": "/dev/ttyS1", "firmware": "mcu0_001_G32-mcu0_005_000.bin"},
+            {"name": "bed", "family": "gd32e230", "serial": "/dev/ttyS6", "firmware": "bed0_110_G21-bed0_003_000.bin"}
+        ]});
+        mark_simulated_only(&mut desc, &model);
+        assert!(!chip_simulated_only(&desc["mcus"][0]) && chip_simulated_only(&desc["mcus"][1]));
+        let s = json!({});
+        let e = check_setting(&desc, &s, "chip.bed", &json!("emulated")).unwrap_err();
+        assert!(e.contains("no program of its own"), "{e}");
+        assert!(check_setting(&desc, &s, "chips", &json!("emulated")).is_err());
+        assert!(check_setting(&desc, &s, "chip.leveling_mcu", &json!("simulated")).is_ok());
+        assert!(check_setting(&desc, &s, "chip.mcu", &json!("emulated")).is_ok());
+    }
 }

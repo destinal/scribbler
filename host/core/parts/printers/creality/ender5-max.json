@@ -272,7 +272,7 @@
           "moves": "bed",
           "on": "frame",
           "axis": "z",
-          "range": [0, 406.5],
+          "range": [-5, 406.5],
           "mm_per_rev": 3.993
         },
         "e": {

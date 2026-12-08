@@ -510,10 +510,15 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
     // how each chip runs: into the file
     let proven = crate::simchips::proven(&m.model());
     let mut text = c.text.clone();
+    // (a chip with no program of its own, models.json "simulated_only": simulated whatever is asked)
+    let mut made = c.made.clone();
+    crate::simchips::mark_simulated_only(&mut made, &m.model());
     for chip in c.read.chips.iter().filter(|c| !c.core) {
-        let entry = c.made["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str()).cloned().unwrap_or(Value::Null);
+        let entry = made["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str()).cloned().unwrap_or(Value::Null);
         let can = crate::simchips::can_simulate(&entry);
+        let only_simulated = crate::simchips::chip_simulated_only(&entry);
         let kind = match by {
+            _ if only_simulated => crate::simchips::SIMULATED,
             By::Adopt | By::Start => crate::simchips::kind(&m.meta["settings"], &chip.id),
             By::Create(Some(k)) => k,
             By::Create(None) => {
@@ -528,7 +533,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
             if let Err(why) = &can {
                 anyhow::bail!("{why}");
             }
-            if !proven && matches!(by, By::Create(_)) {
+            if !proven && !only_simulated && matches!(by, By::Create(_)) {
                 anyhow::bail!("simulated chips have not been seen through a print on this model yet: the printer is made with its chips emulated; `scribbler hw {} run all simulated --unproven` tries them", m.id);
             }
         }

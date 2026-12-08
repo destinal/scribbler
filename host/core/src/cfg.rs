@@ -663,12 +663,6 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 if let Some(board) = board {
                     m.insert("board".into(), json!(board));
                 }
-                if hints.simulated_only.iter().any(|p| wildcard(p, name)) {
-                    // (machine.rs holds it to simulated: `simchips::mark_simulated_only`)
-                    guesses.push(format!(
-                        "chip \"{name}\": no program for it is known - it is simulated, speaking by the dictionary of {file}"
-                    ));
-                }
                 if family == "gd32h737" {
                     h737.insert(name.clone());
                 } else if family == "n32g455" {

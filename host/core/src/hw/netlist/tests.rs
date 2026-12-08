@@ -2552,5 +2552,9 @@ fn the_ender5_max_template_gives_cfg_rs_s_description_byte_for_byte() {
     let out = lowered_with(&template_text(E5MAX, "Creality printer, from F004/printer.cfg"), Some(&cr10se_cfg()), &e5max_fw());
     assert_eq!(serde_json::to_string_pretty(&out.description).unwrap(), data("hw", "desc-e5max.json").trim_end());
     assert_eq!(adopt::template_for("ender5-max").map(|(id, _)| id).as_deref(), Some(E5MAX));
-    assert_eq!(out.guesses[..1], ["heaters: 60 W hotend, 300 W bed"]);
+    // its guesses as cfg.rs says them (none for the leveling board: a new printer adopts the template)
+    assert_eq!(
+        out.guesses,
+        ["heaters: 60 W hotend, 300 W bed", "4 gauges under the bed, at its corners in the order given; how stiff the bed is"]
+    );
 }

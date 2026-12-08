@@ -181,6 +181,17 @@ pub fn set_in_text(
     let mut out = text.to_string();
     let mut lines = Vec::new();
     for c in targets {
+        if kind != SIMULATED {
+            let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
+            if crate::simchips::chip_simulated_only(&entry) {
+                // (all chips: this one stays as it is; this one by name: refused)
+                if which.is_some() {
+                    anyhow::bail!("chip {} has no program of its own to run (none is published): it can only be simulated", c.id);
+                }
+                lines.push(format!("chip {}: {SIMULATED}, as it has to be (it has no program of its own to run)", c.id));
+                continue;
+            }
+        }
         if kind == SIMULATED {
             let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
             crate::simchips::can_simulate(&entry).map_err(|e| anyhow::anyhow!(e))?;
@@ -232,7 +243,10 @@ pub fn set(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dict
 fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dict: Option<&Path>) -> anyhow::Result<Vec<String>> {
     let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
     let l = super::lowered(&m.dir, &m.dir.join("cfg-now"))?;
-    let mcus = &l.out.description["mcus"];
+    // (a chip with no program of its own, models.json "simulated_only": marked, so that it is never set emulated)
+    let mut desc = l.out.description.clone();
+    crate::simchips::mark_simulated_only(&mut desc, &m.model());
+    let mcus = &desc["mcus"];
     let how_to = format!(
         "scribbler hw {} run {} simulated{} --unproven",
         m.id,
