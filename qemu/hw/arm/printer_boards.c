@@ -5576,6 +5576,7 @@ struct BoardState {
     bool line_rate;                 /* its serial line carries bytes at the baud rate, not at once */
     bool supply_net;                /* its supply is the one the printer's board switches (world.lines: the K1 family's PB28) */
     bool reset_line;                /* its NRST is the printer's board's line (world.lines: the K1 family's PA07) */
+    bool rejoin;                    /* started anew while the printer runs: the World is kept (chip_rejoin.c.inc) */
     char *world_path;
     World *w, own_world;
     int notify_fd, peer_fd[NMCU];   /* how the printer's emulators tell each other to look at what they share */
@@ -11239,6 +11240,8 @@ static void lcd_init(BoardState *s)
     qemu_input_handler_activate(qemu_input_handler_register(DEVICE(&s->mcu[s->chip].armv7m), &knob_input));
 }
 
+#include "chip_rejoin.c.inc"     /* rejoin=on: a chip's emulator started anew while the printer runs */
+
 static void board_init(BoardState *s)
 {
     const BoardDesc *d = s->d;
@@ -11247,7 +11250,7 @@ static void board_init(BoardState *s)
 
     s->room = 24;
     memcpy(s->axis, d->axis, sizeof(s->axis));
-    if (s->chip == 0) {
+    if (s->chip == 0 && !s->rejoin) {
         /*
          * The emulator with the first chip sets the scene: where the head was left -
          * somewhere over the bed, the nozzle a little above it - and a cold printer.
@@ -11334,7 +11337,8 @@ static void board_init(BoardState *s)
     }
     s->air = s->room;
     s->air_since = now;
-    if (s->chip == 0 || s->chip == d->chamber_chip) {
+    chip_rejoin_world(s);                   /* rejoin=on: the heaters as warm as the World has them */
+    if ((s->chip == 0 || s->chip == d->chamber_chip) && !s->rejoin) {
         for (i = 0; i < NGENERIC; i++) {
             s->w->gen_temp[i] = s->room;
         }
@@ -13769,6 +13773,7 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_bool(oc, "reset-line", boards_get_reset_line, boards_set_reset_line);
     object_class_property_set_description(oc, "reset-line", "With world=: the chip's reset (NRST) is the printer's board's "
                                           "line (the K1 family's PA07 for its mainboard chip), through the file <world>.lines");
+    chip_rejoin_props(oc);
     object_class_property_add_str(oc, "world", boards_get_world, boards_set_world);
     object_class_property_set_description(oc, "world", "A file through which the emulators of one printer's chips share "
                                           "where its axes are, how warm it is and what one chip's pin does to another's");
