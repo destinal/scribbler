@@ -396,6 +396,45 @@ What was chosen or left out:
 - **Only with our model of the box:** a box that runs its own program does not report where its
   filament is in the tube, so a buffer cannot sit in the tube of a head such a box feeds.
 
+### Tool holders and the hand on the carriage (Creator 5, Snapmaker U1)
+
+A Creator 5's four tool holders are bolted to the frame. Where each one is belongs to the hardware
+(the hardware file's `mechanics.changer.docks[].at`; `scribbler hw ID holder N X Y` moves one, as a
+bracket replaced or bumped would). Where the firmware believes each holder is belongs to the
+firmware: printer.cfg's `[creator5_toolchanger] tN_dock_x/y`, or what its holder calibration
+saved. The two can differ, and then the simulated printer does what a real one would:
+
+- **A head in its holder is an obstacle.** The empty carriage cannot pass through it: its face stops
+  where it meets the head. The belt's give lets it go a little further, then the motor loses
+  steps. A holder believed too far in X therefore costs steps; one believed short leaves the grab
+  switch open; one believed more than 1 mm off its line in Y makes the lock miss the head.
+- **The switches follow the true place.** Each holder's "head in holder" switch and the carriage's
+  grab switch close only where the carriage really is against the head.
+- **A hand on the carriage.** OpenCreator's `EXTRUDER_POSITION_CALIBRATE` turns the X and Y motors
+  off and asks for the carriage to be pushed by hand into a holder. `control ID hand=holder1` does
+  that (to the holder's line, then in until it stops), `hand=X/Y` pushes it to a place and
+  `hand=off` lets go. The printer window's "Carriage by hand" does the same, and shows the
+  holders, their switches and the firmware's request. A hand is refused while the motors hold.
+  It lets go by itself when they come on. Each motor then pulls its rotor to the nearest place its
+  field holds it (the field repeats every four full steps, so up to two full steps away), as a
+  real stepper does. The carriage moves by that much before the firmware measures, so a
+  calibration done by hand finds the holder a little off, as on a real printer.
+- **The Hardware page** shows each holder beside the firmware's belief, and what a pickup there will
+  do. `hw ID` says the same in lines, and the config check gives it as a note.
+
+A Snapmaker U1 docks its heads the other way round: the carriage goes into the dock. A carriage
+more than 1 mm off a dock's X is blocked by the dock: the move stops at the dock's front. The
+printer window's "Look closely" shows the carriage's pin against the head's socket while the
+carriage is near a dock, as a person bends down to look during the screen's dock adjustment.
+
+What is chosen or left out:
+- **Numbers (chosen):** a holder's head is 20 mm wide; the grab switch closes within 0.3 mm of the
+  head; the lock takes a head within 1 mm of its line; the hand pushes at 150 mm/s. These are the
+  simulator's constants, not figures of the hardware file.
+- **The U1 by hand:** not modelled. A hand on a U1's carriage is refused. A carriage that goes
+  into a dock not deep enough, so that the head falls, is not modelled either.
+- **Friction and force:** none. A hand goes where it is pushed until something stops it.
+
 ## Time on a busy computer
 
 A printer is several emulators (its main computer and each emulated chip) whose clocks must

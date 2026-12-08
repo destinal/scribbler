@@ -14,6 +14,8 @@
 #include "klipperlog.h"
 #include "tweaks.h"
 #include "u1hands.h"
+#include "handpad.h"
+#include "lookclosely.h"
 #include "usb.h"
 #include "attach.h"
 #include "appearance.h"
@@ -477,6 +479,8 @@ public:
         pictures->addWidget(plan);
         pictures->setMinimumSize(280, 200);
         ml->addWidget(pictures, 1);
+        lookClosely = new LookClosely;      // (a U1's dock close up, while the carriage is near one)
+        ml->addWidget(lookClosely);
         auto *vrow = new QHBoxLayout;
         auto *views = new QComboBox;
         views->addItems(Machine3D::viewNames());
@@ -1517,7 +1521,7 @@ public:
     // For the selftest: "sound" click|volume N|say (the speaker button); on the terminal in front: "type" TEXT (with \r for Enter, \e Escape, \cX Ctrl+X),
     // "size" (tell the far end the window's size), "scroll" LINES, "page" NAME, "grab" FILE.png; "attach" /
     // "detach" (the Console's or Shell's buttons), "closewindow" / "showwindow" (the window closed and opened again);
-    // "mount TURN" (View > Screen mounted), "mountmenu FILE.png" (that menu's picture).
+    // "mount TURN" (View > Screen mounted), "mountmenu FILE.png" (that menu's picture); "grabhand FILE.png" ("Carriage by hand").
     void play(const QString &what, QString arg)
     {
         // (the page last come to the front, and its terminal if it has one)
@@ -1771,6 +1775,8 @@ public:
             }
         } else if (what == "grab") {
             grab().save(arg);
+        } else if (what == "grabhand" && handPad) {     // "Carriage by hand" alone (handpad.h)
+            handPad->grab().save(arg);
         } else if (t && what == "type") {
             arg.replace("\\r", "\r").replace("\\e", QString(QChar(0x1b)));
             for (int at = arg.indexOf("\\c"); at >= 0 && at + 2 < arg.size(); at = arg.indexOf("\\c", at + 1))
@@ -1894,6 +1900,8 @@ private:
             jobBusy = false;
             if (u1Hands)        // (what the firmware waits for a hand to do, where it says so)
                 u1Hands->asked(r["asks"].toObject());
+            if (handPad)
+                handPad->asked(r["asks"].toObject());
             if (loud)
                 statusBar()->clearMessage();
             if (!r["ok"].toBool()) {
@@ -2005,6 +2013,11 @@ private:
             heading(tr("Tool heads and build plate"));
             u1Hands = new U1Hands(int(p["docks"].toObject()["at"].toArray().size()), [this](const QString &words) { control(words); }, hands);
             handsLayout->addWidget(u1Hands);
+        }
+        if (p["hand"].isObject()) {     // a hand on the carriage (the Creator 5's holder calibration): handpad.h
+            heading(tr("Carriage by hand"));
+            handPad = new HandPad(int(p["holders"].toArray().size()), [this](const QString &words) { control(words); });
+            handsLayout->addWidget(handPad);
         }
         if (p["doors"].isObject()) {    // door switches (the Creator 5 Pro's front door and top lid)
             const QJsonObject d = p["doors"].toObject();
@@ -2459,6 +2472,8 @@ private:
         syncUnit();
         if (u1Hands)
             u1Hands->sync(p);
+        if (handPad)
+            handPad->sync(p);
         {
             // the checkboxes follow the actions' toggled(); block only the triggering
             auto sync = [](const QList<QAction *> &acts, const QJsonArray &v, bool invert) {
@@ -2508,6 +2523,7 @@ private:
                 at.append(v.toString() == "carriage" ? 1 : v.toString() == "out" ? 2 : 0);
             solid->setDocks(d["y"].toDouble(), px, at, d["tool"].toInt(-1));
             solid->setPlate(d["plate"].toBool(true));       // (taken off by hand: the bare bed)
+            lookClosely->sync(p);
         }
         {   // a nozzle changer's hot ends: each one's filament colour, from the spools' tags (the K3's tag board)
             QVector<qint64> rgb;
@@ -2675,6 +2691,8 @@ private:
     KlipperLog *klipperLog = nullptr;
     TweaksPage *tweaksPage = nullptr;
     U1Hands *u1Hands = nullptr;         // a printer with docks: its heads, plate and mains by hand
+    HandPad *handPad = nullptr;         // a printer with the Creator 5's holders: the carriage pushed by hand
+    LookClosely *lookClosely;           // a U1's dock close up (lookclosely.h)
     UsbPage *usbPage = nullptr;
     AttachSection *attachSection = nullptr;
     QList<TerminalView *> terminals;

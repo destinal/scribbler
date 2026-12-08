@@ -19,6 +19,7 @@
 #include "widgets.h"
 #include "shell.h"
 #include "settings.h"
+#include "holdertable.h"
 
 // A splitter of the Hardware page: its handles a little wider, and shown as a line under the mouse
 inline void hwSplitterLook(QSplitter *s)
@@ -1958,6 +1959,11 @@ private:
         more->setMenu(menu);
         acts->addWidget(more);
         top->addLayout(acts);
+        // a Creator 5's tool holders: where each is beside where the firmware believes it is (holdertable.h)
+        if (!f["holders"].toArray().isEmpty())
+            top->addWidget(holderCard(f["holders"].toArray(), f["error"].toString().isEmpty(), [this](int tool, double x, double y) {
+                run(QJsonObject{{"op", "holder"}, {"tool", tool}, {"x", x}, {"y", y}});
+            }));
         // when changes count
         const int differ = int(f["changes"].toArray().size());
         auto *when = whenLine();
