@@ -122,6 +122,8 @@ struct GD32State {
     uint32_t boot_extent;           /* how much of the program's area that file holds: the longest program written */
     struct CrLoader *boot_cr;       /* the loader's protocol (chip_loaders.c.inc) */
     int64_t boot_t0;                /* when it started, in the chip's time */
+    bool boot_fast;                 /* LESS FAITHFUL, opt-in (gd32_boot_fast()): no 16 s after a reset the program asked for */
+    bool boot_skipped;              /* ... and this start of the loader is such a one */
     QEMUTimer *boot_quiet_timer, *boot_wait_timer, *boot_go_timer;
     void (*sim_go)(void *board);    /* a chip without a program: the loader starts it (klipper_sim_board.c.inc) */
 
@@ -292,6 +294,11 @@ bool gd32_sim_program(GD32State *s, const uint8_t *prog, size_t len);
 bool gd32_boot_waiting(GD32State *s);
 /* a chip without a program reset by its model's "reset" command: the loader starts again (klipper_sim_board.c.inc) */
 void gd32_boot_again(GD32State *s);
+/*
+ * LESS FAITHFUL, opt-in (off unless asked for): at a reset the chip's own program asked for the
+ * loader starts the program at once instead of after its 16 s without a handshake
+ */
+void gd32_boot_fast(GD32State *s, bool on);
 /* ... and the pins the loader drives while it runs, driven again (after the model let go of its own) */
 void gd32_boot_pins(GD32State *s);
 /* what hangs on the chip's USART2: the boards of this description (t113_rs485.h); false if it cannot be read */

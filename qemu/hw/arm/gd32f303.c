@@ -604,6 +604,14 @@ static void gd32_cpu_gate(GD32State *s);
  * launcher's history of programs, flashhist.rs), so an upload cut off leaves the new pages
  * before the old ones, as a real chip has them - and the chip starts that mix if its first
  * page counts.
+ *
+ * LESS FAITHFUL, opt-in (the machine's boot-fast=on, the printer's setting `fast_restart`, off
+ * unless chosen): at a reset the chip's own program asked for (SYSRESETREQ: Klipper's "reset"
+ * command, so FIRMWARE_RESTART; a simulated chip's "reset" command) the loader does not wait
+ * its 16 s: it starts the program at once, if the program counts as one.  Nothing handshakes
+ * in that window on the printers (their S13mcu_update runs once, after power-on, and resets no
+ * chip), so only the wait goes.  Every other reset - power, the reset line, the launcher's -
+ * has the whole window, with or without it.
  */
 #define BOOT_WAIT_NS    (16 * NANOSECONDS_PER_SECOND)   /* the handshake's window: "> 15000 ms" of a clock of whole seconds */
 #define BOOT_QUIET_NS   NANOSECONDS_PER_SECOND          /* the silence that ends a frame (the same clock, restarted at each byte) */
@@ -706,8 +714,8 @@ void gd32_boot_pins(GD32State *s)
     }
 }
 
-/* (as after a reset of the chip) */
-static void boot_start(GD32State *s)
+/* (as after a reset of the chip; own: one its program asked for) */
+static void boot_start(GD32State *s, bool own)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
@@ -716,7 +724,9 @@ static void boot_start(GD32State *s)
     s->boot_t0 = now;
     timer_del(s->boot_quiet_timer);
     timer_del(s->boot_go_timer);
-    timer_mod(s->boot_wait_timer, now + BOOT_WAIT_NS);
+    /* (boot-fast=on, less faithful: no window after the program's own reset, where there is a program to start) */
+    s->boot_skipped = s->boot_fast && own && cr_valid(s->boot_cr);
+    timer_mod(s->boot_wait_timer, now + (s->boot_skipped ? 0 : BOOT_WAIT_NS));
     if (!s->sim_rx && s->family == GD32_F303) {
         /* (an F303's loader, as read; an E230's - the K1's bed chip - is not known)
          * its clock: the crystal's 8 MHz / 2 * 30 = 120 MHz on the PLL, AHB / 1, APB1 / 2, APB2 / 1 */
@@ -736,8 +746,13 @@ static void boot_start(GD32State *s)
 void gd32_boot_again(GD32State *s)
 {
     if (s->boot_have && !s->ctl_off && !s->board_held) {
-        boot_start(s);
+        boot_start(s, true);
     }
+}
+
+void gd32_boot_fast(GD32State *s, bool on)
+{
+    s->boot_fast = on;
 }
 
 /* the loader waits for the printer's handshake, and its 16 s run (the board's watch is told: printer_boards.c kw_tick()) */
@@ -824,7 +839,8 @@ static void boot_wait_over(void *opaque)
         return;
     }
     if (cr_valid(s->boot_cr)) {
-        boot_go(s, "no handshake within 16 s");
+        boot_go(s, s->boot_skipped ? "its own reset, and boot-fast=on: the 16 s for a handshake are skipped (less faithful)"
+                                   : "no handshake within 16 s");
     } else {
         warn_report("Creality's loader: no handshake within 16 s, and no program that counts as one: it waits for the printer");
     }
@@ -2912,7 +2928,7 @@ void gd32_reset(GD32State *s)
         if (s->ctl_off || s->board_held) {
             boot_stop(s);
         } else {
-            boot_start(s);
+            boot_start(s, why == GD32_WHY_PROGRAM);
         }
     }
 }

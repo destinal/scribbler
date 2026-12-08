@@ -402,6 +402,13 @@ reports, the `_` test for `02 fd` and for the start after 16 s, and uploads over
 that no script on the printer talks to (the Ender-5 Max's leveling chip) starts only that
 way, after the 16 s.
 
+One opt-in departure, off unless chosen: the printer setting `fast_restart` (the chip
+emulator's `boot-fast=on`). With it, after a reset that the chip's own program asked for
+(SYSRESETREQ: Klipper's `reset` command, so `FIRMWARE_RESTART`), the loader model starts
+the app at once instead of after 16 s, if the app is valid. Power-on, the reset line and
+resets from the launcher keep the whole window, so the printer's update script still
+finds the loader. A real chip always waits.
+
 ---
 
 ## How it was read

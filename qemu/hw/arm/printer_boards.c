@@ -5674,6 +5674,7 @@ struct BoardState {
     int chip;                       /* the chip this emulator runs */
     bool bootloader;                /* it starts in Creality's boot loader (gd32f303.c) */
     char *boot_hw;                  /* ... which says this as its own half of the version ("mcu0_120_G32") */
+    bool boot_fast;                 /* ... and (LESS FAITHFUL, opt-in) does not wait its 16 s after a reset the program asked for */
     char *boot_flash;               /* ... and takes a new program, kept in this file */
     char *sim_fw;                   /* the chip is simulated, not emulated: its firmware file, for the dictionary (klipper_sim_board.c.inc) */
     struct SimChip *sim;
@@ -13185,6 +13186,7 @@ chip_made:
 
         gd32_boot_loader(mcu, base);
         gd32_boot_loader_writable(mcu, s->boot_hw, s->boot_flash);
+        gd32_boot_fast(mcu, s->boot_fast);
     } else if (s->boot_flash && *s->boot_flash) {
         /* a chip whose ROM's USB loader is played on the board's side (the U1's: usb_chip_link.c's DFU): its program is kept there */
         mcu->boot_flash_path = g_strdup(s->boot_flash);
@@ -13832,6 +13834,16 @@ static void boards_set_bootloader(Object *obj, bool value, Error **errp)
     BOARDS_MACHINE(obj)->bootloader = value;
 }
 
+static bool boards_get_boot_fast(Object *obj, Error **errp)
+{
+    return BOARDS_MACHINE(obj)->boot_fast;
+}
+
+static void boards_set_boot_fast(Object *obj, bool value, Error **errp)
+{
+    BOARDS_MACHINE(obj)->boot_fast = value;
+}
+
 static char *boards_get_boot_hw(Object *obj, Error **errp)
 {
     return g_strdup(BOARDS_MACHINE(obj)->boot_hw);
@@ -13906,6 +13918,10 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "boot-hw", boards_get_boot_hw, boards_set_boot_hw);
     object_class_property_set_description(oc, "boot-hw", "With bootloader=on: the loader's own half of the version it "
                                           "says (\"mcu0_120_G32\"); the other half is the program's own, at 0x200 in it");
+    object_class_property_add_bool(oc, "boot-fast", boards_get_boot_fast, boards_set_boot_fast);
+    object_class_property_set_description(oc, "boot-fast", "With bootloader=on, less faithful: after a reset the chip's own "
+                                          "program asked for (Klipper's FIRMWARE_RESTART) the loader starts the program "
+                                          "at once instead of waiting its 16 s for a handshake");
     object_class_property_add_str(oc, "boot-flash", boards_get_boot_flash, boards_set_boot_flash);
     object_class_property_set_description(oc, "boot-flash", "With bootloader=on: the file that keeps what the loader "
                                           "writes into the program's area (01 fe), as it is written");

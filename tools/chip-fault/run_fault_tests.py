@@ -41,6 +41,12 @@ Tests (all by default):
                chip starts by itself and answers; after a reset 00 ff says the file's version
                and 02 fd starts it; Klipper's "reset" command: the loader and its 16 s again; a
                file without '_' at 0x204: it waits for good, and 02 fd is 1f e0.  About a minute
+  j  fast-restart  the same loader and a program that sends a K and asks for its own reset
+               (SYSRESETREQ, as Klipper's FIRMWARE_RESTART does) 0.3 s later.  As the chip does it
+               (the default): each K 16 s after the last.  With the machine's boot-fast=on (less
+               faithful, the printer's setting fast_restart): the first K 16 s after power-on all
+               the same, then one after each reset at once; a reset from outside (QMP) still has
+               its whole window and its handshake.  Takes about a minute
 
 No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
 it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
@@ -995,9 +1001,90 @@ def t_creality_sim(qemu, tmp, c):
         e.close()
 
 
+def img_cr_restarts(version):
+    """(j): a program behind Creality's loader that sends a 'K' on USART1 (left on by the loader), counts
+    down for about 0.3 s of the chip's time and asks for a system reset (AIRCR = 0x05FA0004)"""
+    m = Img(CR_APP, 0x1400)
+    m.word(0x00, 0x20010000)
+    m.word(0x04, CR_APP + 0x101)
+    for v in range(2, 16):
+        m.word(4 * v, CR_APP + 0x1f1)
+    o = m.ldr_lit(0x100, 1, 0x180)          # ldr r1, =0x40004404 (USART1's DATA)
+    o = m.code(o, 0x204b, 0x7008)           # movs r0, #'K'; strb r0, [r1]
+    o = m.ldr_lit(o, 2, 0x184)              # ldr r2, =the count
+    loop = o
+    o = m.code(o, SUBS_R2_1)                # subs r2, #1
+    o = m.code(o, b_cond(1, o, loop))       # bne loop
+    o = m.ldr_lit(o, 0, 0x188)              # ldr r0, =0xe000ed0c (AIRCR)
+    o = m.ldr_lit(o, 1, 0x18c)              # ldr r1, =0x05fa0004 (VECTKEY | SYSRESETREQ)
+    m.code(o, STR_R1_R0, B_SELF)            # str r1, [r0]; b .
+    m.word(0x180, 0x40004404)
+    m.word(0x184, 18750000)                 # (two instructions a turn, 8 ns each under -icount shift=3: 0.3 s)
+    m.word(0x188, 0xe000ed0c)
+    m.word(0x18c, 0x05fa0004)
+    m.code(0x1f0, B_SELF)
+    m.b[0x200:0x20c] = version.encode()
+    return m.bytes()
+
+
+def t_fast_restart(qemu, tmp, c):
+    fw = os.path.join(tmp, 'mcu0_120_G32-mcu0_007_000.bin')
+    with open(fw, 'wb') as f:
+        f.write(img_cr_restarts('mcu0_007_000'))
+
+    def next_k(e, timeout):
+        t = time.time()
+        return e.recv(1, timeout), time.time() - t
+
+    # as the chip does it (the default): the loader's 16 s at power-on and again at the program's own reset
+    e = Emu(qemu, tmp, GD32, fw, name='faithful', machine_extra=',bootloader=on,boot-hw=mcu0_120_G32')
+    try:
+        t0 = time.time()
+        k, _ = next_k(e, 25.0)
+        c.eq('default: the program starts by itself', k, b'K')
+        c.true('default: ... 16 s after power-on', 13.0 < time.time() - t0 < 22.0, time.time() - t0)
+        k, dt = next_k(e, 25.0)
+        c.eq('default: after its own reset the program starts again', k, b'K')
+        c.true('default: ... after the loader\'s 16 s again', 14.0 < dt < 22.0, dt)
+        c.eq('default: the resets are the program\'s', [(r['why'], r['by']) for r in e.fault()['resets'] if r['why'] != 'start'], [('program', 'chip')])
+    finally:
+        e.close()
+
+    # boot-fast=on (less faithful, opt-in): the window stays at power-on and at a reset from outside; the
+    # program's own reset starts it at once
+    e = Emu(qemu, tmp, GD32, fw, name='fast', machine_extra=',bootloader=on,boot-hw=mcu0_120_G32,boot-fast=on')
+    try:
+        t0 = time.time()
+        c.eq('fast: at power-on the loader listens', e.ctl().get('loader'), 'listening')
+        k, _ = next_k(e, 25.0)
+        c.eq('fast: the program starts by itself', k, b'K')
+        c.true('fast: ... 16 s after power-on, as without it', 13.0 < time.time() - t0 < 22.0, time.time() - t0)
+        gaps = []
+        for _ in range(3):
+            k, dt = next_k(e, 6.0)
+            c.eq('fast: after its own reset the program starts again', k, b'K')
+            gaps.append(dt)
+        c.true('fast: ... each time at once (the 0.3 s the program waits, no 16 s)', max(gaps) < 3.0, gaps)
+        ring = [(r['why'], r['by']) for r in e.fault()['resets'] if r['why'] != 'start']
+        c.true('fast: the resets are the program\'s', len(ring) >= 3 and all(r == ('program', 'chip') for r in ring), ring)
+        # a reset from outside: the whole window, the handshake, 02 fd
+        e.qmp('system_reset')
+        c.true('fast: after a reset from outside the loader listens', wait_for(lambda: e.ctl().get('loader') == 'listening'), e.ctl())
+        e.drain()
+        c.eq('fast: ... and nothing starts for 5 s', e.recv(1, 5.0), b'')
+        e.send(b'\x75')
+        c.eq('fast: ... the handshake: 75', e.recv(1, 3.0), b'\x75')
+        e.send(b'\x00\xff')
+        c.eq('fast: ... 00 ff: the version', e.recv(26, 3.0), cr_frame(b'mcu0_120_G32-mcu0_007_000'))
+        e.send(b'\x02\xfd')
+        c.eq('fast: ... 02 fd: 75 8a, then the program', e.recv(3, 5.0), CR_OK + b'K')
+    finally:
+        e.close()
+
+
 TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
          ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark),
-         ('h', 'creality', t_creality), ('i', 'creality-sim', t_creality_sim)]
+         ('h', 'creality', t_creality), ('i', 'creality-sim', t_creality_sim), ('j', 'fast-restart', t_fast_restart)]
 
 
 def main(argv):
