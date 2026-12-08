@@ -20,6 +20,7 @@ tested and what wasn't.
 - [In the GUI](#in-the-gui)
 - [Making a profile from a real printer](#making-a-profile-from-a-real-printer)
 - [Testing input shapers](#testing-input-shapers)
+- [Work that needs phase: the export, motor phase, planted disturbances](#work-that-needs-phase-the-export-motor-phase-planted-disturbances)
 - [Timing between chips](#timing-between-chips)
 - [Known limits and open questions](#known-limits-and-open-questions)
 - [Where it lives in the code](#where-it-lives-in-the-code)
@@ -111,6 +112,10 @@ the printer's tweaks when on.
 | Modes | One per axis the sensor feels: 52 Hz in X, 43 Hz in Y (the Creator 5: 50 / 40), damping 0.07. These are **guesses**, not measurements of any printer. | Your own profile: `scribbler set ID resonance=FILE` (`resonance=model` goes back). Or the accelerometer part's `set.resonance` in a hardware description (host/core/parts/README.md). |
 | Integration over the steps | Exact | - |
 | Noise and offsets | The datasheets' | **Accelerometers without their noise (less faithful)**: `scribbler set ID accel_ideal=on` |
+| When a sample is taken | The mean over the chip's sample interval, at the chip's nominal rate, no jitter | A profile's `sensor` block: clock error, extra filter delay, jitter. **Accelerometers that sample at the exact instant (less faithful)**: `scribbler set ID accel_exact=on` |
+| The drivers' electrical phase (MSCNT, MSCURACT) | Counted from the step pulses; Klipper can read it | - |
+| Disturbances (the motors' position error, torque ripple, belt teeth, fans, the extruder) | None | A profile's `disturbances` block |
+| The synchronised export | Off | `scribbler vib ID start --export` |
 
 A shipped printer model gets a resonance profile only from measurements of a real printer of that
 model, with the source named. **None has one yet.** Until then the defaults give realistic
@@ -170,9 +175,9 @@ Everything a real printer offers works there, because it is the printer's own so
   the test moves, and the speed graph in **Graphs** shows whether time had to slow while the
   chips worked.
 
-The accelerometers' two settings are in the printer window's **Tweaks** tab, in the group
+The accelerometers' settings are in the printer window's **Tweaks** tab, in the group
 **Accelerometers** (shown only on printers that have one), and on the launcher's **Settings**
-page, in "Faster, less faithful". Both take effect at the next start.
+page, in "Faster, less faithful". They take effect at the next start.
 
 - **Resonance profile**: the line says which profile is in use, with its modes. **Choose a
   profile file…** reads and checks a JSON profile; a refused file shows the reason, and nothing
@@ -185,6 +190,9 @@ page, in "Faster, less faithful". Both take effect at the next start.
 - **Accelerometers without their noise (less faithful)**: a switch, off by default. On the
   launcher's Settings page it is one of the settings for special cases: click "Show the settings
   for special cases" to see it while it is off.
+- **Accelerometers that sample at the exact instant (less faithful)**: a switch, off by default,
+  shown the same way. Each sample is then the head's acceleration at one instant, with the
+  sensor's clock exactly on time (see [the ideal sensor](#the-ideal-sensor)).
 
 **The Vibration pane** (the vibration recorder, below) is not in any of the built-in layouts. Add
 it with View › Views, or by right-clicking a tab bar or a pane's title; the first time, it docks
@@ -350,6 +358,254 @@ What it measures and what it doesn't:
     only compares variants with each other;
   - print quality.
 
+## Work that needs phase: the export, motor phase, planted disturbances
+
+Input shaping only needs the spectra. Some tools need more: a motor-phase correction such as
+FieldShaper fits the head's motion against each motor's electrical phase, and checking such a
+tool needs to know the true answer. For that the emulator offers four things, all off unless you
+ask for them, except the drivers' phase, which costs nothing measurable and is what the real
+driver has.
+
+### The drivers' electrical phase
+
+A Trinamic driver keeps a microstep counter, MSCNT (0 to 1023, one turn of the current vector,
+which is four full steps), and the coil currents it sets from it, MSCURACT. The emulated TMC2209
+and TMC2240 now count MSCNT from the step pulses, as the chip does:
+
+- each pulse moves it by 2^MRES (one at 256 microsteps, 16 at 16 microsteps);
+- down while DIR is high and up while it is low, turned round by GCONF's `shaft` bit;
+- 0 at power-on;
+- MRES from CHOPCONF when GCONF's `mstep_reg_select` is set (Klipper sets it), else from the MS
+  pins.
+
+MSCURACT gives CUR_A and CUR_B, 248 times the sine and cosine of the phase, as 9-bit signed
+fields: the shape of the driver's default table, not its exact entries. Klipper reads both:
+`DUMP_TMC STEPPER=stepper_x` shows them, and Klipper's own phase logic (`tmc.py`) uses MSCNT.
+
+Checked on an emulated K1C, whose X and Y drivers run at 32 microsteps (8 a pulse), with
+`DUMP_TMC STEPPER=stepper_x` after each move:
+
+| after | MSCNT, stepper_x | MSCURACT |
+|---|---|---|
+| homing, then the middle of the bed | 16 | CUR_A 25, CUR_B 247 |
+| X + 0.2 mm (32 pulses) | 272 | 247, -25 |
+| X + 0.8 mm more (one electrical turn) | 272 | 247, -25 |
+| Y + 0.2 mm (CoreXY: both motors turn) | 528 (stepper_y: 544) | -25, -247 |
+
+Counting costs about 3.5 ns a pulse (measured on its own on this host); a K1C stepping at 150 mm/s
+makes about 48 000 pulses a second, so that is about 0.02 % of a core.
+
+### Planted disturbances
+
+A resonance profile can carry a `disturbances` list. Each term is a sine with an amplitude and a
+phase, periodic in something the printer does:
+
+| `kind` | What it is | Its size | Periodic in |
+|---|---|---|---|
+| `motor` | a motor's position error (the VFA a FieldShaper-like tool corrects) | `um` | `per`: `electrical` (MSCNT; the default), `rev` (a pulley turn, `period_mm`, default 40) or `mm` (`period_mm`) |
+| `belt` | a belt's teeth | `um` | the motor's travel, `period_mm` (default 2: a GT2 belt) |
+| `ripple` | a motor's torque ripple | `mms2` | as `motor` |
+| `extruder` | the extruder motor's ripple, felt by the head | `mms2` | the extruder's electrical phase, or `per` |
+| `fan` | a fan's imbalance | `mms2` | the fan's speed (`hz`; default its modelled speed), while it runs |
+
+More keys: `motor` (`x`, `y`, `z`, `e`; on CoreXY `a` and `b` mean the same as `x` and `y`),
+`harmonic` (1 is the period itself, 4 with `electrical` is the full-step period), `phase_deg`,
+`dir` (a force's direction on the printer's axes; default along the motor's travel), `fan` (the
+fan's number) and `plane` (the two directions a fan's force turns between; default X and Z).
+
+    {"modes": [...],
+     "disturbances": [
+       {"kind": "motor", "motor": "a", "harmonic": 4, "um": 3, "phase_deg": 40},
+       {"kind": "belt", "motor": "b", "um": 2},
+       {"kind": "fan", "fan": 0, "mms2": 400}
+     ]}
+
+How they enter the model:
+
+- **Position errors are added to the motor's stepped place at every microstep**, so they are
+  exact at any speed. Nothing is sampled on a time grid: at 300 mm/s the electrical period on a
+  K1 is 375 Hz, which a 1 ms grid would alias. On CoreXY the motor's error goes half into X and
+  half into Y, as the belts do.
+- **Forces push each mode** (a mass on a spring pushed by f sits f / w² further), solved exactly
+  over each step like the rest of the model; a fan's turning force in steps of 20 µs.
+- A sensor sees them through the modes, the head's recorder through the modes and the position
+  errors.
+
+The stand-alone test checks each kind against the answer a mass on a spring must give: planted
+at a known amplitude and phase, found again within 2 % and 2° (`qemu/hw/arm/fieldshaper_test.c.inc`).
+
+### The sensor's timing
+
+A profile's `sensor` block changes when the samples are taken:
+
+- `odr_error_ppm`: the sensor's clock runs fast (positive) or slow by so many parts per million.
+- `delay_us`: a delay of its filter beyond the model's (the mean over each sample interval).
+- `jitter_us`: a random error of each sample's instant (Gaussian, this standard deviation).
+
+    "sensor": {"odr_error_ppm": 800, "delay_us": 150, "jitter_us": 5}
+
+The default is the chip as modelled: its nominal rate, each sample the mean over its interval,
+no jitter. A real sensor's clock error is a property of the part; the datasheets give no figure
+to copy, so the default does not guess one.
+
+### The ideal sensor
+
+**Accelerometers that sample at the exact instant (less faithful)** (`scribbler set ID
+accel_exact=on`, the next start) takes each sample at an instant instead of averaging over its
+interval, with the sensor's clock exactly on time. Combined with **Accelerometers without their
+noise** it gives the model's acceleration with nothing of the sensor in it: what a known-answer
+check needs.
+
+### The synchronised export
+
+    scribbler vib ID start [FILE] --export [--head-us N] [--no-klipper]
+    scribbler vib ID stop
+    scribbler vib ID export-summary [FILE-export.json]
+
+Beside the recording, it writes:
+
+- `FILE-export.json`: the index. It says which file is which chip's, the clock, the units, and
+  the settings the printer runs with.
+- `FILE-export-chipN.fsx`, one per chip, written by that chip's emulator:
+  - **every step pulse** of the motors on that chip (X, Y, Z and the extruder): its time, its
+    direction, the motor's count after it, and the driver's MSCNT and MSCURACT;
+  - **every accelerometer sample as the chip made it**: raw, as the firmware will read it, and the
+    same without noise or offsets in mm/s²; and a second record when the firmware takes it out
+    of the chip (a sample without one was lost);
+  - **the true head**, every `--head-us` (default 1000 µs): where the steps put it, and how far
+    the model moved it from there (µm);
+  - **the chip's clock** every 100 ms: its cycle counter, which is the clock Klipper keeps for that
+    chip, against the shared clock.
+- `FILE-export-klipper.jsonl`: what Klipper commanded, from its API socket: the toolhead's
+  trapezoid queue (`motion_report/dump_trapq`) and each stepper's step queue
+  (`motion_report/dump_stepper`), as Klipper sent them, and its MCUs' `CLOCK_FREQ`.
+  `--no-klipper` leaves it out.
+
+**One clock.** Every time in the `.fsx` files is in nanoseconds on the printer's shared clock, the
+one the logic analyzer (`scribbler capture`) uses, so the step pulses line up with a capture of
+the same run exactly. Klipper's print time is its main MCU's clock divided by that MCU's
+`CLOCK_FREQ`; the main MCU's clock records map it onto the shared clock too.
+
+**The format.** A `.fsx` file is a 32-byte header (`SCRIBBLER-FSX`, version 1, record size 32,
+the length of a JSON text), the JSON text (the chip, its motors with steps per mm and pins, its
+sensors), then 32-byte little-endian records, each starting with an i64 time and a u8 kind. The
+full layout is at the top of `qemu/hw/arm/fieldshaper.c.inc`.
+
+**Reading it.** `tools/fsx.py` reads everything (plain Python; run it with `python3 -I`):
+
+    python3 -I tools/fsx.py info FILE-export.json
+    python3 -I tools/fsx.py csv FILE-export.json -o DIR          # each stream as CSV
+    python3 -I tools/fsx.py capture-check FILE-export.json CAPTURE_DIR
+    python3 -I tools/fsx.py kat FILE-export.json --profile PLANTED.json
+
+and from Python, `fsx.load(index)` gives the steps, samples, reads, the head, Klipper's commanded
+moves and step queues, each with its time on the shared clock. The Rust reader is
+`host/core/src/fsx.rs`.
+
+**`kat`, the known-answer check**: for each planted term in the profile, it locks in on the term's
+own phase (MSCNT, the travel or the fan's turn) in quarter-second windows of steady speed (the
+same speed for 0.15 s before, so the start's ringing has died away, and for 30 ms after), divides by what the
+model must give at that frequency, and says how far the amplitude and phase found are from the
+planted ones: from the true head, from the noise-free samples and from the raw ones.
+
+**Checked on an emulated K1C** (golden k1c-stock, chips emulated, fast heating on, the profile
+below with three planted terms, CoreXY):
+
+    {"modes": [{"hz": 52, "damping": 0.07, "drive": [1, 0, 0], "sense": [1, 0, 0]},
+               {"hz": 43, "damping": 0.07, "drive": [0, 1, 0], "sense": [0, 1, 0]}],
+     "disturbances": [
+       {"kind": "motor", "motor": "a", "harmonic": 1, "um": 3, "phase_deg": 40},
+       {"kind": "motor", "motor": "b", "harmonic": 4, "um": 2, "phase_deg": -70},
+       {"kind": "belt", "motor": "a", "period_mm": 2, "um": 1.5, "phase_deg": 10}]}
+
+- **Moves at steady speed** (X and Y in turn, 50 and 150 mm/s, `ACCELEROMETER_MEASURE` on,
+  `--head-us 200`), with `scribbler capture ID start --signals steps` running at the same time:
+  - every step edge in the export was at the same nanosecond as in the capture: 217 580 for X,
+    243 170 for Y, 289 for Z;
+  - every step Klipper queued met a pulse 0.29 µs later (1st to 99th percentile 0.26 to 0.30 µs,
+    at most 9.4 µs): the MCU's own timer and interrupt latency, so Klipper's step queue is on the
+    shared clock too;
+  - `fsx.py kat` found the planted terms again:
+
+    | term | planted | from the true head | from the sensor, noise-free | from the sensor, raw |
+    |---|---|---|---|---|
+    | A, electrical, 3 µm at 40° | 3 µm, 40° | 3.018 µm, 40.5° | 2.988 µm, 39.7° | 2.985 µm, 39.7° |
+    | B, 4th harmonic, 2 µm at -70° | 2 µm, -70° | 2.061 µm, -66.6° | 1.974 µm, -70.3° | 1.979 µm, -69.6° |
+    | A's belt, 2 mm, 1.5 µm at 10° | 1.5 µm, 10° | 1.448 µm, 10.4° | 1.508 µm, 10.2° | 1.497 µm, 8.1° |
+
+    All within the check's tolerance: 5 % and 5° (15 % and 15° for the raw sensor). At 150 mm/s
+    the electrical frequencies are 187 and 750 Hz, far above the modes, where the head barely
+    moves; the check weights each window by how much the model says should show there.
+  - The same moves again on a fresh copy, after bringing in the simulated plastic work: the
+    capture and Klipper's queue agreed the same way, and every term passed again (largest errors
+    1.3 % and 0.4° from the sensor, 3.1 % and 1.7° from the raw one). The host was busy (the sensor's
+    emulator gave up waiting for the motors' steps 12 times), and one such give-up put a jolt of
+    160 m/s² into the sensor during a steady move. The check now leaves out a window far louder
+    than the others at its speed, or far from the others' finding, and says how many it left out.
+- **`SHAPER_CALIBRATE AXIS=X` with the export on**: 470 s on the host, 310 s of the printer's
+  time; Klipper fitted ei at 60.6 Hz. The export held 410 483 steps, 427 068 accelerometer
+  samples (each read by Klipper) and Klipper's whole step queue. Every one of the 202 926 X,
+  202 410 Y and 5 147 Z step edges again matched the capture to the nanosecond.
+
+  For the first 93 s every step Klipper queued met its pulse 0.29 µs later, as above. **From
+  then on, every step came 12.257 ms later than Klipper's queue says**, the same for the rest of
+  the run, and Klipper reported nothing. The MCU's clock itself ran straight (its clock records
+  show no jump) and the pulses matched the logic analyzer's, so either the emulated MCU's steps
+  fell behind the clock they were scheduled on, once, or Klipper's record of its own queue
+  (`motion_report/dump_stepper`) is off from that point. Which of the two has not been looked
+  into yet. It matters to any tool that lines up Klipper's commanded motion with what the motors
+  did; `fsx.py klipper-check` shows it.
+
+**What it costs.** The same moves (about 26 s of the printer's time, the sensor read 3200 times
+a second) were run six times in turn on the K1C, on a busy host (load 16 to 26), and the
+emulators' processor time read from the system:
+
+| | stepping chip's emulator, s | sensor chip's emulator, s |
+|---|---|---|
+| nothing recorded | 8.19, 7.50 | 45.2, 36.9 |
+| the recorder | 8.24, 7.86 | 41.4, 38.0 |
+| the recorder and the export | 7.91, 8.25 | 38.7, 39.4 |
+
+The export's cost is smaller than the spread from the host's other work. Its files grow by
+about 0.8 MB a second while the head moves fast and the sensor is read (32 bytes a step, a
+sample, a read, and a head record every `--head-us`), and by little while the printer stands
+still.
+
+### Testing a phase-correction tool (A/B)
+
+`scribbler shaper-ab` runs any calibration as a variant with `--custom-cmd "CMD {id}"`, `{id}`
+being the copy of the golden printer. To compare a tool such as FieldShaper with Klipper's own:
+
+1. Make a printer from a golden one and install the tool on it yourself, the way its instructions
+   say. scribbler never writes the printer's files, so this is your step: in the printer's shell
+   (the printer window's Shell tab, or `scribbler adb ID`) or over its web interface.
+2. Switch it off and save it as your own golden printer: `scribbler snapshot ID my-k1c-fs`.
+3. Give it the profile to test against, with the disturbances you want the tool to find:
+   `--set resonance=PLANTED.json`.
+4. Run, for example:
+
+       scribbler shaper-ab my-k1c-fs --variants none,klipper,custom --repeats 3 \
+         --custom-cmd "scribbler gcode {id} FIELDSHAPER_CALIBRATE" \
+         --set resonance=PLANTED.json --set fast_heat=on --export
+
+   (`FIELDSHAPER_CALIBRATE` stands for whatever command the tool gives Klipper.)
+
+The table adds, for every run, how much of X's motion shows in Y and back (`moves: X into Y %`,
+`moves: Y into X %`: the RMS of the other axis's deviation over the moving axis's own, while only
+one axis moves, from 0.3 s after the other stopped), and with `--export` the head's motion at each motor's electrical period
+(`moves: VFA X/A um`, `moves: VFA Y/B um`; harmonics 1, 2 and 4 and the belt's 2 mm teeth are in
+`report.json`). A tool that corrects the motors' error should bring the VFA figures down against
+`none` while leaving the residual vibration no worse.
+
+**Tried on the emulated K1C** with the planted profile above, one run each of `none` and of a
+`--custom-cmd` that only set Klipper's shaper by hand (`SET_INPUT_SHAPER SHAPER_FREQ_X=52
+SHAPER_FREQ_Y=43`, standing in for a tool, with a viewing window opened by `--start-cmd`). It ran
+to the end in 9 minutes; the residual vibration fell to 8 % of `none`'s; the head's motion at
+A's electrical period stayed about the same (4.6 and 4.5 µm: a shaper does not correct a motor's
+error, as expected), and X into Y was 4.7 and 5.9 %, Y into X 2.6 and 3.6 % (worked out from the run's files afterwards: the
+rule first used found no moment when only one axis moved and showed `-`). FieldShaper itself
+was not installed for this test.
+
 ## Timing between chips
 
 On many printers the accelerometer is on a different chip than the motors: the K1's nozzle board,
@@ -471,6 +727,8 @@ measurements.
 | `scribbler vib` | `host/core/src/vib.rs`, `host/cli/src/main.rs`; the sensors' files: `qemu/hw/arm/printer_boards.c` (`AccelLog`) |
 | Profile fitting | `tools/resonance-fit.py` |
 | A/B harness | `host/core/src/shaper_ab.rs` (`scribbler shaper-ab`; `tools/shaper-ab.py` calls it) |
+| Drivers' phase, disturbances, sensor timing, the export | `qemu/hw/arm/fieldshaper.c.inc` (the emulator's part, the file format), `fieldshaper_model.c.inc` (the terms), `fieldshaper_desc.c.inc` (the profile), `fieldshaper_test.c.inc` (the known answers) |
+| Reading the export | `host/core/src/fsx.rs`, `tools/fsx.py` |
 | The GUI | `gui/tweaks.h` (the Accelerometers group, the shared profile control), `gui/vibration.h` (the Vibration pane), `gui/shaperab.h` (the A/B dialog) |
 | Fidelity notes | `docs/fidelity.md` |
 | Development log (what was tried and seen) | `HANDOFF.md`, "Accelerometer resonances, the vibration recorder and A/B shaper tests" and "The resonance model proven on the K1C, the Hi and the K3" |

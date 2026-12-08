@@ -918,6 +918,9 @@ docs/accelerometers.md's table) measure a model of what they ride on
 | modes | one per axis the sensor feels: 52 Hz in X, 43 Hz in Y (the Creator 5: 50/40), damping 0.07 - **guesses**, not measurements of any printer | your own profile: `scribbler set ID resonance=FILE` (`resonance=model` goes back), or the accelerometer part's `set.resonance` in a hardware.json of format 3 (host/core/parts/README.md) |
 | integration over the steps | exact | - |
 | noise and offsets | the datasheets' | **Accelerometers without their noise (less faithful)**: `scribbler set ID accel_ideal=on` |
+| when a sample is taken | the mean over the chip's sample interval, at its nominal rate | a profile's `sensor` block (clock error, filter delay, jitter); **Accelerometers that sample at the exact instant (less faithful)**: `scribbler set ID accel_exact=on` |
+| the drivers' electrical phase | TMC2209/TMC2240 MSCNT and MSCURACT, counted from the step pulses (`DUMP_TMC` shows them) | - |
+| disturbances | none | a profile's `disturbances`: a motor's position error at its electrical period or any harmonic, a belt's teeth, torque ripple, a fan's imbalance, the extruder's stepping (docs/accelerometers.md) |
 
 A shipped model gets a profile only from measurements of a real printer of that model, with
 their source named. None has one yet.
@@ -991,6 +994,15 @@ Recording costs about 0.4 % of a core (0.7 % with 8 modes) and 70 KB a second. I
 window: the **Vibration** pane (View › Views, or Job › Record vibrations), with live graphs and
 the summary.
 
+**The synchronised export**, for work that needs phase (a motor-phase correction such as
+FieldShaper, or checking one): `scribbler vib ID start [FILE] --export` writes, beside the
+recording, every step pulse with its direction and the driver's MSCNT, every accelerometer sample
+as the chip made it (raw and without noise) and when Klipper read it, the model's true head, each
+chip's clock, and Klipper's own commanded moves and step queues. Every time is on the printer's
+shared clock, the logic analyzer's. `tools/fsx.py` reads it and writes CSV; `fsx.py kat` checks
+that disturbances planted in a profile come back at their amplitude and phase. Off unless asked
+(its processor cost was within the spread of a busy host; its files grow about 0.8 MB a second while the head moves fast). docs/accelerometers.md, "Work that needs phase", has the format and an A/B recipe.
+
 **A/B runs**: `scribbler shaper-ab GOLDEN --variants none,klipper,custom --repeats 3`
 (`tools/shaper-ab.py` passes its arguments through to it; in the window: Job › Compare input shapers
 (A/B)…). For each variant and repeat it does the following, one printer at a time:
@@ -1008,9 +1020,13 @@ the summary.
 
 It reports per variant, over the repeats: the calibration's time on the printer and on the
 host, the time factor, Klipper's CPU time, and the moves' residual energy, settling RMS, peaks
-and dominant frequency. Pass the model to test against with `--set resonance=FILE`, and speed-ups
+and dominant frequency, and how much of X's motion shows in Y and back. With `--export` it also
+writes each recording's synchronised export and adds the head's motion at each motor's
+electrical period (VFA). Pass the model to test against with `--set resonance=FILE`, and speed-ups
 with `--set fast_heat=on`. Shaper settings go only through Klipper's commands or yours; no
-printer file is edited.
+printer file is edited. To compare FieldShaper with Klipper's own calibration, install it on a
+printer yourself, save that as your golden printer, and run it as the custom variant
+(docs/accelerometers.md, "Testing a phase-correction tool").
 
 What this measures and what it does not:
 
@@ -1094,6 +1110,7 @@ out with the reason. **Advanced** also shows the settings for special cases.
 | Heat soak before a print (`heat_soak` on/off) | SimpleAF | `SET_PIN PIN=Bed_Warp_Stabilisation VALUE=0/1` over Moonraker, now and again each time Klipper becomes ready (SimpleAF's configuration sets it back at every Klipper start) | nothing |
 | Skip the first-start pages and calibration (`skip_setup`, on the U1, K1C and K1 SE) | stock | writes what the first-start pages and device calibration leave into the printer's storage while it is off (calibration results as measured on the simulated printer) - it changes files on the printer's disk | the next start |
 | Accelerometers without their noise (`accel_ideal`) | any | the emulator: the model's motion alone, without the sensors' datasheet noise and offsets (less faithful) | the next start |
+| Accelerometers that sample at the exact instant (`accel_exact`) | any | the emulator: each sample is the motion at one instant, the sensor's clock exactly on time, instead of the mean over its interval (less faithful) | the next start |
 | Resonance profile (`resonance=FILE`) | any | the emulator: what the accelerometers ride on, from your own profile (see "Resonances") | the next start |
 | EXPERIMENTAL camera and USB socket as one device (`usb_composite`) | Creator 5; the K1 family and the Nebula Pad's printers | the emulator: no USB hub in front of the camera, about 30 % of a core saved while it streams | the next start |
 

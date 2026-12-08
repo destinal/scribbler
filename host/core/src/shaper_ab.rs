@@ -62,6 +62,8 @@ pub struct Options {
     pub calibration_timeout: Duration,
     pub out: PathBuf,
     pub keep: bool,
+    /// the synchronised export beside each recording (fsx.rs), and the VFA figures from it
+    pub export: bool,
 }
 
 impl Default for Options {
@@ -85,6 +87,7 @@ impl Default for Options {
             calibration_timeout: Duration::from_secs(7200),
             out: default_out(),
             keep: false,
+            export: false,
         }
     }
 }
@@ -382,7 +385,7 @@ pub fn stats(vals: &[f64]) -> Value {
 }
 
 /// The figures of the report: name, and where in a run's results it is.
-pub const FIGURES: [(&str, &str); 12] = [
+pub const FIGURES: [(&str, &str); 16] = [
     ("calibration printer s", "/calibration/printer_s"),
     ("calibration host s", "/calibration/host_s"),
     ("calibration time factor", "/calibration/time_factor"),
@@ -395,6 +398,11 @@ pub const FIGURES: [(&str, &str); 12] = [
     ("moves: peak Y um", "/print/peak_um/1"),
     ("moves: dominant Hz", "/print/dominant_hz"),
     ("moves: printer s", "/print/printer_s"),
+    ("moves: X into Y %", "/print/leakage_pct/x_to_y"),
+    ("moves: Y into X %", "/print/leakage_pct/y_to_x"),
+    // (with --export: the head against each motor's electrical phase; CoreXY: A and B)
+    ("moves: VFA X/A um (electrical)", "/print/vfa_um/0"),
+    ("moves: VFA Y/B um (electrical)", "/print/vfa_um/1"),
 ];
 
 /// Per variant: {"runs", "failed", "figures": {name: stats}, "shapers": [...]}.
@@ -436,6 +444,10 @@ pub fn table(summary: &Value, variants: &[String]) -> String {
     let w = FIGURES.iter().map(|(n, _)| n.len()).max().unwrap_or(0);
     let mut lines = vec![format!("{:<w$}  {}", "", variants.iter().map(|v| format!("{v:>22}")).collect::<Vec<_>>().join("  "))];
     for (name, _) in FIGURES {
+        // (the VFA rows only where some run has them: --export)
+        if name.starts_with("moves: VFA") && variants.iter().all(|v| summary[v.as_str()]["figures"][name].is_null()) {
+            continue;
+        }
         let cells: Vec<String> = variants
             .iter()
             .map(|v| {
@@ -556,17 +568,28 @@ fn gcode(c: &Control, id: &str, script: &str, timeout: Duration) -> Result<()> {
 }
 
 /// The recorder on around body(); -> the run's summary ("run" of vib::summary).
-fn recorded(c: &Control, id: &str, path: &Path, body: &mut dyn FnMut() -> Result<()>) -> Result<Value> {
+fn recorded(c: &Control, id: &str, path: &Path, export: bool, body: &mut dyn FnMut() -> Result<()>) -> Result<Value> {
     check(c)?;
     let m = Machine::open(id)?;
-    crate::vib::start(&m, Some(path))?;
+    crate::vib::start_with(&m, Some(path), export.then(crate::vib::Export::default))?;
     let r = body();
     let stopped = crate::vib::stop(&Machine::open(id)?);
     r?;
     let file = stopped?.ok_or_else(|| anyhow!("the recorder had stopped"))?;
     let s = crate::vib::summary(&file)?;
     std::fs::write(file.with_extension("json"), serde_json::to_vec_pretty(&s)?)?;
-    Ok(s["run"].clone())
+    let mut run = s["run"].clone();
+    // (per disturbance: how much of one axis's motion shows in the other; with the export, the part that follows each
+    // motor's electrical phase)
+    run["leakage_pct"] = crate::fsx::leakage(&file).unwrap_or(Value::Null);
+    if export {
+        if let Ok(v) = crate::fsx::vfa_metrics(&crate::fsx::index_of(&file)) {
+            let first = |k: &str| v[k]["electrical_1"]["um"].clone();
+            run["vfa_um"] = if v.get("a").is_some() { json!([first("a"), first("b")]) } else { json!([first("x"), first("y")]) };
+            run["vfa"] = v;
+        }
+    }
+    Ok(run)
 }
 
 fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &Path) -> Value {
@@ -671,7 +694,7 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
                 }
             }
         };
-        let mut cal = recorded(c, &id, &cal_path, &mut calibrate)?;
+        let mut cal = recorded(c, &id, &cal_path, o.export, &mut calibrate)?;
         if let Some(s) = shapers {
             res["shapers"] = s;
         }
@@ -718,7 +741,7 @@ fn one(o: &Options, c: &Control, t: &mut Teller, variant: &str, rep: u32, out: &
                 }
             }
         };
-        let pr = recorded(c, &id, &print_path, &mut moves);
+        let pr = recorded(c, &id, &print_path, o.export, &mut moves);
         if let Some(r) = result {
             res["print_result"] = r;
         }
@@ -815,7 +838,7 @@ pub fn run(o: &Options, c: &Control, say: &mut dyn FnMut(&Value)) -> Result<Valu
 
 pub const USAGE: &str =
     "shaper-ab GOLDEN [--variants none,klipper,custom] [--repeats 3] [--custom-gcode FILE] [--custom-cmd \"CMD {id}\"]\n\
-    \x20         [--gcode FILE.gcode] [--set KEY=VALUE]... [--start-cmd \"CMD {id}\"] [--out DIR] [--keep] [--progress json]\n\
+    \x20         [--gcode FILE.gcode] [--set KEY=VALUE]... [--start-cmd \"CMD {id}\"] [--out DIR] [--keep] [--export] [--progress json]\n\
     \x20         [--center X Y] [--span MM] [--speed MM/S] [--accel MM/S^2] [--cfg-path PATH]\n\
     \x20         [--ready-timeout 40m] [--print-timeout 2h] [--calibration-timeout 2h]\n\
     shaper-ab --leftovers | --delete-leftovers";
@@ -868,6 +891,7 @@ pub fn parse(args: &[String]) -> Result<(Options, bool)> {
             "calibration-timeout" => o.calibration_timeout = duration("calibration-timeout", &val("calibration-timeout")?)?,
             "out" => o.out = PathBuf::from(val("out")?),
             "keep" => o.keep = true,
+            "export" => o.export = true,
             "progress" => match val("progress")?.as_str() {
                 "json" => json_progress = true,
                 "text" => json_progress = false,
