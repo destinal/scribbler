@@ -238,6 +238,24 @@ char *nvm_tweaks_choose_json(const char *id, const char *choice_json);
 char *nvm_vib_json(const char *id, const char *args_json);
 char *nvm_vib_rows_json(const char *path, uint64_t offset, uint32_t max);
 
+/* The simulated plastic (host/core plastic.rs; `scribbler plastic`). nvm_plastic_json: args_json a
+ * JSON list of words as on the command line after the id: ["start"], ["stop"], ["status"] ->
+ * {"recording", "chip", "path", "rows", "cost_pct_of_a_core", ...}; ["export", FILE, options...];
+ * ["ringing"]; ["wall", FILE.png]. The model of the printer's last recording (plastic.bin), read as it
+ * grows: nvm_plastic_poll -> how many vertices there are (-1: no recording); nvm_plastic_vertices
+ * copies `count` from `from`, 12 floats each: ms, x, y (the stepped place, mm), z (the layer's top),
+ * en_um, et_um (the deviation across and along the path), nang (the left normal's angle, rad), w, h
+ * (the bead, mm), level (the detail tier it first appears in: 0, 1, 2), flags (1 a strand's first,
+ * 2 a layer's first, 4 outer wall, 8 its outside is to the right, 16 open on both sides), the
+ * outward deviation (um; 0 off the outer walls). The true place: (x, y) + en * n + et * t, with n
+ * at nang and t = n turned right. */
+typedef struct nvm_plastic nvm_plastic;
+char *nvm_plastic_json(const char *id, const char *args_json);
+nvm_plastic *nvm_plastic_open(const char *id);
+void nvm_plastic_close(nvm_plastic *p);
+int64_t nvm_plastic_poll(nvm_plastic *p);
+uint64_t nvm_plastic_vertices(const nvm_plastic *p, uint64_t from, uint64_t count, float *to);
+
 /* The logic analyzer (host/core capture.rs; `scribbler capture`). nvm_capture_json: args_json a JSON
  * list of the command's words after the printer ("signals", "start" "--signals" "line,endstops",
  * "stop", "status", "list", "mark" TEXT, "export" DIR ...); id empty for those that need no printer.

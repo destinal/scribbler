@@ -14,6 +14,7 @@ mod crash;
 mod faults;
 mod files;
 mod hw;
+mod plastic;
 mod report;
 mod sound;
 mod term;

@@ -1292,6 +1292,7 @@ fn start(
     }
     if !chips.is_empty() {
         record_motion(ends.get("motion"), run.join("motion.log"), m.id.clone());
+        crate::plastic::follow(m.id.clone()); // (the simulated plastic's model, while it records)
     }
     // the SoC's own RISC-V core, where the printer's controller is that (the SPARKX i8's own board)
     let core = core(desc, chips.len());

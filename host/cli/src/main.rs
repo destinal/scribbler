@@ -123,6 +123,22 @@ const USAGE: &str = "usage: scribbler <command>
                                      it, each accelerometer's readings as the firmware took them
                                      (FILE-accel-CHIP.csv: time, raw counts, mm/s^2, on the printer's axes);
                                      the summary adds their rate and the noise while the head is still
+  plastic ID start [FILE]|stop|status
+                                     simulated plastic: records the head's true path (the resonance model's
+                                     deviation from the stepped place) and the extruder each millisecond, from
+                                     the chip that steps X; read-only, off unless started (status: what it costs).
+                                     FILE: the printer's folder, plastic/plastic-SECONDS.raw
+  plastic ID export FILE.ply|.stl|.3mf [--tier 0|1|2] [--exaggerate N] [--outer] [--layers A-B] [--scale UM] [--raw FILE]
+                                     the printed part as recorded: each bead a tube, outer walls along the true
+                                     path (tier 2: 2 um detail, 1: 10 um, 0: the commanded path); PLY and 3MF
+                                     carry the outward deviation from the steps (um) as a value and colours
+  plastic ID ringing [--band N | --bands A-B,C-D,...] [--raw FILE]
+                                     the ringing after each corner of the outer walls: frequency, peak, decay
+                                     and wavelength per band of N layers (default 10) or the bands given,
+                                     against the resonance profile
+  plastic ID wall FILE.png [--px-per-mm N] [--scale UM] [--raw FILE]
+                                     the outer wall unrolled: along the wall across, layers up, coloured by
+                                     the outward deviation (blue in, red out)
   capture ID signals|start|mark TEXT|stop|save-ring|status|list|keep|export|messages
                                      logic analyzer: records the selected signals - Klipper's lines (bytes),
                                      pins (edges), driver datagrams, ADC readings - timestamped on the
@@ -969,6 +985,16 @@ fn go(args: &[String]) -> Result<()> {
         "control" => id()?.control(&args[2..].join(" "))?,
         "fault" => faults::run(&id()?, &args[2.min(args.len())..])?,
         "vib" => show(&scribbler_core::vib::cli(&id()?, &args[2..])?),
+        "plastic" => {
+            // (export, ringing and wall of a recording given with --raw need no printer: `plastic export FILE --raw RAW`)
+            match id() {
+                Ok(m) => show(&scribbler_core::plastic::cli(Some(&m), &args[2..])?),
+                Err(_) if matches!(args.get(1).map(String::as_str), Some("export" | "ringing" | "wall")) => {
+                    show(&scribbler_core::plastic::cli(None, &args[1..])?)
+                }
+                Err(e) => return Err(e),
+            }
+        }
         "capture" => {
             // (decoder, and export or messages of a capture's folder, need no printer)
             let (m, rest) = match id() {
