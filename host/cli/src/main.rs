@@ -10,6 +10,7 @@ mod can;
 mod chips;
 mod chipsview;
 mod console;
+mod faults;
 mod files;
 mod hw;
 mod hwimport;
@@ -129,6 +130,19 @@ const USAGE: &str = "usage: scribbler <command>
                                      Documents/scribbler/shaper-ab-TIME). --progress json: a JSON line a
                                      step; \"stop-after\" or \"stop-now\" on stdin stops it. One at a time.
                                      --leftovers / --delete-leftovers: copies a stopped comparison left
+  fault ID list|set|clear|status|log|plan|plans
+                                     faults on the printer's parts, acting on the emulated hardware (never on Klipper's
+                                     files): list (this printer's parts and what can go wrong with each), set PART=KIND
+                                     [--at now|+30s|z=2.4|layer=5|progress=40%|log=REGEX] [--for 10s|intermittent:200ms/5s]
+                                     [--seed N] (nozzle_thermistor=open, =short, =stuck, =intermittent:200ms/5s,
+                                     =off_block; nozzle_heater=dead, =weak:40%, =stuck_on; fan0=held; x_endstop=stuck,
+                                     =never; probe=stuck, =never; x_motor=skip:2mm, =slip:2%@8000; filament_switch=out;
+                                     spool=runout:50mm; nozzle=clog; power=cut:30ms [--for 10s: back on after]); clear
+                                     [all|N|PART]; status (on, armed, waiting, Klipper's reaction); log (the run's
+                                     faults.log); plan FILE.json [--check] (a list of {\"set\", \"at\", \"for\"}; a name
+                                     alone: the printer's faults/ folder). Height and time: exact, in the emulator; layer,
+                                     progress and log: the run looks about twice a second and writes how late. Faults end
+                                     when the printer is switched off. README: Faults
   control ID WORDS                   do something to the machine by hand: filament0=out, fan0=blocked,
                                      hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=-0.2,
                                      the rest of the bed's shape, in mm up to 1.5: bed_twist=, bed_corner_fl= (_fr, _bl, _br),
@@ -450,7 +464,10 @@ For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an erro
                                      plus result.json), and prints the result: state (complete, cancelled, error,
                                      klipper-error, chip-crashed, off, timeout, not-ready, refused), seconds, print_seconds,
                                      errors seen (Klipper's error messages, its shutdown reason; a chip's crash first, and
-                                     the record as chip_crash: the wait stops at once), the speed-up settings that were on
+                                     the record as chip_crash: the wait stops at once), the speed-up settings that were on.
+                                     --fault \"PART=KIND [--at WHEN] [--for TIME]\"... and --faults PLAN.json set faults
+                                     once the print has started (fault ID); --expect WORDS|usual [--within S, 60]: the state
+                                     fault-caught (exit 0) when Klipper says them in time, else fault-missed (exit 2)
   logs ID DIR                        klippy.log and moonraker.log (from the printer, else from its storage), the serial
                                      console, every emulator's errors (*.err), motion.log, the start's log, the settings,
                                      the status and Klipper's messages, the run's chip-crash.json and its crash reports,
@@ -894,6 +911,7 @@ fn go(args: &[String]) -> Result<()> {
         }
         "hardware" => show(&id()?.hardware()),
         "control" => id()?.control(&args[2..].join(" "))?,
+        "fault" => faults::run(&id()?, &args[2.min(args.len())..])?,
         "vib" => show(&scribbler_core::vib::cli(&id()?, &args[2..])?),
         "shaper-ab" => {
             let code = scribbler_core::shaper_ab::cli(&args[1..])?;
