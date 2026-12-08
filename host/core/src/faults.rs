@@ -17,7 +17,7 @@
 //!   fired is written down.
 //! - The record: the run's `faults.json` (what is set, armed, waiting, cleared) and `faults.log`
 //!   (set / armed / fired / cleared, UTC and the printer's time, who set it, Klipper's first
-//!   shutdown or error line within 10 s and how long after the fault).
+//!   shutdown or error line within 10 s - 120 s for a heater found by how fast it heats - and how long after the fault).
 //! - A power cut is the host's: the mains signal first where the printer watches it, the
 //!   supply's hold-up time, then every emulator stopped at one moment and quit. Back on is a
 //!   normal start; resume is the firmware's own.
@@ -47,6 +47,18 @@ pub const NFAULT: usize = 16;
 const NHOTEND_MORE: usize = 3;
 /// How long after a fault Klipper's reaction is looked for, for the record.
 pub const REACTION_S: f64 = 10.0;
+/// ... and for a fault Klipper finds by how fast a heater heats (its verify_heater: 20 s for a hot end, 60 s for a bed,
+/// counted from when it heats): this long
+pub const REACTION_SLOW_S: f64 = 120.0;
+
+/// How long the watch waits for Klipper's reaction to this fault.
+pub fn reaction_window(f: &Value) -> f64 {
+    if f["reaction_usual"].as_str().is_some_and(|r| r.contains("expected rate")) {
+        REACTION_SLOW_S
+    } else {
+        REACTION_S
+    }
+}
 
 /// The catalogue.
 pub fn catalogue() -> &'static Value {
@@ -352,20 +364,23 @@ pub fn number(text: &str, unit: &str) -> Result<f64> {
 /// "nozzle_thermistor=intermittent:200ms/5s" (or an alias) on this printer's parts.
 pub fn parse(parts: &[Part], words: &str) -> Result<Ask> {
     let words = alias(words);
-    let (name, rest) = words.split_once('=').ok_or_else(|| anyhow!("\"{words}\": PART=KIND, as nozzle_thermistor=open"))?;
+    let (name, rest) = words.split_once('=').ok_or_else(|| anyhow!("\"{words}\": expected PART=KIND, e.g. nozzle_thermistor=open"))?;
     let part = parts.iter().find(|p| p.name == name).ok_or_else(|| {
-        anyhow!("this printer has no part \"{name}\"; its parts: {}", parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", "))
+        anyhow!(
+            "this printer has no part \"{name}\"; available parts: {}",
+            parts.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+        )
     })?;
     let (kind, args) = rest.split_once(':').unwrap_or((rest, ""));
     let k = part.kind(kind).ok_or_else(|| {
         let ks: Vec<String> =
             part.to_json()["kinds"].as_array().into_iter().flatten().filter_map(|k| k["id"].as_str().map(str::to_string)).collect();
-        anyhow!("{} cannot be \"{kind}\"; it can be: {}", part.name, ks.join(", "))
+        anyhow!("{} has no fault \"{kind}\"; possible faults: {}", part.name, ks.join(", "))
     })?;
     let specs = k["params"].as_array().cloned().unwrap_or_default();
     let given: Vec<&str> = if args.is_empty() { Vec::new() } else { args.split(['/', '@']).collect() };
     if given.len() > specs.len() {
-        bail!("{name}={kind} takes {} number(s), not {}", specs.len(), given.len());
+        bail!("{name}={kind} takes up to {} value(s), got {}", specs.len(), given.len());
     }
     let mut params = Vec::new();
     for (i, s) in specs.iter().enumerate() {
@@ -475,13 +490,13 @@ impl Span {
             let (on, every) = v.split_once('/').ok_or_else(|| anyhow!("--for intermittent:ON/EVERY, as intermittent:200ms/5s"))?;
             let (on, every) = (number(on, "ms")?, number(every, "ms")?);
             if on <= 0.0 || every <= on {
-                bail!("--for intermittent:ON/EVERY: ON more than 0 and less than EVERY");
+                bail!("--for intermittent:ON/EVERY: ON must be greater than 0 and less than EVERY");
             }
             return Ok(Span::ComesAndGoes(on, every));
         }
         let t = number(s, "s").map_err(|_| anyhow!("--for: 10s, intermittent:200ms/5s or until-cleared; not \"{s}\""))?;
         if t <= 0.0 {
-            bail!("--for: a time more than 0");
+            bail!("--for: the duration must be greater than 0");
         }
         Ok(Span::For(t))
     }
@@ -583,7 +598,7 @@ fn free_slot(st: &Value) -> Option<usize> {
 /// watch (a layer, a progress, a line of Klipper's). `by`: "window", "cli", "recipe", "run-test", "plan".
 pub fn set(m: &Machine, words: &str, at: &str, span: &str, seed: Option<u32>, by: &str) -> Result<Value> {
     if !m.running() {
-        bail!("the printer is off (faults end when it is switched off; a fault plan sets them again)");
+        bail!("the printer is off (faults are cleared at power-off; run a fault plan to set them again)");
     }
     let parts = parts(&m.desc());
     let words = alias(words);
@@ -597,7 +612,7 @@ pub fn set(m: &Machine, words: &str, at: &str, span: &str, seed: Option<u32>, by
     let seed = seed.unwrap_or(1);
     let emu = emulator_faults(m);
     let record = change(&run, |st| {
-        let slot = free_slot(st).ok_or_else(|| anyhow!("{NFAULT} faults are set already: clear one first"))?;
+        let slot = free_slot(st).ok_or_else(|| anyhow!("the limit of {NFAULT} faults is reached: clear one first"))?;
         let id = st["next_id"].as_u64().unwrap_or(1);
         st["next_id"] = json!(id + 1);
         let word = emu_word(slot, id, &a, &when, &span, seed);
@@ -674,7 +689,7 @@ pub fn clear(m: &Machine, which: &str, by: &str) -> Result<Value> {
         Ok(done)
     })?;
     if cleared.is_empty() && which != "all" {
-        bail!("no fault \"{which}\" is set (scribbler fault ID status)");
+        bail!("no fault \"{which}\" is set (see scribbler fault ID status)");
     }
     for f in &cleared {
         log(&run, printer_s(&emu), &format!("cleared #{} {} by {by}", f["id"], f["words"].as_str().unwrap_or("")));
@@ -776,10 +791,12 @@ fn power(m: &Machine, a: &Ask, when: &When, span: &Span, by: &str) -> Result<Val
     let back = match span {
         Span::For(s) => Some(*s),
         Span::UntilCleared => None,
-        Span::ComesAndGoes(..) => bail!("a power cut does not come and go (a brown-out is not modelled): --for TIME brings it back once"),
+        Span::ComesAndGoes(..) => {
+            bail!("a power cut cannot be intermittent (brown-outs are not simulated); use --for TIME to restore power once")
+        }
     };
     if matches!(when, When::Height(_)) {
-        bail!("a power cut at a height: not offered (the run cannot see the nozzle's height to the step); at a layer, a progress, a time or a line of Klipper's");
+        bail!("a power cut cannot be triggered at a height; use a layer, a progress, a delay or a Klipper log line");
     }
     if !matches!(when, When::Now) {
         // a cut at a time, a height, a layer, a progress or a line of Klipper's: the run's watch does it
@@ -887,10 +904,11 @@ pub fn power_cut(m: &Machine, hold_ms: f64, by: &str, in_run: bool) -> Result<Va
 pub fn plan_read(path: &Path) -> Result<Vec<Value>> {
     let v: Value = serde_json::from_slice(&std::fs::read(path).with_context(|| format!("reading {}", path.display()))?)
         .with_context(|| format!("{} is not JSON", path.display()))?;
-    let list = v.as_array().cloned().or_else(|| v["faults"].as_array().cloned()).ok_or_else(|| anyhow!("a fault plan is a list"))?;
+    let list =
+        v.as_array().cloned().or_else(|| v["faults"].as_array().cloned()).ok_or_else(|| anyhow!("a fault plan must be a JSON list"))?;
     for (i, f) in list.iter().enumerate() {
         if f["set"].as_str().is_none() && f["clear"].as_str().is_none() {
-            bail!("{}: step {} has neither \"set\" nor \"clear\"", path.display(), i + 1);
+            bail!("{}: step {} has no \"set\" or \"clear\"", path.display(), i + 1);
         }
     }
     Ok(list)
@@ -1135,7 +1153,7 @@ impl Watch {
             let id = f["id"].clone();
             let (state, word) = if f["part"] == "power" {
                 let hold = f["hold_ms"].as_f64().unwrap_or(30.0);
-                let msg = format!("fired #{id} {} ({}; the run looks about twice a second)", f["words"].as_str().unwrap_or(""), at.words());
+                let msg = format!("fired #{id} {} ({}; checked about twice a second)", f["words"].as_str().unwrap_or(""), at.words());
                 log(&self.run, pt, &msg);
                 said.push(msg);
                 let _ = change(&self.run, |st| {
@@ -1157,7 +1175,7 @@ impl Watch {
             let ok = self.printer.control(&word);
             let msg = match &ok {
                 Ok(()) => format!(
-                    "fired #{id} {} ({}: the run looks about twice a second; {:.1} s after it was set)",
+                    "fired #{id} {} ({}: checked about twice a second; {:.1} s after it was set)",
                     f["words"].as_str().unwrap_or(""),
                     at.words(),
                     now - f["set_unix"].as_f64().unwrap_or(now)
@@ -1204,7 +1222,7 @@ impl Watch {
                 });
             }
         }
-        // Klipper's reaction: within REACTION_S of a fault coming
+        // Klipper's reaction: within reaction_window() of a fault coming
         let st = read(&self.run);
         let pending: Vec<Value> = st["faults"]
             .as_array()
@@ -1236,7 +1254,7 @@ impl Watch {
                     log(
                         &self.run,
                         pt,
-                        &format!("also from Klipper, {:.1} s after #{} (not its reaction): \"{s}\"", (t - came).max(0.0), f["id"]),
+                        &format!("also from Klipper, {:.1} s after #{} (unrelated to it): \"{s}\"", (t - came).max(0.0), f["id"]),
                     );
                 }
                 let id = f["id"].clone();
@@ -1256,8 +1274,9 @@ impl Watch {
                         }
                         Ok(())
                     });
-                } else if now - came > REACTION_S {
-                    let msg = format!("no reaction from Klipper to #{id} {} within {REACTION_S} s", f["words"].as_str().unwrap_or(""));
+                } else if now - came > reaction_window(&f) {
+                    let msg =
+                        format!("no reaction from Klipper to #{id} {} within {} s", f["words"].as_str().unwrap_or(""), reaction_window(&f));
                     log(&self.run, pt, &msg);
                     said.push(msg);
                     let _ = change(&self.run, |st| {

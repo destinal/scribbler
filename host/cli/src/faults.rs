@@ -88,7 +88,7 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
         "set" => {
             let w = words(rest);
             if w.is_empty() {
-                bail!("fault ID set PART=KIND[:NUMBERS] [--at WHEN] [--for TIME] [--seed N] (fault ID list: the parts and kinds)");
+                bail!("fault ID set PART=KIND[:NUMBERS] [--at WHEN] [--for TIME] [--seed N] (see fault ID list for the parts and their faults)");
             }
             let seed = match flag(rest, "--seed") {
                 Some(s) => Some(s.parse::<u32>().map_err(|_| anyhow::anyhow!("--seed N"))?),
@@ -111,7 +111,7 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
             let list = faults::plan_read(&path)?;
             if rest.iter().any(|a| a == "--check") {
                 faults::plan_check(&faults::parts(&m.desc()), &list)?;
-                println!("{}: {} step(s), all fit this printer", path.display(), list.len());
+                println!("{}: {} step(s), all valid for this printer", path.display(), list.len());
             } else {
                 show(&Value::Array(faults::plan_run(m, &list, "plan")?));
             }

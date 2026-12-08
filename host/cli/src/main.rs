@@ -131,18 +131,18 @@ const USAGE: &str = "usage: scribbler <command>
                                      per step; \"stop-after\" or \"stop-now\" on stdin stops it. One at a time.
                                      --leftovers / --delete-leftovers: copies left behind by a stopped comparison
   fault ID list|set|clear|status|log|plan|plans
-                                     faults on the printer's parts, acting on the emulated hardware (never on Klipper's
-                                     files): list (this printer's parts and what can go wrong with each), set PART=KIND
+                                     simulate hardware faults on the printer's parts (the emulated hardware only, never
+                                     Klipper's files): list (this printer's parts and their possible faults); set PART=KIND
                                      [--at now|+30s|z=2.4|layer=5|progress=40%|log=REGEX] [--for 10s|intermittent:200ms/5s]
                                      [--seed N] (nozzle_thermistor=open, =short, =stuck, =intermittent:200ms/5s,
                                      =off_block; nozzle_heater=dead, =weak:40%, =stuck_on; fan0=held; x_endstop=stuck,
                                      =never; probe=stuck, =never; x_motor=skip:2mm, =slip:2%@8000; filament_switch=out;
-                                     spool=runout:50mm; nozzle=clog; power=cut:30ms [--for 10s: back on after]); clear
-                                     [all|N|PART]; status (on, armed, waiting, Klipper's reaction); log (the run's
-                                     faults.log); plan FILE.json [--check] (a list of {\"set\", \"at\", \"for\"}; a name
-                                     alone: the printer's faults/ folder). Height and time: exact, in the emulator; layer,
-                                     progress and log: the run looks about twice a second and writes how late. Faults end
-                                     when the printer is switched off. README: Faults
+                                     spool=runout:50mm; nozzle=clog; power=cut:30ms [--for 10s: power returns after 10 s]);
+                                     clear [all|N|PART]; status (active, armed, waiting, Klipper's reaction); log (the run's
+                                     faults.log); plan FILE.json [--check] (a list of {\"set\", \"at\", \"for\"}; a bare
+                                     name means the printer's faults/ folder). Height and time triggers are exact (timed by
+                                     the emulator); layer, progress and log triggers are checked about twice a second and the
+                                     delay is logged. Faults are cleared at power-off. See README: Faults
   control ID WORDS                   act on the machine by hand: filament0=out, fan0=blocked,
                                      hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=-0.2,
                                      the rest of the bed's shape, in mm up to 1.5: bed_twist=, bed_corner_fl= (_fr, _bl, _br),
