@@ -2356,7 +2356,7 @@ private:
         // what today's runtime leaves out of the machine although the file has it
         for (const auto &nv : file()["not_carried"].toArray())
             if (nv.toString().startsWith(pid + QStringLiteral(" (")) && !off)
-                v->addWidget(words(tr("Not in the simulated machine yet: %1.").arg(nv.toString().section(QStringLiteral("): "), 1).section(QStringLiteral(" - left out"), 0, 0)), l.waitText));
+                v->addWidget(words(tr("Not simulated: %1.").arg(nv.toString().section(QStringLiteral("): "), 1).section(QStringLiteral(" - left out"), 0, 0)), l.waitText));
         // its values, two to a line
         auto *grid = new QGridLayout;
         grid->setHorizontalSpacing(16);

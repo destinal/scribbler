@@ -1658,6 +1658,46 @@ pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Com
     Ok(c)
 }
 
+/// Whether a part left out is one its shipped template leaves out on purpose: a printer that runs its template
+/// unchanged, and a fan the firmware drives without checking its speed (the template's fans for the part, the
+/// nozzle, the board - nothing the firmware sees changes without them). Anything of a printer brought up from a
+/// printer.cfg, a generic one, or a changed hardware file is not.
+fn accepted(why: &str, file: &Value, defs: &Defs) -> bool {
+    why == bridge::NO_TACH && changes_from_template(file, defs).is_some_and(|ch| ch.is_empty())
+}
+
+/// What a start says of the parts the simulated machine leaves out (None: nothing to say), e.g. "not simulated:
+/// model_fan, nozzle_fan (fans without a speed signal). The firmware still drives their pins. `scribbler hw k1` has
+/// details." - the shipped template's own accepted omissions not said.
+pub fn left_out_line(left_out: &[(String, &'static str)], file: &Value, defs: &Defs, id: &str) -> Option<String> {
+    let said: Vec<&(String, &str)> = left_out.iter().filter(|(_, why)| !accepted(why, file, defs)).collect();
+    if said.is_empty() {
+        return None;
+    }
+    // grouped by why, in the order first met
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    for (what, why) in &said {
+        match groups.iter_mut().find(|g| g.0 == *why) {
+            Some(g) => g.1.push(what),
+            None => groups.push((why, vec![what])),
+        }
+    }
+    let list = groups.iter().map(|(why, whats)| format!("{} ({why})", whats.join(", "))).collect::<Vec<_>>().join("; ");
+    let fans_only = groups.iter().all(|g| g.0 == bridge::NO_TACH);
+    Some(format!(
+        "not simulated: {list}.{} `scribbler hw {id}` has details.",
+        if fans_only {
+            if said.len() == 1 {
+                " The firmware still drives its pin."
+            } else {
+                " The firmware still drives their pins."
+            }
+        } else {
+            ""
+        }
+    ))
+}
+
 /// At a start of a printer that runs from its hardware file: the description and the notes that
 /// `prepare` goes on with, made from the file alone. A file that does not validate, or a machine
 /// beyond today's runtime, stops the start with the file, the line and the reason.
@@ -1679,12 +1719,10 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
     if m.meta["settings"]["hardware"].as_str() == Some("stock") {
         eprintln!("note: the setting hardware=stock is not needed any more and is ignored: this printer runs from its {}, whatever its printer.cfg says", super::FILE);
     }
-    if !c.out.report.is_empty() {
-        eprintln!(
-            "note: {} of this printer's parts are not carried by today's runtime (`scribbler hw {}` lists them)",
-            c.out.report.len(),
-            m.id
-        );
+    let file =
+        std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).map(|d| d.value).unwrap_or_default();
+    if let Some(l) = left_out_line(&c.out.left_out, &file, &defs_of(&m.dir), &m.id) {
+        eprintln!("note: {l}");
     }
     // the config check: one line where printer.cfg and the machine disagree; it stops the start only when asked (strict)
     lint::at_start(m)?;
@@ -1876,8 +1914,9 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     }
     out.extend(holders::lines(m));
     out.extend(update::lines(&m.dir).iter().map(|l| l.replace("hw ID ", &format!("hw {} ", m.id))));
-    for r in &c.out.report {
-        out.push(format!("not carried: {r}"));
+    for (r, (_, why)) in c.out.report.iter().zip(&c.out.left_out) {
+        // (a shipped template's own: not said at a start)
+        out.push(format!("not simulated{}: {r}", if accepted(why, &v, &defs) { " (as in its template, not said at a start)" } else { "" }));
     }
     for (key, mine, lib) in defs.newer_in_library() {
         out.push(format!("note: the library has a newer {key} (rev {lib}, this printer uses rev {mine}); the printer keeps its own until it is taken (a later version's `hw ID library`)"));

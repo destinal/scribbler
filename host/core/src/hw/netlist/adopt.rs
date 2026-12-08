@@ -282,7 +282,7 @@ fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::p
     let mut notes: Vec<String> = issues.iter().map(|i| format!("note: {}", i.say())).collect();
     notes.extend(out.from_firmware.iter().map(|f| format!("from the firmware: {f}")));
     notes.extend(bridge::calibration_line(&out.calibration).map(|l| format!("calibration: {l}")));
-    notes.extend(out.report.iter().map(|r| format!("not carried (as today): {r}")));
+    notes.extend(out.report.iter().map(|r| format!("not simulated (as today): {r}")));
     Ok(Candidate { text, defs, read, made, notes })
 }
 

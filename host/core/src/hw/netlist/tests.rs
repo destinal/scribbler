@@ -48,7 +48,10 @@ fn lowered_with(text: &str, cfg: Option<&crate::cfg::Config>, fw: &std::path::Pa
     let defs = Defs::library();
     let (m, issues) = read_text(text, &defs).unwrap_or_else(|e| panic!("{e}"));
     assert!(issues.is_empty(), "{:?}", issues.iter().map(Issue::say).collect::<Vec<_>>());
-    bridge::lower(&m, &defs, Some(fw), cfg).unwrap_or_else(|r| panic!("refused: {r:?}"))
+    let out = bridge::lower(&m, &defs, Some(fw), cfg).unwrap_or_else(|r| panic!("refused: {r:?}"));
+    // each part left out said twice: for `hw ID` and, in a few words, for a start
+    assert_eq!(out.report.len(), out.left_out.len(), "{:?} / {:?}", out.report, out.left_out);
+    out
 }
 
 /// printer.json as `prepare` writes it: the description, then "guesses", then "heat" for fast heating.
@@ -87,6 +90,40 @@ fn what_the_bridge_leaves_out_and_takes_from_the_firmware_is_said() {
     // microsteps of the three UART drivers: from the configuration, said; the extruder's driver has none to set
     assert_eq!(out.from_firmware.len(), 3, "{:?}", out.from_firmware);
     assert_eq!(out.from_firmware[0], "stepper_x: microsteps 16, from printer.cfg's [stepper_x] microsteps (set in the driver at run time)");
+}
+
+#[test]
+fn a_start_names_the_parts_left_out_but_not_an_unchanged_templates_own_fans() {
+    let (defs, text) = (Defs::library(), ke_text("KE"));
+    let file = jsonc::parse(&text).unwrap().value;
+    let out = lowered(&text, Some(&stock_cfg()));
+    // the KE's template as shipped: its three fans without a speed signal are its own - nothing said at a start
+    assert_eq!(changes_from_template(&file, &defs), Some(vec![]));
+    assert_eq!(left_out_line(&out.left_out, &file, &defs, "ke"), None);
+    // the hardware file changed (by hand, or by the Hardware page), or no template (`hw import`, a generic printer): named
+    let said = "not simulated: model_fan, nozzle_fan, board_fan (fans without a speed signal). The firmware still drives their pins. \
+                `scribbler hw ke` has details.";
+    let mut changed = file.clone();
+    changed["notes"] = json!(["mine"]);
+    assert_eq!(left_out_line(&out.left_out, &changed, &defs, "ke").as_deref(), Some(said));
+    let mut imported = file.clone();
+    imported.as_object_mut().unwrap().remove("from");
+    assert_eq!(left_out_line(&out.left_out, &imported, &defs, "ke").as_deref(), Some(said));
+    // anything else left out is said even of an unchanged template, grouped by why
+    let mut more = out.left_out.clone();
+    more.push(("z2".into(), "motors and switches beyond X, Y, Z and E"));
+    assert_eq!(
+        left_out_line(&more, &file, &defs, "ke").as_deref(),
+        Some("not simulated: z2 (motors and switches beyond X, Y, Z and E). `scribbler hw ke` has details.")
+    );
+    assert_eq!(
+        left_out_line(&more[2..], &changed, &defs, "ke").as_deref(),
+        Some("not simulated: board_fan (fans without a speed signal); z2 (motors and switches beyond X, Y, Z and E). `scribbler hw ke` has details.")
+    );
+    assert_eq!(
+        left_out_line(&out.left_out[..1], &imported, &defs, "ke").as_deref(),
+        Some("not simulated: model_fan (fans without a speed signal). The firmware still drives its pin. `scribbler hw ke` has details.")
+    );
 }
 
 #[test]
