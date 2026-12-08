@@ -65,7 +65,31 @@ rebuilt all 35 exactly. A program other than Creality's Klipper would need its o
 
 If the rule fails but Creality's file for that version is on the printer, and the rest of
 the dump matches that file, `gd32dump` uses the file's bytes instead. If neither works, it
-stops before writing anything back and leaves the dumper in the chip.
+stops before writing anything back and leaves the dumper in the chip, with the dump saved.
+The bytes can then be rebuilt by hand and written back with `--restore`: see
+[Restoring by hand](#restoring-by-hand).
+
+### Restoring by hand
+
+Only two of the 56 bytes' values need working out: the initial stack pointer (0x00) and
+the reset vector (0x04). The other twelve entries hold the default handler, the address
+the surviving table repeats from 0x38 on.
+- **Reset vector:** the startup routine. It copies the initial data from flash into RAM
+  and zeroes the rest, and nothing else in the program calls it. Its address is odd (Thumb).
+- **Stack pointer:** the value the startup code loads into SP, or else the top of RAM.
+  Creality's builds set SP again in their first instructions, so this value matters only
+  for an exact copy.
+
+Put the rebuilt bytes into the `-as-read` image at 0x3000, then:
+
+    gd32dump --restore rebuilt.bin        # plus --tty, and --force for loaders other than *_G32
+
+`--restore FILE` writes only those 56 bytes back, then checks the version and starts the
+app. FILE is a whole-flash image (from 0x08000000, as `gd32dump` saves them) or an app
+image (from 0x08003000, as Creality's files are). Before touching the chip, it refuses a
+file that still holds the dumper, or whose 56 bytes aren't a vector table the chip could
+start from: an SP in RAM, and Thumb addresses inside the app. It then refuses a file
+whose app version isn't the chip's.
 
 ## Running it
 
@@ -90,6 +114,7 @@ Options:
 | `--swd-verify` | After restoring, read the flash back over SWD and compare (K1 mcu0 only) |
 | `--force` | Allow loader IDs other than `*_G32` |
 | `--dump-only` | Stop after the rebuild and leave the dumper in the chip (not recommended) |
+| `--restore FILE` | Don't dump: write the app's first 56 bytes back from FILE (see [Restoring by hand](#restoring-by-hand)) |
 | `--no-busy-check` | Skip the check that no other process has the port open (for tests) |
 
 If the dumper sends nothing or stops early, `gd32dump` says why and leaves the dumper in
@@ -124,15 +149,15 @@ noz0 and bed0 sit on the tool head and bed boards, reached over cables, so their
 ports are unlikely to reach the SoC. That doesn't matter: `gd32dump` only needs SWD for
 the optional extra check.
 
-bed0's loader ID ends in `G21`, probably a GD32E230. That needs `--force --usart-style e23`,
-and possibly `--flash-kib 64`. Before the first real run, check these without writing
-anything: send `75`, `00 ff` and `03 fc` to get the loader's ID, app version and page size.
+bed0's loader ID ends in `G21`: a GD32E230. That needs `--force --usart 0x40013800
+--usart-style e23 --flash-kib 64`. How a bed0 read would presumably go, step by step, is in
+[tools/gd32dump/bed0.md](../tools/gd32dump/bed0.md).
 
 | Still unknown | How to find out |
 | --- | --- |
 | Whether the K1's reset lines reach the bed board | Reset, then send `0x75` on `/dev/ttyS9`. If nothing answers, power-cycle the bed board yourself with `--reset none`. |
 | Whether its loader works like mcu0's (app at 0x08003000, page kept, serial line left running) | The first `-as-read` image must show the dumper at 0x08003000 and the rest of the app intact. |
-| Which USART its loader uses | The serial port it answers on narrows it down. Its loader's code, read from the first dump, settles it. |
+| Which USART its loader uses | Probably USART0 (0x40013800): Creality's bed0 program keeps PA9/PA10 for its serial line, and the loader shares that wire. Its loader's code, read from the first dump, settles it. |
 | Where its flash size is kept | `--flash-kib` makes this irrelevant. |
 
 ## Testing without hardware
@@ -162,6 +187,17 @@ Tested cases (the E230 is a 64 KiB image holding Creality's bed0 app, version 02
 | The same chip, still holding the dumper, with `--flash-kib 64` | Image identical, fake back to stock |
 | E230 with the F303 register layout | Stopped: the dumper sent nothing |
 | The same chip, with `--usart-style e23` | Image identical, fake back to stock |
+| E230 on USART0 (0x40013800), with the bed0 options from [bed0.md](../tools/gd32dump/bed0.md) | Image identical; the rebuild matched Creality's bed0 file |
+
+`--restore`, on a fake chip left holding the dumper by `--dump-only`:
+
+| Case | Result |
+| --- | --- |
+| F303: the `-flash.bin` image | Restored, fake back to stock |
+| E230: Creality's app file for that version | Restored, fake back to stock |
+| The `-as-read` image | Refused before touching the chip |
+| A reset vector with its Thumb bit cleared | Refused before touching the chip |
+| Another chip's image (bed0 file, mcu0 chip) | Refused after reading the chip's version; nothing written |
 
 ## Building
 

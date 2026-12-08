@@ -35,6 +35,12 @@
  *   --swd-verify       after restoring, read the flash over SWD and compare (K1 mcu0)
  *   --force            allow loader IDs this tool has not been tested with
  *   --dump-only        stop after step 5: leave the dumper in the chip (not recommended)
+ *   --restore FILE     instead of dumping, write the app's first 56 bytes back from FILE:
+ *                      for a chip left holding the dumper, its bytes rebuilt by other means.
+ *                      FILE is a whole-flash image (from 0x08000000, as this tool saves
+ *                      them) or an app image (from 0x08003000, as Creality's files are); it
+ *                      must carry the chip's own app version, and its 56 bytes must look
+ *                      like a vector table (an SP in RAM, Thumb addresses inside the app)
  *   --no-busy-check    skip the check that no other process has the port open (tests)
  */
 #define _GNU_SOURCE
@@ -75,6 +81,7 @@ static const char *reset_mode = "auto";
 static uint32_t usart = 0x40004400u, flash_kib = 0;
 static int e23 = 0, swd_verify = 0, force = 0, dump_only = 0, busy_check = 1;
 static int fd = -1;
+static const char *restore_file = 0;
 
 static double now(void){ struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return t.tv_sec + t.tv_nsec/1e9; }
 static void msleep(int ms){ struct timespec t = { ms/1000, (ms%1000)*1000000L }; nanosleep(&t,0); }
@@ -397,6 +404,63 @@ out:
   return rc;
 }
 
+/* ---------- --restore ---------- */
+/* Write the app's first 56 bytes back from a file: for a chip left holding the dumper
+ * after the rebuild failed and the bytes were rebuilt some other way. The file is checked
+ * before the chip is touched; only its version is checked against the chip's after. */
+static uint8_t *rfile; static long rlen; static uint32_t rbase;
+static int app_version_at(const uint8_t *v){
+  for(int i = 0; i < 12; i++) if(v[i] < 0x20 || v[i] > 0x7e) return 0;
+  return v[4] == '_' && v[8] == '_';
+}
+static void restore_load(const char *file){
+  FILE *f = fopen(file,"rb"); if(!f) die(1,"%s: %s",file,strerror(errno));
+  fseek(f,0,SEEK_END); rlen = ftell(f); fseek(f,0,SEEK_SET);
+  rfile = malloc(rlen > 0 ? rlen : 1);
+  if(rlen <= 0 || fread(rfile,1,rlen,f) != (size_t)rlen) die(1,"%s: cannot read it",file);
+  fclose(f);
+  /* the app's start in the file: 0x200 before its version string */
+  if(rlen >= APP_OFF+0x20C && app_version_at(rfile+APP_OFF+0x200)) rbase = APP_OFF;
+  else if(rlen >= 0x20C && app_version_at(rfile+0x200)) rbase = 0;
+  else die(5,"%s: no app version string at 0x3200 (a whole-flash image) or 0x200 (an app image)",file);
+  const uint8_t *o = rfile + rbase;
+  if(!memcmp(o+8,stream_bin+8,4)) die(5,"%s holds the dumper, not the original bytes (an -as-read image?): give a -flash image or your own rebuild",file);
+  uint32_t w[STREAM_LEN/4], end = APP_BASE + (uint32_t)(rlen - rbase);
+  memcpy(w,o,STREAM_LEN);
+  char bad[160] = "";
+  if((w[0] & 3) || w[0] < 0x20000000u || w[0] > 0x20100000u) snprintf(bad,sizeof bad,"the SP %08x is not a word-aligned RAM address",w[0]);
+  for(int i = 1; i < STREAM_LEN/4 && !bad[0]; i++){
+    if(i > 1 && w[i] == 0) continue;   /* reserved slots may be zero */
+    if(!(w[i] & 1) || w[i] < APP_BASE || w[i] >= end)
+      snprintf(bad,sizeof bad,"vector %d (+0x%02x) = %08x is not a Thumb address inside the app",i,i*4,w[i]);
+  }
+  fprintf(stderr,"Restoring from %s (app %.12s, at its offset 0x%x)\n",file,(const char *)o+0x200,rbase);
+  fprintf(stderr,"  SP %08x, reset %08x, NMI %08x, HardFault %08x\n",w[0],w[1],w[2],w[3]);
+  if(bad[0]) die(5,"%s: not a vector table this chip could start from; nothing written",bad);
+}
+static int restore(const char *id, const char *ver){
+  if(memcmp(rfile+rbase+0x200,ver,12)) die(5,"the file's app is %.12s, the chip's is %s: not this chip's image; nothing written",(const char *)rfile+rbase+0x200,ver);
+  fprintf(stderr,"3. Writing back the %d bytes\n",STREAM_LEN);
+  upload(rfile+rbase,STREAM_LEN);
+  uint8_t v2[25]; read_version(v2);
+  if(memcmp(v2,version,25)) die(6,"the version after restoring differs from before");
+  fprintf(stderr,"4. Version matches (%s-%s)\n",id,ver);
+  if(swd_verify){
+    if(rbase != APP_OFF) fprintf(stderr,"  --swd-verify needs a whole-flash image; not verified\n");
+    else {
+      uint8_t *back = malloc(rlen);
+      if(swd_read_flash(back,rlen)) fprintf(stderr,"  SWD read-back failed; not verified\n");
+      else if(memcmp(back,rfile,rlen)) die(7,"SWD read-back differs from the file");
+      else fprintf(stderr,"  SWD read-back: the whole flash equals the file\n");
+      free(back);
+    }
+  }
+  start_app();
+  fprintf(stderr,"Done: the app is running again.\n");
+  keep_lines_held();
+  return 0;
+}
+
 /* ---------- main ---------- */
 int main(int argc, char **argv){
   for(int i = 1; i < argc; i++){
@@ -411,11 +475,14 @@ int main(int argc, char **argv){
     else if(!strcmp(a,"--swd-verify")) swd_verify = 1;
     else if(!strcmp(a,"--force")) force = 1;
     else if(!strcmp(a,"--dump-only")) dump_only = 1;
+    else if(!strcmp(a,"--restore") && v){ restore_file = v; i++; }
     else if(!strcmp(a,"--no-busy-check")) busy_check = 0;
     else { fprintf(stderr,"usage: %s [--tty DEV] [--out DIR] [--fw-dir DIR] [--usart ADDR] [--usart-style f1|e23]\n"
-                          "        [--flash-kib N] [--reset auto|gpio|script|none] [--swd-verify] [--force] [--dump-only] [--no-busy-check]\n", argv[0]); return 1; }
+                          "        [--flash-kib N] [--reset auto|gpio|script|none] [--swd-verify] [--force] [--dump-only]\n"
+                          "        [--restore FILE] [--no-busy-check]\n", argv[0]); return 1; }
   }
   setvbuf(stdout,0,_IONBF,0);
+  if(restore_file) restore_load(restore_file);
   if(busy_check) tty_free_or_die();
   open_tty();
 
@@ -429,6 +496,7 @@ int main(int argc, char **argv){
   fprintf(stderr,"2. Loader %s, app %s, page size %d KiB\n", id, ver, ps);
   if(ver[4] != '_' || ver[8] != '_') die(2,"the app is not valid ('_' missing at +0x204/+0x208): there is no app to keep, and this dumper relies on its version string");
   if(strncmp(id+9,"G32",3) && !force) die(2,"loader %s has not been tested with this tool (only *_G32); --force to try, with the right --usart/--usart-style", id);
+  if(restore_file) return restore(id,ver);
 
   uint8_t dumper[STREAM_LEN]; memcpy(dumper,stream_bin,STREAM_LEN);
   memcpy(dumper+0x30,&usart,4);
