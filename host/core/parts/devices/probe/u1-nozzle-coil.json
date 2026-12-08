@@ -4,13 +4,7 @@
   "rev": 1,
   "kind": "probe",
   "name": "Snapmaker U1 nozzle coil",
-  "machine_kinds": ["nozzle-coil"],
   "about": "An inductance coil around each head's nozzle, counted by the head's chip; touching shifts it.",
-  "pins": {
-    "pin": {
-      "dir": "in"
-    }
-  },
   "sources": ["host/core/src/cfg.rs [inductance_coil]", "qemu/hw/arm/printer_boards.c coils"],
   "netlist": {
     "plugs": "gpio",

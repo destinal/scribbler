@@ -44,21 +44,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA4": {
-      "uses": ["accels[1].cs (hi, ender3-v4)"]
-    },
-    "PA5": {
-      "uses": ["accels[1].clk (hi, ender3-v4)"]
-    },
-    "PA6": {
-      "uses": ["accels[1].miso (hi, ender3-v4)"]
-    },
-    "PA7": {
-      "uses": ["accels[1].mosi (hi, ender3-v4)"]
-    }
-  },
-  "soldered": [],
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F009_CR4NU200360C20",

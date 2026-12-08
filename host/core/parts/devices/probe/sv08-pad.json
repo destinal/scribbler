@@ -3,13 +3,7 @@
   "id": "probe/sv08-pad",
   "kind": "probe",
   "name": "SV08 nozzle-cleaning pad switch",
-  "machine_kinds": ["probe"],
   "about": "A switch at the back of the SV08's bed that the nozzle is pressed on ([probe_pressure]): the Z offset's reference. Where it stands: the part's \"mount\" \"at\": [x, y].",
-  "pins": {
-    "pin": {
-      "dir": "in"
-    }
-  },
   "sources": [
     "host/core/src/cfg.rs pad",
     "hw-netlist-design.md (format 3)",

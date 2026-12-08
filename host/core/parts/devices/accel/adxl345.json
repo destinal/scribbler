@@ -4,26 +4,10 @@
   "rev": 1,
   "kind": "accel",
   "name": "Analog Devices ADXL345",
-  "machine_kinds": ["accelerometer"],
   "about": "Accelerometer on (software) SPI. Resonances at fixed 52/43 Hz.",
-  "pins": {
-    "cs": {
-      "dir": "out"
-    },
-    "clk": {
-      "dir": "out"
-    },
-    "mosi": {
-      "dir": "out"
-    },
-    "miso": {
-      "dir": "in"
-    }
-  },
   "params": {
     "map": "which chip axis is the printer's x, y, z"
   },
-  "interface": "spi",
   "sources": ["ADXL345 datasheet", "host/core/src/cfg.rs [adxl345]", "qemu/hw/arm/printer_boards.c ADXL345"],
   "netlist": {
     "plugs": "spi-soft",

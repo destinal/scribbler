@@ -119,65 +119,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA0": {
-      "uses": ["hotend thermistor/analogue in"]
-    },
-    "PA1": {
-      "uses": ["held_high.0"]
-    },
-    "PA4": {
-      "uses": ["accels[0].cs"]
-    },
-    "PA5": {
-      "uses": ["accels[0].clk"]
-    },
-    "PA6": {
-      "uses": ["accels[0].miso"]
-    },
-    "PA7": {
-      "uses": ["accels[0].mosi"]
-    },
-    "PA8": {
-      "uses": ["fans[0].tach"]
-    },
-    "PA9": {
-      "uses": ["fans[0].drive0"]
-    },
-    "PA11": {
-      "uses": ["fans[1].drive0"]
-    },
-    "PA15": {
-      "uses": ["wire.1"]
-    },
-    "PB0": {
-      "uses": ["stepper_x stop"]
-    },
-    "PB4": {
-      "uses": ["extruder dir"]
-    },
-    "PB5": {
-      "uses": ["extruder step"]
-    },
-    "PB8": {
-      "uses": ["hotend.pin"]
-    },
-    "PB9": {
-      "uses": ["fans[1].tach"]
-    },
-    "PB10": {
-      "uses": ["drivers[3].tx"]
-    },
-    "PB11": {
-      "uses": ["drivers[3].rx"]
-    },
-    "PB13": {
-      "uses": ["gauges[0].clock"]
-    },
-    "PB14": {
-      "uses": ["gauges[0].data"]
-    }
-  },
   "onboard": {
     "drv_e": {
       "is": "driver/tmc2209",
@@ -204,15 +145,5 @@
     "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
     "a board file of its own: the Ender-3 V4 was listed under the Hi's tool head (hi-toolhead), whose fans are on other pins (the Hi's hot-end fan is switched by PB7, its speed signal on PA9); whether the two are one board with other firmware is not known",
     "why a board of its own: the Hi's printer.cfg ([heater_fan hotend_fan] pin PB7; its speed signal PA9) against the V4's (F009_CR4NU200360C20: [heater_fan hotend_fan] pin !PA9, enable_pin PB7; its speed signal PA8)"
-  ],
-  "soldered": [
-    {
-      "part": "driver/tmc2209",
-      "for": "extruder",
-      "pins": {
-        "tx": "PB10",
-        "rx": "PB11"
-      }
-    }
   ]
 }

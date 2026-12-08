@@ -155,89 +155,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA0": {
-      "uses": ["hotend thermistor/analogue in"]
-    },
-    "PA4": {
-      "uses": ["accels[0].cs"]
-    },
-    "PA5": {
-      "uses": ["accels[0].clk"]
-    },
-    "PA6": {
-      "uses": ["accels[0].miso"]
-    },
-    "PA7": {
-      "uses": ["accels[0].mosi"]
-    },
-    "PA8": {
-      "uses": ["fans[0].tach"]
-    },
-    "PA9": {
-      "uses": ["fans[0].drive0"]
-    },
-    "PA11": {
-      "uses": ["fans[1].drive0"]
-    },
-    "PA15": {
-      "uses": ["wire.1"]
-    },
-    "PB0": {
-      "uses": ["selector.motor1"]
-    },
-    "PB1": {
-      "uses": ["selector.motor2"]
-    },
-    "PB3": {
-      "uses": ["stepper_x stop"]
-    },
-    "PB4": {
-      "uses": ["extruder dir"]
-    },
-    "PB5": {
-      "uses": ["extruder step"]
-    },
-    "PB8": {
-      "uses": ["hotend.pin"]
-    },
-    "PB9": {
-      "uses": ["fans[1].tach"]
-    },
-    "PB10": {
-      "uses": ["drivers[3].tx"]
-    },
-    "PB11": {
-      "uses": ["drivers[3].rx"]
-    },
-    "PB13": {
-      "uses": ["gauges[0].clock"]
-    },
-    "PB14": {
-      "uses": ["gauges[0].data"]
-    },
-    "PC0": {
-      "uses": ["held_low.3"]
-    },
-    "PC1": {
-      "uses": ["held_low.2"]
-    },
-    "PC2": {
-      "uses": ["held_low.1"]
-    },
-    "PC3": {
-      "uses": ["held_low.0"]
-    },
-    "PC6": {
-      "uses": ["selector.photo0"]
-    },
-    "PC7": {
-      "uses": ["selector.photo1"]
-    },
-    "PC8": {
-      "uses": ["selector.photo2"]
-    }
-  },
   "onboard": {
     "drv_e": {
       "is": "driver/tmc2208",
@@ -260,15 +177,5 @@
   "sources": [
     "Creality's printer.cfg F030_CR3CN250101C13_1 (SPARKX i8 on the i7's boards; the configuration of the golden printer sparkx-i8-stock) with its box.cfg and printer_params.cfg: every pin here",
     "host/core/src/cfg.rs (how printer.cfg names them), describe-all"
-  ],
-  "soldered": [
-    {
-      "part": "driver/tmc2208",
-      "for": "extruder",
-      "pins": {
-        "tx": "PB10",
-        "rx": "PB11"
-      }
-    }
   ]
 }

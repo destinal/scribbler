@@ -3,7 +3,6 @@
   "id": "thermistor/table",
   "kind": "thermistor",
   "name": "Thermistor by three points (Klipper [thermistor NAME])",
-  "machine_kinds": ["thermistor-table"],
   "about": "A Steinhart-Hart curve from three temperature/resistance points and the pull-up, for the hot end or the bed (the SV08's).",
   "params": {
     "points": "[[temperature, ohm] x 3]",

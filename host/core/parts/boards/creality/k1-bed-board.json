@@ -87,36 +87,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA0": {
-      "uses": ["gauges[1].data (k1, k1c, k1-se, k1max-cfsc)", "gauges[2].data (k1-max)"]
-    },
-    "PA1": {
-      "uses": ["gauges[0].data (k1, k1c, k1-se, k1max-cfsc)", "gauges[3].data (k1-max)"]
-    },
-    "PA2": {
-      "uses": ["gauges[1].clock (k1, k1c, k1-se, k1max-cfsc)", "gauges[2].clock (k1-max)"]
-    },
-    "PA3": {
-      "uses": ["gauges[2].data (k1, k1c, k1-se, k1max-cfsc)", "gauges[1].data (k1-max)"]
-    },
-    "PA4": {
-      "uses": ["gauges[3].data (k1, k1c, k1-se, k1max-cfsc)", "gauges[0].data (k1-max)"]
-    },
-    "PA5": {
-      "uses": ["gauges[0].clock (k1, k1c, k1-se, k1max-cfsc)", "gauges[3].clock (k1-max)"]
-    },
-    "PA6": {
-      "uses": ["gauges[2].clock (k1, k1c, k1-se, k1max-cfsc)", "gauges[1].clock (k1-max)"]
-    },
-    "PA7": {
-      "uses": ["gauges[3].clock (k1, k1c, k1-se, k1max-cfsc)", "gauges[0].clock (k1-max)"]
-    },
-    "PB1": {
-      "uses": ["wire.1 (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    }
-  },
-  "soldered": [],
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg K1C_CR4CU220812S12, K1 firmware 1.3.3.5",

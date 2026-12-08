@@ -103,33 +103,6 @@
     "nozzle.PB6": "the model fan's power switch, held on ([output_pin en_fan0])",
     "nozzle.PB9": "fan1's power switch, held on ([output_pin en_fan1])"
   },
-  "pins": {
-    "PA0": {
-      "uses": ["hotend thermistor/analogue in"]
-    },
-    "PB4": {
-      "uses": ["extruder dir"]
-    },
-    "PB5": {
-      "uses": ["extruder step"]
-    },
-    "PB8": {
-      "uses": ["hotend.pin"]
-    },
-    "PB10": {
-      "uses": ["drivers[3].tx", "drivers[3].rx"]
-    }
-  },
-  "soldered": [
-    {
-      "part": "driver/tmc2209",
-      "for": "extruder",
-      "pins": {
-        "tx": "PB10",
-        "rx": "PB10"
-      }
-    }
-  ],
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F004, Ender-5 Max firmware 1.2.0.24",

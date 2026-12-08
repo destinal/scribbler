@@ -4,16 +4,7 @@
   "rev": 1,
   "kind": "probe",
   "name": "BLTouch (Antclabs)",
-  "machine_kinds": ["attached-probe"],
   "about": "Antclabs' servo probe: a pin the firmware lets down and pulls up over its control line, and a signal line that pulses when the pin is pushed in ([bltouch] control_pin, sensor_pin). Also attachable (`scribbler attach`).",
-  "pins": {
-    "control": {
-      "dir": "out"
-    },
-    "signal": {
-      "dir": "in"
-    }
-  },
   "sources": ["host/core/src/attachments.json probes", "qemu/hw/arm/probe_attached.c.inc"],
   "netlist": {
     "plugs": "servo-probe",

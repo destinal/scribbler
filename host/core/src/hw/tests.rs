@@ -33,14 +33,13 @@ fn library_is_valid() {
 #[test]
 fn library_validation_finds_mistakes() {
     let bad = json!({"schema": "board", "id": "x/y", "name": "Y", "chips": [{"id": "mcu", "family": "gd32f303"}],
-                     "pins": {"PZ1": {}}, "connectors": {"A": {"pins": {"s": "PH3"}}}, "sources": ["here"]});
+                     "connectors": {"A": {"pins": {"s": "PH3"}}}, "sources": ["here"]});
     let e = library::validate("boards/x/z.json", &bad);
     assert!(e.iter().any(|e| e.contains("\"id\" must be")), "{e:?}");
-    assert!(e.iter().any(|e| e.contains("PZ1")), "{e:?}");
     assert!(e.iter().any(|e| e.contains("PH3")), "{e:?}");
-    let dev = json!({"schema": "device", "id": "fan/x", "kind": "fan", "name": "X", "machine_kinds": ["fan"], "pins": {"a": {"dir": "sideways"}}, "sources": []});
+    let dev = json!({"schema": "device", "id": "fan/x", "kind": "fan", "name": "X", "sources": []});
     let e = library::validate("devices/fan/x.json", &dev);
-    assert!(e.iter().any(|e| e.contains("sources")) && e.iter().any(|e| e.contains("dir")), "{e:?}");
+    assert!(e.iter().any(|e| e.contains("sources")) && e.iter().any(|e| e.contains("netlist")), "{e:?}");
 }
 
 #[test]
@@ -67,11 +66,4 @@ fn analogue_inputs_by_pin() {
     assert!(
         !library::chip_has_pin("n32g430", "PC5") && !library::chip_has_pin("n32g430", "PD2") && !library::chip_has_pin("n32g430", "PE0")
     );
-}
-
-#[test]
-fn labels_of_a_board_resolve() {
-    assert_eq!(library::label_pin("generic/klipper-can-toolhead", "mcu", "TH0").as_deref(), Some("PA0"));
-    assert_eq!(library::label_pin("generic/klipper-can-toolhead", "mcu", "CAN.rx").as_deref(), Some("PB8"));
-    assert_eq!(library::label_pin("generic/klipper-can-toolhead", "mcu", "CAN"), None);
 }

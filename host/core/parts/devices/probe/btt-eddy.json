@@ -4,9 +4,7 @@
   "rev": 1,
   "kind": "probe",
   "name": "BTT Eddy (USB)",
-  "machine_kinds": ["attached-probe"],
   "about": "An eddy-current probe that is a Klipper chip of its own (an RP2040 with an LDC1612; board bigtreetech/btt-eddy-usb) on the printer's USB socket; the coil sits z mm over the nozzle's tip. Simulated only as an attachment (`scribbler attach ID eddy`): as a part of a hardware file it is kept and not built into the simulated machine.",
-  "pins": {},
   "sources": ["host/core/src/attachments.json probes", "qemu/hw/arm/probe_attached.c.inc (kind eddy)"],
   "netlist": {
     "plugs": "usb",

@@ -3,25 +3,7 @@
   "id": "filament/i8-selector",
   "kind": "filament",
   "name": "SPARKX i8 filament selector",
-  "machine_kinds": ["filament-selector"],
   "about": "A disc on the tool head that a DC motor (two pins, both ways) turns to one of its places, each told by the pattern of three light barriers ([filament_selector_opt]); none is lit between places.",
-  "pins": {
-    "motor1": {
-      "dir": "out"
-    },
-    "motor2": {
-      "dir": "out"
-    },
-    "photo0": {
-      "dir": "in"
-    },
-    "photo1": {
-      "dir": "in"
-    },
-    "photo2": {
-      "dir": "in"
-    }
-  },
   "sources": [
     "host/core/src/cfg.rs selector",
     "hw-netlist-design.md (format 3)",

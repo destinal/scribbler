@@ -4,16 +4,7 @@
   "rev": 1,
   "kind": "fan",
   "name": "Fan (on/off by its pin)",
-  "machine_kinds": ["fan"],
   "about": "A fan switched by its pin.",
-  "pins": {
-    "drive0": {
-      "dir": "out"
-    },
-    "drive1": {
-      "dir": "out"
-    }
-  },
   "netlist": {
     "plugs": "power",
     "signals": ["gate"],

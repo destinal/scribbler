@@ -4,16 +4,7 @@
   "rev": 1,
   "kind": "load-cell",
   "name": "Strain gauge on an HX711",
-  "machine_kinds": ["load-cell"],
   "about": "A load cell read by an HX711 (24 bits, clock and data).",
-  "pins": {
-    "clock": {
-      "dir": "out"
-    },
-    "data": {
-      "dir": "in"
-    }
-  },
   "netlist": {
     "plugs": "hx711",
     "signals": ["clock", "data"],

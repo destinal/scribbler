@@ -187,11 +187,6 @@
           "note": {
             "type": "string",
             "description": "A remark for people; shown in the Hardware page, not used."
-          },
-          "pins": {
-            "type": "object",
-            "description": "Format 1 (being retired).",
-            "additionalProperties": {}
           }
         },
         "additionalProperties": false
@@ -296,36 +291,6 @@
         "type": "string"
       },
       "description": "Where its figures come from. At least one."
-    },
-    "slots": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "title": "a slot",
-        "properties": {
-          "for": {
-            "type": "string"
-          },
-          "kinds": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "additionalProperties": false
-      },
-      "description": "Format 1 (being retired): sockets that take a choice of parts."
-    },
-    "pins": {
-      "type": "object",
-      "description": "Format 1 (being retired).",
-      "additionalProperties": {}
-    },
-    "soldered": {
-      "type": "array",
-      "items": {},
-      "description": "Format 1 (being retired): parts soldered on."
     }
   },
   "additionalProperties": false,

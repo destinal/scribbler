@@ -4,26 +4,10 @@
   "rev": 1,
   "kind": "accel",
   "name": "ST LIS2DW12 on a software bus",
-  "machine_kinds": ["accelerometer"],
   "about": "An LIS2DW12 on four pins of its chip that the firmware drives as a bus itself (spi_software_*): the Hi's two, one on the tool head and one under the bed.",
-  "pins": {
-    "cs": {
-      "dir": "out"
-    },
-    "clk": {
-      "dir": "out"
-    },
-    "mosi": {
-      "dir": "out"
-    },
-    "miso": {
-      "dir": "in"
-    }
-  },
   "params": {
     "feels": "x, y or xy: what it rides on"
   },
-  "interface": "spi",
   "sources": ["LIS2DW12 datasheet", "host/core/src/cfg.rs [lis2dw]", "qemu/hw/arm/printer_boards.c LIS2DW12"],
   "netlist": {
     "plugs": "spi-soft",

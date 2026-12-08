@@ -250,25 +250,20 @@ fn a_generic_printer_whose_draft_differs_moves_all_the_same_and_says_what_differ
     let _ = std::fs::remove_dir_all(&m.dir);
 }
 
-/// Every part type of the library can be a part of a format 3 machine, or says how a format 3 file says it instead.
+/// Every part type of the library can be a part of a machine: it has a "netlist" block with a rule.
 #[test]
-fn every_part_type_has_a_format_3_description_or_says_what_stands_for_it() {
-    let mut pointed = 0;
+fn every_part_type_has_a_netlist_description() {
     for (id, ty) in crate::hw::library::list("devices") {
-        let has = ty["netlist"]["rule"].is_string();
-        let instead = ty["format3"].as_str();
-        assert!(has != instead.is_some(), "{id}: a \"netlist\" block or a \"format3\" pointer, one of the two");
-        pointed += instead.is_some() as usize;
+        assert!(ty["netlist"]["rule"].is_string(), "{id}: no \"netlist\" block with a rule");
     }
-    assert_eq!(pointed, 11);
-    // the reader says the pointer
+    // a type the library does not have (one of the retired format 1 types): said, with the nearest names
     let text = r#"{"format": 3, "boards": {"host": {"is": "creality/nebula-pad"}, "main": {"is": "creality/ke-mainboard"}},
         "nets": [{"join": ["host.UART1", "main.HOST"]}],
         "parts": {"wiper": {"is": "toolhead/nozzle-wiper", "on": "main.mcu.PA8"}}, "mechanics": {}}"#;
     let e = read_text(text, &Defs::library())
         .map(|(_, i)| i.iter().map(|i| i.say()).collect::<Vec<_>>().join("\n"))
         .unwrap_or_else(|e| format!("{e:#}"));
-    assert!(e.contains("is a format 1 part type") && e.contains("mechanics.wiper"), "{e}");
+    assert!(e.contains("no part type \"toolhead/nozzle-wiper\" in the library"), "{e}");
     // the common probes are parts now; an eddy probe is kept in the file and not built
     for (is, rule) in [
         ("probe/switch", "probe"),

@@ -67,36 +67,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA0": {
-      "uses": ["gauges[0].data"]
-    },
-    "PA1": {
-      "uses": ["gauges[1].data"]
-    },
-    "PA2": {
-      "uses": ["gauges[0].clock"]
-    },
-    "PA3": {
-      "uses": ["gauges[2].data"]
-    },
-    "PA4": {
-      "uses": ["gauges[3].data"]
-    },
-    "PA5": {
-      "uses": ["gauges[1].clock"]
-    },
-    "PA6": {
-      "uses": ["gauges[2].clock"]
-    },
-    "PA7": {
-      "uses": ["gauges[3].clock"]
-    },
-    "PB1": {
-      "uses": ["wire.1"]
-    }
-  },
-  "soldered": [],
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg F004, Ender-5 Max firmware 1.2.0.24 ([prtouch_v2] pres0..pres3, [hx711s] sensor0..sensor3: the same pins)",

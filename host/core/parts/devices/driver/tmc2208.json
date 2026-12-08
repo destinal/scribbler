@@ -4,23 +4,10 @@
   "rev": 1,
   "kind": "driver",
   "name": "Trinamic TMC2208 (UART)",
-  "machine_kinds": ["stepper-driver"],
   "about": "Stepper driver on a one-wire UART (also TMC2225).",
-  "pins": {
-    "tx": {
-      "dir": "out"
-    },
-    "rx": {
-      "dir": "in"
-    },
-    "diag": {
-      "dir": "in"
-    }
-  },
   "params": {
     "version": 32
   },
-  "interface": "uart",
   "netlist": {
     "rule": "driver",
     "interface": "uart",

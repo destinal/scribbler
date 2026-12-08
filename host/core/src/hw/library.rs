@@ -80,23 +80,6 @@ pub fn host_board_for(board: &str, variant: Option<&str>) -> Option<String> {
     list("boards").into_iter().find(|(_, b)| b["host"]["board"] == board && b["host"]["variant"].as_str() == variant).map(|(id, _)| id)
 }
 
-/// A label of a board's connectors -> the chip's pin: "X-STOP" (a connector with one signal pin)
-/// or "BLTOUCH.signal" (that pin of the connector).
-pub fn label_pin(board_id: &str, _chip: &str, label: &str) -> Option<String> {
-    let b = board(board_id)?;
-    let (conn, pin) = match label.split_once('.') {
-        Some((c, p)) => (c, Some(p)),
-        None => (label, None),
-    };
-    let pins = b["connectors"][conn]["pins"].as_object()?;
-    let p = match pin {
-        Some(p) => pins.get(p)?,
-        None if pins.len() == 1 => pins.values().next()?,
-        None => return None,
-    };
-    p.as_str().map(str::to_string)
-}
-
 /// The converter channel of an analogue input as the simulator numbers it (cfg.rs: on most
 /// families the input's number; on a GD32H737 32 times the converter plus its input).
 pub fn adc_channel(family: &str, pin: &str) -> Option<i64> {
@@ -138,44 +121,6 @@ fn need(v: &Value, key: &str, what: &str, errs: &mut Vec<String>, path: &str) {
         errs.push(format!("{path}: no \"{key}\" ({what})"));
     }
 }
-
-/// The part kinds a device file's "machine_kinds" may name (the retired format 1 machine file's).
-const MACHINE_KINDS: &[&str] = &[
-    "stepper",
-    "stepper-driver",
-    "heater",
-    "thermistor",
-    "fan",
-    "tool-docks",
-    "nozzle-coil",
-    "mains-watch",
-    "feeder-wheels",
-    "park-sensor",
-    "probe",
-    "test-trace",
-    "cutter-finder",
-    "nozzle-wiper",
-    "z-limit-switches",
-    "load-cell",
-    "led-strip",
-    "display",
-    "buzzer",
-    "fixed-level",
-    "filament-selector",
-    "accelerometer",
-    "io-expander",
-    "tool-changer",
-    "x-stop",
-    "eddy-coil",
-    "z-motor",
-    "thermistor-table",
-    "mod-kit",
-    "box-coupling",
-    "attached-probe",
-    "cutter-switch",
-    "unknown",
-    "unit",
-];
 
 /// The errors of one library file (its path under parts/, its contents).
 pub fn validate(path: &str, v: &Value) -> Vec<String> {
@@ -237,21 +182,11 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
                 }
             }
             let family = families.first().copied().unwrap_or("");
-            for (pin, _) in v["pins"].as_object().into_iter().flatten() {
-                if !family.is_empty() && !chip_has_pin(family, pin) {
-                    errs.push(format!("{path}: pin {pin}: not a pin of a {family}"));
-                }
-            }
             for (name, c) in v["connectors"].as_object().into_iter().flatten() {
                 for (signal, pin) in c["pins"].as_object().into_iter().flatten() {
                     if pin.as_str().is_some_and(|p| !family.is_empty() && !chip_has_pin(family, p)) {
                         errs.push(format!("{path}: connector {name}.{signal}: {pin} is not a pin of a {family}"));
                     }
-                }
-            }
-            for s in v["soldered"].as_array().into_iter().flatten() {
-                if s["part"].as_str().is_some_and(|p| device(p).is_none()) {
-                    errs.push(format!("{path}: soldered part {}: not in the library", s["part"]));
                 }
             }
             if host && v["host"]["board"].as_str().is_none() {
@@ -266,19 +201,8 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
             if v["kind"].as_str() != Some(kind) {
                 errs.push(format!("{path}: \"kind\" must be \"{kind}\" (its folder)"));
             }
-            // (a type that only format 3 machines use says its ports and parameters under "netlist" instead)
-            if v["machine_kinds"].as_array().is_none_or(Vec::is_empty) && !v["netlist"].is_object() {
-                errs.push(format!("{path}: no \"machine_kinds\" (the machine file's part kinds it can be)"));
-            }
-            for k in v["machine_kinds"].as_array().into_iter().flatten() {
-                if !MACHINE_KINDS.contains(&k.as_str().unwrap_or("")) {
-                    errs.push(format!("{path}: machine kind {k} is not one of the machine file's"));
-                }
-            }
-            for (role, p) in v["pins"].as_object().into_iter().flatten() {
-                if p["dir"].as_str().is_none_or(|d| !["out", "in", "analog", "bidir", "bus"].contains(&d)) {
-                    errs.push(format!("{path}: pin {role}: \"dir\" must be out, in, analog, bidir or bus"));
-                }
+            if !v["netlist"].is_object() {
+                errs.push(format!("{path}: no \"netlist\" (the type's ports, signals and parameters)"));
             }
         }
         "printers" => {

@@ -150,66 +150,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA15": {
-      "uses": ["z_limits.0 (k2, k2-pro)"]
-    },
-    "PB5": {
-      "uses": ["stepper_z dir (k2, k2-pro)"]
-    },
-    "PB6": {
-      "uses": ["stepper_z step (k2, k2-pro)"]
-    },
-    "PB7": {
-      "uses": ["stepper_x dir (k2, k2-pro)"]
-    },
-    "PB8": {
-      "uses": ["stepper_x step (k2, k2-pro)"]
-    },
-    "PB9": {
-      "uses": ["stepper_y dir (k2, k2-pro)"]
-    },
-    "PB10": {
-      "uses": ["stepper_y step (k2, k2-pro)"]
-    },
-    "PB11": {
-      "uses": ["stepper_x stop (k2, k2-pro)", "cutter.stalled (k2, k2-pro)"]
-    },
-    "PB12": {
-      "uses": ["stepper_y stop (k2, k2-pro)"]
-    },
-    "PB14": {
-      "uses": ["fans[1].drive0 (k2-pro)"]
-    },
-    "PC1": {
-      "uses": ["drivers[0].tx (k2, k2-pro)", "drivers[0].rx (k2, k2-pro)"]
-    },
-    "PC4": {
-      "uses": ["bed thermistor/analogue in (k2, k2-pro)"]
-    },
-    "PC5": {
-      "uses": ["chamber analogue in (k2, k2-pro)"]
-    },
-    "PC6": {
-      "uses": ["fans[0].tach (k2)"]
-    },
-    "PC7": {
-      "uses": ["wire.0 (k2, k2-pro)"]
-    },
-    "PC8": {
-      "uses": ["bed.pin (k2, k2-pro)"]
-    }
-  },
-  "soldered": [
-    {
-      "part": "driver/tmc2208",
-      "for": "stepper_z",
-      "pins": {
-        "tx": "PC1",
-        "rx": "PC1"
-      }
-    }
-  ],
   "power": {
     "in_v": 24,
     "about": "the printer's 24 V supply"

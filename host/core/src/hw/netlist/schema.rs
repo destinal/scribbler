@@ -431,7 +431,6 @@ pub fn board() -> Value {
             ("active", words(&["high", "low"]), "The level that means on."),
             ("pull", words(&["up", "down"]), "A pull resistor on the line."),
             ("note", text(), NOTE),
-            ("pins", map("Format 1 (being retired): a signal -> a pin.", anything()), "Format 1 (being retired)."),
         ],
         &[],
     );
@@ -509,13 +508,6 @@ pub fn board() -> Value {
             ("labels_known", flag(), "Whether the connector names are the board's printed ones."),
             ("labels_about", text(), "Where the names come from."),
             ("sources", list(text()), SOURCES),
-            (
-                "slots",
-                list(obj("a slot", vec![("for", text(), ""), ("kinds", list(text()), "")], &[])),
-                "Format 1 (being retired): sockets that take a choice of parts.",
-            ),
-            ("pins", map("Format 1 (being retired): a pin -> what it is used for.", anything()), "Format 1 (being retired)."),
-            ("soldered", list(anything()), "Format 1 (being retired): parts soldered on."),
         ],
         &["schema", "id", "name", "chips", "sources"],
     )
@@ -574,20 +566,11 @@ pub fn device() -> Value {
             ("kind", text(), "Its folder: \"motor\", \"fan\", \"thermistor\" ..."),
             ("name", text(), "What it is called."),
             ("about", text(), "A sentence or two about it."),
-            ("netlist", netlist, "What a format 3 machine needs of it. A type without this block cannot be a part of one."),
-            ("format3", text(), "For a format 1 type without a \"netlist\" block: how a format 3 file says the same thing."),
+            ("netlist", netlist, "What a machine needs of it: its ports, signals, parameters and the rule that builds it."),
             ("sources", list(text()), SOURCES),
-            ("machine_kinds", list(text()), "Format 1 (being retired)."),
-            ("pins", map("Format 1 (being retired).", anything()), "Format 1 (being retired)."),
-            (
-                "params",
-                map("Figures of the part itself that the simulator reads, and format 1's parameters.", anything()),
-                "Figures of the part itself.",
-            ),
-            ("interface", text(), "Format 1 (being retired)."),
-            ("drive", text(), "Format 1 (being retired)."),
+            ("params", map("Figures of the part itself that the simulator reads.", anything()), "Figures of the part itself."),
         ],
-        &["schema", "id", "kind", "name", "sources"],
+        &["schema", "id", "kind", "name", "netlist", "sources"],
     )
 }
 

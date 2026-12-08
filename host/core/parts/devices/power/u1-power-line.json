@@ -4,13 +4,7 @@
   "rev": 1,
   "kind": "power",
   "name": "Snapmaker U1 tool head power-loss line",
-  "machine_kinds": ["mains-watch"],
   "about": "A line from the power supply to a tool head's chip, which the head's firmware watches for the mains going away ([power_loss_check e0] pin).",
-  "pins": {
-    "pin": {
-      "dir": "in"
-    }
-  },
   "netlist": {
     "plugs": "gpio",
     "signals": ["signal"],

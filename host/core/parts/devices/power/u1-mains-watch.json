@@ -4,13 +4,7 @@
   "rev": 1,
   "kind": "power",
   "name": "Snapmaker U1 mains watch",
-  "machine_kinds": ["mains-watch"],
   "about": "The power supply's mains signal and the heads' power-loss lines.",
-  "pins": {
-    "pin": {
-      "dir": "in"
-    }
-  },
   "sources": ["host/core/src/cfg.rs [power_loss_check]"],
   "netlist": {
     "plugs": "gpio",

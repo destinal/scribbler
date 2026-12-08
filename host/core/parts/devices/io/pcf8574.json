@@ -4,16 +4,7 @@
   "rev": 1,
   "kind": "io",
   "name": "NXP PCF8574 I2C port expander",
-  "machine_kinds": ["io-expander"],
   "about": "Eight pins behind an I2C address on a bus the firmware bit-bangs (the K3: which nozzle each hot end has).",
-  "pins": {
-    "scl": {
-      "dir": "out"
-    },
-    "sda": {
-      "dir": "bidir"
-    }
-  },
   "params": {
     "address": 32,
     "pins": "the eight levels"

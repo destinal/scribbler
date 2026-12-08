@@ -147,71 +147,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA0": {
-      "uses": ["hotend thermistor/analogue in"]
-    },
-    "PA8": {
-      "uses": ["fans[0].tach"]
-    },
-    "PA9": {
-      "uses": ["fans[0].drive0"]
-    },
-    "PA11": {
-      "uses": ["fans[1].drive0"]
-    },
-    "PB0": {
-      "uses": ["selector.motor2"]
-    },
-    "PB1": {
-      "uses": ["selector.motor1"]
-    },
-    "PB4": {
-      "uses": ["extruder dir"]
-    },
-    "PB5": {
-      "uses": ["extruder step"]
-    },
-    "PB8": {
-      "uses": ["hotend.pin"]
-    },
-    "PB9": {
-      "uses": ["fans[1].tach"]
-    },
-    "PB10": {
-      "uses": ["drivers[0].tx"]
-    },
-    "PB11": {
-      "uses": ["drivers[0].rx"]
-    },
-    "PB13": {
-      "uses": ["gauges[0].clock"]
-    },
-    "PB14": {
-      "uses": ["gauges[0].data"]
-    },
-    "PC0": {
-      "uses": ["held_low.2"]
-    },
-    "PC1": {
-      "uses": ["held_low.3"]
-    },
-    "PC2": {
-      "uses": ["held_low.0"]
-    },
-    "PC3": {
-      "uses": ["held_low.1"]
-    },
-    "PC6": {
-      "uses": ["selector.photo0"]
-    },
-    "PC7": {
-      "uses": ["selector.photo1"]
-    },
-    "PC8": {
-      "uses": ["selector.photo2"]
-    }
-  },
   "onboard": {
     "drv_e": {
       "is": "driver/tmc2208",
@@ -248,15 +183,5 @@
     "host/core/src/cfg.rs (how printer.cfg names them), describe-all",
     "a board file of its own: the same pins as the i8's tool head on the i7's boards for most things, but the heater, the filament switches' order, the selector's motor and the accelerometer differ - a later revision, or the same board configured otherwise (not known)",
     "why a board of its own: F030_CR3SUF030C10_i's printer.cfg ([extruder] heater_pin !nozzle_mcu:PB8, heater_power_pin PD2; [da267 x]) against the i7-board firmware's ([extruder] heater_pin nozzle_mcu:PB8; [lis2dw])"
-  ],
-  "soldered": [
-    {
-      "part": "driver/tmc2208",
-      "for": "extruder",
-      "pins": {
-        "tx": "PB10",
-        "rx": "PB11"
-      }
-    }
   ]
 }

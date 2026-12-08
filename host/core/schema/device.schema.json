@@ -177,11 +177,7 @@
       },
       "additionalProperties": false,
       "required": ["rule"],
-      "description": "What a format 3 machine needs of it. A type without this block cannot be a part of one."
-    },
-    "format3": {
-      "type": "string",
-      "description": "For a format 1 type without a \"netlist\" block: how a format 3 file says the same thing."
+      "description": "What a machine needs of it: its ports, signals, parameters and the rule that builds it."
     },
     "sources": {
       "type": "array",
@@ -190,32 +186,12 @@
       },
       "description": "Where its figures come from. At least one."
     },
-    "machine_kinds": {
-      "type": "array",
-      "items": {
-        "type": "string"
-      },
-      "description": "Format 1 (being retired)."
-    },
-    "pins": {
-      "type": "object",
-      "description": "Format 1 (being retired).",
-      "additionalProperties": {}
-    },
     "params": {
       "type": "object",
       "description": "Figures of the part itself.",
       "additionalProperties": {}
-    },
-    "interface": {
-      "type": "string",
-      "description": "Format 1 (being retired)."
-    },
-    "drive": {
-      "type": "string",
-      "description": "Format 1 (being retired)."
     }
   },
   "additionalProperties": false,
-  "required": ["schema", "id", "kind", "name", "sources"]
+  "required": ["schema", "id", "kind", "name", "netlist", "sources"]
 }

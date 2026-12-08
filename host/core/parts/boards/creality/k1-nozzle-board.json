@@ -122,66 +122,6 @@
     "nozzle.PB6": "a line the configuration holds high ([static_digital_output my_fan_output_pins]); what it switches is not known",
     "nozzle.PB3": "the model fan's speed signal, commented out in Creality's printer_params.cfg (# fan0_pin: nozzle_mcu:PB3 # model fan)"
   },
-  "pins": {
-    "PA0": {
-      "uses": ["hotend thermistor/analogue in (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PA4": {
-      "uses": ["accel.cs (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PA5": {
-      "uses": ["accel.clk (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PA6": {
-      "uses": ["accel.miso (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PA7": {
-      "uses": ["accel.mosi (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PA10": {
-      "uses": ["held_low.1 (k1, k1-max, k1c, k1-se)"]
-    },
-    "PB0": {
-      "uses": ["extruder dir (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PB1": {
-      "uses": ["extruder step (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PB4": {
-      "uses": ["fans[0].tach (k1, k1-max, k1c, k1-se)"]
-    },
-    "PB5": {
-      "uses": ["fans[0].drive0 (k1, k1-max, k1c, k1-se)"]
-    },
-    "PB7": {
-      "uses": ["hotend.pin (k1, k1-max, k1c, k1-se, k1max-cfsc)"]
-    },
-    "PB10": {
-      "uses": ["drivers[3].tx (k1, k1-max, k1c, k1-se)"]
-    },
-    "PB11": {
-      "uses": ["drivers[3].rx (k1, k1-max, k1c, k1-se, k1max-cfsc)", "drivers[3].tx (k1max-cfsc)"]
-    }
-  },
-  "soldered": [
-    {
-      "part": "driver/tmc2209",
-      "for": "extruder",
-      "pins": {
-        "tx": "PB10",
-        "rx": "PB11"
-      }
-    },
-    {
-      "part": "driver/tmc2209",
-      "for": "extruder",
-      "pins": {
-        "tx": "PB11",
-        "rx": "PB11",
-        "diag": "PB12"
-      }
-    }
-  ],
   "labels_known": false,
   "sources": [
     "pins and what is on them: Creality's printer.cfg K1C_CR4CU220812S12, K1 firmware 1.3.3.5",

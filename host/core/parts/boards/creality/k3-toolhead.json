@@ -99,57 +99,6 @@
       "label": "functional"
     }
   },
-  "pins": {
-    "PA4": {
-      "uses": ["accels[0].cs"]
-    },
-    "PA5": {
-      "uses": ["accels[0].clk"]
-    },
-    "PA6": {
-      "uses": ["accels[0].miso"]
-    },
-    "PA7": {
-      "uses": ["accels[0].mosi"]
-    },
-    "PA8": {
-      "uses": ["changer.head"]
-    },
-    "PA10": {
-      "uses": ["changer.clamp"]
-    },
-    "PA11": {
-      "uses": ["held_low.0"]
-    },
-    "PA12": {
-      "uses": ["fans[1].tach"]
-    },
-    "PA15": {
-      "uses": ["wire.1"]
-    },
-    "PB2": {
-      "uses": ["changer.clamp_motor"]
-    },
-    "PB4": {
-      "uses": ["extruder dir"]
-    },
-    "PB5": {
-      "uses": ["extruder step"]
-    },
-    "PB7": {
-      "uses": ["fans[0].drive0"]
-    },
-    "PB13": {
-      "uses": ["gauges[0].clock"]
-    },
-    "PB14": {
-      "uses": ["gauges[0].data"]
-    },
-    "PC13": {
-      "uses": ["fans[2].tach"]
-    }
-  },
-  "soldered": [],
   "onboard": {
     "drv_e": {
       "is": "driver/standalone",

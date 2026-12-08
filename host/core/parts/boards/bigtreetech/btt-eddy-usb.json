@@ -11,27 +11,8 @@
   ],
   "fits": [],
   "connectors": {
-    "USB": {
-      "pins": {}
-    }
+    "USB": {}
   },
-  "pins": {
-    "gpio20": {
-      "uses": ["LDC1612 SDA (i2c0f)"]
-    },
-    "gpio21": {
-      "uses": ["LDC1612 SCL (i2c0f)"]
-    },
-    "gpio26": {
-      "uses": ["thermistor (Generic 3950)"]
-    }
-  },
-  "soldered": [
-    {
-      "part": "sensor/ldc1612",
-      "use": "the coil's converter, I2C address 0x2a"
-    }
-  ],
   "firmware": {
     "fetch": "tools/fetch-btt-eddy.sh",
     "file": "btteddy-cd3792bb.uf2",
