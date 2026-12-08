@@ -107,7 +107,20 @@ fn choices(m: &Machine, file: &Value) -> Value {
             pins.push(json!({"board": board, "chip": cid, "family": family, "free": free}));
         }
     }
-    json!({"types": types, "connectors": connectors, "pins": pins})
+    json!({"types": types, "connectors": connectors, "pins": pins, "boards": library_boards()})
+}
+
+/// The library's boards, for "Swap for another board": each with its connectors (name: type) and its chips' families
+fn library_boards() -> Vec<Value> {
+    hw::library::list("boards")
+        .into_iter()
+        .map(|(id, d)| {
+            let conn: serde_json::Map<String, Value> =
+                d["connectors"].as_object().into_iter().flatten().map(|(n, c)| (n.clone(), c["type"].clone())).collect();
+            let families: Vec<Value> = d["chips"].as_array().into_iter().flatten().map(|c| c["family"].clone()).collect();
+            json!({"id": id, "name": d["name"], "rev": d["rev"], "host": !d["host"].is_null(), "connectors": conn, "chips": families})
+        })
+        .collect()
 }
 
 /// The printer's hardware for the window's page: {"running", "adopted" (it runs from a hardware
@@ -234,4 +247,19 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
         out["lines"] = json!(lines);
         Ok(out)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_library_boards_carry_their_connectors_and_chip_families() {
+        let boards = library_boards();
+        let nozzle = boards.iter().find(|b| b["id"] == "creality/k1-nozzle-board").expect("the K1 tool-head board is in the library");
+        assert_eq!(nozzle["connectors"]["TH0"], "analog");
+        assert_eq!(nozzle["chips"], json!(["gd32f303"]));
+        assert_eq!(nozzle["host"], false);
+        assert!(boards.iter().any(|b| b["host"] == true), "a printer computer is among them");
+    }
 }

@@ -119,7 +119,11 @@ char *nvm_hw_config_json(const char *id, const char *what);
  *   off, changes, acknowledged, config_check), "choices": {"types": [{id, name, kind, about,
  *   plugs, signals, params}] (the part types such a machine can have), "connectors": [{where
  *   ("main.X_MOTOR"), board, name, type, chip, pins, part (what is plugged in, or null),
- *   part_enabled}], "pins": [{board, chip, family, free: [{pin, analog}]}]}}.
+ *   part_enabled}], "pins": [{board, chip, family, free: [{pin, analog}]}], "boards": [{id, name, rev, host,
+ *   connectors {name: type}, chips [families]}] (the library's, for swapping a board)}}; the hardware file's
+ *   parts carry "kit", "marks", "run", "mount", "feeds_from" where the file has them, and it has
+ *   "template_parts", "corrections" [{path, kind "board"|"template", ...}], "nets", "mechanics" and
+ *   "edited_by_hand" (a diff, where the file changed outside scribbler since its last save).
  * nvm_hw_do_json: op {"op": "set", "part", "values": {key: text}} | {"op": "plug", "part", "to"}
  *   | {"op": "add", "name", "type", "on", "values"} | {"op": "remove", "part"} | {"op":
  *   "rename", "part", "to"} | {"op": "disable"|"enable", "what": part, board or board.chip} |
