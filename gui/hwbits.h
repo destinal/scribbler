@@ -449,8 +449,9 @@ public:
     }
     bool added(const QString &pid) const
     {
-        const QJsonArray t = file()["template_parts"].toArray();
-        return !file()["template_parts"].isUndefined() && !t.contains(QJsonValue(pid));
+        // (a printer with no template - one of the user's own, drafted from its printer.cfg - has nothing "added")
+        const QJsonObject f = file();
+        return f.contains(QStringLiteral("template_parts")) && !f.value(QStringLiteral("template_parts")).toArray().contains(QJsonValue(pid));
     }
     bool changed(const QString &pid) const { return changes().contains(QStringLiteral("parts.") + pid); }
 

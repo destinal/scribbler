@@ -7,6 +7,7 @@
 // never written - Config lines gives the lines for the user to put in.
 #pragma once
 #include "hwsheets.h"
+#include "hwdraft.h"
 #include "holdertable.h"
 
 namespace hwk {
@@ -17,7 +18,7 @@ struct Hooks {
     std::function<void(const QJsonObject &, std::function<void(const QJsonObject &)>, const QString &, const QString &)> run;
     std::function<void(const QString &, const QString &)> setRun;       // (chip or "all", kind)
     std::function<void(QVBoxLayout *, const QString &, const QString &)> chipDetail;    // (board, chip)
-    std::function<void()> explain, unadopt, restart, changed, refetch;
+    std::function<void()> explain, restart, changed, refetch;
     std::function<void(const QString &, bool)> said;      // (also the page's own line)
     std::function<void(const QString &)> pending;           // a sheet changed the file (the part, if one): counted while it runs
 };
@@ -246,6 +247,18 @@ public:
         } else if (what == "fold") {
             folded.contains(arg) ? (void)folded.remove(arg) : (void)folded.insert(arg);
             buildTree();
+        } else if (what == "freepins") {    // the Connectors and pins tab's groups of free pins, all opened or closed
+            if (auto *t = findChild<QTreeWidget *>(QStringLiteral("hwPinsTable")))
+                for (int i = 0; i < t->topLevelItemCount(); i++)
+                    if (t->topLevelItem(i)->childCount())
+                        t->topLevelItem(i)->setExpanded(arg != "close");
+        } else if (what == "pinsend") {     // that tab scrolled to its end, where the free pins are
+            if (auto *t = findChild<QTreeWidget *>(QStringLiteral("hwPinsTable"))) {
+                t->scrollToBottom();
+                for (QWidget *w = t->parentWidget(); w; w = w->parentWidget())
+                    if (auto *a = qobject_cast<QAbstractScrollArea *>(w))
+                        a->verticalScrollBar()->setValue(a->verticalScrollBar()->maximum());
+            }
         } else if (what == "open") {        // a "▸ Notes" or "▸ Acknowledged" of the check opened, a finding chosen ("sel:KEY")
             opened.contains(arg) ? (void)opened.remove(arg) : (void)opened.insert(arg);
             buildLower();
@@ -280,6 +293,10 @@ public:
             QTimer::singleShot(0, this, [this] { handDiff(); });
         } else if (what == "fixall") {
             QTimer::singleShot(0, this, [this] { fixAll(); });
+        } else if (what == "review") {      // the draft's review; "strict": the problems of a file from before the strict check
+            QTimer::singleShot(0, this, [this] { review(); });
+        } else if (what == "strict") {
+            QTimer::singleShot(0, this, [this] { strictProblems(); });
         } else if (what == "showfile") {
             QTimer::singleShot(0, this, [this] { showFile(); });
         } else if (what == "menu") {        // "menu history|run|more": the toolbar's menu opened (closed by a click or Escape)
@@ -315,7 +332,7 @@ private:
     View v;
     bool byUse = false, sized = false;
     int waiting = 0;
-    QSet<QString> waitParts, folded, opened, hidden;
+    QSet<QString> waitParts, folded, opened, hidden, openFree;
     QString refusedField, refusedTyped, refusedWhy, lastSaid;
     bool lastBad = false;
     QHBoxLayout *strip, *tools;
@@ -429,6 +446,11 @@ private:
         auto *tt = rich(tr("<b>%1</b> template <span style=\"color: %2;\">rev %3</span> · <a href=\"changes\" style=\"color: %4; text-decoration: none;\">%5</a>")
                             .arg(modelWord().toHtmlEscaped(), l.softer.name()).arg(f["template_rev"].toInt()).arg(l.link.name(),
                                  n == 0 ? tr("no changes") : n == 1 ? tr("1 change") : tr("%1 changes").arg(n)), l.text);
+        // (a printer of the user's own has no template: its file was drafted from its printer.cfg)
+        if (f["template"].toString().isEmpty())
+            tt->setText(f["draft"].isObject() ? tr("<b>Your own printer</b> <span style=\"color: %1;\">· hardware drafted from %2</span>")
+                                                    .arg(l.softer.name(), f["draft"].toObject()["from"].toString(QStringLiteral("printer.cfg")).toHtmlEscaped())
+                                              : tr("<b>Your own printer</b> <span style=\"color: %1;\">· its own hardware file</span>").arg(l.softer.name()));
         tt->setObjectName(QStringLiteral("hwTemplateLine"));
         tt->setWordWrap(false);
         connect(tt, &QLabel::linkActivated, this, [this] { changesSheet(this, v, [this] { backToTemplate(); }); });
@@ -529,6 +551,26 @@ private:
             connect(noteButton(n, tr("Undo it")), &QPushButton::clicked, this, [this] { runOp(QJsonObject{{"op", "undo"}}); });
             notes->addWidget(n);
         }
+        // a draft made from printer.cfg and not reviewed yet: said, with its review
+        if (f["draft"].isObject()) {
+            auto *n = note(draftLine(f["draft"].toObject()) + QStringLiteral(" ")
+                           + tr("scribbler worked out this hardware from the printer's configuration. The printer runs as it is; the review lists what scribbler was not sure of."));
+            n->setObjectName(QStringLiteral("shellNote"));
+            auto *b = noteButton(n, f["draft"].toObject()["items"].toInt() ? tr("Review…") : tr("Finish…"));
+            b->setObjectName(QStringLiteral("hwReview"));
+            connect(b, &QPushButton::clicked, this, [this] { review(); });
+            notes->addWidget(n);
+        }
+        // a file from before the strict check with what that check finds: said, and the printer still starts
+        const QJsonArray strict = f["strict_findings"].toArray();
+        if (!strict.isEmpty() && f["error"].toString().isEmpty()) {
+            auto *n = note(tr("<b>%1 in the hardware file</b> (the printer still starts). This file was written before scribbler checked for them.").arg(problemsWord(int(strict.size()))));
+            n->setObjectName(QStringLiteral("shellNote"));
+            auto *b = noteButton(n, tr("Show…"));
+            b->setObjectName(QStringLiteral("hwStrict"));
+            connect(b, &QPushButton::clicked, this, [this] { strictProblems(); });
+            notes->addWidget(n);
+        }
         const QJsonArray cs = f["corrections"].toArray();
         int shown = 0;
         for (int i = 0; i < cs.size(); i++) {
@@ -557,6 +599,47 @@ private:
             });
             notes->addWidget(n);
         }
+    }
+
+    // the draft's review (hwdraft.h); "Show" on an item brings that part to the front here
+    void review()
+    {
+        ReviewSheet s(this, id, [this](const QString &pid) { return v.partName(pid); });
+        s.onChanged = [this] {
+            if (hooks.pending)
+                hooks.pending(QString());
+            if (hooks.refetch)
+                hooks.refetch();
+            if (hooks.changed)
+                hooks.changed();
+        };
+        s.exec();
+        if (!s.goTo.isEmpty())
+            select(s.goTo);
+    }
+
+    void strictProblems()
+    {
+        if (strictSheet(this, v.file()["strict_findings"].toArray()))
+            showFile();
+    }
+
+    // whether the file carries anything a review lists: a draft's block, or a mark on a part, a joint or a body
+    bool reviewable() const
+    {
+        const QJsonObject f = v.file(), m = f["mechanics"].toObject();
+        if (f["draft"].isObject())
+            return true;
+        for (const QJsonObject &p : v.parts())
+            if (!p["marks"].toObject().isEmpty())
+                return true;
+        for (const char *under : {"joints", "bodies"}) {
+            const QJsonObject o = m[QLatin1String(under)].toObject();
+            for (auto it = o.begin(); it != o.end(); ++it)
+                if (!it.value().toObject()["marks"].toObject().isEmpty())
+                    return true;
+        }
+        return false;
     }
 
     void correction(int i)
@@ -613,10 +696,25 @@ private:
             emu += c["run"].toString() == "emulated";
         }
         QString w = sim && !emu ? (v.chips().size() == 1 ? tr("Simulated") : tr("All simulated")) : emu && !sim ? (v.chips().size() == 1 ? tr("Emulated") : tr("All emulated")) : tr("Chosen per chip");
+        if (onlySimulated())
+            return w;           // (nothing to choose, so nothing unproven to warn of either: there is no other way to run them)
         for (const auto &x : v.tweaks["chips"].toArray())
             if (!x.toObject()["unproven"].toString().isEmpty() && x.toObject()["kind"].toString() == "simulated")
                 return w + tr(" · unproven");
         return w;
+    }
+
+    // every chip of this printer can only be simulated (a printer of the user's own on boards with no emulated model):
+    // the page then says "Simulated" and offers nothing else
+    bool onlySimulated() const
+    {
+        const QJsonArray list = v.tweaks["chips"].toArray();
+        if (list.isEmpty())
+            return false;
+        for (const auto &x : list)
+            if (!x.toObject()["simulated_only"].toBool())
+                return false;
+        return true;
     }
 
     void buildTools()
@@ -650,7 +748,22 @@ private:
             auto *rl = words(v.chips().size() == 1 ? tr("Run the chip") : tr("Run the chips"), shell::look().soft);
             rl->setWordWrap(false);
             tools->addWidget(rl);
+            if (onlySimulated()) {
+                // (held at Simulated: said, with why, and no menu)
+                auto *held = words(runWord(), shell::look().text);
+                held->setObjectName(QStringLiteral("hwRunHeld"));
+                held->setWordWrap(false);
+                const QString reason = v.tweaks["chips"].toArray().first().toObject()["simulated_only_why"].toString();
+                held->setToolTip(v.chips().size() == 1 ? tr("This chip can only be simulated: %1.").arg(reason) : tr("These chips can only be simulated: %1.").arg(reason));
+                tools->addWidget(held);
+                auto *why = words(tr("(cannot be emulated)"), shell::look().softer);
+                why->setWordWrap(false);
+                why->setToolTip(held->toolTip());
+                tools->addWidget(why);
+                gap();
+            }
             auto *runB = menuButton(runWord(), QStringLiteral("run"));
+            runB->setVisible(!onlySimulated());
             QMenu *m = runB->menu();
             const QString w = runWord().section(QStringLiteral(" · "), 0, 0);
             QAction *s = m->addAction(v.chips().size() == 1 ? tr("Simulated") : tr("All simulated"), this, [this] { runAll(QStringLiteral("simulated")); });
@@ -687,14 +800,12 @@ private:
         QMenu *m = more->menu();
         m->addAction(tr("Check against printer.cfg now"), this, [this] { checkNow(); });
         m->addAction(tr("Show the hardware file"), this, [this] { showFile(); });
+        QAction *rv = m->addAction(tr("Review guessed and inferred values…"), this, [this] { review(); });
+        rv->setEnabled(reviewable());
+        rv->setToolTip(reviewable() ? tr("Everything in the hardware file that is marked as guessed, inferred or taken from printer.cfg, to confirm one by one")
+                                    : tr("Nothing in this hardware file is marked as guessed, inferred or taken from printer.cfg"));
         m->addSeparator();
-        m->addAction(tr("Back to the template…"), this, [this] { backToTemplate(); });
-        QAction *un = m->addAction(tr("Follow printer.cfg again…"), this, [this] {
-            if (hooks.unadopt)
-                hooks.unadopt();
-        });
-        un->setEnabled(!v.running());
-        un->setToolTip(v.running() ? tr("Switch the printer off first") : tr("Go back to how it was before it moved to its template: the hardware file is kept"));
+        m->addAction(tr("Back to the template…"), this, [this] { backToTemplate(); })->setVisible(!v.file()["template"].toString().isEmpty());
         tools->addWidget(more);
         tools->addStretch(1);
     }
@@ -792,7 +903,7 @@ private:
             }
         }
         m->addSeparator();
-        m->addAction(tr("Back to the template…"), this, [this] { backToTemplate(); });
+        m->addAction(tr("Back to the template…"), this, [this] { backToTemplate(); })->setVisible(!v.file()["template"].toString().isEmpty());
     }
 
     void backToTemplate()
@@ -1212,11 +1323,10 @@ private:
         h->addWidget(editor);
         if (!d["unit"].toString().isEmpty())
             h->addWidget(words(d["unit"].toString(), l.soft));
-        if (p["marks"].toObject()[key].toString() == "guessed") {
-            auto *t = new Tags({{Tag::Draft, tr("assumed for %1").arg(modelWord())}});
-            t->setToolTip(p["note"].toString().isEmpty() ? tr("Not measured on this model: another model's value") : p["note"].toString());
-            h->addWidget(t);
-        }
+        // where the figure comes from, if the file says: guessed, inferred, from printer.cfg, measured, or a remark
+        const QString mark = p["marks"].toObject()[key].toString();
+        if (!mark.isEmpty())
+            h->addWidget(markTag(mark, modelWord(), p["note"].toString()));
         QString hint;
         if (!isSet)
             hint = tr("from the type");
@@ -1242,6 +1352,38 @@ private:
             cell->addWidget(r);
         }
         g->addLayout(cell, row, 1);
+    }
+
+    // the marks of a part on figures that are no value of its type (where it is on its axis, its mount): a row each
+    int otherMarks(QGridLayout *g, int row, const QJsonObject &p, const QJsonObject &params)
+    {
+        const QJsonObject marks = p["marks"].toObject();
+        for (auto it = marks.begin(); it != marks.end(); ++it) {
+            if (params.contains(it.key()) || !it.value().isString())
+                continue;
+            g->addWidget(words(human(it.key()), shell::look().soft), row, 0, Qt::AlignTop | Qt::AlignLeft);
+            auto *h = new QHBoxLayout;
+            h->addWidget(markTag(it.value().toString(), modelWord(), p["note"].toString()));
+            h->addStretch(1);
+            g->addLayout(h, row++, 1);
+        }
+        return row;
+    }
+
+    // a figure with its mark beside it, for a table's cell
+    static QWidget *marked(const QString &text, const QString &mark, const QColor &color)
+    {
+        auto *w = new QWidget;
+        auto *h = new QHBoxLayout(w);
+        h->setContentsMargins(0, 0, 0, 0);
+        h->setSpacing(6);
+        auto *t = words(text, color);
+        t->setWordWrap(false);
+        h->addWidget(t);
+        if (!mark.isEmpty())
+            h->addWidget(markTag(mark));
+        h->addStretch(1);
+        return w;
     }
 
     // what printer.cfg says of a part, in a sentence (coloured)
@@ -1339,6 +1481,7 @@ private:
             int vr = 0;
             for (auto it = params.begin(); it != params.end(); ++it)
                 valueRow(vg, vr++, p, it.key(), it.value().toObject());
+            vr = otherMarks(vg, vr, p, params);
             if (p["run"].isString()) {
                 vg->addWidget(words(tr("Runs as"), lk.soft), vr, 0);
                 auto *c = new QComboBox;
@@ -1502,18 +1645,50 @@ private:
             g->addWidget(words(heads[c], lk.soft), 0, c);
         int r = 1;
         const QJsonObject joints = m["joints"].toObject();
+        QSet<QString> seen;         // the marks on this page
         for (auto it = joints.begin(); it != joints.end(); ++it) {
             const QJsonObject j = it.value().toObject();
             const QJsonArray range = j["range"].toArray();
             g->addWidget(words(it.key().toUpper(), lk.text, QFont::Medium), r, 0);
             g->addWidget(words(human(j["moves"].toString()), lk.text), r, 1);
-            g->addWidget(words(range.size() == 2 ? tr("%1 to %2 mm").arg(num(range[0].toDouble()), num(range[1].toDouble())) : QStringLiteral("—"), lk.text), r, 2);
-            g->addWidget(words(j["mm_per_rev"].isDouble() ? tr("%1 mm").arg(num(j["mm_per_rev"].toDouble())) : QStringLiteral("—"), lk.text), r, 3);
-            g->addWidget(words(j["hard_stops"].toBool() ? tr("hard stops") : QString(), lk.soft), r, 4);
+            // (each figure with where it comes from, if the file says: "from printer.cfg" is Klipper's tuning, not a measurement)
+            const QJsonObject marks = j["marks"].toObject();
+            for (auto mk = marks.begin(); mk != marks.end(); ++mk)
+                seen.insert(mk.value().toString());
+            g->addWidget(marked(range.size() == 2 ? tr("%1 to %2 mm").arg(num(range[0].toDouble()), num(range[1].toDouble())) : QStringLiteral("—"), marks["range"].toString(), lk.text), r, 2);
+            g->addWidget(marked(j["mm_per_rev"].isDouble() ? tr("%1 mm").arg(num(j["mm_per_rev"].toDouble())) : QStringLiteral("—"), marks["mm_per_rev"].toString(), lk.text), r, 3);
+            g->addWidget(marked(j["hard_stops"].toBool() ? tr("hard stops") : QString(), marks["hard_stops"].toString(), lk.soft), r, 4);
             r++;
         }
         g->setColumnStretch(4, 1);
         l->addLayout(g);
+        // the bodies' figures that carry a mark (a draft's bed size, inferred from the axes' travel)
+        const QJsonObject bodies = m["bodies"].toObject();
+        QGridLayout *bg = nullptr;
+        int br = 0;
+        for (auto it = bodies.begin(); it != bodies.end(); ++it) {
+            const QJsonObject b = it.value().toObject(), marks = b["marks"].toObject();
+            for (auto mk = marks.begin(); mk != marks.end(); ++mk) {
+                if (!bg) {
+                    section(l, tr("Bodies"));
+                    bg = pairs(l);
+                }
+                bg->addWidget(words(tr("%1, %2").arg(human(it.key()), inSentence(human(mk.key()))), lk.soft), br, 0);
+                const QJsonArray size = b[mk.key()].toArray();
+                bg->addWidget(marked(mk.key() == "size" && size.size() == 2 ? tr("%1 × %2 mm").arg(num(size[0].toDouble()), num(size[1].toDouble())) : valueText(b[mk.key()]),
+                                     mk.value().toString(), lk.text), br++, 1);
+                seen.insert(mk.value().toString());
+            }
+        }
+        // what the marks on this page mean, once each
+        QStringList legend;
+        for (const QString &mark : {QStringLiteral("guessed"), QStringLiteral("inferred"), QStringLiteral("from-config"), QStringLiteral("measured")})
+            if (seen.contains(mark))
+                legend << markMeans(mark);
+        if (!legend.isEmpty()) {
+            l->addSpacing(4);
+            l->addWidget(words(legend.join(QStringLiteral("\n")), lk.softer));
+        }
         if (!v.file()["holders"].toArray().isEmpty()) {
             l->addSpacing(6);
             l->addWidget(holderCard(v.file()["holders"].toArray(), v.file()["error"].toString().isEmpty(), [this](int tool, double x, double y) {
@@ -1701,8 +1876,13 @@ private:
         for (int c = 0; c < t->columnCount() - 1; c++)
             t->resizeColumnToContents(c);
         int h = t->header()->height() + 4;
-        for (int i = 0; i < t->topLevelItemCount(); i++)
+        const int row = t->sizeHintForRow(0) > 0 && t->topLevelItemCount() ? t->visualItemRect(t->topLevelItem(0)).height() : 26;
+        for (int i = 0; i < t->topLevelItemCount(); i++) {
             h += t->sizeHintForRow(0) > 0 ? t->visualItemRect(t->topLevelItem(i)).height() : 26;
+            // (an open group's rows: the pins tab's free pins)
+            if (t->topLevelItem(i)->isExpanded())
+                h += t->topLevelItem(i)->childCount() * qMax(row, 1);
+        }
         t->setFixedHeight(qMax(h, 60));
     }
 
@@ -1798,18 +1978,41 @@ private:
                     it->setData(0, Qt::UserRole, QStringLiteral("part:") + p["id"].toString());
                     t->addTopLevelItem(it);
                 }
-            for (const auto &y : cp["free"].toArray()) {
+            // the free ones under one line, closed until asked for (a bare chip has a hundred of them)
+            const QJsonArray freePins = cp["free"].toArray();
+            QTreeWidgetItem *group = nullptr;
+            if (!freePins.isEmpty()) {
+                group = new QTreeWidgetItem({freePins.size() == 1 ? tr("1 free pin") : tr("%1 free pins").arg(freePins.size()), QString(), tr("chip %1").arg(cp["chip"].toString()), QString()});
+                group->setForeground(0, lk.soft);
+                group->setForeground(2, lk.soft);
+                t->addTopLevelItem(group);
+                group->setExpanded(openFree.contains(b + '.' + cp["chip"].toString()));
+                group->setData(0, Qt::UserRole + 1, b + '.' + cp["chip"].toString());
+            }
+            for (const auto &y : freePins) {
                 const QJsonObject f = y.toObject();
                 auto *it = new QTreeWidgetItem({f["pin"].toString(), f["analog"].toBool() ? tr("Raw pin, analogue") : tr("Raw pin"), tr("chip %1").arg(cp["chip"].toString()), tr("free")});
                 it->setFont(0, mono);
                 it->setForeground(3, lk.softer);
-                t->addTopLevelItem(it);
+                group->addChild(it);
             }
         }
         connect(t, &QTreeWidget::itemClicked, this, [this](QTreeWidgetItem *it) {
             if (!it->data(0, Qt::UserRole).toString().isEmpty())
                 select(it->data(0, Qt::UserRole).toString());
+            else if (it->childCount())
+                it->setExpanded(!it->isExpanded());
         });
+        // (a group of free pins stays as it was left, open or closed, while the page is up)
+        connect(t, &QTreeWidget::itemExpanded, this, [this, t](QTreeWidgetItem *it) {
+            openFree.insert(it->data(0, Qt::UserRole + 1).toString());
+            fitTable(t);
+        });
+        connect(t, &QTreeWidget::itemCollapsed, this, [this, t](QTreeWidgetItem *it) {
+            openFree.remove(it->data(0, Qt::UserRole + 1).toString());
+            fitTable(t);
+        });
+        t->setRootIsDecorated(true);
         fitTable(t);
         l->addWidget(t);
     }

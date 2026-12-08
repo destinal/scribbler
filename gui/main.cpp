@@ -3191,6 +3191,7 @@ private:
         const QJsonObject m = list.at(row).toObject();
         // a Klipper printer of the user's own: its files instead of the maker's storage, firmware line and boot loader
         const bool own = m["generic"].toBool();
+        generic->setModel(own ? m["id"].toString() : QString());
         generic->setShown(own);
         for (QWidget *w : std::as_const(makerRows))
             if (w)
