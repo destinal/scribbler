@@ -1,0 +1,23 @@
+{
+  "schema": "board",
+  "id": "generic/chip-stm32g0b1",
+  "rev": 1,
+  "name": "A board that is only a chip (ST STM32G0B1)",
+  "about": "A board the library does not know, as far as a machine needs one: a ST STM32G0B1 called \"mcu\" and its line to the host. No connectors and nothing soldered on: parts on it are written on raw pins (main.mcu.PA8), a motor with its driver's lines and the driver chip's type. What `scribbler hw import` puts a chip on when no library board fits its printer.cfg; replace it with the real board's definition once there is one (`scribbler hw ID board`).",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "stm32g0b1"
+    }
+  ],
+  "fits": [],
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "label": "functional"
+    }
+  },
+  "labels_known": false,
+  "sources": ["no real board: the chip alone (host/core/src/hw/netlist/unknown.rs)"]
+}

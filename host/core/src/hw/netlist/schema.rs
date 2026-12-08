@@ -137,7 +137,7 @@ fn part() -> Value {
             ("model", text(), "Which of the part type's physical models to use. Kept; no part type offers a choice yet."),
             ("kit", text(), "The kit the part came with. For information."),
             ("via", text(), "For a switch another chip copies onto a line: the connector of that line (\"head.SWAP\")."),
-            ("driver", map("Open map: a line of the on-board driver behind the part's socket (the driver type's signals, \"diag\", \"uart_tx\") -> a raw pin, or null for a line this printer's firmware does not use.", either(vec![text(), json!({"type": "null"})])), "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says."),
+            ("driver", either(vec![text(), map("Open map: a line of the on-board driver behind the part's socket (the driver type's signals, \"diag\", \"uart_tx\") -> a raw pin, or null for a line this printer's firmware does not use.", either(vec![text(), json!({"type": "null"})]))]), "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says. For a motor on raw pins (\"on\": {\"step\": ..., \"dir\": ...}): the type of its driver chip, \"driver/tmc2209\"."),
         ],
         &["is"],
     )
@@ -166,7 +166,7 @@ fn mechanics() -> Value {
                 "bodies",
                 map(
                     "Open map: the bodies by the names the file gives them (frame, gantry, head, bed).",
-                    obj("a body", vec![("size", numbers(2), "For the bed: [x, y] in mm."), ("plate", number(), "For the bed: the build plate's thickness in mm."), ("note", text(), NOTE)], &[]),
+                    obj("a body", vec![("size", numbers(2), "For the bed: [x, y] in mm."), ("plate", number(), "For the bed: the build plate's thickness in mm."), ("marks", marks(), ""), ("note", text(), NOTE)], &[]),
                 ),
                 "The rigid things: what joints move and parts are mounted on.",
             ),
@@ -287,6 +287,7 @@ pub fn hardware(whole_file: bool) -> Value {
                 "The two connectors it joins, each as board.CONNECTOR: [\"host.UART1\", \"main.HOST\"].",
             ),
             ("shared", flag(), "true: a part shares this line's pins on purpose. The part must say so too."),
+            ("device", text(), "For a line whose socket on the host is not known ([\"host\", \"main.HOST\"]): the device it ends on, as the host names it (\"/dev/ttyACM0\")."),
             ("note", text(), NOTE),
         ],
         &["join"],

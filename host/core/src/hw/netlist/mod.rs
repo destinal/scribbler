@@ -34,6 +34,10 @@
 
 pub mod adopt;
 pub mod bridge;
+pub mod draft;
+pub mod draft_boards;
+#[cfg(test)]
+mod draft_tests;
 pub mod edit;
 pub mod export;
 pub mod holders;
@@ -41,8 +45,10 @@ pub mod jsonc;
 pub mod kit;
 pub mod lint;
 pub mod net;
+pub mod review;
 pub mod run;
 pub mod schema;
+pub mod unknown;
 pub mod update;
 
 use super::library;
@@ -741,7 +747,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             // its name in this machine, where the board is used more than once (the configuration's name for it)
             match &c["name"] {
                 Value::Null => {}
-                Value::String(name) if is_id(name) => {
+                Value::String(name) if unknown::is_chip_name(name) => {
                     if r.chips.iter().any(|x| x.id == *name && !(x.board == *id && x.def == *cid)) {
                         r.error(&format!("{cpath}.name"), format!("another chip of the machine is called \"{name}\" already"));
                     } else if let Some(i) = r.chip_index(id, cid) {
@@ -751,7 +757,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 other => r.error(
                     &format!("{cpath}.name"),
                     format!(
-                        "a chip's name is lower-case letters, digits and _ (as the configuration names it: \"e1\"), not {}",
+                        "a chip's name is letters, digits and _ (as the configuration names it: \"e1\"), not {}",
                         jsonc::compact(other)
                     ),
                 ),
@@ -820,6 +826,10 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     for (n, net) in v["nets"].as_array().into_iter().flatten().enumerate() {
         let path = format!("nets[{n}]");
         let ends: Vec<&str> = net["join"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        // (a line to the host whose socket is not known, the device said by the net: `unknown`)
+        if unknown::host_line(&mut r, &path, net, &ends) {
+            continue;
+        }
         if ends.len() != 2 {
             r.error(&path, "a net joins two connectors in this version: \"join\": [\"host.UART1\", \"main.HOST\"]".into());
             continue;
@@ -1048,6 +1058,14 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             Some((owner.to_string(), port.to_string(), decl))
         };
         match &p["on"] {
+            // (a motor on raw pins, with the driver chip that runs it: `unknown`)
+            Value::Object(_) if nl["plugs"] == "coils" => match unknown::raw_motor(&mut r, defs, id, p) {
+                Some((lines, d)) => {
+                    signals = lines;
+                    driver = Some(d);
+                }
+                None => continue,
+            },
             Value::Null if mounted_only => {}
             Value::String(text) if !r.boards.contains_key(text.split('.').next().unwrap_or("")) && port_of(text).is_some() => {
                 // a port of another part (a filament box on the adapter cable's RS-485 line)
@@ -2010,6 +2028,8 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         None => "no template".to_string(),
     };
     let mut out = vec![format!("{} - runs from its {} (format {FORMAT}); {from}", c.machine.title, super::FILE)];
+    // (a file made by `hw import` and not accepted yet: "Draft: from printer.cfg, not reviewed (N items)")
+    out.extend(review::status_line(&v));
     if let Ok(report) = lint::of_printer(m, false) {
         out.push(format!("{}{}", report.line(&m.id), if lint::strict(m) { "   (lint=strict: a start refuses on problems)" } else { "" }));
     }
@@ -2181,6 +2201,10 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
         s["holders"] = h;
     }
     let v = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).map(|d| d.value).unwrap_or_default();
+    // (made by `hw import` and not accepted: the Hardware page's Draft banner)
+    if let Some(line) = review::status_line(&v) {
+        s["draft"] = json!({"line": line, "items": review::open_items(&v), "from": v["draft"]["from"]});
+    }
     if let Some(f) = v["from"].as_str() {
         s["template"] = json!(f);
         s["template_rev"] = json!(defs.get("printers", f).and_then(|d| d["rev"].as_u64()));

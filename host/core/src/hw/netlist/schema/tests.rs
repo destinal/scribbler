@@ -61,7 +61,7 @@ fn a_file_s_own_schema_key_is_read_past_and_a_wrong_key_is_named() {
         found(&h, &v),
         [
             "boards.main.chip: \"chip\" is not a key of a board (did you mean chips?)",
-            "mechanics.bodies.bed.colour: \"colour\" is not a key of a body (it has: size, plate, note)",
+            "mechanics.bodies.bed.colour: \"colour\" is not a key of a body (it has: size, plate, marks, note)",
             "mechanics.bodies.bed.size[1]: \"a\" is not a number",
             "parts.a.drive: \"drive\" is not a key of a part (did you mean drives?)",
             "parts.a.shared: \"yes\" is not true or false",

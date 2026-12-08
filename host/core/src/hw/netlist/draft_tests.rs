@@ -1,0 +1,465 @@
+//! The import's tests that need no firmware: configurations of mainline Klipper's kind, written here or
+//! in the repository already.
+
+use super::draft::{draft, Options};
+use serde_json::{json, Value};
+
+fn in_dir(name: &str, text: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("scribbler-draft-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let cfg = dir.join("printer.cfg");
+    std::fs::write(&cfg, text).unwrap();
+    (dir, cfg)
+}
+
+const VORON: &str = include_str!("../../generic/voron24-octopus-ebb36.cfg");
+
+fn drafted(name: &str, text: &str, pairs: &[(&str, &str)]) -> super::draft::Draft {
+    let (dir, cfg) = in_dir(name, text);
+    let pairs: Vec<(String, String)> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let d = draft(&cfg, &Options::from_pairs(&pairs).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+    d.unwrap()
+}
+
+/// A printer.cfg written from a library board's own definition: its motor sockets, its first heater and
+/// thermistor, its bed's. What the import must find its way back from.
+fn config_of(board: &str) -> String {
+    let def = crate::hw::library::board(board).unwrap();
+    let pin = |text: &Value| text.as_str().unwrap().split_once('.').unwrap().1.to_string();
+    let mut out = String::from("[mcu]\nserial: /dev/ttyS1\n\n[printer]\nkinematics: cartesian\nmax_velocity: 300\nmax_accel: 3000\n\n");
+    let sockets: Vec<&Value> = def["connectors"].as_object().unwrap().values().filter(|c| c["type"] == "coils").collect();
+    for (section, c) in ["stepper_x", "stepper_y", "stepper_z", "extruder"].iter().zip(&sockets) {
+        let drv = &def["onboard"][c["from"].as_str().unwrap().split('.').next().unwrap()];
+        out += &format!(
+            "[{section}]\nstep_pin: {}\ndir_pin: {}\nenable_pin: !{}\nmicrosteps: 16\nrotation_distance: 40\n",
+            pin(&drv["pins"]["step"]),
+            pin(&drv["pins"]["dir"]),
+            pin(&drv["pins"]["en"])
+        );
+        if *section == "extruder" {
+            let c = &def["connectors"];
+            out += &format!("nozzle_diameter: 0.4\nfilament_diameter: 1.75\nheater_pin: {}\nsensor_pin: {}\nsensor_type: EPCOS 100K B57560G104F\ncontrol: pid\npid_kp: 20\npid_ki: 1\npid_kd: 100\nmin_temp: 0\nmax_temp: 300\n\n", pin(&c["HEATER0"]["signals"]["gate"]), pin(&c["TH0"]["signals"]["signal"]));
+        } else {
+            out += "position_endstop: 0\nposition_max: 220\nendstop_pin: tmc2208_stepper:virtual_endstop\n\n";
+        }
+        if let Some(uart) = drv["pins"]["uart"].as_str() {
+            out += &format!("[tmc2208 {section}]\nuart_pin: {}\nrun_current: 0.8\n\n", uart.split_once('.').unwrap().1);
+        }
+    }
+    let c = &def["connectors"];
+    out += &format!("[heater_bed]\nheater_pin: {}\nsensor_pin: {}\nsensor_type: EPCOS 100K B57560G104F\ncontrol: watermark\nmin_temp: 0\nmax_temp: 110\n", pin(&c["HEATER_BED"]["signals"]["gate"]), pin(&c["TH_BED"]["signals"]["signal"]));
+    out
+}
+
+#[test]
+fn a_config_of_a_library_board_s_pins_goes_back_onto_its_connectors() {
+    let d = drafted("ke", &config_of("creality/ke-mainboard"), &[("chip.mcu", "gd32f303")]);
+    let f = &d.file;
+    assert_eq!(f["format"], 3);
+    // (the KE's and the Ender-3 V3 SE's mainboards have these pins alike: both are said, the first by name taken)
+    assert_eq!(f["boards"]["main"]["is"], "creality/e3v3se-mainboard", "{}", d.said.join("\n"));
+    assert!(f["draft"]["chips"][0]["fit"].as_str().unwrap().contains("fit(s) as well: creality/ke-mainboard"));
+    assert!(f["draft"]["undecided"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u["what"].as_str().unwrap().contains("check that it is this printer's board")));
+    // said to be the KE's, it is the KE's
+    let ke = drafted("ke2", &config_of("creality/ke-mainboard"), &[("chip.mcu", "gd32f303"), ("board.mcu", "creality/ke-mainboard")]);
+    assert_eq!(ke.file["boards"]["main"]["is"], "creality/ke-mainboard");
+    assert_eq!(ke.file["parts"]["stepper_x"]["on"], "main.X_MOTOR");
+    // the host: the library's boards with /dev/ttyS1, none of them certain
+    assert!(f["boards"]["host"]["is"].is_string());
+    assert_eq!(f["nets"][0]["join"][1], "main.HOST");
+    // parts on connectors, not on pins
+    assert_eq!(f["parts"]["stepper_x"]["on"], "main.X_MOTOR");
+    assert_eq!(f["parts"]["stepper_x"]["drives"], "x");
+    assert_eq!(f["parts"]["hotend"]["on"], "main.HEATER0");
+    assert_eq!(f["parts"]["hotend_temp"]["on"], "main.TH0");
+    assert_eq!(f["parts"]["hotend_temp"]["senses"], "hotend");
+    assert_eq!(f["parts"]["bed_heater"]["cfg"], "heater_bed");
+    // the score is said, with the runner-up
+    let chip = &f["draft"]["chips"][0];
+    assert_eq!(chip["family"], "gd32f303");
+    assert!(chip["fit"].as_str().unwrap().contains("lines of the configuration are on its connectors"), "{chip}");
+    assert!(chip["runner_up"].is_string(), "{chip}");
+    // the marks: a heater's power is a guess, mm a turn and the travel are the firmware's configuration
+    assert_eq!(f["parts"]["hotend"]["marks"]["watts"], "guessed");
+    assert_eq!(f["mechanics"]["joints"]["x"]["marks"]["mm_per_rev"], "from-config");
+    assert_eq!(f["mechanics"]["joints"]["x"]["mm_per_rev"], 40);
+    assert_eq!(f["mechanics"]["bodies"]["bed"]["marks"]["size"], "inferred");
+    // where each came from
+    assert!(f["draft"]["lines"]["parts.stepper_x"].as_str().unwrap().starts_with("printer.cfg:"), "{}", f["draft"]["lines"]);
+    // it reads, and the bridge lowers it to what cfg.rs reads of the same file
+    assert_eq!(f["draft"]["not_carried"], json!([]), "{}", d.said.join("\n"));
+    let (m, _) = super::read_text(&d.text, &super::Defs::library()).unwrap();
+    assert!(m.part("stepper_x").unwrap().driver.is_some());
+}
+
+/// A board the library does not have: never the nearest by family (the audit's SKR Mini E3 on an EBB36).
+const UNKNOWN_BOARD: &str = "\
+# a board of our own: STM32G0B1
+[mcu]
+serial: /dev/serial/by-id/usb-Klipper_stm32g0b1xx_0123456789ABCDEF01234567-if00
+
+[printer]
+kinematics: cartesian
+max_velocity: 300
+max_accel: 3000
+
+[stepper_x]
+step_pin: PB13
+dir_pin: !PB12
+enable_pin: !PB14
+microsteps: 16
+rotation_distance: 40
+endstop_pin: ^PC0
+position_endstop: 0
+position_max: 235
+
+[tmc2209 stepper_x]
+uart_pin: PC11
+tx_pin: PC10
+uart_address: 0
+run_current: 0.58
+
+[stepper_y]
+step_pin: PB10
+dir_pin: !PB2
+enable_pin: !PB11
+microsteps: 16
+rotation_distance: 40
+endstop_pin: ^PC1
+position_endstop: 0
+position_max: 235
+
+[stepper_z]
+step_pin: PB0
+dir_pin: PC5
+enable_pin: !PB1
+microsteps: 16
+rotation_distance: 8
+endstop_pin: ^PC2
+position_endstop: 0
+position_max: 250
+
+[extruder]
+step_pin: PB3
+dir_pin: !PB4
+enable_pin: !PD1
+microsteps: 16
+rotation_distance: 33.5
+nozzle_diameter: 0.4
+filament_diameter: 1.75
+heater_pin: PC8
+sensor_type: EPCOS 100K B57560G104F
+sensor_pin: PA0
+control: pid
+pid_kp: 21.5
+pid_ki: 1.0
+pid_kd: 114
+min_temp: 0
+max_temp: 250
+
+[heater_bed]
+heater_pin: PC9
+sensor_type: ATC Semitec 104GT-2
+sensor_pin: PC4
+control: watermark
+min_temp: 0
+max_temp: 130
+
+[heater_fan heatbreak]
+pin: PC7
+
+[fan]
+pin: PC6
+
+[probe]
+pin: ^PC14
+z_offset: 1.5
+
+[output_pin relay]
+pin: PB5
+";
+
+#[test]
+fn a_board_the_library_does_not_have_is_a_chip_with_parts_on_raw_pins() {
+    let d = drafted("unknown", UNKNOWN_BOARD, &[]);
+    let f = &d.file;
+    // the family by the USB name, said to be inferred; the board only a chip, said with the nearest
+    assert_eq!(f["boards"]["main"]["is"], "generic/chip-stm32g0b1");
+    assert_ne!(f["boards"]["main"]["is"], "bigtreetech/ebb36-v1.2");
+    let undecided: Vec<&str> = f["draft"]["undecided"].as_array().unwrap().iter().filter_map(|u| u["what"].as_str()).collect();
+    assert!(undecided.iter().any(|u| u.contains("by its USB name")), "{undecided:#?}");
+    assert!(undecided.iter().any(|u| u.contains("a board that is only a chip")), "{undecided:#?}");
+    assert!(undecided.iter().any(|u| u.contains("the printer's own computer")), "{undecided:#?}");
+    // the host's socket is not known: the net says the device
+    assert_eq!(f["nets"][0]["join"], json!(["host", "main.HOST"]));
+    assert!(f["nets"][0]["device"].as_str().unwrap().contains("usb-Klipper_stm32g0b1xx"));
+    // a motor on raw pins, with its driver's lines and type
+    let x = &f["parts"]["stepper_x"];
+    assert_eq!(
+        x["on"],
+        json!({"step": "main.mcu.PB13", "dir": "main.mcu.PB12", "en": "main.mcu.PB14", "uart": "main.mcu.PC11", "uart_tx": "main.mcu.PC10"})
+    );
+    assert_eq!(x["driver"], "driver/tmc2209");
+    assert_eq!(x["set"]["sense"], -1);
+    assert_eq!(f["parts"]["x_stop"]["on"], "main.mcu.PC0");
+    assert_eq!(f["parts"]["x_stop"]["marks"]["at"], "from-config");
+    assert_eq!(f["parts"]["hotend_temp"]["on"], "main.mcu.PA0");
+    // fans from their sections; where they are fixed is inferred
+    assert_eq!(f["parts"]["heatbreak"]["is"], "fan/fan");
+    assert_eq!(f["parts"]["heatbreak"]["cfg"], "heater_fan heatbreak");
+    assert_eq!(f["parts"]["part_fan"]["marks"]["mount"], "inferred");
+    // what became no part is listed with why, and the draft still reads
+    let unread: Vec<(&str, &str)> =
+        f["draft"]["unread"].as_array().unwrap().iter().map(|u| (u["section"].as_str().unwrap(), u["why"].as_str().unwrap())).collect();
+    assert!(unread.iter().any(|(s, why)| *s == "probe" && why.contains("no format 3 description yet")), "{unread:#?}");
+    assert!(unread.iter().any(|(s, _)| *s == "output_pin relay"), "{unread:#?}");
+    let (m, issues) = super::read_text(&d.text, &super::Defs::library()).unwrap();
+    assert!(issues.iter().all(|i| i.level != super::Level::Error), "{issues:#?}");
+    // and the bridge gives the motors' drivers on their bus, as cfg.rs reads them
+    let out = super::bridge::lower(&m, &super::Defs::library(), None, None).unwrap();
+    assert_eq!(out.description["drivers"][0], json!({"tx": "0:PC10", "rx": "0:PC11", "diag": null, "version": 33}));
+    assert_eq!(out.description["mcus"][0]["serial"], f["nets"][0]["device"]);
+    assert_eq!(f["draft"]["not_carried"].as_array().unwrap().len(), 1, "{}", d.said.join("\n"));
+    assert_eq!(f["draft"]["not_carried"][0]["key"], "probe");
+    // board.NAME= puts it on a library board all the same, the score said
+    let forced = drafted("forced", UNKNOWN_BOARD, &[("board.mcu", "generic/chip-stm32g0b1"), ("board.host", "creality/nebula-pad")]);
+    assert_eq!(forced.file["boards"]["host"]["is"], "creality/nebula-pad");
+    assert!(forced.file["draft"]["chips"][0]["fit"].as_str().unwrap().starts_with("said"));
+    // ... but not on one of the library's boards that have no connectors yet
+    let (dir, cfg) = in_dir("ebb", UNKNOWN_BOARD);
+    let e = draft(&cfg, &Options::from_pairs(&[("board.mcu".to_string(), "bigtreetech/ebb36-v1.2".to_string())]).unwrap()).unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(e.to_string().contains("has no connectors yet"), "{e}");
+}
+
+#[test]
+fn a_chip_nothing_identifies_is_left_out_and_the_rest_is_drafted() {
+    // the Voron: the Octopus by its USB name, the EBB36 on CAN left out with everything on it
+    let d = drafted("voron", VORON, &[]);
+    let f = &d.file;
+    assert_eq!(f["boards"].as_object().unwrap().len(), 2, "{}", d.text);
+    assert_eq!(f["draft"]["chips"][1]["chip"], "EBBCan");
+    assert!(f["draft"]["chips"][1]["board"].is_null());
+    assert!(f["draft"]["unread"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|u| u["section"] == "extruder" && u["why"].as_str().unwrap().contains("left out")));
+    // four Z motors lift the gantry
+    assert_eq!(f["mechanics"]["kinematics"]["z_motors"].as_array().unwrap().len(), 4);
+    assert_eq!(f["parts"]["stepper_z1"]["drives"], "z");
+    // sensorless X and Y: where the frame stops them is a guess
+    assert_eq!(f["mechanics"]["joints"]["x"]["hard_stops"], true);
+    assert_eq!(f["mechanics"]["joints"]["x"]["marks"]["range"], "guessed");
+    // no chip at all can be told: still a draft, with nothing on it and the reason
+    let none = drafted(
+        "none",
+        &UNKNOWN_BOARD
+            .replace("usb-Klipper_stm32g0b1xx_0123456789ABCDEF01234567-if00", "usb-1a86_USB_Serial-if00")
+            .replace("STM32G0B1", "something"),
+        &[],
+    );
+    assert_eq!(none.file["parts"], json!({}));
+    assert!(
+        none.file["draft"]["undecided"].as_array().unwrap().iter().any(|u| u["what"].as_str().unwrap().contains("chip.mcu=FAMILY")),
+        "{}",
+        none.text
+    );
+    assert!(super::read_text(&none.text, &super::Defs::library()).is_ok());
+    // a comment tells: inferred, and said
+    let by_comment = drafted(
+        "comment",
+        &UNKNOWN_BOARD.replace("usb-Klipper_stm32g0b1xx_0123456789ABCDEF01234567-if00", "usb-1a86_USB_Serial-if00"),
+        &[],
+    );
+    assert_eq!(by_comment.file["draft"]["chips"][0]["family"], "stm32g0b1");
+    assert!(by_comment.file["draft"]["chips"][0]["family_by"].as_str().unwrap().contains("a comment at printer.cfg:1"));
+    // a family the library has no chip file for is not invented
+    let (dir, cfg) = in_dir("f402", UNKNOWN_BOARD);
+    let e = draft(&cfg, &Options::from_pairs(&[("chip.mcu".to_string(), "stm32f402".to_string())]).unwrap()).unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(e.to_string().contains("no chip file"), "{e}");
+}
+
+#[test]
+fn a_draft_is_reviewed_confirmed_and_accepted_in_place() {
+    use super::review;
+    let d = drafted("review", UNKNOWN_BOARD, &[]);
+    // a comment of the user's must survive everything below
+    let text = d.text.replacen("\"parts\": {", "\"parts\": { // my own note", 1);
+    let file = super::jsonc::parse(&text).unwrap().value;
+    let line = review::status_line(&file).unwrap();
+    assert!(line.starts_with("Draft: from printer.cfg, not reviewed ("), "{line}");
+    let items = review::items(&text).unwrap();
+    // least certain first: what is undecided, what was not read, then guessed, inferred, from-config
+    let order: Vec<&str> = items.iter().map(|i| i.mark.as_str()).collect();
+    let mut seen = order.clone();
+    seen.dedup();
+    assert_eq!(seen, vec!["undecided", "unread", "not_carried", "guessed", "inferred", "from-config"], "{order:?}");
+    let watts = items.iter().find(|i| i.path == "parts.hotend.watts").unwrap();
+    assert_eq!(watts.mark, "guessed");
+    assert!(watts.line.is_some());
+    assert!(watts.from.as_deref().unwrap().contains("[extruder]"), "{watts:?}");
+    let turn = items.iter().find(|i| i.path == "mechanics.joints.x.mm_per_rev").unwrap();
+    assert!(turn.from.as_deref().unwrap().ends_with("[stepper_x] rotation_distance"), "{turn:?}");
+    // confirm by path: the mark goes, and its "marks" with it when it was the last
+    let (text, said) = review::confirmed(&text, &["parts.hotend.watts".to_string()]).unwrap();
+    assert!(said[0].starts_with("confirmed: parts.hotend.watts = 60"), "{said:?}");
+    let v = super::jsonc::parse(&text).unwrap().value;
+    assert!(v["parts"]["hotend"]["marks"].is_null());
+    assert_eq!(v["parts"]["hotend"]["set"]["watts"], 60);
+    // by number, and all of one mark
+    let n = review::items(&text).unwrap().len();
+    let (text, _) = review::confirmed(&text, &["1".to_string()]).unwrap();
+    assert_eq!(review::items(&text).unwrap().len(), n - 1);
+    let (text, _) = review::confirmed(&text, &["--all".to_string(), "from-config".to_string()]).unwrap();
+    assert!(review::items(&text).unwrap().iter().all(|i| i.mark != "from-config"));
+    assert!(review::confirmed(&text, &["--all".to_string(), "from-config".to_string()]).is_err());
+    assert!(review::confirmed(&text, &["parts.nothing.watts".to_string()]).is_err());
+    // a marked value changed by a command is settled
+    let edited = review::edited(&text, "parts.bed_heater", "set.watts");
+    assert!(super::jsonc::parse(&edited).unwrap().value["parts"]["bed_heater"]["marks"].is_null());
+    assert_eq!(review::edited(&edited, "parts.bed_heater", "set.watts"), edited);
+    // accept: no longer a draft; what is still marked stays marked
+    let (text, said) = review::accepted(&edited).unwrap();
+    assert!(said[0].starts_with("Accepted"), "{said:?}");
+    let v = super::jsonc::parse(&text).unwrap().value;
+    assert!(review::status_line(&v).is_none());
+    assert!(!review::marks_of(&v).is_empty());
+    assert!(text.contains("// my own note"));
+    assert!(super::read_text(&text, &super::Defs::library()).is_ok());
+    // everything confirmed at once
+    let (all, said) = review::confirmed(&d.text, &["--all".to_string()]).unwrap();
+    assert_eq!(said.last().unwrap(), "Nothing left to review. `accept` ends the draft.");
+    assert_eq!(review::open_items(&super::jsonc::parse(&all).unwrap().value), 0);
+    assert!(super::read_text(&all, &super::Defs::library()).is_ok());
+}
+
+#[test]
+fn what_an_unknown_board_needs_of_the_format_is_checked() {
+    let base = json!({
+        "format": 3, "title": "t",
+        "boards": {"host": {"is": "bigtreetech/cb1"}, "main": {"is": "generic/chip-stm32g0b1", "chips": {"mcu": {"name": "EBBCan"}}}},
+        "nets": [{"join": ["host", "main.HOST"], "device": "/dev/ttyACM0"}],
+        "parts": {"stepper_x": {"is": "motor/stepper", "on": {"step": "main.mcu.PB13", "dir": "main.mcu.PB12"}, "drives": "x"}},
+        "mechanics": {"kinematics": {"type": "cartesian", "motors": {"x": "stepper_x"}}, "bodies": {}, "joints": {"x": {"mm_per_rev": 40}}}
+    });
+    let read = |v: &Value| super::read_text(&crate::jsonfmt::to_string(v), &super::Defs::library());
+    let (m, _) = read(&base).unwrap();
+    // a chip's name with capitals, its line's device from the net, a motor with a driver without a bus
+    assert_eq!(m.chips[0].id, "EBBCan");
+    assert_eq!(m.chips[0].serial.as_deref(), Some("/dev/ttyACM0"));
+    assert_eq!(m.part("stepper_x").unwrap().driver.as_ref().unwrap().is, "driver/standalone");
+    let fails = |change: &dyn Fn(&mut Value), with: &str| {
+        let mut v = base.clone();
+        change(&mut v);
+        let e = read(&v).unwrap_err().to_string();
+        assert!(e.contains(with), "{e}");
+    };
+    fails(&|v| v["parts"]["stepper_x"]["on"] = json!({"step": "main.mcu.PB13"}), "needs its driver's \"dir\" line");
+    fails(&|v| v["parts"]["stepper_x"]["on"]["coil"] = json!("main.mcu.PB1"), "has no line \"coil\"");
+    fails(&|v| v["parts"]["stepper_x"]["on"]["step"] = json!("main.mcu.PZ99"), "has no pin PZ99");
+    fails(&|v| v["parts"]["stepper_x"]["driver"] = json!("fan/fan"), "is not a stepper driver of the library");
+    fails(&|v| v["nets"][0]["join"][0] = json!("main"), "is not a host board");
+    fails(&|v| v["nets"][0]["device"] = json!(""), "the device the line ends on");
+    fails(&|v| v["nets"][0]["join"][1] = json!("main.NOPE"), "has no line to a host called NOPE");
+}
+
+/// The proof against the templates, on this computer's stock configurations (firmware: never in the repository).
+/// `SCRIBBLER_IMPORT_PROOF=FILE cargo test -- --ignored import_against_the_templates --nocapture`; FILE has a line a
+/// model: model<TAB>printer.cfg<TAB>firmware folder. For each: the draft made of its stock printer.cfg with the
+/// model's hints, lowered by the bridge, beside what the model's own template lowers to.
+#[test]
+#[ignore]
+fn import_against_the_templates() {
+    use super::{adopt, bridge, read_text, Defs};
+    let Some(list) = std::env::var_os("SCRIBBLER_IMPORT_PROOF") else {
+        println!("SCRIBBLER_IMPORT_PROOF is not set: nothing compared");
+        return;
+    };
+    let defs = Defs::library();
+    println!("| model | parts (template / draft / same type on the same pins) | boards | differences in the lowered description |");
+    println!("|---|---|---|---|");
+    for line in std::fs::read_to_string(list).unwrap().lines() {
+        let words: Vec<&str> = line.split('\t').collect();
+        let [model, cfg, fw, ..] = words[..] else { continue };
+        let (cfg, fw) = (std::path::Path::new(cfg), std::path::Path::new(fw));
+        let Some((tid, template)) = adopt::template_for(model) else {
+            println!("| {model} | - | - | no template |");
+            continue;
+        };
+        let options = Options { model: crate::machine::model(model), fw: Some(fw.to_path_buf()), ..Options::default() };
+        let d = match draft(cfg, &options) {
+            Ok(d) => d,
+            Err(e) => {
+                println!("| {model} | - | - | the import failed: {} |", e.to_string().replace('\n', " / "));
+                continue;
+            }
+        };
+        let config = crate::cfg::read(cfg);
+        let lowered = |text: &str| -> Result<(super::Machine, Value), String> {
+            let (m, _) = read_text(text, &defs).map_err(|e| e.to_string())?;
+            let out = bridge::lower(&m, &defs, Some(fw), Some(&config)).map_err(|r| r.join("; "))?;
+            Ok((m, out.description))
+        };
+        let ours = lowered(&d.text);
+        let theirs = lowered(&adopt::text_of(&adopt::machine_from(&tid, template, None), &[]));
+        let boards: Vec<String> = d.file["draft"]["chips"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|c| format!("{}: {}", c["chip"].as_str().unwrap_or("?"), c["board"].as_str().unwrap_or("left out")))
+            .collect();
+        match (ours, theirs) {
+            (Ok((om, od)), Ok((tm, td))) => {
+                let sig = |p: &super::Part| {
+                    let mut pins: Vec<String> = p.signals.iter().map(|(s, pin)| format!("{s}={}", pin.text())).collect();
+                    pins.sort();
+                    (p.is.clone(), pins)
+                };
+                let same = tm.parts.iter().filter(|t| om.parts.iter().any(|o| sig(o) == sig(t))).count();
+                let diffs: Vec<String> = super::draft::differences(&td, &od)
+                    .into_iter()
+                    .map(|k| {
+                        super::draft::first_difference(&k, td.get(&k).unwrap_or(&Value::Null), od.get(&k).unwrap_or(&Value::Null))
+                            .unwrap_or(k)
+                    })
+                    .collect();
+                let exact = serde_json::to_string(&td).unwrap() == serde_json::to_string(&od).unwrap();
+                println!(
+                    "| {model} | {} / {} / {same} | {} | {} |",
+                    tm.parts.len(),
+                    om.parts.len(),
+                    boards.join(", "),
+                    if !diffs.is_empty() {
+                        diffs.join("; ")
+                    } else if exact {
+                        "none: byte for byte".to_string()
+                    } else {
+                        // equal as the simulator reads them; said where the bytes differ
+                        let keys: Vec<String> = td
+                            .as_object()
+                            .into_iter()
+                            .flatten()
+                            .filter(|(k, v)| {
+                                serde_json::to_string(v).ok() != od.get(k.as_str()).and_then(|o| serde_json::to_string(o).ok())
+                            })
+                            .map(|(k, v)| {
+                                format!("{k}: {} against {}", v, od.get(k.as_str()).unwrap_or(&Value::Null)).chars().take(160).collect()
+                            })
+                            .collect();
+                        format!("none in the machine; the bytes differ in {}", keys.join("; "))
+                    }
+                );
+            }
+            (Err(e), _) => println!("| {model} | - | {} | the draft does not lower: {} |", boards.join(", "), e.replace('\n', " / ")),
+            (_, Err(e)) => println!("| {model} | - | - | the template does not lower here: {} |", e.replace('\n', " / ")),
+        }
+    }
+}

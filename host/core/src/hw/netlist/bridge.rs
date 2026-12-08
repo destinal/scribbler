@@ -411,6 +411,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 Some(file) => fw.join(file).is_file().then(|| fw.join(file)),
                 None => c.firmware.as_deref().and_then(|prefix| crate::cfg::newest_firmware(fw, prefix)),
             };
+            // (a chip whose board names no firmware - a board that is only a chip: the file given under its name)
+            if c.firmware.is_none() && c.firmware_file.is_none() {
+                found = super::unknown::own_firmware(fw, &c.id);
+            }
             // nothing for this chip in the package: another chip's firmware in its place, where its board says whose
             if let (None, Some((of, cfg_name)), Some(prefix)) = (&found, &c.stand_in, &c.firmware) {
                 let donor = m.chips.iter().find(|x| &x.id == of).and_then(|x| Some((x, x.firmware.as_deref()?)));

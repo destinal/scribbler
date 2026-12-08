@@ -138,6 +138,10 @@
                 "type": "boolean",
                 "description": "true: a part shares this line's pins on purpose. The part must say so too."
               },
+              "device": {
+                "type": "string",
+                "description": "For a line whose socket on the host is not known ([\"host\", \"main.HOST\"]): the device it ends on, as the host names it (\"/dev/ttyACM0\")."
+              },
               "note": {
                 "type": "string",
                 "description": "A remark for people; shown in the Hardware page, not used."
@@ -271,18 +275,26 @@
                 "description": "For a switch another chip copies onto a line: the connector of that line (\"head.SWAP\")."
               },
               "driver": {
-                "type": "object",
-                "description": "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says.",
-                "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "object",
+                    "description": "Open map: a line of the on-board driver behind the part's socket (the driver type's signals, \"diag\", \"uart_tx\") -> a raw pin, or null for a line this printer's firmware does not use.",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
-                  ]
-                }
+                  }
+                ],
+                "description": "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says. For a motor on raw pins (\"on\": {\"step\": ..., \"dir\": ...}): the type of its driver chip, \"driver/tmc2209\"."
               }
             },
             "additionalProperties": false,
@@ -368,6 +380,13 @@
                   "plate": {
                     "type": "number",
                     "description": "For the bed: the build plate's thickness in mm."
+                  },
+                  "marks": {
+                    "type": "object",
+                    "description": "Open map: where a figure comes from, by the figure's name (a parameter under \"set\", or a key such as \"mount\", \"at\", \"range\", \"mm_per_rev\"). \"guessed\": nobody measured it; \"inferred\": worked out from other figures; \"measured\": measured on a real machine; \"from-config\": taken from the firmware's configuration (its tuning, not measured hardware). Any other text is a remark.",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
                   },
                   "note": {
                     "type": "string",

@@ -111,7 +111,9 @@ pub fn read(cfg: &Path, options: &Value) -> Value {
                 Some(family) => {
                     c["family"] = json!(family);
                     let board = crate::hw::library::list("boards").into_iter().filter(|(id, b)| {
-                        !id.starts_with("creality/") && b["chips"].as_array().is_some_and(|cs| cs.iter().any(|ch| ch["family"] == family))
+                        !id.starts_with("creality/")
+                            && !crate::hw::netlist::unknown::is_chip_board(id)
+                            && b["chips"].as_array().is_some_and(|cs| cs.iter().any(|ch| ch["family"] == family))
                     });
                     let boards: Vec<_> = board.collect();
                     if let [(_, b)] = boards[..] {

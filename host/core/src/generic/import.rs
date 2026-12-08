@@ -31,7 +31,9 @@ pub fn family_of_serial(serial: &str) -> Option<&'static str> {
 fn board_with(family: &str) -> Option<String> {
     let all: Vec<String> = crate::hw::library::list("boards")
         .into_iter()
-        .filter(|(_, b)| b["chips"].as_array().into_iter().flatten().any(|c| c["family"] == family))
+        .filter(|(id, b)| {
+            !crate::hw::netlist::unknown::is_chip_board(id) && b["chips"].as_array().into_iter().flatten().any(|c| c["family"] == family)
+        })
         .map(|(id, _)| id)
         .collect();
     (all.len() == 1).then(|| all[0].clone())

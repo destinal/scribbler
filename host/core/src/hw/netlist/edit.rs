@@ -164,6 +164,8 @@ pub fn set(m: &Machine, name: &str, pairs: &[(String, String)]) -> anyhow::Resul
         let path = format!("parts.{name}.{sub}");
         let was = jsonc::at(&doc.value, &path).clone();
         text = jsonc::set(&text, &path, &new).map_err(at)?;
+        // (a value of a draft that was marked uncertain: changed by hand, it is settled - `review`)
+        text = super::review::edited(&text, &format!("parts.{name}"), &sub);
         let line = parsed(&text).ok().and_then(|d| d.line(&path)).map(|l| format!("   ({}:{l})", crate::hw::FILE)).unwrap_or_default();
         said.push(if was.is_null() {
             format!("{name}: {key} = {}{line}", jsonc::compact(&new))
