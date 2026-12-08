@@ -5511,6 +5511,11 @@ typedef struct World {
        XYH_AT_NS while an accelerometer on another chip waits for their steps; and when one last began to wait */
     int64_t xyh_at[2];
     int64_t xyh_want;
+    /* the extruder's motor step by step, by its chip's time (as xyh), while a reader wants it (eh_want: how many read; the
+       plastic recorder, plastic_rec.c.inc), and its steps a millimetre as that chip has them */
+    XYHistory eh;
+    double eh_spm;
+    int32_t eh_want;
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -5678,6 +5683,7 @@ struct BoardState {
     bool asked_known;
     int64_t xyh_last[2];            /* X's and Y's counts as axis_give_place() last told the history */
     struct VibRec *vib;             /* the vibration recorder, while it records (`scribbler vib`) */
+    struct PlasticRec *plastic;     /* the plastic recorder, while it records (`scribbler plastic`, plastic_rec.c.inc) */
     double dock_y_was;              /* docks_update(): the carriage's Y at the step before */
     struct {                        /* a hand on the carriage (holders.c.inc), in the emulator of the chip that turns X and Y */
         QEMUTimer *timer;
@@ -7973,26 +7979,14 @@ static void vib_stop(BoardState *s)
     }
 }
 
-static bool vib_start(BoardState *s, const char *path, Error **errp)
+/* the recorder's models (each axis from the first accelerometer that feels it; without one the model's own default),
+   started where the head is: also the plastic recorder's (plastic_rec.c.inc) */
+static void vib_models(BoardState *s, VibRec *r)
 {
     const double *hz = RES_DEFAULT_HZ;
     static const bool both[2] = { true, true };
-    VibRec *r;
     int i, j;
 
-    if (!vib_steps_here(s)) {
-        error_setg(errp, "vib: this chip does not step X");
-        return false;
-    }
-    vib_stop(s);
-    r = g_new0(VibRec, 1);
-    r->f = g_fopen(path, "w");
-    if (!r->f) {
-        error_setg(errp, "vib: cannot write %s: %s", path, strerror(errno));
-        g_free(r);
-        return false;
-    }
-    r->path = g_strdup(path);
     r->of_axis[0] = r->of_axis[1] = -1;
     for (i = 0; i < NACCEL; i++) {
         const AccelDesc *d = &s->d->accel[i];
@@ -8040,6 +8034,26 @@ static bool vib_start(BoardState *s, const char *path, Error **errp)
     for (i = 0; i < r->nfol; i++) {
         follow_start(&r->fol[i]);
     }
+}
+
+static bool vib_start(BoardState *s, const char *path, Error **errp)
+{
+    VibRec *r;
+
+    if (!vib_steps_here(s)) {
+        error_setg(errp, "vib: this chip does not step X");
+        return false;
+    }
+    vib_stop(s);
+    r = g_new0(VibRec, 1);
+    r->f = g_fopen(path, "w");
+    if (!r->f) {
+        error_setg(errp, "vib: cannot write %s: %s", path, strerror(errno));
+        g_free(r);
+        return false;
+    }
+    r->path = g_strdup(path);
+    vib_models(s, r);
     fprintf(r->f, "# scribbler vibration recorder: X from model %d (%d modes), Y from model %d (%d modes), taken %.2f ms late\n"
             "#printer_s,real_s,slow_pct,x_mm,y_mm,dev_x_um,dev_y_um,acc_x,acc_y\n",
             r->of_axis[0], r->fol[r->of_axis[0]].prof.n, r->of_axis[1], r->fol[r->of_axis[1]].prof.n, accel_late_ns(s) / 1e6);
@@ -8055,6 +8069,8 @@ static bool vib_start(BoardState *s, const char *path, Error **errp)
     }
     return true;
 }
+
+#include "plastic_rec.c.inc"         /* the head's true path and the extruder for the printed plastic (`scribbler plastic`) */
 
 /*
  * ---- an accelerometer's readings beside the vibration recording ("vib": "accel STEM T0") ----
@@ -8544,6 +8560,7 @@ static void lag_tick(void *opaque)
         __atomic_load_n(&w->xyh_want, __ATOMIC_ACQUIRE) > now - clock_epoch - 100 * SCALE_MS) {
         xyh_at_tick(s);                         /* an accelerometer on another chip waits for the steps: more often */
     }
+    plastic_tick_e(s);                          /* (E's history: its count each millisecond while the plastic recorder reads it) */
     probe_descent_rest(s, now);
     ap_descent_rest(s, now);
     mains_lines(s);
@@ -10381,6 +10398,9 @@ static void axis_move(BoardState *s, int axis, bool up)
         return;
     }
     s->w->pos[axis] += up ? 1 : -1;
+    if (axis == AXIS_E) {
+        plastic_e_step(s);                      /* (the plastic recorder's history of E, while it records) */
+    }
     if (axis <= AXIS_Y && d->dock.n && !docks_let(s)) {
         /* a dock in the way (the U1's, holders.c.inc): the motor does not turn - unless it was already where none may be */
         s->w->pos[axis] -= up ? 1 : -1;
@@ -13727,6 +13747,10 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "sim", "The chip is simulated: this is its firmware file, read for its dictionary and not run (no -kernel)");
     object_class_property_add_str(oc, "can", boards_get_can, boards_set_can);
     object_class_property_add_str(oc, "vib", boards_get_vib, boards_set_vib);
+    object_class_property_add_str(oc, "plastic", boards_get_plastic, boards_set_plastic);
+    object_class_property_set_description(oc, "plastic", "The plastic recorder: \"start PATH\" (a binary record each millisecond "
+                                          "while anything moves: the stepped place, the model's deviation and the extruder at "
+                                          "the same instant; plastic_rec.c.inc), \"stop\"");
     object_class_property_add_str(oc, "capture", boards_get_capture, boards_set_capture);
     object_class_property_set_description(oc, "capture", "The logic analyzer's capture (scribbler_capture_ctl.c.inc): \"start OPTIONS DIR\", \"stop\", \"save\", \"mark TEXT\"");
     object_class_property_set_description(oc, "vib", "The vibration recorder: \"start PATH\" (a CSV line each millisecond: the model's true deviation "
