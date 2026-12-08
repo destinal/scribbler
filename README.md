@@ -291,10 +291,11 @@ window is closed.
   for one, switch probes, Cartographer/Beacon, a USB camera - reasons older than `scribbler
   attach`, which now fits probes, a BTT Eddy and a webcam (sections below).
 - **Things you can do to a running printer** (the window's "At the printer" menu and panel):
-  take the filament out, hold a fan, unplug a thermistor, break a heater, tilt or bow the
-  bed. The firmware reacts as it would on a real printer: with the nozzle's thermistor unplugged the KE shows
-  Creality's "key:2509 Sensor temperature exception". Also: pause and resume, restart, power
-  off, screenshots, the printer's own web page.
+  take the filament out, open a door, tilt or bow the bed, work a filament box. What can go
+  wrong with a part - an unplugged thermistor, a broken heater, a stalled fan, and more - is
+  under **Faults** (section below). The firmware reacts as it would on a real printer: with the
+  nozzle's thermistor unplugged the KE shows Creality's "key:2509 Sensor temperature exception".
+  Also: pause and resume, restart, power off, screenshots, the printer's own web page.
 - **A terminal on the board's serial ports.** The middle of a printer's window has tabs:
   **Screen**, **Console** (the board's Linux serial console: its boot messages and its login
   prompt) and, on a printer made with `shell=on` (the Hi, K2 and SPARKX i7's board,
@@ -1204,6 +1205,73 @@ run-test with the state `chip-crashed` (exit status 2), the crash's reason first
 errors and the record as `chip_crash`; `logs` and run-test's logs take the run's
 `chip-crash.json` and its crash reports. Simulated chips are not watched: they run no program
 of their own that could crash.
+
+## Faults: what can go wrong with a part
+
+Any part of a running printer can be made to fail, now or later, and the firmware detects it
+through its own sensors, just as on a real printer. A fault acts on the emulated hardware -
+the thermistor's reading at the chip's analogue input, the heater's power in the thermal model,
+the end switch's pin, the probe's signal, the carriage that does not follow every step, the
+filament that does not move, the mains - never on Klipper's or the printer's files. It works the
+same with emulated and simulated chips. Faults never clear themselves: one ends when it is
+cleared, at the end of its `--for` time, or when the printer is switched off.
+
+| Group | Part | Kinds |
+|---|---|---|
+| Temperature | each thermistor | open circuit, shorted, stuck, intermittent (a loose wire that opens in bursts), off the block (the hot end's: it reads the air next to it, so the block overheats) |
+| Temperature | each heater | dead, weak (part of its power), stuck on (keeps heating after Klipper shuts down, until heat loss balances its power; no thermal fuse is simulated) |
+| Temperature | each fan with a speed signal | stalled (the speed signal stops; the fan's cooling is not simulated) |
+| Motion | each end switch (or a driver's DIAG line, for sensorless homing) | stuck pressed, never pressed |
+| Motion | the probe (a switch, a CR-Touch, the strain gauges) | stuck triggered, never triggers |
+| Motion | each motor | skips steps (a layer shift of a given distance), belt slips (a share of the steps above a given acceleration, in whole teeth) |
+| Filament | each filament switch | filament removed |
+| Filament | the spool | runs out (the switch now; after the end of the filament has gone a given distance further, nothing is fed) |
+| Filament | the nozzle | clogged (the extruder turns but nothing comes out) |
+| Power | the mains | power cut (the mains signal drops first where the printer monitors it, then after the power supply's hold-up time - 30 ms by default - every board and chip stops at once) |
+
+Only the parts this printer has are offered (`scribbler fault ID list`). When: `now`, after a
+time (`+30s`), at a height (`z=2.4`: in the emulator, exact to the step), at a layer
+(`layer=5`), at a progress (`progress=40%`) or when Klipper's log says something
+(`log=REGEX`) - the last three watched by scribbler from Moonraker and Klipper's log, within
+about half a second; how late each fired is written in the run's `faults.log`. On a printer
+without Moonraker (the stock K1 family) the layer comes from Klipper through adb, where the
+file sets it (`SET_PRINT_STATS_INFO CURRENT_LAYER=`), and progress is not available. For how
+long: until cleared, `--for 10s`, or `--for intermittent:200ms/5s` (on and off). Random choices
+come from `--seed` and the printer's clock, so a run can be repeated exactly.
+
+    scribbler fault ID list                                    # this printer's parts and what each can do
+    scribbler fault ID set nozzle_thermistor=open              # now, until cleared
+    scribbler fault ID set x_motor=skip:2mm --at layer=5
+    scribbler fault ID set nozzle_heater=weak:40% --at +60s --for 30s
+    scribbler fault ID set spool=runout:50mm --at layer=3
+    scribbler fault ID set power=cut --at progress=50% --for 20s   # the power back after 20 s
+    scribbler fault ID status | log | clear [all|N|PART]
+    scribbler fault ID plan FILE.json [--check]                # a list of faults with their times
+
+The window has the same in its **Faults** menu and panel (in the "Test and debug" layout): the
+dialog shows what each fault does, what Klipper usually reports, and the matching command
+line. While a fault is active, an amber "1 fault active" label appears next to the printer's state
+(a blue "1 fault pending" while it waits for its height, layer or time). When Klipper reacts,
+a banner quotes its message and how long after the fault it came; a heater stuck on turns the
+banner red and offers "Cut power…". Klipper's
+console in the window shows an amber scribbler line whenever a fault is set, triggers or is
+cleared.
+The old control words (`hotend_sensor=open`, `bed_heater=dead`, `fan1=blocked`,
+`filament1=out`) still work, and `fault ID set` takes them too.
+
+A **fault plan** is a list of faults with their times, `faults/NAME.json` in the printer's
+folder - `[{"set": "x_motor=skip:2mm", "at": "layer=5"}, {"set": "nozzle_thermistor=open",
+"at": "+60s", "for": "10s"}]` - set by `fault ID plan`, the window's "Fault plan…", a recipe's
+`{"fault": "x_motor=skip:2mm --at layer=5"}` step, and run-test:
+
+    scribbler run-test ID FILE.gcode --fault "nozzle_thermistor=open --at +60s" --expect usual --within 10s
+    scribbler run-test ID FILE.gcode --faults plan.json --expect "not heating at expected rate"
+
+With `--expect`, run-test ends `fault-caught` (exit status 0) when Klipper says those words (or
+what it usually says to that fault, `usual`) within `--within` (60 s unless given) of the fault,
+else `fault-missed` (exit status 2); its result has the faults and Klipper's reaction. Not
+modelled: a fan's cooling, a filament motion sensor, piezo and pad probes and probes fitted
+with `attach`, a brown-out, a thermal fuse. Cables, networks and storage are the next stage.
 
 ## A debugger on a chip
 

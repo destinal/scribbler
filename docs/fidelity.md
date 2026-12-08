@@ -294,6 +294,24 @@ Not watched: simulated chips (they run no program of their own) and an RP2040 (i
 emulator reports no fault registers). An emulator build from before the fault registers gives
 only the PC: the diagnosis says so and relies on the program file alone.
 
+### Faults set on a part
+
+A fault (README: Faults) changes what the physical model gives the chips, at the place a real
+fault would: the thermistor's reading at the analogue input (open: the pull-up alone, full
+scale; short: near zero; stuck: frozen; off the block: the air beside the block, following it
+slowly and cooler), the heater's power in the thermal model (none, a share, or full whatever
+the pin says), the end switch's or the probe's line, a driver's DIAG line, the steps a carriage
+follows, the filament the extruder moves, and the whole printer's power. So the firmware - level
+1 or level 2 alike - finds out by its own checks, and its reaction is its own. Times in the
+emulator (now, after a time, at a height, comes and goes) are the printer's own clock, exact;
+layer, progress and log triggers are scribbler's, from Moonraker and Klipper's log, about half
+a second late at most, and each is written down with how late it was. Not modelled: a fan's
+cooling (a stalled fan only stops its speed signal), a filament motion sensor, piezo and pad
+probes and probes fitted with `attach`, a thermal fuse (a heater stuck on heats up to where its
+losses equal its power), a brown-out (a power cut is clean: the mains signal, the hold-up time,
+every emulator stopped at one moment; the storage keeps what reached it, the storage chip's own
+write cache is not modelled).
+
 ### The main computer's boot stage (Creator 5)
 
 The Ingenic X2000 boards (the K1 family, the Ender-3 V3 KE's Nebula Pad) run their whole boot
