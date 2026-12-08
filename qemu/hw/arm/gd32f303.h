@@ -288,6 +288,8 @@ void gd32_boot_loader_writable(GD32State *s, const char *hw, const char *flash_p
  * false: it does not fit (the program's area is left empty)
  */
 bool gd32_sim_program(GD32State *s, const uint8_t *prog, size_t len);
+/* the loader is in its 16 s, waiting for the printer's handshake: a deadline the printer's computer has to meet */
+bool gd32_boot_waiting(GD32State *s);
 /* a chip without a program reset by its model's "reset" command: the loader starts again (klipper_sim_board.c.inc) */
 void gd32_boot_again(GD32State *s);
 /* ... and the pins the loader drives while it runs, driven again (after the model let go of its own) */

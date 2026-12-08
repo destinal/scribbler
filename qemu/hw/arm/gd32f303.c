@@ -740,6 +740,12 @@ void gd32_boot_again(GD32State *s)
     }
 }
 
+/* the loader waits for the printer's handshake, and its 16 s run (the board's watch is told: printer_boards.c kw_tick()) */
+bool gd32_boot_waiting(GD32State *s)
+{
+    return s->boot_have && s->boot && s->boot_cr->phase == CR_WAIT && timer_pending(s->boot_wait_timer);
+}
+
 static void boot_stop(GD32State *s)
 {
     s->boot = false;

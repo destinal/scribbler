@@ -9022,6 +9022,16 @@ static void kw_tick(void *opaque)
     int max_pct = slow_factor_pct("LAG_SLOW", 2000), want = kw_want_pct(left, span, max_pct), cur = MAX(s->kw_pct, 100);
     int arm = s->d ? lsm_arm_pct(s, now, max_pct) : 100, lead = 100, reach = 100;
     bool open = left != INT64_MAX || arm > 100, moving, pressed;
+    /*
+     * Creality's loader in its 16 s (gd32f303.c): a deadline too, and the one a starting printer has - its
+     * computer must have booted as far as S13mcu_update's handshake before the chip starts by itself.  Said
+     * as a deadline open (ScribblerClock.armed), so that the board's watch slows the printer's time by what
+     * the host withholds from the board's processors while they compute (cpu-timers.c: the floor,
+     * 1000 / share), which it otherwise does only once Klipper talks to a chip: on a busy host a K1C's
+     * handshake came after 16 to 25 s where it takes 12, the chips had started, and nothing was updated.
+     * Nothing else follows from it here: no factor is asked for by this chip, and the board is not "late".
+     */
+    bool loader_waits = gd32_boot_waiting(&s->mcu[s->chip]);
     ScribblerClock *c = cpu_clock_shared();
 
     if (s->kw.have_clk && s->kw.mv_count) {
@@ -9073,8 +9083,8 @@ static void kw_tick(void *opaque)
         cur = want;
     }
     s->kw_rt = rt;
-    if (open != s->kw_armed) {
-        s->kw_armed = open;
+    if ((open || loader_waits) != s->kw_armed) {
+        s->kw_armed = open || loader_waits;
         if (s->kw_armed) {
             qatomic_or(&c->armed, 1 << s->chip);
         } else {
