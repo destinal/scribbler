@@ -175,33 +175,33 @@ or uses a file you have.
 
 ## Getting started
 
-The launcher's first page, while there are no printers, is a wizard (later: File > "Set up a
-printer, step by step…"). Five steps, each explaining what it does and why:
+When you have no printers yet, the launcher opens on a setup wizard (later: File > "Set up a
+printer…"). It has five steps, and each one explains what it does and why:
 
-1. **This computer**: processor, memory, the free disk where the printers are kept, the
-   emulators, how precisely this computer's timers wake up (the timing test, about 15 s, run
-   while you continue), the makers' servers, USB access and, depending on the system, the
-   notification service, the antivirus or the quarantine. Nothing is changed; where something
-   would help, it tells you what to do. Only too little disk space for the chosen printer stops
-   you from going on.
-2. **The printer**: the models that work here, with what each needs, where its firmware comes
-   from (fetched from the maker, or a file you supply) and whether it has a recipe.
-3. **Its firmware**: downloaded from the maker, showing its progress, and checked before it is
-   saved; an interrupted download resumes where it stopped (proxy: `HTTPS_PROXY`, `ALL_PROXY`,
-   or the system's on Windows and macOS). A file of your own is checked if it has the name of a
-   file this program knows.
-4. **Make it ready**: the model's recipe takes a new printer through its first-start pages and
-   self-check once, and saves the result as a golden printer (about half an hour; it runs as a
-   separate process, so it keeps going if you close the wizard or the launcher, and the list
-   shows it under "Being created"). Or just create the printer, which starts at its first-start
-   pages.
-5. **Done**: your printer, copied from the golden printer in seconds, and Start.
+1. **Your computer**: processor, memory, free disk space in the printers folder, the emulators,
+   timing precision (a 15-second test that keeps running while you continue), whether the
+   makers' download servers are reachable, USB access and, depending on the system, desktop
+   notifications, antivirus or macOS quarantine. Nothing on your computer is changed; if
+   something needs fixing, it tells you what to do. Only too little disk space for the chosen
+   printer stops you.
+2. **Printer**: the models that work, what each one needs, where its firmware comes from
+   (downloaded from the maker, or a file you provide) and whether it has a recipe.
+3. **Firmware**: downloaded from the maker with live progress and verified before it's kept. An
+   interrupted download picks up where it left off (proxies: `HTTPS_PROXY`, `ALL_PROXY`, or the
+   system setting on Windows and macOS). A file you add yourself is verified if it has the name
+   of a file scribbler knows.
+4. **Build**: the model's recipe runs a new printer through its first-run setup screens and
+   self-test once, and saves the result as a golden printer (about half an hour). It runs as its
+   own process, so it keeps going if you close the wizard or the launcher; the list shows it
+   under "Being created". Or just create the printer, which then starts at its first-run setup
+   screens.
+5. **Done**: your printer, created from the golden printer in seconds, ready to start.
 
 The same from the command line:
 
-    scribbler doctor [--json] [--quick] [--model M] [--offline]   # step 1; exit 0 fine, 1 a warning, 2 a stop
+    scribbler doctor [--json] [--quick] [--model M] [--offline]   # step 1; exits 0 if ready, 1 on a warning, 2 on a problem
     scribbler fetch MODEL [--dry-run]                            # step 3
-    scribbler setup [MODEL] [--golden|--plain] [--name N] [--yes] # all of it; asks for anything not given
+    scribbler setup [MODEL] [--golden|--plain] [--name N] [--yes] # all steps, asking for anything not given
 
 ## The launcher
 

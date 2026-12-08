@@ -3668,8 +3668,8 @@ public:
         file->addAction(newAct);
         file->addAction(fromAct);
         // the first-run wizard (wizard.h), also when there are printers
-        connect(file->addAction(tr("Set up a printer, step by step…")), &QAction::triggered, this, [this] { wiz->begin(); });
-        connect(file->addAction(tr("Check this computer…")), &QAction::triggered, this, [this] { wiz->begin(true); });
+        connect(file->addAction(tr("Set up a printer…")), &QAction::triggered, this, [this] { wiz->begin(); });
+        connect(file->addAction(tr("Check your computer…")), &QAction::triggered, this, [this] { wiz->begin(true); });
         connect(file->addAction(tr("Open the folder with the printers")), &QAction::triggered, this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(work + "/machines")); });
         file->addSeparator();
         auto *prefs = file->addAction(themed("preferences-system", QStyle::SP_FileDialogDetailedView), tr("&Preferences…"));
@@ -4010,6 +4010,9 @@ public:
         close();
         QApplication::quit();
     }
+
+    // A test run of the real wizard (wizard::Page::drive): SCRIBBLER_WIZARD_PLAY, SCRIBBLER_WIZARD_SHOTS
+    void wizardDrive(const QString &script, const QString &shots) { wiz->drive(script, shots); }
 
     // For the selftest: the wizard in front, at SCENE STATE (wizard::Page::play, from SCRIBBLER_WIZARD_FIXTURE)
     void wizardPlay(const QString &scene, const QString &state)
@@ -5143,6 +5146,8 @@ private:
                 list->setCurrentRow(i);
         if (current != id)
             select(id);
+        else
+            stack->setCurrentIndex(id.isEmpty() || wizardUp ? 0 : 1);      // (chosen already, behind the wizard)
     }
     // the crashes notified on the desktop: printer, chip and the time it was seen (once each); only those seen after
     // this launcher started (a crash from before is said by the list's red row)
@@ -5493,6 +5498,8 @@ int main(int argc, char **argv)
     // TAB: its number or its name)
     // --selftest-window PRINTER OUT.png [SECONDS [X Y]]: a printer's window (the printer is not started)
     const QStringList args = cli;
+    if (envSet("WIZARD_PLAY"))
+        m.wizardDrive(envValue("WIZARD_PLAY"), envValue("WIZARD_SHOTS"));
     if ((args.value(1) == "--show" || args.value(1) == "--start" || args.value(1) == "--close") && args.size() >= 3) {
         request(args[1], args[2]);
     } else if (args.value(1) == "--selftest" && args.size() >= 3) {

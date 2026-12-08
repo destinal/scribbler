@@ -118,7 +118,7 @@ protected:
         gl.init(context()->isOpenGLES());
         // without OpenGL 3.3 (or ES 3) the view stays blank: said in it, once
         if (!gl.ready() && !findChild<QLabel *>(QStringLiteral("noGl"))) {
-            auto *no = new QLabel(tr("The 3D view needs OpenGL 3.3 (or OpenGL ES 3), which this computer's graphics do not support.\nThe printer still runs normally; File > Check this computer… in the launcher has details."), this);
+            auto *no = new QLabel(tr("The 3D view needs OpenGL 3.3 (or OpenGL ES 3), which this computer's graphics don't support.\nThe printer still works normally. For details, use File > Check your computer… in the launcher."), this);
             no->setObjectName(QStringLiteral("noGl"));
             no->setWordWrap(true);
             no->setAlignment(Qt::AlignCenter);

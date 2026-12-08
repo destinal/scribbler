@@ -11,6 +11,11 @@
 #include <QOpenGLContext>
 #include <QProcess>
 #include <functional>
+#include <memory>
+#ifdef Q_OS_UNIX
+#include <pwd.h>
+#include <unistd.h>
+#endif
 #include "widgets.h"
 #include "shell.h"
 #include "timing.h"
@@ -204,6 +209,33 @@ private:
     bool picked = false;
 };
 
+// A path for words: the home folder as ~, a long one cut in the middle (the whole in a tooltip)
+inline QString shortPath(const QString &path, int most = 64)
+{
+    QString p = withoutHome(path);
+#ifdef Q_OS_UNIX
+    // (also the account's own home when HOME points elsewhere)
+    if (const passwd *pw = getpwuid(getuid())) {
+        const QString own = QString::fromLocal8Bit(pw->pw_dir);
+        if (own.size() > 1 && (p == own || p.startsWith(own + QLatin1Char('/'))))
+            p = QStringLiteral("~") + p.mid(own.size());
+    }
+#endif
+    p = QDir::toNativeSeparators(p);
+    return p.size() <= most ? p : p.left(most / 2 - 4) + QStringLiteral("…") + p.right(most / 2 + 3);
+}
+
+// Everything in a layout goes, the widgets of the layouts inside it too
+inline void clearLayout(QLayout *l)
+{
+    while (QLayoutItem *it = l->takeAt(0)) {
+        if (it->layout())
+            clearLayout(it->layout());
+        delete it->widget();
+        delete it;
+    }
+}
+
 inline QLabel *wrapped(const QString &text = QString())
 {
     auto *l = new QLabel(text);
@@ -253,7 +285,7 @@ public:
 
     Page()
     {
-        names = {tr("This computer"), tr("The printer"), tr("Its firmware"), tr("Make it ready"), tr("Done")};
+        names = {tr("Your computer"), tr("Printer"), tr("Firmware"), tr("Build"), tr("Done")};
         auto *v = new QVBoxLayout(this);
         v->setContentsMargins(0, 0, 0, 0);
         outer = new QStackedWidget;
@@ -371,6 +403,76 @@ public:
         }
     }
 
+    // For a test run of the real wizard: SCRIBBLER_WIZARD_PLAY="ACTION ARG|...", each action done as soon
+    // as it can be (tried twice a second): begin, next (when Next can be pressed), pick MODEL, plain,
+    // golden, name TEXT, make (step 4's Make it), wait STEP (0-4), wait-fw STATE (plan, fetch, here,
+    // failed...), wait-run STATE (making, done, failed...), wait-made (step 5 with a printer), cancel
+    // (nvm_cancel), stop (the golden make, as Stop does), sleep SECONDS, grab FILE.png (the launcher's window), start (step 5's Start);
+    // SCRIBBLER_WIZARD_SHOTS="DIR SECONDS": a picture of the window every SECONDS, DIR/wizard-NNNN.png
+    void drive(const QString &script, const QString &shots)
+    {
+        auto steps = std::make_shared<QStringList>(script.split('|', Qt::SkipEmptyParts));
+        auto since = std::make_shared<QElapsedTimer>();
+        since->start();
+        auto *t = new QTimer(this);
+        connect(t, &QTimer::timeout, this, [this, steps, since, t] {
+            if (steps->isEmpty())
+                return t->deleteLater();
+            const QString what = steps->first().section(' ', 0, 0), arg = steps->first().section(' ', 1);
+            bool done = true;
+            if (what == "begin")
+                begin();
+            else if (what == "next")
+                done = next->isVisible() && next->isEnabled() && (forward(), true);
+            else if (what == "pick")
+                done = !offers.isEmpty() && (pickModel(arg), true);
+            else if (what == "plain" || what == "golden")
+                (what == "plain" ? plainChoice : goldenChoice)->setChecked(true);
+            else if (what == "name")
+                nameEdit->setText(arg);
+            else if (what == "make")
+                done = at == 3 && readyStack->currentIndex() == 0 && next->isEnabled() && (forward(), true);
+            else if (what == "wait")
+                done = at == arg.toInt();
+            else if (what == "wait-fw")
+                done = fwState == arg;
+            else if (what == "wait-run")
+                done = runState == arg;
+            else if (what == "wait-made")
+                done = at == 4 && !madeId.isEmpty();
+            else if (what == "cancel")
+                stopped = true, nvm_cancel();
+            else if (what == "stop") {      // (the golden make's Stop, without its question)
+                if (make) {
+                    stopped = true;
+                    make->terminate();
+                    if (!make->waitForFinished(3000))
+                        make->kill();
+                }
+            }
+            else if (what == "sleep")
+                done = since->elapsed() >= qint64(arg.toDouble() * 1000);
+            else if (what == "grab")
+                window()->grab().save(arg);
+            else if (what == "start")
+                done = at == 4 && !madeId.isEmpty() && (forward(), true);
+            if (done) {
+                fprintf(stderr, "wizard play: %s done\n", qPrintable(steps->first()));
+                steps->removeFirst();
+                since->restart();
+            }
+        });
+        t->start(500);
+        const QString dir = shots.section(' ', 0, 0);
+        const double every = shots.section(' ', 1).toDouble();
+        if (!dir.isEmpty() && every > 0) {
+            auto n = std::make_shared<int>(0);
+            auto *g = new QTimer(this);
+            connect(g, &QTimer::timeout, this, [this, dir, n] { window()->grab().save(QStringLiteral("%1/wizard-%2.png").arg(dir).arg(++*n, 4, 10, QChar('0'))); });
+            g->start(int(every * 1000));
+        }
+    }
+
 private:
     QStringList names;
     QJsonObject fixture;
@@ -408,6 +510,13 @@ private:
     QWidget *filesBox = nullptr;
     QGridLayout *filesGrid = nullptr;
     QHash<QString, QJsonObject> fetchProgress;      // by file name: the last progress event
+    struct FileRow {
+        Mark *mark;
+        QLabel *name, *detail, *size;
+        QProgressBar *bar;
+    };
+    QList<FileRow> rows;            // the plan's files, as drawn (rowNames: for which)
+    QStringList rowNames;
     bool fetching = false;
     // step 4
     QLabel *readyTitle = nullptr, *readyLead = nullptr, *speedNote = nullptr;
@@ -478,25 +587,25 @@ private:
         v->setContentsMargins(46, 40, 46, 30);
         v->setSpacing(16);
         v->addWidget(heading(tr("Welcome to scribbler")));
-        v->addWidget(wrapped(tr("scribbler runs a 3D printer's own software - the maker's Linux system, Klipper, the screen - on emulated boards and chips, so you can try it without the printer. "
-                                "No maker's firmware comes with scribbler: it is fetched from the maker when you make a printer, or taken from a file you have.")));
+        v->addWidget(wrapped(tr("scribbler runs a 3D printer's real software (the maker's Linux system, Klipper and the touch screen) on emulated boards and chips, so you can try it without the printer. "
+                                "scribbler doesn't include any maker's firmware: it's downloaded from the maker when you create a printer, or you provide the file.")));
         auto *card = new QFrame;
         card->setObjectName("card");
         const shell::Look l = shell::look();
         card->setStyleSheet(QStringLiteral("QFrame#card { border: 1px solid %1; border-radius: 10px; background: %2; }").arg(l.line.name(), l.card.name()));
         auto *cv = new QVBoxLayout(card);
         cv->setContentsMargins(16, 14, 16, 14);
-        auto *ct = new QLabel(tr("The quickest way to a first printer"));
+        auto *ct = new QLabel(tr("The quickest way to your first printer"));
         ct->setStyleSheet(QStringLiteral("color: %1;").arg(l.softer.name()));
         cv->addWidget(ct);
-        cv->addWidget(wrapped(tr("1. Check this computer (a minute) · 2. Pick a printer · 3. Fetch its firmware from the maker · 4. Take it through its first start and self-check once, by a recipe, "
-                                 "and keep that as a <b>golden printer</b>: every printer made from it afterwards is ready in seconds.")));
+        cv->addWidget(wrapped(tr("1. Check your computer (about a minute) · 2. Choose a printer · 3. Download its firmware from the maker · 4. Let a recipe run its first-time setup and self-test once "
+                                 "and save the result as a <b>golden printer</b>. Every printer you create from it after that is ready in seconds.")));
         auto *row = new QHBoxLayout;
-        auto *go = new QPushButton(tr("Set up a printer, step by step"));
+        auto *go = new QPushButton(tr("Set up a printer"));
         go->setDefault(true);
         go->setStyleSheet(QStringLiteral("QPushButton { background: %1; color: white; border: 0; border-radius: 8px; padding: 9px 18px; font-weight: 600; }").arg(l.accent.name()));
         connect(go, &QPushButton::clicked, this, [this] { begin(); });
-        auto *byHand = new QPushButton(tr("Make one by hand (New…)"));
+        auto *byHand = new QPushButton(tr("Create one manually (New…)"));
         connect(byHand, &QPushButton::clicked, this, [this] { if (onNewPrinter) onNewPrinter(); });
         auto *fromSnap = new QPushButton(tr("From a snapshot…"));
         connect(fromSnap, &QPushButton::clicked, this, [this] { if (onFromSnapshot) onFromSnapshot(); });
@@ -506,7 +615,7 @@ private:
         row->addStretch(1);
         cv->addLayout(row);
         v->addWidget(card);
-        auto *hint = wrapped(tr("Shown while there are no printers; later in the File menu."));
+        auto *hint = wrapped(tr("You see this page until you have a printer. After that, it's in the File menu."));
         hint->setStyleSheet(QStringLiteral("color: %1;").arg(l.softer.name()));
         v->addWidget(hint);
         v->addStretch(1);
@@ -530,8 +639,8 @@ private:
         title->setFont(f);
         head->addWidget(title);
         head->addStretch(1);
-        closeButton = new QPushButton(tr("Close (keep what is done)"));
-        closeButton->setToolTip(tr("A fetched file stays, a golden printer being made goes on (it shows in the list)"));
+        closeButton = new QPushButton(tr("Close (keeps your progress)"));
+        closeButton->setToolTip(tr("Downloaded files are kept, and a golden printer being built keeps building (it shows in the list)"));
         connect(closeButton, &QPushButton::clicked, this, [this] { showWelcome(); });
         head->addWidget(closeButton);
         v->addLayout(head);
@@ -634,49 +743,54 @@ private:
     }
 
     // the footer as the step and its state have it
+    QString footFor;        // the firmware state step 3's buttons were made for
+    bool stopped = false;   // the run was stopped by Stop or Cancel (not a failure)
+
     void foot()
     {
+        footFor.clear();
         clearExtras();
         back->setVisible(at > 0 && at < 4 && !making() && runState != "failed");
         next->setVisible(true);
         next->setEnabled(true);
         if (at == 0) {
             back->setVisible(false);
-            next->setText(onlyCheck ? tr("Done") : timingBusy ? tr("Next (the timing goes on)") : tr("Next"));
+            next->setText(onlyCheck ? tr("Done") : timingBusy ? tr("Next (timing test continues)") : tr("Next"));
             next->setEnabled(hostResult.contains("checks") && !(hostResult["exit"].toInt() == 2 && !onlyCheck && stops() > 0));
-            extra(tr("Copy the results"), [this] { copyResults(); });
+            extra(tr("Copy results"), [this] { copyResults(); });
             extra(tr("Check again"), [this] { checkHost(); });
         } else if (at == 1) {
             const QJsonObject m = offerOf(picked);
-            next->setText(m["source_needed"].isArray() ? tr("Make it in New…") : tr("Next"));
+            next->setText(m["source_needed"].isArray() ? tr("Create it in New…") : tr("Next"));
             next->setEnabled(!picked.isEmpty() && needExit < 2);
         } else if (at == 2) {
-            next->setText(fwState == "fetch" ? tr("Next (when fetched)") : fwState == "supply" ? tr("Next (when the file is there)") : tr("Next"));
+            next->setText(fwState == "fetch" ? tr("Next (after download)") : fwState == "supply" ? tr("Next (once the file is added)") : tr("Next"));
             next->setEnabled(fwState == "here");
             if (fwState == "fetch")
-                extra(tr("Cancel the download"), [] { nvm_cancel(); });
+                extra(tr("Cancel download"), [] { nvm_cancel(); });
         } else if (at == 3) {
             if (readyStack->currentIndex() == 0) {
-                next->setText(tr("Make it"));
+                next->setText(tr("Create"));
                 next->setEnabled(goldenChoice->isChecked() || !nameEdit->text().trimmed().isEmpty());
             } else if (runState == "failed") {
                 next->setVisible(false);
                 if (!printerId.isEmpty()) {
-                    extra(tr("Open the printer"), [this] { if (selectPrinter) selectPrinter(printerId); });
-                    extra(tr("Export a report…"), [this] { if (exportReport) exportReport(printerId); });
+                    extra(tr("Open printer"), [this] { if (selectPrinter) selectPrinter(printerId); });
+                    extra(tr("Export report…"), [this] { if (exportReport) exportReport(printerId); });
                 }
-                extra(tr("Recipe log"), [this] { openLog(); });
-                auto *again = extra(tr("Run it again from the start"), [this] { runState.clear(); readyStack->setCurrentIndex(0); fillChoices(); foot(); });
+                if (!runRecipe.isEmpty())
+                    extra(tr("Recipe log"), [this] { openLog(); });
+                auto *again = extra(tr("Start over"), [this] { runState.clear(); readyStack->setCurrentIndex(0); fillChoices(); foot(); });
                 again->setDefault(true);
             } else {
                 next->setVisible(false);
                 if (!printerId.isEmpty())
-                    extra(tr("Open its window"), [this] { if (openWindow) openWindow(printerId); });
+                    extra(tr("Open window"), [this] { if (openWindow) openWindow(printerId); });
                 if (make && make->state() != QProcess::NotRunning)
                     extra(tr("Stop"), [this] { stopMaking(); });
                 if (runState == "plain")
-                    extra(tr("Cancel"), [] { nvm_cancel(); });
-                auto *hint = new QLabel(tr("You can close the wizard: the job goes on and shows in the list."));
+                    extra(tr("Cancel"), [this] { stopped = true; nvm_cancel(); });
+                auto *hint = new QLabel(tr("You can close this window: the build continues and shows in the list."));
                 hint->setStyleSheet(QStringLiteral("color: %1;").arg(shell::look().softer.name()));
                 extras->addWidget(hint);
             }
@@ -702,9 +816,9 @@ private:
         auto *v = new QVBoxLayout(w);
         v->setContentsMargins(24, 18, 24, 18);
         v->setSpacing(12);
-        hostTitle = heading(tr("Checking this computer…"));
+        hostTitle = heading(tr("Checking your computer…"));
         v->addWidget(hostTitle);
-        v->addWidget(wrapped(tr("Each check says what it found and why it matters. Nothing is changed on this computer: where something would help, the wizard says what to do.")));
+        v->addWidget(wrapped(tr("Each check shows what it found and why it matters. Nothing on your computer is changed; if something needs fixing, you'll see what to do.")));
         checksBox = new QFrame;
         checksBox->setObjectName("checks");
         const shell::Look l = shell::look();
@@ -733,7 +847,7 @@ private:
     void checkHost()
     {
         hostAsked = true;
-        hostTitle->setText(tr("Checking this computer…"));
+        hostTitle->setText(tr("Checking your computer…"));
         if (graphicsSaid.isNull()) {
             graphicsSaid = openGlVersion();
             if (graphicsSaid.isNull())
@@ -751,7 +865,7 @@ private:
         const QByteArray j = QJsonDocument(op).toJson(QJsonDocument::Compact);
         async(this, [j] { return take(nvm_doctor_json(j.constData())); }, [this](const QJsonObject &r) {
             if (!r["ok"].toBool()) {
-                hostTitle->setText(tr("The checks did not run: %1").arg(r["error"].toString()));
+                hostTitle->setText(tr("The checks couldn't run: %1").arg(r["error"].toString()));
                 return;
             }
             hostResult = r;
@@ -820,12 +934,12 @@ private:
         for (const auto &cv : hostResult["checks"].toArray()) {
             const QJsonObject c = cv.toObject();
             QString level = c["level"].toString();
-            QString says = c["says"].toString().toHtmlEscaped(), detail = c["detail"].toString().toHtmlEscaped();
+            QString says = withoutHome(c["says"].toString()).toHtmlEscaped(), detail = withoutHome(c["detail"].toString()).toHtmlEscaped();
             const bool measuring = c["id"].toString() == "timing" && timingBusy;
             if (measuring) {
                 level = QStringLiteral("run");
-                says = tr("Measuring how exactly this computer's waits end and how two chips keep time at rest… %1 of about 15 s").arg(timingClock.isValid() ? timingClock.elapsed() / 1000 : 0);
-                detail = tr("The same test as scribbler timing --emulators; it goes on while you do.");
+                says = tr("Measuring timing precision (short waits and two idle chips)… %1 of about 15 s").arg(timingClock.isValid() ? timingClock.elapsed() / 1000 : 0);
+                detail = tr("Same test as scribbler timing --emulators. It keeps running if you continue.");
             }
             warns += level == "warn" || level == "stop";
             checksGrid->addWidget(new Mark(level), row, 0, Qt::AlignTop);
@@ -843,12 +957,12 @@ private:
                 connect(b, &QPushButton::clicked, this, [this] { measureTiming(); });
                 checksGrid->addWidget(b, row, 3, Qt::AlignTop);
             } else if (act == "copy-path") {
-                auto *b = new QPushButton(tr("Copy the folder's path"));
+                auto *b = new QPushButton(tr("Copy folder path"));
                 const QString path = hostResult["facts"].toObject()["work"].toString();
                 connect(b, &QPushButton::clicked, this, [path] { QGuiApplication::clipboard()->setText(QDir::toNativeSeparators(path)); });
                 checksGrid->addWidget(b, row, 3, Qt::AlignTop);
             } else if (act == "choose-folder") {
-                auto *b = new QPushButton(tr("Open the folder"));
+                auto *b = new QPushButton(tr("Open folder"));
                 const QString path = hostResult["facts"].toObject()["work"].toString();
                 connect(b, &QPushButton::clicked, this, [path] { QDesktopServices::openUrl(QUrl::fromLocalFile(path)); });
                 checksGrid->addWidget(b, row, 3, Qt::AlignTop);
@@ -857,19 +971,19 @@ private:
         }
         const int exit = hostResult["exit"].toInt();
         if (!hostResult.contains("checks"))
-            hostTitle->setText(tr("Checking this computer…"));
+            hostTitle->setText(tr("Checking your computer…"));
         else if (exit == 2)
-            hostTitle->setText(tr("Something on this computer stops a printer"));
+            hostTitle->setText(tr("Your computer can't run printers yet"));
         else if (warns)
-            hostTitle->setText(warns == 1 ? tr("This computer can run printers, with one thing to look at") : tr("This computer can run printers, with %1 things to look at").arg(warns));
+            hostTitle->setText(warns == 1 ? tr("Your computer is ready, with one warning") : tr("Your computer is ready, with %1 warnings").arg(warns));
         else
-            hostTitle->setText(tr("This computer is ready"));
+            hostTitle->setText(tr("Your computer is ready"));
         hostNote->setVisible(warns > 0);
         if (exit == 2) {
-            hostNote->setText(tr("A line marked with a cross stops a printer from being made or started: see what it says."));
+            hostNote->setText(tr("Items marked with a cross prevent creating or starting a printer. See the details for how to fix them."));
             tint(hostNote, "stop");
         } else {
-            hostNote->setText(tr("You can go on: the warnings make printers slower or stop a later step; they do not stop the wizard. The disk is looked at again when a printer is picked."));
+            hostNote->setText(tr("You can continue. Warnings may slow printers down or affect a later step, but they won't stop setup. Disk space is checked again once you choose a printer."));
             tint(hostNote, "warn");
         }
         if (at == 0)
@@ -893,11 +1007,11 @@ private:
         auto *v = new QVBoxLayout(w);
         v->setContentsMargins(24, 18, 24, 18);
         v->setSpacing(12);
-        v->addWidget(heading(tr("Which printer?")));
-        v->addWidget(wrapped(tr("Those marked \"works\" have been seen to start, home, level and print here. Firmware from the maker is fetched for you; for some printers the maker publishes nothing to download, and you give the file.")));
+        v->addWidget(heading(tr("Choose a printer")));
+        v->addWidget(wrapped(tr("Printers marked \"works\" have been tested to start, home, level and print. Firmware is downloaded from the maker for you; for a few printers the maker offers no download, so you provide the file.")));
         auto *row = new QHBoxLayout;
         findModel = new QLineEdit;
-        findModel->setPlaceholderText(tr("Find a model"));
+        findModel->setPlaceholderText(tr("Search models"));
         findModel->setClearButtonEnabled(true);
         findModel->setMaximumWidth(280);
         connect(findModel, &QLineEdit::textChanged, this, [this] { drawCards(); });
@@ -939,24 +1053,24 @@ private:
     QString firmwareWords(const QJsonObject &m) const
     {
         if (m["source_needed"].isArray())
-            return tr("<b>You supply it</b>: a copy of a real printer's eMMC (made in New…)");
+            return tr("<b>You provide it</b>: a copy of a real printer's eMMC (made in New…)");
         if (m["firmware_at_hand"].toBool())
-            return tr("Firmware at hand");
+            return tr("Firmware already downloaded");
         if (m["can_fetch"].toBool())
-            return m["maker"].toString().isEmpty() ? tr("Fetched from the project's releases") : tr("Firmware fetched from %1").arg(m["maker"].toString());
-        return tr("<b>You supply it</b>: %1").arg(m["where"].toString().section(". ", 0, 0).toHtmlEscaped());
+            return m["maker"].toString().isEmpty() ? tr("Downloaded from the project's releases") : tr("Firmware downloaded from %1").arg(m["maker"].toString());
+        return tr("<b>You provide it</b>: %1").arg(m["where"].toString().section(". ", 0, 0).toHtmlEscaped());
     }
 
     QString recipeWords(const QJsonObject &m) const
     {
         const QJsonObject r = m["recipe"].toObject();
         if (r.isEmpty())
-            return tr("No recipe yet: it starts at its first-start pages");
+            return tr("No recipe yet: starts at its first-run setup screens");
         QString t = tr("Golden: %1").arg(r["snapshot"].toString());
         if (r["time_s"].isDouble())
             t += tr(", about %1").arg(duration(r["time_s"].toDouble()));
         if (r["made"].toBool())
-            t += tr(" (made)");
+            t += tr(" (built)");
         return t;
     }
 
@@ -1007,7 +1121,7 @@ private:
             cards << qMakePair(id, card);
             n++;
         }
-        pickHint->setText(untested->isChecked() ? tr("Sorted by maker; all shown.") : tr("The %1 that work are shown.").arg(works));
+        pickHint->setText(untested->isChecked() ? tr("All printers, sorted by maker.") : tr("Showing the %1 tested printers.").arg(works));
     }
 
     void pickModel(const QString &id)
@@ -1018,14 +1132,14 @@ private:
         const QJsonObject m = offerOf(id);
         needExit = 0;
         needNote->show();
-        needNote->setText(tr("Looking at what a %1 needs…").arg(m["name"].toString()));
+        needNote->setText(tr("Checking what the %1 needs…").arg(m["name"].toString()));
         tint(needNote, "info");
         foot();
         auto said = [this, m](const QJsonObject &r) {
             const QJsonObject n = r["needs"].toObject();
             needExit = r["exit"].toInt();
             if (!m["needs"].isObject() && needExit < 2) {      // (an untested model: nothing measured or estimated)
-                needNote->setText(tr("What a %1 needs is not known yet.").arg(m["name"].toString()));
+                needNote->setText(tr("Requirements for the %1 aren't known yet.").arg(m["name"].toString()));
                 tint(needNote, "info");
                 return foot();
             }
@@ -1033,20 +1147,20 @@ private:
             for (const auto &c : r["checks"].toArray())
                 if (c.toObject()["id"].toString() == "disk")
                     disk = c.toObject()["says"].toString();
-            const QString needs = tr("%1: needs about %2 GB of disk with its golden printer, %3 GB of memory and %4 cores while it runs")
+            const QString needs = tr("The %1 needs about %2 GB of disk space (with its golden printer), plus %3 GB of memory and %4 cores while running")
                                       .arg(m["name"].toString())
                                       .arg(n["disk_gb"].toDouble(), 0, 'f', 0)
                                       .arg(n["mem_gb"].toDouble(), 0, 'f', 1)
                                       .arg(n["cores"].toDouble(), 0, 'f', 1);
             if (needExit == 2) {
-                needNote->setText(needs + tr(". There is too little room: %1. Free some space, or keep the printers elsewhere (SCRIBBLER_WORK).").arg(disk));
+                needNote->setText(needs + tr(". Not enough space: %1. Free up some space, or keep printers somewhere else (SCRIBBLER_WORK).").arg(disk));
                 tint(needNote, "stop");
             } else {
-                needNote->setText(needs + tr(". This computer has room."));
+                needNote->setText(needs + tr(". Your computer has enough room."));
                 tint(needNote, "ok");
             }
             if (n["estimate"].toBool())
-                needNote->setText(needNote->text() + tr(" (Estimates.)"));
+                needNote->setText(needNote->text() + tr(" (estimates)"));
             foot();
         };
         if (!fixture.isEmpty())
@@ -1098,8 +1212,8 @@ private:
         fwState = QStringLiteral("plan");
         fwError.clear();
         plan = QJsonObject();
-        fwTitle->setText(tr("The %1's firmware").arg(modelName()));
-        fwLead->setText(tr("Looking at what is needed…"));
+        fwTitle->setText(tr("Firmware"));
+        fwLead->setText(tr("Checking what's needed…"));
         drawPlan();
         if (!fixture.isEmpty()) {
             plan = fixture["plan"].toObject();
@@ -1124,7 +1238,7 @@ private:
         for (const auto &f : plan["files"].toArray()) {
             const QJsonObject o = f.toObject();
             toFetch |= o["fetch"].toBool();
-            supplied |= o["role"].toString() == "supplied" && o["at_hand"].isNull();
+            supplied |= o["role"].toString() == "supplied" && o["local"].isNull();
         }
         fwState = supplied ? QStringLiteral("supply") : toFetch ? QStringLiteral("fetch") : QStringLiteral("here");
         drawPlan();
@@ -1144,7 +1258,7 @@ private:
         if (e["kind"].toString() == "progress")
             fetchProgress.insert(e["file"].toString(), e);
         else if (e["kind"].toString() == "line")
-            fwHint->setText(e["text"].toString().toHtmlEscaped());
+            fwHint->setText(withoutHome(e["text"].toString()).remove(QRegularExpression(QStringLiteral("\\b[0-9a-f]{32}_"))).toHtmlEscaped());
         if (at == 2)
             drawPlan();
     }
@@ -1168,64 +1282,103 @@ private:
 
     void drawPlan()
     {
-        while (QLayoutItem *it = filesGrid->takeAt(0)) {
-            delete it->widget();
-            delete it;
-        }
         const shell::Look l = shell::look();
         const QString name = modelName();
         if (fwState == "fetch")
-            fwTitle->setText(tr("Fetching the %1's firmware").arg(name));
+            fwTitle->setText(tr("Downloading firmware"));
         else if (fwState == "here")
-            fwTitle->setText(tr("The %1's firmware is here").arg(name));
+            fwTitle->setText(tr("Firmware ready"));
         else if (fwState == "supply")
-            fwTitle->setText(tr("The %1's firmware: you supply it").arg(name));
+            fwTitle->setText(tr("Firmware needed"));
         else
-            fwTitle->setText(tr("The %1's firmware").arg(name));
+            fwTitle->setText(tr("Firmware"));
         if (fwState == "supply")
-            fwLead->setText(tr("The maker publishes no address this program may fetch it from: download it yourself and put it into the firmware folder. scribbler never shares or re-hosts a maker's files."));
+            fwLead->setText(tr("The maker doesn't offer a download scribbler can use, so you'll need to get the file yourself and add it to the firmware folder. scribbler never shares or re-hosts a maker's files."));
         else if (fwState == "fetch")
-            fwLead->setText(tr("From the maker, the version this program was tried with. Each file is kept only if it checks out; a download that is cut goes on from where it stopped."));
+            fwLead->setText(tr("Downloading from the maker. Each file is verified before it's kept, and an interrupted download picks up where it left off."));
         else if (fwState == "here")
-            fwLead->setText(tr("Everything a new %1 is made from is at hand.").arg(name));
+            fwLead->setText(tr("Everything needed to make your %1 is downloaded and verified.").arg(name));
         else
-            fwLead->setText(plan.isEmpty() ? tr("Looking at what is needed…") : QString());
+            fwLead->setText(plan.isEmpty() ? tr("Checking what's needed…") : QString());
+        // the rows: made once for the plan's files, then only their words, marks and bars change
+        // (progress comes four times a second)
+        QStringList files;
+        for (const auto &fv : plan["files"].toArray())
+            files << fv.toObject()["file"].toString();
+        if (files != rowNames) {
+            clearLayout(filesGrid);
+            rows.clear();
+            rowNames = files;
+            for (int r = 0; r < files.size(); r++) {
+                FileRow w;
+                w.mark = new Mark(QStringLiteral("info"));
+                w.name = new QLabel;
+                QFont nf = w.name->font();
+                nf.setWeight(QFont::DemiBold);
+                w.name->setFont(nf);
+                w.name->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                w.detail = new QLabel;
+                w.detail->setWordWrap(true);
+                w.detail->setTextFormat(Qt::PlainText);
+                w.detail->setStyleSheet(QStringLiteral("color: %1;").arg(l.soft.name()));
+                w.bar = new QProgressBar;
+                w.bar->setRange(0, 1000);
+                w.bar->setTextVisible(false);
+                w.bar->setFixedHeight(6);
+                w.bar->hide();
+                w.size = new QLabel;
+                w.size->setTextFormat(Qt::RichText);
+                w.size->setAlignment(Qt::AlignRight | Qt::AlignTop);
+                w.size->setMinimumWidth(170);
+                auto *cell = new QWidget;      // (one widget a row: its height follows the wrapped words)
+                auto *col = new QVBoxLayout(cell);
+                col->setContentsMargins(0, 0, 0, 0);
+                col->setSpacing(3);
+                col->addWidget(w.name);
+                col->addWidget(w.detail);
+                col->addWidget(w.bar);
+                filesGrid->addWidget(w.mark, r, 0, Qt::AlignTop);
+                filesGrid->addWidget(cell, r, 1);
+                filesGrid->addWidget(w.size, r, 2, Qt::AlignTop);
+                rows << w;
+            }
+        }
         int row = 0;
         for (const auto &fv : plan["files"].toArray()) {
             const QJsonObject f = fv.toObject();
             const QString file = f["file"].toString();
             const QJsonObject p = fetchProgress.value(file);
-            QString level = f["at_hand"].isString() || f["role"].toString() == "adbd" ? QStringLiteral("ok") : QStringLiteral("info");
+            FileRow &w = rows[row];
+            QString level = f["local"].isString() || f["role"].toString() == "adbd" ? QStringLiteral("ok") : QStringLiteral("info");
             if (!p.isEmpty())
                 level = p["end"].toBool() ? QStringLiteral("ok") : QStringLiteral("run");
             if ((fwState == "failed" || fwState == "cancelled") && f["fetch"].toBool() && (p.isEmpty() || !p["end"].toBool()))
                 level = QStringLiteral("stop");
             if (fwState == "supply" && f["role"].toString() == "supplied")
                 level = QStringLiteral("warn");
-            filesGrid->addWidget(new Mark(level), row, 0, Qt::AlignTop);
-            auto *col = new QVBoxLayout;
-            auto *fn = new QLabel(QStringLiteral("<b>%1</b>").arg(file.toHtmlEscaped()));
-            fn->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            fn->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-            col->addWidget(fn);
-            QString from = f["from"].toString().toHtmlEscaped() + tr(" · checked by %1").arg(f["check"].toString().toHtmlEscaped());
-            if (f["at_hand"].isString())
-                from += tr(" · at hand: %1").arg(withoutHome(f["at_hand"].toString()).toHtmlEscaped());
-            auto *fl = wrapped(QStringLiteral("<span style=\"color:%1\">%2</span>").arg(l.soft.name(), from));
-            col->addWidget(fl);
-            if (!p.isEmpty() && !p["end"].toBool()) {
-                auto *pb = new QProgressBar;
-                pb->setRange(0, 1000);
-                pb->setTextVisible(false);
-                pb->setMaximumHeight(8);
-                const double total = p["total"].toDouble();
-                pb->setValue(total > 0 ? int(1000 * p["done"].toDouble() / total) : 0);
-                col->addWidget(pb);
-            }
-            filesGrid->addLayout(col, row, 1);
-            QString size = f["size"].isDouble() ? megabytes(f["size"].toDouble()) : f["fetch"].toBool() ? tr("size told when fetched") : QString();
+            w.mark->setLevel(level);
+            w.name->setText(file);
+            // "From Creality's file server · latest version (1.1.0.17) · size and MD5 verified · saved in ~/…/"
+            QString detail = f["detail"].toString();
+            const QString local = f["local"].toString();
+            const bool path = QDir::isAbsolutePath(local);
             if (f["role"].toString() == "adbd")
-                size = tr("shipped");
+                detail += tr(" · nothing to download");
+            else if (path)
+                detail += tr(" · saved in %1").arg(shortPath(QFileInfo(local).path() + QStringLiteral("/")));
+            else if (!local.isEmpty())
+                detail += tr(" · already downloaded");
+            w.detail->setToolTip(path ? QDir::toNativeSeparators(withoutHome(local)) : QString());
+            w.detail->setText(detail);
+            const bool going = !p.isEmpty() && !p["end"].toBool();
+            w.bar->setVisible(going);
+            if (going) {
+                const double total = p["total"].toDouble();
+                w.bar->setValue(total > 0 ? int(1000 * p["done"].toDouble() / total) : 0);
+            }
+            QString size = f["size"].isDouble() ? megabytes(f["size"].toDouble()) : f["fetch"].toBool() ? tr("size shown when downloading") : QString();
+            if (f["role"].toString() == "adbd")
+                size = tr("included");
             if (!p.isEmpty() && !p["end"].toBool()) {
                 size = tr("%1 of %2").arg(megabytes(p["done"].toDouble()), megabytes(p["total"].toDouble()));
                 if (p["rate"].toDouble() > 0)
@@ -1233,20 +1386,19 @@ private:
                 if (p["left_s"].isDouble())
                     size += tr(" · %1 left").arg(duration(p["left_s"].toDouble()));
                 if (p["resumed_at"].isDouble())
-                    size += QStringLiteral("<br>") + tr("gone on at %1").arg(megabytes(p["resumed_at"].toDouble()));
+                    size += QStringLiteral("<br>") + tr("resumed at %1").arg(megabytes(p["resumed_at"].toDouble()));
             } else if (f["fetch"].toBool() && fwState == "fetch" && p.isEmpty()) {
                 size += QStringLiteral("<br>") + tr("waiting");
             }
-            auto *sz = wrapped(size);
-            sz->setAlignment(Qt::AlignRight | Qt::AlignTop);
-            filesGrid->addWidget(sz, row, 2, Qt::AlignTop);
+            w.size->setText(size);
             row++;
         }
         filesBox->setVisible(row > 0);
+        fwHint->setVisible(fwState != "here");      // (its last words, "checking …", are done with)
         fwNote->hide();
         if (fwState == "supply") {
-            fwNote->setText(tr("%1<br><br>Put the file into <b>%2</b>, then <i>Look again</i>.")
-                                .arg(plan["where"].toString().toHtmlEscaped(), QDir::toNativeSeparators(plan["folder"].toString()).toHtmlEscaped()));
+            fwNote->setText(tr("%1<br><br>Put the file in <b>%2</b>, then click <i>Check again</i>.")
+                                .arg(plan["where"].toString().toHtmlEscaped(), shortPath(plan["folder"].toString()).toHtmlEscaped()));
             tint(fwNote, "info");
             fwNote->show();
         } else if (fwState == "failed" || fwState == "cancelled") {
@@ -1254,37 +1406,42 @@ private:
             for (const auto &fv : plan["files"].toArray())
                 if (fv.toObject()["fetch"].toBool() && fv.toObject()["url"].isString())
                     link = fv.toObject()["url"].toString();
-            fwNote->setText(fwState == "cancelled" ? tr("Stopped. What was fetched is kept: the next try goes on from there.")
-                                                   : tr("%1<br><br>No internet here, or the maker's server did not answer? Try again when there is, or download the file on another computer "
-                                                        "(the maker's own link below) and put it into %2.<br><span style=\"font-family:monospace\">%3</span>")
-                                                         .arg(fwError.toHtmlEscaped(), QDir::toNativeSeparators(plan["folder"].toString()).toHtmlEscaped(), link.toHtmlEscaped()));
+            fwNote->setText(fwState == "cancelled" ? tr("Download stopped. What was downloaded so far is kept, and the next try continues from there.")
+                                                   : tr("%1<br><br>No internet connection, or the maker's server didn't respond? Try again later, or download the file on another computer "
+                                                        "(the maker's link is below) and put it in %2.<br><span style=\"font-family:monospace\">%3</span>")
+                                                         .arg(withoutHome(fwError).toHtmlEscaped(), shortPath(plan["folder"].toString()).toHtmlEscaped(), link.toHtmlEscaped()));
             tint(fwNote, fwState == "cancelled" ? "info" : "warn");
             fwNote->show();
         } else if (fwState == "here") {
-            fwNote->setText(tr("The files are the ones scribbler was tried with, or files at hand that a printer is made from as they are."));
-            tint(fwNote, "ok");
+            bool tested = true;
+            for (const auto &fv : plan["files"].toArray())
+                tested &= fv.toObject()["tested"].toBool();
+            fwNote->setText(tested ? tr("These are the exact files scribbler was tested with.")
+                                   : tr("Some of these files haven't been tested with scribbler, but they'll be used as they are."));
+            tint(fwNote, tested ? "ok" : "info");
             fwNote->show();
         }
         if (fwState == "fetch" && plan["fetch_bytes"].toDouble() > 0 && fwHint->text().isEmpty())
-            fwHint->setText(tr("%1 to fetch, kept in %2 for every later printer of this kind.").arg(megabytes(plan["fetch_bytes"].toDouble()), QDir::toNativeSeparators(plan["folder"].toString()).toHtmlEscaped()));
-        if (at == 2) {
+            fwHint->setText(tr("%1 to download. Saved in %2 and reused for every printer of this model.").arg(megabytes(plan["fetch_bytes"].toDouble()), shortPath(plan["folder"].toString()).toHtmlEscaped()));
+        if (at == 2 && footFor != fwState) {     // (the buttons only when the state changes: not at each progress)
             foot();
+            footFor = fwState;
             if (fwState == "failed" || fwState == "cancelled") {
                 auto *again = extra(tr("Try again"), [this] { fetchNow(); });
                 again->setDefault(true);
-                extra(tr("Copy the link"), [this] {
+                extra(tr("Copy link"), [this] {
                     for (const auto &fv : plan["files"].toArray())
                         if (fv.toObject()["fetch"].toBool() && fv.toObject()["url"].isString())
                             QGuiApplication::clipboard()->setText(fv.toObject()["url"].toString());
                 });
-                extra(tr("Choose the file…"), [this] { chooseOwn(); });
+                extra(tr("Choose file…"), [this] { chooseOwn(); });
             } else if (fwState == "supply" || fwState == "here" || fwState == "plan") {
-                extra(tr("Open the firmware folder"), [this] {
+                extra(tr("Open firmware folder"), [this] {
                     QDir().mkpath(plan["folder"].toString());
                     QDesktopServices::openUrl(QUrl::fromLocalFile(plan["folder"].toString()));
                 });
                 if (fwState == "supply")
-                    extra(tr("Look again"), [this] { loadPlan(); });
+                    extra(tr("Check again"), [this] { loadPlan(); });
             }
         }
     }
@@ -1293,26 +1450,26 @@ private:
     // copied into the firmware folder, where making the printer finds it
     void chooseOwn()
     {
-        const QString path = QFileDialog::getOpenFileName(this, tr("The %1's firmware").arg(modelName()));
+        const QString path = QFileDialog::getOpenFileName(this, tr("Choose the %1 firmware").arg(modelName()));
         if (path.isEmpty())
             return;
         const QByteArray m = picked.toUtf8(), j = QJsonDocument(QJsonObject{{"op", "check_own"}, {"path", path}}).toJson(QJsonDocument::Compact);
-        fwHint->setText(tr("Checking %1…").arg(QFileInfo(path).fileName().toHtmlEscaped()));
+        fwHint->setText(tr("Verifying %1…").arg(QFileInfo(path).fileName().toHtmlEscaped()));
         async(this, [m, j] { return take(nvm_fetch_json(m.constData(), j.constData(), nullptr, nullptr)); }, [this, path](const QJsonObject &r) {
             const QString expected = r["expected"].toObject()["file"].toString();
             if (!r["known"].toBool()) {
-                QMessageBox::information(this, tr("Its firmware"),
-                                         expected.isEmpty() ? tr("A file for this printer is taken by its name: put it into %1.").arg(QDir::toNativeSeparators(plan["folder"].toString()))
-                                                            : tr("This file is not named as the %1's firmware is (%2): a printer is made from the file of that name, in %3.")
-                                                                  .arg(modelName(), expected, QDir::toNativeSeparators(plan["folder"].toString())));
+                QMessageBox::information(this, tr("Firmware"),
+                                         expected.isEmpty() ? tr("Firmware files are recognized by their name: put the file in %1.").arg(shortPath(plan["folder"].toString()))
+                                                            : tr("This file doesn't have the %1 firmware's name (%2). scribbler uses the file with that name, in %3.")
+                                                                  .arg(modelName(), expected, shortPath(plan["folder"].toString())));
                 return;
             }
             if (!r["differs"].isNull()) {
-                QMessageBox box(QMessageBox::Warning, tr("A different file"),
-                                tr("This file has the name of the maker's %1 but not its contents: %2. A damaged download, or a file someone changed. Firmware is never run on this computer, only inside the emulator; still, a printer made from it is not the one scribbler was tried with.")
+                QMessageBox box(QMessageBox::Warning, tr("File doesn't match"),
+                                tr("This file is named like the maker's %1, but its contents are different: %2. It may be a damaged download or a modified file. Firmware never runs on your computer, only inside the emulator, but a printer made from it won't match what scribbler was tested with.")
                                     .arg(expected, r["differs"].toString()),
                                 QMessageBox::NoButton, this);
-                QPushButton *fetchInstead = box.addButton(tr("Fetch the maker's file instead"), QMessageBox::AcceptRole);
+                QPushButton *fetchInstead = box.addButton(tr("Download the maker's file instead"), QMessageBox::AcceptRole);
                 box.addButton(tr("Use it anyway"), QMessageBox::DestructiveRole);
                 box.exec();
                 if (box.clickedButton() == fetchInstead)
@@ -1320,7 +1477,7 @@ private:
             }
             const QString to = plan["folder"].toString() + "/" + QFileInfo(path).fileName();
             QDir().mkpath(plan["folder"].toString());
-            fwHint->setText(tr("Copying it into the firmware folder…"));
+            fwHint->setText(tr("Copying it to the firmware folder…"));
             async(this, [path, to] { return QJsonObject{{"ok", QFile::exists(to) || QFile::copy(path, to)}}; }, [this](const QJsonObject &) { loadPlan(); });
         });
     }
@@ -1339,10 +1496,10 @@ private:
         v->addWidget(readyTitle);
         readyLead = wrapped();
         v->addWidget(readyLead);
-        goldenChoice = new QRadioButton(tr("Make a golden printer by its recipe (recommended)"));
+        goldenChoice = new QRadioButton(tr("Build a golden printer with its recipe (recommended)"));
         goldenWords = wrapped();
-        plainChoice = new QRadioButton(tr("Just make the printer"));
-        plainWords = wrapped(tr("Ready to start in a minute; it begins at its first-start pages, and you take it through them yourself, as with a real one."));
+        plainChoice = new QRadioButton(tr("Just create the printer"));
+        plainWords = wrapped(tr("Ready in about a minute. It starts at its first-run setup screens, and you go through them yourself, just like with a real printer."));
         for (QLabel *l : {goldenWords, plainWords}) {
             l->setContentsMargins(26, 0, 0, 0);
             l->setStyleSheet(QStringLiteral("color: %1;").arg(shell::look().soft.name()));
@@ -1352,9 +1509,10 @@ private:
         v->addWidget(plainChoice);
         v->addWidget(plainWords);
         auto *form = new QFormLayout;
+        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);     // (wrapped words get the row's width)
         chipsChoice = new QComboBox;
-        chipsChoice->addItem(tr("Simulated: fast (the usual choice)"), QStringLiteral("simulated"));
-        chipsChoice->addItem(tr("Emulated: their maker's firmware, about a core each"), QStringLiteral("emulated"));
+        chipsChoice->addItem(tr("Simulated: fast (recommended)"), QStringLiteral("simulated"));
+        chipsChoice->addItem(tr("Emulated: runs the chip maker's firmware, about one core per chip"), QStringLiteral("emulated"));
         form->addRow(tr("Controller chips"), chipsChoice);
         speedups = new QCheckBox;
         speedNote = wrapped();
@@ -1362,18 +1520,18 @@ private:
         sp->addWidget(speedups);
         sp->addWidget(speedNote);
         form->addRow(tr("While the recipe runs"), sp);
-        developer = new QCheckBox(tr("adb and a root shell (chosen now only: it puts scribbler's adb service on the printer's disk)"));
+        developer = new QCheckBox(tr("adb and a root shell (can only be chosen now: it installs scribbler's adb service on the printer's disk)"));
         developer->setChecked(true);
         form->addRow(tr("Developer access"), developer);
         auto *nameRow = new QHBoxLayout;
-        thenMake = new QCheckBox(tr("Make a printer from it, named"));
+        thenMake = new QCheckBox(tr("Then create a printer from it, named"));
         thenMake->setChecked(true);
         nameEdit = new QLineEdit;
         nameEdit->setMaxLength(60);
         connect(nameEdit, &QLineEdit::textChanged, this, [this] { if (at == 3) foot(); });
         nameRow->addWidget(thenMake);
         nameRow->addWidget(nameEdit, 1);
-        form->addRow(tr("Then"), nameRow);
+        form->addRow(tr("Afterwards"), nameRow);
         v->addLayout(form);
         v->addStretch(1);
         connect(goldenChoice, &QRadioButton::toggled, this, [this] { choicesFollow(); });
@@ -1407,13 +1565,14 @@ private:
         runError = wrapped();
         runError->hide();
         left->addWidget(runError);
+        left->addStretch(0);        // (takes the room when there is no step list: a plain create)
         h->addLayout(left, 6);
         auto *right = new QVBoxLayout;
         screenBox = new QWidget;
         screenBox->setMinimumSize(300, 200);
         auto *sb = new QVBoxLayout(screenBox);
         sb->setContentsMargins(0, 0, 0, 0);
-        screenWait = new QLabel(tr("The printer's screen shows here once it is started."));
+        screenWait = new QLabel(tr("The printer's screen appears here once it starts."));
         screenWait->setAlignment(Qt::AlignCenter);
         screenWait->setWordWrap(true);
         screenWait->setStyleSheet(QStringLiteral("QLabel { color: %1; border: 1px dashed %2; border-radius: 8px; }").arg(shell::look().softer.name(), shell::look().line.name()));
@@ -1437,33 +1596,33 @@ private:
         const QJsonObject m = offerOf(picked);
         const QJsonObject r = m["recipe"].toObject();
         readyStack->setCurrentIndex(0);
-        readyTitle->setText(tr("Make the %1 ready").arg(m["name"].toString()));
+        readyTitle->setText(tr("Build the %1").arg(m["name"].toString()));
         if (nameEdit->text().isEmpty() || !nameEdit->isModified())
             nameEdit->setText(tr("My %1").arg(m["name"].toString()));
         if (r.isEmpty()) {
-            readyLead->setText(tr("A new %1 starts as one out of the box, at its maker's first-start pages. There is no recipe for it yet that takes it through them: you do, as with a real one.").arg(m["name"].toString()));
+            readyLead->setText(tr("A new %1 starts just like one fresh out of the box, at the maker's first-run setup screens. There's no recipe for it yet, so you go through them yourself, just like with a real printer.").arg(m["name"].toString()));
             goldenChoice->setEnabled(false);
             goldenWords->setText(tr("No recipe for the %1 yet.").arg(m["name"].toString()));
             plainChoice->setChecked(true);
         } else {
-            readyLead->setText(tr("A new %1 starts as one out of the box: language, terms, network, then its maker's self-check. The recipe <b>%2</b> does all of it for you once, and keeps the result as a golden printer.")
+            readyLead->setText(tr("A new %1 starts just like one fresh out of the box: language, terms, network, then the maker's self-test. The recipe <b>%2</b> does all of this for you once and saves the result as a golden printer.")
                                    .arg(m["name"].toString(), r["id"].toString()));
             goldenChoice->setEnabled(true);
             goldenChoice->setChecked(true);
-            goldenWords->setText(r["made"].toBool() ? tr("The golden printer %1 is there already: the printer is made from it in seconds.").arg(r["snapshot"].toString())
-                                                    : tr("About %1, the printer's window open so you can watch. Afterwards every %2 you make from it is ready in seconds (%3).")
+            goldenWords->setText(r["made"].toBool() ? tr("The golden printer %1 is already built, so your printer will be ready in seconds.").arg(r["snapshot"].toString())
+                                                    : tr("Takes about %1, with the printer's window open so you can watch. After that, every %2 you create from it (%3) is ready in seconds.")
                                                           .arg(r["time_s"].isDouble() ? duration(r["time_s"].toDouble()) : tr("half an hour"), m["name"].toString(), r["snapshot"].toString()));
         }
         const QJsonArray sp = r["speedups"].toArray();
         if (sp.isEmpty()) {
             speedups->hide();
-            speedNote->setText(tr("Nothing is sped up: %1 runs at the printer's own pace.").arg(r.isEmpty() ? tr("the printer") : r["id"].toString()));
+            speedNote->setText(r.isEmpty() ? tr("None. The printer runs at its real speed.") : tr("None. The recipe runs the printer at its real speed."));
         } else {
             const QJsonObject s = sp.first().toObject();
             speedups->show();
             speedups->setChecked(true);
             speedups->setText(tr("%1 while the recipe runs (less faithful: %2)").arg(s["label"].toString(), s["line"].toString()));
-            speedNote->setText(tr("The recipe's choice; its golden printer has it off again and says it was used."));
+            speedNote->setText(tr("Chosen by the recipe. It's turned off again in the golden printer, which notes that it was used."));
         }
         speedNote->setStyleSheet(QStringLiteral("color: %1;").arg(shell::look().softer.name()));
         choicesFollow();
@@ -1475,7 +1634,7 @@ private:
         const QJsonObject r = offerOf(picked)["recipe"].toObject();
         speedups->setEnabled(golden && !r["made"].toBool());
         developer->setEnabled(!golden);
-        developer->setToolTip(golden ? tr("The recipe makes it with adb (it works through it)") : QString());
+        developer->setToolTip(golden ? tr("The recipe needs adb to do its work") : QString());
         chipsChoice->setEnabled(!golden);
         thenMake->setEnabled(golden);
         if (!golden)
@@ -1493,6 +1652,8 @@ private:
         runState = QStringLiteral("making");
         printerId.clear();
         runLog.clear();
+        stopped = false;
+        stepList->setVisible(!r.isEmpty());     // (a plain create has no steps)
         lastStep = QJsonObject();
         makeStderr.clear();
         stepList->clear();
@@ -1501,7 +1662,7 @@ private:
         delete screen;
         screen = nullptr;
         screenWait->show();
-        runTitle->setText(tr("Making golden printer %1").arg(runSnapshot));
+        runTitle->setText(tr("Building golden printer %1").arg(runSnapshot));
         runBar->setValue(0);
         runBar->setStyleSheet(QString());
         runClock.start();
@@ -1531,7 +1692,7 @@ private:
         beginRun(r);
         showStep(3);
         if (tool.isEmpty()) {
-            runFailed(tr("The command line tool (scribbler) was not found beside this program."));
+            runFailed(tr("The command-line tool (scribbler) wasn't found next to the launcher."));
             return;
         }
         QStringList args{QStringLiteral("golden"), QStringLiteral("make"), r["id"].toString(), QStringLiteral("--model"), picked, QStringLiteral("--progress"), QStringLiteral("json")};
@@ -1551,11 +1712,11 @@ private:
             make->deleteLater();
             make = nullptr;
             if (runState == "making")
-                runFailed(code == 0 ? tr("The job ended without a word.") : makeStderr.trimmed().section('\n', -1));
+                runFailed(code == 0 ? tr("The build ended without an error message.") : makeStderr.trimmed().section('\n', -1));
         });
         connect(make, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart) {
-                runFailed(tr("The command line tool could not be started."));
+                runFailed(tr("The command-line tool couldn't be started."));
                 make->deleteLater();
                 make = nullptr;
             }
@@ -1604,7 +1765,7 @@ private:
             lastStep = e;
             runSays();
         } else if (kind == "line") {
-            logTail->appendPlainText(withoutHome(e["text"].toString()));
+            logTail->appendPlainText(withoutHome(e["text"].toString()).remove(QRegularExpression(QStringLiteral("\\b[0-9a-f]{32}_"))));
         } else if (kind == "done") {
             runTick->stop();
             runState = QStringLiteral("done");
@@ -1633,7 +1794,7 @@ private:
         // the bar: by the time the recipe took before, or by its steps, whichever is further
         const double bySteps = of ? double(qMax(0, step - 1)) / of : 0;
         if (runExpected > 0 && runState == "making") {
-            s += t < runExpected ? tr(" · about %1 left (from the recipe's own times)").arg(duration(runExpected - t)) : tr(" · longer than its last run");
+            s += t < runExpected ? tr(" · about %1 left (based on the recipe's past runs)").arg(duration(runExpected - t)) : tr(" · taking longer than last time");
             runBar->setValue(int(1000 * qMin(0.99, qMax(bySteps, t / runExpected))));
         } else if (of) {
             runBar->setValue(int(1000 * bySteps));
@@ -1647,18 +1808,33 @@ private:
         runTick->stop();
         runState = QStringLiteral("failed");
         const int step = lastStep["step"].toInt();
-        runTitle->setText(step ? tr("The recipe stopped at step %1").arg(step) : tr("It did not work"));
-        runHint->setText(tr("Stopped after %1.").arg(duration(runClock.isValid() ? runClock.elapsed() / 1000.0 : 0)));
+        const QString after = duration(runClock.isValid() ? runClock.elapsed() / 1000.0 : 0);
         const shell::Look l = shell::look();
-        runBar->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: %1; }").arg(l.badText.name()));
-        runError->setText(withoutHome(why).toHtmlEscaped() + (printerId.isEmpty() ? QString() : tr("<br>The printer is kept, switched off, to be looked at.")));
-        runError->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %2; border-radius: 6px; padding: 7px 10px; }").arg(l.badBack.name(), l.badText.name()));
+        if (stopped && !printerId.isEmpty()) {
+            // the recipe's process is gone, its printer is not: switched off here (else its emulators run on)
+            const QByteArray i = printerId.toUtf8();
+            async(this, [i] { return take(nvm_stop_json(i.constData())); }, [](const QJsonObject &) {});
+        }
+        if (stopped) {      // (by Stop or Cancel: no error, say what is left)
+            runTitle->setText(step ? tr("Stopped at step %1").arg(step) : tr("Stopped"));
+            runHint->setText(tr("Stopped after %1.").arg(after));
+            runBar->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: %1; }").arg(l.soft.name()));
+            runError->setText(!printerId.isEmpty() ? tr("The printer it was being built on is kept (turned off) so you can look into it or delete it.")
+                                                   : runRecipe.isEmpty() ? tr("Nothing was kept: the printer wasn't created.") : tr("Nothing was kept."));
+            tint(runError, "info");
+        } else {
+            runTitle->setText(step ? tr("The recipe stopped at step %1").arg(step) : tr("Build failed"));
+            runHint->setText(tr("Stopped after %1.").arg(after));
+            runBar->setStyleSheet(QStringLiteral("QProgressBar::chunk { background: %1; }").arg(l.badText.name()));
+            runError->setText(withoutHome(why).toHtmlEscaped() + (printerId.isEmpty() ? QString() : tr("<br>The printer is kept (turned off) so you can look into it.")));
+            runError->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %2; border-radius: 6px; padding: 7px 10px; }").arg(l.badBack.name(), l.badText.name()));
+        }
         runError->show();
         // the step it stopped at, marked so
         for (int i = 0; i < stepList->topLevelItemCount(); i++)
             if (stepList->topLevelItem(i)->text(0) == QStringLiteral("…")) {
-                stepList->topLevelItem(i)->setText(0, QStringLiteral("✕"));
-                stepList->topLevelItem(i)->setForeground(0, l.badText);
+                stepList->topLevelItem(i)->setText(0, stopped ? QStringLiteral("–") : QStringLiteral("✕"));
+                stepList->topLevelItem(i)->setForeground(0, stopped ? l.soft : l.badText);
                 for (int c = 0; c < 3; c++)
                     stepList->topLevelItem(i)->setBackground(c, QBrush());
             }
@@ -1670,8 +1846,9 @@ private:
     {
         if (!make)
             return;
-        if (QMessageBox::question(this, tr("Stop"), tr("Stop making the golden printer? The printer it is being made on is kept, to be looked at or deleted.")) != QMessageBox::Yes)
+        if (QMessageBox::question(this, tr("Stop"), tr("Stop building the golden printer? The printer it's being built on is kept, so you can look into it or delete it.")) != QMessageBox::Yes)
             return;
+        stopped = true;
         make->terminate();
         if (!make->waitForFinished(3000))
             make->kill();
@@ -1693,7 +1870,7 @@ private:
     {
         auto *self = static_cast<Page *>(user);
         const QString t = QString::fromUtf8(text);
-        QMetaObject::invokeMethod(self, [self, t] { self->logTail->appendPlainText(withoutHome(t)); }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(self, [self, t] { self->logTail->appendPlainText(withoutHome(t).remove(QRegularExpression(QStringLiteral("\\b[0-9a-f]{32}_")))); }, Qt::QueuedConnection);
     }
 
     void makePlain()
@@ -1701,7 +1878,7 @@ private:
         const QJsonObject m = offerOf(picked);
         beginRun(QJsonObject());
         runState = QStringLiteral("plain");
-        runTitle->setText(tr("Making %1").arg(madeName));
+        runTitle->setText(tr("Creating %1").arg(madeName));
         showStep(3);
         QJsonObject o;
         o["adb"] = developer->isChecked() ? "on" : "off";
@@ -1729,7 +1906,7 @@ private:
     void fromGolden(const QString &snap)
     {
         madeSnapshot = snap;
-        runTitle->setText(tr("Making %1 from the golden printer %2").arg(madeName, snap));
+        runTitle->setText(tr("Creating %1 from the golden printer %2").arg(madeName, snap));
         readyStack->setCurrentIndex(1);
         showStep(3);
         if (!fixture.isEmpty())
@@ -1805,21 +1982,21 @@ private:
         }
         const QJsonObject m = offerOf(picked);
         const QString model = m["name"].toString();
-        doneTitle->setText(madeId.isEmpty() ? tr("The golden printer %1 is made").arg(madeSnapshot) : tr("Your %1 is ready").arg(model));
+        doneTitle->setText(madeId.isEmpty() ? tr("Golden printer %1 is built").arg(madeSnapshot) : tr("Your %1 is ready").arg(model));
         QString lead;
         if (!madeSnapshot.isEmpty())
-            lead = tr("Golden printer <b>%1</b>%2.").arg(madeSnapshot, madeMeta["took_s"].isDouble() ? tr(" was made in %1").arg(duration(madeMeta["took_s"].toDouble())) : QString());
+            lead = tr("Golden printer <b>%1</b>%2.").arg(madeSnapshot, madeMeta["took_s"].isDouble() ? tr(" was built in %1").arg(duration(madeMeta["took_s"].toDouble())) : QString());
         if (!madeId.isEmpty())
-            lead += (lead.isEmpty() ? QString() : QStringLiteral(" ")) + tr("<b>%1</b> was made%2.").arg(madeName.toHtmlEscaped(), madeSnapshot.isEmpty() ? QString() : tr(" from it"));
+            lead += (lead.isEmpty() ? QString() : QStringLiteral(" ")) + tr("<b>%1</b> was created%2.").arg(madeName.toHtmlEscaped(), madeSnapshot.isEmpty() ? QString() : tr(" from it"));
         doneLead->setText(lead);
         if (!madeId.isEmpty()) {
             auto *c = doneCard(madeName, tr("Off · ready to start"),
-                               madeSnapshot.isEmpty() ? tr("%1 · made from its firmware; it starts at its first-start pages").arg(model) : tr("%1 · from golden %2").arg(model, madeSnapshot));
+                               madeSnapshot.isEmpty() ? tr("%1 · created from its firmware; starts at its first-run setup screens").arg(model) : tr("%1 · from golden %2").arg(model, madeSnapshot));
             auto *row = new QHBoxLayout;
-            auto *start = new QPushButton(tr("Start it"));
+            auto *start = new QPushButton(tr("Start"));
             const QString id = madeId;
             connect(start, &QPushButton::clicked, this, [this, id] { if (startPrinter) startPrinter(id); });
-            auto *open = new QPushButton(tr("Open its window"));
+            auto *open = new QPushButton(tr("Open window"));
             connect(open, &QPushButton::clicked, this, [this, id] { if (openWindow) openWindow(id); });
             row->addWidget(start);
             row->addWidget(open);
@@ -1830,13 +2007,13 @@ private:
         if (!madeSnapshot.isEmpty()) {
             const QString sped = madeMeta["speedups"].toString();
             auto *c = doneCard(tr("The golden printer"), madeSnapshot,
-                               tr("Kept as a snapshot. File > New from a snapshot makes another %1 from it in seconds. %2")
-                                   .arg(model, sped.isEmpty() || sped == "none" ? tr("Nothing was sped up.") : tr("Speed-ups: %1.").arg(sped.toHtmlEscaped())));
+                               tr("Saved as a snapshot. Use File > New from a snapshot to create another %1 from it in seconds. %2")
+                                   .arg(model, sped.isEmpty() || sped == "none" ? tr("No speed-ups were used.") : tr("Speed-ups: %1.").arg(sped.toHtmlEscaped())));
             // a recipe that starts from this golden printer (SimpleAF on a K1C): offered, never run by itself
             for (const auto &fv : m["follow_ons"].toArray()) {
                 const QJsonObject f = fv.toObject();
                 auto *b = new QPushButton(tr("Add: %1…").arg(f["title"].toString()));
-                b->setToolTip(tr("Recipe %1, from this golden printer; about %2").arg(f["id"].toString(), f["time_s"].isDouble() ? duration(f["time_s"].toDouble()) : tr("?")));
+                b->setToolTip(tr("Recipe %1, starting from this golden printer; takes about %2").arg(f["id"].toString(), f["time_s"].isDouble() ? duration(f["time_s"].toDouble()) : tr("?")));
                 connect(b, &QPushButton::clicked, this, [this, f] {
                     madeName = tr("%1 (%2)").arg(nameEdit->text().trimmed(), f["id"].toString());
                     thenMake->setChecked(true);
