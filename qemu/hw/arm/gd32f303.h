@@ -282,6 +282,12 @@ void gd32_boot_loader(GD32State *s, const char *version);
  * what is written into the program's area (01 fe), as it is written (NULL: not kept)
  */
 void gd32_boot_loader_writable(GD32State *s, const char *hw, const char *flash_path);
+/*
+ * a chip without a program: the program it stands for (the file its model speaks by), where the
+ * loader looks for the chip's program - its version, whether it counts as one, uploads over it;
+ * false: it does not fit (the program's area is left empty)
+ */
+bool gd32_sim_program(GD32State *s, const uint8_t *prog, size_t len);
 /* a chip without a program reset by its model's "reset" command: the loader starts again (klipper_sim_board.c.inc) */
 void gd32_boot_again(GD32State *s);
 /* ... and the pins the loader drives while it runs, driven again (after the model let go of its own) */

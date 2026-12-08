@@ -864,6 +864,19 @@ static uint64_t sim_file_sum(const char *path)
  * something else - and so does a chip on USB or CAN, whose port is made from the file once:
  * the status says "flash=newer" then, until the printer is started anew.
  */
+/*
+ * Behind Creality's loader the chip's flash holds the program the model speaks for: what the
+ * loader says and does comes from there (gd32f303.c gd32_sim_program()), as in the real chip
+ * with that program.
+ */
+static void sim_flash_holds(SimChip *c, const char *fw, size_t len, const char *path)
+{
+    if (!gd32_sim_program(c->mcu, (const uint8_t *)fw, len)) {
+        warn_report("simulated chip \"%s\": %s is larger than the room behind Creality's loader: the loader finds no program in the chip",
+                    c->board->d->mcu_name[c->board->chip], path);
+    }
+}
+
 static void sim_flash_look(SimChip *c)
 {
     const char *path = c->mcu->boot_flash_path, *name = c->board->d->mcu_name[c->board->chip];
@@ -877,10 +890,12 @@ static void sim_flash_look(SimChip *c)
          * dictionary from this start - whether it is the flash file's or the firmware package's.
          */
         g_autofree char *file = g_steal_pointer(&c->mcu->ctl_prog);
+        g_autofree char *fw = NULL;
+        size_t fw_len = 0;
 
         c->flash_seen = true;
         c->flash_sum = sum;
-        if (!sim_load(c, file, &why, NULL, NULL)) {
+        if (!sim_load(c, file, &why, &fw, &fw_len)) {
             /* (nothing was flashed: not "flash=newer"; chip-ctl says "loadfail=1" until a program is taken) */
             c->mcu->ctl_load_failed = true;
             warn_report("simulated chip \"%s\": the chosen program has no Klipper dictionary the model could speak by; the simulated chip goes on as before: %s", name, why);
@@ -888,6 +903,9 @@ static void sim_flash_look(SimChip *c)
         }
         c->mcu->ctl_load_failed = false;
         c->flash_newer = false;
+        if (c->mcu->boot_have) {
+            sim_flash_holds(c, fw, fw_len, file);       /* (the loader that runs first at this reset finds it) */
+        }
         gd32_sim_baud(c->mcu, c->baud);
         info_report("simulated chip \"%s\": another program was chosen for it: Klipper %s for %s at %.0f Hz, from %s", name, c->version, c->mcu_name,
                     c->k->freq, file);
@@ -966,6 +984,9 @@ static void sim_chip_init(BoardState *s)
     if (!sim_load(c, s->sim_fw, &why, &fw, &fw_len)) {
         error_report("sim: %s", why);
         exit(1);
+    }
+    if (s->bootloader) {
+        sim_flash_holds(c, fw, fw_len, s->sim_fw);
     }
     if (s->d->family[s->chip] == GD32_H737 && !s->d->creator5[s->chip] && !ks_k3_chip(c->k)->k3) {
         /* (an H737 is the Creator 5's, or the K3's mainboard - told by its firmware's dictionary) */

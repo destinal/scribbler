@@ -34,13 +34,20 @@ Tests (all by default):
                mark stays, and a reset starts that mix after 16 s without a handshake; 02 fd
                with no program that counts: 1f e0, and no start after 16 s.  Takes about a
                minute (three 16 s waits)
+  i  creality-sim  a SIMULATED chip behind Creality's loader (no program runs: a model speaks by
+               the dictionary of a firmware file, made up here): the loader sees the program the
+               chip stands for.  No handshake (a chip no script of the printer speaks to, the
+               Ender-5 Max's leveling chip): Klipper is not answered during the 16 s, then the
+               chip starts by itself and answers; after a reset 00 ff says the file's version
+               and 02 fd starts it; Klipper's "reset" command: the loader and its 16 s again; a
+               file without '_' at 0x204: it waits for good, and 02 fd is 1f e0.  About a minute
 
 No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
 it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
 lines on TCP connections to 127.0.0.1 that QEMU makes to this script (Linux, macOS, Windows
 alike).  Exit status 0: every test passed.
 """
-import json, mmap, os, shutil, socket, struct, subprocess, sys, tempfile, time
+import json, mmap, os, shutil, socket, struct, subprocess, sys, tempfile, time, zlib
 
 ICOUNT = ['-icount', 'shift=3,sleep=on,align=on']
 
@@ -252,7 +259,7 @@ def listener():
 
 
 class Emu:
-    def __init__(self, qemu, tmp, desc, fw, world=False, flash=None, name='emu', machine_extra=''):
+    def __init__(self, qemu, tmp, desc, fw, world=False, flash=None, name='emu', machine_extra='', sim=False):
         self.tmp, self.name = tmp, name
         desc_path = os.path.join(tmp, 'desc.json')
         with open(desc_path, 'w') as f:
@@ -270,11 +277,15 @@ class Emu:
         if flash:
             machine += ',boot-flash=' + flash
         machine += machine_extra
+        if sim:
+            # a simulated chip: the file is read for its dictionary and not run (QEMU's options: a "," in a path is doubled)
+            machine += ',sim=' + fw_path.replace(',', ',,')
         lq, ls = listener(), listener()
-        args = [qemu] + ICOUNT + ['-M', machine, '-kernel', fw_path, '-display', 'none', '-nodefaults',
-                                  '-qmp', 'tcp:127.0.0.1:%d' % lq.getsockname()[1],
-                                  '-chardev', 'socket,id=s0,host=127.0.0.1,port=%d,nodelay=on' % ls.getsockname()[1],
-                                  '-serial', 'chardev:s0']
+        args = [qemu] + ICOUNT + ['-M', machine] + ([] if sim else ['-kernel', fw_path]) + [
+            '-display', 'none', '-nodefaults',
+            '-qmp', 'tcp:127.0.0.1:%d' % lq.getsockname()[1],
+            '-chardev', 'socket,id=s0,host=127.0.0.1,port=%d,nodelay=on' % ls.getsockname()[1],
+            '-serial', 'chardev:s0']
         self.err_path = os.path.join(tmp, name + '.err')
         self.err = open(self.err_path, 'w')
         self.p = subprocess.Popen(args, stdout=self.err, stderr=subprocess.STDOUT)
@@ -875,9 +886,118 @@ def t_creality(qemu, tmp, c):
         e.close()
 
 
+# ---- a simulated chip behind Creality's loader (klipper_sim_board.c.inc, gd32f303.c gd32_sim_program()) ----
+
+SIM_DICT = {
+    'version': 'made-up-1', 'build_versions': 'none',
+    'commands': {'identify offset=%u count=%c': 1, 'get_uptime': 2, 'get_clock': 3, 'get_config': 4, 'finalize_config crc=%u': 5,
+                 'allocate_oids count=%c': 6, 'emergency_stop': 7, 'clear_shutdown': 8, 'reset': 9},
+    'responses': {'identify_response offset=%u data=%.*s': 0, 'uptime high=%u clock=%u': 10, 'clock clock=%u': 11,
+                  'config is_config=%c crc=%u is_shutdown=%c move_count=%hu': 12, 'shutdown clock=%u static_string_id=%hu': 13,
+                  'is_shutdown static_string_id=%hu': 14},
+    'config': {'CLOCK_FREQ': 72000000, 'MCU': 'made-up', 'SERIAL_BAUD': 230400},
+    'enumerations': {'static_string_id': {'Command request': 5}},
+}
+
+
+def img_sim_fw(version):
+    """(i): a firmware file as a simulated chip needs it: 12 characters of version at 0x200, as in
+    Creality's builds, and a Klipper dictionary (zlib) somewhere - made up, no program at all"""
+    b = bytearray(b'\xff' * 0x400)
+    b[0:8] = struct.pack('<II', 0x20002000, CR_APP + 0x101)
+    b[0x200:0x20c] = version.encode()
+    return bytes(b) + zlib.compress(json.dumps(SIM_DICT).encode(), 9)
+
+
+def klipper_frame(seq, payload):
+    """a Klipper message: length, sequence, the commands, CRC-16, 7e"""
+    m = bytearray([len(payload) + 5, 0x10 | (seq & 0x0f)]) + bytes(payload)
+    crc = 0xffff
+    for d in m:
+        d ^= crc & 0xff
+        d ^= (d & 0x0f) << 4
+        d &= 0xff
+        crc = ((d << 8) | (crc >> 8)) ^ (d >> 4) ^ (d << 3)
+        crc &= 0xffff
+    return bytes(m) + bytes([crc >> 8, crc & 0xff, 0x7e])
+
+
+def t_creality_sim(qemu, tmp, c):
+    identify = klipper_frame(0, [1, 0, 40])         # identify offset=0 count=40
+    assert 0x75 not in identify                     # (nothing in it the loader would take for the handshake)
+
+    def chip(version, name):
+        fw = os.path.join(tmp, 'bed0_110_G21-%s.bin' % version)
+        with open(fw, 'wb') as f:
+            f.write(img_sim_fw(version))
+        return Emu(qemu, tmp, GD32, fw, name=name, machine_extra=',bootloader=on,boot-hw=bed0_110_G21', sim=True)
+
+    def identified(e):
+        """the chip's answer to identify: a frame with identify_response (0), offset 0 and 40 bytes of its dictionary"""
+        e.drain()
+        e.send(identify)
+        got = e.recv(48, 2.0)
+        return len(got) == 48 and got[0] == 48 and got[2:5] == b'\x00\x00\x28' and got[47] == 0x7e, got
+
+    e = chip('bed0_003_000', 'sim')
+    try:
+        t = time.time()
+        c.eq('the loader runs from the start', e.ctl().get('loader'), 'listening')
+        e.send(identify)
+        c.eq('Klipper is not answered while the loader waits', e.recv(1, 1.0), b'')
+        c.true('no handshake: the chip starts by itself', wait_for(lambda: e.ctl().get('loader') == 'none', 25.0), e.ctl())
+        c.true('... after about 16 s', 14.0 < time.time() - t < 22.0, time.time() - t)
+        time.sleep(0.3)
+        ok, got = identified(e)
+        c.true('and answers Klipper', ok, got)
+
+        # a reset: the loader again; what it says comes from the file the chip stands for
+        e.qmp('system_reset')
+        c.true('after a reset: the loader', wait_for(lambda: e.ctl().get('loader') == 'listening'), e.ctl())
+        e.drain()
+        e.send(b'\x75')
+        c.eq('handshake', e.recv(1, 3.0), b'\x75')
+        e.send(b'\x00\xff')
+        c.eq('00 ff: the loader\'s ID and the file\'s version', e.recv(26, 3.0), cr_frame(b'bed0_110_G21-bed0_003_000'))
+        t = time.time()
+        e.send(b'\x02\xfd')
+        c.eq('02 fd: 75 8a', e.recv(2, 3.0), CR_OK)
+        c.true('the chip starts', wait_for(lambda: e.ctl().get('loader') == 'none', 5.0), e.ctl())
+        c.true('... about a second after the answer', 0.7 < time.time() - t < 4.0, time.time() - t)
+        time.sleep(0.3)
+        ok, got = identified(e)
+        c.true('and answers Klipper', ok, got)
+
+        # Klipper's "reset" command (FIRMWARE_RESTART): the chip resets itself, the loader and its 16 s again
+        t = time.time()
+        e.send(klipper_frame(1, [9]))
+        c.true('Klipper\'s reset: the loader', wait_for(lambda: e.ctl().get('loader') == 'listening'), e.ctl())
+        c.true('no handshake: the chip starts by itself', wait_for(lambda: e.ctl().get('loader') == 'none', 25.0), e.ctl())
+        c.true('... after about 16 s', 14.0 < time.time() - t < 22.0, time.time() - t)
+        time.sleep(0.3)
+        ok, got = identified(e)
+        c.true('and answers Klipper', ok, got)
+    finally:
+        e.close()
+
+    # a file that does not count as a program ('_' at 0x204 and 0x208): the chip waits for the printer, for good
+    e = chip('bed00003_000', 'sim-bad')
+    try:
+        c.eq('a file without \'_\' at 0x204: the loader runs', e.ctl().get('loader'), 'listening')
+        e.send(identify)
+        c.eq('nothing after 16 s', e.recv(1, 19.0), b'')
+        c.eq('... and the loader still runs', e.ctl().get('loader'), 'listening')
+        e.send(b'\x75')
+        c.eq('handshake', e.recv(1, 3.0), b'\x75')
+        e.send(b'\x02\xfd')
+        c.eq('02 fd: 1f e0', e.recv(2, 3.0), CR_BAD)
+    finally:
+        e.close()
+
+
 TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
          ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark),
-         ('h', 'creality', t_creality)]
+         ('h', 'creality', t_creality), ('i', 'creality-sim', t_creality_sim)]
 
 
 def main(argv):

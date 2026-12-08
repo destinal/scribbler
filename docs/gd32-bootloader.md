@@ -396,6 +396,12 @@ bad chunk; `02 fd` for the page size; odd last bytes dropped; page read-modify-w
 mark until the length has all come); the `_` test; `1f e0` for a start with no valid app;
 1 s before the jump; SP + 8 and no reset at the jump.
 
+A simulated chip runs no program, but the loader finds the program it stands for (the
+firmware file its model speaks by) in the chip's flash, as in the real chip: the version it
+reports, the `_` test for `02 fd` and for the start after 16 s, and uploads over it. A chip
+that no script on the printer talks to (the Ender-5 Max's leveling chip) starts only that
+way, after the 16 s.
+
 ---
 
 ## How it was read

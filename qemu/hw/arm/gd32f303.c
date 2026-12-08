@@ -586,7 +586,8 @@ static void gd32_cpu_gate(GD32State *s);
  *   - it waits about 16 s (BOOT_WAIT_NS, the chip's own time) for the printer's handshake, 0x75,
  *     and drops every other byte.  None: it starts the program, if the program counts as one
  *     ('_' at 0x204 and 0x208), and waits for ever if not.  Creality's S13mcu_update counts on
- *     the chips still being in that window when it runs; it resets none of them;
+ *     the chips still being in that window when it runs; it resets none of them.  A chip without
+ *     a program (simulated) has the program it stands for in that place: gd32_sim_program();
  *   - after the handshake it takes commands until 02 fd, and never times out;
  *   - the jump: the stack pointer from the program's vector table plus 8 (a compiler epilogue
  *     of the loader's that runs after it set MSP: Klipper's own reset handler sets SP before
@@ -859,6 +860,30 @@ void gd32_boot_loader(GD32State *s, const char *version)
     s->boot_go_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, boot_go_now, s);
     s->boot_have = true;
     gd32_cpu_gate(s);                   /* the processor waits for the loader's jump from every reset */
+}
+
+/*
+ * A chip without a program (simulated) stands for a program all the same: the file its model
+ * speaks by.  A real chip has that program in its flash behind the loader, and the loader looks
+ * there: for the version it says (00), for whether there is a program to start (02, and by
+ * itself after the 16 s without a handshake - a chip no script of the printer speaks to, the
+ * Ender-5 Max's leveling chip, starts only so), and an upload goes over it page by page.  So the
+ * file's bytes go into the program's area; nothing runs them.  false: larger than the area,
+ * which is left empty (the loader then finds no program, as in such a chip).
+ */
+bool gd32_sim_program(GD32State *s, const uint8_t *prog, size_t len)
+{
+    uint64_t size;
+    uint8_t *app = boot_app(s, &size);
+
+    memset(app, 0xff, size);
+    s->boot_extent = 0;
+    if (len > size) {
+        return false;
+    }
+    memcpy(app, prog, len);
+    s->boot_extent = len;
+    return true;
 }
 
 void gd32_boot_loader_writable(GD32State *s, const char *hw, const char *flash_path)
