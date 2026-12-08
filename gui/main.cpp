@@ -4015,9 +4015,13 @@ public:
                 quitting::remember(c);
         }
         quitSettled = true;
-        if (!unattended.isEmpty())
-            fprintf(stderr, "scribbler: ending (%s) with %d printer(s) running: %s\n", qPrintable(unattended), int(on.size()),
-                    on.isEmpty() ? "nothing to do" : c == quitting::Choice::Stop ? "stopping them, as Preferences say" : "leaving them running");
+        // (said however it ends - a launcher closed from its window used to end without a word in its log)
+        const QString how = unattended.isEmpty() ? QStringLiteral("closed from its window") : QStringLiteral("ending (%1)").arg(unattended);
+        fprintf(stderr, "scribbler: %s: launcher %s with %d printer(s) running: %s\n", qPrintable(QDateTime::currentDateTime().toString(Qt::ISODate)),
+                qPrintable(how), int(on.size()),
+                on.isEmpty() ? "nothing to do"
+                : c == quitting::Choice::Stop ? (unattended.isEmpty() ? "stopping them" : "stopping them, as Preferences say")
+                                              : "leaving them running");
         if (!on.isEmpty() && c == quitting::Choice::Stop)
             // (unattended: within a service manager's patience - systemd's is 10 s for a desktop's app; the stops go on in the runs)
             quitting::stopAll(on, unattended.isEmpty() ? 60000 : 7000, unattended.isEmpty() ? this : nullptr);
