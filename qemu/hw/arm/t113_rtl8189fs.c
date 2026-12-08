@@ -192,8 +192,10 @@ static void rx_frame(Rtl8189fs *w, uint8_t *frame, size_t len, unsigned rate, un
  * The firmware's word that a frame went out and was acknowledged, for a frame that asked to
  * hear it: a "C2H" packet, number 3.  The driver reads the first byte after the two of
  * heading only (its two high bits: failed); a real report's other bytes are not known.
+ * NO_ACK: nobody acknowledged it (the network's access point is off the air): 01 there, as
+ * after the retries ran out (inferred; the driver takes any of the two bits as failed).
  */
-static void rx_tx_report(Rtl8189fs *w)
+static void rx_tx_report(Rtl8189fs *w, bool no_ack)
 {
     GByteArray *t = g_byte_array_sized_new(RX_DESC + 10);
     uint8_t d[RX_DESC + 10] = { 0 };
@@ -202,8 +204,9 @@ static void rx_tx_report(Rtl8189fs *w)
     stl_le_p(d + 8, 1 << 28);                   /* not a frame: a message of the firmware */
     d[RX_DESC] = 0x03;
     d[RX_DESC + 1] = w->c2h_seq++;
+    d[RX_DESC + 2] = no_ack ? 0x40 : 0;
     g_byte_array_append(t, d, sizeof(d));
-    DPRINT(w, "<- report: sent\n");
+    DPRINT(w, "<- report: %s\n", no_ack ? "not acknowledged" : "sent");
     rx_queue(w, t);
 }
 
@@ -431,7 +434,9 @@ static void tx_written(Rtl8189fs *w, const uint8_t *buf, size_t len)
             air_sent(w, d + offset, size, sec != 0);
         }
         if (d2 & (1 << 19)) {
-            rx_tx_report(w);
+            /* a frame to one station that is not on the air (its access point gone): nobody acknowledges it - the
+             * probes and null frames the driver sends to its network when it hears nothing from it */
+            rx_tx_report(w, size >= 10 && !(d[offset + 4] & 1) && !scribbler_ap_by_bssid(d + offset + 4));
         }
         at = ROUND_UP(at + offset + size, 8);
     }

@@ -211,13 +211,16 @@ static void rx_c2h(Rtl8821cu *w, uint8_t sub, const uint8_t *data, size_t len)
 /*
  * The firmware's word that a frame went out and was acknowledged, for a frame that asked to
  * hear it: sub-message 0x0f; the driver reads bits 31:30 of its third word (0: sent).
+ * NO_ACK: nobody acknowledged it (the network's access point is off the air): 01 there, the
+ * retries ran out (inferred).
  */
-static void rx_tx_report(Rtl8821cu *w, uint8_t macid)
+static void rx_tx_report(Rtl8821cu *w, uint8_t macid, bool no_ack)
 {
     uint8_t r[12] = { 0 };
 
     r[0] = macid;                               /* (the driver does not look at it; inferred) */
-    DPRINT(w, "<- report: sent\n");
+    r[11] = no_ack ? 0x40 : 0;
+    DPRINT(w, "<- report: %s\n", no_ack ? "not acknowledged" : "sent");
     rx_c2h(w, 0x0f, r, sizeof(r));
 }
 
@@ -489,7 +492,8 @@ static void tx_written(Rtl8821cu *w, const uint8_t *buf, size_t len)
             air_sent(w, d + offset, size, sec != 0);
         }
         if (d2 & (1 << 19)) {
-            rx_tx_report(w, d1 & 0x7f);
+            /* (a frame to one station that is not on the air - its access point gone: nobody acknowledges it) */
+            rx_tx_report(w, d1 & 0x7f, queue != QSEL_H2C && size >= 10 && !(d[offset + 4] & 1) && !scribbler_ap_by_bssid(d + offset + 4));
         }
         at = ROUND_UP(at + offset + size, 8);
     }
