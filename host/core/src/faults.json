@@ -65,7 +65,7 @@
       "acts_on": "the end switch's pin, or the driver's DIAG line (sensorless homing)",
       "kinds": [
         {"id": "stuck", "emu": "stop_pressed", "label": "Stuck pressed",
-         "effect": "The switch reads as pressed all the time.",
+         "effect": "The switch reads as pressed all the time. Klipper only notices when it backs off after homing (homing_retract_dist above 0); without that, as with the K1 family's sensorless homing, the axis homes at once wherever it stands and the print is offset.",
          "reaction": "Endstop {axis_lc} still triggered after retract"},
         {"id": "never", "emu": "stop_never", "label": "Never pressed",
          "effect": "The switch never reads as pressed (broken wire).",
@@ -111,7 +111,7 @@
       "kinds": [
         {"id": "out", "emu": "filament_out", "label": "Filament removed",
          "effect": "The switch reports no filament (only the switch: the extruder still extrudes).",
-         "reaction": "runout"}
+         "reaction": "print paused"}
       ]
     },
     {
@@ -123,7 +123,7 @@
         {"id": "runout", "emu": "filament_runout", "label": "Runs out",
          "effect": "The end of the filament passes the switch now; after the extruder has pushed it this much further, no more filament is fed.",
          "params": [{"key": "a", "unit": "mm", "default": 50, "label": "from the switch to the gears"}],
-         "reaction": "runout"}
+         "reaction": "print paused"}
       ]
     },
     {

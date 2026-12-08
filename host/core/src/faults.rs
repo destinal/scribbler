@@ -988,7 +988,7 @@ pub fn belongs(f: &Value, said: &str) -> bool {
     } else if part.starts_with("fan") {
         &["fan"]
     } else if part.contains("filament") || part.contains("spool") || part == "nozzle" {
-        &["filament", "runout", "extru"]
+        &["filament", "runout", "extru", "paused"]
     } else {
         &[]
     };
@@ -1233,13 +1233,17 @@ impl Watch {
             .collect();
         if !pending.is_empty() {
             let (klippy, message) = self.printer.klipper();
-            let errors: Vec<(f64, String)> = lines
+            let mut errors: Vec<(f64, String)> = lines
                 .iter()
                 .filter(|(_, _, e)| *e)
                 .map(|(t, s, _)| {
                     (*t, s.trim().trim_start_matches("// ").trim_start_matches("!! ").lines().next().unwrap_or("").to_string())
                 })
                 .collect();
+            // a pause is a reaction too: Klipper's filament sensor pauses the print and says so only in its log file
+            if self.printer.job().is_some_and(|j| j["state"] == "paused") {
+                errors.push((now, PAUSED.to_string()));
+            }
             for f in pending {
                 let came = f["on_unix"].as_f64().or(f["set_unix"].as_f64()).unwrap_or(now);
                 // (Klipper's own line first, at its own time; its state's message can be a later one's) - only one that
@@ -1345,6 +1349,9 @@ pub enum Caught {
 }
 
 /// The expected words in Klipper's lines or its state message, after the first fault came (`came`: Unix s).
+/// What the watch and run-test write down when the print pauses after a fault.
+pub const PAUSED: &str = "print paused";
+
 pub fn caught(expect: &str, within: f64, came: Option<f64>, now: f64, lines: &[(f64, String)], state_message: &str) -> Caught {
     let Some(came) = came else { return Caught::Waiting };
     let re = regex::RegexBuilder::new(expect).case_insensitive(true).build().ok();
@@ -1440,6 +1447,9 @@ impl TestWatch {
                 self.since = self.since.max(t);
                 self.lines.push((t, x["message"].as_str().unwrap_or("").to_string()));
             }
+        }
+        if !self.lines.iter().any(|(_, l)| l == PAUSED) && Live(m.id.clone()).job().is_some_and(|j| j["state"] == "paused") {
+            self.lines.push((now, PAUSED.to_string()));
         }
         let v = caught(&expect, self.t.within, first_on(&m.run_dir(), self.began), now, &self.lines, state_message);
         if v != Caught::Waiting {
@@ -1717,6 +1727,29 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_pause_after_a_runout_is_its_reaction() {
+        let run = run_dir("pause");
+        let fake = Arc::new(Fake::default());
+        *fake.job.lock().unwrap() = json!({"state": "printing", "layer": 3, "progress": null});
+        std::fs::write(
+            run.join(STATE),
+            serde_json::to_vec(&json!({"next_id": 2, "faults": [{"id": 1, "slot": 0, "words": "spool=runout:50mm", "part": "spool",
+                "at": "now", "state": "on", "set_unix": 1000.0, "on_unix": 1000.0, "reaction_usual": "print paused",
+                "emu": "fault0=kind=filament_runout,part=0,a=50,seed=1,id=1"}]}))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut w = Watch::with(&run, Box::new(Shared(fake.clone())));
+        assert!(w.look(1003.0).iter().all(|s| !s.contains("reaction")));
+        *fake.job.lock().unwrap() = json!({"state": "paused", "layer": 3, "progress": null});
+        let said = w.look(1004.0);
+        assert!(said.iter().any(|s| s.contains("Klipper said \"print paused\", 4.0 s after")), "{said:?}");
+        // and run-test's verdict on the same words
+        let lines = vec![(1004.0, PAUSED.to_string())];
+        assert_eq!(caught("print paused", 300.0, Some(1000.0), 1005.0, &lines, "Printer is ready"), Caught::Caught(PAUSED.into(), 4.0));
     }
 
     #[test]

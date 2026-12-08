@@ -1269,7 +1269,12 @@ folder - `[{"set": "x_motor=skip:2mm", "at": "layer=5"}, {"set": "nozzle_thermis
 
 With `--expect`, run-test ends `fault-caught` (exit status 0) when Klipper says those words (or
 what it usually says to that fault, `usual`) within `--within` (60 s unless given) of the fault,
-else `fault-missed` (exit status 2); its result has the faults and Klipper's reaction. Not
+else `fault-missed` (exit status 2); its result has the faults and Klipper's reaction. A paused
+print counts as a reaction ("print paused"): Klipper's filament sensor pauses the print but
+reports the runout only in its log file. run-test
+sets its faults once the print has begun - on the stock K1 family, after Creality's start sequence
+has heated and homed - so to fail the homing itself, set the fault with `scribbler fault ID set`
+before starting the print. Not
 modelled: a fan's cooling, a filament motion sensor, piezo and pad probes and probes fitted
 with `attach`, a brown-out, a thermal fuse. Cables, networks and storage are the next stage.
 
