@@ -641,6 +641,16 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      written into its flash as a programmer on its debug pins would - the printer's own
                                      updater is not run - at once with --now as above, else from the next start; it then
                                      is an entry of the chip's history
+  chips ID debug CHIP [--port N] [--wait] [--elf FILE] | debug CHIP off | debug
+                                     attach gdb to an emulated chip, like an SWD probe: starts QEMU's gdb server in the
+                                     chip's emulator on 127.0.0.1 only (the first free port from 3333, or --port), while
+                                     the chip keeps running. Prints the command to paste (gdb FILE.elf -ex \"target remote
+                                     127.0.0.1:3333\"), with the program's ELF if scribbler knows one that matches it
+                                     (--elf FILE, next to the program file, or next to a file given to use-file).
+                                     --wait: reset the chip and hold it until gdb continues. Halting the chip stops its
+                                     processor and clock, so Klipper may lose it as on a real board. off: stop the server
+                                     (a halted chip runs again). No chip named: the chips being debugged. Simulated chips
+                                     are refused. status shows the ports as chip_debug
   chips ID history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old
                                      the programs flashed into the printer's controller chips (by whatever software on
                                      the printer flashed them: SimpleAF's mcu update, a vendor's, DFU, a loader ...): one

@@ -1380,6 +1380,8 @@ impl Machine {
             crate::crash::add_to_status(&mut s, &self.run_dir(), &self.desc(), &|port| self.klipper_message(port));
             // faults set on its parts: on, armed, waiting, and Klipper's latest reaction (`faults`)
             crate::faults::add_to_status(&mut s, &self.run_dir());
+            // the chips with a debugger on them, and their ports (chipdebug.rs)
+            crate::chipdebug::add_to_status(&mut s, &self.run_dir());
         }
         s
     }

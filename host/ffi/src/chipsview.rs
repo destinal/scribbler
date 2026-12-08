@@ -12,7 +12,8 @@ use std::ffi::c_char;
 /// path outside the printer's folder in it) | {"op": "reset" | "power-cycle" | "boot", "chip",
 /// "off_ms" (power-cycle; 1000)} | {"op": "use", "chip", "which" (a stamp, "factory"), "now": true (in place while
 /// the printer runs, where the chip's "can"."use"."now" says so)} | {"op": "use-file", "chip", "file" (a program file not
-/// in the history: written into the flash as a programmer would), "now"} -> {"lines": [what was done]}.
+/// in the history: written into the flash as a programmer would), "now"} -> {"lines": [what was done]} |
+/// {"op": "debug", "chip", "port", "wait", "elf" | "off": true} -> chipdebug::on / off.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_chips_json(id: *const c_char, op: *const c_char) -> *mut c_char {
     let (id, op) = (text(id), text(op));
@@ -39,6 +40,21 @@ pub unsafe extern "C" fn nvm_chips_json(id: *const c_char, op: *const c_char) ->
             "use-file" => Ok(
                 json!({"lines": [chipsview::use_file(&m, &chip, std::path::Path::new(op["file"].as_str().unwrap_or("")), op["now"] == true)?]}),
             ),
+            // a debugger on the chip (chipdebug.rs): {"chip", "off": true | "port", "wait"} -> {"lines", "command", "port", ...}
+            "debug" => {
+                let ask = scribbler_core::chipdebug::Ask {
+                    chip: chip.clone(),
+                    off: op["off"] == true,
+                    port: op["port"].as_u64().map(|p| p as u16),
+                    wait: op["wait"] == true,
+                    elf: op["elf"].as_str().filter(|e| !e.is_empty()).map(std::path::PathBuf::from),
+                };
+                if ask.off {
+                    scribbler_core::chipdebug::off(&m, &chip)
+                } else {
+                    scribbler_core::chipdebug::on(&m, &ask)
+                }
+            }
             o => anyhow::bail!("no such chips operation \"{o}\""),
         }
     })

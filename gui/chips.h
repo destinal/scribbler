@@ -8,6 +8,7 @@
 #pragma once
 #include "shell.h"
 #include "widgets.h"
+#include "chipdebug.h"
 
 class ChipsView : public QWidget
 {
@@ -67,9 +68,10 @@ public:
         reset = button(tr("Reset"));
         power = button(tr("Power cycle"));
         boot = button(tr("Boot loader"));
+        debug = button(tr("Debug…"));      // (a debugger on the chip: chipdebug.h)
         copyAll = button(tr("Copy all"));
         copyAll->setToolTip(tr("This chip's full status as text, for a report (no paths outside the printer's folder)"));
-        for (QPushButton *b : {reset, power, boot, copyAll})
+        for (QPushButton *b : {reset, power, boot, debug, copyAll})
             head->addWidget(b);
         v->addLayout(head);
         // what the chip is and how it is connected: a line of its own under the name (the view is often narrow)
@@ -174,6 +176,7 @@ public:
         connect(power, &QPushButton::clicked, this, [this] { act("power-cycle", tr("Turn chip \"%1\" off and on again?").arg(chosen)); });
         connect(boot, &QPushButton::clicked, this, [this] { act("boot", tr("Reset chip \"%1\" into its boot loader?").arg(chosen)); });
         connect(copyAll, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(chip()["text"].toString()); });
+        connect(debug, &QPushButton::clicked, this, [this] { ChipDebugDialog::open(this->id, chosen, !crashOf(chosen).isEmpty(), this); });
         connect(copyPath, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(chip()["program"].toObject()["file"].toString()); });
         connect(copySha, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(chip()["program"].toObject()["sha256"].toString()); });
         connect(openFolder, &QPushButton::clicked, this, [this] {
@@ -414,7 +417,7 @@ private:
 
         const QJsonObject c = chip();
         const bool have = !c.isEmpty();
-        for (QPushButton *b : {reset, power, boot, copyAll, copyPath, openFolder, copySha})
+        for (QPushButton *b : {reset, power, boot, debug, copyAll, copyPath, openFolder, copySha})
             b->setEnabled(have);
         if (!have) {
             name->setText(error.isEmpty() ? (chips.isEmpty() ? tr("No controller chips") : QString()) : tr("Not read"));
@@ -439,6 +442,7 @@ private:
         arm(reset, can["reset"].toObject());
         arm(power, can["power_cycle"].toObject());
         arm(boot, can["boot"].toObject());
+        arm(debug, can["debug"].toObject());
 
         // -- crashed: the run's record first (crashbanner.h has the same words)
         const QJsonObject crash = crashOf(chosen);
@@ -625,7 +629,7 @@ private:
     QLabel *dot, *name, *what, *shut, *said, *useWords;
     QLabel *version, *loaderName, *file, *size, *from, *reports;
     QLabel *state, *runAs, *klipper, *line, *clock, *lastReset, *bytes, *simulated, *sharesPower;
-    QPushButton *reset, *power, *boot, *copyAll, *copyPath, *openFolder, *copySha;
+    QPushButton *reset, *power, *boot, *debug, *copyAll, *copyPath, *openFolder, *copySha;
     QBoxLayout *pair;
     QFormLayout *program, *running;
     QTreeWidget *history;

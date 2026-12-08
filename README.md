@@ -1193,6 +1193,41 @@ errors and the record as `chip_crash`; `logs` and run-test's logs take the run's
 `chip-crash.json` and its crash reports. Simulated chips are not watched: they run no program
 of their own that could crash.
 
+## A debugger on a chip
+
+You can attach gdb to an emulated chip, much like an SWD probe on its debug pins: scribbler
+starts QEMU's gdb server in that chip's emulator, on a port of this computer only (127.0.0.1,
+never another address), while the chip keeps running - nothing restarts. In the printer window,
+the Chips view has a "Debug…" button for the selected chip (so does the crash banner), and the
+command prints the same line to paste:
+
+    scribbler chips ID debug CHIP [--port N] [--wait] [--elf FILE]
+    scribbler chips ID debug CHIP off
+    scribbler chips ID debug                   # the chips being debugged, and their ports
+
+    $ scribbler chips k1c debug nozzle
+    chip "nozzle": gdb server started on 127.0.0.1:3333 (added live: the chip keeps running, nothing was restarted).
+      gdb-multiarch -ex "target remote 127.0.0.1:3333"
+    ELF: none known for this program (Klipper v0.10.0-...). Load your own ELF with symbols from the same build ...
+
+The port is the first free one from 3333 unless you pick one with `--port`; `status` lists them
+as `chip_debug`. The command names arm-none-eabi-gdb or gdb-multiarch if installed, otherwise a
+gdb that supports ARM. For symbols, scribbler offers an ELF it knows for the program the chip
+runs, after checking that its bytes match: one you gave with `--elf` (remembered for next time),
+`<name>.elf` or `klipper.elf` next to the program file, or one that was next to a file you gave
+to `use-file`. Otherwise load your own (Klipper's `out/klipper.elf` from the same build).
+`--wait` resets the chip and holds it there until gdb continues, so you can follow the program
+from its first instruction. `off` stops the server and lets a halted chip run again, like
+unplugging a probe.
+
+It behaves like a real probe: halting the chip in gdb stops its processor and its clock, and the
+Chips view shows "Chip halted by the debugger". Klipper gets no answer from the chip in the
+meantime and may shut down ("Timer too close", "Lost communication with MCU"), as with a real
+board; FIRMWARE_RESTART brings it back. A crashed chip keeps its memory and registers, so gdb can
+read them where the processor locked up, but it can't make the chip run again. Simulated chips
+are refused, with the reason: none of their program runs. Nothing is added until you ask, and
+after the printer's next start no chip has a debugger.
+
 ## The printer report
 
 Printer > Export printer report in the launcher (also the window's Machine menu, the list's

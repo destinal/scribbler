@@ -13,6 +13,7 @@ pub mod board;
 pub mod buffers;
 pub mod cfg;
 pub mod cfs;
+pub mod chipdebug;
 pub mod chipsview;
 pub mod composite;
 pub mod crash;

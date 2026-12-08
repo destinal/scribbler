@@ -24,6 +24,7 @@ public:
     std::function<void(const QString &)> onCopy;           // Copy details: the chip (its crash report's text)
     std::function<void()> onLog;                           // Klipper's log (the amber one)
     std::function<void(const QString &)> onReport;         // the report file's link: its path in the printer's folder
+    std::function<void(const QString &)> onDebug;          // Debug…: the chip (a debugger reads its memory and registers: chipdebug.h)
 
     CrashBanner()
     {
@@ -60,9 +61,11 @@ public:
         copy = button(tr("Copy details"), "plain");
         copy->setToolTip(tr("The crash report's text, for a bug report"));
         log = button(tr("Klipper's log"), "plain");
+        debug = button(tr("Debug…"), "plain");
+        debug->setToolTip(tr("Attach gdb to the crashed chip: its memory and registers are kept as they were when it failed"));
         details = button(tr("Details"), "link");
         smaller = button(QString(), "link");
-        for (QPushButton *x : {flash, chips, copy, log, details, smaller})
+        for (QPushButton *x : {flash, chips, copy, log, debug, details, smaller})
             b->addWidget(x);
         h->addLayout(b);
         h->setAlignment(b, Qt::AlignTop);
@@ -78,6 +81,7 @@ public:
             QTimer::singleShot(1500, copy, [this] { copy->setText(tr("Copy details")); });
         });
         connect(log, &QPushButton::clicked, this, [this] { if (onLog) onLog(); });
+        connect(debug, &QPushButton::clicked, this, [this] { if (onDebug) onDebug(record.value(QLatin1String("chip")).toString()); });
         connect(details, &QPushButton::clicked, this, [this] {
             open = !open;
             small_ = false;
@@ -265,6 +269,7 @@ private:
         chips->setVisible(!small_ && (red || !stop.value(QLatin1String("chip")).toString().isEmpty()));
         copy->setVisible(!small_);
         log->setVisible(!red && !small_);
+        debug->setVisible(red && !small_ && onDebug);
         details->setVisible(red && n > 0 && !small_);
         details->setText(open ? tr("Less") : tr("Details"));
         details->setToolTip(open ? tr("Hide details") : tr("What the chip's processor and program show: where it stopped, its fault registers, and the program compared with the expected one"));
@@ -288,7 +293,7 @@ private:
     QLabel *icon, *title, *more;
     QGridLayout *grid;
     QWidget *rowsBox;
-    QPushButton *flash, *chips, *copy, *log, *details, *smaller;
+    QPushButton *flash, *chips, *copy, *log, *debug, *details, *smaller;
 };
 
 // "Flash chip "mcu" again": the chip's whole programs from its flash history, the one the record

@@ -384,6 +384,16 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
     } else {
         ("running", "Running; unknown whether Klipper is talking to it".to_string())
     };
+    // a debugger on the chip (chipdebug.rs): asked only where one was put on; halted by it, that is its state
+    let (state, words) = match crate::chipdebug::live(&m.run_dir(), name, &q) {
+        Some(d) => {
+            let halted = d["halted"] == true && !matches!(state, "unpowered" | "held" | "dead");
+            let words = if halted { d["words"].as_str().unwrap_or("").to_string() } else { words };
+            l["debug"] = d;
+            (if halted { "halted" } else { state }, words)
+        }
+        None => (state, words),
+    };
     l["state"] = json!(state);
     l["state_words"] = json!(words);
     l
@@ -516,6 +526,7 @@ pub fn status(m: &Machine) -> Value {
             "shares_power": shares_power(m, name),
             "can": can(m, c, &sim, running),
         });
+        e["can"]["debug"] = crate::chipdebug::can(c, &sim, running);
         e["live"] = if running { live(m, index, c, &sim, &klipper, &done, &names) } else { unknown("the printer is off") };
         // the version the running chip reports, where it is not the file's
         let file_version = e["program"]["version"]["version"].as_str().map(str::to_string);
@@ -533,7 +544,7 @@ pub fn status(m: &Machine) -> Value {
 
 // ---- the actions
 
-fn chip_of(m: &Machine, name: &str) -> Result<(Value, Endpoint)> {
+pub(crate) fn chip_of(m: &Machine, name: &str) -> Result<(Value, Endpoint)> {
     let desc = m.desc();
     let Some(known) = simchips::chip_named(&desc, name) else {
         bail!("this printer's chips are {}", simchips::names(&desc).join(", "));
@@ -744,6 +755,8 @@ pub fn use_file(m: &Machine, name: &str, file: &Path, now: bool) -> Result<Strin
     std::fs::write(&tmp, &data)?;
     std::fs::rename(&tmp, &target)?;
     let _ = std::fs::remove_file(PathBuf::from(format!("{}.partial", target.display())));
+    // (an ELF with the program's symbols beside the file: kept in mind for a debugger, chipdebug.rs)
+    crate::chipdebug::remember_beside(&m.dir, file, &data, chip["family"].as_str().unwrap_or(""));
     let shown = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let Some(q) = q else {
         let package = chip["firmware"].as_str().filter(|f| !f.is_empty()).map(|f| m.dir.join("fw").join(f));
@@ -827,6 +840,9 @@ pub fn text(status: &Value, only: Option<&str>) -> String {
             }
             if l["shutdown"].is_object() {
                 line("shutdown", say(&l["shutdown"]["reason"]));
+            }
+            if l["debug"].is_object() {
+                line("debugger", say(&l["debug"]["words"]));
             }
             let k = &l["klipper"];
             line(

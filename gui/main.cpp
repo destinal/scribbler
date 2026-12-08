@@ -411,6 +411,7 @@ public:
         banner->onLog = [this] { showPage("klipper"); };
         banner->onReport = [this](const QString &file) { openInPrinterFolder(file); };
         banner->onClosed = [this] { crashBar->hide(); };
+        banner->onDebug = [this](const QString &chip) { ChipDebugDialog::open(this->id, chip, true, this); };
 
         // -- at the printer
         handsDock = new QDockWidget(tr("At the printer"), this);
@@ -1509,6 +1510,13 @@ public:
                 showChip(chipName);
             else
                 chipsView->command(op, chipName, arg.section(' ', 2, 2));
+        } else if (what == "debug") {       // "debug NAME [wait] [FILE.png]": the debugger dialog of a chip, put on (chipdebug.h); its picture
+            ChipDebugDialog *d = ChipDebugDialog::open(id, arg.section(' ', 0, 0), !banner->current().isEmpty(), this);
+            const QString shot = arg.section(' ', -1);
+            if (arg.section(' ', 1, 1) != "show")
+                QTimer::singleShot(1500, d, [d, arg] { d->press(arg.section(' ', 1, 1) == "wait"); });
+            if (shot.endsWith(".png"))
+                QTimer::singleShot(5000, d, [d, shot] { d->grab().save(shot); });
         } else if (what == "crash") {       // "crash details|smaller": the banner's Details or Smaller, as if clicked
             banner->setOpen(arg == "details");
             if (arg == "smaller")
