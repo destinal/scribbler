@@ -582,9 +582,9 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
   describe PRINTER.CFG [FW-DIR] [model=MODEL] [CHIP=DONOR ...]
                                      the simulator's description of a Klipper configuration; model=: a model of
                                      models.json or a file with one (FILE.json); bed_mcu=nozzle_mcu:
-                                     a chip without firmware of its own runs another's (as the Hi's does);
-                                     --machine-file OUT: also the machine file made of it (SCRIBBLER_MACHINE_FILE=1:
-                                     the description printed is the one made back from that machine file)
+                                     a chip without firmware of its own runs another's (as the Hi's does).
+                                     This is what the import reads from a printer.cfg (`hw import` makes the
+                                     hardware file from it); no printer runs from it
   The hardware file - machines/ID/hardware.json (format 3): boards, the parts on their connectors, the mechanics.
   Reference: docs/hardware-file.md. A printer of a model with a template, or drafted from its printer.cfg, runs from it.
   hw ID [check|json|--json]          show the machine: its template and what you changed, boards, chips and how each
@@ -592,7 +592,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      check: the same, exit 1 if the file has an error. json: the printer.json the file
                                      gives. --json: everything the Hardware page shows
   hw import printer.cfg [model=ID] [fw=FOLDER] [fw.CHIP=klipper.bin] [chip.CHIP=FAMILY] [board.CHIP=BOARD]
-            [title=TEXT] [--out FILE] [--format 1]
+            [title=TEXT] [--out FILE]
                                      draft a hardware file from a printer's printer.cfg (which is only read). Each
                                      controller chip gets the library board whose connectors match its pins best -
                                      the match and the runner-up are shown - or, if nothing matches well, a bare
@@ -602,7 +602,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      Values the config doesn't state are marked guessed, inferred or from-config,
                                      and sections that couldn't be turned into parts are listed as not read.
                                      model=ID and fw=FOLDER (a known model and its firmware files) add what that
-                                     model knows. --format 1 writes the older machine file instead
+                                     model knows
   hw ID review | confirm N|PATH ...|--all [MARK] | accept
                                      go through a drafted hardware file. review lists what the import wasn't sure
                                      of, least certain first, with the line in hardware.json and the printer.cfg
@@ -699,32 +699,11 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      reported: update takes the template's for it. A board's newer revision is
                                      taken the same way; one whose copy in the lock was edited by hand stays:
                                      `update boards.NAME` takes the library's.
-  Format 1 (being retired) - a printer on an older machine file, or one that still follows its printer.cfg. The same
-  words mean something else there: `add` takes a part template, `export-config` lists changes, not parts.
-  hw ID [check|json|topology|pins]   the printer's hardware as parts (its machine file, hardware.json): boards, chips,
-                                     links and the parts on each chip's pins, as a tree; check: validated against the
-                                     parts library (errors, warnings, info; exit 1 on an error); json: the file;
-                                     topology: the emulators it makes; pins: each chip's pins, what they can do (USART0
-                                     TX, ADC IN15) and the parts on them. A printer made before machine files
-                                     shows one made from its printer.json (not saved). At a start printer.json is made
-                                     from the machine file instead of printer.cfg with SCRIBBLER_MACHINE_FILE=1 or
-                                     `set ID machine_file=on` (otherwise as before)
-  hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ...
-                                     change the hardware: add a part (templates: temperature_sensor, heater_generic,
-                                     fan_generic; pins as printer.cfg writes them, e.g. `hw ID add heater_generic
-                                     name=dryer heater_pin=nozzle_mcu:PB9 sensor_pin=nozzle_mcu:PC0`), take one out, change
-                                     a pin or figure. The printer then follows its machine file (machine_file=on); the
-                                     simulated hardware changes at its next start. The printer's printer.cfg is NOT
-                                     written: what it does not say yet is listed, and export-config gives the lines
-  hw ID export-config [--out FILE] [--diff] | backups
-                                     the lines the printer's printer.cfg would need to match the hardware -
-                                     sections of added parts, pins of stock parts that moved, sections of parts taken
-                                     out, the lines of fitted parts (mod) - to FILE on this computer or the screen, for
-                                     you to apply (the Files page, Mainsail/Fluidd, adb push); --diff: as a unified
-                                     diff against the configuration as it is (`patch -p1` in its folder). Read only:
-                                     scribbler never writes the printer's configuration or Klipper's files. `hw ID`
-                                     notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
-                                     files); `hw ID backups`: the original files, kept on this computer
+  hw ID backups                      the configuration files as they were before an early version of scribbler wrote to
+                                     them, kept on this computer (scribbler no longer writes a printer's configuration)
+  A printer made by an earlier version (it followed its printer.cfg, or had a format 1 machine file) is given its
+  hardware file at its next start, by itself: its model's template where that is the same machine, else a draft
+  from its own printer.cfg, with what differs listed. `hw ID moves` tells how a printer came to its file.
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file
@@ -1110,15 +1089,9 @@ fn go(args: &[String]) -> Result<()> {
             let Some(cfg) = args.get(1) else { bail!("describe PRINTER.CFG [FW-DIR]") };
             let mut hints = scribbler_core::cfg::Hints::default();
             let mut fw = None;
-            // the machine file (hw.rs): --machine-file OUT writes it; with SCRIBBLER_MACHINE_FILE=1 the description
-            // printed is the one made from it (written out and read back), for comparing the two paths
-            let mut model_v = serde_json::Value::Null;
-            let mut machine_file: Option<&str> = None;
-            let mut rest = args[2..].iter();
-            while let Some(a) = rest.next() {
+            for a in &args[2..] {
                 if a == "--machine-file" {
-                    machine_file = rest.next().map(String::as_str);
-                    continue;
+                    bail!("describe --machine-file made a format 1 machine file, which is retired. The hardware file (format 3) is made by: scribbler hw import PRINTER.CFG [model=ID] [fw=FOLDER] --out FILE");
                 }
                 match a.split_once('=') {
                     // what a model knows besides (its chips' firmware files and families, fan signals ...)
@@ -1133,31 +1106,12 @@ fn go(args: &[String]) -> Result<()> {
                         let stand_in = std::mem::take(&mut hints.stand_in);
                         hints = scribbler_core::cfg::Hints::of_model(&model);
                         hints.stand_in.extend(stand_in);
-                        model_v = model;
                     }
                     Some((chip, donor)) if !Path::new(a).exists() => drop(hints.stand_in.insert(chip.to_string(), donor.to_string())),
                     _ => fw = Some(Path::new(a)),
                 }
             }
             let (d, guesses) = scribbler_core::cfg::describe_with(Path::new(cfg), fw, &hints)?;
-            let through = scribbler_core::hw::switched_on(&serde_json::Value::Null);
-            if machine_file.is_some() || through {
-                use scribbler_core::hw;
-                let mut m = hw::import::from_description(&d, &hw::import::Context::of_model(&model_v))?;
-                m["notes"] = serde_json::json!(guesses);
-                let text = scribbler_core::jsonfmt::to_string(&m);
-                if let Some(f) = machine_file {
-                    std::fs::write(f, &text)?;
-                }
-                if through {
-                    let back: serde_json::Value = serde_json::from_str(&text)?;
-                    for g in &guesses {
-                        eprintln!("guess: {g}");
-                    }
-                    show(&hw::compile::printer_json_upto(&back, hw::Stage::Config)?);
-                    return Ok(());
-                }
-            }
             for g in guesses {
                 eprintln!("guess: {g}");
             }

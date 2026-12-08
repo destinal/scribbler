@@ -495,31 +495,6 @@ fn proven_names() -> String {
         .join(", ")
 }
 
-/// The machine file (hardware.json) says for each chip how it runs: kept in step with the
-/// settings when they change, not only at the next start.
-pub fn keep_machine_file(m: &Machine) {
-    let Ok(Some(mut hw)) = crate::hw::load(&m.dir) else { return };
-    let settings = &m.meta["settings"];
-    let mut changed = false;
-    for b in hw["boards"].as_array_mut().into_iter().flatten() {
-        for c in b["chips"].as_array_mut().into_iter().flatten() {
-            if c["run"] == "absent" || c["core"] == true {
-                continue;
-            }
-            let want = json!(kind(settings, c["id"].as_str().unwrap_or("")));
-            if c["run"] != want {
-                c["run"] = want;
-                changed = true;
-            }
-        }
-    }
-    if changed {
-        if let Err(e) = crate::hw::save(&m.dir, &hw) {
-            eprintln!("warning: the machine file (hardware.json) could not be updated: {e:#}");
-        }
-    }
-}
-
 /// What the chip's emulator says of each thermistor on chip number `index` that the description
 /// lists as unwired (printer_boards.c's line, the same words).
 pub fn unwired_sensors(desc: &Value, index: usize) -> Vec<String> {

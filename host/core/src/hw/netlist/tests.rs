@@ -649,10 +649,11 @@ fn a_new_printer_of_a_templated_model_is_made_on_the_file_with_its_chips_simulat
     let said = said.into_inner().join("\n");
     assert!(said.contains("the nearest match, marked as a draft") && said.contains("  height: 243.0 now, 246.0 on the template"), "{said}");
 
-    // a model without a template (the K2 Plus, not supported yet): it cannot be made, and how to make a file by hand is said
+    // a model without a template (the K2 Plus, not supported yet): its file is drafted from its printer.cfg; where
+    // that cannot be done (here: a printer.cfg with no chip) it is not made, and how to make a file by hand is said
     let mut m = printer("new-k2plus", "k2-plus", json!({}));
     let e = adopt::at_create(&mut m, None, &|l| panic!("nothing to say: {l}")).unwrap_err().to_string();
-    assert!(e.contains("no hardware template for the model \"k2-plus\"") && e.contains("scribbler hw import"), "{e}");
+    assert!(e.contains("no hardware file could be drafted") && e.contains("scribbler hw import PRINTER.CFG model=k2-plus"), "{e}");
     assert!(!adopted(&m.dir) && !m.dir.join(crate::hw::FILE).exists());
     assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
 }
@@ -718,7 +719,7 @@ fn the_settings_and_the_dial_change_the_file_in_place() {
     // a printer that follows its printer.cfg: its settings are what they are, and the old way is untouched
     let legacy = printer("presets-legacy", "ender3-v3-ke", json!({"chips": "simulated"}));
     assert_eq!(run::settings(&legacy), legacy.meta["settings"]);
-    assert!(run::set(&legacy, None, EMULATED, false, None).unwrap_err().to_string().contains("follows its printer.cfg"));
+    assert!(run::set(&legacy, None, EMULATED, false, None).unwrap_err().to_string().contains("has no hardware file"));
 }
 
 /// `hw ID run CHIP simulated dict=FILE` and its setting: the file checked, a copy in the printer's folder, the
@@ -999,9 +1000,12 @@ fn a_dry_run_writes_nothing_of_the_printer_s() {
     let looked = m.description_now(&dir).unwrap();
     assert!(dir.join("cfg-now/printer.cfg").is_file() && dir.join("cfg-hw/printer.cfg").is_file() && folder(&m.dir) == before);
     let _ = std::fs::remove_dir_all(&dir);
-    m.prepare().unwrap();
+    // without a hardware file a printer is not described from its printer.cfg any more: the error says what to do
+    let refused = m.prepare().unwrap_err().to_string();
+    assert!(refused.contains("has no hardware file") && refused.contains("adopt") && refused.contains("hw import"), "{refused}");
+    m.prepare_new().unwrap();
     assert_eq!(std::fs::read(m.dir.join("printer.json")).unwrap(), looked);
-    assert!(m.dir.join("cfg-hw/printer.cfg").is_file() && m.dir.join(crate::hw::FILE).is_file() && folder(&m.dir) != before);
+    assert!(m.dir.join("cfg-hw/printer.cfg").is_file() && folder(&m.dir) != before);
 }
 
 /// adopt -> unadopt -> adopt on a real configuration, each step compared with what a start
@@ -1027,14 +1031,14 @@ fn adopt_unadopt_adopt_on_a_real_configuration() {
     let json = |m: &Printer| std::fs::read(m.dir.join("printer.json")).unwrap();
     // the old way, as a start writes it; then a setting changed since that "start" (phase 1 refused such a printer)
     m.meta["started"] = json!(1.0);
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     let with_fast_heat = json(&m);
     m.set_settings(&json!({"fast_heat": "off"})).unwrap();
     let done = adopt::adopt(&mut m, true).unwrap();
     assert!(done.identical && !done.switched && !adopted(&m.dir), "{:?}", done.lines);
     // (the dry run compared with a description made anew, beside the printer: the printer's own file is as it was)
     assert_eq!(json(&m), with_fast_heat);
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     let legacy = json(&m);
     assert_ne!(legacy, with_fast_heat);
     // adopt: byte for byte; the chips go on as they ran, and machine.json says nothing of them any more
@@ -1043,7 +1047,7 @@ fn adopt_unadopt_adopt_on_a_real_configuration() {
     assert_eq!(run_of(&m), SIMULATED);
     assert!(stored_settings(&m)["chips"].is_null());
     std::fs::remove_file(m.dir.join("printer.json")).unwrap();
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     assert_eq!(json(&m), legacy);
     // a comment by hand, and the chip set emulated in the file
     std::fs::write(m.dir.join(crate::hw::FILE), file(&m).replace("\"stepper_x\"", "// mine\n    \"stepper_x\"")).unwrap();
@@ -1057,14 +1061,14 @@ fn adopt_unadopt_adopt_on_a_real_configuration() {
     assert_eq!(std::fs::read_to_string(m.dir.join(KEPT)).unwrap(), mine);
     m.set_settings(&json!({"chips": "simulated"})).unwrap();
     std::fs::remove_file(m.dir.join("printer.json")).unwrap();
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     assert_eq!(json(&m), legacy);
     // adopt again: the kept file is taken up, with the comment; the chips as the settings have them now
     let done = adopt::adopt(&mut m, false).unwrap();
     assert!(done.identical && done.switched, "{:?}", done.lines);
     assert_eq!(file(&m), mine.replace("\"run\": \"emulated\"", "\"run\": \"simulated\""));
     assert!(!m.dir.join(KEPT).exists() && stored_settings(&m)["chips"].is_null());
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     assert_eq!(json(&m), legacy);
 }
 
@@ -2454,7 +2458,7 @@ fn a_move_is_put_back_byte_for_byte_and_made_again_at_the_next_start() {
     std::fs::create_dir_all(&files).unwrap();
     let mine = files.join("klipper.hex");
     std::fs::write(&mine, program(&made_up("gd32f303xe", json!({}), &[], &[]))).unwrap();
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     m.set_settings(&json!({"chips": "emulated"})).unwrap();
     m.set_settings(&json!({"chip.mcu": {"run": "simulated", "dict": mine.display().to_string()}})).unwrap();
     let settings = stored_settings(&m);
@@ -2462,8 +2466,9 @@ fn a_move_is_put_back_byte_for_byte_and_made_again_at_the_next_start() {
         (settings["chips"].as_str(), settings["chip.mcu"].as_str(), settings["chip.mcu.dict"].as_str()),
         (Some(EMULATED), Some(SIMULATED), Some("chip-dict/mcu/klipper.hex"))
     );
-    // a start: printer.json from its configuration (and its first format 1 machine file)
-    m.prepare().unwrap();
+    // as an earlier version's start left it: printer.json from its configuration, and a format 1 machine file
+    m.prepare_new().unwrap();
+    std::fs::write(m.dir.join(crate::hw::FILE), "{\"format\": 1, \"boards\": [], \"parts\": []}\n").unwrap();
     let keep = [crate::hw::FILE, "printer.json"];
     let before: Vec<Vec<u8>> = keep.iter().map(|f| std::fs::read(m.dir.join(f)).unwrap()).collect();
     // the dry run lists what the move would change, and moves nothing
@@ -2529,7 +2534,7 @@ fn a_real_ke_moves_at_its_start_and_back_byte_for_byte() {
         }
     }
     // a start: printer.json from printer.cfg, then the move
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     let (legacy, format1, settings) =
         (std::fs::read(m.dir.join("printer.json")).unwrap(), std::fs::read(m.dir.join(crate::hw::FILE)).unwrap(), stored_settings(&m));
     let said = adopt::at_start(&mut m);
@@ -2537,7 +2542,7 @@ fn a_real_ke_moves_at_its_start_and_back_byte_for_byte() {
     assert_eq!(run_of(&m), SIMULATED);
     // its next start from the file: the same printer.json
     std::fs::remove_file(m.dir.join("printer.json")).unwrap();
-    m.prepare().unwrap();
+    m.prepare_new().unwrap();
     assert_eq!(std::fs::read(m.dir.join("printer.json")).unwrap(), legacy);
     // back
     let said = adopt::unadopt(&mut m).unwrap();

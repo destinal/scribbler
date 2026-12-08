@@ -1,11 +1,13 @@
 //! A printer's configuration as it is now - read only (nothing in this program writes a printer's printer.cfg):
 //! through adb while the printer runs, out of its storage while it is off (`current`), for the config check
-//! (`netlist::lint`); and a unified diff of two texts (`unified`).
+//! (`netlist::lint`); a unified diff of two texts (`unified`); and the folders in which earlier versions of this
+//! program, which did write there, kept the files as they were (`backups`).
 
 use crate::adbfiles;
 use crate::machine::Machine;
 use anyhow::{bail, Context, Result};
 use indexmap::IndexMap;
+use serde_json::{json, Value};
 
 /// How the configuration can be reached now.
 #[derive(Debug, Clone, PartialEq)]
@@ -204,5 +206,22 @@ pub fn unified(name: &str, before: &str, after: &str) -> String {
             }
         }
     }
+    out
+}
+
+/// The folder, in a printer's own folder on this computer, where earlier versions of this
+/// program kept the configuration files as they were before each time they wrote printer.cfg
+/// (each a folder named by its time). Only listed now: `backups`.
+pub const BACKUPS: &str = "hw-backups";
+
+/// The folders on this computer where earlier versions of this program kept a printer's
+/// configuration files as they were before writing them, newest first: (stamp, files, what
+/// was changed then, the folder). The original bytes are there for the user to put back by hand.
+pub fn backups(m: &Machine) -> Vec<Value> {
+    let mut out: Vec<Value> = std::fs::read_dir(m.dir.join(BACKUPS)).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| {
+        let about = std::fs::read_to_string(e.path().join("about.json")).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()).unwrap_or(Value::Null);
+        json!({"backup": e.file_name().to_string_lossy(), "files": about["files"], "changes": about["changes"], "via": about["via"], "folder": e.path().display().to_string()})
+    }).collect();
+    out.sort_by(|a, b| b["backup"].as_str().cmp(&a["backup"].as_str()));
     out
 }

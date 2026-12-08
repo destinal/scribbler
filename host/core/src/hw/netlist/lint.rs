@@ -1391,7 +1391,7 @@ fn holders_believed(m: &Machine, believed: &Believed) -> Vec<Finding> {
 /// start read it (cfg-now: no cost, for `status`).
 pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Report> {
     if !super::adopted(&m.dir) {
-        anyhow::bail!("this printer follows its printer.cfg (Legacy): its hardware IS what printer.cfg says, so there is nothing to check one against the other. `scribbler hw {} adopt` gives it a hardware file of its own", m.id);
+        anyhow::bail!("{}", crate::hw::no_file(&m.id));
     }
     let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
     let defs = super::defs_of(&m.dir);

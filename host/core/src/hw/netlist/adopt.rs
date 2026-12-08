@@ -428,13 +428,8 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     }
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
     let template = template_for(&model);
-    if template.is_none() && !super::own::is_own(m) {
-        anyhow::bail!(
-            "there is no hardware template for the model \"{model}\" yet, so this printer cannot be given a hardware file by itself. \
-             Make one from its printer.cfg: scribbler hw import PRINTER.CFG model={model} --out {}",
-            m.dir.join(crate::hw::FILE).display()
-        );
-    }
+    // (a model with no template - a generic printer, or a model made before its template was written: its file
+    // is drafted from its own printer.cfg below)
     let mut lines = Vec::new();
     if m.running() {
         lines.push(
@@ -464,7 +459,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         scratch = Some(dir);
         lines.push("compared with printer.json as a start would write it now (rebuilt from the printer's configuration and settings, beside the printer: nothing of the printer was written)".into());
     } else if !m.running() && by == By::Adopt {
-        m.prepare().map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?;
+        m.prepare_unmoved().map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?;
         lines.push("compared with printer.json as a start writes it now (rebuilt from the printer's configuration and settings)".into());
     } else if by == By::Start {
         lines.push("compared with the printer.json this start wrote from the printer's configuration and settings".into());

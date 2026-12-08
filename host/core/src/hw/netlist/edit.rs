@@ -13,7 +13,7 @@ use serde_json::{json, Map, Value};
 
 pub(super) fn file(m: &Machine) -> anyhow::Result<String> {
     if !adopted(&m.dir) {
-        anyhow::bail!("this printer follows its printer.cfg (Legacy): these commands edit a hardware file of its own (`scribbler hw {} adopt` gives it one)", m.id);
+        anyhow::bail!("{}", crate::hw::no_file(&m.id));
     }
     Ok(std::fs::read_to_string(m.dir.join(crate::hw::FILE))?)
 }

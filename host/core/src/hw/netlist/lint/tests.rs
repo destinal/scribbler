@@ -429,7 +429,7 @@ fn a_start_reports_and_only_a_strict_one_refuses() {
     assert!(of_printer(&m, false).unwrap().no_config.is_some());
     // a printer that follows its printer.cfg has nothing to check against
     std::fs::remove_file(m.dir.join(crate::hw::FILE)).unwrap();
-    assert!(of_printer(&m, false).unwrap_err().to_string().contains("Legacy"));
+    assert!(of_printer(&m, false).unwrap_err().to_string().contains("has no hardware file"));
 }
 
 #[test]

@@ -229,10 +229,7 @@ pub fn set_in_text(
 /// firmware file (one chip; `simdict`); without it a simulated chip speaks by its own program's.
 pub fn set(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dict: Option<&Path>) -> anyhow::Result<Vec<String>> {
     if !adopted(&m.dir) {
-        anyhow::bail!(
-            "this printer follows its printer.cfg (Legacy): its chips are set with `scribbler set {} chips=...` or chip.NAME=...",
-            m.id
-        );
+        anyhow::bail!("{}", crate::hw::no_file(&m.id));
     }
     let done = set_file(m, which, kind, unproven_ok, dict);
     // (a copy no chip speaks by any more - or one taken for a change that was then not written - goes)
@@ -322,10 +319,7 @@ fn flag(text: &str, path: &str, on: bool) -> anyhow::Result<String> {
 /// part - Klipper without a motor or a thermistor - is the printer's, as with the part unplugged).
 pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> {
     if !adopted(&m.dir) {
-        anyhow::bail!(
-            "this printer follows its printer.cfg (Legacy): a part is disabled in a hardware file of its own (`scribbler hw {} adopt`)",
-            m.id
-        );
+        anyhow::bail!("{}", crate::hw::no_file(&m.id));
     }
     let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE))?;
     let doc = super::jsonc::parse(&text).map_err(|e| anyhow::anyhow!("hardware.json:{}  {}", e.line, e.what))?;

@@ -6,7 +6,7 @@
 //!
 //! A capture is a folder, `<printer>/captures/<UTC time>/`:
 //! - `capture.json`: the printer, the mode, the chips (index, family, firmware file), the selected
-//!   signals with their names (from the machine file) and groups;
+//!   signals with their names (from the hardware file) and groups;
 //! - `events/<chip>.evt` and `<chip>.json`: what each chip's emulator recorded (events.rs says how);
 //! - after it ends: `messages.txt`, `<chip>.dict.json`, `capture.vcd`, `capture.sr`, `README.txt`
 //!   (export.rs).
@@ -105,7 +105,7 @@ pub fn group_of(context: &str, key: &str) -> &'static str {
 }
 
 /// The printer's capturable pins: [{"id": "mcu.PC2", "chip", "index", "pin", "number", "names", "group"}],
-/// from what its emulators run (run/printer.json, else printer.json: "N:PXn") named by its machine file.
+/// from what its emulators run (run/printer.json, else printer.json: "N:PXn") named by its hardware file.
 pub fn signals_of(desc: &Value, hw: &Value) -> Vec<Value> {
     let chips: Vec<String> =
         desc["mcus"].as_array().into_iter().flatten().map(|m| m["name"].as_str().unwrap_or("mcu").to_string()).collect();

@@ -1,4 +1,4 @@
-//! `scribbler hw ID ...`: a printer's machine file (printers from parts) - shown, checked, and
+//! `scribbler hw ID ...`: a printer's hardware file (hardware.json, format 3) - shown, checked, and
 //! changed; and the lines its printer.cfg would need, exported to this computer for the user to
 //! apply (nothing here writes the printer's configuration).
 
@@ -7,78 +7,11 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|--json|set PART key=value...|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|remove PART|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|disable PART|enable PART|run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|export-config [PART...|--all] [--out FILE]|update PATH|all|history|undo|revert STAMP|template|review|confirm N|PATH|--all [MARK]|accept|adopt [--dry-run] [--anyway]|unadopt]; format 1 (being retired): hw ID [topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups]";
-
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
 
 fn show(v: &Value) {
     println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
-}
-
-/// key=value words as text (pins and thermistor types are text, whatever they look like).
-fn words(args: &[String]) -> serde_json::Map<String, Value> {
-    args.iter().filter_map(|a| a.split_once('=')).map(|(k, v)| (k.to_string(), json!(v))).collect()
-}
-
-/// What printer.cfg would need, in words (the export's summary).
-fn say_export(m: &Machine, p: &Value) {
-    if let Some(w) = p["why_not"].as_str() {
-        println!("could not read printer.cfg to work out what it needs: {w}");
-        return;
-    }
-    let changes: Vec<&str> = p["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if changes.is_empty() {
-        println!("printer.cfg: already matches the hardware");
-    } else {
-        println!("printer.cfg does not have this yet (scribbler does not write it):");
-        for c in &changes {
-            println!("  {c}");
-        }
-        println!("the lines to apply yourself: scribbler hw {} export-config [--out FILE] [--diff]", m.id);
-    }
-    let left: Vec<&str> = p["left"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if !left.is_empty() {
-        println!("nothing exported for ({}): {}", left.len(), left.join("; "));
-    }
-}
-
-/// `hw ID export-config [--out FILE] [--diff]`: the lines (or a unified diff against the
-/// configuration as it is) to a file on this computer, or to the screen.
-fn export_config(m: &Machine, args: &[String]) -> Result<()> {
-    let mut out = None;
-    let mut diff = false;
-    let mut i = 0;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--diff" => diff = true,
-            "--out" => {
-                i += 1;
-                out = Some(args.get(i).cloned().ok_or_else(|| anyhow::anyhow!("--out FILE"))?);
-            }
-            other => bail!("hw ID export-config [--out FILE] [--diff]: not \"{other}\""),
-        }
-        i += 1;
-    }
-    let e = hw::config::export(m)?;
-    let title = hw::config::printer_title(m);
-    let text = if diff { e.diff(&title) } else { e.lines(&title) };
-    match out {
-        Some(file) => {
-            std::fs::write(&file, &text).map_err(|err| anyhow::anyhow!("{file}: {err}"))?;
-            eprintln!(
-                "{}: {} ({} change(s) in {}; configuration {})",
-                file,
-                if diff { "a unified diff" } else { "the lines" },
-                e.changes.len(),
-                if e.is_empty() { "no file".to_string() } else { e.after.keys().cloned().collect::<Vec<_>>().join(", ") },
-                e.source
-            );
-            eprintln!("written on this computer only: nothing was changed on the printer");
-        }
-        None => print!("{text}"),
-    }
-    Ok(())
 }
 
 pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
@@ -93,7 +26,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
     // a draft's review (a hardware file made by `hw import`): what the import was unsure of, settled item by item
     if let Some(word @ ("review" | "confirm" | "accept")) = args.first().map(String::as_str) {
         if !hw::netlist::adopted(&m.dir) {
-            bail!("{} follows its printer.cfg: there is no draft hardware file to {word} (`scribbler hw import` makes one)", m.id);
+            bail!("{}", hw::no_file(&m.id));
         }
         let said = match word {
             "review" => hw::netlist::review::review(&m.dir)?,
@@ -228,11 +161,24 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         }
         return Ok(());
     }
+    if args.len() == 1 && args[0] == "moves" {
+        // how the printer came to its hardware file (and went back, if it ever did)
+        let said = hw::netlist::adopt::moves_said(m);
+        if said.is_empty() && hw::netlist::adopted(&m.dir) {
+            println!("this printer was made on its hardware file: it never moved to it from a printer.cfg");
+        } else if said.is_empty() {
+            println!("{}", hw::no_file(&m.id));
+        }
+        for l in said {
+            println!("{l}");
+        }
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("history") && args.len() == 1 && !hw::netlist::adopted(&m.dir) {
-        // a printer that follows its printer.cfg: its moves to a hardware file of its own and back, if any
+        // a printer with no hardware file: how it came to one and went back, if it ever did
         let said = hw::netlist::adopt::moves_said(m);
         if said.is_empty() {
-            println!("this printer follows its printer.cfg (Legacy) and has never run from a hardware file of its own");
+            println!("{}", hw::no_file(&m.id));
         }
         for l in said {
             println!("{l}");
@@ -373,110 +319,50 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 }
                 Ok(())
             }
-            Some(other) => bail!("`hw ID {other}` is not available for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
-                                  lint, ack, unack, fix, set, plug, add, remove, rename, replace, board, export-config, kits, add-kit, remove-kit, holder, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
+            Some("backups") => {
+                backups(m);
+                Ok(())
+            }
+            Some(op @ ("topology" | "pins" | "templates" | "config")) => bail!("{}", retired(op)),
+            Some(other) => bail!("there is no `hw ID {other}`. There are: hw ID (the machine), check, json, --json, \
+                                  lint, ack, unack, fix, set, plug, add, remove, rename, replace, board, export-config, kits, add-kit, remove-kit, holder, disable, enable, run, history, undo, revert, update, moves, backups, unadopt; or edit the file by hand (checked at each start)"),
         };
     }
-    if args.first().map(String::as_str) == Some("export-config") {
-        return export_config(m, &args[1..]);
-    }
-    let (file, own) = hw::of_printer(m)?;
+    // a printer with no hardware file (made by an earlier version and not started since): nothing describes its
+    // hardware until it has one
     match args.first().map(String::as_str) {
-        None => {
-            if !own {
-                println!("(no machine file yet: this one is made from the printer's printer.json, not saved)");
-            }
-            for l in hw::show::tree(&file) {
-                println!("{l}");
-            }
-            for n in hw::config::notices(m) {
-                println!("note: {n}");
-            }
-        }
-        Some("check") => {
-            let issues = hw::check::check(&file);
-            for i in &issues {
-                println!("{:7} {}: {}", i.level, i.at, i.what);
-            }
-            let errors = issues.iter().filter(|i| i.level == "error").count();
-            println!("{} error(s), {} warning(s){}", errors, issues.iter().filter(|i| i.level == "warning").count(),
-                     if own { "" } else { " (a machine file made from printer.json, not the printer's own)" });
-            if errors > 0 {
-                std::process::exit(1);
-            }
-        }
-        Some("json") => show(&file),
-        Some("topology") => show(&hw::compile::topology(&file)?),
-        Some("pins") => {
-            for c in hw::show::pin_table(&file) {
-                println!("{} ({}, on {})", c["chip"].as_str().unwrap_or(""), c["family"].as_str().unwrap_or(""), c["board"].as_str().unwrap_or(""));
-                for p in c["pins"].as_array().into_iter().flatten() {
-                    let on: Vec<&str> = p["parts"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-                    println!("  {:5} {:28} {}", p["pin"].as_str().unwrap_or(""), p["function"].as_str().unwrap_or(""), on.join(", "));
-                }
-            }
-        }
-        Some("templates") => {
-            for t in hw::edit::TEMPLATES {
-                println!("{:20} {} - {}", t.id, t.name, t.about);
-                for p in t.params {
-                    println!("    {}={}  {}{}", p.key, if p.default.is_empty() { "?" } else { p.default }, p.label,
-                             if p.what.contains('|') { format!(" ({})", p.what.replace('|', ", ")) } else { String::new() });
-                }
-            }
-            println!("thermistor types: {}", hw::edit::thermistor_types().join(", "));
-        }
-        Some(op @ ("add" | "remove" | "set")) => {
-            let what = match op {
-                "add" => {
-                    let Some(t) = args.get(1) else { bail!("hw ID add TEMPLATE key=value ... (hw ID templates lists them)") };
-                    json!({"op": "add", "template": t, "values": words(&args[2..])})
-                }
-                "remove" => {
-                    let Some(p) = args.get(1) else { bail!("hw ID remove PART") };
-                    json!({"op": "remove", "part": p})
-                }
-                _ => {
-                    let Some(p) = args.get(1) else { bail!("hw ID set PART key=value ...") };
-                    let kv = words(&args[2..]);
-                    if kv.is_empty() {
-                        bail!("hw ID set PART key=value ...");
-                    }
-                    let mut last = Value::Null;
-                    for (k, v) in kv {
-                        last = hw::config::change(m, &json!({"op": "set", "part": p, "key": k, "value": v}))?;
-                    }
-                    last
-                }
-            };
-            let r = if what["op"].is_null() { what } else { hw::config::change(m, &what)? };
-            println!("{}", r["did"].as_str().unwrap_or(""));
-            for n in r["notes"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-                println!("note: {n}");
-            }
-            for i in r["issues"].as_array().into_iter().flatten() {
-                println!("{}: {}: {}", i["level"].as_str().unwrap_or(""), i["at"].as_str().unwrap_or(""), i["what"].as_str().unwrap_or(""));
-            }
-            say_export(m, &r["printer_cfg"]);
-        }
-        Some("config") => {
-            if args.get(1).is_some() {
-                bail!("{NO_WRITE}");
-            }
-            let e = hw::config::export(m)?;
-            say_export(m, &e.json(&hw::config::printer_title(m)));
-        }
-        Some("backups") => {
-            // the files as they were before each write of an earlier version, kept on this computer
-            for b in hw::config::backups(m) {
-                println!("{}  {}  ({})  {}", b["backup"].as_str().unwrap_or(""),
-                         b["files"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
-                         b["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; "),
-                         b["folder"].as_str().unwrap_or(""));
-            }
-        }
+        Some("backups") => backups(m),
+        Some(op @ ("topology" | "pins" | "templates" | "config")) => bail!("{}", retired(op)),
         Some("restore-config") => bail!("restore-config is gone: {NO_WRITE}. The original files, from before earlier versions wrote to them, are on this computer (`scribbler hw ID backups` names the folders): put them back yourself"),
-        Some(other) => bail!("{USAGE}: not \"{other}\""),
+        _ => bail!("{}", hw::no_file(&m.id)),
     }
     Ok(())
+}
+
+/// What a command of the retired format 1 machine file is answered with.
+fn retired(op: &str) -> String {
+    let now = match op {
+        "topology" => "`scribbler hw ID` shows the boards and chips, `scribbler chips ID` each chip's line",
+        "pins" => "`scribbler hw ID` shows each part with its pins, `scribbler hw ID --json` everything the file says",
+        "templates" => "`scribbler parts devices` lists the part types, and `scribbler hw ID add NAME = TYPE on WHERE` adds one",
+        _ => "`scribbler hw ID export-config [PART ...|--all]` gives a part's printer.cfg lines, `scribbler hw ID lint` compares the file with printer.cfg",
+    };
+    format!("`hw ID {op}` belonged to the format 1 machine file, which is retired: {now}")
+}
+
+/// `hw ID backups`: the files as they were before each write of an earlier version, kept on this computer.
+fn backups(m: &Machine) {
+    let all = hw::config_now::backups(m);
+    if all.is_empty() {
+        println!("no backups: no earlier version of scribbler wrote to this printer's configuration");
+    }
+    for b in all {
+        println!(
+            "{}  {}  ({})  {}",
+            b["backup"].as_str().unwrap_or(""),
+            b["files"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+            b["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("; "),
+            b["folder"].as_str().unwrap_or("")
+        );
+    }
 }

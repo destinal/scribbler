@@ -11,11 +11,12 @@
 //! - `bridge`: the compiler from a machine to **today's printer.json** (cfg.rs's order and
 //!   arithmetic, so that the simulator's fixed tables are fed exactly as before), with a plain
 //!   report of what today's runtime does not carry and a refusal where it cannot run the machine.
-//! - `adopt`: moves one existing printer to its model's template (`scribbler hw ID adopt`), only
-//!   when the bridge then makes byte for byte the printer.json the printer has.
+//! - `adopt`: gives an existing printer its hardware file (at its start, or `scribbler hw ID adopt`): its model's
+//!   template where the bridge then makes byte for byte the printer.json its printer.cfg gave, else a draft
+//!   from its own printer.cfg, what differs listed.
 //!
-//! A printer whose hardware.json is not format 3 is not touched by any of this: it follows its
-//! printer.cfg through cfg.rs as before ("Legacy").
+//! Every printer runs from its format 3 hardware.json. One made by an earlier version (it followed its
+//! printer.cfg through cfg.rs, or had a format 1 file) is given one at its next start (`adopt::at_start`).
 //!
 //! - `run`: each controller chip's run mode ("run": emulated | simulated), which the file owns
 //!   (phase 2): read at a start, changed in place by `hw ID run`, `set ID chips=` and the

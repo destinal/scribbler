@@ -161,8 +161,9 @@ fn generic_printer(name: &str) -> crate::machine::Machine {
     };
     m.save().unwrap();
     let (mut d, mut guesses) = crate::cfg::describe_with(&now, Some(&fw), &crate::cfg::Hints::of_model(&m.model())).unwrap();
-    let format1 = crate::hw::of_description(&m, &d, &guesses).unwrap();
-    crate::hw::save(&m.dir, &format1).unwrap();
+    // (a format 1 file as an earlier version left it: known by its "format" only, and kept beside the new one)
+    let format1 = json!({"format": 1, "name": name, "model": "generic-cb1", "boards": [], "parts": []});
+    std::fs::write(m.dir.join(crate::hw::FILE), serde_json::to_vec_pretty(&format1).unwrap()).unwrap();
     m.describe_rest_from(&mut d, &mut guesses, &now);
     std::fs::write(m.dir.join("printer.json"), serde_json::to_vec_pretty(&d).unwrap()).unwrap();
     m

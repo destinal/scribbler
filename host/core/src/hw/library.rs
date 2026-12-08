@@ -139,6 +139,44 @@ fn need(v: &Value, key: &str, what: &str, errs: &mut Vec<String>, path: &str) {
     }
 }
 
+/// The part kinds a device file's "machine_kinds" may name (the retired format 1 machine file's).
+const MACHINE_KINDS: &[&str] = &[
+    "stepper",
+    "stepper-driver",
+    "heater",
+    "thermistor",
+    "fan",
+    "tool-docks",
+    "nozzle-coil",
+    "mains-watch",
+    "feeder-wheels",
+    "park-sensor",
+    "probe",
+    "test-trace",
+    "cutter-finder",
+    "nozzle-wiper",
+    "z-limit-switches",
+    "load-cell",
+    "led-strip",
+    "display",
+    "buzzer",
+    "fixed-level",
+    "filament-selector",
+    "accelerometer",
+    "io-expander",
+    "tool-changer",
+    "x-stop",
+    "eddy-coil",
+    "z-motor",
+    "thermistor-table",
+    "mod-kit",
+    "box-coupling",
+    "attached-probe",
+    "cutter-switch",
+    "unknown",
+    "unit",
+];
+
 /// The errors of one library file (its path under parts/, its contents).
 pub fn validate(path: &str, v: &Value) -> Vec<String> {
     let mut errs = Vec::new();
@@ -233,7 +271,7 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
                 errs.push(format!("{path}: no \"machine_kinds\" (the machine file's part kinds it can be)"));
             }
             for k in v["machine_kinds"].as_array().into_iter().flatten() {
-                if !super::kinds().contains(&k.as_str().unwrap_or("")) {
+                if !MACHINE_KINDS.contains(&k.as_str().unwrap_or("")) {
                     errs.push(format!("{path}: machine kind {k} is not one of the machine file's"));
                 }
             }

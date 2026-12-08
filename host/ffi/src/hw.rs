@@ -1,30 +1,40 @@
-//! The window's Hardware page: a printer's machine file (printers from parts), its changes, and
-//! the lines its printer.cfg would need, exported (scribbler_core::hw::config; read only).
+//! The window's Hardware page: a printer's hardware file (scribbler_core::hw::netlist), and the editing commands of
+//! `scribbler hw ID ...` for it.
 
 use super::{guarded, text};
 use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use std::ffi::c_char;
 
+/// What the three calls of the retired format 1 page answer: an error that says what the page's printer needs.
+fn retired(id: &str, what: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{what} belonged to the format 1 machine file and the hardware read from printer.cfg at each start, which are retired: {}",
+        hw::no_file(id)
+    )
+}
+
+/// Retired (2026-12-08): the format 1 Hardware page's view. Kept so that a window built against it still links;
+/// always an error. A printer's hardware is `nvm_hw_file_json`'s.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_hw_view_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
-    guarded(move || hw::config::view(&Machine::open(&id)?))
+    guarded(move || Err(retired(&id, "this view")))
 }
 
+/// Retired (2026-12-08): the format 1 page's add/remove/set. Always an error. Changes go through `nvm_hw_do_json`.
 #[no_mangle]
-pub unsafe extern "C" fn nvm_hw_change_json(id: *const c_char, op: *const c_char) -> *mut c_char {
-    let (id, op) = (text(id), text(op));
-    guarded(move || {
-        let op: serde_json::Value = serde_json::from_str(&op)?;
-        hw::config::change(&mut Machine::open(&id)?, &op)
-    })
+pub unsafe extern "C" fn nvm_hw_change_json(id: *const c_char, _op: *const c_char) -> *mut c_char {
+    let id = text(id);
+    guarded(move || Err(retired(&id, "this change")))
 }
 
+/// Retired (2026-12-08): the format 1 page's export of printer.cfg lines. Always an error. A part's lines:
+/// `nvm_hw_do_json` with "export".
 #[no_mangle]
-pub unsafe extern "C" fn nvm_hw_config_json(id: *const c_char, what: *const c_char) -> *mut c_char {
-    let (id, what) = (text(id), text(what));
-    guarded(move || hw::config::action(&Machine::open(&id)?, &what))
+pub unsafe extern "C" fn nvm_hw_config_json(id: *const c_char, _what: *const c_char) -> *mut c_char {
+    let id = text(id);
+    guarded(move || Err(retired(&id, "this export")))
 }
 
 // ---- a printer on its own hardware file (hw-netlist-design.md, format 3): what the window's

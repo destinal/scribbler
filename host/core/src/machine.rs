@@ -486,7 +486,7 @@ impl Machine {
 
     /// The names of everything in the printer's configuration folder as its storage has it now
     /// (read only; for a printer that is off): to report files left there by earlier versions
-    /// of this program (`hw::config::leftovers`). Empty where the folder cannot be read.
+    /// of this program. Empty where the folder cannot be read.
     pub fn config_names(&self) -> Vec<String> {
         let image = self.data_image();
         let (store, dir): (Option<Box<dyn disk::Files>>, String) = match self.config_volume() {
@@ -696,8 +696,28 @@ impl Machine {
 
     /// Before a start: the configuration as the printer has it (read, never written), with the
     /// lines of fitted parts added on this computer only; the description made from it. Returns something the user should know, if anything.
+    ///
+    /// The machine is the printer's hardware file's (hw::netlist). A printer without one is not described here:
+    /// the error says how it gets one (`start` gives it one first; `prepare_unmoved` is that step's reading).
     pub fn prepare(&self) -> Result<Option<String>> {
-        self.described(None).map(|(note, _)| note)
+        self.described(None, false).map(|(note, _)| note)
+    }
+
+    /// `prepare` for a printer as it is made: with its hardware file where it has one already, else from its
+    /// printer.cfg (the file comes next: `hw::netlist::adopt::at_create`).
+    pub(crate) fn prepare_new(&self) -> Result<Option<String>> {
+        if crate::hw::netlist::adopted(&self.dir) {
+            self.prepare()
+        } else {
+            self.prepare_unmoved()
+        }
+    }
+
+    /// `prepare` for a printer that has no hardware file yet - one being made, or one made by an earlier version at
+    /// its first start with this one: the machine as its printer.cfg describes it (cfg.rs, the importer's reader),
+    /// which `hw::netlist::adopt` then compares its new hardware file with. With a file: `prepare`.
+    pub(crate) fn prepare_unmoved(&self) -> Result<Option<String>> {
+        self.described(None, true).map(|(note, _)| note)
     }
 
     /// The printer.json a start would write now, made WITHOUT changing anything: nothing is written into
@@ -709,12 +729,13 @@ impl Machine {
     /// the printer was switched off without a shutdown, what its Linux saved last may be in the
     /// journal only: a start settles it first, this reads past it.
     pub fn description_now(&self, into: &Path) -> Result<Vec<u8>> {
-        self.described(Some(into)).map(|(_, json)| json)
+        self.described(Some(into), true).map(|(_, json)| json)
     }
 
     /// `prepare` (`into` None), or the same description made without writing anything of the printer's
     /// (`description_now`): (something the user should know, printer.json's bytes).
-    fn described(&self, into: Option<&Path>) -> Result<(Option<String>, Vec<u8>)> {
+    /// `unmoved`: a printer with no hardware file is described from its printer.cfg (the move's comparison).
+    fn described(&self, into: Option<&Path>, unmoved: bool) -> Result<(Option<String>, Vec<u8>)> {
         let dry = into.is_some();
         // a Creator 5, while it is off: adb's line in its early hook kept (a printer made with adb); its
         // start-up's model name and its camera streamer's set-up changed only with their settings on,
@@ -832,7 +853,7 @@ impl Machine {
             // printer.cfg as the printer has it (`config_last_seen`)
             std::fs::write(now.join(AS_ON_PRINTER), &text)?;
         }
-        // (the folder's names, for `hw::config::leftovers` while the printer runs)
+        // (the folder's names, as they were at this start)
         let _ = std::fs::write(now.join(NAMES), self.config_names().join("\n"));
         if self.model()["controllers"] == "absent" {
             // a printer whose controller chips are not emulated yet: its board runs alone, the
@@ -862,8 +883,10 @@ impl Machine {
             (c.out.description, c.out.guesses)
         } else if adopted {
             crate::hw::netlist::at_start(self, &now)?
-        } else {
+        } else if unmoved {
             cfg::describe_with(&hardware, Some(&self.dir.join("fw")), &hints)?
+        } else {
+            bail!("{}", crate::hw::no_file(&self.id));
         };
         let mut d = d;
         // boards that hang behind one of the chips (the board's "behind"): into that chip's entry
@@ -875,9 +898,6 @@ impl Machine {
                 }
             }
         }
-        // the printer's machine file (hw.rs, printers from parts): made for a new printer; with the switch
-        // on (SCRIBBLER_MACHINE_FILE=1, or machine_file=on) the description is made from it instead
-        let (mut d, guesses) = crate::hw::at_start(self, d, guesses, !dry)?;
         let mut guesses = guesses;
         self.describe_rest_from(&mut d, &mut guesses, &now.join("printer.cfg"));
         // chips of the configuration left out for want of firmware: Klipper will not reach them (cfg.rs no_firmware)
@@ -1025,17 +1045,19 @@ impl Machine {
             crate::hw::netlist::net::check(&self.dir, &network, |kind| board.network_device(kind).is_some())
                 .map_err(|e| anyhow!("{}", e.replace("hw ID", &format!("hw {}", self.id))))?;
         }
-        let mut note = self.prepare()?;
         // a printer made by an earlier version, with no hardware file of its own yet (it followed its printer.cfg): it
-        // is given one here, by itself (hw::netlist::adopt::at_start; said in the note), and its printer.json is then
-        // made again, from the file
-        let had_file = crate::hw::netlist::adopted(&self.dir);
-        let moved = crate::hw::netlist::adopt::at_start(self);
-        if !had_file && crate::hw::netlist::adopted(&self.dir) {
-            // (what both descriptions say - a chip left out for want of firmware - is said once)
-            let again = self.prepare()?.filter(|a| note.as_ref() != Some(a));
-            note = Some(note.into_iter().chain(again).collect::<Vec<_>>().join("\n")).filter(|n| !n.is_empty());
+        // is given one here first, by itself (hw::netlist::adopt::at_start; said in the note) - compared with the
+        // machine its printer.cfg describes, read this once. Its printer.json is then made from the file, as
+        // every printer's is. A printer that cannot be given one does not start: the error says what to do.
+        let absent = self.model()["controllers"] == "absent";
+        if !crate::hw::netlist::adopted(&self.dir) && !absent {
+            self.prepare_unmoved()?;
         }
+        let moved = crate::hw::netlist::adopt::at_start(self);
+        if !crate::hw::netlist::adopted(&self.dir) && !absent {
+            bail!("{}", moved.join("\n"));
+        }
+        let mut note = self.prepare()?;
         if !moved.is_empty() {
             note = Some(note.into_iter().chain(moved).collect::<Vec<_>>().join("\n"));
         }
@@ -1571,6 +1593,9 @@ impl Machine {
             self.meta["settings"] = json!({});
         }
         for (k, v) in update.as_object().into_iter().flatten() {
+            if k == "machine_file" {
+                bail!("machine_file= switched a printer to the format 1 machine file, which is retired: every printer runs from its hardware file now (hardware.json, format 3; `scribbler hw {}` shows it)", self.id);
+            }
             // what a printer's own hardware file says (the K1 CFS kit and its boxes): a change of the file
             if let Some(r) = crate::hw::netlist::kit::setting(self, k, v) {
                 for l in r? {
@@ -1923,10 +1948,6 @@ impl Machine {
             } else {
                 self.meta["settings"][k] = v.clone();
             }
-        }
-        // (the machine file says how each chip runs: in step with the settings at once)
-        if update.as_object().into_iter().flatten().any(|(k, _)| crate::simchips::is_setting(k) || k == "hardware") {
-            crate::simchips::keep_machine_file(self);
         }
         self.save()
     }
@@ -2730,7 +2751,7 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             }
             let mach = Machine { id: id.clone(), dir: dir.clone(), meta };
             mach.save()?;
-            if let Some(note) = mach.prepare()? {
+            if let Some(note) = mach.prepare_new()? {
                 say(&note);
             }
             say("ready");
@@ -2920,7 +2941,7 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         }
         let mut mach = Machine { id: id.clone(), dir: dir.clone(), meta };
         mach.save()?;
-        if let Some(note) = mach.prepare()? {
+        if let Some(note) = mach.prepare_new()? {
             say(&note);
         }
         if skip_setup {
@@ -3027,7 +3048,10 @@ pub fn install_update(m: &mut Machine, update: &Path, say: &dyn Fn(&str)) -> Res
         m.meta["firmware_says"] = json!(made.origin.says);
     }
     m.save()?;
-    m.prepare()?;
+    // (a printer still without its hardware file is described at its next start, which gives it one)
+    if crate::hw::netlist::adopted(&m.dir) || m.model()["controllers"] == "absent" {
+        m.prepare()?;
+    }
     say("installed");
     Ok(())
 }

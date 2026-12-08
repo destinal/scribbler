@@ -23,8 +23,6 @@
 //! board's USB socket, its bus joined to each such chip's emulator (`board_can_args`, `chip_can_args`;
 //! qemu/hw/arm/usb_can.c, klipper_sim_can.c.inc), at the bit rate the chip's firmware was built for.
 
-pub mod import;
-
 use crate::machine::Machine;
 use crate::runner::{Chip, NO_UART};
 use anyhow::{anyhow, bail, Context, Result};
@@ -271,7 +269,7 @@ pub fn new_printer(
     }
     let mut mach = Machine { id: id.to_string(), dir: dir.to_path_buf(), meta };
     mach.save()?;
-    if let Some(note) = mach.prepare()? {
+    if let Some(note) = mach.prepare_new()? {
         say(&note);
     }
     // its hardware file: drafted from its printer.cfg (`hw::netlist::own`)
