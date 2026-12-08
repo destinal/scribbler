@@ -2491,6 +2491,19 @@ static bool xyh_live(const XYHistory *h, int64_t t)
     return n && xyh_get(h, n - 1, &tt, &pos) && tt >= t - ZH_STALE_NS;
 }
 
+/*
+ * The history written up to time t: its newest entry is at t or later.  The stepping chip's emulator writes
+ * each step when it makes it and its count every millisecond besides, in order of its time: once an entry
+ * at t or later is there, every step up to t is (accel_sync_on()).
+ */
+static bool xyh_reached(const XYHistory *h, int64_t t)
+{
+    uint32_t n = __atomic_load_n(&h->n, __ATOMIC_ACQUIRE);
+    int64_t tt, pos;
+
+    return n && xyh_get(h, n - 1, &tt, &pos) && tt >= t;
+}
+
 #ifdef PRINTER_BOARDS_TEST
 
 static int checks, failed;
@@ -3327,6 +3340,14 @@ static void test_resonance(void)
             ok = !xyh_live(&old, 0) && !xyh_live(&old, 1000000000) && xyh_live(&h, (XYH_N + 99) * 1000LL)
                  && !xyh_live(&h, (XYH_N + 99) * 1000LL + ZH_STALE_NS + 1);
             CHECK(ok, "resonance: an emulator from before the step history beside a new one (none written): the counts are taken, as before");
+        }
+        /* written up to a time: its newest entry at that time or later; none written: not */
+        {
+            static XYHistory old;
+
+            ok = xyh_reached(&h, (XYH_N + 99) * 1000LL) && xyh_reached(&h, 0) && !xyh_reached(&h, (XYH_N + 99) * 1000LL + 1)
+                 && !xyh_reached(&old, 0);
+            CHECK(ok, "resonance: the step history is written up to its newest entry's time, and no further");
         }
     }
 
@@ -5269,6 +5290,12 @@ typedef struct ResFollow {
     uint32_t xyh_seen[2];           /* ... the next entry to take of X's and Y's */
     int64_t cnt[2];                 /* ... the motors' counts so far */
     double z_was;                   /* Z at the last measurement, mm */
+    /* waiting for the stepping chip's emulator (follow_sync()), while it measures: */
+    bool sync_off;                  /* ... given up once, until the history is there in time again by itself */
+    uint32_t sync_n, sync_gave;     /* ... the waits, and those given up */
+    int64_t sync_ns, sync_most;     /* ... the host's time waited in all, and the longest wait */
+    int64_t sync_self_us, sync_other_us;    /* ... at the end of each: this emulator behind the host, the furthest behind of the others (sums, us) */
+    int64_t sync_since;             /* ... the host's time when measuring began */
 } ResFollow;
 
 typedef struct Accel {
@@ -5480,6 +5507,10 @@ typedef struct World {
     int32_t hand, hand_holder, hand_state, hand_let_go;
     double hand_to[2];
     int32_t motors_free;
+    /* follow_sync(): the stepping chip's emulator's time in the shared clock, X's and Y's writer each, every
+       XYH_AT_NS while an accelerometer on another chip waits for their steps; and when one last began to wait */
+    int64_t xyh_at[2];
+    int64_t xyh_want;
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -5600,6 +5631,7 @@ struct BoardState {
 
     /* keeping the chips' emulators together: see lag_tick() */
     QEMUTimer *lag_timer;
+    QEMUTimer *xyh_at_timer;        /* ... X's and Y's steps written up to now, for an accelerometer waiting (xyh_at_tick()) */
     uint32_t lag_seen[NMCU];
     int lag_quiet[NMCU], lag_peak_pct, lag_peak_us, lag_worst;
     int64_t lag_since;
@@ -7521,16 +7553,38 @@ static double follow_at(ResFollow *a, int i)
  * The motion an accelerometer's modes are driven by (ResProfile): X and Y as the motors step
  * them, Z as it is at each measurement (linear in between).  Each step at the moment it was
  * made, from the World's history (XYHistory), stamped in the shared clock: in the emulator
- * that steps X and Y at once; in another one that far behind its own time that the stepping
- * chip's emulator has written it - the advance an emulator may run ahead of the host's clock
- * and a millisecond more (accel_late_ns()): to such an accelerometer the head moves that much
- * later than its motors were told, as with that much more of the firmware's lead.  Before
- * 2026-12-06 it took the counts as they were at each measurement, and the other emulator's
- * being up to 3 ms ahead or behind shook a head going at 40 mm/s by a tenth of a millimetre.
- * Without a history (the clock not settled yet, no chip writing it, a docked head): the counts
- * at each measurement, linear in between.
+ * that steps X and Y at once; in another one at its own time too, as on the printer, where
+ * the sensor feels the head move when its motors step: each measurement waits until the
+ * stepping chip's emulator has written its steps up to that time (follow_sync()).  Only an
+ * accelerometer that measures waits, and only while that emulator is behind this one; at
+ * most XYH_SYNC_MAX_NS of the host's time, and after a wait given up not again until the
+ * history is there in time by itself (a step written later is taken at once, never lost).
+ *   SCRIBBLER_ACCEL_SYNC=0: no waiting - the steps taken a fixed time behind this emulator's
+ * own, the advance an emulator may run ahead of the host's clock and a millisecond more
+ * (accel_late_ns(): 4 ms, 1.25 ms beside a GD32H737), so that the stepping chip's emulator has
+ * written them by then, as from 2026-12-06 to 2026-12-07.  To such an accelerometer the head
+ * moved that much later than its motors were told: the emulator's doing, not the printer's.
+ * Before 2026-12-06 it took the counts as they were at each measurement, and the other
+ * emulator's being up to 3 ms ahead or behind shook a head going at 40 mm/s by a tenth of a
+ * millimetre.  Without a history (the clock not settled yet, no chip writing it, a docked
+ * head): the counts at each measurement, linear in between.
  */
+#define XYH_SYNC_MAX_NS     (20 * SCALE_MS)
+#define XYH_SYNC_POLL_NS    (20 * SCALE_US)
+#define XYH_SYNC_SPIN_NS    (300 * SCALE_US)
+#define XYH_AT_NS           (100 * SCALE_US)
+
 static bool xyh_writer[2];          /* this emulator's chip steps X, Y: it writes their histories */
+
+static bool accel_sync_on(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        on = !scribbler_getenv("ACCEL_SYNC") || atoi(scribbler_getenv("ACCEL_SYNC"));
+    }
+    return on;
+}
 
 /* the history's time now: the shared clock with emulators that share a World, else this emulator's own; false: not known yet */
 static bool xyh_clock(BoardState *s, int64_t *t)
@@ -7541,6 +7595,31 @@ static bool xyh_clock(BoardState *s, int64_t *t)
     }
     *t = clock_shared_now();
     return clock_epoch_looks >= 32;
+}
+
+/*
+ * In the emulator that steps X or Y, every XYH_AT_NS while an accelerometer on another chip has
+ * waited for the steps within the last 100 ms (follow_sync()): the time this emulator has
+ * reached, every step before it written - so that the waiting one goes on as soon as this one
+ * is there, not at its next step or millisecond.  Started by lag_tick().
+ */
+static void xyh_at_tick(void *opaque)
+{
+    BoardState *s = opaque;
+    int64_t t, now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int i;
+
+    if (!xyh_clock(s, &t)) {
+        return;
+    }
+    for (i = 0; i < 2; i++) {
+        if (xyh_writer[i]) {
+            __atomic_store_n(&s->w->xyh_at[i], t, __ATOMIC_RELEASE);
+        }
+    }
+    if (__atomic_load_n(&s->w->xyh_want, __ATOMIC_ACQUIRE) > t - 100 * SCALE_MS) {
+        timer_mod(s->xyh_at_timer, now + XYH_AT_NS);
+    }
 }
 
 /* X or Y has stepped (or every millisecond: lag_tick()) */
@@ -7554,12 +7633,97 @@ static void xyh_note(BoardState *s, int axis)
     }
 }
 
+/* this emulator's chip steps X and Y */
+static bool xy_steps_here(BoardState *s)
+{
+    return (xyh_writer[0] || pin_here(s, s->axis[AXIS_X].step_pin)) && (xyh_writer[1] || pin_here(s, s->axis[AXIS_Y].step_pin));
+}
+
 /* how far behind its own time an accelerometer takes the steps */
 static int64_t accel_late_ns(BoardState *s)
 {
-    bool mine = (xyh_writer[0] || pin_here(s, s->axis[AXIS_X].step_pin)) && (xyh_writer[1] || pin_here(s, s->axis[AXIS_Y].step_pin));
+    return xy_steps_here(s) || !s->world_path || accel_sync_on() ? 0 : icount_align_advance_ns + SCALE_MS;
+}
 
-    return mine || !s->world_path ? 0 : icount_align_advance_ns + SCALE_MS;
+/* another chip's emulator steps X and Y, and an accelerometer here waits for its steps (follow_sync()) */
+static bool follow_waits(BoardState *s)
+{
+    return !xy_steps_here(s) && s->world_path && accel_sync_on();
+}
+
+/*
+ * How far the stepping chip's emulator still has to go before it has written X's and Y's steps up to
+ * time t, ns (0: it has): by the histories' newest entries (xyh_reached()), or by the time it says it
+ * has reached while an accelerometer waits (World.xyh_at, xyh_at_tick()).
+ */
+static int64_t follow_short(World *w, int64_t t)
+{
+    int64_t most = 0, at;
+    uint32_t n;
+    int i;
+
+    for (i = 0; i < 2; i++) {
+        if (!xyh_reached(&w->xyh[i], t)) {
+            at = __atomic_load_n(&w->xyh_at[i], __ATOMIC_ACQUIRE);
+            if (at < t) {
+                n = __atomic_load_n(&w->xyh[i].n, __ATOMIC_ACQUIRE);
+                at = MAX(at, n ? __atomic_load_n(&w->xyh[i].e[(n - 1) % XYH_N].t, __ATOMIC_RELAXED) : 0);
+                most = MAX(most, t - at);
+            }
+        }
+    }
+    return most;
+}
+
+/*
+ * Until the stepping chip's emulator has written X's and Y's steps up to time t (follow_short()):
+ * this emulator stands meanwhile - its timers are the main loop's, and its processor runs no
+ * further than its next timer.  The last fraction of a millisecond in a busy wait (a sleep
+ * ends later than asked, by tens of microseconds), before that in short sleeps.
+ */
+static void follow_sync(ResFollow *a, int64_t t)
+{
+    World *w = a->board->w;
+    int64_t start, now, left;
+
+    if (!(left = follow_short(w, t))) {
+        a->sync_off = false;
+        return;
+    }
+    if (a->sync_off) {
+        return;
+    }
+    __atomic_store_n(&w->xyh_want, t, __ATOMIC_RELEASE);
+    start = now = get_clock();
+    do {
+        if (now - start >= XYH_SYNC_MAX_NS) {
+            a->sync_off = true;
+            a->sync_gave++;
+            break;
+        }
+        if (left > XYH_SYNC_SPIN_NS) {
+            qemu_sleep_ns_precise(XYH_SYNC_POLL_NS);
+        } else {
+            g_thread_yield();
+        }
+        now = get_clock();
+    } while ((left = follow_short(w, t)));
+    a->sync_n++;
+    a->sync_ns += now - start;
+    a->sync_most = MAX(a->sync_most, now - start);
+    {
+        BoardState *s = a->board;
+        int32_t other = 0;
+        int i;
+
+        for (i = 0; i < s->d->nmcu && i < NMCU; i++) {
+            if (i != s->chip) {
+                other = MAX(other, qatomic_read(&w->lag_us[i]));
+            }
+        }
+        a->sync_self_us += MAX((qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT) - qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) / 1000, 0);
+        a->sync_other_us += other;
+    }
 }
 
 static bool follow_docked(ResFollow *a)
@@ -7596,6 +7760,9 @@ static int64_t follow_now(ResFollow *a, bool *hist)
         if (!xyh_live(&s->w->xyh[i], t)) {
             return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         }
+    }
+    if (follow_waits(s)) {
+        follow_sync(a, t);
     }
     *hist = true;
     return t;
@@ -7995,9 +8162,34 @@ static bool accel_log_start(BoardState *s, const char *stem, int64_t t0, Error *
     return true;
 }
 
+/*
+ * Measuring ends: on the emulator's stderr, how long it waited for the stepping chip's emulator
+ * (follow_sync()) since it began - the price of taking the steps at this emulator's own time.
+ */
+static void accel_sync_said(Accel *a, const char *why)
+{
+    ResFollow *f = &a->f;
+    double span = (get_clock() - f->sync_since) / 1e9;
+
+    if (!f->sync_since || !follow_waits(a->board)) {
+        return;
+    }
+    fprintf(stderr, "accelerometer %s at %.3f s: %s after %.2f s of measuring; it waited for the steps of the motors' chip "
+            "%u times, %.1f ms in all (%.2f %%), at most %.2f ms; given up %u times; after a wait this emulator was "
+            "%.2f ms behind the host's time on average, the furthest behind of the others %.2f ms\n",
+            accel_kind(a), qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9, why, span, f->sync_n, f->sync_ns / 1e6,
+            span > 0 ? f->sync_ns / 1e7 / span : 0.0, f->sync_most / 1e6, f->sync_gave,
+            f->sync_n ? f->sync_self_us / 1e3 / f->sync_n : 0.0, f->sync_n ? f->sync_other_us / 1e3 / f->sync_n : 0.0);
+    f->sync_since = 0;
+}
+
 /* measuring starts: from rest, where the belts hold the head and the bed */
 static void accel_start(Accel *a)
 {
+    a->f.sync_n = a->f.sync_gave = 0;
+    a->f.sync_ns = a->f.sync_most = a->f.sync_self_us = a->f.sync_other_us = 0;
+    a->f.sync_off = false;
+    a->f.sync_since = get_clock();
     a->unread = 0;
     a->was[0][0] = a->was[0][1] = accel_at(a, AXIS_X);
     a->was[1][0] = a->was[1][1] = accel_at(a, AXIS_Y);
@@ -8347,6 +8539,10 @@ static void lag_tick(void *opaque)
         if (xyh_writer[i] || pin_here(s, s->axis[i].step_pin)) {
             xyh_note(s, i);
         }
+    }
+    if ((xyh_writer[0] || xyh_writer[1]) && accel_sync_on() && !timer_pending(s->xyh_at_timer) &&
+        __atomic_load_n(&w->xyh_want, __ATOMIC_ACQUIRE) > now - clock_epoch - 100 * SCALE_MS) {
+        xyh_at_tick(s);                         /* an accelerometer on another chip waits for the steps: more often */
     }
     probe_descent_rest(s, now);
     ap_descent_rest(s, now);
@@ -8819,6 +9015,7 @@ static void lis2dw_run(Accel *a)
     } else if (!on && a->on) {
         a->on = false;
         timer_del(a->timer);
+        accel_sync_said(a, "stopped");
         a->head = a->count = 0;
         a->lost = a->fresh = a->taking = false;
         accel_counts(a, rest, a->cur);
@@ -8929,6 +9126,7 @@ static void lsm_run(Accel *a)
     } else if (!on && a->on) {
         a->on = false;
         timer_del(a->timer);
+        accel_sync_said(a, "stopped");
     }
 }
 
@@ -9079,6 +9277,7 @@ static void accel_reg_write(Accel *a, int addr, uint8_t value)
         accel_start(a);
     } else if (addr == 0x2d && !(value & 8)) {
         timer_del(a->timer);
+        accel_sync_said(a, "stopped");
         accel_slow(a, false, "stopped");
     }
 }
@@ -11147,6 +11346,7 @@ static void board_init(BoardState *s)
     timer_mod(s->fan_timer, now + SCALE_MS);
     if (s->world_path) {
         s->lag_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, lag_tick, s);
+        s->xyh_at_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, xyh_at_tick, s);
         timer_mod(s->lag_timer, now + NANOSECONDS_PER_SECOND);     /* not while the emulators are being started */
     }
     s->mains_lost = -1;

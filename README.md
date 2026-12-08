@@ -941,10 +941,13 @@ The tool works as follows:
 - It needs numpy only for speed.
 
 **Timing between chips.** An accelerometer on a different chip from the motors (the K1's nozzle
-board, the Hi's) sees the steps a constant 4 ms late on the K1 family and 1.25 ms late on the
-K3. Each chip's emulator may run up to 3 ms ahead of the host's clock before it waits (250 us
-with a GD32H737), plus the 1 ms tick of the history. So the reader follows the history that far
-behind its own time, and a step written later than that is applied at once, never lost.
+board, the Hi's) feels each step at the time it was made, as on the printer. While it measures,
+its emulator waits before each measurement until the motors' emulator has written the steps up
+to that moment. Until 2026-12-07 it took the steps a fixed 4 ms late on the K1 family (1.25 ms on
+the K3) instead: the emulator's doing, not the printer's. `SCRIBBLER_ACCEL_SYNC=0` brings that
+back. A wait is given up after 20 ms of the host's time; a step written later is applied at
+once, never lost. What Klipper still sees between the two chips, and what the waiting costs:
+docs/accelerometers.md, "Timing between chips".
 
 A constant delay is a pure phase shift: Klipper's spectra and SHAPER_CALIBRATE are unchanged by
 it. Before 2026-12-06 the same skew between emulators showed as a jitter of +-3 ms, which is

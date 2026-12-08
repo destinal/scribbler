@@ -354,15 +354,70 @@ What it measures and what it doesn't:
 
 On many printers the accelerometer is on a different chip than the motors: the K1's nozzle board,
 the Hi's tool-head and bed boards. Each chip runs in its own emulator, so the sensor's chip sees
-the motors' steps through a shared history.
+the motors' steps through a shared history, each step stamped with the time it was made.
 
-- It reads that history a constant **4 ms** behind on the K1 family, and **1.25 ms** behind on
-  the K3. Each emulator may run up to 3 ms ahead of the host's clock before it waits (250 µs with
-  a GD32H737), plus the history's 1 ms tick.
-- A step written later than that is applied at once, never lost.
-- A constant delay is a pure phase shift, so Klipper's spectra and `SHAPER_CALIBRATE` are
-  unchanged by it. Before 2026-12-06 the same skew showed as a jitter of ±3 ms, which is
-  broadband noise.
+- **Since 2026-12-07 the sensor feels each step at the time it was made, as on the printer.**
+  Before each measurement, the sensor's emulator waits until the motors' emulator has written
+  its steps up to that moment. It waits only while the sensor measures, and only when the
+  motors' emulator is behind it. While a sensor waits, the motors' emulator says every 0.1 ms
+  how far it has got.
+- **Before, the sensor read the history a fixed 4 ms behind its own time on the K1 family**
+  (1.25 ms on the K3). That was the emulator's doing, not the printer's. Each emulator may run up
+  to 3 ms ahead of the host's clock before it waits (250 µs with a GD32H737). The fixed delay,
+  that advance plus the history's 1 ms tick, made sure the steps were written before they were
+  read. On a real K1 the sensor feels the head move when its motors step.
+- A wait is given up after 20 ms of the host's time, for example on a host too busy for the
+  motors' emulator to keep up. Steps written later than that are applied at once, never lost.
+  The emulator then does not wait again until the history has caught up by itself.
+- `SCRIBBLER_ACCEL_SYNC=0` in the environment of `scribbler start` brings back the fixed delay.
+- On the emulator's standard error, each time a sensor stops measuring, a line says how often
+  and for how long it waited.
+
+**Measured on an emulated K1C** (golden k1c-stock, chips emulated, fast heating on). Klipper's
+own data was used: its step queue of `stepper_x` and `stepper_y` and its ADXL345 samples, both
+timed by Klipper, while the head moved 100 mm back and forth (2000 mm/s², 150 mm/s, input
+shaping off), first in X, then in Y. The head's acceleration was rebuilt from the steps and
+compared with the sensor's below 15 Hz, under the 52 and 43 Hz modes. There a mass on a spring
+follows its base in phase, so the shift between the two is the delay. The cross-correlation's
+peak gives it.
+
+| | sensor behind the steps, X | Y |
+|---|---|---|
+| before (the fixed delay), 4 runs | 4.0 to 5.0 ms (mean 4.5) | 4.2 to 5.2 ms (mean 4.7) |
+| after, 3 runs | 0.4 to 1.4 ms (mean 0.9) | 1.0 to 1.6 ms (mean 1.3) |
+
+The method finds a known delay within 0.03 ms on synthetic data (a 52 Hz mode, an ADXL345's
+noise).
+
+**What is left is also the emulator's, and it varies by run.** Klipper times each chip's events by
+its own estimate of that chip's clock, made from the chip's answers. Each chip's emulator runs
+0 to 3 ms ahead of the host, so Klipper's view of two chips is off by the difference between how
+far ahead each is. While the sensor waits, its emulator cannot be ahead of the motors' one, so
+that difference only adds a delay. Before, it added 0 to 1.2 ms to the 4 ms. On a real printer
+the chips' clocks are physical, and Klipper's estimate of them is good to microseconds.
+
+**What it costs: nothing that could be seen in the time of a calibration.** `SHAPER_CALIBRATE`
+on both axes after a `G28` was timed on the same K1C, runs taken in turn, on a host shared with
+other printers (load 11 to 22; other programs took 7 to 11 of its 20 processors):
+
+| | `SHAPER_CALIBRATE`, s |
+|---|---|
+| before, 4 runs | 829.0, 724.6, 932.7, 822.6 (median 826) |
+| after, 3 runs | 794.1, 863.1, 779.6 (median 794) |
+
+Two more runs with an earlier form of the wait (without the motors' emulator's reports every
+0.1 ms) took 734 and 651 s and found the same delays. The spread from the host's other work,
+about 100 s each way, is far larger than any difference. While the sensor measured, its emulator
+waited 28 to 31 % of the time, about 2 ms at a time. It would otherwise have run that far ahead of the host's clock, so the printer's time is not slowed
+by it: time slowed as often in both (760 to 880 short slow-downs a run). The waiting does cost
+the host's processor: one pair of runs, measured by the emulators' own processor time, used
+21 % more in the sensor's emulator (742 s against 613 s) and 1.5 % more in all four. The last
+0.3 ms of each wait is a busy wait, so that the sensor's emulator goes on as soon as it can.
+
+A constant delay is a pure phase shift, so Klipper's spectra and `SHAPER_CALIBRATE` are the same
+either way. It matters to tools that work with phase, such as a fit of the motors' own
+disturbances against the sensor. Before 2026-12-06 the same skew showed as a jitter of ±3 ms,
+which is broadband noise.
 
 Time in the emulator can slow down when the host computer can't keep up, and every chip slows
 together. The step history is kept in the printer's own time, so this does not distort the
