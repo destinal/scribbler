@@ -529,6 +529,7 @@ typedef struct KWatch {
     double rate;
     uint32_t step_last[KW_OIDS];        /* each stepper's last step queued */
     uint32_t step_end;                  /* ... and the latest of them */
+    uint32_t step_iv[KW_OIDS];          /* each stepper's last step: how long after the one before it (0: none yet) */
     bool step_any;
     bool trs_on[KW_OIDS];               /* a trsync with a deadline */
     uint32_t trs_timeout[KW_OIDS], trs_report[KW_OIDS];
@@ -554,6 +555,7 @@ typedef struct KWatch {
     int trs_renewals[KW_OIDS];          /* each trsync's set_timeouts since its start ... */
     int64_t trs_lead_most[KW_OIDS];     /* ... and the most time one after the first came with: about the span Klipper gives */
     int64_t config_until;               /* Klipper configures the chip (from its dictionary to KW_CONFIG_NS after finalize_config) until then */
+    unsigned moves_late;                /* moves that came after their first step was due (kw_move_late()) */
 } KWatch;
 
 static int kw_vlq(const uint8_t *p, int n, int *i, int64_t *v)
@@ -858,6 +860,26 @@ static void kw_lead(KWatch *k, int64_t lead, int64_t ns)
     }
 }
 
+/*
+ * A stepper's next move that reaches the chip after its first step was due: Klipper's step queue for
+ * it had run dry (the board fell behind).  Klipper's own firmware stops at it ("Timer too close");
+ * Creality's (the K1 family's, the KE's: sched_add_timer() only says "Timer too close") starts the
+ * move at once, and as each step is timed from the one before, every later step of that motor stays
+ * as much behind Klipper's plan, to the end of the run - fs2's SHAPER_CALIBRATE, a K1C, 2026-12-08:
+ * 12.257 ms, nothing in Klipper's own messages but that line in klippy.log.  Said here, so that it is
+ * seen where it happens (tools/fsx.py klipper-check finds it in an export).
+ */
+#define KW_LATE_TOLD    20
+
+static void kw_move_late(KWatch *k, int oid, int64_t late_ns, int64_t ns)
+{
+    if (++k->moves_late <= KW_LATE_TOLD) {
+        fprintf(stderr, "Klipper late at %.3f s: a move of stepper %d came %.3f ms after its first step was due - Klipper's "
+                "steps had run out%s\n", ns / 1e9, oid, late_ns / 1e6,
+                k->moves_late == KW_LATE_TOLD ? " (more such moves are not listed)" : "");
+    }
+}
+
 static void kw_message(KWatch *k, int dir, int kind, const int64_t *v, const int8_t *at, const uint8_t *data, int dlen, int64_t ns)
 {
     int oid = at[KW_OID] >= 0 ? (int)v[at[KW_OID]] : 0;
@@ -958,11 +980,15 @@ static void kw_message(KWatch *k, int dir, int kind, const int64_t *v, const int
             uint32_t begins = k->step_last[oid], now = kw_clock(k, ns);
 
             k->step_last[oid] += (uint32_t)(count * (int64_t)a + add * count * (count - 1) / 2);
+            k->step_iv[oid] = count > 0 ? (uint32_t)(a + add * (count - 1)) : 0;
             if (k->have_clk && k->rate > 0) {
                 int64_t lead = (int64_t)((int32_t)(begins + a - now) / k->rate);    /* (its first step) */
 
                 if (lead > -2000000000LL && lead < 5000000000LL) {
                     kw_lead(k, lead, ns);
+                }
+                if (lead < 0 && lead > -2000000000LL) {
+                    kw_move_late(k, oid, -lead, ns);
                 }
             }
             /*
@@ -1198,6 +1224,54 @@ static int kw_want_pct(int64_t left, int64_t span, int max_pct)
     }
     return left * max_pct <= guard * 100 ? max_pct : (int)(guard * 100 / left);
 }
+/*
+ * The steps queued here running out while the board's processors run: this chip asks for slower
+ * time itself, as for a deadline - by KW_REACH_LOW over the reach left (2 at 250 ms, 10 at 50 ms,
+ * the most at 25 ms).  The board's own watch slows a busy board while the chips find it late
+ * (board_busy_pct(): 3 % more every 10 ms), but it counts a board that the host does not run
+ * enough as not busy - slowing cannot give it work back, there - and is left with the floor of
+ * what the host withholds; and once the steps have run out, the next move comes after its first
+ * step was due.  Klipper's own firmware stops at that ("Timer too close"); Creality's (K1 family,
+ * KE) starts the move then, and every later step of the motor stays behind Klipper's plan by as
+ * much, to the end of the run (kw_move_late()).  fs2's SHAPER_CALIBRATE on a K1C (2026-12-08, host
+ * load 16-26): 12.257 ms, from 95 s to the end.  A slower clock helps a board short of the host as
+ * much as a busy one: it gets more of the host's time for each of its own milliseconds.  Only
+ * while the board's busiest processor runs (ScribblerClock.board_busy, KW_REACH_BUSY_PM), and only
+ * while the steps queued end with a motor at speed (kw_steps_at_speed()): Klipper plans every run of
+ * moves to end at rest, so steps that end fast mean more are to come.  At the end of a run of moves
+ * the reach runs out as planned, and nobody is late - with G-code sent a line at a time that is
+ * most moves (a control of 237 lines, 2026-12-08: 702 times, 45 s of the host's 387 s slowed).
+ * SCRIBBLER_REACH_GUARD=0: not, as until 2026-12-08.
+ */
+#define KW_REACH_BUSY_PM    930
+
+#define KW_AT_SPEED_NS      1000000     /* a step this soon after the one before: the motor at speed (6 mm/s at 160 steps a mm) */
+#define KW_TAIL_NS          50000000    /* ... among the steppers whose steps end this near the last of all */
+
+static bool kw_steps_at_speed(const KWatch *k)
+{
+    int i;
+
+    if (!k->step_any || k->rate <= 0) {
+        return false;
+    }
+    for (i = 0; i < KW_OIDS; i++) {
+        if (k->step_iv[i] && k->step_iv[i] < KW_AT_SPEED_NS * k->rate &&
+            (int32_t)(k->step_end - k->step_last[i]) < KW_TAIL_NS * k->rate) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int kw_reach_pct(int64_t ahead, bool open, bool at_speed, int board_busy_pm, int max_pct)
+{
+    if (open || !at_speed || ahead <= 0 || ahead >= KW_REACH_LOW || board_busy_pm < KW_REACH_BUSY_PM) {
+        return 100;
+    }
+    return kw_want_pct(ahead, KW_REACH_LOW, max_pct);
+}
+
 
 /*
  * The lag control's judgement (lag_tick()).  Each chip's emulator tells every millisecond of its
@@ -3893,6 +3967,14 @@ int main(void)
         kw_test_send(&k, 0, 2600000000, "\x16", 1, 1200, 10, 10);
         CHECK(k.step_last[1] == 312000000u + 120000 + 12000 + 450, "kw: queue_step reckoned as the chip does (last step at %u)", k.step_last[1]);
         CHECK(llabs(kw_step_ahead(&k, 2600000000) - 1103750) < 1000, "kw: the steps reach %.3f ms ahead", kw_step_ahead(&k, 2600000000) / 1e6);
+        {
+            uint32_t iv = k.step_iv[1];
+
+            CHECK(iv == 1290 && kw_steps_at_speed(&k), "kw: the steps end at speed, a step every %.2f us: more must come", iv / 120.0);
+            k.step_iv[1] = 2 * 120000;
+            CHECK(!kw_steps_at_speed(&k), "kw: ... not with the last step 2 ms after the one before (a run of moves ending at rest)");
+            k.step_iv[1] = iv;
+        }
         /* the chip's queue of moves: the first move begins at once, the second waits until the first's last step, 1 ms on */
         kw_format(&k, false, 10, "config is_config=%c crc=%u is_shutdown=%c move_count=%hu");
         kw_test_send(&k, 1, 2600000000, "\x0a", 1, 5, 0, 1024);
@@ -4071,6 +4153,28 @@ int main(void)
             pct = lag_want_pct(pct, 50000, &hold, 2000);
         }
         CHECK(pct == 2000, "lag: far behind: up to the most (%d %%)", pct);
+    }
+    {
+        /*
+         * A chip's steps running short while the board computes (kw_reach_pct()): as a deadline, by
+         * KW_REACH_LOW over the reach left.  Klipper silent from a reach of 500 ms: each millisecond of
+         * the host's time the printer's passes by 1 / factor, and the board gets 1.9 s of the host's
+         * time before its steps run out - where at full speed it had 0.5 s.
+         */
+        int64_t r = KW_REACH_LOW;
+        int h, pct = 100;
+
+        CHECK(kw_reach_pct(KW_REACH_LOW, false, true, 1000, 2000) == 100 && kw_reach_pct(KW_REACH_LOW / 2, false, true, 1000, 2000) == 200 &&
+              kw_reach_pct(KW_REACH_LOW / 20, false, true, 1000, 2000) == 2000 && kw_reach_pct(1000, false, true, 1000, 2000) == 2000,
+              "reach: 1 from %lld ms, 2 at half of it, the most at a twentieth", (long long)(KW_REACH_LOW / 1000000));
+        CHECK(kw_reach_pct(KW_REACH_LOW / 10, false, true, 500, 2000) == 100 && kw_reach_pct(KW_REACH_LOW / 10, true, true, 1000, 2000) == 100 &&
+              kw_reach_pct(0, false, true, 1000, 2000) == 100 && kw_reach_pct(KW_REACH_LOW / 10, false, false, 1000, 2000) == 100,
+              "reach: not with the board idle, a deadline open, nothing queued, or the steps ending at rest");
+        for (h = 0; h < 1900 && r > 0; h++) {
+            pct = kw_reach_pct(r, false, true, 1000, 2000);
+            r -= 1000000LL * 100 / pct;
+        }
+        CHECK(r > 0 && pct == 2000, "reach: Klipper silent for 1.9 s of the host's time from 500 ms: %.1f ms left, at %d %%", r / 1e6, pct);
     }
     {
         /*
@@ -5672,6 +5776,7 @@ struct BoardState {
     bool kw_armed;                      /* a deadline is open: said in ScribblerClock.armed, for the board's emulator */
     bool kw_moving, kw_pressed;         /* ... steps ahead, the board late (kw_lead()): ScribblerClock.moving, .pressed */
     int64_t kw_lead_low;                /* the least time a command came with in this episode, when that slowed time; INT64_MAX none */
+    int64_t kw_reach_low;               /* the least reach of the steps queued in this episode, when that slowed time (kw_reach_pct()); INT64_MAX none */
 
     Accel accel[NACCEL];
 
@@ -8549,6 +8654,17 @@ static void feeder_wheels(BoardState *s)
 #define MS_GRID_NEXT(now)   ((now) - (now) % SCALE_MS + SCALE_MS)
 #define LAG_GONE_TICKS  500
 
+/* SCRIBBLER_REACH_GUARD=0: a chip's steps running short do not slow time by themselves (kw_reach_pct()), as until 2026-12-08 */
+static bool kw_reach_guard_on(void)
+{
+    static int on = -1;
+
+    if (on < 0) {
+        on = !scribbler_getenv("REACH_GUARD") || atoi(scribbler_getenv("REACH_GUARD"));
+    }
+    return on;
+}
+
 /* SCRIBBLER_LAG_RISE=0: a steady shortfall is left to the lasting lag alone, as until 2026-12-05 */
 static bool lag_rise_on(void)
 {
@@ -8904,7 +9020,7 @@ static void kw_tick(void *opaque)
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), rt = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
     int64_t span = 0, left = s->kw.known ? kw_trsync_left(&s->kw, now, &span) : INT64_MAX, next = SCALE_MS;
     int max_pct = slow_factor_pct("LAG_SLOW", 2000), want = kw_want_pct(left, span, max_pct), cur = MAX(s->kw_pct, 100);
-    int arm = s->d ? lsm_arm_pct(s, now, max_pct) : 100, lead = 100;
+    int arm = s->d ? lsm_arm_pct(s, now, max_pct) : 100, lead = 100, reach = 100;
     bool open = left != INT64_MAX || arm > 100, moving, pressed;
     ScribblerClock *c = cpu_clock_shared();
 
@@ -8931,6 +9047,17 @@ static void kw_tick(void *opaque)
         s->kw_top_rt = rt;
     }
     want = MAX(want, stall_pct(s, rt, max_pct));
+    if (kw_reach_guard_on()) {
+        /* the steps queued here running short while the board computes: as a deadline, not held (kw_reach_pct()) */
+        int64_t ahead = kw_step_ahead(&s->kw, now);
+
+        reach = kw_reach_pct(ahead, open, kw_steps_at_speed(&s->kw), qatomic_read(&c->board_busy), max_pct);
+        if (reach > 100) {
+            s->kw_reach_low = MIN(s->kw_reach_low, ahead);
+            next = MAX(MIN(next, ahead / 8), 20 * SCALE_US);
+        }
+        want = MAX(want, reach);
+    }
     if (want < cur && s->kw_rt) {
         /* back down as lag does: 2 % a millisecond - of the host's time, which the factor stretches; a deadline's held 2 s first */
         int down = MAX(100, (int)(cur * exp(-0.0202 * (rt - s->kw_rt) / 1e6)));
@@ -8979,6 +9106,7 @@ static void kw_tick(void *opaque)
         s->kw_peak_pct = 0;
         s->kw_least = INT64_MAX;
         s->kw_lead_low = lead > 100 ? s->kw_lead_low : INT64_MAX;
+        s->kw_reach_low = reach > 100 ? s->kw_reach_low : INT64_MAX;
     }
     if (cur > 100) {
         s->kw_peak_pct = MAX(s->kw_peak_pct, cur);
@@ -8993,6 +9121,11 @@ static void kw_tick(void *opaque)
                     now / 1e9, s->kw_lead_low / 1e6, s->kw_peak_pct / 100.0, (now - s->kw_since) / 1e9);
             s->kw_lead_low = INT64_MAX;
         }
+        if (s->kw_reach_low < KW_REACH_LOW / 4) {     /* a close call; the others are many in a busy sweep */
+            fprintf(stderr, "Klipper late at %.3f s: the steps queued were down to %.1f ms ahead; time passed at down to 1/%.3g for %.2f s\n",
+                    now / 1e9, s->kw_reach_low / 1e6, s->kw_peak_pct / 100.0, (now - s->kw_since) / 1e9);
+        }
+        s->kw_reach_low = INT64_MAX;
     }
     if (cur != s->kw_pct) {
         s->kw_pct = cur;
@@ -11435,6 +11568,7 @@ static void board_init(BoardState *s)
     }
     s->stall_chip = -1;
     s->kw_lead_low = INT64_MAX;
+    s->kw_reach_low = INT64_MAX;
     if (s->world_path) {
         QemuThread beat;
 

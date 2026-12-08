@@ -549,12 +549,23 @@ below with three planted terms, CoreXY):
 
   For the first 93 s every step Klipper queued met its pulse 0.29 µs later, as above. **From
   then on, every step came 12.257 ms later than Klipper's queue says**, the same for the rest of
-  the run, and Klipper reported nothing. The MCU's clock itself ran straight (its clock records
-  show no jump) and the pulses matched the logic analyzer's, so either the emulated MCU's steps
-  fell behind the clock they were scheduled on, once, or Klipper's record of its own queue
-  (`motion_report/dump_stepper`) is off from that point. Which of the two has not been looked
-  into yet. It matters to any tool that lines up Klipper's commanded motion with what the motors
-  did; `fsx.py klipper-check` shows it.
+  the run, and Klipper reported nothing on screen. The MCU's clock ran straight (its clock records
+  show no jump) and neither side was wrong: Klipper's step queue had **run dry**. The emulated
+  board fell so far behind that the next move reached the MCU about 12 ms after its first step
+  was due. Klipper's own firmware stops the printer at that ("Timer too close"). Creality's MCU
+  firmware on the K1 family and the KE only logs that line and starts the move at once, and
+  because each step is timed from the one before, every later step of that motor stays that much
+  behind. X fell 12.257 ms behind and Y 12.839 ms; a clock jump would have moved both alike.
+  The only trace on the printer is a `#output: Timer too close` line in klippy.log.
+
+  The same thing happens on demand with time slowing turned off (`lag_slow=1`): moves came
+  up to 0.9 s late, and X and Y fell 0.97 s and then 2.65 s more behind. Since 2026-12-08 the
+  emulator slows the printer's time whenever a chip's queued steps reach less than 0.5 s ahead
+  while the board is busy and a motor is still at speed where they end (a run of moves that ends
+  at rest is left alone; `SCRIBBLER_REACH_GUARD=0` turns the slowing off), and it logs each move that
+  still arrives late ("Klipper late at ...: a move of stepper N came ... ms after its first step
+  was due"). `fsx.py klipper-check` lists every lasting shift with its time and size, and exits
+  with an error if it finds one.
 
 **What it costs.** The same moves (about 26 s of the printer's time, the sensor read 3200 times
 a second) were run six times in turn on the K1C, on a busy host (load 16 to 26), and the
