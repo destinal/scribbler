@@ -26,7 +26,7 @@ A printer is more than its Linux board, and both halves are modelled:
 The boards, each a QEMU machine:
 
 - **Ingenic X2000E** (MIPS): the Nebula Pad and the K1 mainboards - Ender-3 V3 KE, CR-10 SE,
-  Ender-3 V3 SE (Creality's Nebula Smart Kit, with SimpleAF), K1, K1 Max, K1C, K1 SE, also on
+  Ender-5 Max, Ender-3 V3 SE (Creality's Nebula Smart Kit, with SimpleAF), K1, K1 Max, K1C, K1 SE, also on
   Creality's newer CFS-C firmware line.
 - **Ingenic X2600** (MIPS): FlashForge's Creator 5 and Creator 5 Pro, with a GigaDevice
   GD32H737 mainboard chip and three Nations chips (N32G455, N32G430).
@@ -62,6 +62,7 @@ and a print.
 | --- | --- | --- | --- |
 | Ender-3 V3 KE (F005) | Ingenic X2000E, Nebula Pad | **works** (re-tested 2026-12-01; simulated chips) | the first-start self-check, a print to "Print complete", G-code over Creality's LAN protocol, Wi-Fi joined from the screen; its golden printer by the recipe ke-stock (2026-12-04): first-start pages, Wi-Fi with its password, the whole self-check |
 | CR-10 SE (F003) | Ingenic X2000E, Nebula Pad | **works** (2026-12-04; simulated chips) | Wi-Fi, Klipper ready, heating over the LAN protocol; the whole first-start self-check from the screen (Z offset, 7 x 7 mesh, input shaping) by the recipe cr10se-stock, with nothing slowed by hand; then a mesh and a two-layer square printed to its end |
+| Ender-5 Max (F004) | Ingenic X2000E, Nebula Pad | **works** (2026-12-08; mainboard and tool head emulated, the leveling board simulated) | Wi-Fi, Klipper ready with its three chips, the whole first-start self-check from the screen (bed tilt calibration by the four load cells under the bed, 8 x 8 mesh, input shaping on X and Y) by the recipe e5max-stock, a two-layer square to "Print complete". Creality publishes no program for its leveling board, so that chip is always simulated |
 | Ender-3 V3 SE (Nebula Smart Kit, C13 mainboard) with **SimpleAF** | Ingenic X2000E, Nebula Pad | **works** (2026-12-06) | the recipe e3v3se-simpleaf from a new printer (37 min): touch calibration and Wi-Fi on the pad's screen, SimpleAF cloned and installed by the printer, pellcorp's Kalico in the mainboard chip (a file you supply), G28, a 12 x 12 mesh on the CR-Touch, a short print to complete. Creality's stock firmware for it is not offered |
 | K1 | Ingenic X2000E | **works** (re-tested 2026-12-01; simulated chips) | Wi-Fi joined from the screen, G28 and heating over the LAN protocol, the whole first-start self-check, Creality's 7-minute test print to its end; input shaping to its recommendation, with time slowing down automatically and nothing set by hand |
 | K1 Max | Ingenic X2000E | **works** (2026-12-01; simulated chips) | G28 and heating over the LAN protocol on Ethernet, the whole first-start self-check, Creality's sample Benchy (16 min) started from the screen to "Print complete"; Ethernet and Wi-Fi at once (`network=both`) |
@@ -1550,6 +1551,7 @@ your own firmware, and rebuild them after an update of the emulators:
     scribbler golden list                          # each recipe's golden printer and whether it has been made
     scribbler golden make ke-stock                 # a new Ender-3 V3 KE, first start and self-check (12 min)
     scribbler golden make cr10se-stock             # a new CR-10 SE, first start and self-check (35 min)
+    scribbler golden make e5max-stock              # a new Ender-5 Max, first start and self-check (29 min)
     scribbler golden make e3v3se-simpleaf          # a new Ender-3 V3 SE with SimpleAF, calibrated (37 min)
     scribbler golden make k1c-stock                # a new K1C (--model k1-se: a K1 SE), first start and self-check (23 min)
     scribbler golden make k1-simpleaf              # from k1c-stock: SimpleAF, calibrated -> k1c-simpleaf (12 min)
