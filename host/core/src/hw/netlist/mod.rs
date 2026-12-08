@@ -35,6 +35,7 @@
 pub mod adopt;
 pub mod bridge;
 pub mod edit;
+pub mod holders;
 pub mod jsonc;
 pub mod lint;
 pub mod run;
@@ -1766,6 +1767,7 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     for f in &c.out.calibration {
         out.push(format!("calibration: {f}"));
     }
+    out.extend(holders::lines(m));
     out.extend(update::lines(&m.dir).iter().map(|l| l.replace("hw ID ", &format!("hw {} ", m.id))));
     for r in &c.out.report {
         out.push(format!("not carried: {r}"));
@@ -1787,6 +1789,10 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
     let mut s = json!({"format": FORMAT, "file": m.dir.join(super::FILE).display().to_string()});
     let defs = defs_of(&m.dir);
     s["lock"] = Value::Object(defs.locked.iter().map(|(k, d)| (k.clone(), json!(d["rev"].as_u64().unwrap_or(0)))).collect());
+    // (the Creator 5's tool holders: where each is, where its firmware believes it is - the Hardware page's table)
+    if let Some(h) = holders::table(m) {
+        s["holders"] = h;
+    }
     let v = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).map(|d| d.value).unwrap_or_default();
     if let Some(f) = v["from"].as_str() {
         s["template"] = json!(f);

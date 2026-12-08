@@ -1922,19 +1922,55 @@ fn holders_leaving_the_calibration_block_keep_their_last_start_s_figures() {
             && at(&m, "calibration").get("mechanics.tools[1].nozzle[0]").is_some()
     );
     assert!(said.iter().any(|l| l.starts_with("template correction taken (flashforge/creator5-pro rev 2 -> 3): calibration")), "{said:?}");
-    assert!(said.iter().any(|l| l == "mechanics.changer.docks[1].at[0] is the hardware file's own figure now (no longer read from the configuration at each start): kept at 297.9, its last start's figure (from the printer's saved calibration x_check_pos1 (over printer.cfg's [creator5_toolchanger] t1_dock_x)) - written into the file; `scribbler hw ID undo` takes it back"), "{said:?}");
+    assert!(said.iter().any(|l| l == "mechanics.changer.docks[1].at[0] is now stored in the hardware file (no longer read from the configuration at each start): kept at 297.9, the value from the last start (from the printer's saved calibration x_check_pos1 (over printer.cfg's [creator5_toolchanger] t1_dock_x)) - written into the file; `scribbler hw ID undo` reverts it"), "{said:?}");
     assert!(
-        said.iter().any(|l| l.starts_with("6 figures are the hardware file's own now") && l.contains("mechanics.changer.docks[3].at[1]")),
+        said.iter()
+            .any(|l| l.starts_with("6 values are now stored in the hardware file") && l.contains("mechanics.changer.docks[3].at[1]")),
         "{said:?}"
     );
     // nothing moved: the start after builds the holders where the last one did
     assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"], before);
-    assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("mechanics.changer.docks[1].at[1] is the hardware file's own figure now")));
+    assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("mechanics.changer.docks[1].at[1] is now stored in the hardware file")));
     // ... and from now on the firmware's belief no longer moves them
     std::fs::write(m.dir.join("cfg-now").join(crate::cfg::CALIBRATION), "{\"x_check_pos1\": 296.0}").unwrap();
     assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"]["heads"][1]["x"], json!(297.9));
     assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
     // undone: the old block and the template's figures again
+    edit::undo(&m).unwrap();
+    assert_eq!(file(&m), text);
+}
+
+/// The Creator 5's holders as `hw ID` and the Hardware page show them: where each is (hardware) beside where the
+/// firmware believes it is, with what a pickup there does; a holder moved by hand is a change of the file, undoable.
+#[test]
+fn a_holder_is_shown_beside_the_firmware_s_belief_and_moved_in_the_file() {
+    let m = printer("c5-table", "flashforge-creator5-pro", json!({}));
+    for f in std::fs::read_dir(c5_fw()).unwrap().flatten() {
+        std::fs::copy(f.path(), m.dir.join("fw").join(f.file_name())).unwrap();
+    }
+    let text = template_text(C5PRO, "C5");
+    let (read, _) = read_text(&text, &Defs::library()).unwrap();
+    std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&Defs::library().lock(&read.uses))).unwrap();
+    std::fs::write(m.dir.join(crate::hw::FILE), &text).unwrap();
+    std::fs::write(
+        m.dir.join("cfg-now/printer.cfg"),
+        "[creator5_toolchanger]\nt0_dock_x: 298.219\nt0_dock_y: 56.472\nt1_dock_x: 299.9\nt1_dock_y: 108.6\n",
+    )
+    .unwrap();
+    let t = super::holders::table(&m).unwrap();
+    assert_eq!((&t[0]["off"], &t[0]["will"]), (&json!([0.0, 0.0]), &json!("")));
+    assert_eq!(&t[1]["off"], &json!([1.295, 1.5]));
+    assert_eq!(t[1]["will"], "too far in X: the carriage hits the tool early, the belt stretches, then the motor skips steps; off in Y: the lock misses the tool");
+    assert_eq!(t[2]["believed"], Value::Null);
+    let lines = super::holders::lines(&m);
+    assert_eq!(lines[0], "holder T0: at X 298.219 Y 56.472; the firmware thinks X 298.219 Y 56.472 (printer.cfg [creator5_toolchanger])");
+    assert!(lines[2].ends_with("printer.cfg has no [creator5_toolchanger] t2_dock_x/t2_dock_y"), "{lines:?}");
+    // the bracket bumped: the file says so, the firmware is not told
+    let said = super::holders::set(&m, 1, 299.9, 108.6).unwrap();
+    assert!(said[0].starts_with("holder T1 moved to X 299.9 Y 108.6 (was [298.605, 107.1])"), "{said:?}");
+    assert_eq!(super::holders::table(&m).unwrap()[1]["off"], json!([0.0, 0.0]));
+    assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"]["heads"][1]["x"], json!(299.9));
+    assert!(super::holders::set(&m, 7, 1.0, 1.0).is_err() && super::holders::set(&m, 1, f64::NAN, 1.0).is_err());
     edit::undo(&m).unwrap();
     assert_eq!(file(&m), text);
 }

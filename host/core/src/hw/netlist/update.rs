@@ -179,11 +179,9 @@ fn template_at_start(dir: &Path, config: &Path) -> Vec<String> {
     let same: Vec<&str> = held.iter().filter(|h| h.get("was").is_none()).filter_map(|h| h["path"].as_str()).collect();
     if !same.is_empty() {
         lines.push(format!(
-            "{} figure{} the hardware file's own now (no longer read from the configuration at each start), at the number{} the file already had, which {} the last start's: {}",
+            "{} value{} now stored in the hardware file (no longer read from the configuration at each start), unchanged - the same as at the last start: {}",
             same.len(),
             if same.len() == 1 { " is" } else { "s are" },
-            if same.len() == 1 { "" } else { "s" },
-            if same.len() == 1 { "is" } else { "are" },
             same.join(", ")
         ));
     }
@@ -200,10 +198,10 @@ fn held_line(h: &Value) -> String {
     let said = h["said"].as_str().unwrap_or("");
     let whence = said.split_once(", ").map_or("", |(_, w)| w);
     format!(
-        "{} is the hardware file's own figure now (no longer read from the configuration at each start): kept at {}, its last start's figure ({whence}){}",
+        "{} is now stored in the hardware file (no longer read from the configuration at each start): kept at {}, the value from the last start ({whence}){}",
         h["path"].as_str().unwrap_or(""),
         short(&h["value"]),
-        if h.get("was").is_some() { " - written into the file; `scribbler hw ID undo` takes it back" } else { "" }
+        if h.get("was").is_some() { " - written into the file; `scribbler hw ID undo` reverts it" } else { "" }
     )
 }
 

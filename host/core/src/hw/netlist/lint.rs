@@ -1348,7 +1348,7 @@ fn holders_believed(m: &Machine, believed: &Believed) -> Vec<Finding> {
             says: format!("[creator5_toolchanger] t{tool}_dock_x {} t{tool}_dock_y {}", round(bx), round(by)),
             at,
             what: format!(
-                "the firmware believes T{tool}'s holder at X {} Y {}; it is at X {x} Y {y} (mechanics.changer.docks[{i}].at): {} mm off in X, {} in Y. A pickup or a return of T{tool} meets it that far off, as on a real printer; the firmware's holder calibration finds where it is",
+                "the firmware thinks T{tool}'s holder is at X {} Y {}, but it is at X {x} Y {y} (mechanics.changer.docks[{i}].at): off by {} mm in X and {} mm in Y. Picking up or returning T{tool} will be that far off, as on a real printer; the firmware's holder calibration fixes it",
                 round(bx),
                 round(by),
                 round(dx),

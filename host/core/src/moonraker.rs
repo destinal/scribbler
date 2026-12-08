@@ -95,6 +95,15 @@ impl Moonraker {
         asks_of(o["extruder_offset_calibration"]["calibration_step"].as_str().unwrap_or(""), &o["exception_manager"]["exceptions"])
     }
 
+    /// What the Creator 5's firmware waits for a hand to do: OpenCreator's holder calibration
+    /// (EXTRUDER_POSITION_CALIBRATE) says so on the console, and nothing else is said while it waits -
+    /// so the newest of Klipper's answers in Moonraker's gcode_store; see `c5_asks_of`.
+    pub fn c5_asks(&self) -> Option<Value> {
+        let v = self.get("/server/gcode_store?count=20", Duration::from_secs(5)).ok()?;
+        let last = v["gcode_store"].as_array()?.iter().rev().find(|m| m["type"] == "response")?.clone();
+        c5_asks_of(last["message"].as_str().unwrap_or(""))
+    }
+
     /// What the job is doing, in the same words as Creality's service (`lan::Printer::summary`):
     /// {"state": idle|printing|paused|finished|stopped|failed|unknown, "file", "progress" (%),
     /// "layer", "layers", "nozzle_target", "bed_target", "seconds", "seconds_left", "error",
@@ -285,8 +294,38 @@ pub fn asks_of(step: &str, exceptions: &Value) -> Option<Value> {
     Some(v)
 }
 
+/// The Creator 5's holder calibration asking for a hand, from the newest of Klipper's answers:
+/// "Move the master carriage by hand to T1 ..." - {"step": "holder_hand", "tool": 1, "text"}; "T1 detected.
+/// Release your hand; measurement starts in 5.0 seconds." - {"step": "holder_release", ...}. Anything else: None.
+pub fn c5_asks_of(message: &str) -> Option<Value> {
+    let text = message.trim_start_matches("// ").trim();
+    let tool = |rest: &str| rest.chars().next().and_then(|c| c.to_digit(10));
+    let (step, t) = if let Some(rest) = text.strip_prefix("Move the master carriage by hand to T") {
+        ("holder_hand", tool(rest)?)
+    } else if let Some(rest) = text.strip_prefix('T').filter(|r| r.contains(" detected. Release your hand")) {
+        ("holder_release", tool(rest)?)
+    } else {
+        return None;
+    };
+    Some(json!({"step": step, "tool": t, "text": text}))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_the_creator_5_waits_for_a_hand_to_do() {
+        use super::c5_asks_of;
+        use serde_json::json;
+        let ask = "Move the master carriage by hand to T1 until its holder and grab sensors both activate. Release your hand when asked.";
+        assert_eq!(c5_asks_of(ask).unwrap(), json!({"step": "holder_hand", "tool": 1, "text": ask}));
+        assert_eq!(c5_asks_of("// T2 detected. Release your hand; measurement starts in 5.0 seconds.").unwrap()["step"], "holder_release");
+        for other in
+            ["", "T1 mount correction DX=+0.1000 DY=+0.0000", "!! Timed out waiting for T1 holder contact; home XY before other motion"]
+        {
+            assert!(c5_asks_of(other).is_none(), "{other}");
+        }
+    }
+
     #[test]
     fn what_the_u1_waits_for_a_hand_to_do() {
         use super::asks_of;

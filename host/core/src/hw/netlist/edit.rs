@@ -11,7 +11,7 @@ use super::{adopt, adopted, defs_of, jsonc, lint, run, Defs, HISTORY};
 use crate::machine::Machine;
 use serde_json::{json, Map, Value};
 
-fn file(m: &Machine) -> anyhow::Result<String> {
+pub(super) fn file(m: &Machine) -> anyhow::Result<String> {
     if !adopted(&m.dir) {
         anyhow::bail!("this printer follows its printer.cfg (Legacy): these commands edit a hardware file of its own (`scribbler hw {} adopt` gives it one)", m.id);
     }
@@ -24,7 +24,7 @@ fn at(e: String) -> anyhow::Error {
 
 /// Writes a changed text - only if it reads and today's runtime can run it - and says when it
 /// takes effect and what the config check now finds.
-fn write(m: &Machine, old: &str, new: &str, mut said: Vec<String>) -> anyhow::Result<Vec<String>> {
+pub(super) fn write(m: &Machine, old: &str, new: &str, mut said: Vec<String>) -> anyhow::Result<Vec<String>> {
     if new == old {
         said.push("nothing to change: the file already has this".to_string());
         return Ok(said);

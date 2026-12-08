@@ -174,7 +174,10 @@ const USAGE: &str = "usage: scribbler <command>
                                      (where that head's nozzle sits against the carriage's place, mm in X/Y/Z), filament2=out (=in),
                                      mains=off (the mains cut: during a print the firmware's power-loss watch saves and stops; =on)
                                      and to a FlashForge Creator 5 Pro's door switches: door=open (its front door; =closed),
-                                     lid=open (its top lid; =closed)
+                                     lid=open (its top lid; =closed); and push a Creator 5's carriage by hand while its X and Y
+                                     motors are off, as its holder calibration asks: hand=holder1 (into holder 1 until it
+                                     stops), hand=120/80 (to X 120, Y 80 mm), hand=off (let go; also happens when the
+                                     motors turn on)
                                      and to its filament boxes: cfs1a=out (box 1, slot A: the spool taken out), =in,
                                      =empty (it runs out), =jam, =ok; cfs1=off (the box's cable pulled), =on
                                      and to a feed unit (CFS nano): nano_a=out (inlet A: the filament pulled out), =in, =empty,
@@ -606,6 +609,8 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      a NO START or WRONG finding that is not acknowledged; --all: the acknowledged too
   hw ID set PART key=value ... | plug PART WHERE | add NAME = TYPE on WHERE [key=value ...] | remove PART | rename PART NEW
   hw ID disable|enable PART|BOARD|BOARD.CHIP | history | undo | revert STAMP|template | --json
+  hw ID holder N X Y                 a Creator 5's tool holder N has moved to X, Y (bracket replaced or bumped). The
+                                     firmware isn't told; `hw ID` shows where it thinks each holder is
                                      editing a printer's own hardware.json by command, in place: comments, spacing and
                                      order of a hand-written file stay. Nothing is written unless the file then still
                                      reads and the machine can run; each change is kept (hw-history/, the newest 20)

@@ -179,6 +179,13 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
                 netlist::run::set(&m, (chip != "all").then_some(chip.as_str()), kind, op["unproven"] == true, dict)?
             }
             "undo" => netlist::edit::undo(&m)?,
+            // a Creator 5's tool holder somewhere else now: {"tool": N, "x": X, "y": Y}
+            "holder" => netlist::holders::set(
+                &m,
+                op["tool"].as_u64().unwrap_or(0) as usize,
+                op["x"].as_f64().unwrap_or(f64::NAN),
+                op["y"].as_f64().unwrap_or(f64::NAN),
+            )?,
             "history" => netlist::edit::history(&m)?,
             "revert" => netlist::edit::revert(&m, &word("to"))?,
             "lint" => {

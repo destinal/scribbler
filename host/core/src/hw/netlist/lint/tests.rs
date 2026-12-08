@@ -732,5 +732,5 @@ fn a_holder_the_firmware_believes_elsewhere_is_a_note() {
     let h = holders(&r);
     assert_eq!(h.len(), 1);
     assert_eq!((h[0].class, h[0].key.as_str(), h[0].at.clone()), (Class::Note, "note:holder.t1", Some(("printer.cfg".to_string(), 4))));
-    assert_eq!(h[0].what, "the firmware believes T1's holder at X 297.9 Y 107.1; it is at X 298.605 Y 107.1 (mechanics.changer.docks[1].at): -0.705 mm off in X, 0 in Y. A pickup or a return of T1 meets it that far off, as on a real printer; the firmware's holder calibration finds where it is");
+    assert_eq!(h[0].what, "the firmware thinks T1's holder is at X 297.9 Y 107.1, but it is at X 298.605 Y 107.1 (mechanics.changer.docks[1].at): off by -0.705 mm in X and 0 mm in Y. Picking up or returning T1 will be that far off, as on a real printer; the firmware's holder calibration fixes it");
 }

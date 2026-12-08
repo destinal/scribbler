@@ -809,10 +809,10 @@ impl Machine {
             let mut with = cfg::read_own(&now.join("printer.cfg"));
             let (taken, differ) = cfg::saved_calibration(&mut with, text);
             if taken > 0 && !dry {
-                println!("calibration: {taken} figures of [creator5_toolchanger] are the printer's saved calibration's ({}, read out of its storage {}; nothing written),                           as its firmware takes them over the configuration's: {}", cfg::CALIBRATION_ON_PRINTER,
+                println!("calibration: {taken} figures of [creator5_toolchanger] are the printer's saved calibration's ({}, read out of its storage {}; nothing written), as its firmware takes them over the configuration's: {}", cfg::CALIBRATION_ON_PRINTER,
                          if self.running() { "at its last start - it is running" } else { "now, before the start" },
                          if differ.is_empty() { "each as the configuration has it".to_string() } else {
-                             format!("{} from the saved calibration, other than the configuration's ({}) - the simulated tool holders, nozzles and cup stand by the saved ones",
+                             format!("{} from the saved calibration, other than the configuration's ({}) - the simulated nozzles and cup use the saved ones (and the tool holders, on a printer without its own hardware file; with one, holder positions are hardware: `hw ID` shows where the firmware thinks each is)",
                                      cfg::calibration_said(&differ), differ.join(", "))
                          });
             }
@@ -2124,6 +2124,12 @@ impl Machine {
         // (the Snapmaker U1: a calibration step that waits for a hand, for the window to point at its control)
         if action == "status" && self.board().map(|b| b.image_kind() == crate::snapmaker::KIND).unwrap_or(false) {
             if let Some(asks) = m.asks() {
+                out["asks"] = asks;
+            }
+        }
+        // (the Creator 5: its holder calibration waiting for the carriage pushed by hand)
+        if action == "status" && self.board().map(|b| b.image_kind() == crate::flashforge::KIND).unwrap_or(false) {
+            if let Some(asks) = m.c5_asks() {
                 out["asks"] = asks;
             }
         }

@@ -229,6 +229,18 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 }
                 Ok(())
             }
+            // a Creator 5's tool holder somewhere else now (a bracket replaced or bumped): its firmware is not told
+            Some("holder") => {
+                let n = args.get(1).and_then(|a| a.trim_start_matches(['T', 't']).parse::<usize>().ok());
+                let (x, y) = (args.get(2).and_then(|a| a.parse::<f64>().ok()), args.get(3).and_then(|a| a.parse::<f64>().ok()));
+                let (Some(n), Some(x), Some(y), 4) = (n, x, y, args.len()) else {
+                    bail!("usage: hw ID holder N X Y   (tool holder N's new position in mm; the firmware keeps its own until its holder calibration runs)")
+                };
+                for l in hw::netlist::holders::set(m, n, x, y)? {
+                    println!("{l}");
+                }
+                Ok(())
+            }
             Some(op @ ("set" | "plug" | "add" | "remove" | "rename" | "history" | "undo" | "revert")) => {
                 use hw::netlist::edit;
                 let rest = &args[1..];
@@ -257,7 +269,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 Ok(())
             }
             Some(other) => bail!("`hw ID {other}` is not available for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
-                                  lint, ack, unack, fix, set, plug, add, remove, rename, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
+                                  lint, ack, unack, fix, set, plug, add, remove, rename, holder, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
         };
     }
     if args.first().map(String::as_str) == Some("export-config") {
