@@ -200,7 +200,8 @@ fn plugged_ids(pad: &Endpoint) -> Vec<String> {
 fn drive_options(m: &Machine, s: &Value) -> String {
     let file = image_of(m, s).display().to_string().replace(',', ",,");
     let snap = if s["ro"] == true && s["kind"] == "file" { ",snapshot=on" } else { "" };
-    format!("file={file},format=raw,if=none,id={},cache=writeback{snap}", slot_of(s))
+    // (under the fault filter: faults_io::drive)
+    crate::faults_io::drive(&file, &format!("if=none,id={},cache=writeback{snap}", slot_of(s)))
 }
 
 fn device_options(board: &Board, s: &Value) -> Result<Value> {

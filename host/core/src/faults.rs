@@ -51,10 +51,15 @@ pub const REACTION_S: f64 = 10.0;
 /// counted from when it heats): this long
 pub const REACTION_SLOW_S: f64 = 120.0;
 
+/// ... and for a cable's, a network's or a storage's fault (the next file read, a driver's link check): this long
+pub const REACTION_LINK_S: f64 = 60.0;
+
 /// How long the watch waits for Klipper's reaction to this fault.
 pub fn reaction_window(f: &Value) -> f64 {
     if f["reaction_usual"].as_str().is_some_and(|r| r.contains("expected rate")) {
         REACTION_SLOW_S
+    } else if f["how"].is_string() {
+        REACTION_LINK_S
     } else {
         REACTION_S
     }
@@ -94,8 +99,11 @@ pub struct Part {
     pub group: String,
     /// where it is: its chip, its pin, Klipper's name
     pub footnote: String,
-    /// "hotend" for a nozzle's thermistor (off the block applies there only)
+    /// "hotend" for a nozzle's thermistor (off the block applies there only); a drive's kind ("sd", "nand", "usb")
     pub role: String,
+    /// what scribbler acts on for the cables, networks and storage (faults_io.rs): the chip's or adapter's
+    /// name, the drive's image file; "" for the others
+    pub target: String,
 }
 
 impl Part {
@@ -105,7 +113,7 @@ impl Part {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|k| k["only"].as_str().is_none_or(|o| o == self.role))
+            .filter(|k| k["only"].as_str().is_none_or(|o| o.split(' ').any(|w| w == self.role)))
             .map(|k| {
                 let mut k = k.clone();
                 if let Some(r) = k["reaction"].as_str() {
@@ -115,13 +123,19 @@ impl Part {
             })
             .collect();
         json!({"name": self.name, "type": self.ty, "label": self.label, "group": self.group, "footnote": self.footnote,
-               "acts_on": t["acts_on"], "kinds": kinds})
+               "acts_on": t["acts_on"], "kinds": kinds, "how": self.how()})
     }
 
     /// The catalogue's {axis_lc} in a text.
     fn words_in(&self, s: &str) -> String {
         let axis = self.name.split('_').next().unwrap_or("");
         s.replace("{axis_lc}", axis)
+    }
+
+    /// How scribbler sets its faults when not as rules in the World: "relay", "usb_chip", "adapter",
+    /// "ethernet", "wifi", "storage" (faults_io.rs); "" for the World's.
+    pub fn how(&self) -> &'static str {
+        part_type(&self.ty)["how"].as_str().unwrap_or("")
     }
 
     fn kind(&self, id: &str) -> Option<Value> {
@@ -150,6 +164,11 @@ fn word_of(name: &str) -> String {
     w.trim_matches('_').to_string()
 }
 
+/// The catalogue's group of a part type.
+pub fn group_of(ty: &str) -> String {
+    part_type(ty)["group"].as_str().unwrap_or("").to_string()
+}
+
 fn label_of(ty: &str, name: &str) -> String {
     let t = part_type(ty)["label"].as_str().unwrap_or("{name}").replace("{name}", name);
     let mut c = t.chars();
@@ -168,6 +187,7 @@ pub fn parts(desc: &Value) -> Vec<Part> {
             group: part_type(ty)["group"].as_str().unwrap_or("").to_string(),
             footnote,
             role: role.to_string(),
+            target: String::new(),
         });
     };
     // heaters and their thermistors: the hot end (slot 0), the bed (1), further hot ends (2..), further heaters
@@ -299,8 +319,22 @@ pub fn parts(desc: &Value) -> Vec<Part> {
         "no mains watch: everything simply stops".to_string()
     };
     add("power".into(), "power", -1, "Mains".into(), mains, "");
+    out.extend(crate::faults_io::chip_parts(desc));
+    sort_parts(&mut out);
+    out
+}
+
+fn sort_parts(out: &mut [Part]) {
     let groups: Vec<&str> = catalogue()["groups"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     out.sort_by_key(|p| groups.iter().position(|g| *g == p.group).unwrap_or(99));
+}
+
+/// The parts of this printer as it is set up: its description's, and those that come from its settings and
+/// what is plugged in (the adapters, its network, its drives).
+pub fn parts_of(m: &Machine) -> Vec<Part> {
+    let mut out = parts(&m.desc());
+    out.extend(crate::faults_io::machine_parts(m));
+    sort_parts(&mut out);
     out
 }
 
@@ -356,6 +390,9 @@ pub fn number(text: &str, unit: &str) -> Result<f64> {
         ("s", "min") => v * 60.0,
         ("mm", "mm" | "") => v,
         ("mm/s2", "" | "mm/s2" | "mm/s^2") => v,
+        // one in N: a whole number, at least 1
+        ("n", "") if v >= 1.0 && v.fract() == 0.0 => v,
+        ("n", "") => bail!("\"{text}\": a whole number, 1 or more"),
         (u, s) => bail!("\"{text}\": {s} is not a unit for {u}"),
     };
     Ok(v)
@@ -597,10 +634,28 @@ fn free_slot(st: &Value) -> Option<usize> {
 /// Sets a fault: on the hardware now (or armed in the emulator for its time or height), or waiting for the run's
 /// watch (a layer, a progress, a line of Klipper's). `by`: "window", "cli", "recipe", "run-test", "plan".
 pub fn set(m: &Machine, words: &str, at: &str, span: &str, seed: Option<u32>, by: &str) -> Result<Value> {
+    set_with(m, words, at, span, seed, by, &Options::default())
+}
+
+/// What a fault is set with besides its words and times.
+#[derive(Clone, Debug)]
+pub struct Options {
+    /// a fault that changes the printer's storage (damaged data): a snapshot of the printer first
+    pub snapshot: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options { snapshot: true }
+    }
+}
+
+/// `set` with its options.
+pub fn set_with(m: &Machine, words: &str, at: &str, span: &str, seed: Option<u32>, by: &str, o: &Options) -> Result<Value> {
     if !m.running() {
         bail!("the printer is off (faults are cleared at power-off; run a fault plan to set them again)");
     }
-    let parts = parts(&m.desc());
+    let parts = parts_of(m);
     let words = alias(words);
     let a = parse(&parts, &words)?;
     let when = When::parse(at)?;
@@ -608,6 +663,9 @@ pub fn set(m: &Machine, words: &str, at: &str, span: &str, seed: Option<u32>, by
     let run = m.run_dir();
     if a.part.ty == "power" {
         return power(m, &a, &when, &span, by);
+    }
+    if !a.part.how().is_empty() {
+        return host_set(m, &a, &words, &when, &span, seed.unwrap_or(1), by, o);
     }
     let seed = seed.unwrap_or(1);
     let emu = emulator_faults(m);
@@ -674,14 +732,25 @@ pub fn clear(m: &Machine, which: &str, by: &str) -> Result<Value> {
                 if let Some(s) = f["slot"].as_u64() {
                     words.push(format!("fault{s}=clear"));
                 }
+                let mut was = f.clone();
+                was["state_was"] = f["state"].clone();
                 f["state"] = json!("cleared");
                 f["cleared_utc"] = json!(iso(unix_now()));
                 f["cleared_by"] = json!(by);
-                done.push(f.clone());
+                was["state"] = json!("cleared");
+                done.push(was);
             }
         }
         if which == "all" {
             words = vec!["faults=clear".into()];
+        }
+        // the cables', networks' and storage's: off on their devices (the relay's by the run's watch)
+        for f in done.iter().filter(|f| f["how"].is_string() && f["state_was"] == "on") {
+            if m.running() {
+                if let Err(e) = crate::faults_io::apply(m, f, false) {
+                    log(&run, None, &format!("could not take #{} {} off: {e:#}", f["id"], f["words"].as_str().unwrap_or("")));
+                }
+            }
         }
         if !words.is_empty() && m.running() {
             m.control(&words.join(" "))?;
@@ -702,7 +771,7 @@ pub fn clear(m: &Machine, which: &str, by: &str) -> Result<Value> {
 
 /// What can fail on this printer (works with the printer off too).
 pub fn list(m: &Machine) -> Value {
-    let p: Vec<Value> = parts(&m.desc()).iter().map(Part::to_json).collect();
+    let p: Vec<Value> = parts_of(m).iter().map(Part::to_json).collect();
     json!({"printer": m.id, "groups": catalogue()["groups"], "parts": p})
 }
 
@@ -712,7 +781,16 @@ pub fn status(m: &Machine) -> Value {
     let run = m.run_dir();
     let st = read(&run);
     let emu = if m.running() { emulator_faults(m) } else { None };
-    summarize(&st, emu.as_ref(), &tail(&run.join(LOG), 40))
+    let mut v = summarize(&st, emu.as_ref(), &tail(&run.join(LOG), 40));
+    // the devices' word on the cables', networks' and storage's faults that are on
+    if m.running() {
+        for f in v["on"].as_array_mut().into_iter().flatten().filter(|f| f["how"].is_string()) {
+            if let Some(d) = crate::faults_io::live(m, f) {
+                f["device"] = d;
+            }
+        }
+    }
+    v
 }
 
 fn tail(p: &Path, n: usize) -> Vec<String> {
@@ -732,6 +810,15 @@ pub fn summarize(st: &Value, emu: Option<&Value>, log: &[String]) -> Value {
         let mut f = f.clone();
         if f["state"] == "waiting" {
             waiting.push(f);
+            continue;
+        }
+        if f["how"].is_string() {
+            // the cables', networks' and storage's: the record says it (the run's watch ends a "for a time")
+            if f["state"] == "on" {
+                on.push(f);
+            } else {
+                ended.push(f);
+            }
             continue;
         }
         let rule = rules.iter().find(|r| r["id"] == f["id"] && r["slot"] == f["slot"]);
@@ -777,9 +864,82 @@ pub fn add_to_status(s: &mut Value, run: &Path) {
     }
     if let Some(r) = last {
         v["reaction"] = json!({"id": r["id"], "words": r["words"], "said": r["reaction"]["said"], "after_s": r["reaction"]["after_s"],
-                               "utc": r["reaction"]["utc"]});
+                               "utc": r["reaction"]["utc"], "by": r["reaction"]["by"]});
     }
     s["faults"] = v;
+}
+
+// ---- the cables', networks' and storage's (faults_io.rs)
+
+#[allow(clippy::too_many_arguments)]
+fn host_set(m: &Machine, a: &Ask, words: &str, when: &When, span: &Span, seed: u32, by: &str, o: &Options) -> Result<Value> {
+    let run = m.run_dir();
+    if matches!(when, When::Height(_)) {
+        bail!("{} cannot be set at a height; use a layer, a progress, a delay or a Klipper log line", a.part.label);
+    }
+    if matches!(span, Span::ComesAndGoes(..)) {
+        bail!("{} cannot come and go by itself here; use --for TIME, or a fault that does (a loose USB plug)", a.part.label);
+    }
+    let kind = part_type(&a.part.ty)["kinds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|k| k["id"] == a.kind.as_str())
+        .cloned()
+        .unwrap_or(Value::Null);
+    let damages = kind["changes_storage"] == true;
+    let mut snapshot = Value::Null;
+    if damages && o.snapshot {
+        let name = crate::faults_io::snapshot_before_damage(m)?;
+        log(
+            &run,
+            None,
+            &format!(
+                "snapshot \"{name}\" taken before {words} (to go back: scribbler restore {} {name} --yes, with the printer off)",
+                m.id
+            ),
+        );
+        snapshot = json!(name);
+    }
+    let emu = emulator_faults(m);
+    let params: serde_json::Map<String, Value> = a.params.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
+    let now = unix_now();
+    let mut r = json!({"words": words, "part": a.part.name, "part_label": a.part.label, "kind": a.kind, "kind_label": a.label,
+                       "group": a.part.group, "how": a.part.how(), "target": a.part.target, "role": a.part.role, "params": params,
+                       "at": when.words(), "for": span.words(), "for_s": match span { Span::For(s) => json!(s), _ => Value::Null },
+                       "seed": seed, "by": by, "set_utc": iso(now), "set_unix": now, "set_printer_s": printer_s(&emu),
+                       "state": if *when == When::Now { "on" } else { "waiting" }, "reaction_usual": a.reaction, "danger": a.danger,
+                       "reaction_by": kind["reaction_by"].as_str().unwrap_or("klipper"), "snapshot": snapshot});
+    if a.part.how() == "wifi" {
+        // what the printer had joined: its loss is the reaction
+        r["joined_before"] = crate::faults_io::wifi_state(m).map(|w| w["joined"].clone()).unwrap_or(Value::Null);
+    }
+    if *when == When::Now {
+        crate::faults_io::apply(m, &r, true)?;
+        r["on_unix"] = json!(now);
+    }
+    let record = change(&run, |st| {
+        let id = st["next_id"].as_u64().unwrap_or(1);
+        st["next_id"] = json!(id + 1);
+        r["id"] = json!(id);
+        st["faults"].as_array_mut().ok_or_else(|| anyhow!("faults.json"))?.push(r.clone());
+        Ok(r)
+    })?;
+    log(
+        &run,
+        printer_s(&emu),
+        &format!(
+            "{} #{} {} at {}, {}, by {} ({})",
+            if record["state"] == "waiting" { "waiting" } else { "set" },
+            record["id"],
+            words,
+            when.words(),
+            span.words(),
+            by,
+            crate::faults_io::how_words(&record)
+        ),
+    );
+    Ok(record)
 }
 
 // ---- a power cut
@@ -928,7 +1088,7 @@ pub fn plan_check(parts: &[Part], list: &[Value]) -> Result<()> {
 
 /// Sets every fault of a plan (a "clear" step with a time is not taken: plans set faults; clear by hand or --for).
 pub fn plan_run(m: &Machine, list: &[Value], by: &str) -> Result<Vec<Value>> {
-    plan_check(&parts(&m.desc()), list)?;
+    plan_check(&parts_of(m), list)?;
     let mut out = Vec::new();
     for f in list {
         if let Some(w) = f["set"].as_str() {
@@ -979,7 +1139,15 @@ pub fn belongs(f: &Value, said: &str) -> bool {
         return true;
     }
     let part = f["part"].as_str().unwrap_or("");
-    let words: &[&str] = if part.contains("thermistor") || part.contains("heater") {
+    let words: &[&str] = if let Some(how) = f["how"].as_str() {
+        match how {
+            "relay" | "usb_chip" => &["lost communication", "mcu", "timeout", "serial", "unable to"],
+            "adapter" => &["lost communication", "mcu", "can", "timeout", "serial", "unable to"],
+            "wifi" | "ethernet" => &["wi-fi", "wifi", "network", "disconnected", "link"],
+            "storage" => &["error", "i/o", "sd", "file", "read", "write", PAUSED],
+            _ => &[],
+        }
+    } else if part.contains("thermistor") || part.contains("heater") {
         &["adc out of range", "heater", "temp", "extruder", "thermal"]
     } else if part.contains("endstop") {
         &["endstop", "trigger", "homing"]
@@ -1023,6 +1191,16 @@ pub trait Printer {
     fn emulator(&self) -> Option<Value>;
     fn control(&self, words: &str) -> Result<()>;
     fn power_cut(&self, hold_ms: f64, back_s: Option<f64>) -> Result<()>;
+    /// A fault on a cable, a network or a storage (faults_io.rs) on its device, or off.
+    fn host(&self, _f: &Value, _on: bool) -> Result<()> {
+        Ok(())
+    }
+    /// The run's line faults that are on, for its relay.
+    fn relay(&self, _faults: &[Value]) {}
+    /// What a device says that is the printer's reaction to a fault of this kind ("Wi-Fi disconnected").
+    fn device_said(&self, _f: &Value) -> Option<String> {
+        None
+    }
 }
 
 struct Live(String);
@@ -1068,6 +1246,15 @@ impl Printer for Live {
             power_back_later(&self.0, s)?;
         }
         Ok(())
+    }
+    fn host(&self, f: &Value, on: bool) -> Result<()> {
+        crate::faults_io::apply(&Machine::open(&self.0)?, f, on)
+    }
+    fn relay(&self, faults: &[Value]) {
+        crate::faults_io::sync_relay(faults);
+    }
+    fn device_said(&self, f: &Value) -> Option<String> {
+        crate::faults_io::device_said(&Machine::open(&self.0).ok()?, f)
     }
 }
 
@@ -1140,8 +1327,10 @@ impl Watch {
 
     /// One look at `now` (Unix s). Returns what it wrote to the log.
     pub fn look(&mut self, now: f64) -> Vec<String> {
+        let began = Instant::now();
         let st = read(&self.run);
         let faults: Vec<Value> = st["faults"].as_array().cloned().unwrap_or_default();
+        self.printer.relay(&faults);
         let live: Vec<&Value> = faults.iter().filter(|f| f["state"] != "cleared").collect();
         if live.is_empty() {
             return Vec::new();
@@ -1201,7 +1390,7 @@ impl Watch {
                 let w = f["emu"].as_str().unwrap_or("").to_string();
                 ("on", w)
             };
-            let ok = self.printer.control(&word);
+            let ok = if f["how"].is_string() { self.printer.host(f, true) } else { self.printer.control(&word) };
             let msg = match &ok {
                 Ok(()) => format!(
                     "fired #{id} {} ({}: checked about twice a second; {:.1} s after it was set)",
@@ -1251,6 +1440,36 @@ impl Watch {
                 });
             }
         }
+        // the cables', networks' and storage's "for a time": over
+        for f in live.iter().filter(|f| f["how"].is_string() && f["state"] == "on") {
+            let (Some(for_s), Some(on)) = (f["for_s"].as_f64(), f["on_unix"].as_f64()) else { continue };
+            if now - on < for_s {
+                continue;
+            }
+            let ok = self.printer.host(f, false);
+            let msg = match &ok {
+                Ok(()) => {
+                    format!("ended #{} {} after {for_s} s (checked about twice a second)", f["id"], f["words"].as_str().unwrap_or(""))
+                }
+                Err(e) => format!("could not end #{} {}: {e:#}", f["id"], f["words"].as_str().unwrap_or("")),
+            };
+            log(&self.run, pt, &msg);
+            said.push(msg);
+            let id = f["id"].clone();
+            let _ = change(&self.run, |st| {
+                for g in st["faults"].as_array_mut().into_iter().flatten() {
+                    if g["id"] == id && g["state"] == "on" {
+                        g["state"] = json!("ended");
+                        g["ended_utc"] = json!(iso(now));
+                    }
+                }
+                Ok(())
+            });
+        }
+        if live.iter().any(|f| f["how"] == "relay") {
+            let st = read(&self.run);
+            self.printer.relay(st["faults"].as_array().map(Vec::as_slice).unwrap_or(&[]));
+        }
         // Klipper's reaction: within reaction_window() of a fault coming
         let st = read(&self.run);
         let pending: Vec<Value> = st["faults"]
@@ -1273,6 +1492,17 @@ impl Watch {
             if self.printer.job().is_some_and(|j| j["state"] == "paused") {
                 errors.push((now, PAUSED.to_string()));
             }
+            // the printer's devices' own word (its Wi-Fi has left the network)
+            let mut devices: Vec<String> = Vec::new();
+            for f in pending.iter().filter(|f| f["how"].is_string()) {
+                if let Some(s) = self.printer.device_said(f) {
+                    if !errors.iter().any(|(_, e)| *e == s) {
+                        // (at the time it was seen: a look can take seconds on a busy computer, its Klipper's state read over adb)
+                        errors.push((now + began.elapsed().as_secs_f64(), s.clone()));
+                        devices.push(s);
+                    }
+                }
+            }
             for f in pending {
                 let came = f["on_unix"].as_f64().or(f["set_unix"].as_f64()).unwrap_or(now);
                 // (Klipper's own line first, at its own time; its state's message can be a later one's) - only one that
@@ -1293,8 +1523,9 @@ impl Watch {
                 let id = f["id"].clone();
                 if let Some((t, s)) = said_now.map(|(t, s)| (t, plain_said(&s))) {
                     let after = (t - came).max(0.0);
+                    let who = if devices.contains(&s) { "the printer" } else { "Klipper" };
                     let msg = format!(
-                        "reaction to #{id} {}: Klipper said \"{s}\", {after:.1} s after the fault",
+                        "reaction to #{id} {}: {who} said \"{s}\", {after:.1} s after the fault",
                         f["words"].as_str().unwrap_or("")
                     );
                     log(&self.run, pt, &msg);
@@ -1302,7 +1533,7 @@ impl Watch {
                     let _ = change(&self.run, |st| {
                         for g in st["faults"].as_array_mut().into_iter().flatten() {
                             if g["id"] == id {
-                                g["reaction"] = json!({"said": s, "after_s": (after * 10.0).round() / 10.0, "utc": iso(t)});
+                                g["reaction"] = json!({"said": s, "after_s": (after * 10.0).round() / 10.0, "utc": iso(t), "by": if who == "Klipper" { "klipper" } else { "printer" }});
                             }
                         }
                         Ok(())
@@ -1433,7 +1664,7 @@ impl TestWatch {
     pub fn start(&mut self, m: &Machine, say: &mut dyn FnMut(&str)) -> Vec<String> {
         self.began = unix_now();
         self.since = self.began - 1.0;
-        let parts = parts(&m.desc());
+        let parts = parts_of(m);
         self.expect = match self.t.expect.as_deref() {
             Some("usual") => usual(&parts, &self.t.faults),
             e => e.map(str::to_string),
@@ -1483,6 +1714,14 @@ impl TestWatch {
         }
         if !self.lines.iter().any(|(_, l)| l == PAUSED) && Live(m.id.clone()).job().is_some_and(|j| j["state"] == "paused") {
             self.lines.push((now, PAUSED.to_string()));
+        }
+        // the printer's devices' own word on a cable's, a network's or a storage's fault (its Wi-Fi has left the network)
+        for f in read(&m.run_dir())["faults"].as_array().into_iter().flatten().filter(|f| f["how"].is_string() && f["state"] == "on") {
+            if let Some(said) = crate::faults_io::device_said(m, f) {
+                if !self.lines.iter().any(|(_, l)| *l == said) {
+                    self.lines.push((now, said));
+                }
+            }
         }
         let v = caught(&expect, self.t.within, first_on(&m.run_dir(), self.began), now, &self.lines, state_message);
         if v != Caught::Waiting {
@@ -1728,6 +1967,9 @@ mod tests {
         emu: Mutex<Option<Value>>,
         sent: Mutex<Vec<String>>,
         cuts: Mutex<u32>,
+        /// the cables', networks' and storage's faults put on (id, on)
+        host: Mutex<Vec<(u64, bool)>>,
+        device: Mutex<Option<String>>,
     }
 
     struct Shared(Arc<Fake>);
@@ -1752,6 +1994,13 @@ mod tests {
         fn power_cut(&self, _hold_ms: f64, _back_s: Option<f64>) -> Result<()> {
             *self.0.cuts.lock().unwrap() += 1;
             Ok(())
+        }
+        fn host(&self, f: &Value, on: bool) -> Result<()> {
+            self.0.host.lock().unwrap().push((f["id"].as_u64().unwrap_or(0), on));
+            Ok(())
+        }
+        fn device_said(&self, _f: &Value) -> Option<String> {
+            self.0.device.lock().unwrap().clone()
         }
     }
 
@@ -1893,6 +2142,105 @@ mod tests {
         assert_eq!(number("1.5min", "s").unwrap(), 90.0);
         assert!(number("abc", "mm").is_err());
         assert!(number("3kg", "mm").is_err());
+    }
+
+    #[test]
+    fn chips_on_a_uart_have_a_line_and_chips_on_usb_a_cable() {
+        let d = json!({"mcus": [{"name": "mcu", "serial": "/dev/ttyS1"}, {"name": "Nozzle MCU", "serial": "/dev/ttyACM0"},
+                                {"name": "toolhead", "serial": "/dev/serial/by-id/usb-Klipper_stm32-if00"}, {"name": "can0", "canbus_uuid": "x"}],
+                       "core": {"name": "core", "serial": "/dev/ttyS2"}});
+        let p = parts(&d);
+        let get = |n: &str| p.iter().find(|x| x.name == n).cloned();
+        let line = get("mcu_line").expect("a line");
+        assert_eq!(
+            (line.ty.as_str(), line.target.as_str(), line.how(), line.group.as_str()),
+            ("chip_line", "mcu", "relay", "Cables and networks")
+        );
+        assert_eq!(get("nozzle_mcu_usb").map(|x| x.target), Some("Nozzle MCU".to_string()));
+        assert!(get("toolhead_usb").is_some());
+        assert!(get("core_line").is_some(), "the SoC's own core is on a UART too");
+        assert!(!p.iter().any(|x| x.target == "can0"), "no line of scribbler's for a chip on CAN");
+        // noise takes a number; a cable's loose plug two
+        let a = parse(&p, "mcu_line=noise:500").unwrap();
+        assert_eq!(a.params, vec![("every".to_string(), 500.0)]);
+        let a = parse(&p, "toolhead_usb=flaky:200ms/3s").unwrap();
+        assert_eq!(a.params, vec![("on_ms".to_string(), 200.0), ("every_ms".to_string(), 3000.0)]);
+        // the groups stay in the catalogue's order: cables and networks after the power
+        let g: Vec<String> = p.iter().map(|x| x.group.clone()).collect();
+        assert_eq!(g.last().map(String::as_str), Some("Cables and networks"));
+        assert!(g.iter().position(|x| x == "Power") < g.iter().position(|x| x == "Cables and networks"));
+    }
+
+    #[test]
+    fn a_drive_offers_the_kinds_of_its_role() {
+        let drive = |role: &str| Part {
+            name: "storage".into(),
+            ty: "storage".into(),
+            index: -1,
+            label: "Storage".into(),
+            group: group_of("storage"),
+            footnote: String::new(),
+            role: role.into(),
+            target: "disk.img".into(),
+        };
+        let kinds = |role: &str| -> Vec<String> {
+            drive(role).to_json()["kinds"].as_array().unwrap().iter().map(|k| k["id"].as_str().unwrap().to_string()).collect()
+        };
+        assert!(kinds("sd").contains(&"slow".to_string()) && kinds("usb").contains(&"slow".to_string()));
+        assert!(!kinds("nand").contains(&"slow".to_string()), "the NAND model has no busy state to show");
+        assert!(kinds("nand").contains(&"damaged".to_string()));
+        assert_eq!(group_of("storage"), "Storage");
+    }
+
+    #[test]
+    fn the_watch_puts_a_cable_fault_on_at_its_layer_and_takes_it_off_after_its_time() {
+        let run = run_dir("host");
+        let fake = Arc::new(Fake::default());
+        *fake.job.lock().unwrap() = json!({"state": "printing", "layer": 1, "progress": null});
+        std::fs::write(
+            run.join(STATE),
+            serde_json::to_vec(&json!({"next_id": 3, "faults": [
+                {"id": 1, "words": "ethernet=pulled", "part": "ethernet", "kind": "pulled", "how": "ethernet", "target": "", "at": "layer=2",
+                 "for": "10s", "for_s": 10.0, "state": "waiting", "set_unix": 1000.0, "reaction_usual": ""},
+                {"id": 2, "words": "wifi=gone", "part": "wifi", "kind": "gone", "how": "wifi", "target": "", "at": "now",
+                 "for": "until cleared", "state": "on", "set_unix": 1000.0, "on_unix": 1000.0, "reaction_usual": "Wi-Fi disconnected",
+                 "joined_before": "scribbler"}]}))
+            .unwrap(),
+        )
+        .unwrap();
+        let mut w = Watch::with(&run, Box::new(Shared(fake.clone())));
+        w.look(1001.0);
+        assert!(fake.host.lock().unwrap().is_empty(), "not at layer 2 yet");
+        assert!(fake.sent.lock().unwrap().is_empty(), "nothing goes to the World for these");
+        *fake.job.lock().unwrap() = json!({"state": "printing", "layer": 2, "progress": null});
+        *fake.device.lock().unwrap() = Some("Wi-Fi disconnected (bcm43430 left \"scribbler\")".into());
+        let said = w.look(1003.0);
+        assert_eq!(*fake.host.lock().unwrap(), vec![(1, true)]);
+        assert!(said.iter().any(|s| s.contains("reaction to #2") && s.contains("Wi-Fi disconnected")), "{said:?}");
+        let st = read(&run);
+        assert_eq!(st["faults"][0]["state"], "on");
+        assert_eq!(st["faults"][0]["on_unix"], 1003.0);
+        let s = summarize(&st, Some(&json!({"now_ms": 1.0, "rules": []})), &[]);
+        assert_eq!(s["on"].as_array().unwrap().len(), 2, "the record says it, not the emulator's rules");
+        // its ten seconds over
+        w.look(1009.0);
+        assert_eq!(fake.host.lock().unwrap().len(), 1);
+        let said = w.look(1013.5);
+        assert_eq!(*fake.host.lock().unwrap(), vec![(1, true), (1, false)]);
+        assert!(said.iter().any(|s| s.starts_with("ended #1 ethernet=pulled")), "{said:?}");
+        let st = read(&run);
+        assert_eq!(st["faults"][0]["state"], "ended");
+        assert_eq!(summarize(&st, None, &[])["ended"][0]["id"], 1);
+    }
+
+    #[test]
+    fn reactions_that_belong_to_the_new_kinds() {
+        let line = json!({"how": "relay", "part": "nozzle_line", "reaction_usual": ""});
+        assert!(belongs(&line, "Lost communication with MCU 'nozzle'"));
+        assert!(!belongs(&line, "Heater extruder not heating at expected rate"));
+        let sd = json!({"how": "storage", "part": "storage", "reaction_usual": ""});
+        assert!(belongs(&sd, PAUSED) && belongs(&sd, "virtual_sdcard: Unable to read file"));
+        assert_eq!(reaction_window(&sd), REACTION_LINK_S);
     }
 
     #[test]

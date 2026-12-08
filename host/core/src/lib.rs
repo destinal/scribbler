@@ -36,6 +36,7 @@ pub mod webcam;
 pub use ext4fs::mkfs as ext4;
 pub mod fat;
 pub mod faults;
+pub mod faults_io;
 pub mod fdt;
 pub mod fetch;
 pub mod firmware;

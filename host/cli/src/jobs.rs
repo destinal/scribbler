@@ -153,7 +153,7 @@ fn test_faults(id: &str, opts: &[(String, String)]) -> Result<scribbler_core::fa
         list.extend(faults::plan_read(&p)?);
     }
     if !list.is_empty() {
-        faults::plan_check(&faults::parts(&Machine::open(id)?.desc()), &list)?;
+        faults::plan_check(&faults::parts_of(&Machine::open(id)?), &list)?;
     }
     let expect = opt(opts, "expect").map(str::to_string);
     if expect.is_some() && list.is_empty() {

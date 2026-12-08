@@ -1318,6 +1318,12 @@ cleared, at the end of its `--for` time, or when the printer is switched off.
 | Filament | each filament switch | filament removed |
 | Filament | the spool | runs out (the switch now; after the end of the filament has gone a given distance further, nothing is fed) |
 | Filament | the nozzle | clogged (the extruder turns but nothing comes out) |
+| Cables and networks | the serial line to each chip on one of the board's UARTs | noisy (one byte in N, either way, arrives with a bit flipped), cut |
+| Cables and networks | the USB cable to each chip on USB (SV08, U1) | unplugged (the chip's device disappears from the system until the cable goes back in; the chip keeps running), loose plug (out for a moment now and then) |
+| Cables and networks | each adapter put in with `attach` | unplugged (the system loses the device; the adapter loses its power and settings) |
+| Cables and networks | the Ethernet cable (where the printer's network is wired) | unplugged (the network chip reports no link) |
+| Cables and networks | the Wi-Fi network (where the printer is on Wi-Fi) | access point gone (scribbler's networks go off the air; each Wi-Fi chip notices the way its real one does, and it is up to the printer to join again when they come back) |
+| Storage | the built-in eMMC or SD card, a NAND flash and its SD card, each USB stick | read errors and write errors (one sector in N, the same sectors every time), slow (an SD card or eMMC stays busy after each write; a stick answers later), refuses writes (worn out, read-only), damaged data (one sector in N reads back with a bit flipped) |
 | Power | the mains | power cut (the mains signal drops first where the printer monitors it, then after the power supply's hold-up time - 30 ms by default - every board and chip stops at once) |
 
 Only the parts this printer has are offered (`scribbler fault ID list`). When: `now`, after a
@@ -1338,6 +1344,24 @@ come from `--seed` and the printer's clock, so a run can be repeated exactly.
     scribbler fault ID set power=cut --at progress=50% --for 20s   # the power back after 20 s
     scribbler fault ID status | log | clear [all|N|PART]
     scribbler fault ID plan FILE.json [--check]                # a list of faults with their times
+
+**Cables, networks and storage** are set by scribbler on the emulators' devices rather than in the
+emulated parts' own timing: `now`, after a time, a layer, a progress or a log line (all within
+about half a second), not at a height; `--for` ends them, and only the loose USB plug comes and
+goes by itself. A noisy or cut line is done in scribbler's relay between the board and the chip,
+so it is the same for emulated and simulated chips; chips on USB get the cable faults instead
+(their data is in the USB packets, which check themselves). Storage errors reach the printer the
+way its storage reports them: an SD card or eMMC answers a read it cannot do with a data error to
+its controller, the SPI NAND with an uncorrectable ECC status, a USB stick with an I/O error in its answer.
+**Damaged data** is the only fault that can change what is stored - once the printer writes back
+what it read - so scribbler takes a snapshot of the printer first (`--no-snapshot`, or untick it in
+the dialog, to skip it): every emulator pauses for the copy, which is instant where the file
+system can copy on write. The other storage faults never change the image.
+
+    scribbler fault ID set mcu_line=noise:500 --for 30s
+    scribbler fault ID set wifi=gone --at layer=3 --for 60s
+    scribbler fault ID set storage=read_errors:200
+    scribbler run-test ID FILE.gcode --fault "nozzle_usb=pulled --at +30s" --expect "Lost communication"
 
 The window has the same in its **Faults** menu and panel (in the "Test and debug" layout): the
 dialog shows what each fault does, what Klipper usually reports, and the matching command
@@ -1367,7 +1391,8 @@ sets its faults once the print has begun - on the stock K1 family, after Crealit
 has heated and homed - so to fail the homing itself, set the fault with `scribbler fault ID set`
 before starting the print. Not
 modelled: a fan's cooling, a filament motion sensor, piezo and pad probes and probes fitted
-with `attach`, a brown-out, a thermal fuse. Cables, networks and storage are the next stage.
+with `attach`, a brown-out, a thermal fuse, noise on a CAN bus, a USB stick pulled out (it can be
+taken out in the USB dialog), storage in the EXPERIMENTAL composite device's card reader.
 
 ## A debugger on a chip
 

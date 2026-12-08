@@ -15,13 +15,19 @@ fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
 }
 
-/// The words of `set`: those before the first flag.
+/// Flags without a value.
+const SWITCHES: [&str; 2] = ["--no-snapshot", "--json"];
+
+/// The words of `set`: those that are not flags or their values.
 fn words(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut skip = false;
     for a in args {
         if skip {
             skip = false;
+            continue;
+        }
+        if SWITCHES.contains(&a.as_str()) {
             continue;
         }
         if a.starts_with("--") {
@@ -54,7 +60,7 @@ fn list_text(v: &Value) {
                         let d = q["default"].as_f64().unwrap_or(0.0);
                         let u = match q["unit"].as_str().unwrap_or("") {
                             "pct" => "%",
-                            "mm/s2" => "",
+                            "mm/s2" | "n" => "",
                             u => u,
                         };
                         format!("{d}{u}")
@@ -88,14 +94,16 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
         "set" => {
             let w = words(rest);
             if w.is_empty() {
-                bail!("fault ID set PART=KIND[:NUMBERS] [--at WHEN] [--for TIME] [--seed N] (see fault ID list for the parts and their faults)");
+                bail!("fault ID set PART=KIND[:NUMBERS] [--at WHEN] [--for TIME] [--seed N] [--no-snapshot] (see fault ID list for the parts and their faults)");
             }
             let seed = match flag(rest, "--seed") {
                 Some(s) => Some(s.parse::<u32>().map_err(|_| anyhow::anyhow!("--seed N"))?),
                 None => None,
             };
+            // (damaged data: a snapshot of the printer first, unless --no-snapshot)
+            let o = faults::Options { snapshot: !rest.iter().any(|a| a == "--no-snapshot") };
             for word in w {
-                let r = faults::set(m, &word, flag(rest, "--at").unwrap_or("now"), flag(rest, "--for").unwrap_or(""), seed, "cli")?;
+                let r = faults::set_with(m, &word, flag(rest, "--at").unwrap_or("now"), flag(rest, "--for").unwrap_or(""), seed, "cli", &o)?;
                 show(&r);
             }
         }
@@ -110,7 +118,7 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
             let path = if Path::new(file).exists() { Path::new(file).to_path_buf() } else { m.dir.join(faults::PLANS).join(file) };
             let list = faults::plan_read(&path)?;
             if rest.iter().any(|a| a == "--check") {
-                faults::plan_check(&faults::parts(&m.desc()), &list)?;
+                faults::plan_check(&faults::parts_of(m), &list)?;
                 println!("{}: {} step(s), all valid for this printer", path.display(), list.len());
             } else {
                 show(&Value::Array(faults::plan_run(m, &list, "plan")?));
@@ -129,7 +137,7 @@ pub fn run(m: &Machine, args: &[String]) -> Result<()> {
                 println!("{note}");
             }
         }
-        _ => bail!("fault ID list [--json] | set PART=KIND[:NUMBERS] [--at WHEN] [--for TIME] [--seed N] | clear [all|N|PART] | status | log | plan FILE [--check] | plans"),
+        _ => bail!("fault ID list [--json] | set PART=KIND[:NUMBERS] [--at WHEN] [--for TIME] [--seed N] [--no-snapshot] | clear [all|N|PART] | status | log | plan FILE [--check] | plans"),
     }
     Ok(())
 }
@@ -141,8 +149,11 @@ mod tests {
     #[test]
     fn the_words_are_those_before_the_flags() {
         let a: Vec<String> =
-            ["nozzle_thermistor=open", "--at", "layer=5", "bed_heater=dead", "--for", "10s"].iter().map(|s| s.to_string()).collect();
-        assert_eq!(words(&a), vec!["nozzle_thermistor=open".to_string(), "bed_heater=dead".to_string()]);
+            ["nozzle_thermistor=open", "--at", "layer=5", "bed_heater=dead", "--no-snapshot", "storage=damaged", "--for", "10s"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+        assert_eq!(words(&a), vec!["nozzle_thermistor=open".to_string(), "bed_heater=dead".to_string(), "storage=damaged".to_string()]);
         assert_eq!(flag(&a, "--at"), Some("layer=5"));
         assert_eq!(flag(&a, "--seed"), None);
     }

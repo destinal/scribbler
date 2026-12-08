@@ -335,6 +335,36 @@ nozzle's max_temp while the nozzle probe waits for the nozzle to cool, and then 
 its log, its API and FIRMWARE_RESTART get no further. Without the G28, the same shutdown leaves
 Klipper responsive. Switching the printer off and on brings it back.
 
+Cables, networks and storage (the second stage) act where the real fault would, below the
+printer's software:
+- **A chip's serial line**: in scribbler's relay between the board's UART and the chip, the
+  same for emulated and simulated chips. Noise flips one bit of a byte, one byte in N either
+  way, at moments drawn from the seed; it does not model a framing error (a byte lost, or one
+  more) nor a UART's own error flags. A cut drops every byte; the chip runs on.
+- **A chip's USB cable**: the board's USB port goes empty, as when the plug is pulled (the
+  host controller sees the device leave and, on return, a new device to enumerate); the chip
+  keeps running on its own supply, as a tool head with its own power would. A loose plug does
+  this for a moment now and then (on the printer's clock).
+- **An adapter** (attach): out of the USB socket, it loses its power and settings; back in,
+  it is a new device.
+- **Ethernet**: the network chip's link goes down (QEMU's link state; the driver sees the
+  PHY's link drop).
+- **Wi-Fi**: scribbler's access points go off the air. Each Wi-Fi chip finds out as its real one
+  does: the full-MAC chips (BCM43430, AIC8800) report the link lost after 4 s without beacons;
+  with the soft-MAC chips (RTL8189FS, RTL8821CU) the driver finds out itself (its beacons and
+  probe answers stop), and the access point has forgotten the printer when it returns (data
+  from it is answered with a deauthentication, reason 7). Not modelled: a weak signal, a
+  network that comes back with another password, roaming.
+- **Storage**: a block filter under every drive (`scribbler-faults`) fails reads or writes of
+  chosen sectors (the same every time, from the seed), refuses all writes, slows a stick's
+  answers, or flips a bit in what is read. With no fault set it passes every request through
+  (two checks more per request). An SD card or eMMC reports a failed
+  read as "ECC failed" in its status and the host controller as a data CRC error, a failed
+  write as "error"; "slow" keeps the card in its programming state after each write (QEMU's card
+  answers at once otherwise). The SPI NAND reports an uncorrectable ECC error, a failed program
+  or erase in its status. Not modelled: a card that stops answering commands altogether, an
+  eMMC's wear-levelling, a stick pulled out mid-write.
+
 ### The main computer's boot stage (Creator 5)
 
 The Ingenic X2000 boards (the K1 family, the Ender-3 V3 KE's Nebula Pad) run their whole boot

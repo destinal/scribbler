@@ -187,7 +187,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      [--seed N] (nozzle_thermistor=open, =short, =stuck, =intermittent:200ms/5s,
                                      =off_block; nozzle_heater=dead, =weak:40%, =stuck_on; fan0=held; x_endstop=stuck,
                                      =never; probe=stuck, =never; x_motor=skip:2mm, =slip:2%@8000; filament_switch=out;
-                                     spool=runout:50mm; nozzle=clog; power=cut:30ms [--for 10s: power returns after 10 s]);
+                                     spool=runout:50mm; nozzle=clog; power=cut:30ms [--for 10s: power returns after 10 s];
+                                     cables, networks, storage: mcu_line=noise:2000, =cut; nozzle_usb=pulled,
+                                     =flaky:500ms/10s; NAME_adapter=pulled; ethernet=pulled; wifi=gone;
+                                     storage=read_errors:1000, =write_errors:1000, =slow:200ms, =full,
+                                     =damaged:1000 [--no-snapshot: damaged data without a snapshot first]);
                                      clear [all|N|PART]; status (active, armed, waiting, Klipper's reaction); log (the run's
                                      faults.log); plan FILE.json [--check] (a list of {\"set\", \"at\", \"for\"}; a bare
                                      name means the printer's faults/ folder). Height and time triggers are exact (timed by

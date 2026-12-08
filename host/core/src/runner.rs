@@ -61,7 +61,7 @@ pub struct Chip {
 pub const NO_UART: u32 = u32::MAX;
 
 /// Klipper's name for a chip on USB: the kernel's own (ttyACM<n>) or udev's by the chip's number.
-fn usb_serial(serial: &str) -> bool {
+pub fn usb_serial(serial: &str) -> bool {
     serial.strip_prefix("/dev/ttyACM").is_some_and(|n| n.parse::<u32>().is_ok()) || serial.starts_with("/dev/serial/by-id/usb-")
         // ... or by the port it is plugged into (the Snapmaker U1's tool heads)
         || (serial.starts_with("/dev/serial/by-path/") && serial.contains("-usb-"))
@@ -157,11 +157,19 @@ pub(crate) fn emulator(name: &str, run: &Path) -> Result<Command> {
     Ok(c)
 }
 
+/// `tap_chip` for a line of no chip in the fault catalogue (runner_live.rs's tests).
+#[cfg(all(test, unix))]
+fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, line: bool) -> Result<()> {
+    tap_chip(listen, chip, log, "", line)
+}
+
 /// Sits on the serial line between Klipper and a chip and writes down what passes: each line
-/// seconds, '>' (to the chip) or '<', the bytes in hex.
+/// seconds, '>' (to the chip) or '<', the bytes in hex. A fault on the line (noise, a cut:
+/// faults_io.rs) is done here, and the log has the bytes as they arrive.
 /// `line`: a serial line - the board's side stays connected while the chip's emulator is started
 /// anew (`live::line`); else (a USB cable) it goes with the chip's, and the board's takes it up again.
-fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, line: bool) -> Result<()> {
+fn tap_chip(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, name: &str, line: bool) -> Result<()> {
+    let name = name.to_string();
     let l = listen.listen()?;
     let t0 = Instant::now();
     let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
@@ -185,7 +193,7 @@ fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, line: bool) ->
     std::thread::spawn(move || {
         while let Ok(pad) = l.accept() {
             if line {
-                live::line(pad, &chip, &lines, t0);
+                live::line(Box::new(crate::faults_io::FaultyLine::new(pad, &name)), &chip, &lines, t0);
                 continue;
             }
             let mcu = loop {
@@ -194,13 +202,20 @@ fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, line: bool) ->
                     Err(_) => std::thread::sleep(Duration::from_millis(200)),
                 }
             };
-            let pump = move |mut from: Box<dyn Stream>, mut to: Box<dyn Stream>, mark: char, out: std::sync::mpsc::Sender<String>| {
+            let pump = move |mut from: Box<dyn Stream>,
+                             mut to: Box<dyn Stream>,
+                             mark: char,
+                             out: std::sync::mpsc::Sender<String>,
+                             mut line: crate::faults_io::Pump| {
                 let mut buf = [0u8; 4096];
                 loop {
                     let n = match from.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => n,
                     };
+                    if !line.pass(&mut buf[..n]) {
+                        continue;
+                    }
                     if to.write_all(&buf[..n]).is_err() {
                         break;
                     }
@@ -211,8 +226,9 @@ fn tap(listen: Endpoint, chip: Endpoint, log: std::path::PathBuf, line: bool) ->
             };
             let (Ok(pad2), Ok(mcu2)) = (pad.try_clone_box(), mcu.try_clone_box()) else { continue };
             let o = lines.clone();
-            let back = std::thread::spawn(move || pump(mcu2, pad2, '<', o));
-            pump(pad, mcu, '>', lines.clone());
+            let (to_chip, from_chip) = (crate::faults_io::Pump::new(&name, true), crate::faults_io::Pump::new(&name, false));
+            let back = std::thread::spawn(move || pump(mcu2, pad2, '<', o, from_chip));
+            pump(pad, mcu, '>', lines.clone(), to_chip);
             let _ = back.join();
         }
     });
@@ -1036,13 +1052,14 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     add("-drive");
     if board.nand() {
         // the image is a flash chip's contents; beside it the board's SD card
-        add(&format!("file={},format=raw,if=mtd,cache=writeback", comma(s.image)));
+        // (each under the fault filter: faults_io::drive)
+        add(&crate::faults_io::drive(&comma(s.image), "if=mtd,cache=writeback"));
         if let Some(card) = board.card() {
             add("-drive");
-            add(&format!("file={},format=raw,if=sd,cache=writeback", comma(&s.dir.join(card))));
+            add(&crate::faults_io::drive(&comma(&s.dir.join(card)), "if=sd,cache=writeback"));
         }
     } else {
-        add(&format!("file={},format=raw,if=sd,cache=writeback", comma(s.image)));
+        add(&crate::faults_io::drive(&comma(s.image), "if=sd,cache=writeback"));
     }
     add("-display");
     add("none");
@@ -1249,7 +1266,7 @@ fn start(
         children.push(child);
         // (a chip on one of the SoC's UARTs: the board keeps its side of the line while the chip's emulator is started anew)
         let line = !c.usb && c.uart != NO_UART;
-        tap(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)), line)?;
+        tap_chip(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)), &c.name, line)?;
     }
     if !chips.is_empty() {
         record_motion(ends.get("motion"), run.join("motion.log"), m.id.clone());
@@ -1268,7 +1285,7 @@ fn start(
         children.push(cmd.spawn().with_context(|| format!("starting the emulator of the RISC-V core (chip \"{}\")", c.name))?);
         let qmp = ends.get(&format!("{}-qmp", c.name));
         wait_for(&format!("chip \"{}\"", c.name), 30, children.last_mut().unwrap(), || Qmp::connect(&qmp, Duration::from_secs(1)).is_ok())?;
-        tap(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)), false)?;
+        tap_chip(ends.get(&format!("pad-{}", c.name)), ends.get(&c.name), run.join(format!("tap-{}.log", c.name)), &c.name, false)?;
     }
     let all: Vec<Chip> = chips.iter().cloned().chain(core.clone()).collect();
     let chips = &all[..];
@@ -1717,7 +1734,7 @@ mod tests {
         );
         assert_eq!(machine, "nebula,rotate=90");
         assert_eq!(line(&args),
-                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: My KE  the first -drive file=/m/disk,,1.img,format=raw,if=sd,cache=writeback \
+                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: My KE  the first -drive driver=scribbler-faults,file.filename=/m/disk,,1.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial null \
                     -serial null -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \
@@ -1764,7 +1781,7 @@ mod tests {
         );
         assert_eq!(machine, "k1");
         assert_eq!(line(&args),
-                   "-M k1 -accel tcg,tb-size=512 -name scribbler: K1 -drive file=/m/disk.img,format=raw,if=sd,cache=writeback \
+                   "-M k1 -accel tcg,tb-size=512 -name scribbler: K1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial unix:pad-nozzle.sock \
                     -serial unix:pad-bed.sock -serial null -serial null -serial null -serial null -serial unix:pad-spare.sock \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
@@ -2013,7 +2030,7 @@ mod tests {
         assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt");
         assert_eq!(line(&args),
                    "-M creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt \
-                    -bios /m/uboot -name scribbler: K3 -drive file=/m/disk.img,format=raw,if=mtd,cache=writeback -drive file=/m/sdcard.img,format=raw,if=sd,cache=writeback \
+                    -bios /m/uboot -name scribbler: K3 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=mtd,cache=writeback -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
         assert!(k3.nand() && k3.networks() == ["wifi"] && k3.shell().is_none());
@@ -2106,7 +2123,7 @@ mod tests {
         assert_eq!(machine, "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90");
         assert_eq!(line(&args),
                    "-M creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90 \
-                    -bios /m/uboot -m 256 -name scribbler: i7 -drive file=/m/disk.img,format=raw,if=sd,cache=writeback \
+                    -bios /m/uboot -m 256 -name scribbler: i7 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console \
                     -chardev socket,id=uart1,path=pad-mcu.sock,reconnect-ms=500 -serial chardev:uart1 \
                     -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell \
@@ -2156,8 +2173,8 @@ mod tests {
             "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=2,touch-pin=PD19,eeprom-twi=3,chip-id=6000,ledc=on,can=0,\
                              g2d=on,storage=nand,wifi=none,sd=1,console-uart=3,buzzer-pwm=0,rotate=90"
         );
-        assert!(line(&args).ends_with("-bios /m/uboot -name scribbler: i8 -drive file=/m/disk.img,format=raw,if=mtd,cache=writeback \
-                    -drive file=/m/sdcard.img,format=raw,if=sd,cache=writeback \
+        assert!(line(&args).ends_with("-bios /m/uboot -name scribbler: i8 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=mtd,cache=writeback \
+                    -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console \
                     -chardev socket,id=uart0,path=pad-bed.sock,reconnect-ms=500 -serial chardev:uart0 \
                     -chardev socket,id=uart1,path=pad-nozzle.sock,reconnect-ms=500 -serial chardev:uart1 -serial null -serial null \
@@ -2206,7 +2223,7 @@ mod tests {
         );
         // no -serial for ttyS5: the RS-485 line's far end is in the emulator
         assert_eq!(line(&args),
-                   "-M creality-hi,rs485-store=/m/drives.txt -bios /m/uboot -name scribbler: Hi -drive file=/m/disk.img,format=raw,if=sd,cache=writeback \
+                   "-M creality-hi,rs485-store=/m/drives.txt -bios /m/uboot -name scribbler: Hi -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null \
                     -chardev socket,id=uart2,path=pad-mcu.sock,reconnect-ms=500 -serial chardev:uart2 \
                     -chardev socket,id=uart3,path=pad-nozzle.sock,reconnect-ms=500 -serial chardev:uart3 \
@@ -2286,7 +2303,7 @@ mod tests {
         assert_eq!(machine, "snapmaker-u1,hwver=1");
         let l = line(&args);
         assert!(l.starts_with("-M snapmaker-u1,hwver=1 -kernel /m/kernel.img -dtb /m/board.dtb -append earlycon=uart8250,mmio32,0xff210000 root=PARTUUID=614e0000-0000 rootfstype=squashfs ro rootwait "), "{l}");
-        assert!(l.contains(" vertype=rel androidboot.fwver=ddr-v1.07-6e9ae14bbb,bl31-v1.21,bl32-v1.07,uboot-scribbler -accel tcg,tb-size=1024 -name scribbler: U1 -drive file=/m/disk.img,format=raw,if=sd,cache=writeback "), "{l}");
+        assert!(l.contains(" vertype=rel androidboot.fwver=ddr-v1.07-6e9ae14bbb,bl31-v1.21,bl32-v1.07,uboot-scribbler -accel tcg,tb-size=1024 -name scribbler: U1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback "), "{l}");
         // the console (UART0, the firmware's own root shell), UART1 to UART6 with nothing on them
         assert!(
             l.contains("-serial chardev:console -serial null -serial null -serial null -serial null -serial null -serial null -monitor"),
@@ -2396,7 +2413,7 @@ mod tests {
         let (machine, args) = start(r#"{"network": "wifi", "screen": "knob"}"#, &mut ends);
         assert_eq!(machine, "sovol-sv08");
         let d = dir.display();
-        assert_eq!(line(&args), format!("-M sovol-sv08 -accel tcg,tb-size=1024 -name scribbler: SV08 -drive file={d}/disk.img,format=raw,if=sd,cache=writeback \
+        assert_eq!(line(&args), format!("-M sovol-sv08 -accel tcg,tb-size=1024 -name scribbler: SV08 -drive driver=scribbler-faults,file.filename={d}/disk.img,if=sd,cache=writeback \
                    -display none -vnc unix:pad-vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial null -serial null \
                    -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \
                    -nic user,model=sv08-wifi,hostfwd=tcp:127.0.0.1:8401-:80,hostfwd=tcp:127.0.0.1:8402-:9999,hostfwd=tcp:127.0.0.1:8403-:4408,hostfwd=tcp:127.0.0.1:8404-:7125"));
@@ -2544,7 +2561,7 @@ mod tests {
         );
         assert_eq!(machine, "nebula,rotate=90");
         assert_eq!(line(&args),
-                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: KE -drive file=/m/disk.img,format=raw,if=sd,cache=writeback \
+                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: KE -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial null \
                     -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \

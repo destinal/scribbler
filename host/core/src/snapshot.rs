@@ -299,6 +299,13 @@ pub fn take(m: &Machine, name: &str, t: &Taking, say: &dyn Fn(&str)) -> Result<V
     store(&m.dir, name, t, from, say)
 }
 
+/// Takes a snapshot of a printer that is running, its emulators paused by the caller (their writes are on disk
+/// then): its drives as they are at that moment - as after a power cut there (faults.rs, before damaged data).
+pub fn take_paused(m: &Machine, name: &str, t: &Taking, say: &dyn Fn(&str)) -> Result<Value> {
+    let from = json!({"printer": m.id, "name": m.name(), "while_running": true});
+    store(&m.dir, name, t, from, say)
+}
+
 /// Takes a snapshot of a printer's directory kept elsewhere (a copy made by hand of a switched-off
 /// printer: disk.img, machine.json, ...). The directory is only read.
 pub fn import(dir: &Path, name: &str, t: &Taking, say: &dyn Fn(&str)) -> Result<Value> {

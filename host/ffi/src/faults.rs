@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::ffi::c_char;
 
 /// {"op": "list"} -> {"parts": [...], "groups"} |
-/// {"op": "set", "words", "at", "for", "seed"} -> the fault's record |
+/// {"op": "set", "words", "at", "for", "seed", "snapshot" (damaged data: a snapshot first; true unless false)} -> the fault's record |
 /// {"op": "clear", "which": "all" | N | PART} -> {"cleared": [...]} |
 /// {"op": "status"} -> {"on", "armed", "waiting", "ended", "log"} |
 /// {"op": "plans"} -> {"plans": [paths]} | {"op": "plan_read", "path"} -> {"steps"} |
@@ -27,7 +27,15 @@ pub unsafe extern "C" fn nvm_fault_json(id: *const c_char, op: *const c_char) ->
         let s = |k: &str| op[k].as_str().unwrap_or("").to_string();
         match op["op"].as_str().unwrap_or("status") {
             "list" => Ok(faults::list(&m)),
-            "set" => faults::set(&m, &s("words"), &s("at"), &s("for"), op["seed"].as_u64().map(|x| x as u32), "window"),
+            "set" => faults::set_with(
+                &m,
+                &s("words"),
+                &s("at"),
+                &s("for"),
+                op["seed"].as_u64().map(|x| x as u32),
+                "window",
+                &faults::Options { snapshot: op["snapshot"] != false },
+            ),
             "clear" => {
                 let which = op["which"].as_str().map(str::to_string).unwrap_or_else(|| op["which"].to_string());
                 faults::clear(&m, if which == "null" { "all" } else { &which }, "window")
@@ -41,7 +49,7 @@ pub unsafe extern "C" fn nvm_fault_json(id: *const c_char, op: *const c_char) ->
                     anyhow::bail!("a plan needs a name");
                 }
                 let steps = op["steps"].as_array().cloned().unwrap_or_default();
-                faults::plan_check(&faults::parts(&m.desc()), &steps)?;
+                faults::plan_check(&faults::parts_of(&m), &steps)?;
                 let dir = m.dir.join(faults::PLANS);
                 std::fs::create_dir_all(&dir)?;
                 let path = dir.join(format!("{name}.json"));
@@ -62,6 +70,9 @@ pub unsafe extern "C" fn nvm_fault_json(id: *const c_char, op: *const c_char) ->
                 }
                 if !s("for").is_empty() {
                     line += &format!(" --for {}", s("for"));
+                }
+                if op["snapshot"] == false {
+                    line += " --no-snapshot";
                 }
                 Ok(json!({"line": line}))
             }

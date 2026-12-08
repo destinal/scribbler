@@ -25,7 +25,7 @@ inline QString unitSuffix(const QString &unit)
 {
     if (unit == QLatin1String("pct"))
         return QStringLiteral("%");
-    if (unit == QLatin1String("mm/s2"))
+    if (unit == QLatin1String("mm/s2") || unit == QLatin1String("n"))
         return QString();
     return unit;
 }
@@ -82,7 +82,8 @@ public:
             rl->addWidget(r, 0, 0, 1, 2);
             QString say = k["effect"].toString();
             if (!k["reaction"].toString().isEmpty())
-                say += tr(" Klipper usually reports: \"%1\".").arg(k["reaction"].toString());
+                say += (k["reaction_by"].toString() == QLatin1String("printer") ? tr(" The printer usually reports: \"%1\".") : tr(" Klipper usually reports: \"%1\"."))
+                           .arg(k["reaction"].toString());
             auto *l = new QLabel(say);
             l->setWordWrap(true);
             l->setContentsMargins(22, 0, 0, 0);
@@ -118,7 +119,9 @@ public:
         when = new QComboBox;
         when->addItem(tr("Now"), "now");
         when->addItem(tr("After a delay"), "after");
-        if (!power)
+        // (the cables', networks' and storage's faults are set by scribbler, not timed in the emulator: no height)
+        const bool byHost = !part["how"].toString().isEmpty();
+        if (!power && !byHost)
             when->addItem(tr("At a height (Z)"), "z");
         when->addItem(tr("At a layer"), "layer");
         when->addItem(tr("At print progress"), "progress");
@@ -142,7 +145,8 @@ public:
         } else {
             span->addItem(tr("Until cleared"), "");
             span->addItem(tr("For a duration"), "for");
-            span->addItem(tr("Intermittent"), "intermittent");
+            if (!byHost)
+                span->addItem(tr("Intermittent"), "intermittent");
         }
         spanValue = new QLineEdit;
         spanRow->addWidget(span);
@@ -153,6 +157,12 @@ public:
         seed->setValue(1);
         seed->setToolTip(tr("Random choices (bursts, slips) come from this seed and the printer's clock: the same seed repeats a run"));
         form->addRow(tr("Seed"), seed);
+        // a fault that can change what is stored (damaged data): a snapshot first, ticked
+        snapshot = new QCheckBox(tr("Take a snapshot of the printer first"));
+        snapshot->setChecked(true);
+        snapshot->setToolTip(tr("Damaged data can end up written back to the printer's storage for good. The snapshot lets you go back to how it is "
+                                "now (Snapshots in the launcher)."));
+        form->addRow(QString(), snapshot);
         v->addLayout(form);
         if (power) {
             auto *n = new QLabel(tr("Like pulling the plug: the mains signal drops first (where the printer monitors it), the power supply holds for its "
@@ -193,6 +203,7 @@ public:
         connect(whenValue, &QLineEdit::textChanged, this, [this] { follow(); });
         connect(spanValue, &QLineEdit::textChanged, this, [this] { follow(); });
         connect(seed, QOverload<int>::of(&QSpinBox::valueChanged), this, [this] { follow(); });
+        connect(snapshot, &QCheckBox::toggled, this, [this] { follow(); });
         follow();
     }
 
@@ -228,9 +239,16 @@ private:
         const QString w = when->currentData().toString();
         whenValue->setVisible(w != "now");
         spanValue->setVisible(!span->currentData().toString().isEmpty());
-        whenHint->setText(w == "z" || w == "after" || w == "now" ? tr("Exact: timed by the emulator on the printer's own clock.")
-                                                                 : tr("Detected by scribbler from Moonraker and Klipper's log, within about half a second (the delay is "
-                                                                      "recorded in faults.log)."));
+        const int k = group->checkedId();
+        const bool changes = part["kinds"].toArray().at(qMax(k, 0)).toObject()["changes_storage"].toBool();
+        snapshot->setVisible(changes);
+        const bool byHost = !part["how"].toString().isEmpty();
+        if (w == "after" && byHost)
+            whenHint->setText(tr("Timed by scribbler on your computer's clock, within about half a second."));
+        else
+            whenHint->setText(w == "z" || w == "after" || w == "now" ? tr("Exact: timed by the emulator on the printer's own clock.")
+                                                                     : tr("Detected by scribbler from Moonraker and Klipper's log, within about half a second (the delay is "
+                                                                          "recorded in faults.log)."));
         QString line = QStringLiteral("scribbler fault %1 set %2").arg(id, chosenWords());
         if (at() != "now")
             line += " --at " + at();
@@ -238,12 +256,14 @@ private:
             line += " --for " + forHow();
         if (seed->value() != 1)
             line += QStringLiteral(" --seed %1").arg(seed->value());
+        if (changes && !snapshot->isChecked())
+            line += QStringLiteral(" --no-snapshot");
         cli->setText(tr("Command line: %1").arg(line));
     }
     void send()
     {
         setButton->setEnabled(false);
-        QJsonObject op{{"op", "set"}, {"words", chosenWords()}, {"at", at()}, {"for", forHow()}, {"seed", seed->value()}};
+        QJsonObject op{{"op", "set"}, {"words", chosenWords()}, {"at", at()}, {"for", forHow()}, {"seed", seed->value()}, {"snapshot", snapshot->isChecked()}};
         const QByteArray i = id.toUtf8(), j = QJsonDocument(op).toJson(QJsonDocument::Compact);
         async(this, [i, j] { return take(nvm_fault_json(i.constData(), j.constData())); }, [this](const QJsonObject &r) {
             setButton->setEnabled(true);
@@ -264,6 +284,7 @@ private:
     QLineEdit *whenValue = nullptr, *spanValue = nullptr;
     QLabel *whenHint = nullptr, *cli = nullptr, *error = nullptr;
     QSpinBox *seed = nullptr;
+    QCheckBox *snapshot = nullptr;
     QPushButton *setButton = nullptr;
 };
 
@@ -438,9 +459,11 @@ public:
         QString m;
         const QJsonObject emu = pick["emulator"].toObject(), re = f["reaction"].toObject();
         if (re["id"].toInt() == current && !re["said"].toString().isEmpty())
-            m = tr("Klipper at %1: <b>%2</b> (%3 s after the fault).").arg(faults::clock(re["utc"].toString()), re["said"].toString().toHtmlEscaped()).arg(re["after_s"].toDouble());
+            m = (re["by"].toString() == QLatin1String("printer") ? tr("The printer at %1: <b>%2</b> (%3 s after the fault).") : tr("Klipper at %1: <b>%2</b> (%3 s after the fault)."))
+                    .arg(faults::clock(re["utc"].toString()), re["said"].toString().toHtmlEscaped()).arg(re["after_s"].toDouble());
         else if (!pick["reaction_usual"].toString().isEmpty())
-            m = tr("Klipper usually reports \"%1\". No response yet.").arg(pick["reaction_usual"].toString().toHtmlEscaped());
+            m = (pick["reaction_by"].toString() == QLatin1String("printer") ? tr("The printer usually reports \"%1\". No response yet.") : tr("Klipper usually reports \"%1\". No response yet."))
+                    .arg(pick["reaction_usual"].toString().toHtmlEscaped());
         if (emu.contains("part_c"))
             m += tr(" Actual temperature: %1 °C.").arg(emu["part_c"].toDouble(), 0, 'f', 0);
         if (emu.contains("lost_mm"))

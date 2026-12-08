@@ -138,6 +138,103 @@
       ]
     },
     {
+      "type": "chip_line",
+      "group": "Cables and networks",
+      "label": "Line to chip \"{name}\"",
+      "how": "relay",
+      "acts_on": "the serial line between the board and the chip (in scribbler's relay, the same for an emulated and a simulated chip)",
+      "kinds": [
+        {"id": "noise", "label": "Noisy line",
+         "effect": "Electrical noise on the wire: one byte in N, either way, arrives with a bit flipped, at moments drawn from the seed. Klipper's protocol checks every message and asks again for a damaged one; with heavy noise it loses contact with the chip.",
+         "params": [{"key": "every", "unit": "n", "default": 2000, "label": "one byte in"}],
+         "reaction": ""},
+        {"id": "cut", "label": "Cut",
+         "effect": "The wire is broken: nothing passes either way. The chip keeps running on its own.",
+         "reaction": "Lost communication with MCU"}
+      ]
+    },
+    {
+      "type": "chip_usb",
+      "group": "Cables and networks",
+      "label": "USB cable to chip \"{name}\"",
+      "how": "usb_chip",
+      "acts_on": "the USB cable between the board and the chip: the board's USB port goes empty as when the plug is pulled; the chip keeps running on its own supply",
+      "kinds": [
+        {"id": "pulled", "label": "Unplugged",
+         "effect": "The cable is pulled out: the chip's serial device disappears from the system. When the fault is cleared the cable goes back in, and the system finds the chip again as a new device.",
+         "reaction": "Lost communication with MCU"},
+        {"id": "flaky", "label": "Loose plug",
+         "effect": "The plug loses contact for a moment now and then, at times drawn from the seed: the device disappears and comes back each time.",
+         "params": [{"key": "on_ms", "unit": "ms", "default": 500, "label": "out for"},
+                    {"key": "every_ms", "unit": "ms", "default": 10000, "label": "in every"}],
+         "reaction": "Lost communication with MCU"}
+      ]
+    },
+    {
+      "type": "adapter",
+      "group": "Cables and networks",
+      "label": "Adapter \"{name}\" ({what})",
+      "how": "adapter",
+      "acts_on": "the adapter's plug in the printer's USB socket",
+      "kinds": [
+        {"id": "pulled", "label": "Unplugged",
+         "effect": "The adapter is pulled out of the printer's USB socket without warning: the system loses the device, and the adapter loses its power and settings. When the fault is cleared it goes back in and the system finds it again.",
+         "reaction": ""}
+      ]
+    },
+    {
+      "type": "ethernet",
+      "group": "Cables and networks",
+      "label": "Ethernet cable",
+      "how": "ethernet",
+      "acts_on": "the network cable: the board's network chip loses its link",
+      "kinds": [
+        {"id": "pulled", "label": "Unplugged",
+         "effect": "The network cable is pulled out: the network chip reports no link and nothing passes. When the fault is cleared the link comes back.",
+         "reaction": ""}
+      ]
+    },
+    {
+      "type": "wifi",
+      "group": "Cables and networks",
+      "label": "Wi-Fi network",
+      "how": "wifi",
+      "acts_on": "the access points the printer's Wi-Fi chip can find (scribbler's networks \"scribbler\" and \"scribbler-open\")",
+      "kinds": [
+        {"id": "gone", "label": "Access point gone",
+         "effect": "The router is switched off: its networks disappear and nothing passes. The printer's Wi-Fi notices the way it would - its beacons stop - and the router forgets the printer. When the fault is cleared the networks come back and it is up to the printer to join again.",
+         "reaction": "Wi-Fi disconnected", "reaction_by": "printer"}
+      ]
+    },
+    {
+      "type": "storage",
+      "group": "Storage",
+      "label": "{name}",
+      "how": "storage",
+      "acts_on": "the drive's storage, under its controller: the system sees the errors the way the drive reports them",
+      "kinds": [
+        {"id": "read_errors", "label": "Read errors",
+         "effect": "Bad sectors: one 512-byte sector in N cannot be read, and a read touching it fails every time. Which sectors is drawn from the seed.",
+         "params": [{"key": "every", "unit": "n", "default": 1000, "label": "one sector in"}],
+         "reaction": ""},
+        {"id": "write_errors", "label": "Write errors",
+         "effect": "One sector in N cannot be written: a write touching it fails every time.",
+         "params": [{"key": "every", "unit": "n", "default": 1000, "label": "one sector in"}],
+         "reaction": ""},
+        {"id": "slow", "label": "Slow", "only": "sd usb",
+         "effect": "Every write takes this much longer (an SD card or eMMC stays busy programming; a USB stick answers every request this much later).",
+         "params": [{"key": "ms", "unit": "ms", "default": 200, "label": "longer"}],
+         "reaction": ""},
+        {"id": "full", "label": "Refuses writes",
+         "effect": "Every write fails, reads still work: a worn-out eMMC that has gone read-only.",
+         "reaction": ""},
+        {"id": "damaged", "label": "Damaged data", "changes_storage": true,
+         "effect": "One sector in N reads back with a bit flipped. The stored data changes only if the printer writes back what it read - but then for good, so a snapshot of the printer is taken first (unless you untick it).",
+         "params": [{"key": "every", "unit": "n", "default": 1000, "label": "one sector in"}],
+         "reaction": ""}
+      ]
+    },
+    {
       "type": "power",
       "group": "Power",
       "label": "Mains",
