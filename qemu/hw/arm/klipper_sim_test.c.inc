@@ -902,6 +902,7 @@ static void test_probe(void)
         for (i = 0; i < 4; i++) {
             T.gauge[i] = 83000 + i + (t > 2000000 ? (int)((t - 2000000) * 3) : 0);
         }
+        CHECK(T.pin[21] == 1 || T.pin[80]);     /* down while it runs (dir 0, inverted) */
         T.input[81] = T.pin[80];        /* the wire */
         if (T.pin[80] && !steps_at_touch) {
             steps_at_touch = T.edges[22];
@@ -909,7 +910,8 @@ static void test_probe(void)
         t_run(t);
     }
     t_run(t + 400000);
-    CHECK(T.pin[80] == 1 && T.pin[21] == 1);
+    /* the swap line stays up; the direction pin is put back as it was before the run */
+    CHECK(T.pin[80] == 1 && T.pin[21] == 0);
     CHECK(t_count(KR_RUN_PRES) == 16 && t_count(KR_RUN_STEP) == 8);
     m = t_last(KR_RUN_PRES);
     /* the last reading is the one that triggered; all four gauges; times in ticks of 100 us */
@@ -922,6 +924,131 @@ static void test_probe(void)
     CHECK(t_last(KR_MANUAL_STEPS) && t_last(KR_MANUAL_STEPS)->v[10] == m->v[10]);
     CMD(t + 400002, "start_pres_prtouch", L(0), L(0), L(0), L(0), L(0), L(0), L(0), L(0), L(0));
     CHECK(T.pin[80] == 0);
+}
+
+/* the motor's record of a run: the 32 entries of its 8 messages (ticks, steps left); the messages' tri_time */
+static int t_step_record(uint32_t tick[32], uint32_t step[32], uint32_t *tri_time)
+{
+    int i, j, n = 0;
+
+    for (i = 0; i < T.nmsg; i++) {
+        if (T.msg[i].which == KS_SLOT(KR_RUN_STEP) && T.msg[i].v[1] == 4 * n && n < 8) {
+            for (j = 0; j < 4; j++) {
+                tick[4 * n + j] = T.msg[i].v[3 + j];
+                step[4 * n + j] = T.msg[i].v[7 + j];
+            }
+            *tri_time = T.msg[i].v[2];
+            n++;
+        }
+    }
+    return n;
+}
+
+/*
+ * The motor's half of the probe as Creality's firmware runs it (the owner's KE, 2026-12-08: a
+ * probe that touched after 192 of 5000 steps): a short run's record is the ring as the start
+ * left it (the start's time, 0 steps) and then its notes, the stop last - not its notes and then
+ * zeros, which Klipper's side took for "stopped at 0 steps left" and lifted the nozzle by the
+ * whole 25 mm. A run the line never stops has tri_time 0; a "stop" (send_ms 0) ends a run
+ * without cutting short a record being sent.
+ */
+static void test_probe_steps(void)
+{
+    uint32_t tick[32], step[32], tri = 1, start_tick;
+    uint64_t t;
+    int i, steps;
+
+    t_new(false);
+    t_configure(2);
+    CMD(115, "config_step_prtouch", L(1), L(1), L(81), L(100));
+    CMD(116, "add_step_prtouch", L(1), L(0), L(21), L(22), L(0), L(0));
+    CMD(120, "finalize_config", L(1));
+    /* 5000 steps of 1 ms down (dir 1), a note every 16 steps left; the line rises after 192 steps */
+    T.edges[22] = 0;
+    T.input[81] = 0;
+    CMD(1000000, "start_step_prtouch", L(1), L(1), L(10), L(5000), L(1000), L(50), L(2), L(16), L(0));
+    start_tick = 10000;                 /* 1 s in ticks of 100 us */
+    CHECK(T.pin[21] == 1);
+    for (t = 1000000; t < 9000000 && T.edges[22] < 2 * 192; t += 100) {
+        t_run(t);
+    }
+    T.input[81] = 1;
+    t_run(t + 300000);
+    steps = T.edges[22] / 2;
+    CHECK(steps >= 192 && steps <= 194);
+    CHECK(T.pin[21] == 0);              /* put back */
+    CHECK(t_step_record(tick, step, &tri) == 8);
+    /* the last entry is the stop: its time is tri_time, its count the steps left there */
+    CHECK(step[31] == 5000u - steps && tick[31] == tri && tri > start_tick);
+    /* before it the notes at 4992, 4976 ... 4816 (steps left a multiple of 16), oldest first */
+    for (i = 0; i < 12; i++) {
+        CHECK(step[30 - i] == 4816u + 16 * i && tick[30 - i] < tri);
+    }
+    /* and before those the ring as the start left it */
+    for (i = 0; i < 19; i++) {
+        CHECK(step[i] == 0 && tick[i] == start_tick);
+    }
+    CMD(t + 300001, "manual_get_steps", L(1), L(28));
+    CHECK(t_last(KR_MANUAL_STEPS)->v[10] == step[31]);
+
+    /* no touch: the steps run out, tri_time 0, the last notes 16 and 0 */
+    T.input[81] = 0;
+    t = 2000000;
+    T.nmsg = 0;
+    CMD(t * 4, "start_step_prtouch", L(1), L(0), L(10), L(400), L(1000), L(50), L(2), L(16), L(0));
+    t_run(t * 4 + 900000);
+    CHECK(t_step_record(tick, step, &tri) == 8);
+    CHECK(tri == 0 && step[31] == 0 && step[30] == 16 && step[29] == 32 && step[7] == 384 && step[6] == 0);
+
+    /* "stop" (send_ms 0): the run ends at its next step and sends its record; a second stop does not cut it short */
+    T.nmsg = 0;
+    CMD(t * 5, "start_step_prtouch", L(1), L(1), L(10), L(5000), L(1000), L(50), L(2), L(16), L(0));
+    t_run(t * 5 + 100000);
+    CMD(t * 5 + 100001, "start_step_prtouch", L(1), L(0), L(0), L(0), L(0), L(0), L(0), L(0), L(0));
+    t_run(t * 5 + 115000);
+    CHECK(t_count(KR_RUN_STEP) == 1);
+    CMD(t * 5 + 115001, "start_step_prtouch", L(1), L(0), L(0), L(0), L(0), L(0), L(0), L(0), L(0));
+    t_run(t * 5 + 300000);
+    CHECK(t_step_record(tick, step, &tri) == 8);
+    CHECK(tri == 0 && step[31] > 4900 && step[31] < 5000 && T.pin[21] == 0);
+}
+
+/* the gauges' record of a touch within its first few readings: the start's entries (its time, 0) first, the readings last */
+static void test_probe_pres_short(void)
+{
+    TMsg *m;
+    int i, n = 0;
+    int64_t tick[32], ch0[32];
+
+    t_new(false);
+    t_configure(1);
+    CMD(110, "config_pres_prtouch", L(0), L(0), L(1), L(80), L(100));
+    CMD(111, "add_pres_prtouch", L(0), L(0), L(90), L(0));
+    CMD(120, "finalize_config", L(1));
+    T.gauge[0] = 83000;
+    CMD(1000, "deal_avgs_prtouch", L(0), L(4));
+    t_run(20000);
+    /* pressed hard from the start: three readings over max_hold and it is touched */
+    T.gauge[0] = 83000 + 9000;
+    CMD(100000, "start_pres_prtouch", L(0), L(0), L(1), L(10), L(1), L(0), L(1000), L(2500), L(6000));
+    t_run(600000);
+    CHECK(T.pin[80] == 1 && t_count(KR_RUN_PRES) == 16);
+    for (i = 0; i < T.nmsg; i++) {
+        m = &T.msg[i];
+        if (m->which == KS_SLOT(KR_RUN_PRES) && m->v[1] == 2 * n && n < 16) {
+            tick[2 * n] = m->v[5];
+            ch0[2 * n] = m->v[6];
+            tick[2 * n + 1] = m->v[10];
+            ch0[2 * n + 1] = m->v[11];
+            n++;
+        }
+    }
+    CHECK(n == 16);
+    m = t_last(KR_RUN_PRES);
+    CHECK(m->v[2] == tick[31] && ch0[31] == 9000 && ch0[30] == 9000 && ch0[29] == 9000);
+    for (i = 0; i < 29; i++) {
+        CHECK(ch0[i] == 0 && tick[i] == 1000);      /* the start: 100 ms, in ticks of 100 us */
+    }
 }
 
 /* the probe with its sensor on an analogue input (use_adc: the CR-10 SE's piezo), the Z motor on the same chip, one pin between */
@@ -1157,6 +1284,8 @@ int main(void)
     test_no_model();
     test_stubs();
     test_probe();
+    test_probe_steps();
+    test_probe_pres_short();
     test_probe_adc();
     test_prtouch3();
     test_c5();

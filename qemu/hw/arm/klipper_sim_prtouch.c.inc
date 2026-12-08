@@ -8,8 +8,12 @@
  *     reading is tested for "the nozzle has touched", and when enough gauges say so the swap
  *     line is raised and the 32 readings are sent, two a message;
  *   - the motor's half (the mainboard's chip): Z stepped by the chip itself at a steady rate
- *     (after a short run-up), every so many steps the time and the count of steps left kept,
- *     32 of them; when the swap line rises - or the steps run out - it stops and sends those.
+ *     (after a short run-up), the time and the count of steps left kept whenever the steps left
+ *     are a multiple of send_step_duty, in a ring of 32; when the swap line rises - or the steps
+ *     run out, or the host asks it to stop - it keeps one more, puts the direction pins back as
+ *     they were and sends the ring, oldest first. The ring starts each run as 32 entries of the
+ *     start's time and 0 steps, so a short run's record begins with those and ends with its own
+ *     (Klipper's side takes the last entry as where the motor stopped).
  * Klipper's side (Creality's compiled module) fits the two records together by the moment of
  * the trigger, which both chips saw on the wire.
  *
@@ -21,6 +25,10 @@
  *   the last three are above max_hold, half of it and a third of it; or
  *   the record is full, the last three rise, every earlier one is below all three, and the
  *   last is at least min_hold.
+ * Both records are sent oldest first, all 32 entries from the one the next would overwrite; each
+ * run starts its record as 32 entries of the start's time and 0, so a short run's record ends
+ * with its own entries.  (The firmware's gauge record starts with 31 such entries counted when
+ * tri_dir is not 0; not modelled.)
  * Learnt from the firmware's compiled object and from the lines of emulated chips; the
  * firmware's filter also cuts spikes (tri_hftr_cut), which is not modelled: the simulated
  * gauges have none.
@@ -66,8 +74,9 @@ typedef struct KsPres {               /* the gauges' side of Creality's nozzle-p
 typedef struct KsZs {               /* the motor's side of it: Z stepped by the chip itself */
     int n, dir[4], step[4], swap_pin;
     uint8_t dir_inv[4], step_inv[4], level[4];
+    uint8_t dir_was[4];                 /* the direction pins as they were before a run, put back after it */
     uint32_t tick_ticks;
-    bool run, sending;
+    bool run, sending, stop_asked, auto_rtn;
     uint8_t dir_now, send_ms, duty, low_spd_nul;
     uint32_t step_cnt, done, step_us, acc_cnt, cur_us;
     uint32_t ring_tick[32], ring_step[32];
@@ -177,19 +186,22 @@ static int ks_pres_touched(KsObj *o)
     return n;
 }
 
+/*
+ * Two entries of the record, oldest first: the whole ring of 32 from the entry the next reading
+ * would overwrite - a record not yet full begins with what the start put there (its time, 0),
+ * as the firmware sends it.
+ */
 static void ks_pres_send_pair(KSim *k, KsObj *o, const KsRsp *which, int index)
 {
     int64_t v[15] = { o->oid, index, ks_pres(o)->tri_time, ks_pres(o)->tri_chs, ks_pres(o)->buf_cnt };
-    int len = ks_pres(o)->ring_n < KS_PR_RING ? ks_pres(o)->ring_n : KS_PR_RING, i, c;
+    int i, c;
 
-    for (i = 0; i < 2; i++) {
-        int at = (ks_pres(o)->ring_n - len + index + i) % KS_PR_RING;
+    for (i = 0; i < 2 && index + i < KS_PR_RING; i++) {
+        int at = (ks_pres(o)->ring_n + index + i) % KS_PR_RING;
 
-        if (index + i < len) {
-            v[5 + 5 * i] = ks_pres(o)->ring_tick[at];
-            for (c = 0; c < 4; c++) {
-                v[6 + 5 * i + c] = ks_pres(o)->ring[at][c];
-            }
+        v[5 + 5 * i] = ks_pres(o)->ring_tick[at];
+        for (c = 0; c < 4; c++) {
+            v[6 + 5 * i + c] = ks_pres(o)->ring[at][c];
         }
     }
     ks_send(k, which, v, NULL, 0);
@@ -366,6 +378,7 @@ static void ks_read_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *data,
 static void ks_start_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsObj *o = ks_obj(k, a[0], KO_PRES);
+    int i;
 
     if (!o) {
         return;
@@ -390,7 +403,12 @@ static void ks_start_pres_prtouch(KSim *k, const int64_t *a, const uint8_t *data
     ks_pres(o)->lftr_k1 = a[6];
     ks_pres(o)->min_hold = a[7];
     ks_pres(o)->max_hold = a[8];
+    /* the record as the firmware starts it: every time the start's, every reading 0 */
     ks_pres(o)->ring_n = 0;
+    memset(ks_pres(o)->ring, 0, sizeof(ks_pres(o)->ring));
+    for (i = 0; i < KS_PR_RING; i++) {
+        ks_pres(o)->ring_tick[i] = ks_pr_tick(k, ks_pres(o)->tick_ticks);
+    }
     ks_pres(o)->buf_cnt = 0;
     ks_pres(o)->tri_time = 0;
     ks_pres(o)->tri_chs = 0;
@@ -424,43 +442,92 @@ static void ks_zs_note(KSim *k, KsObj *o)
     ks_zs(o)->ring_n++;
 }
 
+/*
+ * The ring put in order for sending, as the firmware does before its first message: 32 entries
+ * from the oldest (the one the next note would overwrite), so a ring not yet full begins with
+ * the entries the start filled in and ends with the last note. manual_get_steps reads the ring
+ * as it stands: in order once this ran.
+ */
+static void ks_zs_in_order(KsObj *o)
+{
+    uint32_t tick[KS_PR_RING], step[KS_PR_RING];
+    int i;
+
+    if (!ks_zs(o)->ring_n) {
+        return;
+    }
+    for (i = 0; i < KS_PR_RING; i++) {
+        tick[i] = ks_zs(o)->ring_tick[(ks_zs(o)->ring_n + i) % KS_PR_RING];
+        step[i] = ks_zs(o)->ring_step[(ks_zs(o)->ring_n + i) % KS_PR_RING];
+    }
+    memcpy(ks_zs(o)->ring_tick, tick, sizeof(tick));
+    memcpy(ks_zs(o)->ring_step, step, sizeof(step));
+    ks_zs(o)->ring_n = 0;
+}
+
 static void ks_zs_send_four(KSim *k, KsObj *o, const KsRsp *which, int index)
 {
     int64_t v[11] = { o->oid, index, ks_zs(o)->tri_time };
-    int len = ks_zs(o)->ring_n < KS_PR_RING ? ks_zs(o)->ring_n : KS_PR_RING, i;
+    int i;
 
-    for (i = 0; i < 4; i++) {
-        int at = (ks_zs(o)->ring_n - len + index + i) % KS_PR_RING;
-
-        if (index + i < len) {
-            v[3 + i] = ks_zs(o)->ring_tick[at];
-            v[7 + i] = ks_zs(o)->ring_step[at];
-        }
+    for (i = 0; i < 4 && index + i < KS_PR_RING; i++) {
+        v[3 + i] = ks_zs(o)->ring_tick[index + i];
+        v[7 + i] = ks_zs(o)->ring_step[index + i];
     }
     ks_send(k, which, v, NULL, 0);
 }
 
+/* the direction pins set for a run, as they were kept to be put back after it */
+static void ks_zs_dirs(KSim *k, KsObj *o, bool dir)
+{
+    int i;
+
+    for (i = 0; i < ks_zs(o)->n; i++) {
+        ks_zs(o)->dir_was[i] = k->pin_level[ks_zs(o)->dir[i] & 0xff];
+        ks_pin_out(k, ks_zs(o)->dir[i], dir ^ ks_zs(o)->dir_inv[i]);
+    }
+}
+
+static void ks_zs_dirs_back(KSim *k, KsObj *o)
+{
+    int i;
+
+    for (i = 0; i < ks_zs(o)->n; i++) {
+        ks_pin_out(k, ks_zs(o)->dir[i], ks_zs(o)->dir_was[i]);
+    }
+}
+
+/* the motor stops: one more note; with auto_rtn it goes back the whole run's steps first */
 static void ks_zs_finish(KSim *k, KsObj *o)
 {
-    ks_zs(o)->run = false;
-    ks_zs(o)->tri_time = ks_pr_tick(k, ks_zs(o)->tick_ticks);
     ks_zs_note(k, o);
+    ks_zs_dirs_back(k, o);
+    if (ks_zs(o)->auto_rtn) {
+        ks_zs(o)->auto_rtn = false;
+        ks_zs(o)->done = 0;
+        ks_zs_dirs(k, o, !ks_zs(o)->dir_now);
+        return;
+    }
+    ks_zs(o)->run = false;
+    ks_zs(o)->stop_asked = false;
+    ks_timer_del(k, &o->tm);
     ks_zs(o)->sending = true;
     ks_zs(o)->send_at = 0;
     ks_timer_set(k, &o->tm2, k->now + ks_us(k, 1000.0 * (ks_zs(o)->send_ms ? ks_zs(o)->send_ms : 1)));
 }
 
-/* a step: the swap line first - raised by the gauges' chip, the motor stops there */
+/*
+ * A step, then the swap line - raised by the gauges' chip, the motor stops there. The firmware's
+ * timer makes an edge at a time and looks after the second; here a whole pulse is one event.
+ * tri_time is when the line was first seen up (0 if it never was).
+ */
 static void ks_zs_event(KSim *k, KsTimer *tm)
 {
     KsObj *o = tm->obj;
+    bool swap;
     int i;
 
     if (!ks_zs(o)->run) {
-        return;
-    }
-    if (k->hw.pin_in(k->hw.opaque, ks_zs(o)->swap_pin) || ks_zs(o)->done >= ks_zs(o)->step_cnt) {
-        ks_zs_finish(k, o);
         return;
     }
     /* a whole pulse a step: two edges, which the drivers here count as two microsteps (Klipper's own steps are an edge each) */
@@ -470,7 +537,16 @@ static void ks_zs_event(KSim *k, KsTimer *tm)
     }
     ks_zs(o)->done++;
     k->steps++;
-    if (ks_zs(o)->duty && ks_zs(o)->done % ks_zs(o)->duty == 0) {
+    swap = k->hw.pin_in(k->hw.opaque, ks_zs(o)->swap_pin);
+    if (swap && !ks_zs(o)->tri_time) {
+        ks_zs(o)->tri_time = ks_pr_tick(k, ks_zs(o)->tick_ticks);
+    }
+    if (ks_zs(o)->done >= ks_zs(o)->step_cnt || ks_zs(o)->stop_asked || swap) {
+        ks_zs_finish(k, o);
+        if (!ks_zs(o)->run) {
+            return;
+        }
+    } else if (ks_zs(o)->duty && (ks_zs(o)->step_cnt - ks_zs(o)->done) % ks_zs(o)->duty == 0) {
         ks_zs_note(k, o);
     }
     /* the run-up: from low_spd_nul times the step's time down to it, over acc_ctl_cnt steps */
@@ -489,6 +565,7 @@ static void ks_zs_send_event(KSim *k, KsTimer *tm)
     if (!ks_zs(o)->sending) {
         return;
     }
+    ks_zs_in_order(o);
     ks_zs_send_four(k, o, KR_RUN_STEP, ks_zs(o)->send_at);
     ks_zs(o)->send_at += 4;
     if (ks_zs(o)->send_at >= KS_PR_RING) {
@@ -549,15 +626,21 @@ static void ks_read_swap_prtouch(KSim *k, const int64_t *a, const uint8_t *data,
 static void ks_start_step_prtouch(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
 {
     KsObj *o = ks_obj(k, a[0], KO_ZSTEP);
+    uint32_t now;
     int i;
 
     if (!o) {
         return;
     }
     ks_pr_debug(k, o->oid, a[1], a[2], a[3], a[4], a[5]);
+    if (!a[2]) {
+        /* send_ms 0: "stop" - a run stops at its next step and sends its record; one being sent goes on */
+        ks_zs(o)->stop_asked = true;
+        return;
+    }
     ks_zs_stop(k, o);
     if (!a[3] || !a[4]) {
-        return;                         /* no steps: the probing is over */
+        return;                         /* no steps (the firmware would step on and on: not modelled) */
     }
     ks_zs(o)->dir_now = !!a[1];
     ks_zs(o)->send_ms = a[2];
@@ -566,13 +649,19 @@ static void ks_start_step_prtouch(KSim *k, const int64_t *a, const uint8_t *data
     ks_zs(o)->acc_cnt = a[5];
     ks_zs(o)->low_spd_nul = a[6];
     ks_zs(o)->duty = a[7];
+    ks_zs(o)->auto_rtn = a[8] == 1;
+    ks_zs(o)->stop_asked = false;
     ks_zs(o)->done = 0;
+    /* the ring as the firmware starts it: every time the start's, every count 0 */
+    now = ks_pr_tick(k, ks_zs(o)->tick_ticks);
     ks_zs(o)->ring_n = 0;
+    for (i = 0; i < KS_PR_RING; i++) {
+        ks_zs(o)->ring_tick[i] = now;
+        ks_zs(o)->ring_step[i] = 0;
+    }
     ks_zs(o)->tri_time = 0;
     ks_zs(o)->run = true;
-    for (i = 0; i < ks_zs(o)->n; i++) {
-        ks_pin_out(k, ks_zs(o)->dir[i], ks_zs(o)->dir_now ^ ks_zs(o)->dir_inv[i]);
-    }
+    ks_zs_dirs(k, o, ks_zs(o)->dir_now);
     ks_timer_set(k, &o->tm, k->now + ks_us(k, (double)ks_zs(o)->step_us * (ks_zs(o)->low_spd_nul ? ks_zs(o)->low_spd_nul : 1)));
 }
 
