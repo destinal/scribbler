@@ -329,6 +329,12 @@ losses equal its power), a brown-out (a power cut is clean: the mains signal, th
 every emulator stopped at one moment; the storage keeps what reached it, the storage chip's own
 write cache is not modelled).
 
+What the firmware does after such a fault is its own, and scribbler keeps it. One example: on a
+K1C (firmware 1.3.3.5) with its nozzle heater stuck on during G28, Klipper shuts down at the
+nozzle's max_temp while the nozzle probe waits for the nozzle to cool, and then stops responding:
+its log, its API and FIRMWARE_RESTART get no further. Without the G28, the same shutdown leaves
+Klipper responsive. Switching the printer off and on brings it back.
+
 ### The main computer's boot stage (Creator 5)
 
 The Ingenic X2000 boards (the K1 family, the Ender-3 V3 KE's Nebula Pad) run their whole boot
