@@ -2545,7 +2545,7 @@ const E5MAX: &str = "creality/ender5-max";
 
 /// A folder as an Ender-5 Max's fw/: its chips' firmware by name (contents are not read) - the leveling board's is the
 /// K1 bed board's, whose dictionary the simulated chip speaks by (models.json "fw_also").
-fn e5max_fw() -> std::path::PathBuf {
+pub(super) fn e5max_fw() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("scribbler-netlist-e5max-fw-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for name in ["mcu0_001_G32-mcu0_005_000.bin", "noz0_001_G30-noz0_005_000.bin", "bed0_110_G21-bed0_003_000.bin"] {

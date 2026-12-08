@@ -346,6 +346,10 @@ of a figure: a parameter under `set`, or a key such as `mount`, `at`, `range`, `
 Any other text is a remark of your own and is shown as written. Marks change nothing in the
 machine. `hw ID` shows them next to the figures.
 
+The shipped templates carry these marks. A printer made from a template before the marks were
+added gets them at its next start, like any correction of its template: only where the figure is
+still the template's, and with one line that says so.
+
 ### calibration
 
 Some numbers are not hardware but what the firmware's calibration measured on one printer: where

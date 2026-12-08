@@ -283,3 +283,57 @@ fn a_mark_says_where_a_figure_comes_from_and_changes_nothing() {
     };
     assert_eq!(lower(&text), lower(&serde_json::to_string(&bare).unwrap()));
 }
+
+/// A printer made from a template before the marks were written gets them at its next start, as it gets any
+/// correction of its template: where the figure is still the template's. The machine it lowers to is the same.
+#[test]
+fn the_marks_reach_a_printer_made_before_them() {
+    use super::update;
+    let lib = library::get("printers", E5).unwrap();
+    let mut old = lib.clone();
+    for (_, j) in old["machine"]["mechanics"]["joints"].as_object_mut().unwrap() {
+        j.as_object_mut().unwrap().shift_remove("marks");
+    }
+    for (_, p) in old["machine"]["parts"].as_object_mut().unwrap() {
+        if let Some(m) = p.get_mut("marks").and_then(Value::as_object_mut) {
+            m.shift_remove("at");
+        }
+        if p.get("marks").and_then(Value::as_object).is_some_and(|m| m.is_empty()) {
+            p.as_object_mut().unwrap().shift_remove("marks");
+        }
+    }
+    assert_ne!(old["machine"], lib["machine"]);
+    let m = printer("marks-reach", "ender5-max", json!({}));
+    for f in std::fs::read_dir(super::tests::e5max_fw()).unwrap().flatten() {
+        std::fs::copy(f.path(), m.dir.join("fw").join(f.file_name())).unwrap();
+    }
+    let text = adopt::text_of(&adopt::machine_from(E5, &old, Some("An Ender-5 Max")), &["a comment that stays".to_string()]);
+    let defs = Defs::library();
+    let (read, _) = read_text(&text, &defs).unwrap();
+    let mut lock = defs.lock(&read.uses);
+    lock["definitions"][format!("printers/{E5}")] = json!({"rev": old["rev"], "definition": old});
+    std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
+    std::fs::write(m.dir.join(crate::hw::FILE), &text).unwrap();
+    let before = bridge::lower(&read, &defs_of(&m.dir), None, None).unwrap().description;
+
+    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    let now = std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap();
+    let v = jsonc::parse(&now).unwrap().value;
+    assert_eq!(v["mechanics"]["joints"]["x"]["marks"], json!({"mm_per_rev": "from-config", "range": "from-config"}), "{said:?}\n{now}");
+    assert_eq!(v["parts"]["x_stop"]["marks"]["at"], "from-config");
+    assert!(now.contains("a comment that stays"));
+    let (read, issues) = read_text(&now, &defs_of(&m.dir)).unwrap();
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(bridge::lower(&read, &defs_of(&m.dir), None, None).unwrap().description, before);
+    // said in one line at that start; the next start has nothing to take
+    assert_eq!(said.len(), 6, "{said:#?}");
+    assert_eq!(
+        marks_in_one_line(said),
+        ["template correction taken (creality/ender5-max rev 1 -> 1): 6 parts and joints now say where their figures come from (\"marks\"); nothing in the machine changes; `scribbler hw ID undo` takes it back"]
+    );
+    let other =
+        vec!["template correction taken (x rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800 - the value was the template's".to_string()];
+    assert_eq!(marks_in_one_line(other.clone()), other);
+    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
+    let _ = std::fs::remove_dir_all(&m.dir);
+}

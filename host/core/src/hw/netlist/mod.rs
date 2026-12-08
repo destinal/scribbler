@@ -1842,6 +1842,30 @@ pub fn left_out_line(left_out: &[(String, &'static str)], file: &Value, defs: &D
     ))
 }
 
+/// What a start says of the template corrections it took (`update::at_start`), with those that only add "marks" -
+/// where a figure comes from, which changes nothing in the machine - said in one line instead of one each.
+pub(crate) fn marks_in_one_line(lines: Vec<String>) -> Vec<String> {
+    let only_marks = |l: &String| l.starts_with("template correction taken (") && l.contains(".marks nothing -> ");
+    let n = lines.iter().filter(|l| only_marks(l)).count();
+    if n < 2 {
+        return lines;
+    }
+    let mut out = Vec::new();
+    let mut said = false;
+    for l in lines {
+        if !only_marks(&l) {
+            out.push(l);
+        } else if !said {
+            said = true;
+            let which = l.split_once("): ").map(|(head, _)| format!("{head})")).unwrap_or_else(|| "template correction taken".to_string());
+            out.push(format!(
+                "{which}: {n} parts and joints now say where their figures come from (\"marks\"); nothing in the machine changes; `scribbler hw ID undo` takes it back"
+            ));
+        }
+    }
+    out
+}
+
 /// At a start, what the strict check found in the file (`issues`, as the start read it). A file held to that
 /// check never comes here with a finding: its start was refused with the lines. A file from before the check
 /// starts as it did, with one line that says so (Some) - unless the printer is set to lint=strict, which refuses.
@@ -1887,7 +1911,7 @@ fn for_printer(e: anyhow::Error, id: &str) -> anyhow::Error {
 /// beyond today's runtime, stops the start with the file, the line and the reason.
 pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(Value, Vec<String>)> {
     // what its template has had corrected since the printer took it: taken where the value was the template's
-    for l in update::at_start(&m.dir, config) {
+    for l in marks_in_one_line(update::at_start(&m.dir, config)) {
         eprintln!("{}", l.replace("hw ID ", &format!("hw {} ", m.id)));
     }
     let c = checked(m, config).map_err(|e| for_printer(e, &m.id))?;
