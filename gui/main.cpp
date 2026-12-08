@@ -28,6 +28,7 @@
 #include "chips.h"
 #include "quit.h"
 #include "crashbanner.h"
+#include "faults.h"
 #include "notify.h"
 #include "flashnote.h"
 #include "report.h"
@@ -320,6 +321,7 @@ public:
         view->addSeparator();
 
         hands = menuBar()->addMenu(tr("At the &printer"));
+        faultsMenu = menuBar()->addMenu(tr("F&aults"));     // (faults.h: filled once the printer's parts are known)
         buildJobMenu();
         network = menuBar()->addMenu(tr("&Network"));
 
@@ -345,6 +347,9 @@ public:
         al->addWidget(nameLabel);
         pill = new QLabel;
         al->addWidget(pill);
+        faultPill = new QLabel;     // "1 fault on" (amber), "1 fault armed" (blue): faults.h
+        faultPill->hide();
+        al->addWidget(faultPill);
         al->addStretch(1);
         tl->addWidget(about, 1);
         auto small = [look](const QString &text) {
@@ -412,6 +417,18 @@ public:
         banner->onLog = [this] { showPage("klipper"); };
         banner->onReport = [this](const QString &file) { openInPrinterFolder(file); };
         banner->onClosed = [this] { crashBar->hide(); };
+        // -- a fault the firmware reacted to (faults.h): a banner of its own under that one
+        addToolBarBreak();
+        faultBar = addToolBar(tr("Fault"));
+        faultBar->setObjectName("faultbanner");
+        faultBar->setMovable(false);
+        faultBar->setFloatable(false);
+        faultBar->setContextMenuPolicy(Qt::PreventContextMenu);
+        faultBar->toggleViewAction()->setVisible(false);
+        faultBar->setStyleSheet(QStringLiteral("QToolBar { border: 0; padding: 0; margin: 0; spacing: 0; }"));
+        faultBanner = new FaultBanner;
+        faultBar->addWidget(faultBanner);
+        faultBar->hide();
         banner->onDebug = [this](const QString &chip) { ChipDebugDialog::open(this->id, chip, true, this); };
 
         // -- at the printer
@@ -425,6 +442,22 @@ public:
         scroll->setWidget(handsPanel);
         handsDock->setWidget(scroll);
         addDockWidget(Qt::RightDockWidgetArea, handsDock);
+
+        // -- faults (faults.h): the panel, the menu, the banner's buttons
+        faultsDock = new QDockWidget(tr("Faults"), this);
+        faultsDock->setObjectName("faults");
+        faultsPanel = new FaultsPanel(id);
+        faultsDock->setWidget(faultsPanel);
+        addDockWidget(Qt::RightDockWidgetArea, faultsDock);
+        faultsPanel->onChanged = [this] { poll(); };
+        faultsPanel->onParts = [this] { faultsPanel->fillMenu(faultsMenu, faultsDock->toggleViewAction()); };
+        faultsPanel->fillMenu(faultsMenu, faultsDock->toggleViewAction());
+        faultBanner->onClear = [this](int n) { faultsPanel->clearFault(QString::number(n)); };
+        faultBanner->onLog = [this] { showPage("klipper"); };
+        faultBanner->onCut = [this] {
+            if (QMessageBox::question(this, tr("Cut power"), tr("Cut power to the whole printer now, as if it were unplugged?")) == QMessageBox::Yes)
+                faultsPanel->setNow(QStringLiteral("power=cut"));
+        };
 
         // -- the machine
         machineDock = new QDockWidget(tr("Machine"), this);
@@ -590,7 +623,7 @@ public:
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
 
         // the views in View's menu (and a right click's)
-        panels = {machineDock, graphsDock, bedDock, handsDock, commandDock, chipsDock, vibDock};
+        panels = {machineDock, graphsDock, bedDock, handsDock, faultsDock, commandDock, chipsDock, vibDock};
         // (the tabs first, as they stand in the window, then the panels - all one kind of thing)
         QList<QDockWidget *> every = centre;
         every << panels;
@@ -1129,6 +1162,7 @@ public:
             addDockWidget(Qt::RightDockWidgetArea, bedDock);
         }
         tabifyDockWidget(bedDock, handsDock);
+        tabifyDockWidget(handsDock, faultsDock);
         // (the chips: a tab among the pages, wide as they are; not shown by any layout - View > Views, a right click, the Hardware page's "Details")
         tabifyDockWidget(centre.last(), chipsDock);
         chipsDock->setVisible(false);
@@ -1141,6 +1175,7 @@ public:
         graphsDock->setVisible(side);
         bedDock->setVisible(all);
         handsDock->setVisible(all);
+        faultsDock->setVisible(all);
         commandDock->setVisible(all);
         // (the sizes, and the tab in front, once the panels are in their places)
         QTimer::singleShot(0, this, [this, all, low] {
@@ -1593,6 +1628,8 @@ public:
             ShaperAbDialog *d = ShaperAbDialog::open(id, openPrinter);
             if (arg != "open")
                 d->play(arg.section(' ', 0, 0), arg.section(' ', 1));
+        } else if (faultsPanel && faultsPanel->play(what, arg)) {
+            // (faults.h: faultdialog PART KIND FILE.png, faultplan FILE.png)
         } else if (tweaksPage && tweaksPage->play(what, arg)) {
             // (the Tweaks page's own words: tweak ID VALUE, prepare ID, restart, advanced on|off)
         } else if (attachSection && attachSection->play(what, arg)) {
@@ -1944,7 +1981,7 @@ private:
     // builds the panel for this printer's parts (once, when the machine is first seen)
     void buildHands(const QJsonObject &p)
     {
-        const QJsonArray filament = p["filament"].toArray(), fans = p["fans"].toArray();
+        const QJsonArray filament = p["filament"].toArray();
         if (p["docks"].isObject()) {    // tool heads that each have a dock (the Snapmaker U1): u1hands.h
             heading(tr("Tool heads and build plate"));
             u1Hands = new U1Hands(int(p["docks"].toObject()["at"].toArray().size()), [this](const QString &words) { control(words); }, hands);
@@ -1966,18 +2003,7 @@ private:
         }
         buildBoxes();
         buildUnit();
-        for (qsizetype i = 0; i < fans.size(); i++) {
-            if (i == 0)
-                heading(tr("Fans"));
-            QString n = i == 0 ? tr("Heat break fan stalled") : i == 1 ? tr("Mainboard fan stalled") : tr("Fan %1 stalled").arg(i + 1);
-            fanActs << hand(n, QStringLiteral("fan%1=blocked").arg(i), QStringLiteral("fan%1=ok").arg(i));
-        }
-        heading(tr("Thermistors"));
-        sensorActs << hand(tr("Nozzle thermistor unplugged"), "hotend_sensor=open", "hotend_sensor=ok");
-        sensorActs << hand(tr("Bed thermistor unplugged"), "bed_sensor=open", "bed_sensor=ok");
-        heading(tr("Heaters"));
-        heaterActs << hand(tr("Nozzle heater broken"), "hotend_heater=dead", "hotend_heater=ok");
-        heaterActs << hand(tr("Bed heater broken"), "bed_heater=dead", "bed_heater=ok");
+        // (fans held still, thermistors and heaters: in Faults, faults.h)
 
         auto *note = new QLabel(tr("Things you could do to a real printer. The firmware notices the same way it would there: through its sensors."));
         note->setWordWrap(true);
@@ -2183,7 +2209,13 @@ private:
         setWindowTitle(tr("scribbler - %1 (%2)%3").arg(title, s["model_name"].toString(), !running ? tr(" - off") : paused ? tr(" - paused") : QString()));
         {   // beside the name: its state, in the words the manager uses (shell.h)
             const shell::Look look = shell::look();
-            const shell::State st = shell::describe(s, jobObj, startBusy);
+            shell::State st = shell::describe(s, jobObj, startBusy);
+            // (a printer without Moonraker - the stock K1 family - says Klipper's state nowhere else: as the faults' watch saw it)
+            const QString faultKlippy = s["faults"].toObject()["klippy"].toObject()["state"].toString();
+            if (running && st.kind == shell::State::On && s["services"].toObject()["klippy"].isNull() && (faultKlippy == "shutdown" || faultKlippy == "error")) {
+                st.kind = shell::State::Wait;
+                st.pill = tr("Running · Klipper stopped");
+            }
             nameLabel->setText(title);
             const QColor back = shell::pillBack(look, st.kind), text = shell::pillText(look, st.kind);
             const QString css = QStringLiteral("background: %1; color: %2; border-radius: 10px; padding: 3px 10px; font-size: %3px; font-weight: 600;").arg(back.name(), text.name()).arg(look.small());
@@ -2203,6 +2235,47 @@ private:
             chipsView->setCrashes(s["running"].toBool() ? s["chip_crashes"].toArray() : QJsonArray(), crash);
             if (klipperLog)
                 klipperLog->setCrash(!crash.isEmpty() && crash["over"].isNull());
+        }
+        // faults: the panel, the pill beside the state, the banner
+        {
+            faultsPanel->sync(s, running);
+            faultsMenu->setEnabled(running);
+            const int on = running ? faultsPanel->onCount() : 0, armed = running ? faultsPanel->armedCount() : 0;
+            const shell::Look look = shell::look();
+            faultPill->setVisible(on || armed);
+            faultPill->setText(on ? (on == 1 ? tr("1 fault active") : tr("%1 faults active").arg(on)) : (armed == 1 ? tr("1 fault pending") : tr("%1 faults pending").arg(armed)));
+            faultPill->setToolTip(tr("See the Faults panel"));
+            const QString css = QStringLiteral("background: %1; color: %2; border-radius: 10px; padding: 3px 10px; font-size: %3px; font-weight: 600;")
+                                    .arg((on ? look.waitBack : look.picked).name(), (on ? look.waitText : look.link).name()).arg(look.small());
+            if (css != faultPill->styleSheet())
+                faultPill->setStyleSheet(css);
+            const bool show = running && faultBanner->set(s["faults"].toObject());
+            if (show != faultBar->isVisible())
+                faultBar->setVisible(show);
+            // scribbler's lines in Klipper's console: each fault set, fired, ended or cleared, as this window saw it
+            QMap<int, QString> now;
+            QMap<int, QJsonObject> what;
+            for (const char *k : {"waiting", "armed", "on"})
+                for (const auto &x : s["faults"].toObject()[k].toArray()) {
+                    now[x.toObject()["id"].toInt()] = QString::fromLatin1(k);
+                    what[x.toObject()["id"].toInt()] = x.toObject();
+                }
+            if (klipperLog && faultsSeen) {
+                for (auto i = now.cbegin(); i != now.cend(); ++i) {
+                    const QJsonObject f = what[i.key()];
+                    const QString name = QStringLiteral("#%1 %2").arg(i.key()).arg(f["words"].toString());
+                    if (!faultsWere.contains(i.key()))
+                        klipperLog->scribblerLine(i.value() == "on" ? tr("fault %1 set, active now (by %2)").arg(name, f["by"].toString())
+                                                                     : tr("fault %1 set, triggers at %2 (by %3)").arg(name, f["at"].toString(), f["by"].toString()));
+                    else if (faultsWere[i.key()] != "on" && i.value() == "on")
+                        klipperLog->scribblerLine(tr("fault %1 triggered").arg(name));
+                }
+                for (auto i = faultsWere.cbegin(); i != faultsWere.cend(); ++i)
+                    if (!now.contains(i.key()))
+                        klipperLog->scribblerLine(tr("fault #%1 cleared").arg(i.key()));
+            }
+            faultsWere = now;
+            faultsSeen = true;
         }
         flashnote::statusLine(s, &flashShown, statusBar());      // a chip flashed: a line for half a minute (flashnote.h)
         // a new run: the graphs begin again
@@ -2377,9 +2450,6 @@ private:
                 }
             };
             sync(filamentActs, p["filament"].toArray(), true);
-            sync(fanActs, p["fans"].toArray(), false);
-            sync(sensorActs, p["sensors_open"].toArray(), false);
-            sync(heaterActs, p["heaters_dead"].toArray(), false);
         }
         if (p["doors"].isObject()) {    // the door and the lid: their boxes, and the picture of the machine
             const QJsonObject d = p["doors"].toObject();
@@ -2562,6 +2632,14 @@ private:
     ChipsView *chipsView = nullptr;
     QToolBar *crashBar = nullptr;       // the banner's (crashbanner.h)
     CrashBanner *banner = nullptr;
+    QToolBar *faultBar = nullptr;       // a fault the firmware reacted to (faults.h)
+    FaultBanner *faultBanner = nullptr;
+    FaultsPanel *faultsPanel = nullptr;
+    QDockWidget *faultsDock = nullptr;
+    QMenu *faultsMenu = nullptr;
+    QLabel *faultPill = nullptr;
+    QMap<int, QString> faultsWere;      // each fault's state at the last status: on, armed, waiting (Klipper's console's lines)
+    bool faultsSeen = false;
     double flashShown = double(QDateTime::currentMSecsSinceEpoch()) / 1000.0;     // the newest chip flashed shown on the status line
     QString crashDir;                   // the printer's folder (the status's dir): where its crash reports are
     QDockWidget *vibDock = nullptr;
@@ -2611,7 +2689,7 @@ private:
     QFormLayout *probeRow;
     QAction *pauseAct, *startAct = nullptr, *restartAct = nullptr, *offAct = nullptr;
     bool startBusy = false;
-    QList<QAction *> filamentActs, fanActs, sensorActs, heaterActs;
+    QList<QAction *> filamentActs;
     QAction *doorAct = nullptr, *lidAct = nullptr;     // the door switches (status "doors")
     QList<LedStrip *> strips;
     LedStrip *boardStrip = nullptr;

@@ -8,7 +8,8 @@
 // While a chip of the printer has crashed (the run's crash record), Klipper's words for it ("Lost
 // communication with MCU 'mcu'", "Unable to connect") get scribbler's line under them, in its own
 // look (nvm_crash_json "annotate": the core decides which lines). Drawn here only; Klipper's log
-// and Moonraker's store are never changed.
+// and Moonraker's store are never changed. A fault set, fired or cleared (faults.h) gets scribbler's
+// line in amber at the time the window saw it.
 #pragma once
 #include "widgets.h"
 #include "shell.h"
@@ -101,6 +102,9 @@ public:
         }
         fetchSoon();
     }
+
+    // scribbler's own line (a fault set, fired, cleared): amber, among Klipper's, here only
+    void scribblerLine(const QString &words) { add(QDateTime::currentDateTime(), "scribbler", words); }
 
 private:
     void send(const QString &c)
@@ -272,6 +276,12 @@ private:
         const bool error = en.error || message.startsWith("!!");
         // (light or dark as the field is now: readable in both, 4.5:1 and more)
         const bool dark = text->palette().color(QPalette::Base).lightness() < 128;
+        if (type == QLatin1String("scribbler")) {
+            const shell::Look l = shell::look();
+            text->appendHtml(QStringLiteral("<span style=\"color:%1\">%2</span> <span style=\"background-color:%3; color:%4; font-family:sans-serif;\">&nbsp;<b style=\"color:%5\">▍</b> scribbler: %6&nbsp;</span>")
+                                 .arg(dark ? "#8a919d" : "#646c77", when.toString("HH:mm:ss"), l.waitBack.name(), l.waitText.name(), l.dotWait.name(), message.toHtmlEscaped()));
+            return;
+        }
         const QString colour = type == "command" ? (dark ? "#5fa8ff" : "#1d58b0") : error ? (dark ? "#ff6b6b" : "#c62828") : QString();
         // (web interfaces render a message's own little HTML, as AFC's "<span class=success--text>": here its text)
         QString plain = message;
