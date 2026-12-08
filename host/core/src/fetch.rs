@@ -309,9 +309,14 @@ pub fn source_words(f: &Value) -> String {
     }
 }
 
-/// The firmware version a model was tested with: the first version (1.2.3.4, four parts or more) its "proven" text names.
+/// The firmware version a model was tested with: its "tested_version" (models.json), else the
+/// first version (1.2.3.4, four parts or more) its "proven" text names.
 pub fn tested_version(model: &Value) -> Option<String> {
-    model["proven"].as_str().and_then(|p| version_re().find(p)).map(|m| m.as_str().to_string())
+    model["tested_version"]
+        .as_str()
+        .filter(|v| !v.trim().is_empty())
+        .map(|v| v.trim().to_string())
+        .or_else(|| model["proven"].as_str().and_then(|p| version_re().find(p)).map(|m| m.as_str().to_string()))
 }
 
 /// The version (1.2.3.4) in a firmware file's name: the last one in it.

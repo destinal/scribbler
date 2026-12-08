@@ -232,6 +232,9 @@ fn the_systems_proxy_is_read() {
 fn the_tested_version_and_a_files_version() {
     let m = serde_json::json!({"proven": "Re-tested 2026-12-01 (1.1.0.12, from this program): boot. Earlier (2026-11-28): 1.1.0.9."});
     assert_eq!(tested_version(&m).as_deref(), Some("1.1.0.12"));
+    // models.json's own field comes first (three parts are fine there)
+    let m = serde_json::json!({"tested_version": "2.3.3", "proven": "Seen with 1.1.0.9."});
+    assert_eq!(tested_version(&m).as_deref(), Some("2.3.3"));
     assert_eq!(tested_version(&serde_json::json!({})), None);
     assert_eq!(version_in("Ender-3_V3_KE_F005_ota_img_V1.1.0.17.img").as_deref(), Some("1.1.0.17"));
     assert_eq!(version_in("NEBULA_ota_img_V8.1.1.0.29.img").as_deref(), Some("8.1.1.0.29"));
@@ -276,4 +279,25 @@ fn no_proxy_names_the_hosts_reached_directly() {
     assert!(!bypasses("0.0.0.0/0", "https://[::1]/"));
     // not an http(s) URL: nothing to decide
     assert!(!bypasses("*", "ftp://example.com/"));
+}
+
+#[test]
+fn every_working_model_names_the_version_it_was_tested_with_where_the_maker_numbers_them() {
+    let models: Vec<Value> = serde_json::from_str(include_str!("../models.json")).unwrap();
+    for m in &models {
+        if let Some(v) = m.get("tested_version") {
+            let v = v.as_str().unwrap_or_default();
+            assert!(!v.is_empty() && v.split('.').all(|p| p.parse::<u64>().is_ok()), "{}: {v}", m["id"]);
+            assert_eq!(m["state"], "works", "{}: a tested version on a model that isn't marked works", m["id"]);
+        }
+        // a model fetched as one named file: that file is the tested one
+        if let Some(file) = m["firmware"]["fetch"]["file"].as_str().filter(|_| m.get("tested_version").is_some()) {
+            if let Some(v) = version_in(file) {
+                assert_eq!(Some(v), tested_version(m), "{}", m["id"]);
+            }
+        }
+    }
+    for id in ["k1c", "ender3-v3-ke", "snapmaker-u1", "k2", "k3", "hi"] {
+        assert!(models.iter().any(|m| m["id"] == id && m["tested_version"].is_string()), "{id}");
+    }
 }

@@ -1102,6 +1102,8 @@ private:
             const QColor tb = state != "works" ? l.offBack : supply ? l.waitBack : l.okBack, tf = state != "works" ? l.soft : supply ? l.waitText : l.okText;
             auto *name = new QLabel(QStringLiteral("<b>%1</b> &nbsp;<span style=\"background:%2; color:%3;\">&nbsp;%4&nbsp;</span>")
                                         .arg(m["name"].toString().toHtmlEscaped(), tb.name(), tf.name(), tag));
+            if (state == "works" && !m["tested_version"].toString().isEmpty())
+                name->setToolTip(tr("Tested with firmware version %1").arg(m["tested_version"].toString()));
             cv->addWidget(name);
             const QJsonObject b = m["board"].toObject();
             auto *maker = new QLabel(QStringList{m["maker"].toString(), b["soc"].toString()}.filter(QRegularExpression(".")).join(QStringLiteral(" · ")));
@@ -1429,7 +1431,13 @@ private:
                 else
                     untested << tr("%1 %2 hasn't been tested with scribbler; it will be used as is.").arg(what, v.isEmpty() ? f["file"].toString() : v);
             }
-            fwNote->setText(untested.isEmpty() ? tr("These are the exact files scribbler was tested with.") : untested.join(' ').toHtmlEscaped());
+            QString testedWith;
+            for (const auto &fv : plan["files"].toArray())
+                if (fv.toObject()["role"] == "update" && fv.toObject()["tested"].toBool())
+                    testedWith = fv.toObject()["tested_version"].toString();
+            fwNote->setText(!untested.isEmpty() ? untested.join(' ').toHtmlEscaped()
+                            : testedWith.isEmpty() ? tr("These are the exact files scribbler was tested with.")
+                                                   : tr("These are the exact files scribbler was tested with (firmware %1).").arg(testedWith.toHtmlEscaped()));
             tint(fwNote, untested.isEmpty() ? "ok" : "warn");
             fwNote->show();
         }

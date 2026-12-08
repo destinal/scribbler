@@ -3145,6 +3145,8 @@ private:
         if (!can) {
             text += tr("<p><b>Cannot be emulated yet.</b> %1</p>").arg(m["why"].toString().toHtmlEscaped());
         } else {
+            if (!m["tested_version"].toString().isEmpty())
+                text += tr("<p>Tested with firmware version %1.</p>").arg(m["tested_version"].toString().toHtmlEscaped());
             if (!m["proven"].toString().isEmpty())
                 text += tr("<p><b>Tried so far:</b> %1</p>").arg(m["proven"].toString().toHtmlEscaped());
             if (fromEmmc)
