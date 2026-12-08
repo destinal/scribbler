@@ -7,6 +7,7 @@ use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::Path;
 
 mod attach;
+mod capture;
 mod chipflash;
 mod chipsview;
 mod crash;

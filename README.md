@@ -1308,6 +1308,79 @@ read them where the processor locked up, but it can't make the chip run again. S
 are refused, with the reason: none of their program runs. Nothing is added until you ask, and
 after the printer's next start no chip has a debugger.
 
+## Capturing signals: the logic analyzer
+
+scribbler can show what a logic analyzer clipped onto the board's pins would show. It records
+the signals you choose on a running printer, each timestamped on the printer's own clock, and
+writes them for PulseView and sigrok-cli (`capture.sr`) and GTKWave (`capture.vcd`), plus
+Klipper's messages decoded as text (`messages.txt`). Capturing is off until you start it: the
+emulators record nothing before that, and the hooks have no measurable cost (see below).
+
+    scribbler capture ID signals                 # the printer's pins by part ("stepper_x step"), and the groups
+    scribbler capture ID start                   # Klipper's lines, endstops, drivers, heaters, fans, dir/enable
+    scribbler capture ID start --signals line,steps,endstops --for 10
+    scribbler capture ID mark "before the homing"
+    scribbler capture ID stop                    # writes captures/TIME/ and exports it
+    scribbler capture ID start --ring 20 --on klipper-shutdown,chip-crash
+                                                 # keeps at least the last 20 s in memory; saved when Klipper shuts down
+                                                 # or a chip crashes (or with `capture ID save-ring`)
+    scribbler capture ID list | keep CAPTURE
+    scribbler capture ID export CAPTURE [--vcd] [--sr] [--rate HZ] [--from S --to S] [--out FILE]
+    scribbler capture ID messages CAPTURE [--chip mcu] [--grep endstop]
+    scribbler capture decoder --install          # installs the Klipper decoder in your sigrok decoder folder
+
+Groups: `line` (Klipper's serial line in both directions, as bytes), `endstops` (endstops,
+probes, DIAG and other switches), `drivers` (the stepper drivers' UART pins and their
+datagrams), `heaters`, `fans` and `motion` (direction and enable) are captured by default.
+`steps` (up to 160 000 edges per second per motor), `accel`, `adc` (converter readings), `other`
+and `all` are optional. Single signals can be given by id (`mcu.PC2`) or by name
+(`stepper_x.step`).
+
+Every signal is labelled with how it was captured (listed in the capture's README.txt):
+- **edge**: the pin level as the chip drove it, at the time of the instruction that changed it
+  (for a simulated chip, at the time Klipper's clock gives for it);
+- **byte**: the exact bytes on the line, at the time the chip received or sent them; their bits
+  are drawn at the line's baud rate (USB and CAN lines have none and are drawn at 1 Mbaud, which
+  the README notes);
+- **transaction**: a driver datagram whose individual bits are not seen;
+- **value**: a converter reading, at the moment the firmware took it;
+- **reconstructed**: derived rather than seen on a wire. A simulated chip's step pulses have no
+  width, so they get Klipper's `step_pulse_ticks` (or its 2 us default), and a pulse shorter than
+  one .sr sample is widened to one sample. Each case is listed.
+
+If the disk can't keep up, the emulators wait instead of dropping events: the printer's clock
+runs slower, and README.txt reports how long each chip waited. Captures are stored in the
+printer's folder (`captures/`). The 10 most recent are kept, plus any marked with `keep`, and
+snapshots leave them out.
+
+In the printer window, **Machine > Logic analyzer** opens a pane with Record / Stop for the
+chosen groups (or a ring buffer of the last seconds, saved when Klipper shuts down or a chip
+crashes), Mark, the list of captures, and a timeline of the selected capture. For each chip the
+timeline shows Klipper's messages in both directions as decoded boxes, the line's bytes, the
+pins as waveforms, the drivers' datagrams and readings, and the marks; each track shows how it
+was captured. The mouse wheel zooms around the pointer, dragging pans, a double click shows the
+whole capture, and clicking a message or track shows its details. Find jumps to the next message
+containing the text, and Open in PulseView opens the `.sr` file there (or the capture's folder
+if PulseView isn't installed).
+
+![The Logic analyzer pane: a G28 X on a K1C, Klipper's tmcuart_send to the Z driver, its bits on the driver's UART pin and the answer](docs/logic-analyzer.png)
+
+In PulseView, open `capture.sr`, add the UART decoder on a line's channel at its baud rate (8N1)
+and stack **Klipper** on top of it. The decoder learns the dictionary from `identify` if the
+capture saw Klipper connect; otherwise point it at the chip's `<chip>.dict.json` in the
+capture's folder.
+
+Measured cost, on a K1C (three emulated chips) on a busy 20-core host, as the chips' CPU time.
+Idle for 60 s with capture off: 89 % of one core without the hooks and 92 % with them (three runs
+each, ranging 88-91 % and 88-96 %). Five squares of 180 mm at 250 mm/s: 35.6 s of CPU without the
+hooks and 35.7 s with them (five runs each, ranging 33-39 s). While recording the default groups:
+33.8 s; with every step edge as well (3.7 million events in 137 s, 0.16 MB/s): 30.7 s, and the
+chips never had to wait for the disk. All differences are within the spread between identical
+runs on that host.
+
+Not captured yet: SPI and I2C transfers of bus devices, LED strips, CAN frames, hardware PWM,
+the filament units' pins and the pins of the printer's Linux board.
+
 ## The printer report
 
 Printer > Export printer report in the launcher (also the window's Machine menu, the list's

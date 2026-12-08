@@ -237,6 +237,16 @@ char *nvm_tweaks_choose_json(const char *id, const char *choice_json);
  * dev_y_um, acc_x, acc_y; a sensor's: printer_s, raw_x, raw_y, raw_z, x_mms2, y_mms2, z_mms2). */
 char *nvm_vib_json(const char *id, const char *args_json);
 char *nvm_vib_rows_json(const char *path, uint64_t offset, uint32_t max);
+
+/* The logic analyzer (host/core capture.rs; `scribbler capture`). nvm_capture_json: args_json a JSON
+ * list of the command's words after the printer ("signals", "start" "--signals" "line,endstops",
+ * "stop", "status", "list", "mark" TEXT, "export" DIR ...); id empty for those that need no printer.
+ * nvm_capture_window_json: a capture's folder, a time range (ns since its start; to <= from: to its
+ * end) for a view `buckets` wide -> {"from", "to", "t_end", "tracks": [{"chip", "name", "kind" (wire,
+ * bytes, value), "how", "group", "before", "points": [[t, v]], "busy": [[t0, t1, n]], "total"}],
+ * "messages": [[t, chip, "->"|"<-", text]], "messages_in_range", "marks": [[t, text]]}. */
+char *nvm_capture_json(const char *id, const char *args_json);
+char *nvm_capture_window_json(const char *dir, int64_t from_ns, int64_t to_ns, uint32_t buckets);
 /* The input-shaper comparison (host/core shaper_ab.rs; run as `scribbler shaper-ab`): "leftovers"
  * -> {"leftovers": [{"id", "name", "running"}], "running" (a comparison runs now)};
  * "delete-leftovers" -> {"deleted": [id]} (not while one runs); "default-out" -> {"out"}. */

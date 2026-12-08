@@ -24,6 +24,7 @@
 #include "settings.h"
 #include "graphs.h"
 #include "vibration.h"
+#include "capture.h"
 #include "bedpanel.h"
 #include "chips.h"
 #include "quit.h"
@@ -262,6 +263,10 @@ public:
         offAct = off;
         connect(off, &QAction::triggered, this, [this] { powerOff(true); });
         connect(machine->addAction(themed("preferences-system", QStyle::SP_FileDialogDetailedView), tr("Se&ttings…")), &QAction::triggered, this, [this] { if (openSettings) openSettings(); });
+        connect(machine->addAction(tr("&Logic analyzer")), &QAction::triggered, this, [this] {     // (capture.h)
+            capDock->show();
+            capDock->raise();
+        });
         machine->addSeparator();
         auto *shot = machine->addAction(themed("camera-photo", QStyle::SP_DialogSaveButton), tr("Save a &screenshot…"));
         shot->setShortcut(QKeySequence(tr("Ctrl+S")));
@@ -578,6 +583,13 @@ public:
             vibSaid();
         };
         connect(vibDock, &QDockWidget::visibilityChanged, this, [this] { vibSaid(); });
+        // -- the logic analyzer (capture.h): a tab among the pages, wide as a timeline wants; in no layout
+        capDock = new QDockWidget(tr("Logic analyzer"), this);
+        capDock->setObjectName("capture");
+        capPane = new CapturePane(id);
+        capDock->setWidget(capPane);
+        addDockWidget(Qt::LeftDockWidgetArea, capDock);
+        capDock->hide();
 
         // -- a line to give Klipper a command on, as on a console; Up brings back the ones sent
         commandDock = new QDockWidget(tr("Command"), this);
@@ -623,7 +635,7 @@ public:
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
 
         // the views in View's menu (and a right click's)
-        panels = {machineDock, graphsDock, bedDock, handsDock, faultsDock, commandDock, chipsDock, vibDock};
+        panels = {machineDock, graphsDock, bedDock, handsDock, faultsDock, commandDock, chipsDock, vibDock, capDock};
         // (the tabs first, as they stand in the window, then the panels - all one kind of thing)
         QList<QDockWidget *> every = centre;
         every << panels;
@@ -1170,6 +1182,8 @@ public:
         addDockWidget(Qt::LeftDockWidgetArea, vibDock);
         splitDockWidget(graphsDock, vibDock, Qt::Vertical);
         vibDock->setVisible(false);
+        tabifyDockWidget(centre.last(), capDock);
+        capDock->setVisible(false);
         addDockWidget(Qt::RightDockWidgetArea, commandDock);
         machineDock->setVisible(side);
         graphsDock->setVisible(side);
@@ -1622,6 +1636,11 @@ public:
             soundButton->play(arg);
         } else if (what == "recordvib") {   // "recordvib": Job > Record vibrations, as if chosen
             recordAct->trigger();
+        } else if (what == "capture" && arg.startsWith("show")) {
+            capDock->show();
+            capDock->raise();
+        } else if (capPane->play(what, arg)) {
+            // (the Logic analyzer pane's: capture record|stop|open DIR|range FROM TO|find TEXT|click X Y|grab FILE)
         } else if (vibPane->play(what, arg)) {
             // (the Vibration pane's: vib record|stop|span SECONDS|summary FILE|live)
         } else if (what == "shaperab") {    // "shaperab open", "shaperab WHAT ARG" (the A/B dialog: ShaperAbDialog::play)
@@ -2643,6 +2662,8 @@ private:
     double flashShown = double(QDateTime::currentMSecsSinceEpoch()) / 1000.0;     // the newest chip flashed shown on the status line
     QString crashDir;                   // the printer's folder (the status's dir): where its crash reports are
     QDockWidget *vibDock = nullptr;
+    QDockWidget *capDock = nullptr;
+    CapturePane *capPane = nullptr;
     VibrationPane *vibPane = nullptr;
     QPushButton *vibLabel = nullptr, *abLabel = nullptr;
     QAction *recordAct = nullptr;
