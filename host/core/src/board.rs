@@ -220,6 +220,11 @@ impl Board {
         self.v["behind"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), data_file(v.as_str()?)?))).collect()
     }
 
+    /// The same by file: (the chip's name, the name of the boards' description file).
+    pub fn behind_files(&self) -> Vec<(String, String)> {
+        self.v["behind"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()
+    }
+
     /// How a firmware becomes an image: "creality-ingenic" or "creality-allwinner".
     pub fn image_kind(&self) -> &str {
         self.text("image")

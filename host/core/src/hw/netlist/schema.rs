@@ -136,6 +136,15 @@ fn part() -> Value {
             ("run", text(), "How a part that runs a program of its own runs: one of its type's run modes (a filament box: \"model\" or \"emulated\")."),
             ("model", text(), "Which of the part type's physical models to use. Kept; no part type offers a choice yet."),
             ("kit", text(), "The kit the part came with. For information."),
+            (
+                "line",
+                obj(
+                    "a raw pin's line",
+                    vec![("active", words(&["high", "low"]), "The level that means on."), ("pullup_ohm", number(), "An analogue input's pull-up resistor.")],
+                    &[],
+                ),
+                "For a part on one raw pin: what a board's connector would say of the line.",
+            ),
             ("via", text(), "For a switch another chip copies onto a line: the connector of that line (\"head.SWAP\")."),
             ("driver", either(vec![text(), map("Open map: a line of the on-board driver behind the part's socket (the driver type's signals, \"diag\", \"uart_tx\") -> a raw pin, or null for a line this printer's firmware does not use.", either(vec![text(), json!({"type": "null"})]))]), "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says. For a motor on raw pins (\"on\": {\"step\": ..., \"dir\": ...}): the type of its driver chip, \"driver/tmc2209\"."),
         ],

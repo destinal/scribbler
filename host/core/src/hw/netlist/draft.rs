@@ -382,6 +382,8 @@ struct Raise<'a> {
     z_motors: Vec<Value>,
     /// a printer of the user's own: no model was named
     own: bool,
+    /// the model's boards that hang on a line behind one of its chips: (the chip's name, their description's file)
+    behind: Vec<(String, String)>,
 }
 
 impl Raise<'_> {
@@ -501,6 +503,18 @@ impl Raise<'_> {
             }
             if !set.is_empty() {
                 p.fields.insert("set".into(), Value::Object(set));
+            }
+            // the extruder of a model whose extruder drive is a board of its own on a line behind the chip that steps
+            // it (the K2's): a motor with its own controller, and that board's description
+            let chip = p.lines.get("step").and_then(|(c, _)| self.pins.present.get(*c)).map(String::as_str);
+            if let (3, Some((_, file))) = (i, self.behind.iter().find(|(c, _)| Some(c.as_str()) == chip)) {
+                p.is = "motor/closed-loop".to_string();
+                p.driver = None;
+                p.lines.retain(|k, _| matches!(k.as_str(), "step" | "dir" | "en"));
+                let mut set = p.fields.get("set").and_then(Value::as_object).cloned().unwrap_or_default();
+                set.insert("behind".into(), json!(file));
+                p.fields.insert("set".into(), Value::Object(set));
+                p.marks.insert("is".into(), json!(INFERRED));
             }
             p.id = section.to_string();
             self.add(p, section, "step_pin");
@@ -657,6 +671,39 @@ impl Raise<'_> {
         self.heater("hotend", "hotend", "heater/hotend", "extruder", "head");
         self.heater("bed", "bed_heater", "heater/bed", "heater_bed", "bed");
         self.raised.push("thermistor_tables");
+        // ---- further heaters ([heater_generic NAME], a [heater_chamber] with a pin), each with its thermistor - where
+        // the library has that thermistor's curve (a heater of another one stays in "not_carried")
+        let mut all = true;
+        for h in d["heaters"].as_array().into_iter().flatten() {
+            let (Some(gate), Some(section)) = (dpin(&h["pin"]), h["section"].as_str()) else { continue };
+            let (ty, sure) = self.thermistor(section);
+            let chip = h["adc_mcu"].as_u64().unwrap_or(0) as usize;
+            let pin = self.families.get(chip).and_then(|f| library::adc_pin(f, h["adc_channel"].as_i64()?)).map(|p| (chip, p));
+            let (Some(pin), true) = (pin, sure && library::device(ty).is_some_and(|t| t["netlist"]["points"].is_array())) else {
+                all = false;
+                continue;
+            };
+            let chamber = h["role"] == "chamber";
+            let id = self.take(h["name"].as_str().unwrap_or("heater"));
+            let mut p = Proto::new(&id, "heater/generic");
+            p.lines.insert("gate".into(), gate);
+            p.active_low = h["heat_low"] == true;
+            p.fields.insert("mount".into(), json!({"body": if chamber { "chamber" } else { "frame" }}));
+            if chamber {
+                p.fields.insert("set".into(), json!({"role": "chamber"}));
+            } else {
+                p.marks.insert("mount".into(), json!(INFERRED));
+            }
+            self.add(p, section, "heater_pin");
+            let mut t = Proto::new(&self.take(&format!("{id}_temp")), ty);
+            t.lines.insert("signal".into(), pin);
+            t.fields.insert("senses".into(), json!(id));
+            t.pullup = h["sensor"]["pullup"].as_f64().filter(|o| *o != 4700.0);
+            self.add(t, section, "sensor_pin");
+        }
+        if all && d["heaters"].is_array() {
+            self.raised.push("heaters");
+        }
         // ---- thermistors on no heater
         if let (Some(chip), Some(channel)) = (d["chamber"]["mcu"].as_u64(), d["chamber"]["channel"].as_i64()) {
             if let Some(pin) = self.families.get(chip as usize).and_then(|f| library::adc_pin(f, channel)) {
@@ -841,31 +888,110 @@ impl Raise<'_> {
             if !(["fan", "heater_fan", "fan_generic", "controller_fan", "temperature_fan"].contains(&kind) || by_name) {
                 continue;
             }
-            let Some((c, pin, inverted)) = keys.get("pin").and_then(|v| self.pins.parse(v)) else { continue };
-            if taken.contains(&(c, pin.clone())) {
-                continue;
-            }
-            let id = self.take(if kind == "fan" { "part_fan" } else { name });
-            let mut p = Proto::new(&id, "fan/fan");
-            // (the part's fan and the hot end's are on the head; so is what a tool head's own chip switches)
-            let body =
-                if ["fan", "heater_fan"].contains(&kind)
+            // ("multi_pin: NAME": each pin of [multi_pin NAME] is a fan)
+            let several: Vec<String> = match keys.get("pin").and_then(|v| v.trim().strip_prefix("multi_pin:")) {
+                Some(m) => self
+                    .cfg
+                    .get(&format!("multi_pin {}", m.trim()))
+                    .and_then(|m| m.get("pins"))
+                    .map(|l| l.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect())
+                    .unwrap_or_default(),
+                None => keys.get("pin").cloned().into_iter().collect(),
+            };
+            // a fan the firmware runs by the chamber's temperature moves the chamber's air: in the chamber
+            let chamber_in = (d["chamber"]["mcu"].as_u64(), d["chamber"]["channel"].as_i64());
+            let reads_chamber = keys.get("sensor_pin").and_then(|v| self.pins.parse(v)).is_some_and(|(c, pin, _)| {
+                (Some(c as u64), self.families.get(c).and_then(|f| library::adc_channel(f, &pin))) == chamber_in
+            });
+            let in_chamber = kind == "temperature_fan" && (name.to_ascii_lowercase().contains("chamber") || reads_chamber);
+            for one in &several {
+                let Some((c, pin, inverted)) = self.pins.parse(one) else { continue };
+                if taken.contains(&(c, pin.clone())) {
+                    continue;
+                }
+                let id = self.take(if kind == "fan" { "part_fan" } else { name });
+                let mut p = Proto::new(&id, "fan/fan");
+                // (the part's fan and the hot end's are on the head; so is what a tool head's own chip switches)
+                let body = if ["fan", "heater_fan"].contains(&kind)
                     || self.pins.present.get(c).is_some_and(|n| {
                         n != "mcu" && (n.contains("nozzle") || n.contains("head") || n.contains("ebb") || n.contains("EBB"))
-                    })
-                {
+                    }) {
                     "head"
                 } else {
                     "frame"
                 };
-            p.lines.insert("gate".into(), (c, pin));
-            p.active_low = inverted;
-            p.fields.insert("mount".into(), json!({"body": body}));
-            p.marks.insert("mount".into(), json!(INFERRED));
-            if by_name {
-                p.marks.insert("is".into(), json!(INFERRED));
+                p.lines.insert("gate".into(), (c, pin));
+                p.active_low = inverted;
+                p.fields.insert("mount".into(), json!({"body": body}));
+                p.marks.insert("mount".into(), json!(INFERRED));
+                if by_name {
+                    p.marks.insert("is".into(), json!(INFERRED));
+                }
+                if in_chamber {
+                    p.fields.insert("mount".into(), json!({"body": "chamber"}));
+                }
+                self.add(p, section, "pin");
             }
-            self.add(p, section, "pin");
+        }
+        // ---- a filament selector on the tool head ([filament_selector_opt]): its motor's two lines, three light barriers
+        if let Some(sel) = d["selector"].as_object() {
+            let mut p = Proto::new("selector", "filament/i8-selector");
+            for k in ["motor1", "motor2", "photo0", "photo1", "photo2"] {
+                if let Some(pin) = dpin(&sel[k]) {
+                    p.lines.insert(k.into(), pin);
+                }
+            }
+            let t = self.cfg.get("filament_selector_opt");
+            let codes: Vec<u64> = t
+                .and_then(|t| t.get("position_encodings"))
+                .map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+                .unwrap_or_default();
+            let lit = t.and_then(|t| t.get("photo_active_state")).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0) != 0.0;
+            p.fields.insert("set".into(), json!({"codes": codes, "lit": if lit { "high" } else { "low" }}));
+            if p.lines.len() == 5 {
+                self.add(p, "filament_selector_opt", "motor_pin1");
+                self.raised.push("selector");
+            }
+        }
+        // ---- a screen the chip draws itself, with its knob ([display] of a type the library has)
+        if let Some(ty) = d["lcd"]["type"].as_str().filter(|t| library::device(&format!("display/{t}")).is_some()) {
+            let mut p = Proto::new("lcd", &format!("display/{ty}"));
+            for k in ["cs", "a0", "rst", "clk", "mosi", "encoder_a", "encoder_b", "click"] {
+                if let Some(pin) = dpin(&d["lcd"][k]) {
+                    p.lines.insert(k.into(), pin);
+                }
+            }
+            if d["lcd"]["click_low"] == false {
+                p.fields.insert("set".into(), json!({"click": "high"}));
+            }
+            self.add(p, "display", "cs_pin");
+            self.raised.push("lcd");
+        }
+        // ---- the switch the nozzle presses to find its height ([probe_pressure]), where the bed's edge has one
+        if let Some(pin) = dpin(&d["pad"]["pin"]) {
+            let pad = &d["pad"];
+            let mut p = Proto::new("pad", "probe/sv08-pad");
+            p.lines.insert("signal".into(), pin);
+            p.fields.insert(
+                "mount".into(),
+                json!({"body": "frame", "at": [num(pad["x"].as_f64().unwrap_or(0.0)), num(pad["y"].as_f64().unwrap_or(0.0))]}),
+            );
+            let defaults = &library::device("probe/sv08-pad").map(|t| t["netlist"]["params"].clone()).unwrap_or(Value::Null);
+            let mut set = Map::new();
+            if pad["low"] == false {
+                set.insert("pressed".into(), json!("high"));
+            }
+            for (key, param) in [("z", "top"), ("reach", "reach")] {
+                if let Some(v) = pad[key].as_f64().filter(|v| Some(*v) != defaults[param]["default"].as_f64()) {
+                    set.insert(param.into(), num(v));
+                }
+            }
+            if !set.is_empty() {
+                p.fields.insert("set".into(), Value::Object(set));
+            }
+            p.marks.insert("mount".into(), json!(FROM_CONFIG));
+            self.add(p, "probe_pressure", "pin");
+            self.raised.push("pad");
         }
         // ---- accelerometers
         let axes_map = |map: &Value| -> Option<String> {
@@ -1221,6 +1347,7 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         from: Map::new(),
         z_motors: Vec::new(),
         own: o.model.as_ref().is_none_or(crate::generic::is_generic),
+        behind: o.model.as_ref().and_then(crate::board::Board::of_model).map(|b| b.behind_files()).unwrap_or_default(),
     };
     r.run();
     let Raise { mut protos, from: mut came_from, z_motors, raised, .. } = r;
@@ -1608,6 +1735,11 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
     let title = o
         .title
         .clone()
+        // (a model with a template: the title its template gives its printers)
+        .or_else(|| {
+            let id = o.model.as_ref().and_then(|m| m["id"].as_str())?;
+            super::adopt::template_for(id).and_then(|(_, t)| t["machine"]["title"].as_str().map(str::to_string))
+        })
         .or_else(|| o.model.as_ref().and_then(|m| m["name"].as_str().map(str::to_string)))
         .unwrap_or_else(|| format!("Printer from {file_name}"));
     let defs = Defs::library();

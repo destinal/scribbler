@@ -1415,6 +1415,31 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             sockets.insert(at, id.clone());
         }
+        // a part on a raw pin says of its line what a board's connector would say of it ("line": {"active": "low"})
+        if let Some(line) = p.get("line") {
+            let fine = line.as_object().is_some_and(|l| {
+                !l.is_empty()
+                    && l.iter().all(|(k, v)| match k.as_str() {
+                        "active" => v == "low" || v == "high",
+                        "pullup_ohm" => v.as_f64().is_some_and(|o| o > 0.0),
+                        _ => false,
+                    })
+            });
+            if connector.is_object() || signals.len() != 1 {
+                r.error(
+                    &format!("{path}.line"),
+                    "\"line\" is for a part on one raw pin; on a connector, the board's definition says what the line is like".to_string(),
+                );
+                continue;
+            } else if !fine {
+                r.error(
+                    &format!("{path}.line"),
+                    "\"line\" takes \"active\": \"low\" or \"high\", and \"pullup_ohm\": a resistance above 0".to_string(),
+                );
+                continue;
+            }
+            connector = line.clone();
+        }
         parts.push(Part {
             id: id.clone(),
             is: is.to_string(),

@@ -182,6 +182,7 @@ another's.
 | `enabled` | true/false | no | true | See [enabled](#enabled). |
 | `run` | text | no | the type's default | For a part that runs its own program (a filament box): one of the type's run modes. |
 | `feeds_from` | text | no | | The part this one's filament comes from. |
+| `line` | object | no | | For a part on one raw pin: what a connector would say of the line. `"active"`: `"low"` or `"high"`; `"pullup_ohm"`: an analogue input's pull-up. Not for a part on a connector. |
 | `via` | text | no | | For a switch that another chip copies onto a line: that line's connector, such as `"head.SWAP"`. |
 | `driver` | object | no | | Changes to the lines of the on-board motor driver behind the part's socket. See below. |
 | `kit` | text | no | | The kit the part came with. For information. |

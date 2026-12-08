@@ -413,6 +413,10 @@ fn import_against_the_templates() {
                 continue;
             }
         };
+        // (SCRIBBLER_IMPORT_PROOF_SHOW=MODEL: that model's draft, to look at)
+        if std::env::var("SCRIBBLER_IMPORT_PROOF_SHOW").ok().as_deref() == Some(model) {
+            println!("{}", d.text);
+        }
         let config = crate::cfg::read(cfg);
         let lowered = |text: &str| -> Result<(super::Machine, Value), String> {
             let (m, _) = read_text(text, &defs).map_err(|e| e.to_string())?;
@@ -473,4 +477,38 @@ fn import_against_the_templates() {
             (_, Err(e)) => println!("| {model} | - | - | the template does not lower here: {} |", e.replace('\n', " / ")),
         }
     }
+}
+
+/// A further heater ([heater_generic]) with its thermistor, and the fans of the chamber - one section on two pins.
+#[test]
+fn a_chamber_heater_and_the_chamber_s_fans_become_parts() {
+    let text = format!(
+        "{UNKNOWN_BOARD}\n[heater_generic chamber_heater]\nheater_pin: PD2\nsensor_type: Generic 3950\nsensor_pin: PA4\ncontrol: watermark\n\
+         min_temp: 0\nmax_temp: 70\n\n[multi_pin exhaust]\npins: PD3, !PD4\n\n[temperature_fan chamber_fan]\npin: multi_pin: exhaust\n\
+         sensor_type: Generic 3950\nsensor_pin: PA5\ncontrol: watermark\nmin_temp: 0\nmax_temp: 70\ntarget_temp: 40\n"
+    );
+    let d = drafted("chamber", &text, &[]);
+    let p = &d.file["parts"];
+    assert_eq!(p["chamber_heater"]["is"], "heater/generic", "{}", d.text);
+    assert_eq!(p["chamber_heater"]["on"], "main.mcu.PD2");
+    assert_eq!((&p["chamber_heater"]["mount"]["body"], &p["chamber_heater"]["set"]["role"]), (&json!("chamber"), &json!("chamber")));
+    assert_eq!(p["chamber_heater"]["cfg"], "heater_generic chamber_heater");
+    assert_eq!(p["chamber_heater_temp"]["is"], "thermistor/generic-3950");
+    assert_eq!((&p["chamber_heater_temp"]["on"], &p["chamber_heater_temp"]["senses"]), (&json!("main.mcu.PA4"), &json!("chamber_heater")));
+    for (id, pin) in [("chamber_fan", "main.mcu.PD3"), ("chamber_fan_2", "main.mcu.PD4")] {
+        assert_eq!((&p[id]["is"], &p[id]["on"], &p[id]["mount"]["body"]), (&json!("fan/fan"), &json!(pin), &json!("chamber")), "{id}");
+        assert_eq!(p[id]["cfg"], "temperature_fan chamber_fan");
+    }
+    // "!PD4": on a raw pin the part itself says the line is on when low; a connector's part may not
+    assert_eq!((&p["chamber_fan_2"]["line"], &p["chamber_fan"]["line"]), (&json!({"active": "low"}), &Value::Null));
+    let on_a_connector = r#"{"format": 3, "boards": {"host": {"is": "creality/nebula-pad"}, "main": {"is": "creality/ke-mainboard"}},
+        "nets": [{"join": ["host.UART1", "main.HOST"]}], "mechanics": {},
+        "parts": {"fan": {"is": "fan/fan", "on": "main.FAN_BOARD", "line": {"active": "low"}}}}"#;
+    let said = super::read_text(on_a_connector, &super::Defs::library())
+        .map(|(_, i)| i.iter().map(|i| i.say()).collect::<Vec<_>>().join("\n"))
+        .unwrap_or_else(|e| format!("{e:#}"));
+    assert!(said.contains("is for a part on one raw pin"), "{said}");
+    // both are in the lowered description as printer.cfg's reading has them: nothing of them is "not carried"
+    let not: Vec<&str> = d.file["draft"]["not_carried"].as_array().unwrap().iter().filter_map(|n| n["key"].as_str()).collect();
+    assert!(!not.contains(&"heaters") && !not.contains(&"chamber_fans"), "{:#}", d.file["draft"]["not_carried"]);
 }

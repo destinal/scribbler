@@ -308,6 +308,17 @@ pub fn place(p: &Proto, fits: &[Fit], board_ids: &[String]) -> (String, Value) {
             part.insert("on".into(), json!(p.lines.values().next().map(raw).unwrap_or_default()));
         }
     }
+    // on raw pins no connector says what the line is like: the part says it
+    if placement.is_none() && !motor && p.lines.len() == 1 && (p.active_low || p.pullup.is_some()) {
+        let mut line = Map::new();
+        if p.active_low {
+            line.insert("active".into(), json!("low"));
+        }
+        if let Some(ohm) = p.pullup {
+            line.insert("pullup_ohm".into(), json!(ohm));
+        }
+        part.insert("line".into(), Value::Object(line));
+    }
     for key in ["drives", "at", "mount", "senses", "cfg", "set"] {
         if let Some(v) = p.fields.get(key) {
             part.insert(key.into(), v.clone());

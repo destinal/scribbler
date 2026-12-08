@@ -294,6 +294,22 @@
                 "type": "string",
                 "description": "The kit the part came with. For information."
               },
+              "line": {
+                "type": "object",
+                "title": "a raw pin's line",
+                "properties": {
+                  "active": {
+                    "enum": ["high", "low"],
+                    "description": "The level that means on."
+                  },
+                  "pullup_ohm": {
+                    "type": "number",
+                    "description": "An analogue input's pull-up resistor."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "For a part on one raw pin: what a board's connector would say of the line."
+              },
               "via": {
                 "type": "string",
                 "description": "For a switch another chip copies onto a line: the connector of that line (\"head.SWAP\")."
