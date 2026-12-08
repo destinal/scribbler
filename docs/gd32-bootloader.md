@@ -488,6 +488,13 @@ flash through this loader:
 5. It writes just those 56 bytes back.
 6. It checks the version, optionally reads the flash back over SWD, and starts the app.
 
+For other chips it takes the USART's address and register layout (`--usart-style e23` for
+a GD32E23x) and, when the chip keeps its size elsewhere, the flash size (`--flash-kib`).
+Against a fake loader modelling a 64 KiB E230 running Creality's bed0 app, it dumps and
+restores exactly. With a misleading size register or the wrong register layout, it stops
+with a message and leaves the dumper in the chip; a second run with the right options then
+succeeds. The real bed0 has not been tried.
+
 On the K1 mainboard the run takes 1 min 44 s, SWD check included. The saved image was
 identical to the stock SWD read, and so was the chip afterwards.
 

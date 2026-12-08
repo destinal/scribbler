@@ -28,13 +28,22 @@ The dumper's 56 bytes are embedded in `gd32dump.c`. `stream.S` is their source:
   `gd32dump` won't open a port another process has open.
 - `--swd-verify` only applies to the K1 mainboard's mcu0, whose SWD pins reach the SoC.
 - Loader IDs other than `*_G32` need `--force`, plus the right `--usart` and
-  `--usart-style`.
+  `--usart-style` (`e23` for a GD32E23x such as bed0's `G21`).
+- The dumper reads the flash size from 0x1FFFF7E0. For a chip that keeps it elsewhere,
+  give it with `--flash-kib`. A value that's too small still gives a stream that repeats,
+  so the dump would be silently short: use the chip's real size.
+- If the dumper sends nothing or stops early, `gd32dump` says so and leaves the dumper in
+  the chip. Run it again with the right options: the app's version string is still there,
+  so the loader accepts the new upload.
 
 ## Test without hardware
 
-`fake-loader.py` acts as the loader on a pseudo-terminal, starting from a flash image:
+`fake-loader.py` acts as the loader on a pseudo-terminal, starting from a flash image.
+It streams what the uploaded dumper would send on that chip, so wrong options fail
+as they would on the real one:
 
     python3 fake-loader.py flash.bin &          # prints e.g. /dev/pts/12
+    python3 fake-loader.py e230.bin --style e23 --size-reg 0xffff &   # an E230 whose size register misleads
     cc -O2 -o gd32dump-host gd32dump.c
     ./gd32dump-host --tty /dev/pts/12 --reset none --no-busy-check --out /tmp/t
 

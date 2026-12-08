@@ -29,6 +29,8 @@
  *   --usart ADDR       the loader's USART base (default 0x40004400, USART1)
  *   --usart-style S    f1 (GD32F30x: STAT +0x00, DATA +0x04, default) or
  *                      e23 (GD32E23x: STAT +0x1C, TDATA +0x28)
+ *   --flash-kib N      flash size in KiB, given to the dumper instead of it reading the
+ *                      chip's size register at 0x1FFFF7E0 (for chips that keep it elsewhere)
  *   --reset M          auto (default), gpio, script or none
  *   --swd-verify       after restoring, read the flash over SWD and compare (K1 mcu0)
  *   --force            allow loader IDs this tool has not been tested with
@@ -58,7 +60,8 @@
 #define STREAM_LEN 56
 
 /* stream.S, assembled at 0x08003000 (Thumb-1). Patched: word at 0x30 = USART base;
- * halfwords at 0x24 (ldr r3,[r0,#STAT]) and 0x2A (str r2,[r0,#DATA]). */
+ * halfwords at 0x24 (ldr r3,[r0,#STAT]) and 0x2A (str r2,[r0,#DATA]). With --flash-kib,
+ * the ldrh at 0x0E becomes a nop and the word at 0x34 holds the size in KiB itself. */
 static const uint8_t stream_bin[STREAM_LEN] = {
   0x00,0x04,0x00,0x20, 0x09,0x30,0x00,0x08, 0x72,0xb6,0x09,0x48,
   0x09,0x4c,0x24,0x88, 0xa4,0x02,0x08,0x25, 0x2d,0x06,0x64,0x19,
@@ -69,7 +72,7 @@ static const uint8_t stream_bin[STREAM_LEN] = {
 
 static const char *tty = "/dev/ttyS7", *outdir = ".", *fwdir = "/usr/share/klipper/fw";
 static const char *reset_mode = "auto";
-static uint32_t usart = 0x40004400u;
+static uint32_t usart = 0x40004400u, flash_kib = 0;
 static int e23 = 0, swd_verify = 0, force = 0, dump_only = 0, busy_check = 1;
 static int fd = -1;
 
@@ -198,11 +201,18 @@ static void keep_lines_held(void){
 /* ---------- loader ---------- */
 static uint8_t version[25];
 static void handshake(void){
-  tcflush(fd,TCIFLUSH);
+  /* success = exactly one byte, 0x75, in a quiet 150 ms window: a byte left over from a
+   * stream (which can be 0x75 too) arrives with others and doesn't count */
   double t0 = now();
   while(now()-t0 < 20){
-    uint8_t h = 0x75, a; wr(&h,1);
-    if(rd(&a,1,150) == 1 && a == 0x75){ msleep(50); tcflush(fd,TCIFLUSH); return; }
+    tcflush(fd,TCIFLUSH);
+    uint8_t h = 0x75, a[64]; wr(&h,1);
+    int n = 0; double w0 = now();
+    while(now()-w0 < 0.15 && n < 64){
+      fd_set r; FD_ZERO(&r); FD_SET(fd,&r); struct timeval tv = {0,10000};
+      if(select(fd+1,&r,0,0,&tv) > 0){ int k = read(fd,a+n,64-n); if(k > 0) n += k; }
+    }
+    if(n == 1 && a[0] == 0x75){ tcflush(fd,TCIFLUSH); return; }
   }
   die(2,"no answer to the 0x75 handshake within 20 s (wrong port, or the loader already started the app)");
 }
@@ -240,9 +250,17 @@ static uint8_t *capture(uint32_t *size_out){
   for(;;){
     fd_set r; FD_ZERO(&r); FD_SET(fd,&r); struct timeval tv = {0,100000};
     if(select(fd+1,&r,0,0,&tv) > 0){ ssize_t k = read(fd,b+n,cap-n); if(k > 0){ n += k; last = now(); } }
-    if(now()-last > 3) die(4,"the dumper stopped sending after %zu bytes", n);
+    if(now()-last > 3){
+      if(!n) die(4,"the dumper sent nothing: check --usart and --usart-style. It stays in the chip; run again with the right ones");
+      die(4,"the dumper stopped after %zu bytes%s. It stays in the chip; run again%s", n, S ? "" : " without the stream repeating",
+          S || flash_kib ? "" : " with --flash-kib (it probably read a wrong flash size)");
+    }
     if(now()-shown >= 1){ shown = now(); fprintf(stderr,"\r  %zu KiB received (%.0f s)", n/1024, now()-t0); }
-    if(!S) for(unsigned i = 0; i < sizeof sizes_kib/sizeof *sizes_kib; i++){
+    if(!S && flash_kib && n >= flash_kib*1024u+4096 && !memcmp(b,b+flash_kib*1024u,4096)){
+      S = flash_kib*1024u; fprintf(stderr,"\r  flash size %u KiB; reading a second copy to check\n", flash_kib);
+    }
+    if(!S && flash_kib && n >= flash_kib*1024u+4096) die(4,"the stream does not repeat every %u KiB: is --flash-kib right?", flash_kib);
+    if(!S && !flash_kib) for(unsigned i = 0; i < sizeof sizes_kib/sizeof *sizes_kib; i++){
       uint32_t s = sizes_kib[i]*1024; if(n < s+4096) break;
       if(!memcmp(b,b+s,4096)){ S = s; fprintf(stderr,"\r  flash size %u KiB; reading a second copy to check\n", s/1024); break; }
     }
@@ -389,12 +407,13 @@ int main(int argc, char **argv){
     else if(!strcmp(a,"--usart") && v){ usart = strtoul(v,0,0); i++; }
     else if(!strcmp(a,"--usart-style") && v){ if(!strcmp(v,"e23")) e23 = 1; else if(strcmp(v,"f1")) die(1,"--usart-style: f1 or e23"); i++; }
     else if(!strcmp(a,"--reset") && v){ reset_mode = v; i++; }
+    else if(!strcmp(a,"--flash-kib") && v){ flash_kib = strtoul(v,0,0); if(flash_kib < 16 || flash_kib > 4096) die(1,"--flash-kib: 16 to 4096"); i++; }
     else if(!strcmp(a,"--swd-verify")) swd_verify = 1;
     else if(!strcmp(a,"--force")) force = 1;
     else if(!strcmp(a,"--dump-only")) dump_only = 1;
     else if(!strcmp(a,"--no-busy-check")) busy_check = 0;
     else { fprintf(stderr,"usage: %s [--tty DEV] [--out DIR] [--fw-dir DIR] [--usart ADDR] [--usart-style f1|e23]\n"
-                          "        [--reset auto|gpio|script|none] [--swd-verify] [--force] [--dump-only]\n", argv[0]); return 1; }
+                          "        [--flash-kib N] [--reset auto|gpio|script|none] [--swd-verify] [--force] [--dump-only] [--no-busy-check]\n", argv[0]); return 1; }
   }
   setvbuf(stdout,0,_IONBF,0);
   if(busy_check) tty_free_or_die();
@@ -414,7 +433,9 @@ int main(int argc, char **argv){
   uint8_t dumper[STREAM_LEN]; memcpy(dumper,stream_bin,STREAM_LEN);
   memcpy(dumper+0x30,&usart,4);
   if(e23){ uint16_t l = 0x6800 | (0x1C/4)<<6 | 0<<3 | 3, s = 0x6000 | (0x28/4)<<6 | 0<<3 | 2; memcpy(dumper+0x24,&l,2); memcpy(dumper+0x2A,&s,2); }
-  fprintf(stderr,"3. Uploading the %d-byte dumper (USART %08x)\n", STREAM_LEN, usart);
+  if(flash_kib){ dumper[0x0E] = 0xc0; dumper[0x0F] = 0x46; memcpy(dumper+0x34,&flash_kib,4); }
+  fprintf(stderr,"3. Uploading the %d-byte dumper (USART %08x, %s registers, flash size %s)\n", STREAM_LEN, usart,
+          e23 ? "E23x" : "F30x", flash_kib ? "given" : "from the chip");
   upload(dumper,STREAM_LEN);
   fprintf(stderr,"4. Starting it and reading the flash (about 46 s per copy for 512 KiB)\n");
   start_app();
