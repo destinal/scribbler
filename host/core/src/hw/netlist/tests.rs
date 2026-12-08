@@ -2397,7 +2397,8 @@ fn a_move_is_undone_byte_for_byte_and_not_made_again_by_itself() {
     assert!(adopt::taken_back(&m.dir));
     let history = adopt::moves_said(&m).join("\n");
     assert!(
-        history.contains("by hand, with its differences accepted")
+        history.contains("by hand, with its differences accepted (")
+            && !history.contains("accepted, with")
             && history.contains("back to following its printer.cfg (Legacy), by hand; printer.json byte for byte"),
         "{history}"
     );

@@ -346,7 +346,7 @@ pub fn moves_said(m: &crate::machine::Machine) -> Vec<String> {
                 if e["identical"] == true {
                     format!(": the same hardware byte for byte ({} bytes of printer.json)", e["bytes"])
                 } else {
-                    format!(", with {n} difference(s) accepted")
+                    format!(" ({n} difference(s)):")
                 }
             )
         };
