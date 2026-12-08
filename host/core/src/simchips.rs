@@ -52,7 +52,11 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// emulated chips find) and a two-tool print with its 7 x 7 mesh.
 /// The K3: 2026-12-06, its two chips (mcu0_110_G41-mcu0_121_000, noz1_100_G30-noz1_110_000) - G28, X and Y homed
 /// alone against the frame by the motors' stall flags and the tool head's IMU recording (the knock found 0-2 samples
-/// from where its emulated chips find it), a 9 x 9 mesh and a print.)
+/// from where its emulated chips find it), a 9 x 9 mesh and a print.
+/// The Ender-5 Max: 2026-12-08, firmware 1.2.0.24, its mainboard and tool head (mcu0_001_G32 and noz0_001_G30 005;
+/// its leveling board is always simulated) - the whole first-start self-check from the screen (the tilt calibration
+/// by the four load cells: the same answer as its emulated chips give; an 8 x 8 mesh within 0.054 mm of theirs; the
+/// same input shapers on X and Y) and a print.)
 const PROVEN: &[&str] = &[
     "k1c",
     "k1",
@@ -70,6 +74,7 @@ const PROVEN: &[&str] = &[
     "k2-pro",
     "snapmaker-u1",
     "k3",
+    "ender5-max",
 ];
 
 pub fn proven(model: &Value) -> bool {

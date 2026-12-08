@@ -172,7 +172,7 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Part | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
 | Main computer (every printer) | always | - | - |
-| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips), K3 (both chips) | default | proven | - |
+| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips), K3 (both chips), Ender-5 Max (mainboard and tool head) | default | proven | - |
 | Controller chips: Ender-3 V4, SPARKX i7 / i8 | default | the engine handles them; not yet proven | - |
 | Ender-5 Max leveling board (GD32E230 under the bed, four load cells) | - (no program for it is published) | only level: speaks by the dictionary of the K1 bed board's build that the printer's update carries | - |
 | Controller chips: Sovol SV08, FlashForge Creator 5 | default | in progress | - |

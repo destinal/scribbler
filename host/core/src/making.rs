@@ -165,7 +165,7 @@ pub fn forget(snapshot: &str) {
 const README_MINUTES: &[(&str, f64)] = &[
     ("ke-stock", 12.0),
     ("cr10se-stock", 35.0),
-    ("e5max-stock", 29.0),
+    ("e5max-stock", 30.0),
     ("k1c-stock", 23.0),
     ("k1max-cfsc-stock", 30.0),
     ("hi-cfs-stock", 45.0),
