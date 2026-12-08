@@ -6,8 +6,8 @@
   "firmware": ["*F004_ota_img_*"],
   "from": {"new": {"adb": true, "shell": true}},
   "settings": {"network": "wifi"},
-  "speedups": {"fast_heat": 10},
-  "comment": "fast_heat 10, not on (20 times): the screen's own check stops the self-check (\"hotbed power corrupt, close all heaters\") when the bed warms about 8 C in its first 6 s - the check for a heater on the wrong mains voltage - and 20 times faster reaches that",
+  "speedups": {"fast_heat": 5},
+  "comment": "fast_heat 5, not on (20 times): the screen's own check stops the self-check (\"hotbed power corrupt, close all heaters\") when the bed warms too fast at the start - the check for a heater on the wrong mains voltage. 20 times reaches that, and 10 times passed once and then failed twice on 2026-12-08 (the bed from 24 to 31 C in 8.4 s)",
   "params": {"join_wifi": {"default": "on", "about": "off: the printer has joined 'scribbler' already (a printer taken through the pages again): the network page is passed with Next"}},
   "logs": {"screen": "/usr/data/creality/userdata/log/display-server.log"},
   "screen": [272, 480],
@@ -60,6 +60,6 @@
   ],
   "result": {
     "snapshot": "e5max-stock",
-    "note": "Stock Ender-5 Max (firmware ${firmware}) after the first-start pages (English, privacy, Wi-Fi '${ssid}' joined with its password, time zone as it was, Creality Cloud skipped) and the self-check (nozzle and bed heating, bed tilt calibration (answer ${tilt}), auto leveling (${points} points, mesh ${mesh_x} x ${mesh_x}), input shaping: X ${shaper_x}, Y ${shaper_y}). Home screen, Klipper ready. The leveling board is simulated (no program of its own is published). No Moonraker on stock: scribbler wait uses adb. adb (nocry-adbd) on ttyS5. Fast heating was on while the self-check ran (off in it). Took ${took} by the recipe."
+    "note": "Stock Ender-5 Max (firmware ${firmware}) after the first-start pages (English, privacy, Wi-Fi '${ssid}' joined with its password, time zone as it was, Creality Cloud skipped) and the self-check (nozzle and bed heating, bed tilt calibration (answer ${tilt}), auto leveling (${points} points, mesh ${mesh_x} x ${mesh_x}), input shaping: X ${shaper_x}, Y ${shaper_y}). Home screen, Klipper ready. The leveling board is simulated (no program of its own is published). No Moonraker on stock: scribbler wait uses adb. adb (nocry-adbd) on ttyS5. Fast heating (5 times) was on while the self-check ran (off in it). Took ${took} by the recipe."
   }
 }
