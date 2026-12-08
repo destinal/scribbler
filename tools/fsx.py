@@ -471,34 +471,116 @@ def capture_check(x, cap_dir):
     return out
 
 
+def _step_pairs(x, stepper, motor):
+    """Klipper's queued steps of a stepper and the pulses the emulator saw, paired one to one in order - the chip
+    makes exactly the steps it is sent, so the n-th step queued is the n-th pulse. Each pair is checked by the motor's
+    position (Klipper's, in steps, less the emulator's count: the same all along). -> [(t_queued, t_pulse)] or None
+    (no step distance, or no queued step meets a pulse within 50 us to start from)"""
+    import bisect
+    dist = 0.0
+    for j in x._q("stepper " + stepper):
+        dist = abs(j.get("step_distance") or 0)
+        if dist:
+            break
+    ks = x.klipper_steps(stepper)
+    ps = [(s[0], s[7]) for s in x.steps(motor) if not s[3]]
+    if not dist or not ks or not ps:
+        return None
+    pt = [p[0] for p in ps]
+    want = [int(round(k[3] / dist)) for k in ks]
+    i = j = off = None
+    for a in range(min(len(ks), 2000)):
+        b = bisect.bisect_left(pt, ks[a][0])
+        near = [c for c in (b - 1, b) if 0 <= c < len(ps) and abs(pt[c] - ks[a][0]) < 50000]
+        if near:
+            i, j = a, near[0]
+            off = ps[j][1] - want[i]
+            break
+    if i is None:
+        return None
+
+    def agree(a, b, n=8):
+        return all(a + k < len(ks) and b + k < len(ps) and ps[b + k][1] - want[a + k] == off for k in range(n))
+    out = []
+    while i < len(ks) and j < len(ps):
+        if ps[j][1] - want[i] != off:
+            # a step on one side only (where a stream starts or ends): the nearest point both agree again
+            again = next(((di, dj) for n in range(1, 41) for di in range(n + 1) for dj in (n - di,) if agree(i + di, j + dj)), None)
+            if again is None:
+                break
+            i, j = i + again[0], j + again[1]
+            continue
+        out.append((ks[i][0], pt[j]))
+        i += 1
+        j += 1
+    return out
+
+
+def step_shifts(pairs, jump_ns=20000, run=16, least=4):
+    """where a stepper's pulses fell behind (or ahead of) Klipper's queue and stayed so: [(t_queued, by_ns, late_after_ns)].
+    Creality's MCU firmware (the K1 family, the KE) starts a move that reaches it after its first step was due at once,
+    and every later step of that motor keeps the delay: its "Timer too close" is only a line in klippy.log.
+    The lateness is cut where it jumps by more than jump_ns; stretches shorter than `least` steps (a pulse or two late,
+    then back) are left out; a shift is where the level (median of up to `run` steps) changes between two stretches."""
+    d = [p - q for q, p in pairs]
+    if not d:
+        return []
+    cuts = [0] + [k for k in range(1, len(d)) if abs(d[k] - d[k - 1]) > jump_ns] + [len(d)]
+    segs = [(cuts[i], cuts[i + 1]) for i in range(len(cuts) - 1) if cuts[i + 1] - cuts[i] >= least]
+
+    def med(v):
+        v = sorted(v)
+        return v[len(v) // 2]
+    out = []
+    for (a0, a1), (b0, b1) in zip(segs, segs[1:]):
+        before, after = med(d[max(a0, a1 - run):a1]), med(d[b0:min(b1, b0 + run)])
+        if abs(after - before) > jump_ns:
+            out.append((pairs[b0][0], after - before, after))
+    return out
+
+
 def klipper_check(x):
     """each stepper's steps as Klipper queued them (their clock, mapped onto the shared clock) against the pulses the
-    emulator saw: how late each pulse came after its queued time (the MCU's own timer and interrupt latency)"""
+    emulator saw, paired in order: how late each pulse came after its queued time (the MCU's own timer and interrupt
+    latency), and where a motor's steps fell behind the queue for good (step_shifts())"""
     import bisect
     out = []
+    t0 = x.index.get("t0_ns", 0)
     for motor, st in enumerate(("stepper_x", "stepper_y", "stepper_z", "extruder")):
         ks = x.klipper_steps(st)
         pulses = [s[0] for s in x.steps(motor) if not s[3]]
         if not ks or not pulses:
             continue
         lo, hi = pulses[0], pulses[-1]
-        late = []
-        for t, _, _, _ in ks:
-            if not lo <= t <= hi:
-                continue
-            i = bisect.bisect_left(pulses, t)
-            near = min((pulses[j] for j in (i - 1, i) if 0 <= j < len(pulses)), key=lambda p: abs(p - t))
-            if abs(near - t) < 200000:
-                late.append(near - t)
-        if not late:
+        pairs = _step_pairs(x, st, motor)
+        if pairs is None:
+            # (without a step distance: each queued step against the pulse nearest it)
+            pairs = []
+            for t, _, _, _ in ks:
+                if not lo <= t <= hi:
+                    continue
+                i = bisect.bisect_left(pulses, t)
+                near = min((pulses[j] for j in (i - 1, i) if 0 <= j < len(pulses)), key=lambda p: abs(p - t))
+                if abs(near - t) < 200000:
+                    pairs.append((t, near))
+        if not pairs:
             out.append({"stepper": st, "queued": len(ks), "pulses": len(pulses), "matched": 0})
             continue
-        late.sort()
+        late = sorted(p - q for q, p in pairs)
         n = len(late)
-        out.append({"stepper": st, "queued_in_span": sum(1 for k in ks if lo <= k[0] <= hi), "pulses": len(pulses),
-                    "matched": n, "late_us_median": round(late[n // 2] / 1e3, 3),
-                    "late_us_p1": round(late[n // 100] / 1e3, 3), "late_us_p99": round(late[n * 99 // 100] / 1e3, 3),
-                    "late_us_min": round(late[0] / 1e3, 3), "late_us_max": round(late[-1] / 1e3, 3)})
+        r = {"stepper": st, "queued_in_span": sum(1 for k in ks if lo <= k[0] <= hi), "pulses": len(pulses),
+             "matched": n, "late_us_median": round(late[n // 2] / 1e3, 3),
+             "late_us_p1": round(late[n // 100] / 1e3, 3), "late_us_p99": round(late[n * 99 // 100] / 1e3, 3),
+             "late_us_min": round(late[0] / 1e3, 3), "late_us_max": round(late[-1] / 1e3, 3)}
+        shifts = step_shifts(pairs)
+        if shifts:
+            r["shifts"] = [{"at_s": round((q - t0) / 1e9, 6), "by_us": round(by / 1e3, 3), "late_us_after": round(after / 1e3, 3)}
+                           for q, by, after in shifts]
+            r["note"] = ("from at_s on, this motor's steps came late_us_after later than Klipper queued them: a move reached "
+                         "the MCU after its first step was due (Klipper's step queue had run dry), and the MCU's firmware "
+                         "started it then; every later step keeps the delay (Creality's firmware: \"Timer too close\" in "
+                         "klippy.log, no shutdown)")
+        out.append(r)
     return out
 
 
@@ -770,7 +852,23 @@ def selftest():
     checks.append(("the clock: cycles to the shared clock", abs(x.true_ns(0, 5000 + 120000000) - 1e9) < 1))
     checks.append(("Klipper's clock found 3 * 2^32 ahead by its queued steps", x.klipper_offset(0) == 3 * 2 ** 32))
     kc = klipper_check(x)
-    checks.append(("Klipper's queued steps meet the pulses: %s" % json.dumps(kc), kc and kc[0]["matched"] == n and abs(kc[0]["late_us_median"]) < 0.01))
+    checks.append(("Klipper's queued steps meet the pulses: %s" % json.dumps(kc), kc and kc[0]["matched"] == n and abs(kc[0]["late_us_median"]) < 0.01
+                   and not kc[0].get("shifts")))
+    # the same, but from step n/2 + 1 on every pulse 12.257 ms late (a move that came after its time, started then, as
+    # Creality's MCU firmware does) and a lone pulse 40 us late before it: one shift found, where it is, of that size
+    late = [rec(int(k / (v * spm) * 1e9) + (12257000 if k > n // 2 else 40000 if k == n // 4 else 0), 1, "<BHHhqhHf", 0, 3,
+                (-16 * k) % 1024, 0, k, 0, 16, 0.0) for k in range(1, n + 1)]
+    late += [r for r in recs if r[8] != 1]
+    with open(os.path.join(d, "late-export-chip0.fsx"), "wb") as f:
+        f.write(body + b"".join(sorted(late)))
+    with open(os.path.join(d, "late-export.json"), "w") as f:
+        json.dump({"chips": [{"chip": 0, "name": "mcu", "file": "late-export-chip0.fsx"}], "corexy": False, "t0_ns": 0,
+                   "klipper": "t-export-klipper.jsonl"}, f)
+    kl = klipper_check(load(os.path.join(d, "late-export.json")))
+    sh = kl[0].get("shifts", []) if kl else []
+    checks.append(("a motor that fell 12.257 ms behind its queue at step %d: %s" % (n // 2 + 1, json.dumps(sh)),
+                   kl and kl[0]["matched"] == n and len(sh) == 1 and abs(sh[0]["by_us"] - 12257) < 0.01
+                   and abs(sh[0]["at_s"] - (n // 2 + 1) / (v * spm)) < 1e-6))
     prof = {"modes": [{"hz": hz, "damping": z, "drive": [1, 0, 0], "sense": [1, 0, 0]}],
             "disturbances": [{"kind": "motor", "motor": "x", "harmonic": 1, "um": amp, "phase_deg": phd}]}
     # (the head's deviation is H times the term for a single mode: expected() says (H - 1) + 1)
@@ -821,7 +919,7 @@ def main():
     elif a.cmd == "klipper-check":
         r = klipper_check(x)
         print(json.dumps(r, indent=1))
-        return 0 if r and all(v.get("matched") for v in r) else 1
+        return 0 if r and all(v.get("matched") and not v.get("shifts") for v in r) else 1
     elif a.cmd == "kat":
         with open(a.profile) as f:
             prof = json.load(f)
