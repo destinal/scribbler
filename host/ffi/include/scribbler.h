@@ -141,6 +141,24 @@ char *nvm_hw_config_json(const char *id, const char *what);
 char *nvm_hw_file_json(const char *id);
 char *nvm_hw_do_json(const char *id, const char *op_json);
 
+/* A hardware file drafted from printer.cfg (`scribbler hw import`, and what a printer of the user's own gets).
+ * nvm_hw_draft_json: the draft of cfg, nothing written. options_json {"model": ID, "title": TEXT,
+ * "fw.CHIP": "klipper.bin", "chip.CHIP": FAMILY, "board.CHIP": BOARD} (empty values are left out) ->
+ * {"ok", "said" [lines], "from", "chips" [{"chip", "family", "family_by", "board", "board_name", "fit", "runner_up",
+ * "runner_up_name"}],
+ * "undecided" [{"at", "what"}], "unread" [{"section", "why", "pins", "at"}], "not_carried" [{"key", "what", "why"}],
+ * "boards", "parts" (how many), "marks" {"guessed": N, "inferred": N, "from-config": N}}.
+ * nvm_hw_review_json: a printer's file as `scribbler hw ID review` lists it: {"ok", "draft" (made by an import
+ * and not accepted), "accepted", "from", "file", "items" [{"n", "path" (what confirm takes), "mark" ("undecided",
+ * "unread", "not_carried", "guessed", "inferred", "from-config"), "what", "line" and "line_text" (in the
+ * hardware file), "from" ("printer.cfg:45 [stepper_x] rotation_distance") and "from_text" (that line, where
+ * the file is in the printer's folder)}]}, least certain first.
+ * nvm_hw_review_do_json: op {"op": "confirm", "items": [paths]} | {"op": "confirm", "all": MARK or ""} |
+ * {"op": "accept"} -> {"ok", "lines"}. */
+char *nvm_hw_draft_json(const char *cfg, const char *options_json);
+char *nvm_hw_review_json(const char *id);
+char *nvm_hw_review_do_json(const char *id, const char *op_json);
+
 /* The programs flashed into the printer's chips, a history of each (`scribbler chips ID ...`):
  * op {"op": "history"} -> {"ok", "running", "chips": [{"chip", "program" (the newest entry's
  *   version), "date", "time", "how", "versions", "entries": [newest first: {"stamp", "date",

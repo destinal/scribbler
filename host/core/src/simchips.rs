@@ -444,10 +444,13 @@ fn has_dictionary(file: &std::path::Path) -> bool {
 /// For the window's list of chips: `status`'s entries, each with whether it can be switched to
 /// simulated now ("can_simulate") and why not ("why_not": no model of the chip's kind, no
 /// firmware file, no dictionary in it), "unproven" where simulated chips have not been seen
-/// through a print on this model (the choice stays; the window says it), and its Klipper name.
+/// through a print on this model (the choice stays; the window says it), "simulated_only" where the
+/// chip has no other way to run (`chip_simulated_only`: the window offers no "Emulated" for it) with
+/// "simulated_only_why", and its Klipper name.
 pub fn window(m: &Machine) -> Value {
-    let desc = m.desc();
     let model = m.model();
+    let mut desc = m.desc();
+    mark_simulated_only(&mut desc, &model);
     let mut list = status(m);
     for e in list.as_array_mut().into_iter().flatten() {
         let name = e["name"].as_str().unwrap_or("").to_string();
@@ -478,6 +481,16 @@ pub fn window(m: &Machine) -> Value {
         }
         e["can_simulate"] = json!(why.is_none());
         e["why_not"] = json!(why);
+        // a chip that can only be simulated (a generic board's family with no emulated model, a chip with no program
+        // of its own): the window offers no "Emulated" for it
+        if chip_simulated_only(&chip) {
+            e["simulated_only"] = json!(true);
+            e["simulated_only_why"] = json!(if chip["family"].as_str().is_some_and(simulated_only) {
+                "scribbler has no emulated model of this kind of chip yet"
+            } else {
+                "its firmware is not available, so there is nothing to emulate"
+            });
+        }
         e["klipper"] = json!(match name.as_str() {
             "mcu" => "mcu".to_string(),
             "bed" => "leveling_mcu".to_string(),
