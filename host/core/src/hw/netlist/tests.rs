@@ -129,7 +129,7 @@ fn a_ke_whose_config_simpleaf_replaced_is_not_the_template() {
         diff,
         [
             "height: 243.0 the printer has, 246.0 the hardware file gives",
-            "gauge 1: none the printer has, {\"clock\": \"0:PA4\", \"data\": \"0:PC6\", \"x\": 0.0, \"y\": 0.0} the hardware file gives",
+            "gauge 1: {\"clock\": \"0:PA4\", \"data\": \"0:PC6\", \"x\": 0.0, \"y\": 0.0} the hardware file gives only",
             "gauge_per_mm: none the printer has, 150000 the hardware file gives",
         ]
     );
@@ -2298,7 +2298,7 @@ fn a_legacy_printer_whose_template_differs_stays_and_is_told_what_differs() {
         adopt::differences(&has, &made, adopt::NOW_AND_TEMPLATE),
         [
             "height: 243.0 now, 246.0 on the template",
-            "gauge 1: none now, {\"clock\": \"0:PA4\", \"data\": \"0:PC6\", \"x\": 0.0, \"y\": 0.0} on the template",
+            "gauge 1: {\"clock\": \"0:PA4\", \"data\": \"0:PC6\", \"x\": 0.0, \"y\": 0.0} on the template only",
             "gauge_per_mm: none now, 150000 on the template",
         ]
     );
@@ -2308,6 +2308,14 @@ fn a_legacy_printer_whose_template_differs_stays_and_is_told_what_differs() {
     assert_eq!(
         adopt::differences(&a, &b, ("then", "now")),
         ["chip \"nozzle_mcu\" serial: \"/dev/ttyS2\" then, \"/dev/ttyS3\" now", "assumption: \"two\" then only"]
+    );
+    // a list of unnamed items with one more on one side: that item, not every item after it shifted by one
+    let fan = |d: &str| json!({"drive0": d, "tach": null});
+    let a = json!({"fans": [fan("0:PA1"), fan("0:PA9"), fan("1:PB3"), fan("2:PB3")]});
+    let b = json!({"fans": [fan("0:PA1"), fan("1:PB3"), fan("2:PB4")]});
+    assert_eq!(
+        adopt::differences(&a, &b, adopt::NOW_AND_TEMPLATE),
+        ["fan 2: {\"drive0\": \"0:PA9\", \"tach\": null} now only", "fan 4 drive0: \"2:PB3\" now, \"2:PB4\" on the template"]
     );
     // a printer with fitted parts (lines only its printer.cfg carries) is not moved by itself, even where it would match
     let mut m = printer("auto-mods", "ender3-v3-ke", json!({}));

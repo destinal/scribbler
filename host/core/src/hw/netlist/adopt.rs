@@ -146,14 +146,65 @@ fn walk(at: &str, a: Option<&Value>, b: Option<&Value>, words: (&str, &str), out
                 }
             } else if plain(x) && plain(y) {
                 out.push(line(at, a, b));
-            } else {
-                for i in 0..x.len().max(y.len()) {
+            } else if x.len() == y.len() {
+                for i in 0..x.len() {
                     walk(&format!("{at} {}", i + 1), x.get(i), y.get(i), words, out);
+                }
+            } else {
+                // one side has items the other has not: the items both have equal are lined up (the longest common
+                // run), what lies between is gone into pair by pair, and what is left is said as one side's only -
+                // a fan more on one side reads as that fan, not as every fan after it shifted by one
+                for step in aligned(x, y) {
+                    match step {
+                        (Some(i), Some(j)) => walk(&format!("{at} {}", i + 1), x.get(i), y.get(j), words, out),
+                        (Some(i), None) => out.push(format!("{at} {}: {} {} only", i + 1, short(&x[i]), words.0)),
+                        (None, Some(j)) => out.push(format!("{at} {}: {} {} only", j + 1, short(&y[j]), words.1)),
+                        (None, None) => {}
+                    }
                 }
             }
         }
         _ => out.push(line(at, a, b)),
     }
+}
+
+/// Two lists lined up: the longest run of items equal on both sides (in order) is matched; between two matches the
+/// items left are paired in order, the rest of the longer side stands alone. Equal pairs are left out: what is
+/// returned is what differs - (index in `x`, index in `y`), either None where that side has no such item.
+fn aligned(x: &[Value], y: &[Value]) -> Vec<(Option<usize>, Option<usize>)> {
+    let (n, m) = (x.len(), y.len());
+    // lcs[i][j]: the longest common run of x[i..] and y[j..]
+    let mut lcs = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[i][j] = if x[i] == y[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+        }
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let (mut gap_x, mut gap_y) = (Vec::new(), Vec::new());
+    let flush = |gap_x: &mut Vec<usize>, gap_y: &mut Vec<usize>, out: &mut Vec<(Option<usize>, Option<usize>)>| {
+        for k in 0..gap_x.len().max(gap_y.len()) {
+            out.push((gap_x.get(k).copied(), gap_y.get(k).copied()));
+        }
+        gap_x.clear();
+        gap_y.clear();
+    };
+    while i < n || j < m {
+        if i < n && j < m && x[i] == y[j] {
+            flush(&mut gap_x, &mut gap_y, &mut out);
+            i += 1;
+            j += 1;
+        } else if j >= m || (i < n && lcs[i + 1][j] >= lcs[i][j + 1]) {
+            gap_x.push(i);
+            i += 1;
+        } else {
+            gap_y.push(j);
+            j += 1;
+        }
+    }
+    flush(&mut gap_x, &mut gap_y, &mut out);
+    out
 }
 
 /// What differs between the printer.json a printer has (`has`) and another (`made`: the one its template or its
