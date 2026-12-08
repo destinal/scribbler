@@ -208,13 +208,13 @@ static void plastic_tick(void *opaque)
         for (k = 0; k < f->prof.n; k++) {
             res_coef(&f->prof.m[k], f->rs.u[0], f->rs.u[1], &c[k]);
         }
-        res_deviation(&f->prof, c, &f->rs, dev[i]);
+        fs_deviation(f, c, dev[i]);      /* (with any planted disturbance: fieldshaper.c.inc) */
     }
     fx = &m->fol[m->of_axis[0]];
     fy = &m->fol[m->of_axis[1]];
     t = fx->res_t;
-    now[0] = fx->rs.u[0];
-    now[1] = fy->rs.u[1];
+    now[0] = fs_stepped(fx, 0);
+    now[1] = fs_stepped(fy, 1);
     now[2] = fx->rs.u[2];
     now[3] = dev[m->of_axis[0]][0];
     now[4] = dev[m->of_axis[1]][1];

@@ -2165,6 +2165,7 @@ typedef struct ResMode {
 typedef struct ResProfile {
     int n;
     ResMode m[RES_MODES];
+    const struct FsProfile *fs;     /* FieldShaper's terms: disturbances, the sensor's timing (fieldshaper_model.c.inc); NULL none */
 } ResProfile;
 
 /* a mode's figures where the head is: angular frequency, damping, gain */
@@ -2503,6 +2504,8 @@ static bool xyh_reached(const XYHistory *h, int64_t t)
 
     return n && xyh_get(h, n - 1, &tt, &pos) && tt >= t;
 }
+
+#include "fieldshaper_model.c.inc"
 
 #ifdef PRINTER_BOARDS_TEST
 
@@ -3053,6 +3056,8 @@ static ResMode res_mode(double hz, double z, const double *drive, const double *
     m.head = head;
     return m;
 }
+
+#include "fieldshaper_test.c.inc"
 
 static void test_resonance(void)
 {
@@ -4711,6 +4716,7 @@ int main(void)
     }
 
     test_resonance();
+    test_fieldshaper();
 
     printf("%d checks, %d failed\n", checks, failed);
     return failed != 0;
@@ -5108,6 +5114,7 @@ typedef struct BoardDesc {
     } led[NLED];
     AccelDesc accel[NACCEL];
     bool accel_ideal;               /* "accel_ideal" (the setting; less faithful): accelerometers without their noise and offsets */
+    bool accel_exact;               /* "accel_exact" (likewise): each reading the acceleration at its instant, at the nominal rate */
     struct {                        /* a PCF8574 (eight pins behind an I2C address) on two pins of a chip, or scl NOPIN */
         int scl, sda;
         uint8_t address;
@@ -5296,6 +5303,7 @@ typedef struct ResFollow {
     int64_t sync_ns, sync_most;     /* ... the host's time waited in all, and the longest wait */
     int64_t sync_self_us, sync_other_us;    /* ... at the end of each: this emulator behind the host, the furthest behind of the others (sums, us) */
     int64_t sync_since;             /* ... the host's time when measuring began */
+    FsFollow fs;                    /* FieldShaper's terms in its motion (fieldshaper.c.inc) */
 } ResFollow;
 
 typedef struct Accel {
@@ -5516,6 +5524,7 @@ typedef struct World {
     XYHistory eh;
     double eh_spm;
     int32_t eh_want;
+    int64_t fs_phase[4];            /* each motor's MSCNT as offset + inc * count (low and high 32 bits), from its chip: fs_step() */
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -5780,6 +5789,7 @@ enum { SENSE_HEAD, SENSE_DOCK, SENSE_ACTIVE, SENSE_LATCHED, SENSE_FILAMENT };
 static bool head_sense(BoardState *s, int head, int sense);
 
 #include "scribbler_capture_ctl.c.inc"
+#include "fieldshaper.c.inc"
 
 static GD32State *pin_mcu(BoardState *s, int pin)
 {
@@ -6430,6 +6440,8 @@ static void driver_reply(Driver *d, int reg, uint8_t ans[8])
         v = d->version << 24 | 0x40;
     } else if (reg == DRV_STATUS) {
         v = 0xc0000000 | (d->reg[0x10] & 0x1f) << 16;   /* standing still, quiet mode, the hold current */
+    } else {
+        fs_driver_reg(d, reg, &v);                      /* MSCNT, MSCURACT */
     }
     ans[0] = 0x05;
     ans[1] = 0xff;
@@ -6673,6 +6685,8 @@ static uint8_t driver_spi_byte(Driver *d, uint8_t out)
             v = (uint32_t)d->version << 24;
         } else if (reg == DRV_STATUS) {
             v = 0x80000000 | (d->reg[0x10] & 0x1f) << 16;       /* standing still, the hold current */
+        } else {
+            fs_driver_reg(d, reg, &v);                          /* MSCNT, MSCURACT */
         }
         d->spi_out[0] = 0x08;                   /* status: standing still, no error, no reset since */
         stl_be_p(d->spi_out + 1, v);
@@ -7437,7 +7451,7 @@ static double lsm_rate(int code)
     return code < 11 ? hz[code] : 0;
 }
 
-static int accel_period(Accel *a)
+static int accel_period_nominal(Accel *a)
 {
     if (a->d->lsm6dso) {
         /* the faster of the two sensors' queueing rates; nothing while the queue is off */
@@ -7458,6 +7472,12 @@ static int accel_period(Accel *a)
 
         return NANOSECONDS_PER_SECOND / 3200 << (15 - MAX(rate, 6));
     }
+}
+
+/* ... as its own clock makes it (FieldShaper's "sensor": odr_error_ppm) */
+static int accel_period(Accel *a)
+{
+    return fs_period(a, accel_period_nominal(a));
 }
 
 static int accel_chip(const Accel *a)
@@ -7748,6 +7768,7 @@ static void follow_place(ResFollow *a, const int64_t *cnt, double *u)
 
     u[0] = s->d->corexy ? (ma + mb) / 2 : ma;
     u[1] = s->d->corexy ? (ma - mb) / 2 : mb;
+    fs_place(a, cnt, u);                    /* FieldShaper's position terms (none unless a profile has them) */
 }
 
 /* the model's time for a measurement now; *hist: from the histories (both written lately), else the counts */
@@ -7761,7 +7782,7 @@ static int64_t follow_now(ResFollow *a, bool *hist)
     if (follow_docked(a) || !xyh_clock(s, &t)) {
         return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     }
-    t -= accel_late_ns(s);
+    t -= accel_late_ns(s) + a->fs.shift_ns;
     for (i = 0; i < 2; i++) {
         if (!xyh_live(&s->w->xyh[i], t)) {
             return qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
@@ -7857,11 +7878,11 @@ static void follow_advance(ResFollow *a, double *out)
             te[i] = MAX(te[i], t);              /* (one written after the model had passed its time: at once) */
             follow_place(a, a->cnt, u);
             u[2] = span > 0 ? a->z_was + (z1 - a->z_was) * (te[i] - a->res_t) / span : z1;
-            res_segment(&a->prof, c, &a->rs, (te[i] - t) / 1e9, u);
+            fs_segment(a, c, t, te[i], u);
             a->cnt[i] = pe[i];
             a->xyh_seen[i]++;
             follow_place(a, a->cnt, u);
-            res_jump(&a->prof, c, &a->rs, u);
+            fs_jump(a, c, u);
             t = te[i];
         }
         follow_place(a, a->cnt, u);
@@ -7870,10 +7891,10 @@ static void follow_advance(ResFollow *a, double *out)
         u[1] = follow_at(a, AXIS_Y);
     }
     u[2] = z1;
-    res_segment(&a->prof, c, &a->rs, (t1 - t) / 1e9, u);
+    fs_segment(a, c, t, t1, u);
     a->res_t = t1;
     a->z_was = z1;
-    res_mean(&a->prof, c, &a->rs, v0, span / 1e9, out);
+    fs_mean(a, c, v0, span / 1e9, out);
 }
 
 /* an accelerometer's: where its carriage is, the model started, on to now */
@@ -7954,13 +7975,13 @@ static void vib_tick(void *opaque)
             res_coef(&f->prof.m[k], f->rs.u[0], f->rs.u[1], &c[k]);
         }
         res_mean(&f->prof, c, &f->rs, f->rs.v, 0, acc[i]);
-        res_deviation(&f->prof, c, &f->rs, dev[i]);
+        fs_deviation(f, c, dev[i]);
     }
     if (!r->rows) {
         r->rt0 = get_clock_realtime();
     }
     fprintf(r->f, "%.6f,%.6f,%d,%.4f,%.4f,%.3f,%.3f,%.1f,%.1f\n", (now - r->t0) / 1e9, (get_clock_realtime() - r->rt0) / 1e9,
-            MAX(s->w->lag_pct, 100), r->fol[r->of_axis[0]].rs.u[0], r->fol[r->of_axis[1]].rs.u[1],
+            MAX(s->w->lag_pct, 100), fs_stepped(&r->fol[r->of_axis[0]], 0), fs_stepped(&r->fol[r->of_axis[1]], 1),
             dev[r->of_axis[0]][0] * 1000, dev[r->of_axis[1]][1] * 1000, acc[r->of_axis[0]][0], acc[r->of_axis[1]][1]);
     if (++r->rows % 1000 == 0) {
         fflush(r->f);
@@ -8104,6 +8125,7 @@ static void accel_log(Accel *a, const int16_t *v, int64_t t)
     int fs_g, i, raw[3] = { 0, 0, 0 };
     double rate = accel_rate(a, &fs_g), mms2 = accel_lsb(a) / (a->d->lis2dw ? 4 : 1);
 
+    fs_read(a, v, t);                       /* (the export's READ) */
     if (rate != l->rate || fs_g != l->fs_g) {
         l->rate = rate;
         l->fs_g = fs_g;
@@ -8292,7 +8314,8 @@ static void accel_sample(void *opaque)
     if (!period) {
         return;
     }
-    t = vib_clock(s) - period / 2;          /* (the middle of what it averages over: for its readings beside a recording) */
+    fs_sensor_shift(a);                     /* (FieldShaper's "sensor": its filter's delay, jitter; accel_exact) */
+    t = fs_sample_time(a, vib_clock(s), period);    /* (the middle of what it averages over: for its readings beside a recording) */
     if (debug < 0) {
         debug = scribbler_getenv("ACCEL_DEBUG") != NULL;
     }
@@ -8321,6 +8344,7 @@ static void accel_sample(void *opaque)
         if (a->due[0] >= 0.999) {
             a->due[0] -= 1;
             accel_counts(a, acc, v);
+            fs_sample(a, acc, v, t);
             lsm_queue(a, 2, v, t);
             if (debug) {
                 fprintf(stderr, "accel %.6f head %.4f %.4f counts %d %d %d\n", qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / 1e9,
@@ -8356,6 +8380,7 @@ static void accel_sample(void *opaque)
         }
     }
     accel_counts(a, acc, a->fifo[(a->head + a->count) % ACCEL_FIFO]);
+    fs_sample(a, acc, a->fifo[(a->head + a->count) % ACCEL_FIFO], t);
     a->fifo_t[(a->head + a->count) % ACCEL_FIFO] = t;
     if (debug) {
         const int16_t *v = a->fifo[(a->head + a->count) % ACCEL_FIFO];
@@ -10365,11 +10390,13 @@ static void axis_step(BoardState *s, int axis, int level)
     Axis *a = &s->axis[axis];
     bool both = a->driver >= 0 && (s->driver[a->driver].reg[CHOPCONF] & (1u << 29));
     bool up = pin_get(s, a->dir_pin) != a->dir_low_is_up;
+    int64_t was = s->w->pos[axis];
 
     if (!level && !both) {
         return;
     }
     axis_move(s, axis, up);
+    fs_step(s, axis, up, was);                  /* its driver's MSCNT; the export's STEP */
 }
 
 /* a microstep of an axis' motor, up or down (its step pin's edge, or the rotor turning: rotor_steps()) */
@@ -11886,6 +11913,8 @@ static void desc_res_table(const QDict *g, const char *key, const ResMode *m, do
     }
 }
 
+#include "fieldshaper_desc.c.inc"
+
 /*
  * An accelerometer's "resonance" (ResProfile): {"modes": [{"hz", "damping", "drive": [x, y, z],
  * "sense": [x, y, z], "base": "steps" | "head", "grid": {"x": [...], "y": [...], "hz": [[...]],
@@ -11933,6 +11962,7 @@ static void desc_res_profile(const QDict *o, ResProfile *p)
         }
         p->n++;
     }
+    fs_desc_profile(o, p);                  /* FieldShaper's "disturbances" and "sensor" */
 }
 
 static void desc_accel(const QDict *o, AccelDesc *a)
@@ -12426,6 +12456,7 @@ static const BoardDesc *desc_load(const char *path)
         }
     }
     d->accel_ideal = qdict_get_try_bool(o, "accel_ideal", false);
+    d->accel_exact = qdict_get_try_bool(o, "accel_exact", false);
     for (i = 0; i < 2; i++) {
         d->bed_size[i] = desc_item(qdict_get_qlist(o, "bed_size"), i, 220);
         d->bed_size[i] = d->bed_size[i] > 0 ? d->bed_size[i] : 220;
@@ -12835,7 +12866,9 @@ static char *boards_get_vib(Object *obj, Error **errp)
             first = false;
         }
     }
-    g_string_append(o, "]}");
+    g_string_append(o, "], \"export\": ");
+    fs_export_status(o);
+    g_string_append(o, "}");
     return g_string_free(o, false);
 }
 
@@ -12857,11 +12890,14 @@ static void boards_set_vib(Object *obj, const char *value, Error **errp)
             t0 = vib_clock(s);
         }
         accel_log_start(s, stem, t0, errp);
+    } else if (g_str_has_prefix(value, "export ")) {
+        fs_export_start(s, value + 7, errp);    /* FieldShaper's export (fieldshaper.c.inc) */
     } else if (!strcmp(value, "stop")) {
         vib_stop(s);
         accel_log_stop(s);
+        fs_export_stop(s);
     } else {
-        error_setg(errp, "vib: \"start PATH\", \"accel STEM T0\" or \"stop\"");
+        error_setg(errp, "vib: \"start PATH\", \"accel STEM T0\", \"export STEM T0 [head_us=N]\" or \"stop\"");
     }
 }
 
