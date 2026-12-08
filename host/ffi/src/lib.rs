@@ -88,6 +88,21 @@ pub extern "C" fn nvm_models_json() -> *mut c_char {
     })
 }
 
+/// What a generic printer's printer.cfg and firmware files are, while the New printer dialog has them
+/// chosen (`generic::read`; nothing is copied): options_json as `create` takes them, {"fw.NAME": FILE}.
+///
+/// # Safety
+///
+/// Each argument is NULL or a NUL-terminated string that stays valid while the call runs.
+#[no_mangle]
+pub unsafe extern "C" fn nvm_generic_read_json(cfg: *const c_char, options: *const c_char) -> *mut c_char {
+    let (cfg, options) = (text(cfg), text(options));
+    guarded(move || {
+        let options: Value = if options.trim().is_empty() { json!({}) } else { serde_json::from_str(&options)? };
+        Ok(scribbler_core::generic::read(Path::new(&cfg), &options))
+    })
+}
+
 #[no_mangle]
 pub extern "C" fn nvm_machines_json() -> *mut c_char {
     guarded(|| Ok(json!({"machines": machine::list().iter().map(Machine::summary).collect::<Vec<_>>()})))

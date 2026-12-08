@@ -41,6 +41,11 @@ char *nvm_create_json(const char *name, const char *model, const char *source_im
  * {"boot":"nocryboot"} (the boot loader of a new image, one of the model's "boot_loaders"). */
 char *nvm_create_with_json(const char *name, const char *model, const char *source_image, const char *options_json, nvm_line_cb cb, void *user);
 
+/* A generic printer's files as the New printer dialog has them chosen (nothing is copied): cfg the
+ * printer.cfg, options_json {"fw.NAME": "klipper.bin", ...}. {"ok":true,"chips":[{"name","serial",
+ * "canbus_uuid","on_can","file","mcu","family","board","runs":true | "problem":"..."}]} */
+char *nvm_generic_read_json(const char *cfg, const char *options_json);
+
 /* The snapshots there are: {"ok":true,"snapshots":[{"name","model","model_name","date","note",
  * "printer_name","took","bytes",...}]} (each one's snapshot.json). */
 char *nvm_snapshots_json(void);

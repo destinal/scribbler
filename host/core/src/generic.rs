@@ -71,6 +71,66 @@ fn firmware_option<'a>(options: &'a Value, chip: &str) -> Option<&'a str> {
     })
 }
 
+/// What the New printer dialog shows of a generic printer's files while they are chosen (nothing is
+/// copied): for each chip printer.cfg names, how Klipper finds it ("serial" or "canbus_uuid"), the
+/// firmware file given for it (`options` as `create` takes them: fw.NAME) and what that file is for -
+/// its "mcu" (the dictionary's), the "board" of the parts library with that chip, whether scribbler
+/// can run it ("runs"), or "problem" in plain words.
+pub fn read(cfg: &Path, options: &Value) -> Value {
+    if !cfg.is_file() {
+        return json!({"ok": false, "error": format!("{}: no such file", cfg.display())});
+    }
+    let text = crate::cfg::read(cfg);
+    let names = chips_of(&text);
+    if names.is_empty() {
+        return json!({"ok": false, "error": "This printer.cfg has no [mcu] section: no controller board to run."});
+    }
+    let chips: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            let sec = text
+                .iter()
+                .find(
+                    |(s, _)| if name == "mcu" { s.as_str() == "mcu" } else { s.strip_prefix("mcu ").map(str::trim) == Some(name.as_str()) },
+                )
+                .map(|(_, sec)| sec);
+            let serial = sec.and_then(|s| s.get("serial")).map(|v| v.trim().to_string());
+            let uuid = sec.and_then(|s| s.get("canbus_uuid")).map(|v| v.trim().to_string()).filter(|u| !u.is_empty());
+            let mut c = json!({"name": name, "serial": serial, "canbus_uuid": uuid, "on_can": uuid.is_some()});
+            let Some(file) = firmware_option(options, name) else {
+                return c;
+            };
+            c["file"] = json!(file);
+            let mcu = crate::firmware::dictionary(Path::new(file)).and_then(|d| d["config"]["MCU"].as_str().map(str::to_string));
+            let Some(mcu) = mcu else {
+                c["problem"] = json!("Not a Klipper firmware (it has no Klipper dictionary).");
+                return c;
+            };
+            c["mcu"] = json!(mcu);
+            match crate::cfg::generic_family(&mcu) {
+                Some(family) => {
+                    c["family"] = json!(family);
+                    let board = crate::hw::library::list("boards").into_iter().filter(|(id, b)| {
+                        !id.starts_with("creality/") && b["chips"].as_array().is_some_and(|cs| cs.iter().any(|ch| ch["family"] == family))
+                    });
+                    let boards: Vec<_> = board.collect();
+                    if let [(_, b)] = boards[..] {
+                        c["board"] = b["name"].clone();
+                    }
+                    if uuid.is_none() && !serial.as_deref().is_some_and(|s| s.contains("usb-")) {
+                        c["problem"] = json!("scribbler runs this chip on USB or on CAN; printer.cfg has it on a serial line.");
+                    } else {
+                        c["runs"] = json!(true);
+                    }
+                }
+                None => c["problem"] = json!(format!("A firmware for {mcu}: scribbler can't run that chip on a generic printer yet.")),
+            }
+            c
+        })
+        .collect();
+    json!({"ok": true, "chips": chips})
+}
+
 /// What a printer is made of, checked before anything is copied.
 pub struct Plan {
     pub image: PathBuf,
@@ -294,6 +354,45 @@ mod tests {
         let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
         z.write_all(json!({"config": config}).to_string().as_bytes()).unwrap();
         z.finish().unwrap()
+    }
+
+    #[test]
+    fn the_dialog_reads_each_chip_and_what_its_firmware_is_for() {
+        let dir = std::env::temp_dir().join(format!("scribbler-generic-read-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = dir.join("printer.cfg");
+        std::fs::write(&cfg, include_str!("generic/voron24-octopus-ebb36.cfg")).unwrap();
+        let (octopus, ebb, other, junk) = (dir.join("o.bin"), dir.join("e.bin"), dir.join("x.bin"), dir.join("j.bin"));
+        std::fs::write(&octopus, dict_only(json!({"MCU": "stm32f446xx"}))).unwrap();
+        std::fs::write(&ebb, dict_only(json!({"MCU": "stm32g0b1xx"}))).unwrap();
+        std::fs::write(&other, dict_only(json!({"MCU": "lpc1769"}))).unwrap();
+        std::fs::write(&junk, b"not a firmware").unwrap();
+        // printer.cfg alone: the two chips, how Klipper finds each
+        let r = read(&cfg, &json!({}));
+        let c = &r["chips"];
+        assert_eq!(
+            (&c[0]["name"], &c[0]["on_can"], &c[1]["name"], &c[1]["canbus_uuid"]),
+            (&json!("mcu"), &json!(false), &json!("EBBCan"), &json!("4b194b3a6c2d"))
+        );
+        assert!(c[0]["serial"].as_str().unwrap().contains("usb-Klipper_stm32f446xx") && c[0].get("file").is_none());
+        // the firmware files: what each is for, the board with that chip, whether it runs
+        let r = read(&cfg, &json!({"fw.mcu": octopus, "fw.EBBCan": ebb}));
+        let c = &r["chips"];
+        assert_eq!(
+            (&c[0]["mcu"], &c[0]["board"], &c[0]["runs"]),
+            (&json!("stm32f446xx"), &json!("BigTreeTech Octopus v1.1 (STM32F446)"), &json!(true))
+        );
+        assert_eq!(
+            (&c[1]["family"], &c[1]["board"], &c[1]["runs"]),
+            (&json!("stm32g0b1"), &json!("BigTreeTech EBB36 CAN v1.2 (STM32G0B1)"), &json!(true))
+        );
+        // another chip's firmware, a file that is not one: said
+        let r = read(&cfg, &json!({"fw.mcu": other, "fw.EBBCan": junk}));
+        assert!(r["chips"][0]["problem"].as_str().unwrap().contains("lpc1769"));
+        assert_eq!(r["chips"][1]["problem"], "Not a Klipper firmware (it has no Klipper dictionary).");
+        // no such printer.cfg
+        assert_eq!(read(&dir.join("none.cfg"), &json!({}))["ok"], false);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

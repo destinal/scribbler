@@ -58,6 +58,8 @@ const USAGE: &str = "usage: scribbler <command>
                                      printer's own computer is always emulated. Changed later with `hw ID run`. Other
                                      models: emulated unless run= or hardware= is given, as before.
                                      A printer with several firmware lines has a MODEL for each (see models).
+                                     A Klipper printer of your own (generic-cb1): `create NAME generic-cb1 CARD.img
+                                     cfg=printer.cfg fw.mcu=klipper.bin fw.NAME=...` (one fw. for each [mcu NAME]).
                                      boot: the boot loader of a new Ingenic printer (the Nebula Pad's and the K1's
                                      families) - factory: Creality's, with the partition table from a factory package
                                      of the family (one you already have, or the Ender-3 V3 KE's or K1's, fetched from
