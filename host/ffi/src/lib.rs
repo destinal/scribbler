@@ -10,6 +10,7 @@ mod attach;
 mod chipflash;
 mod chipsview;
 mod crash;
+mod faults;
 mod files;
 mod hw;
 mod report;

@@ -146,6 +146,10 @@ char *nvm_chips_json(const char *id, const char *op_json);
  * "again", "report"}]}: the words under each of Klipper's lines that a current crash explains (Klipper's files are not
  * changed). */
 char *nvm_crash_json(const char *id, const char *op_json);
+/* Faults on the printer's parts (F3; scribbler_core::faults): op_json {"op": "list" | "set" (words, at, for, seed) |
+   "clear" (which) | "status" | "plans" | "plan_read" (path) | "plan_save" (name, steps) | "plan_run" (path | steps) |
+   "cli" (words, at, for)}. */
+char *nvm_fault_json(const char *id, const char *op_json);
 /* The printer report (Export printer report; nothing is written until "write"):
  * {"op": "preview", "groups": {"logs","hardware","chips","messages": bool, left out = true}, "refresh": bool,
  *  "client": {"gui": "...", "qt": "..."} (put into versions.txt)} -> {"printer", "running", "default_name", "files": [{"name",
