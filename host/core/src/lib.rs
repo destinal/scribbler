@@ -11,6 +11,7 @@ pub mod allwinner;
 pub mod attach;
 pub mod board;
 pub mod buffers;
+pub mod capture;
 pub mod cfg;
 pub mod cfs;
 pub mod chipdebug;

@@ -1602,6 +1602,8 @@ fn start(
     let mut restarts = crate::snapmaker::RestartWatch::new(m, run);
     // faults that wait for a layer, a progress or a line of Klipper's; Klipper's reaction to each (`faults`)
     let mut faults = crate::faults::Watch::new(m, run);
+    // a logic analyzer's ring (capture.rs): saved when one of its triggers fires
+    let mut capture_ring = crate::capture::Watch::default();
     let mut stopping: Option<Instant> = None;
     loop {
         if let Some(st) = children[at].try_wait()? {
@@ -1642,6 +1644,7 @@ fn start(
         flash_notes.tick();
         crashes.tick();
         faults.tick();
+        capture_ring.tick(m);
         std::thread::sleep(Duration::from_millis(200));
     }
 }

@@ -123,6 +123,20 @@ const USAGE: &str = "usage: scribbler <command>
                                      it, each accelerometer's readings as the firmware took them
                                      (FILE-accel-CHIP.csv: time, raw counts, mm/s^2, on the printer's axes);
                                      the summary adds their rate and the noise while the head is still
+  capture ID signals|start|mark TEXT|stop|save-ring|status|list|keep|export|messages
+                                     logic analyzer: records the selected signals - Klipper's lines (bytes),
+                                     pins (edges), driver datagrams, ADC readings - timestamped on the
+                                     printer's clock. Off until started, and free while off.
+                                     start [--signals GROUP|SIGNAL,..] [--for S] [--ring S [--on
+                                     klipper-shutdown,chip-crash]]: groups line, endstops, drivers, heaters,
+                                     fans, motion (the defaults), steps, accel, adc, other, all. stop (or a
+                                     saved ring) writes captures/TIME/: capture.sr (PulseView),
+                                     capture.vcd (GTKWave), messages.txt (decoded Klipper messages) and
+                                     README.txt (how each signal was captured). export CAPTURE [--vcd] [--sr]
+                                     [--rate HZ] [--from S --to S]; messages CAPTURE [--chip C] [--grep T]
+  capture decoder [--install [DIR]|--path]
+                                     installs the Klipper protocol decoder for PulseView and sigrok-cli in
+                                     your decoder folder
   shaper-ab GOLDEN [--variants none,klipper,custom] [--repeats N] [--set KEY=VALUE]... [--out DIR]
                                      compare input shapers: for each variant and repeat a copy of the golden
                                      printer is made, calibrated (shaping off, SHAPER_CALIBRATE, or yours:
@@ -928,6 +942,15 @@ fn go(args: &[String]) -> Result<()> {
         "control" => id()?.control(&args[2..].join(" "))?,
         "fault" => faults::run(&id()?, &args[2.min(args.len())..])?,
         "vib" => show(&scribbler_core::vib::cli(&id()?, &args[2..])?),
+        "capture" => {
+            // (decoder, and export or messages of a capture's folder, need no printer)
+            let (m, rest) = match id() {
+                Ok(m) => (Some(m), &args[2..]),
+                Err(_) if matches!(args.get(1).map(String::as_str), Some("decoder" | "export" | "messages")) => (None, &args[1..]),
+                Err(e) => return Err(e),
+            };
+            show(&scribbler_core::capture::cli(m.as_ref(), rest)?)
+        }
         "shaper-ab" => {
             let code = scribbler_core::shaper_ab::cli(&args[1..])?;
             use std::io::Write;
