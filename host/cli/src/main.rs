@@ -242,6 +242,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      10 a K1's nozzle swings 211..227 C around 220), and PID_CALIBRATE gives values for the
                                      faster heater - leave it at 1 when calibrating).
                                      Both take effect at the next start
+                                     fast_restart (on|off, less faithful, off unless chosen: on printers whose controller
+                                     chips start in Creality's boot loader, FIRMWARE_RESTART skips the 16 s the loader
+                                     waits for a handshake after a chip resets itself - about 10 s sooner; switching the
+                                     printer on keeps the wait, so its firmware update of the chips works as before).
+                                     From the next start
                                      eth_trace (on|off: the K1 family on Ethernet (or both) - a trace of pins, clock gates, MDIO
                                      and the PHY into the printer's folder, eth-trace.log), eth_fault (off|pb28_phy_wedge:
                                      the K1 Max's Ethernet failure on the CFS-C firmware as a what-if - check_fw.py's MCU

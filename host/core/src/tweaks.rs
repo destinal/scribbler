@@ -62,7 +62,9 @@ pub fn is_setting(key: &str) -> bool {
 }
 
 /// The tweak is for this model: the models it names ("applies": {"models"}), else all; and, where
-/// it names emulators ("applies": {"emulator"}: mips_big_tlb), only a model whose board runs in one.
+/// it names emulators ("applies": {"emulator"}: mips_big_tlb), only a model whose board runs in one;
+/// where it names the chips' boot loader ("applies": {"chips": "bootloader"}: fast_restart), only a
+/// model whose chips start in Creality's (board.rs `chips_bootloader`).
 fn for_model(t: &Value, model: &Value) -> bool {
     let named = match t["applies"]["models"].as_array() {
         // (by the model's own id: a firmware line of its own is a model of its own here)
@@ -72,6 +74,11 @@ fn for_model(t: &Value, model: &Value) -> bool {
     named
         && match t["applies"]["emulator"].as_array() {
             Some(names) => crate::board::Board::of_model(model).is_some_and(|b| names.iter().any(|n| n == b.emulator())),
+            None => true,
+        }
+        && match t["applies"]["chips"].as_str() {
+            Some("bootloader") => crate::board::Board::of_model(model).is_some_and(|b| b.chips_bootloader()),
+            Some(_) => false,
             None => true,
         }
 }
@@ -933,6 +940,28 @@ mod tests {
             [("k1c", true), ("ender3-v3-ke", true), ("flashforge-creator5", true), ("hi", false), ("k2", false), ("snapmaker-u1", false)]
         {
             assert_eq!(applies_to("mips_big_tlb", &crate::machine::model(id).unwrap()), mips, "{id}");
+        }
+    }
+
+    #[test]
+    fn the_fast_restart_is_opt_in_less_faithful_and_only_where_creality_s_loader_is() {
+        let t = by_id("fast_restart").unwrap();
+        assert_eq!(t["value"]["default"], "off");
+        assert!(t["label"].as_str().unwrap().contains("less faithful"));
+        assert!(t["warning"].as_str().unwrap().starts_with("Less faithful"));
+        for dial in ["print", "hardware"] {
+            for (name, p) in presets()[dial].as_object().unwrap() {
+                assert!(p["settings"]["fast_restart"].is_null(), "set by the preset {dial}={name}");
+            }
+        }
+        assert!(active(&json!({})).as_array().unwrap().iter().all(|a| a["id"] != "fast_restart"));
+        assert!(active(&json!({"fast_restart": "on"})).as_array().unwrap().iter().any(|a| a["id"] == "fast_restart"), "shown while on");
+        assert_eq!(check_setting("fast_restart", &json!("on")), Ok(json!("on")));
+        assert!(check_setting("fast_restart", &json!("quick")).is_err());
+        for (id, loader) in
+            [("k1c", true), ("ender3-v3-ke", true), ("hi", true), ("k2", true), ("flashforge-creator5", false), ("snapmaker-u1", false)]
+        {
+            assert_eq!(applies_to("fast_restart", &crate::machine::model(id).unwrap()), loader, "{id}");
         }
     }
 

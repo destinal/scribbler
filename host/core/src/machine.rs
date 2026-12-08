@@ -1901,6 +1901,14 @@ impl Machine {
                 }
                 let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
                 self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
+            } else if k == "fast_restart" {
+                // LESS FAITHFUL, opt-in: Creality's loader in the chips skips its 16 s after a reset the chip's own program
+                // asked for (the chips' boot-fast=on, runner.rs chip_args_with): from the next start
+                if !crate::tweaks::applies_to(k, &self.model()) {
+                    bail!("fast_restart: only on a printer whose controller chips start in Creality's boot loader (the K1 family, the Nebula Pad's printers, the Hi, the K2 and K3 families)");
+                }
+                let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
+                self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
             } else if k == "accel_ideal" || k == "accel_exact" || k == "resonance" {
                 // the accelerometers (resonance::describe): from the next start; "model" is the model's own profile again
                 let checked = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;

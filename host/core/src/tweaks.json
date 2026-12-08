@@ -182,6 +182,22 @@
       "speedup": true
     },
     {
+      "id": "fast_restart",
+      "label": "Fast firmware restart (less faithful)",
+      "short": "Fast firmware restart",
+      "line": "FIRMWARE_RESTART skips the 16 seconds the chips' boot loader waits: about 10 seconds sooner.",
+      "description": "Creality's boot loader in the controller chips waits 16 seconds for the printer's firmware-update handshake every time a chip resets, then starts Klipper's firmware. On: when a chip resets itself (FIRMWARE_RESTART, or Klipper resetting a chip after an error), the loader starts the firmware at once. Switching the printer on is unchanged: the loader still waits there, so the printer's own firmware update of the chips works as before.",
+      "warning": "Less faithful than the printer: a real one takes those 16 seconds at every FIRMWARE_RESTART. Leave it off to time restarts, or to test anything that talks to the boot loader after a chip reset.",
+      "layer": "emulator",
+      "applies": {"firmware": ["any"], "chips": "bootloader"},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "fast_restart"},
+      "apply": {"setting": "fast_restart"},
+      "undo": {"setting": "fast_restart", "value": "off"},
+      "after": "next-start",
+      "speedup": true
+    },
+    {
       "id": "resonance",
       "label": "Resonance profile (own figures; less faithful unless measured on this printer)",
       "short": "Resonance profile",

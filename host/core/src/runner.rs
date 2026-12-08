@@ -765,8 +765,10 @@ pub fn chip_args_with(
         if board.chip_supply_pin(&c.name).is_some() { ",supply-net=on" } else { "" },
         if board.chip_reset_pin(&c.name).is_some() { ",reset-line=on" } else { "" }
     );
+    // LESS FAITHFUL, opt-in (`fast_restart`): the loader skips its 16 s after a reset the chip's own program asked for
+    let fast = if board.chips_bootloader() && settings["fast_restart"] == "on" { ",boot-fast=on" } else { "" };
     add(&format!(
-        "printer-boards,desc=printer.json,chip={},world=world{}{}{lines}{writable}{sim}",
+        "printer-boards,desc=printer.json,chip={},world=world{}{fast}{}{lines}{writable}{sim}",
         c.n,
         if board.chips_bootloader() { ",bootloader=on" } else { "" },
         if board.chips_line_rate() { ",line-rate=on" } else { "" }
@@ -1701,6 +1703,16 @@ mod tests {
                    "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=0,world=world,bootloader=on -kernel /m/fw/mcu.bin \
                     -serial unix:mcu.sock,server=on,wait=off -serial unix:motion.sock,server=on,wait=off \
                     -monitor unix:mcu-mon.sock,server=on,wait=off -qmp unix:mcu-qmp.sock,server=on,wait=off");
+        // fast_restart=on (opt-in, less faithful): the loader skips its 16 s after the program's own reset; any other
+        // value, and a board without Creality's loader, leave the line alone
+        assert!(line(&chip_args(&nebula, &serde_json::json!({"fast_restart": "on"}), &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends))
+            .contains(",chip=0,world=world,bootloader=on,boot-fast=on -kernel "));
+        assert!(!line(&chip_args(&nebula, &serde_json::json!({"fast_restart": "off"}), &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends))
+            .contains("boot-fast"));
+        let plain = Board::by_id("creator5").unwrap();
+        assert!(!plain.chips_bootloader());
+        assert!(!line(&chip_args(&plain, &serde_json::json!({"fast_restart": "on"}), &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends))
+            .contains("boot-fast"));
         // the KE's chip starts in Creality's loader too (the K1's scheme: mcu_util on /dev/ttyS1), and the loader takes a
         // new program - SimpleAF's Kalico - under the hardware name the firmware file's own name begins with
         assert!(nebula.chips_bootloader() && nebula.chips_writable() && !nebula.chips_line_rate());

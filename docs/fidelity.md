@@ -139,6 +139,7 @@ labelled as less faithful, listed under "Tweaks on" in the status, and switchabl
 | `heat_soak` off | SimpleAF's heat soak | (a SimpleAF setting, live) |
 | `usb_composite` (experimental) | the USB hub on the Creator 5's camera port | the camera and the USB socket as one device; about 30 % of a core saved while the camera streams |
 | `accel_ideal` | the accelerometers' datasheet noise and zero-g offsets | the model's motion alone, in whole counts within the chip's range |
+| `fast_restart` | the 16 s Creality's boot loader in the controller chips waits for a handshake after a reset the chip's own firmware asked for (FIRMWARE_RESTART) | the firmware started at once after such a reset; a real printer waits every time. Power-on and resets from outside are unchanged |
 | `mips_big_tlb` | most TLB refills of the board's Ingenic MIPS processor (X2000E, X2600): its 288-entry TLB | a TLB of 4096 entries, reported in Config1/Config4, which Linux reads at boot; the kernel sees another processor. Programs that touch many pages: 8.6 times; boot, input shaping, prints, the Creator 5's first start: no measurable gain (README) |
 
 Three settings change files on the printer's disk. Each is **off unless chosen**, says so in
