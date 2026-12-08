@@ -147,10 +147,10 @@ pub fn run(args: &[String]) -> Result<()> {
             }
             let list = a["devices"].as_array().cloned().unwrap_or_default();
             if list.is_empty() {
-                println!("no device is allowed always by scribbler ({})", a["file"].as_str().unwrap_or(""));
+                println!("scribbler has not permanently allowed any device ({})", a["file"].as_str().unwrap_or(""));
             }
             for d in list {
-                println!("{}  (usb {id} forget {} takes it away)", d.as_str().unwrap_or(""), d.as_str().unwrap_or(""));
+                println!("{}  (usb {id} forget {} removes it)", d.as_str().unwrap_or(""), d.as_str().unwrap_or(""));
             }
         }
         Some("forget") => {

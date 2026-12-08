@@ -86,11 +86,11 @@ pub fn run(m: &Machine, which: &str) -> Result<()> {
     let port = match attached {
         Attach::Open(s, hold) => (s, hold),
         Attach::Held(who) => bail!("the {which} of \"{name}\" is in use by {who}: the emulator serves one terminal at a time on a port"),
-        Attach::Off => bail!("\"{name}\" is not running - or it was started by a scribbler from before its serial ports could be attached to: switch it off and on"),
+        Attach::Off => bail!("\"{name}\" is not running - or it was started by an older scribbler that could not attach to its serial ports: switch it off and on again"),
     };
     let (cols, rows) = crossterm::terminal::size().context("this is not a terminal")?;
     port.0.window(rows, cols);
-    println!("{title} of \"{name}\". {LEAVE} leaves; the printer goes on.");
+    println!("{title} of \"{name}\". {LEAVE} leaves; the printer keeps running.");
     crossterm::terminal::enable_raw_mode().context("this is not a terminal")?;
     let raw = Raw;
     let mut out = std::io::stdout();
@@ -182,7 +182,7 @@ pub fn run(m: &Machine, which: &str) -> Result<()> {
     println!(
         "{}",
         if left {
-            format!("Left the {which} of \"{name}\"; the printer goes on.")
+            format!("Left the {which} of \"{name}\"; the printer keeps running.")
         } else if through_adb {
             format!("The shell on \"{name}\" ended{status}.")
         } else {

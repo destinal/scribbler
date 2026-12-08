@@ -24,14 +24,14 @@ fn words(args: &[String]) -> serde_json::Map<String, Value> {
 /// What printer.cfg would need, in words (the export's summary).
 fn say_export(m: &Machine, p: &Value) {
     if let Some(w) = p["why_not"].as_str() {
-        println!("printer.cfg could not be read to say what it would need: {w}");
+        println!("could not read printer.cfg to work out what it needs: {w}");
         return;
     }
     let changes: Vec<&str> = p["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     if changes.is_empty() {
-        println!("printer.cfg: says what the hardware says already");
+        println!("printer.cfg: already matches the hardware");
     } else {
-        println!("printer.cfg does not say this yet (scribbler does not write it):");
+        println!("printer.cfg does not have this yet (scribbler does not write it):");
         for c in &changes {
             println!("  {c}");
         }
@@ -249,14 +249,14 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                     ("undo", 0) => edit::undo(m)?,
                     ("revert", 1) => edit::revert(m, &rest[0])?,
                     ("revert", _) => bail!("hw ID revert STAMP|template   (`scribbler hw ID history` lists the saves)"),
-                    _ => bail!("hw ID {op}: nothing more is taken after it"),
+                    _ => bail!("hw ID {op} takes no further arguments"),
                 };
                 for l in lines {
                     println!("{l}");
                 }
                 Ok(())
             }
-            Some(other) => bail!("`hw ID {other}` is not there for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
+            Some(other) => bail!("`hw ID {other}` is not available for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
                                   lint, ack, unack, fix, set, plug, add, remove, rename, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
         };
     }
@@ -358,7 +358,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                          b["folder"].as_str().unwrap_or(""));
             }
         }
-        Some("restore-config") => bail!("restore-config is gone: {NO_WRITE}. The files as they were before earlier versions wrote them are on this computer (`scribbler hw ID backups` names the folders): put them back yourself"),
+        Some("restore-config") => bail!("restore-config is gone: {NO_WRITE}. The original files, from before earlier versions wrote to them, are on this computer (`scribbler hw ID backups` names the folders): put them back yourself"),
         Some(other) => bail!("{USAGE}: not \"{other}\""),
     }
     Ok(())

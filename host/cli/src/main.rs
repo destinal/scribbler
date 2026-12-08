@@ -22,8 +22,8 @@ mod usb;
 
 const USAGE: &str = "usage: scribbler <command>
   version                            this program's version (also --version, -V)
-  list                               the printers; a running one whose chip crashed (locked up, or keeps resetting) says
-                                     so after its name: \"! chip \"mcu\" crashed: partly written program\"
+  list                               the printers; a running one with a crashed chip (locked up, or resetting over and over) is
+                                     marked after its name: \"! chip \"mcu\" crashed: partly written program\"
   doctor [--json] [--quick] [--model M] [--offline]
                                      checks this computer before a first printer: processor, memory, the free disk where
                                      the printers are kept, the emulators, timing (a 15 s test; --quick leaves it out),
@@ -41,41 +41,41 @@ const USAGE: &str = "usage: scribbler <command>
                                      (golden make; --plain: none, the printer starts at its first-start pages) and a
                                      printer made from it, named N (\"My <model>\"). --yes asks nothing. Prints the
                                      equivalent commands at the end
-  models [--all]                     the printers that can be made and have been seen to work; --all: also the
+  models [--all]                     the printer models you can create that have been tested; --all: also the
                                      untested ones, and those the emulator cannot run yet, with the reason
   create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
-                                     make a printer (from MODEL's firmware, or a copy of the eMMC image IMAGE).
-                                     run=simulated|emulated|mixed: how its controller chips run. A model with a hardware
+                                     create a printer (from MODEL's firmware, or from a copy of the eMMC image IMAGE).
+                                     run=simulated|emulated|mixed: how its controller chips run.
                                      emulated: the chip runs the device's actual firmware in an emulated processor - the
                                      most accurate, about a core of this computer per chip. simulated: our own translation
                                      of the firmware's code into scribbler's engine - fast, only as accurate as our
-                                     translation. mixed: the Hardware dial's word, chips emulated. A model with a hardware
+                                     translation. mixed: the Hardware dial's setting, chips emulated. A model with a hardware
                                      template (the Ender-3 V3 KE, the CR-10 SE, the K1, K1C, K1 SE and K1 Max on their stock
-                                     firmware) is made on its own hardware.json and - unless run= says otherwise - with its chips SIMULATED (where that has been seen through a print); the
+                                     firmware) is made on its own hardware.json and - unless run= says otherwise - with its chips SIMULATED (where a print has been proven that way); the
                                      printer's own computer is always emulated. Changed later with `hw ID run`. Other
                                      models: emulated unless run= or hardware= is given, as before.
                                      A printer with several firmware lines has a MODEL for each (see models).
                                      boot: the boot loader of a new Ingenic printer (the Nebula Pad's and the K1's
                                      families) - factory: Creality's, with the partition table from a factory package
-                                     of the family (one at hand, or the Ender-3 V3 KE's or K1's, fetched from
+                                     of the family (one you already have, or the Ender-3 V3 KE's or K1's, fetched from
                                      Creality); nocryboot: the nocry project's open loader, fetched from its releases.
                                      For development, on boards that have it (the Hi, K2, i7, K3; the Ingenic printers):
                                      a shell on the spare UART (the socket \"shell\" of the running printer), the adb
                                      daemon put on it (adb connect 127.0.0.1:PORT, see status; no password or key),
-                                     start-up links switched off. adb is ON unless adb=off is given, and only chosen
-                                     here, when the printer is made (`set` refuses it): it installs nocry-adbd on the
+                                     start-up links switched off. adb is ON unless adb=off is given, and can only be
+                                     chosen here, when the printer is created (`set` refuses it): it installs nocry-adbd on the
                                      printer's disk - the daemon and what starts it at boot - shown under \"Tweaks on\";
                                      adb=off: nothing of ours on the disk. adb=on: the daemon that comes with this program for
                                      the model's processor (nocry-adbd, in the packages' tools folder; `where --tools`
-                                     lists them); adb=ADBD: a build of one's own (tools/hi/build-adbd.sh - with --mips
+                                     lists them); adb=ADBD: your own build (tools/hi/build-adbd.sh - with --mips
                                      for the Ingenic printers, --aarch64 for the SV08 and U1 - from the nocry
                                      repository's tools/adbd, with zig). The window's \"Developer access\" is adb=on shell=on. A printer that starts from NAND (the K3) gets them in its UBIFS overlay;
-                                     adb_via=stick: on the firmware's USB-stick door. On the Ingenic printers adb goes
-                                     over the serial line at once, and over the printer's own network: Ethernet at once,
-                                     Wi-Fi once joined on its screen.
+                                     adb_via=stick: on the firmware's USB-stick door. On the Ingenic printers adb works
+                                     over the serial line right away, and over the printer's own network: Ethernet right
+                                     away, Wi-Fi once it is joined on the printer's screen.
                                      On the Snapmaker U1 adb= also turns on Snapmaker's debug mode (/oem/.debug): an IP
                                      address and a status line on the screen, and changes to the system persist (the
-                                     daemon lives there); a U1 made without adb= is as the update makes it.
+                                     daemon lives there); a U1 made without adb= is exactly as the update leaves it.
                                      FlashForge's Creator 5 (Pro) is made from its owner's eMMC, never downloaded:
                                      IMAGE is an eMMC image (tools/c5-disk.py) or a folder of the printer's dd dumps
                                      (mmcblk0-first8M.img, mmcblk0p1.img ... p7), with chips=DIR: a folder with
@@ -88,22 +88,22 @@ const USAGE: &str = "usage: scribbler <command>
                                      on the printer's disk before a start - see set).
                                      skip_setup=on (a tweak, less faithful than the printer; off unless chosen): the
                                      printer starts at its home screen, ready - what its first-start pages and device
-                                     calibration leave in its storage is written there (the calibration results as that
-                                     calibration measures the simulated printer). The Snapmaker U1, K1C and K1 SE so far. Shown in the
+                                     calibration would leave in its storage is written there in advance (with the results
+                                     that calibration measures on the simulated printer). The Snapmaker U1, K1C and K1 SE so far. Shown in the
                                      printer's window and among run-test's speed-ups; set ID skip_setup=off removes it.
                                      It changes files on the printer's disk: the U1's gui_config.json and three result
                                      files under /oem/printer_data/config; the K1C's and K1 SE's system_config.json.
   where [--tools]                    the folder the printers are kept in; --tools: also the emulators, debugfs and the
                                      adb daemons this program would use, and where it looks for them
-  timing [--emulators] [--seconds N]  how exact this computer's waits are and what a message between emulators costs;
+  timing [--emulators] [--seconds N]  how precise this computer's timers are and what a message between emulators costs;
                                      --emulators: also two chips' emulators with a small program of ours (no
                                      firmware needed): their clocks against this computer's, how far behind they
-                                     run, the slow-down that makes, messages a second. For reports of a slow printer
-  start ID [--strict] | stop ID      switch a printer on (it goes on running by itself) or off. --strict: a printer on
-                                     its own hardware file is not started while the config check (`hw ID lint`) finds
-                                     a problem that is not acknowledged; without it the check only reports
+                                     run, the resulting slow-down, messages per second. For reports of a slow printer
+  start ID [--strict] | stop ID      switch a printer on (it keeps running in the background) or off. --strict: a printer
+                                     on its own hardware file does not start while the config check (`hw ID lint`) finds
+                                     an unacknowledged problem; without it the check only reports
   window ID close|open               close (hide) or reopen the printer's window in the running launcher;
-                                     the printer is left as it is (running or off)
+                                     the printer itself is not affected (running or off)
   status ID                          what it is and what the simulated machine is doing
   freeze ID [--timeout S] [-- CMD..] pause a running printer's whole virtual clock (board and every chip together) so
                                      you can attach your own tool to Klipper (gdb, Frida ...) without the chips timing
@@ -113,8 +113,8 @@ const USAGE: &str = "usage: scribbler <command>
   vib ID start [FILE]|stop|status|summary [FILE]
                                      the vibration recorder: what the resonance model says the head truly
                                      does (its deviation from the stepped place, um, and its acceleration),
-                                     a CSV line each millisecond of the printer's time, from the chip that
-                                     steps X; only looks, off unless started. FILE: the printer's folder,
+                                     a CSV line per millisecond of the printer's time, from the chip that
+                                     steps X; read-only, off unless started. FILE: the printer's folder,
                                      vib/vib-SECONDS.csv. stop and summary write FILE.json: per move and for
                                      the run, deviation RMS and peak, the energy left in the 0.2 s after
                                      each move, its frequency, the printer's and the host's time. Beside
@@ -127,9 +127,9 @@ const USAGE: &str = "usage: scribbler <command>
                                      --custom-gcode FILE, --custom-cmd \"CMD {id}\") and given the same moves
                                      (--gcode FILE, else a built-in pattern) with the vibration recorder on,
                                      then deleted (--keep); a table and DIR/report.json (default:
-                                     Documents/scribbler/shaper-ab-TIME). --progress json: a JSON line a
-                                     step; \"stop-after\" or \"stop-now\" on stdin stops it. One at a time.
-                                     --leftovers / --delete-leftovers: copies a stopped comparison left
+                                     Documents/scribbler/shaper-ab-TIME). --progress json: one JSON line
+                                     per step; \"stop-after\" or \"stop-now\" on stdin stops it. One at a time.
+                                     --leftovers / --delete-leftovers: copies left behind by a stopped comparison
   fault ID list|set|clear|status|log|plan|plans
                                      faults on the printer's parts, acting on the emulated hardware (never on Klipper's
                                      files): list (this printer's parts and what can go wrong with each), set PART=KIND
@@ -143,14 +143,14 @@ const USAGE: &str = "usage: scribbler <command>
                                      alone: the printer's faults/ folder). Height and time: exact, in the emulator; layer,
                                      progress and log: the run looks about twice a second and writes how late. Faults end
                                      when the printer is switched off. README: Faults
-  control ID WORDS                   do something to the machine by hand: filament0=out, fan0=blocked,
+  control ID WORDS                   act on the machine by hand: filament0=out, fan0=blocked,
                                      hotend_sensor=open, bed_heater=dead, bed_tilt_x=0.3, bed_bow=-0.2,
                                      the rest of the bed's shape, in mm up to 1.5: bed_twist=, bed_corner_fl= (_fr, _bl, _br),
                                      bed_bump= with bed_bump_x= bed_bump_y= bed_bump_width=, bed_wave= with bed_wave_length=,
                                      bed_warm_bow= bed_warm_gain= bed_warm_temp= (the warm bed), bed_noise= bed_noise_seed=
                                      (a probe that does not repeat), bed=flat (README: A bed that is not flat),
                                      bed_weight=6000 (grams put on the middle of a bed with load cells; 0 takes it off) ...
-                                     and to a Snapmaker U1's tool heads and docks (the carriage fetches and returns them by itself):
+                                     and to a Snapmaker U1's tool heads and docks (the carriage picks them up and returns them on its own):
                                      tool=0 (that head, 0 to 3, put onto the carriage by hand; tool=none: all in their docks, as at
                                      the start), head2=out (taken away, from its dock or off the carriage; =in: back in its dock),
                                      dock2=jam (its latch neither takes hold nor lets go: a pickup fails; =ok), plate=off (the build
@@ -171,8 +171,8 @@ const USAGE: &str = "usage: scribbler <command>
                                      the K1 Max - two networks of the emulator's, 10.0.2.0/24 and 10.0.3.0/24; the
                                      printer's ports here follow the one in use, status's net_via), rotate (how the screen
                                      is mounted: 0|90|180|270 degrees clockwise, null: as built - the Nebula Pad's 0 is a
-                                     landscape holder; a running printer's window turns at once), lag_slow (time slows by itself up to
-                                     this many times, 20; 1: never), slow, busy_slow, probe_slow (floors for a slow computer: throughout,
+                                     landscape holder; a running printer's window turns at once), lag_slow (time slows down automatically,
+                                     up to this many times, 20; 1: never), slow, busy_slow, probe_slow (floors for a slow computer: throughout,
                                      while an accelerometer measures, while probing on another chip; none unless set),
                                      wifi (the Wi-Fi chip, on boards with a choice: aic8800dc|rtl8189fs|none)
                                      fast_heat (on|off, or 2..100: while Klipper holds a heater - nozzles, bed - at full
@@ -184,7 +184,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      Klipper's PID was tuned for the real heater: from about 5 it overshoots and swings (at
                                      10 a K1's nozzle swings 211..227 C around 220), and PID_CALIBRATE gives values for the
                                      faster heater - leave it at 1 when calibrating).
-                                     Both from the next start
+                                     Both take effect at the next start
                                      eth_trace (on|off: the K1 family on Ethernet (or both) - a trace of pins, clock gates, MDIO
                                      and the PHY into the printer's folder, eth-trace.log), eth_fault (off|pb28_phy_wedge:
                                      the K1 Max's Ethernet failure on the CFS-C firmware as a what-if - check_fw.py's MCU
@@ -227,32 +227,32 @@ const USAGE: &str = "usage: scribbler <command>
                                      screen alone, with KlipperScreen (a framebuffer stands in for the HDMI display
                                      engine; touch over USB); both - the knob LCD and the touch screen)
                                      heat_soak (on|off: SimpleAF's heat soak in START_PRINT; live): see tweak.
-                                     skip_setup (on|off, while the printer is off: its first start written as done into its
-                                     storage, or removed again as its factory reset removes it; see create)
+                                     skip_setup (on|off, while the printer is off: marks its first start as done in its
+                                     storage, or clears that again as a factory reset does; see create)
                                      keep_machine, camera_conf (on|off; a Creator 5; off unless chosen, shown under
                                      \"Tweaks on\" while on: each changes files on the printer's disk before every start,
                                      while it is off. keep_machine: the MACHINE= line of /usr/prog/app_startup.sh set to
                                      the model the printer was made as (the file as it was kept beside it). camera_conf:
                                      where the eMMC has no FlashForge mjpg_streamer, /usr/prog/mjpg-streamer made and
-                                     camera.conf set to ustreamer. Off: only read, and a start says what differs. A
+                                     camera.conf set to ustreamer. Off: only read, and each start reports what differs. A
                                      Creator 5 made before these were settings has both on until switched off.)
                                      chips (simulated|emulated: every controller chip of the printer as our own model of
                                      its Klipper firmware - no emulated processor, far less of this computer - or as its
                                      real firmware in emulation, the default), chip.NAME (the same for one chip: mcu,
                                      nozzle, bed as status lists them; any mix runs). The Creality GD32 chips on the
-                                     board's serial ports; seen through a print on the K1C. A simulated chip gives out
+                                     board's serial ports; seen through a print on the K1C. A simulated chip reports
                                      the dictionary of the printer's own firmware file; it has none of the firmware's
                                      faults, takes no new program, has no processor to overload, and stops with an
                                      error naming the command when Klipper sends one it has no model of (set that chip
                                      back to emulated). chip.NAME=simulated dict=FILE: simulated, speaking by the
                                      dictionary of the firmware file FILE (.bin, .hex, .uf2: a chip program for the same
                                      chip family, checked now) in place of its own program's; a copy is kept in the
-                                     printer's folder, its disk and the chip's flash stay as they are; emulated, or
-                                     simulated without dict=, takes it away. From the next start
+                                     printer's folder, its disk and the chip's flash are not changed; emulated, or
+                                     simulated without dict=, removes it. From the next start
                                      print=accurate|balanced|fast, hardware=emulated|mixed|simulated: the presets (below)
                                      For tests only, in no window: n32_stage_timeout=N - the boot stage of the Creator 5's
-                                     Nations chips starts the application by itself when nobody has come for N seconds of
-                                     the chip's time after its reset (0, the default: it waits for ever, as modelled).
+                                     Nations chips starts the application on its own when nothing has contacted it for N seconds
+                                     of the chip's time after a reset (0, the default: it waits forever, as modelled).
                                      FlashForge's real boot stage is not known to do this; it is there to try a recovery
                                      under both possibilities. From the next start
   tweaks ID [--json]                 the printer's tweaks: each with its state (read from Klipper or the settings), whether
@@ -263,14 +263,14 @@ const USAGE: &str = "usage: scribbler <command>
                                      each time Klipper becomes ready).
                                      print=..., hardware=...: a preset dial, as at create
   tweak ID --restart                 run Klipper's staged restart (SAVE_CONFIG where Klipper itself has pending config
-                                     changes, else RESTART), not while printing; waits until Klipper is back and says
+                                     changes, else RESTART), not while printing; waits until Klipper is back and reports
                                      whether it came back ready (exit 2 if not)
                                      Presets (create ... print=P hardware=H, or set ID print=P): print=accurate (real
                                      heating and soak), balanced (fast_heat on only), fast (fast_heat on, heat_soak
                                      off); hardware=emulated (filament units on their own firmware
                                      where the printer has one that can: cfs_emulation / feed_unit_emulation=firmware),
                                      mixed (the model's default), simulated (=model, and on the K1C chips=simulated).
-                                     A dial reads \"custom\" once its settings are changed one by one
+                                     A dial shows \"custom\" once any of its settings is changed individually
   log ID [WHICH [LINES]]             klippy, console, launch, pad, a chip's name, wire-<chip>; unit-console (the feed
                                      unit's own program's log) and unit, where it runs its own program
   console ID [shell]                 a terminal on the running printer's serial console - or, with \"shell\", on our root shell
@@ -278,41 +278,41 @@ const USAGE: &str = "usage: scribbler <command>
                                      Ctrl-] leaves. One terminal at a time on a port: the launcher's Console / Shell tab
                                      or this, whichever came first
   adb ID [COMMAND]                   on a printer made with adb=ADBD: a shell through its adb service in this terminal
-                                     (Ctrl-] leaves; it is told this terminal's size), or COMMAND run there: its output,
-                                     its errors, its exit status as this program's (not with the old daemon of printers
-                                     made before 2026-12, which does not tell it). No adb program is needed; one's own
-                                     `adb connect 127.0.0.1:PORT` works beside it.
+                                     (Ctrl-] leaves; it gets this terminal's size), or COMMAND run there: its output,
+                                     its errors, its exit status as this program's (not with the older daemon on printers
+                                     made before 2026-12, which does not report it). No adb program is needed; your own
+                                     `adb connect 127.0.0.1:PORT` works alongside it.
                                      On boards with a spare UART for it (all but the K3 and the SPARKX i8's own board) a
-                                     printer made with nocry-adbd 0.2.0 or newer has adb on that UART too: there from the
-                                     first start, with or without a network, on Wi-Fi joined or not. The printer's run
+                                     printer made with nocry-adbd 0.2.0 or newer has adb on that UART too: available from
+                                     the first start, with or without a network, whether Wi-Fi is joined or not. The printer's run
                                      holds the line and serves it on a port of this computer (status: adb_uart_port; for
                                      `adb connect` too). set ID adb_path=auto|serial|network: auto (the default) takes the
                                      line, and the network for push / pull of 256 KiB or more while its adb port answers
-                                     as the same daemon - back to the line when the network breaks under a file. status
+                                     as the same daemon - falling back to the line if the network drops during a file. status
                                      says which ways are up (adb_paths). Where the board has one spare UART (the Hi,
                                      Ender-3 V4, SPARKX i7, SV08), adb has it and `console ID shell` is adb's shell
-  adb-line ID [reconnect]            the state of the printer's adb line as its run sees it; reconnect: the line is let go
-                                     and taken again, as by a run started anew
+  adb-line ID [reconnect]            the state of the printer's adb line as its run sees it; reconnect: the line is released
+                                     and taken again, as by a freshly started run
   ls ID [PATH]                       files on the running printer, through its adb service (a printer made with adb=ADBD):
-  push ID [-n] LOCAL... FOLDER       a folder's names; files and folders of this computer into a folder of the printer;
-  pull ID [-n] REMOTE... FOLDER      files and folders of the printer into a folder of this computer. Folders go with all in
-  rm ID PATH... | mkdir ID PATH...   them; a file that is there is replaced (-n: left as it is); a link to a file goes as that
-  mv ID FROM TO                      file, links to folders are not followed. rm removes folders with all in them, without asking
+  push ID [-n] LOCAL... FOLDER       ls: a folder's contents; push: files and folders from this computer into a printer folder;
+  pull ID [-n] REMOTE... FOLDER      pull: files and folders from the printer into a folder on this computer. Folders are copied
+  rm ID PATH... | mkdir ID PATH...   with their contents; an existing file is replaced (-n: kept); a link to a file is copied as that
+  mv ID FROM TO                      file, links to folders are not followed. rm removes folders and their contents without asking
   usb ID                             the USB sticks plugged into the printer's USB socket (remembered with the printer
                                      until unplugged; in `status` too)
   usb ID plug FILE|FOLDER [ro] [raw] [name=LABEL] [size=SIZE] [wait]
                                      plug a stick in: into a running printer now (its firmware sees a stick being put
-                                     in), into one that is off at its next start. FILE: a stick's image, used as it is
-                                     (ro: the file stays untouched, what the printer writes is forgotten at unplug);
+                                     in), into one that is off at its next start. FILE: a stick image, used directly
+                                     (ro: the file stays untouched; what the printer writes is discarded at unplug);
                                      refused while another printer has it. A FILE that is no disk's image (no partition
                                      table or file system at its start: an update's .bin, G-code, a .3mf) goes onto a new
-                                     FAT32 stick as its one file instead, read-only, and that is said (raw: plugged in
-                                     as it is all the same). FOLDER: its files on a FAT32 stick made here
-                                     (long names; a file of 4 GiB or more cannot be on FAT32 and is left out, said;
-                                     size=: the stick's size, else the folder's plus 1 GiB), made anew at each start
+                                     FAT32 stick as its only file instead, read-only, with a note saying so (raw: plugged
+                                     in unchanged anyway). FOLDER: its files on a FAT32 stick made here
+                                     (long names; a file of 4 GiB or more cannot be on FAT32 and is left out, with a note;
+                                     size=: the stick's size, else the folder's plus 1 GiB), rebuilt at each start
                                      wait: until the running printer's Linux has mounted it (asked through adb, 20 s at
-                                     most; status 1 if it has not). What plug, new and unplug are at is said as they
-                                     go, a line a step, on the standard error
+                                     most; status 1 if it has not). plug, new and unplug report their progress as they
+                                     go, one line per step, on standard error
   usb ID new SIZE [fat32] [name=LABEL]
                                      a new blank FAT32 stick (64M or more), kept in the printer's folder, plugged in
   usb ID unplug SLOT|NAME|PATH       take it out: the printer's Linux is asked to unmount it first (through our adb,
@@ -321,26 +321,26 @@ const USAGE: &str = "usage: scribbler <command>
                                      file system is checked first (FAT has no journal to replay) and nothing is copied
                                      from one that is not consistent (exit status 2; its image is kept); files new on
                                      the stick are copied into the folder, files the printer changed replace the
-                                     folder's if those are as they were; where both changed, the printer's is put
+                                     folder's if those are unchanged; where both changed, the printer's is put
                                      beside as \"NAME (from the printer).EXT\"; nothing in the folder is ever deleted
   usb ID pc                          this computer's own USB devices: vendor:product, name, bus and port, speed, what each
                                      is, and whether it can be given to the printer - if not, why (nothing is opened to
                                      find out)
   usb ID plug pc:VENDOR:PRODUCT|pc:BUS.PORT [keep] [--force]
   usb ID unplug pc:...|pcN           give a device of this computer to the running printer (the emulator takes it over;
-                                     this computer does not have it meanwhile), and take it back. Given back by itself
+                                     this computer does not have it meanwhile), and take it back. Given back automatically
                                      when the printer stops; plugged in again at the next start only with keep. Refused
-                                     unless --force: keyboards and mice, hubs, a disk with something mounted (which
-                                     mount is said) or that the system runs from, a network adapter that is up.
+                                     unless --force: keyboards and mice, hubs, a disk with something mounted (the
+                                     mount is named) or that the system runs from, a network adapter that is up.
                                      Linux: you need permission on the device's node; for a device you have none on,
-                                     the udev rule that gives it is printed, or `usb ID allow` gives it. Windows: only a
+                                     the udev rule that grants it is printed, or `usb ID allow` grants it. Windows: only a
                                      device with the WinUSB driver on it (put there with Zadig, for that one device)
                                      can be taken; the list says which driver each has. macOS: storage, keyboards, mice
-                                     and some cameras are not let go of without root. A real device answers in real
+                                     and some cameras cannot be taken over without root. A real device answers in real
                                      time, a printer running slowed does not: devices with tight timing may misbehave
                                      while the status bar shows a speed below 100 %
   usb ID allow pc:VENDOR:PRODUCT|pc:BUS.PORT [always]
-                                     Linux: a device you have no permission on given to you, the password asked by
+                                     Linux: grants you permission on a device, asking for the password in
                                      the desktop's own dialog (polkit's pkexec) or on this terminal: once - an ACL
                                      for you on its node until it is unplugged (setfacl); always - a udev rule for
                                      its vendor:product in /etc/udev/rules.d/70-scribbler-usb.rules (tee -a, then
@@ -348,20 +348,20 @@ const USAGE: &str = "usage: scribbler <command>
                                      Refused before anything is asked: what `plug` refuses. Without pkexec the
                                      commands to run as root are printed
   usb ID allowed                     the devices `allow ... always` has allowed
-  usb ID forget VENDOR:PRODUCT       its rule taken out again (only the lines it added)
+  usb ID forget VENDOR:PRODUCT       removes its rule again (only the lines allow added)
   attach ID                          what is plugged into the printer: its USB socket's sticks and adapters, each adapter's
                                      bus and the units on it, and what the printer's Linux made of each (/dev/ttyUSB0 ...)
   attach ID usb-rs485 [chip=ch340|cdc-acm|ft232r|cp2102] [name=NAME] [baud=230400] [force]
                                      plug a USB-to-RS-485 adapter into the printer's USB socket - any printer: into a
                                      running one now (its Linux sees the cable), else at its next start. Without chip=
-                                     the first chip this printer's kernel has a driver for; a chip it has none for is
-                                     refused with what it has (force: plugged in all the same). The printer gets the
-                                     hardware only: the program on it that speaks to the bus is yours. Every byte on the
+                                     the first chip this printer's kernel has a driver for; a chip it has no driver for is
+                                     refused, listing the ones it has (force: plugged in anyway). The printer gets only
+                                     the hardware: the program on it that talks to the bus is up to you. Every byte on the
                                      line is written to run/NAME.tap (time, > from the printer, < to it, hex)
   attach ID cfs [to=NAME] [kind=model|firmware] [slots=A=pla/FF0000/80,B=none,...] [name=NAME]
             [feeds=t0|none] [tube=MM]
                                      a Creality CFS box on that adapter's bus (up to four): kind=model is our model of
-                                     the box (now, the adapter is pulled and put back), kind=firmware Creality's own
+                                     the box (now: the adapter is unplugged and plugged back in), kind=firmware Creality's own
                                      program in an emulated chip (from the next start; the program comes from a Hi's or
                                      K2's firmware package unpacked on this computer). Boxes are numbered after the
                                      printer's own: `control ID cfs1a=out|in|empty|jam|ok`, `cfs1=off|on` and the
@@ -370,7 +370,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      extruder then see the box's filament (a printer without boxes of its own; several
                                      boxes into one head only as our model on one bus). Without feeds= (or feeds=none)
                                      the box runs electrically only: what it feeds reaches no tool head. `attach ID NAME
-                                     feeds=...` routes an attached box anew. See docs/fidelity.md
+                                     feeds=...` re-routes an attached box. See docs/fidelity.md
   attach ID buffer on=tN (advance=PIN trailing=PIN | fps=PIN) [travel=MM] [name=NAME]
                                      a filament buffer in the tube of a head an attached box (our model) feeds, for AFC's
                                      `pin_tool_start: buffer`: two switches to ground (advance closes when it is pushed
@@ -382,8 +382,8 @@ const USAGE: &str = "usage: scribbler <command>
                                      socket: the printer's Linux makes a CAN interface of it (canN; the U1, the SV08 and
                                      the K1 CFS-C line have gs_usb; the stock K1 and the T113 printers have no CAN: refused).
                                      Behind it a CAN bus at bitrate= with scribbler's test peer on it (it acknowledges
-                                     every frame). Classic CAN; nothing passes while the printer's interface is at
-                                     another bit rate than the bus (error frames, said in `attach ID`)
+                                     every frame). Classic CAN; nothing gets through while the printer's interface runs
+                                     at a different bit rate from the bus (error frames, shown in `attach ID`)
   attach ID can-connector [bitrate=500000]
                                      the U1's CAN connector (its main chip's CAN, which the chip bridges to the printer's
                                      own can0) as a bus with the test peer, from the next start
@@ -405,7 +405,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      a named port (the KE's crtouch-port, the K1 family's nozzle-probe) or free pins as
                                      printer.cfg names them. A printer that has a probe attached refuses another unless
                                      replace (it comes off) or also (a second one); built-in probes stay. From the next
-                                     start; `attach ID` shows the printer.cfg lines. Not built yet (said when asked):
+                                     start; `attach ID` shows the printer.cfg lines. Not built yet (asking for one says so):
                                      btt-eddy-duo, cartographer; beacon is not emulated (proprietary firmware)
   attach ID btt-eddy [x_offset=MM] [y_offset=MM] [z=MM] [name=NAME] [kind=firmware|simulated] [replace|also]
                                      a BTT Eddy (USB): a bed probe that is a Klipper chip of its own, an RP2040 in the
@@ -414,7 +414,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      Default K1 mount: -23, 0). kind=firmware: an emulated RP2040 running SimpleAF's
                                      btteddy.uf2 (tools/fetch-btt-eddy.sh fetches it once); kind=simulated: our model of
                                      its Klipper, the file read for its dictionary only (eddy-ng's commands are not in
-                                     it); not given: as the printer's `chips` setting says. One at a time; needs Klipper
+                                     it); not given: follows the printer's `chips` setting. One at a time; needs Klipper
                                      with [probe_eddy_current] and cdc_acm in the printer's kernel. From the next start;
                                      `attach ID` shows the printer.cfg lines
   attach ID webcam [name=NAME] [pos=X,Y,Z] [look=X,Y,Z] [fov=DEG] [res=WxH] [fps=N] [transfer=bulk|iso]
@@ -438,15 +438,15 @@ const USAGE: &str = "usage: scribbler <command>
   attach --list                      what can be attached: adapters, their chips, units; each printer family's kernel drivers
   files ID | upload ID FILE          G-code files on the printer (upload: while it is off)
   gcode ID COMMAND                   a G-code command to the running printer's Klipper (over its network), and its answer
-  messages ID [--follow]             what Klipper said and was told lately, as a console shows it (through Moonraker);
-                                     --follow: then what comes, until the printer is off. A line a chip's crash explains
+  messages ID [--follow]             recent messages to and from Klipper, as a console shows them (through Moonraker);
+                                     --follow: then new ones as they arrive, until the printer is off. A line explained by a chip's crash
                                      (\"Lost communication with MCU 'mcu'\") gets \"# scribbler: chip \"mcu\" crashed at ...\"
                                      under it (Klipper's own logs are not changed: `log` shows them raw)
   sound ID [--follow | --json | --wav FILE]
                                      the tones the printer's buzzer has made since it was switched on: when (the
-                                     machine's time), which buzzer, pitch, duty, how long; --follow: and those to come;
+                                     machine's time), which buzzer, pitch, duty, how long; --follow: and new ones as they come;
                                      --wav FILE: as a sound file. The launcher's window plays them on this computer's
-                                     sound card (set ID sound=on|off, sound_volume=0..100; not set: as its Preferences say)
+                                     sound card (set ID sound=on|off, sound_volume=0..100; not set: per its Preferences)
 For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an error state, 3 could not be done):
   wait ID STATE [--timeout S] [--grace S] [--quiet]
                                      until the printer is: running | ready (Klipper ready) | idle (ready, not printing, no
@@ -455,8 +455,8 @@ For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an erro
                                      Klipper's own socket through our adb every 5 s; else Creality's LAN service.
                                      An error state - Klipper shut down or in error, the printer off - counts once it has
                                      lasted --grace (30 s; Klipper restarts itself at times while starting); a chip that
-                                     crashed counts at once (it does not come back by itself). Timeout 1 h;
-                                     durations as 90, 90s, 40m, 1h30m. States as they change go to the error output
+                                     crashed counts at once (it does not recover on its own). Timeout 1 h;
+                                     durations as 90, 90s, 40m, 1h30m. State changes go to standard error
   run-test ID FILE.gcode [--timeout S] [--logs DIR] [--start \"START_PRINT ...\"] [--gcode CMD]...
                                      waits for Klipper idle, runs the --gcode commands (SET_PIN PIN=Bed_Warp_Stabilisation
                                      VALUE=0), uploads the file - with --start in place of its own START_PRINT/PRINT_START line,
@@ -482,16 +482,16 @@ For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an erro
                                      written. Running or off (then from what the last run left)
 Snapshots, \"golden printers\" (kept in the work directory's snapshots; copy-on-write where the file system can):
   snapshot ID NAME [--note TEXT] [--took DURATION] [--speedups TEXT]
-                                     keep the switched-off printer as it is: storage, chips' and units' flash and state,
+                                     save the switched-off printer exactly as it is: storage, chips' and units' flash and state,
                                      configuration, firmware copies, settings; with the date, the model, a note, how long it
-                                     took to get the printer there (what each printer made from it saves) and the speed-ups on
+                                     took to get the printer there (the time each printer made from it saves) and the speed-ups on
   snapshots [--json]                 the snapshots
   create NAME from=SNAPSHOT [key=value ...]
                                      a new printer from a snapshot: its own id and, at its first start, its own ports;
                                      key=value: settings, as `set`
   restore ID SNAPSHOT --yes          put a switched-off printer back as the snapshot (of its model); its name and ports stay
   snapshot-import FOLDER NAME [--note TEXT] [--took DURATION]
-                                     a copy of a switched-off printer's folder made by hand, into the snapshots (only read)
+                                     a copy of a switched-off printer's folder made by hand, into the snapshots (read only)
   snapshot-delete NAME
 Recipes (scripted setup steps, shipped with this program; a user's own in <work>/recipes/*.json):
   recipe list [--json] | recipe show ID
@@ -503,14 +503,14 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      make a golden printer from your own firmware: a new printer (or one from the golden
                                      printer the recipe starts from; --with-base makes that first), the recipe run on it,
                                      a snapshot taken, the printer deleted (--keep: kept). A failed run keeps the printer,
-                                     switched off. --adbd: an adb daemon of one's own for a new printer (else the one
+                                     switched off. --adbd: your own adb daemon for a new printer (else the one
                                      that comes with this program, as create's adb=on). Each run's log in <work>/recipe-logs
-                                     Recipes for firmware built by others fetch it themselves: only a release that stays
-                                     as it is, named in the recipe by its SHA-256 and size (u1-extended: the project's
-                                     tagged release; update_file=FILE installs a file of yours in its place, as it is).
+                                     Recipes for firmware built by others download it themselves: only a fixed release,
+                                     pinned in the recipe by its SHA-256 and size (u1-extended: the project's tagged
+                                     release; update_file=FILE installs your own file instead, unchanged).
                                      --no-speedups: the recipe's speed-ups (fast heating) left off. --progress json: one
-                                     JSON object a line on standard output (the window's runner); while it is made, the
-                                     launcher lists it under \"Being made\"
+                                     JSON object per line on standard output (the window's runner); while it is being made, the
+                                     launcher lists it under \"Being created\"
   golden list                        each recipe's golden printer and whether it has been made
   lan ID [--via creality|moonraker] status | files | send FILE | upload FILE | print NAME | pause | resume | stop |
          gcode CMD | nozzle N | bed N
@@ -518,7 +518,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      (as Mainsail would), else Creality's service (as Creality Print would); which
                                      answers is in status's services, with its web page (Mainsail, Fluidd, Creality's).
                                      --via (or $SCRIBBLER_LAN_VIA): that service on a printer with both (the Hi, the K2
-                                     family, the K3). Through Creality's a change says in ack whether the printer
+                                     family, the K3). Through Creality's, a change's ack says whether the printer
                                      reported it done
   describe PRINTER.CFG [FW-DIR] [model=MODEL] [CHIP=DONOR ...]
                                      the simulator's description of a Klipper configuration; model=: a model of
@@ -535,9 +535,9 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      from the machine file instead of printer.cfg with SCRIBBLER_MACHINE_FILE=1 or
                                      `set ID machine_file=on` (otherwise as before)
   hw import printer.cfg [fw.NAME=klipper.bin] [chip.NAME=FAMILY] [board.NAME=PART] [--out FILE]
-                                     a draft machine file from any printer's printer.cfg (only read): its chips by
+                                     a draft machine file from any printer's printer.cfg (read only): its chips by
                                      their firmware, their USB names or chip.NAME= (stm32f446, stm32g0b1), their
-                                     boards from the parts library; what it could not know listed as undecided
+                                     boards from the parts library; anything it could not work out listed as undecided
   hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ...
                                      change the hardware: add a part (templates: temperature_sensor, heater_generic,
                                      fan_generic; pins as printer.cfg writes them, e.g. `hw ID add heater_generic
@@ -546,25 +546,25 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      simulated hardware changes at its next start. The printer's printer.cfg is NOT
                                      written: what it does not say yet is listed, and export-config gives the lines
   hw ID export-config [--out FILE] [--diff]
-                                     the lines the printer's printer.cfg would need to say what the hardware says -
+                                     the lines the printer's printer.cfg would need to match the hardware -
                                      sections of added parts, pins of stock parts that moved, sections of parts taken
                                      out, the lines of fitted parts (mod) - to FILE on this computer or the screen, for
                                      you to apply (the Files page, Mainsail/Fluidd, adb push); --diff: as a unified
                                      diff against the configuration as it is (`patch -p1` in its folder). Read only:
                                      scribbler never writes the printer's configuration or Klipper's files. `hw ID`
                                      notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
-                                     files); `hw ID backups`: the files as they were, kept on this computer
+                                     files); `hw ID backups`: the original files, kept on this computer
   hw ID adopt [--dry-run] [--anyway] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven]
                                      adopt: move a printer from following its printer.cfg to a hardware.json of its own
                                      (format 3: boards, parts on connectors or pins, a lock file), made from its model's
                                      template - only if that gives byte for byte the printer.json a start writes now
                                      (--dry-run: say whether and list what differs, switch nothing; --anyway: move it
-                                     all the same, taking the template's machine with the differences listed). A start
-                                     does the byte-for-byte move by itself (said at the start; `hw ID history`). `hw ID`
+                                     anyway, taking the template's machine with the differences listed). A start makes
+                                     the byte-for-byte move automatically (reported at the start; `hw ID history`). `hw ID`
                                      then shows the template and its
                                      revision, the boards, each chip and how it runs, each part with its connector or
                                      pin, and the lock. unadopt: back to following printer.cfg (the file is kept beside
-                                     and taken up again by a later adopt; a start no longer moves it by itself). run: how a chip runs - emulated (the device's
+                                     and taken up again by a later adopt; a start no longer moves it automatically). run: how a chip runs - emulated (the device's
                                      actual firmware in an emulated processor: most accurate, about a core per chip) or
                                      simulated (our own translation of the firmware into scribbler's engine: fast, only
                                      as accurate as our translation) - written into
@@ -585,7 +585,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      \"ack\" list (written in place) and it is counted, not reported again; unack takes it
                                      back. fix: the HARDWARE FILE takes what printer.cfg says, for a finding with a
                                      one-step cure (a part moved to the pin, a figure, a polarity). The check also runs
-                                     at each start and says one line; it never stops a start unless asked: `start ID
+                                     at each start and prints one line; it never stops a start unless asked: `start ID
                                      --strict`, or the setting lint=strict (lint=report: back). --strict here: exit 1 on
                                      a NO START or WRONG finding that is not acknowledged; --all: the acknowledged too
   hw ID set PART key=value ... | plug PART WHERE | add NAME = TYPE on WHERE [key=value ...] | remove PART | rename PART NEW
@@ -593,7 +593,7 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      editing a printer's own hardware.json by command, in place: comments, spacing and
                                      order of a hand-written file stay. Nothing is written unless the file then still
                                      reads and the machine can run; each change is kept (hw-history/, the newest 20)
-                                     and the config check's line is said after it. printer.cfg is never touched.
+                                     and the config check's line is printed after it. printer.cfg is never touched.
                                      set: a parameter of the part's type (hw ID --json lists them), on=, drives=,
                                      senses=, cfg=\"KLIPPER SECTION\", note=, at=JOINT:POS; key= takes a key out.
                                      plug: to another connector (main.TH0), a raw pin (main.mcu.PA8) or signal by signal
@@ -602,13 +602,13 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      the file (refused while something refers to it). rename: the name, and what refers
                                      to it; Klipper's section stays. disable: kept in the file, not built into the
                                      machine, as if unplugged - a part; or a board or one chip of a board, which takes
-                                     its chips and every part on it with it (Klipper then finds no chip there and says
-                                     so); the printer's own computer cannot be disabled. history / undo / revert: the
+                                     its chips and every part on it with it (Klipper then finds no chip there and
+                                     reports it); the printer's own computer cannot be disabled. history / undo / revert: the
                                      saves, back one save (again: one further), the file as a save or as the model's
                                      template has it. --json: the machine for a hardware page - boards, chips, parts
                                      with their values and what they may be, what is disabled, the config check
   hw ID update PATH|all              a correction of the model's template is taken at the printer's next start where
-                                     the value was still the template's (said at the start and by `hw ID`; `undo`
+                                     the value was still the template's (reported at the start and by `hw ID`; `undo`
                                      takes it back, and it is not taken again). A value you set yourself stays and is
                                      reported: update takes the template's for it. A board's newer revision is
                                      taken the same way; one whose copy in the lock was edited by hand stays:
@@ -622,20 +622,20 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      the version in it, where it came from: the firmware package's own, or flashed on a
                                      date), and while the printer runs its state (running, in its boot loader, without
                                      power, shut down and why), Klipper's view of it, baud, clock, last reset and its
-                                     cause, bytes. What cannot be known is said with the reason. The actions are a hand's
-                                     at the board, faithful - Klipper loses the chip and says so (FIRMWARE_RESTART brings
-                                     it back): reset (its reset button), power-cycle (off for a second, on: memory lost;
+                                     cause, bytes. What cannot be known is shown with the reason. The actions are what a hand at the
+                                     board would do, faithfully - Klipper loses the chip and reports it (FIRMWARE_RESTART
+                                     brings it back): reset (its reset button), power-cycle (off for a second, on: memory lost;
                                      no power net is modelled, so only this chip goes - what shares its supply on the
-                                     real board is said), boot (reset into its boot loader where it has one that stays).
+                                     real board is listed), boot (reset into its boot loader where it has one that stays).
                                      Each is written to the printer's chip-actions.log. A chip that crashed: its state
                                      says how and why, and \"crash\" the diagnosis and its report (README: When a chip crashes)
   chips ID use CHIP STAMP|factory --now
                                      the chosen program of the chip's history at once, while the printer runs: the chip
                                      is held, its flash replaced, and let go - it starts that program; Klipper loses the
-                                     chip and says so, FIRMWARE_RESTART brings it back on it. For emulated chips, and
-                                     simulated ones on a serial line (their model is made anew from the program's
-                                     dictionary); where a chip cannot (status says which, beforehand), it says so and
-                                     nothing is changed: without --now the program runs from the printer's next start.
+                                     chip and reports it, FIRMWARE_RESTART brings it back on it. For emulated chips, and
+                                     simulated ones on a serial line (their model is rebuilt from the program's
+                                     dictionary); where a chip cannot (status shows which, beforehand), you get a message
+                                     and nothing is changed: without --now the program runs from the printer's next start.
   chips ID use-file CHIP FILE [--now]
                                      a program file that is not in the chip's history (a .bin image or an Intel HEX file)
                                      written into its flash as a programmer on its debug pins would - the printer's own
@@ -651,8 +651,8 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      the chip's next start (factory: the package's program, as before any flash); itself an
                                      entry if it differs. forget: entries deleted (old: all but the factory's and the
                                      newest; never the newest). use and forget only while the printer is off
-  install-update ID FILE            on a Snapmaker U1 that is switched off: install the update file FILE as an update on
-                                     the printer does - both slots' boot and system partitions anew, the printer's own
+  install-update ID FILE            on a Snapmaker U1 that is switched off: install the update file FILE the way an update
+                                     on the printer does - both slots' boot and system partitions rewritten, the printer's own
                                      data (settings, calibrations, Wi-Fi, files) kept, the root file system's kept overlay
                                      cleared (adb, on a printer made with it, is put back). For Snapmaker's own updates of
                                      another version and for firmware built from them by others, which expects a printer
@@ -662,18 +662,18 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      `usb ID plug FILE`): it re-flashes the chips through their ROM's USB loader, writes
                                      the other boot slot and restarts, and the printer then starts from that slot.
                                      install-update is the quicker way, with the printer off.
-                                     A FILE that was not built by Snapmaker is said so in one line (\"note: this update
-                                     file says it is ... It was not built by Snapmaker; scribbler goes on with it as it
-                                     is.\") and installed all the same - by create too, which adds that a printer made
+                                     A FILE that was not built by Snapmaker gets a one-line note (\"note: this update
+                                     file says it is ... It was not built by Snapmaker; scribbler uses it anyway.\")
+                                     and is installed anyway - by create too, which adds that a printer made
                                      straight from such a file may not start; status then has firmware_says.
-                                     It is told by what the file says of itself (the version in its header, its packer,
+                                     This is judged by what the file says about itself (the version in its header, its packer,
                                      the version files in its root file system): no proof either way - an update file
                                      carries nothing that could prove who built it.
                                      Where the firmware runs an SSH server, its port 22 is at status's net_more \"22\".
                                      The recipe u1-extended does all this for the community's Extended Firmware
                                      (`golden make u1-extended`, from the golden printer u1-stock)
   delete ID
-  run ID                             be the printer: start its emulators and stay until it is switched off
+  run ID                             run the printer: start its emulators and stay running until it is switched off
 Printers are kept in $SCRIBBLER_WORK (see `scribbler where`).";
 
 fn pairs(args: &[String]) -> serde_json::Value {
@@ -799,9 +799,9 @@ fn go(args: &[String]) -> Result<()> {
                     m["name"].as_str().unwrap_or(""),
                     m["state"].as_str().unwrap_or(""),
                     if m["firmware_at_hand"] == true {
-                        "at hand"
+                        "ready"
                     } else if m["can_fetch"] == true {
-                        "can be fetched"
+                        "can be downloaded"
                     } else {
                         "missing"
                     }

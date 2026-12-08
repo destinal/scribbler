@@ -433,10 +433,10 @@ pub fn restore(args: &[String]) -> Result<()> {
     let (Some(id), Some(name)) = (words.first(), words.get(1)) else { bail!("restore ID SNAPSHOT --yes") };
     let m = Machine::open(id)?;
     if opt(&opts, "yes").is_none() {
-        bail!("this replaces the printer's storage, flash and settings with the snapshot's; say --yes");
+        bail!("this replaces the printer's storage, flash and settings with the snapshot's; add --yes");
     }
     snapshot::restore(&m, name, &|l| println!("{l}"))?;
-    println!("{} is now as the snapshot {name}", m.id);
+    println!("{} now matches the snapshot {name}", m.id);
     Ok(())
 }
 

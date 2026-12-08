@@ -109,11 +109,11 @@ fn copy(
             i.state,
             i.files,
             size(i.bytes),
-            if i.skipped > 0 { format!(", {} there already and left", i.skipped) } else { String::new() }
+            if i.skipped > 0 { format!(", {} already there and skipped", i.skipped) } else { String::new() }
         );
     }
     match (p.path, p.fell_back) {
-        ("serial", true) => eprintln!("the files went over the printer's serial line, after the network way broke"),
+        ("serial", true) => eprintln!("the files went over the printer's serial line, after the network connection broke"),
         ("serial", false) => eprintln!("the files went over the printer's serial line"),
         ("network", _) => eprintln!("the files went over the network (the same adb service as on the serial line)"),
         _ => {}
