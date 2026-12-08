@@ -12,6 +12,7 @@
 #include "widgets.h"
 #include "shell.h"
 #include "sound.h"
+#include "hwsettings.h"
 
 // A switch, as on a phone: on at the right. Amber when what it switches on makes the printer
 // less like the real one.
@@ -120,6 +121,7 @@ class SettingsPage : public QScrollArea
 public:
     std::function<void()> onChanged;        // something of the printer was changed (its name: the list follows)
     std::function<void()> onChips;          // where the chips' run mode is set
+    std::function<void(const QString &, const QString &)> onHardware;    // the Hardware page, and its play word there (the CFS rows' "Show them")
 
     SettingsPage()
     {
@@ -237,6 +239,7 @@ private:
         QComboBox *choice = nullptr;
         QLineEdit *edit = nullptr;
         QPushButton *button = nullptr;
+        QLabel *link = nullptr;         // what it changes on the Hardware page, with "Show them"
         resonance::Choice *profile = nullptr;      // (kind "profile": a file, or the model's)
     };
 
@@ -263,7 +266,12 @@ private:
         asking = true;
         const QByteArray i = id.toUtf8();
         const QString asked = id;
-        async(this, [i] { return QJsonObject{{"tweaks", take(nvm_tweaks_json(i.constData()))}, {"status", take(nvm_status_json(i.constData()))}}; },
+        async(this, [i] {
+            // (and the hardware file: the CFS rows and the networks its parts allow, hwsettings.h)
+            const QJsonObject hw = take(nvm_hw_file_json(i.constData()));
+            return QJsonObject{{"tweaks", take(nvm_tweaks_json(i.constData()))}, {"status", take(nvm_status_json(i.constData()))}, {"hw", hw},
+                               {"kits", hw["adopted"].toBool() ? take(nvm_hw_do_json(i.constData(), "{\"op\":\"kits\"}")) : QJsonObject()}};
+        },
               [this, asked](const QJsonObject &r) {
             asking = false;
             if (asked != id)
@@ -272,6 +280,8 @@ private:
                 tweaks = r["tweaks"].toObject();
             if (r["status"].toObject()["ok"].toBool())
                 status = r["status"].toObject();
+            hw = r["hw"].toObject();
+            kits = r["kits"].toObject();
             rebuild();
         });
     }
@@ -335,7 +345,9 @@ private:
         }
         if (!tweaks["chips"].toArray().isEmpty())
             fast << QStringLiteral("chips");
-        QStringList net, own;
+        QStringList net, own, cfs;
+        if (hwk::cfsState(hw, kits).applies)
+            cfs << QStringLiteral("cfs_kit") << QStringLiteral("cfs") << QStringLiteral("cfs_emulation");
         if (!status.isEmpty()) {
             net << QStringLiteral("network");
             own << QStringLiteral("name");
@@ -349,7 +361,7 @@ private:
                 own << QStringLiteral("fixed");
             own << QStringLiteral("sound");
         }
-        const QStringList all = QStringList() << fast << QStringLiteral("|") << disk << QStringLiteral("|") << net << QStringLiteral("|") << own << (hidden ? "h" : "");
+        const QStringList all = QStringList() << fast << QStringLiteral("|") << disk << QStringLiteral("|") << cfs << QStringLiteral("|") << net << QStringLiteral("|") << own << (hidden ? "h" : "");
         if (all != shown || id.isEmpty()) {
             shown = all;
             items.clear();
@@ -362,7 +374,9 @@ private:
                 group(tr("Faster, less faithful"), tr("Each of these makes the printer behave less like the real one. All are off unless you choose them."), fast,
                       hidden || advanced ? (advanced ? tr("Fewer") : tr("Show the settings for special cases")) : QString());
                 group(tr("Changes to the printer's own disk"), tr("scribbler leaves the printer's disk alone. These are the exceptions, and each says what it writes."), disk, QString());
-                group(tr("Network"), tr("How the printer sees the outside world."), net, QString());
+                group(tr("CFS filament boxes"), tr("These three are shortcuts: each changes parts of the printer's hardware."), cfs, QString());
+                group(tr("Network"), hwk::netFromParts(hw) ? tr("How the printer sees the outside world. The choices come from the network parts on the Hardware page.")
+                                                           : tr("How the printer sees the outside world."), net, QString());
                 group(tr("This printer"), tr("Stored on this computer only: nothing here is written to the printer."), own, QString());
             }
         }
@@ -539,6 +553,20 @@ private:
                 setSettings(QJsonObject{{"busy_slow", QJsonValue()}, {"probe_slow", QJsonValue()}, {"slow", QJsonValue()}}, tr("Fixed slow-down"));
             });
             h->addWidget(it.button);
+        } else if (key == "cfs_kit" || key == "cfs_emulation") {
+            it.onOff = new Switch;
+            connect(it.onOff, &QAbstractButton::clicked, this, [this, key](bool on) {
+                setSettings(QJsonObject{{key, key == "cfs_kit" ? (on ? "on" : "off") : (on ? "firmware" : "model")}}, key == "cfs_kit" ? tr("CFS kit") : tr("How the CFS boxes run"));
+            });
+            h->addWidget(it.onOff);
+        } else if (key == "cfs") {
+            it.choice = new QComboBox;
+            it.choice->setAccessibleName(tr("Number of CFS boxes"));
+            for (int n = 0; n <= 4; n++)
+                it.choice->addItem(QString::number(n), n);
+            QComboBox *c = it.choice;
+            connect(c, &QComboBox::activated, this, [this, c] { setSettings(QJsonObject{{"cfs", c->currentData().toInt()}}, tr("Number of CFS boxes")); });
+            h->addWidget(it.choice);
         } else if (key == "sound") {
             it.onOff = new Switch;
             connect(it.onOff, &QAbstractButton::clicked, this, [this](bool on) { setSettings(QJsonObject{{"sound", on ? "on" : "off"}}, tr("Sounds")); });
@@ -554,6 +582,17 @@ private:
         dl->addWidget(it.detail, 1);
         dl->addSpacing(150);
         v->addLayout(dl);
+        if (key.startsWith(QStringLiteral("cfs")) || key == "network") {
+            it.link = new QLabel;
+            it.link->setTextFormat(Qt::RichText);
+            it.link->setWordWrap(true);
+            connect(it.link, &QLabel::linkActivated, this, [this](const QString &href) {
+                if (onHardware)
+                    onHardware(href.section(' ', 0, 0), href.section(' ', 1));
+            });
+            it.link->hide();
+            v->insertWidget(1, it.link);
+        }
         if (it.onOff)
             it.onOff->setAccessibleName(key);
         items.insert(key, it);
@@ -576,6 +615,7 @@ private:
         summary->setVisible(!tweaks.isEmpty());
         summary->setStyleSheet(QStringLiteral("background: %1; color: %2; border-radius: 8px; padding: 7px 14px; font-weight: 500;")
                                    .arg((n ? l.noteBack : l.okBack).name(), (n ? l.waitText : l.okText).name()));
+        const auto blocked = hwk::netBlocked(hw);
         for (Item &it : items) {
             QString name, line, detail, tag, tagTip;
             bool amber = false;
@@ -663,12 +703,32 @@ private:
                     for (const auto &v : status["networks"].toArray())
                         it.choice->addItem(netName(v.toString()), v.toString());
                     it.choice->setCurrentIndex(qMax(0, it.choice->findData(netNow)));
+                    // (a network whose part is disabled can't be chosen: said in the list)
+                    if (auto *m = qobject_cast<QStandardItemModel *>(it.choice->model()))
+                        for (int i = 0; i < it.choice->count(); i++)
+                            if (blocked.contains(it.choice->itemData(i).toString()) && it.choice->itemData(i).toString() != netNow) {
+                                m->item(i)->setEnabled(false);
+                                m->item(i)->setText(tr("%1 (not fitted)").arg(it.choice->itemText(i)));
+                            }
                 }
                 name = tr("Connection");
                 line = netNow == "ethernet" ? tr("A cable into the emulator's own small network.")
                        : netNow == "wifi" ? tr("The emulated Wi-Fi chip: join \"scribbler-open\" or \"scribbler\" on the printer's screen.")
                        : netNow == "both" ? tr("A cable and the Wi-Fi chip together.")
                                           : tr("Nothing plugged in: no web page, no slicer, no job service.");
+                if (blocked.contains(netNow)) {
+                    line = tr("%1 is chosen, but %2: the printer won't start. Enable it, or choose another network.").arg(netName(netNow), blocked[netNow].first);
+                    tag = tr("won't start");
+                    amber = true;
+                }
+                if (it.link) {
+                    QStringList ways;
+                    for (auto b = blocked.begin(); b != blocked.end(); ++b)
+                        if (b.key() != "both" && !ways.contains(b.value().second))
+                            ways << b.value().second;
+                    it.link->setText(ways.isEmpty() ? QString() : tr("Not available: %1. <a href=\"select part:%2\">Show it</a>").arg(blocked.value(blocked.contains("wifi") ? QStringLiteral("wifi") : QStringLiteral("ethernet")).first, ways.first()));
+                    it.link->setVisible(!ways.isEmpty());
+                }
                 detail = tr("With a cable the printer gets an address automatically, and its web page and Creality's LAN protocol are reachable on this computer (127.0.0.1). "
                             "On Wi-Fi it sees the networks \"scribbler\" (password \"scribbler\") and \"scribbler-open\"; join one from the printer's screen. "
                             "With both, as on a real K1 Max, this computer uses whichever is active: Ethernet first, Wi-Fi when Ethernet goes down.");
@@ -720,6 +780,48 @@ private:
                 line = tr("Set on the command line: %1. Without it, time slows down automatically, only where needed.").arg(fixed.join(", "));
                 tag = tr("differs");
                 amber = true;
+            } else if (it.key.startsWith(QStringLiteral("cfs"))) {
+                const hwk::CfsState c = hwk::cfsState(hw, kits);
+                const QString showKit = QStringLiteral("filter %1").arg(tr("CFS kit"));
+                if (it.key == "cfs_kit") {
+                    name = tr("CFS kit fitted");
+                    line = tr("The K1 Series CFS Upgrade Kit: cutter, its switch, head sensor, purge chute and wiper, the USB cable and its boxes.");
+                    detail = tr("Turning it on adds the kit's parts to the hardware, as Add > K1 Series CFS Upgrade Kit does with its usual choices; turning it off removes them again, "
+                                "as Remove kit does. Changes you made to those parts go with them; Undo on the Hardware page brings them back.");
+                    it.onOff->setChecked(c.fitted);
+                    QString list = c.names.mid(0, 4).join(QStringLiteral(", ")).toHtmlEscaped();
+                    if (c.names.size() > 4)
+                        list += QStringLiteral("…");
+                    it.link->setText(c.fitted ? tr("Changes the kit's %1 parts (%2) on the Hardware page. <a href=\"%3\">Show them</a>").arg(c.parts.size()).arg(list, showKit)
+                                              : tr("Changes the kit's parts on the Hardware page. <a href=\"add kit:%1\">Show where they go</a>").arg(c.kit));
+                } else if (it.key == "cfs") {
+                    name = tr("Number of CFS boxes");
+                    line = tr("Boxes on the kit's USB cable, 0 to 4.");
+                    detail = tr("Each box is a part on the kit's USB cable: CFS box 1 to 4. With 0 the cable stays, with nothing on it.");
+                    if (!it.choice->view()->isVisible()) {
+                        QSignalBlocker b(it.choice);
+                        it.choice->setCurrentIndex(int(c.boxes.size()));
+                    }
+                    it.choice->setEnabled(c.fitted);
+                    it.link->setText(!c.fitted ? tr("Needs the kit.")
+                                     : c.boxes.isEmpty() ? tr("Changes the CFS box parts on the Hardware page.")
+                                     : (c.boxes.size() == 1 ? tr("Adds or removes CFS box parts on the Hardware page; there is 1 now. <a href=\"filter %1\">Show it</a>").arg(tr("CFS box"))
+                                                           : tr("Adds or removes CFS box parts on the Hardware page; there are %1 now. <a href=\"filter %2\">Show them</a>").arg(c.boxes.size()).arg(tr("CFS box"))));
+                } else {
+                    name = tr("CFS boxes run their own firmware");
+                    line = c.run == "mixed" ? tr("Chosen per box on the Hardware page.")
+                                            : tr("On: each box runs its real firmware, emulated. Off: scribbler's model of a box, lighter and less faithful.");
+                    detail = tr("Sets \"Runs as\" on every CFS box part. A box can also be set on its own on the Hardware page; this row then says \"Chosen per box\".");
+                    it.onOff->setChecked(c.run == "emulated");
+                    it.onOff->setEnabled(c.fitted && !c.boxes.isEmpty());
+                    it.link->setText(!c.fitted ? tr("Needs the kit.") : tr("Changes how each CFS box part runs on the Hardware page. <a href=\"filter %1\">Show them</a>").arg(tr("CFS box")));
+                    if (c.fitted && c.run != "emulated" && !c.boxes.isEmpty()) {
+                        tag = tr("model");
+                        tagTip = tr("scribbler's own model of the box: lighter, less faithful than its firmware");
+                    }
+                }
+                it.line->setEnabled(it.key == "cfs_kit" || c.fitted);
+                it.link->setVisible(true);
             } else if (it.key == "sound") {
                 const QJsonValue s = set["sound"];
                 name = tr("Printer beeps on this computer");
@@ -832,7 +934,7 @@ private:
     }
 
     QString id;
-    QJsonObject tweaks, status;
+    QJsonObject tweaks, status, hw, kits;      // (hw, kits: nvm_hw_file_json's, the op "kits")
     QStringList shown;              // what the page lists, as it was built
     QHash<QString, Item> items;
     QSet<QString> open, pending;

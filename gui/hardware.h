@@ -939,10 +939,27 @@ inline QString sheet(const shell::Look &l)
 
 } // namespace hwui
 
+#include "hwedit.h"
+
 class HardwarePage : public QWidget
 {
 public:
     std::function<void()> onChanged;        // something of the printer was changed (the list and the status follow)
+    std::function<void()> onRestart;        // "Restart now": the printer switched off and on again (set by the window)
+    // (the window says when that restart begins and how it ended: what waited is in the printer now)
+    void restarting() { say(tr("Restarting the printer…")); }
+    void restarted(bool ok)
+    {
+        if (!ok) {
+            say(QString());
+            return;
+        }
+        waiting = 0;
+        waitingParts.clear();
+        changedWhileRunning = false;
+        say(tr("Restarted: the printer runs with its hardware file as it is now."));
+        build();
+    }
     std::function<void(const QString &)> onChipDetails;     // a chip's "Details": the printer's Chips view on it (set by the window)
     // the printer runs from its own hardware file (the window hides the Mods pane for it: its add-ons are parts here)
     bool onHardwareFile() const { return adopted(); }
@@ -984,33 +1001,29 @@ public:
             QSettings().setValue(QStringLiteral("hardware/editable/findings-height"), pageSplit->sizes().value(0));
         });
         v->addWidget(pageSplit, 1);
-        // the editable view: the tree and the chosen thing's detail
-        auto *edit = new QWidget;
-        auto *h = new QHBoxLayout(edit);
-        h->setContentsMargins(0, 0, 0, 0);
-        h->setSpacing(14);
-        auto *treeCard = new QFrame;
-        treeCard->setObjectName(QStringLiteral("shellCard"));
-        treeCard->setMinimumWidth(250);
-        treeCard->setMaximumWidth(400);
-        auto *tl = new QVBoxLayout(treeCard);
-        tl->setContentsMargins(6, 6, 6, 6);
-        treeArea = bareScroll();
-        auto *rowsBox = new QWidget;
-        rows = new QVBoxLayout(rowsBox);
-        rows->setContentsMargins(0, 0, 4, 0);
-        rows->setSpacing(1);
-        treeArea->setWidget(rowsBox);
-        tl->addWidget(treeArea);
-        h->addWidget(treeCard, 5);
-        auto *detailCard = new QFrame;
-        detailCard->setObjectName(QStringLiteral("shellCard"));
-        auto *dl = new QVBoxLayout(detailCard);
-        dl->setContentsMargins(4, 4, 4, 4);
-        detailArea = bareScroll();
-        dl->addWidget(detailArea);
-        h->addWidget(detailCard, 9);
-        body->addWidget(edit);
+        // the editable view (hwedit.h): the strip, the toolbar, the tree beside the detail, the lower tabs
+        editor = new hwk::Editor;
+        editor->hooks.run = [this](const QJsonObject &op, std::function<void(const QJsonObject &)> then, const QString &field, const QString &typed) { run(op, then, field, typed); };
+        editor->hooks.setRun = [this](const QString &chip, const QString &kind) { setRun(chip, kind); };
+        editor->hooks.chipDetail = [this](QVBoxLayout *v, const QString &b, const QString &c) { chipDetail(v, b, c); };
+        editor->hooks.explain = [this] { hwui::explainRunModes(this); };
+        editor->hooks.unadopt = [this] { unadopt(); };
+        editor->hooks.restart = [this] { restartNow(); };
+        editor->hooks.changed = [this] {
+            if (onChanged)
+                onChanged();
+        };
+        editor->hooks.refetch = [this] { fetch(true); };
+        // (a change made in one of the editor's sheets while the printer runs: it waits for a restart)
+        editor->hooks.pending = [this](const QString &part) {
+            if (!running())
+                return;
+            changedWhileRunning = true;
+            waiting++;
+            if (!part.isEmpty())
+                waitingParts.insert(part);
+        };
+        body->addWidget(editor);
         legacy = new LegacyHardware;
         legacy->brief = true;
         body->addWidget(legacy);
@@ -1018,9 +1031,6 @@ public:
         said->setFixed(true);
         said->hide();
         v->addWidget(said);
-        // (six rows of the tree at the least)
-        treeArea->setMinimumHeight(6 * qMax(28, fontMetrics().height() + 10) + 2);
-        detailArea->setMinimumHeight(6 * qMax(28, fontMetrics().height() + 10) + 2);
         timer = new QTimer(this);
         connect(timer, &QTimer::timeout, this, [this] { fetch(false); });
         timer->start(4000);
@@ -1035,6 +1045,9 @@ public:
             picked.clear();
             openMore.clear();
             changedWhileRunning = false;
+            waiting = 0;
+            waitingParts.clear();
+            editor->reset(printer);
             say(QString());
             legacyFor.clear();
             build();
@@ -1043,10 +1056,15 @@ public:
     }
 
     // For pictures and tests (the manager's play word "hw"): "select KEY" (a row: board:ID, chip:BOARD.ID,
-    // part:ID), "click TEXT" (the page's button of that text), "field KEY VALUE" (a value of the chosen part,
-    // as typed and left), "more KEY" (a "More" opened or closed), "reload", "history" and "unadopt" (the menu's), "move" (Move to template…)
+    // part:ID, mech), "click TEXT" (the page's button of that text), "field KEY VALUE" (a value of the chosen part,
+    // as typed and left), "more KEY" (a "More" opened or closed), "reload", "unadopt" (the menu's), "adopt" (Move to
+    // template…); on a printer on its hardware file also the editor's words (hwedit.h Editor::play: lower, filter,
+    // view, fold, open, add, move, replace, swap, lines, rename, remove, disable, removekit, changes, correction,
+    // handdiff, fixall, showfile, menu, closemenu, sheet, shot)
     void play(const QString &what, const QString &arg)
     {
+        if (adopted() && editor->play(what, arg))
+            return;
         if (what == "select") {
             pick(arg);
         } else if (what == "click") {
@@ -1075,12 +1093,13 @@ public:
             build();
         } else if (what == "reload") {
             fetch(true);
-        } else if (what == "history") {
-            history();
         } else if (what == "unadopt") {
             unadopt();
-        } else if (what == "move") {
+        } else if (what == "adopt") {
             moveToTemplate();
+        } else if (what == "shot") {
+            if (QScreen *s = QGuiApplication::primaryScreen())
+                s->grabWindow(0).save(arg);
         }
     }
 
@@ -1192,7 +1211,8 @@ private:
         said->setColor(bad ? shell::look().waitText : shell::look().soft);
         said->setText(line);
         said->setToolTip(text);
-        said->setVisible(!line.isEmpty());
+        said->setVisible(!line.isEmpty() && !adopted());
+        editor->say(line, bad);
     }
 
     // ---- what there is
@@ -1357,12 +1377,15 @@ private:
             if (hw == data && tw["chips"] == chips["chips"])
                 return;
             // (a look by the clock does not take a value being typed from under the fingers)
-            if (QWidget *f = QApplication::focusWidget(); !now && f && detailArea->isAncestorOf(f) && (qobject_cast<QLineEdit *>(f) || qobject_cast<QAbstractSpinBox *>(f)) && !data.isEmpty() && hw["adopted"] == data["adopted"])
+            if (!now && editor->editing() && !data.isEmpty() && hw["adopted"] == data["adopted"])
                 return;
             data = hw;
             chips = tw;
-            if (!running())
+            if (!running()) {
                 changedWhileRunning = false;
+                waiting = 0;
+                waitingParts.clear();
+            }
             build();
         });
     }
@@ -1379,17 +1402,12 @@ private:
         busy = true;
         changes++;
         const QByteArray i = id.toUtf8(), o = QJsonDocument(op).toJson(QJsonDocument::Compact);
-        const QString shown = picked;
-        async(this, [i, o] { return take(nvm_hw_do_json(i.constData(), o.constData())); }, [this, then, field, typed, shown](const QJsonObject &r) {
+        async(this, [i, o] { return take(nvm_hw_do_json(i.constData(), o.constData())); }, [this, then, field, typed, op](const QJsonObject &r) {
             busy = false;
             changes++;
-            refusedField.clear();
-            if (!r["ok"].toBool() && !field.isEmpty() && shown == picked) {
+            if (!r["ok"].toBool() && !field.isEmpty()) {
                 say(r["error"].toString(), true);
-                refusedField = field;
-                refusedTyped = typed;
-                refusedWhy = r["error"].toString();
-                buildDetail();
+                editor->refused(field, typed, r["error"].toString());
             } else if (!r["ok"].toBool()) {
                 // a refusal: nothing was changed, and why is said whole
                 say(r["error"].toString(), true);
@@ -1402,6 +1420,16 @@ private:
                 say(lines.join(QStringLiteral("\n")));
                 if (running())
                     changedWhileRunning = true;
+                // (what waits for a restart: the changes of the machine made while it runs)
+                static const QStringList now{"lint", "ack", "unack", "history", "kits", "kit-preview", "export"};
+                if (running() && op["op"].toString() == "undo" && waiting > 0) {
+                    waiting--;      // (it took back one that waited)
+                } else if (running() && !now.contains(op["op"].toString())) {
+                    waiting++;
+                    const QString what = op["part"].toString(op["what"].toString());
+                    if (!what.isEmpty())
+                        waitingParts.insert(what);
+                }
             }
             if (then)
                 then(r);
@@ -1568,12 +1596,15 @@ private:
 
     void pick(const QString &key)
     {
-        if (key != picked)
-            refusedField.clear();
         picked = key;
-        for (hwui::Row *r : std::as_const(rowList))
-            r->setChecked(r->key == key);
-        buildDetail();
+        editor->select(key);
+    }
+
+    // "Restart now": the changes that wait go into the running printer
+    void restartNow()
+    {
+        if (onRestart)
+            onRestart();
     }
 
     // ---- the page
@@ -1597,9 +1628,9 @@ private:
         }
         if (adopted()) {
             body->setCurrentIndex(0);
-            buildTopEditable();
-            buildTree();
-            buildDetail();
+            checkArea->setVisible(false);
+            said->hide();
+            editor->show(data, chips, waiting, waitingParts);
         } else {
             body->setCurrentIndex(1);
             buildTopLegacy();
@@ -1950,332 +1981,9 @@ private:
         });
     }
 
-    // ---- a printer on its own hardware file: the top
-
-    static QString classWords(const QString &c)
-    {
-        return c == "no_start" || c == "nostart" ? tr("Klipper would not start") : c == "wrong" ? tr("Will misbehave") : c == "disabled" ? tr("Disabled") : c == "nothing" ? tr("Missing")
-               : c == "unused" ? tr("Not used") : tr("Note");
-    }
-
-    // a finding as one sentence: "printer.cfg, [heater_bed] sensor_pin PC4: expects ..."
-    QString sentence(const QJsonObject &f) const
-    {
-        QString what = f["what"].toString();
-        // the part by its plain name beside the file's
-        const QJsonObject p = part(f["part"].toString());
-        if (!p.isEmpty())
-            what.replace(QRegularExpression(QStringLiteral("\\b%1\\b").arg(QRegularExpression::escape(p["id"].toString()))), QStringLiteral("%1 (%2)").arg(partName(p), p["id"].toString()));
-        if (!what.isEmpty())
-            what = what.left(1).toUpper() + what.mid(1);
-        // (a part no section mentions has no place in printer.cfg to name)
-        return f["says"].toString().isEmpty() ? tr("%1.").arg(what) : tr("%1, %2: %3.").arg(f["file"].toString(), f["says"].toString(), what);
-    }
-
-    void buildTopEditable()
-    {
-        const shell::Look l = shell::look();
-        const QJsonObject f = file(), check = f["config_check"].toObject();
-        // the file does not read: said with its line; the tree shows nothing then
-        if (!f["error"].toString().isEmpty()) {
-            auto *note = new QFrame;
-            note->setObjectName(QStringLiteral("shellNote"));
-            auto *nl = new QVBoxLayout(note);
-            nl->setContentsMargins(14, 10, 14, 10);
-            nl->addWidget(words(tr("The hardware file cannot be read, so the printer would not start from it:"), l.noteTitle, QFont::Medium));
-            auto *e = words(f["error"].toString(), l.noteText);
-            e->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            nl->addWidget(e);
-            checkLay->addWidget(note);
-        }
-        auto *row = new QHBoxLayout;
-        row->setSpacing(12);
-        // the config check
-        QList<QJsonObject> open;
-        int acked = 0;
-        for (const auto &v : findings()) {
-            if (v.toObject()["acknowledged"].toBool())
-                acked++;
-            else if (v.toObject()["class"].toString() != "note")
-                open << v.toObject();
-        }
-        auto *checkCard = new QFrame;
-        auto *cv = new QVBoxLayout(checkCard);
-        cv->setContentsMargins(14, 8, 12, 8);
-        cv->setSpacing(4);
-        const QString never = tr("scribbler never writes that file.");
-        if (!check["error"].toString().isEmpty() || check["no_config"].toBool() || !check["no_config"].toString().isEmpty()) {
-            checkCard->setObjectName(QStringLiteral("shellCard"));
-            cv->addWidget(words(tr("Not checked against printer.cfg yet: %1").arg(check["error"].toString(check["no_config"].toString(tr("the printer has not been started")))), l.soft));
-        } else if (open.isEmpty()) {
-            checkCard->setObjectName(QStringLiteral("hwOk"));
-            QString t = tr("Matches this printer's printer.cfg.");
-            if (acked)
-                t += QStringLiteral(" ") + (acked == 1 ? tr("1 known difference is acknowledged.") : tr("%1 known differences are acknowledged.").arg(acked));
-            auto *line = new QHBoxLayout;
-            line->addWidget(words(t + QStringLiteral(" ") + tr("Checked against it %1; %2").arg(check["source"].toString(), never), l.okText), 1);
-            if (acked) {
-                auto *show = button(openMore.contains("acked") ? tr("Less") : tr("Show"), "link");
-                connect(show, &QPushButton::clicked, this, [this] { play(QStringLiteral("more"), QStringLiteral("acked")); });
-                line->addWidget(show);
-            }
-            cv->addLayout(line);
-        } else {
-            checkCard->setObjectName(QStringLiteral("shellNote"));
-            cv->addWidget(words((open.size() == 1 ? tr("printer.cfg and this hardware disagree in 1 place.") : tr("printer.cfg and this hardware disagree in %1 places.").arg(open.size()))
-                                + QStringLiteral(" ") + tr("The printer still starts; %1").arg(never), l.noteTitle, QFont::Medium));
-            const bool all = openMore.contains(QStringLiteral("findings"));
-            int shown = 0;
-            for (const QJsonObject &fd : std::as_const(open)) {
-                if (!all && shown == 2 && open.size() > 3)
-                    break;
-                cv->addLayout(findingLine(fd, false));
-                shown++;
-            }
-            if (open.size() > shown || all) {
-                auto *more = button(all ? tr("Fewer") : tr("%1 more").arg(open.size() - shown), "notelink");
-                connect(more, &QPushButton::clicked, this, [this] { play(QStringLiteral("more"), QStringLiteral("findings")); });
-                cv->addWidget(more, 0, Qt::AlignLeft);
-            }
-            if (acked) {
-                auto *show = button(openMore.contains("acked") ? tr("Hide acknowledged") : (acked == 1 ? tr("1 acknowledged") : tr("%1 acknowledged").arg(acked)), "notelink");
-                connect(show, &QPushButton::clicked, this, [this] { play(QStringLiteral("more"), QStringLiteral("acked")); });
-                cv->addWidget(show, 0, Qt::AlignLeft);
-            }
-        }
-        if (openMore.contains("acked"))
-            for (const auto &v : findings())
-                if (v.toObject()["acknowledged"].toBool())
-                    cv->addLayout(findingLine(v.toObject(), true));
-        checkLay->addWidget(checkCard);
-        delete row;
-        QTimer::singleShot(0, this, [this] { fitCheck(); });
-
-        // how the chips run, and what can be done to the whole file
-        auto *acts = new QHBoxLayout;
-        acts->setSpacing(8);
-        if (!chipList().isEmpty())
-            acts->addWidget(chipsCard(), 1);
-        else
-            acts->addStretch(1);
-        acts->addSpacing(6);
-        auto *add = button(tr("Add a part"), "main");
-        add->setEnabled(f["error"].toString().isEmpty());
-        connect(add, &QPushButton::clicked, this, [this] { addPart(); });
-        acts->addWidget(add);
-        auto *undo = button(tr("Undo"), "plain");
-        undo->setToolTip(tr("Restore the hardware file to before its last change (made here, by command or by hand)"));
-        connect(undo, &QPushButton::clicked, this, [this] { run(QJsonObject{{"op", "undo"}}); });
-        acts->addWidget(undo);
-        auto *more = new QToolButton;
-        more->setProperty("shell", "plain");
-        more->setText(QStringLiteral("···"));
-        more->setAccessibleName(tr("More actions for the hardware"));
-        more->setToolTip(tr("History, check again, the template, follow printer.cfg again"));
-        more->setPopupMode(QToolButton::InstantPopup);
-        auto *menu = new QMenu(more);
-        menu->addAction(tr("History…"), this, [this] { history(); });
-        menu->addAction(tr("Check against printer.cfg now"), this, [this] {
-            say(tr("Reading printer.cfg…"));
-            run(QJsonObject{{"op", "lint"}}, [this](const QJsonObject &r) {
-                if (r["ok"].toBool())
-                    say(tr("Checked against the current printer.cfg: %1.").arg(r["report"].toObject()["line"].toString().section(':', 1).section(QStringLiteral(": `"), 0, 0).trimmed()));
-            });
-        });
-        menu->addAction(tr("Show the hardware file"), this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file()["file"].toString()).absolutePath())); });
-        menu->addSeparator();
-        menu->addAction(tr("Back to the template…"), this, [this] {
-            if (QMessageBox::question(this, tr("Back to the template"), tr("Reset the hardware to the template %1? All changes made to it are discarded (each chip keeps its emulated/simulated setting). Undo restores them.").arg(file()["template"].toString())) == QMessageBox::Yes)
-                run(QJsonObject{{"op", "revert"}, {"to", "template"}});
-        });
-        QAction *un = menu->addAction(tr("Follow printer.cfg again…"), this, [this] { unadopt(); });
-        un->setEnabled(!running());
-        un->setToolTip(running() ? tr("Only while the printer is off") : tr("Go back to how it was before it moved to its template: the hardware file is kept next to the printer"));
-        menu->setToolTipsVisible(true);
-        more->setMenu(menu);
-        acts->addWidget(more);
-        top->addLayout(acts);
-        // a Creator 5's tool holders: where each is beside where the firmware believes it is (holdertable.h)
-        if (!f["holders"].toArray().isEmpty())
-            top->addWidget(holderCard(f["holders"].toArray(), f["error"].toString().isEmpty(), [this](int tool, double x, double y) {
-                run(QJsonObject{{"op", "holder"}, {"tool", tool}, {"x", x}, {"y", y}});
-            }));
-        // when changes count
-        const int differ = int(f["changes"].toArray().size());
-        auto *when = whenLine();
-        when->setText(when->text() + QStringLiteral(" ") + (differ == 0 ? tr("Same as its template %1.").arg(f["template"].toString()) : differ == 1 ? tr("1 thing differs from its template.") : tr("%1 things differ from its template.").arg(differ)));
-        top->addWidget(when);
-    }
-
-    // a finding of the config check: its sentence, its part, acknowledge, take what printer.cfg says
-    QLayout *findingLine(const QJsonObject &f, bool acked)
-    {
-        const shell::Look l = shell::look();
-        const QString key = f["key"].toString(), pid = f["part"].toString();
-        const char *kind = checkIsNote() ? "notelink" : "link";
-        const QColor color = acked ? l.softer : (checkIsNote() ? l.noteText : l.soft);
-        const bool opened = openMore.contains(QStringLiteral("f:") + key);
-        auto *whole = new QVBoxLayout;
-        whole->setSpacing(0);
-        auto *h = new QHBoxLayout;
-        h->setSpacing(10);
-        whole->addLayout(h);
-        // one line: what kind of difference, then the sentence as far as it fits; the whole of it behind "More"
-        auto *cls = words(classWords(f["class"].toString()), color, QFont::DemiBold);
-        cls->setWordWrap(false);
-        h->addWidget(cls);
-        if (!pid.isEmpty() && !part(pid).isEmpty()) {
-            auto *show = button(partName(part(pid)), kind);
-            show->setToolTip(tr("Show this part in the list"));
-            show->setAccessibleName(tr("Show %1 in the list").arg(partName(part(pid))));
-            connect(show, &QPushButton::clicked, this, [this, pid] { reveal(QStringLiteral("part:") + pid); });
-            h->addWidget(show);
-        }
-        auto *text = new shell::OneLine(sentence(f));
-        text->setColor(color);
-        h->addWidget(text, 1);
-        auto *more = button(opened ? tr("Less") : tr("More"), kind);
-        more->setAccessibleName(tr("More about this difference"));
-        connect(more, &QPushButton::clicked, this, [this, key] { play(QStringLiteral("more"), QStringLiteral("f:") + key); });
-        h->addWidget(more);
-        if (opened) {
-            auto *full = words(tr("%1 (%2, line %3)%4").arg(sentence(f), f["file"].toString()).arg(f["line"].toInt())
-                                   .arg(f["fix"].toString().isEmpty() ? QString() : QStringLiteral("\n") + tr("\"Use printer.cfg's value\" changes the hardware file, never printer.cfg: it %1.").arg(f["fix"].toString())), color);
-            full->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            whole->addWidget(full);
-        }
-        if (acked) {
-            auto *un = button(tr("No longer acknowledge"), kind);
-            connect(un, &QPushButton::clicked, this, [this, key] { run(QJsonObject{{"op", "unack"}, {"key", key}}); });
-            h->addWidget(un);
-            return whole;
-        }
-        if (!f["fix"].toString().isEmpty()) {
-            auto *fix = button(tr("Use printer.cfg's value"), kind);
-            fix->setToolTip(tr("Changes the hardware file, never printer.cfg: %1").arg(f["fix"].toString()));
-            connect(fix, &QPushButton::clicked, this, [this, key] { run(QJsonObject{{"op", "fix"}, {"key", key}}); });
-            h->addWidget(fix);
-        }
-        auto *ack = button(tr("Acknowledge"), kind);
-        ack->setToolTip(tr("Known and intended: recorded in the hardware file and not reported again"));
-        connect(ack, &QPushButton::clicked, this, [this, key] { run(QJsonObject{{"op", "ack"}, {"key", key}}); });
-        h->addWidget(ack);
-        return whole;
-    }
-    // (the check's card is the amber one while something is open)
-    bool checkIsNote() const
-    {
-        for (const auto &v : findings())
-            if (!v.toObject()["acknowledged"].toBool() && v.toObject()["class"].toString() != "note")
-                return true;
-        return false;
-    }
-
-    // a row of the tree marked and scrolled to
-    void reveal(const QString &key)
-    {
-        pick(key);
-        for (hwui::Row *r : std::as_const(rowList))
-            if (r->key == key)
-                treeArea->ensureWidgetVisible(r);
-    }
-
-    // ---- the tree
-
-    void buildTree()
-    {
-        const int at = treeArea->verticalScrollBar()->value();
-        clear(rows);
-        rowList.clear();
-        QSet<QString> flagged;      // parts a finding names
-        for (const auto &v : findings())
-            if (!v.toObject()["acknowledged"].toBool() && v.toObject()["class"].toString() != "note")
-                flagged.insert(v.toObject()["part"].toString());
-        auto add = [this](const QString &key, const QString &name, const QString &tag, int depth, bool head, bool off) {
-            auto *r = new hwui::Row;
-            r->key = key;
-            r->name = name;
-            r->tag = tag;
-            r->depth = depth;
-            r->head = head;
-            r->off = off;
-            r->setAccessibleName(tag.isEmpty() ? name : QStringLiteral("%1, %2").arg(name, tag));
-            connect(r, &QAbstractButton::clicked, this, [this, key] { pick(key); });
-            rows->addWidget(r);
-            rowList << r;
-            return r;
-        };
-        const QJsonObject boards = file()["boards"].toObject();
-        QStringList order = boards.keys();
-        // the printer's own computer first
-        std::stable_sort(order.begin(), order.end(), [&](const QString &a, const QString &b) { return boards[a].toObject()["host"].toBool() > boards[b].toObject()["host"].toBool(); });
-        const QList<QJsonObject> all = parts();
-        const QList<Chip> chipsHere = chipList();
-        QSet<QString> placed;
-        auto partRows = [&](const QString &board, const QString &chip, int depth) {
-            for (const QJsonObject &p : all) {
-                const QPair<QString, QString> where = placeOf(p);
-                if (where.first != board || where.second != chip)
-                    continue;
-                const QString pid = p["id"].toString();
-                placed.insert(pid);
-                const bool off = !p["enabled"].toBool(true);
-                hwui::Row *r = add(QStringLiteral("part:") + pid, partName(p), off ? tr("disabled") : QString(), depth, false, off);
-                r->warn = flagged.contains(pid);
-                r->setToolTip(tr("%1 · Klipper's [%2]").arg(p["name"].toString(), p["cfg"].toString()));
-            }
-        };
-        for (const QString &b : std::as_const(order)) {
-            const QJsonObject bo = boards[b].toObject();
-            const bool host = bo["host"].toBool(), off = boardOff(b);
-            add(QStringLiteral("board:") + b, host ? tr("The printer's computer · %1").arg(boardName(b)) : boardName(b), host ? tr("emulated") : off ? tr("disabled") : QString(), 0, true, off);
-            for (const Chip &c : chipsHere) {
-                if (c.board != b)
-                    continue;
-                const bool coff = c.run.isEmpty();
-                hwui::Row *r = add(QStringLiteral("chip:%1.%2").arg(b, c.name), chipName(b, c.name), coff ? tr("disabled") : c.run, 1, false, coff);
-                r->amberTag = c.run == "simulated";
-                r->setToolTip(c.family.toUpper());
-                partRows(b, c.name, 2);
-            }
-            partRows(b, QString(), 1);
-        }
-        // (a part whose place names no board of the file: listed, so that it can be seen and moved)
-        for (const QJsonObject &p : all)
-            if (!placed.contains(p["id"].toString()))
-                add(QStringLiteral("part:") + p["id"].toString(), partName(p), tr("not plugged in"), 0, false, true);
-        rows->addStretch(1);
-        bool found = false;
-        for (hwui::Row *r : std::as_const(rowList))
-            found = found || r->key == picked;
-        if (!found)
-            picked = rowList.size() > 2 ? rowList[2]->key : rowList.isEmpty() ? QString() : rowList[0]->key;
-        for (hwui::Row *r : std::as_const(rowList))
-            r->setChecked(r->key == picked);
-        QTimer::singleShot(0, treeArea, [this, at] { treeArea->verticalScrollBar()->setValue(at); });
-    }
-
     // ---- the detail
 
     QLabel *smallWords(const QString &text, const QColor &c) { return words(text, c, QFont::Medium, 0.87); }
-
-    void buildDetail()
-    {
-        const shell::Look l = shell::look();
-        auto *box = new QWidget;
-        auto *v = new QVBoxLayout(box);
-        v->setContentsMargins(16, 14, 16, 14);
-        v->setSpacing(12);
-        const QString kind = picked.section(':', 0, 0), what = picked.section(':', 1);
-        if (kind == "part")
-            partDetail(v, part(what));
-        else if (kind == "chip")
-            chipDetail(v, what.section('.', 0, 0), what.section('.', 1));
-        else if (kind == "board")
-            boardDetail(v, what);
-        v->addStretch(1);
-        detailArea->setWidget(box);     // (the one before is deleted by the area)
-    }
 
     void title(QVBoxLayout *v, const QString &name, const QString &what)
     {
@@ -2299,49 +2007,6 @@ private:
         nl->setContentsMargins(12, 8, 12, 8);
         nl->addWidget(words(text, shell::look().noteText));
         v->addWidget(note);
-    }
-
-    void boardDetail(QVBoxLayout *v, const QString &b)
-    {
-        const shell::Look l = shell::look();
-        const QJsonObject bo = file()["boards"].toObject()[b].toObject();
-        const bool host = bo["host"].toBool(), off = boardOff(b);
-        title(v, host ? tr("The printer's computer") : boardName(b),
-              host ? tr("%1. It runs the printer's Linux, Klipper and the screen. Always emulated.").arg(bo["name"].toString()) : bo["name"].toString());
-        QStringList chipsOn, partsOn;
-        for (const Chip &c : chipList())
-            if (c.board == b)
-                chipsOn << c.name;
-        for (const QJsonObject &p : parts())
-            if (placeOf(p).first == b)
-                partsOn << partName(p);
-        if (off)
-            noteBox(v, disabledMeans() + QStringLiteral(" ") + tr("Also left out with it: %1.").arg(goes(chipsOn, partsOn)));
-        else if (!host)
-            v->addWidget(words(tr("On it: %1.").arg(goes(chipsOn, partsOn)), l.soft));
-        foot(v, tr("In the file"), QStringLiteral("boards.%1 = %2 (rev %3)").arg(b, bo["is"].toString()).arg(bo["rev"].toInt()), QString(), QString());
-        auto *buttons = new QHBoxLayout;
-        buttons->setSpacing(8);
-        if (host) {
-            auto *d = button(tr("Disable, but keep it here"), "plain");
-            d->setEnabled(false);
-            buttons->addWidget(d);
-            buttons->addWidget(words(tr("Cannot be disabled: the printer's own software runs on this computer. Without it there is nothing to start."), l.softer), 1);
-        } else if (off) {
-            auto *e = button(tr("Enable again"), "main");
-            connect(e, &QPushButton::clicked, this, [this, b] { run(QJsonObject{{"op", "enable"}, {"what", b}}); });
-            buttons->addWidget(e);
-            buttons->addStretch(1);
-        } else {
-            auto *d = button(tr("Disable, but keep it here"), "plain");
-            connect(d, &QPushButton::clicked, this, [this, b, chipsOn, partsOn] {
-                disableWith(b, boardName(b), chipsOn, partsOn,
-                            tr("Klipper will look for its chip on the serial line, find nothing and report an error, as if the board's cable were unplugged."));
-            });
-            buttons->addWidget(d);
-            buttons->addStretch(1);
-        }
-        v->addLayout(buttons);
     }
 
     // "its chip mcu and 15 parts: X motor, Y motor ..."
@@ -2459,418 +2124,6 @@ private:
         v->addWidget(w);
     }
 
-    // a number as the file writes it: 60, 7.53
-    static QString num(double d) { return QString::number(d, 'g', 10); }
-
-    void partDetail(QVBoxLayout *v, const QJsonObject &p)
-    {
-        if (p.isEmpty())
-            return;
-        const shell::Look l = shell::look();
-        const QString pid = p["id"].toString();
-        const bool off = !p["enabled"].toBool(true);
-        const QString under = wentWith(pid, true);
-        QStringList what{p["name"].toString()};
-        const QJsonObject drv = p["driver"].toObject();
-        if (!drv.isEmpty())
-            what << tr("through the board's driver %1 (%2)").arg(drv["id"].toString(), drv["is"].toString().section('/', 1).toUpper());
-        if (p["drives"].isString())
-            what << (p["drives"].toString() == "e" ? tr("pushes the filament") : tr("moves the %1 axis").arg(p["drives"].toString().toUpper()));
-        if (p["senses"].isString())
-            what << tr("measures the %1").arg(part(p["senses"].toString()).isEmpty() ? p["senses"].toString() : partName(part(p["senses"].toString())).toLower());
-        title(v, partName(p), what.join(QStringLiteral(" · ")) + QStringLiteral("."));
-        if (off)
-            noteBox(v, under.isEmpty() ? disabledMeans() : tr("Left out of the machine because %1 is disabled.").arg(under));
-        // what the config check says of it
-        for (const auto &fv : findings()) {
-            const QJsonObject f = fv.toObject();
-            if (f["part"].toString() == pid && !f["acknowledged"].toBool() && f["class"].toString() != "note" && !(off && f["class"].toString() == "disabled"))
-                noteBox(v, tr("Config check: %1").arg(sentence(f)));
-        }
-        // what today's runtime leaves out of the machine although the file has it
-        for (const auto &nv : file()["not_carried"].toArray())
-            if (nv.toString().startsWith(pid + QStringLiteral(" (")) && !off)
-                v->addWidget(words(tr("Not simulated: %1.").arg(nv.toString().section(QStringLiteral("): "), 1).section(QStringLiteral(" - left out"), 0, 0)), l.waitText));
-        // its values, two to a line
-        auto *grid = new QGridLayout;
-        grid->setHorizontalSpacing(16);
-        grid->setVerticalSpacing(10);
-        grid->setColumnStretch(0, 1);
-        grid->setColumnStretch(1, 1);
-        int n = 0;
-        // (caution: said under the field in amber - a value the machine does not use, a value that was refused)
-        auto field = [&](const QString &label, QWidget *editor, const QString &hint, const QString &caution = QString()) {
-            auto *f = new QVBoxLayout;
-            f->setSpacing(4);
-            f->addWidget(smallWords(label, l.softer));
-            editor->setMinimumHeight(32);
-            editor->setAccessibleName(label);
-            f->addWidget(editor);
-            auto *hl = words(hint, l.softer, QFont::Normal, 0.87);
-            hl->setVisible(!hint.isEmpty());
-            f->addWidget(hl);
-            if (!caution.isEmpty()) {
-                auto *cl = words(caution, l.waitText, QFont::Normal, 0.87);
-                cl->setTextInteractionFlags(Qt::TextSelectableByMouse);
-                f->addWidget(cl);
-            }
-            f->addStretch(1);
-            grid->addLayout(f, n / 2, n % 2);
-            n++;
-        };
-        // what was refused of this part's values: the sentence without the command's first line where it has two
-        auto refusal = [this](const QString &key) {
-            if (refusedField != key)
-                return QString();
-            QString why = refusedWhy.trimmed();
-            if (why.contains('\n') && why.section('\n', 0, 0).contains(QStringLiteral("nothing was changed")))
-                why = why.section('\n', 1).trimmed();
-            return tr("Not changed: %1").arg(why);
-        };
-        // its name: the file's "label"; empty gives it back the name made from what it is
-        auto *name = new QLineEdit(refusedField == "label" ? refusedTyped : partName(p));
-        name->setObjectName(QStringLiteral("hwField:label"));
-        name->setMaxLength(60);
-        const QString named = partName(p);
-        connect(name, &QLineEdit::editingFinished, this, [this, name, pid, named] {
-            const QString t = name->text().trimmed();
-            if (t != named)
-                run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{"label", t}}}}, nullptr, QStringLiteral("label"), t);
-        });
-        field(tr("Name"), name, tr("Any name you like; in the file it stays %1. Leave empty to name it after its type.").arg(pid), refusal(QStringLiteral("label")));
-        auto *where = new QLineEdit(whereWords(p["on"]));
-        where->setReadOnly(true);
-        where->setCursorPosition(0);
-        field(tr("Connected to"), where, tr("Changed with \"Move to another connector\""));
-        const QJsonObject params = p["params"].toObject(), set = p["set"].toObject();
-        for (auto it = params.begin(); it != params.end(); ++it) {
-            const QString key = it.key();
-            const QJsonObject d = it.value().toObject();
-            const QJsonValue now = set.contains(key) ? set[key] : d["default"];
-            const QString unit = d["unit"].toString();
-            QStringList hint;
-            if (!d["about"].toString().isEmpty())
-                hint << d["about"].toString().left(1).toUpper() + d["about"].toString().mid(1);
-            const QJsonArray range = d["range"].toArray(), values = d["values"].toArray();
-            if (range.size() == 2)
-                hint << tr("%1 to %2%3").arg(num(range[0].toDouble()), num(range[1].toDouble()), unit.isEmpty() ? QString() : QStringLiteral(" ") + unit);
-            auto text = [](const QJsonValue &x) { return x.isString() ? x.toString() : num(x.toDouble()); };
-            if (set.contains(key) && set[key] != d["default"])
-                hint << tr("the part type's default is %1").arg(text(d["default"]));
-            QWidget *editor;
-            const QString label = hwui::human(key);
-            auto send = [this, pid, key](const QString &value) { run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{key, value}}}}, nullptr, key, value); };
-            const bool refused = refusedField == key;
-            QStringList caution;
-            if (refused)
-                caution << refusal(key);
-            // (the core names the values today's simulated machine has no use for, each with why)
-            const QString unused = p["not_used"].toObject()[key].toString();
-            if (!unused.isEmpty())
-                caution << tr("Saved, but the simulated machine does not use this value yet: %1.").arg(unused);
-            if (!values.isEmpty()) {
-                auto *c = new QComboBox;
-                for (const auto &x : values)
-                    c->addItem(text(x));
-                c->setCurrentIndex(qMax(0, c->findText(text(now))));
-                connect(c, &QComboBox::activated, this, [c, send, now, text] {
-                    if (c->currentText() != text(now))
-                        send(c->currentText());
-                });
-                editor = c;
-            } else if (d["default"].isDouble()) {
-                auto *s = new QDoubleSpinBox;
-                const double typed = refused ? refusedTyped.toDouble() : now.toDouble();
-                const bool whole = d["default"].toDouble() == std::floor(d["default"].toDouble()) && typed == std::floor(typed);
-                s->setDecimals(whole ? 0 : 3);
-                // (not held to the range: a number outside it would become another one without a word. It is
-                // sent as typed; the core refuses it with the range, which is then said under the field)
-                s->setRange(-1e9, 1e9);
-                s->setValue(typed);
-                if (!unit.isEmpty())
-                    s->setSuffix(QStringLiteral(" ") + unit);
-                s->setKeyboardTracking(false);
-                connect(s, &QDoubleSpinBox::editingFinished, this, [this, s, send, now, refused] {
-                    if (s->value() != now.toDouble()) {
-                        send(num(s->value()));
-                    } else if (refused) {       // (back at the value it has: the refusal goes)
-                        refusedField.clear();
-                        QTimer::singleShot(0, this, [this] { buildDetail(); });
-                    }
-                });
-                editor = s;
-            } else {
-                auto *e = new QLineEdit(refused ? refusedTyped : text(now));
-                connect(e, &QLineEdit::editingFinished, this, [e, send, now, text] {
-                    if (e->text().trimmed() != text(now) && !e->text().trimmed().isEmpty())
-                        send(e->text().trimmed());
-                });
-                editor = e;
-            }
-            editor->setObjectName(QStringLiteral("hwField:") + key);
-            editor->setEnabled(!off);
-            field(label, editor, hint.join(QStringLiteral("; ")), caution.join(QStringLiteral("\n")));
-        }
-        auto *note = new QLineEdit(p["note"].toString());
-        note->setObjectName(QStringLiteral("hwField:note"));
-        note->setPlaceholderText(tr("Your own note, saved in the file"));
-        const QString had = p["note"].toString();
-        connect(note, &QLineEdit::editingFinished, this, [this, note, pid, had] {
-            if (note->text().trimmed() != had)
-                run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{"note", note->text().trimmed()}}}});
-        });
-        field(tr("Note"), note, QString());
-        v->addLayout(grid);
-        QStringList pins;
-        for (const auto &x : p["pins"].toArray())
-            pins << x.toString();
-        foot(v, tr("Klipper calls it"), QStringLiteral("[%1]").arg(p["cfg"].toString()), pins.isEmpty() ? tr("In the file") : tr("Pins"),
-             pins.isEmpty() ? QStringLiteral("parts.%1").arg(pid) : pins.join(QStringLiteral(" · ")) + tr("   (parts.%1, line %2)").arg(pid).arg(p["line"].toInt()));
-        if (!under.isEmpty())
-            return;
-        auto *buttons = new QHBoxLayout;
-        buttons->setSpacing(8);
-        auto *move = button(tr("Move to another connector"), "plain");
-        connect(move, &QPushButton::clicked, this, [this, pid] { movePart(pid); });
-        buttons->addWidget(move);
-        if (off) {
-            auto *e = button(tr("Enable again"), "main");
-            connect(e, &QPushButton::clicked, this, [this, pid] { run(QJsonObject{{"op", "enable"}, {"what", pid}}); });
-            buttons->addWidget(e);
-        } else {
-            auto *d = button(tr("Disable, but keep it here"), "plain");
-            d->setToolTip(tr("It stays in the hardware file and is left out of the simulated machine from the next start. The printer's firmware is not told and may not notice."));
-            connect(d, &QPushButton::clicked, this, [this, pid] { run(QJsonObject{{"op", "disable"}, {"what", pid}}); });
-            buttons->addWidget(d);
-        }
-        auto *out = button(tr("Remove"), "danger", "hw");
-        connect(out, &QPushButton::clicked, this, [this, pid, p] {
-            if (QMessageBox::question(this, tr("Remove"), tr("Remove %1 from the hardware file? Its entry is deleted (Undo brings it back). To keep it in the file but leave it out of the machine, disable it instead.").arg(partName(p))) == QMessageBox::Yes)
-                run(QJsonObject{{"op", "remove"}, {"part", pid}});
-        });
-        buttons->addWidget(out);
-        buttons->addStretch(1);
-        v->addLayout(buttons);
-    }
-
-    // ---- dialogs
-
-    // The places a part of a type can go: the free sockets of its kind, then - a part with one
-    // line - each chip's pins with nothing on them. `mine`: the part being moved (its own place is free to it)
-    void fillPlaces(QComboBox *c, const QJsonObject &type, const QString &mine) const
-    {
-        c->clear();
-        const QString plugs = type["plugs"].toString();
-        const QJsonObject ch = data["choices"].toObject();
-        for (const auto &v : ch["connectors"].toArray()) {
-            const QJsonObject k = v.toObject();
-            if (k["type"].toString() != plugs)
-                continue;
-            const QString on = k["part"].toString();
-            if (!on.isEmpty() && on != mine && k["part_enabled"].toBool())
-                continue;       // taken
-            QStringList pins;
-            for (const auto &x : k["pins"].toArray())
-                pins << x.toString();
-            QString t = tr("%1 · socket %2  (%3)").arg(boardName(k["board"].toString()), k["name"].toString(), pins.join(QStringLiteral(", ")));
-            if (on == mine && !mine.isEmpty())
-                t += tr("  - current");
-            else if (!on.isEmpty())
-                t += tr("  - free while %1 is disabled").arg(on);
-            c->addItem(t, k["where"].toString());
-        }
-        if (type["signals"].toArray().size() == 1) {
-            for (const auto &v : ch["pins"].toArray()) {
-                const QJsonObject k = v.toObject();
-                for (const auto &x : k["free"].toArray()) {
-                    if (plugs == "analog" && !x.toObject()["analog"].toBool())
-                        continue;
-                    c->addItem(tr("%1 · pin %2 of chip %3").arg(boardName(k["board"].toString()), x.toObject()["pin"].toString(), k["chip"].toString()),
-                               QStringLiteral("%1.%2.%3").arg(k["board"].toString(), k["chip"].toString(), x.toObject()["pin"].toString()));
-                }
-            }
-        }
-    }
-
-    QJsonObject typeOf(const QString &is) const
-    {
-        for (const auto &v : data["choices"].toObject()["types"].toArray())
-            if (v.toObject()["id"].toString() == is)
-                return v.toObject();
-        return {};
-    }
-
-    // A dialog's OK does one command; a refusal is said in the dialog, which stays open
-    void commandDialog(QDialog &d, QLabel *wrong, QDialogButtonBox *buttons, std::function<QJsonObject()> op)
-    {
-        connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-        connect(buttons, &QDialogButtonBox::accepted, &d, [this, &d, wrong, buttons, op] {
-            const QJsonObject o = op();
-            if (o.isEmpty())
-                return;
-            buttons->setEnabled(false);
-            changes++;
-            const QByteArray i = id.toUtf8(), t = QJsonDocument(o).toJson(QJsonDocument::Compact);
-            QDialog *dp = &d;
-            async(&d, [i, t] { return take(nvm_hw_do_json(i.constData(), t.constData())); }, [this, dp, wrong, buttons](const QJsonObject &r) {
-                buttons->setEnabled(true);
-                changes++;
-                if (!r["ok"].toBool()) {
-                    wrong->setText(r["error"].toString());
-                    wrong->show();
-                    return;
-                }
-                QStringList lines;
-                for (const auto &l : r["lines"].toArray())
-                    if (!l.toString().startsWith("from the printer's next start") && !l.toString().startsWith("config check:"))
-                        lines << l.toString().trimmed();
-                say(lines.join('\n'));
-                if (running())
-                    changedWhileRunning = true;
-                dp->accept();
-            });
-        });
-        d.exec();
-        fetch(true);
-        if (onChanged)
-            onChanged();
-    }
-
-    void movePart(const QString &pid)
-    {
-        const QJsonObject p = part(pid), type = typeOf(p["is"].toString());
-        QDialog d(this);
-        d.setWindowTitle(tr("Move to another connector"));
-        d.setMinimumWidth(520);
-        auto *l = new QVBoxLayout(&d);
-        l->addWidget(words(tr("%1 is on: %2").arg(partName(p), whereWords(p["on"])), shell::look().text));
-        auto *where = new QComboBox;
-        fillPlaces(where, type, pid);
-        where->setCurrentIndex(qMax(0, where->findData(p["on"].toString())));
-        l->addWidget(where);
-        const int free = where->count() - (where->findData(p["on"].toString()) >= 0);
-        auto *about = words(free > 0 ? tr("Listed: the free sockets it fits%1. printer.cfg is not changed: the config check will tell you if it then expects the part elsewhere.")
-                                           .arg(type["signals"].toArray().size() == 1 ? tr(", and unused chip pins") : QString())
-                                     : tr("No other socket of its kind is free on this printer's boards%1.").arg(type["signals"].toArray().size() == 1 ? QString() : tr(", and a part with several lines can only be put on single pins by editing the file")),
-                            shell::look().soft);
-        l->addWidget(about);
-        auto *wrong = words(QString(), shell::look().waitText);
-        wrong->hide();
-        l->addWidget(wrong);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        buttons->button(QDialogButtonBox::Ok)->setText(tr("Move"));
-        buttons->button(QDialogButtonBox::Ok)->setEnabled(free > 0);
-        l->addWidget(buttons);
-        commandDialog(d, wrong, buttons, [where, pid, p]() -> QJsonObject {
-            if (where->currentData().toString() == p["on"].toString())
-                return {};
-            return QJsonObject{{"op", "plug"}, {"part", pid}, {"to", where->currentData().toString()}};
-        });
-    }
-
-    void addPart()
-    {
-        const shell::Look lk = shell::look();
-        QDialog d(this);
-        d.setWindowTitle(tr("Add a part"));
-        d.setMinimumWidth(560);
-        auto *l = new QVBoxLayout(&d);
-        auto *form = new QFormLayout;
-        auto *type = new QComboBox;
-        QList<QJsonObject> types;
-        for (const auto &v : data["choices"].toObject()["types"].toArray())
-            types << v.toObject();
-        std::stable_sort(types.begin(), types.end(), [](const QJsonObject &a, const QJsonObject &b) { return a["kind"].toString() < b["kind"].toString(); });
-        for (const QJsonObject &t : std::as_const(types))
-            type->addItem(QStringLiteral("%1: %2").arg(hwui::human(t["kind"].toString()), t["name"].toString()), t["id"].toString());
-        type->setCurrentIndex(qMax(0, type->findData(QStringLiteral("fan/fan"))));
-        form->addRow(tr("What"), type);
-        auto *about = words(QString(), lk.soft);
-        form->addRow(QString(), about);
-        auto *where = new QComboBox;
-        form->addRow(tr("Connected to"), where);
-        auto *name = new QLineEdit;
-        name->setPlaceholderText(tr("its name in the file: lowercase letters, digits, _"));
-        name->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[a-z0-9_]{1,40}")), name));
-        form->addRow(tr("Name"), name);
-        auto *cfg = new QLineEdit;
-        cfg->setPlaceholderText(tr("its section in printer.cfg, if not its name"));
-        cfg->setToolTip(tr("The printer.cfg section for this part, for example: fan_generic case"));
-        form->addRow(tr("Klipper calls it"), cfg);
-        l->addLayout(form);
-        auto *valuesBox = new QWidget;
-        auto *vf = new QFormLayout(valuesBox);
-        vf->setContentsMargins(0, 0, 0, 0);
-        l->addWidget(valuesBox);
-        l->addWidget(words(tr("The part is added to the simulated machine at the printer's next start. printer.cfg is not changed: until it has a section for the part, the config check lists it as not used."), lk.softer));
-        auto *wrong = words(QString(), lk.waitText);
-        wrong->hide();
-        l->addWidget(wrong);
-        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        buttons->button(QDialogButtonBox::Ok)->setText(tr("Add"));
-        l->addWidget(buttons);
-        auto values = std::make_shared<QHash<QString, std::function<QString()>>>();
-        auto follow = [=] {
-            const QJsonObject t = typeOf(type->currentData().toString());
-            about->setText(t["about"].toString());
-            fillPlaces(where, t, QString());
-            const bool some = where->count() > 0;
-            if (!some)
-                where->addItem(t["signals"].toArray().size() == 1 ? tr("no free socket or pin for it") : tr("no free socket of its kind (\"%1\") on this printer's boards").arg(t["plugs"].toString()));
-            where->setEnabled(some);
-            values->clear();
-            while (vf->rowCount())
-                vf->removeRow(0);
-            const QJsonObject params = t["params"].toObject();
-            for (auto it = params.begin(); it != params.end(); ++it) {
-                const QJsonObject pd = it.value().toObject();
-                const QJsonValue def = pd["default"];
-                const QString unit = pd["unit"].toString(), key = it.key();
-                const QString label = hwui::human(key) + (unit.isEmpty() ? QString() : QStringLiteral(", %1").arg(unit));
-                if (!pd["values"].toArray().isEmpty()) {
-                    auto *c = new QComboBox;
-                    for (const auto &x : pd["values"].toArray())
-                        c->addItem(x.isString() ? x.toString() : num(x.toDouble()));
-                    c->setCurrentIndex(qMax(0, c->findText(def.isString() ? def.toString() : num(def.toDouble()))));
-                    c->setToolTip(pd["about"].toString());
-                    vf->addRow(label, c);
-                    const QString was = c->currentText();
-                    values->insert(key, [c, was] { return c->currentText() == was ? QString() : c->currentText(); });
-                } else {
-                    const QString was = def.isString() ? def.toString() : def.isDouble() ? num(def.toDouble()) : QString();
-                    auto *e = new QLineEdit(was);
-                    const QJsonArray range = pd["range"].toArray();
-                    e->setToolTip(pd["about"].toString());
-                    if (range.size() == 2)
-                        e->setPlaceholderText(tr("%1 to %2").arg(num(range[0].toDouble()), num(range[1].toDouble())));
-                    vf->addRow(label, e);
-                    values->insert(key, [e, was] { return e->text().trimmed() == was ? QString() : e->text().trimmed(); });
-                }
-            }
-            buttons->button(QDialogButtonBox::Ok)->setEnabled(some);
-            valuesBox->setVisible(vf->rowCount() > 0);
-        };
-        connect(type, &QComboBox::currentIndexChanged, &d, follow);
-        follow();
-        commandDialog(d, wrong, buttons, [=]() -> QJsonObject {
-            if (name->text().isEmpty()) {
-                wrong->setText(tr("Enter a name: lowercase letters, digits and _ (for example case_fan)."));
-                wrong->show();
-                name->setFocus();
-                return {};
-            }
-            QJsonObject vals;
-            if (!cfg->text().trimmed().isEmpty())
-                vals["cfg"] = cfg->text().trimmed();
-            for (auto it = values->begin(); it != values->end(); ++it)
-                if (!it.value()().isEmpty())
-                    vals[it.key()] = it.value()();
-            return QJsonObject{{"op", "add"}, {"name", name->text()}, {"type", type->currentData().toString()}, {"on", where->currentData().toString()}, {"values", vals}};
-        });
-        if (!part(name->text()).isEmpty() || d.result() == QDialog::Accepted)
-            picked = QStringLiteral("part:") + name->text();
-    }
-
     // the programs flashed into the chip by software on the printer (flashhist.rs, `scribbler chips ID history`): one line, a small dialog
     void flashLine(QVBoxLayout *v, const QString &c)
     {
@@ -2939,62 +2192,6 @@ private:
         d.exec();
     }
 
-    // the saves of the hardware file, newest first, and going back to one
-    void history()
-    {
-        const QByteArray i = id.toUtf8();
-        async(this, [i] { return take(nvm_hw_do_json(i.constData(), "{\"op\":\"history\"}")); }, [this](const QJsonObject &r) {
-            if (!r["ok"].toBool())
-                return say(r["error"].toString(), true);
-            QDialog d(this);
-            d.setWindowTitle(tr("History of the hardware file"));
-            d.resize(640, 380);
-            auto *l = new QVBoxLayout(&d);
-            l->addWidget(words(tr("Every change to the hardware file is kept (the newest 20), whether made here, by command or by hand. Going back to one is itself a change, which Undo reverses."), shell::look().soft));
-            auto *list = new QTreeWidget;
-            list->setHeaderLabels({tr("When"), tr("What changed")});
-            list->setRootIsDecorated(false);
-            static const QRegularExpression line(QStringLiteral("^\\s+(\\d+)\\s+(\\S+) (\\S+) UTC\\s+(.*?)(\\s+<- the file now)?$"));
-            QList<QPair<qint64, QTreeWidgetItem *>> items;
-            bool moves = false;     // (after its saves, the printer's moves to the file and back: shown in their place by time, not gone back to)
-            for (const auto &v : r["lines"].toArray()) {
-                moves = moves || v.toString().startsWith(QStringLiteral("moves between"));
-                const auto m = line.match(v.toString());
-                if (!m.hasMatch())
-                    continue;
-                QDateTime t = QDateTime::fromString(m.captured(2) + ' ' + m.captured(3), QStringLiteral("yyyy-MM-dd HH:mm:ss"));
-                t.setTimeZone(QTimeZone::utc());
-                QString what = m.captured(4);
-                what.replace(QStringLiteral("changed: "), QString());
-                if (moves)
-                    what = tr("Moved %1").arg(what);
-                auto *it = new QTreeWidgetItem({QLocale().toString(t.toLocalTime(), QLocale::ShortFormat), m.captured(5).isEmpty() ? what : tr("%1   (current)").arg(what)});
-                it->setData(0, Qt::UserRole, m.captured(1));
-                it->setData(0, Qt::UserRole + 1, moves || !m.captured(5).isEmpty());
-                it->setToolTip(1, what);
-                items << qMakePair(m.captured(1).toLongLong(), it);
-            }
-            // (the newest first)
-            std::stable_sort(items.begin(), items.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
-            for (const auto &p : std::as_const(items))
-                list->addTopLevelItem(p.second);
-            list->resizeColumnToContents(0);
-            l->addWidget(list, 1);
-            auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
-            auto *back = buttons->addButton(tr("Go back to this one"), QDialogButtonBox::ActionRole);
-            back->setEnabled(false);
-            connect(list, &QTreeWidget::currentItemChanged, &d, [back](QTreeWidgetItem *it) { back->setEnabled(it && !it->data(0, Qt::UserRole + 1).toBool()); });
-            connect(back, &QPushButton::clicked, &d, [this, &d, list] {
-                const QString stamp = list->currentItem()->data(0, Qt::UserRole).toString();
-                d.accept();
-                run(QJsonObject{{"op", "revert"}, {"to", stamp}});
-            });
-            connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
-            l->addWidget(buttons);
-            d.exec();
-        });
-    }
-
     void unadopt()
     {
         if (QMessageBox::question(this, tr("Follow printer.cfg again"),
@@ -3011,17 +2208,17 @@ private:
     }
 
     QString id, picked, legacyFor;
-    QString refusedField, refusedTyped, refusedWhy;     // the value of the part shown that the core refused last: its key, what was typed, why
+    int waiting = 0;                // the changes made while it runs, which wait for a restart (and the parts they are of)
+    QSet<QString> waitingParts;
     QJsonObject data, chips;        // nvm_hw_file_json's and nvm_tweaks_json's answers
     QSet<QString> openMore;
     bool asking = false, again = false, busy = false, changedWhileRunning = false;
     int changes = 0;                // counts up when a command starts and when it ends: what was read across one is read again
-    QVBoxLayout *top, *rows, *checkLay;
+    QVBoxLayout *top, *checkLay;
     QSplitter *pageSplit;
     QScrollArea *checkArea;
     QStackedWidget *body;
-    QScrollArea *treeArea, *detailArea;
-    QList<hwui::Row *> rowList;
+    hwk::Editor *editor;
     LegacyHardware *legacy;
     shell::OneLine *said;
     QTimer *timer;

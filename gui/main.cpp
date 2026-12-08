@@ -4429,6 +4429,7 @@ private:
     {
         hwPage = new HardwarePage;
         hwPage->onChanged = [this] { refreshStatus(); };
+        hwPage->onRestart = [this] { restartCurrent(); };
         hwPage->onChipDetails = [this](const QString &chipName) {
             if (PrinterWindow *w = openWindow(current))
                 w->showChip(chipName);
@@ -4968,6 +4969,10 @@ private:
         };
         // (each chip's run mode: on the Hardware page)
         settingsPage->onChips = [this] { showTab(tr("Hardware")); };
+        settingsPage->onHardware = [this](const QString &what, const QString &arg) {
+            showTab(tr("Hardware"));
+            QTimer::singleShot(700, hwPage, [this, what, arg] { hwPage->play(what, arg); });
+        };
         tabs->addTab(settingsPage, tr("Settings"));
     }
 
@@ -5213,13 +5218,52 @@ private:
         async(this, [i] { return take(nvm_start_json(i.constData())); }, [this, id](const QJsonObject &r) {
             starting = false;
             statusBar()->clearMessage();
-            complain(this, r);
+            // (a network whose part is disabled: said with the ways out, hwsettings.h)
+            if (r["ok"].toBool() || !hwk::startRefused(this, currentName, r["error"].toString(), [this] { showTab(tr("Settings")); }, [this, id](const QString &part) {
+                    const QByteArray i = id.toUtf8(), o = QJsonDocument(QJsonObject{{"op", "enable"}, {"what", part}}).toJson(QJsonDocument::Compact);
+                    async(this, [i, o] { return take(nvm_hw_do_json(i.constData(), o.constData())); }, [this](const QJsonObject &e) {
+                        complain(this, e);
+                        if (e["ok"].toBool())
+                            start();
+                    });
+                }))
+                complain(this, r);
             refreshList();
             if (!r["ok"].toBool())
                 return;
             PrinterWindow *w = openWindow(id);
             if (!r["note"].toString().isEmpty())
                 QMessageBox::information(w, tr("scribbler"), r["note"].toString());
+        });
+    }
+
+    // Restart (the Hardware page's "Restart now"): asked only where a print would be lost, as Power off
+    void restartCurrent()
+    {
+        if (current.isEmpty() || !runningNow)
+            return;
+        const QString id = current, name = currentName;
+        auto go = [this, id] {
+            QByteArray i = id.toUtf8();
+            statusBar()->showMessage(tr("Restarting…"));
+            hwPage->restarting();
+            async(this, [i] { take(nvm_stop_json(i.constData())); return take(nvm_start_json(i.constData())); }, [this](const QJsonObject &r) {
+                statusBar()->clearMessage();
+                complain(this, r);
+                refreshList();
+                hwPage->restarted(r["ok"].toBool());
+                hwPage->load(current);
+            });
+        };
+        if (status["services"].toObject()["job"].toString().isEmpty()) {
+            if (sureToCut(this, windowTitle(), name, QString(), true))
+                go();
+            return;
+        }
+        QByteArray i = id.toUtf8();
+        async(this, [i] { return take(nvm_lan_json(i.constData(), "status", "")); }, [this, name, go](const QJsonObject &r) {
+            if (sureToCut(this, windowTitle(), name, r["ok"].toBool() ? r["job"].toObject()["state"].toString() : QString(), true))
+                go();
         });
     }
 
