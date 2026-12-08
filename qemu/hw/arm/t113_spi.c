@@ -44,8 +44,11 @@
  *   84 34       the same without the ff
  *   10 a a a    program the page register into page a: bits can only go from 1 to 0
  *   d8 a a a    erase the block that page a is in
- * Its error correction is its own affair: bytes are kept as written and it never reports an
- * error.  Nothing takes time: "busy" is never seen.
+ * Its error correction is its own affair: bytes are kept as written, and an error is reported
+ * only when its storage fails (a fault set on the drive, ../misc/scribbler_storage_faults.c): a
+ * page that cannot be read reads "ECC: uncorrectable" (status bits 5..4 = 10), a program or an
+ * erase that cannot be done "program failed" (bit 3) or "erase failed" (bit 2), until the next
+ * of its kind.  Nothing takes time: "busy" is never seen.
  *
  * Inferred, not from the drivers' sources: the registers' values after power-on (a0 = 0x38,
  * b0 = 0x10, from GigaDevice's data sheets as remembered - the drivers write both before
@@ -92,6 +95,7 @@ struct SpiNand {
     uint32_t addr;
     bool cleared;
     uint8_t page[NAND_RAW];
+    uint8_t failed;             /* status bits: 0x20 the last page read was not readable, 0x08 a program, 0x04 an erase failed */
     bool debug;
 };
 
@@ -99,8 +103,10 @@ static void nand_load(SpiNand *c, uint32_t page)
 {
     int i;
 
+    c->failed &= ~0x30;
     if (page >= NAND_PAGES || blk_pread(c->blk, (int64_t)page * NAND_RAW, NAND_RAW, c->page, 0) < 0) {
         memset(c->page, 0xff, NAND_RAW);
+        c->failed |= page < NAND_PAGES ? 0x20 : 0;
         return;
     }
     for (i = 0; i < NAND_RAW; i++) {
@@ -113,14 +119,16 @@ static void nand_program(SpiNand *c, uint32_t page)
     uint8_t now[NAND_RAW];
     int i;
 
+    c->failed &= ~0x08;
     if (page >= NAND_PAGES || blk_pread(c->blk, (int64_t)page * NAND_RAW, NAND_RAW, now, 0) < 0) {
+        c->failed |= page < NAND_PAGES ? 0x08 : 0;
         return;
     }
     for (i = 0; i < NAND_RAW; i++) {
         now[i] |= (uint8_t)~c->page[i];     /* as kept, inverted: a bit can only be set */
     }
     if (blk_pwrite(c->blk, (int64_t)page * NAND_RAW, NAND_RAW, now, 0) < 0) {
-        error_report("t113-spi-nand: cannot write the flash chip's file");
+        c->failed |= 0x08;
     }
 }
 
@@ -128,11 +136,12 @@ static void nand_erase(SpiNand *c, uint32_t page)
 {
     uint32_t first = page / NAND_PER_BLOCK * NAND_PER_BLOCK;
 
+    c->failed &= ~0x04;
     if (first >= NAND_PAGES) {
         return;
     }
     if (blk_pwrite_zeroes(c->blk, (int64_t)first * NAND_RAW, (int64_t)NAND_PER_BLOCK * NAND_RAW, BDRV_REQ_MAY_UNMAP) < 0) {
-        error_report("t113-spi-nand: cannot write the flash chip's file");
+        c->failed |= 0x04;
     }
 }
 
@@ -183,7 +192,7 @@ static uint8_t nand_byte(SpiNand *c, uint8_t out)
         } else {
             in = c->feature[c->addr & 0xff];
             if ((c->addr & 0xff) == 0xc0) {
-                in = c->write_enabled ? 2 : 0;
+                in = (c->write_enabled ? 2 : 0) | c->failed;
             }
         }
         break;

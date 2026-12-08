@@ -2846,10 +2846,10 @@ index 1543ee6..07896c8 100644
 +config SCRIBBLER_WIFI_AP
 +    bool
 diff --git a/hw/misc/meson.build b/hw/misc/meson.build
-index 23265f6..a9461fd 100644
+index 23265f6..98ea17f 100644
 --- a/hw/misc/meson.build
 +++ b/hw/misc/meson.build
-@@ -168,3 +168,9 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
+@@ -168,3 +168,10 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
  
  # HPPA devices
  system_ss.add(when: 'CONFIG_LASI', if_true: files('lasi.c'))
@@ -2859,6 +2859,7 @@ index 23265f6..a9461fd 100644
 +system_ss.add(when: 'CONFIG_USB', if_true: files('scribbler_uvc.c'))
 +system_ss.add(when: ['CONFIG_USB', 'CONFIG_SCRIBBLER_WIFI_AP'], if_true: files('scribbler_rtl8821cu.c'))
 +system_ss.add(when: ['CONFIG_USB', 'CONFIG_USB_STORAGE_CORE'], if_true: files('scribbler_composite.c'))
++system_ss.add(files('scribbler_storage_faults.c'))
 diff --git a/hw/net/Kconfig b/hw/net/Kconfig
 index b56a173..5edcbb1 100644
 --- a/hw/net/Kconfig
@@ -2975,7 +2976,7 @@ index 0d82cea..04aa6b7 100644
  
  hw_arch += {'riscv': riscv_ss}
 diff --git a/hw/sd/allwinner-sdhost.c b/hw/sd/allwinner-sdhost.c
-index 87bb7df..9565941 100644
+index 87bb7df..385cd35 100644
 --- a/hw/sd/allwinner-sdhost.c
 +++ b/hw/sd/allwinner-sdhost.c
 @@ -21,6 +21,7 @@
@@ -2986,15 +2987,16 @@ index 87bb7df..9565941 100644
  #include "qapi/error.h"
  #include "system/blockdev.h"
  #include "system/dma.h"
-@@ -111,6 +112,7 @@ enum {
+@@ -111,6 +112,8 @@ enum {
      SD_RISR_AUTOCMD_DONE    = (1 << 14),
      SD_RISR_DATA_COMPLETE   = (1 << 3),
      SD_RISR_CMD_COMPLETE    = (1 << 2),
 +    SD_RISR_RESP_TIMEOUT    = (1 << 8),
++    SD_RISR_DATA_CRC        = (1 << 7),     /* scribbler: the card could not read a block (a fault) */
      SD_RISR_NO_RESPONSE     = (1 << 1),
  };
  
-@@ -186,6 +188,9 @@ static void allwinner_sdhost_update_irq(AwSdHostState *s)
+@@ -186,6 +189,9 @@ static void allwinner_sdhost_update_irq(AwSdHostState *s)
  {
      uint32_t irq;
  
@@ -3004,7 +3006,7 @@ index 87bb7df..9565941 100644
      if (s->global_ctl & SD_GCTL_INT_ENB) {
          irq = s->irq_status & s->irq_mask;
      } else {
-@@ -270,7 +275,17 @@ static void allwinner_sdhost_send_command(AwSdHostState *s)
+@@ -270,7 +276,17 @@ static void allwinner_sdhost_send_command(AwSdHostState *s)
      return;
  
  error:
@@ -3023,7 +3025,7 @@ index 87bb7df..9565941 100644
  }
  
  static void allwinner_sdhost_auto_stop(AwSdHostState *s)
-@@ -328,12 +343,15 @@ static void write_descriptor(AwSdHostState *s, hwaddr desc_addr,
+@@ -328,12 +344,15 @@ static void write_descriptor(AwSdHostState *s, hwaddr desc_addr,
  static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
                                                hwaddr desc_addr,
                                                TransferDescriptor *desc,
@@ -3041,7 +3043,7 @@ index 87bb7df..9565941 100644
  
      read_descriptor(s, desc_addr, desc);
      if (desc->size == 0) {
-@@ -348,10 +366,19 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
+@@ -348,10 +367,19 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
          num_bytes = desc->size;
      }
  
@@ -3061,7 +3063,7 @@ index 87bb7df..9565941 100644
          /* Try to completely fill the local buffer */
          uint32_t buf_bytes = num_bytes - num_done;
          if (buf_bytes > sizeof(buf)) {
-@@ -361,7 +388,7 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
+@@ -361,38 +389,60 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
          /* Write to SD bus */
          if (is_write) {
              dma_memory_read(&s->dma_as,
@@ -3070,9 +3072,12 @@ index 87bb7df..9565941 100644
                              buf_bytes, MEMTXATTRS_UNSPECIFIED);
              sdbus_write_data(&s->sdbus, buf, buf_bytes);
  
-@@ -369,30 +396,49 @@ static uint32_t allwinner_sdhost_process_desc(AwSdHostState *s,
+         /* Read from SD bus */
          } else {
              sdbus_read_data(&s->sdbus, buf, buf_bytes);
++            if (sdbus_take_data_error(&s->sdbus)) {
++                s->irq_status |= SD_RISR_DATA_CRC;
++            }
              dma_memory_write(&s->dma_as,
 -                             (desc->addr & DESC_SIZE_MASK) + num_done, buf,
 +                             buf_addr + num_done, buf,
@@ -3128,7 +3133,7 @@ index 87bb7df..9565941 100644
      }
  
      /*
-@@ -400,13 +446,21 @@ static void allwinner_sdhost_dma(AwSdHostState *s)
+@@ -400,13 +450,21 @@ static void allwinner_sdhost_dma(AwSdHostState *s)
       * If not, it is an error and we should not act at all
       */
      if (!is_write && !sdbus_data_ready(&s->sdbus)) {
@@ -3152,7 +3157,7 @@ index 87bb7df..9565941 100644
          allwinner_sdhost_update_transfer_cnt(s, bytes_done);
  
          if (bytes_done <= s->byte_count) {
-@@ -414,16 +468,22 @@ static void allwinner_sdhost_dma(AwSdHostState *s)
+@@ -414,16 +472,22 @@ static void allwinner_sdhost_dma(AwSdHostState *s)
          } else {
              s->byte_count = 0;
          }
@@ -3177,7 +3182,7 @@ index 87bb7df..9565941 100644
  
      /* Update DMAC bits */
      s->dmac_status |= SD_IDST_INT_SUMMARY;
-@@ -433,6 +493,42 @@ static void allwinner_sdhost_dma(AwSdHostState *s)
+@@ -433,6 +497,42 @@ static void allwinner_sdhost_dma(AwSdHostState *s)
      } else {
          s->dmac_status |= SD_IDST_RECEIVE_IRQ;
      }
@@ -3220,7 +3225,17 @@ index 87bb7df..9565941 100644
  }
  
  static uint32_t allwinner_sdhost_fifo_read(AwSdHostState *s)
-@@ -619,6 +715,9 @@ static void allwinner_sdhost_write(void *opaque, hwaddr offset,
+@@ -441,6 +541,9 @@ static uint32_t allwinner_sdhost_fifo_read(AwSdHostState *s)
+ 
+     if (sdbus_data_ready(&s->sdbus)) {
+         sdbus_read_data(&s->sdbus, &res, sizeof(uint32_t));
++        if (sdbus_take_data_error(&s->sdbus)) {
++            s->irq_status |= SD_RISR_DATA_CRC;
++        }
+         le32_to_cpus(&res);
+         allwinner_sdhost_update_transfer_cnt(s, sizeof(uint32_t));
+         allwinner_sdhost_auto_stop(s);
+@@ -619,6 +722,9 @@ static void allwinner_sdhost_write(void *opaque, hwaddr offset,
  
      switch (offset) {
      case REG_SD_GCTL:      /* Global Control */
@@ -3230,7 +3245,7 @@ index 87bb7df..9565941 100644
          s->global_ctl = value;
          s->global_ctl &= ~(SD_GCTL_DMA_RST | SD_GCTL_FIFO_RST |
                             SD_GCTL_SOFT_RST);
-@@ -641,6 +740,7 @@ static void allwinner_sdhost_write(void *opaque, hwaddr offset,
+@@ -641,6 +747,7 @@ static void allwinner_sdhost_write(void *opaque, hwaddr offset,
          s->transfer_cnt = value;
          break;
      case REG_SD_CMDR:      /* Command */
@@ -3238,7 +3253,7 @@ index 87bb7df..9565941 100644
          s->command = value;
          if (value & SD_CMDR_LOAD) {
              allwinner_sdhost_send_command(s);
-@@ -699,7 +799,10 @@ static void allwinner_sdhost_write(void *opaque, hwaddr offset,
+@@ -699,7 +806,10 @@ static void allwinner_sdhost_write(void *opaque, hwaddr offset,
          s->hardware_rst = value;
          break;
      case REG_SD_DMAC:      /* Internal DMA Controller Control */
@@ -3250,7 +3265,7 @@ index 87bb7df..9565941 100644
          allwinner_sdhost_update_irq(s);
          break;
      case REG_SD_DLBA:      /* Descriptor List Base Address */
-@@ -766,10 +869,22 @@ static const MemoryRegionOps allwinner_sdhost_ops = {
+@@ -766,10 +876,22 @@ static const MemoryRegionOps allwinner_sdhost_ops = {
      .impl.min_access_size = 4,
  };
  
@@ -3273,7 +3288,7 @@ index 87bb7df..9565941 100644
      .fields = (const VMStateField[]) {
          VMSTATE_UINT32(global_ctl, AwSdHostState),
          VMSTATE_UINT32(clock_ctl, AwSdHostState),
-@@ -810,6 +925,14 @@ static const Property allwinner_sdhost_properties[] = {
+@@ -810,6 +932,14 @@ static const Property allwinner_sdhost_properties[] = {
                       TYPE_MEMORY_REGION, MemoryRegion *),
  };
  
@@ -3288,7 +3303,7 @@ index 87bb7df..9565941 100644
  static void allwinner_sdhost_init(Object *obj)
  {
      AwSdHostState *s = AW_SDHOST(obj);
-@@ -821,6 +944,7 @@ static void allwinner_sdhost_init(Object *obj)
+@@ -821,6 +951,7 @@ static void allwinner_sdhost_init(Object *obj)
                             TYPE_AW_SDHOST, 4 * KiB);
      sysbus_init_mmio(SYS_BUS_DEVICE(s), &s->iomem);
      sysbus_init_irq(SYS_BUS_DEVICE(s), &s->irq);
@@ -3296,7 +3311,7 @@ index 87bb7df..9565941 100644
  }
  
  static void allwinner_sdhost_realize(DeviceState *dev, Error **errp)
-@@ -833,6 +957,7 @@ static void allwinner_sdhost_realize(DeviceState *dev, Error **errp)
+@@ -833,6 +964,7 @@ static void allwinner_sdhost_realize(DeviceState *dev, Error **errp)
      }
  
      address_space_init(&s->dma_as, s->dma_mr, "sdhost-dma");
@@ -3304,7 +3319,7 @@ index 87bb7df..9565941 100644
  }
  
  static void allwinner_sdhost_reset(DeviceState *dev)
-@@ -840,6 +965,7 @@ static void allwinner_sdhost_reset(DeviceState *dev)
+@@ -840,6 +972,7 @@ static void allwinner_sdhost_reset(DeviceState *dev)
      AwSdHostState *s = AW_SDHOST(dev);
      AwSdHostClass *sc = AW_SDHOST_GET_CLASS(s);
  
@@ -3312,7 +3327,7 @@ index 87bb7df..9565941 100644
      s->global_ctl = REG_SD_GCTL_RST;
      s->clock_ctl = REG_SD_CKCR_RST;
      s->timeout = REG_SD_TMOR_RST;
-@@ -939,6 +1065,30 @@ static void allwinner_sdhost_sun50i_a64_emmc_class_init(ObjectClass *klass,
+@@ -939,6 +1072,30 @@ static void allwinner_sdhost_sun50i_a64_emmc_class_init(ObjectClass *klass,
      sc->can_calibrate = true;
  }
  
@@ -3343,7 +3358,7 @@ index 87bb7df..9565941 100644
  static const TypeInfo allwinner_sdhost_info = {
      .name          = TYPE_AW_SDHOST,
      .parent        = TYPE_SYS_BUS_DEVICE,
-@@ -973,6 +1123,18 @@ static const TypeInfo allwinner_sdhost_sun50i_a64_emmc_info = {
+@@ -973,6 +1130,18 @@ static const TypeInfo allwinner_sdhost_sun50i_a64_emmc_info = {
      .class_init    = allwinner_sdhost_sun50i_a64_emmc_class_init,
  };
  
@@ -3362,7 +3377,7 @@ index 87bb7df..9565941 100644
  static const TypeInfo allwinner_sdhost_bus_info = {
      .name = TYPE_AW_SDHOST_BUS,
      .parent = TYPE_SD_BUS,
-@@ -987,6 +1149,8 @@ static void allwinner_sdhost_register_types(void)
+@@ -987,6 +1156,8 @@ static void allwinner_sdhost_register_types(void)
      type_register_static(&allwinner_sdhost_sun5i_info);
      type_register_static(&allwinner_sdhost_sun50i_a64_info);
      type_register_static(&allwinner_sdhost_sun50i_a64_emmc_info);
@@ -3372,10 +3387,79 @@ index 87bb7df..9565941 100644
  }
  
 diff --git a/hw/sd/sd.c b/hw/sd/sd.c
-index 780e9f6..78bd4ec 100644
+index 780e9f6..b75492e 100644
 --- a/hw/sd/sd.c
 +++ b/hw/sd/sd.c
-@@ -2664,6 +2664,7 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+@@ -166,6 +166,7 @@ struct SDState {
+     uint64_t rpmb_part_size;
+     BlockBackend *blk;
+     uint8_t boot_config;
++    bool data_error;            /* scribbler: a block could not be read (sdbus_take_data_error) */
+ 
+     const SDProto *proto;
+ 
+@@ -788,6 +789,9 @@ static size_t sd_response_size(SDState *sd, sd_rsp_type_t rtype)
+     }
+ }
+ 
++/* scribbler: a card that is still programming what was written (its storage made slow: a fault) */
++bool scribbler_storage_busy(BlockBackend *blk);
++
+ static void sd_response_r1_make(SDState *sd, uint8_t *response)
+ {
+     if (sd_is_spi(sd)) {
+@@ -800,7 +804,15 @@ static void sd_response_r1_make(SDState *sd, uint8_t *response)
+         response[0] |= FIELD_EX32(sd->card_status, CSR, BLOCK_LEN_ERROR) << 6;
+         response[0] |= 0 << 7;
+     } else {
+-        stl_be_p(response, sd->card_status);
++        uint32_t status = sd->card_status;
++
++        /* scribbler: busy programming - not ready for data - while a slow card writes */
++        if (sd->blk && FIELD_EX32(status, CSR, CURRENT_STATE) == sd_transfer_state &&
++            scribbler_storage_busy(sd->blk)) {
++            status = FIELD_DP32(status, CSR, CURRENT_STATE, sd_programming_state);
++            status &= ~R_CSR_READY_FOR_DATA_MASK;
++        }
++        stl_be_p(response, status);
+     }
+ 
+     /* Clear the "clear on read" status bits */
+@@ -1118,8 +1130,22 @@ static void sd_blk_read(SDState *sd, uint64_t addr, uint32_t len)
+     trace_sdcard_read_block(addr, len);
+     addr += sd_part_offset(sd);
+     if (!sd->blk || blk_pread(sd->blk, addr, len, sd->data, 0) < 0) {
+-        fprintf(stderr, "sd_blk_read: read error on host side\n");
++        /* scribbler: as a card that cannot read a block - ECC failed, and a data error at the host */
++        sd->card_status |= R_CSR_CARD_ECC_FAILED_MASK;
++        sd->data_error = true;
++    }
++}
++
++bool sdbus_take_data_error(SDBus *sdbus)
++{
++    BusChild *kid = QTAILQ_FIRST(&sdbus->qbus.children);
++    SDState *sd = kid ? (SDState *)object_dynamic_cast(OBJECT(kid->child), TYPE_SDMMC_COMMON) : NULL;
++    bool e = sd && sd->data_error;
++
++    if (e) {
++        sd->data_error = false;
+     }
++    return e;
+ }
+ 
+ static void sd_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+@@ -1127,7 +1153,8 @@ static void sd_blk_write(SDState *sd, uint64_t addr, uint32_t len)
+     trace_sdcard_write_block(addr, len);
+     addr += sd_part_offset(sd);
+     if (!sd->blk || blk_pwrite(sd->blk, addr, len, sd->data, 0) < 0) {
+-        fprintf(stderr, "sd_blk_write: write error on host side\n");
++        /* scribbler: as a card that could not program the block - "error" in its next status */
++        sd->card_status |= R_CSR_ERROR_MASK;
+     }
+ }
+ 
+@@ -2664,6 +2691,7 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
      unsigned int partition_access;
      int i;
      const uint8_t *value = buf;
@@ -3383,7 +3467,7 @@ index 780e9f6..78bd4ec 100644
  
      if (!sd->blk || !blk_is_inserted(sd->blk)) {
          return length;
-@@ -2696,9 +2697,11 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+@@ -2696,9 +2724,11 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
  
      case 25:  /* CMD25:  WRITE_MULTIPLE_BLOCK */
          /*
@@ -3397,7 +3481,7 @@ index 780e9f6..78bd4ec 100644
          length = 1;
  
          if (sd->data_offset == 0) {
-@@ -2714,7 +2717,9 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
+@@ -2714,7 +2744,9 @@ static size_t sd_write_data(SDState *sd, const void *buf, size_t length)
                  }
              }
          }
@@ -3408,7 +3492,7 @@ index 780e9f6..78bd4ec 100644
          if (sd->data_offset >= sd->blk_len) {
              /* TODO: Check CRC before committing */
              sd->state = sd_programming_state;
-@@ -2812,6 +2817,7 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+@@ -2812,6 +2844,7 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
      unsigned int partition_access;
      uint32_t io_len;
      uint8_t *value = buf;
@@ -3416,7 +3500,7 @@ index 780e9f6..78bd4ec 100644
  
      if (!sd->blk || !blk_is_inserted(sd->blk)) {
          memset(buf, dummy_byte, length);
-@@ -2852,9 +2858,10 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+@@ -2852,9 +2885,10 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
  
      case 18:  /* CMD18:  READ_MULTIPLE_BLOCK */
          /*
@@ -3429,7 +3513,7 @@ index 780e9f6..78bd4ec 100644
          length = 1;
  
          if (sd->data_offset == 0) {
-@@ -2871,7 +2878,9 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
+@@ -2871,7 +2905,9 @@ static size_t sd_read_data(SDState *sd, void *buf, size_t length)
                  sd_blk_read(sd, sd->data_start, io_len);
              }
          }
@@ -3440,6 +3524,62 @@ index 780e9f6..78bd4ec 100644
  
          if (sd->data_offset >= io_len) {
              sd->data_start += io_len;
+diff --git a/hw/sd/sdhci.c b/hw/sd/sdhci.c
+index a612e5c..819afdf 100644
+--- a/hw/sd/sdhci.c
++++ b/hw/sd/sdhci.c
+@@ -417,6 +417,19 @@ static void sdhci_end_transfer(SDHCIState *s)
+     sdhci_update_irq(s);
+ }
+ 
++/*
++ * scribbler: the card could not read a block of its storage (a fault): a data CRC error, as a
++ * real card's failed read shows.  Raised with the transfer's end, which the driver then fails.
++ */
++#define SDHC_EIS_DATACRC_SCRIBBLER     0x0020
++static void sdhci_card_error(SDHCIState *s)
++{
++    if (sdbus_take_data_error(&s->sdbus) && (s->errintstsen & SDHC_EIS_DATACRC_SCRIBBLER)) {
++        s->errintsts |= SDHC_EIS_DATACRC_SCRIBBLER;
++        s->norintsts |= SDHC_NIS_ERR;
++    }
++}
++
+ /*
+  * Programmed i/o data transfer
+  */
+@@ -434,6 +447,7 @@ static void sdhci_read_block_from_card(SDHCIState *s)
+     if (!FIELD_EX32(s->hostctl2, SDHC_HOSTCTL2, EXECUTE_TUNING)) {
+         /* Device is not in tuning */
+         sdbus_read_data(&s->sdbus, s->fifo_buffer, blk_size);
++        sdhci_card_error(s);
+     }
+ 
+     if (FIELD_EX32(s->hostctl2, SDHC_HOSTCTL2, EXECUTE_TUNING)) {
+@@ -625,6 +639,7 @@ static void sdhci_sdma_transfer_multi_blocks(SDHCIState *s)
+         while (s->blkcnt) {
+             if (s->data_count == 0) {
+                 sdbus_read_data(&s->sdbus, s->fifo_buffer, block_size);
++                sdhci_card_error(s);
+             }
+             begin = s->data_count;
+             if (((boundary_count + begin) < block_size) && page_aligned) {
+@@ -692,6 +707,7 @@ static void sdhci_sdma_transfer_single_block(SDHCIState *s)
+ 
+     if (s->trnmod & SDHC_TRNS_READ) {
+         sdbus_read_data(&s->sdbus, s->fifo_buffer, datacnt);
++        sdhci_card_error(s);
+         dma_memory_write(s->dma_as, s->sdmasysad, s->fifo_buffer, datacnt,
+                          MEMTXATTRS_UNSPECIFIED);
+     } else {
+@@ -819,6 +835,7 @@ static void sdhci_do_adma(SDHCIState *s)
+                 while (length) {
+                     if (s->data_count == 0) {
+                         sdbus_read_data(&s->sdbus, s->fifo_buffer, block_size);
++                        sdhci_card_error(s);
+                     }
+                     begin = s->data_count;
+                     if ((length + begin) < block_size) {
 diff --git a/hw/timer/allwinner-a10-pit.c b/hw/timer/allwinner-a10-pit.c
 index bb99531..e4560e1 100644
 --- a/hw/timer/allwinner-a10-pit.c
@@ -4416,6 +4556,23 @@ index d154d81..f6c489a 100644
  };
  
  #endif /* HW_SD_ALLWINNER_SDHOST_H */
+diff --git a/include/hw/sd/sd.h b/include/hw/sd/sd.h
+index 2162fb5..b4cd094 100644
+--- a/include/hw/sd/sd.h
++++ b/include/hw/sd/sd.h
+@@ -217,6 +217,12 @@ void sdbus_write_data(SDBus *sdbus, const void *buf, size_t length);
+ void sdbus_read_data(SDBus *sdbus, void *buf, size_t length);
+ bool sdbus_receive_ready(SDBus *sd);
+ bool sdbus_data_ready(SDBus *sd);
++/*
++ * scribbler: whether the card on the bus failed to read a block of its storage since last asked
++ * (a fault set on the storage): the host controller reports it as a data error (CRC), as a real
++ * card's failed read shows.
++ */
++bool sdbus_take_data_error(SDBus *sdbus);
+ bool sdbus_get_inserted(SDBus *sd);
+ bool sdbus_get_readonly(SDBus *sd);
+ /**
 diff --git a/include/qemu/main-loop.h b/include/qemu/main-loop.h
 index 8c1241a..cd4694f 100644
 --- a/include/qemu/main-loop.h

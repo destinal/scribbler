@@ -59,6 +59,10 @@ fi
 if ! grep -q "'scribbler_composite.c'" hw/misc/meson.build; then
     echo "system_ss.add(when: ['CONFIG_USB', 'CONFIG_USB_STORAGE_CORE'], if_true: files('scribbler_composite.c'))" >> hw/misc/meson.build
 fi
+# ... and before faults could be set on a printer's storage (the block filter scribbler_storage_faults.c)
+if ! grep -q "'scribbler_storage_faults.c'" hw/misc/meson.build; then
+    echo "system_ss.add(files('scribbler_storage_faults.c'))" >> hw/misc/meson.build
+fi
 # A tree patched before a change to QEMU's own files came: those files - and no others - are
 # put back as the release has them and the patch's sections for them applied.
 #   to_patch MARKER FILE-WITH-THE-MARKER FILES...   (FILES: every file the change touches)
@@ -154,6 +158,9 @@ to_patch lockup_snapshot hw/intc/armv7m_nvic.c \
 # ... before an idle chip's processor slept to its next timer itself on Windows and macOS too (icount_vcpu_kick)
 to_patch icount_vcpu_kick accel/tcg/tcg-accel-ops-rr.c \
     accel/tcg/icount-common.c accel/tcg/tcg-accel-ops-rr.c include/exec/icount.h
+# ... before a card's storage that fails showed as a data error, a busy card as busy (sdbus_take_data_error)
+to_patch sdbus_take_data_error include/hw/sd/sd.h \
+    hw/sd/sd.c hw/sd/sdhci.c hw/sd/allwinner-sdhost.c include/hw/sd/sd.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

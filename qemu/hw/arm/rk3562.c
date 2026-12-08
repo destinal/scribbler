@@ -617,6 +617,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(RkDwmmc, RK_DWMMC)
 #define DWMMC_INT_DATA_OVER     (1u << 3)
 #define DWMMC_INT_RESP_TIMEOUT  (1u << 8)
 #define DWMMC_INT_DATA_TIMEOUT  (1u << 9)
+#define DWMMC_INT_DATA_CRC      (1u << 7)       /* the card could not read a block of its storage (a fault, sdbus_take_data_error) */
 #define DWMMC_INT_AUTO_DONE     (1u << 14)
 #define DWMMC_INT_TXDR          (1u << 4)
 #define DWMMC_INT_RXDR          (1u << 5)
@@ -698,6 +699,9 @@ static bool rk_dwmmc_data(RkDwmmc *s, bool write)
                 sdbus_write_data(&s->sdbus, buf, n);
             } else {
                 sdbus_read_data(&s->sdbus, buf, n);
+                if (sdbus_take_data_error(&s->sdbus)) {
+                    s->reg[DW_RINTSTS] |= DWMMC_INT_DATA_CRC;
+                }
                 address_space_write(&address_space_memory, le32_to_cpu(des[2]) + done, MEMTXATTRS_UNSPECIFIED, buf, n);
             }
             done += n;
@@ -797,6 +801,9 @@ static void rk_dwmmc_command(RkDwmmc *s, uint32_t cmd)
             s->pio_write = cmd & DWMMC_CMD_WRITE;
             if (!s->pio_write) {
                 sdbus_read_data(&s->sdbus, s->pio, s->pio_len);
+                if (sdbus_take_data_error(&s->sdbus)) {
+                    s->reg[DW_RINTSTS] |= DWMMC_INT_DATA_CRC;
+                }
                 s->reg[DW_TCBCNT] = s->reg[DW_TBBCNT] = s->pio_len;
                 s->reg[DW_RINTSTS] |= DWMMC_INT_DATA_OVER;
             }
