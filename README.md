@@ -2678,6 +2678,13 @@ filament.
 The first 12 KiB of the real chip's flash hold Creality's boot loader, which is not in the
 printer's image; the model starts the application the way that loader does.
 
+## Reading a real printer's chips
+
+`tools/gd32dump` runs on a real Creality printer and reads a GD32 chip's whole flash through
+Creality's own serial boot loader, the loader included. Afterwards the chip is exactly as
+it was. It was tested on a K1 mainboard: [docs/gd32dump.md](docs/gd32dump.md).
+How the loader works: [docs/gd32-bootloader.md](docs/gd32-bootloader.md).
+
 ## Licence
 
 GPL-2.0-or-later, as QEMU (`LICENSE`).
