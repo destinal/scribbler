@@ -96,7 +96,7 @@ private:
         if (sink) {
             // (an underrun is no failure: nothing was played for a moment)
             if (sink->error() == QAudio::OpenError || sink->error() == QAudio::IOError || sink->error() == QAudio::FatalError) {
-                why = tr("The sound card stopped taking sound; it is tried again in a while.");
+                why = tr("The sound card stopped accepting audio; scribbler will try again shortly.");
                 close();
                 retry.start();
                 return;
@@ -151,7 +151,7 @@ private:
             format.setChannelCount(2);
             format.setSampleFormat(QAudioFormat::Int16);
             if (!dev.isFormatSupported(format)) {
-                why = tr("The sound output \"%1\" takes none of the sample formats scribbler can make.").arg(dev.description());
+                why = tr("The sound output \"%1\" supports none of the sample formats scribbler can produce.").arg(dev.description());
                 return;
             }
         }
@@ -244,8 +244,8 @@ public:
         auto *wa = new QWidgetAction(menu);
         wa->setDefaultWidget(holder);
         menu->addAction(wa);
-        auto *asPrefs = menu->addAction(tr("As the Preferences say"));
-        asPrefs->setToolTip(tr("Forgets this printer's own switch and volume: it follows the launcher's Preferences again"));
+        auto *asPrefs = menu->addAction(tr("Follow Preferences"));
+        asPrefs->setToolTip(tr("Clear this printer's own on/off and volume settings and follow the launcher's Preferences again"));
         setMenu(menu);
         connect(this, &QToolButton::clicked, this, [this](bool checked) {
             on = checked;
@@ -327,9 +327,9 @@ private:
         const bool now = heard && out->sounding(id, &tones);
         QString tip = on ? tr("The printer's sounds are on (volume %1): click to switch them off").arg(volume) : tr("The printer's sounds are off: click to hear its buzzer");
         if (!own)
-            tip += tr("\nAs the launcher's Preferences say; a click sets it for this printer.");
+            tip += tr("\nSet by the launcher's Preferences; clicking sets it for this printer only.");
         if (tones)
-            tip += tr("\nIts buzzer has sounded %n time(s) since this window follows it.", nullptr, int(tones));
+            tip += tr("\nThe buzzer has sounded %n time(s) since this window started tracking it.", nullptr, int(tones));
         if (!out->trouble().isEmpty())
             tip += "\n" + out->trouble();
         setToolTip(tip);

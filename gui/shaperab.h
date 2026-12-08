@@ -119,8 +119,8 @@ private:
         auto *page = new QWidget;
         auto *v = new QVBoxLayout(page);
         auto *intro = new QLabel(tr("For each variant and repeat, a copy of a golden printer is made, calibrated (or not), and given the same moves with the vibration recorder on; "
-                                    "then it is deleted. What is compared: how much the head rings after each move (the residual vibration), and what the calibration costs. "
-                                    "Your printers are not touched: only the copies this makes."));
+                                    "then it is deleted. Compared: how much the head rings after each move (the residual vibration), and what the calibration costs in time. "
+                                    "Your printers are not touched; only the copies made here are used."));
         intro->setWordWrap(true);
         v->addWidget(intro);
         leftoverBar = new QFrame;
@@ -138,9 +138,9 @@ private:
         auto *form = new QFormLayout;
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         golden = new QComboBox;
-        golden->setToolTip(tr("A snapshot of a printer made ready (Klipper ready, its first start behind it): every copy starts from it"));
+        golden->setToolTip(tr("A snapshot of a ready printer (first start done, Klipper ready): every copy starts from it"));
         form->addRow(tr("Golden printer"), golden);
-        noGolden = new QLabel(tr("No snapshot yet. Make one from a printer that is ready (its first start behind it, Klipper ready), while it is off: "
+        noGolden = new QLabel(tr("No snapshot yet. Take one of a ready printer (first start done, Klipper ready) while it is off: "
                                  "the launcher's Printer › Take a snapshot…, or scribbler snapshot take ID NAME on the command line."));
         noGolden->setWordWrap(true);
         noGolden->hide();
@@ -154,9 +154,9 @@ private:
         auto *customRow = new QHBoxLayout;
         custom = new QCheckBox(tr("Your own G-code:"));
         customFile = new QLineEdit;
-        customFile->setPlaceholderText(tr("a file of commands, each sent as a line (SET_INPUT_SHAPER …)"));
+        customFile->setPlaceholderText(tr("a file of commands, one per line (SET_INPUT_SHAPER …)"));
         auto *customPick = new QPushButton(tr("Choose…"));
-        connect(customPick, &QPushButton::clicked, this, [this] { pickInto(customFile, tr("Your own calibration: G-code"), tr("G-code (*.gcode *.g *.txt);;All files (*)")); custom->setChecked(true); });
+        connect(customPick, &QPushButton::clicked, this, [this] { pickInto(customFile, tr("Your own calibration G-code"), tr("G-code (*.gcode *.g *.txt);;All files (*)")); custom->setChecked(true); });
         customRow->addWidget(custom);
         customRow->addWidget(customFile, 1);
         customRow->addWidget(customPick);
@@ -169,7 +169,7 @@ private:
         repeats->setRange(1, 20);
         repeats->setValue(3);
         repeats->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        repeats->setToolTip(tr("How many copies of each variant: the figures are given as mean ± spread over them"));
+        repeats->setToolTip(tr("How many copies of each variant to run: results are given as mean ± spread across them"));
         form->addRow(tr("Repeats"), repeats);
 
         auto *moves = new QVBoxLayout;
@@ -211,7 +211,7 @@ private:
         gcodeMoves = new QRadioButton(tr("A G-code file, printed:"));
         gcodeFile = new QLineEdit;
         auto *gcodePick = new QPushButton(tr("Choose…"));
-        connect(gcodePick, &QPushButton::clicked, this, [this] { pickInto(gcodeFile, tr("The moves: a G-code file"), tr("G-code (*.gcode *.g);;All files (*)")); gcodeMoves->setChecked(true); });
+        connect(gcodePick, &QPushButton::clicked, this, [this] { pickInto(gcodeFile, tr("G-code file with the moves"), tr("G-code (*.gcode *.g);;All files (*)")); gcodeMoves->setChecked(true); });
         gcodeRow->addWidget(gcodeMoves);
         gcodeRow->addWidget(gcodeFile, 1);
         gcodeRow->addWidget(gcodePick);
@@ -223,7 +223,7 @@ private:
         resonance = new QComboBox;
         resonance->addItem(tr("The golden printer's"), "golden");
         resonance->addItem(tr("A profile file…"), "file");
-        resonance->setToolTip(tr("How the carriage rings for the accelerometers in the copies (the Tweaks tab's Resonance profile)"));
+        resonance->setToolTip(tr("How the carriage resonates for the accelerometers in the copies (the Resonance profile on the Tweaks tab)"));
         resFile = new QLineEdit;
         resFile->setPlaceholderText(tr("a resonance profile, JSON"));
         resFile->hide();
@@ -242,10 +242,10 @@ private:
         resRow->addStretch(1);
         copies->addLayout(resRow);
         fastHeat = new QCheckBox(tr("Fast heating (less faithful)"));
-        fastHeat->setToolTip(tr("The copies heat 20 times faster from cold. Less like the real printer; the calibration and the moves are not heated, so it shortens only a start that heats."));
+        fastHeat->setToolTip(tr("The copies heat up 20 times faster from cold. Less like the real printer; the calibration and the moves don't heat, so this only shortens a start that heats."));
         copies->addWidget(fastHeat);
         keep = new QCheckBox(tr("Keep the copies"));
-        keep->setToolTip(tr("Left in the list afterwards, to look at; marked as the comparison's (they can be deleted from here later)"));
+        keep->setToolTip(tr("Keep them in the list afterwards for inspection, marked as belonging to the comparison (you can delete them from here later)"));
         copies->addWidget(keep);
         form->addRow(tr("The copies"), copies);
 
@@ -254,13 +254,13 @@ private:
         outDir->setPlaceholderText(tr("Documents/scribbler/shaper-ab-TIME"));
         auto *outPick = new QPushButton(tr("Change…"));
         connect(outPick, &QPushButton::clicked, this, [this] {
-            const QString d = QFileDialog::getExistingDirectory(this, tr("The results' folder"), outDir->text().isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) : outDir->text());
+            const QString d = QFileDialog::getExistingDirectory(this, tr("Results folder"), outDir->text().isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) : outDir->text());
             if (!d.isEmpty())
                 outDir->setText(QDir::toNativeSeparators(d));
         });
         outRow->addWidget(outDir, 1);
         outRow->addWidget(outPick);
-        form->addRow(tr("Results into"), outRow);
+        form->addRow(tr("Save results in"), outRow);
         v->addLayout(form);
 
         setupNote = new QLabel;
@@ -345,7 +345,7 @@ private:
 
     void deleteLeftovers()
     {
-        if (!sure(this, windowTitle(), tr("Delete the copies a comparison left?"), tr("Only the printers it made (marked as its own) are deleted, with what they recorded."), tr("Delete them")))
+        if (!sure(this, windowTitle(), tr("Delete the copies left by a comparison?"), tr("Only the printers it created (marked as such) are deleted, along with their recordings."), tr("Delete them")))
             return;
         leftoverText->setText(tr("Deleting…"));
         async(this, [] { return take(nvm_shaper_ab_json("delete-leftovers")); }, [this](const QJsonObject &r) {
@@ -382,16 +382,16 @@ private:
         if (chosenVariants().isEmpty())
             notes << tr("<b>Choose at least one variant.</b>");
         else if (known)
-            notes << tr("About %1 (from the last comparison's runs on this computer).").arg(minutes(total));
+            notes << tr("About %1 (based on the last comparison's runs on this computer).").arg(minutes(total));
         else
-            notes << tr("No estimate yet: the first comparison measures one. A Klipper calibration alone can take half an hour on an emulated board.");
+            notes << tr("No estimate yet: the first comparison provides one. A Klipper calibration alone can take half an hour on an emulated board.");
         int others = 0;
         for (const auto &m : take(nvm_machines_json())["machines"].toArray())
             others += m.toObject()["running"].toBool();
         if (others > 0)
-            notes << tr("%1 printer(s) running now: timings compare best on a quiet computer.").arg(others);
+            notes << tr("%1 printer(s) running now: timings are most comparable on an idle computer.").arg(others);
         if (othersRunning)
-            notes << tr("<b>Another comparison is running</b> (one at a time).");
+            notes << tr("<b>Another comparison is running</b> (only one at a time).");
         setupNote->setText(notes.join(QStringLiteral("<br>")));
         startButton->setEnabled(!chosenVariants().isEmpty() && golden->count() > 0 && !othersRunning && !busy());
     }
@@ -445,7 +445,7 @@ private:
         buttons->addWidget(stopAfter);
         stopNow = new QPushButton(tr("Stop now"));
         connect(stopNow, &QPushButton::clicked, this, [this] {
-            if (busy() && sure(this, windowTitle(), tr("Stop now?"), tr("The copy in use is stopped and deleted; the runs done so far are kept in the report."), tr("Stop now"))) {
+            if (busy() && sure(this, windowTitle(), tr("Stop now?"), tr("The current copy is stopped and deleted; finished runs are kept in the report."), tr("Stop now"))) {
                 run->write("stop-now\n");
                 stopAsked = tr("Stopping now…");
                 says();
@@ -453,7 +453,7 @@ private:
         });
         buttons->addWidget(stopNow);
         auto *hideButton = new QPushButton(tr("Close"));
-        hideButton->setToolTip(tr("The comparison goes on; Job › Compare input shapers brings this back"));
+        hideButton->setToolTip(tr("The comparison keeps running; Job › Compare input shapers reopens this window"));
         connect(hideButton, &QPushButton::clicked, this, [this] { hide(); });
         buttons->addWidget(hideButton);
         v->addLayout(buttons);
@@ -464,7 +464,7 @@ private:
     {
         const QString tool = timingTool();
         if (tool.isEmpty()) {
-            setupNote->setText(tr("<b>The command line tool was not found beside this program.</b>"));
+            setupNote->setText(tr("<b>The command-line tool was not found next to this program.</b>"));
             return;
         }
         QString out = outDir->text().trimmed();
@@ -476,14 +476,14 @@ private:
                          "--out", outNow, "--progress", "json"};
         if (custom->isChecked()) {
             if (customFile->text().trimmed().isEmpty()) {
-                setupNote->setText(tr("<b>Your own variant needs its G-code file.</b>"));
+                setupNote->setText(tr("<b>Choose a G-code file for your own variant.</b>"));
                 return;
             }
             args << "--custom-gcode" << customFile->text().trimmed();
         }
         if (gcodeMoves->isChecked()) {
             if (gcodeFile->text().trimmed().isEmpty()) {
-                setupNote->setText(tr("<b>Choose the G-code file of the moves, or the built-in pattern.</b>"));
+                setupNote->setText(tr("<b>Choose a G-code file with the moves, or the built-in pattern.</b>"));
                 return;
             }
             args << "--gcode" << gcodeFile->text().trimmed();
@@ -494,7 +494,7 @@ private:
         const QString res = resonance->currentData().toString();
         if (res == "file") {
             if (resFile->text().trimmed().isEmpty()) {
-                setupNote->setText(tr("<b>Choose the resonance profile's file.</b>"));
+                setupNote->setText(tr("<b>Choose a resonance profile file.</b>"));
                 return;
             }
             args << "--set" << "resonance=" + resFile->text().trimmed();
@@ -626,7 +626,7 @@ private:
             head += "<br><b>" + stopAsked + "</b>";
         runHead->setText(head);
         copyWindow->setEnabled(!current.isEmpty() && showPrinter);
-        copyWindow->setToolTip(current.isEmpty() ? QString() : tr("The window of %1 (it is deleted when its run ends, unless the copies are kept)").arg(current));
+        copyWindow->setToolTip(current.isEmpty() ? QString() : tr("Open the window of %1 (it is deleted when its run ends, unless the copies are kept)").arg(current));
         line() = lastStep.isEmpty() ? tr("Comparing input shapers") : tr("Comparing input shapers: run %1 of %2").arg(at).arg(lastStep["of"].toInt());
     }
 
@@ -650,7 +650,7 @@ private:
             if (it.value().second > 0)
                 st.setValue("shaperab/run-s-" + it.key(), it.value().first / it.value().second);
         if (result.isEmpty()) {
-            resultHead->setText(tr("<b>The comparison ended without results</b> (%1).<br>%2").arg(code < 0 ? tr("the command line tool did not start") : tr("exit status %1").arg(code),
+            resultHead->setText(tr("<b>The comparison ended without results</b> (%1).<br>%2").arg(code < 0 ? tr("the command-line tool failed to start") : tr("exit status %1").arg(code),
                                                                                                        withoutHome(stderrText.trimmed()).toHtmlEscaped().replace('\n', "<br>")));
             table->clear();
             table->setRowCount(0);
@@ -682,9 +682,9 @@ private:
         shapers->setTextFormat(Qt::RichText);
         shapers->setTextInteractionFlags(Qt::TextSelectableByMouse);
         v->addWidget(shapers);
-        auto *measured = new QLabel(tr("<b>Measured</b>: the head's deviation from its stepped place in the emulator's model of the carriage (its resonance profile), each millisecond of the printer's time, "
-                                       "after each move of the same pattern; residual energy is what is left of it in the 200 ms after a move. The calibration's own time, on the printer's clock and on this computer's. "
-                                       "<b>Not measured</b>: print quality, or a real printer's frame - the copies ring as their profile says, no more. "
+        auto *measured = new QLabel(tr("<b>Measured</b>: the head's deviation from its stepped position in the emulator's model of the carriage (its resonance profile), every millisecond of printer time, "
+                                       "after each move of the same pattern; residual energy is what remains in the 200 ms after a move. Also the calibration's duration, by the printer's clock and by this computer's. "
+                                       "<b>Not measured</b>: print quality, or a real printer's frame - the copies vibrate only as their profile defines. "
                                        "* Klipper's CPU time is the emulated board's (from the copy's /proc, through adb: \"–\" without developer access): compare it between the variants, not with a real printer."));
         measured->setWordWrap(true);
         measured->setEnabled(false);
@@ -718,22 +718,22 @@ private:
         QStringList said;
         for (const QString &v : std::as_const(variantsNow))
             if (pct.contains(v))
-                said << (v == "klipper" ? tr("Klipper's calibration left %1 % of the residual vibration of no shaping.") : tr("Your own left %1 % of the residual vibration of no shaping."))
+                said << (v == "klipper" ? tr("Klipper's calibration left %1 % of the residual vibration without shaping.") : tr("Your own left %1 % of the residual vibration without shaping."))
                             .arg(QLocale().toString(pct[v].toDouble(), 'f', 1));
         if (said.isEmpty() && variantsNow.size() == 1)
-            said << tr("The figures of one variant: compare them with another comparison's, or run again with more.");
+            said << tr("Results for one variant: compare them with another comparison, or run again with more variants.");
         else if (said.isEmpty() && !variantsNow.contains("none"))
-            said << tr("The figures of each variant (no shaping was not among them, so no share of it).");
+            said << tr("Results for each variant (no-shaping was not included, so there is no percentage of it).");
         else if (said.isEmpty())
-            said << tr("The figures of each variant.");
+            said << tr("Results for each variant.");
         int failed = 0;
         for (const QString &v : std::as_const(variantsNow))
             failed += sum[v].toObject()["failed"].toInt();
         QString head = "<b>" + said.join(' ') + "</b>";
         if (!result["stopped"].isNull())
-            head += "<br>" + tr("Stopped (%1): the runs done so far.").arg(result["stopped"].toString());
+            head += "<br>" + tr("Stopped (%1): results of the runs finished so far.").arg(result["stopped"].toString());
         if (failed && result["stopped"].isNull())     // (a run stopped counts as failed in the report)
-            head += "<br>" + tr("%1 run(s) failed: Show the steps on the previous page… or the report says why.").arg(failed);
+            head += "<br>" + tr("%1 run(s) failed: see Show the steps on the previous page, or the report, for why.").arg(failed);
         head += "<br>" + tr("Report: %1").arg(withoutHome(QDir::toNativeSeparators(result["report"].toString())).toHtmlEscaped());
         resultHead->setText(head);
         // the figures, in the tool's order

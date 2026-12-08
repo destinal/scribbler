@@ -103,11 +103,11 @@ public:
             return int(Qt::AlignRight | Qt::AlignVCenter);
         if (role == Qt::ToolTipRole) {
             if (!r.nameOk)
-                return QObject::tr("This name is not text (UTF-8): it is shown as well as it can be, and cannot be copied, renamed or deleted from here.");
+                return QObject::tr("This name is not valid UTF-8: it is shown as closely as possible, and cannot be copied, renamed or deleted here.");
             if (r.kind == "file")
                 return QObject::tr("%1 bytes").arg(QLocale().toString(qint64(r.size)));
             if (r.kind == "link")
-                return QObject::tr("A link to %1").arg(r.target.isEmpty() ? QObject::tr("(not known)") : r.target);
+                return QObject::tr("A link to %1").arg(r.target.isEmpty() ? QObject::tr("(unknown)") : r.target);
             if (r.kind == "other")
                 return QObject::tr("Not a file or folder (a device, pipe or socket)");
         }
@@ -251,21 +251,21 @@ public:
         bar->setIconSize(QSize(18, 18));
         bar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         upload = bar->addAction(themed("go-next", QStyle::SP_ArrowRight), tr("Upload"), this, [this] { uploadSelected(); });
-        upload->setToolTip(tr("Copy what is marked on this computer into the printer's folder shown"));
+        upload->setToolTip(tr("Copy the selected files on this computer to the printer folder shown"));
         download = bar->addAction(themed("go-previous", QStyle::SP_ArrowLeft), tr("Download"), this, [this] { downloadSelected(); });
-        download->setToolTip(tr("Copy what is marked on the printer into this computer's folder shown"));
+        download->setToolTip(tr("Copy the selected files on the printer to the folder shown on this computer"));
         bar->addSeparator();
         newFolder = bar->addAction(themed("folder-new", QStyle::SP_FileDialogNewFolder), tr("New folder"), this, [this] { makeFolder(); });
-        newFolder->setToolTip(tr("A new folder in the printer's folder shown"));
+        newFolder->setToolTip(tr("Create a folder in the printer folder shown"));
         rename = bar->addAction(themed("edit-rename", QStyle::SP_FileDialogDetailedView), tr("Rename"), this, [this] { renameSelected(); });
-        rename->setToolTip(tr("Another name for what is marked on the printer (F2)"));
+        rename->setToolTip(tr("Rename the selected item on the printer (F2)"));
         remove = bar->addAction(themed("edit-delete", QStyle::SP_TrashIcon), tr("Delete"), this, [this] { deleteSelected(); });
-        remove->setToolTip(tr("Remove what is marked on the printer - folders with all in them (Del)"));
+        remove->setToolTip(tr("Delete the selected items on the printer, including folder contents (Del)"));
         copyPath = bar->addAction(themed("edit-copy", QStyle::SP_FileIcon), tr("Copy path"), this, [this] { copyPaths(); });
-        copyPath->setToolTip(tr("The path of what is marked on the printer (or of the folder shown), for pasting elsewhere"));
+        copyPath->setToolTip(tr("Copy the path of the selected items on the printer (or of the folder shown) to the clipboard"));
         bar->addSeparator();
         hidden = new QCheckBox(tr("Hidden files"));
-        hidden->setToolTip(tr("Also show names that start with a dot, on both sides"));
+        hidden->setToolTip(tr("Also show files whose names start with a dot, on both sides"));
         hidden->setChecked(QSettings().value("files/hidden", false).toBool());
         bar->addWidget(hidden);
         l->addWidget(bar);
@@ -278,12 +278,12 @@ public:
         auto *lrow = new QHBoxLayout;
         auto *lup = new QToolButton;
         lup->setIcon(themed("go-up", QStyle::SP_ArrowUp));
-        lup->setToolTip(tr("The folder above"));
+        lup->setToolTip(tr("Up one folder"));
         auto *lhome = new QToolButton;
         lhome->setIcon(themed("go-home", QStyle::SP_DirHomeIcon));
         lhome->setToolTip(tr("Your home folder"));
         localPath = new QLineEdit;
-        localPath->setToolTip(tr("The folder of this computer shown below"));
+        localPath->setToolTip(tr("The folder on this computer shown below"));
         lrow->addWidget(new QLabel(tr("<b>This computer</b>")));
         lrow->addWidget(lup);
         lrow->addWidget(lhome);
@@ -343,17 +343,17 @@ public:
         auto *rrow = new QHBoxLayout;
         up = new QToolButton;
         up->setIcon(themed("go-up", QStyle::SP_ArrowUp));
-        up->setToolTip(tr("The folder above (Backspace)"));
+        up->setToolTip(tr("Up one folder (Backspace)"));
         reload = new QToolButton;
         reload->setIcon(themed("view-refresh", QStyle::SP_BrowserReload));
-        reload->setToolTip(tr("Read the folder again (F5)"));
+        reload->setToolTip(tr("Refresh (F5)"));
         places = new QToolButton;
         places->setText(tr("Places"));
-        places->setToolTip(tr("The printer's folders one usually wants: its G-code files, Klipper's configuration, the logs"));
+        places->setToolTip(tr("Common folders on the printer: G-code files, Klipper configuration, logs"));
         places->setPopupMode(QToolButton::InstantPopup);
         places->setMenu(new QMenu(places));
         remotePath = new QLineEdit;
-        remotePath->setToolTip(tr("The folder of the printer shown below"));
+        remotePath->setToolTip(tr("The folder on the printer shown below"));
         rrow->addWidget(new QLabel(tr("<b>Printer</b>")));
         rrow->addWidget(up);
         rrow->addWidget(reload);
@@ -401,7 +401,7 @@ public:
             menu.addAction(newFolder);
             menu.addAction(copyPath);
             menu.addSeparator();
-            menu.addAction(tr("Read the folder again"), this, [this] { go(model->folder); });
+            menu.addAction(tr("Refresh"), this, [this] { go(model->folder); });
             menu.exec(remoteView->viewport()->mapToGlobal(at));
         });
         auto key = [this](const QKeySequence &k, std::function<void()> f) {
@@ -429,16 +429,16 @@ public:
         overallLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);      // (as the connection's line)
         overallLabel->setMinimumWidth(0);
         cancel = new QPushButton(tr("Cancel"));
-        cancel->setToolTip(tr("Stop the copy marked in the list - or, with none marked, every copy that runs"));
+        cancel->setToolTip(tr("Stop the selected copy - or, if none is selected, all running copies"));
         clear = new QPushButton(tr("Clear finished"));
-        clear->setToolTip(tr("Take the copies that are over out of the list"));
+        clear->setToolTip(tr("Remove finished copies from the list"));
         brow->addWidget(overall);
         brow->addWidget(overallLabel, 1);
         brow->addWidget(cancel);
         brow->addWidget(clear);
         bl->addLayout(brow);
         list = new QTreeWidget;
-        list->setHeaderLabels({tr("Name"), tr("Copied"), tr("Progress"), tr("How it goes")});
+        list->setHeaderLabels({tr("Name"), tr("Copied"), tr("Progress"), tr("Status")});
         list->setRootIsDecorated(true);
         list->setUniformRowHeights(false);
         list->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -612,7 +612,7 @@ private:
         connectButton->setEnabled(now != 1);
         connectLabel->setText(now == 2 ? tr("Connected to the printer's adb service (the adb page's shell uses the same connection)")
                               : now == 1 ? tr("Connecting…")
-                              : why.isEmpty() ? tr("Not connected. Files are copied through the printer's adb service: \"Connect\" opens it.") : tr("Not connected: %1").arg(why));
+                              : why.isEmpty() ? tr("Not connected. Files are copied over the printer's adb service: click \"Connect\" to start it.") : tr("Not connected: %1").arg(why));
         if (now != state) {
             const bool came = now == 2, went = state == 2;
             state = now;
@@ -740,7 +740,7 @@ private:
     bool goodName(const QString &name)
     {
         if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains(QChar(0))) {
-            QMessageBox::warning(this, tr("Files on the printer"), tr("\"%1\" cannot be a name: no \"/\" in it, and not \".\" or \"..\".").arg(name));
+            QMessageBox::warning(this, tr("Files on the printer"), tr("\"%1\" is not a valid name: it must not contain \"/\" or be \".\" or \"..\".").arg(name));
             return false;
         }
         return true;
@@ -753,7 +753,7 @@ private:
         bool ok = false;
         QPointer<FilesPage> me(this);
         const QString folder = model->folder;
-        const QString name = QInputDialog::getText(this, tr("New folder"), tr("A new folder in %1 on the printer. Its name:").arg(folder), QLineEdit::Normal, tr("New folder"), &ok);
+        const QString name = QInputDialog::getText(this, tr("New folder"), tr("Name of the new folder in %1 on the printer:").arg(folder), QLineEdit::Normal, tr("New folder"), &ok);
         if (me && ok && goodName(name))
             act("mkdir", files::joined(folder, name), QString(), name);
     }
@@ -766,7 +766,7 @@ private:
         bool ok = false;
         QPointer<FilesPage> me(this);
         const QString folder = model->folder;
-        const QString name = QInputDialog::getText(this, tr("Rename"), tr("Another name for \"%1\":").arg(names[0]), QLineEdit::Normal, names[0], &ok);
+        const QString name = QInputDialog::getText(this, tr("Rename"), tr("New name for \"%1\":").arg(names[0]), QLineEdit::Normal, names[0], &ok);
         if (me && ok && name != names[0] && goodName(name))
             act("rename", files::joined(folder, names[0]), files::joined(folder, name), name);
     }
@@ -778,7 +778,7 @@ private:
         if (state != 2 || paths.isEmpty())
             return;
         QByteArray i = id.toUtf8();
-        note(tr("Counting what is to be deleted…"), false);
+        note(tr("Counting items to delete…"), false);
         async(this, [i, paths] {
             double entries = 0;
             bool more = false;
@@ -798,17 +798,17 @@ private:
                 return;
             }
             const int entries = int(r["entries"].toDouble());
-            const QString what = paths.size() == 1 ? tr("\"%1\"").arg(paths[0]) : tr("the %n thing(s) marked", nullptr, paths.size());
+            const QString what = paths.size() == 1 ? tr("\"%1\"").arg(paths[0]) : tr("the %n selected item(s)", nullptr, paths.size());
             QString text;
             if (entries <= paths.size())
                 text = tr("Delete %1 from the printer?").arg(what);
             else if (r["more"].toBool())
-                text = tr("Delete %1 from the printer, with all in it - more than %n file(s) and folder(s)?", nullptr, entries).arg(what);
+                text = tr("Delete %1 from the printer, including everything in it - more than %n file(s) and folder(s)?", nullptr, entries).arg(what);
             else
-                text = tr("Delete %1 from the printer, with all in it - %n file(s) and folder(s) in all?", nullptr, entries).arg(what);
+                text = tr("Delete %1 from the printer, including everything in it - %n file(s) and folder(s) in total?", nullptr, entries).arg(what);
             QPointer<FilesPage> me(this);
             QMessageBox box(QMessageBox::Warning, tr("Delete"), text, QMessageBox::NoButton, this);
-            box.setInformativeText(tr("This cannot be undone: the printer has no wastebasket."));
+            box.setInformativeText(tr("This cannot be undone: the printer has no trash."));
             QPushButton *yes = box.addButton(tr("Delete"), QMessageBox::DestructiveRole);
             box.addButton(QMessageBox::Cancel);
             box.setDefaultButton(QMessageBox::Cancel);
@@ -827,7 +827,7 @@ private:
             }, [this](const QJsonObject &r) {
                 go(model->folder);
                 if (!r["error"].toString().isEmpty())
-                    QMessageBox::warning(this, tr("Files on the printer"), tr("Not all of it was deleted. The printer says:\n%1").arg(r["error"].toString()));
+                    QMessageBox::warning(this, tr("Files on the printer"), tr("Some items could not be deleted. The printer reported:\n%1").arg(r["error"].toString()));
             });
         });
     }
@@ -965,21 +965,21 @@ private:
                 else
                     jobs[n].said[k] = errors.size() + notes.size();
                 const QString amount = ft > 0 ? tr("%1 of %2, file %3 of %4").arg(files::sizeText(b), files::sizeText(bt)).arg(qMin(f + skipped + 1, ft)).arg(ft) : QString();
-                const QString tail = (skipped > 0 ? tr(", %n there already and left", nullptr, skipped) : QString()) + (notes.isEmpty() ? QString() : tr(", %n left out", nullptr, notes.size()));
+                const QString tail = (skipped > 0 ? tr(", %n skipped (already there)", nullptr, skipped) : QString()) + (notes.isEmpty() ? QString() : tr(", %n skipped", nullptr, notes.size()));
                 if (!fatal.isEmpty() && st != "done")
                     say(row, tr("Failed: %1").arg(fatal), true);
                 else if (st == "failed")
-                    say(row, tr("Failed (%1 copied): %2").arg(tr("%n file(s)", nullptr, f), errors.size() == 1 ? errors.at(0).toString() : tr("%n things were not copied, listed below", nullptr, errors.size())), true);
+                    say(row, tr("Failed (%1 copied): %2").arg(tr("%n file(s)", nullptr, f), errors.size() == 1 ? errors.at(0).toString() : tr("%n items were not copied, listed below", nullptr, errors.size())), true);
                 else if (st == "cancelled")
                     say(row, tr("Cancelled after %1").arg(tr("%n file(s)", nullptr, f)), true);
                 else if (st == "skipped")
-                    say(row, tr("Left as it was (there already)"), false);
+                    say(row, tr("Skipped (already there)"), false);
                 else if (st == "done")
                     say(row, tr("Done: %1, %2").arg(tr("%n file(s)", nullptr, f), files::sizeText(b)) + tail, false);
                 else if (st == "copying")
                     say(row, amount, false);
                 else
-                    say(row, s["phase"].toString() == "looking" ? tr("Looking at what there is to copy…") : tr("Waiting"), false);
+                    say(row, s["phase"].toString() == "looking" ? tr("Preparing the copy…") : tr("Waiting"), false);
             }
             if (over) {
                 if (s["cancelled"].toBool() && !s["left"].toString().isEmpty() && !jobs[n].rows.isEmpty()) {
@@ -1013,7 +1013,7 @@ private:
                 failed += row->foreground(3) != QBrush() ? 1 : 0;
         overall->setValue(running == 0 ? 0 : total > 0 ? int(1000 * bytes / total) : 0);
         overall->setEnabled(running > 0);
-        const QString bad = failed ? tr(" · %n in the list did not go through", nullptr, failed) : QString();
+        const QString bad = failed ? tr(" · %n failed", nullptr, failed) : QString();
         overallLabel->setText(running == 0 ? (jobs.isEmpty() ? tr("Nothing is being copied. Drag files across, or use Upload and Download.") : tr("Nothing is being copied") + bad)
                               : tr("%1 of %2 · %3").arg(files::sizeText(bytes), files::sizeText(total), QFontMetrics(overallLabel->font()).elidedText(current, Qt::ElideLeft, 420)) + bad);
         cancel->setEnabled(running > 0);
@@ -1026,7 +1026,7 @@ private:
         questioning = true;
         nvm_copy *copy = jobs[n].copy;
         QPointer<FilesPage> me(this);
-        QMessageBox box(QMessageBox::Question, tr("There already"), jobs[n].upload ? tr("The printer already has\n%1").arg(q["to"].toString()) : tr("This computer already has\n%1").arg(QDir::toNativeSeparators(q["to"].toString())),
+        QMessageBox box(QMessageBox::Question, tr("Already exists"), jobs[n].upload ? tr("The printer already has\n%1").arg(q["to"].toString()) : tr("This computer already has\n%1").arg(QDir::toNativeSeparators(q["to"].toString())),
                         QMessageBox::NoButton, this);
         box.setInformativeText(tr("Replace it with %1?").arg(jobs[n].upload ? QDir::toNativeSeparators(q["from"].toString()) : q["from"].toString()));
         QPushButton *replace = box.addButton(tr("Replace"), QMessageBox::AcceptRole);

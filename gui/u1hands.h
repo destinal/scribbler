@@ -34,7 +34,7 @@ public:
         outer->addWidget(hint);
 
         plate = new QCheckBox(tr("Build plate taken off the bed"));
-        plate->setToolTip(tr("The steel sheet lifted off the bed, as the offset calibration asks (\"Remove the PEI sheet\"). "
+        plate->setToolTip(tr("The steel sheet is lifted off the bed, as the offset calibration asks (\"Remove the PEI sheet\"). "
                              "The nozzles then touch the bare bed, 0.6 mm lower, and can go down into the bed's calibration hole. "
                              "The printer finds out when it next probes for the plate."));
         outer->addWidget(plate);
@@ -44,7 +44,7 @@ public:
         connect(plateAct, &QAction::triggered, this, [this](bool off) { send(off ? "plate=off" : "plate=on"); });
 
         auto *g = new QGridLayout;
-        const QString columns[] = {tr("Head"), tr("Where it is"), tr("Dock jammed"), tr("Filament out")};
+        const QString columns[] = {tr("Head"), tr("Location"), tr("Dock jammed"), tr("Filament out")};
         for (int c = 0; c < 4; c++)
             g->addWidget(new QLabel(columns[c]), 0, c);
         for (int n = 0; n < heads; n++) {
@@ -53,14 +53,14 @@ public:
             g->addWidget(name, n + 1, 0);
 
             auto *where = new QComboBox;
-            where->addItems({tr("In its dock"), tr("On the carriage"), tr("Taken away")});
+            where->addItems({tr("In its dock"), tr("On the carriage"), tr("Removed")});
             where->setItemData(0, tr("Put back into its dock by hand"), Qt::ToolTipRole);
             where->setItemData(1, tr("Put onto the carriage by hand, wherever the carriage is. The carriage holds one head: "
-                                     "a head that was on it is then in its own dock."), Qt::ToolTipRole);
-            where->setItemData(2, tr("Taken out of the printer, from its dock or off the carriage: its dock is empty, "
+                                     "any head already on it goes back to its own dock."), Qt::ToolTipRole);
+            where->setItemData(2, tr("Removed from the printer (from its dock or the carriage): its dock is empty, "
                                      "and the printer cannot pick it up"), Qt::ToolTipRole);
             where->setToolTip(tr("Where this tool head is. The printer's own tool changes move it between its dock and the carriage; "
-                                 "choosing a place here moves it by hand, and the printer finds out by its sensors."));
+                                 "choosing a location here moves it by hand, and the printer detects the change with its sensors."));
             connect(where, &QComboBox::activated, this, [this, n](int place) {
                 send(place == 1 ? QStringLiteral("tool=%1").arg(n) : QStringLiteral("head%1=%2").arg(n).arg(place == 2 ? "out" : "in"));
             });
@@ -68,14 +68,14 @@ public:
             places << where;
 
             auto *jam = new QCheckBox;
-            jam->setToolTip(tr("This dock's latch neither takes hold nor lets go: the carriage comes away without the head, "
-                               "or keeps the one it brought. The printer's pick-up or return then fails its check."));
+            jam->setToolTip(tr("This dock's latch is stuck - it neither grabs nor releases: the carriage leaves without the head, "
+                               "or keeps the one it brought. The printer's pick-up or drop-off check then fails."));
             connect(jam, &QCheckBox::clicked, this, [this, n](bool yes) { send(QStringLiteral("dock%1=%2").arg(n).arg(yes ? "jam" : "ok")); });
             g->addWidget(jam, n + 1, 2, Qt::AlignHCenter);
             jams << jam;
 
             auto *out = new QCheckBox;
-            out->setToolTip(tr("The filament pulled out of this head: its filament sensor sees none"));
+            out->setToolTip(tr("Filament pulled out of this head: its filament sensor detects none"));
             connect(out, &QCheckBox::clicked, this, [this, n](bool yes) { send(QStringLiteral("filament%1=%2").arg(n).arg(yes ? "out" : "in")); });
             g->addWidget(out, n + 1, 3, Qt::AlignHCenter);
             filaments << out;
@@ -84,9 +84,9 @@ public:
         outer->addLayout(g);
 
         mains = new QCheckBox(tr("Mains cut"));
-        mains->setToolTip(tr("The power from the wall is gone. Only the printer's signal that watches the mains is cut here - "
-                             "the emulated printer itself goes on running - so its power-loss handling can be watched: "
-                             "during a print it saves where it was and stops."));
+        mains->setToolTip(tr("Simulates a power cut. Only the printer's mains-detect signal is cut - "
+                             "the emulated printer itself keeps running - so you can watch its power-loss handling: "
+                             "during a print it saves its progress and stops."));
         outer->addWidget(mains);
         connect(mains, &QCheckBox::clicked, this, [this](bool off) { send(off ? "mains=off" : "mains=on"); });
         mainsAct = menu->addAction(mains->text());
@@ -128,8 +128,8 @@ public:
         }
         og->setColumnStretch(4, 1);
         fl->addLayout(og);
-        auto *about = new QLabel(tr("Where each nozzle really sits against the place the carriage holds its head at: what the printer's "
-                                    "offset calibration measures. Changing one is bending that head a little; the printer goes on "
+        auto *about = new QLabel(tr("Where each nozzle actually sits relative to where the carriage holds its head: what the printer's "
+                                    "offset calibration measures. Changing one is like bending that head slightly; the printer keeps "
                                     "using the offsets it measured last until it calibrates again."));
         about->setWordWrap(true);
         about->setEnabled(false);
@@ -162,7 +162,7 @@ public:
             if (n < fil.size())
                 filaments[n]->setChecked(!fil.at(n).toBool());
             else
-                filaments[n]->setToolTip(tr("This printer's emulator does not report its heads' filament: start it again with this version's emulators"));
+                filaments[n]->setToolTip(tr("This printer's emulator does not report the heads' filament: restart the printer to use this version's emulators"));
         }
         const bool known = p.contains("mains");
         mains->setEnabled(known);
@@ -171,7 +171,7 @@ public:
             mains->setChecked(!p["mains"].toBool());
             mainsAct->setChecked(!p["mains"].toBool());
         } else {
-            mains->setToolTip(tr("This printer's emulator does not report its mains: start it again with this version's emulators"));
+            mains->setToolTip(tr("This printer's emulator does not report the mains signal: restart the printer to use this version's emulators"));
         }
         setting = true;
         for (qsizetype i = 0; i < offsets.size(); i++)

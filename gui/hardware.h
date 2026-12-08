@@ -96,7 +96,7 @@ public:
         open = o;
         list->setVisible(o);
         toggle->setText(o ? tr("Hide") : tr("Show"));
-        toggle->setAccessibleName(o ? tr("Hide the problems with the hardware description") : tr("Show the problems with the hardware description"));
+        toggle->setAccessibleName(o ? tr("Hide problems with the hardware description") : tr("Show problems with the hardware description"));
         setMaximumHeight(o ? QWIDGETSIZE_MAX : lineHeight());
         setMinimumHeight(o ? lineHeight() + 2 * fontMetrics().height() : lineHeight());
     }
@@ -157,21 +157,21 @@ public:
                 } else {
                     Group &g = group(QStringLiteral("nopin:") + fam, level);
                     g.lines << tr("%1 on %2").arg(where(a), ref);
-                    g.title = g.lines.size() == 1 ? tr("1 part on a pin a %1 does not have").arg(fam.toUpper())
-                                                   : tr("%1 parts on pins a %2 does not have").arg(g.lines.size()).arg(fam.toUpper());
-                    g.tip = tr("The parts library describes the %1's pins; these are not among them.").arg(fam.toUpper());
+                    g.title = g.lines.size() == 1 ? tr("1 part on a pin that a %1 does not have").arg(fam.toUpper())
+                                                   : tr("%1 parts on pins that a %2 does not have").arg(g.lines.size()).arg(fam.toUpper());
+                    g.tip = tr("These pins are not among the %1 pins in the parts library.").arg(fam.toUpper());
                 }
             } else if ((m = notAdc.match(what)).hasMatch()) {
                 const QString fam = m.captured(4);
                 Group &g = group(QStringLiteral("adc:") + fam, level);
                 g.lines << tr("%1 on %2:%3").arg(where(a), m.captured(1), m.captured(2));
-                g.title = g.lines.size() == 1 ? tr("1 analogue input on a pin that is not one on a %1").arg(fam.toUpper())
-                                               : tr("%1 analogue inputs on pins that are not ones on a %2").arg(g.lines.size()).arg(fam.toUpper());
+                g.title = g.lines.size() == 1 ? tr("1 analogue input on a pin that is not analogue-capable on a %1").arg(fam.toUpper())
+                                               : tr("%1 analogue inputs on pins that are not analogue-capable on a %2").arg(g.lines.size()).arg(fam.toUpper());
             } else if ((m = shared.match(what)).hasMatch()) {
                 Group &g = group(QStringLiteral("shared"), level);
                 g.lines << tr("%1: %2").arg(a, m.captured(1));
                 g.title = g.lines.size() == 1 ? tr("1 pin used by several parts") : tr("%1 pins used by several parts").arg(g.lines.size());
-                g.tip = tr("Shared on purpose (one wire for several drivers, a test trace) - or two parts on one pin by mistake.");
+                g.tip = tr("Either shared on purpose (one wire for several drivers, a test trace) - or two parts on one pin by mistake.");
             } else {
                 Group &g = group(QStringLiteral("what:") + what, level);
                 g.lines << where(a);
@@ -186,7 +186,7 @@ public:
             g.title = n ? tr("Chip family %1 is not in the parts library (%2): %3 on %4 could not be checked")
                               .arg(it.key().toUpper(), it.value().join(", "), n == 1 ? tr("1 pin") : tr("%1 pins").arg(n), it.value().size() == 1 ? tr("it") : tr("them"))
                         : tr("Chip family %1 is not in the parts library (%2)").arg(it.key().toUpper(), it.value().join(", "));
-            g.tip = tr("Without the family, scribbler does not know the chip's pins: every pin on it is reported as unknown.");
+            g.tip = tr("Without the family, scribbler does not know the chip's pins, so every pin on it is reported as unknown.");
         }
         list->clear();
         int errors = 0, warnings = 0, lines = 0;
@@ -257,7 +257,7 @@ public:
         tl->addWidget(tree, 1);
         split->addWidget(treeBox);
         pins = new QTreeWidget;
-        pins->setHeaderLabels({tr("Pin"), tr("Can be"), tr("In printer.cfg"), tr("On it")});
+        pins->setHeaderLabels({tr("Pin"), tr("Functions"), tr("In printer.cfg"), tr("Connected")});
         pins->setRootIsDecorated(true);
         pins->setAlternatingRowColors(true);
         pins->setSelectionMode(QAbstractItemView::NoSelection);
@@ -292,11 +292,11 @@ public:
         l->addWidget(split, 1);
         auto *row = new QHBoxLayout;
         addB = new QPushButton(themed("list-add", QStyle::SP_FileDialogNewFolder), tr("Add part…"));
-        addB->setToolTip(tr("A thermistor, a further heater or a fan on free pins: wired in the simulated printer from its next start"));
-        removeB = new QPushButton(themed("list-remove", QStyle::SP_DialogCloseButton), tr("Take out"));
-        removeB->setToolTip(tr("Take the chosen part out of the printer"));
+        addB->setToolTip(tr("Add a thermistor, another heater or a fan on unused pins: wired into the simulated printer from its next start"));
+        removeB = new QPushButton(themed("list-remove", QStyle::SP_DialogCloseButton), tr("Remove"));
+        removeB->setToolTip(tr("Remove the selected part from the printer"));
         cfgB = new QPushButton(tr("Export the config lines…"));
-        cfgB->setToolTip(tr("The lines the printer's printer.cfg would need to say what this hardware says: saved to a file on this computer or copied, for you to apply. The printer's configuration is never written from here."));
+        cfgB->setToolTip(tr("The printer.cfg lines needed to match this hardware: save them to a file on this computer or copy them, and apply them yourself. scribbler never writes the printer's configuration."));
         row->addWidget(addB);
         row->addWidget(removeB);
         row->addStretch(1);
@@ -407,9 +407,9 @@ private:
             return;
         }
         const bool running = r["running"].toBool();
-        QString t = r["own"].toBool() ? tr("The printer's hardware, as its machine file (hardware.json) has it.")
-                                      : tr("This printer has no machine file yet: what is shown is made from its description. The first change makes its own.");
-        t += " " + (r["follows"].toBool() ? tr("The simulated printer is built from it at each start.")
+        QString t = r["own"].toBool() ? tr("The printer's hardware, as described in its machine file (hardware.json).")
+                                      : tr("This printer has no machine file yet: what is shown comes from its description. The first change creates one.");
+        t += " " + (r["follows"].toBool() ? tr("The simulated printer is built from it on every start.")
                                           : tr("The simulated printer is still built from printer.cfg; a change here switches it to the machine file."));
         // a printer that runs from a hardware.json of its own (format 3): read only here until its editing page
         // is there; what is shown is the machine as the simulator has it
@@ -422,15 +422,15 @@ private:
             t = tr("This printer runs from its own hardware file (hardware.json, format 3), made from the template %1 (rev %2), %3. "
                    "Controller chips: %4 (emulated: the chip's actual firmware in an emulated processor, the most accurate; simulated: our own "
                    "translation of the firmware into scribbler's engine, fast and only as accurate as our translation); its own computer is "
-                   "always emulated. Shown below is the machine as the simulator has it, read only: "
-                   "the file is edited by hand (checked at each start) and its chips on the Tweaks page of its window or with `scribbler hw %5 run`.")
+                   "always emulated. Below is the machine as the simulator sees it, read-only: "
+                   "edit the file by hand (it is checked on every start), and set its chips on the Tweaks page of its window or with `scribbler hw %5 run`.")
                     .arg(own3["template"].toString(tr("none")), QString::number(own3["template_rev"].toInt()),
                          changes ? tr("%n change(s) from it", nullptr, changes) : tr("unchanged"), chips.join(", "), id);
             if (!own3["error"].toString().isEmpty())
                 t += "\n" + own3["error"].toString();
         }
         if (running)
-            t += " " + tr("It is running: a change is in the simulated printer from its next start.");
+            t += " " + tr("It is running: changes take effect at its next start.");
         // fitted parts printer.cfg does not have; what earlier versions wrote into it
         for (const auto &n : r["notices"].toArray())
             t += "\n" + n.toString();
@@ -500,7 +500,7 @@ private:
             if (p["empty"].toBool() || placed.contains(p["id"].toString()))
                 continue;
             if (!rest)
-                rest = group(nullptr, {tr("On no chip's pins")});
+                rest = group(nullptr, {tr("Not on any chip's pins")});
             partItem(rest, p, QString());
         }
         if (!f["attachments"].toArray().isEmpty()) {
@@ -514,7 +514,7 @@ private:
             }
         }
         if (!f["notes"].toArray().isEmpty()) {
-            auto *g = group(nullptr, {tr("Guessed, because no file says")});
+            auto *g = group(nullptr, {tr("Guessed (not in any file)")});
             for (const auto &v : f["notes"].toArray()) {
                 auto *it = new QTreeWidgetItem(g, {v.toString()});
                 it->setFirstColumnSpanned(true);
@@ -523,7 +523,7 @@ private:
         }
         for (int i = 0; i < tree->topLevelItemCount(); i++) {
             auto *top = tree->topLevelItem(i);
-            if (top->text(0) != tr("Guessed, because no file says")) {
+            if (top->text(0) != tr("Guessed (not in any file)")) {
                 top->setExpanded(true);
                 for (int j = 0; j < top->childCount(); j++)
                     top->child(j)->setExpanded(true);
@@ -631,7 +631,7 @@ private:
                 if (pin.isEmpty())
                     continue;
                 if (seen.contains(pin) && said.isEmpty())
-                    said = tr("\"%1\" and \"%2\" are both on %3: each needs a pin of its own.").arg(seen[pin], f.first, pin);
+                    said = tr("\"%1\" and \"%2\" are both on %3: each needs its own pin.").arg(seen[pin], f.first, pin);
                 seen.insert(pin, f.first);
             }
             clash->setText(said);
@@ -707,7 +707,7 @@ private:
         const QString part = chosenPart();
         if (part.isEmpty())
             return;
-        if (QMessageBox::question(this, tr("Take out"), tr("Take %1 out of the printer?").arg(part)) != QMessageBox::Yes)
+        if (QMessageBox::question(this, tr("Remove"), tr("Remove %1 from the printer?").arg(part)) != QMessageBox::Yes)
             return;
         change(QJsonObject{{"op", "remove"}, {"part", part}});
     }
@@ -751,11 +751,11 @@ private:
         d.resize(760, changes.isEmpty() ? 200 : 560);
         QString head = did.isEmpty() ? QString() : did.toHtmlEscaped().replace("\n", "<br>") + "<br><br>";
         if (unread)
-            head += tr("The printer's configuration could not be read to say what it would need: %1").arg(e["why_not"].toString().toHtmlEscaped());
+            head += tr("Could not read the printer's configuration to work out what it needs: %1").arg(e["why_not"].toString().toHtmlEscaped());
         else if (changes.isEmpty())
-            head += tr("printer.cfg says what the hardware says already: there is nothing to add or change.");
+            head += tr("printer.cfg already matches the hardware: nothing to add or change.");
         else
-            head += tr("The printer's printer.cfg does not say this yet. These are the lines it needs: save them to a file on this computer or copy them, "
+            head += tr("The printer's printer.cfg does not match this yet. These are the lines it needs: save them to a file on this computer or copy them, "
                        "and apply them yourself (the Files tab, Mainsail or Fluidd, adb). Nothing is written to the printer from here. Configuration %1.")
                         .arg(e["source"].toString().toHtmlEscaped());
         auto *h = new QLabel(head);
@@ -765,7 +765,7 @@ private:
         QPlainTextEdit *text = nullptr;
         QCheckBox *asDiff = nullptr;
         if (!changes.isEmpty()) {
-            asDiff = new QCheckBox(tr("As a diff against the configuration as it is (for patch -p1)"));
+            asDiff = new QCheckBox(tr("As a diff against the current configuration (for patch -p1)"));
             l->addWidget(asDiff);
             text = new QPlainTextEdit;
             text->setReadOnly(true);
@@ -788,7 +788,7 @@ private:
                 QFile f(file);
                 if (!f.open(QIODevice::WriteOnly) || f.write(text->toPlainText().toUtf8()) < 0)
                     return (void)QMessageBox::warning(&d, tr("Export the config lines"), tr("%1 could not be written: %2").arg(file, f.errorString()));
-                said->setText(tr("The config lines are in %1 (on this computer; nothing was changed on the printer).").arg(file));
+                said->setText(tr("Config lines saved in %1 (on this computer; nothing was changed on the printer).").arg(file));
             });
         }
         connect(buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -847,12 +847,12 @@ inline void explainRunModes(QWidget *parent)
 {
     QMessageBox::information(parent, QObject::tr("Emulated or simulated"),
         QObject::tr("<p><b>Emulated</b>: the chip runs the device's actual firmware in an emulated processor. The most accurate; "
-                    "heavier - about a processor core of this computer for each chip.</p>"
+                    "heavier - about one CPU core of this computer per chip.</p>"
                     "<p><b>Simulated</b>: scribbler's own translation of the firmware's code into its engine. Fast; only as "
                     "accurate as our translation.</p>"
                     "<p>The printer's own computer (Linux, Klipper, the screen) is always emulated. New printers start with "
-                    "their controller chips simulated where that has been seen through a print; any chip can be switched, "
-                    "from the printer's next start.</p>"));
+                    "their controller chips simulated where that has been tested through a full print; any chip can be switched, "
+                    "taking effect at the printer's next start.</p>"));
 }
 
 // A row of the tree: a name, a quiet word at its right, indented by its depth
@@ -1539,7 +1539,7 @@ private:
             auto *m = button(tr("Chosen per chip"), "pick", "hw");
             m->setCheckable(true);
             m->setChecked(sim > 0 && emu > 0);
-            m->setToolTip(tr("Each chip has its own choice: mark the chip in the list"));
+            m->setToolTip(tr("Each chip has its own setting: select the chip in the list"));
             connect(m, &QPushButton::clicked, this, [this, list] {
                 if (adopted())
                     pick(QStringLiteral("chip:%1.%2").arg(list[0].board, list[0].name));
@@ -1646,12 +1646,12 @@ private:
         d->setCheckable(true);
         d->setChecked(!dictFrom.isEmpty());
         d->setAccessibleName(tr("%1: simulated with the dictionary of a firmware file").arg(c.name));
-        d->setToolTip(tr("Simulated, speaking by the Klipper dictionary of a firmware file you choose (.bin, .hex, .uf2: a program for the same chip), "
-                         "in place of its own program's. The file is checked now and a copy kept in the printer's folder; the printer's disk and the chip's flash stay as they are."));
+        d->setToolTip(tr("Simulated, using the Klipper dictionary of a firmware file you choose (.bin, .hex, .uf2: a program for the same chip) "
+                         "instead of its own program's. The file is checked right away and a copy saved in the printer's folder; the printer's disk and the chip's flash are not changed."));
         d->setEnabled(t.isEmpty() || t["can_choose_dictionary"].toBool());
         connect(d, &QPushButton::clicked, this, [this, name, d, dictFrom] {
             d->setChecked(!dictFrom.isEmpty());
-            const QString file = QFileDialog::getOpenFileName(this, tr("A firmware file whose dictionary chip %1 speaks by").arg(name), QString(),
+            const QString file = QFileDialog::getOpenFileName(this, tr("Choose a firmware file whose dictionary chip %1 will use").arg(name), QString(),
                                                               tr("Chip programs (*.bin *.hex *.uf2);;All files (*)"));
             if (!file.isEmpty())
                 setRunDict(name, file);
@@ -1682,8 +1682,8 @@ private:
     QLabel *whenLine()
     {
         const shell::Look l = shell::look();
-        return words(changedWhileRunning ? tr("Changed while it runs: power the printer off and start it again for the change to take effect.")
-                     : running() ? tr("The printer is running: changes take effect when it is powered off and started again.")
+        return words(changedWhileRunning ? tr("Changed while running: switch the printer off and on again for the change to take effect.")
+                     : running() ? tr("The printer is running: changes take effect after it is switched off and on again.")
                                  : tr("Changes take effect at the printer's next start."),
                      changedWhileRunning ? l.waitText : l.softer);
     }
@@ -1703,10 +1703,10 @@ private:
         const QString t = data["template"].toString();
         const bool opened = openMore.contains(QStringLiteral("adopt"));
         if (t.isEmpty()) {
-            h->addWidget(words(tr("This printer's hardware follows its printer.cfg (Legacy) and is shown read only: there is no template for this model yet, so it cannot be made editable here."), l.text), 1);
+            h->addWidget(words(tr("This printer's hardware follows its printer.cfg (Legacy) and is read-only: there is no template for this model yet, so it cannot be made editable here."), l.text), 1);
         } else {
-            h->addWidget(words(data["taken_back"].toBool() ? tr("This printer's hardware follows its printer.cfg (Legacy) and is shown read only. It was taken back to it, so a start does not move it to the template.")
-                                                           : tr("This printer's hardware follows its printer.cfg (Legacy) and is shown read only. A start moves it to its template when that gives exactly the same hardware."),
+            h->addWidget(words(data["taken_back"].toBool() ? tr("This printer's hardware follows its printer.cfg (Legacy) and is read-only. It was switched back to printer.cfg, so starting it does not move it to the template.")
+                                                           : tr("This printer's hardware follows its printer.cfg (Legacy) and is read-only. Starting it moves it to its template if that gives exactly the same hardware."),
                                l.text), 1);
             auto *more = button(opened ? tr("Less") : tr("More"), "link");
             more->setAccessibleName(tr("More about moving to the template"));
@@ -1719,11 +1719,11 @@ private:
         }
         v->addLayout(h);
         if (opened && !t.isEmpty())
-            v->addWidget(words(tr("Moved, the printer gets a hardware file of its own, made from the template %1. A start does this by itself only where the template gives exactly the machine its printer.cfg gives; "
-                                  "\"Move to template\" first shows what would differ, and moves it all the same if you choose. "
+            v->addWidget(words(tr("Moving gives the printer its own hardware file, made from the template %1. Starting the printer does this automatically only if the template gives exactly the same machine as its printer.cfg; "
+                                  "\"Move to template\" first shows what would differ, and moves it anyway if you choose. "
                                   "From then on its parts can be changed, added, moved or disabled here, and printer.cfg is only checked against the file, never written. "
                                   "It can be undone while the printer is off: \"Follow printer.cfg again\" in the page's menu.%2")
-                                   .arg(t, data["kept"].toBool() ? tr(" A hardware file from an earlier time is kept beside the printer and is taken up again if it still fits.") : QString()),
+                                   .arg(t, data["kept"].toBool() ? tr(" An earlier hardware file is kept next to the printer and is used again if it still fits.") : QString()),
                                l.soft));
         top->addWidget(card);
         if (!chipList().isEmpty()) {
@@ -1749,9 +1749,9 @@ private:
             d.resize(680, same ? 220 : 420);
             auto *v = new QVBoxLayout(&d);
             v->setSpacing(10);
-            v->addWidget(words(same ? tr("The template %1 gives exactly the hardware this printer's printer.cfg gives.").arg(r["template"].toString())
-                                    : differ.size() == 1 ? tr("The template %1 differs from what this printer's printer.cfg gives in 1 place:").arg(r["template"].toString())
-                                                         : tr("The template %1 differs from what this printer's printer.cfg gives in %2 places:").arg(r["template"].toString()).arg(differ.size()),
+            v->addWidget(words(same ? tr("The template %1 gives exactly the same hardware as this printer's printer.cfg.").arg(r["template"].toString())
+                                    : differ.size() == 1 ? tr("The template %1 differs from this printer's printer.cfg in 1 place:").arg(r["template"].toString())
+                                                         : tr("The template %1 differs from this printer's printer.cfg in %2 places:").arg(r["template"].toString()).arg(differ.size()),
                                l.text, QFont::Medium));
             if (!same) {
                 auto *list = new QTreeWidget;
@@ -1777,12 +1777,12 @@ private:
                 list->resizeColumnToContents(1);
                 v->addWidget(list, 1);
             }
-            v->addWidget(words(same ? tr("Moved, it runs from a hardware file of its own from its next start, the same machine as now; its parts can then be changed here. "
-                                         "A start would also do this by itself.")
-                                    : tr("Moved, it runs as the template says from its next start, with these differences; the config check then says where printer.cfg disagrees. "
-                                         "Not moved, it stays as it is."),
+            v->addWidget(words(same ? tr("If moved, it runs from its own hardware file from its next start, with the same machine as now; you can then change its parts here. "
+                                         "Starting the printer would also do this automatically.")
+                                    : tr("If moved, it runs as the template defines from its next start, with these differences; the config check then shows where printer.cfg disagrees. "
+                                         "If not moved, nothing changes."),
                                l.soft));
-            v->addWidget(words(tr("Either way printer.cfg is never written. To undo: \"Follow printer.cfg again\" in this page's menu, while the printer is off - it is then exactly as before."), l.softer));
+            v->addWidget(words(tr("Either way, printer.cfg is never written. To undo, use \"Follow printer.cfg again\" in this page's menu while the printer is off - everything is then exactly as before."), l.softer));
             auto *buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
             auto *go = buttons->addButton(same ? tr("Move") : tr("Move anyway"), QDialogButtonBox::AcceptRole);
             buttons->button(QDialogButtonBox::Cancel)->setDefault(true);
@@ -1804,7 +1804,7 @@ private:
                     QStringList lines;
                     for (const auto &x : r["lines"].toArray())
                         lines << x.toString();
-                    say(tr("Not moved: the printer's hardware changed since it was compared. Nothing was changed."), true);
+                    say(tr("Not moved: the printer's hardware changed after the comparison. Nothing was changed."), true);
                     QMessageBox box(QMessageBox::Information, tr("Hardware"), tr("Not moved: compare again."), QMessageBox::Close, this);
                     box.setDetailedText(lines.join('\n'));
                     box.exec();
@@ -1817,7 +1817,7 @@ private:
 
     static QString classWords(const QString &c)
     {
-        return c == "no_start" || c == "nostart" ? tr("Klipper would not start") : c == "wrong" ? tr("Will misbehave") : c == "disabled" ? tr("Disabled") : c == "nothing" ? tr("Nothing there")
+        return c == "no_start" || c == "nostart" ? tr("Klipper would not start") : c == "wrong" ? tr("Will misbehave") : c == "disabled" ? tr("Disabled") : c == "nothing" ? tr("Missing")
                : c == "unused" ? tr("Not used") : tr("Note");
     }
 
@@ -1845,7 +1845,7 @@ private:
             note->setObjectName(QStringLiteral("shellNote"));
             auto *nl = new QVBoxLayout(note);
             nl->setContentsMargins(14, 10, 14, 10);
-            nl->addWidget(words(tr("The hardware file does not read, so the printer would not start from it:"), l.noteTitle, QFont::Medium));
+            nl->addWidget(words(tr("The hardware file cannot be read, so the printer would not start from it:"), l.noteTitle, QFont::Medium));
             auto *e = words(f["error"].toString(), l.noteText);
             e->setTextInteractionFlags(Qt::TextSelectableByMouse);
             nl->addWidget(e);
@@ -1872,7 +1872,7 @@ private:
             cv->addWidget(words(tr("Not checked against printer.cfg yet: %1").arg(check["error"].toString(check["no_config"].toString(tr("the printer has not been started")))), l.soft));
         } else if (open.isEmpty()) {
             checkCard->setObjectName(QStringLiteral("hwOk"));
-            QString t = tr("Agrees with this printer's printer.cfg.");
+            QString t = tr("Matches this printer's printer.cfg.");
             if (acked)
                 t += QStringLiteral(" ") + (acked == 1 ? tr("1 known difference is acknowledged.") : tr("%1 known differences are acknowledged.").arg(acked));
             auto *line = new QHBoxLayout;
@@ -1886,7 +1886,7 @@ private:
         } else {
             checkCard->setObjectName(QStringLiteral("shellNote"));
             cv->addWidget(words((open.size() == 1 ? tr("printer.cfg and this hardware disagree in 1 place.") : tr("printer.cfg and this hardware disagree in %1 places.").arg(open.size()))
-                                + QStringLiteral(" ") + tr("The printer starts all the same; %1").arg(never), l.noteTitle, QFont::Medium));
+                                + QStringLiteral(" ") + tr("The printer still starts; %1").arg(never), l.noteTitle, QFont::Medium));
             const bool all = openMore.contains(QStringLiteral("findings"));
             int shown = 0;
             for (const QJsonObject &fd : std::as_const(open)) {
@@ -1901,7 +1901,7 @@ private:
                 cv->addWidget(more, 0, Qt::AlignLeft);
             }
             if (acked) {
-                auto *show = button(openMore.contains("acked") ? tr("Hide the acknowledged") : (acked == 1 ? tr("1 acknowledged") : tr("%1 acknowledged").arg(acked)), "notelink");
+                auto *show = button(openMore.contains("acked") ? tr("Hide acknowledged") : (acked == 1 ? tr("1 acknowledged") : tr("%1 acknowledged").arg(acked)), "notelink");
                 connect(show, &QPushButton::clicked, this, [this] { play(QStringLiteral("more"), QStringLiteral("acked")); });
                 cv->addWidget(show, 0, Qt::AlignLeft);
             }
@@ -1927,7 +1927,7 @@ private:
         connect(add, &QPushButton::clicked, this, [this] { addPart(); });
         acts->addWidget(add);
         auto *undo = button(tr("Undo"), "plain");
-        undo->setToolTip(tr("The hardware file as it was before its last change (made here, by command or by hand)"));
+        undo->setToolTip(tr("Restore the hardware file to before its last change (made here, by command or by hand)"));
         connect(undo, &QPushButton::clicked, this, [this] { run(QJsonObject{{"op", "undo"}}); });
         acts->addWidget(undo);
         auto *more = new QToolButton;
@@ -1942,18 +1942,18 @@ private:
             say(tr("Reading printer.cfg…"));
             run(QJsonObject{{"op", "lint"}}, [this](const QJsonObject &r) {
                 if (r["ok"].toBool())
-                    say(tr("Checked against printer.cfg as it is now: %1.").arg(r["report"].toObject()["line"].toString().section(':', 1).section(QStringLiteral(": `"), 0, 0).trimmed()));
+                    say(tr("Checked against the current printer.cfg: %1.").arg(r["report"].toObject()["line"].toString().section(':', 1).section(QStringLiteral(": `"), 0, 0).trimmed()));
             });
         });
         menu->addAction(tr("Show the hardware file"), this, [this] { QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file()["file"].toString()).absolutePath())); });
         menu->addSeparator();
         menu->addAction(tr("Back to the template…"), this, [this] {
-            if (QMessageBox::question(this, tr("Back to the template"), tr("Make the hardware what the template %1 says again? Every change made to it goes (the chips keep how they run). Undo brings them back.").arg(file()["template"].toString())) == QMessageBox::Yes)
+            if (QMessageBox::question(this, tr("Back to the template"), tr("Reset the hardware to the template %1? All changes made to it are discarded (each chip keeps its emulated/simulated setting). Undo restores them.").arg(file()["template"].toString())) == QMessageBox::Yes)
                 run(QJsonObject{{"op", "revert"}, {"to", "template"}});
         });
         QAction *un = menu->addAction(tr("Follow printer.cfg again…"), this, [this] { unadopt(); });
         un->setEnabled(!running());
-        un->setToolTip(running() ? tr("Only while the printer is off") : tr("Back to how it was before it moved to its template: the hardware file is kept beside the printer"));
+        un->setToolTip(running() ? tr("Only while the printer is off") : tr("Go back to how it was before it moved to its template: the hardware file is kept next to the printer"));
         menu->setToolTipsVisible(true);
         more->setMenu(menu);
         acts->addWidget(more);
@@ -1961,7 +1961,7 @@ private:
         // when changes count
         const int differ = int(f["changes"].toArray().size());
         auto *when = whenLine();
-        when->setText(when->text() + QStringLiteral(" ") + (differ == 0 ? tr("As its template %1.").arg(f["template"].toString()) : differ == 1 ? tr("1 thing differs from its template.") : tr("%1 things differ from its template.").arg(differ)));
+        when->setText(when->text() + QStringLiteral(" ") + (differ == 0 ? tr("Same as its template %1.").arg(f["template"].toString()) : differ == 1 ? tr("1 thing differs from its template.") : tr("%1 things differ from its template.").arg(differ)));
         top->addWidget(when);
     }
 
@@ -1998,7 +1998,7 @@ private:
         h->addWidget(more);
         if (opened) {
             auto *full = words(tr("%1 (%2, line %3)%4").arg(sentence(f), f["file"].toString()).arg(f["line"].toInt())
-                                   .arg(f["fix"].toString().isEmpty() ? QString() : QStringLiteral("\n") + tr("\"Take what printer.cfg says\" changes the hardware file, never printer.cfg: it %1.").arg(f["fix"].toString())), color);
+                                   .arg(f["fix"].toString().isEmpty() ? QString() : QStringLiteral("\n") + tr("\"Use printer.cfg's value\" changes the hardware file, never printer.cfg: it %1.").arg(f["fix"].toString())), color);
             full->setTextInteractionFlags(Qt::TextSelectableByMouse);
             whole->addWidget(full);
         }
@@ -2009,13 +2009,13 @@ private:
             return whole;
         }
         if (!f["fix"].toString().isEmpty()) {
-            auto *fix = button(tr("Take what printer.cfg says"), kind);
+            auto *fix = button(tr("Use printer.cfg's value"), kind);
             fix->setToolTip(tr("Changes the hardware file, never printer.cfg: %1").arg(f["fix"].toString()));
             connect(fix, &QPushButton::clicked, this, [this, key] { run(QJsonObject{{"op", "fix"}, {"key", key}}); });
             h->addWidget(fix);
         }
         auto *ack = button(tr("Acknowledge"), kind);
-        ack->setToolTip(tr("Known and meant: kept in the hardware file and not reported again"));
+        ack->setToolTip(tr("Known and intended: recorded in the hardware file and not reported again"));
         connect(ack, &QPushButton::clicked, this, [this, key] { run(QJsonObject{{"op", "ack"}, {"key", key}}); });
         h->addWidget(ack);
         return whole;
@@ -2147,7 +2147,7 @@ private:
     }
 
     // the honest line about a thing that is disabled
-    static QString disabledMeans() { return tr("Disabled: it stays in the hardware file with everything written of it, and is not in the simulated machine. The printer's firmware is not told and may not notice."); }
+    static QString disabledMeans() { return tr("Disabled: it stays in the hardware file with all its settings, but is left out of the simulated machine. The printer's firmware is not told and may not notice."); }
 
     void noteBox(QVBoxLayout *v, const QString &text)
     {
@@ -2174,7 +2174,7 @@ private:
             if (placeOf(p).first == b)
                 partsOn << partName(p);
         if (off)
-            noteBox(v, disabledMeans() + QStringLiteral(" ") + tr("With it are out: %1.").arg(goes(chipsOn, partsOn)));
+            noteBox(v, disabledMeans() + QStringLiteral(" ") + tr("Also left out with it: %1.").arg(goes(chipsOn, partsOn)));
         else if (!host)
             v->addWidget(words(tr("On it: %1.").arg(goes(chipsOn, partsOn)), l.soft));
         foot(v, tr("In the file"), QStringLiteral("boards.%1 = %2 (rev %3)").arg(b, bo["is"].toString()).arg(bo["rev"].toInt()), QString(), QString());
@@ -2184,7 +2184,7 @@ private:
             auto *d = button(tr("Disable, but keep it here"), "plain");
             d->setEnabled(false);
             buttons->addWidget(d);
-            buttons->addWidget(words(tr("Cannot be disabled: it is the computer the printer's own software runs on. Without it there is nothing to start."), l.softer), 1);
+            buttons->addWidget(words(tr("Cannot be disabled: the printer's own software runs on this computer. Without it there is nothing to start."), l.softer), 1);
         } else if (off) {
             auto *e = button(tr("Enable again"), "main");
             connect(e, &QPushButton::clicked, this, [this, b] { run(QJsonObject{{"op", "enable"}, {"what", b}}); });
@@ -2194,7 +2194,7 @@ private:
             auto *d = button(tr("Disable, but keep it here"), "plain");
             connect(d, &QPushButton::clicked, this, [this, b, chipsOn, partsOn] {
                 disableWith(b, boardName(b), chipsOn, partsOn,
-                            tr("Klipper will look for its chip on the serial line, find nothing and say so, as with the board's cable pulled."));
+                            tr("Klipper will look for its chip on the serial line, find nothing and report an error, as if the board's cable were unplugged."));
             });
             buttons->addWidget(d);
             buttons->addStretch(1);
@@ -2218,8 +2218,8 @@ private:
     {
         QMessageBox box(QMessageBox::Question, tr("Disable, but keep it here"),
                         tr("Disable %1?").arg(name), QMessageBox::Cancel, this);
-        box.setInformativeText(tr("It stays in the hardware file with everything on it, and is taken out of the simulated machine from the printer's next start. With it go %1.\n\n"
-                                  "The printer's firmware is not told: %2\n\nEnable again, or Undo, puts everything back exactly.").arg(goes(chipsOn, partsOn), firmware));
+        box.setInformativeText(tr("It stays in the hardware file with everything on it, and is left out of the simulated machine from the printer's next start, along with %1.\n\n"
+                                  "The printer's firmware is not told: %2\n\nEnable again or Undo restores everything exactly.").arg(goes(chipsOn, partsOn), firmware));
         QPushButton *yes = box.addButton(tr("Disable"), QMessageBox::AcceptRole);
         box.exec();
         if (box.clickedButton() == yes)
@@ -2243,19 +2243,19 @@ private:
             if (placeOf(p) == qMakePair(b, c))
                 partsOn << partName(p);
         if (off) {
-            noteBox(v, under.isEmpty() ? disabledMeans() + QStringLiteral(" ") + tr("With it are out: %1.").arg(goes({}, partsOn))
-                                       : tr("Out of the machine because %1 is disabled.").arg(under));
+            noteBox(v, under.isEmpty() ? disabledMeans() + QStringLiteral(" ") + tr("Also left out with it: %1.").arg(goes({}, partsOn))
+                                       : tr("Left out of the machine because %1 is disabled.").arg(under));
         } else {
             auto *how = new QVBoxLayout;
             how->setSpacing(6);
-            how->addWidget(smallWords(tr("How it is run"), l.softer));
+            how->addWidget(smallWords(tr("How it runs"), l.softer));
             auto *h = runButtons(chip, t);
             h->addStretch(1);
             how->addLayout(h);
             how->addWidget(words(chip.run == "simulated" ? hwui::simulatedMeans() : hwui::emulatedMeans(), l.soft));
             if (chip.run == "simulated" && !t["dictionary_from"].toString().isEmpty())
-                how->addWidget(words(tr("Simulated with the dictionary from %1, a copy of which is kept in the printer's folder; the printer's disk and the chip's flash "
-                                        "stay as they are. Simulated or Emulated takes it away.").arg(t["dictionary_from"].toString()), l.text));
+                how->addWidget(words(tr("Simulated with the dictionary from %1 (a copy is kept in the printer's folder); the printer's disk and the chip's flash "
+                                        "are not changed. Choosing Simulated or Emulated removes it.").arg(t["dictionary_from"].toString()), l.text));
             const QString now = runningAs(t);
             if (!now.isEmpty() && t["running_as"].toString() != chip.run)
                 how->addWidget(words(tr("It is %1; %2 from the next start.").arg(now, chip.run), l.waitText));
@@ -2281,7 +2281,7 @@ private:
         } else {
             auto *d = button(tr("Disable, but keep it here"), "plain");
             connect(d, &QPushButton::clicked, this, [this, b, c, partsOn] {
-                disableWith(b + '.' + c, chipName(b, c), {}, partsOn, tr("Klipper will look for the chip on its serial line, find nothing and say so."));
+                disableWith(b + '.' + c, chipName(b, c), {}, partsOn, tr("Klipper will look for the chip on its serial line, find nothing and report an error."));
             });
             buttons->addWidget(d);
         }
@@ -2338,7 +2338,7 @@ private:
             what << tr("measures the %1").arg(part(p["senses"].toString()).isEmpty() ? p["senses"].toString() : partName(part(p["senses"].toString())).toLower());
         title(v, partName(p), what.join(QStringLiteral(" · ")) + QStringLiteral("."));
         if (off)
-            noteBox(v, under.isEmpty() ? disabledMeans() : tr("Out of the machine because %1 is disabled.").arg(under));
+            noteBox(v, under.isEmpty() ? disabledMeans() : tr("Left out of the machine because %1 is disabled.").arg(under));
         // what the config check says of it
         for (const auto &fv : findings()) {
             const QJsonObject f = fv.toObject();
@@ -2348,7 +2348,7 @@ private:
         // what today's runtime leaves out of the machine although the file has it
         for (const auto &nv : file()["not_carried"].toArray())
             if (nv.toString().startsWith(pid + QStringLiteral(" (")) && !off)
-                v->addWidget(words(tr("Not in the simulated machine today: %1.").arg(nv.toString().section(QStringLiteral("): "), 1).section(QStringLiteral(" - left out"), 0, 0)), l.waitText));
+                v->addWidget(words(tr("Not in the simulated machine yet: %1.").arg(nv.toString().section(QStringLiteral("): "), 1).section(QStringLiteral(" - left out"), 0, 0)), l.waitText));
         // its values, two to a line
         auto *grid = new QGridLayout;
         grid->setHorizontalSpacing(16);
@@ -2395,7 +2395,7 @@ private:
             if (t != named)
                 run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{"label", t}}}}, nullptr, QStringLiteral("label"), t);
         });
-        field(tr("Name"), name, tr("Yours to choose; in the file it stays %1. Empty: named after what it is.").arg(pid), refusal(QStringLiteral("label")));
+        field(tr("Name"), name, tr("Any name you like; in the file it stays %1. Leave empty to name it after its type.").arg(pid), refusal(QStringLiteral("label")));
         auto *where = new QLineEdit(whereWords(p["on"]));
         where->setReadOnly(true);
         where->setCursorPosition(0);
@@ -2414,7 +2414,7 @@ private:
                 hint << tr("%1 to %2%3").arg(num(range[0].toDouble()), num(range[1].toDouble()), unit.isEmpty() ? QString() : QStringLiteral(" ") + unit);
             auto text = [](const QJsonValue &x) { return x.isString() ? x.toString() : num(x.toDouble()); };
             if (set.contains(key) && set[key] != d["default"])
-                hint << tr("the part's type has %1").arg(text(d["default"]));
+                hint << tr("the part type's default is %1").arg(text(d["default"]));
             QWidget *editor;
             const QString label = hwui::human(key);
             auto send = [this, pid, key](const QString &value) { run(QJsonObject{{"op", "set"}, {"part", pid}, {"values", QJsonObject{{key, value}}}}, nullptr, key, value); };
@@ -2425,7 +2425,7 @@ private:
             // (the core names the values today's simulated machine has no use for, each with why)
             const QString unused = p["not_used"].toObject()[key].toString();
             if (!unused.isEmpty())
-                caution << tr("Saved, but today's simulated machine does not use this value: %1.").arg(unused);
+                caution << tr("Saved, but the simulated machine does not use this value yet: %1.").arg(unused);
             if (!values.isEmpty()) {
                 auto *c = new QComboBox;
                 for (const auto &x : values)
@@ -2471,7 +2471,7 @@ private:
         }
         auto *note = new QLineEdit(p["note"].toString());
         note->setObjectName(QStringLiteral("hwField:note"));
-        note->setPlaceholderText(tr("A note of your own, kept in the file"));
+        note->setPlaceholderText(tr("Your own note, saved in the file"));
         const QString had = p["note"].toString();
         connect(note, &QLineEdit::editingFinished, this, [this, note, pid, had] {
             if (note->text().trimmed() != had)
@@ -2497,13 +2497,13 @@ private:
             buttons->addWidget(e);
         } else {
             auto *d = button(tr("Disable, but keep it here"), "plain");
-            d->setToolTip(tr("It stays in the hardware file and is taken out of the simulated machine from the next start. The printer's firmware is not told and may not notice."));
+            d->setToolTip(tr("It stays in the hardware file and is left out of the simulated machine from the next start. The printer's firmware is not told and may not notice."));
             connect(d, &QPushButton::clicked, this, [this, pid] { run(QJsonObject{{"op", "disable"}, {"what", pid}}); });
             buttons->addWidget(d);
         }
-        auto *out = button(tr("Take it out"), "danger", "hw");
+        auto *out = button(tr("Remove"), "danger", "hw");
         connect(out, &QPushButton::clicked, this, [this, pid, p] {
-            if (QMessageBox::question(this, tr("Take it out"), tr("Take %1 out of the hardware file? Its entry goes (Undo brings it back). To keep it in the file and only out of the machine, disable it instead.").arg(partName(p))) == QMessageBox::Yes)
+            if (QMessageBox::question(this, tr("Remove"), tr("Remove %1 from the hardware file? Its entry is deleted (Undo brings it back). To keep it in the file but leave it out of the machine, disable it instead.").arg(partName(p))) == QMessageBox::Yes)
                 run(QJsonObject{{"op", "remove"}, {"part", pid}});
         });
         buttons->addWidget(out);
@@ -2532,7 +2532,7 @@ private:
                 pins << x.toString();
             QString t = tr("%1 · socket %2  (%3)").arg(boardName(k["board"].toString()), k["name"].toString(), pins.join(QStringLiteral(", ")));
             if (on == mine && !mine.isEmpty())
-                t += tr("  - where it is");
+                t += tr("  - current");
             else if (!on.isEmpty())
                 t += tr("  - free while %1 is disabled").arg(on);
             c->addItem(t, k["where"].toString());
@@ -2607,9 +2607,9 @@ private:
         where->setCurrentIndex(qMax(0, where->findData(p["on"].toString())));
         l->addWidget(where);
         const int free = where->count() - (where->findData(p["on"].toString()) >= 0);
-        auto *about = words(free > 0 ? tr("Listed: the free sockets it fits%1. printer.cfg is not changed: the config check will say if it then expects the part elsewhere.")
-                                           .arg(type["signals"].toArray().size() == 1 ? tr(", and the chips' pins with nothing on them") : QString())
-                                     : tr("No other socket of its kind is free on this printer's boards%1.").arg(type["signals"].toArray().size() == 1 ? QString() : tr(", and a part with several lines is put on single pins only by hand, in the file")),
+        auto *about = words(free > 0 ? tr("Listed: the free sockets it fits%1. printer.cfg is not changed: the config check will tell you if it then expects the part elsewhere.")
+                                           .arg(type["signals"].toArray().size() == 1 ? tr(", and unused chip pins") : QString())
+                                     : tr("No other socket of its kind is free on this printer's boards%1.").arg(type["signals"].toArray().size() == 1 ? QString() : tr(", and a part with several lines can only be put on single pins by editing the file")),
                             shell::look().soft);
         l->addWidget(about);
         auto *wrong = words(QString(), shell::look().waitText);
@@ -2648,19 +2648,19 @@ private:
         auto *where = new QComboBox;
         form->addRow(tr("Connected to"), where);
         auto *name = new QLineEdit;
-        name->setPlaceholderText(tr("its name in the file: small letters, digits, _"));
+        name->setPlaceholderText(tr("its name in the file: lowercase letters, digits, _"));
         name->setValidator(new QRegularExpressionValidator(QRegularExpression(QStringLiteral("[a-z0-9_]{1,40}")), name));
         form->addRow(tr("Name"), name);
         auto *cfg = new QLineEdit;
         cfg->setPlaceholderText(tr("its section in printer.cfg, if not its name"));
-        cfg->setToolTip(tr("The section of printer.cfg that is about this part, such as: fan_generic case"));
+        cfg->setToolTip(tr("The printer.cfg section for this part, for example: fan_generic case"));
         form->addRow(tr("Klipper calls it"), cfg);
         l->addLayout(form);
         auto *valuesBox = new QWidget;
         auto *vf = new QFormLayout(valuesBox);
         vf->setContentsMargins(0, 0, 0, 0);
         l->addWidget(valuesBox);
-        l->addWidget(words(tr("The part is in the simulated machine from the printer's next start. printer.cfg is not changed: until it has a section for the part, the config check lists it as not used."), lk.softer));
+        l->addWidget(words(tr("The part is added to the simulated machine at the printer's next start. printer.cfg is not changed: until it has a section for the part, the config check lists it as not used."), lk.softer));
         auto *wrong = words(QString(), lk.waitText);
         wrong->hide();
         l->addWidget(wrong);
@@ -2712,7 +2712,7 @@ private:
         follow();
         commandDialog(d, wrong, buttons, [=]() -> QJsonObject {
             if (name->text().isEmpty()) {
-                wrong->setText(tr("Give it a name: small letters, digits and _ (such as case_fan)."));
+                wrong->setText(tr("Enter a name: lowercase letters, digits and _ (for example case_fan)."));
                 wrong->show();
                 name->setFocus();
                 return {};
@@ -2749,7 +2749,7 @@ private:
         // the chip itself, in the printer's window: its program and where it came from, its state, reset and power (chips.h)
         if (onChipDetails) {
             auto *details = button(tr("Details"), "link");
-            details->setToolTip(tr("This chip in the printer's Chips view: the program it runs and where it came from, its state, Reset, Power cycle, another program"));
+            details->setToolTip(tr("Open this chip in the printer's Chips view: the program it runs and where it came from, its state, Reset, Power cycle, another program"));
             connect(details, &QPushButton::clicked, this, [this, c] { onChipDetails(c); });
             v->addWidget(details, 0, Qt::AlignLeft);
         }
@@ -2761,15 +2761,15 @@ private:
         d.setWindowTitle(tr("Programs of chip %1").arg(c));
         d.resize(720, 340);
         auto *l = new QVBoxLayout(&d);
-        l->addWidget(words(tr("Each distinct program flashed into the chip by software on the printer, newest first; the last is the factory's. "
-                              "The newest is what the chip runs. Kept in the printer's folder: chip-flash/history/%1.").arg(c), shell::look().soft));
+        l->addWidget(words(tr("Each distinct program flashed into the chip by software on the printer, newest first; the last one is the factory program. "
+                              "The chip runs the newest one. Stored in the printer's folder: chip-flash/history/%1.").arg(c), shell::look().soft));
         auto *list = new QTreeWidget;
         list->setHeaderLabels({tr("When"), tr("Program"), tr("How"), tr("Size"), tr("SHA-256")});
         list->setRootIsDecorated(false);
         for (const auto &x : entries) {
             const QJsonObject e = x.toObject();
             auto *it = new QTreeWidgetItem({QLocale().toString(QDateTime::fromSecsSinceEpoch(qint64(e["time"].toDouble())), QLocale::ShortFormat),
-                                            e["current"].toBool() ? tr("%1   (runs now)").arg(e["label"].toString()) : e["label"].toString(),
+                                            e["current"].toBool() ? tr("%1   (running now)").arg(e["label"].toString()) : e["label"].toString(),
                                             e["how"].toString(), QLocale().formattedDataSize(e["size"].toInteger()), e["sha256"].toString().left(12)});
             it->setData(0, Qt::UserRole, e["stamp"].toString());
             it->setData(0, Qt::UserRole + 1, e["current"].toBool() || e["gone"].toBool());
@@ -2782,7 +2782,7 @@ private:
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Close);
         auto *use = buttons->addButton(tr("Use this one"), QDialogButtonBox::ActionRole);
         use->setEnabled(false);
-        use->setToolTip(running ? tr("Switch the printer off first: the chip runs it from its next start") : tr("The chip runs it from its next start"));
+        use->setToolTip(running ? tr("Switch the printer off first: the chip runs it from the next start") : tr("The chip runs it from the next start"));
         connect(list, &QTreeWidget::currentItemChanged, &d, [use, running](QTreeWidgetItem *it) { use->setEnabled(!running && it && !it->data(0, Qt::UserRole + 1).toBool()); });
         connect(use, &QPushButton::clicked, &d, [this, &d, list, c] {
             const QByteArray i = id.toUtf8(), o = QJsonDocument(QJsonObject{{"op", "use"}, {"chip", c}, {"which", list->currentItem()->data(0, Qt::UserRole).toString()}}).toJson(QJsonDocument::Compact);
@@ -2808,7 +2808,7 @@ private:
             d.setWindowTitle(tr("History of the hardware file"));
             d.resize(640, 380);
             auto *l = new QVBoxLayout(&d);
-            l->addWidget(words(tr("Each change of the hardware file is kept (the newest 20), whether made here, by command or by hand. Going back to one is itself a change: Undo takes it back."), shell::look().soft));
+            l->addWidget(words(tr("Every change to the hardware file is kept (the newest 20), whether made here, by command or by hand. Going back to one is itself a change, which Undo reverses."), shell::look().soft));
             auto *list = new QTreeWidget;
             list->setHeaderLabels({tr("When"), tr("What changed")});
             list->setRootIsDecorated(false);
@@ -2826,7 +2826,7 @@ private:
                 what.replace(QStringLiteral("changed: "), QString());
                 if (moves)
                     what = tr("Moved %1").arg(what);
-                auto *it = new QTreeWidgetItem({QLocale().toString(t.toLocalTime(), QLocale::ShortFormat), m.captured(5).isEmpty() ? what : tr("%1   (the file now)").arg(what)});
+                auto *it = new QTreeWidgetItem({QLocale().toString(t.toLocalTime(), QLocale::ShortFormat), m.captured(5).isEmpty() ? what : tr("%1   (current)").arg(what)});
                 it->setData(0, Qt::UserRole, m.captured(1));
                 it->setData(0, Qt::UserRole + 1, moves || !m.captured(5).isEmpty());
                 it->setToolTip(1, what);
@@ -2856,13 +2856,13 @@ private:
     void unadopt()
     {
         if (QMessageBox::question(this, tr("Follow printer.cfg again"),
-                                  tr("Take this printer back to following its printer.cfg, as before it moved to its template?\n\n"
-                                     "The hardware file with every change made here is kept beside the printer and is taken up again by \"Move to template\" if it still fits; a start no longer moves it by itself. "
-                                     "How its chips run stays as it is.")) != QMessageBox::Yes)
+                                  tr("Switch this printer back to following its printer.cfg, as before it moved to its template?\n\n"
+                                     "The hardware file, with every change made here, is kept next to the printer and is used again by \"Move to template\" if it still fits; starting the printer no longer moves it automatically. "
+                                     "The chips' emulated/simulated settings are unchanged.")) != QMessageBox::Yes)
             return;
         run(QJsonObject{{"op", "unadopt"}}, [this](const QJsonObject &r) {
             if (r["ok"].toBool()) {
-                say(tr("The printer follows its printer.cfg again; its hardware file is kept beside it."));
+                say(tr("The printer follows its printer.cfg again; its hardware file is kept next to it."));
                 legacyFor.clear();
             }
         });

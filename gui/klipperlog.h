@@ -70,7 +70,7 @@ public:
             fetch();
         } else {
             timer->stop();
-            note->setText(tr("Klipper's messages show here while the printer runs on a network."));
+            note->setText(tr("Klipper's messages appear here while the printer is running on a network."));
         }
     }
 
@@ -140,12 +140,12 @@ private:
                 // said in the text too, where lines of the other way stand above (the socket's first line
                 // says "Moonraker does not answer ... from now on": no longer so once it does)
                 if (!via.isEmpty() && v != "adb")       // (the socket's way says its own line)
-                    add(QDateTime::currentDateTime(), "note", v == "moonraker" ? tr("// Moonraker answers now: from here on, its store of Klipper's console (what it kept from before is shown again)")
-                                                                              : tr("// from here on: Klipper's log, followed through adb"));
+                    add(QDateTime::currentDateTime(), "note", v == "moonraker" ? tr("// Moonraker is responding now: from here on, its copy of Klipper's console (earlier messages it kept are shown again)")
+                                                                              : tr("// from here on: Klipper's log, followed over adb"));
                 via = v;
-                note->setText(v == "moonraker" ? tr("From Moonraker's store of Klipper's console")
-                              : v == "adb" ? tr("Live from Klipper's own socket, through adb (Moonraker does not answer)")
-                                           : tr("Klipper's log, followed through adb"));
+                note->setText(v == "moonraker" ? tr("From Moonraker's copy of Klipper's console")
+                              : v == "adb" ? tr("Live from Klipper's socket over adb (Moonraker is not responding)")
+                                           : tr("Klipper's log, followed over adb"));
             }
             fromStore = v == "moonraker";
             timer->setInterval(1500);

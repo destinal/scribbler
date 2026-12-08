@@ -40,16 +40,16 @@ public:
         setAttribute(Qt::WA_DeleteOnClose);
         auto *l = new QVBoxLayout(this);
         // (the name is what the device says of itself: shown as text, never as markup)
-        text = new QLabel(tr("<p><b>%1</b> belongs to root (%2): you may not use it, so it cannot be given to the printer.</p>"
+        text = new QLabel(tr("<p><b>%1</b> belongs to root (%2): you don't have permission to use it, so it cannot be passed to the printer.</p>"
                              "<p>An administrator can allow it - your desktop asks for the administrator's password.</p>")
                               .arg(name.toHtmlEscaped(), node.toHtmlEscaped()));
         text->setWordWrap(true);
         l->addWidget(text);
         ways = new QLabel(tr("<b>This time</b>: until the device is unplugged.<br><b>Always for this device</b>: whenever a %1 is plugged in, "
-                             "for whoever is at this computer; \"Always allowed…\" on the USB page takes it away again.").arg(id.toHtmlEscaped()));
+                             "for whoever is using this computer; \"Always allowed…\" on the USB page removes it again.").arg(id.toHtmlEscaped()));
         ways->setWordWrap(true);
         l->addWidget(ways);
-        runs = new QLabel(tr("Looking at what would be run…"));
+        runs = new QLabel(tr("Checking what would be run…"));
         runs->setWordWrap(true);
         runs->setTextInteractionFlags(Qt::TextSelectableByMouse);
         l->addWidget(runs, 1);
@@ -65,7 +65,7 @@ public:
         shut = new QPushButton(tr("Cancel"));
         for (QPushButton *b : {once, always}) {
             b->setEnabled(false);
-            b->setToolTip(tr("Looking at what would be run…"));
+            b->setToolTip(tr("Checking what would be run…"));
             row->addWidget(b);
         }
         row->addWidget(shut);
@@ -97,7 +97,7 @@ private:
 
     static QString asks(int n)
     {
-        return n == 1 ? tr("(the password is asked once)") : tr("(the password may be asked up to %1 times, once for each command)").arg(n);
+        return n == 1 ? tr("(asks for the password once)") : tr("(may ask for the password up to %1 times, once per command)").arg(n);
     }
 
     void previewed(const QString &mode, const QJsonObject &r)
@@ -121,7 +121,7 @@ private:
         };
         if (a["elevate"].isNull()) {
             // no pkexec here: what to run by hand, and nothing to press
-            runs->setText(tr("There is no pkexec (polkit) on this computer, so the password cannot be asked here. As root, run:") + "<br><b>" + tr("This time") + "</b>" + pre(list(o["commands"]))
+            runs->setText(tr("There is no pkexec (polkit) on this computer, so the password cannot be requested here. As root, run:") + "<br><b>" + tr("This time") + "</b>" + pre(list(o["commands"]))
                           + "<b>" + tr("Always for this device") + "</b>" + pre(list(a["commands"])));
             for (QPushButton *b : {once, always})
                 b->setToolTip(tr("There is no pkexec (polkit) on this computer: run the commands shown as root."));
@@ -130,8 +130,8 @@ private:
         QStringList alwaysRuns = list(a["run"]);
         if (a["input"].isString() && !alwaysRuns.isEmpty())
             for (const QString &line : a["input"].toString().split('\n', Qt::SkipEmptyParts))
-                alwaysRuns.insert(alwaysRuns.size() - 2, QStringLiteral("    ") + tr("given the line: %1").arg(line));
-        runs->setText(tr("What runs as root - each command through pkexec, for which your desktop's password dialog says "
+                alwaysRuns.insert(alwaysRuns.size() - 2, QStringLiteral("    ") + tr("with input line: %1").arg(line));
+        runs->setText(tr("What runs as root - each command through pkexec; your desktop's password dialog shows "
                          "\"%1\", with the command in its details:").arg(a["dialog"].toString().toHtmlEscaped())
                       + "<br><b>" + tr("This time") + "</b> " + asks(o["asks"].toInt()) + pre(list(o["run"]))
                       + "<b>" + tr("Always for this device") + "</b> " + asks(a["asks"].toInt()) + pre(alwaysRuns));
@@ -151,7 +151,7 @@ private:
         shut->setText(tr("Close"));
         bar->show();
         ways->hide();
-        text->setText(tr("<p>Waiting for the administrator's password in your desktop's own dialog - it may be behind this window.</p>"));
+        text->setText(tr("<p>Waiting for the administrator's password in your desktop's password dialog - it may be behind this window.</p>"));
         const QByteArray a = place.toUtf8(), m = mode.toLatin1();
         async(this, [a, m] { return take(nvm_usb_access_json(a.constData(), m.constData(), 1)); }, [this](const QJsonObject &r) { answered(r); });
     }
@@ -168,7 +168,7 @@ private:
         } else {
             said = r["said"].toString();
             if (r["outcome"].toString() == "done" && r["access"].toBool())
-                said += QStringLiteral(". ") + tr("\"Plug into the printer\" can be pressed now.");
+                said += QStringLiteral(". ") + tr("You can now click \"Plug into the printer\".");
         }
         text->setText(QStringLiteral("<p>%1</p>").arg(said.toHtmlEscaped().replace('\n', "<br>")) + (byHand.isEmpty() ? QString() : pre(byHand)));
         text->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -193,7 +193,7 @@ class AllowedDialog : public QDialog
 public:
     AllowedDialog(QWidget *parent, std::function<void(const QString &)> after) : QDialog(parent), after(std::move(after))
     {
-        setWindowTitle(tr("Devices allowed always"));
+        setWindowTitle(tr("Always-allowed devices"));
         setAttribute(Qt::WA_DeleteOnClose);
         auto *l = new QVBoxLayout(this);
         text = new QLabel;
@@ -215,7 +215,7 @@ public:
                 return;
             working = true;
             enable();
-            text->setText(tr("Waiting for the administrator's password in your desktop's own dialog…"));
+            text->setText(tr("Waiting for the administrator's password in your desktop's password dialog…"));
             const QByteArray vp = list->currentItem()->text().toLatin1();
             async(this, [vp] { return take(nvm_usb_access_json(vp.constData(), "forget", 1)); }, [this](const QJsonObject &r) {
                 working = false;
@@ -238,10 +238,10 @@ private:
             list->clear();
             for (const auto &x : r["devices"].toArray())
                 list->addItem(x.toString());
-            const QString about = list->count() ? tr("These vendor:product numbers have a rule of ours in %1: whoever is at this computer may use such a device. "
-                                                     "Forget takes our two lines for the marked one out of the file (asking for the administrator's password); "
-                                                     "a device plugged in now keeps its permission until it is unplugged.").arg(r["file"].toString())
-                                                : tr("No device is allowed always by scribbler (%1).").arg(r["file"].toString());
+            const QString about = list->count() ? tr("These vendor:product IDs have a scribbler rule in %1: whoever is using this computer may use such a device. "
+                                                     "Forget removes our two lines for the selected one from the file (asking for the administrator's password); "
+                                                     "a device that is plugged in now keeps its permission until it is unplugged.").arg(r["file"].toString())
+                                                : tr("scribbler has not always-allowed any device (%1).").arg(r["file"].toString());
             text->setText(said.isEmpty() ? about : said + "\n\n" + about);
             enable();
         });
@@ -250,7 +250,7 @@ private:
     void enable()
     {
         forget->setEnabled(!working && list->currentItem());
-        forget->setToolTip(working ? tr("Waiting for the password dialog") : list->currentItem() ? tr("Take this device's rule out of the file") : tr("Mark a device in the list to forget it"));
+        forget->setToolTip(working ? tr("Waiting for the password dialog") : list->currentItem() ? tr("Remove this device's rule from the file") : tr("Select a device in the list to forget it"));
     }
 
     std::function<void(const QString &)> after;
@@ -283,7 +283,7 @@ public:
         auto *box = new QGroupBox(tr("USB sticks"));
         auto *bl = new QVBoxLayout(box);
         sticks = new QTreeWidget;
-        sticks->setHeaderLabels({tr("Stick"), tr("Name"), tr("What it is"), tr("State")});
+        sticks->setHeaderLabels({tr("Stick"), tr("Name"), tr("Contents"), tr("State")});
         sticks->setRootIsDecorated(false);
         sticks->setUniformRowHeights(true);
         sticks->setMinimumHeight(90);
@@ -292,19 +292,19 @@ public:
         bl->addWidget(sticks, 1);
         auto *row = new QHBoxLayout;
         plugFile = new QPushButton(themed("document-open", QStyle::SP_FileIcon), tr("Plug in a file…"));
-        plugFile->setToolTip(tr("A stick's image file, used as it is. Read-only: the file stays untouched, what the printer writes is forgotten when it is unplugged. "
-                                "Any other file (a firmware update, G-code, a 3MF) can go onto a new stick of its own instead: you are asked."));
+        plugFile->setToolTip(tr("A USB stick image file, used unchanged. Read-only: the file is never modified, and whatever the printer writes is discarded when it is unplugged. "
+                                "Any other file (a firmware update, G-code, a 3MF) can be put on a new stick of its own instead: you will be asked."));
         plugFolder = new QPushButton(themed("folder-open", QStyle::SP_DirIcon), tr("Plug in a folder…"));
-        plugFolder->setToolTip(tr("The folder's files on a FAT32 stick made here (a file of 4 GiB or more cannot be on FAT32 and is left out). "
+        plugFolder->setToolTip(tr("The folder's files on a FAT32 stick created here (files of 4 GiB or more don't fit on FAT32 and are left out). "
                                   "When the stick is unplugged or the printer switched off, what the printer wrote is copied back into the folder: "
-                                  "new files, and changed ones where the folder's own did not change meanwhile - else the printer's is put beside it "
+                                  "new files, and changed ones if the folder's copy did not change in the meantime - otherwise the printer's copy is saved next to it "
                                   "as \"NAME (from the printer)\". Nothing in the folder is ever deleted. Read-only: nothing is copied back."));
         blank = new QPushButton(themed("document-new", QStyle::SP_FileDialogNewFolder), tr("New blank stick…"));
-        blank->setToolTip(tr("A new, empty FAT32 stick, kept in the printer's folder"));
+        blank->setToolTip(tr("A new, empty FAT32 stick, stored in the printer's folder"));
         readOnly = new QCheckBox(tr("Read-only"));
-        readOnly->setToolTip(tr("For the next stick plugged in: the file or folder is not changed by the printer"));
+        readOnly->setToolTip(tr("For the next stick plugged in: the printer cannot change the file or folder"));
         unplug = new QPushButton(themed("media-eject", QStyle::SP_DialogCloseButton), tr("Unplug"));
-        unplugTip = tr("The printer's Linux is asked to unmount the stick (through adb, where the printer has it), then it is taken out. A folder's stick is then copied back.");
+        unplugTip = tr("Asks the printer's Linux to unmount the stick (over adb, if the printer has it), then removes it. A folder stick is then copied back.");
         unplug->setToolTip(unplugTip);
         for (QPushButton *b : {plugFile, plugFolder, blank})
             b->setProperty("tip", b->toolTip());
@@ -322,13 +322,13 @@ public:
         auto *pl = new QVBoxLayout(pcBox);
         auto *truth = new QLabel(
 #if defined(Q_OS_WIN)
-            tr("A device goes to the printer only where Windows has the WinUSB driver on it (put there with Zadig, for that one device); with Windows' own driver it stays Windows'.")
+            tr("A device can be passed to the printer only if it uses the WinUSB driver (installed with Zadig, for that one device); with its normal Windows driver it stays with Windows.")
 #elif defined(Q_OS_MACOS)
-            tr("macOS does not let go of storage, keyboards, mice and some cameras without root: those cannot be given to a printer.")
+            tr("macOS does not release storage, keyboards, mice and some cameras without root: those cannot be passed to a printer.")
 #else
-            tr("A device goes to the printer only where you have permission on it; for one you have not, \"Allow access…\" asks for the administrator's password (your desktop's own dialog) and gives it.")
+            tr("A device can be passed to the printer only if you have permission to use it; if you don't, \"Allow access…\" asks for the administrator's password (in your desktop's password dialog) and grants it.")
 #endif
-            + QLatin1Char(' ') + tr("While the printer has a device, this computer does not. A real device runs in real time, a slowed printer does not."));
+            + QLatin1Char(' ') + tr("While the printer has a device, this computer can't use it. A real device runs in real time, even when the printer is slowed down."));
         truth->setWordWrap(true);
         pl->addWidget(truth);
         pcs = new QTreeWidget;
@@ -342,13 +342,13 @@ public:
         auto *prow = new QHBoxLayout;
         pcPlug = new QPushButton(themed("list-add", QStyle::SP_ArrowRight), tr("Plug into the printer"));
         pcKeep = new QCheckBox(tr("Keep for every start"));
-        pcKeep->setToolTip(tr("Not ticked: the device is this computer's again when the printer stops, and is not plugged in at the next start"));
+        pcKeep->setToolTip(tr("If unticked, the device returns to this computer when the printer stops, and is not plugged in at the next start"));
         pcUnplug = new QPushButton(themed("media-eject", QStyle::SP_DialogCloseButton), tr("Give back"));
-        auto *again = new QPushButton(themed("view-refresh", QStyle::SP_BrowserReload), tr("Look again"));
+        auto *again = new QPushButton(themed("view-refresh", QStyle::SP_BrowserReload), tr("Refresh"));
         // (Linux: a device that belongs to root given to this user, through the desktop's password dialog)
         pcAllow = new QPushButton(themed("dialog-password", QStyle::SP_DialogYesButton), tr("Allow access…"));
         pcAllowed = new QPushButton(tr("Always allowed…"));
-        pcAllowed->setToolTip(tr("The devices \"Always for this device\" allowed, and Forget"));
+        pcAllowed->setToolTip(tr("Devices allowed with \"Always for this device\", and Forget"));
         pcAllowed->hide();
 #if !defined(Q_OS_LINUX)
         pcAllow->hide();
@@ -392,18 +392,18 @@ public:
 
         said = new QPlainTextEdit;
         said->setReadOnly(true);
-        said->setPlaceholderText(tr("What plugging in and unplugging did is said here."));
+        said->setPlaceholderText(tr("Results of plugging in and unplugging appear here."));
         said->setMaximumBlockCount(400);
         said->setMaximumHeight(110);
         outer->addWidget(said, 1);
 
         connect(plugFile, &QPushButton::clicked, this, [this] {
-            const QString f = QFileDialog::getOpenFileName(this, tr("A file to plug in"), QString(), tr("All files (*);;Disk images (*.img *.raw *.bin *.dd)"));
+            const QString f = QFileDialog::getOpenFileName(this, tr("Choose a file to plug in"), QString(), tr("All files (*);;Disk images (*.img *.raw *.bin *.dd)"));
             if (!f.isEmpty())
                 plugAsked(f);
         });
         connect(plugFolder, &QPushButton::clicked, this, [this] {
-            const QString f = QFileDialog::getExistingDirectory(this, tr("A folder to plug in as a USB stick"));
+            const QString f = QFileDialog::getExistingDirectory(this, tr("Choose a folder to plug in as a USB stick"));
             if (!f.isEmpty())
                 plug(f);
         });
@@ -579,13 +579,13 @@ private:
         if (fileAsk)
             return;
         auto *box = new QMessageBox(QMessageBox::Question, tr("Plug in a file"),
-                                    tr("%1 is not a USB stick's image.").arg(QFileInfo(path).fileName()), QMessageBox::NoButton, this);
+                                    tr("%1 is not a USB stick image.").arg(QFileInfo(path).fileName()), QMessageBox::NoButton, this);
         box->setAttribute(Qt::WA_DeleteOnClose);
-        box->setInformativeText(tr("Make a new USB stick with this file on it? The printer then sees a stick holding this one file, "
-                                   "as if you had copied it onto a stick. Your file is only read; what the printer writes to the stick is not kept."));
+        box->setInformativeText(tr("Make a new USB stick with this file on it? The printer then sees a stick containing just this file, "
+                                   "as if you had copied it onto a stick. Your file is only read; anything the printer writes to the stick is discarded."));
         QPushButton *stick = box->addButton(tr("Make a stick with this file"), QMessageBox::AcceptRole);
         QPushButton *asIs = box->addButton(tr("Plug in as a disk image"), QMessageBox::DestructiveRole);
-        asIs->setToolTip(tr("The file itself as the stick's contents, byte for byte (for an image that this program does not recognise)"));
+        asIs->setToolTip(tr("Use the file itself as the stick's contents, byte for byte (for an image this program does not recognise)"));
         QPushButton *cancel = box->addButton(QMessageBox::Cancel);
         box->setDefaultButton(stick);
         stick->setObjectName("stick");
@@ -625,7 +625,7 @@ private:
                     o.name = v.toObject()["name"].toString();
                     o.kind = kindOf(v.toObject());
                 }
-            o.text = running ? tr("asking the printer to let go…") : tr("taking it out…");
+            o.text = running ? tr("asking the printer to release it…") : tr("removing it…");
         } else if (what == "new") {
             o.name = tr("(new)");
             o.kind = tr("A blank stick of %1").arg(a);
@@ -669,7 +669,7 @@ private:
         else if (at == "making")
             o->text = total > 0 ? tr("making the stick… %1 % of %2").arg(o->percent).arg(amount(total)) : tr("making the stick…");
         else if (at == "finishing")
-            o->text = tr("writing the stick out…");
+            o->text = tr("writing the stick…");
         else if (at == "plugging")
             o->text = tr("plugging in…");
         else if (at == "plugged" || at == "waiting")
@@ -679,7 +679,7 @@ private:
         else if (at == "mounting")
             o->text = tr("the printer is mounting it… (%1)").arg(e["disk"].toString());
         else if (at == "asking")
-            o->text = tr("asking the printer to let go…");
+            o->text = tr("asking the printer to release it…");
         else if (at == "pulling")
             o->text = tr("pulling it out…");
         else if (at == "pulled")
@@ -688,7 +688,7 @@ private:
             o->text = tr("pulled; checking the stick…");
         else if (at == "comparing") {
             const int written = e["written"].toInt();
-            o->text = tr("looking for what the printer wrote…") + (total > 0 ? tr(" %1 % of %2").arg(o->percent).arg(amount(total)) : QString())
+            o->text = tr("checking what the printer wrote…") + (total > 0 ? tr(" %1 % of %2").arg(o->percent).arg(amount(total)) : QString())
                       + (written ? tr(" (%n files copied back)", nullptr, written) : QString());
         }
         rows();
@@ -713,11 +713,11 @@ private:
         } else if (o->what == "unplug") {
             const QJsonObject back = result["copied_back"].toObject();
             o->busy = false;
-            o->text = back.isEmpty() ? tr("taken out")
-                      : back["read_only"].toBool() ? tr("taken out (read-only: nothing copied back)")
-                      : back["consistent"].isBool() && !back["consistent"].toBool() ? tr("taken out - its file system is NOT consistent: nothing copied back (see below)")
-                      : tr("taken out - copied back: %1 new, %2 changed").arg(back["copied"].toArray().size()).arg(back["replaced"].toArray().size())
-                            + (back["conflicts"].toArray().isEmpty() ? QString() : tr(", %1 kept beside the folder's own").arg(back["conflicts"].toArray().size()));
+            o->text = back.isEmpty() ? tr("removed")
+                      : back["read_only"].toBool() ? tr("removed (read-only: nothing copied back)")
+                      : back["consistent"].isBool() && !back["consistent"].toBool() ? tr("removed - its file system is NOT consistent: nothing copied back (see below)")
+                      : tr("removed - copied back: %1 new, %2 changed").arg(back["copied"].toArray().size()).arg(back["replaced"].toArray().size())
+                            + (back["conflicts"].toArray().isEmpty() ? QString() : tr(", %1 saved next to the folder's copy").arg(back["conflicts"].toArray().size()));
             mounts.remove(o->slot);
             QTimer::singleShot(8000, this, [this, n] { drop(n); });
         } else {
@@ -754,13 +754,13 @@ private:
             const QString seen = end["disk"].isString() ? tr("yes (as %1)").arg(end["disk"].toString()) : tr("no");
             o->busy = false;
             o->stays = true;
-            o->text = tr("the printer has not mounted it yet - its kernel saw the stick: %1").arg(seen);
-            said->appendPlainText(tr("%1: the printer has not mounted it after %2 s - its kernel saw the stick: %3. It is looked at again now and then.").arg(o->slot).arg(end["waited"].toDouble(), 0, 'f', 0).arg(seen));
+            o->text = tr("the printer has not mounted it yet - its kernel detected the stick: %1").arg(seen);
+            said->appendPlainText(tr("%1: the printer has not mounted it after %2 s - its kernel detected the stick: %3. scribbler keeps checking.").arg(o->slot).arg(end["waited"].toDouble(), 0, 'f', 0).arg(seen));
             rows();
         } else {
             // not asked (no adb, or it did not answer): plugged in is all that is known
             if (!end["why"].toString().isEmpty())
-                said->appendPlainText(tr("%1: plugged in; whether the printer mounted it is not known (%2)").arg(o->slot, end["why"].toString()));
+                said->appendPlainText(tr("%1: plugged in; unknown whether the printer mounted it (%2)").arg(o->slot, end["why"].toString()));
             drop(n);
         }
     }
@@ -772,12 +772,12 @@ private:
             return;
         pcWorking = true;
         pcKey = what == "plug" ? a.mid(3) : a;
-        pcText = what == "plug" ? tr("plugging into the printer…") : tr("giving it back…");
+        pcText = what == "plug" ? tr("plugging into the printer…") : tr("returning it…");
         pcBusy = true;
         const int turnOf = ++pcCount;
         markPc();
         enable();
-        said->appendPlainText(what == "unplug" ? tr("Giving back %1…").arg(a) : tr("Plugging in %1…").arg(a));
+        said->appendPlainText(what == "unplug" ? tr("Returning %1…").arg(a) : tr("Plugging in %1…").arg(a));
         QByteArray i = id.toUtf8(), pa = a.toUtf8(), oj = QJsonDocument(options).toJson(QJsonDocument::Compact);
         auto turn = usbSocketTurn(id);
         async(this, [i, what, pa, oj, turn] {
@@ -844,7 +844,7 @@ private:
                 const bool mine = d["slot"].isString();
                 const bool allowable = d["allow"].toBool();
                 const QString why = !d["refuse"].isNull() ? tr("not offered: %1").arg(d["refuse"].toString())
-                                    : allowable ? tr("no permission on %1 - \"Allow access…\" gives it").arg(d["node"].toString())
+                                    : allowable ? tr("no permission on %1 - \"Allow access…\" grants it").arg(d["node"].toString())
                                     : !d["cannot"].isNull() ? tr("cannot be taken: %1").arg(d["cannot"].toString()) : QString();
                 const QString state = d["plugged"].toBool() ? tr("in this printer (%1)%2").arg(d["slot"].toString(), d["keep"].toBool() ? tr(", kept") : QString())
                                       : mine ? tr("kept for the next start (%1)").arg(d["slot"].toString()) : why.isEmpty() ? tr("can be plugged in") : why;
@@ -916,8 +916,8 @@ private:
         hasSocket = !r["socket"].isNull();
         running = r["running"].toBool();
         head->setText(!hasSocket ? r["note"].toString()
-                      : running ? tr("The printer is running: a stick plugged in now is seen by its firmware as one being put into its USB socket.")
-                                : tr("The printer is off: sticks plugged in here are in its USB socket when it starts."));
+                      : running ? tr("The printer is running: its firmware sees a stick plugged in now as one inserted into its USB socket.")
+                                : tr("The printer is off: sticks plugged in here will be in its USB socket when it starts."));
         last = r;
         const QString now = QJsonDocument(r["sticks"].toArray()).toJson(QJsonDocument::Compact);
         if (!running) {
@@ -951,7 +951,7 @@ private:
             const QString slot = s["slot"].toString();
             const QJsonObject m = mounts.value(slot);
             state = m["mount"].isString() ? tr("in the printer - mounted at %1").arg(m["mount"].toString())
-                    : m["disk"].isString() ? tr("in the printer - not mounted (its kernel has it as %1)").arg(m["disk"].toString())
+                    : m["disk"].isString() ? tr("in the printer - not mounted (its kernel sees it as %1)").arg(m["disk"].toString())
                     : mountsAsked ? tr("in the printer - its kernel has not seen it") : tr("in the printer");
         }
         if (s["ro"].toBool())
@@ -1046,37 +1046,37 @@ private:
         if (!hasSocket)
             why = tr("This printer's board has no USB socket in the emulator.");
         else if (pcWorking)
-            why = tr("A device is being plugged in or given back.");
+            why = tr("A device is being plugged in or returned.");
         else if (!device)
-            why = pcs->topLevelItemCount() ? tr("Mark a device in the list to plug it into the printer.") : QString();
+            why = pcs->topLevelItemCount() ? tr("Select a device in the list to plug it into the printer.") : QString();
         else if (!slot.isEmpty())
-            why = tr("The marked device is this printer's already (%1): \"Give back\" returns it to this computer.").arg(slot);
+            why = tr("The selected device is already in this printer (%1): \"Give back\" returns it to this computer.").arg(slot);
         else if (pc->data(2, Qt::UserRole + 1).toBool())
-            why = tr("The marked device cannot be plugged in: you have no permission on %1 (it belongs to root).").arg(pc->data(2, Qt::UserRole + 2).toString()) + QStringLiteral("\n")
-                  + tr("What to do: \"Allow access…\" asks for the administrator's password (your desktop's own dialog) and gives it to you - this time, or always for this device.");
+            why = tr("The selected device cannot be plugged in: you have no permission on %1 (it belongs to root).").arg(pc->data(2, Qt::UserRole + 2).toString()) + QStringLiteral("\n")
+                  + tr("What to do: \"Allow access…\" asks for the administrator's password (in your desktop's password dialog) and grants you access - this time, or always for this device.");
         else if (!pc->data(2, Qt::UserRole).toBool()) {
-            why = tr("The marked device cannot be plugged in - %1.").arg(pc->data(3, Qt::UserRole).toString());
+            why = tr("The selected device cannot be plugged in - %1.").arg(pc->data(3, Qt::UserRole).toString());
             remedy = pc->data(3, Qt::UserRole + 1).toString();
             if (!remedy.isEmpty())
                 why += QStringLiteral("\n") + tr("What to do: %1").arg(remedy);
         }
-        pcPlug->setToolTip(pcPlug->isEnabled() ? tr("Give the marked device to the printer: this computer does not have it until it is given back or the printer stops") : why);
+        pcPlug->setToolTip(pcPlug->isEnabled() ? tr("Pass the selected device to the printer: this computer can't use it until it is given back or the printer stops") : why);
         pcWhy->setText(pcPlug->isEnabled() ? QString() : why);
         pcWhy->setVisible(!pcPlug->isEnabled() && !why.isEmpty() && device);
         // "Allow access…": for a device that belongs to root and is not refused; says why not otherwise
         const bool allowable = pc && pc->data(2, Qt::UserRole + 1).toBool();
         pcAllow->setEnabled(allowable && !pcWorking && !allowDialog);
-        pcAllow->setToolTip(pcAllow->isEnabled() ? tr("Give the marked device to you (it belongs to root) - your desktop asks for the administrator's password; what would be run is shown first")
-                            : allowDialog ? tr("Its dialog is open.")
-                            : pcWorking ? tr("A device is being plugged in or given back.")
-                            : !device ? tr("Mark a device that says \"no permission\" to allow it.")
-                            : !pc->data(1, Qt::UserRole).toString().isEmpty() || pc->data(2, Qt::UserRole).toBool() ? tr("You may use the marked device already: nothing to allow.")
-                            : tr("The marked device is not offered at all (%1): allowing it would not change that.").arg(pc->data(3, Qt::UserRole).toString().remove(QStringLiteral("not offered: "))));
-        pcUnplug->setToolTip(pcUnplug->isEnabled() ? tr("Take the marked device out of the printer: it is this computer's again")
-                             : tr("For a device that is in this printer: mark it in the list"));
+        pcAllow->setToolTip(pcAllow->isEnabled() ? tr("Grant yourself access to the selected device (it belongs to root) - your desktop asks for the administrator's password; the commands are shown first")
+                            : allowDialog ? tr("The dialog is already open.")
+                            : pcWorking ? tr("A device is being plugged in or returned.")
+                            : !device ? tr("Select a device marked \"no permission\" to allow it.")
+                            : !pc->data(1, Qt::UserRole).toString().isEmpty() || pc->data(2, Qt::UserRole).toBool() ? tr("You can already use the selected device: nothing to allow.")
+                            : tr("The selected device is not offered at all (%1): allowing it would not change that.").arg(pc->data(3, Qt::UserRole).toString().remove(QStringLiteral("not offered: "))));
+        pcUnplug->setToolTip(pcUnplug->isEnabled() ? tr("Remove the selected device from the printer and return it to this computer")
+                             : tr("Select a device that is in this printer"));
         // the sticks' buttons likewise
-        const QString held1 = !hasSocket ? tr("This printer's board has no USB socket in the emulator.") : held ? tr("Waits until the stick that is being worked on is done.") : QString();
-        unplug->setToolTip(unplug->isEnabled() ? unplugTip : !held1.isEmpty() ? held1 : marked.isEmpty() ? tr("Mark a stick in the list to unplug it.") : tr("The marked stick is being worked on."));
+        const QString held1 = !hasSocket ? tr("This printer's board has no USB socket in the emulator.") : held ? tr("Waiting for the current stick operation to finish.") : QString();
+        unplug->setToolTip(unplug->isEnabled() ? unplugTip : !held1.isEmpty() ? held1 : marked.isEmpty() ? tr("Select a stick in the list to unplug it.") : tr("The selected stick is busy."));
         for (QPushButton *b : {plugFile, plugFolder, blank})
             b->setToolTip(b->isEnabled() || held1.isEmpty() ? b->property("tip").toString() : held1);
     }

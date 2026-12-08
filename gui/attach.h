@@ -20,20 +20,20 @@ public:
         head->setWordWrap(true);
         bl->addWidget(head);
         tree = new QTreeWidget;
-        tree->setHeaderLabels({tr("Name"), tr("What it is"), tr("The printer sees"), tr("State")});
+        tree->setHeaderLabels({tr("Name"), tr("Type"), tr("The printer sees"), tr("State")});
         tree->setUniformRowHeights(true);
         columns = new Columns(tree, 1, "usb-attach");
         Busy::watch(tree, {2, 3});
         bl->addWidget(tree, 1);
         auto *row = new QHBoxLayout;
         addAdapter = new QPushButton(themed("list-add", QStyle::SP_FileDialogNewFolder), tr("Add adapter…"));
-        addAdapter->setToolTip(tr("Plug an adapter into the printer's USB socket: the printer gets the hardware, the program on it that speaks to the bus is yours"));
+        addAdapter->setToolTip(tr("Plug an adapter into the printer's USB socket: the printer gets the hardware; the software that talks to the bus is up to you"));
         addUnit = new QPushButton(themed("list-add", QStyle::SP_FileDialogNewFolder), tr("Plug in a unit…"));
-        addUnit->setToolTip(tr("A filament unit on the chosen adapter's bus"));
+        addUnit->setToolTip(tr("A filament unit on the selected adapter's bus"));
         remove = new QPushButton(themed("list-remove", QStyle::SP_DialogCloseButton), tr("Remove"));
-        remove->setToolTip(tr("Take the chosen adapter (with its units) or unit away"));
+        remove->setToolTip(tr("Remove the selected adapter (with its units) or unit"));
         addProbe = new QPushButton(themed("list-add", QStyle::SP_FileDialogNewFolder), tr("Fit a probe…"));
-        addProbe->setToolTip(tr("A bed probe on the tool head: BLTouch, CR-Touch, inductive, Tap (wired to the printer's pins), or a BTT Eddy (in the USB socket). From the next start"));
+        addProbe->setToolTip(tr("A bed probe on the tool head: BLTouch, CR-Touch, inductive, Tap (wired to the printer's pins), or a BTT Eddy (in the USB socket). Takes effect at the next start"));
         row->addWidget(addAdapter);
         row->addWidget(addUnit);
         row->addWidget(addProbe);
@@ -104,7 +104,7 @@ private:
         for (const char *r : {"500000", "1000000", "250000", "125000"})
             rate->addItem(QString::fromLatin1(r));
         rate->setToolTip(tr("The bus's bit rate (bit/s). The printer's interface must be set to the same rate (ip link set canN type can bitrate …), "
-                            "else nothing passes; a Klipper toolhead board on the bus is built for it"));
+                            "otherwise nothing gets through; a Klipper toolhead board on the bus is built for this rate"));
         auto isCan = [&] {
             const QString k = kind->currentData().toString();
             return adapters[k].toObject()["bus"].toString() == "can" || catalogue["ports"].toObject().contains(k);
@@ -127,19 +127,19 @@ private:
         };
         fill();
         connect(kind, &QComboBox::currentIndexChanged, &d, fill);
-        auto *force = new QCheckBox(tr("Plug it in although the kernel has no driver for it"));
+        auto *force = new QCheckBox(tr("Plug it in even though the kernel has no driver for it"));
         auto note = [&] {
             const bool driven = chip->currentData(Qt::UserRole + 1).toBool();
             force->setVisible(!driven);
-            why->setText(unknown ? tr("Which drivers this printer's kernel has is not known here.")
+            why->setText(unknown ? tr("This printer's kernel drivers are unknown.")
                          : tr("This printer's kernel (%1) has drivers for: %2.").arg(kernel["kernel"].toString(), QJsonDocument(has).toVariant().toStringList().join(", ")));
         };
         connect(chip, &QComboBox::currentIndexChanged, &d, note);
         note();
         auto *name = new QLineEdit;
-        name->setPlaceholderText(tr("(named for you: rs485a, cana ...)"));
+        name->setPlaceholderText(tr("(automatic: rs485a, cana ...)"));
         f->addRow(tr("Adapter"), kind);
-        f->addRow(tr("Its chip"), chip);
+        f->addRow(tr("Chip"), chip);
         f->addRow(why);
         f->addRow(force);
         f->addRow(tr("Name"), name);
@@ -193,11 +193,11 @@ private:
         for (const QString &k : units.keys())
             unit->addItem(units[k].toObject()["name"].toString(), k);
         auto *kind = new QComboBox;
-        kind->addItem(tr("Our model of it (now)"), "model");
-        kind->addItem(tr("Its own program in an emulated chip (from the next start)"), "firmware");
+        kind->addItem(tr("Our model (right away)"), "model");
+        kind->addItem(tr("Its own firmware in an emulated chip (from the next start)"), "firmware");
         auto *slotsEdit = new QLineEdit;
         slotsEdit->setPlaceholderText("A=pla/FF0000/80,B=petg/00C853,C=unknown,D=none");
-        slotsEdit->setToolTip(tr("What is in the slots, where it is not four spools of PLA: SLOT=MATERIAL/COLOUR/PERCENT, unknown (a spool without a tag) or none"));
+        slotsEdit->setToolTip(tr("What is in the slots, if not four spools of PLA: SLOT=MATERIAL/COLOUR/PERCENT, unknown (a spool without a tag) or none"));
         f->addRow(tr("Unit"), unit);
         f->addRow(tr("Emulated as"), kind);
         f->addRow(tr("Slots"), slotsEdit);
@@ -248,18 +248,18 @@ private:
         d.setWindowTitle(tr("Filament path of %1").arg(u["name"].toString()));
         auto *f = new QFormLayout(&d);
         auto *to = new QComboBox;
-        to->addItem(tr("Nowhere (it runs electrically only)"), "none");
+        to->addItem(tr("Nowhere (electrical connection only)"), "none");
         for (int h = 0; h < heads.size(); h++)
             to->addItem(heads[h].isNull() ? tr("Head t%1 (it has no filament switch)").arg(h) : tr("Head t%1").arg(h), QString("t%1").arg(h));
         to->setCurrentIndex(qMax(0, to->findData(u["feeds"].toString())));
-        to->setToolTip(tr("The box has one outlet (its four slots join in its hub): its tube goes into one head. Boxes into one head join before it, one filament at a time."));
+        to->setToolTip(tr("The box has one outlet (its four slots merge in its hub): its tube goes to one head. Several boxes feeding one head merge before it, one filament at a time."));
         auto *tube = new QSpinBox;
         tube->setRange(199, 2400);
         tube->setSuffix(tr(" mm"));
-        tube->setSpecialValueText(tr("the printer's usual length"));
+        tube->setSpecialValueText(tr("printer default"));
         tube->setValue(u["tube"].isDouble() ? int(u["tube"].toDouble()) : 199);
         tube->setToolTip(tr("From the box's hub to the head's filament switch"));
-        f->addRow(tr("Its tube goes to"), to);
+        f->addRow(tr("Tube goes to"), to);
         f->addRow(tr("Tube"), tube);
         auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         f->addRow(bb);
@@ -297,9 +297,9 @@ private:
         QDialog d(this);
         d.setWindowTitle(editing.isEmpty() ? tr("Add a camera") : tr("Camera %1").arg(editing));
         auto *f = new QFormLayout(&d);
-        auto *about = new QLabel(editing.isEmpty() ? tr("A USB webcam (UVC, MJPEG and YUYV) in the printer's USB socket that shows scribbler's picture of the printer from where it is placed. "
-                                                        "Pictures are drawn only while the printer's software reads the stream. Placed by default: %1.").arg(cur["about"].toString())
-                                                   : tr("Moved and turned at once; a new size, rate or transfer unplugs it and plugs it in again."));
+        auto *about = new QLabel(editing.isEmpty() ? tr("A USB webcam (UVC, MJPEG and YUYV) in the printer's USB socket that shows scribbler's rendering of the printer from where it is placed. "
+                                                        "Frames are rendered only while the printer's software reads the stream. Default placement: %1.").arg(cur["about"].toString())
+                                                   : tr("Position and direction change immediately; a new size, rate or transfer mode unplugs and replugs it."));
         about->setWordWrap(true);
         f->addRow(about);
         const QJsonObject k = cams["kernel"].toObject();
@@ -311,7 +311,7 @@ private:
             f->addRow(n);
         }
         auto *name = new QLineEdit(editing);
-        name->setPlaceholderText(tr("(named for you: cam, cam2 ...)"));
+        name->setPlaceholderText(tr("(automatic: cam, cam2 ...)"));
         name->setEnabled(editing.isEmpty());
         auto three = [](const QJsonValue &v, const QString &tip) {
             auto *box = new QWidget;
@@ -345,41 +345,41 @@ private:
         if (res->findText(cur["res"].toString()) < 0)
             res->addItem(cur["res"].toString());
         res->setCurrentText(cur["res"].toString());
-        res->setToolTip(tr("The camera's own size (its default frame); it offers the others too, as webcams do: the printer's software chooses"));
+        res->setToolTip(tr("The camera's native size (its default frame); like real webcams it offers others too, and the printer's software chooses"));
         auto *fps = new QSpinBox;
         fps->setRange(1, 30);
         fps->setValue(cur["fps"].toInt(15));
-        fps->setSuffix(tr(" frames a second"));
-        fps->setToolTip(tr("Its highest rate; it offers the usual lower ones too (15: 15, 10, 5): the printer's software chooses"));
+        fps->setSuffix(tr(" frames per second"));
+        fps->setToolTip(tr("Its highest rate; it also offers the usual lower ones (15: 15, 10, 5), and the printer's software chooses"));
         auto *transfer = new QComboBox;
         transfer->addItem(tr("bulk (held transfers: nothing polls while waiting)"), "bulk");
-        transfer->addItem(tr("isochronous (as most webcams)"), "iso");
+        transfer->addItem(tr("isochronous (like most webcams)"), "iso");
         transfer->setCurrentIndex(cur["transfer"].toString() == "iso" ? 1 : 0);
         auto *on = new QComboBox;
-        on->addItem(tr("the frame (it stands still)"), "frame");
+        on->addItem(tr("the frame (stationary)"), "frame");
         on->addItem(tr("the tool head (a nozzle camera)"), "head");
         on->addItem(tr("the bed (moves with it)"), "bed");
         on->setCurrentIndex(qMax(0, on->findData(cur["on"].toString())));
         auto *render = new QComboBox;
-        render->addItem(tr("on the GPU where there is one, else in software"), "auto");
+        render->addItem(tr("on the GPU if available, otherwise in software"), "auto");
         render->addItem(tr("in software"), "software");
         render->setCurrentIndex(cur["render"].toString() == "software" ? 1 : 0);
         auto *identity = new QComboBox;
         identity->addItem(tr("a plain UVC camera"), "generic");
-        identity->addItem(tr("Creality's camera (the K1 family's stock camera service takes it)"), "creality");
+        identity->addItem(tr("Creality's camera (recognised by the K1 family's stock camera service)"), "creality");
         identity->addItem(tr("FlashForge's camera (\"Integrated Camera\", as on the Creator 5)"), "flashforge");
         identity->setCurrentIndex(qMax(0, identity->findData(cur["identity"].toString())));
         identity->setToolTip(kind["identities"].toObject()["creality"].toString());
         f->addRow(tr("Name"), name);
-        f->addRow(tr("Where it is"), pos.first);
+        f->addRow(tr("Position"), pos.first);
         f->addRow(tr("Looks at"), look.first);
         f->addRow(tr("Fixed to"), on);
         f->addRow(tr("Field of view"), fov);
         f->addRow(tr("Size"), res);
         f->addRow(tr("Rate"), fps);
         f->addRow(tr("Transfer"), transfer);
-        f->addRow(tr("Pictures drawn"), render);
-        f->addRow(tr("It says it is"), identity);
+        f->addRow(tr("Rendering"), render);
+        f->addRow(tr("Identifies as"), identity);
         auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         f->addRow(bb);
         connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
@@ -421,27 +421,27 @@ private:
         auto *on = new QComboBox;
         for (const auto &v : mine["ports"].toArray())
             on->addItem(v.toObject()["about"].toString(), v.toObject()["name"].toString());
-        on->addItem(tr("Free pins of the printer's chips…"), QString());
+        on->addItem(tr("Unused pins on the printer's chips…"), QString());
         auto *pins = new QLineEdit;
         pins->setPlaceholderText(tr("CONTROL,SIGNAL for a BLTouch (PB0,PB1 or nozzle_mcu:PA8,nozzle_mcu:PA9); one pin for a switch"));
         auto *x = new QLineEdit, *y = new QLineEdit, *z = new QLineEdit;
-        x->setPlaceholderText(tr("the port's, else 0"));
-        y->setPlaceholderText(tr("the port's, else 0"));
+        x->setPlaceholderText(tr("the port's default, or 0"));
+        y->setPlaceholderText(tr("the port's default, or 0"));
         z->setToolTip(tr("The nozzle's height over the bed under the probe when it triggers: Klipper's z_offset. Below 0 for a Tap (its pre-travel). "
                          "For an eddy probe on USB: how high its coil sits over the nozzle's tip."));
         // an eddy probe that is a chip of its own (the BTT Eddy): in the USB socket, no pins; how its chip runs
         auto *runs = new QComboBox;
-        runs->addItem(tr("As the printer's chips setting says"), QString());
+        runs->addItem(tr("Same as the printer's chip setting"), QString());
         runs->addItem(tr("Its firmware in an emulated chip"), "firmware");
         runs->addItem(tr("Simulated (our model of its Klipper)"), "simulated");
-        runs->setToolTip(tr("Simulated takes far less of this computer; eddy-ng's commands are only in the emulated chip. To change it later: take the probe off and fit it again."));
+        runs->setToolTip(tr("Simulated uses far less of this computer; eddy-ng's commands exist only in the emulated chip. To change this later, remove the probe and fit it again."));
         f->addRow(tr("Probe"), type);
         f->addRow(tr("Wired to"), on);
         f->addRow(tr("Pins"), pins);
         f->addRow(tr("X offset from the nozzle, mm"), x);
         f->addRow(tr("Y offset from the nozzle, mm"), y);
         f->addRow(tr("Triggers at, mm"), z);
-        f->addRow(tr("Its chip runs"), runs);
+        f->addRow(tr("Chip runs"), runs);
         auto isEddy = [&] { return types[type->currentData().toString()].toObject()["kind"].toString() == "eddy"; };
         auto shape = [&] {
             const QJsonObject t = types[type->currentData().toString()].toObject();
@@ -459,8 +459,8 @@ private:
             if (auto *l = qobject_cast<QLabel *>(f->labelForField(z)))
                 l->setText(eddy ? tr("Coil over the nozzle's tip, mm") : tr("Triggers at, mm"));
             const QJsonObject off = t["offset"].toObject();
-            x->setPlaceholderText(eddy ? QString::number(off["x"].toDouble()) : tr("the port's, else 0"));
-            y->setPlaceholderText(eddy ? QString::number(off["y"].toDouble()) : tr("the port's, else 0"));
+            x->setPlaceholderText(eddy ? QString::number(off["x"].toDouble()) : tr("the port's default, or 0"));
+            y->setPlaceholderText(eddy ? QString::number(off["y"].toDouble()) : tr("the port's default, or 0"));
             z->setPlaceholderText(QString::number(t["z"].toDouble()));
         };
         connect(on, &QComboBox::currentIndexChanged, &d, shape);
@@ -494,9 +494,9 @@ private:
             QStringList have;
             for (const auto &v : fitted)
                 have << QStringLiteral("%1 (%2)").arg(v.toObject()["name"].toString(), v.toObject()["what"].toString());
-            QMessageBox m(QMessageBox::Question, tr("A probe is attached already"),
-                          tr("This printer has %1 attached. Replace it with the new probe, or fit both (a scanning probe beside a Z switch, say)? "
-                             "Which one Klipper uses is printer.cfg's business either way.").arg(have.join(", ")), QMessageBox::Cancel, this);
+            QMessageBox m(QMessageBox::Question, tr("A probe is already attached"),
+                          tr("This printer has %1 attached. Replace it with the new probe, or fit both (for example a scanning probe next to a Z switch)? "
+                             "Either way, printer.cfg decides which one Klipper uses.").arg(have.join(", ")), QMessageBox::Cancel, this);
             auto *rep = m.addButton(tr("Replace it"), QMessageBox::AcceptRole);
             auto *both = m.addButton(tr("Fit both"), QMessageBox::AcceptRole);
             m.exec();
@@ -539,9 +539,9 @@ private:
         const bool probe = catalogue["probes"].toObject()["types"].toObject().contains(QString::fromUtf8(what));
         const bool unit = what != "detach" && what != "webcam" && !probe && !catalogue["adapters"].toObject().contains(QString::fromUtf8(what))
                           && !catalogue["ports"].toObject().contains(QString::fromUtf8(what));
-        opText = what == "detach" ? tr("taking it out…")
-                 : words.startsWith("feeds=") ? (running ? tr("routing its tube… (its adapter is pulled and put back)") : tr("routing its tube…"))
-                 : unit && running ? tr("plugging in… (its adapter is pulled and put back)") : tr("plugging in…");
+        opText = what == "detach" ? tr("removing it…")
+                 : words.startsWith("feeds=") ? (running ? tr("routing its tube… (its adapter is unplugged and replugged)") : tr("routing its tube…"))
+                 : unit && running ? tr("plugging in… (its adapter is unplugged and replugged)") : tr("plugging in…");
         const int turnOf = ++opCount;
         said->setText(QString());
         redraw();
@@ -624,7 +624,7 @@ private:
         ports = r["ports"].toArray();
         head->setText(!hasSocket ? r["note"].toString()
                       : tr("Hardware this printer was never sold with: an adapter in its USB socket (RS-485, CAN), and units on the adapter's bus (filament boxes, Klipper boards). "
-                           "The printer gets the hardware only; its kernel: %1.").arg(kernel["kernel"].toString()));
+                           "The printer gets only the hardware; its kernel: %1.").arg(kernel["kernel"].toString()));
         for (const auto &v : r["adapters"].toArray()) {
             const QJsonObject a = v.toObject();
             if (asked || !nodes.contains(a["name"].toString()) || !a["plugged"].toBool())
@@ -666,7 +666,7 @@ private:
                 state += line["started"].toBool() ? tr("; up at %1 bit/s").arg(line["bitrate_set"].toInt()) : tr("; down");
                 state += tr("; %1 frames out, %2 in").arg(line["to_bus"].toVariant().toLongLong()).arg(line["from_bus"].toVariant().toLongLong());
                 if (line["started"].toBool() && !line["passing"].toBool())
-                    state += tr(" - NOTHING PASSES: %1").arg(line["why"].toString());
+                    state += tr(" - NOTHING GETS THROUGH: %1").arg(line["why"].toString());
             } else if (!line.isEmpty() && can) {
                 state += tr("; %1 frames from the test peer, %2 from the others").arg(line["peer_sent"].toVariant().toLongLong()).arg(line["peer_heard"].toVariant().toLongLong());
             } else if (!line.isEmpty()) {
@@ -677,7 +677,7 @@ private:
             if (native) {
                 // the printer's own interface that the port's chip bridges to
                 const QJsonArray own = r["own_can"].toArray();
-                node = own.size() == 1 ? tr("%1 (its main chip's bridge)").arg(own[0].toObject()["node"].toString()) : tr("its own CAN interface (can0)");
+                node = own.size() == 1 ? tr("%1 (its main chip's bridge)").arg(own[0].toObject()["node"].toString()) : tr("its built-in CAN interface (can0)");
             }
             const bool awaited = !native && watching && a["plugged"].toBool() && !isDevice(node);
             auto *it = new QTreeWidgetItem(tree, {name, what, awaited ? tr("waiting for the printer to see it…") : native || isDevice(node) || node.isEmpty() ? node : tr("no device (see the tip)"), state});
@@ -704,7 +704,7 @@ private:
                 ui->setToolTip(1, uw);
                 mark(ui, u["name"].toString());
                 if (!u["console"].toString().isEmpty())
-                    ui->setToolTip(1, uw + "\n" + tr("Its console: %1").arg(u["console"].toString()));
+                    ui->setToolTip(1, uw + "\n" + tr("Console: %1").arg(u["console"].toString()));
                 if (u["path"].isString())
                     ui->setToolTip(1, ui->toolTip(1) + "\n" + u["path"].toString());
                 if (u["name"].toString() == chosen)
@@ -720,7 +720,7 @@ private:
                 const QJsonObject p = b["pins"].toObject();
                 bi->setToolTip(1, bw + "\n" + tr("printer.cfg: [mcu %1] canbus_uuid: %2; heater %1:%3, sensor %1:%4 (%5), fan %1:%6")
                                        .arg(b["name"].toString(), b["canbus_uuid"].toString(), p["heater"].toString(), p["thermistor"].toString(),
-                                            p["sensor_type"].toString(), p["fan"].toString()) + "\n" + tr("Its emulator's messages: %1").arg(b["console"].toString()));
+                                            p["sensor_type"].toString(), p["fan"].toString()) + "\n" + tr("Emulator messages: %1").arg(b["console"].toString()));
                 mark(bi, b["name"].toString());
                 if (b["name"].toString() == chosen)
                     tree->setCurrentItem(bi);
@@ -756,7 +756,7 @@ private:
             const QString state = p["fitted"].isBool() ? (p["fitted"].toBool() ? tr("on the head") : tr("on the head from the next start")) : tr("on the head at the next start");
             auto *it = new QTreeWidgetItem(tree, {name, what, QString(), state});
             it->setData(0, Qt::UserRole, name);
-            it->setToolTip(1, what + "\n" + tr("printer.cfg:") + "\n" + cfg.join("\n") + (p["unplugs"].isString() ? "\n" + tr("The %1 is unplugged from %2 meanwhile.").arg(p["unplugs"].toString(), p["on"].toString()) : QString()));
+            it->setToolTip(1, what + "\n" + tr("printer.cfg:") + "\n" + cfg.join("\n") + (p["unplugs"].isString() ? "\n" + tr("The %1 is unplugged from %2 while this probe uses it.").arg(p["unplugs"].toString(), p["on"].toString()) : QString()));
             mark(it, name);
             if (name == chosen)
                 tree->setCurrentItem(it);
@@ -770,17 +770,17 @@ private:
                 return QStringLiteral("%1, %2, %3").arg(a[0].toDouble()).arg(a[1].toDouble()).arg(a[2].toDouble());
             };
             const QString on = c["on"].toString() == "head" ? tr(" (on the tool head)") : c["on"].toString() == "bed" ? tr(" (on the bed)") : QString();
-            const QString what = tr("USB webcam %1 at %2 frames a second (UVC, %3), at %4 looking at %5, %6°%7")
+            const QString what = tr("USB webcam %1 at %2 frames per second (UVC, %3), at %4 looking at %5, %6°%7")
                                      .arg(c["res"].toString()).arg(c["fps"].toInt()).arg(c["transfer"].toString(), v3(c["pos"]), v3(c["look"])).arg(c["fov"].toDouble()).arg(on);
             QString state = live.isEmpty() ? tr("in the socket at the next start")
-                            : live["streaming"].toBool() ? tr("streaming %1 %2x%3 at %4 a second").arg(live["format"].toString()).arg(live["width"].toInt()).arg(live["height"].toInt()).arg(live["fps"].toDouble(), 0, 'f', 0)
-                            : tr("plugged in; nothing reads it, nothing is drawn");
+                            : live["streaming"].toBool() ? tr("streaming %1 %2x%3 at %4 fps").arg(live["format"].toString()).arg(live["width"].toInt()).arg(live["height"].toInt()).arg(live["fps"].toDouble(), 0, 'f', 0)
+                            : tr("plugged in; not being read, nothing rendered");
             if (live["streaming"].toBool() && drawn["running"].toBool())
-                state += tr("; drawn by %1").arg(drawn["render"].toString());
+                state += tr("; rendered by %1").arg(drawn["render"].toString());
             auto *it = new QTreeWidgetItem(tree, {name, what, live.isEmpty() ? QString() : tr("a UVC camera (/dev/video*)"), state});
             it->setData(0, Qt::UserRole, name);
             it->setToolTip(1, what);
-            it->setToolTip(3, state + (live.isEmpty() ? QString() : "\n" + tr("%1 pictures asked for: %2 drawn, %3 unchanged (sent again)").arg(live["requests"].toVariant().toLongLong())
+            it->setToolTip(3, state + (live.isEmpty() ? QString() : "\n" + tr("%1 frames requested: %2 rendered, %3 unchanged (resent)").arg(live["requests"].toVariant().toLongLong())
                                                                              .arg(live["new"].toVariant().toLongLong()).arg(live["same"].toVariant().toLongLong())));
             mark(it, name);
             if (name == chosen)
@@ -831,21 +831,21 @@ private:
         const bool camera = !cameraOf(it).isEmpty();
         addCamera->setEnabled(!busy && (camera || (hasSocket && !catalogue["cameras"].toObject().isEmpty())));
         addCamera->setText(camera ? tr("Change the camera…") : tr("Add a camera…"));
-        addCamera->setToolTip(camera ? tr("Move or turn the chosen camera, or change its size or rate")
-                              : tr("A USB webcam that shows scribbler's picture of the printer, placed in it like a real camera: drawn only while the printer's software reads it"));
+        addCamera->setToolTip(camera ? tr("Move or turn the selected camera, or change its size or rate")
+                              : tr("A USB webcam that shows scribbler's rendering of the printer, placed like a real camera: rendered only while the printer's software reads it"));
         remove->setEnabled(!busy && named);
         route->setEnabled(!busy && !boxOf(it).isEmpty() && !last["heads"].toArray().isEmpty());
-        route->setToolTip(route->isEnabled() ? tr("Where the chosen box's outlet goes: one of the printer's heads, through a tube")
-                          : busy ? tr("Waits until what is being plugged in or taken out is done.")
-                          : !boxOf(it).isEmpty() ? tr("This printer's head is its own boxes': an attached box's path to it is not modelled.")
-                                                 : tr("Mark a filament box in the list to route its tube to a head."));
+        route->setToolTip(route->isEnabled() ? tr("Where the selected box's outlet goes: one of the printer's heads, through a tube")
+                          : busy ? tr("Waiting for the current plug-in or removal to finish.")
+                          : !boxOf(it).isEmpty() ? tr("This printer's head is fed by its own boxes: the path from an attached box to it is not modelled.")
+                                                 : tr("Select a filament box in the list to route its tube to a head."));
         // a button that cannot be pressed says why
-        const QString waits = tr("Waits until what is being plugged in or taken out is done.");
-        addAdapter->setToolTip(addAdapter->isEnabled() ? tr("Plug an adapter into the printer's USB socket: the printer gets the hardware, the program on it that speaks to the bus is yours")
+        const QString waits = tr("Waiting for the current plug-in or removal to finish.");
+        addAdapter->setToolTip(addAdapter->isEnabled() ? tr("Plug an adapter into the printer's USB socket: the printer gets the hardware; the software that talks to the bus is up to you")
                                : !hasSocket ? tr("This printer's board has no USB socket in the emulator.")
-                               : busy ? waits : tr("The list of adapters has not been read yet."));
-        addUnit->setToolTip(addUnit->isEnabled() ? tr("A unit on the chosen adapter's bus: a filament box (RS-485), a Klipper toolhead board (CAN)") : busy ? waits : tr("Mark an adapter in the list to plug a unit in on its bus."));
-        remove->setToolTip(remove->isEnabled() ? tr("Take the chosen adapter (with its units) or unit away") : busy ? waits : tr("Mark an adapter or a unit in the list to take it away."));
+                               : busy ? waits : tr("The list of adapters has not loaded yet."));
+        addUnit->setToolTip(addUnit->isEnabled() ? tr("A unit on the selected adapter's bus: a filament box (RS-485), a Klipper toolhead board (CAN)") : busy ? waits : tr("Select an adapter in the list to plug a unit into its bus."));
+        remove->setToolTip(remove->isEnabled() ? tr("Remove the selected adapter (with its units) or unit") : busy ? waits : tr("Select an adapter or a unit in the list to remove it."));
     }
 
     QString id, shown, opWords, opText;

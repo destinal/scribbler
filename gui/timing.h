@@ -48,7 +48,7 @@ public:
         setWindowTitle(tr("This computer's timing"));
         resize(1100, 640);
         auto *l = new QVBoxLayout(this);
-        note = new QLabel(tr("Measuring: how exact this computer's waits are, and two controller chips' emulators at rest. A minute or two (longer on macOS)…"));
+        note = new QLabel(tr("Measuring how precisely this computer times short waits, and two idle controller-chip emulators. This takes a minute or two (longer on macOS)…"));
         note->setWordWrap(true);
         l->addWidget(note);
         text = new QPlainTextEdit;
@@ -70,7 +70,7 @@ public:
 
         const QString tool = timingTool();
         if (tool.isEmpty()) {
-            finish(tr("The command line tool was not found beside this program."));
+            finish(tr("The command-line tool was not found next to this program."));
             return;
         }
         run = new QProcess(this);
@@ -82,13 +82,13 @@ public:
         });
         connect(run, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
             if (e == QProcess::FailedToStart)
-                finish(tr("The command line tool did not start."));
+                finish(tr("The command-line tool failed to start."));
         });
         connect(run, &QProcess::finished, this, [this](int code, QProcess::ExitStatus) {
-            finish(code == 0 ? tr("Done. Started by this window, as a printer's emulators are; when reporting a slow printer, send this table.")
+            finish(code == 0 ? tr("Done. This was run from this window, the same way a printer's emulators are started. When reporting a slow printer, include this table.")
                              : tr("The measurement ended with an error (see the last lines)."));
         });
-        text->appendPlainText(tr("(started by the window: %1, in front: %2)\n").arg(withoutHome(QCoreApplication::applicationFilePath()), QGuiApplication::applicationState() == Qt::ApplicationActive ? "yes" : "no"));
+        text->appendPlainText(tr("(started from the window: %1, in foreground: %2)\n").arg(withoutHome(QCoreApplication::applicationFilePath()), QGuiApplication::applicationState() == Qt::ApplicationActive ? "yes" : "no"));
         run->start(tool, { "timing", "--emulators", "--seconds", "6" });
     }
     ~TimingDialog() override
@@ -110,7 +110,7 @@ private:
     {
         note->setText(said);
         if (!saveTo.isEmpty()) {
-            text->appendPlainText(tr("(in front at the end: %1)").arg(QGuiApplication::applicationState() == Qt::ApplicationActive ? "yes" : "no"));
+            text->appendPlainText(tr("(in foreground at the end: %1)").arg(QGuiApplication::applicationState() == Qt::ApplicationActive ? "yes" : "no"));
             write(saveTo);
             QTimer::singleShot(0, this, [this] { done(0); });
         }

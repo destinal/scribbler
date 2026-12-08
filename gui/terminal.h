@@ -269,11 +269,11 @@ protected:
                 return;
         }
         else if (state == 2)
-            why = tr("In use by %1. One terminal at a time can have a port; this is its log so far.").arg(holder);
+            why = tr("In use by %1. Only one terminal can use a port at a time; this is its log so far.").arg(holder);
         else if (running)
-            why = tr("Not connected. A printer started before its serial ports could be attached to must be switched off and on once; this is the log so far.");
+            why = tr("Not connected. This printer was started before its serial ports could be attached: switch it off and on once. This is the log so far.");
         else
-            why = tr("The printer is off: the end of its last log.");
+            why = tr("The printer is off. This is the end of its last log.");
         p.setFont(QApplication::font());
         const QRect room = rect().adjusted(8, 0, -bar->width() - 8, -6);
         QRect box = p.boundingRect(room, Qt::AlignBottom | Qt::AlignLeft | Qt::TextWordWrap, why);
@@ -481,7 +481,7 @@ protected:
         auto *v = menu.addAction(tr("Paste"), this, [this] { paste(QClipboard::Clipboard); });
         v->setShortcut(QKeySequence(tr("Ctrl+Shift+V")));
         v->setEnabled(connected());
-        menu.addAction(tr("Mark everything"), this, [this] {
+        menu.addAction(tr("Select all"), this, [this] {
             selA = {0, 0};
             selB = {qint64(view.scrollback) + view.rows - 1, view.cols - 1};
             hasSel = true;
@@ -489,8 +489,8 @@ protected:
         });
         menu.addSeparator();
         menu.addAction(tr("Go to the end"), this, [this] { scrollBy(-int(view.offset)); })->setEnabled(view.offset > 0);
-        auto *size = menu.addAction(tr("Tell the far end this size (types: stty rows %1 cols %2)").arg(view.rows).arg(view.cols), this, [this] { tellSize(); });
-        size->setToolTip(tr("A serial line does not carry the window's size. At a shell prompt this command sets it."));
+        auto *size = menu.addAction(tr("Send this window size to the board (types: stty rows %1 cols %2)").arg(view.rows).arg(view.cols), this, [this] { tellSize(); });
+        size->setToolTip(tr("A serial line does not pass on the window size. Run this at a shell prompt to set it."));
         size->setEnabled(connected());
         auto *lf = menu.addAction(tr("A line feed alone starts a new line"));
         lf->setCheckable(true);
@@ -577,14 +577,14 @@ private:
         const QString why = terminal->whyOff();
         button->setText(s == 1 || s == 3 ? tr("Detach") : tr("Attach"));
         button->setEnabled(s == 1 || s == 3 || running);
-        button->setToolTip(s == 1 || s == 3 ? tr("Let go of %1: scribbler console and scripts can have it then").arg(port)
-                                            : tr("Take %1 to type on it. Only one program can have it at a time. (Preferences can make this tab attach by itself when opened.)").arg(port));
+        button->setToolTip(s == 1 || s == 3 ? tr("Release %1 so scribbler console and scripts can use it").arg(port)
+                                            : tr("Take over %1 to type on it. Only one program can use it at a time. (Preferences can make this tab attach automatically when opened.)").arg(port));
         const QString text = s == 1 ? tr("Attached: what you type goes to the board. Nothing else (scribbler console, a script) can use %1 until you detach.").arg(port)
                              : s == 3 ? tr("Attaching…")
-                             : s == 2 ? tr("Not attached: %1 is in use by %2. This is its log as it comes; Attach tries again.").arg(port, terminal->holderName())
-                             : !running ? tr("The printer is off: the end of its last log.")
-                             : !why.isEmpty() ? tr("Not attached: %1. This is the log as it comes.").arg(why)
-                                              : tr("Not attached: this is the log as the board writes it, and %1 stays free for scribbler console and scripts. Attach to type.").arg(port);
+                             : s == 2 ? tr("Not attached: %1 is in use by %2. Showing its live log; click Attach to try again.").arg(port, terminal->holderName())
+                             : !running ? tr("The printer is off. This is the end of its last log.")
+                             : !why.isEmpty() ? tr("Not attached: %1. Showing the live log.").arg(why)
+                                              : tr("Not attached: showing the board's live log, and %1 stays free for scribbler console and scripts. Click Attach to type.").arg(port);
         if (text != label->text())
             label->setText(text);
     }
@@ -619,7 +619,7 @@ public:
         row->addWidget(label, 1);
         // one shell a tab: another shell at the same time is another tab, on the same connection
         auto *more = new QPushButton(tr("New shell tab"));
-        more->setToolTip(tr("One more shell on the printer, in a tab of its own (the same connection)"));
+        more->setToolTip(tr("Open another shell on the printer in a new tab (same connection)"));
         row->addWidget(more);
         connect(more, &QPushButton::clicked, this, [this] {
             if (openTab)
@@ -629,9 +629,9 @@ public:
         terminal = new TerminalView(id, QStringLiteral("adb"));
         terminal->whyNot = [this] {
             return state == 1 ? tr("Connecting…")
-                   : state == 2 && terminal->shellEnded() ? tr("The shell ended. \"New shell\" above opens another; the connection is still there.")
+                   : state == 2 && terminal->shellEnded() ? tr("The shell ended. Click \"New shell\" above to open another; the connection is still open.")
                    : state == 2 ? tr("Opening a shell…")
-                                : tr("Not connected to the printer's adb service. \"Connect\" above opens a shell here.");
+                                : tr("Not connected to the printer's adb service. Click \"Connect\" above to open a shell here.");
         };
         connect(again, &QPushButton::clicked, this, [this] { newShell(); });
         l->addWidget(terminal, 1);
@@ -688,7 +688,7 @@ private:
         const bool ended = state == 2 && terminal->shellEnded();
         again->setVisible(ended);
         label->setText(ended ? tr("Connected; the shell ended")
-                       : state == 2 ? tr("Connected: a shell on the printer through its adb service")
+                       : state == 2 ? tr("Connected: a shell on the printer over its adb service")
                        : state == 1 ? tr("Connecting…")
                        : why.isEmpty() ? tr("Not connected") : tr("Not connected: %1").arg(why));
         if (state * 2 + ended != shown) {

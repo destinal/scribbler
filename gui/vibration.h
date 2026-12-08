@@ -220,7 +220,7 @@ public:
         fileLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         top->addWidget(fileLabel, 1);
         changeButton = new QPushButton(tr("Change…"));
-        changeButton->setToolTip(tr("Where the next recording goes"));
+        changeButton->setToolTip(tr("Where to save the next recording"));
         connect(changeButton, &QPushButton::clicked, this, [this] { chooseFile(); });
         top->addWidget(changeButton);
         sizeLabel = new QLabel;
@@ -260,7 +260,7 @@ public:
         for (int s : {1, 2, 10, 60})
             span->addItem(s == 1 ? tr("1 second") : tr("%1 seconds").arg(s), s);
         span->setCurrentIndex(1);
-        span->setToolTip(tr("How much of the printer's time the graphs show"));
+        span->setToolTip(tr("How much printer time the graphs show"));
         span->setAccessibleName(tr("Time shown"));
         connect(span, &QComboBox::currentIndexChanged, this, [this] { redraw(); });
         spanRow->addWidget(span);
@@ -271,7 +271,7 @@ public:
             l->setTextFormat(Qt::RichText);
             return l;
         };
-        lv->addWidget(legend(tr("The head's deviation from its stepped place")));
+        lv->addWidget(legend(tr("The head's deviation from its stepped position")));
         devPlot = new vib::Plot;
         devPlot->unit = tr("µm");
         devPlot->empty = tr("Not recording");
@@ -285,8 +285,8 @@ public:
         accPlot->lines = {{&acc, false, vib::xColor(), Qt::SolidLine, QStringLiteral("X")}, {&acc, true, vib::yColor(), Qt::SolidLine, QStringLiteral("Y")}};
         accPlot->bands = &bands;
         lv->addWidget(accPlot, 2);
-        sensorLegend = legend(tr("The accelerometers' readings, as the firmware took them"));
-        sensorLegend->setToolTip(tr("Each sensor's readings with the chip's noise and offsets, as Klipper got them; only while the firmware reads it (during a test: ACCELEROMETER_MEASURE, TEST_RESONANCES, SHAPER_CALIBRATE)"));
+        sensorLegend = legend(tr("Accelerometer readings, as the firmware received them"));
+        sensorLegend->setToolTip(tr("Each sensor's readings, including the chip's noise and offsets, as Klipper received them; only while the firmware reads it (during a test: ACCELEROMETER_MEASURE, TEST_RESONANCES, SHAPER_CALIBRATE)"));
         lv->addWidget(sensorLegend);
         sensorPlot = new vib::Plot;
         sensorPlot->unit = tr("mm/s²");
@@ -330,7 +330,7 @@ public:
         sumButtons->addWidget(allMoves);
         sumButtons->addStretch(1);
         auto *files = new QPushButton(tr("Show the files"));
-        files->setToolTip(tr("The folder with the recording, its summary and the accelerometers' files"));
+        files->setToolTip(tr("Open the folder with the recording, its summary and the accelerometer files"));
         connect(files, &QPushButton::clicked, this, [this] {
             if (!summaryOf.isEmpty())
                 QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(summaryOf).absolutePath()));
@@ -434,7 +434,7 @@ private:
                 why = r["error"].toString().contains(QStringLiteral("not running")) ? tr("The printer is not running.") : r["error"].toString();
                 if (recording) {
                     ended();
-                    said(tr("The printer stopped while recording: %1 is kept as far as it got (Summary of another recording… makes its summary).").arg(QDir::toNativeSeparators(path)));
+                    said(tr("The printer stopped while recording: %1 keeps what was recorded up to then (use Summary of another recording… to summarize it).").arg(QDir::toNativeSeparators(path)));
                 }
                 words();
                 return;
@@ -450,7 +450,7 @@ private:
                     takeSensors(r["sensors"].toArray());
             } else {
                 available = r["available"].toBool();
-                why = available ? QString() : tr("This printer's emulator has no vibration recorder (an older build of it, or a printer whose X is not stepped by an emulated chip).");
+                why = available ? QString() : tr("This printer's emulator has no vibration recorder (an older build, or a printer whose X axis is not driven by an emulated chip).");
                 if (recording) {        // (stopped elsewhere)
                     ended();
                     const QString json = QFileInfo(path).path() + "/" + QFileInfo(path).completeBaseName() + ".json";
@@ -511,7 +511,7 @@ private:
             QStringList names;
             for (const QString &p : sensorSeries.keys())
                 names << sensorNames[p];
-            sensorLegend->setToolTip(names.join(QStringLiteral(", ")) + (sensorSeries.size() > 1 ? tr(": the first solid, the second dashed") : QString()));
+            sensorLegend->setToolTip(names.join(QStringLiteral(", ")) + (sensorSeries.size() > 1 ? tr(": first solid, second dashed") : QString()));
         }
     }
 
@@ -607,7 +607,7 @@ private:
         const QString cli = QStringLiteral("scribbler vib %1 start [FILE] · stop · status · summary [FILE]").arg(id);
         recordButton->setText(recording ? tr("Stop") : tr("Record"));
         recordButton->setEnabled(!asking && (recording || available));
-        recordButton->setToolTip(recording ? tr("Stop recording; its summary follows") : available ? tr("Record the head's motion each millisecond of the printer's time, and each accelerometer's readings")
+        recordButton->setToolTip(recording ? tr("Stop recording and show the summary") : available ? tr("Record the head's motion every millisecond of printer time, plus each accelerometer's readings")
                                                                                                   : why);
         changeButton->setVisible(!recording);
         if (recording) {
@@ -615,21 +615,21 @@ private:
             fileLabel->setText(QFileInfo(path).fileName());
             fileLabel->setToolTip(QDir::toNativeSeparators(path));
             const double secs = double(rows) / 1000;
-            sizeLabel->setText(tr("%1 of the printer's time · %2").arg(secs < 60 ? tr("%1 s").arg(secs, 0, 'f', 1) : tr("%1 min %2 s").arg(int(secs) / 60).arg(int(secs) % 60, 2, 10, QLatin1Char('0')),
+            sizeLabel->setText(tr("%1 of printer time · %2").arg(secs < 60 ? tr("%1 s").arg(secs, 0, 'f', 1) : tr("%1 min %2 s").arg(int(secs) / 60).arg(int(secs) % 60, 2, 10, QLatin1Char('0')),
                                                                        QLocale().formattedDataSize(QFileInfo(path).size())));
         } else {
-            fileLabel->setText(chosen.isEmpty() ? tr("Into the printer's folder: vib/vib-TIME.csv") : QFileInfo(chosen).fileName());
-            fileLabel->setToolTip(chosen.isEmpty() ? tr("Each recording gets a file of its own, named by the time it began") : QDir::toNativeSeparators(chosen));
+            fileLabel->setText(chosen.isEmpty() ? tr("Saved in the printer's folder: vib/vib-TIME.csv") : QFileInfo(chosen).fileName());
+            fileLabel->setToolTip(chosen.isEmpty() ? tr("Each recording gets its own file, named after its start time") : QDir::toNativeSeparators(chosen));
             sizeLabel->clear();
         }
         whyNot->setText(why);
         whyNot->setVisible(!recording && !why.isEmpty());
-        moreText->setText(tr("The recorder writes the head's place and its deviation from the stepped place each millisecond of the printer's time, "
-                             "and beside it each accelerometer's readings as the firmware took them (FILE-accel-CHIP.csv). "
-                             "About 70 KB a second of the printer's time (250 MB an hour), more while a sensor is read; about 0.4 % of one of this computer's cores. "
-                             "Closing this pane does not stop it. When it stops, a summary is written beside the file (FILE.json). "
-                             "The same on the command line: %1").arg(cli));
-        liveHead->setText(recording ? tr("Recording · the moves as light bands; the gaps between them are the settling") : tr("Not recording"));
+        moreText->setText(tr("The recorder writes the head's position and its deviation from the stepped position every millisecond of printer time, "
+                             "plus each accelerometer's readings as the firmware received them (FILE-accel-CHIP.csv) in a separate file. "
+                             "About 70 KB per second of printer time (250 MB an hour), more while a sensor is read; about 0.4 % of one CPU core on this computer. "
+                             "Closing this pane does not stop it. When it stops, a summary is saved next to the file (FILE.json). "
+                             "Command-line equivalent: %1").arg(cli));
+        liveHead->setText(recording ? tr("Recording · moves are shown as light bands; the gaps between them are settling time") : tr("Not recording"));
     }
 
     void said(const QString &text)
@@ -641,7 +641,7 @@ private:
     void chooseFile()
     {
         QSettings st;
-        const QString f = QFileDialog::getSaveFileName(this, tr("Record vibrations into"), st.value("vib/dir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString(),
+        const QString f = QFileDialog::getSaveFileName(this, tr("Save vibration recording as"), st.value("vib/dir", QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)).toString(),
                                                        tr("Recordings (*.csv)"));
         if (f.isEmpty())
             return;
@@ -701,9 +701,9 @@ private:
             {tr("Peak deviation"), pair(run["peak_um"]) + tr(" µm")},
             {tr("Dominant ring"), run["dominant_hz"].isDouble() ? tr("%1 Hz").arg(num(run["dominant_hz"].toDouble())) : tr("none")},
             {tr("Mean settling RMS"), tr("%1 µm").arg(num(run["settle_rms_um_mean"].toDouble(), 2))},
-            {tr("Printer's time"), run["time_factor"].toDouble() < 1.005 && slow["max"].toDouble() < 100.5
-                                       ? tr("%1 s in %2 s real (as fast as real time)").arg(num(run["printer_s"].toDouble()), num(run["real_s"].toDouble()))
-                                       : tr("%1 s in %2 s real (%3× slower on average, %4× at worst)").arg(num(run["printer_s"].toDouble()), num(run["real_s"].toDouble()), num(run["time_factor"].toDouble(), 2),
+            {tr("Printer time"), run["time_factor"].toDouble() < 1.005 && slow["max"].toDouble() < 100.5
+                                       ? tr("%1 s in %2 s real time (real-time speed)").arg(num(run["printer_s"].toDouble()), num(run["real_s"].toDouble()))
+                                       : tr("%1 s in %2 s real time (%3× slower on average, %4× at worst)").arg(num(run["printer_s"].toDouble()), num(run["real_s"].toDouble()), num(run["time_factor"].toDouble(), 2),
                                                                                                           num(slow["max"].toDouble() / 100, 2))},
         };
         int n = 0;
@@ -721,7 +721,7 @@ private:
         for (const auto &v : summary["sensors"].toArray()) {
             const QJsonObject s = v.toObject();
             const QJsonArray rms = s["still_rms_mms2"].toArray();
-            sens << tr("<b>%1</b> (%2): %3 readings, %4 a second%5").arg(QFileInfo(s["file"].toString()).fileName().toHtmlEscaped(), s["kind"].toString().toHtmlEscaped())
+            sens << tr("<b>%1</b> (%2): %3 readings, %4 per second%5").arg(QFileInfo(s["file"].toString()).fileName().toHtmlEscaped(), s["kind"].toString().toHtmlEscaped())
                         .arg(s["readings"].toInteger()).arg(num(s["per_s"].toDouble()))
                         .arg(rms.size() == 3 ? tr("; noise while the head is still: X %1, Y %2, Z %3 mm/s² RMS").arg(num(rms[0].toDouble()), num(rms[1].toDouble()), num(rms[2].toDouble())) : QString());
         }

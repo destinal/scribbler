@@ -33,7 +33,7 @@ public:
         v->setSpacing(8);
         // shapes at a touch: each puts its own term on (or takes it off again); they add up
         quick = new shell::ChipRow;
-        quick->setToolTip(tr("A usual amount of one shape, on top of what is there; again takes it off. Flat takes everything off."));
+        quick->setToolTip(tr("Adds a typical amount of one shape to the current one; click again to remove it. Flat removes everything."));
         auto shape = [this](const QString &label, const QString &tip, std::function<void(bool)> go, bool checks = true) {
             auto *a = new QAction(label, this);
             a->setCheckable(checks);
@@ -41,20 +41,20 @@ public:
             connect(a, &QAction::triggered, this, go);
             return a;
         };
-        flatAct = shape(tr("Flat"), tr("Takes the whole shape away (bed=flat)"), [this](bool) { flat(); }, false);
+        flatAct = shape(tr("Flat"), tr("Removes the whole shape (bed=flat)"), [this](bool) { flat(); }, false);
         tiltAct = shape(tr("Tilted"), tr("Higher at the right and at the back"), [this](bool on) { set({{"tilt_x", on ? 0.3 : 0}, {"tilt_y", on ? 0.2 : 0}}); });
         bowlAct = shape(tr("Bowl"), tr("Lower in the middle"), [this](bool on) { set({{"bow", on ? -0.3 : 0}}); });
         domeAct = shape(tr("Dome"), tr("Higher in the middle"), [this](bool on) { set({{"bow", on ? 0.3 : 0}}); });
         twistAct = shape(tr("Twisted"), tr("Two opposite corners up, the other two down"), [this](bool on) { set({{"twist", on ? 0.3 : 0}}); });
-        cornerAct = shape(tr("One corner high"), tr("One corner alone higher: which one is asked"), [this](bool) { chooseCorner(); });
-        bumpAct = shape(tr("Bump"), tr("A local bump, as from debris under the plate; a negative amount is a dent"), [this](bool on) {
+        cornerAct = shape(tr("One corner high"), tr("Only one corner higher: you choose which"), [this](bool) { chooseCorner(); });
+        bumpAct = shape(tr("Bump"), tr("A local bump, like debris under the plate; a negative amount is a dent"), [this](bool on) {
             // (a machine that was never told where has it at 0, 0 - the front left corner: the middle then)
             if (on && amount("bump_x") == 0 && amount("bump_y") == 0)
                 set({{"bump", 0.25}, {"bump_x", qRound(bedW / 2)}, {"bump_y", qRound(bedD / 2)}});
             else
                 set({{"bump", on ? 0.25 : 0}});
         });
-        waveAct = shape(tr("Wavy"), tr("Waviness, as of a magnetic sheet"), [this](bool on) { set({{"wave", on ? 0.15 : 0}}); });
+        waveAct = shape(tr("Wavy"), tr("Waviness, like a magnetic sheet"), [this](bool on) { set({{"wave", on ? 0.15 : 0}}); });
         quick->setActions({flatAct, tiltAct, bowlAct, domeAct});
         v->addWidget(quick);
         // what the machine refused, whole (an amount beyond 1.5 mm, a width out of range)
@@ -97,7 +97,7 @@ public:
         moreButton = new QPushButton;
         moreButton->setProperty("shell", "link");
         moreButton->setCursor(Qt::PointingHandCursor);
-        moreButton->setToolTip(tr("A bow that comes as the bed heats, and how exactly a probe repeats"));
+        moreButton->setToolTip(tr("A bow that grows as the bed heats, and probe repeatability"));
         connect(moreButton, &QPushButton::clicked, this, [this] { moreOpen = !moreOpen; said(); });
         links->addWidget(moreButton);
         links->addStretch(1);
@@ -184,7 +184,7 @@ public:
         const QJsonObject now = shape["now"].toObject();
         warmth = now["warmth"].toDouble();
         // (the bed's own temperature, at its thermistor, which the warm shape follows - not what the printer shows: shell::temp)
-        nowLabel->setText(now.isEmpty() ? QString() : tr("Now: bed %1 °C at the thermistor, %2 % of warm").arg(now["bed"].toDouble(), 0, 'f', 0).arg(warmth * 100, 0, 'f', 0));
+        nowLabel->setText(now.isEmpty() ? QString() : tr("Now: bed %1 °C at the thermistor, %2 % of the way to warm").arg(now["bed"].toDouble(), 0, 'f', 0).arg(warmth * 100, 0, 'f', 0));
         nowLabel->setVisible(!now.isEmpty());
         // the machine's own picture of it
         machineGrid.clear();
@@ -270,22 +270,22 @@ private:
         return {
             h("tilt_x", tr("Higher at the right"), tr("Tilt: the right edge this much higher, the left as much lower")),
             h("tilt_y", tr("Higher at the back"), tr("Tilt: the back edge this much higher, the front as much lower")),
-            h("bow", tr("Higher in the middle"), tr("A dome; below zero a bowl")),
+            h("bow", tr("Higher in the middle"), tr("A dome; negative values make a bowl")),
             h("twist", tr("Twist"), tr("Back right and front left corners up, the other two down")),
-            h("corner_fl", tr("Front left corner"), tr("The front left corner alone higher")),
-            h("corner_fr", tr("Front right corner"), tr("The front right corner alone higher")),
-            h("corner_bl", tr("Back left corner"), tr("The back left corner alone higher")),
-            h("corner_br", tr("Back right corner"), tr("The back right corner alone higher")),
-            h("bump", tr("Bump"), tr("A local bump, as from debris under the plate; below zero a dent")),
-            s("bump_x", tr("from the left"), tr("Where the bump is, from the bed's left edge"), 0, 220, 1, 0, 0, "bump", false, 110),
-            s("bump_y", tr("from the front"), tr("Where the bump is, from the bed's front edge"), 0, 220, 1, 0, 0, "bump", false, 110),
-            s("bump_width", tr("width"), tr("The bump's width across at half its height"), 2, 200, 1, 0, 0, "bump", false, 30),
-            h("wave", tr("Waviness"), tr("Up and down by this much both ways, as a magnetic sheet")),
-            s("wave_length", tr("crest to crest"), tr("The distance from one crest of the waviness to the next"), 10, 300, 1, 0, 0, "wave", false, 60),
-            h("warm_bow", tr("More bow when warm"), tr("A bow that comes as the bed heats: this much at the warm temperature"), true),
+            h("corner_fl", tr("Front left corner"), tr("Only the front left corner higher")),
+            h("corner_fr", tr("Front right corner"), tr("Only the front right corner higher")),
+            h("corner_bl", tr("Back left corner"), tr("Only the back left corner higher")),
+            h("corner_br", tr("Back right corner"), tr("Only the back right corner higher")),
+            h("bump", tr("Bump"), tr("A local bump, like debris under the plate; negative values make a dent")),
+            s("bump_x", tr("from the left"), tr("Bump position, measured from the bed's left edge"), 0, 220, 1, 0, 0, "bump", false, 110),
+            s("bump_y", tr("from the front"), tr("Bump position, measured from the bed's front edge"), 0, 220, 1, 0, 0, "bump", false, 110),
+            s("bump_width", tr("width"), tr("The bump's width at half its height"), 2, 200, 1, 0, 0, "bump", false, 30),
+            h("wave", tr("Waviness"), tr("Up and down by this much each way, like a magnetic sheet")),
+            s("wave_length", tr("crest to crest"), tr("The distance from one wave crest to the next"), 10, 300, 1, 0, 0, "wave", false, 60),
+            h("warm_bow", tr("More bow when warm"), tr("A bow that grows as the bed heats: this much at the warm temperature"), true),
             s("warm_gain", tr("Growth when warm"), tr("Bow, twist and waviness are this many times as large when the bed is warm"), 0, 5, 0.1, 1, 1, "", true, 1),
-            s("warm_temp", tr("Warm is reached at"), tr("The bed temperature at which it counts as warm"), 30, 150, 1, 0, 2, "", true, 60),
-            s("noise", tr("Probe noise"), tr("How exactly a probe repeats: one random error for each probing, this much on average"), 0, 0.5, 0.01, 2, 0, "", true, 0),
+            s("warm_temp", tr("Warm is reached at"), tr("The bed temperature that counts as warm"), 30, 150, 1, 0, 2, "", true, 60),
+            s("noise", tr("Probe noise"), tr("Probe repeatability: a random error on each probe, this large on average"), 0, 0.5, 0.01, 2, 0, "", true, 0),
         };
     }
     // A slider that the wheel moves only once it was clicked or tabbed to: the wheel over the
@@ -536,11 +536,11 @@ private:
             }
         QString t = !any ? tr("Perfectly flat.") : tr("Highest %1 mm, lowest %2 mm.").arg(QStringLiteral("%1%2").arg(hi > 0 ? "+" : "").arg(hi, 0, 'f', 2)).arg(lo, 0, 'f', 2);
         if (undrawn && (machineGrid.isEmpty() || live()))
-            t += ' ' + tr("Part of the shape is not in the picture yet.");
+            t += ' ' + tr("Part of the shape is not shown in the picture yet.");
         note->setText(t);
-        over->setText(tr("Exaggerated: %1. Above 0.5 mm is more than a real bed shows.").arg(tooMuch.join(QStringLiteral(", "))));
+        over->setText(tr("Exaggerated: %1. More than 0.5 mm is beyond what a real bed shows.").arg(tooMuch.join(QStringLiteral(", "))));
         over->setVisible(!tooMuch.isEmpty());
-        allButton->setText(showAll ? tr("Only what is set") : tr("All sliders"));
+        allButton->setText(showAll ? tr("Only those in use") : tr("All sliders"));
         allButton->setVisible(showAll || folded > 0);
         QStringList on;
         if (amount("warm_bow") != 0 || (amount("warm_gain") != 0 && qAbs(amount("warm_gain") - 1) > 1e-6))
@@ -571,7 +571,7 @@ private:
         {
             setFixedSize(N * 17 + 2, N * 17 + 2);
             setAccessibleName(BedPanel::tr("Height map of the bed as set"));
-            setToolTip(BedPanel::tr("The bed from above, its back at the top"));
+            setToolTip(BedPanel::tr("The bed seen from above, back edge at the top"));
         }
 
     protected:

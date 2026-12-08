@@ -66,10 +66,10 @@ inline QString line(const QJsonObject &t)
     else if (saved.isArray())
         out = QObject::tr("Your own, one for each accelerometer%1: %2.").arg(file.isEmpty() ? QString() : " (<b>" + file + "</b>)", t["saved_text"].toString().toHtmlEscaped());
     else if (t["model_profile"].isObject())
-        out = QObject::tr("The model's: %1, measured: %2.").arg(modes(modeCount(t["model_profile"])), modesShort(t["model_profile"].toObject()).toHtmlEscaped());
+        out = QObject::tr("Model default: %1, measured: %2.").arg(modes(modeCount(t["model_profile"])), modesShort(t["model_profile"].toObject()).toHtmlEscaped());
     else {
         const QJsonArray hz = t["model_hz"].toArray();
-        out = QObject::tr("The model's: one mode a axis, %1 Hz in X and %2 Hz in Y (guesses, not measured on any printer).")
+        out = QObject::tr("Model default: one mode per axis, %1 Hz in X and %2 Hz in Y (estimates, not measured on any printer).")
                   .arg(hz.isEmpty() ? 52 : hz[0].toDouble()).arg(hz.size() < 2 ? 43 : hz[1].toDouble());
     }
     // (the state: "takes effect at the next start (this run: X)")
@@ -97,7 +97,7 @@ inline QString detail(const QJsonObject &t)
             }
             h += QStringLiteral("<tr><td>%1</td><td align=right>%2</td><td align=right>%3</td><td>%4</td><td>%5</td><td>%6</td></tr>")
                      .arg(modeName(m).toHtmlEscaped(), QString::number(m["hz"].toDouble(), 'f', 1), QString::number(m["damping"].toDouble(), 'f', 3),
-                          m["base"].toString() == "head" ? QObject::tr("rings on the head") : QObject::tr("on the belts"), axes(m["sense"].toArray()).toHtmlEscaped(), grid);
+                          m["base"].toString() == "head" ? QObject::tr("resonates on the head") : QObject::tr("on the belts"), axes(m["sense"].toArray()).toHtmlEscaped(), grid);
         }
         h += QStringLiteral("</table>");
         QStringList src;
@@ -113,7 +113,7 @@ inline QString detail(const QJsonObject &t)
     } else if (saved.isArray()) {
         int i = 0;
         for (const auto &p : saved.toArray()) {
-            out += QObject::tr("<b>Accelerometer %1</b>: ").arg(++i) + (p.isObject() ? table(p.toObject()) : QObject::tr("the model's<br>"));
+            out += QObject::tr("<b>Accelerometer %1</b>: ").arg(++i) + (p.isObject() ? table(p.toObject()) : QObject::tr("model default<br>"));
         }
         out += QObject::tr("scribbler keeps its own copy: editing the file later changes nothing until you choose it again.<br><br>");
     } else if (t["model_profile"].isObject()) {
@@ -140,9 +140,9 @@ public:
         h->setContentsMargins(0, 0, 0, 0);
         pick = new QPushButton(tr("Choose a profile file…"));
         pick->setToolTip(tr("A resonance profile in JSON (tools/resonance-fit.py makes one from a real printer's Klipper recordings). "
-                            "It is read and checked now; a copy is kept with the printer's settings."));
-        model = new QPushButton(tr("Use the model's"));
-        model->setToolTip(tr("Back to the model's own profile (resonance=model)"));
+                            "It is read and checked right away; a copy is saved with the printer's settings."));
+        model = new QPushButton(tr("Use model default"));
+        model->setToolTip(tr("Go back to the model's default profile (resonance=model)"));
         h->addWidget(pick);
         h->addWidget(model);
         connect(pick, &QPushButton::clicked, this, [this] {
@@ -191,7 +191,7 @@ public:
         head->setWordWrap(true);
         top->addWidget(head, 1);
         auto *all = new QPushButton(tr("All settings…"));
-        all->setToolTip(tr("Fast heating, what is written to the printer's disk, its network and name: the Settings page of this printer in the manager"));
+        all->setToolTip(tr("Fast heating, disk writes, network and name: this printer's Settings page in the manager"));
         connect(all, &QPushButton::clicked, this, [this] { if (onSettings) onSettings(); });
         top->addWidget(all, 0, Qt::AlignTop);
         advanced = new QCheckBox(tr("Advanced"), this);       // (no live tweak is one for special cases today: not shown)
@@ -212,7 +212,7 @@ public:
         chipsHead->setWordWrap(true);
         chipsTop->addWidget(chipsHead, 1);
         auto *change = new QPushButton(tr("Change on the Hardware page…"));
-        change->setToolTip(tr("Each chip's choice, emulated or simulated, is with the rest of the printer's hardware: the Hardware page of this printer in the manager"));
+        change->setToolTip(tr("Whether each chip is emulated or simulated is set with the rest of the printer's hardware: this printer's Hardware page in the manager"));
         connect(change, &QPushButton::clicked, this, [this] { if (onHardware) onHardware(); });
         chipsTop->addWidget(change, 0, Qt::AlignTop);
         cbl->addLayout(chipsTop);
@@ -400,9 +400,9 @@ private:
             return;
         const bool running = r["running"].toBool();
         QString h = running ? (r["klippy"].isString() ? tr("Running, Klipper %1").arg(r["klippy"].toString())
-                                                       : tr("Running; Moonraker does not answer (not up yet, or this firmware has none): live tweaks go through it"))
+                                                       : tr("Running; Moonraker is not responding (not up yet, or this firmware has none): live tweaks need it"))
                             : tr("Switched off");
-        h += tr(" · %1 (found %2)").arg(fw(r["firmware"].toString()), r["firmware_how"].toString() == "klipper" ? tr("by asking Klipper") : tr("by its configuration files"));
+        h += tr(" · %1 (found %2)").arg(fw(r["firmware"].toString()), r["firmware_how"].toString() == "klipper" ? tr("by asking Klipper") : tr("from its configuration files"));
         const QJsonObject presets = r["presets"].toObject();
         head->setText(h);
         head->setToolTip(presets["chips_note"].toString());
@@ -441,7 +441,7 @@ private:
                 refreshRow(rows[t["id"].toString()], t);
         }
         if (ids.isEmpty() && note->text().isEmpty())
-            note->setText(tr("This printer's firmware has nothing that is changed while it runs. Everything else: All settings."));
+            note->setText(tr("This printer's firmware has nothing that can be changed while it runs. For everything else, see All settings."));
 
         // the staged restart
         const QJsonObject rs = r["restart"].toObject(), lastRestart = rs["last"].toObject();
@@ -450,12 +450,12 @@ private:
             what << it.toObject()["what"].toString();
         QString text;
         if (restarting)
-            text = tr("Restarting Klipper… (waiting until it is back)");
+            text = tr("Restarting Klipper… (waiting for it to come back)");
         else if (rs["needed"].toBool())
             text = tr("<b>Needs restart (%1):</b> %2").arg(rs["service"].toString(), what.join("; ").toHtmlEscaped())
                    + (rs["allowed"].toBool() ? QString() : "<br><i>" + rs["why"].toString().toHtmlEscaped() + "</i>");
         else
-            text = tr("Nothing waits for a restart.");
+            text = tr("No changes waiting for a restart.");
         if (!lastRestart.isEmpty() && !restarting)
             text += "<br>" + (lastRestart["ready"].toBool() ? tr("Last restart (%1): Klipper came back ready after %2 s.").arg(lastRestart["gcode"].toString()).arg(lastRestart["seconds"].toDouble())
                                                             : tr("Last restart (%1): <b>Klipper did not come back ready</b> (%2 %3).").arg(lastRestart["gcode"].toString(), lastRestart["state"].toString(), lastRestart["message"].toString().toHtmlEscaped()));
@@ -547,7 +547,7 @@ private:
             }
             w.state->setText(st);
             const QString why = c["why_not"].toString();
-            w.about->setText(why.isEmpty() ? QString() : kind == "simulated" ? tr("Simulated as set by hand, not offered here: %1").arg(why) : tr("Cannot be simulated here: %1").arg(why));
+            w.about->setText(why.isEmpty() ? QString() : kind == "simulated" ? tr("Set to simulated manually; not offered here: %1").arg(why) : tr("Cannot be simulated here: %1").arg(why));
             w.about->setVisible(!why.isEmpty() && !oneReason);
         }
         if (oneReason) {
@@ -712,7 +712,7 @@ private:
             // (a refused profile: the host's reason under its row; nothing changed)
             AccelRow *ar = tid == "resonance" ? &resRow : tid == "accel_ideal" ? &idealRow : nullptr;
             if (ar) {
-                ar->error->setText(r["ok"].toBool() ? QString() : tr("Not taken: %1. Nothing changed.").arg(r["error"].toString()));
+                ar->error->setText(r["ok"].toBool() ? QString() : tr("Not applied: %1. Nothing changed.").arg(r["error"].toString()));
                 ar->error->setVisible(!r["ok"].toBool());
             }
             note->setText(r["ok"].toBool() ? tr("%1: %2").arg(find(tid)["label"].toString(), notes.join("; ")) : r["error"].toString());
@@ -729,7 +729,7 @@ private:
         QByteArray i = id.toUtf8(), t = tid.toUtf8();
         async(this, [i, t] { return take(nvm_tweak_prepare_json(i.constData(), t.constData())); }, [this, tid](const QJsonObject &r) {
             pending.remove(tid);
-            note->setText(r["ok"].toBool() ? tr("%1: done%2").arg(find(tid)["label"].toString(), r["staged"].toBool() ? tr("; it needs a Klipper restart to be kept") : QString())
+            note->setText(r["ok"].toBool() ? tr("%1: done%2").arg(find(tid)["label"].toString(), r["staged"].toBool() ? tr("; a Klipper restart is needed to keep it") : QString())
                                            : r["error"].toString());
             fetchSoon();
         });
@@ -793,11 +793,11 @@ public:
         connect(difference, &QLabel::linkActivated, this, [this] {
             QMessageBox::information(this, tr("Emulated or simulated"),
                 tr("<p><b>Emulated</b>: the chip runs the device's actual firmware in an emulated processor. The most accurate; "
-                   "it costs about a processor core of this computer for each chip.</p>"
+                   "it uses about one CPU core of this computer per chip.</p>"
                    "<p><b>Simulated</b>: our own translation of the firmware's code into scribbler's engine. Fast; only as "
                    "accurate as our translation.</p>"
-                   "<p>The printer's own computer (Linux, Klipper, the screen) is always emulated. The choice can be changed "
-                   "later for each chip, from the printer's next start.</p>"));
+                   "<p>The printer's own computer (Linux, Klipper, the screen) is always emulated. You can change the choice "
+                   "later for each chip; it takes effect at the printer's next start.</p>"));
         });
         hardwareRow->addWidget(difference);
         hardwareRow->addStretch(1);
@@ -887,7 +887,7 @@ public:
             if (!s["needs_agent"].toString().isEmpty())
                 tip += "\n" + s["needs_agent"].toString();
             if (s["firmware"].toArray().contains("simpleaf") && !s["firmware"].toArray().contains("any"))
-                tip += "\n" + tr("SimpleAF only: kept for when it is installed.");
+                tip += "\n" + tr("SimpleAF only: saved for when it is installed.");
             e->setToolTip(tip);
             auto *lab = new QLabel(s["label"].toString() + (s["advanced"].toBool() ? tr(" (advanced)") : QString()) + ":");
             lab->setToolTip(tip);
@@ -1023,7 +1023,7 @@ private:
         }
         const QString pa = presets["print"].toObject()[print->currentData().toString()].toObject()["about"].toString();
         const QString ha = presets["hardware"].toObject()[hardware->currentData().toString()].toObject()["about"].toString();
-        about->setText((pa.isEmpty() ? tr("Print: your own settings.") : pa) + "\n" + (ha.isEmpty() ? tr("Hardware: your own settings.") : ha));
+        about->setText((pa.isEmpty() ? tr("Print: custom settings.") : pa) + "\n" + (ha.isEmpty() ? tr("Hardware: custom settings.") : ha));
         chips->setText(r["chips_note"].toString());
     }
 
