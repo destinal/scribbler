@@ -1944,6 +1944,24 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
         s["template"] = json!(f);
         s["template_rev"] = json!(defs.get("printers", f).and_then(|d| d["rev"].as_u64()));
         s["changes"] = json!(changes_from_template(&v, &defs));
+        // (the template's own parts: the page tells a part added from one changed)
+        if let Some(t) = defs.get("printers", f) {
+            s["template_parts"] =
+                json!(t["machine"]["parts"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default());
+        }
+    }
+    // the corrections of its template and boards it can take (`hw ID update PATH`), each with what it changes
+    s["corrections"] = json!(update::offered(&m.dir));
+    // the joins between boards, and the mechanics (the page's Buses and Mechanics)
+    s["nets"] = v["nets"].clone();
+    s["mechanics"] = v["mechanics"].clone();
+    // the file changed outside scribbler since its last save (not yet in its history): what changed, as a diff
+    if let (Some(last), Ok(now)) = (run::history_files(&m.dir).last(), std::fs::read_to_string(m.dir.join(super::FILE))) {
+        if let Ok(before) = std::fs::read_to_string(last) {
+            if before != now {
+                s["edited_by_hand"] = json!(super::config::unified(super::FILE, &before, &now));
+            }
+        }
     }
     match checked(m, &m.dir.join("cfg-now")) {
         Ok(c) => {
@@ -1979,8 +1997,22 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
             // (what the window's Hardware page shows of a part: its plain name and kind, Klipper's name, its values with what they may be)
             let about = |id: &str, is: &str, raw: &Value| {
                 let ty = defs.get("devices", is).cloned().unwrap_or(Value::Null);
-                json!({"name": ty["name"], "kind": ty["kind"], "label": plain_name(id, ty["netlist"]["rule"].as_str().unwrap_or(""), raw), "cfg": raw["cfg"].as_str().unwrap_or(id), "line": doc.line(&format!("parts.{id}")),
-                       "drives": raw["drives"], "senses": raw["senses"], "set": raw["set"], "note": raw["note"], "params": ty["netlist"]["params"]})
+                let mut e = json!({"name": ty["name"], "kind": ty["kind"], "label": plain_name(id, ty["netlist"]["rule"].as_str().unwrap_or(""), raw), "cfg": raw["cfg"].as_str().unwrap_or(id), "line": doc.line(&format!("parts.{id}")),
+                       "drives": raw["drives"], "senses": raw["senses"], "set": raw["set"], "note": raw["note"], "params": ty["netlist"]["params"]});
+                // (the Hardware page's tags and marks, said only where the file has them: the kit a part came with, its
+                // values only assumed for this model, how a unit runs, the body it is mounted on, the part it is fed from)
+                for (key, v) in [
+                    ("kit", &raw["kit"]),
+                    ("marks", &raw["marks"]),
+                    ("run", &raw["run"]),
+                    ("mount", &raw["mount"]["body"]),
+                    ("feeds_from", &raw["feeds_from"]),
+                ] {
+                    if !v.is_null() {
+                        e[key] = v.clone();
+                    }
+                }
+                e
             };
             let with = |mut entry: Value, more: Value| {
                 for (k, x) in more.as_object().into_iter().flatten() {
