@@ -13,13 +13,18 @@
 
 namespace capview {
 
-inline QColor ground() { return QColor(0x12, 0x14, 0x18); }
-inline QColor ink() { return QColor(0xd8, 0xdc, 0xe0); }
-inline QColor faint() { return QColor(0x80, 0x88, 0x90); }
-inline QColor toChip() { return QColor(0x3a, 0x9b, 0xe0); }       // (the vibration pane's Y blue)
-inline QColor fromChip() { return QColor(0xd0, 0x80, 0x2c); }     // (its X orange)
-inline QColor wire() { return QColor(0x6c, 0xc0, 0x6c); }
-inline QColor markColor() { return QColor(0xe0, 0x50, 0x90); }
+// the timeline's colours: on a dark ground, or a light one in a light set (the traces a shade darker there)
+inline bool light() { return QApplication::palette().color(QPalette::Window).lightness() >= 128; }
+inline QColor ground() { return light() ? QColor(0xfb, 0xfb, 0xfc) : QColor(0x12, 0x14, 0x18); }
+inline QColor ink() { return light() ? QColor(0x1b, 0x1f, 0x26) : QColor(0xd8, 0xdc, 0xe0); }
+inline QColor faint() { return light() ? QColor(0x6b, 0x73, 0x7e) : QColor(0x80, 0x88, 0x90); }
+inline QColor toChip() { return light() ? QColor(0x1f, 0x74, 0xb8) : QColor(0x3a, 0x9b, 0xe0); }       // (the vibration pane's Y blue)
+inline QColor fromChip() { return light() ? QColor(0xb0, 0x62, 0x12) : QColor(0xd0, 0x80, 0x2c); }     // (its X orange)
+inline QColor wire() { return light() ? QColor(0x2a, 0x8a, 0x3a) : QColor(0x6c, 0xc0, 0x6c); }
+inline QColor markColor() { return light() ? QColor(0xc0, 0x30, 0x70) : QColor(0xe0, 0x50, 0x90); }
+inline QColor labelGround() { return light() ? QColor(0xee, 0xf0, 0xf3) : ground().lighter(130); }
+// a message's box: its colour faded into the ground
+inline QColor boxFill(const QColor &c) { return light() ? QColor((c.red() + 6 * 0xfb) / 7, (c.green() + 6 * 0xfb) / 7, (c.blue() + 6 * 0xfc) / 7) : c.darker(220); }
 
 // "1.234 567 s", "12.5 ms", "300 us", "40 ns": a time or a span as a person reads it
 inline QString timeText(double ns)
@@ -128,7 +133,7 @@ protected:
         QString chip;
         const QJsonArray tracks = win["tracks"].toArray(), msgs = win["messages"].toArray();
         auto label = [&](const QString &name, const QString &how, const QColor &c) {
-            p.fillRect(0, y, labelW, rowH, ground().lighter(130));
+            p.fillRect(0, y, labelW, rowH, labelGround());
             p.setPen(c);
             p.drawText(QRect(6, y, labelW - 12, rowH), Qt::AlignVCenter | Qt::AlignLeft, fm.elidedText(name, Qt::ElideMiddle, labelW - 12 - fm.horizontalAdvance(how) - 8));
             p.setPen(faint());
@@ -169,7 +174,7 @@ protected:
         // the cursor
         if (cursorAt >= from && cursorAt <= to) {
             const int x = xOf(cursorAt);
-            p.setPen(QPen(Qt::white, 1));
+            p.setPen(QPen(ink(), 1));
             p.drawLine(x, 0, x, height());
             p.fillRect(x + 1, 0, fm.horizontalAdvance(timeText(cursorAt)) + 12, rowH - 2, ground());
             p.drawText(x + 5, rowH - 6, timeText(cursorAt));
@@ -301,7 +306,7 @@ private:
             const int w = fm.horizontalAdvance(name) + 6;
             if (x - w > lastRight) {        // room for its name: a box ending at its last byte
                 QRect r(x - w, y + 2, w, h - 4);
-                p.fillRect(r, c.darker(220));
+                p.fillRect(r, boxFill(c));
                 p.setPen(c);
                 p.drawRect(r);
                 p.drawText(r, Qt::AlignCenter, name);

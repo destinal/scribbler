@@ -95,10 +95,11 @@ void main() {
         ok = false;
     }
 
-    // The background alone (no shaders: nothing else can be drawn).
+    // The background alone (no shaders: nothing else can be drawn): `ground`, dark unless the 3D
+    // view gives the light set's (the virtual webcam's picture keeps the dark one).
     void clear()
     {
-        glClearColor(0.078f, 0.086f, 0.102f, 1);
+        glClearColor(ground[0], ground[1], ground[2], 1);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
     }
     void finish() { glFinish(); }
@@ -204,6 +205,10 @@ private:
         }
     }
 
+public:
+    float ground[3] = {0.078f, 0.086f, 0.102f};
+
+private:
     QOpenGLShaderProgram *prog = nullptr;
     GLuint meshBuf[Scene3D::MESHES] = {};       // the shapes on the card (Mesh), and how many corners each has
     GLsizei meshVerts[Scene3D::MESHES] = {};    // (corners, or indices where meshIdx has them)

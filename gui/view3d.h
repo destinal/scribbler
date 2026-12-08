@@ -60,6 +60,13 @@ protected:
         QWidget::update();
     }
 
+    void changeEvent(QEvent *e) override
+    {
+        if (e->type() == QEvent::PaletteChange)     // (light or dark: the background)
+            QWidget::update();
+        QOpenGLWidget::changeEvent(e);
+    }
+
     void resizeGL(int, int) override
     {
         viewW = width();
@@ -122,7 +129,7 @@ protected:
             no->setObjectName(QStringLiteral("noGl"));
             no->setWordWrap(true);
             no->setAlignment(Qt::AlignCenter);
-            no->setStyleSheet(QStringLiteral("color: #c8ccd4; padding: 16px;"));
+            no->setStyleSheet(QStringLiteral("padding: 16px;"));
             auto *v = new QVBoxLayout(this);
             v->addWidget(no);
             no->show();
@@ -132,6 +139,13 @@ protected:
     void paintGL() override
     {
         stats.start();
+        // the background: the dark one, or a light grey in a light set (the machine's dark parts, the
+        // bed's plate, the print's colours all stand out on it)
+        const bool light = palette().color(QPalette::Window).lightness() >= 128;
+        const QColor g = light ? QColor(0xd9, 0xdc, 0xe1) : QColor(20, 22, 26);
+        gl.ground[0] = float(g.redF());
+        gl.ground[1] = float(g.greenF());
+        gl.ground[2] = float(g.blueF());
         if (!gl.ready()) {
             gl.clear();
             return;

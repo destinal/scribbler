@@ -522,7 +522,10 @@ protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
-        p.fillRect(rect(), QColor(24, 24, 26));
+        // around the screen: dark, or a shade under the window's colour in a light set (the screen itself is as
+        // the firmware draws it, black while off)
+        const QColor around = palette().color(QPalette::Window);
+        p.fillRect(rect(), around.lightness() < 128 ? QColor(24, 24, 26) : around.darker(108));
         QRectF r = target();
         if (img.isNull()) {
             p.fillRect(r, Qt::black);
@@ -843,7 +846,8 @@ public:
         beeps = count;
         beeper->setText(count ? tr("♪ %1").arg(count) : tr("♪"));
         beeper->setToolTip(tr("The printer's beeper: lit while it sounds, with a count of beeps since start. No sound is played."));
-        beeper->setStyleSheet(lit ? "color: #ffd24a; font-weight: bold" : "color: gray");
+        const bool dark = palette().color(QPalette::Window).lightness() < 128;
+        beeper->setStyleSheet(lit ? (dark ? "color: #ffd24a; font-weight: bold" : "color: #8a5a00; font-weight: bold") : "color: gray");
     }
 
 protected:

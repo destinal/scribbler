@@ -372,7 +372,7 @@ private:
             const bool busy = pending.contains(t["id"].toString());
             const QString tag = busy ? tr("working…") : t["pending"].toBool() ? tr("from the next start") : t["differs"].toBool() ? tr("differs") : QString();
             w.tag->setText(tag);
-            w.tag->setStyleSheet(busy || tag.isEmpty() ? QString() : QStringLiteral("color: #e0a030; font-weight: 600;"));
+            w.tag->setStyleSheet(busy || tag.isEmpty() ? QString() : QStringLiteral("color: %1; font-weight: 600;").arg(palette().color(QPalette::Window).lightness() < 128 ? "#e0a030" : "#8a5a00"));
             w.tag->setToolTip(t["state"].toString());
         };
         resRow.name->setText("<b>" + res["short"].toString(res["label"].toString()).toHtmlEscaped() + "</b>");

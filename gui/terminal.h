@@ -178,7 +178,31 @@ protected:
     // ---- painting
 
     static QColor rgb(quint32 c) { return QColor(int(c >> 16 & 255), int(c >> 8 & 255), int(c & 255)); }
-    const QColor ground{24, 24, 26}, ink{208, 207, 204}, marked{58, 92, 140};
+    QColor ground{24, 24, 26}, ink{208, 207, 204}, marked{58, 92, 140};
+    bool light = false;
+    // The terminal's colours: dark, or light in a light set - then the eight colours and their bright
+    // kinds (term.rs's) that are made for a dark ground are given darker counterparts that read on it.
+    void colours()
+    {
+        light = palette().color(QPalette::Window).lightness() >= 128;
+        ground = light ? QColor(0xfb, 0xfb, 0xfc) : QColor(24, 24, 26);
+        ink = light ? QColor(0x1b, 0x1f, 0x26) : QColor(208, 207, 204);
+        marked = light ? QColor(0xb7, 0xcf, 0xf2) : QColor(58, 92, 140);
+    }
+    QColor shown(quint32 c) const
+    {
+        if (light)
+            switch (c) {
+            case 0xd0cfcc: return QColor(0x5e, 0x5c, 0x64);      // white -> grey
+            case 0xffffff: return QColor(0x17, 0x14, 0x21);      // bright white -> black
+            case 0xe9ad0c: return QColor(0x9a, 0x6a, 0x00);      // bright yellow
+            case 0x33d17a: return QColor(0x1a, 0x8a, 0x4c);      // bright green
+            case 0x33c7de: return QColor(0x12, 0x84, 0x96);      // bright cyan
+            case 0xf66151: return QColor(0xc0, 0x1c, 0x28);      // bright red
+            default: break;
+            }
+        return rgb(c);
+    }
 
     // a place in everything the terminal holds: lines counted from the top of the scrollback
     struct Place {
@@ -197,6 +221,7 @@ protected:
 
     void paintEvent(QPaintEvent *) override
     {
+        colours();
         QPainter p(this);
         p.fillRect(rect(), ground);
         if (cells.isEmpty() || cells.size() < int(view.rows) * view.cols)
@@ -214,7 +239,7 @@ protected:
                 const nvm_cell &c = line[col];
                 if (c.attrs & NVM_WIDE_REST)
                     continue;
-                QColor fg = c.attrs & NVM_FG_DEFAULT ? ink : rgb(c.fg), bg = c.attrs & NVM_BG_DEFAULT ? ground : rgb(c.bg);
+                QColor fg = c.attrs & NVM_FG_DEFAULT ? ink : shown(c.fg), bg = c.attrs & NVM_BG_DEFAULT ? ground : rgb(c.bg);
                 if (c.attrs & NVM_INVERSE)
                     std::swap(fg, bg);
                 if (c.attrs & NVM_DIM)
@@ -222,7 +247,7 @@ protected:
                 const bool cursor = live && view.cursor_visible && row == view.cursor_row && col == view.cursor_col;
                 if (selected(row, col)) {
                     bg = marked;
-                    fg = Qt::white;
+                    fg = light ? ink : QColor(Qt::white);
                 } else if (cursor && hasFocus()) {
                     std::swap(fg, bg);
                 }
@@ -277,8 +302,8 @@ protected:
         p.setFont(QApplication::font());
         const QRect room = rect().adjusted(8, 0, -bar->width() - 8, -6);
         QRect box = p.boundingRect(room, Qt::AlignBottom | Qt::AlignLeft | Qt::TextWordWrap, why);
-        p.fillRect(box.adjusted(-8, -6, 8, 6), QColor(48, 48, 54));
-        p.setPen(QColor(230, 230, 235));
+        p.fillRect(box.adjusted(-8, -6, 8, 6), light ? QColor(0xe4, 0xe7, 0xeb) : QColor(48, 48, 54));
+        p.setPen(light ? ink : QColor(230, 230, 235));
         p.drawText(box, Qt::AlignBottom | Qt::AlignLeft | Qt::TextWordWrap, why);
     }
 

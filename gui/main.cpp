@@ -516,6 +516,8 @@ public:
         pick(views->currentIndex());
         connect(frame, &QCheckBox::toggled, this, [this](bool on) { solid->setShowMachine(on); });
         connect(byHeight, &QCheckBox::toggled, this, [this](bool on) { solid->setColourByHeight(on); });
+        if (envSet("BY_HEIGHT"))        // (SCRIBBLER_BY_HEIGHT=1: "Colour by height" on, for the self-test's pictures)
+            byHeight->setChecked(envInt("BY_HEIGHT") != 0);
         connect(seeThrough, &QCheckBox::toggled, this, [this](bool on) {
             solid->setSeeThrough(on);
             if (!envSet("SEE_THROUGH"))

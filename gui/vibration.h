@@ -13,10 +13,12 @@
 
 namespace vib {
 
-// X and Y: told apart in colour-blind sight too, on the plots' dark ground (not the temperatures' colours)
+// X and Y: told apart in colour-blind sight too, on the plots' ground (not the temperatures' colours);
+// the ground dark, or light in a light set
+inline bool light() { return QApplication::palette().color(QPalette::Window).lightness() >= 128; }
 inline QColor xColor() { return QColor(0xd0, 0x80, 0x2c); }
 inline QColor yColor() { return QColor(0x3a, 0x9b, 0xe0); }
-inline QColor ground() { return QColor(0x12, 0x14, 0x18); }
+inline QColor ground() { return light() ? QColor(0xfb, 0xfb, 0xfc) : QColor(0x12, 0x14, 0x18); }
 
 // a series over the printer's time (seconds), two values a moment
 struct Series {
@@ -82,7 +84,8 @@ protected:
         p.setRenderHint(QPainter::Antialiasing, false);
         p.fillRect(rect(), ground());
         const QRectF area(52, 6, width() - 60, height() - 22);
-        const QColor soft(0x8a, 0x93, 0xa3), faint(0x2a, 0x2f, 0x38);
+        const bool lit = light();
+        const QColor soft = lit ? QColor(0x5b, 0x64, 0x72) : QColor(0x8a, 0x93, 0xa3), faint = lit ? QColor(0xe2, 0xe5, 0xea) : QColor(0x2a, 0x2f, 0x38);
         QFont f = font();
         f.setPixelSize(10);
         p.setFont(f);
@@ -92,7 +95,7 @@ protected:
                     continue;
                 const double x0 = area.left() + (qMax(b.first, t0) - t0) / (t1 - t0) * area.width();
                 const double x1 = area.left() + (qMin(b.second, t1) - t0) / (t1 - t0) * area.width();
-                p.fillRect(QRectF(x0, area.top(), qMax(1.0, x1 - x0), area.height()), QColor(255, 255, 255, 18));
+                p.fillRect(QRectF(x0, area.top(), qMax(1.0, x1 - x0), area.height()), lit ? QColor(0, 0, 0, 14) : QColor(255, 255, 255, 18));
             }
         // the range of what is shown (0 always in it)
         double lo = 0, hi = 0;
@@ -121,7 +124,7 @@ protected:
         const double step = raw / mag < 2 ? 2 * mag : raw / mag < 5 ? 5 * mag : 10 * mag;
         for (double g = std::ceil(lo / step) * step; g <= hi; g += step) {
             const double y = yOf(g);
-            p.setPen(qAbs(g) < step / 2 ? QColor(0x4a, 0x52, 0x60) : faint);
+            p.setPen(qAbs(g) < step / 2 ? (lit ? QColor(0xa9, 0xb0, 0xba) : QColor(0x4a, 0x52, 0x60)) : faint);
             p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
             p.setPen(soft);
             p.drawText(QRectF(0, y - 7, area.left() - 4, 14), Qt::AlignRight | Qt::AlignVCenter, QLocale().toString(qAbs(g) < step / 2 ? 0.0 : g, qAbs(step) >= 1 ? 'f' : 'g', qAbs(step) >= 1 ? 0 : 3));
@@ -174,7 +177,7 @@ protected:
         // the values where the pointer is
         if (hover >= area.left() && hover <= area.right()) {
             const double at = t0 + (hover - area.left()) / area.width() * (t1 - t0);
-            p.setPen(QColor(0xc8, 0xcc, 0xd4));
+            p.setPen(lit ? QColor(0x3a, 0x40, 0x4a) : QColor(0xc8, 0xcc, 0xd4));
             p.drawLine(QPointF(hover, area.top()), QPointF(hover, area.bottom()));
             QStringList said{tr("%1 s").arg(at, 0, 'f', 3)};
             for (const Line &l : std::as_const(lines)) {
@@ -185,7 +188,7 @@ protected:
             const QString text = said.join(QStringLiteral("   ")) + QStringLiteral(" ") + unit;
             const QRectF box = p.fontMetrics().boundingRect(text).adjusted(-5, -3, 5, 3);
             QRectF at2 = box.translated(qMin(hover + 8, area.right() - box.width()) - box.left(), area.top() + 4 - box.top());
-            p.fillRect(at2, QColor(0x22, 0x26, 0x2e, 230));
+            p.fillRect(at2, lit ? QColor(0xff, 0xff, 0xff, 230) : QColor(0x22, 0x26, 0x2e, 230));
             p.drawText(at2, Qt::AlignCenter, text);
         }
     }

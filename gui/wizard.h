@@ -149,7 +149,7 @@ protected:
                 edge = l.okBack;
             } else if (i == at) {
                 back = l.mark;
-                fore = QColor(0x08, 0x11, 0x1c);
+                fore = l.dark ? QColor(0x08, 0x11, 0x1c) : QColor(Qt::white);     // (on the mark's blue)
                 edge = l.mark;
             }
             p.setPen(QPen(edge, 1));
