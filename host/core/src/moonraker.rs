@@ -226,6 +226,11 @@ impl Moonraker {
         self.post("/printer/gcode/script", Some(json!({"script": script})), wait).map(drop)
     }
 
+    /// FIRMWARE_RESTART through Moonraker's own endpoint (Klipper's gcode/firmware_restart).
+    pub fn firmware_restart(&self, wait: Duration) -> Result<()> {
+        self.post("/printer/firmware_restart", None, wait).map(drop)
+    }
+
     /// Klipper's heaters and temperature sensors, by the names of its objects ("extruder",
     /// "heater_bed", "temperature_sensor chamber_temp" ...: its `heaters` object's
     /// available_sensors, which has the heaters too), in its configuration's order.

@@ -2210,8 +2210,15 @@ impl Machine {
     /// is Klipper's own, an error with its message), else as Creality Print would send it.
     /// Both go over the printer's network: it must have one and have joined it.
     pub fn gcode(&self, script: &str) -> Result<Value> {
+        // FIRMWARE_RESTART by the first way that takes it, the adb link to Klipper's socket last (klippy_socket.rs)
+        if script.trim().eq_ignore_ascii_case("FIRMWARE_RESTART") {
+            return crate::klippy_socket::firmware_restart(self);
+        }
         let network = self.meta["settings"]["network"].as_str().unwrap_or("none");
         let Some(port) = self.meta["net_port"].as_u64().filter(|_| network != "none") else {
+            if crate::adb::has(self) {
+                return crate::klippy_socket::gcode(self, script, Duration::from_secs(900));
+            }
             bail!("This printer has no network (Settings), so nothing can be sent to it while it runs.");
         };
         // the fourth of the forwarded ports is Moonraker's (GUEST_PORTS)
@@ -2220,7 +2227,14 @@ impl Machine {
             m.gcode(script, Duration::from_secs(900))?;
             return Ok(json!({"via": "moonraker", "answer": "ok"}));
         }
-        let r = self.lan("gcode", script).context("The printer does not answer on its network. Has it joined it? (Its Wi-Fi page: \"scribbler-open\", or \"scribbler\" with the password scribbler.)")?;
+        let r = match self.lan("gcode", script) {
+            Ok(r) => r,
+            // (not on the network: Klipper's socket through the adb link, where the printer has one)
+            Err(e) => match crate::adb::has(self).then(|| crate::klippy_socket::gcode(self, script, Duration::from_secs(900))) {
+                Some(Ok(v)) => return Ok(v),
+                _ => return Err(e.context("The printer does not answer on its network. Has it joined it? (Its Wi-Fi page: \"scribbler-open\", or \"scribbler\" with the password scribbler.)")),
+            },
+        };
         Ok(json!({"via": "lan", "answer": r["answers"]}))
     }
 
