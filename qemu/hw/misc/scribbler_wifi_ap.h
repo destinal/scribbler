@@ -32,8 +32,26 @@ typedef struct ScribblerAPLink {
 } ScribblerAPLink;
 
 const ScribblerAP *scribbler_ap(int n);
+/* by address or name: only one on the air (NULL for one that is gone: it answers nothing) */
 const ScribblerAP *scribbler_ap_by_bssid(const uint8_t *bssid);
 const ScribblerAP *scribbler_ap_by_ssid(const uint8_t *ssid, size_t len);
+
+/*
+ * An access point on the air, or gone (a fault: its router switched off or out of range).  One
+ * that is gone sends no beacons, answers no probe, authentication or association, and passes no
+ * frame either way; the chips find out as theirs do - a full-MAC chip's firmware by its beacons
+ * stopping (SCRIBBLER_AP_LOST_MS, then it tells its driver the link is lost), a soft-MAC chip's
+ * driver by hearing nothing more.  The machine's property "wifi-aps" sets them ("all=off",
+ * "scribbler=on", ...) and says {"aps": {SSID: on, ...}, "chip", "joined": SSID or null}.
+ */
+#define SCRIBBLER_AP_LOST_MS    4000    /* beacons missed before a full-MAC chip gives up: chosen, a typical firmware's */
+bool scribbler_ap_on(const ScribblerAP *ap);
+/*
+ * A Wi-Fi chip tells which network it has joined (JOINED: NULL for none) and is told when an
+ * access point comes or goes (CHANGED, may be NULL).  One chip per board.
+ */
+void scribbler_ap_client(const char *chip, const ScribblerAP *(*joined)(void *opaque), void (*changed)(void *opaque),
+                         void *opaque);
 
 /* capability field of beacons; the information elements (SSID, rates, channel, RSN) */
 uint16_t scribbler_ap_capability(const ScribblerAP *ap);

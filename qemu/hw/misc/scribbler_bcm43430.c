@@ -95,6 +95,7 @@ typedef struct Bcm43430 {
     ScribblerAPLink link;               /* the key agreement with it */
     QEMUTimer *eapol_timer;
     QEMUTimer *scan_timer;          /* a scan's results come when this runs out (wifi_scan_done) */
+    QEMUTimer *lost_timer;          /* the joined access point went off the air: its beacons are missed until this runs out */
     uint16_t scan_sync;             /* the scan's number, for its results */
     bool on_air;                    /* the board has a network: without one a scan finds nothing */
     uint32_t reason;                /* of the next event */
@@ -257,7 +258,12 @@ static void wifi_scan_done(void *opaque)
         return;                             /* the chip was reset meanwhile */
     }
     for (i = 0; w->on_air && i < SCRIBBLER_AP_COUNT; i++) {
-        size_t n = wifi_bss_info(scribbler_ap(i), r + 12);
+        size_t n;
+
+        if (!scribbler_ap_on(scribbler_ap(i))) {
+            continue;                       /* gone: not heard */
+        }
+        n = wifi_bss_info(scribbler_ap(i), r + 12);
 
         stl_le_p(r, 12 + n);
         stl_le_p(r + 4, 109);
@@ -581,7 +587,7 @@ static void wifi_frame(Bcm43430 *w, const uint8_t *f, size_t len)
         break;
     case CH_DATA:
         doff += 4 + f[doff + 3] * 4;        /* packet header, and what it says follows it */
-        if (w->joined && doff + 14 <= flen) {
+        if (w->joined && scribbler_ap_on(w->ap) && doff + 14 <= flen) {
             if (f[doff + 12] == 0x88 && f[doff + 13] == 0x8e) {
                 int r = scribbler_ap_eapol(&w->link, f + doff + 14, flen - doff - 14);
 
@@ -601,13 +607,47 @@ static void wifi_frame(Bcm43430 *w, const uint8_t *f, size_t len)
     }
 }
 
+/* ---- the joined access point gone ---- */
+
+static const ScribblerAP *wifi_joined_ap(void *opaque)
+{
+    Bcm43430 *w = opaque;
+
+    return w->running && w->joined ? w->ap : NULL;
+}
+
+static void wifi_ap_changed(void *opaque)
+{
+    Bcm43430 *w = opaque;
+
+    if (w->joined && !scribbler_ap_on(w->ap)) {
+        if (!timer_pending(w->lost_timer)) {
+            timer_mod(w->lost_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + SCRIBBLER_AP_LOST_MS);
+        }
+    } else {
+        timer_del(w->lost_timer);
+    }
+}
+
+/* its beacons missed long enough: the firmware says the link is lost (WLC_E_LINK down, reason "beacon loss") */
+static void wifi_ap_lost(void *opaque)
+{
+    Bcm43430 *w = opaque;
+
+    if (w->running && w->joined && !scribbler_ap_on(w->ap)) {
+        w->reason = 1;                      /* WLC_E_LINK_BCN_LOSS */
+        wifi_join(w, false);
+    }
+}
+
 /* ---- network backend ---- */
 
 static bool wifi_can_receive(NetClientState *nc)
 {
     Bcm43430 *w = qemu_get_nic_opaque(nc);
 
-    return w->joined && w->link.state == 3 && g_queue_get_length(&w->rxq) < 64;
+    /* (an access point gone: what the network sends is lost on the way, not kept for later) */
+    return !scribbler_ap_on(w->ap) || (w->joined && w->link.state == 3 && g_queue_get_length(&w->rxq) < 64);
 }
 
 static ssize_t wifi_receive(NetClientState *nc, const uint8_t *buf, size_t size)
@@ -615,7 +655,7 @@ static ssize_t wifi_receive(NetClientState *nc, const uint8_t *buf, size_t size)
     Bcm43430 *w = qemu_get_nic_opaque(nc);
     g_autofree uint8_t *p = g_malloc0(4 + size);
 
-    if (!w->joined || w->link.state != 3 || size > 2000) {
+    if (!w->joined || w->link.state != 3 || !scribbler_ap_on(w->ap) || size > 2000) {
         return size;
     }
     p[0] = 0x20;
@@ -1073,6 +1113,8 @@ void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_mo
     w->ap = scribbler_ap(0);
     w->eapol_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_eapol_start, w);
     w->scan_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_scan_done, w);
+    w->lost_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_ap_lost, w);
+    scribbler_ap_client("bcm43430", wifi_joined_ap, wifi_ap_changed, w);
     w->on_air = nd != NULL;     /* (-nic none: no network in range, as for a printer far from any) */
     if (nd) {
         w->conf.macaddr = nd->macaddr;

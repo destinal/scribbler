@@ -30,7 +30,9 @@
  * tap=FILE: what passes, as text - the machine's time in seconds, ">" from the printer or "<"
  * to it, the bytes in hex; "#" lines for what happened to the adapter (rate set, cable).
  * Properties while it runs: control "cable=off" / "cable=on" (the line's plug at the adapter),
- * status (JSON: chip, rate, bytes each way, dropped).
+ * "usb=off" / "usb=on" (the adapter's own plug in the printer's USB socket: pulled, the system
+ * loses the device and the adapter its power - the rate set is forgotten; put back, the system
+ * finds it anew), status (JSON: chip, rate, bytes each way, dropped, usb).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -499,8 +501,17 @@ static void ad_set_control(Object *obj, const char *value, Error **errp)
         s->cable_off = true;
     } else if (!strcmp(value, "cable=on")) {
         s->cable_off = false;
+    } else if (!strcmp(value, "usb=off")) {
+        if (s->dev.attached) {
+            usb_device_detach(&s->dev);         /* the socket is empty: the host controller says so */
+        }
+        ad_handle_reset(&s->dev);               /* (no power: what the driver set is gone) */
+    } else if (!strcmp(value, "usb=on")) {
+        if (!s->dev.attached) {
+            usb_device_attach(&s->dev, errp);
+        }
     } else {
-        error_setg(errp, "control: cable=off or cable=on");
+        error_setg(errp, "control: cable=off, cable=on, usb=off or usb=on");
         return;
     }
     ad_tap_note(s, "%s", value);
@@ -511,9 +522,10 @@ static char *ad_get_status(Object *obj, Error **errp)
     UsbAdapter *s = SCRIBBLER_USB_SERIAL(obj);
 
     return g_strdup_printf("{\"chip\": \"%s\", \"driver\": \"%s\", \"cable\": %s, \"baud\": %u, \"line_baud\": %u, \"passing\": %s, "
-                           "\"to_line\": %" PRIu64 ", \"from_line\": %" PRIu64 ", \"dropped\": %" PRIu64 ", \"address\": %d}",
+                           "\"to_line\": %" PRIu64 ", \"from_line\": %" PRIu64 ", \"dropped\": %" PRIu64 ", \"address\": %d, \"usb\": %s}",
                            ad_chips[s->chip].name, ad_chips[s->chip].driver, s->cable_off ? "false" : "true", s->baud, s->line_baud,
-                           ad_on_line(s) ? "true" : "false", s->to_line, s->from_line, s->dropped, s->dev.addr);
+                           ad_on_line(s) ? "true" : "false", s->to_line, s->from_line, s->dropped, s->dev.addr,
+                           s->dev.attached ? "true" : "false");
 }
 
 static bool ad_readable(const char *what, const char *file, Error **errp)

@@ -108,6 +108,7 @@ typedef struct T113Wifi {
     bool joined;
     ScribblerAPLink link;
     QEMUTimer *eapol_timer;
+    QEMUTimer *lost_timer;              /* the joined access point went off the air: its beacons are missed until this runs out */
 } T113Wifi;
 
 static T113Wifi *the_wifi;          /* one chip per board; the card object carries no state of its own */
@@ -219,7 +220,12 @@ static void wifi_scan(T113Wifi *w)
     for (i = 0; i < SCRIBBLER_AP_COUNT; i++) {
         const ScribblerAP *ap = scribbler_ap(i);
         uint8_t r[12 + 256] = { 0 };
-        size_t n = scribbler_ap_beacon(ap, r + 12);
+        size_t n;
+
+        if (!scribbler_ap_on(ap)) {
+            continue;                       /* gone: not heard */
+        }
+        n = scribbler_ap_beacon(ap, r + 12);
 
         stw_le_p(r, n);
         stw_le_p(r + 2, 0x0080);
@@ -445,8 +451,8 @@ static void wifi_tx(T113Wifi *w, const uint8_t *d, size_t len)
         stl_le_p(u + 8, hostid);
         wifi_queue_unit(w, u, 12);
     }
-    if ((flags & 8) || !w->joined) {
-        return;                         /* a management frame of its own making; or nobody to send to */
+    if ((flags & 8) || !w->joined || !scribbler_ap_on(w->ap)) {
+        return;                         /* a management frame of its own making; or nobody to send to (or nobody there) */
     }
     if (d[20] == 0x88 && d[21] == 0x8e) {
         int r = scribbler_ap_eapol(&w->link, payload, plen);
@@ -499,20 +505,54 @@ static void wifi_written(T113Wifi *w, const uint8_t *buf, size_t len)
     }
 }
 
+/* ---- the joined access point gone ---- */
+
+static const ScribblerAP *wifi_joined_ap(void *opaque)
+{
+    T113Wifi *w = opaque;
+
+    return w->joined ? w->ap : NULL;
+}
+
+static void wifi_ap_changed(void *opaque)
+{
+    T113Wifi *w = opaque;
+
+    if (w->joined && !scribbler_ap_on(w->ap)) {
+        if (!timer_pending(w->lost_timer)) {
+            timer_mod(w->lost_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + SCRIBBLER_AP_LOST_MS);
+        }
+    } else {
+        timer_del(w->lost_timer);
+    }
+}
+
+/* its beacons missed long enough: the firmware drops the link and says so (reason 4, "inactivity", as Linux's own stack gives for a lost connection) */
+static void wifi_ap_lost(void *opaque)
+{
+    T113Wifi *w = opaque;
+
+    if (w->joined && !scribbler_ap_on(w->ap)) {
+        DPRINT(w, "%s gone: link lost\n", w->ap->ssid);
+        wifi_leave(w, 4);
+    }
+}
+
 /* ---- network backend ---- */
 
 static bool wifi_can_receive(NetClientState *nc)
 {
     T113Wifi *w = qemu_get_nic_opaque(nc);
 
-    return w->joined && w->link.state == 3 && g_queue_get_length(&w->rxq[1]) < 48;
+    /* (an access point gone: what the network sends is lost on the way, not kept for later) */
+    return (w->joined && !scribbler_ap_on(w->ap)) || (w->joined && w->link.state == 3 && g_queue_get_length(&w->rxq[1]) < 48);
 }
 
 static ssize_t wifi_receive(NetClientState *nc, const uint8_t *buf, size_t size)
 {
     T113Wifi *w = qemu_get_nic_opaque(nc);
 
-    if (!w->joined || w->link.state != 3 || size < 14 || size > 2000) {
+    if (!w->joined || w->link.state != 3 || !scribbler_ap_on(w->ap) || size < 14 || size > 2000) {
         return size;
     }
     if (!(buf[0] & 1) && memcmp(buf, w->mac, 6)) {
@@ -816,6 +856,8 @@ void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq)
     g_queue_init(&w->rxq[2]);
     w->out = 1;
     w->eapol_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_eapol_start, w);
+    w->lost_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_ap_lost, w);
+    scribbler_ap_client("aic8800dc", wifi_joined_ap, wifi_ap_changed, w);
     if (nd) {
         w->conf.macaddr = nd->macaddr;
         w->conf.peers.ncs[0] = nd->netdev;

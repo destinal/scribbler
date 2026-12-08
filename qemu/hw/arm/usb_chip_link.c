@@ -24,6 +24,11 @@
  *   controllers find a device by the address its model holds.
  *   A chip that does not go through with a request within a second (of the machine's time)
  *   has stalled it.
+ * - The cable itself (property "cable", a fault a person sets): "out" pulls it - the chip runs
+ *   on, on its own supply, but the board's port is empty, as after a real unplug, and the system
+ *   loses the device; "in" plugs it back (the host resets the port and finds the chip anew);
+ *   "flaky:ON/EVERY/SEED" - a loose plug: out for ON ms at a moment of every EVERY ms drawn from
+ *   SEED, in the machine's time.  Reading it: {"cable", "plugged", "alive", "pulls"}.
  * - An xHCI hands over whole transfers, not packets, and takes no NAK for one that it had
  *   queued behind another: there an OUT transfer that cannot go at once (the chip has no room
  *   yet, or it is longer than a packet) is held, sent on packet by packet as the chip has
@@ -91,6 +96,13 @@ struct UsbChipLink {
     unsigned stalled, timed_out;    /* counted, for "info qtree"-less debugging through the log */
     /* the chip in its ROM's DFU loader (usb_chip_dfu): the device is ours, not the chip's */
     struct ChipDfu *dfu;
+    /* the cable pulled out ("cable"), or a loose one: out for flaky_on of every flaky_every ms */
+    bool cable_out;
+    uint32_t flaky_on, flaky_every, flaky_seed;
+    uint64_t flaky_n;               /* the loose plug's periods so far */
+    int64_t flaky_t0;               /* when the first began (virtual clock, ms) */
+    QEMUTimer *flaky_timer;
+    unsigned pulls;
 };
 
 static void link_send(UsbChipLink *s, char type, unsigned ep, const uint8_t *body, unsigned len)
@@ -511,7 +523,7 @@ static void dfu_end(UsbChipLink *s)
     s->dfu = NULL;
     s->dev.addr = 0;
     link_forget(s);
-    if (s->alive) {
+    if (s->alive && !s->cable_out) {
         usb_device_attach(&s->dev, &error_abort);   /* the chip's own device again (a new program: it restarts and says so) */
     }
 }
@@ -594,7 +606,9 @@ bool usb_chip_dfu(const char *chardev, bool dfu, uint16_t vid, uint16_t pid, con
     d->leave = timer_new_ms(QEMU_CLOCK_VIRTUAL, dfu_leave_now, s);
     s->dfu = d;
     s->dev.addr = 0;
-    usb_device_attach(&s->dev, &error_abort);
+    if (!s->cable_out) {
+        usb_device_attach(&s->dev, &error_abort);
+    }
     return true;
 }
 
@@ -786,7 +800,7 @@ static void link_plug(UsbChipLink *s, bool in)
     }
     s->alive = in;
     link_forget(s);
-    if (in) {
+    if (in && !s->cable_out) {
         usb_device_attach(&s->dev, &error_abort);
     }
 }
@@ -853,6 +867,91 @@ static void link_event(void *opaque, QEMUChrEvent event)
     }
 }
 
+/* ---- the cable pulled out, or a loose one (property "cable") ---- */
+
+static void link_cable(UsbChipLink *s, bool out)
+{
+    if (out == s->cable_out) {
+        return;
+    }
+    s->cable_out = out;
+    if (out) {
+        s->pulls++;
+        if (s->dev.attached) {
+            usb_device_detach(&s->dev);         /* the board's port is empty: its host controller says so */
+        }
+        link_forget(s);
+    } else if ((s->alive || s->dfu) && !s->dev.attached) {
+        link_forget(s);
+        s->dev.addr = 0;
+        usb_device_attach(&s->dev, &error_abort);   /* a device arrives: the host resets the port ('R') and asks again */
+    }
+}
+
+/* a number from the seed and the period: when in it the plug lets go */
+static uint32_t flaky_at(UsbChipLink *s, uint64_t n)
+{
+    uint64_t z = (uint64_t)s->flaky_seed * 0x9e3779b97f4a7c15ull + n + 1;
+
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    z ^= z >> 31;
+    return s->flaky_every > s->flaky_on ? z % (s->flaky_every - s->flaky_on) : 0;
+}
+
+static void flaky_next(UsbChipLink *s)
+{
+    timer_mod(s->flaky_timer, s->flaky_t0 + (int64_t)(s->flaky_n * s->flaky_every + flaky_at(s, s->flaky_n)));
+}
+
+static void link_flaky(void *opaque)
+{
+    UsbChipLink *s = opaque;
+
+    if (!s->flaky_every) {
+        return;
+    }
+    if (!s->cable_out) {
+        link_cable(s, true);
+        timer_mod(s->flaky_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + s->flaky_on);
+    } else {
+        link_cable(s, false);
+        s->flaky_n++;
+        flaky_next(s);
+    }
+}
+
+static void link_set_cable(Object *obj, const char *value, Error **errp)
+{
+    UsbChipLink *s = USB_CHIP_LINK(obj);
+    unsigned on, every, seed = 1;
+
+    if (!strcmp(value, "in") || !strcmp(value, "out")) {
+        s->flaky_every = 0;
+        timer_del(s->flaky_timer);
+        link_cable(s, !strcmp(value, "out"));
+    } else if (sscanf(value, "flaky:%u/%u/%u", &on, &every, &seed) >= 2 && on > 0 && every > on) {
+        s->flaky_on = on;
+        s->flaky_every = every;
+        s->flaky_seed = seed;
+        s->flaky_n = 0;
+        s->flaky_t0 = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+        link_cable(s, false);
+        flaky_next(s);
+    } else {
+        error_setg(errp, "cable: in, out or flaky:ON_MS/EVERY_MS[/SEED] (ON less than EVERY)");
+    }
+}
+
+static char *link_get_cable(Object *obj, Error **errp)
+{
+    UsbChipLink *s = USB_CHIP_LINK(obj);
+
+    return g_strdup_printf("{\"cable\": \"%s\", \"plugged\": %s, \"alive\": %s, \"pulls\": %u}",
+                           s->flaky_every ? "flaky" : s->cable_out ? "out" : "in", s->dev.attached ? "true" : "false",
+                           s->alive ? "true" : "false", s->pulls);
+}
+
 static void link_realize(USBDevice *dev, Error **errp)
 {
     UsbChipLink *s = USB_CHIP_LINK(dev);
@@ -868,6 +967,7 @@ static void link_realize(USBDevice *dev, Error **errp)
     s->xhci = object_dynamic_cast(OBJECT(usb_bus_from_device(dev)->qbus.parent), "sysbus-xhci") ||
               object_dynamic_cast(OBJECT(usb_bus_from_device(dev)->qbus.parent), "pci-xhci");
     s->ctl_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ctl_timeout, s);
+    s->flaky_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, link_flaky, s);
     qemu_chr_fe_set_handlers(&s->chr, link_can_receive, link_receive, link_event, NULL, s, NULL, true);
 }
 
@@ -876,6 +976,7 @@ static void link_unrealize(USBDevice *dev)
     UsbChipLink *s = USB_CHIP_LINK(dev);
 
     timer_free(s->ctl_timer);
+    timer_free(s->flaky_timer);
 }
 
 static const Property link_properties[] = {
@@ -895,6 +996,8 @@ static void link_class_init(ObjectClass *oc, const void *data)
     uc->handle_data = link_handle_data;
     uc->cancel_packet = link_cancel_packet;
     device_class_set_props(dc, link_properties);
+    object_class_property_add_str(oc, "cable", link_get_cable, link_set_cable);
+    object_class_property_set_description(oc, "cable", "The cable to the chip: in, out (pulled), flaky:ON_MS/EVERY_MS[/SEED]");
     set_bit(DEVICE_CATEGORY_USB, dc->categories);
 }
 

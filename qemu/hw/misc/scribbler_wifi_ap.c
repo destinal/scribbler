@@ -10,6 +10,9 @@
  * point lets the client go, as a real one does.  For a chip that leaves the 802.11 frames to
  * the system (the RTL8189FS) the end of this file has the access point's frames, and CCMP.
  *
+ * Either can be taken off the air and put back (scribbler_ap_on, the machine's "wifi-aps"): a
+ * fault, set by scribbler.
+ *
  * IEEE 802.11-2016, 12.7 (the 4-way handshake, the key hierarchy) and RFC 3394 (the wrapping
  * of the group key).  HMAC-SHA1 from GLib, AES from QEMU's own.
  *
@@ -20,6 +23,9 @@
 #include "qemu/guest-random.h"
 #include "qemu/timer.h"
 #include "crypto/aes.h"
+#include "qapi/error.h"
+#include "qom/object.h"
+#include "hw/core/boards.h"
 #include "scribbler_wifi_ap.h"
 
 static ScribblerAP aps[SCRIBBLER_AP_COUNT] = {
@@ -29,6 +35,15 @@ static ScribblerAP aps[SCRIBBLER_AP_COUNT] = {
       .bssid = { 0x02, 0x73, 0x63, 0x72, 0x69, 0x63 }, .channel = 11, .rssi = -48 },
 };
 static bool aps_ready;
+static bool aps_off[SCRIBBLER_AP_COUNT];     /* gone (a fault) */
+
+/* the board's Wi-Fi chip */
+static struct {
+    const char *chip;
+    const ScribblerAP *(*joined)(void *opaque);
+    void (*changed)(void *opaque);
+    void *opaque;
+} client;
 
 static const uint8_t rsn_ie[] = { 0x30, 0x14, 0x01, 0x00,
                                   0x00, 0x0f, 0xac, 0x04,               /* group: CCMP */
@@ -99,7 +114,7 @@ const ScribblerAP *scribbler_ap_by_bssid(const uint8_t *bssid)
 
     for (i = 0; i < SCRIBBLER_AP_COUNT; i++) {
         if (!memcmp(aps[i].bssid, bssid, 6)) {
-            return scribbler_ap(i);
+            return aps_off[i] ? NULL : scribbler_ap(i);
         }
     }
     return NULL;
@@ -111,10 +126,91 @@ const ScribblerAP *scribbler_ap_by_ssid(const uint8_t *ssid, size_t len)
 
     for (i = 0; i < SCRIBBLER_AP_COUNT; i++) {
         if (strlen(aps[i].ssid) == len && !memcmp(aps[i].ssid, ssid, len)) {
-            return scribbler_ap(i);
+            return aps_off[i] ? NULL : scribbler_ap(i);
         }
     }
     return NULL;
+}
+
+bool scribbler_ap_on(const ScribblerAP *ap)
+{
+    return ap && ap >= aps && ap < aps + SCRIBBLER_AP_COUNT && !aps_off[ap - aps];
+}
+
+/* ---- on and off the air: the machine's "wifi-aps" ---- */
+
+static char *aps_get(Object *obj, Error **errp)
+{
+    const ScribblerAP *j = client.joined ? client.joined(client.opaque) : NULL;
+    GString *out = g_string_new("{\"aps\": {");
+    int i;
+
+    for (i = 0; i < SCRIBBLER_AP_COUNT; i++) {
+        g_string_append_printf(out, "%s\"%s\": %s", i ? ", " : "", aps[i].ssid, aps_off[i] ? "false" : "true");
+    }
+    g_string_append_printf(out, "}, \"chip\": \"%s\", \"joined\": ", client.chip ? client.chip : "");
+    if (j) {
+        g_string_append_printf(out, "\"%s\"}", j->ssid);
+    } else {
+        g_string_append(out, "null}");
+    }
+    return g_string_free(out, false);
+}
+
+/* "all=off", "scribbler=on", several separated by spaces */
+static void aps_set(Object *obj, const char *value, Error **errp)
+{
+    g_auto(GStrv) words = g_strsplit(value, " ", -1);
+    bool was[SCRIBBLER_AP_COUNT];
+    int i, w;
+
+    memcpy(was, aps_off, sizeof(was));
+    for (w = 0; words[w]; w++) {
+        const char *eq = strrchr(words[w], '=');
+        bool off;
+        bool known = false;
+
+        if (!*words[w]) {
+            continue;
+        }
+        if (!eq || (strcmp(eq + 1, "on") && strcmp(eq + 1, "off"))) {
+            error_setg(errp, "wifi-aps: SSID=on|off or all=on|off, not \"%s\"", words[w]);
+            memcpy(aps_off, was, sizeof(was));
+            return;
+        }
+        off = !strcmp(eq + 1, "off");
+        for (i = 0; i < SCRIBBLER_AP_COUNT; i++) {
+            if (((size_t)(eq - words[w]) == 3 && !strncmp(words[w], "all", 3)) ||
+                (strlen(aps[i].ssid) == (size_t)(eq - words[w]) && !strncmp(words[w], aps[i].ssid, eq - words[w]))) {
+                aps_off[i] = off;
+                known = true;
+            }
+        }
+        if (!known) {
+            error_setg(errp, "wifi-aps: no access point \"%.*s\"", (int)(eq - words[w]), words[w]);
+            memcpy(aps_off, was, sizeof(was));
+            return;
+        }
+    }
+    if (memcmp(was, aps_off, sizeof(was)) && client.changed) {
+        client.changed(client.opaque);
+    }
+}
+
+void scribbler_ap_client(const char *chip, const ScribblerAP *(*joined)(void *opaque), void (*changed)(void *opaque),
+                         void *opaque)
+{
+    ObjectClass *mc = object_class_by_name(TYPE_MACHINE);
+
+    client.chip = chip;
+    client.joined = joined;
+    client.changed = changed;
+    client.opaque = opaque;
+    if (mc && !object_class_property_find(mc, "wifi-aps")) {
+        object_class_property_add_str(mc, "wifi-aps", aps_get, aps_set);
+        object_class_property_set_description(mc, "wifi-aps",
+            "The access points on the air (SSID=on|off, all=on|off) and what the Wi-Fi chip has joined, as JSON");
+    }
 }
 
 uint16_t scribbler_ap_capability(const ScribblerAP *ap)

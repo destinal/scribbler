@@ -1116,6 +1116,20 @@ static void uc_set_control(Object *obj, const char *value, Error **errp)
 {
     UsbCan *s = SCRIBBLER_USB_CAN(obj);
 
+    /* the adapter's plug in the printer's USB socket: pulled, the system loses the device and the adapter its power */
+    if (!strcmp(value, "usb=off")) {
+        if (s->dev.attached) {
+            usb_device_detach(&s->dev);
+        }
+        uc_reset(&s->h.core);
+        return;
+    }
+    if (!strcmp(value, "usb=on")) {
+        if (!s->dev.attached) {
+            usb_device_attach(&s->dev, errp);
+        }
+        return;
+    }
     if (uc_host_control(&s->h, value, errp)) {
         s->bitrate = s->h.core.bitrate;
     }
@@ -1132,7 +1146,7 @@ static char *uc_get_status(Object *obj, Error **errp)
     char core[1024];
 
     uc_status(&s->h.core, core, sizeof(core));
-    return g_strdup_printf("{%s, \"address\": %d}", core, s->dev.addr);
+    return g_strdup_printf("{%s, \"address\": %d, \"usb\": %s}", core, s->dev.addr, s->dev.attached ? "true" : "false");
 }
 
 static void uc_realize(USBDevice *dev, Error **errp)

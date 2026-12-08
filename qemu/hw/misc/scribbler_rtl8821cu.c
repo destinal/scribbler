@@ -107,6 +107,7 @@ typedef struct Rtl8821cu {
     uint16_t seq;                   /* of the frames the access points send */
     const ScribblerAP *ap;          /* the network joined */
     bool joined;
+    bool sta_linked;                /* the driver's own view, as far as its frames show it: associated, not given up */
     uint8_t sta[6];
     ScribblerAPLink link;
 } Rtl8821cu;
@@ -269,7 +270,7 @@ static void air_beacons(void *opaque)
         uint8_t f[SCRIBBLER_AP_MGMT_MAX];
 
         /* everything on the channel is handed on; the driver sorts out what is not for it */
-        if (ap->channel == w->channel && g_queue_get_length(&w->rxq) < RX_QUEUE_MAX / 4) {
+        if (scribbler_ap_on(ap) && ap->channel == w->channel && g_queue_get_length(&w->rxq) < RX_QUEUE_MAX / 4) {
             rx_frame(w, f, scribbler_ap_beacon(ap, f), 0, ap->rssi);
         }
     }
@@ -301,10 +302,16 @@ static void air_sent(Rtl8821cu *w, const uint8_t *f, size_t len, bool encrypt)
     DPRINT(w, "-> frame %02x%02x, %zu bytes%s\n", f[1], f[0], len, encrypt ? ", for the chip to encrypt" : "");
     switch (f[0] & 0xfc) {
     case 0x40:                                  /* "who is there?": to all, or to one network by name */
+        if ((f[4] & 1) && w->sta_linked && !scribbler_ap_on(w->ap)) {
+            w->sta_linked = false;              /* looking for networks again, with its own gone: the driver gave up on it */
+        }
         for (i = 0; i < SCRIBBLER_AP_COUNT; i++) {
             const uint8_t *e = f + 24;
 
             ap = scribbler_ap(i);
+            if (!scribbler_ap_on(ap)) {
+                continue;                       /* gone: nobody answers */
+            }
             while (e + 2 <= f + len && e[0] != 0) {
                 e += 2 + e[1];
             }
@@ -318,6 +325,7 @@ static void air_sent(Rtl8821cu *w, const uint8_t *f, size_t len, bool encrypt)
         }
         return;
     case 0xb0:                                  /* authentication: the first frame of an open one is answered "yes" */
+        w->sta_linked = false;
         ap = scribbler_ap_by_bssid(f + 4);
         if (ap && ap->channel == w->channel && len >= 30 && lduw_le_p(f + 26) == 1) {
             uint16_t alg = lduw_le_p(f + 24);
@@ -335,6 +343,7 @@ static void air_sent(Rtl8821cu *w, const uint8_t *f, size_t len, bool encrypt)
         air_leave(w);
         w->ap = ap;
         w->joined = true;
+        w->sta_linked = true;
         memcpy(w->sta, f + 10, 6);
         DPRINT(w, "joined %s\n", ap->ssid);
         rx_frame(w, out, scribbler_ap_assoc_response(ap, f + 10, (f[0] & 0xfc) == 0x20, 0, out), 0, ap->rssi);
@@ -348,12 +357,22 @@ static void air_sent(Rtl8821cu *w, const uint8_t *f, size_t len, bool encrypt)
         return;
     case 0xa0:                                  /* the client leaves */
     case 0xc0:
+        w->sta_linked = false;
         if (w->joined && !memcmp(f + 4, w->ap->bssid, 6)) {
             air_leave(w);
         }
         return;
     }
-    if ((f[0] & 0x0c) == 0x08 && w->joined && !memcmp(f + 10, w->sta, 6)) {
+    if ((f[0] & 0x0c) == 0x08 && (f[1] & 1) && !w->joined && (ap = scribbler_ap_by_bssid(f + 4)) && ap->channel == w->channel) {
+        /*
+         * Data for an access point that does not know the station (it was off the air meanwhile and has
+         * forgotten it): it says so - "class 3 frame from a station not associated" (7) - and the driver leaves.
+         */
+        rx_frame(w, out, scribbler_ap_deauth(ap, f + 10, 7, out), 0, ap->rssi);
+        w->sta_linked = false;
+        return;
+    }
+    if ((f[0] & 0x0c) == 0x08 && w->joined && scribbler_ap_on(w->ap) && !memcmp(f + 10, w->sta, 6)) {
         /*
          * Data.  A protected frame that the chip was not asked to encrypt was encrypted by
          * the driver: what the access point receives, to be decrypted.  One it was asked to
@@ -476,6 +495,26 @@ static void tx_written(Rtl8821cu *w, const uint8_t *buf, size_t len)
     }
 }
 
+/* ---- the access point gone ---- */
+
+static const ScribblerAP *air_joined_ap(void *opaque)
+{
+    Rtl8821cu *w = opaque;
+
+    return w->sta_linked ? w->ap : NULL;
+}
+
+/* a router switched off forgets its clients at once; the driver finds out by hearing nothing more */
+static void air_ap_changed(void *opaque)
+{
+    Rtl8821cu *w = opaque;
+
+    if (w->joined && !scribbler_ap_on(w->ap)) {
+        DPRINT(w, "%s gone\n", w->ap->ssid);
+        air_leave(w);
+    }
+}
+
 /* ---- network backend ---- */
 
 static bool nic_can_receive(NetClientState *nc)
@@ -557,6 +596,7 @@ static void mac_off(Rtl8821cu *w)
     w->ccx_done = 0;
     timer_del(w->beacon_timer);
     air_leave(w);
+    w->sta_linked = false;
     rx_drop_all(w);
 }
 
@@ -985,6 +1025,7 @@ static void rtl_realize(USBDevice *dev, Error **errp)
     w->txbuf = g_malloc(TX_BUF_MAX);
     w->beacon_timer = timer_new_us(QEMU_CLOCK_VIRTUAL, air_beacons, w);
     w->eapol_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, air_eapol_start, w);
+    scribbler_ap_client("rtl8821cu", air_joined_ap, air_ap_changed, w);
     qemu_macaddr_default_if_unset(&w->conf.macaddr);
     w->nic = qemu_new_nic(&nic_info, &w->conf, object_get_typename(OBJECT(w)), dev->qdev.id,
                           &dev->qdev.mem_reentrancy_guard, w);
