@@ -12,6 +12,7 @@ mod chipsview;
 mod console;
 mod files;
 mod hw;
+mod hwimport;
 mod jobs;
 mod recipes;
 mod setup;
@@ -516,6 +517,10 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      shows one made from its printer.json (not saved). At a start printer.json is made
                                      from the machine file instead of printer.cfg with SCRIBBLER_MACHINE_FILE=1 or
                                      `set ID machine_file=on` (otherwise as before)
+  hw import printer.cfg [fw.NAME=klipper.bin] [chip.NAME=FAMILY] [board.NAME=PART] [--out FILE]
+                                     a draft machine file from any printer's printer.cfg (only read): its chips by
+                                     their firmware, their USB names or chip.NAME= (stm32f446, stm32g0b1), their
+                                     boards from the parts library; what it could not know listed as undecided
   hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ...
                                      change the hardware: add a part (templates: temperature_sensor, heater_generic,
                                      fan_generic; pins as printer.cfg writes them, e.g. `hw ID add heater_generic
@@ -996,6 +1001,7 @@ fn go(args: &[String]) -> Result<()> {
             }
             show(&d);
         }
+        "hw" if args.get(1).map(String::as_str) == Some("import") => hwimport::run(&args[2..])?, // (F5: no printer yet)
         "hw" => hw::run(&mut id()?, &args[2.min(args.len())..])?,
         "chips" => chips::run(&id()?, &args[2.min(args.len())..])?,
         "parts" => {

@@ -23,6 +23,7 @@
 //! board's USB socket, its bus joined to each such chip's emulator (`board_can_args`, `chip_can_args`;
 //! qemu/hw/arm/usb_can.c, klipper_sim_can.c.inc), at the bit rate the chip's firmware was built for.
 
+pub mod import;
 
 use crate::machine::Machine;
 use crate::runner::{Chip, NO_UART};
