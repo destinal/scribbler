@@ -15,6 +15,7 @@
 #include "klipper_sim_prtouch.c.inc"    /* Creality: the nozzle-pressure probe (prtouch_v2, its analogue form, prtouch_v3) */
 #include "klipper_sim_kalico.c.inc"     /* Kalico: its load cell probe, its names for Klipper's commands */
 #include "klipper_sim_crhx711s.c.inc"   /* Creality: its own hx711s (the Ender-5 Max's leveling board) */
+#include "klipper_sim_crdirzctl.c.inc"  /* Creality: its own dirzctl, Z stepped by the chip (the Ender-5 Max's mainboard) */
 #include "klipper_sim_lis2dw.c.inc"     /* Klipper: the LIS2DW12 as its first firmware reads it (the Hi, the K2 family) */
 #include "klipper_sim_c5.c.inc"         /* FlashForge: the Creator 5's chips */
 #include "klipper_sim_ldc1612.c.inc"    /* Klipper: I2C and the LDC1612 (the BTT Eddy) */
@@ -35,6 +36,7 @@ static KsFamily *const ks_families[] = {
     &ks_family_prtouch,
     &ks_family_kalico,
     &ks_family_crhx711s,
+    &ks_family_crdirzctl,
     &ks_family_prtouch3,
     &ks_family_c5,
     &ks_family_lis2dw,                  /* (after the Creator 5's: a bare "config_lis2dw" in a test means that family's) */
