@@ -329,7 +329,7 @@ private:
                 continue;
             }
             // (the accelerometers' settings only where the printer has one; a core that does not count them: all)
-            if (QStringList{"resonance", "accel_ideal"}.contains(t["id"].toString()) && tweaks["accelerometers"].isDouble() && tweaks["accelerometers"].toInt() == 0 && !differs(t))
+            if (QStringList{"resonance", "accel_ideal", "accel_exact"}.contains(t["id"].toString()) && tweaks["accelerometers"].isDouble() && tweaks["accelerometers"].toInt() == 0 && !differs(t))
                 continue;
             (layer == "image" || layer == "disk" ? disk : fast) << QStringLiteral("tweak:") + t["id"].toString();
         }

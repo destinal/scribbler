@@ -61,8 +61,15 @@ inline QString line(const QJsonObject &t)
     const QJsonValue saved = t["saved"];
     const QString file = t["file"].toString().toHtmlEscaped();
     QString out;
-    if (saved.isObject())
+    if (saved.isObject()) {
         out = QObject::tr("Your own: %1%2: %3.").arg(file.isEmpty() ? QString() : "<b>" + file + "</b> · ", modes(modeCount(saved)), modesShort(saved.toObject()).toHtmlEscaped());
+        // (planted disturbances and the sensor's own timing, for phase work: docs/accelerometers.md)
+        const int planted = int(saved.toObject()["disturbances"].toArray().size());
+        if (planted > 0)
+            out += planted == 1 ? QObject::tr(" Plus a planted disturbance.") : QObject::tr(" Plus %1 planted disturbances.").arg(planted);
+        if (!saved.toObject()["sensor"].toObject().isEmpty())
+            out += QObject::tr(" Its own sensor timing.");
+    }
     else if (saved.isArray())
         out = QObject::tr("Your own, one for each accelerometer%1: %2.").arg(file.isEmpty() ? QString() : " (<b>" + file + "</b>)", t["saved_text"].toString().toHtmlEscaped());
     else if (t["model_profile"].isObject())
@@ -227,7 +234,7 @@ public:
         accelGrid = new QGridLayout(accelBox);
         accelGrid->setColumnStretch(0, 1);
         accelGrid->setVerticalSpacing(4);
-        auto *accelLead = new QLabel(tr("How the emulated accelerometers measure. Both take effect at the printer's next start."));
+        auto *accelLead = new QLabel(tr("How the emulated accelerometers measure. These take effect at the printer's next start."));
         accelLead->setWordWrap(true);
         accelLead->setEnabled(false);
         accelGrid->addWidget(accelLead, 0, 0, 1, 4);
@@ -241,6 +248,11 @@ public:
         idealRow.control = ideal;
         connect(ideal, &QCheckBox::toggled, this, [this](bool on) { setTweak("accel_ideal", on ? "\"on\"" : "\"off\""); });
         accelGrid->addWidget(ideal, 4, 3, Qt::AlignTop);
+        exactRow = accelRow(7, "accel_exact");
+        auto *exact = new QCheckBox(tr("On"));
+        exactRow.control = exact;
+        connect(exact, &QCheckBox::toggled, this, [this](bool on) { setTweak("accel_exact", on ? "\"on\"" : "\"off\""); });
+        accelGrid->addWidget(exact, 7, 3, Qt::AlignTop);
         il->addWidget(accelBox);
         accelBox->setVisible(false);
         grid = new QGridLayout;
@@ -275,7 +287,7 @@ public:
     }
 
     // For the selftest (PrinterWindow::play): "tweak ID VALUE" (VALUE as JSON or a word), "prepare ID",
-    // "restart", "advanced on|off", "chip NAME simulated|emulated", "more resonance|accel_ideal"
+    // "restart", "advanced on|off", "chip NAME simulated|emulated", "more resonance|accel_ideal|accel_exact"
     bool play(const QString &what, const QString &arg)
     {
         if (what == "tweak") {
@@ -289,8 +301,8 @@ public:
             advanced->setChecked(arg == "on");
         } else if (what == "chip") {
             setChip(arg.section(' ', 0, 0), arg.section(' ', 1, 1));
-        } else if (what == "more" && (arg == "resonance" || arg == "accel_ideal")) {     // an Accelerometers row's More
-            (arg == "resonance" ? resRow : idealRow).more->click();
+        } else if (what == "more" && (arg == "resonance" || arg == "accel_ideal" || arg == "accel_exact")) {     // an Accelerometers row's More
+            accelRowOf(arg)->more->click();
         } else {
             return false;
         }
@@ -354,7 +366,7 @@ private:
         w.detail->hide();
         accelGrid->addWidget(w.detail, line + 2, 0, 1, 4);
         connect(w.more, &QPushButton::clicked, this, [this, tid] {
-            AccelRow &r = tid == "resonance" ? resRow : idealRow;
+            AccelRow &r = *accelRowOf(tid);
             r.detail->setVisible(!r.detail->isVisible());
             r.more->setText(r.detail->isVisible() ? tr("Less") : tr("More"));
         });
@@ -364,7 +376,7 @@ private:
     // the Accelerometers group's values: shown where the printer has an accelerometer
     void showAccel(const QJsonObject &r)
     {
-        const QJsonObject res = find("resonance"), ideal = find("accel_ideal");
+        const QJsonObject res = find("resonance");
         accelBox->setVisible(r["accelerometers"].toInt() > 0 && !res.isEmpty());
         if (!accelBox->isVisible())
             return;
@@ -380,17 +392,31 @@ private:
         resRow.detail->setText(resonance::detail(res));
         tagOf(resRow, res);
         static_cast<resonance::Choice *>(resRow.control)->show(res, res["enabled"].toBool() && !pending.contains("resonance"));
-        idealRow.name->setText("<b>" + ideal["label"].toString().toHtmlEscaped() + "</b>");
-        idealRow.line->setText(ideal["line"].toString().toHtmlEscaped());
-        idealRow.detail->setText(ideal["description"].toString().toHtmlEscaped() + "<br><br>" + ideal["warning"].toString().toHtmlEscaped()
-                                 + "<br><br>" + tr("Now: %1.").arg(ideal["state"].toString().toHtmlEscaped()));
-        tagOf(idealRow, ideal);
-        auto *on = static_cast<QCheckBox *>(idealRow.control);
-        QSignalBlocker b(on);
-        on->setChecked(ideal["saved"].toString() == "on");
-        on->setEnabled(ideal["enabled"].toBool() && !pending.contains("accel_ideal"));
-        on->setAccessibleName(ideal["label"].toString());
+        // the two switches (an older core without accel_exact: its row hidden)
+        for (AccelRow *w : {&idealRow, &exactRow}) {
+            const QString tid = w == &idealRow ? "accel_ideal" : "accel_exact";
+            const QJsonObject t = find(tid);
+            for (QWidget *x : {static_cast<QWidget *>(w->name), static_cast<QWidget *>(w->line), static_cast<QWidget *>(w->tag),
+                               static_cast<QWidget *>(w->more), w->control})
+                x->setVisible(!t.isEmpty());
+            if (t.isEmpty()) {
+                w->detail->hide();
+                continue;
+            }
+            w->name->setText("<b>" + t["label"].toString().toHtmlEscaped() + "</b>");
+            w->line->setText(t["line"].toString().toHtmlEscaped());
+            w->detail->setText(t["description"].toString().toHtmlEscaped() + "<br><br>" + t["warning"].toString().toHtmlEscaped()
+                               + "<br><br>" + tr("Now: %1.").arg(t["state"].toString().toHtmlEscaped()));
+            tagOf(*w, t);
+            auto *on = static_cast<QCheckBox *>(w->control);
+            QSignalBlocker b(on);
+            on->setChecked(t["saved"].toString() == "on");
+            on->setEnabled(t["enabled"].toBool() && !pending.contains(tid));
+            on->setAccessibleName(t["label"].toString());
+        }
     }
+
+    AccelRow *accelRowOf(const QString &tid) { return tid == "resonance" ? &resRow : tid == "accel_exact" ? &exactRow : &idealRow; }
 
     static QString fw(const QString &f) { return f == "simpleaf" ? tr("SimpleAF (Kalico)") : f == "stock" ? tr("stock firmware") : f; }
 
@@ -710,7 +736,7 @@ private:
             for (const auto &n : r["notes"].toArray())
                 notes << n.toString();
             // (a refused profile: the host's reason under its row; nothing changed)
-            AccelRow *ar = tid == "resonance" ? &resRow : tid == "accel_ideal" ? &idealRow : nullptr;
+            AccelRow *ar = QStringList{"resonance", "accel_ideal", "accel_exact"}.contains(tid) ? accelRowOf(tid) : nullptr;
             if (ar) {
                 ar->error->setText(r["ok"].toBool() ? QString() : tr("Not applied: %1. Nothing changed.").arg(r["error"].toString()));
                 ar->error->setVisible(!r["ok"].toBool());
@@ -757,7 +783,7 @@ private:
     QGridLayout *grid, *chipGrid;
     QGroupBox *restartBox, *chipsBox, *accelBox;
     QGridLayout *accelGrid;
-    AccelRow resRow, idealRow;
+    AccelRow resRow, idealRow, exactRow;
     QLabel *chipsHead;
     QMap<QString, ChipRow> chipRows;
     QStringList chipNames;
