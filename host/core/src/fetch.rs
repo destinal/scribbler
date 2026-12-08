@@ -18,7 +18,7 @@ pub const AGENT: &str = "scribbler (printer emulator)";
 
 /// The proxy downloads go through: SCRIBBLER_PROXY, else HTTPS_PROXY / ALL_PROXY as the
 /// environment names them, else on Windows and macOS the system's (Internet Options; System
-/// Settings > Network), read once. None: straight.
+/// Settings > Network), read once. None: straight. NO_PROXY's hosts skip it (`proxy_for`).
 pub fn proxy() -> Option<String> {
     ["SCRIBBLER_PROXY", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
         .iter()
@@ -105,13 +105,110 @@ pub fn without_password(p: &str) -> String {
     }
 }
 
-/// An agent for one download or question: `read` is how long the server may be silent.
-pub fn agent(read: Duration) -> ureq::Agent {
+/// An agent for one download or question to `url`: `read` is how long the server may be silent.
+/// It goes through the proxy unless NO_PROXY names the URL's host (`proxy_for`). The agent follows
+/// redirects the same way: the URL first asked decides.
+pub fn agent(url: &str, read: Duration) -> ureq::Agent {
     let mut b = ureq::AgentBuilder::new().user_agent(AGENT).timeout_connect(Duration::from_secs(30)).timeout_read(read);
-    if let Some(p) = proxy().and_then(|p| ureq::Proxy::new(p).ok()) {
+    if let Some(p) = proxy_for(url).and_then(|p| ureq::Proxy::new(p).ok()) {
         b = b.proxy(p);
     }
     b.build()
+}
+
+/// The proxy for `url`: `proxy()`, unless NO_PROXY (or no_proxy) says to reach its host directly.
+pub fn proxy_for(url: &str) -> Option<String> {
+    let skip = ["NO_PROXY", "no_proxy"].iter().find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()));
+    match skip {
+        Some(list) if bypasses(&list, url) => None,
+        _ => proxy(),
+    }
+}
+
+/// Whether a NO_PROXY list says `url` is reached directly, as curl and most programs read it:
+/// entries separated by commas (or spaces), case ignored; `*` alone: every host; a name matches
+/// itself and every name under it (`example.com` and `.example.com` both match `dl.example.com`,
+/// not `badexample.com`; a leading `*.` is read as `.`); an IP address matches itself, a network
+/// in CIDR form (`10.0.0.0/8`, `fd00::/8`) every address in it; `name:port` only that port.
+pub fn bypasses(no_proxy: &str, url: &str) -> bool {
+    let Some((host, port)) = host_port(url) else { return false };
+    let ip: Option<std::net::IpAddr> = host.parse().ok();
+    no_proxy.split([',', ' ', '\t', '\n']).map(str::trim).filter(|e| !e.is_empty()).any(|entry| {
+        if entry == "*" {
+            return true;
+        }
+        let entry = entry.to_ascii_lowercase();
+        // "name:port", "[v6]:port", "[v6]", a bare IPv6 address (several ':'), "net/bits"
+        let (name, want_port) = match entry.strip_prefix('[') {
+            Some(rest) => match rest.split_once(']') {
+                Some((a, p)) => (a.to_string(), p.strip_prefix(':').and_then(|p| p.parse::<u16>().ok())),
+                None => (rest.to_string(), None),
+            },
+            None if entry.matches(':').count() == 1 => {
+                let (a, p) = entry.split_once(':').unwrap();
+                (a.to_string(), p.parse::<u16>().ok())
+            }
+            None => (entry.clone(), None),
+        };
+        if want_port.is_some_and(|p| p != port) {
+            return false;
+        }
+        if let (Some(ip), Some((net, bits))) = (ip, name.split_once('/')) {
+            return match (net.parse::<std::net::IpAddr>(), bits.parse::<u32>()) {
+                (Ok(net), Ok(bits)) => in_network(ip, net, bits),
+                _ => false,
+            };
+        }
+        if let Ok(e) = name.parse::<std::net::IpAddr>() {
+            return ip == Some(e);
+        }
+        let name = name.trim_start_matches('*').trim_start_matches('.').trim_end_matches('.');
+        !name.is_empty() && (host == name || host.strip_suffix(name).is_some_and(|before| before.ends_with('.')))
+    })
+}
+
+/// Whether `ip` lies in the network `net`/`bits` (both IPv4 or both IPv6).
+fn in_network(ip: std::net::IpAddr, net: std::net::IpAddr, bits: u32) -> bool {
+    use std::net::IpAddr::{V4, V6};
+    match (ip, net) {
+        (V4(a), V4(n)) if bits <= 32 => {
+            let mask = if bits == 0 { 0 } else { u32::MAX << (32 - bits) };
+            u32::from(a) & mask == u32::from(n) & mask
+        }
+        (V6(a), V6(n)) if bits <= 128 => {
+            let mask = if bits == 0 { 0 } else { u128::MAX << (128 - bits) };
+            u128::from(a) & mask == u128::from(n) & mask
+        }
+        _ => false,
+    }
+}
+
+/// The host (lower case, IPv6 without brackets, no trailing dot) and port (the scheme's if not
+/// given) of an http(s) URL.
+fn host_port(url: &str) -> Option<(String, u16)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let default = match scheme.to_ascii_lowercase().as_str() {
+        "https" => 443,
+        "http" => 80,
+        _ => return None,
+    };
+    let auth = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let (host, port) = match auth.strip_prefix('[') {
+        Some(v6) => {
+            let (h, after) = v6.split_once(']')?;
+            (h, after.strip_prefix(':'))
+        }
+        None => match auth.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (auth, None),
+        },
+    };
+    let port = match port {
+        Some(p) if !p.is_empty() => p.parse().ok()?,
+        _ => default,
+    };
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    (!host.is_empty()).then_some((host, port))
 }
 
 type Sink = Arc<dyn Fn(&Value) + Send + Sync>;
@@ -380,7 +477,7 @@ fn once(url: &str, part: &Path, file: &str, want: &Want, say: &dyn Fn(&str)) -> 
         let _ = std::fs::remove_file(part);
         return once(url, part, file, want, say);
     }
-    let mut req = agent(Duration::from_secs(60)).get(url);
+    let mut req = agent(url, Duration::from_secs(60)).get(url);
     if have > 0 {
         req = req.set("Range", &format!("bytes={have}-"));
     }

@@ -237,3 +237,43 @@ fn the_tested_version_and_a_files_version() {
     assert_eq!(version_in("NEBULA_ota_img_V8.1.1.0.29.img").as_deref(), Some("8.1.1.0.29"));
     assert_eq!(version_in("printer.img"), None);
 }
+
+#[test]
+fn no_proxy_names_the_hosts_reached_directly() {
+    let url = "https://download.example.com/fw/update.bin";
+    // a name: itself and every name under it, with or without a leading dot or "*."
+    for list in ["example.com", ".example.com", "*.example.com", "download.example.com", "EXAMPLE.COM.", "other.org, example.com"] {
+        assert!(bypasses(list, url), "{list}");
+    }
+    assert!(bypasses("example.com", "https://example.com/"));
+    // not a name that only ends the same way, nor another name
+    for list in ["ample.com", "wnload.example.com", "example.org", "", " , ", "com.example"] {
+        assert!(!bypasses(list, url), "{list}");
+    }
+    assert!(!bypasses("example.com", "https://badexample.com/"));
+    // "*" alone: everything; spaces as separators too
+    assert!(bypasses("*", url));
+    assert!(bypasses("localhost example.com", url));
+    // a port: only that port (the scheme's when the URL gives none)
+    assert!(bypasses("example.com:443", url));
+    assert!(!bypasses("example.com:8443", url));
+    assert!(bypasses("example.com:8080", "http://dl.example.com:8080/a"));
+    assert!(bypasses("example.com:80", "http://dl.example.com/a"));
+    // a user name in the URL is not the host
+    assert!(!bypasses("example.com", "https://example.com@evil.test/"));
+    // IP addresses: the address itself, or a network
+    assert!(bypasses("192.168.1.10", "http://192.168.1.10:7125/x"));
+    assert!(!bypasses("192.168.1.1", "http://192.168.1.10/x"));
+    assert!(bypasses("10.0.0.0/8,192.168.0.0/16", "http://192.168.4.2/x"));
+    assert!(!bypasses("10.0.0.0/8", "http://11.0.0.1/x"));
+    assert!(bypasses("0.0.0.0/0", "http://11.0.0.1/x"));
+    assert!(bypasses("::1", "http://[::1]:8080/x"));
+    assert!(bypasses("[::1]:8080", "http://[::1]:8080/x"));
+    assert!(bypasses("fd00::/8", "https://[fd12:3456::1]/x"));
+    assert!(!bypasses("fd00::/8", "https://[fe80::1]/x"));
+    // a network does not match a name, an IPv4 network not an IPv6 address
+    assert!(!bypasses("10.0.0.0/8", url));
+    assert!(!bypasses("0.0.0.0/0", "https://[::1]/"));
+    // not an http(s) URL: nothing to decide
+    assert!(!bypasses("*", "ftp://example.com/"));
+}

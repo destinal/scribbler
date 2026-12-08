@@ -79,8 +79,9 @@ pub(crate) fn creality_search(series: &str) -> Result<Vec<Value>> {
     for page in 1..=20 {
         let rid = format!("{:032x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos());
         let body = serde_json::json!({"type": 2, "seriesId": series, "page": page, "pageSize": 100});
-        let resp = crate::fetch::agent(std::time::Duration::from_secs(30))
-            .post("https://admin.crealitycloud.com/api/cxy/search/firmwareSearch")
+        let url = "https://admin.crealitycloud.com/api/cxy/search/firmwareSearch";
+        let resp = crate::fetch::agent(url, std::time::Duration::from_secs(30))
+            .post(url)
             .timeout(std::time::Duration::from_secs(30))
             .set("Content-Type", "application/json")
             .set("User-Agent", "Mozilla/5.0 nocry")
@@ -450,7 +451,7 @@ pub fn fetch_checked(
         return Ok(dest);
     }
     if let Some(d) = description {
-        let resp = crate::fetch::agent(std::time::Duration::from_secs(30))
+        let resp = crate::fetch::agent(d, std::time::Duration::from_secs(30))
             .get(d)
             .call()
             .with_context(|| format!("could not reach the maker's server for {file} (no internet connection?)"))?;
@@ -515,7 +516,13 @@ pub fn fetched(name: &str, url: &str) -> Result<PathBuf> {
     }
     std::fs::create_dir_all(to.parent().unwrap())?;
     let mut data = Vec::new();
-    ureq::get(url).call().with_context(|| format!("fetching {url}"))?.into_reader().take(4 << 20).read_to_end(&mut data)?;
+    crate::fetch::agent(url, std::time::Duration::from_secs(60))
+        .get(url)
+        .call()
+        .with_context(|| format!("fetching {url}"))?
+        .into_reader()
+        .take(4 << 20)
+        .read_to_end(&mut data)?;
     let part = to.with_extension("part");
     std::fs::write(&part, data)?;
     std::fs::rename(part, &to)?;

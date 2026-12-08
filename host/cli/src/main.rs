@@ -36,6 +36,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      download): the maker's update and, for the Ingenic printers, the family's factory
                                      package, each shown with its source, size and how it's verified. An interrupted
                                      download resumes where it left off (also in create). Proxy: HTTPS_PROXY or ALL_PROXY
+                                     (NO_PROXY: hosts to reach directly)
   setup [MODEL] [--golden|--plain] [--name N] [--yes] [--no-speedups]
                                      all the steps to a first printer, asking for anything not given: checks your
                                      computer (doctor --quick), picks the printer, downloads its firmware (fetch),

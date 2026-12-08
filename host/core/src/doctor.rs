@@ -564,8 +564,9 @@ fn ask_hosts(hosts: &[String]) -> Vec<(String, Result<(), String>)> {
         .map(|h| {
             let h = h.clone();
             std::thread::spawn(move || {
-                let agent = crate::fetch::agent(Duration::from_secs(10));
-                let r = match agent.head(&format!("https://{h}/")).call() {
+                let url = format!("https://{h}/");
+                let agent = crate::fetch::agent(&url, Duration::from_secs(10));
+                let r = match agent.head(&url).call() {
                     Ok(_) | Err(ureq::Error::Status(_, _)) => Ok(()),
                     Err(ureq::Error::Transport(t)) => Err(t.kind().to_string()),
                 };

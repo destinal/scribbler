@@ -188,7 +188,7 @@ printer…"). It has five steps, and each one explains what it does and why:
    (downloaded from the maker, or a file you provide) and whether it has a recipe.
 3. **Firmware**: downloaded from the maker with live progress and verified before it's kept. An
    interrupted download picks up where it left off (proxies: `HTTPS_PROXY`, `ALL_PROXY`, or the
-   system setting on Windows and macOS). A file you add yourself is verified if it has the name
+   system setting on Windows and macOS; `NO_PROXY` lists hosts to reach directly). A file you add yourself is verified if it has the name
    of a file scribbler knows.
 4. **Build**: the model's recipe runs a new printer through its first-run setup screens and
    self-test once, and saves the result as a golden printer (about half an hour). It runs as its
