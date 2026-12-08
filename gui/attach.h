@@ -65,9 +65,12 @@ public:
         QTimer::singleShot(200, this, [this] { fetch(true); });
     }
 
-    // For the selftest (PrinterWindow::play): "attach usb-rs485 chip=ch340", "attach cfs to=rs485a", "detach NAME"
+    // For the selftest (PrinterWindow::play): "attach usb-rs485 chip=ch340", "attach cfs to=rs485a", "detach NAME".
+    // A bare "attach" / "detach" (no adapter named) is not ours: it is the Console's or Shell's button.
     bool play(const QString &what, const QString &arg)
     {
+        if (arg.trimmed().isEmpty())
+            return false;
         if (what == "attach")
             act(arg.section(' ', 0, 0).toUtf8(), arg.section(' ', 1));
         else if (what == "detach")
