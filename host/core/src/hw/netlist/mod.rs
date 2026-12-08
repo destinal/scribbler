@@ -1283,6 +1283,35 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                                     }
                                 }
                             }
+                        } else if nl["plugs"] == "coils" {
+                            // a socket for a driver module of the user's choice (a board with step-stick sockets): its
+                            // lines are the socket's, and the part names the driver - "driver": "driver/tmc2209", or
+                            // {"is": "driver/tmc2209", "diag": "main.mcu.PG6", "uart": null} where this printer has a
+                            // line of it elsewhere, or not at all
+                            let mut on = Map::new();
+                            for (signal, text) in c["signals"].as_object().into_iter().flatten() {
+                                if let Some(t) = text.as_str() {
+                                    on.insert(signal.clone(), json!(format!("{board}.{t}")));
+                                }
+                            }
+                            let mut dis = p["driver"].clone();
+                            if let Some(map) = p["driver"].as_object() {
+                                dis = map.get("is").cloned().unwrap_or(Value::Null);
+                                for (line, target) in map.iter().filter(|(k, _)| *k != "is") {
+                                    if target.is_null() {
+                                        on.remove(line);
+                                    } else {
+                                        on.insert(line.clone(), target.clone());
+                                    }
+                                }
+                            }
+                            match unknown::raw_motor(&mut r, defs, id, &json!({"on": on, "driver": dis})) {
+                                Some((s, d)) => {
+                                    signals = s;
+                                    driver = Some(d);
+                                }
+                                None => ok = false,
+                            }
                         } else {
                             for (signal, text) in c["signals"].as_object().into_iter().flatten() {
                                 match text.as_str().and_then(|t| r.board_pin(board, t)) {

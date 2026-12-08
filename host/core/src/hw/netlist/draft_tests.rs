@@ -234,11 +234,10 @@ fn a_board_the_library_does_not_have_is_a_chip_with_parts_on_raw_pins() {
     let forced = drafted("forced", UNKNOWN_BOARD, &[("board.mcu", "generic/chip-stm32g0b1"), ("board.host", "creality/nebula-pad")]);
     assert_eq!(forced.file["boards"]["host"]["is"], "creality/nebula-pad");
     assert!(forced.file["draft"]["chips"][0]["fit"].as_str().unwrap().starts_with("said"));
-    // ... but not on one of the library's boards that have no connectors yet
-    let (dir, cfg) = in_dir("ebb", UNKNOWN_BOARD);
-    let e = draft(&cfg, &Options::from_pairs(&[("board.mcu".to_string(), "bigtreetech/ebb36-v1.2".to_string())]).unwrap()).unwrap_err();
-    let _ = std::fs::remove_dir_all(&dir);
-    assert!(e.to_string().contains("has no connectors yet"), "{e}");
+    // ... and on BTT's EBB36, which has its connectors now: said, with how little of this configuration is on them
+    let ebb = drafted("ebb", UNKNOWN_BOARD, &[("board.mcu", "bigtreetech/ebb36-v1.2")]);
+    assert_eq!(ebb.file["boards"]["main"]["is"], "bigtreetech/ebb36-v1.2");
+    assert!(ebb.file["draft"]["chips"][0]["fit"].as_str().unwrap().starts_with("said (board.NAME=); 0 of "));
 }
 
 #[test]

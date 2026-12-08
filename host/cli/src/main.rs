@@ -585,14 +585,12 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      a chip without firmware of its own runs another's (as the Hi's does);
                                      --machine-file OUT: also the machine file made of it (SCRIBBLER_MACHINE_FILE=1:
                                      the description printed is the one made back from that machine file)
-  hw ID [check|json|topology|pins]   the printer's hardware as parts (its machine file, hardware.json): boards, chips,
-                                     links and the parts on each chip's pins, as a tree; check: validated against the
-                                     parts library (errors, warnings, info; exit 1 on an error); json: the file;
-                                     topology: the emulators it makes; pins: each chip's pins, what they can do (USART0
-                                     TX, ADC IN15) and the parts on them. A printer made before machine files
-                                     shows one made from its printer.json (not saved). At a start printer.json is made
-                                     from the machine file instead of printer.cfg with SCRIBBLER_MACHINE_FILE=1 or
-                                     `set ID machine_file=on` (otherwise as before)
+  The hardware file - machines/ID/hardware.json (format 3): boards, the parts on their connectors, the mechanics.
+  Reference: docs/hardware-file.md. A printer of a model with a template, or drafted from its printer.cfg, runs from it.
+  hw ID [check|json|--json]          show the machine: its template and what you changed, boards, chips and how each
+                                     runs, every part with its connector or pin, marks, the lock, the config check.
+                                     check: the same, exit 1 if the file has an error. json: the printer.json the file
+                                     gives. --json: everything the Hardware page shows
   hw import printer.cfg [model=ID] [fw=FOLDER] [fw.CHIP=klipper.bin] [chip.CHIP=FAMILY] [board.CHIP=BOARD]
             [title=TEXT] [--out FILE] [--format 1]
                                      draft a hardware file from a printer's printer.cfg (which is only read). Each
@@ -613,22 +611,6 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      or `plug` settles it as well. accept ends the draft. None of this is required:
                                      a draft runs as it is, and `hw ID` shows \"Draft: from printer.cfg, not
                                      reviewed\" until you accept it
-  hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ...
-                                     change the hardware: add a part (templates: temperature_sensor, heater_generic,
-                                     fan_generic; pins as printer.cfg writes them, e.g. `hw ID add heater_generic
-                                     name=dryer heater_pin=nozzle_mcu:PB9 sensor_pin=nozzle_mcu:PC0`), take one out, change
-                                     a pin or figure. The printer then follows its machine file (machine_file=on); the
-                                     simulated hardware changes at its next start. The printer's printer.cfg is NOT
-                                     written: what it does not say yet is listed, and export-config gives the lines
-  hw ID export-config [--out FILE] [--diff]
-                                     the lines the printer's printer.cfg would need to match the hardware -
-                                     sections of added parts, pins of stock parts that moved, sections of parts taken
-                                     out, the lines of fitted parts (mod) - to FILE on this computer or the screen, for
-                                     you to apply (the Files page, Mainsail/Fluidd, adb push); --diff: as a unified
-                                     diff against the configuration as it is (`patch -p1` in its folder). Read only:
-                                     scribbler never writes the printer's configuration or Klipper's files. `hw ID`
-                                     notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
-                                     files); `hw ID backups`: the original files, kept on this computer
   hw ID adopt [--dry-run] [--anyway] | unadopt | run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]
                                      adopt: move a printer from following its printer.cfg to a hardware.json of its own
                                      (format 3: boards, parts on connectors or pins, a lock file), made from its model's
@@ -654,25 +636,8 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      --unproven: simulated on a model
                                      where simulated chips have not been seen through a print yet. dict=FILE (one
                                      chip): simulated with the dictionary of that firmware file, as for set above
-  hw ID lint [--strict] [--all] [--json] | ack KEY|N|all | unack KEY|all | fix KEY|N|--all-from-config
-                                     the config check, for a printer on its own hardware.json: what printer.cfg (and the
-                                     files it includes; read as the printer left it, never written) expects on each chip
-                                     pin, against what the hardware file has there. Findings in plain sentences with the
-                                     section, file and line, the part concerned, and a key: NO START (Klipper would not
-                                     start), WRONG (it would misbehave), DISABLED (a section needs a part the file keeps
-                                     with \"enabled\": false), NOTHING (a pin with nothing on it), UNUSED (a part no section
-                                     mentions), notes. A driver's microsteps are the one value taken from printer.cfg and
-                                     are not judged. ack: the finding is known and meant - its key is kept in the file's
-                                     \"ack\" list (written in place) and it is counted, not reported again; unack takes it
-                                     back. fix: the HARDWARE FILE takes what printer.cfg says, for a finding with a
-                                     one-step cure (a part moved to the pin, a figure, a polarity). The check also runs
-                                     at each start and prints one line; it never stops a start unless asked: `start ID
-                                     --strict`, or the setting lint=strict (lint=report: back). --strict here: exit 1 on
-                                     a NO START or WRONG finding that is not acknowledged; --all: the acknowledged too
   hw ID set PART key=value ... | plug PART WHERE | add NAME = TYPE on WHERE [key=value ...] | remove PART | rename PART NEW
   hw ID disable|enable PART|BOARD|BOARD.CHIP | history | undo | revert STAMP|template | --json
-  hw ID holder N X Y                 a Creator 5's tool holder N has moved to X, Y (bracket replaced or bumped). The
-                                     firmware isn't told; `hw ID` shows where it thinks each holder is
                                      editing a printer's own hardware.json by command, in place: comments, spacing and
                                      order of a hand-written file stay. Nothing is written unless the file then still
                                      reads and the machine can run; each change is kept (hw-history/, the newest 20)
@@ -696,11 +661,6 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      new type has too are kept, the rest dropped - each said. board: another board in a
                                      board's place; the parts stay on the connectors of the same names, and a board
                                      that has no place for one is refused with the part and its line
-  hw ID export-config [PART ...|--whole] [--out FILE]
-                                     (a printer on its hardware file) the printer.cfg lines its parts want - their pins,
-                                     which way round, a thermistor's sensor_type - made from the config check's table:
-                                     every part, or those named. Put them into printer.cfg yourself: scribbler never
-                                     writes it. `hw ID lint` then says whether the two agree
   hw ID kits | add-kit KIT [ROLE=BOARD] [as=PREFIX] [boxes=N] [PART.KEY=VALUE ...] [--dry-run] | remove-kit KIT
                                      kits: parts that are fitted together (creality/k1-cfs-kit: the K1 Series CFS
                                      Upgrade Kit - its cutter lever, switch, chute and wiper, the USB cable and the CFS
@@ -711,12 +671,60 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      choices are listed when one is taken); boxes=0..4. remove-kit: its parts out again.
                                      On a printer with its own hardware file, `set ID cfs_kit=on|off`, `cfs=N` and
                                      `cfs_emulation=` change these parts
+  hw ID holder N X Y                 a Creator 5's tool holder N has moved to X, Y (bracket replaced or bumped). The
+                                     firmware isn't told; `hw ID` shows where it thinks each holder is
+  hw ID lint [--strict] [--all] [--json] | ack KEY|N|all | unack KEY|all | fix KEY|N|--all-from-config
+                                     the config check, for a printer on its own hardware.json: what printer.cfg (and the
+                                     files it includes; read as the printer left it, never written) expects on each chip
+                                     pin, against what the hardware file has there. Findings in plain sentences with the
+                                     section, file and line, the part concerned, and a key: NO START (Klipper would not
+                                     start), WRONG (it would misbehave), DISABLED (a section needs a part the file keeps
+                                     with \"enabled\": false), NOTHING (a pin with nothing on it), UNUSED (a part no section
+                                     mentions), notes. A driver's microsteps are the one value taken from printer.cfg and
+                                     are not judged. ack: the finding is known and meant - its key is kept in the file's
+                                     \"ack\" list (written in place) and it is counted, not reported again; unack takes it
+                                     back. fix: the HARDWARE FILE takes what printer.cfg says, for a finding with a
+                                     one-step cure (a part moved to the pin, a figure, a polarity). The check also runs
+                                     at each start and prints one line; it never stops a start unless asked: `start ID
+                                     --strict`, or the setting lint=strict (lint=report: back). --strict here: exit 1 on
+                                     a NO START or WRONG finding that is not acknowledged; --all: the acknowledged too
+  hw ID export-config [PART ...|--all] [--out FILE]
+                                     the printer.cfg lines its parts want - their pins,
+                                     which way round, a thermistor's sensor_type - made from the config check's table:
+                                     every part, or those named. Put them into printer.cfg yourself: scribbler never
+                                     writes it. `hw ID lint` then says whether the two agree
   hw ID update PATH|all              a correction of the model's template is taken at the printer's next start where
                                      the value was still the template's (reported at the start and by `hw ID`; `undo`
                                      takes it back, and it is not taken again). A value you set yourself stays and is
                                      reported: update takes the template's for it. A board's newer revision is
                                      taken the same way; one whose copy in the lock was edited by hand stays:
                                      `update boards.NAME` takes the library's.
+  Format 1 (being retired) - a printer on an older machine file, or one that still follows its printer.cfg. The same
+  words mean something else there: `add` takes a part template, `export-config` lists changes, not parts.
+  hw ID [check|json|topology|pins]   the printer's hardware as parts (its machine file, hardware.json): boards, chips,
+                                     links and the parts on each chip's pins, as a tree; check: validated against the
+                                     parts library (errors, warnings, info; exit 1 on an error); json: the file;
+                                     topology: the emulators it makes; pins: each chip's pins, what they can do (USART0
+                                     TX, ADC IN15) and the parts on them. A printer made before machine files
+                                     shows one made from its printer.json (not saved). At a start printer.json is made
+                                     from the machine file instead of printer.cfg with SCRIBBLER_MACHINE_FILE=1 or
+                                     `set ID machine_file=on` (otherwise as before)
+  hw ID templates | add TEMPLATE key=value ... | remove PART | set PART key=value ...
+                                     change the hardware: add a part (templates: temperature_sensor, heater_generic,
+                                     fan_generic; pins as printer.cfg writes them, e.g. `hw ID add heater_generic
+                                     name=dryer heater_pin=nozzle_mcu:PB9 sensor_pin=nozzle_mcu:PC0`), take one out, change
+                                     a pin or figure. The printer then follows its machine file (machine_file=on); the
+                                     simulated hardware changes at its next start. The printer's printer.cfg is NOT
+                                     written: what it does not say yet is listed, and export-config gives the lines
+  hw ID export-config [--out FILE] [--diff] | backups
+                                     the lines the printer's printer.cfg would need to match the hardware -
+                                     sections of added parts, pins of stock parts that moved, sections of parts taken
+                                     out, the lines of fitted parts (mod) - to FILE on this computer or the screen, for
+                                     you to apply (the Files page, Mainsail/Fluidd, adb push); --diff: as a unified
+                                     diff against the configuration as it is (`patch -p1` in its folder). Read only:
+                                     scribbler never writes the printer's configuration or Klipper's files. `hw ID`
+                                     notes what earlier versions wrote there (blocks of lines, printer.cfg.hw-STAMP
+                                     files); `hw ID backups`: the original files, kept on this computer
   parts [chips|boards|devices|KIND] [ID]
                                      the parts library: chip families, boards, devices (KIND: driver, accel, probe ...);
                                      with an ID, that part's file

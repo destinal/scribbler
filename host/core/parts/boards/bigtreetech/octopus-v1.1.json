@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "bigtreetech/octopus-v1.1",
+  "rev": 1,
   "name": "BigTreeTech Octopus v1.1 (STM32F446)",
   "about": "A Voron's usual mainboard: eight socketed stepper drivers, four hot-end heaters and the bed's, five thermistors, six fans, on USB to the host computer. The F446 version (BTT also made one with an STM32F429: not this file). Its chip is simulated only for now.",
   "chips": [
@@ -10,7 +11,319 @@
     }
   ],
   "fits": [],
-  "connectors": {},
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "note": "the board's line to the host: USB on PA11/PA12 (TYPE-C); CAN on PD0/PD1 (the RJ11 socket) where its Klipper was built for that",
+      "label": "functional"
+    },
+    "MOTOR0": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PF13",
+        "dir": "mcu.PF12",
+        "en": "mcu.PF14",
+        "uart": "mcu.PC4"
+      },
+      "note": "driver socket 0: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin",
+      "label": "printed"
+    },
+    "MOTOR1": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PG0",
+        "dir": "mcu.PG1",
+        "en": "mcu.PF15",
+        "uart": "mcu.PD11"
+      },
+      "note": "driver socket 1: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin",
+      "label": "printed"
+    },
+    "MOTOR2": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PF11",
+        "dir": "mcu.PG3",
+        "en": "mcu.PG5",
+        "uart": "mcu.PC6"
+      },
+      "note": "driver socket 2: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin; MOTOR2_1 and MOTOR2_2 are both this driver's",
+      "label": "printed"
+    },
+    "MOTOR3": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PG4",
+        "dir": "mcu.PC1",
+        "en": "mcu.PA0",
+        "uart": "mcu.PC7"
+      },
+      "note": "driver socket 3: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin",
+      "label": "printed"
+    },
+    "MOTOR4": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PF9",
+        "dir": "mcu.PF10",
+        "en": "mcu.PG2",
+        "uart": "mcu.PF2"
+      },
+      "note": "driver socket 4: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin",
+      "label": "printed"
+    },
+    "MOTOR5": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PC13",
+        "dir": "mcu.PF0",
+        "en": "mcu.PF1",
+        "uart": "mcu.PE4"
+      },
+      "note": "driver socket 5: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin",
+      "label": "printed"
+    },
+    "MOTOR6": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PE2",
+        "dir": "mcu.PE3",
+        "en": "mcu.PD4",
+        "uart": "mcu.PE1"
+      },
+      "note": "driver socket 6: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin",
+      "label": "printed"
+    },
+    "MOTOR7": {
+      "type": "coils",
+      "signals": {
+        "step": "mcu.PE6",
+        "dir": "mcu.PA14",
+        "en": "mcu.PE0",
+        "uart": "mcu.PD3"
+      },
+      "note": "driver socket 7: takes a driver module of the user's choice, named by the part (\"driver\"); \"uart\" is the socket's UART/chip-select pin",
+      "label": "printed"
+    },
+    "HE0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA2"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "HE1": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA3"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "HE2": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB10"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "HE3": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB11"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "BED_OUT": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA1"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "TB": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PF3"
+      },
+      "label": "printed"
+    },
+    "T0": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PF4"
+      },
+      "label": "printed"
+    },
+    "T1": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PF5"
+      },
+      "label": "printed"
+    },
+    "T2": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PF6"
+      },
+      "label": "printed"
+    },
+    "T3": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PF7"
+      },
+      "label": "printed"
+    },
+    "FAN0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA8"
+      },
+      "volts": 24,
+      "note": "named as BTT's configuration for this board numbers the fans; the diagram shows the plugs by their J numbers only",
+      "label": "functional"
+    },
+    "FAN1": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PE5"
+      },
+      "volts": 24,
+      "note": "named as BTT's configuration for this board numbers the fans; the diagram shows the plugs by their J numbers only",
+      "label": "functional"
+    },
+    "FAN2": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD12"
+      },
+      "volts": 24,
+      "note": "named as BTT's configuration for this board numbers the fans; the diagram shows the plugs by their J numbers only",
+      "label": "functional"
+    },
+    "FAN3": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD13"
+      },
+      "volts": 24,
+      "note": "named as BTT's configuration for this board numbers the fans; the diagram shows the plugs by their J numbers only",
+      "label": "functional"
+    },
+    "FAN4": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD14"
+      },
+      "volts": 24,
+      "note": "named as BTT's configuration for this board numbers the fans; the diagram shows the plugs by their J numbers only",
+      "label": "functional"
+    },
+    "FAN5": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PD15"
+      },
+      "volts": 24,
+      "note": "named as BTT's configuration for this board numbers the fans; the diagram shows the plugs by their J numbers only",
+      "label": "functional"
+    },
+    "STOP0": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG6"
+      },
+      "note": "end switch input 0; with the jumper under driver 0 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "STOP1": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG9"
+      },
+      "note": "end switch input 1; with the jumper under driver 1 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "STOP2": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG10"
+      },
+      "note": "end switch input 2; with the jumper under driver 2 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "STOP3": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG11"
+      },
+      "note": "end switch input 3; with the jumper under driver 3 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "STOP4": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG12"
+      },
+      "note": "end switch input 4; with the jumper under driver 4 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "STOP5": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG13"
+      },
+      "note": "end switch input 5; with the jumper under driver 5 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "STOP6": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG14"
+      },
+      "note": "end switch input 6; with the jumper under driver 6 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "STOP7": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PG15"
+      },
+      "note": "end switch input 7; with the jumper under driver 7 set, that driver's DIAG line is on it too (the diagram's \"DIAG PIN FROM DRIVER\")",
+      "label": "functional"
+    },
+    "BLTOUCH": {
+      "type": "servo-probe",
+      "signals": {
+        "control": "mcu.PB6",
+        "signal": "mcu.PB7"
+      },
+      "note": "printed \"BL TOUCH\": GND, 5V, PB6, GND, PB7",
+      "label": "printed"
+    },
+    "POWER_DET": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC0"
+      },
+      "label": "printed"
+    },
+    "RGB": {
+      "type": "led",
+      "signals": {
+        "signal": "mcu.PB0"
+      },
+      "note": "the neopixel plug; PB0 in BTT's configuration",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PF13": {
       "uses": ["driver 0 step"]
@@ -286,10 +599,12 @@
     "klipper": "Klipper for an STM32F446, 32 KiB boot loader, 12 MHz crystal, USB on PA11/PA12 (Klipper's config/generic-bigtreetech-octopus-v1.1.cfg)",
     "file": "the user's klipper.bin"
   },
-  "labels_known": false,
-  "labels_about": "the board's printed connector labels are not checked yet (BTT's pin diagram is a picture): the pins are named by what Klipper's generic configuration puts on them",
+  "labels_known": true,
+  "labels_about": "motor sockets, heaters, thermistors, BL TOUCH and POWER_DET are named as BTT's pin diagram prints them (\"printed\"); fans, end switch inputs and the neopixel plug by BTT's Klipper configuration for the board, the diagram showing them by J number only (\"functional\"). A motor socket takes a driver module of the user's choice: the part in it names the driver's type. The thermistor inputs' pull-ups are not in the diagram: not given here.",
   "sources": [
     "Klipper's config/generic-bigtreetech-octopus-v1.1.cfg (v0.12.0-125: every pin above, the driver slots, the display headers)",
-    "BTT's BIGTREETECH-OCTOPUS-V1.0 repository (github.com/bigtreetech/BIGTREETECH-OCTOPUS-V1.0)"
+    "BTT's BIGTREETECH-OCTOPUS-V1.0 repository (github.com/bigtreetech/BIGTREETECH-OCTOPUS-V1.0)",
+    "BTT's pin diagram Firmware/Klipper/Images/octopus_pinout.png (github.com/bigtreetech/BIGTREETECH-OCTOPUS-V1.0): the heaters, thermistors, BL TOUCH, POWER_DET, CAN, the driver sockets' pins",
+    "BTT's Firmware/Klipper/generic-bigtreetech-octopus.cfg in the same repository: fans, end switch inputs, the neopixel pin"
   ]
 }

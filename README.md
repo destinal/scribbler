@@ -276,6 +276,11 @@ has no dictionary (a program written only in part, or one that is not Klipper).
 
 ![The Hardware page of a Creator 5 Pro: its four chips simulated, the parts on each, how each chip is run](docs/hardware-page.png)
 
+What the machine is made of - its boards, the parts on their connectors, the mechanics - is one
+file for each printer, `machines/ID/hardware.json`. [docs/hardware-file.md](docs/hardware-file.md)
+is its reference: every key, the parts library, the commands that change it, and how a file is
+drafted from a `printer.cfg`.
+
 `host/target/release/scribbler` does the same from the command line (`scribbler help`); a
 started printer is its `run` command in a separate process, so printers keep running when the
 window is closed.

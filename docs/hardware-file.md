@@ -13,6 +13,7 @@ behind the code. The same key lists exist as JSON Schema files in `host/core/sch
 - [The file, key by key](#the-file-key-by-key)
 - [References](#references)
 - [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, chips on USB and CAN, run modes
+- [A file drafted from printer.cfg](#a-file-drafted-from-printercfg): import, the draft block, review, confirm, accept
 - [The files beside it](#the-files-beside-it)
 - [The library](#the-library)
 - [Commands](#commands)
@@ -115,7 +116,7 @@ A key that is not in these tables is an error.
 | `ack` | list of text | no | none | Config check findings you have accepted. See [ack](#ack). |
 | `notes` | list of text | no | none | Remarks about the machine. |
 | `note` | text | no | none | One remark. Every object below may have a `note` too. |
-| `draft` | anything | no | none | Left by an importer on an unfinished file. Kept, not used. |
+| `draft` | object | no | none | Written by `hw import`: what the import was not sure of. It changes nothing in the machine. See [A file drafted from printer.cfg](#a-file-drafted-from-printercfg). |
 | `$schema` | text | no | none | Where the JSON Schema is, for your editor. scribbler ignores it. |
 
 ### Boards
@@ -184,14 +185,24 @@ another's.
 | `feeds_from` | text | no | | The part this one's filament comes from. |
 | `line` | object | no | | For a part on one raw pin: what a connector would say of the line. `"active"`: `"low"` or `"high"`; `"pullup_ohm"`: an analogue input's pull-up. Not for a part on a connector. |
 | `via` | text | no | | For a switch that another chip copies onto a line: that line's connector, such as `"head.SWAP"`. |
-| `driver` | object | no | | Changes to the lines of the on-board motor driver behind the part's socket. See below. |
+| `driver` | text or object | no | | For a motor: its driver. See below. |
 | `kit` | text | no | | The kit the part came with. For information. |
 | `model` | text | no | | Reserved for choosing a physical model. Kept, not used. |
 
-`driver` is for a printer whose firmware uses a driver's lines differently from the board's
-definition. Each key is a line of the driver (`diag`, `uart`, `uart_tx`, ...). The value is a
-raw pin, or `null` for a line the firmware does not use:
-`"driver": {"diag": "main.mcu.PB12", "uart_tx": null}`.
+`driver` has three uses, by where the motor is:
+
+- **In a socket with a driver soldered behind it** (most printers' own boards): an object that
+  changes the driver's lines for this printer, where its firmware uses them differently from the
+  board's definition. Each key is a line of the driver (`diag`, `uart`, `uart_tx`, ...); the
+  value is a raw pin, or `null` for a line the firmware does not use:
+  `"driver": {"diag": "main.mcu.PB12", "uart_tx": null}`.
+- **In a socket that takes a driver module** (a BigTreeTech Octopus's `MOTOR0`): the module's
+  type, `"driver": "driver/tmc2209"`. Without it the driver is a `driver/standalone`. To change a
+  line as well, write an object with the type under `is`:
+  `"driver": {"is": "driver/tmc2209", "diag": "main.mcu.PG6"}`.
+- **On raw pins** (`"on": {"step": "main.mcu.PB13", "dir": "main.mcu.PB12", "en": ..., "uart": ...}`):
+  the driver chip's type, `"driver": "driver/tmc2209"`. The lines a motor on raw pins may name
+  are `step`, `dir`, `en`, `uart`, `uart_tx`, `diag` and `cs`.
 
 ### Mechanics
 
@@ -417,6 +428,60 @@ has a `run` of its own with the modes its type lists.
 
 `hw ID run CHIP emulated|simulated` changes it in the file.
 
+## A file drafted from printer.cfg
+
+`scribbler hw import printer.cfg` reads a Klipper configuration and writes a format 3 hardware
+file for it. The configuration is only read. A printer of your own (`create NAME generic-cb1
+CARD.img cfg=printer.cfg fw.mcu=klipper.bin ...`) gets its hardware file this way when it is
+made; one made by an earlier version moves at its next start, if the drafted file gives exactly
+the machine its `printer.cfg` gave, and keeps its old file as `hardware.format1.json`. If the two
+would differ, the printer stays as it is and the start says what differs.
+
+What the import decides, and how it says so:
+
+- **Each chip's family** comes from its firmware (`fw.CHIP=klipper.bin`, or `fw=FOLDER` with
+  `CHIP.bin` files), its USB name, a comment in the file, or `chip.CHIP=FAMILY`. A chip nobody
+  can identify is left out and listed; the rest is still drafted.
+- **Each chip's board** is the library board whose connectors match the configuration's pins
+  best. The match and the runner-up are written down. A board is taken when at least 75% of the
+  chip's lines are on its connectors; `board.CHIP=BOARD` names one yourself.
+- **A chip no board fits** sits on a board that is only a chip (`generic/chip-stm32f446`, one for
+  each chip family). Its parts are on raw pins: `"on": "main.mcu.PA8"`, a motor with its driver's
+  lines and `"driver": "driver/tmc2209"`, and `"line": {"active": "low"}` where the configuration
+  inverts the pin.
+- **The host** is the library's host board with the configuration's serial lines. Where none has
+  them, a net names the device instead of a socket:
+  `{"join": ["host", "main.HOST"], "device": "/dev/serial/by-id/usb-Klipper_..."}`.
+  A chip on CAN gets `"canbus_uuid"` and a net with `"can"`; a chip Klipper finds by its USB
+  serial number gets `"uid"`.
+- **A chip's firmware** is `fw/CHIP.bin` in the printer's folder where its board names no file.
+- **Figures the configuration does not state** are marked `guessed`, `inferred` or
+  `from-config`, on parts, joints and bodies (`"bed": {"size": [235, 235], "marks": {"size": "inferred"}}`).
+
+The `draft` block at the top of the file keeps what the import was not sure of:
+
+| Key | What it is |
+|---|---|
+| `from` | The configuration file it was made from. |
+| `about` | One sentence on what a draft is. |
+| `model` | The model named with `model=`, if any. |
+| `chips` | For each chip: its family and how that was found (`family_by`), its board, how well it fits (`fit`), the runner-up. |
+| `undecided` | Things to check, each with where (`at`) and `what`: a board chosen by its fit, a chip left out, an axis without a motor. |
+| `unread` | Sections of the configuration with pins that became no part: `section`, `why`, `pins`, `at` (file and line). |
+| `not_carried` | What the reading of `printer.cfg` gives the simulator and the drafted parts do not: `key`, `what`, `why`, `differs`. Empty means the draft gives the same machine. |
+| `lines` | For each part, the line of the configuration it came from. |
+| `accepted` | `true` once `hw ID accept` has ended the draft. |
+
+A draft runs as it is. `hw ID` shows `Draft: from printer.cfg, not reviewed (N items)` until it
+is accepted.
+
+- `hw ID review` lists the items, least certain first, each with its line in `hardware.json` and
+  the configuration line it came from.
+- `hw ID confirm N` (or a path, or `--all guessed`) settles an item: its mark is removed.
+  Changing a marked value with `set` or `plug` settles it too.
+- `hw ID accept` ends the draft. The block stays, with `"accepted": true`, so the source lines
+  remain.
+
 ## The files beside it
 
 All of these are in the printer's folder and are written by scribbler. Do not edit them, with
@@ -489,7 +554,7 @@ A connector:
 | `type` | text | What plugs in. A part type's `plugs` must match. |
 | `label` | `"printed"` or `"functional"` | Whether the name is printed on the board or was given by us. |
 | `signals` | object | Signal name → `chip.PIN`. |
-| `from` | text | For a motor socket: the on-board driver it comes from, such as `"drv_x.coils"`. |
+| `from` | text | For a motor socket: the on-board driver it comes from, such as `"drv_x.coils"`. A motor socket with `signals` instead (`step`, `dir`, `en`, `uart`) takes a driver module, and the part in it names the module (`"driver"`). |
 | `role` | `"controller"` or `"device"` | For a serial line or bus: which end this is. |
 | `device` | text | On the host: the device file, such as `"/dev/ttyS1"`. |
 | `baud`, `bus` | | A serial line's speed; a bus's name. |
@@ -569,10 +634,12 @@ the previous file to the history.
 | `hw ID kits`, `add-kit KIT [key=value...] [--dry-run]`, `remove-kit KIT` | Lists, adds and removes kits. |
 | `hw ID lint [--strict] [--all] [--json]` | The config check: `printer.cfg` against the hardware file. |
 | `hw ID ack KEY`, `unack KEY`, `fix KEY` | Accepts a config check finding, takes that back, or changes the hardware file to match the configuration. |
-| `hw ID export-config [PART...\|--whole] [--out FILE]` | Writes configuration lines for parts, for you to apply. scribbler never writes `printer.cfg`. |
+| `hw ID export-config [PART...\|--all] [--out FILE]` | Writes configuration lines for parts, for you to apply. scribbler never writes `printer.cfg`. |
 | `hw ID update [PATH]` | Takes a correction of the template or a board that a start left alone. |
 | `hw ID history`, `undo`, `revert STAMP` | Lists earlier saves, takes the last change back, or goes back to one. |
-| `hw ID adopt [--dry-run] [--anyway]`, `unadopt` | Moves a printer that follows its `printer.cfg` onto its model's template, and back. |
+| `hw ID adopt [--dry-run] [--anyway]`, `unadopt` | Moves a printer that follows its `printer.cfg` onto its model's template, and back. A printer of your own (no template) moves onto a file drafted from its `printer.cfg`. |
+| `hw import printer.cfg [model=ID] [fw=FOLDER] [fw.CHIP=klipper.bin] [chip.CHIP=FAMILY] [board.CHIP=BOARD] [title=TEXT] [--out FILE]` | Drafts a hardware file from a `printer.cfg`. See [A file drafted from printer.cfg](#a-file-drafted-from-printercfg). |
+| `hw ID review`, `confirm N\|PATH\|--all [MARK]`, `accept` | Goes through a drafted file: lists what is uncertain, settles items, ends the draft. |
 
 ## What is checked
 
@@ -663,9 +730,14 @@ These are in the design but not in the program. Do not use them in a file.
 - **A part's `model`**: a choice between physical models. The key is accepted and not used.
 - **Chip `firmware` other than `"stock"`**.
 - **Nets of more than two connectors**, and buses with addresses.
-- **Importing a `printer.cfg` into a format 3 draft**, with `hw ID review` and `accept`. Work on
-  this is under way; `draft` is reserved for it.
-- **`export-config --whole` as a complete configuration.** It writes the pin keys of every part,
-  not a full `printer.cfg`.
+- **A complete `printer.cfg` from the hardware file.** `export-config --all` writes the pin keys
+  of every part, not a whole configuration. (The option was called `--whole`; that spelling still
+  works.)
+- **Importing the parts on a host's own core chip** (the SPARKX i8 with its own board), and the
+  parts of a tool changer (several hot ends, docks). The import lists them as not read or not
+  carried.
+- **A thermistor on SPI** (a MAX31865 for a PT100), and a probe that is a coil read over I2C or
+  USB (`probe/btt-eddy`, `sensor/ldc1612`) as a part of the machine: such a part is kept in the
+  file and not simulated. An eddy probe is simulated as an attachment only.
 - **A user's own library folder.** The library is what is compiled into the program.
 - **`kinematics.motors` derived from `drives`.** Both are written today and must agree.

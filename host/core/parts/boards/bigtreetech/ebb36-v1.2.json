@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "bigtreetech/ebb36-v1.2",
+  "rev": 1,
   "name": "BigTreeTech EBB36 CAN v1.2 (STM32G0B1)",
   "about": "A tool head board on CAN (or USB): the extruder's driver (a TMC2209, soldered), the hot end's heater and thermistor, two fans, an ADXL345, probe and endstop inputs. Its chip is simulated only for now.",
   "chips": [
@@ -10,7 +11,120 @@
     }
   ],
   "fits": [],
-  "connectors": {},
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PD0",
+        "dir": "mcu.PD1",
+        "en": "mcu.PD2",
+        "uart": "mcu.PA15"
+      }
+    }
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "note": "the board's line to the host: CAN on PB0 (RX) / PB1 (TX), the CAN-L/CAN-H plug, or USB on PA11/PA12 (TYPE-C) - whichever its Klipper was built for",
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "note": "printed \"E-Motor\"",
+      "label": "printed"
+    },
+    "HOTEND0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB13"
+      },
+      "volts": 24,
+      "note": "printed \"Hotend 0\"; PB13 on v1.2 (PA2 on v1.1)",
+      "label": "printed"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PA3"
+      },
+      "label": "printed"
+    },
+    "FAN1": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA0"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "FAN2": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA1"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "PROBE": {
+      "type": "servo-probe",
+      "signals": {
+        "control": "mcu.PB9",
+        "signal": "mcu.PB8"
+      },
+      "note": "printed \"Probe\": PB8, GND, PB9, +5V, GND; BTT's sample configuration has a BLTouch's sensor on PB8 and its control on PB9",
+      "label": "printed"
+    },
+    "ENDSTOP_PB5": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB5"
+      },
+      "note": "one of the three inputs of the plug printed \"Endstop\" (+5V, GND, PB6, PB5, PB7)",
+      "label": "functional"
+    },
+    "ENDSTOP_PB6": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB6"
+      },
+      "note": "one of the three inputs of the plug printed \"Endstop\"",
+      "label": "functional"
+    },
+    "ENDSTOP_PB7": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PB7"
+      },
+      "note": "one of the three inputs of the plug printed \"Endstop\"",
+      "label": "functional"
+    },
+    "RGB": {
+      "type": "led",
+      "signals": {
+        "signal": "mcu.PD3"
+      },
+      "label": "printed"
+    },
+    "I2C": {
+      "type": "i2c",
+      "signals": {
+        "sda": "mcu.PB4",
+        "scl": "mcu.PB3"
+      },
+      "note": "printed \"I2C\": +5V, GND, PB3, PB4; BTT's sample configuration also has a filament switch on PB4 and a motion sensor on PB3",
+      "label": "printed"
+    },
+    "ACCEL": {
+      "type": "spi",
+      "signals": {
+        "cs": "mcu.PB12"
+      },
+      "note": "the ADXL345 soldered on, on the chip's SPI2 (clock PB10, MISO PB2, MOSI PB11)",
+      "label": "functional"
+    }
+  },
   "pins": {
     "PD0": {
       "uses": ["extruder driver step"]
@@ -105,10 +219,12 @@
     "klipper": "Klipper for an STM32G0B1, 8 MHz crystal, CAN bus on PB0/PB1 (or USB on PA11/PA12), with or without BTT's boot loader (Klipper's config/sample-bigtreetech-ebb-canbus-v1.2.cfg)",
     "file": "the user's klipper.bin"
   },
-  "labels_known": false,
-  "labels_about": "the board's printed connector labels are not checked yet (BTT's pin diagram is a picture): the pins are named by what Klipper's sample configuration puts on them; PB5-PB7 by the board's documented endstop/probe inputs, not checked",
+  "labels_known": true,
+  "labels_about": "the connectors' names are those of BTT's pin diagram for the EBB36 CAN V1.1 and V1.2 (\"printed\"); a name of ours where one plug has several inputs or the diagram names none (\"functional\"). The thermistor input's pull-up is not in the diagram: not given here. The PT100/PT1000 input (a MAX31865 on SPI1: CS PA4) has no connector here: no part type reads it.",
   "sources": [
     "Klipper's config/sample-bigtreetech-ebb-canbus-v1.2.cfg (v0.12.0-125)",
-    "BTT's EBB repository README (github.com/bigtreetech/EBB): STM32G0B1CBT6; v1.2's heater on PB13 (PA2 on v1.1); CAN on PB0/PB1, USB on PA11/PA12"
+    "BTT's EBB repository README (github.com/bigtreetech/EBB): STM32G0B1CBT6; v1.2's heater on PB13 (PA2 on v1.1); CAN on PB0/PB1, USB on PA11/PA12",
+    "BTT's pin diagram \"EBB36 CAN V1.1&V1.2-PIN.png\" (github.com/bigtreetech/EBB, EBB CAN V1.1 and V1.2 (STM32G0B1)/EBB36 CAN V1.1 and V1.2/Hardware): every connector above",
+    "BTT's sample-bigtreetech-ebb-canbus-v1.2.cfg in the same repository"
   ]
 }

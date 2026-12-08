@@ -102,6 +102,34 @@ fn fit(def: &Value, chip_def: &str, i: usize, protos: &[Proto]) -> (usize, Index
                     && p.lines.get("step").is_some_and(|s| drv["pins"]["step"] == pin(s))
                     && p.lines.get("dir").is_some_and(|s| drv["pins"]["dir"] == pin(s))
             });
+            // ... or a socket for a driver module, whose lines are the motor's
+            let socket = connectors.iter().filter(|(name, _)| !used.contains(name)).find(|(_, c)| {
+                c["type"] == "coils"
+                    && c["from"].is_null()
+                    && p.lines.get("step").is_some_and(|s| c["signals"]["step"] == pin(s))
+                    && p.lines.get("dir").is_some_and(|s| c["signals"]["dir"] == pin(s))
+            });
+            if let (None, Some((name, c))) = (found, socket) {
+                let mut overrides = Map::new();
+                // (the part names the module: `place`)
+                overrides.insert("is".to_string(), json!(true));
+                matched += 2;
+                for line in ["uart", "uart_tx", "diag", "cs"] {
+                    match (p.lines.get(line), c["signals"][line].is_null()) {
+                        (Some(o), false) if c["signals"][line] == pin(o) => matched += 1,
+                        (Some(_), _) => {
+                            overrides.insert(line.to_string(), json!(true));
+                        }
+                        (None, false) => {
+                            overrides.insert(line.to_string(), Value::Null);
+                        }
+                        (None, true) => {}
+                    }
+                }
+                used.push(name);
+                placements.insert(p.id.clone(), Placement { connector: name.clone(), overrides });
+                continue;
+            }
             let Some((name, c)) = found else { continue };
             let drv = &def["onboard"][c["from"].as_str().and_then(|f| f.split('.').next()).unwrap_or("")];
             let mut overrides = Map::new();
@@ -290,10 +318,16 @@ pub fn place(p: &Proto, fits: &[Fit], board_ids: &[String]) -> (String, Value) {
                 .overrides
                 .iter()
                 .map(|(line, v)| {
+                    if line == "is" {
+                        // (a driver module in a socket: its type)
+                        return (line.clone(), json!(p.driver.as_deref().unwrap_or(unknown::NO_BUS_DRIVER)));
+                    }
                     (line.clone(), if v.is_null() { Value::Null } else { p.lines.get(line).map(|l| json!(raw(l))).unwrap_or(Value::Null) })
                 })
                 .collect();
-            if !overrides.is_empty() {
+            if overrides.len() == 1 && overrides.contains_key("is") {
+                part.insert("driver".into(), overrides["is"].clone());
+            } else if !overrides.is_empty() {
                 part.insert("driver".into(), Value::Object(overrides));
             }
         }

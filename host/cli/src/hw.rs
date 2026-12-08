@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|export-config [PART...|--whole] [--out FILE]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|review|confirm N|PATH|--all [MARK]|accept|--json]";
+pub const USAGE: &str = "hw ID [check|json|--json|set PART key=value...|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|remove PART|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|disable PART|enable PART|run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|export-config [PART...|--all] [--out FILE]|update PATH|all|history|undo|revert STAMP|template|review|confirm N|PATH|--all [MARK]|accept|adopt [--dry-run] [--anyway]|unadopt]; format 1 (being retired): hw ID [topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -301,7 +301,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                             out = Some(args.get(i).cloned().ok_or_else(|| anyhow::anyhow!("--out FILE"))?);
                         }
                         "--whole" | "--all" => {}
-                        w if w.starts_with('-') => bail!("hw ID export-config [PART ...|--whole] [--out FILE]: not \"{w}\""),
+                        w if w.starts_with('-') => bail!("hw ID export-config [PART ...|--all] [--out FILE]: not \"{w}\""),
                         w => only.push(w.to_string()),
                     }
                     i += 1;

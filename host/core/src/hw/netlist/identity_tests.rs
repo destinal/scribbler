@@ -132,6 +132,18 @@ fn a_printer_of_the_user_s_own_lowers_byte_for_byte() {
     let diff = super::draft::differences(&theirs, &ours);
     assert!(diff.is_empty(), "{diff:?}\n{}", d.said.join("\n"));
     assert_eq!(serde_json::to_string_pretty(&ours).unwrap(), serde_json::to_string_pretty(&theirs).unwrap());
+    // the two boards are BTT's own, found by their connectors: the Octopus's motors in its driver sockets, each
+    // naming its driver module; a "stalled" line on an end switch input is the part's own
+    let f = &d.file;
+    assert_eq!(
+        (&f["boards"]["main"]["is"], &f["boards"]["ebbcan"]["is"]),
+        (&json!("bigtreetech/octopus-v1.1"), &json!("bigtreetech/ebb36-v1.2"))
+    );
+    assert_eq!(f["parts"]["stepper_x"]["on"], "main.MOTOR0");
+    assert_eq!(f["parts"]["stepper_x"]["driver"], json!({"is": "driver/tmc2209", "diag": "main.mcu.PG6"}));
+    assert_eq!((&f["parts"]["stepper_z"]["on"], &f["parts"]["stepper_z"]["driver"]), (&json!("main.MOTOR2"), &json!("driver/tmc2209")));
+    assert_eq!((&f["parts"]["extruder"]["on"], &f["parts"]["hotend"]["on"]), (&json!("ebbcan.E_MOTOR"), &json!("ebbcan.HOTEND0")));
+    assert_eq!((&f["parts"]["bed_heater"]["on"], &f["parts"]["bed_temp"]["on"]), (&json!("main.BED_OUT"), &json!("main.TB")));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

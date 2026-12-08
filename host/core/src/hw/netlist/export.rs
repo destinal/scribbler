@@ -1,4 +1,4 @@
-//! `hw ID export-config [PART ...|--whole]` for a printer on its hardware file: the printer.cfg lines its parts
+//! `hw ID export-config [PART ...|--all]` for a printer on its hardware file: the printer.cfg lines its parts
 //! want, made from the config check's table (`lint-klipper.json`: for each kind of section, which pin key wants
 //! which signal of which kind of part, and which way round). Nothing writes printer.cfg: the lines are printed
 //! for the user to put in by hand; once they are in, the config check finds the part where it is.
