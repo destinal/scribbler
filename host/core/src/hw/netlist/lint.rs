@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
-fn table() -> &'static Value {
+pub(super) fn table() -> &'static Value {
     static T: OnceLock<Value> = OnceLock::new();
     T.get_or_init(|| serde_json::from_str(include_str!("lint-klipper.json")).expect("lint-klipper.json"))
 }
@@ -120,7 +120,7 @@ impl Cfg {
         }
     }
 
-    fn get(&self, section: &str, key: &str) -> Option<&Val> {
+    pub fn get(&self, section: &str, key: &str) -> Option<&Val> {
         self.sections.get(section)?.keys.get(key)
     }
 
@@ -448,7 +448,7 @@ fn kind_of(section: &str) -> (&str, &str) {
     section.split_once(' ').unwrap_or((section, ""))
 }
 
-fn spec_for(section: &str) -> Option<&'static Value> {
+pub(super) fn spec_for(section: &str) -> Option<&'static Value> {
     let (kind, _) = kind_of(section);
     table()["sections"]
         .as_array()?
@@ -461,7 +461,7 @@ fn noun(rule: &str) -> String {
 }
 
 /// The machine's chip a configuration's chip name means ("mcu", "nozzle_mcu", "leveling_mcu").
-fn chip_named(m: &Machine, name: &str) -> Option<usize> {
+pub(super) fn chip_named(m: &Machine, name: &str) -> Option<usize> {
     let short = match name {
         "leveling_mcu" | "bed_mcu" => "bed",
         n => n.strip_suffix("_mcu").unwrap_or(n),

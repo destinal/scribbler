@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|--json]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|replace PART TYPE [key=value...]|board ROLE TYPE|export-config [PART...|--whole] [--out FILE]|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|--json]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -241,6 +241,34 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 }
                 Ok(())
             }
+            // the printer.cfg lines of its parts (all of them, or those named), made from the config check's table:
+            // printed, or written to a file of the user's - never into the printer's configuration
+            Some("export-config") => {
+                let mut out = None;
+                let mut only = Vec::new();
+                let mut i = 1;
+                while i < args.len() {
+                    match args[i].as_str() {
+                        "--out" => {
+                            i += 1;
+                            out = Some(args.get(i).cloned().ok_or_else(|| anyhow::anyhow!("--out FILE"))?);
+                        }
+                        "--whole" | "--all" => {}
+                        w if w.starts_with('-') => bail!("hw ID export-config [PART ...|--whole] [--out FILE]: not \"{w}\""),
+                        w => only.push(w.to_string()),
+                    }
+                    i += 1;
+                }
+                let text = hw::netlist::export::text(m, (!only.is_empty()).then_some(&only[..]))?;
+                match out {
+                    Some(file) => {
+                        std::fs::write(&file, &text).map_err(|err| anyhow::anyhow!("{file}: {err}"))?;
+                        eprintln!("{file}: the lines (put them into printer.cfg yourself; nothing of the printer was written)");
+                    }
+                    None => print!("{text}"),
+                }
+                Ok(())
+            }
             // kits: parts added together (the K1 Series CFS Upgrade Kit), each an ordinary part afterwards
             Some("kits") => {
                 for l in hw::netlist::kit::list(m) {
@@ -268,7 +296,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 }
                 Ok(())
             }
-            Some(op @ ("set" | "plug" | "add" | "remove" | "rename" | "history" | "undo" | "revert")) => {
+            Some(op @ ("set" | "plug" | "add" | "remove" | "rename" | "replace" | "board" | "history" | "undo" | "revert")) => {
                 use hw::netlist::edit;
                 let rest = &args[1..];
                 let lines = match (op, rest.len()) {
@@ -279,6 +307,13 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                     ("set", _) => bail!("hw ID set PART key=value ...   (a parameter of the part's type, on=WHERE, drives=, senses=, cfg=\"KLIPPER SECTION\", note=, at=JOINT:POS; key= with nothing after it takes the key out)"),
                     ("plug", 2) => edit::plug(m, &rest[0], &rest[1])?,
                     ("plug", _) => bail!("hw ID plug PART WHERE   (WHERE: board.CONNECTOR, board.chip.PIN, or signal=pin,signal=pin)"),
+                    ("replace", n) if n >= 2 && rest[2..].iter().all(|a| a.contains('=')) => {
+                        let pairs: Vec<(String, String)> = rest[2..].iter().filter_map(|a| a.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect();
+                        edit::replace(m, &rest[0], &rest[1], &pairs)?
+                    }
+                    ("replace", _) => bail!("hw ID replace PART TYPE [key=value ...]   (another type in the same place: `scribbler parts devices` lists the types)"),
+                    ("board", 2) => edit::board(m, &rest[0], &rest[1])?,
+                    ("board", _) => bail!("hw ID board ROLE TYPE   (another board in its place, the parts on its connectors of the same names: `scribbler parts boards` lists them)"),
                     ("add", _) => edit::add(m, rest)?,
                     ("remove", 1) => edit::remove(m, &rest[0])?,
                     ("remove", _) => bail!("hw ID remove PART"),
@@ -296,7 +331,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 Ok(())
             }
             Some(other) => bail!("`hw ID {other}` is not available for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
-                                  lint, ack, unack, fix, set, plug, add, remove, rename, kits, add-kit, remove-kit, holder, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
+                                  lint, ack, unack, fix, set, plug, add, remove, rename, replace, board, export-config, kits, add-kit, remove-kit, holder, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
         };
     }
     if args.first().map(String::as_str) == Some("export-config") {

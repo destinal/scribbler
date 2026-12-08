@@ -722,3 +722,13 @@ of the Creator 5 and 5 Pro are their base models' machines, `variant_of`).
   nothing of printer.json; a start refuses a network setting whose part is disabled (or, where the board's
   Ethernet is a USB adapter, missing). A file without network parts: the board's networks as before.
 
+### Phase 7: replace, board, the lines a part wants (`src/hw/netlist/edit.rs`, `export.rs`)
+
+- `hw ID replace PART TYPE [key=value ...]`: another type in the same place; where it is, what it drives or
+  senses, its section stay; values the new type has too are kept, the rest dropped (each said).
+- `hw ID board ROLE TYPE`: another board in a board's place; parts and lines stay on the connectors of the
+  same names; a board without one (or with one of another type) is refused, naming the part and its line.
+- `hw ID export-config [PART ...|--whole] [--out FILE]`: the printer.cfg lines of the parts, from the config
+  check's table (`src/hw/netlist/lint-klipper.json`): pins, which way round, a thermistor's sensor_type, a
+  strip of lights' count and order. What the table does not judge (a pull-up, an enable pin's polarity) is
+  kept as printer.cfg has it. Never written into printer.cfg: put in by hand, the config check then agrees.

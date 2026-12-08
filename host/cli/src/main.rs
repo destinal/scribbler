@@ -629,6 +629,17 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      saves, back one save (again: one further), the file as a save or as the model's
                                      template has it. --json: the machine for a hardware page - boards, chips, parts
                                      with their values and what they may be, what is disabled, the config check
+  hw ID replace PART TYPE [key=value ...] | board ROLE TYPE
+                                     replace: a part of another type in the same place (a thermistor for another
+                                     kind); where it is, what it drives or senses and its section stay, its values the
+                                     new type has too are kept, the rest dropped - each said. board: another board in a
+                                     board's place; the parts stay on the connectors of the same names, and a board
+                                     that has no place for one is refused with the part and its line
+  hw ID export-config [PART ...|--whole] [--out FILE]
+                                     (a printer on its hardware file) the printer.cfg lines its parts want - their pins,
+                                     which way round, a thermistor's sensor_type - made from the config check's table:
+                                     every part, or those named. Put them into printer.cfg yourself: scribbler never
+                                     writes it. `hw ID lint` then says whether the two agree
   hw ID kits | add-kit KIT [ROLE=BOARD] [as=PREFIX] [boxes=N] [PART.KEY=VALUE ...] [--dry-run] | remove-kit KIT
                                      kits: parts that are fitted together (creality/k1-cfs-kit: the K1 Series CFS
                                      Upgrade Kit - its cutter lever, switch, chute and wiper, the USB cable and the CFS

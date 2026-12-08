@@ -734,3 +734,107 @@ fn a_holder_the_firmware_believes_elsewhere_is_a_note() {
     assert_eq!((h[0].class, h[0].key.as_str(), h[0].at.clone()), (Class::Note, "note:holder.t1", Some(("printer.cfg".to_string(), 4))));
     assert_eq!(h[0].what, "the firmware thinks T1's holder is at X 297.9 Y 107.1, but it is at X 298.605 Y 107.1 (mechanics.changer.docks[1].at): off by -0.705 mm in X and 0 mm in Y. Picking up or returning T1 will be that far off, as on a real printer; the firmware's holder calibration fixes it");
 }
+
+// ---- phase 7: the lines a part wants (`export`), and edits whose lines put in by hand make the check clean
+
+/// The lines put into the configuration by hand, as a user does: each key over the key of the same name in
+/// its section, or added at the section's end; a section printer.cfg does not have, at its end.
+fn applied(printer_cfg: &str, sections: &[super::super::export::Section]) -> String {
+    let mut lines: Vec<String> = printer_cfg.lines().map(str::to_string).collect();
+    for s in sections {
+        let head = format!("[{}]", s.name);
+        let Some(start) = lines.iter().position(|l| l.trim() == head) else {
+            let at = lines.iter().position(|l| l.starts_with("#*#")).unwrap_or(lines.len());
+            lines.splice(at..at, s.text().lines().map(str::to_string));
+            continue;
+        };
+        let end = lines[start + 1..]
+            .iter()
+            .position(|l| l.starts_with('[') || l.starts_with("#*#"))
+            .map(|e| start + 1 + e)
+            .unwrap_or(lines.len());
+        for (k, v) in &s.keys {
+            let key_at = (start + 1..end).find(|&i| lines[i].split([':', '=']).next().map(str::trim) == Some(k.as_str()));
+            match key_at {
+                Some(i) => lines[i] = format!("{k}: {v}"),
+                None => lines.insert(start + 1, format!("{k}: {v}")),
+            }
+        }
+    }
+    lines.join("\n") + "\n"
+}
+
+fn exported(hardware: &str, printer_cfg: &str, only: Option<&[String]>) -> Vec<super::super::export::Section> {
+    let (m, _) = read_text(hardware, &Defs::library()).unwrap();
+    super::super::export::sections(&m, Some(&Cfg::read(&files(printer_cfg))), only).unwrap()
+}
+
+#[test]
+fn the_ke_s_lines_are_those_of_its_configuration() {
+    // every pin key the export makes for the stock KE is the value its printer.cfg has (pull-ups aside)
+    let cfg = Cfg::read(&files(PRINTER_CFG));
+    let all = exported(&ke(), PRINTER_CFG, None);
+    let mut n = 0;
+    for s in &all {
+        for (k, v) in &s.keys {
+            let has = cfg.get(&s.name, k).unwrap_or_else(|| panic!("[{}] {k}: {v} - the configuration has no such key", s.name));
+            assert_eq!(has.text.replace(['^', ' '], ""), v.replace(' ', ""), "[{}] {k}", s.name);
+            n += 1;
+        }
+    }
+    assert!(n >= 25, "{n} keys: {all:#?}");
+    // and put into the configuration as they are, nothing changes
+    assert!(keys(&lint(&ke(), &applied(PRINTER_CFG, &all))).is_empty());
+}
+
+#[test]
+fn a_thermistor_replaced_and_its_lines_put_in_by_hand_check_clean() {
+    let (t, said) = super::super::edit::replaced(&ke(), &Defs::library(), "hotend_temp", "thermistor/generic-3950", &[]).unwrap();
+    assert_eq!(said[0], "hotend_temp: thermistor/ntc-100k -> thermistor/generic-3950");
+    // (where it is, what it senses and its section stay)
+    let doc = jsonc::parse(&t).unwrap();
+    assert_eq!(doc.value["parts"]["hotend_temp"]["on"], "main.TH0");
+    let before = lint(&t, PRINTER_CFG);
+    assert!(matches!(&keys(&before)[..], [k] if k.contains("extruder.sensor_type")), "{:#?}", before.lines("KE", "ke", true));
+    let lines = exported(&t, PRINTER_CFG, Some(&["hotend_temp".to_string()]));
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text(), "[extruder]\nsensor_pin: PC5\nsensor_type: Generic 3950\n");
+    assert!(keys(&lint(&t, &applied(PRINTER_CFG, &lines))).is_empty());
+    // a type that does not fit the place: refused, nothing written
+    let e = super::super::edit::replaced(&ke(), &Defs::library(), "hotend_temp", "fan/fan", &[]).unwrap_err().to_string();
+    assert!(e.contains("NOT replaced"), "{e}");
+}
+
+#[test]
+fn parts_moved_to_other_connectors_and_their_lines_put_in_by_hand_check_clean() {
+    // the model fan and the board fan change sockets
+    let t = ke()
+        .replace("\"on\": \"main.FAN_MODEL\"", "\"on\": \"main.FAN_X\"")
+        .replace("\"on\": \"main.FAN_BOARD\"", "\"on\": \"main.FAN_MODEL\"")
+        .replace("\"on\": \"main.FAN_X\"", "\"on\": \"main.FAN_BOARD\"");
+    let before = lint(&t, PRINTER_CFG);
+    assert!(!keys(&before).is_empty());
+    let lines = exported(&t, PRINTER_CFG, Some(&["model_fan".to_string(), "board_fan".to_string()]));
+    assert_eq!(lines.len(), 2, "{lines:#?}");
+    assert!(
+        keys(&lint(&t, &applied(PRINTER_CFG, &lines))).is_empty(),
+        "{:#?}",
+        lint(&t, &applied(PRINTER_CFG, &lines)).lines("KE", "ke", true)
+    );
+}
+
+#[test]
+fn a_board_swapped_for_one_with_the_same_connectors_checks_clean() {
+    let (t, said) = super::super::edit::board_swapped(&ke(), &Defs::library(), "main", "creality/e3v3se-mainboard").unwrap();
+    assert!(said[0].starts_with("board main: creality/ke-mainboard -> creality/e3v3se-mainboard;"), "{said:?}");
+    assert!(said.iter().any(|l| l.contains("parts.hotend_temp: main.TH0")), "{said:?}");
+    let all = exported(&t, PRINTER_CFG, None);
+    assert!(
+        keys(&lint(&t, &applied(PRINTER_CFG, &all))).is_empty(),
+        "{:#?}",
+        lint(&t, &applied(PRINTER_CFG, &all)).lines("KE", "ke", true)
+    );
+    // one whose connectors differ: refused with what has no place
+    let e = super::super::edit::board_swapped(&ke(), &Defs::library(), "main", "creality/k1-nozzle-board").unwrap_err().to_string();
+    assert!(e.starts_with("NOT swapped") && e.contains("has no connector"), "{e}");
+}

@@ -268,6 +268,130 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
     write(m, &old, &text, vec![format!("added: {form}{line}")])
 }
 
+/// A part of another type in the same place (`hw ID replace PART TYPE [key=value ...]`): what the part says
+/// of itself - where it is, what it drives or senses, its section, label and note - stays; of its values those
+/// the new type has too are kept, the others go, each said. The new type must fit the place (checked as the
+/// file is read).
+pub fn replaced(old: &str, defs: &Defs, name: &str, is: &str, pairs: &[(String, String)]) -> anyhow::Result<(String, Vec<String>)> {
+    let doc = parsed(old)?;
+    let p = part(&doc, name)?;
+    let was = p["is"].as_str().unwrap_or("?").to_string();
+    let Some(ty) = defs.get("devices", is) else {
+        let all: Vec<String> =
+            crate::hw::library::list("devices").into_iter().filter(|(_, d)| d["netlist"]["rule"].is_string()).map(|(id, _)| id).collect();
+        anyhow::bail!("no part type \"{is}\" in the library{}", super::meant(is, all.iter()));
+    };
+    if was == is {
+        anyhow::bail!("{name} is a {is} already (`set {name} key=value` changes its values)");
+    }
+    let mut said = vec![format!("{name}: {was} -> {is}")];
+    let mut t = jsonc::set(old, &format!("parts.{name}.is"), &json!(is)).map_err(at)?;
+    let params = ty["netlist"]["params"].as_object().cloned().unwrap_or_default();
+    for (k, v) in p["set"].as_object().into_iter().flatten() {
+        if params.contains_key(k) {
+            said.push(format!("kept: {k}={}", jsonc::compact(v)));
+        } else {
+            t = jsonc::remove_member(&t, &format!("parts.{name}.set.{k}")).map_err(at)?;
+            said.push(format!("dropped: {k}={} (a {is} has no such value)", jsonc::compact(v)));
+        }
+    }
+    if p["set"].as_object().is_some_and(|o| o.keys().all(|k| !params.contains_key(k)) && !o.is_empty()) {
+        t = jsonc::remove_member(&t, &format!("parts.{name}.set")).map_err(at)?;
+    }
+    for (k, v) in pairs {
+        let (path, value) = placed(defs, is, k, v)?;
+        t = jsonc::set(&t, &format!("parts.{name}.{path}"), &value).map_err(at)?;
+        said.push(format!("{k}={v}"));
+    }
+    let (_, issues) =
+        super::read_text(&t, defs).map_err(|e| anyhow::anyhow!("NOT replaced - a {is} does not fit where {name} is: {e:#}"))?;
+    let _ = issues;
+    Ok((t, said))
+}
+
+/// `hw ID replace PART TYPE [key=value ...]`
+pub fn replace(m: &Machine, name: &str, is: &str, pairs: &[(String, String)]) -> anyhow::Result<Vec<String>> {
+    let old = file(m)?;
+    let (t, said) = replaced(&old, &defs_of(&m.dir), name, is, pairs)?;
+    write(m, &old, &t, said)
+}
+
+/// Another board in a board's place (`hw ID board ROLE TYPE`): the parts plugged into it stay plugged into the
+/// connectors of the same names, its lines to other boards on its connectors of the same names; where the new
+/// board has no such connector, or one of another type, nothing is changed and each is said with its line.
+pub fn board_swapped(old: &str, defs: &Defs, role: &str, is: &str) -> anyhow::Result<(String, Vec<String>)> {
+    let doc = parsed(old)?;
+    let Some(b) = doc.value["boards"].get(role) else {
+        let roles: Vec<String> = doc.value["boards"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
+        anyhow::bail!("no board \"{role}\" in the hardware file{} (its boards: {})", super::meant(role, roles.iter()), roles.join(", "));
+    };
+    let was = b["is"].as_str().unwrap_or("?").to_string();
+    let Some(new) = defs.get("boards", is) else {
+        let all: Vec<String> = crate::hw::library::list("boards").into_iter().map(|(id, _)| id).collect();
+        anyhow::bail!("no board \"{is}\" in the library{}", super::meant(is, all.iter()));
+    };
+    if was == is {
+        anyhow::bail!("{role} is a {is} already");
+    }
+    let old_def = defs.get("boards", &was).cloned().unwrap_or(Value::Null);
+    // what is plugged into it, by connector: parts ("on") and lines ("join")
+    let prefix = format!("{role}.");
+    let mut uses: Vec<(String, String)> = Vec::new();
+    for (id, p) in doc.value["parts"].as_object().into_iter().flatten() {
+        let ons: Vec<String> = match &p["on"] {
+            Value::String(s) => vec![s.clone()],
+            Value::Object(o) => o.values().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+            _ => vec![],
+        };
+        for on in ons.iter().filter(|o| o.starts_with(&prefix)) {
+            uses.push((format!("parts.{id}"), on[prefix.len()..].split('.').next().unwrap_or("").to_string()));
+        }
+    }
+    for (i, n) in doc.value["nets"].as_array().into_iter().flatten().enumerate() {
+        for end in n["join"].as_array().into_iter().flatten().filter_map(Value::as_str).filter(|e| e.starts_with(&prefix)) {
+            uses.push((format!("nets[{i}]"), end[prefix.len()..].split('.').next().unwrap_or("").to_string()));
+        }
+    }
+    let mut wrong = Vec::new();
+    let mut follows = Vec::new();
+    for (at, conn) in &uses {
+        let line = doc.line(at).map(|l| format!(" ({}:{l})", crate::hw::FILE)).unwrap_or_default();
+        let (o, n) = (&old_def["connectors"][conn], &new["connectors"][conn]);
+        if o.is_null() {
+            // a chip's pin ("main.mcu.PA8"): the read below says whether the new board's chip has it
+            follows.push(format!("{at}: {role}.{conn}{line}"));
+        } else if n.is_null() {
+            wrong.push(format!("{at}{line}: {is} has no connector {conn}"));
+        } else if n["type"] != o["type"] {
+            wrong.push(format!(
+                "{at}{line}: {is}'s {conn} is a {} connector, not a {} one",
+                n["type"].as_str().unwrap_or("?"),
+                o["type"].as_str().unwrap_or("?")
+            ));
+        } else {
+            follows.push(format!("{at}: {role}.{conn}{line}"));
+        }
+    }
+    if !wrong.is_empty() {
+        anyhow::bail!(
+            "NOT swapped - what is plugged into {role} has no place on a {is}:\n  {}\nMove those parts first (`plug PART WHERE`) or remove them; then swap the board",
+            wrong.join("\n  ")
+        );
+    }
+    let t = jsonc::set(old, &format!("boards.{role}.is"), &json!(is)).map_err(at)?;
+    super::read_text(&t, defs).map_err(|e| anyhow::anyhow!("NOT swapped - with a {is} as {role}, the file does not read: {e:#}"))?;
+    let mut said = vec![format!("board {role}: {was} -> {is}; {} connection(s) follow by connector name", follows.len())];
+    said.extend(follows.into_iter().map(|f| format!("  {f}")));
+    Ok((t, said))
+}
+
+/// `hw ID board ROLE TYPE`
+pub fn board(m: &Machine, role: &str, is: &str) -> anyhow::Result<Vec<String>> {
+    let old = file(m)?;
+    let (t, said) = board_swapped(&old, &defs_of(&m.dir), role, is)?;
+    write(m, &old, &t, said)
+}
+
 /// `hw ID remove NAME`: the part out of the file, with its line. Refused while something still
 /// refers to it (a thermistor that senses it, the kinematics): said with the line.
 pub fn remove(m: &Machine, name: &str) -> anyhow::Result<Vec<String>> {
