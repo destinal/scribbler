@@ -417,9 +417,7 @@ static void hand_place(BoardState *s, double x, double y)
         s->refused[axis] = 0;
         s->axis_blocked[axis] = false;
     }
-    axis_give_place(s);
-    axis_stop_update(s, AXIS_X);
-    axis_stop_update(s, AXIS_Y);
+    axis_give_place(s);                         /* (and the end switches) */
     docks_update(s);
 }
 

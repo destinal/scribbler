@@ -9942,6 +9942,25 @@ static void axis_stop_update(BoardState *s, int axis)
 }
 
 /*
+ * A step of `axis`'s motor: its end switch - and on a CoreXY both X's and Y's, as either motor
+ * moves the carriage in X and in Y (axis_give_place() does the same for belts that give).
+ * Until 2026-12-07 only the stepped motor's axis: a step of motor A alone took the carriage
+ * across the Y switch unseen, stop_told[] still had the other side, and when the switch's chip
+ * looked meanwhile (for any pin of its, or a `control` word) it kept the switch pressed with the
+ * carriage gone - until the next look.  An X move along the Y switch's edge (OpenCreator's holder
+ * measurement ends there) did it; every G28 then failed: "Endstop y still triggered after retract".
+ */
+static void axis_stops_stepped(BoardState *s, int axis)
+{
+    if (s->d->corexy && axis <= AXIS_Y) {
+        axis_stop_update(s, AXIS_X);
+        axis_stop_update(s, AXIS_Y);
+    } else {
+        axis_stop_update(s, axis);
+    }
+}
+
+/*
  * The filament cutter's lever stands at the end of X.  The Hi finds it with its closed-loop X
  * motor: the drive says "stalled" on a line of its own (high) when the carriage is held up,
  * and Creality's MOTOR_CHECK_CUT_POS (~/scribbler-work/src/hi-cut-pos.md) goes at it from X 250
@@ -10254,6 +10273,8 @@ static void axis_give_place(BoardState *s)
     cutter_update(s);
     kit_update(s);
     changer_update(s);
+    axis_stop_update(s, AXIS_X);                /* (a step, a fall back, a hand: X and Y may both have moved) */
+    axis_stop_update(s, AXIS_Y);
 }
 
 static void axis_step_give(BoardState *s, int axis, bool up)
@@ -10320,7 +10341,6 @@ static void axis_step_give(BoardState *s, int axis, bool up)
     s->asked[0] = asked[0];
     s->asked[1] = asked[1];
     axis_give_place(s);
-    axis_stop_update(s, axis);
 }
 
 static void axis_step(BoardState *s, int axis, int level)
@@ -10394,7 +10414,7 @@ static void axis_move(BoardState *s, int axis, bool up)
     if (axis <= AXIS_Y) {
         xyh_note(s, axis);                      /* for accelerometers (accel_res_advance()) */
     }
-    axis_stop_update(s, axis);
+    axis_stops_stepped(s, axis);
     if (axis == AXIS_X || (kit_lever(d) && axis <= AXIS_Y)) {
         cutter_update(s);                       /* (the K1 kit's lever is struck along Y) */
     }
