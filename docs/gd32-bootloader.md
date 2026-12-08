@@ -461,6 +461,36 @@ repeated default handler, the SysTick handler and one serial interrupt handler, 
 zeros up to the version string at 0x200. Images of the same app version built for
 different loader IDs are identical up to 0x20C.
 
+### Rebuilding the overwritten bytes
+
+The bytes a dumper replaces at the app's start are not lost. Every Creality Klipper build
+we have holds each of them somewhere else as well:
+
+| App offset | What | Rebuilt from |
+| --- | --- | --- |
+| 0x00 | Initial SP | Klipper's reset handler loads the same value: `cpsid i; r3 = SP; r2 = start; mov sp, r3; bx r2`. The SP is a literal after it (`ldr r3, [pc, #8]`), or `movw`/`movt` in the bed0 builds. |
+| 0x04 | Reset vector | The address of that routine. It occurs exactly once in each image. |
+| 0x08–0x37 | NMI, faults, SVCall, DebugMon, reserved | Always the default handler (`b .`), which the rest of the table repeats. The first other vector is SysTick at 0x3C (bed0: 0x80, noz0 S06: 0x7C). |
+
+Tested on the 35 distinct mcu0, noz0, noz1 and bed0 images in Creality's firmware
+(chip types G32, G31, G30, G21 and S06). After blanking the first 56 bytes, the rule
+rebuilt all 35 exactly. A program other than Creality's Klipper would need its own rule.
+
+### `gd32dump`: the whole procedure in one tool
+
+[`tools/gd32dump`](../tools/gd32dump/) runs on the K1 itself and reads a GD32's whole
+flash through this loader:
+1. It resets the chip, then reads the loader ID, app version and page size.
+2. It uploads a 56-byte Thumb-1 dumper that reads the flash size from the chip.
+3. It captures the stream until two copies agree.
+4. It rebuilds the 56 bytes by the rule above, and checks them against Creality's file
+   for that version when one is on the board.
+5. It writes just those 56 bytes back.
+6. It checks the version, optionally reads the flash back over SWD, and starts the app.
+
+On the K1 mainboard the run takes 1 min 44 s, SWD check included. The saved image was
+identical to the stock SWD read, and so was the chip afterwards.
+
 ### Over SWD, from the SoC
 
 Creality wired mcu0's debug port to the X2000E. No stock script or program uses it.
