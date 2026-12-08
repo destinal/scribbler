@@ -274,8 +274,8 @@ pub fn new_printer(
     if let Some(note) = mach.prepare()? {
         say(&note);
     }
-    // its hardware file: drafted from its printer.cfg, where that gives the same machine (`hw::netlist::own`)
-    crate::hw::netlist::own::at_create(&mut mach, say);
+    // its hardware file: drafted from its printer.cfg (`hw::netlist::own`)
+    crate::hw::netlist::own::at_create(&mut mach, say)?;
     say("ready");
     Ok(())
 }

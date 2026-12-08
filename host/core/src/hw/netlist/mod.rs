@@ -2437,6 +2437,8 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
+mod reference_tests;
+#[cfg(test)]
 mod strict_tests;
 #[cfg(test)]
 mod tests;

@@ -106,24 +106,20 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("adopt") {
-        // to its model's template (a format 3 hardware.json), only if printer.json then stays byte for byte what it is;
-        // --anyway: all the same, the template's machine with the differences listed (undone by `unadopt`)
+        // gives a printer that has no hardware file of its own yet one, now (a start does the same): its model's
+        // template where that is the same machine, else a file drafted from its printer.cfg - what differs is listed
         if let Some(other) = args[1..].iter().find(|a| *a != "--dry-run" && *a != "--anyway") {
-            bail!("hw ID adopt [--dry-run] [--anyway]: not \"{other}\"  (--dry-run: say what would be done and what differs, change nothing; \
-                   --anyway: move to the template even where it differs from what printer.cfg gives - the differences are listed and kept in the printer's history)");
+            bail!("hw ID adopt [--dry-run]: not \"{other}\"  (--dry-run: say what would be done and what differs, change nothing)");
         }
-        let (dry, anyway) = (args.iter().any(|a| a == "--dry-run"), args.iter().any(|a| a == "--anyway"));
-        let done = hw::netlist::adopt::adopt_with(m, dry, anyway)?;
+        let dry = args.iter().any(|a| a == "--dry-run");
+        let done = hw::netlist::adopt::adopt(m, dry)?;
         for l in &done.lines {
             println!("{l}");
-        }
-        if !done.identical && !anyway {
-            std::process::exit(1);
         }
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("unadopt") {
-        // back to following its printer.cfg, as before `adopt`; its hardware file is kept beside
+        // the printer's files as they were before it was given its hardware file (for an earlier scribbler); the file is kept beside
         if let Some(other) = args.get(1) {
             bail!("hw ID unadopt: not \"{other}\"");
         }

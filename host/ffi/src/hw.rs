@@ -136,7 +136,8 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
         let adopted = netlist::adopted(&m.dir);
         let mut out = json!({"running": m.running(), "adopted": adopted,
             "template": m.model()["id"].as_str().and_then(netlist::adopt::template_for).map(|(t, _)| t),
-            "kept": m.dir.join(netlist::KEPT).is_file(), "moves": netlist::adopt::moves_said(&m), "taken_back": netlist::adopt::taken_back(&m.dir)});
+            // ("taken_back": always false now - a printer is given a hardware file at every start; kept for the page that reads it)
+            "kept": m.dir.join(netlist::KEPT).is_file(), "moves": netlist::adopt::moves_said(&m), "taken_back": false});
         if adopted {
             out["hardware_file"] = netlist::status(&m).unwrap_or(Value::Null);
             let file = std::fs::read_to_string(m.dir.join(hw::FILE))

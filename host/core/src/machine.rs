@@ -1026,9 +1026,16 @@ impl Machine {
                 .map_err(|e| anyhow!("{}", e.replace("hw ID", &format!("hw {}", self.id))))?;
         }
         let mut note = self.prepare()?;
-        // a printer that follows its printer.cfg (Legacy) moves to its model's template here, by itself, where the
-        // template gives byte for byte the printer.json just written (hw::netlist::adopt::at_start; said in the note)
+        // a printer made by an earlier version, with no hardware file of its own yet (it followed its printer.cfg): it
+        // is given one here, by itself (hw::netlist::adopt::at_start; said in the note), and its printer.json is then
+        // made again, from the file
+        let had_file = crate::hw::netlist::adopted(&self.dir);
         let moved = crate::hw::netlist::adopt::at_start(self);
+        if !had_file && crate::hw::netlist::adopted(&self.dir) {
+            // (what both descriptions say - a chip left out for want of firmware - is said once)
+            let again = self.prepare()?.filter(|a| note.as_ref() != Some(a));
+            note = Some(note.into_iter().chain(again).collect::<Vec<_>>().join("\n")).filter(|n| !n.is_empty());
+        }
         if !moved.is_empty() {
             note = Some(note.into_iter().chain(moved).collect::<Vec<_>>().join("\n"));
         }

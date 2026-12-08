@@ -1,0 +1,179 @@
+{
+  "about": "What each printer template is lowered with for its reference output (NAME.printer.json beside this file): the names of its chips' firmware files as a printer's fw/ folder has them (their contents are not read), and the firmware's own settings a start reads from printer.cfg (a driver's microsteps and current). A new template needs a line here and its reference: SCRIBBLER_WRITE_REFERENCE=1 cargo test -p scribbler-core reference_output. Not in a reference: what a start takes from the printer's own printer.cfg beyond these (the firmware's own thermistor tables, calibration figures), and the boards behind a chip",
+  "templates": {
+    "creality/ender3-v3-ke": {
+      "fw": [
+        "mcu0_001_G32-mcu0_005_000.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/cr10-se": {
+      "fw": [
+        "mcu0_001_G32-mcu0_005_000.bin",
+        "noz0_001_G30-noz0_005_000.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/ender3-v3-se": {
+      "fw": [
+        "e3v3se.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/ender5-max": {
+      "fw": [
+        "mcu0_001_G32-mcu0_005_000.bin",
+        "noz0_001_G30-noz0_005_000.bin",
+        "bed0_110_G21-bed0_003_000.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/k1": {
+      "fw": [
+        "bed0_100_G21-bed0_004_000.bin",
+        "bed0_110_G21-bed0_004_000.bin",
+        "mcu0_110_G32-mcu0_004_000.bin",
+        "mcu0_120_G32-mcu0_004_000.bin",
+        "noz0_110_G30-noz0_002_000.bin",
+        "noz0_110_S06-noz0_000_000.bin",
+        "noz0_120_G30-noz0_003_000.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/k1c": {
+      "fw": [
+        "bed0_100_G21-bed0_004_000.bin",
+        "bed0_110_G21-bed0_004_000.bin",
+        "mcu0_110_G32-mcu0_004_000.bin",
+        "mcu0_120_G32-mcu0_004_000.bin",
+        "noz0_110_G30-noz0_002_000.bin",
+        "noz0_110_S06-noz0_000_000.bin",
+        "noz0_120_G30-noz0_003_000.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/k1-se": {
+      "fw": [
+        "bed0_100_G21-bed0_004_000.bin",
+        "bed0_110_G21-bed0_004_000.bin",
+        "mcu0_110_G32-mcu0_004_000.bin",
+        "mcu0_120_G32-mcu0_004_000.bin",
+        "noz0_110_G30-noz0_002_000.bin",
+        "noz0_110_S06-noz0_000_000.bin",
+        "noz0_120_G30-noz0_003_000.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/k1-max": {
+      "fw": [
+        "bed0_100_G21-bed0_004_000.bin",
+        "bed0_110_G21-bed0_004_000.bin",
+        "mcu0_110_G32-mcu0_004_000.bin",
+        "mcu0_120_G32-mcu0_004_000.bin",
+        "noz0_110_G30-noz0_002_000.bin",
+        "noz0_110_S06-noz0_000_000.bin",
+        "noz0_120_G30-noz0_003_000.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/k1c-cfsc": {
+      "fw": [
+        "mcu0_120_G32.bin",
+        "noz0_120_G30.bin",
+        "bed0_110_G21.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/k1max-cfsc": {
+      "fw": [
+        "mcu0_120_G32.bin",
+        "noz0_120_G30.bin",
+        "bed0_110_G21.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n"
+    },
+    "creality/hi": {
+      "fw": [
+        "mcu0_110_G32-mcu0_020_000.bin",
+        "noz0_110_G30-noz0_019_000.bin"
+      ],
+      "cfg": "[stepper_z]\nmicrosteps: 32\n[stepper_z1]\nmicrosteps: 32\n"
+    },
+    "creality/ender3-v4": {
+      "fw": [
+        "mcu0_140_G31-mcu0_022_000.bin",
+        "noz0_110_G30-noz0_019_000.bin"
+      ]
+    },
+    "creality/k2": {
+      "fw": [
+        "mcu0_120_G32-mcu0_001_000.bin",
+        "noz0_130_G30-noz0_021_000.bin"
+      ]
+    },
+    "creality/k2-pro": {
+      "fw": [
+        "mcu0_120_G32-mcu0_001_000.bin",
+        "noz0_130_G30-noz0_021_000.bin"
+      ]
+    },
+    "creality/k3": {
+      "fw": [
+        "mcu0_110_G41-mcu0_121_000.bin",
+        "noz1_100_G30-noz1_110_000.bin",
+        "mot2_022_C30-mot2_002_094.bin"
+      ]
+    },
+    "creality/sparkx-i7": {
+      "fw": [
+        "mcu0_110_G31-mcu0_028_000.bin",
+        "noz0_110_G30-noz0_026_000.bin",
+        "bed0_110_G21-bed0_017_000.bin"
+      ]
+    },
+    "creality/sparkx-i8": {
+      "fw": [
+        "mcu0_110_G31-mcu0_027_000.bin",
+        "noz0_110_G31-noz0_031_000.bin",
+        "bed0_110_G21-bed0_017_000.bin"
+      ]
+    },
+    "creality/sparkx-i8-own": {
+      "fw": [
+        "amp_rv0.bin",
+        "noz0_110_G31-noz0_043_010.bin",
+        "bed0_110_G21-bed0_025_000.bin"
+      ]
+    },
+    "sovol/sv08": {
+      "fw": [
+        "Sv08_klipper_7.22.bin"
+      ]
+    },
+    "snapmaker/u1": {
+      "fw": [
+        "at32f403a.bin",
+        "at32f415.bin",
+        "gd32h757.bin"
+      ]
+    },
+    "flashforge/creator5": {
+      "fw": [
+        "eBoard.hex",
+        "mainBoardGD.hex",
+        "heaterBoard.hex",
+        "levelBoard.hex"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[mclib stepper_x]\nrun_current: 1.8\n[mclib stepper_y]\nrun_current: 1.8\n[mclib stepper_z]\nrun_current: 1.3\n"
+    },
+    "flashforge/creator5-pro": {
+      "fw": [
+        "eBoard.hex",
+        "mainBoardGD.hex",
+        "heaterBoard.hex",
+        "levelBoard.hex"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[mclib stepper_x]\nrun_current: 1.8\n[mclib stepper_y]\nrun_current: 1.8\n[mclib stepper_z]\nrun_current: 1.3\n"
+    }
+  }
+}

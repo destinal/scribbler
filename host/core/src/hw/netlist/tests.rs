@@ -638,19 +638,21 @@ fn a_new_printer_of_a_templated_model_is_made_on_the_file_with_its_chips_simulat
         .to_string()
         .contains("run=fast: emulated or mixed"));
 
-    // a firmware whose configuration the template does not give: the printer stays as it was made, and why is said
+    // a firmware whose configuration the template does not give: the printer is made on the nearest file, a draft, and
+    // what differs is said
     let mut m = printer("new-differs", "ender3-v3-ke", json!({}));
     std::fs::write(m.dir.join("printer.json"), data("netlist", "ke-simpleaf.printer.json")).unwrap();
     let said = std::cell::RefCell::new(Vec::new());
     adopt::at_create(&mut m, None, &|l| said.borrow_mut().push(l.to_string())).unwrap();
-    assert!(!adopted(&m.dir) && !m.dir.join(crate::hw::FILE).exists() && !m.dir.join(LOCK).exists());
+    assert!(adopted(&m.dir) && m.dir.join(LOCK).exists());
+    assert!(review::is_draft(&jsonc::parse(&file(&m)).unwrap().value));
     let said = said.into_inner().join("\n");
-    assert!(said.contains("follows its printer.cfg (Legacy)") && said.contains("height"), "{said}");
-    assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
+    assert!(said.contains("the nearest match, marked as a draft") && said.contains("  height: 243.0 now, 246.0 on the template"), "{said}");
 
-    // a model without a template (the K2 Plus, not supported yet): nothing is done to it
+    // a model without a template (the K2 Plus, not supported yet): it cannot be made, and how to make a file by hand is said
     let mut m = printer("new-k2plus", "k2-plus", json!({}));
-    adopt::at_create(&mut m, None, &|l| panic!("nothing to say: {l}")).unwrap();
+    let e = adopt::at_create(&mut m, None, &|l| panic!("nothing to say: {l}")).unwrap_err().to_string();
+    assert!(e.contains("no hardware template for the model \"k2-plus\"") && e.contains("scribbler hw import"), "{e}");
     assert!(!adopted(&m.dir) && !m.dir.join(crate::hw::FILE).exists());
     assert_eq!(stored_settings(&m), json!({"fast_heat": "on"}));
 }
@@ -909,27 +911,16 @@ fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
 }
 
 #[test]
-fn a_printer_that_cannot_go_back_stays_on_its_file() {
-    // (no configuration in this folder: the old way cannot describe the printer)
-    let mut m = printer("unadopt-refused", "ender3-v3-ke", json!({}));
-    assert!(adopt::unadopt(&mut m).unwrap_err().to_string().contains("follows its printer.cfg already"));
-    std::fs::write(m.dir.join(crate::hw::FILE), "{\"format\": 1, \"boards\": []}").unwrap();
-    adopt::at_create(&mut m, None, &|_| {}).unwrap();
-    let before: Vec<(String, Vec<u8>)> = [crate::hw::FILE, LOCK, BEFORE, "printer.json", "machine.json"]
-        .iter()
-        .map(|f| (f.to_string(), std::fs::read(m.dir.join(f)).unwrap()))
-        .collect();
+fn only_a_printer_that_was_moved_has_files_to_put_back() {
+    // one with no hardware file of its own yet
+    let mut m = printer("unadopt-none", "ender3-v3-ke", json!({}));
+    assert!(adopt::unadopt(&mut m).unwrap_err().to_string().contains("there is nothing to put back"));
+    // one made on its template, with no configuration to read: there was nothing before the file
+    adopt::from_template(&mut m, &|_| {}).unwrap();
+    let before = file(&m);
     let e = adopt::unadopt(&mut m).unwrap_err().to_string();
-    assert!(
-        e.starts_with("NOT taken back: the printer cannot be described from its printer.cfg")
-            && e.ends_with("It stays on its hardware.json."),
-        "{e}"
-    );
-    for (f, bytes) in &before {
-        assert_eq!(&std::fs::read(m.dir.join(f)).unwrap(), bytes, "{f}");
-    }
-    assert!(adopted(&m.dir) && !m.dir.join(KEPT).exists() && !m.dir.join(KEPT_LOCK).exists());
-    assert_eq!(run_of(&m), SIMULATED);
+    assert!(e.starts_with("this printer was made on its hardware file: there is nothing older to put back") && e.contains("undo"), "{e}");
+    assert!(adopted(&m.dir) && file(&m) == before && !m.dir.join(KEPT).exists());
 }
 
 /// Every file of a folder: its path, when it was written, what is in it.
@@ -982,7 +973,15 @@ fn a_dry_run_writes_nothing_of_the_printer_s() {
     assert!(!done.switched && !adopted(&m.dir), "{:?}", done.lines);
     assert!(done.lines[0].ends_with("nothing of the printer was written)"), "{:?}", done.lines);
     // (the comparison was made with the description of the configuration as it is now, not with the printer.json there was)
-    assert!(done.lines.iter().any(|l| l.contains("heat") || l.contains("NOT adopted")), "{:?}", done.lines);
+    // and its own configuration, which is not the KE template's machine, drafts to the same machine
+    assert!(done.identical && done.drafted, "{:?}", done.lines);
+    assert!(
+        done.lines
+            .iter()
+            .any(|l| l.starts_with("the hardware file drafted from its printer.cfg gives this printer's printer.json byte for byte")),
+        "{:?}",
+        done.lines
+    );
     let after = folder(&m.dir);
     assert!(
         after == before,
@@ -2315,18 +2314,20 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
     let said = adopt::at_start(&mut m);
     assert!(adopted(&m.dir) && m.dir.join(LOCK).is_file(), "{said:?}");
     assert_eq!(said.len(), 1);
-    assert!(said[0].starts_with("hardware: moved to its model's template creality/ender3-v3-ke at this start - the template gives byte for byte the hardware its printer.cfg gives"), "{}", said[0]);
     assert!(
-        said[0].contains(&format!("({} bytes of printer.json)", legacy.len()))
-            && said[0].contains("(chips: mcu simulated)")
-            && said[0].contains("hw netlist-test-auto-moves unadopt"),
+        said[0].starts_with(
+            "hardware: at this start the printer was given its own hardware file (hardware.json, format 3), a copy of the template \
+             creality/ender3-v3-ke. It describes the same machine as before, byte for byte."
+        ),
         "{}",
         said[0]
     );
+    assert!(said[0].ends_with("To put the files back: scribbler hw netlist-test-auto-moves unadopt"), "{}", said[0]);
     // the chips go on as they ran: the file says it, machine.json no longer does
     assert_eq!(run_of(&m), SIMULATED);
     assert!(stored_settings(&m).as_object().unwrap().keys().all(|k| !crate::simchips::is_setting(k)), "{}", stored_settings(&m));
-    assert!(file(&m).contains("by itself at a start: it gave byte for byte the hardware the printer's printer.cfg gave"), "{}", file(&m));
+    assert!(file(&m).contains("Made from the template creality/ender3-v3-ke by itself at a start."), "{}", file(&m));
+    assert!(!review::is_draft(&jsonc::parse(&file(&m)).unwrap().value));
     // printer.json is what it was, and kept as it was for the way back
     assert_eq!(std::fs::read(m.dir.join("printer.json")).unwrap(), legacy);
     assert_eq!(std::fs::read(m.dir.join(LEGACY_JSON)).unwrap(), legacy);
@@ -2344,12 +2345,12 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
     let history = edit::history(&m).unwrap().join("\n");
     assert!(
         history.contains(&format!(
-            "to the template {KE}, automatically at its start: the same hardware byte for byte ({} bytes of printer.json)",
+            "given a copy of the template {KE}, automatically at its start: the same machine byte for byte ({} bytes of printer.json)",
             legacy.len()
         )),
         "{history}"
     );
-    assert!(history.contains("back to following its printer.cfg: scribbler hw netlist-test-auto-moves unadopt"), "{history}");
+    assert!(history.contains("to put the files back as they were: scribbler hw netlist-test-auto-moves unadopt"), "{history}");
     // what its next start makes from the file is the same printer.json
     let c = checked(&m, &m.dir.join("cfg-now")).unwrap();
     let (mut d, mut g) = (c.out.description.clone(), c.out.guesses.clone());
@@ -2361,19 +2362,43 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
 }
 
 #[test]
-fn a_legacy_printer_whose_template_differs_stays_and_is_told_what_differs() {
-    // a KE whose printer.cfg SimpleAF replaced: its start's printer.json is not the template's
-    let mut m = printer("auto-stays", "ender3-v3-ke", json!({"chips": "simulated"}));
+fn a_legacy_printer_whose_template_differs_is_given_the_nearest_file_as_a_draft() {
+    // a KE whose printer.cfg SimpleAF replaced: its start's printer.json is not the template's (and the bare
+    // configuration of this test's printer drafts to nothing nearer)
+    let mut m = printer("auto-differs", "ender3-v3-ke", json!({"chips": "simulated"}));
     std::fs::write(m.dir.join("printer.json"), data("netlist", "ke-simpleaf.printer.json")).unwrap();
-    let before = folder(&m.dir);
     let said = adopt::at_start(&mut m);
-    assert!(!adopted(&m.dir));
+    assert!(adopted(&m.dir), "{said:?}");
     assert_eq!(said.len(), 1);
-    assert!(said[0].starts_with("hardware: follows its printer.cfg (Legacy): its model's template creality/ender3-v3-ke would differ in 3 place(s) (height: 243.0 now, 246.0 on the template; ...)"), "{}", said[0]);
-    assert!(said[0].contains("adopt --dry-run") && said[0].contains("Move to template"), "{}", said[0]);
-    // nothing of the printer was written: not its folder, not its settings, no record
-    assert!(folder(&m.dir) == before, "the printer's folder changed");
-    assert!(moves_of(&m).is_empty() && stored_settings(&m)["chips"] == SIMULATED);
+    assert!(
+        said[0].starts_with(
+            "hardware: at this start the printer was given its own hardware file (hardware.json, format 3), a copy of the template \
+             creality/ender3-v3-ke - the nearest match, marked as a draft. It differs from the machine printer.cfg described in 3 \
+             place(s): height: 243.0 now, 246.0 on the template; ...."
+        ),
+        "{}",
+        said[0]
+    );
+    assert!(said[0].contains(" item(s) to look over: scribbler hw netlist-test-auto-differs review"), "{}", said[0]);
+    // the file is a draft with each difference to look over; the record has them; the chip runs as it ran
+    let v = jsonc::parse(&file(&m)).unwrap().value;
+    assert!(review::is_draft(&v));
+    assert_eq!(v["draft"]["undecided"].as_array().map(Vec::len), Some(3));
+    assert_eq!(v["draft"]["undecided"][0]["what"], "printer.cfg describes this differently - height: 243.0 now, 246.0 on the template");
+    let items = review::items(&file(&m)).unwrap();
+    assert_eq!(items.iter().filter(|i| i.mark == "undecided").count(), 3);
+    let moves = moves_of(&m);
+    assert_eq!((moves[0]["identical"].as_bool(), moves[0]["differences"].as_array().map(Vec::len)), (Some(false), Some(3)));
+    assert_eq!(run_of(&m), SIMULATED);
+    let history = adopt::moves_said(&m).join("\n");
+    assert!(
+        history.contains(
+            "given a copy of the template creality/ender3-v3-ke, automatically at its start - the nearest match (3 difference(s)):"
+        ),
+        "{history}"
+    );
+    // the printer.json it had is kept, and what the file makes is the template's machine
+    assert_eq!(String::from_utf8(std::fs::read(m.dir.join(LEGACY_JSON)).unwrap()).unwrap(), data("netlist", "ke-simpleaf.printer.json"));
     // the differences in words, as `adopt --dry-run` and the Move to template dialog list them
     let has: Value = serde_json::from_str(&data("netlist", "ke-simpleaf.printer.json")).unwrap();
     let made: Value = serde_json::from_str(&data("netlist", "ke-stock.printer.json")).unwrap();
@@ -2400,23 +2425,23 @@ fn a_legacy_printer_whose_template_differs_stays_and_is_told_what_differs() {
         adopt::differences(&a, &b, adopt::NOW_AND_TEMPLATE),
         ["fan 2: {\"drive0\": \"0:PA9\", \"tach\": null} now only", "fan 4 drive0: \"2:PB3\" now, \"2:PB4\" on the template"]
     );
-    // a printer with fitted parts (lines only its printer.cfg carries) is not moved by itself, even where it would match
+    // a printer with fitted parts (machine.json "mods") is moved like any other
     let mut m = printer("auto-mods", "ender3-v3-ke", json!({}));
     m.meta["mods"] = json!({"neopixel": {}});
     m.save().unwrap();
     let said = adopt::at_start(&mut m);
-    assert!(!adopted(&m.dir) && said[0].contains("its fitted parts (neopixel) are lines of its printer.cfg only"), "{said:?}");
-    // a model without a template: not a word
+    assert!(adopted(&m.dir) && said[0].contains("byte for byte"), "{said:?}");
+    // a model without a template that is no printer of the user's own: it cannot be given a file, and is told how to make one
     let mut m = printer("auto-k2plus", "k2-plus", json!({}));
-    assert!(adopt::at_start(&mut m).is_empty() && !adopted(&m.dir));
+    let said = adopt::at_start(&mut m);
+    assert!(!adopted(&m.dir) && said[0].contains("could not be given one") && said[0].contains("scribbler hw import"), "{said:?}");
 }
 
-/// A KE that follows a configuration of its own (the template differs from it): moved by hand all the same (`adopt
-/// --anyway`, "Move to template"), then taken back (`unadopt`) - the printer is byte for byte what it was before the
-/// move: printer.json, its format 1 machine file, its settings word for word (a chosen dictionary too); and a start
-/// no longer moves it by itself.
+/// A KE that follows a configuration of its own (the template differs from it): its start gives it a file drafted from
+/// that configuration; `unadopt` then puts its files back byte for byte - printer.json, its format 1 machine file, its settings word
+/// for word (a chosen dictionary too) - and the next start gives it a hardware file again.
 #[test]
-fn a_move_is_undone_byte_for_byte_and_not_made_again_by_itself() {
+fn a_move_is_put_back_byte_for_byte_and_made_again_at_the_next_start() {
     use crate::simdict::tests::{made_up, program};
     let mut m = printer("undo", "ender3-v3-ke", json!({}));
     std::fs::create_dir_all(m.dir.join("cfg")).unwrap();
@@ -2437,41 +2462,38 @@ fn a_move_is_undone_byte_for_byte_and_not_made_again_by_itself() {
         (settings["chips"].as_str(), settings["chip.mcu"].as_str(), settings["chip.mcu.dict"].as_str()),
         (Some(EMULATED), Some(SIMULATED), Some("chip-dict/mcu/klipper.hex"))
     );
-    // a start: printer.json from its configuration (and its first format 1 machine file); the template differs - it stays
+    // a start: printer.json from its configuration (and its first format 1 machine file)
     m.prepare().unwrap();
-    let said = adopt::at_start(&mut m);
-    assert!(!adopted(&m.dir) && said[0].contains("would differ in"), "{said:?}");
     let keep = [crate::hw::FILE, "printer.json"];
     let before: Vec<Vec<u8>> = keep.iter().map(|f| std::fs::read(m.dir.join(f)).unwrap()).collect();
-    // the dry run lists what moving would change, and moves nothing
-    let dry = adopt::adopt_with(&mut m, true, true).unwrap();
-    assert!(!dry.switched && !dry.identical && !dry.differences.is_empty() && !adopted(&m.dir), "{:?}", dry.lines);
-    assert!(dry.lines.iter().any(|l| l.starts_with("Would be moved anyway (--anyway)")), "{:?}", dry.lines);
-    let refused = adopt::adopt(&mut m, false).unwrap();
-    assert!(!refused.switched && !adopted(&m.dir) && refused.lines.last().unwrap().ends_with("adopt --anyway"), "{:?}", refused.lines);
-    // moved all the same: the differences are in the record, the chip as it ran (with its dictionary) in the file
-    let moved = adopt::adopt_with(&mut m, false, true).unwrap();
-    assert!(moved.switched && !moved.identical && adopted(&m.dir), "{:?}", moved.lines);
-    assert_eq!(moved.differences, dry.differences);
+    // the dry run lists what the move would change, and moves nothing
+    let dry = adopt::adopt(&mut m, true).unwrap();
+    assert!(!dry.switched && dry.identical && dry.drafted && !adopted(&m.dir), "{:?}", dry.lines);
+    assert!(dry.lines.iter().any(|l| l.contains("its hardware file is drafted from its own printer.cfg instead")), "{:?}", dry.lines);
+    assert_eq!(dry.lines.last().map(String::as_str), Some("dry run: nothing was changed"));
+    for (f, bytes) in keep.iter().zip(&before) {
+        assert_eq!(&std::fs::read(m.dir.join(f)).unwrap(), bytes, "{f}");
+    }
+    // the start moves it: the chip as it ran (with its dictionary) is in the file
+    let said = adopt::at_start(&mut m);
+    assert!(
+        adopted(&m.dir) && said[0].contains("drafted from its printer.cfg. It describes the same machine as before, byte for byte."),
+        "{said:?}"
+    );
     assert!(file(&m).contains("\"run\": \"simulated\"") && file(&m).contains("\"dict\": \"chip-dict/mcu/klipper.hex\""), "{}", file(&m));
     assert_eq!(run::settings(&m)["chip.mcu.dict"], "chip-dict/mcu/klipper.hex");
     m.tidy_chip_dicts();
     assert!(m.dir.join("chip-dict/mcu/klipper.hex").is_file(), "the chosen dictionary's copy stays");
     let record = moves_of(&m);
     assert_eq!(
-        (record[0]["how"].as_str(), record[0]["identical"].as_bool()),
-        (Some("by hand, with its differences accepted"), Some(false))
+        (record[0]["how"].as_str(), record[0]["identical"].as_bool(), record[0]["drafted"].as_bool()),
+        (Some("automatically at its start"), Some(true), Some(true))
     );
-    assert_eq!(record[0]["differences"], json!(dry.differences));
     assert_eq!(record[0]["settings"], json!({"chips": "emulated", "chip.mcu": "simulated", "chip.mcu.dict": "chip-dict/mcu/klipper.hex"}));
     // back: byte for byte what it was
     let said = adopt::unadopt(&mut m).unwrap();
     assert!(!adopted(&m.dir), "{said:?}");
-    assert!(
-        said.iter().any(|l| l
-            .starts_with("and with the printer.json it had when it moved to the template, from its printer.cfg: byte for byte the same")),
-        "{said:?}"
-    );
+    assert!(said.iter().any(|l| l.starts_with("put back: the printer's files are as they were")), "{said:?}");
     assert!(said.iter().any(|l| l.contains("as they were when it moved")), "{said:?}");
     for (f, bytes) in keep.iter().zip(&before) {
         assert_eq!(&std::fs::read(m.dir.join(f)).unwrap(), bytes, "{f}");
@@ -2479,24 +2501,12 @@ fn a_move_is_undone_byte_for_byte_and_not_made_again_by_itself() {
     assert_eq!(stored_settings(&m), settings);
     assert!(!m.dir.join(LEGACY_JSON).exists() && m.dir.join(KEPT).is_file());
     let record = moves_of(&m);
-    assert_eq!((record.len(), record[1]["moved"].as_str(), record[1]["same_as_before"].as_bool()), (2, Some("back"), Some(true)));
-    assert!(adopt::taken_back(&m.dir));
+    assert_eq!((record.len(), record[1]["moved"].as_str()), (2, Some("back")));
     let history = adopt::moves_said(&m).join("\n");
-    assert!(
-        history.contains("by hand, with its differences accepted (")
-            && !history.contains("accepted, with")
-            && history.contains("back to following its printer.cfg (Legacy), by hand; printer.json byte for byte"),
-        "{history}"
-    );
-    // and a start leaves it so, even where the template would now give its printer.json
-    std::fs::write(m.dir.join("printer.json"), data("netlist", "ke-stock.printer.json")).unwrap();
-    std::fs::write(
-        m.dir.join("cfg-now/printer.cfg"),
-        "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n",
-    )
-    .unwrap();
-    std::fs::remove_file(m.dir.join(KEPT)).unwrap();
-    assert!(adopt::at_start(&mut m).is_empty() && !adopted(&m.dir));
+    assert!(history.contains("its files put back as they were before, by hand"), "{history}");
+    // a printer made on its file has nothing older to put back; and the next start gives this one a hardware file again
+    let said = adopt::at_start(&mut m);
+    assert!(adopted(&m.dir) && moves_of(&m).len() == 3, "{said:?}");
     let _ = std::fs::remove_dir_all(&files);
 }
 

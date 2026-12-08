@@ -1,0 +1,225 @@
+{
+  "name": "K2 Pro",
+  "kinematics": "corexy",
+  "corexy": true,
+  "mcus": [
+    {
+      "name": "mcu",
+      "family": "gd32f303",
+      "serial": "/dev/ttyS2",
+      "firmware": "mcu0_120_G32-mcu0_001_000.bin"
+    },
+    {
+      "name": "nozzle",
+      "family": "gd32f303",
+      "serial": "/dev/ttyS3",
+      "firmware": "noz0_130_G30-noz0_021_000.bin",
+      "behind": "# The boards on the RS-485 line: k2-extruder.  Made by tools/rs485-boards.py: do not edit, run it again.\ndrive 81\nparam 81 00 0602\nparam 81 01 8642\nparam 81 02 0500\nparam 81 03 6400\nparam 81 04 f7cc1238\nparam 81 05 00000000\nparam 81 06 0000\nparam 81 07 0100\nparam 81 08 00007041\nparam 81 09 33338d43\nparam 81 0a 0000\nparam 81 0b 0100\nparam 81 0c 0200\nparam 81 0d 3333333f\nparam 81 0e 8fc2753c\nparam 81 0f ffff\nparam 81 10 000000c8\nparam 81 11 0a00\nparam 81 12 0a00\nparam 81 13 0100\nparam 81 14 9a99193e\nparam 81 15 0000803f\nparam 81 16 00001900\nparam 81 17 9a99193e\nparam 81 18 00000028\nparam 81 19 33337340\nparam 81 1a 0000c041\nparam 81 1b 33335340\nparam 81 1c 0000a041\nparam 81 1d 77be3341\nparam 81 1e cdcc4c3d\nparam 81 1f 6400\nparam 81 20 b80b\nparam 81 21 0000003f\nparam 81 22 000080bf\nparam 81 23 00000000\nparam 81 24 cdcc4c3e\nparam 81 25 bd378634\nparam 81 26 b00f2134\nparam 81 27 0000c040\nparam 81 28 00008040\nparam 81 29 9a99193f\nparam 81 2a 6f12833a\nparam 81 2b 749bd03d\nparam 81 2c 0ad7a33e\nparam 81 2d 8fc2753d\nparam 81 2e 0ad7233c\nparam 81 2f 0ad7233c\nparam 81 30 6666e63f\nparam 81 31 0200\nparam 81 32 3200\nparam 81 33 0000c041\nparam 81 34 00002040\nparam 81 35 0000c03f\nparam 81 36 00008c42\nparam 81 37 00000001\nparam 81 38 0000000f\nparam 81 39 00008000\nparam 81 3a 0000\nparam 81 3b 000080bf\nparam 81 3c 08954400\nparam 81 3d 00b71b00\nparam 81 3e 00038400\nparam 81 3f 0100\nparam 81 40 0400\nparam 81 41 0100\nparam 81 42 0100\nparam 81 43 0100\nparam 81 44 0100\nparam 81 45 0000\nparam 81 46 00009643\nparam 81 47 00000000\nparam 81 48 00000000\nparam 81 49 00000000\nparam 81 4a 0000\nparam 81 4b 00007a44\nparam 81 4c 00000000\nparam 81 4d 63149d43\nparam 81 4e 0000\nparam 81 4f 0000803f\nparam 81 50 0000803f\nparam 81 51 0ad7233c\nparam 81 52 0500\nparam 81 53 00004040\nparam 81 54 0100\nparam 81 55 0000\nparam 81 56 cdcccc3c\nparam 81 57 00000041\nparam 81 58 00000000\nparam 81 59 0000003f\nparam 81 5a 0000\nparam 81 5b 00007a44\nparam 81 5c 0000b040\nparam 81 5d 0000b040\nparam 81 5e 0000\nparam 81 5f 3333333f\nparam 81 60 0000803f\nparam 81 61 cdcccc3d\nparam 81 62 0600\nparam 81 63 00008040\nparam 81 64 0100\nparam 81 65 0000\nparam 81 66 00002040\nparam 81 67 00004843\nparam 81 68 00000000\nparam 81 69 0000003f\nparam 81 6a 0000\nparam 81 6b 00007a44\nparam 81 6c 0000803f\nparam 81 6d 0000803f\nparam 81 6e 0000\nparam 81 6f 6666a63f\nparam 81 70 0000803f\nparam 81 71 0000803e\nparam 81 72 0500\nparam 81 73 00004040\nparam 81 74 0000803f\nparam 81 75 0080bb45\nparam 81 76 00000000\nparam 81 77 00007a45\nparam 81 78 00007a45\nparam 81 79 0000c843\nparam 81 7a 0100\nparam 81 7b 0000b040\nparam 81 7c 6f12833a\nparam 81 7d 3582053b\nparam 81 7e 3200\nparam 81 7f 0000c842\nparam 81 80 0000\nparam 81 81 00000000\nparam 81 82 0080bb45\nparam 81 83 0100\nparam 81 84 0000fa44\nparam 81 85 0000003f\nparam 81 86 cdcc4c3e\nparam 81 87 0000003f\nparam 81 88 0000\nparam 81 89 00401c46\nparam 81 8a 00000000\nparam 81 8b 9a99993e\nparam 81 8c 0000003f\nparam 81 8d 0100\nparam 81 8e 0000a041\nparam 81 8f 00007a44\nparam 81 90 0000803f\nparam 81 91 00000000\nparam 81 92 0000\nparam 81 93 00401c46\nparam 81 94 0000f041\nparam 81 95 0000003f\nparam 81 96 0000\nparam 81 97 0000f042\nparam 81 98 0000a041\nparam 81 99 0000003f\nparam 81 9a 0000\nparam 81 9b 0000f041\nparam 81 9c 00002041\nparam 81 9d 0000003f\nparam 81 9e 0000\nparam 81 9f 00000000\nparam 81 a0 00000000\nparam 81 a1 00000000\nparam 81 a2 00000000\nparam 81 a3 00000000\nparam 81 a4 00000000\nparam 81 a5 00000000\nparam 81 a6 00000000\nparam 81 a7 00000000\nparam 81 a8 0000\nparam 81 a9 0000\nparam 81 aa 0000\nparam 81 ab 0000\nparam 81 ac 00000000\nparam 81 ad 0100\nparam 81 ae 0000\nparam 81 af ffffc7ff\nparam 81 b0 ffffffff\nparam 81 b1 0000003f\nparam 81 b2 cdcccc3d\nparam 81 b3 00c07944\nparam 81 b4 00008040\nparam 81 b5 0000803f\nparam 81 b6 00000000\nparam 81 b7 cdcccc3d\nparam 81 b8 00c07944\nparam 81 b9 00c079c4\nparam 81 ba cdcccc3d\nparam 81 bb cdcccc3d\nparam 81 bc cdcccc3d\nparam 81 bd 0000a041\nparam 81 be 0000e642\nparam 81 bf 00000000\nparam 81 c0 00000000\nparam 81 c1 0100\nparam 81 c2 0100\nparam 81 c3 00000000\nparam 81 c4 0000\nparam 81 c5 0ad7a33c\nparam 81 c6 286b6e4e\nparam 81 c7 e8fd\nparam 81 c8 1000\nparam 81 c9 0000\nparam 81 ca 0a00\nparam 81 cb 0a00\nparam 81 cc 0100\nparam 81 cd 8fc2753d\nparam 81 ce 9a99193e\nparam 81 cf 0ad7a33b\nparam 81 d0 f401\nparam 81 d1 1400\nparam 81 d2 8813\nparam 81 d3 cdcccc3d\nparam 81 d4 0000c842\nparam 81 d5 bd378635\nparam 81 d6 0000803f\nparam 81 d7 0100\nparam 81 d8 0000f041\nparam 81 d9 0100\nparam 81 da 0000803f\nparam 81 db 0000803f\nparam 81 dc 0000003f\nparam 81 dd 0000003f\nparam 81 de 0000803f\nparam 81 df 0000803f\nparam 81 e0 255b\nparam 81 e1 0000\nparam 81 e2 dd24863c\n"
+    }
+  ],
+  "absent": [],
+  "axes": [
+    {
+      "step": "0:PB8",
+      "dir": "0:PB7",
+      "stop": "0:PB11",
+      "dir_low_is_up": true,
+      "steps_per_mm": 80.0,
+      "driver": -1,
+      "stop_at": 302.0,
+      "stop_high": true
+    },
+    {
+      "step": "0:PB10",
+      "dir": "0:PB9",
+      "stop": "0:PB12",
+      "dir_low_is_up": false,
+      "steps_per_mm": 80.0,
+      "driver": -1,
+      "stop_at": -6.5,
+      "stop_high": true
+    },
+    {
+      "step": "0:PB6",
+      "dir": "0:PB5",
+      "stop": null,
+      "dir_low_is_up": true,
+      "steps_per_mm": 1280.0,
+      "driver": 0,
+      "stop_at": 0,
+      "stop_high": false
+    },
+    {
+      "step": "1:PB5",
+      "dir": "1:PB4",
+      "stop": null,
+      "dir_low_is_up": true,
+      "steps_per_mm": 463.76811594202894,
+      "driver": -1,
+      "stop_at": 0,
+      "stop_high": false
+    }
+  ],
+  "drivers": [
+    {
+      "tx": "0:PC1",
+      "rx": "0:PC1",
+      "diag": null,
+      "version": 32
+    }
+  ],
+  "travel": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ]
+  ],
+  "sensorless": false,
+  "bed_size": [
+    300.0,
+    300.0
+  ],
+  "height": 303.0,
+  "start": [
+    150.0,
+    150.0,
+    20
+  ],
+  "hotend": {
+    "pin": "1:PB8",
+    "adc_mcu": 1,
+    "adc_channel": 0
+  },
+  "bed": {
+    "pin": "0:PC8",
+    "adc_mcu": 0,
+    "adc_channel": 14
+  },
+  "chamber": {
+    "mcu": 0,
+    "channel": 15
+  },
+  "thermistors": [],
+  "heaters": [
+    {
+      "name": "chamber_heater",
+      "section": "heater_generic chamber_heater",
+      "pin": "0:PC12",
+      "adc_mcu": 0,
+      "adc_channel": 15,
+      "sensor": {
+        "points": [
+          [
+            25.0,
+            100000.0
+          ],
+          [
+            100.0,
+            6304.359
+          ],
+          [
+            200.0,
+            618.184
+          ]
+        ],
+        "pullup": 4700.0
+      },
+      "role": "chamber",
+      "watts": 200.0,
+      "k_per_watt": 0.5,
+      "joule_per_k": 100.0
+    }
+  ],
+  "chamber_fans": [
+    {
+      "name": "chamber_fan",
+      "pin": "0:PB1",
+      "low": false
+    },
+    {
+      "name": "chamber_fan",
+      "pin": "0:PB3",
+      "low": false
+    }
+  ],
+  "gauge_per_mm": 450000,
+  "wire": {
+    "0": "0:PC7",
+    "1": "1:PA15"
+  },
+  "cutter": {
+    "stalled": "0:PB11",
+    "at": -10.15,
+    "below": true,
+    "end": 302.0
+  },
+  "wiper": {
+    "x0": 153.0,
+    "x1": 171.0,
+    "y": 327.0,
+    "reach": 4.0,
+    "counts": 30000.0
+  },
+  "z_limits": {
+    "0": "0:PA15",
+    "at": 293.0,
+    "high": false
+  },
+  "gauges": [
+    {
+      "clock": "1:PB13",
+      "data": "1:PB14",
+      "cs1237": true,
+      "x": 0.0,
+      "y": 0.0
+    }
+  ],
+  "leds": [],
+  "held_low": {
+    "0": "1:PA11"
+  },
+  "fans": [
+    {
+      "drive0": "1:PB7",
+      "drive1": null,
+      "tach": "1:PA12",
+      "drive_low": false
+    },
+    {
+      "drive0": "1:PB15",
+      "drive1": null,
+      "tach": "1:PC13",
+      "drive_low": true
+    }
+  ],
+  "accels": [
+    {
+      "type": "lis2dw",
+      "cs": "1:PA4",
+      "clk": "1:PA5",
+      "mosi": "1:PA7",
+      "miso": "1:PA6",
+      "map": [
+        1,
+        3,
+        2
+      ],
+      "feels": "xy"
+    }
+  ],
+  "guesses": [
+    "heaters: 60 W hotend, 300 W bed",
+    "further heaters ([heater_generic], [heater_chamber]): a chamber heater 200 W (a PTC element with its fan, 100 J/K, 100 C above the air at full power), a heater of anything else 40 W on a lump of 150 J/K (80 C above the room)",
+    "the chamber: its air and what warms with it 4000 J/K, 4 W/K through the walls to the room, 0.7 W/K from the bed, 0.05 W/K from each hot end, 12 W/K more with all its fans running (moving air out)",
+    "how stiff the nozzle's pressure sensor is: 450000 per mm",
+    "where the filament cutter's lever stands: X -10.15 mm",
+    "how hard the nozzle wiper pushes: 30000 counts of the nozzle sensor",
+    "where the Z limit switches trip: 293 mm",
+    "speed signal 1:PA12 belongs to the fan switched by 1:PB7",
+    "speed signal 1:PC13 belongs to the fan switched by 1:PB15"
+  ]
+}

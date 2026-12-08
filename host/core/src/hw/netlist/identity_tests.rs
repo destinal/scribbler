@@ -176,7 +176,10 @@ fn a_generic_printer_on_a_format_1_file_moves_to_format_3_at_its_next_start() {
     let said = super::adopt::at_start(&mut m);
     assert_eq!(said.len(), 1, "{said:#?}");
     assert!(
-        said[0].contains("moved to a hardware file of its own") && said[0].contains("byte for byte") && said[0].contains(super::BEFORE),
+        said[0].contains("was given its own hardware file")
+            && said[0].contains("drafted from its printer.cfg")
+            && said[0].contains("byte for byte")
+            && said[0].contains(super::BEFORE),
         "{said:?}"
     );
     // the format 3 file is the printer's now, the format 1 file kept beside it, the printer.json it had kept too
@@ -204,28 +207,45 @@ fn a_generic_printer_on_a_format_1_file_moves_to_format_3_at_its_next_start() {
     assert!(!found.iter().any(|f| f.contains("mcu") && (f.contains("serial") || f.contains("canbus_uuid"))), "{found:#?}");
     // the move is in its record, and a start has nothing more to do
     let moves = super::adopt::moves_said(&m).join("\n");
-    assert!(moves.contains("a draft from its printer.cfg") && moves.contains("automatically at its start"), "{moves}");
+    assert!(moves.contains("a hardware file drafted from its printer.cfg") && moves.contains("automatically at its start"), "{moves}");
     assert!(super::adopt::at_start(&mut m).is_empty());
     let _ = std::fs::remove_dir_all(&m.dir);
 }
 
 #[test]
-fn a_generic_printer_whose_draft_would_differ_stays_on_format_1_and_says_why() {
-    let mut m = generic_printer("stays");
+fn a_generic_printer_whose_draft_differs_moves_all_the_same_and_says_what_differs() {
+    let mut m = generic_printer("differs");
     // (its printer.json has something the draft cannot give)
     let mut has: Value = serde_json::from_slice(&std::fs::read(m.dir.join("printer.json")).unwrap()).unwrap();
     has["bed_size"] = json!([123.0, 456.0]);
     std::fs::write(m.dir.join("printer.json"), serde_json::to_vec_pretty(&has).unwrap()).unwrap();
     let before = std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap();
+    // by hand, as a dry run: the differences listed, nothing switched
+    let o = super::adopt::adopt(&mut m, true);
+    // (a dry run by hand describes the printer anew, which this bare folder cannot: the start's own move is what is tested)
+    assert!(o.is_err() || !o.unwrap().switched);
+    assert_eq!(std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap(), before);
     let said = super::adopt::at_start(&mut m);
     assert_eq!(said.len(), 1, "{said:#?}");
-    assert!(said[0].contains("stays as it is") && said[0].contains("would differ in 1 place(s)") && said[0].contains("bed"), "{said:?}");
+    assert!(
+        said[0].contains("drafted from its printer.cfg - the nearest match, marked as a draft")
+            && said[0].contains("in 1 place(s)")
+            && said[0].contains("bed")
+            && said[0].contains("unadopt"),
+        "{said:?}"
+    );
+    // it runs from the drafted file now; the format 1 file and the printer.json it had are kept beside
+    assert!(super::adopted(&m.dir) && m.dir.join(super::LOCK).exists());
+    assert_eq!(std::fs::read_to_string(m.dir.join(super::BEFORE)).unwrap(), before);
+    assert_eq!(serde_json::from_slice::<Value>(&std::fs::read(m.dir.join(super::LEGACY_JSON)).unwrap()).unwrap(), has);
+    let record = super::adopt::moves(&m.dir);
+    assert_eq!((record[0]["identical"].as_bool(), record[0]["drafted"].as_bool()), (Some(false), Some(true)));
+    assert_eq!(record[0]["differences"].as_array().map(Vec::len), Some(1));
+    // ... and `unadopt` puts the files back
+    super::adopt::unadopt(&mut m).unwrap();
+    assert!(!super::adopted(&m.dir));
     assert_eq!(std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap(), before);
-    assert!(!super::adopted(&m.dir) && !m.dir.join(super::BEFORE).exists() && !m.dir.join(super::LOCK).exists());
     assert_eq!(m.meta["settings"]["chips"], "simulated");
-    // by hand: the differences listed, nothing switched in a dry run
-    let o = super::own::convert(&mut m, true, super::adopt::By::Adopt, false).unwrap();
-    assert!(!o.switched && !o.identical && o.lines.iter().any(|l| l.starts_with("NOT moved")), "{:#?}", o.lines);
     let _ = std::fs::remove_dir_all(&m.dir);
 }
 
