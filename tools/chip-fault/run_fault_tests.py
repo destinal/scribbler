@@ -26,6 +26,14 @@ Tests (all by default):
                half a program written, then the board's reset: the .partial mark stays (also
                after the loader's own 2 s keeping, after a Go, and in a new emulator); a whole
                program, then reset or Go: the mark goes
+  h  creality  Creality's GD32F303 loader as mcu_util speaks it (docs/gd32-bootloader.md):
+               nothing but 0x75 before the handshake; version, page size 02, 04 ignored; an
+               upload of an odd length ending with the second of silence, kept in the chip's
+               file; 02 fd: a second, then the program starts with SP + 8 and the loader's
+               USART on; a bad chunk ends the upload; an upload cut off: new and old pages, the
+               mark stays, and a reset starts that mix after 16 s without a handshake; 02 fd
+               with no program that counts: 1f e0, and no start after 16 s.  Takes about a
+               minute (three 16 s waits)
 
 No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
 it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
@@ -244,7 +252,7 @@ def listener():
 
 
 class Emu:
-    def __init__(self, qemu, tmp, desc, fw, world=False, flash=None, name='emu'):
+    def __init__(self, qemu, tmp, desc, fw, world=False, flash=None, name='emu', machine_extra=''):
         self.tmp, self.name = tmp, name
         desc_path = os.path.join(tmp, 'desc.json')
         with open(desc_path, 'w') as f:
@@ -261,6 +269,7 @@ class Emu:
             machine += ',world=' + self.world
         if flash:
             machine += ',boot-flash=' + flash
+        machine += machine_extra
         lq, ls = listener(), listener()
         args = [qemu] + ICOUNT + ['-M', machine, '-kernel', fw_path, '-display', 'none', '-nodefaults',
                                   '-qmp', 'tcp:127.0.0.1:%d' % lq.getsockname()[1],
@@ -738,8 +747,137 @@ def t_partial_mark(qemu, tmp, c):
         e.close()
 
 
+# ---- Creality's loader (gd32f303.c, chip_loaders.c.inc CrLoader) ----
+
+GD32 = {'name': 'loader-gd32', 'kinematics': 'corexy', 'mcus': [{'name': 'mcu', 'family': 'gd32f303'}]}
+CR_APP = 0x08003000
+CR_OK, CR_BAD, CR_DONE = b'\x75\x8a', b'\x1f\xe0', b'\x20\xdf'
+
+
+def img_cr_app(version):
+    """(h): a program behind Creality's loader (linked at 0x08003000, its version at 0x200): it sends
+    its stack pointer as it found it (4 bytes, little-endian) and a 'K' on USART1, whose
+    registers it does not set up - the loader left it on at 115 200 - and stops"""
+    m = Img(CR_APP, 0x1400)
+    seed = sum(version.encode())
+    m.b[0x300:] = bytes((i * 7 + seed) & 0xff for i in range(0x1400 - 0x300))     # (the rest: this program's own bytes)
+    m.word(0x00, 0x20010000)
+    m.word(0x04, CR_APP + 0x101)
+    for v in range(2, 16):
+        m.word(4 * v, CR_APP + 0x1f1)
+    o = m.code(0x100, 0x4668)               # mov r0, sp
+    o = m.ldr_lit(o, 1, 0x180)              # ldr r1, =0x40004404 (USART1's DATA)
+    for i in range(4):
+        o = m.code(o, 0x7008)               # strb r0, [r1]
+        if i < 3:
+            o = m.code(o, 0x0a00)           # lsrs r0, r0, #8
+    m.code(o, 0x204b, 0x7008, B_SELF)       # movs r0, #'K'; strb r0, [r1]; b .
+    m.word(0x180, 0x40004404)
+    m.code(0x1f0, B_SELF)
+    m.b[0x200:0x20c] = version.encode()
+    return m.bytes()
+
+
+def cr_frame(data):
+    return bytes(data) + bytes([0xff - (sum(data) & 0xff)])
+
+
+def t_creality(qemu, tmp, c):
+    old, new = img_cr_app('mcu0_004_000'), img_cr_app('mcu0_005_000')
+    flash = os.path.join(tmp, 'mcu.bin')
+    mark = flash + '.partial'
+    fw = os.path.join(tmp, 'mcu0_120_G32-mcu0_004_000.bin')
+    with open(fw, 'wb') as f:
+        f.write(old)
+    e = Emu(qemu, tmp, GD32, fw, flash=flash, machine_extra=',bootloader=on,boot-hw=mcu0_120_G32')
+    try:
+        def ask(data, n, timeout=3.0):
+            e.send(data)
+            return e.recv(n, timeout)
+
+        def upload(prog, length=None, chunks=None):
+            """01 fe, the length, the chunks (2048 bytes each, the last one shorter): the answers"""
+            said = [ask(b'\x01\xfe', 2)]
+            said.append(ask(cr_frame(struct.pack('<I', len(prog) if length is None else length)), 2))
+            for i in range(0, len(prog), 2048)[:chunks]:
+                part = prog[i:i + 2048]
+                said.append(ask(cr_frame(part), 2, 4.0))
+            return said
+
+        c.eq('the loader runs from the start', e.ctl().get('loader'), 'listening')
+        c.eq('before the handshake 00 ff is dropped', ask(b'\x00\xff', 1, 0.5), b'')
+        c.eq('the handshake: 75', ask(b'\x75', 1), b'\x75')
+        v = b'mcu0_120_G32-mcu0_004_000'
+        c.eq('00 ff: the loader\'s ID and the program\'s 12 bytes', ask(b'\x00\xff', 26), cr_frame(v))
+        c.eq('03 fc: 02 (2 KiB)', ask(b'\x03\xfc', 2), b'\x02\xfd')
+        c.eq('04 fb: ignored', ask(b'\x04\xfb', 1, 0.5), b'')
+        c.eq('nothing from the program yet', e.recv(1, 0.3), b'')
+
+        # an upload of an odd length: the last chunk ends with a second of silence
+        prog = new + b'\x55'
+        t = time.time()
+        said = upload(prog)
+        c.eq('upload: 01 fe, the length, two whole chunks', said[:4], [CR_OK] * 4)
+        c.eq('upload: the short last chunk ends with the silence: 20 df', said[4:], [CR_DONE])
+        c.true('... about a second after its last byte', 0.7 < time.time() - t < 3.0, time.time() - t)
+        with open(flash, 'rb') as f:
+            kept = f.read()
+        c.true('kept in the chip\'s file (the odd last byte not written)', kept[:len(new)] == new and len(kept) >= len(new), len(kept))
+        c.true('the mark is gone', not os.path.exists(mark))
+        c.eq('00 ff: the new program\'s version', ask(b'\x00\xff', 26), cr_frame(b'mcu0_120_G32-mcu0_005_000'))
+
+        # 02 fd: 75 8a, a second later the program: SP + 8, the USART left on
+        t = time.time()
+        c.eq('02 fd: 75 8a', ask(b'\x02\xfd', 2), CR_OK)
+        out = e.recv(5, 5.0)
+        c.eq('the program: SP = its vector + 8, and a K', out, struct.pack('<I', 0x20010008) + b'K')
+        c.true('... about a second after the answer', 0.7 < time.time() - t < 4.0, time.time() - t)
+        c.eq('the loader is gone', e.ctl().get('loader'), 'none')
+
+        # a reset: the loader again; a bad chunk ends the upload; then an upload cut off after its first chunk
+        e.qmp('system_reset')
+        c.true('after a reset: the loader', wait_for(lambda: e.ctl().get('loader') == 'listening'), e.ctl())
+        e.drain()
+        c.eq('handshake', ask(b'\x75', 1), b'\x75')
+        bad = bytearray(cr_frame(new[:2048].ljust(2048, b'\xff')))
+        bad[-1] ^= 0xff
+        c.eq('a bad chunk: 1f e0', [ask(b'\x01\xfe', 2), ask(cr_frame(struct.pack('<I', 4096)), 2), ask(bytes(bad), 2)], [CR_OK, CR_OK, CR_BAD])
+        c.eq('and commands again', ask(b'\x03\xfc', 2), b'\x02\xfd')
+        cut = bytearray(old) + bytes(range(256)) * 16          # 0x1400 + 4096 bytes
+        cut[0x200:0x20c] = b'mcu0_006_000'
+        with open(flash, 'rb') as f:
+            before = f.read()
+        said = upload(bytes(cut), chunks=1)
+        c.eq('an upload cut off after its first chunk', said, [CR_OK, CR_OK, CR_OK])
+        with open(flash, 'rb') as f:
+            kept = f.read()
+        c.true('the file: the new first page, the old rest', kept[:2048] == bytes(cut[:2048]) and kept[2048:] == before[2048:], (len(kept), len(before)))
+        c.true('the mark stays', os.path.exists(mark))
+        e.qmp('system_reset')
+        t = time.time()
+        out = e.recv(5, 25.0)
+        c.eq('no handshake: the mix starts by itself', out, struct.pack('<I', 0x20010008) + b'K')
+        c.true('... after about 16 s', 14.0 < time.time() - t < 22.0, time.time() - t)
+
+        # no program that counts: 02 fd is 1f e0, and nothing starts after 16 s
+        e.qmp('system_reset')
+        wait_for(lambda: e.ctl().get('loader') == 'listening')
+        e.drain()
+        c.eq('handshake', ask(b'\x75', 1), b'\x75')
+        broken = bytearray(new)
+        broken[0x204] = ord('0')
+        c.eq('a program without \'_\' at 0x204', upload(bytes(broken)), [CR_OK] * 4 + [CR_DONE])
+        c.eq('02 fd: 1f e0', ask(b'\x02\xfd', 2), CR_BAD)
+        e.qmp('system_reset')
+        c.eq('no program that counts: nothing after 16 s', e.recv(1, 19.0), b'')
+        c.eq('... and the loader still runs', e.ctl().get('loader'), 'listening')
+    finally:
+        e.close()
+
+
 TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
-         ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark)]
+         ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark),
+         ('h', 'creality', t_creality)]
 
 
 def main(argv):

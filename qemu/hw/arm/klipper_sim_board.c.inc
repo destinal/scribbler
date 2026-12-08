@@ -535,7 +535,9 @@ static void sim_restart_now(void *opaque)
         }
     }
     memset(c->driven, 0, sizeof(c->driven));
-    c->stage = sim_c5_stage_open(c);    /* an N32's boot stage that has the line again after the reset: until it jumps */
+    gd32_boot_pins(c->mcu);             /* (Creality's loader, if it runs: the pins it drives) */
+    /* an N32's boot stage that has the line again after the reset, or Creality's loader: until it jumps */
+    c->stage = sim_c5_stage_open(c) || (c->mcu->boot_have && c->mcu->boot);
     c->t0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     c->last_run = c->t0;
     ksim_restart(c->k, 0);
@@ -565,7 +567,16 @@ static void sim_reset_command(void *opaque)
     SimChip *c = opaque;
 
     sim_c5_reset_command(c);
+    gd32_boot_again(c->mcu);            /* Creality's loader runs first, as at every reset (gd32f303.c) */
     sim_restart(c);
+}
+
+/* Creality's loader jumps to the program: it starts now, its clock at 0 (a new program in the flash: its first start) */
+static void sim_go(void *board)
+{
+    McuLink *l = board;
+
+    sim_restart(l->board->sim);
 }
 
 static void sim_rx(void *board, const uint8_t *buf, int size)
@@ -1014,6 +1025,7 @@ static void sim_chip_init(BoardState *s)
         }
     } else {
         gd32_sim(c->mcu, sim_rx);
+        c->mcu->sim_go = sim_go;
         gd32_sim_baud(c->mcu, c->baud);
         c->mcu->ctl_sim_load = true;        /* (chip-ctl "load=FILE", gd32f303.c: sim_flash_look() takes the file) */
         sim_u1_usb(c, fw, fw_len);              /* the U1's main chip: its USB port, a CAN bridge */

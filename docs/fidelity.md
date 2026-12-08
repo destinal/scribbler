@@ -248,7 +248,7 @@ sits in front of the chip, whether the chip itself is emulated or simulated.
 
 | Loader | Where | What it does |
 |---|---|---|
-| Creality's serial loader (K1 family, Hi, K2, ...) | `gd32f303.c`, the machine's `bootloader=on` | version, start, and - on boards marked "writable" - a new program (`mcu_util -u`, SimpleAF) |
+| Creality's serial loader (K1 family, Hi, K2, ...) | `chip_loaders.c.inc` (CrLoader), `gd32f303.c`, the machine's `bootloader=on` | the K1 mainboard's loader as disassembled ([gd32-bootloader.md](gd32-bootloader.md)): at every reset a 16 s window for the handshake, then the program by itself; version, page size, a new program written page by page over the old one (`mcu_util -u`, SimpleAF), start with SP + 8 and no reset. The other chips' loaders are taken to be the same, with their own IDs |
 | The ROM's USB DFU loader (Snapmaker U1) | `usb_chip_link.c`, played on the board's side | BOOT0 at power-up, DfuSe download |
 | The GD32H737's ROM loader on its USART (FlashForge Creator 5 mainboard) | `chip_loaders.c.inc` (RomIsp), `gd32h737.c`, `x2600.c` | BOOT0 and reset from the X2600's pins; the commands of ST's AN3155: erase, write, read back, go |
 | FlashForge's boot stage (Creator 5 eBoard, heaterBoard, levelBoard) | `chip_loaders.c.inc` (FfStage), `n32g4xx.c` | "Ready", `A` to start, `C` and frames to take a new application |

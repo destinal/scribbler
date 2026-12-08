@@ -138,7 +138,7 @@ chunk n [check]                →      20 df      (when the byte count reaches 
 ```
 
 - `len` is only used as a countdown. **It is not range-checked**: there is no minimum and
-  no maximum. (Our emulator wants at least 0x210.)
+  no maximum.
 - A chunk can be any size up to 2048 bytes. A full 2048-byte chunk ends at once. A
   shorter one ends only after about 1 s of silence, so sending 2048-byte chunks is
   fastest. The last chunk costs that extra second.
@@ -147,7 +147,9 @@ chunk n [check]                →      20 df      (when the byte count reaches 
   chunk lengths even.
 - **A chunk with a bad check ends the upload**: the loader sends `1f e0` and returns to
   the command loop. It does *not* wait for the same chunk to be resent. Resent bytes
-  would be parsed as commands. Our emulator models a resend instead.
+  would be parsed as commands.
+- `len` counts down by each chunk's length, and only exactly 0 ends the upload. Send more
+  than `len` and the count wraps: the loader answers `75 8a` and waits for more chunks.
 - A failed flash write is retried 3 times. If it still fails, the loader sends `21 de`
   and returns to the command loop.
 
@@ -167,17 +169,16 @@ from RAM, with the new data merged in. As a result:
 ### 2 — start (`02 fd`)
 
 If the app is valid, the loader answers `75 8a`, waits about **1 s**, and jumps to it. If
-not, it answers `1f e0` and stays in the command loop. (Our emulator answers `21 de`.)
+not, it answers `1f e0` and stays in the command loop.
 
 **The validity test** (`0x0800083c`) is exactly this: `*(u8 *)0x08003204 == '_' &&
 *(u8 *)0x08003208 == '_'`. Nothing else is checked: no CRC, no vector sanity check, no
-length. The value at 0x20c that our emulator's notes call a possible CRC-16 is never
-read by this loader.
+length. The value at 0x20c, once taken for a CRC-16, is never read by this loader.
 
 ### 3 — page size (`03 fc`)
 
 This always answers `02 fd`, meaning 2 KiB. The value is hard-coded and matches the
-2 KiB receive buffer and the GD32F303's 2 KiB flash pages. (Our emulator answers 1.)
+2 KiB receive buffer and the GD32F303's 2 KiB flash pages.
 
 ---
 
@@ -221,8 +222,12 @@ returns `1000 × whole seconds`. So:
 | Wait | In the code | In practice |
 | --- | --- | --- |
 | Handshake window after reset | > 15000 ms | ~16 s |
-| End of a short frame | > 500 ms of silence | ~1 s |
+| End of a short frame | > 500 ms of silence | 1 s after the last byte |
 | Pause before jumping (start command) | 1000 ms | ~1 s |
+
+The frame receiver (`0x080009ac`) restarts SysTick and clears the clock at every byte it
+takes, so a short frame ends a full second after its last byte, not at the next whole
+second.
 
 ---
 
@@ -369,24 +374,27 @@ Exit codes are 0 for success, 1 for a timeout and 2 for an error. These match
 
 ## Where our emulator differs
 
-`qemu/hw/arm/gd32f303.c`, compared with this loader:
+The emulator plays this loader in `qemu/hw/arm/chip_loaders.c.inc` (CrLoader, the protocol,
+with stand-alone tests) and `qemu/hw/arm/gd32f303.c` (timers, flash, the jump), for emulated
+and simulated chips alike. Since December 2026 it follows the code above. What is left:
 
 | | Real loader (mcu0_120_G32) | Emulator |
 | --- | --- | --- |
-| Page size (cmd 3) | `02` (2 KiB) | `01` (1 KiB) |
-| Before the handshake | Only `0x75` counts; other bytes are dropped | Commands accepted at once |
-| No handshake | Starts a valid app after ~16 s | Waits forever |
-| Host USART | USART0 or USART1, whichever gets `0x75` first | USART1 only |
-| Frame end | `max+1` bytes, or ~1 s of silence | Exact chunk sizes |
-| Length check | None | 0x210 ≤ len ≤ flash size, else `21 de` |
-| Bad chunk check | `1f e0` and the upload ends | `1f e0`, then waits for the resend |
-| Start with no valid app | `1f e0` | `21 de` |
-| Delay before the jump | ~1 s | ~50 ms, then the whole chip resets |
-| Commands 4 and 5 | Do not exist (ignored) | Answered |
-| Flash after upload | Page read-modify-write; old pages beyond the upload are kept | App area erased, new image copied |
-| Interrupted upload | Mix of new and old pages; boots if page 0 is new | No program (`boot_partial`) |
-| App's SP at entry | Vector SP + 8 | Full reset, so the vector SP |
-| App validity | `_` at +0x204 and +0x208 | Version string shape (`boot_prog_version`) |
+| Other chips' loaders (noz0, bed0, other boards) | Not read | Taken to work like mcu0_120_G32, each with its own ID |
+| Host USART | USART0 or USART1, whichever gets `0x75` first | USART1 only: the model has one serial line |
+| Pins held while it runs | `PC7` and `PB0` high | The same, but only for the K1 mainboard's loaders (`mcu0_110_G32`, `mcu0_120_G32`, `mcu0_200_G32`); other boards' pin lists are not known |
+| Line speed | 115 200 baud; bytes at another rate arrive garbled | Bytes arrive whole whatever the rate (no line model) |
+| Flash write failures (`21 de`) | After 3 failed tries | Only past the end of the flash |
+| Commands 4 and 5 | Do not exist (ignored) | Ignored, except on a chip with a drive behind it (the K2's nozzle chip), where the Hi's `mcu_util` expects them: 4 is declined (`1f e0`), 5 answered `75` |
+| Clock while it runs | 120 MHz from the crystal | The chip model's fixed clock; the RCU registers read as the loader set them |
+
+Kept as on the chip: only `0x75` before the handshake, and the 16 s window (in the chip's
+own time) after every reset, including Klipper's `reset` command; frames ending at
+`max+1` bytes or 1 s of silence; no length check; `1f e0` and the end of the upload for a
+bad chunk; `02 fd` for the page size; odd last bytes dropped; page read-modify-write
+(into the printer's `chip-flash/<chip>.bin` as each chunk is written, with its `.partial`
+mark until the length has all come); the `_` test; `1f e0` for a start with no valid app;
+1 s before the jump; SP + 8 and no reset at the jump.
 
 ---
 

@@ -354,7 +354,9 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
                 Some("stage") => {
                     "In FlashForge's boot stage (it says \"Ready\" until the printer's system starts the program or sends a new one)"
                 }
-                Some("listening") => "Started; its boot loader still answers on the line (until Klipper's first message)",
+                Some("listening") => {
+                    "In Creality's boot loader (it starts the program when the printer's system says so, or after 16 s without a handshake)"
+                }
                 _ => "In its boot loader",
             }
             .to_string(),

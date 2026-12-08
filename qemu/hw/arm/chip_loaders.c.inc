@@ -68,7 +68,38 @@
  * Everything else is dropped.  Times are the chip model's: its answers a millisecond after
  * the request, a frame that stops coming, an upload that is not gone on with (n32g4xx.c).
  *
- * SPDX-License-Identifier: GPL-2.0-or-later
+ * ---- CrLoader: Creality's serial loader in their GD32F303 chips ----
+ * What /usr/bin/mcu_util speaks at the printer's start (the K1 family, the KE, the CR-10 SE, the
+ * Ender-5 Max, the Hi, the K2), and what gd32f303.c plays for those chips.  Read from one loader
+ * only: the K1 mainboard's mcu0_120_G32, disassembled (docs/gd32-bootloader.md; the addresses
+ * below are its).  The other chips' loaders (noz0, bed0, other boards) are not read: they are
+ * taken to be the same but for their ID.
+ *   - before the handshake only 0x75 counts, and is echoed (unframed); everything else is
+ *     dropped [0x860].  The wait's end (about 16 s: the chip model's timer) is not here.
+ *   - then frames: data and a check, the complement of the data's 8-bit sum.  A frame ends with
+ *     its max + 1 bytes, or a second of silence after its last byte (cr_quiet(), the model's
+ *     timer) when 2 bytes or more came; a lone byte then is a bad frame.  No time-out before the
+ *     first byte [0x9ac].
+ *   - commands, frames of 1 byte; a bad frame or a command above 3 is ignored [0xa0]:
+ *       00  the version, 25 bytes in one frame: the loader's ID (12), '-', the 12 bytes at the
+ *           program's 0x200 as they are (erased: ff)
+ *       01  an upload: 75; the length, a frame of 4 bytes (little-endian; not range-checked) -
+ *           75, or 1f for a bad frame, 5 tries in all, then back to the commands; chunks, frames
+ *           of up to 2048 bytes, written one after another from the program's start in
+ *           halfwords (an odd last byte is not written; the next chunk starts after it all the
+ *           same) - 75, 20 when the length counted down to exactly 0 (more than the length:
+ *           the count has wrapped, and the loader goes on asking), 1f for a bad chunk and the
+ *           upload ends (back to the commands; mcu_util starts over with 01), 21 when the
+ *           flash write failed 3 times
+ *       02  start: 75 and, a second later, the program (the model's timer) - if it counts as
+ *           one: '_' at its 0x204 and 0x208 [0x83c], nothing else checked; else 1f
+ *       03  the page size: 02 (2 KiB)
+ *       04, 05  only on a loader that passes its line on to a drive behind it (CrLoader.relay;
+ *           the K2's nozzle chip, from the Hi's mcu_util 1.1.0.79, not read in any loader):
+ *           04 is declined (1f, the drive behind is not modelled), 05 answered with a bare 75
+ *     Answers are 1-byte frames (75 8a), each sent in one burst, as mcu_util needs.
+ * The flash is written page by page, read-modify-write [0x534]: what the upload does not cover
+ * keeps its old contents - CrLoader.write is given the bytes and where they go.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -550,6 +581,254 @@ static inline int ff_stage_quiet(FfStage *f)
     f->got = 0;
     return FF_SAY_NAK;
 }
+
+/* ---- CrLoader ---- */
+
+#define CR_HELLO        0x75            /* the handshake, and "OK" */
+#define CR_DONE         0x20            /* the last chunk is written */
+#define CR_BAD          0x1f            /* a bad frame; no program to start */
+#define CR_FAIL         0x21            /* the flash would not take a chunk */
+#define CR_PAGE_KIB     0x02            /* the answer to 03 */
+#define CR_CHUNK        2048            /* the receive buffer: a chunk's most */
+#define CR_LEN_TRIES    5
+#define CR_WRITE_TRIES  3
+
+enum { CR_WAIT, CR_CMD, CR_LEN, CR_DATA, CR_GOING };
+
+/* what cr_byte() and cr_quiet() ask of the chip's model */
+enum {
+    CR_NOTHING,
+    CR_SHOOK,                           /* the handshake: the wait's timer is not needed now */
+    CR_GO,                              /* 02 was answered 75: the program starts a second from now */
+};
+
+typedef struct CrLoader {
+    void *chip;
+    /* what the loader says: one burst */
+    void (*out)(void *chip, const uint8_t *data, unsigned len);
+    /* the program's bytes from AT (0: its start, 0x08003000 on the chip) */
+    void (*read)(void *chip, uint32_t at, uint8_t *data, unsigned len);
+    /* LEN bytes (even) of a chunk to the program's AT, over what is there; false: not written */
+    bool (*write)(void *chip, uint32_t at, const uint8_t *data, unsigned len);
+    /* the length has counted down to 0 (20 sent) */
+    void (*done)(void *chip);
+    char id[12];                        /* "mcu0_120_G32" */
+    bool relay;                         /* commands 04 and 05 (see above) */
+
+    int phase;
+    unsigned got, max;                  /* bytes of the frame coming in, and its most (data) */
+    uint8_t *dst;                       /* where its data go */
+    uint8_t check;                      /* the last byte of a frame that came whole */
+    uint8_t cmd;
+    uint8_t lenbuf[4];                  /* kept from one upload to the next, as the loader's is */
+    int len_tries;
+    uint32_t left, at;                  /* the length's count down, where the next chunk goes */
+    uint8_t buf[CR_CHUNK + 1];
+} CrLoader;
+
+static inline uint8_t cr_sum(const uint8_t *p, unsigned n)
+{
+    uint8_t sum = 0;
+
+    while (n--) {
+        sum += *p++;
+    }
+    return 0xff - sum;
+}
+
+static inline void cr_answer(CrLoader *l, uint8_t v)
+{
+    uint8_t a[2] = { v, 0xff - v };
+
+    l->out(l->chip, a, 2);
+}
+
+static inline void cr_frame(CrLoader *l, uint8_t *dst, unsigned max)
+{
+    l->dst = dst;
+    l->max = max;
+    l->got = 0;
+}
+
+/* as after a reset: waiting for the handshake */
+static inline void cr_reset(CrLoader *l)
+{
+    l->phase = CR_WAIT;
+    cr_frame(l, &l->cmd, 1);
+}
+
+/* a frame is coming in: the model times its silence */
+static inline bool cr_pending(const CrLoader *l)
+{
+    return l->phase != CR_WAIT && l->phase != CR_GOING && l->got;
+}
+
+/* whether the program counts as one: '_' at its 0x204 and 0x208 */
+static inline bool cr_valid(CrLoader *l)
+{
+    uint8_t a, b;
+
+    l->read(l->chip, 0x204, &a, 1);
+    l->read(l->chip, 0x208, &b, 1);
+    return a == '_' && b == '_';
+}
+
+static inline void cr_version(CrLoader *l)
+{
+    uint8_t v[26];
+
+    memcpy(v, l->id, 12);
+    v[12] = '-';
+    l->read(l->chip, 0x200, v + 13, 12);
+    v[25] = cr_sum(v, 25);
+    l->out(l->chip, v, 26);
+}
+
+/* a frame has ended: N data bytes, or -1 for a bad one */
+static inline int cr_framed(CrLoader *l, int n)
+{
+    int tries;
+
+    switch (l->phase) {
+    case CR_CMD:
+        cr_frame(l, &l->cmd, 1);
+        if (n != 1) {
+            return CR_NOTHING;
+        }
+        switch (l->cmd) {
+        case 0x00:
+            cr_version(l);
+            break;
+        case 0x01:
+            cr_answer(l, CR_HELLO);
+            l->phase = CR_LEN;
+            l->len_tries = CR_LEN_TRIES;
+            cr_frame(l, l->lenbuf, 4);
+            break;
+        case 0x02:
+            if (!cr_valid(l)) {
+                cr_answer(l, CR_BAD);
+                break;
+            }
+            cr_answer(l, CR_HELLO);
+            l->phase = CR_GOING;
+            return CR_GO;
+        case 0x03:
+            cr_answer(l, CR_PAGE_KIB);
+            break;
+        case 0x04:
+            if (l->relay) {
+                cr_answer(l, CR_BAD);
+            }
+            break;
+        case 0x05:
+            if (l->relay) {
+                uint8_t hello = CR_HELLO;
+
+                l->out(l->chip, &hello, 1);
+            }
+            break;
+        }
+        return CR_NOTHING;
+    case CR_LEN:
+        if (n < 0) {
+            cr_answer(l, CR_BAD);
+            if (--l->len_tries) {
+                cr_frame(l, l->lenbuf, 4);
+            } else {
+                l->phase = CR_CMD;
+                cr_frame(l, &l->cmd, 1);
+            }
+            return CR_NOTHING;
+        }
+        l->left = l->lenbuf[0] | l->lenbuf[1] << 8 | l->lenbuf[2] << 16 | (uint32_t)l->lenbuf[3] << 24;
+        l->at = 0;
+        cr_answer(l, CR_HELLO);
+        l->phase = CR_DATA;
+        cr_frame(l, l->buf, CR_CHUNK);
+        return CR_NOTHING;
+    case CR_DATA:
+        if (n < 0) {
+            cr_answer(l, CR_BAD);           /* the upload ends: commands again */
+            l->phase = CR_CMD;
+            cr_frame(l, &l->cmd, 1);
+            return CR_NOTHING;
+        }
+        for (tries = 0; tries < CR_WRITE_TRIES; tries++) {
+            if (l->write(l->chip, l->at, l->buf, n & ~1u)) {
+                break;
+            }
+        }
+        if (tries == CR_WRITE_TRIES) {
+            cr_answer(l, CR_FAIL);
+            l->phase = CR_CMD;
+            cr_frame(l, &l->cmd, 1);
+            return CR_NOTHING;
+        }
+        l->at += n;
+        l->left -= n;
+        if (!l->left) {
+            cr_answer(l, CR_DONE);
+            l->phase = CR_CMD;
+            cr_frame(l, &l->cmd, 1);
+            l->done(l->chip);
+            return CR_NOTHING;
+        }
+        cr_answer(l, CR_HELLO);
+        cr_frame(l, l->buf, CR_CHUNK);
+        return CR_NOTHING;
+    }
+    return CR_NOTHING;
+}
+
+/* a byte from the printer while the loader runs */
+static inline int cr_byte(CrLoader *l, uint8_t b)
+{
+    if (l->phase == CR_GOING) {
+        return CR_NOTHING;
+    }
+    if (l->phase == CR_WAIT) {
+        if (b != CR_HELLO) {
+            return CR_NOTHING;
+        }
+        l->out(l->chip, &b, 1);
+        l->phase = CR_CMD;
+        cr_frame(l, &l->cmd, 1);
+        return CR_SHOOK;
+    }
+    if (l->got < l->max) {
+        l->dst[l->got] = b;
+    } else {
+        l->check = b;
+    }
+    if (++l->got <= l->max) {
+        return CR_NOTHING;
+    }
+    /* whole: max bytes and the check */
+    return cr_framed(l, cr_sum(l->dst, l->max) == l->check ? (int)l->max : -1);
+}
+
+/* a second of silence after a frame's last byte */
+static inline int cr_quiet(CrLoader *l)
+{
+    unsigned n = l->got;
+    uint8_t check;
+
+    if (!cr_pending(l)) {
+        return CR_NOTHING;
+    }
+    if (n < 2) {
+        return cr_framed(l, -1);
+    }
+    /* the last byte is the check; when it is right, it is cleared where it lay (the loader's buffer) */
+    check = l->dst[n - 1];
+    if (cr_sum(l->dst, n - 1) != check) {
+        return cr_framed(l, -1);
+    }
+    l->dst[n - 1] = 0;
+    return cr_framed(l, n - 1);
+}
+
 
 #ifdef CHIP_LOADERS_TEST
 /*
@@ -1051,9 +1330,234 @@ static void test_part(void)
     remove(mark);
 }
 
+/* Creality's loader: a program area of 16 KiB */
+typedef struct TestCr {
+    uint8_t app[0x4000];
+    uint8_t out[64];
+    unsigned nout, writes, dones;
+    bool refuse;                    /* the flash takes nothing */
+} TestCr;
+
+static void cr_t_out(void *chip, const uint8_t *data, unsigned len)
+{
+    TestCr *c = chip;
+
+    if (c->nout + len <= sizeof(c->out)) {
+        memcpy(c->out + c->nout, data, len);
+    }
+    c->nout += len;
+}
+
+static void cr_t_read(void *chip, uint32_t at, uint8_t *data, unsigned len)
+{
+    memcpy(data, ((TestCr *)chip)->app + at, len);
+}
+
+static bool cr_t_write(void *chip, uint32_t at, const uint8_t *data, unsigned len)
+{
+    TestCr *c = chip;
+
+    c->writes++;
+    if (c->refuse || at + len > sizeof(c->app)) {
+        return false;
+    }
+    memcpy(c->app + at, data, len);
+    return true;
+}
+
+static void cr_t_done(void *chip)
+{
+    ((TestCr *)chip)->dones++;
+}
+
+/* bytes to the loader (a frame's check made for it with "!": "00!" is 00 ff); what came back is in c->out */
+static int cr_say(CrLoader *l, TestCr *c, const uint8_t *data, unsigned n, bool check)
+{
+    int r = CR_NOTHING, x;
+    unsigned i;
+
+    c->nout = 0;
+    for (i = 0; i < n; i++) {
+        x = cr_byte(l, data[i]);
+        r = x != CR_NOTHING ? x : r;
+    }
+    if (check) {
+        x = cr_byte(l, cr_sum(data, n));
+        r = x != CR_NOTHING ? x : r;
+    }
+    return r;
+}
+
+static int cr_cmd(CrLoader *l, TestCr *c, uint8_t cmd)
+{
+    return cr_say(l, c, &cmd, 1, true);
+}
+
+static bool cr_said(TestCr *c, const uint8_t *want, unsigned n)
+{
+    return c->nout == n && !memcmp(c->out, want, n);
+}
+
+static const uint8_t cr_ok[2] = { 0x75, 0x8a }, cr_bad[2] = { 0x1f, 0xe0 }, cr_done[2] = { 0x20, 0xdf };
+
+static void test_cr(void)
+{
+    static CrLoader l;
+    static TestCr c;
+    static uint8_t prog[5000];
+    uint8_t b, v[26], len4[4];
+    unsigned i;
+
+    memset(&c, 0, sizeof(c));
+    memset(c.app, 0x11, 6000);                  /* an old program, 6000 bytes */
+    memset(c.app + 6000, 0xff, sizeof(c.app) - 6000);
+    memcpy(c.app + 0x200, "mcu0_004_000", 12);
+    l.chip = &c;
+    l.out = cr_t_out;
+    l.read = cr_t_read;
+    l.write = cr_t_write;
+    l.done = cr_t_done;
+    memcpy(l.id, "mcu0_120_G32", 12);
+    cr_reset(&l);
+
+    /* before the handshake only 0x75 counts */
+    CHECK(cr_say(&l, &c, (const uint8_t *)"\x00\xff\x03\xfc\x02\xfd", 6, false) == CR_NOTHING && c.nout == 0, "commands before the handshake are dropped");
+    b = 0x75;
+    CHECK(cr_say(&l, &c, &b, 1, false) == CR_SHOOK && cr_said(&c, &b, 1), "the handshake is echoed unframed");
+    CHECK(!cr_pending(&l), "no frame waits after the handshake");
+
+    /* the version: the loader's ID, '-', the program's 12 bytes at 0x200 */
+    cr_cmd(&l, &c, 0x00);
+    memcpy(v, "mcu0_120_G32-mcu0_004_000", 25);
+    v[25] = cr_sum(v, 25);
+    CHECK(cr_said(&c, v, 26), "00: 25 bytes and their check, in one burst (%u bytes)", c.nout);
+    cr_cmd(&l, &c, 0x03);
+    CHECK(cr_said(&c, (const uint8_t *)"\x02\xfd", 2), "03: 02, a 2 KiB page");
+    c.app[0x208] = '0';
+    CHECK(cr_cmd(&l, &c, 0x02) == CR_NOTHING && cr_said(&c, cr_bad, 2), "02 without '_' at 0x208: 1f");
+    c.app[0x208] = '_';
+    cr_cmd(&l, &c, 0x04);
+    CHECK(c.nout == 0, "04 is ignored");
+    cr_cmd(&l, &c, 0x05);
+    CHECK(c.nout == 0, "05 is ignored");
+    cr_cmd(&l, &c, 0x07);
+    CHECK(c.nout == 0, "a command above 3 is ignored");
+    CHECK(cr_say(&l, &c, (const uint8_t *)"\x00\x00", 2, false) == CR_NOTHING && c.nout == 0, "a bad check is ignored");
+    b = 0x00;
+    cr_say(&l, &c, &b, 1, false);
+    CHECK(cr_pending(&l), "a lone byte waits for the silence");
+    c.nout = 0;
+    cr_quiet(&l);
+    CHECK(c.nout == 0 && !cr_pending(&l), "a lone byte and a second of silence: a bad frame, ignored");
+
+    /* an upload of 4097 bytes over the old program: 2048, 2048, then 1 byte that ends with the silence */
+    for (i = 0; i < sizeof(prog); i++) {
+        prog[i] = i * 13 + 5;
+    }
+    cr_cmd(&l, &c, 0x01);
+    CHECK(cr_said(&c, cr_ok, 2), "01: 75");
+    len4[0] = 4097 & 0xff;
+    len4[1] = 4097 >> 8;
+    len4[2] = len4[3] = 0;
+    cr_say(&l, &c, len4, 4, true);
+    CHECK(cr_said(&c, cr_ok, 2), "the length: 75");
+    cr_say(&l, &c, prog, 2048, true);
+    CHECK(cr_said(&c, cr_ok, 2) && !cr_pending(&l), "a whole chunk ends with its 2049th byte: 75");
+    cr_say(&l, &c, prog + 2048, 2048, true);
+    CHECK(cr_said(&c, cr_ok, 2), "the second chunk: 75");
+    cr_say(&l, &c, prog + 4096, 1, true);
+    CHECK(c.nout == 0 && cr_pending(&l), "a short chunk waits for the silence");
+    cr_quiet(&l);
+    CHECK(cr_said(&c, cr_done, 2) && c.dones == 1, "the silence ends it, and the count is 0: 20");
+    CHECK(!memcmp(c.app, prog, 4096), "the two whole chunks are written");
+    CHECK(c.app[4096] == 0x11, "the odd last byte is not written (halfwords)");
+    CHECK(c.app[4097] == 0x11 && c.app[5999] == 0x11 && c.app[6000] == 0xff, "past the upload the old program is kept");
+
+    /* a bad chunk ends the upload: the bytes after it are commands */
+    cr_cmd(&l, &c, 0x01);
+    len4[0] = 0x00;
+    len4[1] = 0x10;
+    cr_say(&l, &c, len4, 4, true);
+    prog[0] ^= 1;
+    cr_say(&l, &c, prog, 2048, false);
+    cr_byte(&l, cr_sum(prog + 1, 2047));        /* (the check of what was meant) */
+    prog[0] ^= 1;
+    CHECK(c.nout == 2 && !memcmp(c.out + c.nout - 2, cr_bad, 2), "a bad chunk: 1f");
+    cr_cmd(&l, &c, 0x00);
+    CHECK(c.nout == 26, "and the upload is over: 00 is a command again");
+
+    /* a bad length frame five times: 1f each, then commands again */
+    cr_cmd(&l, &c, 0x01);
+    for (i = 0; i < 5; i++) {
+        cr_say(&l, &c, (const uint8_t *)"\x01\x02\x03\x04\x00", 5, false);
+        CHECK(cr_said(&c, cr_bad, 2), "bad length %u: 1f", i);
+    }
+    cr_cmd(&l, &c, 0x03);
+    CHECK(cr_said(&c, (const uint8_t *)"\x02\xfd", 2), "after five bad lengths, commands again");
+
+    /* a lone byte of a chunk and silence: a bad chunk */
+    cr_cmd(&l, &c, 0x01);
+    len4[0] = 0x10;
+    len4[1] = 0;
+    cr_say(&l, &c, len4, 4, true);
+    b = 0x42;
+    cr_say(&l, &c, &b, 1, false);
+    c.nout = 0;
+    cr_quiet(&l);
+    CHECK(cr_said(&c, cr_bad, 2), "a lone chunk byte and silence: 1f");
+
+    /* more than the length: the count wraps, and the loader asks for more */
+    cr_cmd(&l, &c, 0x01);
+    len4[0] = 100;
+    cr_say(&l, &c, len4, 4, true);
+    cr_say(&l, &c, prog, 200, true);
+    cr_quiet(&l);
+    CHECK(cr_said(&c, cr_ok, 2) && l.phase == CR_DATA, "200 bytes for a length of 100: 75, and it waits for more");
+
+    /* a short length frame (2 bytes and the check): the rest of the length is what lay there */
+    cr_reset(&l);
+    b = 0x75;
+    cr_say(&l, &c, &b, 1, false);
+    cr_cmd(&l, &c, 0x01);
+    cr_say(&l, &c, (const uint8_t *)"\x06\x00", 2, true);
+    cr_quiet(&l);
+    CHECK(cr_said(&c, cr_ok, 2) && l.left == 6, "a short length frame: 75, the length %u", (unsigned)l.left);
+
+    /* a program that counts: '_' at 0x204 and 0x208 */
+    memcpy(prog + 0x200, "mcu0_005_000", 12);
+    cr_say(&l, &c, prog + 0x200, 6, true);
+    cr_quiet(&l);
+    CHECK(cr_said(&c, cr_done, 2), "6 bytes for a length of 6: 20");
+    memcpy(c.app + 0x200, "mcu0_005_000", 12);
+    CHECK(cr_cmd(&l, &c, 0x02) == CR_GO && cr_said(&c, cr_ok, 2), "02 with '_' at 0x204 and 0x208: 75, and it starts");
+    CHECK(cr_cmd(&l, &c, 0x00) == CR_NOTHING && c.nout == 0, "once going, nothing more is answered");
+
+    /* a flash that takes nothing: 3 tries, then 21 */
+    cr_reset(&l);
+    b = 0x75;
+    cr_say(&l, &c, &b, 1, false);
+    cr_cmd(&l, &c, 0x01);
+    len4[0] = 4;
+    cr_say(&l, &c, len4, 4, true);
+    c.refuse = true;
+    c.writes = 0;
+    cr_say(&l, &c, prog, 4, true);
+    cr_quiet(&l);
+    CHECK(cr_said(&c, (const uint8_t *)"\x21\xde", 2) && c.writes == 3, "a write that fails 3 times: 21 (%u tries)", c.writes);
+    c.refuse = false;
+
+    /* 04 and 05 on a loader that passes its line on */
+    l.relay = true;
+    cr_cmd(&l, &c, 0x04);
+    CHECK(cr_said(&c, cr_bad, 2), "04 on a relay: declined, 1f");
+    cr_cmd(&l, &c, 0x05);
+    CHECK(c.nout == 1 && c.out[0] == 0x75, "05 on a relay: a bare 75");
+}
+
 int main(void)
 {
     test_part();
+    test_cr();
     test_isp();
     test_stage();
     test_wrap();

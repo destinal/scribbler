@@ -13890,14 +13890,15 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_add(oc, "chip", "int", boards_get_chip, boards_set_chip, NULL, NULL);
     object_class_property_set_description(oc, "chip", "Which of the printer's chips this emulator is (0 unless given)");
     object_class_property_add_bool(oc, "bootloader", boards_get_bootloader, boards_set_bootloader);
-    object_class_property_set_description(oc, "bootloader", "The chip answers as Creality's boot loader until the "
-                                          "printer's system starts its firmware (the Hi's mcu_update expects that)");
+    object_class_property_set_description(oc, "bootloader", "Creality's boot loader runs at every reset of the chip: "
+                                          "it waits 16 s for the printer's handshake and starts the firmware when told to, "
+                                          "or after the 16 s without one");
     object_class_property_add_str(oc, "boot-hw", boards_get_boot_hw, boards_set_boot_hw);
     object_class_property_set_description(oc, "boot-hw", "With bootloader=on: the loader's own half of the version it "
                                           "says (\"mcu0_120_G32\"); the other half is the program's own, at 0x200 in it");
     object_class_property_add_str(oc, "boot-flash", boards_get_boot_flash, boards_set_boot_flash);
-    object_class_property_set_description(oc, "boot-flash", "With bootloader=on: the loader takes a new program (01 fe), "
-                                          "keeps it in this file and starts it on 02 fd");
+    object_class_property_set_description(oc, "boot-flash", "With bootloader=on: the file that keeps what the loader "
+                                          "writes into the program's area (01 fe), as it is written");
     object_class_property_add_bool(oc, "line-rate", boards_get_line_rate, boards_set_line_rate);
     object_class_property_set_description(oc, "line-rate", "Bytes from the printer's system reach the chip no faster than "
                                           "the line's baud rate carries them (Klipper reckons with that)");

@@ -38,6 +38,10 @@
 #include "gd32h737.h"
 #include "n32g4xx.h"
 #include "t113_rs485.h"
+#include "target/arm/cpu.h"
+#include "target/arm/internals.h"
+#define CHIP_FLASH_FOPEN g_fopen    /* (file names as glib has them, on every system) */
+#include "chip_loaders.c.inc"
 #include "../misc/scribbler_chip_lines.h"
 #include "chip_fault.c.inc"
 
@@ -565,31 +569,46 @@ static void usart_update(GD32State *s)
                                    ((s->us_ctl3 & US_RTEN) && (s->us_ctl3 & US_RTIE) && (s->us_stat1 & US_RTF))));
 }
 
+static void rcu_changed(GD32State *s);
+static void gd32_cpu_gate(GD32State *s);
+
 /*
- * Creality's boot loader.  On a printer the chips start in it and stay there until the
- * printer's system has asked each for its version and told it to start its firmware
- * (/etc/init.d/mcu_update with /usr/bin/mcu_util; a newer firmware in the system's image is
- * written to the chip first).  The chips emulated here run the firmware file itself, so the
- * boot loader is played on the serial line only: while it has the line, the firmware hears
- * nothing and what it sends is dropped.
- *
- *   0x75                  "are you there": 0x75
- *   00 ff                 the version: 25 characters "mcu0_110_G32-mcu0_020_000" (board, firmware)
- *                         and a check sum, the complement of their sum
- *   02 fd                 start the firmware: 75 8a, and the line is the firmware's
- *   03 fc, 01 fe, ...     a new firmware (sector size, length, data): not taken, answered 0x21
- *   04 fb                 "pass my line on to the chip behind you" (the tool head's board has
- *                         one on the Hi): declined with 1f e0 - what is behind it is not modelled
- *   05 fa                 back from that: 0x75
- *
- * A printer that is switched on again finds its chips in the boot loader again.  Here the
- * chips' emulators outlive the printer's; so a 0x75 where one of Klipper's messages would
- * begin (its first byte is a length, 5 to 64) is taken for a printer starting up, and the
- * boot loader has the line again.  Without mcu_update nothing changes: the first byte that
- * can only be Klipper's gives the line to the firmware.
- *
- * From /usr/bin/mcu_util (the Hi's firmware 1.1.0.79), usart_send_Process and usart_rec_Process.
+ * ---- Creality's boot loader ----
+ * In the first 12 KiB of the chip's flash, in front of the program (at 0x08003000): it runs at
+ * every reset of the chip - power, the reset line, the program's own reset request (Klipper's
+ * "reset" command, so FIRMWARE_RESTART too) - and starts the program.  Read out of a real K1
+ * mainboard's chip (mcu0_120_G32) and disassembled: docs/gd32-bootloader.md.  The other chips'
+ * loaders (the K1's nozzle and bed chips, the other boards' chips) are not read: they are taken
+ * to work as that one, each with its own ID.  The loader's code is Creality's and in no file of
+ * ours; what it does is played here, its protocol in chip_loaders.c.inc (CrLoader):
+ *   - while it runs the processor does not: it starts at the program's entry when the loader
+ *     jumps there;
+ *   - it waits about 16 s (BOOT_WAIT_NS, the chip's own time) for the printer's handshake, 0x75,
+ *     and drops every other byte.  None: it starts the program, if the program counts as one
+ *     ('_' at 0x204 and 0x208), and waits for ever if not.  Creality's S13mcu_update counts on
+ *     the chips still being in that window when it runs; it resets none of them;
+ *   - after the handshake it takes commands until 02 fd, and never times out;
+ *   - the jump: the stack pointer from the program's vector table plus 8 (a compiler epilogue
+ *     of the loader's that runs after it set MSP: Klipper's own reset handler sets SP before
+ *     it pushes anything), no reset of anything: the clock at the loader's 120 MHz, the line's
+ *     USART on at 115 200, SysTick and the interrupts as after the reset;
+ *   - on the K1 mainboard (the loaders mcu0_110_G32, mcu0_120_G32 and mcu0_200_G32: the K1
+ *     firmware folder's three) it drives PC7 and PB0 high while it runs - PB0 is the case
+ *     light, so a K1's light is on from power-on until Klipper takes the pin.  Read in
+ *     mcu0_120_G32 only; the other boards' pin lists are not known, nothing is driven there.
+ * Not played: the loader listens on USART0 (PA9/PA10) as well as on USART1 until one of them
+ * has the handshake; this model has the one line, USART1's.  Uploads are written into the
+ * program's area page by page over what is there, and into the chip's file at once (its
+ * `.partial` mark stands while an upload runs and goes when the length has all come: the
+ * launcher's history of programs, flashhist.rs), so an upload cut off leaves the new pages
+ * before the old ones, as a real chip has them - and the chip starts that mix if its first
+ * page counts.
  */
+#define BOOT_WAIT_NS    (16 * NANOSECONDS_PER_SECOND)   /* the handshake's window: "> 15000 ms" of a clock of whole seconds */
+#define BOOT_QUIET_NS   NANOSECONDS_PER_SECOND          /* the silence that ends a frame (the same clock, restarted at each byte) */
+#define BOOT_GO_NS      NANOSECONDS_PER_SECOND          /* from 02 fd's answer to the jump */
+#define BOOT_BAUD       115200
+
 static void boot_put(GD32State *s, const uint8_t *data, size_t len)
 {
     if (s->us_tx_len + len <= sizeof(s->us_tx)) {
@@ -599,325 +618,257 @@ static void boot_put(GD32State *s, const uint8_t *data, size_t len)
     qemu_bh_schedule(s->us_tx_bh);
 }
 
-static void boot_answer(GD32State *s, uint8_t v)
+static void boot_out(void *chip, const uint8_t *data, unsigned len)
 {
-    uint8_t a[2] = { v, ~v };
-
-    boot_put(s, a, 2);
+    boot_put(chip, data, len);
 }
 
-/*
- * A new program through the loader (/usr/bin/mcu_util -u, SimpleAF's S13mcu_update and
- * mcu_util.py, which say the same):
- *   03 fc                 the chunks' size in KiB: one byte and its check sum (here 1)
- *   01 fe                 "a program follows": 75 8a
- *   4 bytes, 1 sum        its length, little-endian, and the sum of those 4: 75 8a, or 21 de
- *                         when it cannot be taken
- *   chunks                that many KiB (the last one what is left) and a sum each: 75 8a,
- *                         after the last 20 df; 1f e0 when a sum is wrong (Creality's tool
- *                         sends the chunk again)
- *   02 fd                 start it: 75 8a, and the chip starts again with the new program
- * A sum is the complement of the bytes' sum.  The program is kept in a file of the printer's
- * (boot_flash_path) and starts from it the next time too.  The program's own version (its
- * half of what 00 ff says) is the 12 characters at 0x200 in the program, where Creality's and
- * Kalico's builds have it ("mcu0_021_000"), after the loader's own half ("mcu0_120_G32").
- * Seen nowhere and so not done: the loader's CRC-16 test of the program (the check value at
- * 0x20c is not a CRC-16 of any of the usual kinds over the obvious ranges).
- *
- * A program that began to come and did not all come (the line went quiet for BOOT_IDLE_NS, or
- * 02 fd came first) leaves the chip with none: a real loader has written over the old one by
- * then.  So the chip stays in the loader (boot_partial): 02 fd is answered 21 de, bytes of
- * Klipper's do not start the old program, and 00 ff gives the program's half as "..._000_000",
- * which makes the next mcu_update write it again.  Seen on a K1 Max (SimpleAF's first power
- * cycle): the line from the pad stopped for 43 s within the 14th of 18 chunks, Creality's
- * mcu_util went on to the next chip saying "fw_update success" all the same, and the chip
- * started its old program - Kalico then ran with Creality's firmware in the mainboard chip.
- */
-#define BOOT_SECTOR_KIB 1
-/* a pause this long in the chip's own time (slowed with the printer, not the host's: a host that
- * stalls the pad's emulator is no pause on the line) ends a program coming in */
-#define BOOT_IDLE_NS    (2 * NANOSECONDS_PER_SECOND)
-
-static uint8_t boot_sum(const uint8_t *p, size_t n)
+static uint8_t *boot_app(GD32State *s, uint64_t *size)
 {
-    uint8_t sum = 0;
-
-    while (n--) {
-        sum += *p++;
-    }
-    return ~sum;
+    *size = memory_region_size(&s->flash) - GD32_APP_OFFSET;
+    return (uint8_t *)memory_region_get_ram_ptr(&s->flash) + GD32_APP_OFFSET;
 }
 
-/* the 12 characters of the program's own version at 0x200, if they look like one ("mcu0_021_000") */
-static bool boot_prog_version(const uint8_t *prog, uint32_t len, char out[12])
+static void boot_read(void *chip, uint32_t at, uint8_t *data, unsigned len)
 {
-    int i;
+    uint64_t size;
+    const uint8_t *app = boot_app(chip, &size);
+    unsigned i;
 
-    if (len < 0x20c) {
-        return false;
+    for (i = 0; i < len; i++) {
+        data[i] = at + i < size ? app[at + i] : 0xff;
     }
-    for (i = 0; i < 12; i++) {
-        uint8_t c = prog[0x200 + i];
+}
 
-        if (i == 4 || i == 8 ? c != '_' : i < 4 ? !g_ascii_isalnum(c) : !g_ascii_isdigit(c)) {
-            return false;
-        }
-        out[i] = c;
+/* a chunk into the program's area, over what is there; and into the chip's file at once (chip_flash_part()) */
+static bool boot_write(void *chip, uint32_t at, const uint8_t *data, unsigned len)
+{
+    GD32State *s = chip;
+    uint64_t size;
+    uint8_t *app = boot_app(s, &size);
+    bool kept = true;
+
+    if ((uint64_t)at + len > size) {
+        return false;                               /* past the flash's end */
+    }
+    memcpy(app + at, data, len);
+    if (at < 8) {
+        memcpy(memory_region_get_ram_ptr(&s->flash), app, 8);     /* (the two words a reset reads: gd32_load_app()) */
+    }
+    s->boot_extent = MAX(s->boot_extent, at + len);
+    if (!at) {
+        info_report("Creality's loader: a new program is coming in");
+    }
+    if (s->boot_flash_path) {
+        /* the first chunk: the file anew, all that the program's area holds now; then each chunk in its place */
+        kept = at ? chip_flash_part(s->boot_flash_path, at, data, len, false)
+                  : chip_flash_part(s->boot_flash_path, 0, app, s->boot_extent, true);
+    }
+    if (!kept) {
+        warn_report("Creality's loader: the chip's flash could not be kept in %s", s->boot_flash_path);
     }
     return true;
 }
 
-/* what 00 ff says: the loader's half and the program's (the new one's, once it is in) */
-static void boot_version_now(GD32State *s, uint8_t out[25])
+/* the length has all come (20 df): the file whole, in one step, and the mark gone */
+static void boot_done(void *chip)
 {
-    const uint8_t *flash = memory_region_get_ram_ptr(&s->flash);
-    char own[12];
-    bool have = s->boot_new ? boot_prog_version(s->boot_prog, s->boot_prog_len, own)
-                            : boot_prog_version(flash + GD32_APP_OFFSET, memory_region_size(&s->flash) - GD32_APP_OFFSET, own);
+    GD32State *s = chip;
+    g_autoptr(GError) err = NULL;
+    g_autofree char *mark = NULL;
+    uint64_t size;
+    const uint8_t *app = boot_app(s, &size);
 
-    if (s->boot_partial) {
-        /* no whole program: its half says none (the loader's half's first 4 characters, "_000_000") */
-        memcpy(own, s->boot_hw[0] ? s->boot_hw : s->boot_version, 4);
-        memcpy(own + 4, "_000_000", 8);
-        have = true;
-    }
-    memcpy(out, s->boot_version, 25);
-    if (s->boot_hw[0] && have) {
-        memset(out, '0', 25);
-        memcpy(out, s->boot_hw, 12);
-        out[12] = '-';
-        memcpy(out + 13, own, 12);
-    }
-}
-
-/*
- * After 02 fd: the new program into the flash, with every processor stopped (code translated
- * from the old one thrown away), and then the chip starts again - into it.
- */
-static void boot_install(CPUState *cpu, run_on_cpu_data data)
-{
-    GD32State *s = data.host_ptr;
-    uint8_t *flash = memory_region_get_ram_ptr(&s->flash);
-
-    if (!s->boot_new) {
+    info_report("Creality's loader: a new program of %u bytes was written", s->boot_cr->at);
+    if (!s->boot_flash_path) {
         return;
     }
-    memset(flash + GD32_APP_OFFSET, 0xff, memory_region_size(&s->flash) - GD32_APP_OFFSET);
-    memcpy(flash + GD32_APP_OFFSET, s->boot_prog, s->boot_prog_len);
-    memcpy(flash, s->boot_prog, 8);
-    tb_flush__exclusive_or_serial();
-    s->boot_new = false;
-    g_clear_pointer(&s->boot_prog, g_free);
-    info_report("boot loader: the new program (%u bytes) starts", s->boot_prog_len);
-    gd32_reset_why(s, GD32_WHY_LOADER, GD32_BY_CHIP);
-    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+    if (!g_file_set_contents(s->boot_flash_path, (const char *)app, s->boot_extent, &err)) {
+        warn_report("Creality's loader: the chip's flash could not be kept in %s: %s", s->boot_flash_path, err->message);
+        return;
+    }
+    mark = g_strconcat(s->boot_flash_path, ".partial", NULL);
+    g_unlink(mark);
 }
 
-static void boot_reset_now(void *opaque)
+/* the pins it drives while it runs: high, push-pull outputs (its list "PC7,PB0") */
+void gd32_boot_pins(GD32State *s)
+{
+    static const char *const k1[] = { "mcu0_110_G32", "mcu0_120_G32", "mcu0_200_G32" };
+    unsigned i;
+
+    for (i = 0; s->boot_have && s->boot && i < ARRAY_SIZE(k1); i++) {
+        if (!memcmp(s->boot_cr->id, k1[i], 12)) {
+            gd32_sim_pin(s, GD32_PIN('C', 7), 1, false);
+            gd32_sim_pin(s, GD32_PIN('B', 0), 1, false);
+        }
+    }
+}
+
+/* (as after a reset of the chip) */
+static void boot_start(GD32State *s)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    cr_reset(s->boot_cr);
+    s->boot = true;
+    s->boot_t0 = now;
+    timer_del(s->boot_quiet_timer);
+    timer_del(s->boot_go_timer);
+    timer_mod(s->boot_wait_timer, now + BOOT_WAIT_NS);
+    if (!s->sim_rx && s->family == GD32_F303) {
+        /* (an F303's loader, as read; an E230's - the K1's bed chip - is not known)
+         * its clock: the crystal's 8 MHz / 2 * 30 = 120 MHz on the PLL, AHB / 1, APB1 / 2, APB2 / 1 */
+        s->rcu[0x00 / 4] = 0x83 | 3 << 16 | 3 << 24;
+        s->rcu[0x04 / 4] = 2 | 2 << 2 | 4 << 8 | 1 << 16 | 1 << 17 | 13 << 18 | 1 << 27;
+        if (s->whole) {
+            rcu_changed(s);
+        }
+        /* its line's USART on, at 115 200 (the program finds it so) */
+        s->us_baud = (s->us_clk + BOOT_BAUD / 2) / BOOT_BAUD;
+        s->us_ctl[0] = 1 << 13 | 1 << 3 | 1 << 2;
+        usart_update(s);
+    }
+    gd32_boot_pins(s);
+}
+
+void gd32_boot_again(GD32State *s)
+{
+    if (s->boot_have && !s->ctl_off && !s->board_held) {
+        boot_start(s);
+    }
+}
+
+static void boot_stop(GD32State *s)
+{
+    s->boot = false;
+    timer_del(s->boot_quiet_timer);
+    timer_del(s->boot_wait_timer);
+    timer_del(s->boot_go_timer);
+}
+
+/* the program's start, as the loader jumps: SP from its vector table + 8, PC its entry, nothing reset */
+static void boot_go_cpu(CPUState *cs, run_on_cpu_data data)
+{
+    GD32State *s = data.host_ptr;
+    ARMCPU *cpu = ARM_CPU(cs);
+    uint64_t size;
+    const uint8_t *app = boot_app(s, &size);
+    uint32_t sp = ldl_le_p(app), pc = ldl_le_p(app + 4);
+
+    tb_flush__exclusive_or_serial();                /* (code translated from what was there before an upload) */
+    cpu->env.regs[13] = sp + 8;
+    cpu->env.regs[15] = pc & ~1u;
+    cpu->env.thumb = pc & 1;                        /* (an even entry faults at once, as on the chip) */
+    cs->halted = 0;
+    arm_set_cpu_power_state(cpu, PSCI_ON);
+}
+
+static void boot_go(GD32State *s, const char *why)
+{
+    boot_stop(s);
+    info_report("Creality's loader: the program starts (%s)", why);
+    if (s->sim_rx) {
+        if (s->sim_go) {
+            s->sim_go(s->board);            /* a chip without a program: its model starts now, its clock at 0 */
+        }
+        return;
+    }
+    async_safe_run_on_cpu(CPU(s->armv7m.cpu), boot_go_cpu, RUN_ON_CPU_HOST_PTR(s));
+}
+
+/* what the loader asked for after a byte or a silence */
+static void boot_then(GD32State *s, int what)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (what == CR_SHOOK) {
+        timer_del(s->boot_wait_timer);
+        info_report("Creality's loader: the printer's handshake came %.1f s after the chip's start", (now - s->boot_t0) / 1e9);
+    } else if (what == CR_GO) {
+        timer_mod(s->boot_go_timer, now + BOOT_GO_NS);
+    }
+    if (s->boot && cr_pending(s->boot_cr)) {
+        timer_mod(s->boot_quiet_timer, now + BOOT_QUIET_NS);
+    } else {
+        timer_del(s->boot_quiet_timer);
+    }
+}
+
+static void boot_byte(GD32State *s, uint8_t b)
+{
+    boot_then(s, cr_byte(s->boot_cr, b));
+}
+
+static void boot_quiet(void *opaque)
 {
     GD32State *s = opaque;
 
-    async_safe_run_on_cpu(CPU(s->armv7m.cpu), boot_install, RUN_ON_CPU_HOST_PTR(s));
-}
-
-/*
- * Whether a program is half-written, kept beside the program's file (<file>.partial) so that it
- * outlives the printer being switched off: a chip switched off in the middle of a transfer starts
- * again in its loader with no program, not in the old one.
- */
-static void boot_partial_mark(GD32State *s, bool on)
-{
-    g_autofree char *mark = s->boot_flash_path ? g_strconcat(s->boot_flash_path, ".partial", NULL) : NULL;
-
-    s->boot_partial = on;
-    if (mark && on) {
-        g_file_set_contents(mark, "", 0, NULL);
-    } else if (mark) {
-        g_unlink(mark);
+    if (s->boot) {
+        boot_then(s, cr_quiet(s->boot_cr));
     }
 }
 
-/* a byte of a program coming in (01 fe): true while one is coming */
-static bool boot_receive(GD32State *s, uint8_t b)
+static void boot_wait_over(void *opaque)
 {
-    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    static int64_t last;
-    uint32_t chunk;
+    GD32State *s = opaque;
 
-    if (!s->boot_receiving) {
-        return false;
+    if (!s->boot || s->boot_cr->phase != CR_WAIT) {
+        return;
     }
-    if (last && now - last > BOOT_IDLE_NS) {
-        /* the tool gave up half-way: commands again, and no program to start (boot_partial) */
-        warn_report("boot loader: a program stopped coming after %u of %u bytes", s->boot_prog_got, s->boot_prog_len);
-        s->boot_receiving = false;
-        boot_partial_mark(s, true);
-        s->boot_lenbytes = 0;
-        last = 0;
-        return false;
+    if (cr_valid(s->boot_cr)) {
+        boot_go(s, "no handshake within 16 s");
+    } else {
+        warn_report("Creality's loader: no handshake within 16 s, and no program that counts as one: it waits for the printer");
     }
-    last = now;
-    if (s->boot_lenbytes < 5) {
-        s->boot_lenbuf[s->boot_lenbytes++] = b;
-        if (s->boot_lenbytes == 5) {
-            uint32_t len = ldl_le_p(s->boot_lenbuf);
-
-            if (boot_sum(s->boot_lenbuf, 4) != s->boot_lenbuf[4] || len < 0x210 ||
-                len > memory_region_size(&s->flash) - GD32_APP_OFFSET) {
-                boot_answer(s, 0x21);
-                s->boot_receiving = false;
-                s->boot_lenbytes = 0;
-                last = 0;
-                return true;
-            }
-            g_free(s->boot_prog);
-            s->boot_prog = g_malloc(len + BOOT_SECTOR_KIB * 1024 + 1);
-            s->boot_prog_len = len;
-            s->boot_prog_got = s->boot_chunk_got = 0;
-            s->boot_new = false;
-            boot_partial_mark(s, true);     /* until all of it has come */
-            boot_answer(s, 0x75);
-        }
-        return true;
-    }
-    chunk = MIN((uint32_t)BOOT_SECTOR_KIB * 1024, s->boot_prog_len - s->boot_prog_got);
-    s->boot_prog[s->boot_prog_got + s->boot_chunk_got++] = b;
-    if (s->boot_chunk_got < chunk + 1) {
-        return true;
-    }
-    s->boot_chunk_got = 0;
-    if (boot_sum(s->boot_prog + s->boot_prog_got, chunk) != s->boot_prog[s->boot_prog_got + chunk]) {
-        boot_answer(s, 0x1f);
-        return true;
-    }
-    s->boot_prog_got += chunk;
-    if (s->boot_prog_got < s->boot_prog_len) {
-        boot_answer(s, 0x75);
-        return true;
-    }
-    /* all of it: kept, and in the chip at its next start (02 fd) */
-    s->boot_receiving = false;
-    s->boot_lenbytes = 0;
-    last = 0;
-    if (s->boot_flash_path) {
-        g_autoptr(GError) err = NULL;
-
-        if (!g_file_set_contents(s->boot_flash_path, (const char *)s->boot_prog, s->boot_prog_len, &err)) {
-            warn_report("boot loader: the new program could not be kept in %s: %s", s->boot_flash_path, err->message);
-        }
-    }
-    s->boot_new = true;
-    boot_partial_mark(s, false);
-    info_report("boot loader: a new program of %u bytes written", s->boot_prog_len);
-    boot_answer(s, 0x20);
-    return true;
 }
 
-/* a byte for the boot loader; false: it is not for it, and the firmware has the line from now */
-static bool boot_byte(GD32State *s, uint8_t b)
+static void boot_go_now(void *opaque)
 {
-    uint8_t out[26], sum = 0;
-    int i;
+    GD32State *s = opaque;
 
-    if (boot_receive(s, b)) {
-        return true;
+    if (s->boot && s->boot_cr->phase == CR_GOING) {
+        boot_go(s, "02 fd");
     }
-    if (s->boot_cmd >= 0) {
-        int cmd = s->boot_cmd;
+}
 
-        s->boot_cmd = -1;
-        if (b != (uint8_t)~cmd) {
-            return true;
-        }
-        switch (cmd) {
-        case 0x00:
-            boot_version_now(s, out);
-            for (i = 0; i < 25; i++) {
-                sum += out[i];
-            }
-            out[25] = ~sum;
-            boot_put(s, out, 26);
-            break;
-        case 0x01:
-            if (!s->boot_flash_path) {
-                boot_answer(s, 0x21);   /* a loader that is not to be written to (no file to keep it in) */
-                break;
-            }
-            s->boot_receiving = true;
-            s->boot_lenbytes = 0;
-            boot_answer(s, 0x75);
-            break;
-        case 0x03:
-            boot_answer(s, s->boot_flash_path ? BOOT_SECTOR_KIB : 0x21);
-            break;
-        case 0x02:
-            if (s->boot_partial) {
-                warn_report("boot loader: no whole program to start (one stopped coming half-way): 21 de");
-                boot_answer(s, 0x21);
-                break;
-            }
-            boot_answer(s, 0x75);
-            s->boot = false;
-            s->boot_frame = false;
-            if (s->boot_new) {
-                /* once the answer is out: the chip starts again, into the new program (boot_install) */
-                timer_mod(s->boot_reset_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 50);
-            }
-            break;
-        case 0x04:
-            boot_answer(s, 0x1f);       /* two bytes: the tool waits for as many before it looks */
-            break;
-        case 0x05:
-            out[0] = 0x75;
-            boot_put(s, out, 1);
-            break;
-        default:
-            boot_answer(s, 0x21);
-            break;
-        }
-        return true;
-    }
-    if (b == 0x75) {
-        boot_put(s, &b, 1);
-        return true;
-    }
-    if (b <= 5) {
-        s->boot_cmd = b;
-        return true;
-    }
-    if (s->boot_partial) {
-        return true;                /* no program to give the line to */
-    }
-    s->boot = false;
-    s->boot_frame = false;
-    return false;
+/* the loader's own ID: the one given, or the firmware file's first 12 characters */
+static void boot_id(GD32State *s)
+{
+    memcpy(s->boot_cr->id, s->boot_hw[0] ? s->boot_hw : s->boot_version, 12);
 }
 
 void gd32_boot_loader(GD32State *s, const char *version)
 {
     size_t n = strlen(version);
+    CrLoader *l = g_new0(CrLoader, 1);
 
     memset(s->boot_version, '0', sizeof(s->boot_version));
     memcpy(s->boot_version, version, MIN(n, sizeof(s->boot_version)));
-    s->boot_have = s->boot = true;
-    s->boot_cmd = -1;
+    l->chip = s;
+    l->out = boot_out;
+    l->read = boot_read;
+    l->write = boot_write;
+    l->done = boot_done;
+    l->relay = s->u2_line != NULL;      /* (04, 05: a drive behind the chip, the K2's nozzle) */
+    s->boot_cr = l;
+    boot_id(s);
+    cr_reset(l);
+    s->boot_quiet_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, boot_quiet, s);
+    s->boot_wait_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, boot_wait_over, s);
+    s->boot_go_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, boot_go_now, s);
+    s->boot_have = true;
+    gd32_cpu_gate(s);                   /* the processor waits for the loader's jump from every reset */
 }
 
 void gd32_boot_loader_writable(GD32State *s, const char *hw, const char *flash_path)
 {
     if (hw && *hw) {
         g_strlcpy(s->boot_hw, hw, sizeof(s->boot_hw));
+        boot_id(s);
     }
     if (flash_path && *flash_path) {
         s->boot_flash_path = g_strdup(flash_path);
-        s->boot_reset_timer = timer_new_ms(QEMU_CLOCK_REALTIME, boot_reset_now, s);
-        g_autofree char *mark = g_strconcat(flash_path, ".partial", NULL);
-
-        if (g_file_test(mark, G_FILE_TEST_EXISTS)) {
-            /* switched off in the middle of a transfer: no program, the loader stays */
-            s->boot_partial = true;
-            warn_report("boot loader: a program was half-written when the chip was switched off: no program to start");
-        }
     }
 }
 
@@ -1045,38 +996,9 @@ static void usart_take(GD32State *s, const uint8_t *buf, int size)
         usart_feed(s);
         return;
     }
-    if (s->boot_have) {
-        if (s->boot && boot_byte(s, buf[0])) {
-            return;
-        }
-        /* the firmware's time: where do Klipper's messages begin? */
-        if (s->boot_frame && s->boot_first) {
-            /*
-             * The byte after a message's length is its sequence number, 0x10 to 0x1f.  Anything
-             * else and that was no message's start: stray bytes come down the line before the
-             * printer's first "are you there" (seen on the SPARKX i7's UART1: 5e 40 - a "^@"
-             * echoed by the port while it was still in its line mode - and the 0x40 taken for a
-             * message of 64 bytes hid the 0x75 after it).
-             */
-            s->boot_first = false;
-            if ((buf[0] & 0xf0) != 0x10) {
-                s->boot_frame = false;
-                s->boot_left = 0;
-            }
-        }
-        if (!s->boot_frame || !s->boot_left) {
-            if (buf[0] == 0x75) {
-                s->boot = true;
-                s->boot_cmd = -1;
-                boot_byte(s, buf[0]);
-                return;
-            }
-            s->boot_frame = buf[0] >= 5 && buf[0] <= 64;
-            s->boot_left = s->boot_frame ? buf[0] - 1 : 0;
-            s->boot_first = s->boot_frame;
-        } else {
-            s->boot_left--;
-        }
+    if (s->boot_have && s->boot) {
+        boot_byte(s, buf[0]);           /* Creality's loader runs: the line is its (the program has not started) */
+        return;
     }
     if (s->us_paced && s->us_baud && s->sim_rx) {
         int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
@@ -2512,7 +2434,8 @@ static void gd32_cpu_gate(GD32State *s)
         s->ctl_cpu_off = cs->start_powered_off;
         s->ctl_cpu_known = true;
     }
-    cs->start_powered_off = s->ctl_cpu_off || s->ctl_off || s->board_held;
+    /* (Creality's loader, when the chip has it, runs first and starts the processor: boot_go()) */
+    cs->start_powered_off = s->ctl_cpu_off || s->ctl_off || s->board_held || s->boot_have;
 }
 
 /*
@@ -2541,12 +2464,6 @@ static bool gd32_supply(GD32State *s, unsigned who, bool off)
         if (s->n32) {
             n32_power_lost(s);
         }
-        if (s->boot_have) {
-            s->boot = true;                             /* Creality's loader answers first, as at the start */
-            s->boot_cmd = -1;
-            s->boot_receiving = false;                  /* (a program cut off half-way stays half-written: boot_partial) */
-            s->boot_lenbytes = 0;
-        }
     }
     gd32_reset_why(s, GD32_WHY_POWER, who == CTL_OFF_HAND ? GD32_BY_HOST : GD32_BY_BOARD);
     qemu_system_reset_request(SHUTDOWN_CAUSE_HOST_QMP_SYSTEM_RESET);
@@ -2568,10 +2485,6 @@ static void gd32_nrst(GD32State *s, bool low)
     gd32_cpu_gate(s);
     if (s->ctl_off) {
         return;
-    }
-    if (!low && s->boot_have) {
-        s->boot = true;
-        s->boot_cmd = -1;
     }
     gd32_reset_why(s, GD32_WHY_PIN, GD32_BY_BOARD);
     qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
@@ -2650,8 +2563,8 @@ static void gd32_lines_init(GD32State *s)
  * family's); off=hand|board|hand+board with power=off: who took the power away - a hand here,
  * the printer's board switching the chips' supply (the K1 family's PB28), or both;
  * wired=supply|nrst|supply+nrst: the board's lines this chip hangs on (gd32_lines_look());
- * loader: Creality's answers on the line until Klipper's first message (listening), the chip's
- * ROM loader runs, FlashForge's boot stage has the line; resets: so far, the start among them;
+ * loader: Creality's loader runs, the program not yet (listening), the chip's ROM loader runs,
+ * FlashForge's boot stage has the line; resets: so far, the start among them;
  * rx, tx: bytes of the serial line (a line on USB or CAN is not counted); baud: as the program
  * set it, 0 before it has; load: whether load=FILE works (flash: the flash is replaced; model:
  * a simulated chip's model is made anew; flash-file: only from its own flash file, at a reset;
@@ -2706,7 +2619,6 @@ static void gd32_ctl_load_now(CPUState *cpu, run_on_cpu_data data)
         stm32_load(s, file);
         break;
     }
-    s->boot_new = false;            /* (a program a loader was about to start is not the chip's any more) */
     tb_flush__exclusive_or_serial();
     info_report("chip-ctl: the chip's flash holds the program of %s now; it starts", file);
     gd32_reset_why(s, GD32_WHY_HOST, GD32_BY_HOST);
@@ -2831,8 +2743,7 @@ static void gd32_ctl_set(Object *obj, Visitor *v, const char *name, void *opaque
         } else if (s->n32 && n32_power_lost(s)) {
             info_report("chip-ctl: a reset into FlashForge's boot stage");
         } else if (s->boot_have) {
-            s->boot = true;
-            s->boot_cmd = -1;
+            info_report("chip-ctl: a reset: Creality's loader runs first, as at every reset");
         } else {
             error_setg(errp, "chip-ctl: this chip has no boot loader that a reset could start it into");
             return;
@@ -2867,10 +2778,6 @@ static void gd32_ctl_set(Object *obj, Visitor *v, const char *name, void *opaque
         }
         g_free(s->ctl_prog);
         s->ctl_prog = g_strdup(file);
-        if (s->boot_have) {
-            s->boot = true;                             /* Creality's loader answers first, as at the start */
-            s->boot_cmd = -1;
-        }
         if (!s->sim_rx) {
             async_safe_run_on_cpu(cs, gd32_ctl_load_now, RUN_ON_CPU_HOST_PTR(s));
             return;
@@ -2969,6 +2876,14 @@ void gd32_reset(GD32State *s)
         s->t2_cnt = 0;
         t2_update(s);
     }
+    if (s->boot_have) {
+        /* Creality's loader runs from every reset - with the chip's power and its reset line let go */
+        if (s->ctl_off || s->board_held) {
+            boot_stop(s);
+        } else {
+            boot_start(s);
+        }
+    }
 }
 
 void gd32_load_app(GD32State *s, const char *file)
@@ -2985,11 +2900,13 @@ void gd32_load_app(GD32State *s, const char *file)
      * The file is the application only, linked at 0x08003000.  The first 12 KiB of the chip's
      * flash hold Creality's boot loader, which is not in the printer's image; what it does
      * when no update is waiting - take the application's stack pointer and entry and start
-     * it - is done by putting those two words where the chip looks for them after reset.
+     * it - is done by putting those two words where the chip looks for them after reset (a
+     * chip with bootloader=on: the loader's model starts it, boot_go()).
      */
     memcpy(flash + GD32_APP_OFFSET, data, len);
     memcpy(flash, data, 8);
     s->prog_kind = 1;
+    s->boot_extent = len;
 }
 
 uint32_t gd32_load_image(GD32State *s, const char *file, uint32_t raw_at)

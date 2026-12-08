@@ -115,23 +115,15 @@ struct GD32State {
 
     /* Creality's boot loader, played on the serial line (see gd32f303.c) */
     bool boot_have;                 /* the chip has one (gd32_boot_loader()) */
-    bool boot;                      /* it has the line now, the firmware has not */
-    bool boot_frame;                /* in the firmware's time: inside one of Klipper's messages */
-    int boot_cmd;                   /* a command's first byte, waiting for its complement; -1 none */
-    unsigned boot_left;             /* bytes still to come of Klipper's message */
-    bool boot_first;                /* ... the next byte is its second, the sequence number */
+    bool boot;                      /* it runs now: it has the line, the program has not started */
     char boot_version[25];
-    char boot_hw[13];               /* the loader's own half of the version ("mcu0_120_G32"); "": boot_version as given */
+    char boot_hw[13];               /* the loader's own half of the version ("mcu0_120_G32"); "": boot_version's first 12 */
     char *boot_flash_path;          /* where a program written through the loader is kept (NULL: not kept) */
-    uint8_t *boot_prog;             /* a program coming in through the loader (01 fe) */
-    uint32_t boot_prog_len, boot_prog_got;
-    unsigned boot_lenbytes;         /* of the 4 length bytes and their check sum, how many have come */
-    uint8_t boot_lenbuf[5];
-    unsigned boot_chunk_got;        /* bytes of the chunk now coming in, its check sum included */
-    bool boot_receiving;            /* a program is coming in: its length (boot_lenbytes < 5), then its chunks */
-    bool boot_new;                  /* a program was written: 02 fd restarts the chip into it */
-    bool boot_partial;              /* a program began to come and did not all come: no program to start */
-    QEMUTimer *boot_reset_timer;
+    uint32_t boot_extent;           /* how much of the program's area that file holds: the longest program written */
+    struct CrLoader *boot_cr;       /* the loader's protocol (chip_loaders.c.inc) */
+    int64_t boot_t0;                /* when it started, in the chip's time */
+    QEMUTimer *boot_quiet_timer, *boot_wait_timer, *boot_go_timer;
+    void (*sim_go)(void *board);    /* a chip without a program: the loader starts it (klipper_sim_board.c.inc) */
 
     /* E230: TIMER2, the 16-bit counter Klipper keeps time with */
     uint32_t t2_ctl0, t2_inten, t2_intf, t2_psc, t2_car;
@@ -279,13 +271,21 @@ enum { GD32_WHY_START = 1, GD32_WHY_HOST, GD32_WHY_POWER, GD32_WHY_PIN, GD32_WHY
 enum { GD32_BY_HOST = 1, GD32_BY_BOARD, GD32_BY_CHIP };
 void gd32_reset_why(GD32State *s, int why, int by);
 void gd32_reset_note(GD32State *s, int why, int by);
-/* the chip has Creality's boot loader, which gives VERSION as the board's and the firmware's (25 characters) */
+/*
+ * The chip has Creality's boot loader in front of its program: it runs at every reset and starts
+ * the program.  VERSION: the firmware file's name, whose first 12 characters are the loader's own
+ * ID unless HW gives it (gd32_boot_loader_writable()).
+ */
 void gd32_boot_loader(GD32State *s, const char *version);
 /*
- * ... and it takes a new program (01 fe): kept in FLASH_PATH, started on 02 fd; it says HW
- * ("mcu0_120_G32") as its own half of the version and the program's own (at 0x200) as the other
+ * ... its own ID HW ("mcu0_120_G32"; NULL or "": as before), and the file FLASH_PATH that keeps
+ * what is written into the program's area (01 fe), as it is written (NULL: not kept)
  */
 void gd32_boot_loader_writable(GD32State *s, const char *hw, const char *flash_path);
+/* a chip without a program reset by its model's "reset" command: the loader starts again (klipper_sim_board.c.inc) */
+void gd32_boot_again(GD32State *s);
+/* ... and the pins the loader drives while it runs, driven again (after the model let go of its own) */
+void gd32_boot_pins(GD32State *s);
 /* what hangs on the chip's USART2: the boards of this description (t113_rs485.h); false if it cannot be read */
 bool gd32_behind(GD32State *s, const char *description, char **bad);
 /* a whole frame to those boards, for a simulated chip (which has no USART2): their answer's bytes, at most MAX (0: none, or no boards) */
