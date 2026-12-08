@@ -5473,6 +5473,13 @@ typedef struct World {
     int32_t feed_xbuf[NPLACE];
     XYHistory xyh[2];               /* X's and Y's motors step by step, by the stepping chip's time, for accelerometers on other chips */
     FaultWorld faults;              /* faults set on the printer's parts (printer_faults.c.inc) */
+    /* the Creator 5's holders (holders.c.inc): the head whose grab switch the empty carriage's face presses (from 1; 0: none);
+       a hand on the carriage (HAND_...: what it was asked, which holder or where to, what it does now, why the last let go),
+       and which of the X and Y motors are free to be turned (bit 0 X, bit 1 Y: the emulator of their chip says) */
+    int32_t dock_touch;
+    int32_t hand, hand_holder, hand_state, hand_let_go;
+    double hand_to[2];
+    int32_t motors_free;
 } World;
 
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
@@ -5640,6 +5647,12 @@ struct BoardState {
     int64_t xyh_last[2];            /* X's and Y's counts as axis_give_place() last told the history */
     struct VibRec *vib;             /* the vibration recorder, while it records (`scribbler vib`) */
     double dock_y_was;              /* docks_update(): the carriage's Y at the step before */
+    struct {                        /* a hand on the carriage (holders.c.inc), in the emulator of the chip that turns X and Y */
+        QEMUTimer *timer;
+        int64_t driven_ns[3];       /* an emulated mainboard: when each motor's coils were last driven */
+        bool enabled[3];            /* a simulated one: each motor's enable "pin" is on */
+        int64_t moved[3];           /* microsteps the hand turned each since it was last on */
+    } hand;
 
     /* can=ID: the chip's CAN controller on a bus in another program, a frame a bxcan.h record (attachments: usb_can.c) */
     char *can_id;
@@ -6655,6 +6668,8 @@ static uint8_t driver_spi_byte(Driver *d, uint8_t out)
 #define DOCK_ALIGN_MM   1.0
 #define DOCK_SENSE_MM   3.0
 
+#include "holders.c.inc"            /* the holders and docks in the carriage's way; a hand on the carriage */
+
 static bool head_sense(BoardState *s, int head, int sense)
 {
     const typeof(s->d->dock) *k = &s->d->dock;
@@ -6743,21 +6758,21 @@ static void docks_update(BoardState *s)
  *     the head, out of its holder;
  *   bringing back: in with the head to the holder's X, where its holder switch closes (its grab
  *     switch still closed); the lock is turned back to its end switch; the carriage leaves.
- * So here: the carriage is at a holder within C5_ALIGN_MM of its Y and no more than C5_SEAT_MM
- * short of its X.  A head's holder switch is closed while the head is in its holder - not on
- * the carriage, or on it with the carriage at that holder; its grab switch while it touches the
- * carriage - on it, or in its holder with the empty carriage there.  The lock holds once turned
+ * So here: the carriage is at a holder within HOLDER_ALIGN_MM of its Y and no more than
+ * HOLDER_TOUCH_MM short of its X (holders.c.inc: the holder where it IS, the hardware's; the
+ * firmware goes where it believes it is).  A head's holder switch is closed while the head is in
+ * its holder - not on the carriage, or on it with the carriage at that holder; its grab switch
+ * while it touches the carriage - on it, or in its holder with the empty carriage's face against
+ * it (HOLDER_BODY_MM either side of its line).  The lock holds once turned
  * lock.holds from its open end: turned that far at a holder (empty carriage) it takes that
  * holder's head; turned back short of it with the head at the head's own holder it leaves the
  * head there - anywhere else the head falls off the carriage (control headN=in puts it back).
  * A jammed holder (control dockN=jam) neither gives its head up nor takes it back.
- * NOT from a real printer: the two tolerances, and where in its turn the lock takes hold
- * (cfg.rs's guess).
+ * NOT from a real printer: the tolerances (holders.c.inc), and where in its turn the lock takes
+ * hold (cfg.rs's guess).
  * The emulator of the chip that steps X and Y works out dock_in, the tool head's (the lock's)
  * tool_on and the lock; each tells the one with the switches when it changes something.
  */
-#define C5_ALIGN_MM     2.0
-#define C5_SEAT_MM      1.0
 /*
  * The lock's end switch closes a little before the lock is fully open - here within a quarter of
  * the hold point - so that the firmware's turn back (MOTOR_RELEASE: as far as it turned it, to the
@@ -6787,7 +6802,7 @@ static void c5_pins(BoardState *s)
     }
     for (i = 0; i < k->n; i++) {
         bool out = w->head_out >> i & 1;
-        bool held = !out && (on != i || in == i), touch = !out && (on == i || (on < 0 && in == i));
+        bool held = !out && (on != i || in == i), touch = !out && (on == i || (on < 0 && w->dock_touch == i + 1));
 
         pin_set(s, k->dock_pin[i], held != k->dock_low[i]);
         pin_set(s, k->grab_pin[i], touch != k->grab_low[i]);
@@ -6814,17 +6829,13 @@ static void doors_pins(BoardState *s)
 /* the carriage has moved (docks_update(), in the emulator of the chip that steps X and Y) */
 static void c5_docks_carriage(BoardState *s)
 {
-    const typeof(s->d->dock) *k = &s->d->dock;
-    double x = coordinate(s, AXIS_X), y = coordinate(s, AXIS_Y);
-    int i, in = -1;
+    Holders h = holders_now(s);
+    int in, touch;
 
-    for (i = 0; i < k->n; i++) {
-        if (fabs(y - k->y[i]) <= C5_ALIGN_MM && x >= k->x[i] - C5_SEAT_MM) {
-            in = i;
-        }
-    }
-    if (s->w->dock_in != in + 1) {
+    holders_contact(&h, coordinate(s, AXIS_X), coordinate(s, AXIS_Y), &in, &touch);
+    if (s->w->dock_in != in + 1 || s->w->dock_touch != touch + 1) {
         qatomic_set(&s->w->dock_in, in + 1);
+        qatomic_set(&s->w->dock_touch, touch + 1);
         c5_tell(s);
     }
 }
@@ -9981,6 +9992,7 @@ static void give_bounds(BoardState *s, const double at[2], double lo[2], double 
     if (at[1] > d->xstop_y[0] && at[1] < d->xstop_y[1]) {
         hi[0] = MIN(hi[0], d->xstop);
     }
+    holders_bounds(s, x, y, lo, hi);        /* the Creator 5's heads in their holders */
     for (i = 0; i < c->nplace && c->front > 0; i++) {
         carries |= s->w->hotend_at[i] == NPLACE;
         if (x >= c->place_x[i] + c->slot[0] - 1e-6 && x <= c->place_x[i] + c->slot[1] + 1e-6) {
@@ -10112,8 +10124,6 @@ static void axis_step_give(BoardState *s, int axis, bool up)
     axis_stop_update(s, axis);
 }
 
-static void axis_move(BoardState *s, int axis, bool up);
-
 static void axis_step(BoardState *s, int axis, int level)
 {
     Axis *a = &s->axis[axis];
@@ -10152,6 +10162,15 @@ static void axis_move(BoardState *s, int axis, bool up)
         return;
     }
     s->w->pos[axis] += up ? 1 : -1;
+    if (axis <= AXIS_Y && d->dock.n && !docks_let(s)) {
+        /* a dock in the way (the U1's, holders.c.inc): the motor does not turn - unless it was already where none may be */
+        s->w->pos[axis] -= up ? 1 : -1;
+        if (docks_let(s)) {
+            s->axis_blocked[axis] = true;
+            return;
+        }
+        s->w->pos[axis] += up ? 1 : -1;
+    }
     if (d->sensorless && axis <= AXIS_Y) {
         double x = coordinate(s, AXIS_X), y = coordinate(s, AXIS_Y);
 
@@ -10443,6 +10462,7 @@ static void board_motor_sense(void *opaque, int motor, bool driven, const double
     if (!a || seconds <= 0) {
         return;
     }
+    hand_driven(s, motor, driven);          /* (a hand can turn it only while it is not) */
     e[0] = e[1] = 0;
     if (driven) {
         double kv = a->motor_km / (a->motor_steps / 4.0) * m->speed;
@@ -10522,6 +10542,7 @@ static void board_pin_out(void *opaque, int chip_pin, int level)
         }
         return;                                 /* looked at when the clock rises */
     }
+    hand_enable_pin(s, pin, level);         /* (a simulated Creator 5 mainboard's motor coming on: holders.c.inc) */
     for (i = 0; i < NAXIS; i++) {
         if (pin == s->axis[i].step_pin && level >= 0) {
             if (s->axis[i].motor_r > 0) {
@@ -12809,6 +12830,7 @@ chip_made:
     box_init(s);
     feed_init(s);
     lcd_init(s);
+    hand_init(s);
 }
 
 /* the printer's state for whoever watches: "x=110.000 y=90.000 z=12.000 e=0.000 hotend=24.0 bed=24.0 ..." */
@@ -12976,6 +12998,11 @@ static void boards_set_control(Object *obj, const char *value, Error **errp)
                 if (!(on >> k & 1)) {
                     qatomic_set(&w->feed_xbuf[k], 0);   /* no box feeds it: nothing goes through its buffer */
                 }
+            }
+        } else if (!strcmp(words[i], "hand")) {
+            /* hand=X/Y | holderN | off: a person pushing the carriage, the motors off (holders.c.inc) */
+            if (!hand_control(s, v, errp)) {
+                return;
             }
         } else if (!strcmp(words[i], "plate")) {
             w->plate_off = !strcmp(v, "off");   /* the build plate taken off the bed; =on */
@@ -13279,12 +13306,17 @@ static char *boards_get_status(Object *obj, Error **errp)
         for (i = 0; i < d->dock.n; i++) {
             g_string_append_printf(o, "%s[%g, %g, %g]", i ? ", " : "", w->head_off[i][0], w->head_off[i][1], w->head_off[i][2]);
         }
+        g_string_append(o, "], \"latch\": [");      /* each dock's sideways travel and how far the firmware comes back from it */
+        for (i = 0; i < d->dock.n; i++) {
+            g_string_append_printf(o, "%s[%g, %g]", i ? ", " : "", d->dock.latch[i], d->dock.retract[i]);
+        }
         g_string_append(o, "]");
         if (c5_docks(d)) {
             /* the Creator 5's tool lock: how far turned from its open end (the configuration's units), holding */
             g_string_append_printf(o, ", \"lock\": %.4f, \"lock_holds\": %s", w->lock_at, w->lock_holds ? "true" : "false");
         }
         g_string_append(o, "}");
+        hand_status(s, o);                  /* the hand, the motors, each holder's place and switches */
     }
     if (d->mains.pin != NOPIN) {
         /* a printer that watches the mains: whether they are there (control mains=off cuts them) */
