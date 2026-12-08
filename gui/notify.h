@@ -30,7 +30,7 @@ inline bool tracing() { return qEnvironmentVariableIntValue("SCRIBBLER_NOTIFY_LO
 
 #ifndef QT_NO_SYSTEMTRAYICON
 // a tray icon that lives for one message, then goes
-inline bool trayMessage(const QString &title, const QString &body, std::function<void()> onClick)
+inline bool trayMessage(const QString &title, const QString &body, std::function<void()> onClick, bool error = true)
 {
     if (!QSystemTrayIcon::isSystemTrayAvailable())
         return false;
@@ -39,7 +39,7 @@ inline bool trayMessage(const QString &title, const QString &body, std::function
     QObject::connect(tray, &QSystemTrayIcon::messageClicked, tray, [onClick] { if (onClick) onClick(); });
     QObject::connect(tray, &QSystemTrayIcon::activated, tray, [onClick](QSystemTrayIcon::ActivationReason) { if (onClick) onClick(); });
     tray->show();
-    tray->showMessage(title, body, QSystemTrayIcon::Warning, 20000);
+    tray->showMessage(title, body, error ? QSystemTrayIcon::Warning : QSystemTrayIcon::Information, 20000);
     QTimer::singleShot(60000, tray, [tray] {
         tray->hide();
         tray->deleteLater();
@@ -107,12 +107,14 @@ private:
 
 // Notify(app_name, replaces_id, app_icon, summary, body, actions, hints, expire_timeout) -> id;
 // false where the service does not answer (then the tray, if any)
-inline void fdoNotify(const QString &title, const QString &body, std::function<void()> onClick)
+inline void fdoNotify(const QString &title, const QString &body, std::function<void()> onClick, bool error = true)
 {
     QDBusConnection bus = QDBusConnection::sessionBus();
-    auto fallback = [title, body, onClick] {
+    auto fallback = [title, body, onClick, error] {
 #ifndef QT_NO_SYSTEMTRAYICON
-        trayMessage(title, body, onClick);
+        trayMessage(title, body, onClick, error);
+#else
+        Q_UNUSED(error)
 #endif
     };
     if (!bus.isConnected()) {
@@ -124,7 +126,7 @@ inline void fdoNotify(const QString &title, const QString &body, std::function<v
     QVariantMap hints;
     hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("scribbler"));     // (grouped under the program)
     hints.insert(QStringLiteral("urgency"), QVariant::fromValue(uchar(1)));         // normal: it goes on its own; the banner stays
-    hints.insert(QStringLiteral("category"), QStringLiteral("device.error"));
+    hints.insert(QStringLiteral("category"), error ? QStringLiteral("device.error") : QStringLiteral("device"));
     m << QStringLiteral("scribbler") << uint(0) << QStringLiteral("scribbler") << title << body
       << QStringList{QStringLiteral("default"), QObject::tr("Show"), QStringLiteral("show"), QObject::tr("Show")} << hints << int(-1);
     auto *w = new QDBusPendingCallWatcher(bus.asyncCall(m, 5000), qApp);
@@ -247,9 +249,11 @@ struct MacNotify {
 };
 #endif
 
-// The notification; window: the one whose taskbar or Dock entry asks for attention (may be null)
-inline void desktopNotify(const QString &title, const QString &body, std::function<void()> onClick, QWidget *window)
+// The notification; window: the one whose taskbar or Dock entry asks for attention (may be null);
+// error: something went wrong (a crash), else news (a chip flashed: flashnote.h)
+inline void desktopNotify(const QString &title, const QString &body, std::function<void()> onClick, QWidget *window, bool error = true)
 {
+    Q_UNUSED(error)     // (macOS: one kind of notification)
     if (window)
         QApplication::alert(window);
     if (qEnvironmentVariableIntValue("SCRIBBLER_NO_NOTIFY"))       // (pictures and tests: the attention only)
@@ -258,12 +262,12 @@ inline void desktopNotify(const QString &title, const QString &body, std::functi
     MacNotify::show(title, body, std::move(onClick));
 #elif defined(Q_OS_WIN)
 #ifndef QT_NO_SYSTEMTRAYICON
-    trayMessage(title, body, std::move(onClick));
+    trayMessage(title, body, std::move(onClick), error);
 #endif
 #elif defined(SCRIBBLER_DBUS)
-    fdoNotify(title, body, std::move(onClick));
+    fdoNotify(title, body, std::move(onClick), error);
 #elif !defined(QT_NO_SYSTEMTRAYICON)
-    trayMessage(title, body, std::move(onClick));
+    trayMessage(title, body, std::move(onClick), error);
 #else
     Q_UNUSED(title)
     Q_UNUSED(body)

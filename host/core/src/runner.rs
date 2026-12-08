@@ -1221,6 +1221,12 @@ fn start(
         &m.dir,
         chips.iter().filter_map(|c| chip_flash(&board, &m.dir, c).map(|f| (c.name.clone(), fw.join(&c.firmware), f.hw))).collect(),
     );
+    // ... and the user told of each flash, into this log too (flashnote.rs)
+    let mut flash_notes = crate::flashnote::Watch::new(
+        &m.dir,
+        &m.name(),
+        chips.iter().filter(|c| chip_flash(&board, &m.dir, c).is_some()).map(|c| c.name.clone()).collect(),
+    );
     // the chips that run their program (not the simulated): watched for a crash (crash.rs), by their monitors
     let mut simulated_chips: Vec<String> = Vec::new();
     let mut chip_monitors: std::collections::HashMap<String, Endpoint> = std::collections::HashMap::new();
@@ -1633,6 +1639,7 @@ fn start(
             }
         }
         flashes.tick();
+        flash_notes.tick();
         crashes.tick();
         faults.tick();
         std::thread::sleep(Duration::from_millis(200));

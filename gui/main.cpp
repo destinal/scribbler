@@ -29,6 +29,7 @@
 #include "quit.h"
 #include "crashbanner.h"
 #include "notify.h"
+#include "flashnote.h"
 #include "report.h"
 #include "wizard.h"
 
@@ -2203,6 +2204,7 @@ private:
             if (klipperLog)
                 klipperLog->setCrash(!crash.isEmpty() && crash["over"].isNull());
         }
+        flashnote::statusLine(s, &flashShown, statusBar());      // a chip flashed: a line for half a minute (flashnote.h)
         // a new run: the graphs begin again
         if (running && s["started"].toDouble() != runStarted) {
             runStarted = s["started"].toDouble();
@@ -2560,6 +2562,7 @@ private:
     ChipsView *chipsView = nullptr;
     QToolBar *crashBar = nullptr;       // the banner's (crashbanner.h)
     CrashBanner *banner = nullptr;
+    double flashShown = double(QDateTime::currentMSecsSinceEpoch()) / 1000.0;     // the newest chip flashed shown on the status line
     QString crashDir;                   // the printer's folder (the status's dir): where its crash reports are
     QDockWidget *vibDock = nullptr;
     VibrationPane *vibPane = nullptr;
@@ -3487,6 +3490,15 @@ public:
         quit->addRow(qnote);
         connect(onQuit, &QComboBox::currentIndexChanged, this, [onQuit] { quitting::remember(quitting::Choice(onQuit->currentData().toInt())); });
 
+        // a desktop notification when a chip is flashed (flashnote.h); the printer window's line stays either way
+        auto *notes = section(l, tr("Notifications"));
+        auto *flashed = new QCheckBox(tr("Notify when a chip is flashed"));
+        flashed->setObjectName("notify-chip-flashed");
+        flashed->setToolTip(tr("A notification each time a printer's chip gets a new program - from the printer's own updater or from scribbler - or a flash stops halfway"));
+        flashed->setChecked(flashnote::desktopOn());
+        notes->addRow(flashed);
+        connect(flashed, &QCheckBox::toggled, this, [](bool on) { flashnote::setDesktopOn(on); });
+
         l->addStretch(1);
         scroll->setWidget(content);
         outer->addWidget(scroll, 1);
@@ -3934,6 +3946,8 @@ private:
                     ms[n] = m;
                 }
             notifyCrashes(ms);
+            if (!quiet)     // a chip flashed: one notification each (flashnote.h)
+                flashnote::notifyNew(ms, launcherStart, flashNotified, [this](const QString &id) { if (PrinterWindow *w = openWindow(id)) { w->showNormal(); w->raise(); w->activateWindow(); } }, this);
             QString keep = wanted.isEmpty() ? current : wanted;
             wanted.clear();
             // (the rows, running printers first: shell.h)
@@ -5033,7 +5047,7 @@ private:
     }
     // the crashes notified on the desktop: printer, chip and the time it was seen (once each); only those seen after
     // this launcher started (a crash from before is said by the list's red row)
-    QSet<QString> notified;
+    QSet<QString> notified, flashNotified;
     const double launcherStart = double(QDateTime::currentMSecsSinceEpoch()) / 1000.0;
     bool othersBusy = false;
     int othersAt = 0;

@@ -41,6 +41,7 @@ pub mod firmware;
 pub mod first_start;
 pub mod flashforge;
 pub mod flashhist;
+pub mod flashnote;
 pub mod generic;
 pub mod hardware_mods;
 pub mod hw;

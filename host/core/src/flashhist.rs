@@ -298,8 +298,11 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
         std::fs::rename(&tmp, d.join(&name))?;
         e["file"] = json!(name);
     }
+    let previous = entries(&index).last().cloned();
     index["entries"].as_array_mut().unwrap().push(e.clone());
     save(printer, chip, &index)?;
+    // the user is told of a flash (flashnote.rs: not of the factory's entry, nor of one found)
+    crate::flashnote::added(printer, chip, &e, previous.as_ref());
     Ok(Some(e))
 }
 

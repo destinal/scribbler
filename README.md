@@ -1107,6 +1107,18 @@ loader keeps `<chip>.bin.partial` next to it and nothing is recorded. The histor
 the printer's folder: snapshots, golden printers and copies take it along, and deleting the
 printer deletes it.
 
+You are told about every flash, whatever made it: a program written by the printer's own
+software, or one you chose with `use`, `use-file` or Flash again. The launcher shows a desktop
+notification ("K1C: chip "nozzle" flashed - noz0_001_G32-noz0_003_000, 25 096 bytes, SHA-256
+3f9a2c1b0d4e; was 77aa01b2c3d4"), the printer's window shows the same line in its status bar for
+half a minute, the run's log (launch.log) gets it, and `scribbler status ID` has the latest one
+as `chip_flash`. A flash that stops halfway (its `.partial` mark left behind, the file unchanged
+for 10 seconds) is reported as "only partly flashed"; what the chip does next is up to the crash
+banner. There is no notification for the factory entry a history starts with, or for a program
+found at a start. To turn the desktop notifications off, use Preferences > Notifications >
+"Notify when a chip is flashed"; the window's status line still shows them. The printer's
+`chip-flashes.json` keeps the last 20.
+
 ## The chips, one by one
 
 The printer window's **Chips** view (View > Views, a right click on the tabs, or "Details" at a

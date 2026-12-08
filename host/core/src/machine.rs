@@ -1096,6 +1096,8 @@ impl Machine {
         if running {
             crate::crash::add_to_summary(&mut v, &self.run_dir());
         }
+        // the chips flashed in the last minutes (flashnote.rs; one small file read), for the launcher's notifications
+        crate::flashnote::add_to_summary(&mut v, &self.dir, &self.name());
         v
     }
 
@@ -1383,6 +1385,8 @@ impl Machine {
             // the chips with a debugger on them, and their ports (chipdebug.rs)
             crate::chipdebug::add_to_status(&mut s, &self.run_dir());
         }
+        // the newest chip flashed (flashnote.rs)
+        crate::flashnote::add_to_status(&mut s, &self.dir, &self.name());
         s
     }
 

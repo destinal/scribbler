@@ -651,6 +651,9 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      processor and clock, so Klipper may lose it as on a real board. off: stop the server
                                      (a halted chip runs again). No chip named: the chips being debugged. Simulated chips
                                      are refused. status shows the ports as chip_debug
+                                     Every flash of a chip - by the printer's own software, or from use/use-file - shows up
+                                     in the printer's chip-flashes.json, the run's log and status (chip_flash), and as a
+                                     notification in the launcher
   chips ID history [CHIP] [--json] | use CHIP STAMP|factory | forget CHIP STAMP...|old
                                      the programs flashed into the printer's controller chips (by whatever software on
                                      the printer flashed them: SimpleAF's mcu update, a vendor's, DFU, a loader ...): one
