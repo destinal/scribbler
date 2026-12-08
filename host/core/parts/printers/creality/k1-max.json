@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/k1-max",
-  "rev": 1,
+  "rev": 2,
   "name": "K1 Max",
   "about": "The stock K1 Max as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. The K1 family's boards with a 300 mm frame; its bed's heater is switched by another pin of the mainboard's chip (a raw pin here), and its configuration numbers the bed's four gauges the other way round.",
   "fits": [
@@ -56,6 +56,11 @@
       }
     ],
     "parts": {
+      "wifi": {
+        "is": "net/wifi",
+        "on": "host.WIFI",
+        "label": "Wi-Fi"
+      },
       "stepper_x": {
         "is": "motor/stepper",
         "on": "main.X_MOTOR",

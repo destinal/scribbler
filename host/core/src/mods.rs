@@ -142,6 +142,8 @@ pub struct Mod {
     pub params: fn() -> Value,
     /// the lines for printer.cfg
     config: fn(&Value) -> String,
+    /// on a printer with its own hardware file it is an ordinary part: `hw ID add` in the one-line form (PIN: where it goes)
+    pub part: &'static str,
 }
 
 impl Mod {
@@ -237,6 +239,7 @@ pub static MODS: &[Mod] = &[
                     "choices": ["warm white", "white", "red", "green", "blue", "off"]}])
         },
         config: neopixel,
+        part: "case_light = led/ws2812 on PIN count=8 cfg=\"neopixel case_light\"",
     },
     Mod {
         id: "runout",
@@ -249,6 +252,7 @@ pub static MODS: &[Mod] = &[
         klippy_files: &[],
         params: || json!([{"key": "pin", "label": "Switch pin", "kind": "pin"}]),
         config: runout,
+        part: "spool_runout = filament/switch on PIN cfg=\"filament_switch_sensor spool_runout\"",
     },
     Mod {
         id: "temp-sensor",
@@ -261,6 +265,7 @@ pub static MODS: &[Mod] = &[
         klippy_files: &[],
         params: || json!([{"key": "pin", "label": "Analogue pin", "kind": "pin", "analogue": true}]),
         config: temp_sensor,
+        part: "enclosure = thermistor/ntc-100k on PIN cfg=\"temperature_sensor enclosure\"",
     },
     Mod {
         id: "crtouch",
@@ -273,6 +278,7 @@ pub static MODS: &[Mod] = &[
         klippy_files: &[],
         params: no_params,
         config: no_config,
+        part: "",
     },
     Mod {
         id: "switch-probe",
@@ -285,6 +291,7 @@ pub static MODS: &[Mod] = &[
         klippy_files: &[],
         params: no_params,
         config: no_config,
+        part: "",
     },
     Mod {
         id: "cartographer",
@@ -297,6 +304,7 @@ pub static MODS: &[Mod] = &[
         klippy_files: &[],
         params: no_params,
         config: no_config,
+        part: "",
     },
     Mod {
         id: "camera",
@@ -309,6 +317,7 @@ pub static MODS: &[Mod] = &[
         klippy_files: &[],
         params: no_params,
         config: no_config,
+        part: "",
     },
 ];
 

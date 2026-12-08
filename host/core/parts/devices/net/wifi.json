@@ -1,0 +1,15 @@
+{
+  "schema": "device",
+  "id": "net/wifi",
+  "rev": 1,
+  "kind": "net",
+  "name": "Wi-Fi module",
+  "about": "The printer computer's Wi-Fi module. Disabled, the printer has no Wi-Fi (the network setting \"wifi\" is then not available).",
+  "netlist": {
+    "rule": "net",
+    "plugs": "wifi",
+    "network": "wifi",
+    "params": {}
+  },
+  "sources": ["host/core/src/boards.json networks.wifi"]
+}

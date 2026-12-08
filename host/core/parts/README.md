@@ -696,3 +696,29 @@ template's sources name; the hints are in the templates, as for the others).
 
 With these every model of `scribbler models` has a template (the OpenCreator from Scratch variants
 of the Creator 5 and 5 Pro are their base models' machines, `variant_of`).
+
+### Phase 6: kits, the K1 CFS kit's parts, network devices (`kits/`, `src/hw/netlist/kit.rs`, `net.rs`)
+
+- **Kits**: `kits/<maker>/<kit>.json` (schema "kit"): parts fitted together, copied into a printer's file by
+  `hw ID add-kit KIT` and ordinary parts afterwards, each tagged `"kit": ID` (`remove-kit` takes them out).
+  `fits` (the models), `needs` (role -> board type: `toolhead=...` on the command line picks another board of
+  the machine), `parts` (each as in a machine file, with the kit's roles: "toolhead.FILAMENT"), `params`
+  (`boxes`: a part repeated), `variants` (per model: other figures - the K1 Max's lever), `marks` (per model:
+  "guessed" values, the note). A place may offer others: `"on": {"signal": {"default": "toolhead.nozzle.PA8",
+  "or": ["toolhead.nozzle.PA9"]}}` - when the default is taken the error names the others; `"takes"`: a part of
+  the machine already on that socket is the kit's (the K1's own second filament switch is the kit's head sensor).
+- **The K1 Series CFS Upgrade Kit** (`kits/creality/k1-cfs-kit.json`): head sensor, cutter lever
+  (`filament/struck-lever`, mounted: no "on"), cutter switch, the cutter pin / purge chute / wiper
+  (`frame/region`), the USB cable (`adapter/usb-rs485` on `host.USB`, its port `RS485`), the boxes
+  (`unit/creality-cfs` on `cfs_cable.RS485`, `"run": "model"|"emulated"`). The bridge lowers them after the rest
+  of the machine as the setting `cfs_kit=on` did: the K1C template plus the kit gives the golden
+  k1c-simpleaf-cfs-afc's printer.json byte for byte. On a printer on its file the settings `cfs_kit`, `cfs` and
+  `cfs_emulation` change these parts (machine.json keeps none of them); a printer adopted with `cfs_kit=on`
+  gets the parts at its next start only where its printer.json stays byte for byte the same.
+- A part may plug into **another part's port** ("on": "cfs_cable.RS485", the type's `netlist.ports`), have
+  **no "on"** when its type has no signal and plugs into nothing, and say `"feeds_from"` (a part).
+- **Network devices** (`devices/net/`, rule "net"): the Wi-Fi module on the host board's `WIFI` place and the
+  Creator 5's USB Ethernet adapter on `host.USB` (templates of the K1 family and the Creator 5). They make
+  nothing of printer.json; a start refuses a network setting whose part is disabled (or, where the board's
+  Ethernet is a USB adapter, missing). A file without network parts: the board's networks as before.
+

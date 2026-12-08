@@ -1,0 +1,16 @@
+{
+  "schema": "device",
+  "id": "net/usb-ethernet",
+  "rev": 1,
+  "kind": "net",
+  "name": "USB Ethernet adapter",
+  "about": "An Ethernet adapter in a USB socket of the printer's computer (CDC Ethernet: Linux takes it as usb0). The printer's network setting \"ethernet\" needs one where the board has no Ethernet of its own.",
+  "netlist": {
+    "rule": "net",
+    "plugs": "usb",
+    "hot_plug": true,
+    "network": "ethernet",
+    "params": {}
+  },
+  "sources": ["host/core/src/boards.json creator5 networks.ethernet (usb-net)"]
+}

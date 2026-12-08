@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/k1-x2000",
-  "rev": 1,
+  "rev": 2,
   "name": "K1 family mainboard SoC (Ingenic X2000E)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {
@@ -53,12 +53,23 @@
       "role": "controller",
       "device": "/dev/ttyS9",
       "label": "functional"
+    },
+    "USB": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the printer computer's USB-A socket (the K1 Series CFS Upgrade Kit's cable goes here); the emulator's X2000E has one USB host port"
+    },
+    "WIFI": {
+      "type": "wifi",
+      "label": "functional",
+      "note": "the Wi-Fi module's place (the emulator gives it as the board's second network)"
     }
   },
   "labels_known": false,
   "sources": [
     "host/core/src/boards.json \"k1\"",
     "host/core/src/models.json pad/variant",
-    "UART7, UART1, UART9: the K1 family's printer.cfg ([mcu] serial: /dev/ttyS7, [mcu nozzle_mcu] /dev/ttyS1, [mcu leveling_mcu] /dev/ttyS9)"
+    "UART7, UART1, UART9: the K1 family's printer.cfg ([mcu] serial: /dev/ttyS7, [mcu nozzle_mcu] /dev/ttyS1, [mcu leveling_mcu] /dev/ttyS9)",
+    "USB: the X2000E's USB host port (qemu: the k1 board's cfs-usb option puts the CH340 there)"
   ]
 }

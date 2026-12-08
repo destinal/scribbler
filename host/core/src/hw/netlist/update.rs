@@ -321,6 +321,33 @@ fn update_boards(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<
     Ok(lines)
 }
 
+/// The boards of a printer's file the library has a correction of that the printer has not taken: (name, is, the
+/// revision used, the library's).
+pub fn pending_boards(dir: &Path) -> Vec<(String, String, u64, u64)> {
+    let (Ok(text), Some(lock)) = (std::fs::read_to_string(dir.join(crate::hw::FILE)), read_json(&dir.join(LOCK))) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, String, u64, u64)> =
+        board_corrections(&text, &lock).into_iter().map(|(n, i, f, t, _)| (n, i, f, t)).collect();
+    out.extend(taken_back(&text, &lock));
+    out
+}
+
+/// Takes the library's correction of one board now (`add-kit`, for a connector the kit needs): the line said.
+pub fn take_now(dir: &Path, name: &str) -> anyhow::Result<String> {
+    let text = std::fs::read_to_string(dir.join(crate::hw::FILE))?;
+    let mut lock = read_json(&dir.join(LOCK)).ok_or_else(|| anyhow::anyhow!("{LOCK} does not read"))?;
+    let (_, is, from, to) =
+        pending_boards(dir).into_iter().find(|(n, ..)| n == name).ok_or_else(|| anyhow::anyhow!("board {name}: no correction pending"))?;
+    let old = Defs::from_lock(&lock)
+        .board(&jsonc::parse(&text).map(|d| d.value["boards"][name].clone()).unwrap_or_default())
+        .cloned()
+        .unwrap_or_default();
+    let lib = library::get("boards", &is).cloned().unwrap_or_default();
+    take_board(dir, &dir.join("cfg-now"), &text, &mut lock, name, &is, to).map_err(|e| anyhow::anyhow!("boards.{name}: {e}"))?;
+    Ok(format!("board correction taken ({is} rev {from} -> {to}, board {name}): {}", board_changes(&old, &lib)))
+}
+
 /// The boards whose library revision is newer than the one the file uses and was not taken: left at a start, or
 /// taken back since. (name, is, the revision used, the library's)
 fn boards_left(text: &str, lock: &Value) -> Vec<(String, String, u64, u64)> {

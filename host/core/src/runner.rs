@@ -1355,7 +1355,7 @@ fn start(
         args[1] = machine.clone().into();
     }
     // devices of fitted hardware mods (the K1 CFS kit's CH340 cable on the board's USB: hardware_mods.rs)
-    let fitted = crate::hardware_mods::machine_options(&m.model(), &m.meta["settings"]);
+    let fitted = crate::hardware_mods::kit_of(m).map(|k| crate::hardware_mods::machine_options_kit(&k)).unwrap_or_default();
     if !fitted.is_empty() {
         machine += &fitted;
         args[1] = machine.clone().into();
@@ -1387,9 +1387,10 @@ fn start(
     args.extend(usb_sticks.into_iter().map(OsString::from));
     // ... and this computer's own USB devices that the user said to keep plugged in (`usbhost`)
     args.extend(crate::usbhost::start(m, &|l| eprintln!("{l}")).into_iter().map(OsString::from));
-    if let Some(text) = crate::cfs::description(&m.model(), &m.meta["settings"]) {
+    let hw_settings = m.hw_settings();
+    if let Some(text) = crate::cfs::description(&m.model(), &hw_settings) {
         std::fs::write(m.dir.join(crate::cfs::FILE), text).context("writing the filament boxes' description")?;
-        machine += &crate::cfs::machine_options(&m.model(), &m.meta["settings"], &m.dir, run);
+        machine += &crate::cfs::machine_options(&m.model(), &hw_settings, &m.dir, run);
         args[1] = machine.clone().into();
     }
     // ... or a feed unit (CFS nano), on a printer that has one: described in the same file
@@ -1440,7 +1441,7 @@ fn start(
     }
     // ... and the other units that run their own program (`units`: the i7's CFS lite and CFS mini), each an emulator
     // of its own on the same bus; the model's description loses the boxes that are emulated so
-    let own_units = if units_test(&m.dir).is_none() { crate::units::wanted(&m.model(), &m.meta["settings"]) } else { Vec::new() };
+    let own_units = if units_test(&m.dir).is_none() { crate::units::wanted(&m.model(), &m.hw_settings()) } else { Vec::new() };
     if !own_units.is_empty() {
         let settings = &m.meta["settings"];
         let comma = |p: &Path| p.display().to_string().replace(',', ",,");

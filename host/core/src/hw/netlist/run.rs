@@ -39,6 +39,8 @@ pub fn settings(m: &Machine) -> Value {
     if !adopted(&m.dir) {
         return s;
     }
+    // (the K1 CFS kit and the boxes on its cable, where the file has them)
+    super::kit::settings_over(&m.dir, &mut s);
     if !s.is_object() {
         s = json!({});
     }

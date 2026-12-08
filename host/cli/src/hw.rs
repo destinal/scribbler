@@ -7,7 +7,7 @@ use scribbler_core::hw;
 use scribbler_core::machine::Machine;
 use serde_json::{json, Value};
 
-pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|history|undo|revert STAMP|template|--json]";
+pub const USAGE: &str = "hw ID [check|json|topology|pins|templates|add TEMPLATE key=value...|remove PART|set PART key=value...|export-config [--out FILE] [--diff]|backups|adopt [--dry-run] [--anyway]|unadopt|run CHIP|all emulated|simulated [dict=FILE] [--unproven]|disable PART|enable PART|lint [--strict] [--all] [--json]|ack KEY|N|all|unack KEY|all|fix KEY|N|--all-from-config|plug PART WHERE|add NAME = TYPE on WHERE [key=value...]|rename PART NEW|kits|add-kit KIT [key=value...] [--dry-run]|remove-kit KIT|history|undo|revert STAMP|template|--json]";
 
 const NO_WRITE: &str = "scribbler does not write the printer's configuration (printer.cfg stays the printer's own): \
                         `scribbler hw ID export-config [--out FILE] [--diff]` gives the lines to apply yourself";
@@ -241,6 +241,33 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 }
                 Ok(())
             }
+            // kits: parts added together (the K1 Series CFS Upgrade Kit), each an ordinary part afterwards
+            Some("kits") => {
+                for l in hw::netlist::kit::list(m) {
+                    println!("{l}");
+                }
+                Ok(())
+            }
+            Some(op @ ("add-kit" | "remove-kit")) => {
+                let dry = args.iter().any(|a| a == "--dry-run");
+                let rest: Vec<&String> = args[1..].iter().filter(|a| *a != "--dry-run").collect();
+                let Some(kit) = rest.first() else {
+                    bail!("hw ID {op} KIT{}   (`scribbler hw ID kits` lists them)", if op == "add-kit" { " [ROLE=BOARD] [as=PREFIX] [boxes=N] [PART.KEY=VALUE ...] [--dry-run]" } else { "" })
+                };
+                let lines = if op == "add-kit" {
+                    let words: Vec<(String, String)> = rest[1..]
+                        .iter()
+                        .map(|w| w.split_once('=').map(|(k, v)| (k.to_string(), v.to_string())).ok_or_else(|| anyhow::anyhow!("\"{w}\": KEY=VALUE")))
+                        .collect::<Result<_>>()?;
+                    hw::netlist::kit::add_kit(m, kit, &words, dry)?
+                } else {
+                    hw::netlist::kit::remove_kit(m, kit)?
+                };
+                for l in lines {
+                    println!("{l}");
+                }
+                Ok(())
+            }
             Some(op @ ("set" | "plug" | "add" | "remove" | "rename" | "history" | "undo" | "revert")) => {
                 use hw::netlist::edit;
                 let rest = &args[1..];
@@ -269,7 +296,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 Ok(())
             }
             Some(other) => bail!("`hw ID {other}` is not available for a printer that runs from its hardware.json (format 3). There are: hw ID (the machine), check, json, --json, \
-                                  lint, ack, unack, fix, set, plug, add, remove, rename, holder, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
+                                  lint, ack, unack, fix, set, plug, add, remove, rename, kits, add-kit, remove-kit, holder, disable, enable, run, history, undo, revert, update, unadopt; or edit the file by hand (checked at each start)"),
         };
     }
     if args.first().map(String::as_str) == Some("export-config") {

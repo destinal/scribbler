@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "flashforge/creator5-x2600",
-  "rev": 1,
+  "rev": 2,
   "name": "Creator 5 mainboard SoC (Ingenic X2600)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {
@@ -43,12 +43,23 @@
       "role": "controller",
       "device": "/dev/ttyS7",
       "label": "functional"
+    },
+    "USB": {
+      "type": "usb",
+      "label": "functional",
+      "note": "a USB-A socket of the printer computer, on its USB hub (port 1.7): the USB Ethernet adapter of the network setting \"ethernet\" goes here"
+    },
+    "WIFI": {
+      "type": "wifi",
+      "label": "functional",
+      "note": "the Wi-Fi module's place (an RTL8821CU on the computer's second USB bus)"
     }
   },
   "labels_known": false,
   "sources": [
     "host/core/src/boards.json \"creator5\"",
     "host/core/src/models.json pad",
+    "USB, WIFI: boards.json \"creator5\" networks (ethernet: usb-net on usb-bus.0 port 1.7; wifi: rtl8821cu on usb-bus.1)",
     "UART5, UART2, UART4, UART7: the configuration's serial lines ([mcu eboard] /dev/ttyS5, [mcu] /dev/ttyS2, [mcu eheaterboard] /dev/ttyS4, [mcu levelboard] /dev/ttyS7)"
   ]
 }

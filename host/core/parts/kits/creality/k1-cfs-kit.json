@@ -1,0 +1,172 @@
+{
+  "schema": "kit",
+  "id": "creality/k1-cfs-kit",
+  "rev": 1,
+  "name": "K1 Series CFS Upgrade Kit",
+  "about": "Creality's kit that puts a first-generation CFS box on a K1, K1C, K1 Max or K1 SE: a new extruder with a cutter lever struck along +Y against a pin at the back left, a switch that closes near the end of the lever's travel and a filament sensor; a purge chute and wiper strip at the back edge; a USB cable with a CH340 USB-to-RS-485 adapter into the printer's USB port, the boxes on it. The kit's own Creality firmware (2.3.5.x) is not emulated: this is for SimpleAF with the AFC add-on, which writes its own configuration. Adding it copies its parts into the machine: each is then an ordinary part to change or remove.",
+  "fits": ["k1", "k1c", "k1-max", "k1-se"],
+  "needs": {
+    "toolhead": "creality/k1-nozzle-board",
+    "host": "creality/k1-x2000"
+  },
+  "excludes": ["k1c-cfsc", "k1max-cfsc"],
+  "parts": {
+    "cfs_head_sensor": {
+      "is": "filament/switch",
+      "on": "toolhead.FILAMENT",
+      "mount": {
+        "body": "head"
+      },
+      "feeds_from": "cfs_cable",
+      "label": "Head filament sensor",
+      "takes": "the sensor the tool head has there already (the K1's own head has one on the same socket)",
+      "set": {
+        "present": "low"
+      }
+    },
+    "cutter_lever": {
+      "is": "filament/struck-lever",
+      "mount": {
+        "body": "head"
+      },
+      "label": "Cutter lever",
+      "set": {
+        "struck_along": "+y",
+        "x": [36, 48],
+        "touch": 218.5,
+        "home": 224.0,
+        "end": 225.6
+      }
+    },
+    "cutter_switch": {
+      "is": "filament/cutter-switch",
+      "label": "Cutter switch",
+      "on": {
+        "signal": {
+          "default": "toolhead.nozzle.PA8",
+          "or": ["toolhead.nozzle.PA9"]
+        }
+      },
+      "set": {
+        "rest": "low"
+      }
+    },
+    "cutter_pin": {
+      "is": "frame/region",
+      "mount": {
+        "body": "frame"
+      },
+      "label": "Cutter pin",
+      "set": {
+        "name": "cutter pin",
+        "x": [36, 48],
+        "y_from": 218.5,
+        "enter": "y"
+      }
+    },
+    "purge_chute": {
+      "is": "frame/region",
+      "mount": {
+        "body": "frame"
+      },
+      "label": "Purge chute",
+      "set": {
+        "name": "chute",
+        "x": [142, 153],
+        "y_from": 221,
+        "min_z": 30,
+        "enter": "y"
+      }
+    },
+    "wiper": {
+      "is": "frame/region",
+      "mount": {
+        "body": "frame"
+      },
+      "label": "Wiper strip",
+      "set": {
+        "name": "wiper",
+        "x": [153.5, 178],
+        "y_from": 224
+      }
+    },
+    "cfs_cable": {
+      "is": "adapter/usb-rs485",
+      "on": "host.USB",
+      "label": "CFS cable (CH340)",
+      "set": {
+        "chip": "ch340",
+        "baud": 230400
+      }
+    },
+    "cfs1": {
+      "is": "unit/creality-cfs",
+      "on": "cfs_cable.RS485",
+      "run": "model",
+      "label": "CFS box",
+      "set": {
+        "version": "cfs0_050_G30-cfs0_000_152",
+        "tube": 1500,
+        "self_start_s": 5
+      }
+    }
+  },
+  "params": {
+    "boxes": {
+      "about": "how many CFS boxes on the cable",
+      "default": 1,
+      "range": [0, 4],
+      "repeats": "cfs1"
+    }
+  },
+  "variants": {
+    "creality/k1-max": {
+      "cutter_lever": {
+        "x": [32, 44],
+        "touch": 300,
+        "home": 306,
+        "end": 0
+      },
+      "cutter_pin": {
+        "x": [32, 44],
+        "y_from": 300
+      },
+      "purge_chute": {
+        "x": [179, 186.5],
+        "y_from": 299
+      },
+      "wiper": {
+        "x": [187, 210],
+        "y_from": 304
+      }
+    }
+  },
+  "marks": {
+    "creality/k1": {
+      "part": "cutter_lever",
+      "note": "lever, switch, chute, wiper: Creality's kit box.cfg for the K1 as quoted in mikeinredding's AFC CFS document, and pellcorp's values in pellcorp/creality#1709"
+    },
+    "creality/k1-max": {
+      "part": "cutter_lever",
+      "note": "lever and switch measured by users (mikeinredding); chute X 185 Y 305.5 Z 30 (AFC PR #916)"
+    },
+    "creality/k1c": {
+      "part": "cutter_lever",
+      "note": "ASSUMED: the K1's values (same 220 mm frame); not measured anywhere",
+      "guessed": ["x", "touch", "home", "end"]
+    },
+    "creality/k1-se": {
+      "part": "cutter_lever",
+      "note": "ASSUMED: the K1's values (same 220 mm frame); not measured anywhere",
+      "guessed": ["x", "touch", "home", "end"]
+    }
+  },
+  "config": {
+    "note": "no stock configuration: SimpleAF and AFC write it"
+  },
+  "sources": [
+    "host/core/src/mods.json (k1-cfs-kit): head, per_model, devices, buses, values - moved here; every figure the same",
+    "chosen (mods.json values.chosen): the X windows of the lever (+-6 mm), chute and wiper around the quoted points; the lever's end on the K1 Max (none); the switch's level (high while closed, as AFC's cutter_sensor_pin without '!' wants); the box's tube length; the box's 5 s self-start",
+    "cutter_switch's \"or\": PA9 is a free pin of the head's chip offered as a second choice, not a documented option of the kit"
+  ]
+}

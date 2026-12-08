@@ -37,7 +37,9 @@ pub mod bridge;
 pub mod edit;
 pub mod holders;
 pub mod jsonc;
+pub mod kit;
 pub mod lint;
+pub mod net;
 pub mod run;
 pub mod update;
 
@@ -302,6 +304,8 @@ pub struct Part {
     pub raw: Value,
     /// Klipper's section for it ("cfg", else its id)
     pub cfg: String,
+    /// plugged into a port of another part rather than a board ("on": "cfs_cable.RS485"): (that part, its port)
+    pub on_part: Option<(String, String)>,
 }
 
 /// A machine read and resolved against its definitions.
@@ -386,8 +390,25 @@ impl Machine {
 const TOP_KEYS: &[&str] =
     &["format", "title", "from", "boards", "nets", "parts", "mechanics", "calibration", "notes", "note", "draft", "ack"];
 const PART_KEYS: &[&str] = &[
-    "is", "on", "drives", "set", "marks", "at", "mount", "senses", "cfg", "note", "label", "shared", "model", "kit", "enabled", "via",
+    "is",
+    "on",
+    "drives",
+    "set",
+    "marks",
+    "at",
+    "mount",
+    "senses",
+    "cfg",
+    "note",
+    "label",
+    "shared",
+    "model",
+    "kit",
+    "enabled",
+    "via",
     "driver",
+    "feeds_from",
+    "run",
 ];
 
 /// A part's plain name, for a report or a window: the file's own `"label"` where it gives one, else made from what
@@ -894,6 +915,8 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     // which part is on a pin already: (chip, pin) -> (part, whether it says "shared")
     let mut taken: IndexMap<(usize, String), (String, bool)> = IndexMap::new();
     let mut disabled: IndexMap<String, Value> = IndexMap::new();
+    // sockets without chip pins and the part in each
+    let mut sockets: IndexMap<String, String> = IndexMap::new();
     for (id, p) in v["parts"].as_object().into_iter().flatten() {
         let path = format!("parts.{id}");
         if !is_id(id) {
@@ -992,8 +1015,62 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         let mut signals: IndexMap<String, Pin> = IndexMap::new();
         let mut connector = Value::Null;
         let mut driver = None;
+        let mut on_part = None;
         let mut ok = true;
+        // a part with no signal and nothing it plugs into (a lever on the head, a region of the frame): mounted only
+        let mounted_only = wants.is_empty() && nl["plugs"].is_null();
+        if mounted_only && !p["on"].is_null() {
+            r.error(
+                &on_path,
+                format!(
+                    "a {is} is not plugged into anything (it has no signal): leave \"on\" out, and say where it is fixed with \"mount\""
+                ),
+            );
+            continue;
+        }
+        // its run mode, where its type has one (a filament box: "model" or "emulated")
+        if !p["run"].is_null() {
+            let allowed = nl["run"]["values"].as_array().cloned().unwrap_or_default();
+            if !allowed.contains(&p["run"]) {
+                r.error(
+                    &format!("{path}.run"),
+                    if allowed.is_empty() {
+                        format!("a {is} has no run mode (\"run\" is for parts that run a program of their own)")
+                    } else {
+                        format!("{} is not one of {}", p["run"], allowed.iter().map(Value::to_string).collect::<Vec<_>>().join(", "))
+                    },
+                );
+                continue;
+            }
+        }
+        let port_of = |text: &str| -> Option<(String, String, Value)> {
+            let (owner, port) = text.split_once('.')?;
+            let other = v["parts"].get(owner)?;
+            let decl = defs.get("devices", other["is"].as_str()?)?["netlist"]["ports"].get(port)?.clone();
+            Some((owner.to_string(), port.to_string(), decl))
+        };
         match &p["on"] {
+            Value::Null if mounted_only => {}
+            Value::String(text) if !r.boards.contains_key(text.split('.').next().unwrap_or("")) && port_of(text).is_some() => {
+                // a port of another part (a filament box on the adapter cable's RS-485 line)
+                let (owner, port, decl) = port_of(text).unwrap_or_default();
+                if owner == *id {
+                    r.error(&on_path, format!("a part cannot be plugged into itself ({text})"));
+                    continue;
+                }
+                if nl["plugs"].as_str() != decl["type"].as_str() {
+                    r.error(
+                        &on_path,
+                        format!(
+                            "{text} is a port of type \"{}\"; a {is} plugs into {}",
+                            decl["type"].as_str().unwrap_or("?"),
+                            nl["plugs"].as_str().map(|t| format!("one of type \"{t}\"")).unwrap_or_else(|| "nothing".to_string())
+                        ),
+                    );
+                    continue;
+                }
+                on_part = Some((owner, port));
+            }
             Value::String(text) => {
                 let words: Vec<&str> = text.split('.').collect();
                 let Some((bis, bdef)) = words.first().and_then(|b| r.boards.get(*b)).map(|(is, def)| (is.clone(), *def)) else {
@@ -1288,6 +1365,15 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         if !ok {
             continue;
         }
+        // a socket with no pins of a chip (a USB socket, a Wi-Fi slot): one part in it
+        if signals.is_empty() && connector.is_object() && on_part.is_none() {
+            let at = p["on"].as_str().unwrap_or("").to_string();
+            if let Some(other) = sockets.get(&at) {
+                r.error(&on_path, format!("{at} has part \"{other}\" in it already"));
+                continue;
+            }
+            sockets.insert(at, id.clone());
+        }
         parts.push(Part {
             id: id.clone(),
             is: is.to_string(),
@@ -1298,6 +1384,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             driver,
             raw: p.clone(),
             cfg: p["cfg"].as_str().unwrap_or(id).to_string(),
+            on_part,
         });
     }
 
@@ -1320,6 +1407,11 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             if p.raw["at"]["pos"].as_f64().is_none() {
                 r.error(&format!("{path}.at"), "no \"pos\": where along the joint the switch is, in mm".into());
+            }
+        }
+        if let Some(name) = p.raw["feeds_from"].as_str() {
+            if !ids.contains(&name.to_string()) {
+                r.error(&format!("{path}.feeds_from"), format!("the machine has no part \"{name}\"{}", meant(name, ids.iter())));
             }
         }
         if p.rule == "motor" && p.raw["drives"].is_null() {
@@ -1422,6 +1514,18 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         _ => r.error("calibration", "\"calibration\" is an object: each figure's path in this file -> {\"section\": ..., \"key\": ...}, where the printer's configuration has it".into()),
     }
 
+    // a part in a port of a part that is not fitted (boxes on a cable taken out) goes with it
+    loop {
+        let gone: Vec<usize> =
+            (0..parts.len()).filter(|i| parts[*i].on_part.as_ref().is_some_and(|(o, _)| disabled.contains_key(o))).collect();
+        if gone.is_empty() {
+            break;
+        }
+        for i in gone.into_iter().rev() {
+            let p = parts.remove(i);
+            disabled.insert(p.id.clone(), p.raw.clone());
+        }
+    }
     let failed = r.issues.iter().any(|i| i.level == Level::Error);
     let machine = Machine {
         title: v["title"].as_str().unwrap_or("").to_string(),

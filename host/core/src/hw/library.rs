@@ -10,8 +10,8 @@ use std::sync::OnceLock;
 
 include!("library_files.rs");
 
-/// The kinds of library file, by their folder ("printers": the templates of hw/netlist).
-pub const KINDS: [&str; 4] = ["chips", "boards", "devices", "printers"];
+/// The kinds of library file, by their folder ("printers": the templates of hw/netlist; "kits": parts that are added together).
+pub const KINDS: [&str; 5] = ["chips", "boards", "devices", "printers", "kits"];
 
 pub struct Library {
     /// "chips/gd32f303" ... -> the file
@@ -258,6 +258,33 @@ pub fn validate(path: &str, v: &Value) -> Vec<String> {
             errs.extend(issues.iter().map(|i| format!("{path}: machine: {}: {}", i.path, i.what)));
             if let Some(Err(refused)) = m.map(|m| super::netlist::bridge::lower(&m, &defs, None, None)) {
                 errs.extend(refused.iter().map(|r| format!("{path}: machine: {r}")));
+            }
+        }
+        "kits" => {
+            if v["schema"] != "kit" {
+                errs.push(format!("{path}: \"schema\" must be \"kit\""));
+            }
+            if v["fits"].as_array().is_none_or(Vec::is_empty) || v["parts"].as_object().is_none_or(|p| p.is_empty()) {
+                errs.push(format!("{path}: a kit has \"fits\" (the models it is for) and \"parts\""));
+            }
+            // added to each template of a model it fits, the machine must read and run
+            for model in v["fits"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+                let Some((tid, t)) = super::netlist::adopt::template_for(model) else { continue };
+                let machine = super::netlist::adopt::machine_from(&tid, t, None);
+                let text = super::netlist::adopt::text_of(&machine, &[]);
+                let defs = super::netlist::Defs::library();
+                match super::netlist::kit::apply(&text, rest, &defs, &[]) {
+                    Ok((with, _)) => match super::netlist::read_text(&with, &defs) {
+                        Ok((m, issues)) => {
+                            errs.extend(issues.iter().map(|i| format!("{path}: on {tid}: {}: {}", i.path, i.what)));
+                            if let Err(refused) = super::netlist::bridge::lower(&m, &defs, None, None) {
+                                errs.extend(refused.iter().map(|r| format!("{path}: on {tid}: {r}")));
+                            }
+                        }
+                        Err(e) => errs.push(format!("{path}: on {tid}: {e:#}")),
+                    },
+                    Err(e) => errs.push(format!("{path}: on {tid}: {e:#}")),
+                }
             }
         }
         _ => errs.push(format!("{path}: \"{folder}\" is not a kind of the library ({})", KINDS.join(", "))),

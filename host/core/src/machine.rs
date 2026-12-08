@@ -290,12 +290,20 @@ impl Machine {
 
     pub fn model(&self) -> Value {
         // as the fitted hardware mods make it (the K1 CFS kit: a model that can have boxes)
-        crate::hardware_mods::model_with(self.base_model(), &self.meta["settings"])
+        crate::hardware_mods::model_with_kit(self.base_model(), crate::hardware_mods::kit_of(self).as_ref())
     }
 
     /// The printer's model as models.json has it, without what fitted mods add.
-    fn base_model(&self) -> Value {
+    pub(crate) fn base_model(&self) -> Value {
         model(self.meta["model"].as_str().unwrap_or("")).unwrap_or_else(|| json!({"name": self.meta["model"], "pad": "nebula"}))
+    }
+
+    /// The printer's settings with what its hardware file owns of them: the K1 CFS kit and the boxes on its
+    /// cable (`hw::netlist::kit::settings_over`; a printer that follows its printer.cfg: its settings as they are).
+    pub fn hw_settings(&self) -> Value {
+        let mut s = self.meta["settings"].clone();
+        crate::hw::netlist::kit::settings_over(&self.dir, &mut s);
+        s
     }
 
     /// The board its Linux runs on, by name: "nebula" (the Nebula Pad), "k1", "t113".
@@ -569,15 +577,19 @@ impl Machine {
 
     /// As `box_member_in`, with the configuration at `cfg` (a description made without writing cfg-now).
     fn box_member_from(&self, d: &Value, cfg: &Path) -> Option<Value> {
+        self.box_member_with(d, cfg, crate::hardware_mods::kit_of(self), &self.hw_settings())
+    }
+
+    /// `box_member_from` with the kit and the settings given (a hardware file not yet the printer's: `hw ID adopt`).
+    fn box_member_with(&self, d: &Value, cfg: &Path, kit: Option<Value>, settings: &Value) -> Option<Value> {
         let cfg = cfg.to_path_buf();
-        if crate::runner::units_test(&self.dir).is_none() && crate::hardware_mods::cfs_kit(&self.model(), &self.meta["settings"]).is_some()
-        {
-            if cfs::count(&self.model(), &self.meta["settings"]) == 0
-                && crate::units::wanted(&self.model(), &self.meta["settings"]).is_empty()
-            {
+        let model = crate::hardware_mods::model_with_kit(self.base_model(), kit.as_ref());
+        let settings = settings.clone();
+        if let (None, Some(k)) = (crate::runner::units_test(&self.dir), &kit) {
+            if cfs::count(&model, &settings) == 0 && crate::units::wanted(&model, &settings).is_empty() {
                 return None;
             }
-            return crate::hardware_mods::box_coupling(d, &self.model(), &self.meta["settings"]);
+            return crate::hardware_mods::box_coupling_kit(d, k);
         }
         if let Some(text) = crate::runner::units_test(&self.dir) {
             // a development test (runner.rs, UNITS_TEST): coupled as the units in the file want it
@@ -587,8 +599,7 @@ impl Machine {
             }
             return Some(b);
         }
-        if cfs::count(&self.model(), &self.meta["settings"]) > 0 || !crate::units::wanted(&self.model(), &self.meta["settings"]).is_empty()
-        {
+        if cfs::count(&model, &settings) > 0 || !crate::units::wanted(&model, &settings).is_empty() {
             // (a CFS mini alone, running its own program, is coupled as a box: units.rs)
             Some(cfg::box_coupling(&cfg))
         } else if nano::fitted(&self.model(), &self.meta["settings"]) {
@@ -645,7 +656,7 @@ impl Machine {
             }
         }
         if crate::units::program_in(&root.join("usr/share/klipper/fw").join(u.package_dir), u.hardware).is_none()
-            && crate::hardware_mods::cfs_kit(&self.model(), &self.meta["settings"]).is_some()
+            && crate::hardware_mods::kit_of(self).is_some()
         {
             // the K1 CFS kit: the K1's package has no box program - one of a Hi's or a K2's package unpacked here
             if let Some(other) = crate::hardware_mods::program_root(u.package_dir, u.hardware) {
@@ -895,9 +906,17 @@ impl Machine {
 
     /// `describe_rest` with the configuration at `cfg` (cfg-now's printer.cfg, or a copy made without writing it).
     pub(crate) fn describe_rest_from(&self, d: &mut Value, guesses: &mut Vec<String>, cfg: &Path) {
+        self.describe_rest_with(d, guesses, cfg, crate::hardware_mods::kit_of(self), &self.hw_settings())
+    }
+
+    /// `describe_rest_from` with the K1 CFS kit and the settings given: those of a hardware file that is not yet the
+    /// printer's (`hw ID adopt` compares what it would make).
+    pub(crate) fn describe_rest_with(&self, d: &mut Value, guesses: &mut Vec<String>, cfg: &Path, kit: Option<Value>, settings: &Value) {
         // fitted hardware the configuration does not know (the K1 CFS kit's head: hardware_mods.rs)
-        guesses.extend(crate::hardware_mods::describe(d, &self.model(), &self.meta["settings"]));
-        if let Some(b) = self.box_member_from(d, cfg) {
+        if let Some(k) = &kit {
+            guesses.extend(crate::hardware_mods::describe_kit(d, k));
+        }
+        if let Some(b) = self.box_member_with(d, cfg, kit, settings) {
             d["box"] = b;
         }
         // the accelerometers: the user's own resonance profile, noiseless (both off unless chosen; `resonance`)
@@ -1000,6 +1019,12 @@ impl Machine {
         crate::runner::wait_gone(&self.dir, Duration::from_secs(10));
         // (a Creator 5 made before its changes to the printer's disk became settings: recorded as on, once)
         crate::flashforge::before_start_record(self);
+        // the network its setting chooses: there, where its hardware file has the network devices as parts
+        let network = self.meta["settings"]["network"].as_str().unwrap_or("none").to_string();
+        if let Ok(board) = self.board() {
+            crate::hw::netlist::net::check(&self.dir, &network, |kind| board.network_device(kind).is_some())
+                .map_err(|e| anyhow!("{}", e.replace("hw ID", &format!("hw {}", self.id))))?;
+        }
         let mut note = self.prepare()?;
         // a printer that follows its printer.cfg (Legacy) moves to its model's template here, by itself, where the
         // template gives byte for byte the printer.json just written (hw::netlist::adopt::at_start; said in the note)
@@ -1194,7 +1219,7 @@ impl Machine {
         let running = self.running();
         let mut s = json!({"id": self.id, "name": self.name(), "model": self.meta["model"], "model_name": model["name"],
                            "about": model["about"], "state": model["state"], "proven": model["proven"],
-                           "running": running, "mods": self.meta["mods"], "settings": self.meta["settings"],
+                           "running": running, "mods": self.meta["mods"], "settings": self.hw_settings(),
                            "created": self.meta["created"], "started": self.meta["started"], "firmware": self.meta["firmware"],
                            "boot_loader": self.meta["boot_loader"],
                            "screen": model["screen"], "kinematics": model["kinematics"], "bed": model["bed"],
@@ -1317,7 +1342,8 @@ impl Machine {
                 }
             }
             // its filament boxes, which are on the board's RS-485 line (or the CFS-C kit's CAN bus)
-            if cfs::count(&model, &self.meta["settings"]) > 0 {
+            let settings = self.hw_settings();
+            if cfs::count(&model, &settings) > 0 {
                 s["cfs"] = self
                     .endpoints()
                     .find("pad-qmp")
@@ -1327,7 +1353,7 @@ impl Machine {
             }
             // boxes that run their own program (`units`): each in its box's place (the CFS boxes, the lite as box 1),
             // the mini after the boxes
-            for u in crate::units::wanted(&model, &self.meta["settings"]) {
+            for u in crate::units::wanted(&model, &settings) {
                 let st = self
                     .endpoints()
                     .find(&format!("{}-qmp", u.id))
@@ -1395,7 +1421,7 @@ impl Machine {
     pub fn control(&self, words: &str) -> Result<()> {
         // words for the boxes that run their own program (`units`): to their emulators
         let mut words = words.to_string();
-        for u in crate::units::wanted(&self.model(), &self.meta["settings"]) {
+        for u in crate::units::wanted(&self.model(), &self.hw_settings()) {
             let (mine, rest) = crate::units::control_words(&u, &words);
             if !mine.is_empty() {
                 let own = self.endpoints().find(&format!("{}-qmp", u.id)).ok_or_else(|| anyhow!("the printer is not running"))?;
@@ -1457,6 +1483,7 @@ impl Machine {
         let has = |need: &str| {
             chips.iter().any(|c| c["commands"].as_array().into_iter().flatten().any(|k| k.as_str().unwrap_or("").starts_with(need)))
         };
+        let on_file = crate::hw::netlist::adopted(&self.dir);
         let list: Vec<Value> = mods::MODS
             .iter()
             .map(|m| {
@@ -1468,22 +1495,43 @@ impl Machine {
                 } else {
                     String::new()
                 };
+                // (a printer with its own hardware file: an ordinary part there, added on the Hardware page or by `hw ID add`)
+                let (why, part) = if on_file {
+                    (if m.part.is_empty() { format!("This printer has its own hardware file: {}", if why.is_empty() { "not a part of the library yet".to_string() } else { why }) }
+                     else { format!("This printer has its own hardware file: add it there as a part - on the Hardware page, or `scribbler hw {} add {}`", self.id, m.part) },
+                     m.part)
+                } else {
+                    (why, m.part)
+                };
                 json!({"id": m.id, "name": m.name, "group": m.group, "summary": m.summary, "simulated": m.simulated,
-                       "available": m.available() && missing.is_empty(), "why_not": why, "params": (m.params)(),
+                       "available": m.available() && missing.is_empty() && !on_file, "why_not": why, "params": (m.params)(), "part": part,
                        "installed": self.meta["mods"].get(m.id).is_some(), "values": self.meta["mods"].get(m.id).cloned().unwrap_or(json!({}))})
             })
             .collect();
         let analogue: Vec<&String> = free.iter().filter(|p| mods::analogue(p)).collect();
         let lacks = self.fitted_not_in_config();
         let note = if lacks.is_empty() { Value::Null } else { json!(fitted_notice(&self.id, &lacks)) };
+        let note = if on_file {
+            json!("This printer has its own hardware file: what these mods add are ordinary parts there - add them on the Hardware page (or with `scribbler hw ID add`).")
+        } else {
+            note
+        };
         json!({"mods": list, "free_pins": free, "free_analogue_pins": analogue, "config_own": own, "in_config": mods::installed(&text),
-               "not_in_config": lacks, "note": note})
+               "not_in_config": lacks, "note": note, "hardware_file": on_file})
     }
 
     /// Fits a part (`values`: its parameters) or takes it off: on the simulated printer from the next
     /// start. The printer's printer.cfg is not written (`hw ID export-config` gives its lines).
     pub fn set_mod(&mut self, id: &str, install: bool, values: Value) -> Result<()> {
         let m = mods::by_id(id).filter(|m| m.available()).ok_or_else(|| anyhow!("no such mod"))?;
+        if install && crate::hw::netlist::adopted(&self.dir) {
+            bail!(
+                "this printer has its own hardware file: {} is an ordinary part there - `scribbler hw {} add {}` (or the Hardware page)",
+                m.name,
+                self.id,
+                m.part
+            );
+        }
         if !self.meta["mods"].is_object() {
             self.meta["mods"] = json!({});
         }
@@ -1508,6 +1556,19 @@ impl Machine {
             self.meta["settings"] = json!({});
         }
         for (k, v) in update.as_object().into_iter().flatten() {
+            // what a printer's own hardware file says (the K1 CFS kit and its boxes): a change of the file
+            if let Some(r) = crate::hw::netlist::kit::setting(self, k, v) {
+                for l in r? {
+                    eprintln!("{l}");
+                }
+                if let Some(o) = self.meta["settings"].as_object_mut() {
+                    o.remove(k);
+                }
+                if k != "cfs_emulation" {
+                    let _ = std::fs::remove_file(self.dir.join(cfs::STORE));
+                }
+                continue;
+            }
             if k == "name" {
                 if let Some(n) = v.as_str().map(str::trim).filter(|n| !n.is_empty()) {
                     self.meta["name"] = json!(n.chars().take(60).collect::<String>());

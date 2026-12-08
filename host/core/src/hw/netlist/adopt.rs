@@ -259,6 +259,10 @@ struct Candidate {
     notes: Vec<String>,
 }
 
+pub(super) fn candidate_made(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::path::Path) -> anyhow::Result<Value> {
+    candidate(m, text, defs, now).map(|c| c.made)
+}
+
 fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::path::Path) -> anyhow::Result<Candidate> {
     // through the text, as a start will read it
     let (read, issues) = super::read_text(&text, &defs)?;
@@ -266,7 +270,15 @@ fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, now: &std::p
     let out = bridge::lower(&read, &defs, Some(&m.dir.join("fw")), cfg.as_ref())
         .map_err(|refused| anyhow::anyhow!("today's runtime cannot run the template's machine:\n{}", refused.join("\n")))?;
     let (mut made, mut guesses) = (out.description.clone(), out.guesses.clone());
-    m.describe_rest_from(&mut made, &mut guesses, now);
+    // (the K1 CFS kit as the file's parts: lowered from them, the settings as the file makes them)
+    let fitted = super::kit::fitted_in(&read);
+    if fitted.kit.is_some() {
+        let mut settings = m.meta["settings"].clone();
+        super::kit::settings_of(&fitted, &mut settings);
+        m.describe_rest_with(&mut made, &mut guesses, now, fitted.kit.clone(), &settings);
+    } else {
+        m.describe_rest_from(&mut made, &mut guesses, now);
+    }
     let mut notes: Vec<String> = issues.iter().map(|i| format!("note: {}", i.say())).collect();
     notes.extend(out.from_firmware.iter().map(|f| format!("from the firmware: {f}")));
     notes.extend(bridge::calibration_line(&out.calibration).map(|l| format!("calibration: {l}")));
@@ -427,6 +439,20 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
             "our own translation of the firmware into scribbler's engine, fast and only as accurate as our translation.)".into(),
         ],
     );
+    // the K1 CFS kit its settings fit (cfs_kit=on): its parts into the file, the boxes and how they run with them
+    let from_template = match super::kit::from_settings(m, &from_template) {
+        Ok(Some((with, said))) => {
+            lines.push(format!("the K1 Series CFS Upgrade Kit (the setting cfs_kit=on) goes into the file as parts: {}", said.join("; ")));
+            with
+        }
+        Ok(None) => from_template,
+        Err(e) => {
+            lines.push(format!(
+                "the K1 Series CFS Upgrade Kit (cfs_kit=on) could not be made parts of the file ({e:#}): compared without it"
+            ));
+            from_template
+        }
+    };
     // the file this printer had before it was taken back to its printer.cfg (`unadopt`), where it still gives the printer; else the template
     let mut candidates = Vec::new();
     if let Ok(kept) = std::fs::read_to_string(m.dir.join(KEPT)) {
@@ -536,7 +562,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(k, _)| crate::simchips::is_setting(k))
+        .filter(|(k, _)| crate::simchips::is_setting(k) || (read_has_kit(&read) && super::kit::SETTINGS.contains(&k.as_str())))
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect();
     std::fs::write(m.dir.join(super::LEGACY_JSON), &has)?;
@@ -552,6 +578,10 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
     // the file owns the chips' run mode from here: nothing of it stays in machine.json
     if let Some(s) = m.meta["settings"].as_object_mut() {
         s.retain(|k, _| !crate::simchips::is_setting(k));
+        // ... nor of the K1 CFS kit and its boxes, where the file has them now
+        if read_has_kit(&read) {
+            s.retain(|k, _| !super::kit::SETTINGS.contains(&k.as_str()));
+        }
     }
     m.save()?;
     let how = match by {
@@ -571,6 +601,10 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
     Ok(Outcome { identical, switched: true, lines, template: id, differences })
 }
 
+fn read_has_kit(read: &super::Machine) -> bool {
+    super::kit::fitted_in(read).kit.is_some()
+}
+
 /// At a start of a printer that follows its printer.cfg (Legacy), once the start has written its printer.json
 /// (`Machine::prepare`): the printer moves to its model's template by itself - ONLY where the template gives byte
 /// for byte that printer.json, the hardware its printer.cfg gives. Its chips go on running as they do; the move is
@@ -578,6 +612,9 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
 /// to its printer.cfg (`taken_back`), one with fitted parts (machine.json "mods": lines only its printer.cfg can
 /// carry), a model with no template. What it says goes into the start's note; nothing here stops a start.
 pub fn at_start(m: &mut crate::machine::Machine) -> Vec<String> {
+    if super::adopted(&m.dir) && !m.running() {
+        return super::kit::move_in(m);
+    }
     if super::adopted(&m.dir) || m.running() {
         return Vec::new();
     }
@@ -622,6 +659,8 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     let before = std::fs::read(m.dir.join("printer.json")).ok();
     let chips = super::run::chips(&m.dir);
     let settings_before = m.meta["settings"].clone();
+    // (the K1 CFS kit as the file's parts: a setting again)
+    let kit_fitted = super::kit::of_printer(&m.dir);
     let file = m.dir.join(crate::hw::FILE);
     std::fs::rename(&file, m.dir.join(KEPT))?;
     let had_lock = std::fs::rename(m.dir.join(LOCK), m.dir.join(KEPT_LOCK)).is_ok();
@@ -670,6 +709,18 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         }
         Err(e) => {
             lines.push(format!("the hardware file could not be read ({e:#}): its chips' run mode is not carried over; they run emulated"))
+        }
+    }
+    if let Some(f) = kit_fitted.filter(|f| f.kit.is_some()) {
+        let s = m.meta["settings"].as_object_mut().unwrap();
+        if !s.contains_key("cfs_kit") {
+            let mut back = json!({});
+            super::kit::settings_of(&f, &mut back);
+            s.extend(back.as_object().cloned().unwrap_or_default());
+            lines.push(format!(
+                "the K1 Series CFS Upgrade Kit: a setting again (cfs_kit=on, cfs={}) - its figures are the library's again, not the file's",
+                f.boxes
+            ));
         }
     }
     // what a start writes now, the old way

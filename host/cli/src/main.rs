@@ -629,6 +629,16 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      saves, back one save (again: one further), the file as a save or as the model's
                                      template has it. --json: the machine for a hardware page - boards, chips, parts
                                      with their values and what they may be, what is disabled, the config check
+  hw ID kits | add-kit KIT [ROLE=BOARD] [as=PREFIX] [boxes=N] [PART.KEY=VALUE ...] [--dry-run] | remove-kit KIT
+                                     kits: parts that are fitted together (creality/k1-cfs-kit: the K1 Series CFS
+                                     Upgrade Kit - its cutter lever, switch, chute and wiper, the USB cable and the CFS
+                                     boxes on it). add-kit copies its parts into the printer's hardware.json, each an
+                                     ordinary part afterwards (set, plug, remove...); the printer model's own figures
+                                     where the kit has them (the K1 Max's). PART.KEY=VALUE: a part's value or where it
+                                     goes (cutter_lever.x=34,46, cutter_switch.on=nozzle.nozzle.PA9 - the kit's other
+                                     choices are listed when one is taken); boxes=0..4. remove-kit: its parts out again.
+                                     On a printer with its own hardware file, `set ID cfs_kit=on|off`, `cfs=N` and
+                                     `cfs_emulation=` change these parts
   hw ID update PATH|all              a correction of the model's template is taken at the printer's next start where
                                      the value was still the template's (reported at the start and by `hw ID`; `undo`
                                      takes it back, and it is not taken again). A value you set yourself stays and is

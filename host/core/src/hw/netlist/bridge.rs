@@ -870,6 +870,9 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             }
             // the switch at the filament cutter (the Ender-3 V4's, simulated without filament boxes): pressed while the
             // tool head pushes the cutter's lever in
+            // the switch beside a lever the head strikes (the K1 CFS kit's): lowered with the lever, after the rest
+            // (`super::kit`), where cfg.rs's description had the kit's
+            "cut-switch" if m.parts.iter().any(|l| l.rule == "struck-lever") => {}
             "cut-switch" => {
                 if let Some(pin) = p.signals.get("signal") {
                     let high = par(&p.params, "rest") == "high";
@@ -1110,6 +1113,11 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                                    format!("{} ({}, [{}]): a fan without a speed signal - today's runtime carries only fans the firmware checks the speed of - left out", p.id, p.is, p.cfg)));
             }
             "fan" => out.report.push(format!("{} ({}, [{}]): a fan without a speed signal - today's runtime carries only fans the firmware checks the speed of - left out", p.id, p.is, p.cfg)),
+            // the K1 CFS kit's lever, the regions of the frame, the USB cable and the boxes on it: lowered after the rest
+            // (`super::kit`), as the kit was before it was parts
+            r if super::kit::KIT_RULES.contains(&r) => {}
+            // a network device: no part of the simulated machine; the printer's network is the runner's (`super::net`)
+            "net" => {}
             other => refused.push(format!("parts.{}: this version's bridge has no rule for a {} (\"{other}\")", p.id, p.is)),
         }
     }

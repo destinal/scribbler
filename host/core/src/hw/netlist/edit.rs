@@ -44,6 +44,11 @@ pub(super) fn write(m: &Machine, old: &str, new: &str, mut said: Vec<String>) ->
 
 /// A value as its parameter's declaration wants it: one of its `values`, a number, else a text.
 fn typed(decl: &Value, text: &str) -> Value {
+    // a list (a window "from, to"): its items by commas
+    if decl["default"].is_array() {
+        let item = json!({"default": decl["default"][0].clone()});
+        return Value::Array(text.split(',').map(|t| typed(&item, t.trim())).collect());
+    }
     if let Some(allowed) = decl["values"].as_array() {
         #[expect(clippy::cmp_owned, reason = "to_string is a number's or a bool's JSON text; `*v == text` would match strings only")]
         if let Some(v) = allowed.iter().find(|v| v.as_str() == Some(text) || v.to_string() == text) {
@@ -63,10 +68,10 @@ fn typed(decl: &Value, text: &str) -> Value {
 
 /// Where a key of the one-line form goes in a part: (path under the part, the value).
 /// A parameter of the part's type goes under "set"; the part's own keys stay at its top.
-fn placed(defs: &Defs, is: &str, key: &str, text: &str) -> anyhow::Result<(String, Value)> {
+pub(super) fn placed(defs: &Defs, is: &str, key: &str, text: &str) -> anyhow::Result<(String, Value)> {
     let params = &defs.get("devices", is).map(|t| t["netlist"]["params"].clone()).unwrap_or(Value::Null);
     Ok(match key {
-        "drives" | "senses" | "cfg" | "note" | "label" | "is" => (key.to_string(), json!(text)),
+        "drives" | "senses" | "cfg" | "note" | "label" | "is" | "feeds_from" | "run" | "kit" => (key.to_string(), json!(text)),
         "on" => (key.to_string(), on_value(text)),
         "shared" | "enabled" => (
             key.to_string(),
@@ -174,12 +179,20 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
     let joined = words.join(" ");
     let (name, rest) = joined.split_once('=').ok_or_else(|| anyhow::anyhow!("{HOW}"))?;
     let name = name.trim();
-    let mut rest = rest.split_whitespace();
+    let mut rest = rest.split_whitespace().peekable();
     let is = rest.next().ok_or_else(|| anyhow::anyhow!("{HOW}"))?;
-    if rest.next() != Some("on") {
-        anyhow::bail!("{HOW}");
-    }
-    let on = rest.next().ok_or_else(|| anyhow::anyhow!("{HOW}"))?;
+    // (a part that plugs into nothing and has no signal - a lever on the head, a region of the frame - has no "on")
+    let mounted_only = defs
+        .get("devices", is)
+        .is_some_and(|t| t["netlist"]["plugs"].is_null() && t["netlist"]["signals"].as_array().is_none_or(Vec::is_empty));
+    let on = if mounted_only && rest.peek() != Some(&"on") {
+        None
+    } else {
+        if rest.next() != Some("on") {
+            anyhow::bail!("{HOW}");
+        }
+        Some(rest.next().ok_or_else(|| anyhow::anyhow!("{HOW}"))?)
+    };
     let doc = parsed(&old)?;
     if doc.value["parts"].get(name).is_some() {
         anyhow::bail!("the hardware file has a part \"{name}\" already (`scribbler hw {} set {name} ...` changes it)", m.id);
@@ -195,18 +208,24 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
     }
     let mut p = Map::new();
     p.insert("is".into(), json!(is));
-    p.insert("on".into(), on_value(on));
+    if let Some(on) = on {
+        p.insert("on".into(), on_value(on));
+    }
     let mut set = Map::new();
     // (key=value words; a value with blanks in it comes as one word from the shell)
-    let tail: Vec<&str> = joined
-        .split_once(" on ")
-        .map(|(_, t)| t)
-        .unwrap_or("")
-        .split_once(char::is_whitespace)
-        .map(|x| x.1)
-        .unwrap_or("")
-        .split_whitespace()
-        .collect();
+    let tail: Vec<&str> = if on.is_some() {
+        joined
+            .split_once(" on ")
+            .map(|(_, t)| t)
+            .unwrap_or("")
+            .split_once(char::is_whitespace)
+            .map(|x| x.1)
+            .unwrap_or("")
+            .split_whitespace()
+            .collect()
+    } else {
+        rest.collect()
+    };
     let mut pairs: Vec<(String, String)> = Vec::new();
     for w in tail {
         match w.split_once('=') {
@@ -245,7 +264,7 @@ pub fn add(m: &Machine, words: &[String]) -> anyhow::Result<Vec<String>> {
     let form = super::read_text(&text, &defs)
         .ok()
         .and_then(|(mm, _)| mm.part(name).map(lint::part_form))
-        .unwrap_or_else(|| format!("{name} = {is} on {on}"));
+        .unwrap_or_else(|| format!("{name} = {is}{}", on.map(|o| format!(" on {o}")).unwrap_or_default()));
     write(m, &old, &text, vec![format!("added: {form}{line}")])
 }
 

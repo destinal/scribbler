@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/k1c",
-  "rev": 1,
+  "rev": 2,
   "name": "K1C",
   "about": "The stock K1C as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. Three controller boards (the mainboard's chip, the tool head's, the one under the bed) behind the mainboard's SoC; CoreXY, X and Y homed against the frame.",
   "fits": [
@@ -56,6 +56,11 @@
       }
     ],
     "parts": {
+      "wifi": {
+        "is": "net/wifi",
+        "on": "host.WIFI",
+        "label": "Wi-Fi"
+      },
       "stepper_x": {
         "is": "motor/stepper",
         "on": "main.X_MOTOR",

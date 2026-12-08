@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/k1c-cfsc",
-  "rev": 1,
+  "rev": 2,
   "name": "K1C (CFS-C firmware)",
   "about": "The K1C on Creality's CFS-C firmware line (1.1.0.27) as a machine (format 3): the K1C's three boards, configured as this firmware does - prtouch_v3 reads the bed's four gauges, a nozzle wiper, no speed signals of fans are checked, the extruder's driver configured on one wire with a DIAG line (the K1 Max's template on the same line, with the K1C's figures).",
   "fits": [
@@ -56,6 +56,11 @@
       }
     ],
     "parts": {
+      "wifi": {
+        "is": "net/wifi",
+        "on": "host.WIFI",
+        "label": "Wi-Fi"
+      },
       "stepper_x": {
         "is": "motor/stepper",
         "on": "main.X_MOTOR",

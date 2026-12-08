@@ -942,6 +942,8 @@ class HardwarePage : public QWidget
 public:
     std::function<void()> onChanged;        // something of the printer was changed (the list and the status follow)
     std::function<void(const QString &)> onChipDetails;     // a chip's "Details": the printer's Chips view on it (set by the window)
+    // the printer runs from its own hardware file (the window hides the Mods pane for it: its add-ons are parts here)
+    bool onHardwareFile() const { return adopted(); }
 
     explicit HardwarePage(QWidget *parent = nullptr) : QWidget(parent)
     {

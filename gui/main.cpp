@@ -3833,7 +3833,10 @@ public:
         buildMods();
         // behind the header's "···": what is not asked for every day
         header->menu->addAction(showAct);
-        connect(header->menu->addAction(tr("&Mods…")), &QAction::triggered, this, [this] { openMods(); });
+        // (a printer with its own hardware file has no mods: what they add are ordinary parts on its Hardware page)
+        QAction *modsAct = header->menu->addAction(tr("&Mods…"));
+        connect(modsAct, &QAction::triggered, this, [this] { openMods(); });
+        connect(header->menu, &QMenu::aboutToShow, this, [this, modsAct] { modsAct->setVisible(!(hwPage && hwPage->onHardwareFile())); });
         connect(header->menu->addAction(tr("Open its &folder")), &QAction::triggered, this, [this] {
             if (!status["dir"].toString().isEmpty())
                 QDesktopServices::openUrl(QUrl::fromLocalFile(status["dir"].toString()));

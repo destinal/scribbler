@@ -1,0 +1,40 @@
+{
+  "schema": "device",
+  "id": "filament/struck-lever",
+  "rev": 1,
+  "kind": "filament",
+  "name": "Filament cutter lever (struck by the tool head)",
+  "about": "A cutter lever on the tool head that the head strikes against a pin on the frame (the K1 Series CFS Upgrade Kit's): touched from `touch` along its axis, its switch (a filament/cutter-switch part) closed from `home` on - a cut - and broken if pushed beyond `end`. Only within its window across the gantry (`x`). No signal of its own: the switch beside it is a part of its own.",
+  "netlist": {
+    "rule": "struck-lever",
+    "kit_name": "K1 Series CFS Upgrade Kit",
+    "params": {
+      "struck_along": {
+        "default": "+y",
+        "values": ["+y"],
+        "about": "which way the head moves to strike it (today's runtime knows +Y)"
+      },
+      "x": {
+        "default": [36, 48],
+        "unit": "mm",
+        "about": "the lever's window across the gantry: from, to"
+      },
+      "touch": {
+        "default": 218.5,
+        "unit": "mm",
+        "about": "Y at which the lever meets the pin"
+      },
+      "home": {
+        "default": 224.0,
+        "unit": "mm",
+        "about": "Y from which its switch is closed (a cut)"
+      },
+      "end": {
+        "default": 225.6,
+        "unit": "mm",
+        "about": "Y beyond which the lever would break (0: no end)"
+      }
+    }
+  },
+  "sources": ["host/core/src/mods.json (k1-cfs-kit head.cutter)", "qemu/hw/arm/printer_boards.c kit_update()"]
+}

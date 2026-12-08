@@ -183,7 +183,7 @@ fn kind_of(word: &str) -> Result<&'static str> {
 
 /// The printer's own boxes come first in the numbering.
 fn own_boxes(m: &Machine) -> usize {
-    crate::cfs::count(&m.model(), &m.meta["settings"])
+    crate::cfs::count(&m.model(), &m.hw_settings())
 }
 
 /// The attached units with their number among the printer's boxes ("cfsN") and, on their bus, their

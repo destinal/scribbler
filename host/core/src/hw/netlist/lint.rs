@@ -481,11 +481,12 @@ fn chip_in(chips: &[String], name: &str) -> bool {
 /// One part on one line, as `hw ID` shows it and as `hw ID add` will take it.
 pub fn part_form(p: &Part) -> String {
     let on = match &p.raw["on"] {
-        Value::String(s) => s.clone(),
-        other => jsonc::compact(other),
+        Value::Null => String::new(),
+        Value::String(s) => format!(" on {s}"),
+        other => format!(" on {}", jsonc::compact(other)),
     };
-    let mut line = format!("{} = {} on {on}", p.id, p.is);
-    for key in ["drives", "senses"] {
+    let mut line = format!("{} = {}{on}", p.id, p.is);
+    for key in ["drives", "senses", "feeds_from", "run"] {
         if let Some(x) = p.raw[key].as_str() {
             line += &format!(" {key}={x}");
         }

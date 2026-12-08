@@ -34,6 +34,11 @@ fn on(v: &Value) -> bool {
     matches!(v, Value::Bool(true)) || matches!(v.as_str(), Some("on" | "true" | "yes" | "1"))
 }
 
+/// The K1 CFS kit is for this model (the K1 family).
+pub fn applies_to(model: &Value) -> bool {
+    all().as_array().into_iter().flatten().any(|m| m["fit_setting"] == "cfs_kit" && applies(m, model))
+}
+
 /// Whether a setting of this module's may be given this value: an error says what it wants.
 pub fn check_setting(model: &Value, key: &str, value: &Value) -> Result<(), String> {
     let m = by_setting(key).ok_or_else(|| format!("{key}: not a fitted part"))?;
@@ -80,16 +85,35 @@ pub fn fitted(model: &Value, settings: &Value) -> Vec<Value> {
     out
 }
 
-/// The K1 CFS kit, if fitted.
+/// The K1 CFS kit, if the settings fit it (`cfs_kit=on`), with what is known of its figures on this model ("said").
 pub fn cfs_kit(model: &Value, settings: &Value) -> Option<Value> {
-    fitted(model, settings).into_iter().find(|m| m["id"] == "k1-cfs-kit")
+    let mut k = fitted(model, settings).into_iter().find(|m| m["id"] == "k1-cfs-kit")?;
+    if let Some(v) = k["values"][model["id"].as_str().unwrap_or("")].as_str().map(str::to_string) {
+        k["said"] = json!(v);
+    }
+    Some(k)
+}
+
+/// The K1 CFS kit as fitted to a printer: the parts of its hardware file where it has them (a printer on its
+/// file, phase 6: `hw ID add-kit`), else its settings (`cfs_kit=on`, as before).
+pub fn kit_of(m: &crate::machine::Machine) -> Option<Value> {
+    match crate::hw::netlist::kit::of_printer(&m.dir) {
+        Some(f) => f.kit,
+        None => cfs_kit(&m.base_model(), &m.meta["settings"]),
+    }
 }
 
 /// The printer's model as the fitted mods make it: with the kit, a model that can have boxes
 /// ("cfs", as the Hi's and the K2's models have it) - so cfs.rs and units.rs serve it as they
 /// serve those.
-pub fn model_with(mut model: Value, settings: &Value) -> Value {
-    if let Some(k) = cfs_kit(&model, settings) {
+pub fn model_with(model: Value, settings: &Value) -> Value {
+    let k = cfs_kit(&model, settings);
+    model_with_kit(model, k.as_ref())
+}
+
+/// `model_with`, the kit given.
+pub fn model_with_kit(mut model: Value, kit: Option<&Value>) -> Value {
+    if let Some(k) = kit {
         // (the boxes of its RS-485 bus: the units' kind, version, tube, self-start)
         if let Some(u) =
             k["buses"].as_array().into_iter().flatten().find(|b| b["kind"] == "rs485" && b["units"]["kind"] == "cfs0").map(|b| &b["units"])
@@ -112,7 +136,11 @@ fn pin(d: &Value, chip: &str, pin: &str) -> Option<String> {
 /// and the regions ("kit": printer_boards.c kit_update()). Returns what was not established, for
 /// the guesses.
 pub fn describe(d: &mut Value, model: &Value, settings: &Value) -> Vec<String> {
-    let Some(k) = cfs_kit(model, settings) else { return Vec::new() };
+    cfs_kit(model, settings).map(|k| describe_kit(d, &k)).unwrap_or_default()
+}
+
+/// `describe`, the kit given.
+pub fn describe_kit(d: &mut Value, k: &Value) -> Vec<String> {
     let mut guesses = Vec::new();
     let head = &k["head"];
     if let Some(p) = pin(d, head["sensor"]["chip"].as_str().unwrap_or(""), head["sensor"]["pin"].as_str().unwrap_or("")) {
@@ -130,7 +158,8 @@ pub fn describe(d: &mut Value, model: &Value, settings: &Value) -> Vec<String> {
     let c = &head["cutter"];
     if let Some(p) = pin(d, c["switch"]["chip"].as_str().unwrap_or(""), c["switch"]["pin"].as_str().unwrap_or("")) {
         d["cut_switch"] = json!(p);
-        d["cut_switch_high"] = json!(false);
+        // (high while closed: low at rest)
+        d["cut_switch_high"] = json!(c["switch"]["level"] == "low");
     }
     let regions: Vec<Value> = head["regions"]
         .as_array()
@@ -142,9 +171,16 @@ pub fn describe(d: &mut Value, model: &Value, settings: &Value) -> Vec<String> {
         "min_z": r["min_z"].as_f64().unwrap_or(0.0), "side": r["enter"] == "y"})
         })
         .collect();
-    d["kit"] = json!({"id": k["id"], "lever": {"x0": c["x"][0], "x1": c["x"][1], "touch": c["touch"], "home": c["home"], "end": c["end"]},
-                      "regions": regions});
-    if let Some(v) = k["values"][model["id"].as_str().unwrap_or("")].as_str() {
+    if c.is_object() || !regions.is_empty() {
+        let lever = if c.is_object() {
+            json!({"x0": c["x"][0], "x1": c["x"][1], "touch": c["touch"], "home": c["home"], "end": c["end"]})
+        } else {
+            // (no lever: none the head can strike)
+            json!({"x0": 0, "x1": 0, "touch": 1e9, "home": 1e9, "end": 0})
+        };
+        d["kit"] = json!({"id": k["id"], "lever": lever, "regions": regions});
+    }
+    if let Some(v) = k["said"].as_str() {
         guesses.push(format!("the {}'s lever, switch, chute and wiper: {v}", k["name"].as_str().unwrap_or("")));
     }
     guesses
@@ -154,7 +190,11 @@ pub fn describe(d: &mut Value, model: &Value, settings: &Value) -> Vec<String> {
 /// from Creality's [box]): which of "held_low" the boxes' filament arrives in - the kit's head
 /// sensor - and the cutter's switch.
 pub fn box_coupling(d: &Value, model: &Value, settings: &Value) -> Option<Value> {
-    let k = cfs_kit(model, settings)?;
+    box_coupling_kit(d, &cfs_kit(model, settings)?)
+}
+
+/// `box_coupling`, the kit given.
+pub fn box_coupling_kit(d: &Value, k: &Value) -> Option<Value> {
     let head = &k["head"];
     let sensor = pin(d, head["sensor"]["chip"].as_str()?, head["sensor"]["pin"].as_str()?)?;
     let index = d["held_low"].as_object()?.iter().find(|(_, v)| **v == sensor).and_then(|(i, _)| i.parse::<u64>().ok())?;
@@ -187,7 +227,11 @@ pub fn program_root(dir: &str, hardware: &str) -> Option<std::path::PathBuf> {
 
 /// The board's machine options for the fitted devices: the kit's CH340 on the X2000E's USB.
 pub fn machine_options(model: &Value, settings: &Value) -> String {
-    let Some(k) = cfs_kit(model, settings) else { return String::new() };
+    cfs_kit(model, settings).map(|k| machine_options_kit(&k)).unwrap_or_default()
+}
+
+/// `machine_options`, the kit given.
+pub fn machine_options_kit(k: &Value) -> String {
     if k["devices"].as_array().into_iter().flatten().any(|d| d["bus"] == "usb-host" && d["type"] == "ch341") {
         ",cfs-usb=ch341".into()
     } else {

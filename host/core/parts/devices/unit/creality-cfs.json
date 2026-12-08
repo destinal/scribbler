@@ -5,5 +5,31 @@
   "name": "Creality CFS / CFS-C / CFS lite / CFS mini",
   "machine_kinds": ["unit"],
   "about": "Filament units on the RS-485 line or USB/CAN (settings cfs=..., attachments units).",
-  "sources": ["host/core/src/attachments.json units", "host/core/src/cfs.rs", "qemu/hw/arm/unit_frame.c"]
+  "sources": ["host/core/src/attachments.json units", "host/core/src/cfs.rs", "qemu/hw/arm/unit_frame.c"],
+  "rev": 1,
+  "netlist": {
+    "rule": "unit",
+    "plugs": "rs485",
+    "params": {
+      "version": {
+        "default": "cfs0_050_G30-cfs0_000_152",
+        "about": "what the box's boot loader says (its board and the box firmware the printer's firmware ships for it)"
+      },
+      "tube": {
+        "default": 1500,
+        "unit": "mm",
+        "about": "the tube from the box to the tool head's filament switch"
+      },
+      "self_start_s": {
+        "default": 5,
+        "unit": "s",
+        "about": "how long the box takes to start by itself"
+      }
+    },
+    "run": {
+      "values": ["model", "emulated"],
+      "default": "model",
+      "about": "\"model\": our model of the box; \"emulated\": the box's own program in an emulated chip"
+    }
+  }
 }

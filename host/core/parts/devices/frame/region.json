@@ -1,0 +1,38 @@
+{
+  "schema": "device",
+  "id": "frame/region",
+  "rev": 1,
+  "kind": "frame",
+  "name": "Region of the frame the head goes into",
+  "about": "An opening along the frame's back edge the tool head goes into along Y - a cutter's pin, a purge chute, a wiper strip: from x[0] to x[1], beyond y_from. Entering it from the side or (min_z) too low over the bed is said as it happens; a region not entered along Y (a wiper strip) is only counted.",
+  "netlist": {
+    "rule": "region",
+    "params": {
+      "name": {
+        "default": null,
+        "about": "its name in the simulator's messages (\"chute\"); not given: the part's name in words"
+      },
+      "x": {
+        "default": [0, 0],
+        "unit": "mm",
+        "about": "the opening across the frame: from, to"
+      },
+      "y_from": {
+        "default": 0,
+        "unit": "mm",
+        "about": "Y beyond which the head is in it"
+      },
+      "min_z": {
+        "default": 0,
+        "unit": "mm",
+        "about": "the least height of the nozzle over the bed in it (0: any)"
+      },
+      "enter": {
+        "default": null,
+        "values": [null, "y"],
+        "about": "\"y\": entered only along Y (going in from the side is said); not given: only counted"
+      }
+    }
+  },
+  "sources": ["host/core/src/mods.json (k1-cfs-kit head.regions)", "qemu/hw/arm/printer_boards.c kit_update()"]
+}

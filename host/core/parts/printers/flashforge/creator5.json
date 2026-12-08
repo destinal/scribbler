@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "flashforge/creator5",
-  "rev": 3,
+  "rev": 4,
   "name": "Creator 5",
   "about": "The Creator 5 on OpenCreator's firmware as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. Four controller boards behind the X2600: the mainboard's GD32H737, which drives the X, Y and Z motors with its own H-bridges, the eBoard on the carriage, the heaterBoard and the levelBoard. CoreXY; four tool heads in holders at the right, a lock on the carriage; a probe pin and a calibration cup, each sensed by a coil. No chamber heater and no chamber fans.",
   "fits": [
@@ -64,6 +64,16 @@
       }
     ],
     "parts": {
+      "wifi": {
+        "is": "net/wifi",
+        "on": "host.WIFI",
+        "label": "Wi-Fi"
+      },
+      "ethernet": {
+        "is": "net/usb-ethernet",
+        "on": "host.USB",
+        "label": "USB Ethernet adapter"
+      },
       "stepper_x": {
         "is": "motor/mclib-stepper",
         "on": "main.X_MOTOR",

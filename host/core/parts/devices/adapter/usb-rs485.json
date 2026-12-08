@@ -1,0 +1,32 @@
+{
+  "schema": "device",
+  "id": "adapter/usb-rs485",
+  "rev": 1,
+  "kind": "adapter",
+  "name": "USB to RS-485 adapter cable",
+  "about": "A cable with a USB serial chip that gives the printer's computer an RS-485 line (the K1 Series CFS Upgrade Kit's, with a CH340): filament boxes plug into its RS485 end. Linux names it /dev/serial/by-id/usb-1a86_USB_Serial-if00-port0.",
+  "netlist": {
+    "rule": "usb-adapter",
+    "plugs": "usb",
+    "hot_plug": true,
+    "ports": {
+      "RS485": {
+        "type": "rs485",
+        "about": "the line the filament boxes hang on"
+      }
+    },
+    "params": {
+      "chip": {
+        "default": "ch340",
+        "values": ["ch340"],
+        "about": "its USB serial chip (the emulator has the CH340)"
+      },
+      "baud": {
+        "default": 230400,
+        "unit": "baud",
+        "about": "the boxes' line speed"
+      }
+    }
+  },
+  "sources": ["host/core/src/mods.json (k1-cfs-kit devices, buses)", "qemu: the X2000E board's cfs-usb=ch341 option"]
+}

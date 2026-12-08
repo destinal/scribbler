@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/k1",
-  "rev": 1,
+  "rev": 2,
   "name": "K1",
   "about": "The stock K1 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. The K1C's boards and parts; its belts move 72 mm a turn of the motor.",
   "fits": [
@@ -56,6 +56,11 @@
       }
     ],
     "parts": {
+      "wifi": {
+        "is": "net/wifi",
+        "on": "host.WIFI",
+        "label": "Wi-Fi"
+      },
       "stepper_x": {
         "is": "motor/stepper",
         "on": "main.X_MOTOR",
