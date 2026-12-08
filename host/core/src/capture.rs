@@ -643,6 +643,7 @@ pub fn cli(m: Option<&Machine>, args: &[String]) -> Result<Value> {
                 from_ns: secs_arg(args, "--from")?.map(|s| (s * 1e9) as i64),
                 to_ns: secs_arg(args, "--to")?.map(|s| (s * 1e9) as i64),
                 out: value_of(args, "--out").map(PathBuf::from),
+                all_channels: args.iter().any(|a| a == "--all-channels"),
             };
             export::export(&d, &o)
         }

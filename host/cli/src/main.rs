@@ -133,7 +133,8 @@ const USAGE: &str = "usage: scribbler <command>
                                      saved ring) writes captures/TIME/: capture.sr (PulseView),
                                      capture.vcd (GTKWave), messages.txt (decoded Klipper messages) and
                                      README.txt (how each signal was captured). export CAPTURE [--vcd] [--sr]
-                                     [--rate HZ] [--from S --to S]; messages CAPTURE [--chip C] [--grep T]
+                                     [--rate HZ] [--from S --to S] [--all-channels]; messages CAPTURE
+                                     [--chip C] [--grep T]
   capture decoder [--install [DIR]|--path]
                                      installs the Klipper protocol decoder for PulseView and sigrok-cli in
                                      your decoder folder

@@ -3,8 +3,9 @@
 //!   (learnt from `identify` in the capture, else the chip's firmware file), with its time;
 //! - `<chip>.dict.json`: that dictionary, for the PulseView decoder (tools/sigrok/klipper);
 //! - `capture.vcd`: every signal at its nanosecond (GTKWave and others);
-//! - `capture.sr`: sigrok's session file (srzip, version 2) at a fixed sample rate, for PulseView
-//!   and sigrok-cli: the pins and the lines' bytes drawn as UART bits;
+//! - `capture.sr`: sigrok's session file (srzip, version 2) for PulseView and sigrok-cli: the pins
+//!   and the lines' bytes drawn as UART bits, at a sample rate the fastest line needs, without the
+//!   channels that never change;
 //! - `README.txt`: what was captured, how each signal was taken, what was drawn or widened.
 //!
 //! Times in the exports are from the capture's start (the earliest chip's), in the clock the
@@ -22,9 +23,21 @@ use std::path::{Path, PathBuf};
 
 /// A line without a baud rate of its own (USB, CAN) is drawn as a UART at this rate.
 pub const NOMINAL_BAUD: u64 = 1_000_000;
-/// The .sr's sample rate unless asked otherwise; `FAST_RATE` where a line runs at 1 Mbaud or more.
-pub const DEFAULT_RATE: u64 = 2_000_000;
-pub const FAST_RATE: u64 = 8_000_000;
+/// The .sr's sample rate unless asked otherwise: the lowest of these that gives the fastest line in
+/// the export `SAMPLES_PER_BIT` samples a bit. PulseView's UART decoder reads a 230400 baud line
+/// right at 1 MHz (4.3 samples a bit) and loses bytes at 500 kHz (2.2), and PulseView's time to
+/// re-run a decoder grows with the number of samples, so no faster than that.
+pub const RATES: [u64; 6] = [1_000_000, 2_000_000, 4_000_000, 8_000_000, 16_000_000, 32_000_000];
+pub const SAMPLES_PER_BIT: u64 = 4;
+/// Above this many samples the .sr's result and README.txt warn that PulseView takes seconds to
+/// re-run its decoders (it decodes the whole file again each time one is added or changed: about
+/// 0.08 s a million samples on a fast desktop), and say how to export a part.
+pub const SR_SAMPLES_WARN: u64 = 20_000_000;
+
+/// The .sr's sample rate for lines up to `baud` (0: no line).
+pub fn rate_for(baud: u64) -> u64 {
+    RATES.iter().copied().find(|&r| r >= baud * SAMPLES_PER_BIT).unwrap_or(RATES[RATES.len() - 1])
+}
 /// A simulated chip's step pulse (made with no width by its engine) where the capture did not see
 /// Klipper's `config_stepper` give one: Klipper's own default step_pulse_duration.
 pub const DEFAULT_PULSE_NS: i64 = 2_000;
@@ -36,8 +49,11 @@ const SR_CHUNK: usize = 4 << 20;
 pub struct Opts {
     pub vcd: bool,
     pub sr: bool,
-    /// The .sr's sample rate (Hz); None: DEFAULT_RATE, or FAST_RATE for fast lines.
+    /// The .sr's sample rate (Hz); None: `rate_for` the fastest line.
     pub rate: Option<u64>,
+    /// Keep the channels that never change in the .sr (left out by default: each one only fills
+    /// PulseView's window, which it draws again for every movement of the pointer).
+    pub all_channels: bool,
     /// The part to export: from, to (ns since the capture's start).
     pub from_ns: Option<i64>,
     pub to_ns: Option<i64>,
@@ -314,7 +330,10 @@ fn signals(cap: &Capture, present: &BTreeMap<(usize, Key), ()>) -> (Vec<Sig>, Ha
         let c = &cap.chips[i];
         let sig = match key {
             Key::Line(from) => {
-                let (dir, way) = if from { ("from_chip", "from the chip") } else { ("to_chip", "to the chip") };
+                // in the .sr named for the chip's side, RX the line to it and TX the line from it: PulseView gives a new UART
+                // decoder the first channels whose names hold "rx" and "tx" (the first chip's lines come first), not the
+                // stepper drivers' single-wire pins ("stepper_x_driver tx / stepper_x_driver rx PA9")
+                let (dir, way, side) = if from { ("from_chip", "from the chip", "TX") } else { ("to_chip", "to the chip", "RX") };
                 let drawn = if c.baud_nominal {
                     format!("drawn as a UART at {} baud, although this line is USB or CAN", NOMINAL_BAUD)
                 } else {
@@ -323,7 +342,7 @@ fn signals(cap: &Capture, present: &BTreeMap<(usize, Key), ()>) -> (Vec<Sig>, Ha
                 Sig {
                     scope,
                     vcd_name: format!("line_{dir}"),
-                    sr_name: format!("{} line {way}", c.name),
+                    sr_name: format!("{} line {way} ({side})", c.name),
                     kind: Kind::Wire,
                     how: "byte",
                     sr: true,
@@ -408,6 +427,30 @@ fn signals(cap: &Capture, present: &BTreeMap<(usize, Key), ()>) -> (Vec<Sig>, Ha
 trait Sink {
     fn change(&mut self, t: i64, sig: usize, v: &Val) -> Result<()>;
     fn finish(&mut self, t_end: i64) -> Result<Value>;
+}
+
+/// Which logic signals change after the start, and the level of each.
+struct Probe {
+    level: Vec<Option<u8>>,
+    changed: Vec<bool>,
+}
+
+impl Sink for Probe {
+    fn change(&mut self, t: i64, sig: usize, v: &Val) -> Result<()> {
+        if let Val::Bit(b) = v {
+            let b = u8::from(*b != 0);
+            // a level seen first after the start is not a change: what came before it is unknown
+            if t > 0 && self.level[sig].is_some_and(|l| l != b) {
+                self.changed[sig] = true;
+            }
+            self.level[sig] = Some(b);
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _t_end: i64) -> Result<Value> {
+        Ok(Value::Null)
+    }
 }
 
 struct Vcd {
@@ -731,6 +774,71 @@ fn key_of(ev: &Ev) -> Vec<Key> {
     }
 }
 
+impl<'a> Gen<'a> {
+    fn new(sinks: Vec<&'a mut dyn Sink>, n: usize, range: (i64, i64)) -> Gen<'a> {
+        Gen { pending: BinaryHeap::new(), seq: 0, last: vec![i64::MIN; n], line_free: vec![i64::MIN; n], widened: vec![0; n], sinks, range }
+    }
+}
+
+/// Puts the capture's events (up to the end of `g`'s range) through `g` to its sinks, in time order; returns the last
+/// moment drawn (a line's last stop bit, or the last event).
+fn feed(cap: &Capture, of: &HashMap<(usize, Key), usize>, g: &mut Gen) -> Result<i64> {
+    let mut mark_level = 0u8;
+    let mut t_end = 0;
+    for (t, i, ev) in cap.events()? {
+        if t > g.range.1 {
+            break;
+        }
+        g.flush(t)?;
+        let c = &cap.chips[i];
+        match &ev {
+            Ev::Out { pin, level } | Ev::In { pin, level } | Ev::Start { pin, level } => {
+                let s = of[&(i, Key::Pin(*pin))];
+                let mut tt = t;
+                if tt <= g.last[s] {
+                    tt = g.last[s] + c.pulse_ns; // a pulse with no width (a simulated chip's step): widened
+                    g.widened[s] += 1;
+                }
+                g.last[s] = tt;
+                g.push(tt, s, Val::Bit(*level));
+            }
+            Ev::Line { from_chip, bytes } => {
+                let s = of[&(i, Key::Line(*from_chip))];
+                let sb = of[&(i, Key::LineByte(*from_chip))];
+                let bit = (1e9 / c.baud as f64).round() as i64;
+                for &b in bytes {
+                    let start = t.max(g.line_free[s]);
+                    g.push(start, sb, Val::Bits(u64::from(b)));
+                    g.push(start, s, Val::Bit(0));
+                    for k in 0..8 {
+                        g.push(start + bit * (k + 1), s, Val::Bit(b >> k & 1));
+                    }
+                    g.push(start + bit * 9, s, Val::Bit(1));
+                    g.line_free[s] = start + bit * 10;
+                    t_end = t_end.max(start + bit * 10);
+                }
+            }
+            Ev::Tmc { driver, bytes, .. } => {
+                if let Some(&r) = bytes.get(2) {
+                    g.push(t, of[&(i, Key::TmcReg(*driver))], Val::Bits(u64::from(r)));
+                }
+                if bytes.len() >= 7 {
+                    let v = u32::from_be_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
+                    g.push(t, of[&(i, Key::TmcData(*driver))], Val::Bits(u64::from(v)));
+                }
+            }
+            Ev::Adc { channel, value } => g.push(t, of[&(i, Key::Adc(*channel))], Val::Real(*value as f64)),
+            Ev::Mark(_) => {
+                mark_level ^= 1;
+                g.push(t, of[&(0, Key::Mark)], Val::Bit(mark_level));
+            }
+        }
+        t_end = t_end.max(t);
+    }
+    g.flush(i64::MAX)?;
+    Ok(t_end)
+}
+
 /// Exports a capture (its folder): messages.txt and the dictionaries always, the VCD and the .sr as asked, README.txt.
 pub fn export(dir: &Path, o: &Opts) -> Result<Value> {
     let mut cap = Capture::open(dir)?;
@@ -749,9 +857,31 @@ pub fn export(dir: &Path, o: &Opts) -> Result<Value> {
         t_last = t_last.max(t);
     }
     let t_stop = cap.chips.iter().map(|c| c.t_end - cap.t0).max().unwrap_or(0).max(t_last);
-    let (sigs, of) = signals(&cap, &present);
-    let fast = cap.chips.iter().any(|c| c.baud >= 1_000_000);
-    let rate = o.rate.unwrap_or(if fast { FAST_RATE } else { DEFAULT_RATE });
+    let (mut sigs, of) = signals(&cap, &present);
+    // as fast as the fastest line needs (its bits are drawn at its baud; the pins have no rate of their own)
+    let fastest = present.keys().filter(|(_, k)| matches!(k, Key::Line(_))).map(|&(i, _)| cap.chips[i].baud).max().unwrap_or(0);
+    let rate = o.rate.unwrap_or_else(|| rate_for(fastest));
+    // the channels that never change are left out of the .sr: they say no more than their level (README.txt lists it),
+    // and each is a trace PulseView draws again for every movement of the pointer (on a Wayland desktop, 28 traces on a
+    // large scaled screen put it seconds behind the mouse)
+    let mut left_out = Vec::new();
+    if o.sr && !o.all_channels {
+        let mut probe = Probe { level: vec![None; sigs.len()], changed: vec![false; sigs.len()] };
+        let mut g = Gen::new(vec![&mut probe], sigs.len(), range);
+        feed(&cap, &of, &mut g)?;
+        drop(g);
+        if (0..sigs.len()).any(|k| sigs[k].sr && probe.changed[k]) {
+            for (k, s) in sigs.iter_mut().enumerate().filter(|(k, s)| s.sr && !probe.changed[*k]) {
+                s.sr = false;
+                let level = match probe.level[k] {
+                    Some(1) => "high",
+                    Some(_) => "low",
+                    None => "not seen in this part",
+                };
+                left_out.push(json!({"channel": s.sr_name, "level": level}));
+            }
+        }
+    }
     let stem = match &o.out {
         Some(p) if p.is_dir() => p.join("capture"),
         Some(p) => p.with_extension(""),
@@ -767,71 +897,8 @@ pub fn export(dir: &Path, o: &Opts) -> Result<Value> {
     if let Some(s) = sr.as_mut() {
         sinks.push(s);
     }
-    let n = sigs.len();
-    let mut g = Gen {
-        pending: BinaryHeap::new(),
-        seq: 0,
-        last: vec![i64::MIN; n],
-        line_free: vec![i64::MIN; n],
-        widened: vec![0; n],
-        sinks,
-        range,
-    };
-    let mut mark_level = 0u8;
-    let mut t_end = 0;
-    if o.vcd || o.sr {
-        for (t, i, ev) in cap.events()? {
-            if t > range.1 {
-                break;
-            }
-            g.flush(t)?;
-            let c = &cap.chips[i];
-            match &ev {
-                Ev::Out { pin, level } | Ev::In { pin, level } | Ev::Start { pin, level } => {
-                    let s = of[&(i, Key::Pin(*pin))];
-                    let mut tt = t;
-                    if tt <= g.last[s] {
-                        tt = g.last[s] + c.pulse_ns; // a pulse with no width (a simulated chip's step): widened
-                        g.widened[s] += 1;
-                    }
-                    g.last[s] = tt;
-                    g.push(tt, s, Val::Bit(*level));
-                }
-                Ev::Line { from_chip, bytes } => {
-                    let s = of[&(i, Key::Line(*from_chip))];
-                    let sb = of[&(i, Key::LineByte(*from_chip))];
-                    let bit = (1e9 / c.baud as f64).round() as i64;
-                    for &b in bytes {
-                        let start = t.max(g.line_free[s]);
-                        g.push(start, sb, Val::Bits(u64::from(b)));
-                        g.push(start, s, Val::Bit(0));
-                        for k in 0..8 {
-                            g.push(start + bit * (k + 1), s, Val::Bit(b >> k & 1));
-                        }
-                        g.push(start + bit * 9, s, Val::Bit(1));
-                        g.line_free[s] = start + bit * 10;
-                        t_end = t_end.max(start + bit * 10);
-                    }
-                }
-                Ev::Tmc { driver, bytes, .. } => {
-                    if let Some(&r) = bytes.get(2) {
-                        g.push(t, of[&(i, Key::TmcReg(*driver))], Val::Bits(u64::from(r)));
-                    }
-                    if bytes.len() >= 7 {
-                        let v = u32::from_be_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
-                        g.push(t, of[&(i, Key::TmcData(*driver))], Val::Bits(u64::from(v)));
-                    }
-                }
-                Ev::Adc { channel, value } => g.push(t, of[&(i, Key::Adc(*channel))], Val::Real(*value as f64)),
-                Ev::Mark(_) => {
-                    mark_level ^= 1;
-                    g.push(t, of[&(0, Key::Mark)], Val::Bit(mark_level));
-                }
-            }
-            t_end = t_end.max(t);
-        }
-        g.flush(i64::MAX)?;
-    }
+    let mut g = Gen::new(sinks, sigs.len(), range);
+    let t_end = if o.vcd || o.sr { feed(&cap, &of, &mut g)? } else { 0 };
     let t_end = t_end.max(t_stop).min(range.1) - range.0;
     let widened_edges: Vec<Value> = sigs
         .iter()
@@ -844,10 +911,24 @@ pub fn export(dir: &Path, o: &Opts) -> Result<Value> {
         Some(v) => Some(v.finish(t_end)?),
         None => None,
     };
-    let sr_out = match sr.as_mut() {
+    let mut sr_out = match sr.as_mut() {
         Some(s) => Some(s.finish(t_end)?),
         None => None,
     };
+    if let Some(s) = sr_out.as_mut() {
+        s["left_out"] = json!(left_out);
+        let samples = s["samples"].as_u64().unwrap_or(0);
+        if samples > SR_SAMPLES_WARN {
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            s["note"] = json!(format!(
+                "{} million samples: each time a decoder is added or changed, PulseView decodes the whole file again, which \
+                 takes about {:.0} s on a fast desktop. For a shorter file, export a part: scribbler capture <printer> export \
+                 {name} --from S --to S",
+                samples / 1_000_000,
+                samples as f64 * 0.08e-6
+            ));
+        }
+    }
     let readme = readme(&cap, &sigs, &msgs, &widened_edges, sr_out.as_ref(), range, t_end)?;
     std::fs::write(cap.dir.join("README.txt"), &readme)?;
     Ok(json!({
@@ -937,6 +1018,16 @@ fn readme(
         for w in sr["widened"].as_array().into_iter().flatten() {
             r += &format!("  {}: {}\n", w["channel"].as_str().unwrap_or(""), w["pulses"]);
         }
+        let left = sr["left_out"].as_array().cloned().unwrap_or_default();
+        if !left.is_empty() {
+            r += "Left out of the .sr because they never change (they are in the VCD; export with --all-channels to keep them):\n";
+            for c in left {
+                r += &format!("  {}: {}\n", c["channel"].as_str().unwrap_or(""), c["level"].as_str().unwrap_or(""));
+            }
+        }
+        if let Some(n) = sr["note"].as_str() {
+            r += &format!("{n}\n");
+        }
     }
     let marks = msgs["marks"].as_array().cloned().unwrap_or_default();
     if !marks.is_empty() {
@@ -950,7 +1041,10 @@ fn readme(
         msgs["messages"], msgs["blocks"], msgs["skipped_bytes"]
     );
     r += "\nOpen capture.sr in PulseView: install the Klipper decoder with `scribbler capture decoder --install`, add the UART\n";
-    r += "decoder on a line's channel at its baud rate and stack \"Klipper\" on it (if it can't learn the dictionary from the\n";
-    r += "capture, set its dictionary option to the chip's .dict.json). capture.vcd opens in GTKWave.\n";
+    r += "decoder (it takes the first chip's line to the chip as RX and the line from it as TX; pick another chip's there), set\n";
+    r += "its baud rate and stack \"Klipper\" on it (if it can't learn the dictionary from the capture, set its dictionary\n";
+    r += "option to the chip's .dict.json). capture.vcd opens in GTKWave.\n";
+    r += "On a Linux Wayland desktop, PulseView draws every channel again for each movement of the pointer and can fall\n";
+    r += "behind on a large, scaled screen; if it lags, start it with QT_QPA_PLATFORM=xcb.\n";
     Ok(r)
 }

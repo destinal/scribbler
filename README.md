@@ -1333,7 +1333,7 @@ emulators record nothing before that, and the hooks have no measurable cost (see
                                                  # keeps at least the last 20 s in memory; saved when Klipper shuts down
                                                  # or a chip crashes (or with `capture ID save-ring`)
     scribbler capture ID list | keep CAPTURE
-    scribbler capture ID export CAPTURE [--vcd] [--sr] [--rate HZ] [--from S --to S] [--out FILE]
+    scribbler capture ID export CAPTURE [--vcd] [--sr] [--rate HZ] [--from S --to S] [--out FILE] [--all-channels]
     scribbler capture ID messages CAPTURE [--chip mcu] [--grep endstop]
     scribbler capture decoder --install          # installs the Klipper decoder in your sigrok decoder folder
 
@@ -1373,10 +1373,21 @@ if PulseView isn't installed).
 
 ![The Logic analyzer pane: a G28 X on a K1C, Klipper's tmcuart_send to the Z driver, its bits on the driver's UART pin and the answer](docs/logic-analyzer.png)
 
-In PulseView, open `capture.sr`, add the UART decoder on a line's channel at its baud rate (8N1)
-and stack **Klipper** on top of it. The decoder learns the dictionary from `identify` if the
-capture saw Klipper connect; otherwise point it at the chip's `<chip>.dict.json` in the
-capture's folder.
+In PulseView, open `capture.sr` and add the UART decoder: it takes the first chip's line to the
+chip as RX and the line from it as TX (the lines are named for the chip's side, `mcu line to the
+chip (RX)`), so set its baud rate (8N1) and stack **Klipper** on top of it. The decoder learns
+the dictionary from `identify` if the capture saw Klipper connect; otherwise point it at the
+chip's `<chip>.dict.json` in the capture's folder.
+
+The `.sr` file is sampled only as fast as its fastest line needs (at least 4 samples a bit:
+1 MHz for Klipper's usual 230400 or 250000 baud), and it leaves out the channels that never
+change during the capture (README.txt lists them with their level; the VCD has them all, and
+`--all-channels` keeps them). Both matter in PulseView: each time a decoder is added or changed
+it decodes the whole file again (about 4 s for 45 s at 1 MHz on a fast desktop; README.txt
+warns above 20 million samples, and `--from`/`--to` export a part), and on a Wayland desktop it
+draws every channel again for each movement of the pointer, so a 45 s capture with 28 channels
+on a 4K screen at 150 % put it half a minute behind a 1000 Hz mouse. With the 13 channels that
+change it keeps up. If it still lags, start PulseView with `QT_QPA_PLATFORM=xcb`.
 
 Measured cost, on a K1C (three emulated chips) on a busy 20-core host, as the chips' CPU time.
 Idle for 60 s with capture off: 89 % of one core without the hooks and 92 % with them (three runs

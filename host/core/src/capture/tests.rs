@@ -205,6 +205,9 @@ fn a_capture_exports_messages_vcd_and_sr() {
     assert_eq!(sample(changes[1].0 + 1000), 0);
     // the line idles high
     let line_ch = probes.iter().position(|l| l.contains("mcu line to the chip")).unwrap();
+    // named for the chip's side, so that PulseView's UART decoder picks the lines up by name
+    assert!(probes[line_ch].ends_with("mcu line to the chip (RX)"), "{probes:?}");
+    assert!(probes.iter().any(|l| l.ends_with("mcu line from the chip (TX)")), "{probes:?}");
     assert_eq!(data[line_ch / 8] >> (line_ch % 8) & 1, 1);
     // README says how each was taken
     let readme = std::fs::read_to_string(d.join("README.txt")).unwrap();
@@ -235,6 +238,94 @@ fn a_pulse_shorter_than_a_sample_is_widened_in_the_sr() {
     // 100 ns high at 1 us a sample: seen for one sample
     assert_eq!((bit(0), bit(1), bit(2)), (0, 1, 0));
     assert_eq!(out["sr"]["widened"], json!([{"channel": probes[ch].split_once('=').unwrap().1, "pulses": 1}]));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn the_sr_rate_is_what_the_fastest_line_needs() {
+    use super::export::rate_for;
+    // at least 4 samples a bit: 230400 baud is read right at 1 MHz (PulseView's UART decoder loses bytes at 500 kHz)
+    assert_eq!(rate_for(0), 1_000_000);
+    assert_eq!(rate_for(230_400), 1_000_000);
+    assert_eq!(rate_for(250_000), 1_000_000);
+    assert_eq!(rate_for(500_000), 2_000_000);
+    assert_eq!(rate_for(1_000_000), 4_000_000);
+    assert_eq!(rate_for(12_000_000), 32_000_000);
+    // the fixture's mcu line runs at 250000 baud, but the nozzle's has no baud (no dictionary) and is drawn at 1 Mbaud
+    let d = tmp("rate");
+    std::fs::create_dir_all(d.join("events")).unwrap();
+    fixture(&d);
+    let out = export(&d, &Opts { sr: true, ..Default::default() }).unwrap();
+    assert_eq!(out["sr"]["rate"], 4_000_000);
+    assert!(read_sr(&d.join("capture.sr")).0.contains("samplerate=4 MHz"));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn channels_that_never_change_are_left_out_of_the_sr() {
+    let d = tmp("still");
+    std::fs::create_dir_all(d.join("events")).unwrap();
+    let t0 = 5_000i64;
+    // PA0 pulses; PA1 is high from the start, and set high again; PA2 is low from the start
+    let evs = vec![
+        (t0, Ev::Start { pin: 0, level: 0 }),
+        (t0, Ev::Start { pin: 1, level: 1 }),
+        (t0, Ev::Start { pin: 2, level: 0 }),
+        (t0 + 3000, Ev::Out { pin: 0, level: 1 }),
+        (t0 + 4000, Ev::Out { pin: 1, level: 1 }),
+        (t0 + 6000, Ev::Out { pin: 0, level: 0 }),
+    ];
+    write_file(&d.join("events").join("mcu.evt"), &evs).unwrap();
+    std::fs::write(d.join("events").join("mcu.json"), json!({"t0": t0, "t_end": t0 + 10_000}).to_string()).unwrap();
+    std::fs::write(
+        d.join("capture.json"),
+        json!({"chips": [{"name": "mcu", "index": 0, "family": "gd32f303"}], "signals": []}).to_string(),
+    )
+    .unwrap();
+    let out = export(&d, &Opts { vcd: true, sr: true, ..Default::default() }).unwrap();
+    let (meta, ..) = read_sr(&d.join("capture.sr"));
+    assert!(meta.contains("total probes=1"), "{meta}");
+    // no line: the lowest rate
+    assert!(meta.contains("samplerate=1 MHz"), "{meta}");
+    assert!(meta.contains("PA0") && !meta.contains("PA1") && !meta.contains("PA2"), "{meta}");
+    let left = out["sr"]["left_out"].as_array().unwrap();
+    assert_eq!(left.len(), 2);
+    assert!(left.iter().any(|c| c["channel"].as_str().unwrap().contains("PA1") && c["level"] == "high"), "{left:?}");
+    assert!(left.iter().any(|c| c["channel"].as_str().unwrap().contains("PA2") && c["level"] == "low"), "{left:?}");
+    // the VCD keeps every signal; README.txt names the ones left out
+    let vcd = std::fs::read_to_string(d.join("capture.vcd")).unwrap();
+    assert!(vcd.contains("PA1") && vcd.contains("PA2"));
+    let readme = std::fs::read_to_string(d.join("README.txt")).unwrap();
+    assert!(readme.contains("Left out of the .sr because they never change"), "{readme}");
+    // a short file has no warning about its length
+    assert!(out["sr"]["note"].is_null());
+    // --all-channels keeps them
+    let out = export(&d, &Opts { sr: true, all_channels: true, ..Default::default() }).unwrap();
+    assert!(read_sr(&d.join("capture.sr")).0.contains("total probes=3"));
+    assert_eq!(out["sr"]["left_out"], json!([]));
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_long_sr_says_what_it_costs_in_pulseview() {
+    let d = tmp("long");
+    std::fs::create_dir_all(d.join("events")).unwrap();
+    let t0 = 5_000i64;
+    let s = 1_000_000_000i64;
+    let evs =
+        vec![(t0, Ev::Start { pin: 0, level: 0 }), (t0 + s, Ev::Out { pin: 0, level: 1 }), (t0 + 21 * s, Ev::Out { pin: 0, level: 0 })];
+    write_file(&d.join("events").join("mcu.evt"), &evs).unwrap();
+    std::fs::write(d.join("events").join("mcu.json"), json!({"t0": t0, "t_end": t0 + 21 * s}).to_string()).unwrap();
+    std::fs::write(
+        d.join("capture.json"),
+        json!({"chips": [{"name": "mcu", "index": 0, "family": "gd32f303"}], "signals": []}).to_string(),
+    )
+    .unwrap();
+    let out = export(&d, &Opts { sr: true, ..Default::default() }).unwrap();
+    assert_eq!(out["sr"]["samples"], 21_000_001);
+    let note = out["sr"]["note"].as_str().unwrap();
+    assert!(note.starts_with("21 million samples") && note.contains("--from S --to S"), "{note}");
+    assert!(std::fs::read_to_string(d.join("README.txt")).unwrap().contains(note));
     std::fs::remove_dir_all(&d).unwrap();
 }
 
