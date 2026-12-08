@@ -1,7 +1,9 @@
 //! The printed plastic, phase 1: the head's true path (`scribbler plastic ID start | stop | status |
 //! export FILE | ringing | wall FILE.png`). A simulation of the plastic from the emulated motion:
 //! as accurate as the printer's resonance profile (the default profiles are guesses). It only
-//! looks: nothing of the printer changes, and it is off unless asked.
+//! looks: nothing of the printer changes, and it is off unless asked: by hand, or with the setting
+//! `plastic` on (the Tweaks tab's "Simulated plastic"), when every print is recorded by itself (the
+//! runner's follow thread: `Auto`), keeping the last `plastic_keep` recordings (5; 0: all).
 //!
 //! The stream. The emulator of the chip that steps X (qemu/hw/arm/plastic_rec.c.inc, its machine's
 //! "plastic" property) writes a 512-byte header and then a 32-byte record each millisecond of the
@@ -840,14 +842,26 @@ impl Follower {
 /// (each second, one look at the folder's "last"; nothing else while nothing records).
 pub fn follow(id: String) {
     std::thread::spawn(move || {
-        let Ok(m) = Machine::open(&id) else { return };
+        let Ok(mut m) = Machine::open(&id) else { return };
         let last = folder(&m).join("last");
         // (the recording, the follower, its length last seen, seconds it has not grown; the layer under way is written
         // once it has stood IDLE_S: the end of a print, or a pause)
         const IDLE_S: u32 = 3;
         let mut f: Option<(PathBuf, Follower, u64, u32)> = None;
+        let mut auto = Auto::default();
+        let mut tick: u64 = 0;
         loop {
             std::thread::sleep(Duration::from_secs(1));
+            tick += 1;
+            // (the setting, as the window or `scribbler set` changed it; the printer, every 3 s while it is on)
+            if tick.is_multiple_of(2) {
+                if let Ok(fresh) = Machine::open(&id) {
+                    m = fresh;
+                }
+            }
+            if auto.recording.is_some() || (switched_on(&m) && tick.is_multiple_of(3)) {
+                auto.step(&m, tick.is_multiple_of(3), &mut |l| eprintln!("{l}"));
+            }
             let Some(raw) = std::fs::read_to_string(&last).ok().map(|s| PathBuf::from(s.trim())) else { continue };
             let Ok(len) = std::fs::metadata(&raw).map(|md| md.len()) else { continue };
             if f.as_ref().is_none_or(|(p, ..)| *p != raw) {
@@ -866,6 +880,137 @@ pub fn follow(id: String) {
             }
         }
     });
+}
+
+/// The "plastic" setting (the Tweaks tab's Simulated plastic): on, every print is recorded by itself.
+pub fn switched_on(m: &Machine) -> bool {
+    crate::tweaks::check_setting("plastic", &m.meta["settings"]["plastic"]).is_ok_and(|v| v == "on")
+}
+
+/// How many recordings are kept (the "plastic_keep" setting; 0: all).
+pub fn keep(m: &Machine) -> usize {
+    m.meta["settings"]["plastic_keep"].as_u64().map(|n| n as usize).unwrap_or(KEEP_DEFAULT)
+}
+
+pub const KEEP_DEFAULT: usize = 5;
+pub const KEEP_MAX: u64 = 1000;
+
+/// The recordings in the printer's folder (plastic-SECONDS.raw), oldest first.
+fn recordings(m: &Machine) -> Vec<PathBuf> {
+    recordings_in(&folder(m))
+}
+
+fn recordings_in(dir: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<(u64, PathBuf)> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let secs = name.strip_prefix("plastic-")?.strip_suffix(".raw")?.parse::<u64>().ok()?;
+            Some((secs, e.path()))
+        })
+        .collect();
+    all.sort();
+    all.into_iter().map(|(_, p)| p).collect()
+}
+
+/// Deletes the oldest recordings (and their models) beyond the `keep` newest (0: none deleted), never the one
+/// recording now. -> the names deleted.
+pub fn prune(m: &Machine, keep: usize, now: Option<&Path>) -> Vec<String> {
+    prune_in(&folder(m), keep, now)
+}
+
+fn prune_in(dir: &Path, keep: usize, now: Option<&Path>) -> Vec<String> {
+    if keep == 0 {
+        return Vec::new();
+    }
+    let all = recordings_in(dir);
+    let mut gone = Vec::new();
+    for p in all.iter().take(all.len().saturating_sub(keep)) {
+        if Some(p.as_path()) == now {
+            continue;
+        }
+        if std::fs::remove_file(p).is_ok() {
+            let _ = std::fs::remove_file(bin_path(p));
+            gone.push(p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        }
+    }
+    gone
+}
+
+/// Starts a recording in the printer's folder and makes room: `start`, then `prune` to the setting. -> the file,
+/// the names deleted.
+pub fn start_kept(m: &Machine) -> Result<(PathBuf, Vec<String>)> {
+    let p = start(m, None)?;
+    let gone = prune(m, keep(m), Some(&p));
+    Ok((p, gone))
+}
+
+/// "deleted the 2 oldest (keeping 5): plastic-1.raw, plastic-2.raw" - or nothing.
+fn said_gone(gone: &[String], keep: usize) -> String {
+    match gone.len() {
+        0 => String::new(),
+        1 => format!("; deleted the oldest recording (keeping {keep}): {}", gone[0]),
+        n => format!("; deleted the {n} oldest recordings (keeping {keep}): {}", gone.join(", ")),
+    }
+}
+
+/// The automatic recording: while the setting is on, a print (printing or paused, as Klipper's print_stats says)
+/// is recorded; recording stops when it ends, or when the setting goes off. One the user started by hand is
+/// left alone.
+#[derive(Default)]
+struct Auto {
+    /// the recording this started, while it runs
+    recording: Option<PathBuf>,
+    /// the print's file, for the log
+    file: String,
+}
+
+impl Auto {
+    fn step(&mut self, m: &Machine, look: bool, say: &mut dyn FnMut(&str)) {
+        let on = switched_on(m) && m.running();
+        if self.recording.is_some() && !on {
+            self.end(m, "simulated plastic switched off", say);
+            return;
+        }
+        if !look {
+            return;
+        }
+        let seen = crate::tools::look(m);
+        let Some(state) = seen.print.as_deref() else { return }; // (no answer: nothing changes)
+        let printing = matches!(state, "printing" | "paused");
+        match (&self.recording, printing) {
+            (None, true) if on => {
+                // (one already under way, started by hand: not ours)
+                if status(m).is_ok_and(|s| s["recording"] == true) {
+                    return;
+                }
+                match start_kept(m) {
+                    Ok((p, gone)) => {
+                        say(&format!(
+                            "simulated plastic: recording the print{} into {}{}",
+                            if seen.file.is_empty() { String::new() } else { format!(" ({})", seen.file) },
+                            p.display(),
+                            said_gone(&gone, keep(m))
+                        ));
+                        self.recording = Some(p);
+                        self.file = seen.file.clone();
+                    }
+                    Err(e) => say(&format!("simulated plastic: could not start recording the print: {e:#}")),
+                }
+            }
+            (Some(_), false) => self.end(m, &format!("the print ended ({state})"), say),
+            _ => {}
+        }
+    }
+
+    fn end(&mut self, m: &Machine, why: &str, say: &mut dyn FnMut(&str)) {
+        let Some(p) = self.recording.take() else { return };
+        let _ = stop(m);
+        let mb = std::fs::metadata(&p).map(|md| md.len() as f64 / 1e6).unwrap_or(0.0);
+        say(&format!("simulated plastic: {why}; recording stopped: {} ({mb:.1} MB)", p.display()));
+    }
 }
 
 /// A reader of plastic.bin as it grows (the window's).
@@ -971,7 +1116,8 @@ pub fn stop(m: &Machine) -> Result<Option<PathBuf>> {
 /// Whether it records, where, how much; what it costs the emulator.
 pub fn status(m: &Machine) -> Result<Value> {
     let (name, _, s) = recorder(m)?;
-    let mut out = json!({"recording": s["recording"], "chip": name, "last": last(m), "e_history_entries": s["e_history_entries"]});
+    let mut out = json!({"recording": s["recording"], "chip": name, "last": last(m), "e_history_entries": s["e_history_entries"],
+                         "every_print": switched_on(m), "keep": keep(m)});
     if s["recording"] == true {
         let (cost, real) = (s["cost_ns"].as_f64().unwrap_or(0.0), s["real_ns"].as_f64().unwrap_or(0.0));
         out["path"] = s["path"].clone();
@@ -1434,13 +1580,28 @@ pub fn ringing_summary(h: &Header, rings: &[Ring], bands_of: &[(usize, usize)]) 
     json!({"walls_along_x": all(0), "walls_along_y": all(1), "bands": bands})
 }
 
-/// The unrolled outer wall: a picture, across the arc length round each layer's outer loop, up the layers;
-/// coloured by the outward deviation (`scale` um at the ends; 0: the 99th percentile). -> (width, height, rgb, scale).
-pub fn unrolled(layers: &[Layer], px_mm: f64, scale_um: f64) -> (usize, usize, Vec<u8>, f32) {
-    // (each layer: its height in pixels, the loop's length, mm, and its outside's points: place round the loop, mm,
-    // outward deviation, um, and whether it is joined to the point before)
-    type Row = (usize, f64, Vec<(f64, f32, bool)>);
-    let mut rows: Vec<Row> = Vec::new();
+/// One layer of the unrolled outer wall: its top and height, the loop's length round, mm, and its points.
+#[derive(Clone, Debug)]
+pub struct WallRow {
+    pub z: f32,
+    pub h: f32,
+    pub round: f64,
+    pub pts: Vec<WallPoint>,
+}
+
+/// A point of the outer wall: its place round the loop from the layer's lower left, mm; its outward deviation, um;
+/// when the head was there, ms; and whether it is joined to the point before (else a jump: a seam, another strand).
+#[derive(Clone, Copy, Debug)]
+pub struct WallPoint {
+    pub pos: f64,
+    pub dev_um: f32,
+    pub ms: u32,
+    pub joined: bool,
+}
+
+/// The outer wall, layer by layer, unrolled (the picture's and the window's).
+pub fn wall_rows(layers: &[Layer]) -> Vec<WallRow> {
+    let mut rows: Vec<WallRow> = Vec::new();
     for l in layers {
         // the outside's vertices in time order (all tiers): outer walls that face away from the layer's middle (not a
         // hollow's inside, nor a hole's far side), and the corners between them (outer on both sides)
@@ -1474,7 +1635,7 @@ pub fn unrolled(layers: &[Layer], px_mm: f64, scale_um: f64) -> (usize, usize, V
             }
         }
         if vs.len() < 2 {
-            rows.push((((l.h as f64) * px_mm).round().max(1.0) as usize, 0.0, Vec::new()));
+            rows.push(WallRow { z: l.z, h: l.h, round: 0.0, pts: Vec::new() });
             continue;
         }
         // each point's arc length in time order: along the strand from the one before, through any corner between;
@@ -1502,10 +1663,58 @@ pub fn unrolled(layers: &[Layer], px_mm: f64, scale_um: f64) -> (usize, usize, V
             })
             .unwrap_or(0);
         let round = s.max(1e-9);
-        let row: Vec<(f64, f32, bool)> =
-            vs.iter().zip(&arc).map(|((_, v), &(a, along))| ((a - arc[k0].0).rem_euclid(round), v.outward_um(), along)).collect();
-        rows.push((((l.h as f64) * px_mm).round().max(1.0) as usize, round, row));
+        let pts = vs
+            .iter()
+            .zip(&arc)
+            .map(|((_, v), &(a, along))| WallPoint {
+                pos: (a - arc[k0].0).rem_euclid(round),
+                dev_um: v.outward_um(),
+                ms: v.ms,
+                joined: along,
+            })
+            .collect();
+        rows.push(WallRow { z: l.z, h: l.h, round, pts });
     }
+    rows
+}
+
+/// The layers of a model's vertices (as plastic.bin has them, the window's Reader: a layer at each V_LAYER).
+pub fn layers_of(verts: &[Vertex]) -> Vec<Layer> {
+    let mut out: Vec<Layer> = Vec::new();
+    for v in verts {
+        if v.flags & V_LAYER != 0 || out.is_empty() {
+            out.push(Layer { z: v.z, h: v.h, verts: Vec::new() });
+        }
+        out.last_mut().unwrap().verts.push(*v);
+    }
+    out
+}
+
+/// The unrolled wall for the window: {"layers": [{"z", "h", "round", "pts": [[pos mm, outward um, ms, joined 0|1], ...]}],
+/// "scale_um" (the 99th percentile), "deviation" (outer walls' RMS and peak)}.
+pub fn wall_json(layers: &[Layer]) -> Value {
+    let rows = wall_rows(layers);
+    let mut d: Vec<f32> = rows.iter().flat_map(|r| &r.pts).map(|p| p.dev_um.abs()).filter(|v| *v > 0.0).collect();
+    d.sort_by(f32::total_cmp);
+    let scale = d.get(d.len() * 99 / 100).copied().unwrap_or(1.0).max(0.1);
+    let r3 = |x: f64| (x * 1000.0).round() / 1000.0;
+    json!({
+        "layers": rows.iter().map(|r| json!({"z": r3(r.z as f64), "h": r3(r.h as f64), "round": r3(r.round),
+            "pts": r.pts.iter().map(|p| json!([r3(p.pos), (p.dev_um * 10.0).round() / 10.0, p.ms, p.joined as u8])).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        "scale_um": scale,
+        "deviation": stats(layers),
+    })
+}
+
+/// The unrolled outer wall: a picture, across the arc length round each layer's outer loop, up the layers;
+/// coloured by the outward deviation (`scale` um at the ends; 0: the 99th percentile). -> (width, height, rgb, scale).
+pub fn unrolled(layers: &[Layer], px_mm: f64, scale_um: f64) -> (usize, usize, Vec<u8>, f32) {
+    // (each layer: its height in pixels, the loop's length, mm, and its points: place, deviation, joined)
+    type Row = (usize, f64, Vec<(f64, f32, bool)>);
+    let rows: Vec<Row> = wall_rows(layers)
+        .into_iter()
+        .map(|r| (((r.h as f64) * px_mm).round().max(1.0) as usize, r.round, r.pts.iter().map(|p| (p.pos, p.dev_um, p.joined)).collect()))
+        .collect();
     let width = rows.iter().map(|r| (r.1 * px_mm).ceil() as usize + 1).max().unwrap_or(1).min(20000);
     let height = rows.iter().map(|r| r.0).sum::<usize>().clamp(1, 20000);
     let scale = if scale_um > 0.0 {
@@ -1604,7 +1813,24 @@ fn stats(layers: &[Layer]) -> Value {
 pub fn cli(m: Option<&Machine>, args: &[String]) -> Result<Value> {
     let need = || m.ok_or_else(|| anyhow!("which printer?"));
     match args.first().map(String::as_str) {
-        Some("start") => Ok(json!({"recording": true, "path": start(need()?, args.get(1).map(Path::new))?})),
+        Some("start") => match args.get(1) {
+            Some(f) => Ok(json!({"recording": true, "path": start(need()?, Some(Path::new(f)))?})),
+            None => {
+                let m = need()?;
+                let (p, gone) = start_kept(m)?;
+                Ok(json!({"recording": true, "path": p, "deleted": gone, "keep": keep(m)}))
+            }
+        },
+        Some("keep") => {
+            let m = need()?;
+            if let Some(n) = args.get(1) {
+                let mut mm = Machine::open(&m.id)?;
+                mm.set_settings(&json!({"plastic_keep": n}))?;
+                let gone = prune(&mm, keep(&mm), status(&mm).ok().and_then(|s| s["path"].as_str().map(PathBuf::from)).as_deref());
+                return Ok(json!({"keep": keep(&mm), "deleted": gone}));
+            }
+            Ok(json!({"keep": keep(m), "recordings": recordings(m).len()}))
+        }
         Some("stop") => {
             let Some(p) = stop(need()?)? else { bail!("it was not recording") };
             Ok(json!({"stopped": true, "path": p}))
@@ -1699,7 +1925,9 @@ pub fn cli(m: Option<&Machine>, args: &[String]) -> Result<Value> {
             Ok(json!({"path": out, "width": w, "height": hgt, "px_per_mm": px, "colour_scale_um": scale, "layers": layers.len()}))
         }
         Some(other) => {
-            bail!("plastic ID start [FILE] | stop | status | export FILE.ply|.stl|.3mf | ringing | wall FILE.png: not \"{other}\"")
+            bail!(
+                "plastic ID start [FILE] | stop | status | keep [N] | export FILE.ply|.stl|.3mf | ringing | wall FILE.png: not \"{other}\""
+            )
         }
     }
 }
@@ -1880,6 +2108,48 @@ mod tests {
         assert!((w as f32 - 4.0 * (hi - lo) * 10.0).abs() < 4.0 * 10.0, "{w} for a side of {}", hi - lo);
         assert_eq!(rgb.len(), w * h * 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_oldest_recordings_go_and_the_one_recording_stays() {
+        let dir = std::env::temp_dir().join(format!("scribbler-plastic-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for s in [100, 20, 300, 4000, 50] {
+            std::fs::write(dir.join(format!("plastic-{s}.raw")), b"r").unwrap();
+            std::fs::write(dir.join(format!("plastic-{s}.bin")), b"b").unwrap();
+        }
+        std::fs::write(dir.join("other.raw"), b"x").unwrap();
+        // (by the seconds in the name, not as text: 20 and 50 are the oldest)
+        let names = |v: Vec<PathBuf>| v.iter().map(|p| p.file_name().unwrap().to_string_lossy().to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            names(recordings_in(&dir)),
+            ["plastic-20.raw", "plastic-50.raw", "plastic-100.raw", "plastic-300.raw", "plastic-4000.raw"]
+        );
+        assert!(prune_in(&dir, 0, None).is_empty(), "0 keeps all");
+        let gone = prune_in(&dir, 3, Some(&dir.join("plastic-20.raw")));
+        assert_eq!(gone, ["plastic-50.raw"], "the one recording now is never deleted");
+        assert!(!dir.join("plastic-50.bin").exists() && dir.join("plastic-20.bin").exists() && dir.join("other.raw").exists());
+        assert_eq!(said_gone(&gone, 3), "; deleted the oldest recording (keeping 3): plastic-50.raw");
+        assert_eq!(prune_in(&dir, 1, None).len(), 3);
+        assert_eq!(names(recordings_in(&dir)), ["plastic-4000.raw"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_window_reads_the_wall_from_the_model_s_vertices() {
+        let (layers, _) = build(&tower(3, &|k, _, _| [0.0, 0.01 * ((k as f32) * 0.3).sin()]));
+        let flat: Vec<Vertex> = layers.iter().flat_map(|l| l.verts.clone()).collect();
+        let again = layers_of(&flat);
+        assert_eq!(again.len(), layers.len());
+        assert!(again.iter().zip(&layers).all(|(a, b)| a.verts == b.verts && a.z == b.z));
+        let w = wall_json(&again);
+        let rows = w["layers"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        // (the outside loop of a 20 mm square: 80 mm round, each point joined but at the start)
+        let round = rows[1]["round"].as_f64().unwrap();
+        assert!((round - 80.0).abs() < 2.0, "{round}");
+        assert!(rows[1]["pts"].as_array().unwrap().iter().all(|p| p[0].as_f64().unwrap() < round + 1e-6));
+        assert!(w["scale_um"].as_f64().unwrap() > 1.0 && w["deviation"]["outer_vertices"].as_u64().unwrap() > 0);
     }
 
     #[test]

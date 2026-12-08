@@ -1885,6 +1885,13 @@ impl Machine {
                 self.meta["settings"][k] = if checked == "model" || checked == "off" { Value::Null } else { checked };
             } else if k == "resonance_file" {
                 bail!("resonance_file: set through resonance=FILE (the file's name), not directly");
+            } else if k == "plastic_keep" {
+                // how many recordings of the simulated plastic are kept (plastic.rs prune); 0: all
+                let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())).filter(|n| *n <= crate::plastic::KEEP_MAX);
+                let Some(n) = n else {
+                    bail!("plastic_keep: how many recordings of the simulated plastic to keep, 0..1000 (0: all; not set: 5)")
+                };
+                self.meta["settings"][k] = json!(n);
             } else if crate::tweaks::is_setting(k) {
                 // a live tweak (heat_soak): saved here, applied by `tweaks`
                 self.meta["settings"][k] = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;

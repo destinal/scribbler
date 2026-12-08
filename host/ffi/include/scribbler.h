@@ -265,6 +265,11 @@ nvm_plastic *nvm_plastic_open(const char *id);
 void nvm_plastic_close(nvm_plastic *p);
 int64_t nvm_plastic_poll(nvm_plastic *p);
 uint64_t nvm_plastic_vertices(const nvm_plastic *p, uint64_t from, uint64_t count, float *to);
+/* One more each time nvm_plastic_poll found another recording (the vertices read so far start again). */
+uint32_t nvm_plastic_epoch(const nvm_plastic *p);
+/* The outer wall unrolled, from the vertices read so far: {"layers": [{"z", "h", "round" (the loop, mm),
+ * "pts": [[place mm, outward deviation um, ms, joined 0|1], ...]}], "scale_um", "deviation"}. */
+char *nvm_plastic_wall_json(const nvm_plastic *p);
 
 /* The logic analyzer (host/core capture.rs; `scribbler capture`). nvm_capture_json: args_json a JSON
  * list of the command's words after the printer ("signals", "start" "--signals" "line,endstops",

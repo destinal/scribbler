@@ -138,8 +138,10 @@ const USAGE: &str = "usage: scribbler <command>
   plastic ID start [FILE]|stop|status
                                      simulated plastic: records the head's true path (the resonance model's
                                      deviation from the stepped place) and the extruder each millisecond, from
-                                     the chip that steps X; read-only, off unless started (status: what it costs).
+                                     the chip that steps X; read-only (status: what it costs). With the setting
+                                     plastic=on (Tweaks), every print is recorded by itself.
                                      FILE: the printer's folder, plastic/plastic-SECONDS.raw
+  plastic ID keep [N]                how many recordings are kept (default 5, 0: all); the oldest go when one starts
   plastic ID export FILE.ply|.stl|.3mf [--tier 0|1|2] [--exaggerate N] [--outer] [--layers A-B] [--scale UM] [--raw FILE]
                                      the printed part as recorded: each bead a tube, outer walls along the true
                                      path (tier 2: 2 um detail, 1: 10 um, 0: the commanded path); PLY and 3MF

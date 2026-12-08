@@ -14,6 +14,8 @@
 //!   SET_PIN). A live setting is applied when it is changed and again each time Klipper becomes
 //!   ready (`keep_applied`, run by the printer's own `scribbler run`): SimpleAF's configuration
 //!   sets the pin back at every Klipper start.
+//! - `host`: scribbler's own, at once while the printer runs (the simulated plastic: the printer's
+//!   `scribbler run` records each print while it is on, plastic.rs).
 //!
 //! scribbler never writes the printer's printer.cfg or any Klipper file for a tweak, and installs
 //! nothing in the guest (the owner's vanilla-printer rule). The "Instant" input-shaping and bed-mesh
@@ -54,9 +56,9 @@ fn presets() -> &'static Value {
 
 // ---- values
 
-/// A setting of a tweak that machine.rs has no rule of its own for (the live ones).
+/// A setting of a tweak that machine.rs has no rule of its own for (the live ones, and scribbler's own: "host").
 pub fn is_setting(key: &str) -> bool {
-    by_id(key).is_some_and(|t| t["layer"] == "live")
+    by_id(key).is_some_and(|t| t["layer"] == "live" || t["layer"] == "host")
 }
 
 /// The tweak is for this model: the models it names ("applies": {"models"}), else all; and, where
@@ -543,6 +545,20 @@ pub fn list(m: &Machine) -> Value {
                 });
                 e["pending"] = json!(running && (now - wanted).abs() > 1e-9);
             }
+            Some("host") => {
+                // scribbler's own, at once (the simulated plastic: plastic.rs, the printer's `scribbler run` records each print)
+                e["keep"] = json!(crate::plastic::keep(m));
+                let rec = if running { crate::plastic::status(m).ok() } else { None };
+                e["recording"] = json!(rec.as_ref().is_some_and(|s| s["recording"] == true));
+                e["state"] = json!(match (&rec, saved.as_str() == Some("on")) {
+                    (Some(s), _) if s["recording"] == true => "recording this print".to_string(),
+                    (Some(_), true) => "on: the next print is recorded".to_string(),
+                    (None, true) if running =>
+                        "on, but this printer's emulator cannot record (start it again with this scribbler)".to_string(),
+                    (_, true) => "on: every print is recorded".to_string(),
+                    _ => "off".to_string(),
+                });
+            }
             Some("disk") => {
                 // a file on the printer's disk changed before each start, only while this is on (`flashforge`)
                 if id == "adb" {
@@ -634,6 +650,14 @@ pub fn set(m: &mut Machine, id: &str, value: &Value) -> Result<Value> {
         Some("emulator") => {
             notes.push(if m.running() { "takes effect at the printer's next start" } else { "from the next start" }.to_string())
         }
+        Some("host") => notes.push(
+            if value_in(t, &m.meta["settings"]) == "on" {
+                "on: every print is recorded, one under way from now on"
+            } else {
+                "off: nothing more is recorded (a recording under way stops)"
+            }
+            .to_string(),
+        ),
         Some("disk") => notes.push(
             if value_in(t, &m.meta["settings"]) == "on" {
                 "on: the printer's disk is changed where needed before each start, from the next"
@@ -862,7 +886,7 @@ mod tests {
             let id = t["id"].as_str().unwrap();
             assert!(t["label"].is_string() && t["description"].is_string(), "{id}");
             assert!(t["short"].is_string() && t["line"].is_string(), "{id}: a short name and one line for the Settings page");
-            assert!(matches!(t["layer"].as_str(), Some("emulator" | "live" | "image" | "disk")), "{id}");
+            assert!(matches!(t["layer"].as_str(), Some("emulator" | "live" | "image" | "disk" | "host")), "{id}");
             assert!(matches!(t["after"].as_str(), Some("nothing" | "next-start" | "klipper-restart")), "{id}");
             assert!(t["applies"]["firmware"].is_array() && t["value"]["kind"].is_string() && t["read"].is_object(), "{id}");
             assert!(t["apply"].is_object() || t["needs_agent"].is_string(), "{id}");
