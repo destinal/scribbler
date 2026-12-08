@@ -26,7 +26,7 @@ STREAM_LEN = 56
 # Patched before upload:
 #   word at 0x30                    - USART base address
 #   halfwords at 0x24 and 0x2a      - USART status / data register offsets
-#   with --flash-kib: nop at 0x0e, word at 0x34 holds the size in KiB
+#   with --flashkib: nop at 0x0e, word at 0x34 holds the size in KiB
 STREAM_BIN = bytes([
     0x00, 0x04, 0x00, 0x20, 0x09, 0x30, 0x00, 0x08, 0x72, 0xb6, 0x09, 0x48,
     0x09, 0x4c, 0x24, 0x88, 0xa4, 0x02, 0x08, 0x25, 0x2d, 0x06, 0x64, 0x19,
@@ -35,7 +35,7 @@ STREAM_BIN = bytes([
     0x00, 0x44, 0x00, 0x40, 0xe0, 0xf7, 0xff, 0x1f,
 ])
 
-# Flash sizes the stream is checked against when --flash-kib is not given
+# Flash sizes the stream is checked against when --flashkib is not given
 SIZES_KIB = [16, 32, 64, 128, 256, 384, 512, 768, 1024, 1536, 2048, 3072]
 
 
@@ -111,22 +111,18 @@ def check_port_free(port: str):
 
 # Reset stage:
 #  the bootloader only listens for about 15 secs after the chip powers up,
-#  so every run starts with a reset
-#  script - Creality's /usr/bin/mcu_reset.sh (switches the chips' power)
-#  none   - you power-cycle the chip yourself
-def reset_chip(mode: str, v: bool):
+#  so every run starts with a reset: Creality's /usr/bin/mcu_reset.sh
+#  (switches the chips' power), or with --manual you power-cycle the chip
+def reset_chip(manual: bool, v: bool):
     script = '/usr/bin/mcu_reset.sh'
-    if mode == 'none':
+    if manual:
         print('  (no reset: power-cycle the chip now)')
         return
-    if os.access(script, os.X_OK):
-        debug(f'run {script}', v)
-        if subprocess.call([script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
-            die(1, 'mcu_reset.sh failed')
-        return
-    if mode == 'script':
-        die(1, f'no {script} on this system')
-    die(1, f'no way to reset the chip (no {script}); try --reset none')
+    if not os.access(script, os.X_OK):
+        die(1, f'no way to reset the chip (no {script}); try --manual')
+    debug(f'run {script}', v)
+    if subprocess.call([script], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) != 0:
+        die(1, 'mcu_reset.sh failed')
 
 
 # Handshake stage:
@@ -236,18 +232,18 @@ def _capture(ser: serial.Serial, v: bool, flash_kib: int):
         n = len(data)
         if monotonic() - last > 3:
             if n == 0:
-                die(4, 'the dumper sent nothing: check --usart and --usart-style. '
+                die(4, 'the dumper sent nothing: check --usart and --e23. '
                        'It stays in the chip; run again with the right ones')
             die(4, f'the dumper stopped after {n} bytes'
                    + ('' if size else ' without the stream repeating')
                    + '. It stays in the chip; run again'
-                   + ('' if size or flash_kib else ' with --flash-kib (it probably read a wrong flash size)'))
+                   + ('' if size or flash_kib else ' with --flashkib (it probably read a wrong flash size)'))
         if monotonic() - shown >= 1:
             shown = monotonic()
             print(f'\r  {n // 1024} KiB received ({monotonic() - t0:.0f} s)', end='', flush=True)
         if not size and flash_kib and n >= flash_kib * 1024 + 4096:
             if data[:4096] != data[flash_kib * 1024:flash_kib * 1024 + 4096]:
-                die(4, f'the stream does not repeat every {flash_kib} KiB: is --flash-kib right?')
+                die(4, f'the stream does not repeat every {flash_kib} KiB: is --flashkib right?')
             size = flash_kib * 1024
             print(f'\r  flash size {flash_kib} KiB; reading a second copy to check')
         if not size and not flash_kib:
@@ -437,20 +433,20 @@ def dump(ser: serial.Serial, args, hw: str, fw: str, version: bytes):
     v = args.verbose
     dumper = bytearray(STREAM_BIN)
     dumper[0x30:0x34] = args.usart.to_bytes(4, 'little')
-    if args.usart_style == 'e23':
+    if args.e23:
         # GD32E23x: ldr r3, [r0, #0x1c] (status) and str r2, [r0, #0x28] (transmit data)
         dumper[0x24:0x26] = (0x6800 | (0x1c // 4) << 6 | 3).to_bytes(2, 'little')
         dumper[0x2a:0x2c] = (0x6000 | (0x28 // 4) << 6 | 2).to_bytes(2, 'little')
-    if args.flash_kib:
+    if args.flashkib:
         dumper[0x0e:0x10] = b'\xc0\x46'
-        dumper[0x34:0x38] = args.flash_kib.to_bytes(4, 'little')
+        dumper[0x34:0x38] = args.flashkib.to_bytes(4, 'little')
     print(f'3. Uploading the {STREAM_LEN}-byte dumper (USART {args.usart:08x}, '
-          f'{"E23x" if args.usart_style == "e23" else "F30x"} registers, '
-          f'flash size {"given" if args.flash_kib else "from the chip"})')
+          f'{"E23x" if args.e23 else "F30x"} registers, '
+          f'flash size {"given" if args.flashkib else "from the chip"})')
     _upload(ser, v, dumper)
     print('4. Starting it and reading the flash (about 46 s per copy for 512 KiB)')
     _app_start(ser, v)
-    img = _capture(ser, v, args.flash_kib)
+    img = _capture(ser, v, args.flashkib)
     if img[APP_OFF:APP_OFF + STREAM_LEN] != dumper:
         die(4, 'the dump does not hold the dumper at 0x08003000: misaligned stream')
     save(args.out, f'{hw}-{fw}-as-read.bin', img)
@@ -458,7 +454,7 @@ def dump(ser: serial.Serial, args, hw: str, fw: str, version: bytes):
     print(f'5. Rebuilding the {STREAM_LEN} bytes the dumper replaced')
     orig, why = _rebuild(img)
     fw_name = f'{hw}-{fw}.bin'
-    fw_path, fw_data = find_fw(args.fw_dir, fw_name)
+    fw_path, fw_data = find_fw(args.fwdir, fw_name)
     fw_rest_ok = (fw_data is not None and len(fw_data) > STREAM_LEN and APP_OFF + len(fw_data) <= len(img)
                   and fw_data[STREAM_LEN:] == img[APP_OFF + STREAM_LEN:APP_OFF + len(fw_data)])
     if orig is not None:
@@ -476,12 +472,12 @@ def dump(ser: serial.Serial, args, hw: str, fw: str, version: bytes):
                f'The dumper stays in the chip; the dump is in {args.out}.')
     img[APP_OFF:APP_OFF + STREAM_LEN] = orig
     save(args.out, f'{hw}-{fw}-flash.bin', img)
-    if args.dump_only:
-        print('--dump-only: the dumper stays in the chip.')
+    if args.norestore:
+        print('--norestore: the dumper stays in the chip.')
         return 0
 
     print(f'6. Resetting and writing the original {STREAM_LEN} bytes back')
-    reset_chip(args.reset, v)
+    reset_chip(args.manual, v)
     _handshake(ser, v)
     _upload(ser, v, orig)
     if _get_version(ser, v) != version:
@@ -496,10 +492,10 @@ def main(args):
     v = args.verbose
     app = None
     if args.restore:
-        app = load_restore_file(args.restore)
+        app = load_restore_file(args.file)
     if not Path(args.out).is_dir():
         die(1, f'{args.out} is not a folder')
-    if not args.no_busy_check:
+    if not args.nobusycheck:
         check_port_free(args.port)
     ser = open_port(args.port)
     if not ser:
@@ -508,7 +504,7 @@ def main(args):
     try:
         try:
             print('1. Resetting the chip and handshaking with its bootloader')
-            reset_chip(args.reset, v)
+            reset_chip(args.manual, v)
             _handshake(ser, v)
             version = _get_version(ser, v)
             hw = version[:12].decode('latin')
@@ -520,7 +516,7 @@ def main(args):
                        'and this dumper relies on its version string')
             if not hw.endswith('G32') and not args.force:
                 die(2, f'bootloader {hw} has not been tested with this tool (only *_G32); '
-                       '--force to try, with the right --usart/--usart-style')
+                       '--force to try, with the right --usart/--e23')
             if app is not None:
                 return restore(ser, args, app, version, hw, fw)
             return dump(ser, args, hw, fw, version)
@@ -536,29 +532,28 @@ def main(args):
 parser = argparse.ArgumentParser(description='Creality K1 GD32 flash dumper')
 parser.add_argument('-v', '--verbose', action='store_true', help='Debug output')
 
-parser.add_argument('-i', '--port', '--tty', type=str, default='/dev/ttyS7',
-                    help='serial device (default /dev/ttyS7, the K1 mcu)')
+parser.add_argument('-i', '--port', type=str, default='/dev/ttyS7', help='serial device (default /dev/ttyS7, the K1 mcu)')
 
 parser.add_argument('-o', '--out', type=str, default='.', help='folder for the images (default .)')
 
-parser.add_argument('-d', '--fw-dir', type=str, default='/usr/share/klipper/fw',
+parser.add_argument('-d', '--fwdir', type=str, default='/usr/share/klipper/fw',
                     help="Creality's firmware folder, to check the rebuild against")
 
-parser.add_argument('--usart', type=lambda x: int(x, 0), default=0x40004400,
-                    help="the bootloader's USART base address (default 0x40004400, USART1)")
-parser.add_argument('--usart-style', choices=['f1', 'e23'], default='f1',
-                    help='USART registers: f1 for GD32F30x (default), e23 for GD32E23x (the bed mcu)')
-parser.add_argument('--flash-kib', type=int, default=0,
+parser.add_argument('-a', '--usart', type=lambda x: int(x, 0), default=0x40004400,
+                    help="USART base address of the bootloader (default 0x40004400, USART1)")
+parser.add_argument('-e', '--e23', action='store_true', help='GD32E23x USART registers (the bed mcu), not GD32F30x')
+parser.add_argument('-k', '--flashkib', type=int, default=0,
                     help="flash size in KiB, for chips that don't keep it at 0x1FFFF7E0")
-parser.add_argument('--reset', choices=['auto', 'script', 'none'], default='auto',
-                    help='how to reset the chip: /usr/bin/mcu_reset.sh, or none (power-cycle it yourself)')
+parser.add_argument('-m', '--manual', action='store_true',
+                    help="Don't run /usr/bin/mcu_reset.sh: you power-cycle the chip yourself")
 
-parser.add_argument('--force', action='store_true', help='Allow bootloaders other than *_G32')
-parser.add_argument('--dump-only', action='store_true',
+parser.add_argument('-x', '--force', action='store_true', help='Allow bootloaders other than *_G32')
+parser.add_argument('-n', '--norestore', action='store_true',
                     help='Stop after the rebuild and leave the dumper in the chip (not recommended)')
-parser.add_argument('-r', '--restore', type=str, metavar='FILE',
-                    help="Don't dump: write the app's first 56 bytes back from FILE")
-parser.add_argument('--no-busy-check', action='store_true',
+parser.add_argument('-r', '--restore', action='store_true',
+                    help="Don't dump: write the first 56 bytes of the app back from file")
+parser.add_argument('-f', '--file', type=str, help='image file for restore')
+parser.add_argument('-nb', '--nobusycheck', action='store_true',
                     help='Skip the check that no other process has the port open (for tests)')
 # General workflow:
 # 1. reset, handshake
@@ -570,6 +565,8 @@ parser.add_argument('--no-busy-check', action='store_true',
 # 7. get version (must be as before), app start
 
 args = parser.parse_args()
-if args.flash_kib and not 16 <= args.flash_kib <= 4096:
-    parser.error('--flash-kib: 16 to 4096')
+if args.flashkib and not 16 <= args.flashkib <= 4096:
+    parser.error('--flashkib: 16 to 4096')
+if args.restore and not args.file:
+    parser.error('--restore needs --file')
 sys.exit(main(args))

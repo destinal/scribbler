@@ -135,21 +135,32 @@ file to the printer. It follows the layout of that project's `mcu_util.py`.
     python3 gd32dump.py -i /dev/ttyS7 -o /tmp/dump
 
 The steps, checks, messages, saved files and exit codes are the C tool's. The options
-have the same names, plus short forms in `mcu_util.py`'s style:
+are in `mcu_util.py`'s style:
 
-| Short | Long |
-| --- | --- |
-| `-i` | `--port` (also `--tty`) |
-| `-o` | `--out` |
-| `-d` | `--fw-dir` |
-| `-r` | `--restore` |
-| `-v` | `--verbose`: print every exchange with the loader |
+| Option | Meaning | C tool |
+| --- | --- | --- |
+| `-i`, `--port DEV` | Serial port (default `/dev/ttyS7`) | `--tty` |
+| `-o`, `--out DIR` | Where to write the images (default `.`) | `--out` |
+| `-d`, `--fwdir DIR` | Creality's firmware folder | `--fw-dir` |
+| `-a`, `--usart ADDR` | The loader's USART base address | `--usart` |
+| `-e`, `--e23` | GD32E23x USART registers (the bed chip) | `--usart-style e23` |
+| `-k`, `--flashkib N` | Flash size in KiB | `--flash-kib` |
+| `-m`, `--manual` | No reset script: power-cycle the chip yourself | `--reset none` |
+| `-x`, `--force` | Allow loader IDs other than `*_G32` | `--force` |
+| `-n`, `--norestore` | Stop after the rebuild, leave the dumper in the chip | `--dump-only` |
+| `-r`, `--restore` with `-f`, `--file FILE` | Write the app's first 56 bytes back from FILE | `--restore FILE` |
+| `-nb`, `--nobusycheck` | Skip the check that the port is free (for tests) | `--no-busy-check` |
+| `-v`, `--verbose` | Print every exchange with the loader | none |
+
+For the bed chip, the command in [bed0.md](../tools/gd32dump/bed0.md) becomes:
+
+    python3 gd32dump.py -i /dev/ttyS9 -x -a 0x40013800 -e -k 64 -o /tmp/bed
 
 What it leaves out:
 - **No `--swd-verify`.** Reading the flash back over SWD needs tight bit timing.
-- **No GPIO reset.** `--reset` is `auto`, `script` or `none`: it resets the chips with
-  Creality's `/usr/bin/mcu_reset.sh`, or you power-cycle the chip yourself. Under nocry
-  recovery, where that script doesn't exist, use the C tool.
+- **No GPIO reset.** It resets the chips with Creality's `/usr/bin/mcu_reset.sh`, or with
+  `-m` you power-cycle the chip yourself. Under nocry recovery, where that script doesn't
+  exist, use the C tool.
 
 It has been tested against `fake-loader.py` only, not yet on a real printer. Every case
 in the tables under [Testing without hardware](#testing-without-hardware) gave the result
