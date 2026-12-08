@@ -406,8 +406,52 @@ chips' serial lines.
 5. Restore the stock app (`mcu0_120_G32-mcu0_004_000.bin`) with `k1flash` and check
    the version.
 
-This costs the app's first page, which has to be restored afterwards. The SWD route
-below has no such cost.
+This dumper overwrote the first ~1 KiB of the app, code included, which had to be
+restored afterwards.
+
+### The smallest serial dumper: 40 bytes
+
+The loader leaves enough behind that a dumper needs only 40 bytes:
+
+- **No version string to upload.** The loader rewrites each page by reading it, putting
+  in the new bytes and writing it back. The app's own `_` at +0x204 and +0x208
+  survives, so the app still counts as valid and `02 fd` starts the dumper.
+- **No clock or serial setup.** The loader leaves the chip at 120 MHz with USART1
+  sending at 115 200 baud.
+- **No stack.** The jump sets MSP and then branches without touching memory through SP,
+  so the dumper never uses the stack and the SP word can hold any value.
+
+```
+08003000  SP word (unused)
+08003004  reset vector -> 08003009
+08003008  cpsid i                 ; interrupts off: their vectors are overwritten
+          ldr  r0, =0x40004400    ; USART1
+          r1 = 0x08000000
+loop:     ldrb r2, [r1], #1
+          bic  r1, r1, #0x80000   ; wrap at 512 KiB: the flash streams forever
+wait:     ldr r3,[r0]; lsls r3,#24; bpl wait   ; until TBE
+          str  r2, [r0, #4]
+          b    loop
+```
+
+It overwrites only 0x08003000–0x08003027:
+- **SP:** a constant per chip type.
+- **The reset vector:** found again from the surviving code.
+- **Eight NMI, fault and reserved vectors:** in every Creality Klipper image, these hold
+  the default handler, which still appears further down the table.
+
+No code is lost. There is no framing or checksum: capture at least two copies of the
+stream (about 46 s each) and compare them.
+
+On the K1 mainboard, two copies matched each other and the SWD image byte for byte,
+apart from the 40 dumper bytes. Restoring the stock app then left the whole flash
+identical to its SWD image.
+
+Across the 35 distinct mcu0, noz0, noz1 and bed0 app images in Creality's firmware, the
+first 0x200 bytes always have the same layout. They hold the SP, the reset handler, one
+repeated default handler, the SysTick handler and one serial interrupt handler, then
+zeros up to the version string at 0x200. Images of the same app version built for
+different loader IDs are identical up to 0x20C.
 
 ### Over SWD, from the SoC
 
