@@ -2,7 +2,8 @@
 
 `gd32dump` reads the whole flash of a GD32 chip behind Creality's serial boot loader,
 the loader included, and leaves the chip exactly as it was. It runs on the printer's own
-Linux. The source is in [`tools/gd32dump`](../tools/gd32dump/).
+Linux. The source is in [`tools/gd32dump`](../tools/gd32dump/): a C program, and
+[the same tool in Python](#the-python-version).
 
 It has been tested on a real K1 mainboard's mcu0 (loader `mcu0_120_G32`). The other
 chips (noz0 and bed0) have only been tried against a fake loader so far: see
@@ -123,6 +124,37 @@ so the loader accepts the new upload.
 
 A `--flash-kib` that's too small still gives a stream that repeats, so the dump would be
 silently short. Use the chip's real size.
+
+## The Python version
+
+`gd32dump.py` does the same job in Python, for printers that already have Python 3 and
+pyserial, such as a K1 with SimpleAF. Nothing needs to be cross-compiled: copy the one
+file to the printer. It follows the layout of that project's `mcu_util.py`.
+
+    /etc/init.d/S55klipper_service stop
+    python3 gd32dump.py -i /dev/ttyS7 -o /tmp/dump
+
+The steps, checks, messages, saved files and exit codes are the C tool's. The options
+have the same names, plus short forms in `mcu_util.py`'s style:
+
+| Short | Long |
+| --- | --- |
+| `-i` | `--port` (also `--tty`) |
+| `-o` | `--out` |
+| `-d` | `--fw-dir` |
+| `-r` | `--restore` |
+| `-v` | `--verbose`: print every exchange with the loader |
+
+What it leaves out:
+- **No `--swd-verify`.** Reading the flash back over SWD needs tight bit timing.
+- **No GPIO reset.** `--reset` is `auto`, `script` or `none`: it resets the chips with
+  Creality's `/usr/bin/mcu_reset.sh`, or you power-cycle the chip yourself. Under nocry
+  recovery, where that script doesn't exist, use the C tool.
+
+It has been tested against `fake-loader.py` only, not yet on a real printer. Every case
+in the tables under [Testing without hardware](#testing-without-hardware) gave the result
+listed there, and on the 512 KiB mainboard case the two tools' saved images were
+byte for byte the same.
 
 ## Checks
 
