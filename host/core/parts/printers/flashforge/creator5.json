@@ -112,7 +112,10 @@
           "joint": "x",
           "pos": 0
         },
-        "cfg": "stepper_x"
+        "cfg": "stepper_x",
+        "marks": {
+          "at": "from-config"
+        }
       },
       "y_stop": {
         "is": "endstop/switch",
@@ -124,7 +127,10 @@
         "mount": {
           "body": "carriage"
         },
-        "cfg": "stepper_y"
+        "cfg": "stepper_y",
+        "marks": {
+          "at": "from-config"
+        }
       },
       "extruder": {
         "is": "motor/stepper",
@@ -284,7 +290,10 @@
         "mount": {
           "body": "carriage"
         },
-        "cfg": "manual_stepper gear_stepper"
+        "cfg": "manual_stepper gear_stepper",
+        "marks": {
+          "at": "from-config"
+        }
       },
       "lock_position": {
         "is": "sensor/c5-monitor",
@@ -494,7 +503,11 @@
           "range": [-2.5, 310.5],
           "hard_stops": true,
           "give": 0.5,
-          "mm_per_rev": 40.4
+          "mm_per_rev": 40.4,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "y": {
           "moves": "gantry",
@@ -503,24 +516,38 @@
           "range": [-5.5, 260.5],
           "hard_stops": true,
           "give": 0.7,
-          "mm_per_rev": 40.4
+          "mm_per_rev": 40.4,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "z": {
           "moves": "bed",
           "on": "frame",
           "axis": "z",
           "range": [-10, 270],
-          "mm_per_rev": 3.3333333333333335
+          "mm_per_rev": 3.3333333333333335,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "e": {
           "moves": "filament",
           "on": "carriage",
-          "mm_per_rev": 2.946153846153846
+          "mm_per_rev": 2.946153846153846,
+          "marks": {
+            "mm_per_rev": "from-config"
+          }
         },
         "lock": {
           "moves": "lock",
           "on": "carriage",
-          "mm_per_rev": 0.00215841
+          "mm_per_rev": 0.00215841,
+          "marks": {
+            "mm_per_rev": "from-config"
+          }
         }
       },
       "tools": [

@@ -1,0 +1,742 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/destinal/scribbler/main/host/core/schema/hardware.schema.json",
+  "title": "A printer's hardware.json (format 3)",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Where this schema is, for an editor. Not used by scribbler."
+    },
+    "format": {
+      "const": 3,
+      "description": "The format of the file. Always 3."
+    },
+    "title": {
+      "type": "string",
+      "description": "The printer's name in reports and in printer.json."
+    },
+    "from": {
+      "type": "string",
+      "description": "The library template the file was made from: \"creality/ender3-v3-ke\"."
+    },
+    "draft": {
+      "description": "Left by an importer on a file that is not finished. Kept, not used."
+    },
+    "boards": {
+      "type": "object",
+      "description": "The boards of the machine, in order. One of them is the host: the printer's own computer.",
+      "additionalProperties": {
+        "type": "object",
+        "title": "a board",
+        "properties": {
+          "is": {
+            "type": "string",
+            "description": "Its definition in the library: \"creality/ke-mainboard\"."
+          },
+          "rev": {
+            "type": "integer",
+            "description": "The revision of the definition this printer took, where it is not the first its lock has. Written by `hw ID update`."
+          },
+          "chips": {
+            "type": "object",
+            "description": "How each of the board's chips runs.",
+            "additionalProperties": {
+              "type": "object",
+              "title": "a chip",
+              "properties": {
+                "run": {
+                  "enum": ["emulated", "simulated"],
+                  "description": "\"emulated\": the chip's own firmware in an emulated processor (the default). \"simulated\": scribbler's model of that firmware."
+                },
+                "unproven": {
+                  "type": "boolean",
+                  "description": "true: run simulated although simulated chips were not yet seen through a print on this model."
+                },
+                "dict": {
+                  "type": "string",
+                  "description": "For a simulated chip: the dictionary file chosen for it, as `hw ID run CHIP simulated dict=FILE` writes it."
+                },
+                "firmware": {
+                  "type": "string",
+                  "description": "\"stock\": the firmware in the printer's own fw/ folder. The only value."
+                },
+                "name": {
+                  "type": "string",
+                  "description": "The chip's name in this machine (the configuration's name for it), where one board is used several times."
+                },
+                "enabled": {
+                  "type": "boolean",
+                  "description": "false: kept in the file, not built, with every part on it. Default true."
+                },
+                "note": {
+                  "type": "string",
+                  "description": "A remark for people; shown in the Hardware page, not used."
+                }
+              },
+              "additionalProperties": false
+            }
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false: kept in the file, not built, with its chips and every part on it. Default true. Not for the host board."
+          },
+          "note": {
+            "type": "string",
+            "description": "A remark for people; shown in the Hardware page, not used."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["is"]
+      }
+    },
+    "nets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "title": "a net",
+        "properties": {
+          "join": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "The two connectors it joins, each as board.CONNECTOR: [\"host.UART1\", \"main.HOST\"]."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "true: a part shares this line's pins on purpose. The part must say so too."
+          },
+          "note": {
+            "type": "string",
+            "description": "A remark for people; shown in the Hardware page, not used."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["join"]
+      },
+      "description": "The cables between boards: each chip board's line to the host, and plain lines between two chips."
+    },
+    "parts": {
+      "type": "object",
+      "description": "Everything plugged into the boards or mounted on the machine.",
+      "additionalProperties": {
+        "type": "object",
+        "title": "a part",
+        "properties": {
+          "is": {
+            "type": "string",
+            "description": "Its type in the library: \"motor/stepper\"."
+          },
+          "on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "description": "Open map: one of the part type's signals -> a raw pin (\"main.mcu.PA8\") or one signal of a connector (\"main.TH0.signal\"). The names are the part type's (\"netlist\".\"signals\").",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              }
+            ],
+            "description": "Where it is plugged in: a connector (\"main.X_MOTOR\"), one signal of a connector (\"main.TH0.signal\"), a raw pin (\"main.mcu.PA8\"), a port of another part (\"cfs_cable.RS485\"), or signal by signal as an object. Left out only for a part that is mounted and not wired."
+          },
+          "drives": {
+            "type": "string",
+            "description": "For a motor: the joint (under mechanics.joints) it turns."
+          },
+          "senses": {
+            "type": "string",
+            "description": "For a thermistor: the heater part whose temperature it measures."
+          },
+          "feeds_from": {
+            "type": "string",
+            "description": "The part its filament comes from."
+          },
+          "at": {
+            "type": "object",
+            "title": "a place along a joint",
+            "properties": {
+              "joint": {
+                "type": "string",
+                "description": "The joint."
+              },
+              "pos": {
+                "type": "number",
+                "description": "Where along it, in mm."
+              }
+            },
+            "additionalProperties": false,
+            "required": ["joint", "pos"],
+            "description": "For an end switch: where along which joint it is."
+          },
+          "mount": {
+            "type": "object",
+            "title": "a mount",
+            "properties": {
+              "body": {
+                "type": "string",
+                "description": "The body (under mechanics.bodies) it is fixed to."
+              },
+              "at": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "description": "Where on the body, in mm: [x, y] or [x, y, z]."
+              }
+            },
+            "additionalProperties": false,
+            "description": "Where it is fixed."
+          },
+          "set": {
+            "type": "object",
+            "description": "Values that differ from the part type's defaults.",
+            "additionalProperties": {}
+          },
+          "marks": {
+            "type": "object",
+            "description": "Open map: where a figure comes from, by the figure's name (a parameter under \"set\", or a key such as \"mount\", \"at\", \"range\", \"mm_per_rev\"). \"guessed\": nobody measured it; \"inferred\": worked out from other figures; \"measured\": measured on a real machine; \"from-config\": taken from the firmware's configuration (its tuning, not measured hardware). Any other text is a remark.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "cfg": {
+            "type": "string",
+            "description": "The section of the firmware's configuration that is about this part, where it is not the part's name (\"heater_bed\", \"tmc2209 stepper_x\"). Used by the config check and the export."
+          },
+          "label": {
+            "type": "string",
+            "description": "A plain name for reports and windows, instead of the one made from what the part does."
+          },
+          "note": {
+            "type": "string",
+            "description": "A remark for people; shown in the Hardware page, not used."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "true: this part shares its pins with something else on purpose (a stall line, a test trace). Both sides must say so."
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "false: kept in the file, not built into the machine. Default true."
+          },
+          "run": {
+            "type": "string",
+            "description": "How a part that runs a program of its own runs: one of its type's run modes (a filament box: \"model\" or \"emulated\")."
+          },
+          "model": {
+            "type": "string",
+            "description": "Which of the part type's physical models to use. Kept; no part type offers a choice yet."
+          },
+          "kit": {
+            "type": "string",
+            "description": "The kit the part came with. For information."
+          },
+          "via": {
+            "type": "string",
+            "description": "For a switch another chip copies onto a line: the connector of that line (\"head.SWAP\")."
+          },
+          "driver": {
+            "type": "object",
+            "description": "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says.",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": ["is"]
+      }
+    },
+    "mechanics": {
+      "type": "object",
+      "title": "the mechanics",
+      "properties": {
+        "kinematics": {
+          "type": "object",
+          "title": "the kinematics",
+          "properties": {
+            "type": {
+              "type": "string",
+              "description": "\"cartesian\", \"corexy\" or \"corexz\"."
+            },
+            "motors": {
+              "type": "object",
+              "description": "The motor of each axis (x, y, z, e): where several motors drive one joint, the one named here is the axis's first.",
+              "additionalProperties": {
+                "type": "string"
+              }
+            },
+            "z_motors": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "title": "a Z motor",
+                "properties": {
+                  "motor": {
+                    "type": "string",
+                    "description": "The motor part."
+                  },
+                  "at": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "Where it lifts the gantry: [x, y] in mm."
+                  }
+                },
+                "additionalProperties": false,
+                "required": ["motor", "at"]
+              },
+              "description": "Further Z motors, each lifting a corner of a gantry."
+            },
+            "gantry_points": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2
+              },
+              "description": "The corners such a gantry is levelled at: [x, y] each."
+            }
+          },
+          "additionalProperties": false,
+          "description": "How the motors move the head."
+        },
+        "bodies": {
+          "type": "object",
+          "description": "The rigid things: what joints move and parts are mounted on.",
+          "additionalProperties": {
+            "type": "object",
+            "title": "a body",
+            "properties": {
+              "size": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "For the bed: [x, y] in mm."
+              },
+              "plate": {
+                "type": "number",
+                "description": "For the bed: the build plate's thickness in mm."
+              },
+              "note": {
+                "type": "string",
+                "description": "A remark for people; shown in the Hardware page, not used."
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "joints": {
+          "type": "object",
+          "description": "What moves along what.",
+          "additionalProperties": {
+            "type": "object",
+            "title": "a joint",
+            "properties": {
+              "moves": {
+                "type": "string",
+                "description": "The body it moves (or \"filament\")."
+              },
+              "on": {
+                "type": "string",
+                "description": "The body it moves on."
+              },
+              "axis": {
+                "type": "string",
+                "description": "The direction: \"x\", \"y\" or \"z\"."
+              },
+              "range": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "[from, to] in mm."
+              },
+              "mm_per_rev": {
+                "type": "number",
+                "description": "How far it moves for one turn of its motor, in mm."
+              },
+              "hard_stops": {
+                "type": "boolean",
+                "description": "true: the ends of the range are mechanical stops the firmware homes against."
+              },
+              "give": {
+                "type": "number",
+                "description": "How far a stop gives when run into, in mm."
+              },
+              "frame_at": {
+                "type": "number",
+                "description": "Where the frame ends beyond the range, in mm."
+              },
+              "marks": {
+                "type": "object",
+                "description": "Open map: where a figure comes from, by the figure's name (a parameter under \"set\", or a key such as \"mount\", \"at\", \"range\", \"mm_per_rev\"). \"guessed\": nobody measured it; \"inferred\": worked out from other figures; \"measured\": measured on a real machine; \"from-config\": taken from the firmware's configuration (its tuning, not measured hardware). Any other text is a remark.",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "note": {
+                "type": "string",
+                "description": "A remark for people; shown in the Hardware page, not used."
+              }
+            },
+            "additionalProperties": false,
+            "required": ["mm_per_rev"]
+          }
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "title": "a tool",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "Its number (T0 is 0)."
+              },
+              "body": {
+                "type": "string",
+                "description": "The body that carries it."
+              },
+              "nozzle": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 3,
+                "maxItems": 3,
+                "description": "The nozzle's place on that body: [x, y, z] in mm."
+              },
+              "heater": {
+                "type": "string",
+                "description": "Its hot end part."
+              },
+              "motor": {
+                "type": "string",
+                "description": "Its extruder motor part."
+              }
+            },
+            "additionalProperties": false,
+            "required": ["id"]
+          },
+          "description": "The tool heads."
+        },
+        "start": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "description": "Where the simulation begins: [x, y, z] in mm. Default: over the bed's middle, 20 mm up."
+        },
+        "wiper": {
+          "type": "object",
+          "title": "a nozzle wiper",
+          "properties": {
+            "x": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "From, to on X in mm."
+            },
+            "y": {
+              "type": "number",
+              "description": "Its Y in mm."
+            },
+            "reach": {
+              "type": "number",
+              "description": "How far up it reaches, in mm."
+            },
+            "counts": {
+              "type": "number",
+              "description": "What a load cell reads while the nozzle is on it."
+            }
+          },
+          "additionalProperties": false,
+          "description": "A nozzle wiper on the frame."
+        },
+        "cutter_stop": {
+          "type": "object",
+          "title": "a cutter stop",
+          "properties": {
+            "x": {
+              "type": "number",
+              "description": "Its X in mm."
+            },
+            "y": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "From, to on Y in mm."
+            }
+          },
+          "additionalProperties": false,
+          "description": "The pin a filament cutter's lever is pushed against."
+        },
+        "changer": {
+          "type": "object",
+          "title": "a tool changer",
+          "properties": {
+            "model": {
+              "type": "string",
+              "description": "The kind: \"carriage-lock\", \"docks-back\" or \"nozzle-rack\"."
+            },
+            "carriage": {
+              "type": "string",
+              "description": "The body that takes a tool."
+            },
+            "docks": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "title": "a dock",
+                "properties": {
+                  "tool": {
+                    "type": "integer",
+                    "description": "The tool that rests here (a tool's \"id\")."
+                  },
+                  "at": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "Where: [x, y] in mm."
+                  },
+                  "docked": {
+                    "type": "string",
+                    "description": "The switch part that tells the tool is in its dock."
+                  },
+                  "grabbed": {
+                    "type": "string",
+                    "description": "The switch part that tells the carriage has the tool."
+                  },
+                  "latch": {
+                    "type": "number",
+                    "description": "How far the latch travels, in mm."
+                  },
+                  "retract": {
+                    "type": "number",
+                    "description": "How far the carriage pulls back, in mm."
+                  }
+                },
+                "additionalProperties": false,
+                "required": ["tool"]
+              },
+              "description": "Where each tool rests."
+            },
+            "lock": {
+              "type": "object",
+              "title": "a carriage lock",
+              "properties": {
+                "motor": {
+                  "type": "string",
+                  "description": "Its motor part."
+                },
+                "stop": {
+                  "type": "string",
+                  "description": "Its switch part."
+                },
+                "holds": {
+                  "type": "number",
+                  "description": "From which turn it holds a tool."
+                },
+                "stroke": {
+                  "type": "number",
+                  "description": "Its whole travel, in turns."
+                }
+              },
+              "additionalProperties": false,
+              "description": "The lock on the carriage."
+            },
+            "head": {
+              "type": "string",
+              "description": "The switch part that tells a nozzle is in the head."
+            },
+            "clamp": {
+              "type": "object",
+              "title": "a nozzle clamp",
+              "properties": {
+                "stop": {
+                  "type": "string",
+                  "description": "Its switch part."
+                },
+                "motor": {
+                  "type": "string",
+                  "description": "Its motor part."
+                },
+                "travel": {
+                  "type": "number",
+                  "description": "Its travel in mm."
+                }
+              },
+              "additionalProperties": false,
+              "description": "The clamp that holds a nozzle."
+            },
+            "front": {
+              "type": "number",
+              "description": "Y of the rack's front, in mm."
+            },
+            "slot": {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 2,
+              "maxItems": 2,
+              "description": "A slot's reach beside its middle: [from, to] in mm."
+            },
+            "buttons": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "title": "a calibration button",
+                "properties": {
+                  "part": {
+                    "type": "string",
+                    "description": "The switch part."
+                  },
+                  "at": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    },
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "description": "Where: [x, y] in mm."
+                  },
+                  "axis": {
+                    "type": "string",
+                    "description": "The axis it is pressed along."
+                  },
+                  "toward": {
+                    "type": "number",
+                    "description": "The direction along it: 1 or -1."
+                  }
+                },
+                "additionalProperties": false,
+                "required": ["part"]
+              },
+              "description": "Buttons the head presses to find itself."
+            },
+            "hole": {
+              "type": "object",
+              "title": "a calibration hole",
+              "properties": {
+                "at": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 2,
+                  "maxItems": 2,
+                  "description": "Where: [x, y] in mm."
+                },
+                "radius": {
+                  "type": "number",
+                  "description": "In mm."
+                },
+                "depth": {
+                  "type": "number",
+                  "description": "In mm."
+                }
+              },
+              "additionalProperties": false,
+              "description": "A hole in the bed the nozzle finds."
+            }
+          },
+          "additionalProperties": false,
+          "description": "A tool or nozzle changer."
+        },
+        "note": {
+          "type": "string",
+          "description": "A remark for people; shown in the Hardware page, not used."
+        }
+      },
+      "additionalProperties": false,
+      "description": "What moves: bodies, joints, tools, and which motor moves which axis."
+    },
+    "calibration": {
+      "type": "object",
+      "description": "Figures a calibration of the firmware found on this one printer. Read from the configuration at each start; the number in the file is used where the configuration has none.",
+      "additionalProperties": {
+        "type": "object",
+        "title": "a calibration figure",
+        "properties": {
+          "section": {
+            "type": "string",
+            "description": "The configuration's section."
+          },
+          "key": {
+            "type": "string",
+            "description": "The key in it."
+          },
+          "minus": {
+            "type": "string",
+            "description": "Another key of the section: the figure is the first key minus this one."
+          },
+          "or": {
+            "type": "number",
+            "description": "The first key's value where the section does not have it."
+          },
+          "note": {
+            "type": "string",
+            "description": "A remark for people; shown in the Hardware page, not used."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["section", "key"]
+      }
+    },
+    "ack": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Findings of the config check that are known and meant, as `hw ID ack KEY` writes them."
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Remarks about the machine as a whole."
+    },
+    "note": {
+      "type": "string",
+      "description": "A remark for people; shown in the Hardware page, not used."
+    }
+  },
+  "additionalProperties": false,
+  "required": ["format", "boards", "mechanics"]
+}

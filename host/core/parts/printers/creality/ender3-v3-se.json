@@ -64,7 +64,10 @@
           "joint": "x",
           "pos": -11
         },
-        "cfg": "stepper_x"
+        "cfg": "stepper_x",
+        "marks": {
+          "at": "from-config"
+        }
       },
       "y_stop": {
         "is": "endstop/switch",
@@ -73,7 +76,10 @@
           "joint": "y",
           "pos": -20
         },
-        "cfg": "stepper_y"
+        "cfg": "stepper_y",
+        "marks": {
+          "at": "from-config"
+        }
       },
       "hotend": {
         "is": "heater/hotend",
@@ -192,26 +198,41 @@
           "on": "frame",
           "axis": "z",
           "range": [-5, 250],
-          "mm_per_rev": 8
+          "mm_per_rev": 8,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "x": {
           "moves": "head",
           "on": "gantry",
           "axis": "x",
           "range": [-15, 220],
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "y": {
           "moves": "bed",
           "on": "frame",
           "axis": "y",
           "range": [-20, 220],
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "e": {
           "moves": "filament",
           "on": "head",
-          "mm_per_rev": 7.53
+          "mm_per_rev": 7.53,
+          "marks": {
+            "mm_per_rev": "from-config"
+          }
         }
       },
       "tools": [

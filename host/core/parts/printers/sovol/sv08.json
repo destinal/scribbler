@@ -296,7 +296,11 @@
           "axis": "x",
           "range": [-0.5, 355.2],
           "hard_stops": true,
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "y": {
           "moves": "gantry",
@@ -304,19 +308,30 @@
           "axis": "y",
           "range": [-0.5, 364.2],
           "hard_stops": true,
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "z": {
           "moves": "gantry",
           "on": "frame",
           "axis": "z",
           "range": [-5, 347],
-          "mm_per_rev": 6
+          "mm_per_rev": 6,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "e": {
           "moves": "filament",
           "on": "head",
-          "mm_per_rev": 6.5
+          "mm_per_rev": 6.5,
+          "marks": {
+            "mm_per_rev": "from-config"
+          }
         }
       },
       "tools": [

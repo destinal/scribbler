@@ -686,7 +686,11 @@
           "axis": "x",
           "range": [0.2, 271.5],
           "hard_stops": true,
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "y": {
           "moves": "gantry",
@@ -694,7 +698,11 @@
           "axis": "y",
           "range": [0.2, 335.5],
           "hard_stops": true,
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "z": {
           "moves": "bed",
@@ -702,12 +710,19 @@
           "axis": "z",
           "range": [-6, 275],
           "frame_at": 275.2,
-          "mm_per_rev": 2.6666666666666665
+          "mm_per_rev": 2.6666666666666665,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "e": {
           "moves": "filament",
           "on": "carriage",
-          "mm_per_rev": 4.95
+          "mm_per_rev": 4.95,
+          "marks": {
+            "mm_per_rev": "from-config"
+          }
         }
       },
       "tools": [

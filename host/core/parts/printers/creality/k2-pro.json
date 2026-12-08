@@ -91,7 +91,10 @@
           "pos": 302
         },
         "cfg": "stepper_x",
-        "shared": true
+        "shared": true,
+        "marks": {
+          "at": "from-config"
+        }
       },
       "cutter": {
         "is": "filament/cutter-lever",
@@ -114,7 +117,10 @@
           "joint": "y",
           "pos": -6.5
         },
-        "cfg": "stepper_y"
+        "cfg": "stepper_y",
+        "marks": {
+          "at": "from-config"
+        }
       },
       "hotend": {
         "is": "heater/hotend",
@@ -202,6 +208,9 @@
         "cfg": "z_align",
         "set": {
           "blocked": "low"
+        },
+        "marks": {
+          "at": "from-config"
         }
       },
       "filament_sensor": {
@@ -294,26 +303,41 @@
           "on": "gantry",
           "axis": "x",
           "range": [-13, 302],
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "y": {
           "moves": "gantry",
           "on": "frame",
           "axis": "y",
           "range": [-6.5, 332],
-          "mm_per_rev": 40
+          "mm_per_rev": 40,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "z": {
           "moves": "bed",
           "on": "frame",
           "axis": "z",
           "range": [-10, 303],
-          "mm_per_rev": 2.5
+          "mm_per_rev": 2.5,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "e": {
           "moves": "filament",
           "on": "head",
-          "mm_per_rev": 6.9
+          "mm_per_rev": 6.9,
+          "marks": {
+            "mm_per_rev": "from-config"
+          }
         }
       },
       "tools": [

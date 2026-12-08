@@ -35,7 +35,7 @@ fn stock_cfg() -> crate::cfg::Config {
 }
 
 /// The text of a machine made from the KE's template, as `adopt` writes it.
-fn ke_text(title: &str) -> String {
+pub(super) fn ke_text(title: &str) -> String {
     let t = library::get("printers", KE).expect("the KE's template");
     adopt::text_of(&adopt::machine_from(KE, t, Some(title)), &["a comment line".to_string()])
 }
@@ -237,7 +237,7 @@ fn a_disabled_part_stays_in_the_file_and_is_not_built() {
     assert!(run::enable(&m, "nothing", false).unwrap_err().to_string().contains("has no part \"nothing\""));
 }
 
-fn errors(text: &str) -> Vec<String> {
+pub(super) fn errors(text: &str) -> Vec<String> {
     let doc = jsonc::parse(text).unwrap_or_else(|e| panic!("line {}: {}", e.line, e.what));
     let (m, issues) = read(&doc, &Defs::library());
     assert_eq!(m.is_none(), issues.iter().any(|i| i.level == Level::Error));
@@ -245,7 +245,7 @@ fn errors(text: &str) -> Vec<String> {
 }
 
 /// The line a text is on in the file (from 1).
-fn line_of(text: &str, needle: &str) -> usize {
+pub(super) fn line_of(text: &str, needle: &str) -> usize {
     1 + text.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("no line with {needle}"))
 }
 
@@ -284,18 +284,15 @@ fn what_is_wrong_is_said_with_its_line() {
         format!("hardware.json:{}  parts.filament_sensor.on: main.mcu.PH3: a gd32f303 has no pin PH3", line_of(&t, "\"filament_sensor\"")),
         format!("hardware.json:{}  parts.model_fan.on: main.TH_BED is a connector of type \"analog\"; a fan/fan plugs into one of type \"power\"", line_of(&t, "\"model_fan\"")),
     ]);
-    // a value outside its range, a parameter the type does not have (kept, warned of), a key nobody knows
+    // a value outside its range, a parameter the type does not have, a key nobody knows
     let t = text.replace("\"watts\": 60}", "\"watts\": 600, \"colour\": \"red\"}").replace("\"notes\":", "\"notess\":");
     let l = line_of(&t, "\"hotend\":");
     assert_eq!(
         errors(&t),
         [
-            format!(
-                "hardware.json:{}  notess: \"notess\" is not a key this version knows: kept, not used (did you mean notes?)",
-                line_of(&t, "\"notess\"")
-            ),
             format!("hardware.json:{l}  parts.hotend.set.watts: 600 W is outside 10-150"),
-            format!("hardware.json:{l}  parts.hotend.set.colour: a heater/hotend has no parameter \"colour\": kept, not used"),
+            format!("hardware.json:{l}  parts.hotend.set.colour: a heater/hotend has no parameter \"colour\""),
+            format!("hardware.json:{}  notess: \"notess\" is not a key of the file (did you mean notes?)", line_of(&t, "\"notess\"")),
         ]
     );
     // the mechanics: a motor that is not there, a joint without its figure
@@ -390,15 +387,25 @@ fn what_todays_runtime_cannot_run_is_refused_by_name_and_count() {
         ),
     );
     assert_eq!(lowered(&t, None).description["thermistors"], json!([{"mcu": 0, "channel": 2, "name": "room"}]));
-    // ... and one that senses a heater which is not there is still refused
+    // ... and one that senses something which is not a heater is an error of the file (the strict check; a file
+    // from before that check is still refused by the bridge)
     let t = text.replace(
         line,
         &format!("    \"room\": {{\"is\": \"thermistor/ntc-100k\", \"on\": \"main.mcu.PA2\", \"senses\": \"bltouch\"}},\n{line}"),
     );
+    assert_eq!(
+        errors(&t),
+        [format!(
+            "hardware.json:{}  parts.room.senses: \"bltouch\" is a probe/crtouch-builtin, not a heater (the heaters: hotend, bed_heater)",
+            line_of(&t, "\"room\"")
+        )]
+    );
+    let old = Defs { lenient: true, ..Defs::library() };
+    let (m, _) = read_text(&t, &old).unwrap();
+    let said = bridge::lower(&m, &old, Some(&fw()), None).unwrap_err();
     assert!(
-        refused(&t)[0].starts_with("parts.room: a thermistor that senses \"bltouch\", which is not a heater fitted in this machine"),
-        "{:?}",
-        refused(&t)
+        said[0].starts_with("parts.room: a thermistor that senses \"bltouch\", which is not a heater fitted in this machine"),
+        "{said:?}"
     );
 }
 
@@ -481,7 +488,7 @@ use crate::simchips::{EMULATED, SIMULATED};
 /// A printer's folder as `create` leaves a KE's, as far as this module reads it: the chip's
 /// firmware by name, the configuration as it is now (its microsteps), and the printer.json a
 /// start wrote (a real KE's, fast heating on). No image: nothing here starts it.
-fn printer(name: &str, model: &str, settings: Value) -> Printer {
+pub(super) fn printer(name: &str, model: &str, settings: Value) -> Printer {
     let dir = std::env::temp_dir().join(format!("scribbler-netlist-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("fw")).unwrap();
@@ -1210,7 +1217,7 @@ fn the_k1c_s_parts_drive_the_description() {
 
 // ---- the rest of the K1 family on the K1C's boards: the K1, the K1 SE, the K1 Max
 
-fn template_text(id: &str, title: &str) -> String {
+pub(super) fn template_text(id: &str, title: &str) -> String {
     let t = library::get("printers", id).unwrap_or_else(|| panic!("the template {id}"));
     adopt::text_of(&adopt::machine_from(id, t, Some(title)), &["a comment line".to_string()])
 }

@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/destinal/scribbler/main/host/core/schema/kit.schema.json",
+  "title": "A kit of the library (parts/kits/)",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "kit",
+      "description": "The kind of library file."
+    },
+    "id": {
+      "type": "string",
+      "description": "Its path under parts/kits/, without \".json\"."
+    },
+    "rev": {
+      "type": "integer",
+      "description": "Raised whenever its meaning changes."
+    },
+    "name": {
+      "type": "string",
+      "description": "What it is called."
+    },
+    "about": {
+      "type": "string",
+      "description": "A sentence or two about it."
+    },
+    "fits": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The models it can be added to."
+    },
+    "excludes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The models that have it built in."
+    },
+    "needs": {
+      "type": "object",
+      "description": "The boards it plugs into.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "parts": {
+      "type": "object",
+      "description": "The parts it adds.",
+      "additionalProperties": {
+        "type": "object",
+        "title": "a kit's part",
+        "properties": {
+          "is": {
+            "type": "string",
+            "description": "Its type."
+          },
+          "on": {
+            "description": "Where it is plugged in, with the kit's own names for boards (\"toolhead.FILAMENT\"), or a choice: {\"signal\": {\"default\": ..., \"or\": ...}}."
+          },
+          "mount": {
+            "description": "Where it is fixed."
+          },
+          "feeds_from": {
+            "type": "string",
+            "description": "The part its filament comes from."
+          },
+          "label": {
+            "type": "string",
+            "description": "Its plain name."
+          },
+          "takes": {
+            "description": "The part of the machine it takes the place of."
+          },
+          "set": {
+            "type": "object",
+            "description": "Its values.",
+            "additionalProperties": {}
+          },
+          "run": {
+            "type": "string",
+            "description": "How it runs."
+          }
+        },
+        "additionalProperties": false,
+        "required": ["is"]
+      }
+    },
+    "params": {
+      "type": "object",
+      "description": "What is asked when it is added.",
+      "additionalProperties": {
+        "type": "object",
+        "title": "a kit's question",
+        "properties": {
+          "about": {
+            "type": "string"
+          },
+          "default": {},
+          "range": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "repeats": {
+            "type": "string",
+            "description": "The part added once for each."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "variants": {
+      "type": "object",
+      "description": "What differs by model.",
+      "additionalProperties": {}
+    },
+    "marks": {
+      "type": "object",
+      "description": "What is only assumed on a model.",
+      "additionalProperties": {
+        "type": "object",
+        "title": "a kit's marks",
+        "properties": {
+          "part": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "guessed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The values of that part marked \"guessed\"."
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "config": {
+      "type": "object",
+      "title": "a kit's configuration",
+      "properties": {
+        "note": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "description": "What the firmware's configuration needs for it."
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Where its figures come from. At least one."
+    }
+  },
+  "additionalProperties": false,
+  "required": ["schema", "id", "name", "parts", "sources"]
+}

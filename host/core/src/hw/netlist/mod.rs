@@ -42,6 +42,7 @@ pub mod kit;
 pub mod lint;
 pub mod net;
 pub mod run;
+pub mod schema;
 pub mod update;
 
 use super::library;
@@ -105,6 +106,10 @@ pub struct Issue {
     /// where in the file ("parts.stepper_x.on"); empty: the machine as a whole
     pub path: String,
     pub what: String,
+    /// one of the strict check's findings (a key that is not known, a pin used twice across parts, nets and
+    /// on-board parts, a relation that does not hold): an error - except in a file from before that check
+    /// (`Defs::lenient`), where it is a warning that still says so
+    pub strict: bool,
 }
 
 impl Issue {
@@ -128,6 +133,9 @@ impl Issue {
 pub struct Defs {
     /// "boards/creality/ke-mainboard" -> the definition
     pub locked: IndexMap<String, Value>,
+    /// the printer's file is from before the strict check and never passed it (its lock does not say "strict"):
+    /// that check's findings are warnings, and the machine is read as it was before
+    pub lenient: bool,
 }
 
 impl Defs {
@@ -138,7 +146,7 @@ impl Defs {
 
     pub fn from_lock(lock: &Value) -> Defs {
         let locked = lock["definitions"].as_object().into_iter().flatten().map(|(k, v)| (k.clone(), v["definition"].clone())).collect();
-        Defs { locked }
+        Defs { locked, lenient: lock["strict"] != true }
     }
 
     pub fn get(&self, kind: &str, id: &str) -> Option<&Value> {
@@ -170,11 +178,16 @@ impl Defs {
                 defs.insert(key.clone(), json!({"rev": d["rev"].as_u64().unwrap_or(0), "hash": hash(d), "definition": d}));
             }
         }
-        json!({
+        let mut lock = json!({
             "format": 1,
             "about": "Written by scribbler, not by hand: the library definitions this printer's hardware.json uses, as they were when it took them. The printer runs from these.",
-            "definitions": defs,
-        })
+        });
+        // (the file passed the strict check, or was made after it: held to it from now on)
+        if !self.lenient {
+            lock["strict"] = json!(true);
+        }
+        lock["definitions"] = Value::Object(defs);
+        lock
     }
 
     /// Definitions of the lock the library now has a newer revision of: (kind/id, the lock's, the library's). A
@@ -388,30 +401,6 @@ impl Machine {
     }
 }
 
-const TOP_KEYS: &[&str] =
-    &["format", "title", "from", "boards", "nets", "parts", "mechanics", "calibration", "notes", "note", "draft", "ack"];
-const PART_KEYS: &[&str] = &[
-    "is",
-    "on",
-    "drives",
-    "set",
-    "marks",
-    "at",
-    "mount",
-    "senses",
-    "cfg",
-    "note",
-    "label",
-    "shared",
-    "model",
-    "kit",
-    "enabled",
-    "via",
-    "driver",
-    "feeds_from",
-    "run",
-];
-
 /// A part's plain name, for a report or a window: the file's own `"label"` where it gives one, else made from what
 /// the part is and does ("X motor", "Hot end heater", "Bed thermistor", "X end switch"), else its id in words.
 pub fn plain_name(id: &str, rule: &str, raw: &Value) -> String {
@@ -498,15 +487,23 @@ struct Reading<'a> {
     chips: Vec<Chip>,
     uses: Vec<String>,
     wires: Vec<Wire>,
+    lenient: bool,
 }
 
 impl<'a> Reading<'a> {
     fn say(&mut self, level: Level, path: &str, what: String) {
-        self.issues.push(Issue { level, line: self.doc.line(path), path: path.to_string(), what });
+        self.issues.push(Issue { level, line: self.doc.line(path), path: path.to_string(), what, strict: false });
     }
 
     fn error(&mut self, path: &str, what: String) {
         self.say(Level::Error, path, what);
+    }
+
+    /// A finding of the strict check: an error; in a file from before that check a warning, and the machine is
+    /// built as it was before.
+    fn strict(&mut self, path: &str, what: String) {
+        let level = if self.lenient { Level::Warning } else { Level::Error };
+        self.issues.push(Issue { level, line: self.doc.line(path), path: path.to_string(), what, strict: true });
     }
 
     fn used(&mut self, kind: &str, id: &str) {
@@ -566,6 +563,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                             line: doc.line(&path),
                             path,
                             what: format!("board \"{id}\" ({is}) is the printer's own computer: it cannot be disabled (nothing would run)"),
+                            strict: false,
                         });
                     } else {
                         off.push(Off { board: id.clone(), chip, path, chips: Vec::new(), parts: Vec::new() });
@@ -579,6 +577,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                         "true (fitted; also when not given) or false (kept in the file, not built into the machine), not {}",
                         jsonc::compact(other)
                     ),
+                    strict: false,
                 }),
             }
             // (read as if fitted: the flag is this function's to act on)
@@ -643,7 +642,15 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
 /// `read` for a file in which every board and chip is fitted.
 fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     let v = &doc.value;
-    let mut r = Reading { doc, issues: Vec::new(), boards: IndexMap::new(), chips: Vec::new(), uses: Vec::new(), wires: Vec::new() };
+    let mut r = Reading {
+        doc,
+        issues: Vec::new(),
+        boards: IndexMap::new(),
+        chips: Vec::new(),
+        uses: Vec::new(),
+        wires: Vec::new(),
+        lenient: defs.lenient || lenient_asked(),
+    };
     if !v.is_object() {
         r.error("", "the file is not an object ({ ... })".into());
         return (None, r.issues);
@@ -651,12 +658,6 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     if v["format"] != json!(FORMAT) {
         r.error("format", format!("this reader takes \"format\": {FORMAT}; the file says {}", v["format"]));
         return (None, r.issues);
-    }
-    for k in v.as_object().into_iter().flatten().map(|(k, _)| k) {
-        if !TOP_KEYS.contains(&k.as_str()) {
-            let hint = meant(k, TOP_KEYS.iter().map(|s| s.to_string()).collect::<Vec<_>>().iter());
-            r.say(Level::Warning, k, format!("\"{k}\" is not a key this version knows: kept, not used{hint}"));
-        }
     }
     if let Some(from) = v["from"].as_str() {
         r.used("printers", from);
@@ -705,15 +706,6 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             continue;
         };
         r.used("boards", &key);
-        for (key, _) in b.as_object().into_iter().flatten() {
-            if !["is", "rev", "chips", "set", "note", "enabled"].contains(&key.as_str()) {
-                r.say(
-                    Level::Warning,
-                    &format!("{path}.{key}"),
-                    format!("\"{key}\" is not a key of a board this version knows: kept, not used"),
-                );
-            }
-        }
         for c in def["chips"].as_array().into_iter().flatten() {
             let (Some(cid), Some(family)) = (c["id"].as_str(), c["family"].as_str()) else { continue };
             if defs.get("chips", family).is_none() {
@@ -745,15 +737,6 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 let names: Vec<String> =
                     def["chips"].as_array().into_iter().flatten().filter_map(|c| c["id"].as_str().map(str::to_string)).collect();
                 r.error(&cpath, format!("board \"{id}\" ({is}) has no chip {cid}{}", meant(cid, names.iter())));
-            }
-            for (key, _) in c.as_object().into_iter().flatten() {
-                if !["run", "unproven", "dict", "firmware", "note", "enabled", "name"].contains(&key.as_str()) {
-                    r.say(
-                        Level::Warning,
-                        &format!("{cpath}.{key}"),
-                        format!("\"{key}\" is not a key of a chip this version knows: kept, not used"),
-                    );
-                }
             }
             // its name in this machine, where the board is used more than once (the configuration's name for it)
             match &c["name"] {
@@ -832,6 +815,8 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     }
 
     // ---- the nets: a line from a host board's connector to a chip board's
+    // the chip pins the nets stand for: (pin, who has it, whether it says "shared", where the file says so)
+    let mut net_pins: Vec<((usize, String), String, bool, String)> = Vec::new();
     for (n, net) in v["nets"].as_array().into_iter().flatten().enumerate() {
         let path = format!("nets[{n}]");
         let ends: Vec<&str> = net["join"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -859,6 +844,14 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             found.push((board.to_string(), c));
         }
         if let [(ba, a), (bb, b)] = &found[..] {
+            let who = format!("the net {} - {}", ends[0], ends[1]);
+            for (board, c) in [(ba, a), (bb, b)] {
+                for text in c["signals"].as_object().into_iter().flatten().filter_map(|(_, t)| t.as_str()) {
+                    if let Some(pin) = r.board_pin(board, text) {
+                        net_pins.push(((pin.chip, pin.pin), who.clone(), net["shared"] == true, path.clone()));
+                    }
+                }
+            }
             if a["type"] == "line" && b["type"] == "line" {
                 // a plain line between two chips (the trace Creality's prtouch tests): its two pins
                 let pins: Vec<Option<Pin>> = [(ba, a), (bb, b)]
@@ -913,8 +906,22 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
 
     // ---- the parts
     let mut parts: Vec<Part> = Vec::new();
-    // which part is on a pin already: (chip, pin) -> (part, whether it says "shared")
-    let mut taken: IndexMap<(usize, String), (String, bool)> = IndexMap::new();
+    // what is on a pin already: (chip, pin) -> (who, whether it says "shared", whether it is a part, where the file says so)
+    let mut taken: IndexMap<(usize, String), (String, bool, bool, String)> = IndexMap::new();
+    for (key, who, shared, path) in net_pins {
+        match taken.get(&key) {
+            Some((other, other_shared, _, _)) if *other != who && !(shared && *other_shared) => {
+                let c = &r.chips[key.0];
+                let what =
+                    format!("{}.{}.{} is already used by {other} (add \"shared\": true to both if that is meant)", c.board, c.id, key.1);
+                r.strict(&path, what);
+            }
+            Some(_) => {}
+            None => {
+                taken.insert(key, (who, shared, false, path));
+            }
+        }
+    }
     let mut disabled: IndexMap<String, Value> = IndexMap::new();
     // sockets without chip pins and the part in each
     let mut sockets: IndexMap<String, String> = IndexMap::new();
@@ -940,16 +947,6 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                     ),
                 );
                 continue;
-            }
-        }
-        for (key, _) in p.as_object().into_iter().flatten() {
-            if !PART_KEYS.contains(&key.as_str()) {
-                let hint = meant(key, PART_KEYS.iter().map(|s| s.to_string()).collect::<Vec<_>>().iter());
-                r.say(
-                    Level::Warning,
-                    &format!("{path}.{key}"),
-                    format!("\"{key}\" is not a key of a part this version knows: kept, not used{hint}"),
-                );
             }
         }
         let Some(is) = p["is"].as_str() else {
@@ -984,7 +981,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             if decl.is_null() {
                 let names: Vec<String> = nl["params"].as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default();
-                r.say(Level::Warning, &spath, format!("a {is} has no parameter \"{name}\": kept, not used{}", meant(name, names.iter())));
+                r.strict(&spath, format!("a {is} has no parameter \"{name}\"{}", meant(name, names.iter())));
                 continue;
             }
             if let Some(allowed) = decl["values"].as_array() {
@@ -1348,18 +1345,23 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             let key = (pin.chip, pin.pin.clone());
             match taken.get(&key) {
-                Some((other, other_shared)) if !(shared && *other_shared) => {
+                Some((other, other_shared, is_part, _)) if !(shared && *other_shared) => {
                     let c = &r.chips[pin.chip];
                     let what = format!(
-                        "{}.{}.{} is already used by part \"{other}\" (add \"shared\": true to both if that is meant)",
+                        "{}.{}.{} is already used by {other} (add \"shared\": true to both if that is meant)",
                         c.board, c.id, pin.pin
                     );
-                    r.error(&on_path, what);
-                    ok = false;
+                    if *is_part {
+                        r.error(&on_path, what);
+                        ok = false;
+                    } else {
+                        // (a net's pin: found by the strict check; the part is built as it was before that check)
+                        r.strict(&on_path, what);
+                    }
                 }
                 Some(_) => {}
                 None => {
-                    taken.insert(key, (id.clone(), shared));
+                    taken.insert(key, (format!("part \"{id}\""), shared, true, on_path.clone()));
                 }
             }
         }
@@ -1389,6 +1391,37 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         });
     }
 
+    // a part soldered onto a board that no part of the file reaches through its socket (a driver with no motor
+    // plugged in) still has its pins: a part on one of them shares it only by saying so
+    for (bid, (_, bdef)) in r.boards.clone() {
+        for (did, d) in bdef["onboard"].as_object().into_iter().flatten() {
+            let reached = parts.iter().any(|p| {
+                p.driver.as_ref().is_some_and(|x| x.id == *did) && p.raw["on"].as_str().and_then(|on| on.split('.').next()) == Some(&bid)
+            });
+            if reached {
+                continue;
+            }
+            for (signal, text) in d["pins"].as_object().into_iter().flatten() {
+                let Some(text) = text.as_str() else { continue };
+                if signal == "en" || bdef["shared"].get(text).is_some() {
+                    continue;
+                }
+                let Some(pin) = r.board_pin(&bid, text) else { continue };
+                if let Some((_, false, _, path)) = taken.get(&(pin.chip, pin.pin.clone())).cloned() {
+                    let c = &r.chips[pin.chip];
+                    let what = format!(
+                        "{}.{}.{} is the {signal} line of {did}, a {} soldered onto board \"{bid}\" (add \"shared\": true if that is meant)",
+                        c.board,
+                        c.id,
+                        pin.pin,
+                        d["is"].as_str().unwrap_or("part")
+                    );
+                    r.strict(&path, what);
+                }
+            }
+        }
+    }
+
     // ---- what refers to parts and joints
     let mech = &v["mechanics"];
     let joints: Vec<String> = mech["joints"].as_object().map(|j| j.keys().cloned().collect()).unwrap_or_default();
@@ -1416,7 +1449,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
         }
         if p.rule == "motor" && p.raw["drives"].is_null() {
-            r.say(Level::Warning, &path, "a motor that drives no joint (\"drives\"): it moves nothing".into());
+            r.strict(&path, "a motor that drives no joint: say which with \"drives\" (a joint of mechanics.joints)".into());
         }
         if p.rule == "endstop" && p.raw["at"].is_null() {
             r.error(&path, "an end switch needs \"at\": {\"joint\": ..., \"pos\": ...}".into());
@@ -1430,9 +1463,21 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             let name = motor.as_str().unwrap_or("");
             match parts.iter().find(|p| p.id == name) {
                 Some(p) if p.rule != "motor" => r.error(&path, format!("\"{name}\" is a {}, not a motor", p.is)),
+                Some(p) if joints.contains(axis) && p.raw["drives"].as_str() != Some(axis) => r.strict(
+                    &path,
+                    match p.raw["drives"].as_str() {
+                        Some(other) => {
+                            format!("\"{name}\" drives the joint \"{other}\" (its \"drives\"), not \"{axis}\": the two must agree")
+                        }
+                        None => format!("\"{name}\" does not say that it drives \"{axis}\" (its \"drives\"): the two must agree"),
+                    },
+                ),
                 Some(_) => {}
                 None if ids.contains(&name.to_string()) => {}
                 None => r.error(&path, format!("the machine has no part \"{name}\"{}", meant(name, ids.iter()))),
+            }
+            if !joints.contains(axis) {
+                r.strict(&path, format!("the machine has no joint \"{axis}\"{}", meant(axis, joints.iter())));
             }
         }
         // further motors of Z, each lifting a corner of a gantry: [{"motor": part, "at": [x, y]}] (the SV08's four)
@@ -1498,15 +1543,11 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         Value::Object(figures) => {
             for (sets, c) in figures {
                 let (section, key) = (c["section"].as_str(), c["key"].as_str());
-                let known = ["section", "key", "minus", "or", "note"];
                 if !(sets.starts_with("mechanics.") || sets.starts_with("parts.")) || !jsonc::at(v, sets).is_number() {
                     r.error("calibration", format!("\"{sets}\" is not a number of this file's \"mechanics\" or \"parts\" (a path such as \"mechanics.changer.docks[0].at[0]\" or \"parts.probe.mount.at[1]\"; the number written there is used where the configuration has none)"));
                 } else if section.is_none() || key.is_none() || c.get("minus").is_some_and(|m| !m.is_string()) || c.get("or").is_some_and(|o| !o.is_number()) {
                     r.error("calibration", format!("\"{sets}\": a calibration figure says where the configuration has it - {{\"section\": \"...\", \"key\": \"...\"}}, and \"minus\": another key of that section, \"or\": the first key's value where the section lacks it"));
                 } else {
-                    if let Some(k) = c.as_object().into_iter().flatten().map(|(k, _)| k).find(|k| !known.contains(&k.as_str())) {
-                        r.say(Level::Warning, "calibration", format!("\"{sets}\": \"{k}\" is not a key this version knows: kept, not used"));
-                    }
                     calibration.push(Calibrated { sets: sets.clone(), section: section.unwrap_or("").to_string(), key: key.unwrap_or("").to_string(),
                                                   minus: c["minus"].as_str().map(str::to_string), or: c["or"].as_f64() });
                 }
@@ -1527,6 +1568,15 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             disabled.insert(p.id.clone(), p.raw.clone());
         }
     }
+    relations(&mut r, v, defs);
+    // every key of the file is one the format has (`schema`); what a check above has said of a place already is not said twice
+    let mut found = Vec::new();
+    schema::check(hardware_schema(), v, "", &mut found);
+    for f in found {
+        if !r.issues.iter().any(|i| i.path == f.path) {
+            r.strict(&f.path, f.what);
+        }
+    }
     let failed = r.issues.iter().any(|i| i.level == Level::Error);
     let machine = Machine {
         title: v["title"].as_str().unwrap_or("").to_string(),
@@ -1543,6 +1593,92 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     ((!failed).then_some(machine), r.issues)
 }
 
+/// SCRIBBLER_HW_CHECK=lenient: the strict check's findings are warnings for this run, whatever the lock says (the
+/// way to start a printer once while its file has such a finding).
+fn lenient_asked() -> bool {
+    std::env::var("SCRIBBLER_HW_CHECK").is_ok_and(|v| v == "lenient")
+}
+
+fn hardware_schema() -> &'static Value {
+    static SCHEMA: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    SCHEMA.get_or_init(|| schema::hardware(true))
+}
+
+/// What must hold between parts, and between parts and the mechanics (the strict check): a heater has one
+/// thermistor that senses it, "senses" names a heater, every joint has a motor. Parts that are not fitted
+/// (`"enabled": false`) count: they are still the machine's wiring.
+fn relations(r: &mut Reading<'_>, v: &Value, defs: &Defs) {
+    let rule_of = |p: &Value| {
+        p["is"].as_str().and_then(|is| defs.get("devices", is)).and_then(|t| t["netlist"]["rule"].as_str()).unwrap_or("").to_string()
+    };
+    let all: Vec<(&String, &Value, String)> = v["parts"].as_object().into_iter().flatten().map(|(id, p)| (id, p, rule_of(p))).collect();
+    let heats = |rule: &str| matches!(rule, "hotend" | "bed" | "heater");
+    for (id, p, rule) in &all {
+        if heats(rule) {
+            let by: Vec<&str> = all
+                .iter()
+                .filter(|(_, q, qr)| qr == "thermistor" && q["senses"].as_str() == Some(id.as_str()))
+                .map(|(i, _, _)| i.as_str())
+                .collect();
+            match by.len() {
+                1 => {}
+                0 => r.strict(
+                    &format!("parts.{id}"),
+                    format!("no thermistor senses this heater: one thermistor part needs \"senses\": \"{id}\""),
+                ),
+                n => r.strict(&format!("parts.{id}"), format!("{n} thermistors sense this heater ({}): a heater has one", by.join(", "))),
+            }
+        }
+        if let Some(name) = p["senses"].as_str() {
+            if let Some((_, q, qr)) = all.iter().find(|(i, _, _)| i.as_str() == name) {
+                if !qr.is_empty() && !heats(qr) {
+                    let heaters: Vec<String> = all.iter().filter(|(_, _, r)| heats(r)).map(|(i, _, _)| i.to_string()).collect();
+                    r.strict(
+                        &format!("parts.{id}.senses"),
+                        format!(
+                            "\"{name}\" is a {}, not a heater (the heaters: {})",
+                            q["is"].as_str().unwrap_or("part"),
+                            if heaters.is_empty() { "none".to_string() } else { heaters.join(", ") }
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    for (name, _) in v["mechanics"]["joints"].as_object().into_iter().flatten() {
+        if !all.iter().any(|(_, p, rule)| rule == "motor" && p["drives"].as_str() == Some(name.as_str())) {
+            r.strict(&format!("mechanics.joints.{name}"), format!("no motor drives this joint: a motor part needs \"drives\": \"{name}\""));
+        }
+    }
+}
+
+/// The strict check's findings in a printer's file (none also where the file does not read at all).
+pub fn strict_findings(dir: &Path) -> Vec<Issue> {
+    let Some(doc) = std::fs::read_to_string(dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()) else { return Vec::new() };
+    read(&doc, &defs_of(dir)).1.into_iter().filter(|i| i.strict).collect()
+}
+
+/// The file passed the strict check: its lock says so, and from now on a finding of that check is an error at a
+/// start too.
+pub(crate) fn hold_strict(dir: &Path) {
+    let Some(lock) = std::fs::read_to_string(dir.join(LOCK)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
+    if lock["strict"] == true || !lock.is_object() {
+        return;
+    }
+    let mut out = Map::new();
+    for (k, x) in lock.as_object().into_iter().flatten() {
+        if k == "definitions" {
+            out.insert("strict".into(), json!(true));
+        }
+        out.insert(k.clone(), x.clone());
+    }
+    out.insert("strict".into(), json!(true));
+    let tmp = dir.join(format!("{LOCK}.new"));
+    if std::fs::write(&tmp, crate::jsonfmt::to_string(&Value::Object(out))).is_ok() {
+        let _ = std::fs::rename(&tmp, dir.join(LOCK));
+    }
+}
+
 /// A printer's machine file as text -> the machine, or everything that is wrong with it, each
 /// with its line (the first line of the error says how many).
 pub fn read_text(text: &str, defs: &Defs) -> anyhow::Result<(Machine, Vec<Issue>)> {
@@ -1552,7 +1688,13 @@ pub fn read_text(text: &str, defs: &Defs) -> anyhow::Result<(Machine, Vec<Issue>
         Some(m) => Ok((m, issues)),
         None => {
             let errors: Vec<String> = issues.iter().filter(|i| i.level == Level::Error).map(Issue::say).collect();
-            anyhow::bail!("the hardware file has {} error(s); nothing was changed:\n{}", errors.len(), errors.join("\n"))
+            // (the way out, where the strict check is what refuses)
+            let out = if issues.iter().any(|i| i.level == Level::Error && i.strict) {
+                "\nCorrect the lines above, or take the last change back with `scribbler hw ID undo`. To start once all the same, set SCRIBBLER_HW_CHECK=lenient."
+            } else {
+                ""
+            };
+            anyhow::bail!("the hardware file has {} error(s); nothing was changed:\n{}{out}", errors.len(), errors.join("\n"))
         }
     }
 }
@@ -1629,7 +1771,9 @@ pub fn compile(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
             out.description["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
         if let Err(why) = crate::simchips::can_simulate(&entry) {
             let path = format!("{}.run", c.path());
-            cannot.push(Issue { level: Level::Error, line: doc.line(&path), path, what: format!("{why}; use \"emulated\"") }.say());
+            cannot.push(
+                Issue { level: Level::Error, line: doc.line(&path), path, what: format!("{why}; use \"emulated\""), strict: false }.say(),
+            );
         }
     }
     if !cannot.is_empty() {
@@ -1649,7 +1793,7 @@ pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Com
         let unasked: Vec<String> = c.machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED && !c.unproven).map(|c| {
             let path = format!("{}.run", c.path());
             Issue { level: Level::Error, line: doc.line(&path), path, what: format!("simulated chips have not been seen through a print on the {} yet: write \"unproven\": true beside it to try one anyway (`scribbler hw {} run {} simulated --unproven`), or use \"emulated\"",
-                                                                                   model["name"].as_str().unwrap_or("this model"), m.id, c.id) }.say()
+                                                                                   model["name"].as_str().unwrap_or("this model"), m.id, c.id), strict: false }.say()
         }).collect();
         if !unasked.is_empty() {
             anyhow::bail!("the hardware file has {} error(s); nothing was changed:\n{}", unasked.len(), unasked.join("\n"));
@@ -1698,6 +1842,46 @@ pub fn left_out_line(left_out: &[(String, &'static str)], file: &Value, defs: &D
     ))
 }
 
+/// At a start, what the strict check found in the file (`issues`, as the start read it). A file held to that
+/// check never comes here with a finding: its start was refused with the lines. A file from before the check
+/// starts as it did, with one line that says so (Some) - unless the printer is set to lint=strict, which refuses.
+/// A file from before the check that has no finding is held to it from now on: its lock says so.
+pub(crate) fn held(m: &crate::machine::Machine, issues: &[Issue]) -> anyhow::Result<Option<String>> {
+    let found = issues.iter().filter(|i| i.strict).count();
+    if found == 0 {
+        if defs_of(&m.dir).lenient {
+            hold_strict(&m.dir);
+        }
+        return Ok(None);
+    }
+    if lint::strict(m) {
+        anyhow::bail!(
+            "not started (lint=strict): {} has {found} problem(s) that `scribbler hw {} check` reports as errors",
+            super::FILE,
+            m.id
+        );
+    }
+    Ok(Some(format!(
+        "{found} of these warnings are errors for `scribbler hw {} check`. The printer starts all the same, because {}.",
+        m.id,
+        why_accepted()
+    )))
+}
+
+/// Why a start accepts the strict check's findings in this file.
+fn why_accepted() -> String {
+    if lenient_asked() {
+        "SCRIBBLER_HW_CHECK=lenient is set".to_string()
+    } else {
+        format!("its {} is from before that check became strict; once they are corrected, a start holds the file to it", super::FILE)
+    }
+}
+
+/// An error of the reader, with the printer's name in the commands it suggests.
+fn for_printer(e: anyhow::Error, id: &str) -> anyhow::Error {
+    anyhow::anyhow!(format!("{e:#}").replace("hw ID ", &format!("hw {id} ")))
+}
+
 /// At a start of a printer that runs from its hardware file: the description and the notes that
 /// `prepare` goes on with, made from the file alone. A file that does not validate, or a machine
 /// beyond today's runtime, stops the start with the file, the line and the reason.
@@ -1706,10 +1890,13 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
     for l in update::at_start(&m.dir, config) {
         eprintln!("{}", l.replace("hw ID ", &format!("hw {} ", m.id)));
     }
-    let c = checked(m, config)?;
+    let c = checked(m, config).map_err(|e| for_printer(e, &m.id))?;
     run::notice_hand_edit(&m.dir);
     for i in c.issues.iter().filter(|i| i.level == Level::Warning) {
         eprintln!("warning: {}", i.say());
+    }
+    if let Some(note) = held(m, &c.issues)? {
+        eprintln!("note: {note}");
     }
     if keep_lock(&m.dir, &defs_of(&m.dir), &c.machine)? {
         eprintln!(
@@ -1782,7 +1969,7 @@ pub fn changes_from_template(file: &Value, defs: &Defs) -> Option<Vec<String>> {
 /// with their definitions' revisions, each chip with how it runs, each part with its connector or
 /// pin - then the file's warnings, what the firmware's configuration set, and the bridge's report.
 pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
-    let c = checked(m, &m.dir.join("cfg-now"))?;
+    let c = checked(m, &m.dir.join("cfg-now")).map_err(|e| for_printer(e, &m.id))?;
     let text = std::fs::read_to_string(m.dir.join(super::FILE))?;
     let v = jsonc::parse(&text).map(|d| d.value).unwrap_or_default();
     let defs = defs_of(&m.dir);
@@ -1878,8 +2065,13 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
                 line += &format!(" {key}={x}");
             }
         }
+        let mark = |k: &str| p.raw["marks"][k].as_str().map(|m| format!(" ({m})")).unwrap_or_default();
         for (k, x) in p.raw["set"].as_object().into_iter().flatten() {
-            line += &format!(" {k}={x}");
+            line += &format!(" {k}={x}{}", mark(k));
+        }
+        // (where a figure that is not a parameter comes from: its place on a joint, its mount)
+        for (k, m) in p.raw["marks"].as_object().into_iter().flatten().filter(|(k, _)| p.raw["set"].get(k.as_str()).is_none()) {
+            line += &format!(" {k}: {}", m.as_str().unwrap_or("?"));
         }
         let pins: Vec<String> = p.signals.iter().filter(|(s, _)| *s != "en").map(|(s, pin)| format!("{s} {}", pin.pin)).collect();
         out.push(format!("{line:78} [{}]", pins.join(", ")));
@@ -1897,6 +2089,18 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
             pad = 78usize.saturating_sub(10 + w.ends[0].len() + w.ends[1].len()).max(1)
         ));
     }
+    // the joints' figures that say where they come from ("marks": the firmware's tuning, a guess)
+    for (name, j) in c.machine.mechanics["joints"].as_object().into_iter().flatten() {
+        let marked: Vec<String> = j["marks"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, m)| format!("{k}={} ({})", jsonc::compact(&j[k.as_str()]), m.as_str().unwrap_or("?")))
+            .collect();
+        if !marked.is_empty() {
+            out.push(format!("  joint {name}: {}", marked.join(", ")));
+        }
+    }
     let locked: Vec<String> = defs.locked.iter().map(|(k, d)| format!("{k} rev {}", d["rev"].as_u64().unwrap_or(0))).collect();
     out.push(if locked.is_empty() {
         format!("lock: no {LOCK} (the next start writes it from the library as it is then)")
@@ -1904,7 +2108,20 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
         format!("lock ({LOCK}): {}", locked.join(", "))
     });
     for i in &c.issues {
-        out.push(format!("{}: {}", if i.level == Level::Warning { "warning" } else { "note" }, i.say()));
+        out.push(format!(
+            "{}: {}",
+            if i.strict {
+                "error"
+            } else if i.level == Level::Warning {
+                "warning"
+            } else {
+                "note"
+            },
+            i.say()
+        ));
+    }
+    if c.issues.iter().any(|i| i.strict) {
+        out.push(format!("note: a start still accepts these errors, because {}", why_accepted()));
     }
     for f in &c.out.from_firmware {
         out.push(format!("from the firmware: {f}"));
@@ -2052,8 +2269,14 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
                 .map(|o| json!({"name": o.name(), "board": o.board, "chip": o.chip, "chips": o.chips, "parts": o.parts}))
                 .collect();
             s["not_carried"] = json!(c.out.report);
+            // (said only where there is one: the strict check's findings in a file from before that check - errors for
+            // `hw ID check`, accepted at a start)
+            if c.issues.iter().any(|i| i.strict) {
+                s["strict_findings"] =
+                    c.issues.iter().filter(|i| i.strict).map(|i| json!({"line": i.line, "path": i.path, "what": i.what})).collect();
+            }
         }
-        Err(e) => s["error"] = json!(format!("{e:#}")),
+        Err(e) => s["error"] = json!(format!("{:#}", for_printer(e, &m.id))),
     }
     // the config check, against printer.cfg as the last start read it
     match lint::of_printer(m, false) {
@@ -2069,5 +2292,7 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
     Some(s)
 }
 
+#[cfg(test)]
+mod strict_tests;
 #[cfg(test)]
 mod tests;

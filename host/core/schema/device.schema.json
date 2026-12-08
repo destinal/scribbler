@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/destinal/scribbler/main/host/core/schema/device.schema.json",
+  "title": "A part type of the library (parts/devices/)",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "device",
+      "description": "The kind of library file."
+    },
+    "id": {
+      "type": "string",
+      "description": "Its path under parts/devices/, without \".json\"."
+    },
+    "rev": {
+      "type": "integer",
+      "description": "Raised whenever its meaning changes."
+    },
+    "kind": {
+      "type": "string",
+      "description": "Its folder: \"motor\", \"fan\", \"thermistor\" ..."
+    },
+    "name": {
+      "type": "string",
+      "description": "What it is called."
+    },
+    "about": {
+      "type": "string",
+      "description": "A sentence or two about it."
+    },
+    "netlist": {
+      "type": "object",
+      "title": "a part type's netlist block",
+      "properties": {
+        "rule": {
+          "type": "string",
+          "description": "How the part is built into the simulated machine: \"motor\", \"hotend\", \"fan\", \"thermistor\" ..."
+        },
+        "plugs": {
+          "type": "string",
+          "description": "The type of connector it plugs into. Left out: it is soldered on or only mounted."
+        },
+        "signals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Its lines, by name. On a connector they are matched with the connector's signals."
+        },
+        "params": {
+          "type": "object",
+          "description": "What can be set on a part of this type.",
+          "additionalProperties": {
+            "type": "object",
+            "title": "a parameter",
+            "properties": {
+              "default": {
+                "description": "Its value where a part does not set it. Its kind (number, text, true/false) is the parameter's."
+              },
+              "about": {
+                "type": "string",
+                "description": "What it is."
+              },
+              "unit": {
+                "type": "string",
+                "description": "Its unit, for reports: \"mm\", \"W\", \"ohm\"."
+              },
+              "values": {
+                "type": "array",
+                "items": {},
+                "description": "The values it may have, where they are few."
+              },
+              "range": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                },
+                "minItems": 2,
+                "maxItems": 2,
+                "description": "For a number: [least, most]."
+              },
+              "set_by": {
+                "enum": ["hardware", "firmware"],
+                "description": "\"firmware\": the firmware's configuration sets it at run time, and the file's value is used only where the configuration has none. Default \"hardware\"."
+              },
+              "klipper": {
+                "type": "object",
+                "title": "a configuration key",
+                "properties": {
+                  "section": {
+                    "enum": ["motor", "driver"],
+                    "description": "Whose section."
+                  },
+                  "key": {
+                    "type": "string",
+                    "description": "The key."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "For a parameter set by firmware: where Klipper's configuration has it."
+              }
+            },
+            "additionalProperties": false,
+            "required": ["default"]
+          }
+        },
+        "ports": {
+          "type": "object",
+          "description": "Ports of its own.",
+          "additionalProperties": {
+            "type": "object",
+            "title": "a port",
+            "properties": {
+              "type": {
+                "type": "string",
+                "description": "What plugs in."
+              },
+              "about": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false,
+            "required": ["type"]
+          }
+        },
+        "run": {
+          "type": "object",
+          "title": "run modes",
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "default": {
+              "type": "string"
+            },
+            "about": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": ["values"],
+          "description": "For a part that runs a program of its own: how it may run."
+        },
+        "interface": {
+          "type": "string",
+          "description": "For a motor driver: how the firmware talks to it (\"uart\", \"spi\", \"none\", \"in-chip\")."
+        },
+        "stall_line": {
+          "type": "boolean",
+          "description": "For a motor driver: it has a stall output that can serve as an end switch."
+        },
+        "hot_plug": {
+          "type": "boolean",
+          "description": "It may be plugged in while the printer runs."
+        },
+        "network": {
+          "type": "string",
+          "description": "For a network adapter: \"ethernet\" or \"wifi\"."
+        },
+        "kit_name": {
+          "type": "string",
+          "description": "The kit it belongs to, by its plain name."
+        },
+        "points": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "description": "For a thermistor: [temperature, ohm] points of its curve."
+        }
+      },
+      "additionalProperties": false,
+      "required": ["rule"],
+      "description": "What a format 3 machine needs of it. A type without this block cannot be a part of one yet."
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Where its figures come from. At least one."
+    },
+    "machine_kinds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Format 1 (being retired)."
+    },
+    "pins": {
+      "type": "object",
+      "description": "Format 1 (being retired).",
+      "additionalProperties": {}
+    },
+    "params": {
+      "type": "object",
+      "description": "Figures of the part itself.",
+      "additionalProperties": {}
+    },
+    "interface": {
+      "type": "string",
+      "description": "Format 1 (being retired)."
+    },
+    "drive": {
+      "type": "string",
+      "description": "Format 1 (being retired)."
+    }
+  },
+  "additionalProperties": false,
+  "required": ["schema", "id", "kind", "name", "sources"]
+}

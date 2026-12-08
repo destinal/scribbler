@@ -235,6 +235,11 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 for l in hw::netlist::show(m)? {
                     println!("{l}");
                 }
+                // (`check` fails on what a start still accepts in a file from before the strict check)
+                let found = hw::netlist::strict_findings(&m.dir).len();
+                if found > 0 && !args.is_empty() {
+                    bail!("{found} error(s) in {}", hw::FILE);
+                }
                 Ok(())
             }
             Some("json") => {

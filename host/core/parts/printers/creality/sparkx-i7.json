@@ -102,6 +102,9 @@
         "set": {
           "pressed": "high",
           "via_read": "switch"
+        },
+        "marks": {
+          "at": "from-config"
         }
       },
       "y_stop": {
@@ -114,6 +117,9 @@
         "cfg": "stepper_y",
         "set": {
           "pressed": "high"
+        },
+        "marks": {
+          "at": "from-config"
         }
       },
       "hotend": {
@@ -264,26 +270,41 @@
           "on": "frame",
           "axis": "z",
           "range": [-5, 260],
-          "mm_per_rev": 8
+          "mm_per_rev": 8,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "x": {
           "moves": "head",
           "on": "gantry",
           "axis": "x",
           "range": [-16, 279],
-          "mm_per_rev": 39
+          "mm_per_rev": 39,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "y": {
           "moves": "bed",
           "on": "frame",
           "axis": "y",
           "range": [-7, 280],
-          "mm_per_rev": 39
+          "mm_per_rev": 39,
+          "marks": {
+            "mm_per_rev": "from-config",
+            "range": "from-config"
+          }
         },
         "e": {
           "moves": "filament",
           "on": "head",
-          "mm_per_rev": 4.21
+          "mm_per_rev": 4.21,
+          "marks": {
+            "mm_per_rev": "from-config"
+          }
         }
       },
       "tools": [

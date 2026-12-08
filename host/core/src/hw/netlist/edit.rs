@@ -30,10 +30,28 @@ pub(super) fn write(m: &Machine, old: &str, new: &str, mut said: Vec<String>) ->
         return Ok(said);
     }
     let l = super::lowered_text(&m.dir, &m.dir.join("cfg-now"), new).map_err(|e| anyhow::anyhow!("NOT done - {e:#}"))?;
+    // a file from before the strict check keeps the findings it had, and a change may not add one
+    if l.issues.iter().any(|i| i.strict) {
+        let had: Vec<(String, String)> = super::read_text(old, &super::defs_of(&m.dir))
+            .map(|(_, issues)| issues.into_iter().filter(|i| i.strict).map(|i| (i.path, i.what)).collect())
+            .unwrap_or_default();
+        let added: Vec<String> =
+            l.issues.iter().filter(|i| i.strict && !had.contains(&(i.path.clone(), i.what.clone()))).map(|i| i.say()).collect();
+        if !added.is_empty() {
+            anyhow::bail!(
+                "NOT done - the hardware file would have {} error(s) more; nothing was changed:\n{}",
+                added.len(),
+                added.join("\n")
+            );
+        }
+    }
     for i in l.issues.iter().filter(|i| i.level == super::Level::Warning) {
-        said.push(format!("warning: {}", i.say()));
+        said.push(format!("{}: {}", if i.strict { "error (it was there before)" } else { "warning" }, i.say()));
     }
     run::save(&m.dir, new)?;
+    if !l.issues.iter().any(|i| i.strict) {
+        super::hold_strict(&m.dir);
+    }
     said.push(if m.running() { format!("from the printer's next start: stop it and start it whole (scribbler stop {0}; scribbler start {0}); `scribbler hw {0} undo` takes it back", m.id) }
               else { format!("from the printer's next start; `scribbler hw {} undo` takes it back", m.id) });
     if let Ok(report) = lint::of_printer(m, false) {

@@ -1,0 +1,130 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/destinal/scribbler/main/host/core/schema/chip.schema.json",
+  "title": "A chip family of the library (parts/chips/)",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "const": "chip",
+      "description": "The kind of library file."
+    },
+    "id": {
+      "type": "string",
+      "description": "Its file name without \".json\"."
+    },
+    "name": {
+      "type": "string",
+      "description": "What it is called."
+    },
+    "about": {
+      "type": "string",
+      "description": "A sentence or two about it."
+    },
+    "core": {
+      "type": "string",
+      "description": "Its processor core: \"cortex-m4\"."
+    },
+    "clock_hz": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Its clock, where one figure fits."
+    },
+    "ports": {
+      "type": "string",
+      "description": "Its GPIO ports: \"A-E\"."
+    },
+    "pins_per_port": {
+      "type": "integer",
+      "description": "Pins a port: 16."
+    },
+    "port_pins": {
+      "type": "object",
+      "description": "Ports that have only some pins.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "type": "integer"
+        }
+      }
+    },
+    "port_pins_note": {
+      "type": "string"
+    },
+    "virtual_ports": {
+      "type": "string",
+      "description": "Ports that are not pins but lines inside the chip."
+    },
+    "virtual_note": {
+      "type": "string"
+    },
+    "pins": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "For a chip whose pins are not PORT+number: their names."
+    },
+    "adc": {
+      "type": "object",
+      "description": "The pins with an analogue input.",
+      "additionalProperties": {
+        "type": "integer"
+      }
+    },
+    "adc_unit_base": {
+      "type": "integer",
+      "description": "The number of the first converter."
+    },
+    "adc_note": {
+      "type": "string"
+    },
+    "peripherals": {
+      "type": "object",
+      "description": "Which pins each peripheral can use.",
+      "additionalProperties": {
+        "type": "object",
+        "description": "Open map: a signal -> its possible pins.",
+        "additionalProperties": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "peripherals_note": {
+      "type": "string"
+    },
+    "emulator": {
+      "type": "object",
+      "description": "How it is emulated.",
+      "additionalProperties": {}
+    },
+    "simulated": {
+      "type": "boolean",
+      "description": "Whether scribbler has a simulated model for chips of this family."
+    },
+    "klipper_mcu": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "The MCU names Klipper's builds for this family say."
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Where its figures come from. At least one."
+    }
+  },
+  "additionalProperties": false,
+  "required": ["schema", "id", "name", "sources"]
+}
