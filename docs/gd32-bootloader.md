@@ -81,8 +81,10 @@ The only unframed byte is the handshake, `0x75`, and its echo.
    clock. It is a revision number: see [Loader IDs](#loader-ids).)
 3. **Pins held at boot** (`0x08000698`): it parses the pin list `"PC7,PB0"` (at
    0x080013bc) and drives both pins **high** as push-pull outputs. The parser also
-   accepts a `!` prefix that drives a pin low. What PC7 and PB0 do on the K1 mainboard
-   is not known yet.
+   accepts a `!` prefix that drives a pin low. On the K1 mainboard, PB0 is the case light
+   (`[output_pin LED]` in the K1, K1C and K1 Max configs), so **the case light is on
+   while the loader runs**. PC7 is not used in any of those configs, and its job is not
+   known.
 4. **USARTs** (`0x08000750`, `0x080007c8`): USART0 is set up on PA9 (TX) and PA10 (RX),
    and USART1 on PA2 (TX) and PA3 (RX), both at 115 200 baud.
 5. **Handshake wait** (`0x08000860`, called with 15000): the loader polls both USARTs.
