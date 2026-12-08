@@ -1,0 +1,237 @@
+{
+  "schema": "board",
+  "id": "creality/e5max-mainboard",
+  "rev": 1,
+  "name": "Ender-5 Max mainboard",
+  "about": "The Ender-5 Max's mainboard behind its Nebula Pad: the three motor drivers, the bed heater, the X and Y limit switches.",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "mcu0_"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "ender5-max",
+      "chip": "mcu"
+    }
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PC2",
+        "dir": "mcu.PB9",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB12",
+        "diag": "mcu.PB10"
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB8",
+        "dir": "mcu.PB7",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB13",
+        "diag": "mcu.PB11"
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB6",
+        "dir": "mcu.PB5",
+        "en": "mcu.PC3",
+        "uart": "mcu.PB14",
+        "diag": "mcu.PB0"
+      },
+      "note": "Z homes by the driver's stall line ([stepper_z] endstop_pin: tmc2209_stepper_z:virtual_endstop) when prtouch does not take G28 Z over"
+    }
+  },
+  "shared": {
+    "mcu.PC3": "one enable line for the three drivers"
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA11"
+      },
+      "label": "functional"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA12"
+      },
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA4"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "FILAMENT": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC6"
+      },
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB1"
+      },
+      "volts": 24,
+      "active": "low",
+      "label": "functional"
+    },
+    "PROBE_SYNC": {
+      "type": "line",
+      "signals": {
+        "signal": "mcu.PA8"
+      },
+      "note": "one end of the line to the leveling board that Creality's prtouch tests and times its probing by ([prtouch_v2] step_swap_pin)",
+      "label": "functional"
+    }
+  },
+  "unmodelled": {
+    "mcu.PA7": "a line the configuration holds high ([output_pin Height_module2]); what it switches is not known",
+    "mcu.PA0": "the status light's green ([output_pin green_pin])",
+    "mcu.PC1": "the status light's red ([output_pin red_pin])",
+    "mcu.PA1": "the status light's yellow ([output_pin yellow_pin])",
+    "mcu.PC0": "the chamber light ([output_pin light_pin])"
+  },
+  "pins": {
+    "PA4": {
+      "uses": ["bed.pin"]
+    },
+    "PA8": {
+      "uses": ["wire.0"]
+    },
+    "PA11": {
+      "uses": ["stepper_x stop"]
+    },
+    "PA12": {
+      "uses": ["stepper_y stop"]
+    },
+    "PB0": {
+      "uses": ["drivers[2].diag"]
+    },
+    "PB5": {
+      "uses": ["stepper_z dir"]
+    },
+    "PB6": {
+      "uses": ["stepper_z step"]
+    },
+    "PB7": {
+      "uses": ["stepper_y dir"]
+    },
+    "PB8": {
+      "uses": ["stepper_y step"]
+    },
+    "PB9": {
+      "uses": ["stepper_x dir"]
+    },
+    "PB10": {
+      "uses": ["drivers[0].diag"]
+    },
+    "PB11": {
+      "uses": ["drivers[1].diag"]
+    },
+    "PB12": {
+      "uses": ["drivers[0].tx", "drivers[0].rx"]
+    },
+    "PB13": {
+      "uses": ["drivers[1].tx", "drivers[1].rx"]
+    },
+    "PB14": {
+      "uses": ["drivers[2].tx", "drivers[2].rx"]
+    },
+    "PC2": {
+      "uses": ["stepper_x step"]
+    },
+    "PC4": {
+      "uses": ["bed thermistor/analogue in"]
+    },
+    "PC6": {
+      "uses": ["held_low.0"]
+    }
+  },
+  "soldered": [
+    {
+      "part": "driver/tmc2209",
+      "for": "stepper_x",
+      "pins": {
+        "tx": "PB12",
+        "rx": "PB12",
+        "diag": "PB10"
+      }
+    },
+    {
+      "part": "driver/tmc2209",
+      "for": "stepper_y",
+      "pins": {
+        "tx": "PB13",
+        "rx": "PB13",
+        "diag": "PB11"
+      }
+    },
+    {
+      "part": "driver/tmc2209",
+      "for": "stepper_z",
+      "pins": {
+        "tx": "PB14",
+        "rx": "PB14",
+        "diag": "PB0"
+      }
+    }
+  ],
+  "power": {
+    "in_v": 24,
+    "about": "the printer's 24 V supply"
+  },
+  "labels_known": false,
+  "sources": [
+    "pins and what is on them: Creality's printer.cfg F004, Ender-5 Max firmware 1.2.0.24",
+    "host/core/src/cfg.rs (how printer.cfg names them)",
+    "connectors and on-board drivers: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's; the pins of the line to the pad are not known"
+  ]
+}

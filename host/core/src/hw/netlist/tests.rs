@@ -2531,3 +2531,26 @@ fn a_real_ke_moves_at_its_start_and_back_byte_for_byte() {
     assert!(adopt::at_start(&mut m).is_empty() && !adopted(&m.dir));
     eprintln!("moved and back, byte for byte: {} bytes of printer.json", legacy.len());
 }
+
+// ---- the Ender-5 Max: a Nebula Pad with three chip boards, the four gauges on a leveling board under the bed
+
+const E5MAX: &str = "creality/ender5-max";
+
+/// A folder as an Ender-5 Max's fw/: its chips' firmware by name (contents are not read) - the leveling board's is the
+/// K1 bed board's, whose dictionary the simulated chip speaks by (models.json "fw_also").
+fn e5max_fw() -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("scribbler-netlist-e5max-fw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["mcu0_001_G32-mcu0_005_000.bin", "noz0_001_G30-noz0_005_000.bin", "bed0_110_G21-bed0_003_000.bin"] {
+        std::fs::write(dir.join(name), b"").unwrap();
+    }
+    dir
+}
+
+#[test]
+fn the_ender5_max_template_gives_cfg_rs_s_description_byte_for_byte() {
+    let out = lowered_with(&template_text(E5MAX, "Creality printer, from F004/printer.cfg"), Some(&cr10se_cfg()), &e5max_fw());
+    assert_eq!(serde_json::to_string_pretty(&out.description).unwrap(), data("hw", "desc-e5max.json").trim_end());
+    assert_eq!(adopt::template_for("ender5-max").map(|(id, _)| id).as_deref(), Some(E5MAX));
+    assert_eq!(out.guesses[..1], ["heaters: 60 W hotend, 300 W bed"]);
+}

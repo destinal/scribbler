@@ -1,0 +1,106 @@
+{
+  "schema": "board",
+  "id": "creality/e5max-leveling-board",
+  "rev": 1,
+  "name": "Ender-5 Max leveling board (load cells)",
+  "about": "The Ender-5 Max's board under the bed: a GD32E230 reading the four strain gauges. No program for it is published (none in any of Creality's Ender-5 Max updates): it is always simulated.",
+  "chips": [
+    {
+      "id": "bed",
+      "family": "gd32e230",
+      "firmware": {
+        "stock": "bed0_"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "ender5-max",
+      "chip": "bed"
+    }
+  ],
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 230400,
+      "label": "functional"
+    },
+    "STRAIN0": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA2",
+        "data": "bed.PA0"
+      },
+      "label": "functional"
+    },
+    "STRAIN1": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA5",
+        "data": "bed.PA1"
+      },
+      "label": "functional"
+    },
+    "STRAIN2": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA6",
+        "data": "bed.PA3"
+      },
+      "label": "functional"
+    },
+    "STRAIN3": {
+      "type": "hx711",
+      "signals": {
+        "clock": "bed.PA7",
+        "data": "bed.PA4"
+      },
+      "label": "functional"
+    },
+    "PROBE_SYNC": {
+      "type": "line",
+      "signals": {
+        "signal": "bed.PB1"
+      },
+      "note": "the other end of the mainboard's PROBE_SYNC ([prtouch_v2] pres_swap_pin)",
+      "label": "functional"
+    }
+  },
+  "pins": {
+    "PA0": {
+      "uses": ["gauges[0].data"]
+    },
+    "PA1": {
+      "uses": ["gauges[1].data"]
+    },
+    "PA2": {
+      "uses": ["gauges[0].clock"]
+    },
+    "PA3": {
+      "uses": ["gauges[2].data"]
+    },
+    "PA4": {
+      "uses": ["gauges[3].data"]
+    },
+    "PA5": {
+      "uses": ["gauges[1].clock"]
+    },
+    "PA6": {
+      "uses": ["gauges[2].clock"]
+    },
+    "PA7": {
+      "uses": ["gauges[3].clock"]
+    },
+    "PB1": {
+      "uses": ["wire.1"]
+    }
+  },
+  "soldered": [],
+  "labels_known": false,
+  "sources": [
+    "pins and what is on them: Creality's printer.cfg F004, Ender-5 Max firmware 1.2.0.24 ([prtouch_v2] pres0..pres3, [hx711s] sensor0..sensor3: the same pins)",
+    "the chip: GD32E230, as the K1 family's bed board (its firmware's name in the community's flashing notes, bed0_110_G21); its serial line 230400 baud on /dev/ttyS6 (printer.cfg [mcu leveling_mcu])",
+    "connectors: functional names of ours (hw-netlist-design.md 12.1), numbered as F004's [prtouch_v2] numbers its gauges"
+  ]
+}

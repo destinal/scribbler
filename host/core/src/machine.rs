@@ -1682,7 +1682,8 @@ impl Machine {
                 if !self.desc()["mcus"].is_array() {
                     let _ = self.prepare();
                 }
-                let desc = self.desc();
+                let mut desc = self.desc();
+                crate::simchips::mark_simulated_only(&mut desc, &self.model());
                 let mut set = crate::simchips::check_setting(&desc, &self.meta["settings"], k, v).map_err(|e| anyhow!(e))?;
                 let chip_of =
                     |name: &str| desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == name).cloned().unwrap_or(Value::Null);
@@ -2565,7 +2566,13 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     };
     // adb on the board's spare UART besides (`adblink`), with a daemon that serves a serial line
     // (nocry-adbd since 0.2.0); an older one is started for the network alone, as it was
-    if let (Some(adbd), Some((uart, _))) = (&dev.adb, board.adb_uart()) {
+    if let (Some(adbd), Some((board_uart, _))) = (&dev.adb, board.adb_uart()) {
+        // a model whose own chips use the board's spare UART takes another (models.json "adb_uart": the Ender-5 Max's
+        // leveling board is on ttyS6, so adb goes on the shell's ttyS5, and the shell with it)
+        let uart = m["adb_uart"].as_u64().map_or(board_uart, |u| u as u32);
+        if uart != board_uart {
+            say(&format!("adb: ttyS{board_uart} is one of this printer's chip lines: adb on ttyS{uart}"));
+        }
         if let (Some(node), true) = (board.adb_uart_node(), source.is_some()) {
             let _ = node;
             say("adb: a copy of an existing image keeps its kernel and device tree: adb over the network only");
@@ -2582,6 +2589,10 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         } else {
             say("adb: this daemon serves no serial line (nocry-adbd before 0.2.0): adb over the network only");
         }
+    }
+    if dev.shell && dev.adb_uart.is_some() && dev.adb_uart == board.shell().map(|s| s.0) {
+        dev.shell = false;
+        say("shell: adb has the spare serial port the shell would use: the shell is adb's (scribbler adb ID, the adb tab)");
     }
     for k in options.as_object().into_iter().flatten().map(|(k, _)| k) {
         if !(matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY)
@@ -2841,6 +2852,13 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
                 }
                 copy_dir(&cfg, &dir.join("cfg"))?;
                 copy_dir(&fw, &dir.join("fw"))?;
+                // files of the firmware's other chip folders the model takes as well (models.json "fw_also": the
+                // Ender-5 Max's leveling board, which its own folder has nothing for, speaks by the K1 bed board's dictionary)
+                for also in firmware::strings(&m["fw_also"]) {
+                    let from = root.join(m["fw_dir"].as_str().unwrap_or("usr/share/klipper/fw")).join(&also);
+                    let to = dir.join("fw").join(Path::new(&also).file_name().unwrap_or_default());
+                    std::fs::copy(&from, &to).with_context(|| format!("this firmware has no {also}"))?;
+                }
             }
             for units in nano::PACKAGE_DIRS.iter().map(|d| root.join("usr/share/klipper/fw").join(d)).filter(|d| d.is_dir()) {
                 if nano::supported(&m) {
@@ -2857,6 +2875,10 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
                               "mods": {}, "settings": {"network": m["network"].as_str().unwrap_or("none")}});
         if whole {
             meta["settings"]["screen"] = json!(crate::sovol::SCREENS[0]);
+        }
+        // a chip with no program of its own to run (models.json "simulated_only"): simulated from the start
+        for name in cfg::Hints::of_model(&m).simulated_only {
+            meta["settings"][format!("chip.{}", crate::simchips::short_name(&name))] = json!(crate::simchips::SIMULATED);
         }
         if !program_record.is_null() {
             meta["chip_programs"] = program_record;

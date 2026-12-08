@@ -21,6 +21,10 @@
     {
       "model": "ender3-v3-se",
       "chip": "host"
+    },
+    {
+      "model": "ender5-max",
+      "chip": "host"
     }
   ],
   "connectors": {
@@ -35,6 +39,12 @@
       "role": "controller",
       "device": "/dev/ttyS7",
       "label": "functional"
+    },
+    "UART6": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS6",
+      "label": "functional"
     }
   },
   "labels_known": false,
@@ -42,6 +52,7 @@
     "host/core/src/boards.json \"nebula\"",
     "host/core/src/models.json pad/variant",
     "UART1: the KE's, the CR-10 SE's and the Ender-3 V3 SE's printer.cfg ([mcu] serial: /dev/ttyS1)",
-    "UART7: the CR-10 SE's printer.cfg ([mcu nozzle_mcu] serial: /dev/ttyS7)"
+    "UART7: the CR-10 SE's printer.cfg ([mcu nozzle_mcu] serial: /dev/ttyS7)",
+    "UART6: the Ender-5 Max's leveling board's line (its printer.cfg F004 [mcu leveling_mcu] serial: /dev/ttyS6); on the other models adb's spare serial port"
   ]
 }

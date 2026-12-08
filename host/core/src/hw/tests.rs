@@ -13,6 +13,7 @@ fn fixtures() -> Vec<(&'static str, &'static str, Value, Value)> {
     vec![
         ("desc-ke.json", "ender3-v3-ke", none.clone(), none.clone()),
         ("desc-cr10se.json", "cr10-se", none.clone(), none.clone()),
+        ("desc-e5max.json", "ender5-max", none.clone(), none.clone()),
         ("desc-k1.json", "k1", none.clone(), none.clone()),
         ("desc-k1max.json", "k1-max", none.clone(), none.clone()),
         ("desc-k1c.json", "k1c", none.clone(), none.clone()),

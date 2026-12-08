@@ -529,6 +529,10 @@ pub struct Hints {
     /// their GD32H737 a GD32H757, with "board": "creator5" for that mainboard's wiring): the
     /// chip's name in the configuration, or a pattern of it -> (firmware file, family, board).
     pub chips: IndexMap<String, (String, String, Option<String>)>,
+    /// Chips of `chips` whose file gives only the dictionary a simulated chip speaks by: no program for them is
+    /// known, so they are never emulated (models.json "simulated_only": true - the Ender-5 Max's leveling board,
+    /// simulated with the dictionary of the K1 bed board's build that its update carries).
+    pub simulated_only: Vec<String>,
     /// Chips of the configuration that something else than the firmware folder runs (the
     /// printer's attachments: an eddy probe's own chip, a CAN toolhead board), as it names
     /// them: left out of the description without a word about their firmware.
@@ -557,6 +561,8 @@ impl Hints {
                 ))
             })
             .collect();
+        let simulated_only =
+            model["chips"].as_object().into_iter().flatten().filter(|(_, v)| v["simulated_only"] == true).map(|(k, _)| k.clone()).collect();
         Hints {
             stand_in,
             fans,
@@ -564,6 +570,7 @@ impl Hints {
             chip_firmware: model["chip_firmware"].as_str().map(str::to_string),
             cut_switch: model["cut_switch"] == true,
             chips,
+            simulated_only,
             elsewhere: Vec::new(),
         }
     }
@@ -655,6 +662,12 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 m.insert("firmware".into(), json!(file));
                 if let Some(board) = board {
                     m.insert("board".into(), json!(board));
+                }
+                if hints.simulated_only.iter().any(|p| wildcard(p, name)) {
+                    // (machine.rs holds it to simulated: `simchips::mark_simulated_only`)
+                    guesses.push(format!(
+                        "chip \"{name}\": no program for it is known - it is simulated, speaking by the dictionary of {file}"
+                    ));
                 }
                 if family == "gd32h737" {
                     h737.insert(name.clone());
@@ -1660,6 +1673,14 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
             d.insert("accel".into(), json!({"cs": cs, "clk": clk, "mosi": mosi, "miso": miso, "map": axes(s)}));
         }
         break; // one on a hardware SPI bus: not simulated
+    }
+    // Creality's [accel_chip_proxy] (the Ender-5 Max, the CR-10 SE from 1.2): an ADXL345's pins and a LIS2DW's, the same
+    // ones; the proxy takes whichever answers. Ours is the ADXL345 (the simulator's model answers its probe)
+    if let Some(s) = p.sec("accel_chip_proxy").filter(|_| !d.contains_key("accel")) {
+        let adxl: Section = s.iter().filter_map(|(k, v)| Some((k.strip_prefix("adxl345_")?.to_string(), v.clone()))).collect();
+        if let (Some(cs), Some((clk, mosi, miso))) = (p.pin(adxl.get("cs_pin")), bus(&adxl)) {
+            d.insert("accel".into(), json!({"cs": cs, "clk": clk, "mosi": mosi, "miso": miso, "map": axes(&adxl)}));
+        }
     }
     // LIS2DW12s (the Hi: [lis2dw x] on the tool head's chip, [lis2dw y] on a chip under the
     // bed). What each one rides on is not said in so many words: where [resonance_tester]

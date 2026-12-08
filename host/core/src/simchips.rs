@@ -85,13 +85,18 @@ pub fn names(desc: &Value) -> Vec<String> {
     desc["mcus"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str().map(str::to_string)).collect()
 }
 
+/// The description's short name for a chip Klipper's configuration names `name` ("leveling_mcu" -> "bed").
+pub fn short_name(name: &str) -> &str {
+    match name {
+        "leveling_mcu" | "bed_mcu" => "bed",
+        n => n.strip_suffix("_mcu").unwrap_or(n),
+    }
+}
+
 /// The description's name for a chip called `name` there or in Klipper's configuration.
 pub fn chip_named(desc: &Value, name: &str) -> Option<String> {
     let names = names(desc);
-    let short = match name {
-        "leveling_mcu" | "bed_mcu" => "bed",
-        n => n.strip_suffix("_mcu").unwrap_or(n),
-    };
+    let short = short_name(name);
     names.iter().find(|n| *n == name).or_else(|| names.iter().find(|n| *n == short)).cloned()
 }
 
@@ -108,6 +113,23 @@ const SIMULATED_ONLY: &[&str] = &["stm32f446", "stm32g0b1"];
 /// Whether a chip family has no emulated model yet (it can only be simulated).
 pub fn simulated_only(family: &str) -> bool {
     SIMULATED_ONLY.contains(&family)
+}
+
+/// Whether a chip (an entry of the description's "mcus") can only be simulated: its family has no emulated model,
+/// or no program for it is known (`cfg::Hints::simulated_only`).
+pub fn chip_simulated_only(chip: &Value) -> bool {
+    chip["simulated_only"] == true || chip["family"].as_str().is_some_and(simulated_only)
+}
+
+/// Marks the description's chips that the model says have no program of their own (models.json "chips": {NAME:
+/// {"simulated_only": true}}, `cfg::Hints::simulated_only`) as `chip_simulated_only`.
+pub fn mark_simulated_only(desc: &mut Value, model: &Value) {
+    let names: Vec<String> = crate::cfg::Hints::of_model(model).simulated_only.iter().map(|n| short_name(n).to_string()).collect();
+    for chip in desc["mcus"].as_array_mut().into_iter().flatten() {
+        if chip["name"].as_str().is_some_and(|n| names.iter().any(|s| s == n)) {
+            chip["simulated_only"] = json!(true);
+        }
+    }
 }
 
 /// Whether the chip (an entry of the description's "mcus") is on a CAN bus: printer.cfg names it by its canbus_uuid.
@@ -199,6 +221,17 @@ pub fn can_simulate(chip: &Value) -> Result<(), String> {
     Ok(())
 }
 
+/// Why a chip can only be simulated (`chip_simulated_only`), in a sentence.
+fn only_simulated_why(chip: &Value) -> String {
+    let name = chip["name"].as_str().unwrap_or("?");
+    let family = chip["family"].as_str().unwrap_or("");
+    if simulated_only(family) {
+        format!("chip \"{name}\" ({family}) has no emulated model yet: it can only be simulated")
+    } else {
+        format!("chip \"{name}\" has no program of its own to run (none is published): it can only be simulated")
+    }
+}
+
 /// The setting that holds a chip's chosen dictionary (`simdict`): its copy in the printer's folder.
 pub fn dict_key(name: &str) -> String {
     format!("chip.{name}.dict")
@@ -266,12 +299,8 @@ pub fn check_setting(desc: &Value, settings: &Value, key: &str, value: &Value) -
             for c in &chips {
                 can_simulate(c)?;
             }
-        } else if let Some(c) = chips.iter().find(|c| c["family"].as_str().is_some_and(simulated_only)) {
-            return Err(format!(
-                "chips: chip \"{}\" ({}) has no emulated model yet: it can only be simulated",
-                c["name"].as_str().unwrap_or("?"),
-                c["family"].as_str().unwrap_or("")
-            ));
+        } else if let Some(c) = chips.iter().find(|c| chip_simulated_only(c)) {
+            return Err(format!("chips: {}", only_simulated_why(c)));
         }
         out["chips"] = json!(kind);
         for k in settings.as_object().into_iter().flatten().map(|(k, _)| k).filter(|k| k.starts_with("chip.")) {
@@ -286,8 +315,8 @@ pub fn check_setting(desc: &Value, settings: &Value, key: &str, value: &Value) -
     let chip = chips.iter().find(|c| c["name"] == name.as_str()).unwrap_or(&Value::Null);
     if kind == SIMULATED {
         can_simulate(chip)?;
-    } else if let Some(family) = chip["family"].as_str().filter(|f| simulated_only(f)) {
-        return Err(format!("{key}: chip \"{name}\" ({family}) has no emulated model yet: it can only be simulated"));
+    } else if chip_simulated_only(chip) {
+        return Err(format!("{key}: {}", only_simulated_why(chip)));
     }
     out[format!("chip.{name}")] = json!(kind);
     out[dict_key(&name)] = dict.map(Value::String).unwrap_or(Value::Null);
