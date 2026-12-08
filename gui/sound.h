@@ -341,8 +341,21 @@ private:
         const bool show = now || (flash.isValid() && flash.elapsed() < 900);
         if (show != lit) {
             lit = show;
-            setStyleSheet(lit ? "QToolButton { background: #ffd24a; border-radius: 3px; }" : QString());
+            update();
         }
+    }
+    // lit: yellow under the button, painted here - a style sheet would give the button another size each time
+    // (with Breeze 48 x 28 plain, 19 x 19 lit), and the status bar and the window around it would move with each beep
+    void paintEvent(QPaintEvent *e) override
+    {
+        if (lit) {
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0xff, 0xd2, 0x4a));
+            p.drawRoundedRect(QRectF(rect()), 3, 3);
+        }
+        QToolButton::paintEvent(e);
     }
 
     QString id;
