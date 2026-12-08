@@ -30,6 +30,10 @@ maybe in their host USART; they have not been read.
   of the app are both `_`. That matches a version string like `mcu0_004_000` at app+0x200.
 - The jump to the app sets MSP from the app's vector table, but the compiler's epilogue
   then adds 8. **The app starts with SP 8 bytes above its own initial SP** (0x20010008).
+- The loader has no way to read flash back, but it doesn't need one: on the K1 mainboard
+  the GD32's **SWD pins are wired to the SoC** (SWCLK to GPA06, SWDIO to GPA10, next to
+  reset on GPA07). The whole flash can be read from Linux over SWD, without writing to
+  the chip. See [Over SWD, from the SoC](#over-swd-from-the-soc).
 
 ---
 
@@ -393,8 +397,7 @@ RAM-only recovery (`nocry recovery`), so nothing was written to the eMMC. The re
 kernel was rebuilt with UART1, UART7 and UART9 in its device tree, to reach the three
 chips' serial lines.
 
-1. Reset mcu0 through the GPIO chardev (`gpioctl`; `devmem` writes are blocked by
-   STRICT_DEVMEM).
+1. Reset mcu0 through the GPIO chardev (`gpioctl`).
 2. Upload a 1 KiB dumper with `k1flash`, the protocol above.
 3. The dumper sets its SP, switches to the 8 MHz HSI, sets up USART1 for 115 200 at
    8 MHz (BRR = 0x45), and streams the whole flash in a frame: 4096 × `0x55`,
@@ -402,6 +405,64 @@ chips' serial lines.
 4. Capture it with `cat /dev/ttyS7` for 60 s. The 528 400 bytes take about 46 s.
 5. Restore the stock app (`mcu0_120_G32-mcu0_004_000.bin`) with `k1flash` and check
    the version.
+
+This costs the app's first page, which has to be restored afterwards. The SWD route
+below has no such cost.
+
+### Over SWD, from the SoC
+
+Creality wired mcu0's debug port to the X2000E. No stock script or program uses it.
+
+| GD32 | X2000E | Linux |
+| --- | --- | --- |
+| PA14 (SWCLK) | GPA06 | `/dev/gpiochip0` line 6 |
+| PA13 (SWDIO) | GPA10 | `/dev/gpiochip0` line 10 |
+| NRST | GPA07 | `/dev/gpiochip0` line 7 (Creality's `mcu_reset.sh`) |
+| power | GPB28 | `/dev/gpiochip1` line 28 (`mcu_reset.sh`) |
+
+Both SWD lines idle high: a pull-up on the SoC side wins over the GD32's own pulls.
+
+**How the wiring was found.** A pin mapper was uploaded through the loader. It turned
+off SWJ and drove one free GD32 pin at a time high for 40 ms, then low for 40 ms. Before
+each step it sent that pin's number on USART1. On the SoC, a tool read the X2000E's
+GPIO level registers (`PIN`, port A–E, through `/dev/mem`) 15 ms after each number
+arrived. Over three passes, GPA06 followed only PA14 and GPA10 followed only PA13.
+None of the other 48 GD32 pins scanned reached the SoC. Pins the K1 configs wire to
+heaters, fans, steppers, the TMC bus, the SoC UART or the crystal were left alone.
+
+**Reading.** `swdread` bit-bangs SWD from the SoC:
+
+- It claims lines 6 and 10 through the GPIO chardev, so the kernel sets them up as
+  GPIOs.
+- It toggles SWCLK and SWDIO through port A's atomic set and clear registers
+  (`PAT0S`/`PAT0C` at +0x44/+0x48, mapped through `/dev/mem`).
+- It switches SWDIO's direction with `GPIO_V2_LINE_SET_CONFIG` at each turnaround.
+
+The steps are the standard ones:
+1. Line reset, the JTAG-to-SWD sequence (`E79E`), then a second line reset.
+2. Read `IDCODE`, clear the sticky errors through `ABORT`, and power up the debug port.
+3. Set the AHB-AP's `CSW` to 32-bit transfers with auto-increment.
+4. Read 256 words per `TAR` write (the auto-increment stays inside a 1 KiB block),
+   using posted reads with `RDBUFF` for the last word of each block.
+
+The read runs while the loader holds the link (after `0x75`, so it does not start the
+app), and the whole 512 KiB takes **6.6 s**. Then `02 fd` starts Klipper.
+
+What the chip reported:
+
+| | Value |
+| --- | --- |
+| DP `IDCODE` | `0x2BA01477` (ARM SW-DP) |
+| AP `IDR` | `0x24770011` (Cortex-M4 AHB-AP) |
+| `DBG_ID` (0xE0042000) | `0x21040414`: device 0x414, rev 0x2104 |
+| Flash size (0x1FFFF7E0) | 512 KiB |
+| Option bytes | `FFFF5AA5 FFFFFFFF`: `SPC` = `A5`, so no read protection |
+| `FMC_OBSTAT` | `0x03FFFFFC` |
+
+The SWD image matches the serial dump byte for byte. The only difference is the
+dumper's own page, 0x08003000–0x080037FF, which now holds stock Klipper again. Its
+loader is identical to the serial dump's, and its app equals
+`mcu0_120_G32-mcu0_004_000.bin`.
 
 ### Dead ends, explained by the code
 
@@ -422,7 +483,14 @@ MD5     0637abe61df78f1191eab1b0b33ee543
 SHA256  91ba1b512e232e8c78f38eef2e4f20d61f3247e97fc05ce9bb5213fea6720242
 ```
 
-The full 512 KiB flash image (its app area holds the dumper and the rest of the old Klipper image):
+The full 512 KiB flash image as stock (loader + `mcu0_004_000`, read over SWD):
+
+```
+MD5     230ec1de6492fdf3726470a039482e04
+SHA256  7d77c102c2f169b4b4168543643c0fdddf59e511e2eaaf2c73fdfcc3f9959fb6
+```
+
+The serial dump's 512 KiB image (its app area holds the dumper and the rest of the old Klipper image):
 
 ```
 MD5     37dfdb15b3057c4e818dd5d201e10b13
