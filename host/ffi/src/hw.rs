@@ -142,7 +142,10 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
 /// | "rename" (part, to) | "disable" / "enable" (what: a part, a board, board.chip) | "run"
 /// (chip or "all", kind) | "undo" | "history" | "revert" (to: a stamp or "template") | "lint"
 /// (read anew) | "ack" / "unack" / "fix" (key; fix without one: all from the config) | "adopt"
-/// (dry_run, anyway) | "unadopt". The answer: {"lines": what the command says}; adopt adds "identical",
+/// (dry_run, anyway) | "unadopt" | "kits" (adds "kits") | "kit-preview" (kit, values: the add-kit words; adds
+/// "preview") | "add-kit" (kit, values, dry_run) | "remove-kit" (kit) | "replace" (part, type, values) | "board"
+/// (board, type) | "update" (path: a correction's path, boards.NAME or all) | "export" (parts: [] for all; adds
+/// "text": printer.cfg lines to put in by hand - nothing writes printer.cfg). The answer: {"lines": what the command says}; adopt adds "identical",
 /// "switched", "template" and "differences" (in words, one a line), lint "report". A refusal is {"ok": false, "error"}.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) -> *mut c_char {
@@ -206,6 +209,26 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
                 done.lines
             }
             "unadopt" => netlist::adopt::unadopt(&mut m)?,
+            // phases 6 and 7: kits, another type in a part's place, another board, a correction taken, the lines
+            "kits" => {
+                out["kits"] = json!(netlist::kit::offered(&m));
+                Vec::new()
+            }
+            "kit-preview" => {
+                out["preview"] = netlist::kit::preview(&m, &word("kit"), &pairs())?;
+                Vec::new()
+            }
+            "add-kit" => netlist::kit::add_kit(&m, &word("kit"), &pairs(), op["dry_run"] == true)?,
+            "remove-kit" => netlist::kit::remove_kit(&m, &word("kit"))?,
+            "replace" => netlist::edit::replace(&m, &word("part"), &word("type"), &pairs())?,
+            "board" => netlist::edit::board(&m, &word("board"), &word("type"))?,
+            "update" => netlist::update::update(&m, &word("path"))?,
+            "export" => {
+                let only: Vec<String> =
+                    op["parts"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
+                out["text"] = json!(netlist::export::text(&m, (!only.is_empty()).then_some(&only[..]))?);
+                Vec::new()
+            }
             other => anyhow::bail!("nvm_hw_do_json: no such op \"{other}\""),
         };
         out["lines"] = json!(lines);

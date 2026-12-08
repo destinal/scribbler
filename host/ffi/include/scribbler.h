@@ -122,7 +122,12 @@ char *nvm_hw_config_json(const char *id, const char *what);
  *   "undo"} | {"op": "history"} | {"op": "revert", "to": stamp or "template"} | {"op": "lint",
  *   "all"} (printer.cfg read anew; adds "report") | {"op": "ack"|"unack", "key"} | {"op": "fix",
  *   "key" (absent: all the config can cure)} | {"op": "adopt", "dry_run"} (adds "identical",
- *   "switched") | {"op": "unadopt"} -> {"ok", "lines": [what the command says]}; a refusal is
+ *   "switched") | {"op": "unadopt"} | {"op": "kits"} (adds "kits": [{id, name, about, fits, fitted,
+ *   params}]) | {"op": "kit-preview", "kit", "values"} (adds "preview": {parts [{name, is, type_name, label,
+ *   on, choices, set, run, takes, guessed}], note, lines, params}) | {"op": "add-kit", "kit", "values",
+ *   "dry_run"} | {"op": "remove-kit", "kit"} | {"op": "replace", "part", "type", "values"} | {"op":
+ *   "board", "board", "type"} | {"op": "update", "path"} | {"op": "export", "parts": [...]} (adds "text")
+ *   -> {"ok", "lines": [what the command says]}; a refusal is
  *   {"ok": false, "error"}. Nothing here writes the printer's printer.cfg. */
 char *nvm_hw_file_json(const char *id);
 char *nvm_hw_do_json(const char *id, const char *op_json);

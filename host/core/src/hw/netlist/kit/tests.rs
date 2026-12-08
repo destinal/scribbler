@@ -298,3 +298,21 @@ fn a_disabled_wifi_module_or_no_ethernet_adapter_is_no_such_network() {
     assert!(super::super::net::check(&m.dir, "ethernet", |_| true).is_ok());
     assert!(super::super::net::check(&m.dir, "wifi", adapter).is_ok());
 }
+
+#[test]
+fn the_add_sheet_sees_the_kits_parts_before_they_are_written() {
+    let m = k1c_printer("preview", json!({}));
+    let before = file(&m);
+    let kits = offered(&m);
+    assert!(kits.iter().any(|k| k["id"] == "creality/k1-cfs-kit" && k["fits"] == true && k["fitted"] == false), "{kits:?}");
+    let p = preview(&m, "creality/k1-cfs-kit", &[("boxes".to_string(), "2".to_string())]).unwrap();
+    let parts = p["parts"].as_array().unwrap();
+    let named = |n: &str| parts.iter().find(|x| x["name"] == n).unwrap_or_else(|| panic!("{n}: {p}"));
+    assert_eq!(named("cutter_switch")["choices"], json!(["nozzle.nozzle.PA8", "nozzle.nozzle.PA9"]));
+    assert_eq!(named("cutter_lever")["guessed"], json!(["x", "touch", "home", "end"]));
+    assert_eq!(named("filament_sensor_2")["takes"], true);
+    assert!(parts.iter().any(|x| x["name"] == "cfs2") && named("cfs1")["run"] == "model");
+    assert!(p["note"].as_str().unwrap().starts_with("ASSUMED"));
+    // nothing written
+    assert_eq!(file(&m), before);
+}

@@ -527,6 +527,77 @@ pub fn add_kit(m: &crate::machine::Machine, kit_id: &str, args: &[(String, Strin
     edit::write(m, &base, &text, said)
 }
 
+/// The kits a printer on its hardware file can take, for the Hardware page's Add: [{id, name, about, fits (this
+/// printer's model is one of them), fitted (its parts are in the file), params}].
+pub fn offered(m: &crate::machine::Machine) -> Vec<Value> {
+    let text = edit::file(m).unwrap_or_default();
+    let doc = jsonc::parse(&text).map(|d| d.value).unwrap_or(Value::Null);
+    let models = models_of(&doc);
+    all()
+        .into_iter()
+        .map(|(id, k)| {
+            let fits = k["fits"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|f| models.iter().any(|m| m == f));
+            let fitted = doc["parts"].as_object().into_iter().flatten().any(|(_, p)| p["kit"] == id.as_str());
+            json!({"id": id, "name": k["name"], "about": k["about"], "fits": fits, "fitted": fitted, "params": k["params"]})
+        })
+        .collect()
+}
+
+/// What adding a kit would put into the file, without writing it (the Add sheet's last step): {"parts": [{name, is,
+/// type_name, label, on (where it goes, as the file would say), choices (the places the kit offers for it: the
+/// first is its default), set, run, takes (a part of the printer's own the kit uses), guessed (values only assumed
+/// for this model)}], "note" (the kit's word for this model), "lines" (what adding says)}; a refusal is the error.
+pub fn preview(m: &crate::machine::Machine, kit_id: &str, args: &[(String, String)]) -> anyhow::Result<Value> {
+    let k = kit(kit_id)?;
+    let old = edit::file(m)?;
+    let defs = super::defs_of(&m.dir);
+    let (text, lines) = apply(&old, kit_id, &defs, args)?;
+    super::lowered_text(&m.dir, &m.dir.join("cfg-now"), &text).map_err(|e| anyhow::anyhow!("{e:#}"))?;
+    let before = jsonc::parse(&old).map_err(|e| anyhow::anyhow!(e.what))?.value;
+    let after = jsonc::parse(&text).map_err(|e| anyhow::anyhow!(e.what))?.value;
+    let from = before["from"].as_str().unwrap_or("");
+    let mark = &k["marks"][from];
+    // the kit's words in the machine's: roles to its boards (ROLE= given, else the board of the type), part names
+    let mut roles = Map::new();
+    for (role, is) in k["needs"].as_object().into_iter().flatten() {
+        let given = args.iter().find(|(a, _)| a == role).map(|(_, b)| b.clone());
+        let found = after["boards"].as_object().into_iter().flatten().find(|(_, b)| b["is"] == *is).map(|(n, _)| n.clone());
+        if let Some(b) = given.or(found) {
+            roles.insert(role.clone(), json!(b));
+        }
+    }
+    let prefix = args.iter().find(|(a, _)| a == "as").map(|(_, p)| p.clone()).unwrap_or_default();
+    let names: Map<String, Value> =
+        k["parts"].as_object().into_iter().flatten().map(|(n, _)| (n.clone(), json!(format!("{prefix}{n}")))).collect();
+    let mut parts = Vec::new();
+    for (name, p) in after["parts"].as_object().into_iter().flatten() {
+        let was = &before["parts"][name];
+        // (the kit's parts, and a part of the printer's own that the kit takes)
+        if *was == *p || (p["kit"] != kit_id && was.is_null()) {
+            continue;
+        }
+        // the kit's own entry for it (a prefix aside): its choices of place
+        let own =
+            k["parts"].as_object().into_iter().flatten().find(|(kn, _)| name.ends_with(kn.as_str())).map(|(kn, v)| (kn.clone(), v.clone()));
+        let choices: Vec<Value> = own
+            .as_ref()
+            .and_then(|(_, v)| v["on"]["signal"].as_object().cloned())
+            .map(|o| {
+                std::iter::once(o["default"].clone())
+                    .chain(o["or"].as_array().cloned().unwrap_or_default())
+                    .map(|c| json!(resolved(c.as_str().unwrap_or(""), &roles, &names)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let is = p["is"].as_str().unwrap_or("");
+        let guessed = if own.as_ref().is_some_and(|(kn, _)| mark["part"] == kn.as_str()) { mark["guessed"].clone() } else { json!([]) };
+        parts.push(json!({"name": name, "is": is, "type_name": defs.get("devices", is).map(|t| t["name"].clone()).unwrap_or(Value::Null),
+                          "label": p["label"], "on": p["on"], "choices": choices, "set": p["set"], "run": p["run"],
+                          "takes": !was.is_null(), "guessed": guessed}));
+    }
+    Ok(json!({"kit": kit_id, "name": k["name"], "parts": parts, "note": mark["note"], "lines": lines, "params": k["params"]}))
+}
+
 /// `hw ID remove-kit KIT`: the parts that came with a kit out of the file (a part of the printer's own that the
 /// kit used keeps its place; what the kit gave it is taken back).
 pub fn remove_kit(m: &crate::machine::Machine, kit_id: &str) -> anyhow::Result<Vec<String>> {
