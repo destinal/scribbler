@@ -52,8 +52,8 @@ public:
         span->setAccessibleName(tr("Time shown"));
         row->addWidget(span);
         bar = new QScrollBar(Qt::Horizontal);
-        bar->setToolTip(tr("Back through the run; at the right end the graphs follow the printer"));
-        bar->setAccessibleName(tr("Time shown, back through the run"));
+        bar->setToolTip(tr("Scroll back through the run; at the right end the graphs follow live"));
+        bar->setAccessibleName(tr("Position in the run"));
         row->addWidget(bar, 1);
         v->addLayout(row);
         connect(span, &QComboBox::currentIndexChanged, this, [this] { follow = true; place(); });
@@ -164,7 +164,7 @@ private:
         auto part = [](const QColor &c, const QString &t) { return QStringLiteral("<span style=\"color: %1\">%2</span>").arg(c.name(), t.toHtmlEscaped()); };
         const QString gap = QStringLiteral("&nbsp;&nbsp;&nbsp;");
         QString t = QStringLiteral("<b>%1</b>").arg(tr("Temperature"));
-        QString s = QStringLiteral("<b>%1</b>").arg(tr("Speed against a real printer"));
+        QString s = QStringLiteral("<b>%1</b>").arg(tr("Speed compared with a real printer"));
         if (!rows.isEmpty()) {
             const Row &r = rows.last();
             // (where the thermistor's differs: beside it)
@@ -327,7 +327,7 @@ private:
             }
             if (rows.isEmpty()) {
                 p.setPen(l.softer);
-                p.drawText(r, Qt::AlignCenter, RunGraphs::tr("Drawn while the printer runs"));
+                p.drawText(r, Qt::AlignCenter, RunGraphs::tr("Shown while the printer is running"));
             }
         }
 

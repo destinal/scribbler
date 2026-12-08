@@ -129,19 +129,19 @@ public:
         list->setSelectionMode(QAbstractItemView::NoSelection);
         list->setFocusPolicy(Qt::NoFocus);
         for (const Printer &p : printers) {
-            auto *it = new QTreeWidgetItem(list, {p.name, tr("asking…")});
+            auto *it = new QTreeWidgetItem(list, {p.name, tr("checking…")});
             it->setToolTip(0, p.id);
         }
         list->resizeColumnToContents(0);
         list->setColumnWidth(0, qMax(list->columnWidth(0) + 24, 160));
         list->setMaximumHeight(qMin(60 + 26 * int(printers.size()), 260));
         l->addWidget(list);
-        auto *say = new QLabel(tr("Left running, they go on without the launcher: the next time it is opened they are in its list again, "
-                                  "with their screens, logs and Power off. Stopped, each is switched off as with Power off - "
+        auto *say = new QLabel(tr("Printers left running keep going without the launcher: the next time you open it they are back in its list, "
+                                  "with their screens, logs and Power off. Stopping one is the same as Power off - "
                                   "a print in progress is lost."));
         say->setWordWrap(true);
         l->addWidget(say);
-        every = new QCheckBox(tr("Do this every time (Preferences can change it)"));
+        every = new QCheckBox(tr("Always do this (you can change it in Preferences)"));
         every->setObjectName("quit-every-time");
         l->addWidget(every);
         auto *bb = new QDialogButtonBox;
@@ -184,7 +184,7 @@ private:
                     text += tr(": %1, %2 %").arg(j["file"].toString()).arg(j["progress"].toDouble(), 0, 'f', 0);
             } else if (st.isEmpty()) {
                 unknown = true;
-                text = tr("whether it prints is not known (nothing answers on its network)");
+                text = tr("print status unknown (no answer on its network)");
             } else {
                 static const QHash<QString, QString> names = {{"idle", tr("No print")}, {"finished", tr("Print finished")},
                                                               {"failed", tr("Print failed")}, {"stopped", tr("Print stopped")}};

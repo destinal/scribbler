@@ -361,9 +361,9 @@ private:
             if (!id.isEmpty()) {
                 group(tr("Faster, less faithful"), tr("Each of these makes the printer behave less like the real one. All are off unless you choose them."), fast,
                       hidden || advanced ? (advanced ? tr("Fewer") : tr("Show the settings for special cases")) : QString());
-                group(tr("Changes to the printer's own disk"), tr("scribbler leaves the printer's disk alone. These are the exceptions, and each names what it writes."), disk, QString());
+                group(tr("Changes to the printer's own disk"), tr("scribbler leaves the printer's disk alone. These are the exceptions, and each says what it writes."), disk, QString());
                 group(tr("Network"), tr("How the printer sees the outside world."), net, QString());
-                group(tr("This printer"), tr("On this computer only: nothing here is written to the printer."), own, QString());
+                group(tr("This printer"), tr("Stored on this computer only: nothing here is written to the printer."), own, QString());
             }
         }
         refreshItems();
@@ -523,7 +523,7 @@ private:
             it.real->setRange(0, 50);
             it.real->setSingleStep(0.5);
             it.real->setDecimals(1);
-            it.real->setSpecialValueText(tr("as usual (20 times)"));
+            it.real->setSpecialValueText(tr("default (20 times)"));
             it.real->setSuffix(tr(" times"));
             it.real->setAccessibleName(tr("At most this much slower"));
             QDoubleSpinBox *s = it.real;
@@ -533,7 +533,7 @@ private:
             });
             h->addWidget(it.real);
         } else if (key == "fixed") {
-            it.button = new QPushButton(tr("Take it away"));
+            it.button = new QPushButton(tr("Remove"));
             it.button->setProperty("shell", "small");
             connect(it.button, &QPushButton::clicked, this, [this] {
                 setSettings(QJsonObject{{"busy_slow", QJsonValue()}, {"probe_slow", QJsonValue()}, {"slow", QJsonValue()}}, tr("Fixed slow-down"));
@@ -572,7 +572,7 @@ private:
             n += differs(v.toObject());
         const int sim = simulatedChips();
         n += sim > 0;
-        summary->setText(tweaks.isEmpty() ? QString() : n == 0 ? tr("As the real printer: nothing switched on") : n == 1 ? tr("1 thing differs from the real printer") : tr("%1 things differ from the real printer").arg(n));
+        summary->setText(tweaks.isEmpty() ? QString() : n == 0 ? tr("Same as the real printer: nothing turned on") : n == 1 ? tr("1 thing differs from the real printer") : tr("%1 things differ from the real printer").arg(n));
         summary->setVisible(!tweaks.isEmpty());
         summary->setStyleSheet(QStringLiteral("background: %1; color: %2; border-radius: 8px; padding: 7px 14px; font-weight: 500;")
                                    .arg((n ? l.noteBack : l.okBack).name(), (n ? l.waitText : l.okText).name()));
@@ -630,9 +630,9 @@ private:
                     tag = tr("from the next start");
                     amber = true;
                 } else if (!t["enabled"].toBool() && tid == "adb") {
-                    tag = tr("chosen when it was made");
+                    tag = tr("set when the printer was created");
                 } else if (!t["enabled"].toBool()) {
-                    tag = layer == "image" && running ? tr("only while it is off") : layer == "live" && !running ? tr("applied while it runs") : tr("not now");
+                    tag = layer == "image" && running ? tr("only while off") : layer == "live" && !running ? tr("applied while running") : tr("not now");
                     tagTip = t["why_not"].toString();
                 } else if (away && it.onOff && !it.onOff->isChecked()) {
                     tag = tr("differs");        // (something the real printer does is switched off)
@@ -641,16 +641,16 @@ private:
                     tag = tr("differs");        // (a profile of one's own)
                     amber = true;
                 } else if (layer == "live" && running) {
-                    tag = tr("at once");
+                    tag = tr("immediate");
                 }
             } else if (it.key == "chips") {
                 const int all = int(tweaks["chips"].toArray().size());
                 name = tr("Controller chips");
                 line = sim == 0 ? tr("All %1 emulated: each runs the device's actual firmware.").arg(all)
-                                : tr("%1 of %2 simulated: our own translation of the firmware's code, fast, only as accurate as our translation.").arg(sim).arg(all);
+                                : tr("%1 of %2 simulated: our own translation of the firmware's code (fast, but only as accurate as our translation).").arg(sim).arg(all);
                 detail = tr("Emulated: the chip runs the device's actual firmware in an emulated processor (most accurate). "
                             "Simulated: our own translation of the firmware's code into scribbler's engine (fast; only as accurate as our translation). "
-                            "The choice is made for each chip, on the Hardware page.");
+                            "You choose for each chip on the Hardware page.");
                 if (sim) {
                     tag = tr("differs");
                     amber = true;
@@ -665,16 +665,16 @@ private:
                     it.choice->setCurrentIndex(qMax(0, it.choice->findData(netNow)));
                 }
                 name = tr("Connection");
-                line = netNow == "ethernet" ? tr("A cable into the emulator's own little network.")
-                       : netNow == "wifi" ? tr("The emulated Wi-Fi chip: the printer joins \"scribbler-open\" or \"scribbler\" from its own screen.")
-                       : netNow == "both" ? tr("A cable and the Wi-Fi chip at once.")
+                line = netNow == "ethernet" ? tr("A cable into the emulator's own small network.")
+                       : netNow == "wifi" ? tr("The emulated Wi-Fi chip: join \"scribbler-open\" or \"scribbler\" on the printer's screen.")
+                       : netNow == "both" ? tr("A cable and the Wi-Fi chip together.")
                                           : tr("Nothing plugged in: no web page, no slicer, no job service.");
-                detail = tr("With a cable the printer gets an address by itself, and its web page and Creality's LAN protocol are reachable on this computer (127.0.0.1). "
-                            "On Wi-Fi it finds the networks \"scribbler\" (password \"scribbler\") and \"scribbler-open\", to join from its own screen. "
-                            "With both, as on a real K1 Max, this computer follows whichever is in use: Ethernet first, Wi-Fi once Ethernet goes.");
+                detail = tr("With a cable the printer gets an address automatically, and its web page and Creality's LAN protocol are reachable on this computer (127.0.0.1). "
+                            "On Wi-Fi it sees the networks \"scribbler\" (password \"scribbler\") and \"scribbler-open\"; join one from the printer's screen. "
+                            "With both, as on a real K1 Max, this computer uses whichever is active: Ethernet first, Wi-Fi when Ethernet goes down.");
             } else if (it.key == "name") {
                 name = tr("Name");
-                line = tr("Shown in the list and on its window.");
+                line = tr("Shown in the list and on the printer's window.");
                 if (!it.edit->hasFocus())
                     it.edit->setText(status["name"].toString());
             } else if (it.key == "screen") {
@@ -688,25 +688,25 @@ private:
                 }
                 name = tr("Screen mounted");
                 const QString known = mount::name(status, turn);
-                line = turn == built ? tr("As built: %1, as the printer comes.").arg(mount::shape(status, turn))
-                     : known.isEmpty() ? tr("Turned to %1°, %2: not as built, as a remounted screen is.").arg(turn).arg(mount::shape(status, turn))
-                                       : tr("%1: %2°, %3. Not as built, as a remounted screen is.").arg(known).arg(turn).arg(mount::shape(status, turn));
-                detail = tr("How the printer's screen is mounted: the window shows its picture turned so far clockwise, and the touch follows the turn. "
-                            "The firmware is not told: it draws as it always does, so its own screens stand sideways on a turn it was not made for "
-                            "(Creality's on the Nebula Pad at 0°; SimpleAF's GrumpyScreen draws for the landscape holder SimpleAF's guide has the pad put in). "
-                            "A real screen can be mounted so, so this is not counted as a difference from the real printer. "
-                            "A running printer's window turns at once. Command line: scribbler set %1 rotate=0|90|180|270 (null: as built, %2°).").arg(id).arg(built);
+                line = turn == built ? tr("As built: %1, as the printer ships.").arg(mount::shape(status, turn))
+                     : known.isEmpty() ? tr("Turned to %1°, %2: not as built, like a remounted screen.").arg(turn).arg(mount::shape(status, turn))
+                                       : tr("%1: %2°, %3. Not as built, like a remounted screen.").arg(known).arg(turn).arg(mount::shape(status, turn));
+                detail = tr("How the printer's screen is mounted: the window shows its picture rotated clockwise by this much, and touch follows the rotation. "
+                            "The firmware is not told: it draws as it always does, so its screens appear sideways at a rotation they were not designed for "
+                            "(Creality's on the Nebula Pad at 0°; SimpleAF's GrumpyScreen is drawn for the landscape holder that SimpleAF's guide uses). "
+                            "A real screen can be mounted this way, so this does not count as a difference from the real printer. "
+                            "A running printer's window rotates immediately. Command line: scribbler set %1 rotate=0|90|180|270 (null: as built, %2°).").arg(id).arg(built);
                 if (shown >= 0 && shown != turn) {
                     tag = tr("from the next start");
                     amber = true;
                 } else if (shown >= 0) {
-                    tag = tr("at once");
+                    tag = tr("immediate");
                 }
             } else if (it.key == "lag") {
                 name = tr("Slow-down limit");
-                line = tr("How many times slower than real time it may run when this computer is busy.");
-                detail = tr("Time slows for the whole printer, as far as it takes, when a chip's emulator falls behind, the board's processors are too busy, "
-                            "or one of Klipper's deadlines comes near; Klipper sees no clock bend. Usual: at most 20 times; 1: never.");
+                line = tr("The most it may slow down from real time when this computer is busy.");
+                detail = tr("Time slows down for the whole printer, as much as needed, when a chip's emulator falls behind, the board's processors are too busy, "
+                            "or one of Klipper's deadlines gets close; Klipper never sees the clock jump. Default: at most 20 times; 1: never.");
                 if (!it.real->hasFocus()) {
                     QSignalBlocker b(it.real);
                     it.real->setValue(set["lag_slow"].toDouble());
@@ -717,14 +717,14 @@ private:
                     if (set[k].toDouble() > 0)
                         fixed << QStringLiteral("%1=%2").arg(QLatin1String(k)).arg(set[k].toDouble());
                 name = tr("Fixed slow-down, set by hand");
-                line = tr("Set on the command line: %1. Without it, time slows only where it must, by itself.").arg(fixed.join(", "));
+                line = tr("Set on the command line: %1. Without it, time slows down automatically, only where needed.").arg(fixed.join(", "));
                 tag = tr("differs");
                 amber = true;
             } else if (it.key == "sound") {
                 const QJsonValue s = set["sound"];
-                name = tr("Its beeps on this computer");
-                line = s.isString() ? tr("Set for this printer.") : tr("As Preferences says for every printer, until set here.");
-                detail = tr("The printer's buzzer is heard while its window is open. The speaker button at the bottom of that window is the same switch, and has the volume.");
+                name = tr("Printer beeps on this computer");
+                line = s.isString() ? tr("Set for this printer.") : tr("Uses the setting in Preferences, unless set here.");
+                detail = tr("You hear the printer's buzzer while its window is open. The speaker button at the bottom of that window is the same switch, and also sets the volume.");
                 it.onOff->setChecked(s.isString() ? s.toString() == "on" : soundDefaultOn());
                 it.onOff->setAccessibleName(name);
             }
@@ -749,7 +749,7 @@ private:
         for (const auto &w : rs["items"].toArray())
             what << w.toObject()["what"].toString();
         restartNote->setVisible(restarting || (running && rs["needed"].toBool()));
-        restartText->setText(restarting ? tr("Restarting Klipper… (waiting until it is back)")
+        restartText->setText(restarting ? tr("Restarting Klipper… (waiting for it to come back)")
                              : tr("Klipper needs a restart for: %1.").arg(what.join("; ")) + (rs["allowed"].toBool() ? QString() : QStringLiteral(" ") + rs["why"].toString()));
         restartButton->setVisible(!restarting);
         restartButton->setEnabled(rs["allowed"].toBool());
@@ -795,7 +795,7 @@ private:
     {
         const QByteArray i = id.toUtf8(), v = QJsonDocument(o).toJson(QJsonDocument::Compact);
         async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, name](const QJsonObject &r) {
-            say(r["ok"].toBool() ? tr("%1: kept.").arg(name) : r["error"].toString(), !r["ok"].toBool());
+            say(r["ok"].toBool() ? tr("%1: saved.").arg(name) : r["error"].toString(), !r["ok"].toBool());
             fetch();
             if (onChanged)
                 onChanged();
@@ -810,7 +810,7 @@ private:
         const QByteArray i = id.toUtf8(), t = tid.toUtf8();
         async(this, [i, t] { return take(nvm_tweak_prepare_json(i.constData(), t.constData())); }, [this, tid, name](const QJsonObject &r) {
             pending.remove(tid);
-            say(r["ok"].toBool() ? tr("%1: done%2.").arg(name, r["staged"].toBool() ? tr("; it needs a Klipper restart to be kept") : QString()) : r["error"].toString(), !r["ok"].toBool());
+            say(r["ok"].toBool() ? tr("%1: done%2.").arg(name, r["staged"].toBool() ? tr("; restart Klipper to keep it") : QString()) : r["error"].toString(), !r["ok"].toBool());
             fetch();
         });
         refreshItems();

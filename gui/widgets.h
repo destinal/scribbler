@@ -657,7 +657,7 @@ public:
     {
         setFixedSize(76, 76);
         setCursor(Qt::PointingHandCursor);
-        setToolTip(tr("The printer's knob. Turn: the mouse wheel over it, or drag its rim round. Press: click its middle (hold for a long press)."));
+        setToolTip(tr("The printer's knob. Turn: scroll the mouse wheel over it, or drag its rim. Press: click the middle (hold for a long press)."));
     }
     // a detent to the right (clockwise) or, below zero, to the left
     void turn(int detents)
@@ -791,11 +791,11 @@ public:
         row->setSpacing(10);
         left = new QToolButton;
         left->setArrowType(Qt::LeftArrow);
-        left->setToolTip(tr("Turn the knob one step to the left: up a list (key: Left or Up)"));
+        left->setToolTip(tr("Turn the knob one step left: moves up a list (key: Left or Up)"));
         left->setAutoRepeat(true);
         right = new QToolButton;
         right->setArrowType(Qt::RightArrow);
-        right->setToolTip(tr("Turn the knob one step to the right: down a list (key: Right or Down)"));
+        right->setToolTip(tr("Turn the knob one step right: moves down a list (key: Right or Down)"));
         right->setAutoRepeat(true);
         for (QAbstractButton *b : {left, right})
             b->setFocusPolicy(Qt::NoFocus);     // the keys stay with the screen
@@ -815,9 +815,9 @@ public:
         QFont f = hint->font();
         f.setPointSizeF(f.pointSizeF() * 0.85);
         hint->setFont(f);
-        hint->setToolTip(tr("Right and Down (and the wheel down) go down a list, Left and Up go up; Enter presses the knob. "
-                            "The wheel over the screen's picture turns the knob too, and a click on it presses. "
-                            "A frame round the screen shows that the keys go to the knob; after a click on the screen they stay there."));
+        hint->setToolTip(tr("Right and Down (and scrolling down) move down a list, Left and Up move up; Enter presses the knob. "
+                            "Scrolling over the screen also turns the knob, and clicking it presses. "
+                            "A frame around the screen shows when the keys go to the knob; after you click the screen they stay there."));
         hint->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
         beeper = new QLabel;
         beeper->setFont(f);
@@ -842,7 +842,7 @@ public:
         const bool lit = on || count != beeps;
         beeps = count;
         beeper->setText(count ? tr("♪ %1").arg(count) : tr("♪"));
-        beeper->setToolTip(tr("The printer's beeper: lit while it sounds, with how often it has since the start. No sound is played."));
+        beeper->setToolTip(tr("The printer's beeper: lit while it sounds, with a count of beeps since start. No sound is played."));
         beeper->setStyleSheet(lit ? "color: #ffd24a; font-weight: bold" : "color: gray");
     }
 
@@ -1104,7 +1104,7 @@ public:
     {
         if (n != name) {
             name = n;
-            setToolTip(tr("Lights \"%1\" ([neopixel %1] in the printer's configuration), as the firmware drives them").arg(n));
+            setToolTip(tr("Lights \"%1\" ([neopixel %1] in the printer's configuration), as set by the firmware").arg(n));
             update();
         }
     }

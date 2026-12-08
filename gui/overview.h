@@ -77,7 +77,7 @@ public:
         c->addStretch(1);
 
         // Reach it
-        c = card(tr("Reach it"));
+        c = card(tr("Connect"));
         reach = new QVBoxLayout;
         reach->setSpacing(8);
         c->addLayout(reach);
@@ -86,19 +86,19 @@ public:
         c->addStretch(1);
 
         // What it is
-        c = card(tr("What it is"));
+        c = card(tr("About"));
         what = new QVBoxLayout;
         what->setSpacing(8);
         c->addLayout(what);
         c->addStretch(1);
-        c->addWidget(link(tr("See and change its hardware"), [this] { if (onHardware) onHardware(); }), 0, Qt::AlignLeft);
+        c->addWidget(link(tr("View and edit hardware"), [this] { if (onHardware) onHardware(); }), 0, Qt::AlignLeft);
 
         // How it differs
         c = card(tr("How it differs from the real printer"));
         differs = new QVBoxLayout;
         differs->setSpacing(8);
         c->addLayout(differs);
-        faithful = words(tr("Nothing switched on: every chip is emulated (it runs the device's actual firmware), and nothing is sped up."), l.soft);
+        faithful = words(tr("None: every chip is emulated (running the device's actual firmware), and nothing is sped up."), l.soft);
         c->addWidget(faithful);
         c->addStretch(1);
         c->addWidget(link(tr("Change them"), [this] { if (onDiffers) onDiffers(); }), 0, Qt::AlignLeft);
@@ -155,7 +155,7 @@ public:
                 rows << QStringList{tr("Wi-Fi name"), QStringLiteral("scribbler-open"), QString()};
         }
         fill(reach, reachRows, rows, true);
-        reachNote->setText(s.isEmpty() ? QString() : !on ? tr("These answer once the printer is started.") : rows.isEmpty() ? tr("It has no network and no adb: both are chosen in Settings.") : QString());
+        reachNote->setText(s.isEmpty() ? QString() : !on ? tr("Available once the printer is running.") : rows.isEmpty() ? tr("No network and no adb: you can turn them on in Settings.") : QString());
         reachNote->setVisible(!reachNote->text().isEmpty());
 
         // What it is
@@ -166,7 +166,7 @@ public:
             const QJsonObject board = s["board"].toObject();
             if (!board["name"].toString().isEmpty())
                 rows << QStringList{tr("Host board"), board["soc"].toString().isEmpty() ? board["name"].toString() : QStringLiteral("%1, %2").arg(board["name"].toString(), board["soc"].toString())};
-            rows << QStringList{tr("Made"), shell::whenShort(s["created"].toDouble())};
+            rows << QStringList{tr("Created"), shell::whenShort(s["created"].toDouble())};
             const double bytes = s["disk_bytes"].toDouble();
             rows << QStringList{tr("Disk"), tr("%1 on this computer").arg(bytes >= 1e9 ? QStringLiteral("%1 GB").arg(bytes / 1e9, 0, 'f', 1) : QStringLiteral("%1 MB").arg(bytes / 1e6, 0, 'f', 0))};
             const QStringList mods = s["mods"].toObject().keys();
@@ -302,7 +302,7 @@ private:
                 if (r.value(2) == "link") {
                     v->setTextFormat(Qt::RichText);
                     v->setText(QStringLiteral("<a href=\"%1\" style=\"color: %2; text-decoration: none\">%1</a>").arg(r[1].toHtmlEscaped(), l.link.name()));
-                    v->setToolTip(tr("Open it in the browser"));
+                    v->setToolTip(tr("Open in browser"));
                 } else {
                     v->setTextFormat(Qt::PlainText);
                     v->setText(r[1]);

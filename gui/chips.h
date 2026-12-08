@@ -68,7 +68,7 @@ public:
         power = button(tr("Power cycle"));
         boot = button(tr("Boot loader"));
         copyAll = button(tr("Copy all"));
-        copyAll->setToolTip(tr("This chip's whole status as text, for a report (no path outside the printer's folder in it)"));
+        copyAll->setToolTip(tr("This chip's full status as text, for a report (no paths outside the printer's folder)"));
         for (QPushButton *b : {reset, power, boot, copyAll})
             head->addWidget(b);
         v->addLayout(head);
@@ -129,7 +129,7 @@ public:
         size = row(program, tr("Size, SHA-256"));
         from = row(program, tr("Where from"));
         reports = row(program, tr("Chip reported"));
-        reports->setToolTip(tr("The version the chip itself gave Klipper when Klipper last connected to it"));
+        reports->setToolTip(tr("The version the chip reported to Klipper when Klipper last connected"));
 
         state = row(running, tr("State"));
         runAs = row(running, tr("Runs as"));
@@ -144,7 +144,7 @@ public:
         said = words();
         said->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 6px 10px; }")
                                 .arg(l.noteBack.name(), l.noteText.name(), l.noteLine.name()));
-        said->setText(tr("Reset and Power cycle do what the board's button or pulling its supply would: Klipper loses the chip and says so. FIRMWARE_RESTART brings it back."));
+        said->setText(tr("Reset and Power cycle act like the board's reset button or unplugging its power: Klipper loses the chip and reports an error. FIRMWARE_RESTART brings it back."));
         v->addWidget(said);
 
         auto *hl = new QVBoxLayout;
@@ -171,7 +171,7 @@ public:
             }
         });
         connect(reset, &QPushButton::clicked, this, [this] { act("reset", tr("Reset chip \"%1\"?").arg(chosen)); });
-        connect(power, &QPushButton::clicked, this, [this] { act("power-cycle", tr("Take the power from chip \"%1\" and give it back?").arg(chosen)); });
+        connect(power, &QPushButton::clicked, this, [this] { act("power-cycle", tr("Turn chip \"%1\" off and on again?").arg(chosen)); });
         connect(boot, &QPushButton::clicked, this, [this] { act("boot", tr("Reset chip \"%1\" into its boot loader?").arg(chosen)); });
         connect(copyAll, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(chip()["text"].toString()); });
         connect(copyPath, &QPushButton::clicked, this, [this] { QGuiApplication::clipboard()->setText(chip()["program"].toObject()["file"].toString()); });
@@ -310,14 +310,14 @@ private:
     QString say(const QJsonValue &v) const
     {
         if (v.isObject() && v.toObject().contains("unknown"))
-            return QStringLiteral("<span style=\"color:%1\"><i>%2</i></span>").arg(look.softer.name(), tr("not known: %1").arg(v.toObject()["unknown"].toString().toHtmlEscaped()));
+            return QStringLiteral("<span style=\"color:%1\"><i>%2</i></span>").arg(look.softer.name(), tr("unknown: %1").arg(v.toObject()["unknown"].toString().toHtmlEscaped()));
         if (v.isString())
             return v.toString().toHtmlEscaped();
         if (v.isDouble())
             return QLocale().toString(v.toDouble(), 'f', v.toDouble() == std::floor(v.toDouble()) ? 0 : 1);
         if (v.isBool())
             return v.toBool() ? tr("yes") : tr("no");
-        return QStringLiteral("<span style=\"color:%1\"><i>%2</i></span>").arg(look.softer.name(), tr("not known"));
+        return QStringLiteral("<span style=\"color:%1\"><i>%2</i></span>").arg(look.softer.name(), tr("unknown"));
     }
     static QString mono(const QString &t)
     {
@@ -352,7 +352,7 @@ private:
             return v["app"].toString() + " " + v["version"].toString();
         if (p["loader_name"].isString())
             return p["loader_name"].toString();
-        return tr("version not known");
+        return tr("version unknown");
     }
 
     void ask()
@@ -418,7 +418,7 @@ private:
             b->setEnabled(have);
         if (!have) {
             name->setText(error.isEmpty() ? (chips.isEmpty() ? tr("No controller chips") : QString()) : tr("Not read"));
-            what->setText(error.isEmpty() ? tr("This printer has no controller chips that are emulated.") : error.toHtmlEscaped());
+            what->setText(error.isEmpty() ? tr("This printer has no emulated controller chips.") : error.toHtmlEscaped());
             dot->setPixmap(disc(look.dotOff, 14));
             return;
         }
@@ -426,7 +426,7 @@ private:
         dot->setPixmap(disc(dotColor(c), 14));
         name->setText(c["name"].toString());
         what->setText(tr("%1 · %2 · Klipper's %3 · %4").arg(
-            c["board"].isString() ? c["board"].toString().toHtmlEscaped() : tr("board not known"),
+            c["board"].isString() ? c["board"].toString().toHtmlEscaped() : tr("board unknown"),
             (c["part"].isString() ? c["part"].toString() : c["family"].toString()).toHtmlEscaped(),
             mono("[" + c["klipper_section"].toString() + "]"),
             link["kind"].isString() ? tr("%1 line %2, to %3").arg(link["kind"].toString() == "usb" ? tr("USB") : link["kind"].toString() == "can" ? tr("CAN") : tr("serial"),
@@ -491,7 +491,7 @@ private:
         const QJsonValue off = c["live"];
         const QJsonObject k = live["klipper"].toObject();
         klipper->setText(!alive ? say(off) : k["state"].isString()
-                             ? tr("%1; it read %2 and wrote %3 bytes, %4 sent again").arg(k["state"].toString().toHtmlEscaped(), say(k["bytes_read"]), say(k["bytes_write"]), say(k["bytes_retransmit"]))
+                             ? tr("%1; read %2 and wrote %3 bytes, %4 resent").arg(k["state"].toString().toHtmlEscaped(), say(k["bytes_read"]), say(k["bytes_write"]), say(k["bytes_retransmit"]))
                              : say(live["klipper"]));
         line->setText(!alive ? say(off) : live["baud"].isObject() ? say(live["baud"]) : tr("%1 baud").arg(say(live["baud"])));
         clock->setText(!alive ? say(off) : tr("%1 Hz · behind real time by %2 ms%3").arg(say(live["clock_hz"]), say(live["behind_ms"]),
@@ -502,8 +502,8 @@ private:
                                : say(live["last_reset"]));
         bytes->setText(!alive ? say(off) : tr("in %1 · out %2").arg(say(live["bytes_in"]), say(live["bytes_out"])));
         const QJsonObject sim = live["simulated"].toObject();
-        simulated->setText(sim.isEmpty() ? (run[on ? QStringLiteral("now") : QStringLiteral("set")].toString() == "simulated" ? say(off) : tr("no: the program itself runs"))
-                           : tr("%1; %2 commands, %3 steps, %4 late; %5 commands of its dictionary have no model (met, one stops the chip with an error that names it)").arg(sim["state"].toString(), say(sim["commands"]), say(sim["steps"]),
+        simulated->setText(sim.isEmpty() ? (run[on ? QStringLiteral("now") : QStringLiteral("set")].toString() == "simulated" ? say(off) : tr("no: the real program runs"))
+                           : tr("%1; %2 commands, %3 steps, %4 late; %5 commands in its dictionary have no model (if one is used, the chip stops with an error naming it)").arg(sim["state"].toString(), say(sim["commands"]), say(sim["steps"]),
                                                                                                            say(sim["late"]), say(sim["commands_without_model"]))
                                  + (sim["chosen_failed"].isString() ? "<br><b>" + sim["chosen_failed"].toString().toHtmlEscaped() + "</b>" : QString())
                                  + (sim["flashed"].isString() ? "<br>" + sim["flashed"].toString().toHtmlEscaped() : QString()));
@@ -526,7 +526,7 @@ private:
         historyOf = chosen;
         history->clear();
         if (entries.isEmpty()) {
-            auto *it = new QTreeWidgetItem(history, {QString(), tr("Not flashed since the printer was made: it runs the firmware package's own program. A history begins at the first flash.")});
+            auto *it = new QTreeWidgetItem(history, {QString(), tr("Not flashed since the printer was created: it runs the program from the firmware package. The history starts with the first flash.")});
             it->setFirstColumnSpanned(false);
             return;
         }
@@ -547,7 +547,7 @@ private:
                 it->setFont(4, bf);
                 it->setText(4, tr("runs now"));
             } else if (e["gone"].toBool()) {
-                it->setText(4, tr("its file is gone"));
+                it->setText(4, tr("file no longer exists"));
             } else {
                 auto *b = small(use["now"].toBool() ? tr("Run this one now") : tr("Run from next start"));
                 b->setToolTip(use["words"].toString());
@@ -566,7 +566,7 @@ private:
             return true;
         QMessageBox box(QMessageBox::Warning, tr("A print is running"), question, QMessageBox::Cancel, this);
         box.setInformativeText(tr("A print is running. Klipper will lose this chip and stop the print.") + (more.isEmpty() ? QString() : "\n\n" + more));
-        auto *go = box.addButton(tr("Do it"), QMessageBox::DestructiveRole);
+        auto *go = box.addButton(tr("Continue"), QMessageBox::DestructiveRole);
         box.setDefaultButton(QMessageBox::Cancel);
         box.exec();
         return box.clickedButton() == go;
@@ -607,7 +607,7 @@ private:
             QStringList lines;
             for (const QJsonValue &l : r["lines"].toArray())
                 lines << l.toString().toHtmlEscaped();
-            said->setText(r["ok"].toBool(true) && !lines.isEmpty() ? lines.join("<br>") : tr("Not done: %1").arg(r["error"].toString().toHtmlEscaped()));
+            said->setText(r["ok"].toBool(true) && !lines.isEmpty() ? lines.join("<br>") : tr("Failed: %1").arg(r["error"].toString().toHtmlEscaped()));
             historyKey.clear();
             ask();
         });

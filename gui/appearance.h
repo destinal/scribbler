@@ -382,7 +382,7 @@ private:
 #if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
         const Qt::ColorScheme s = QGuiApplication::styleHints()->colorScheme();
         if (s != Qt::ColorScheme::Unknown) {
-            said = tr("as Qt reads it");
+            said = tr("as reported by Qt");
             return s == Qt::ColorScheme::Dark ? 1 : 0;
         }
 #endif

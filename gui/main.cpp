@@ -86,7 +86,7 @@ static QString when(double unixSeconds)
 static void complain(QWidget *parent, const QJsonObject &r)
 {
     if (!r["ok"].toBool())
-        QMessageBox::warning(parent, QObject::tr("scribbler"), r["error"].toString(QObject::tr("That did not work.")));
+        QMessageBox::warning(parent, QObject::tr("scribbler"), r["error"].toString(QObject::tr("Something went wrong.")));
 }
 
 static QString networkName(const QString &key)
@@ -164,12 +164,12 @@ static bool sureToCut(QWidget *parent, const QString &title, const QString &name
 {
     if (job == "printing" || job == "paused")
         return sure(parent, title, restart ? QObject::tr("Restart \"%1\" while it prints?").arg(name) : QObject::tr("Power off \"%1\" while it prints?").arg(name),
-                    QObject::tr("The print in progress is lost, as when a real printer's plug is pulled."),
+                    QObject::tr("The print in progress will be lost, as when you pull a real printer's plug."),
                     restart ? QObject::tr("Restart, lose the print") : QObject::tr("Power off, lose the print"));
     if (!job.isEmpty())
         return true;        // nothing is printing
     return sure(parent, title, restart ? QObject::tr("Restart \"%1\"?").arg(name) : QObject::tr("Power off \"%1\"?").arg(name),
-                QObject::tr("Whether it is printing cannot be told: nothing answers on its network. A print in progress would be lost, as when a real printer's plug is pulled."),
+                QObject::tr("Can't tell whether it is printing: there is no answer on its network. A print in progress would be lost, as when you pull a real printer's plug."),
                 restart ? QObject::tr("Restart") : QObject::tr("Power off"));
 }
 
@@ -282,7 +282,7 @@ public:
         machine->addSeparator();
         // one zip for a bug report: versions, hardware file, settings, logs, chips and crash reports, private details taken out (report.h)
         auto *report = machine->addAction(themed("document-export", QStyle::SP_DialogSaveButton), tr("&Export printer report…"));
-        report->setToolTip(tr("One zip file for a bug report: what is in it is shown first, private details taken out"));
+        report->setToolTip(tr("A zip file for a bug report: you see its contents first, with private details removed"));
         connect(report, &QAction::triggered, this, [this] { exportReport(); });
         machine->addSeparator();
         auto *closeAct = machine->addAction(tr("Close the &window"));
@@ -300,8 +300,8 @@ public:
             connect(a, &QAction::triggered, this, [this, z] { setZoom(z); });
             return a;
         };
-        scale(tr("Screen fits its pane"), 0)->setToolTip(tr("As large as its pane allows, in its own proportions"));
-        scale(tr("Screen at exact 1:1 pixels"), 1)->setToolTip(tr("One pixel of the printer's screen is one pixel here"));
+        scale(tr("Screen fits its pane"), 0)->setToolTip(tr("As large as the pane allows, keeping its proportions"));
+        scale(tr("Screen at exact 1:1 pixels"), 1)->setToolTip(tr("Each pixel of the printer's screen is one pixel here"));
         for (double z : {1.5, 2.0, 3.0})
             scale(tr("Screen at %1 %").arg(int(z * 100)), z);
         view->addSeparator();
@@ -362,7 +362,7 @@ public:
         // own ("Custom", once something was moved), those saved under a name, and "Save as…".
         // Those the window is too narrow for are in a menu at the row's end.
         layoutRow = new shell::ChipRow;
-        layoutRow->setToolTip(tr("Which panels the window has, and where"));
+        layoutRow->setToolTip(tr("Which panels the window shows, and where"));
         layoutRow->onContext = [this](QAction *a, const QPoint &at) { layoutEntryMenu(a, at); };
         layoutRow->more->installEventFilter(this);
         layoutMenu = new QMenu(tr("&Layout"), this);
@@ -449,7 +449,7 @@ public:
         auto *byHeight = new QCheckBox(tr("Colour by height"));
         vrow->addWidget(byHeight);
         auto *seeThrough = new QCheckBox(tr("See through"));
-        seeThrough->setToolTip(tr("The whole machine as faint shadows, so that nothing hides the print: all but the nozzle that prints and the bed's surface"));
+        seeThrough->setToolTip(tr("Draw the machine faintly so that nothing hides the print (all but the printing nozzle and the bed surface)"));
         // (SCRIBBLER_SEE_THROUGH=0|1: for the self-test's pictures, without touching the setting)
         seeThrough->setChecked(envSet("SEE_THROUGH") ? envInt("SEE_THROUGH") != 0
                                                                                 : QSettings().value("printer-window/see-through", false).toBool());
@@ -492,7 +492,7 @@ public:
         ledLayout->setContentsMargins(0, 0, 0, 0);
         ml->addWidget(ledBox);
         auto *clear = new QPushButton(tr("Clear the bed"));
-        clear->setToolTip(tr("Takes the printed part off the picture"));
+        clear->setToolTip(tr("Removes the printed part from the view"));
         connect(clear, &QPushButton::clicked, this, [this] {
             plan->clearPlastic();
             solid->clearPlastic();
@@ -515,7 +515,7 @@ public:
         bedPanel->control = [this](const QString &words) { control(words, true); };
         bedDock->setWidget(bedPanel);
         addDockWidget(Qt::RightDockWidgetArea, bedDock);
-        connect(hands->addAction(tr("Bed flat again")), &QAction::triggered, this, [this] { bedPanel->flat(); });
+        connect(hands->addAction(tr("Make the bed flat again")), &QAction::triggered, this, [this] { bedPanel->flat(); });
 
         // -- the controller chips one by one: program, where it came from, state; reset, power, another program (chips.h)
         chipsDock = new QDockWidget(tr("Chips"), this);
@@ -553,7 +553,7 @@ public:
         gcodeLine = new QLineEdit;
         gcodeLine->setPlaceholderText(tr("G-code: G28, T1, M104 S200 …"));
         gcodeLine->setAccessibleName(tr("G-code command"));
-        gcodeLine->setToolTip(tr("A command for the printer's Klipper, sent over the printer's network when Enter is pressed"));
+        gcodeLine->setToolTip(tr("A command for the printer's Klipper, sent over its network when you press Enter"));
         gcodeLine->installEventFilter(this);
         crow->addWidget(gcodeLine, 1);
         auto *send = new QPushButton(tr("Send"));
@@ -612,7 +612,7 @@ public:
         vibLabel = new QPushButton(tr("● Recording vibrations"));
         vibLabel->setFlat(true);
         vibLabel->setCursor(Qt::PointingHandCursor);
-        vibLabel->setToolTip(tr("The vibration recorder is on; its pane is closed. Click: show it (Stop is there)."));
+        vibLabel->setToolTip(tr("The vibration recorder is on, but its pane is closed. Click to show it (Stop is there)."));
         vibLabel->setStyleSheet(QStringLiteral("QPushButton { color: #d9534f; padding: 0 6px; }"));
         vibLabel->hide();
         connect(vibLabel, &QPushButton::clicked, this, [this] { showVibration(); });
@@ -620,7 +620,7 @@ public:
         abLabel = new QPushButton;
         abLabel->setFlat(true);
         abLabel->setCursor(Qt::PointingHandCursor);
-        abLabel->setToolTip(tr("A comparison of input shapers runs (copies of a golden printer). Click: its dialog."));
+        abLabel->setToolTip(tr("An input shaper comparison is running (on copies of a golden printer). Click to open it."));
         abLabel->setStyleSheet(QStringLiteral("QPushButton { padding: 0 6px; }"));
         abLabel->hide();
         connect(abLabel, &QPushButton::clicked, this, [this] { ShaperAbDialog::open(this->id, openPrinter); });
@@ -702,7 +702,7 @@ public:
         FlashAgainDialog d(id, record, this);
         if (d.exec() != QDialog::Accepted)
             return;
-        statusBar()->showMessage(tr("%1 Klipper still says it lost the chip: FIRMWARE_RESTART brings it back.").arg(d.said), 60000);
+        statusBar()->showMessage(tr("%1 Klipper still reports the chip as lost: FIRMWARE_RESTART brings it back.").arg(d.said), 60000);
         poll();
     }
 
@@ -855,14 +855,14 @@ public:
         for (const auto &p : builtIn)
             entry(p.first, p.second);
         if (layout == "custom" || !custom.isEmpty())
-            entry("custom", tr("Custom"))->setToolTip(tr("This printer's own arrangement: what the window became when something in it was moved, kept for this printer"));
+            entry("custom", tr("Custom"))->setToolTip(tr("This printer's own arrangement, saved when you move something in its window"));
         QSettings set;
         set.beginGroup("layouts");
         const QStringList names = set.childKeys();
         for (const QString &n : names)
-            entry("named:" + n, n)->setToolTip(tr("A saved layout, in every printer's window. Right click: rename, delete."));
+            entry("named:" + n, n)->setToolTip(tr("A saved layout, available in every printer's window. Right-click to rename or delete."));
         auto *save = layoutMenu->addAction(tr("Save as…"));
-        save->setToolTip(tr("Give the panels as they are now a name: a layout for every printer's window"));
+        save->setToolTip(tr("Save the current panel arrangement under a name, for every printer's window"));
         connect(save, &QAction::triggered, this, [this] { saveLayoutAs(); });
         layoutRow->setActions(layoutMenu->actions());
         fitTop();
@@ -1032,12 +1032,12 @@ public:
     void saveLayoutAs()
     {
         bool ok = false;
-        const QString name = QInputDialog::getText(this, tr("Save layout as"), tr("A name for this arrangement. It is offered in every printer's window."),
+        const QString name = QInputDialog::getText(this, tr("Save layout as"), tr("A name for this layout. It will be available in every printer's window."),
                                                    QLineEdit::Normal, layout.startsWith("named:") ? layout.mid(6) : QString(), &ok).trimmed().remove('/');
         if (!ok || name.isEmpty())
             return;
         QSettings set;
-        if (set.contains("layouts/" + name) && !sure(this, windowTitle(), tr("Replace the layout \"%1\"?").arg(name), tr("There is one of that name already."), tr("Replace it")))
+        if (set.contains("layouts/" + name) && !sure(this, windowTitle(), tr("Replace the layout \"%1\"?").arg(name), tr("A layout with that name already exists."), tr("Replace it")))
             return;
         set.setValue("layouts/" + name, saveState(2));
         if (layout == "custom")
@@ -1059,7 +1059,7 @@ public:
         QSettings set;
         if (got == rename) {
             bool ok = false;
-            const QString to = QInputDialog::getText(this, tr("Rename the layout"), tr("Its new name"), QLineEdit::Normal, name, &ok).trimmed().remove('/');
+            const QString to = QInputDialog::getText(this, tr("Rename the layout"), tr("New name"), QLineEdit::Normal, name, &ok).trimmed().remove('/');
             if (!ok || to.isEmpty() || to == name || set.contains("layouts/" + to))
                 return;
             set.setValue("layouts/" + to, set.value("layouts/" + name));
@@ -1067,7 +1067,7 @@ public:
             if (layout == key)
                 layout = "named:" + to;
         } else if (got == del) {
-            if (!sure(this, windowTitle(), tr("Delete the layout \"%1\"?").arg(name), tr("It is taken away from every printer's window. Windows that use it keep their panels where they are."), tr("Delete the layout")))
+            if (!sure(this, windowTitle(), tr("Delete the layout \"%1\"?").arg(name), tr("It is removed from every printer's window. Windows that use it keep their current panels."), tr("Delete the layout")))
                 return;
             set.remove("layouts/" + name);
             if (layout == key)
@@ -1230,7 +1230,7 @@ public:
                 touchView = new ScreenView(id, nullptr, s["touch_screen"].toString());
                 touchView->setFallbackSize(QSize(800, 480));
                 touchView->setFitWidth(true);
-                touchView->setToolTip(tr("The HDMI touch screen (KlipperScreen); the mouse is the finger"));
+                touchView->setToolTip(tr("The HDMI touch screen (KlipperScreen); the mouse acts as your finger"));
                 touchView->onResize = [this] { fitToScreen(); };
                 screenGrid->addWidget(touchView, row++, 0);
             }
@@ -1355,7 +1355,7 @@ protected:
             return;
         }
         QMessageBox box(QMessageBox::Question, windowTitle(), tr("Close this window? The printer is still running."), QMessageBox::NoButton, this);
-        box.setInformativeText(tr("It can go on running without its window; open the window again from the launcher's list."));
+        box.setInformativeText(tr("It keeps running without its window; reopen the window from the launcher's list."));
         auto *keep = box.addButton(tr("Close, keep it running"), QMessageBox::AcceptRole);
         auto *off = box.addButton(tr("Power off and close"), QMessageBox::DestructiveRole);
         box.addButton(QMessageBox::Cancel);
@@ -1392,7 +1392,7 @@ public:
         klipperLog = new KlipperLog(id);
         klipperLog->onShowChips = [this](const QString &chip) { showChip(chip); };
         klipperLog->onReport = [this](const QString &file) { openInPrinterFolder(file); };
-        addPage("klipper", tr("Klipper"), klipperLog, tr("Klipper's messages and the commands it was given, as a web interface's console shows them (through Moonraker, while the printer runs on a network)"));
+        addPage("klipper", tr("Klipper"), klipperLog, tr("Klipper's messages and the commands sent to it, as a web interface's console shows them (through Moonraker, while the printer is on a network)"));
         const QJsonArray have = take(nvm_terminals_json(id.toUtf8().constData()))["terminals"].toArray();
         for (const auto &v : have) {
             const QString port = v.toObject()["id"].toString();
@@ -1402,7 +1402,7 @@ public:
                 adbPage->openTab = [this] { addShellTab(); };
                 terminals << adbPage->terminal;
                 termOf.insert(port, adbPage->terminal);
-                addPage(port, tr("adb"), adbPage, tr("A shell through the printer's adb service (the printer was made with it): connected when asked"));
+                addPage(port, tr("adb"), adbPage, tr("A shell through the printer's adb service (added when the printer was created): connects on request"));
                 continue;
             }
             auto *t = new SerialPage(id, port);
@@ -1410,25 +1410,25 @@ public:
             terminals << t->terminal;
             termOf.insert(port, t->terminal);
             addPage(port, port == "console" ? tr("Serial console") : port == "shell" ? tr("Shell") : v.toObject()["name"].toString(), t,
-                    port == "console" ? tr("The board's serial console: what Linux says as it starts, and its login prompt. Attached only when asked; until then its log.")
-                                      : tr("A root shell of our own on the board's spare serial port (the printer was made with it). Attached only when asked; until then its log."));
+                    port == "console" ? tr("The board's serial console: Linux's boot messages and its login prompt. Attaches only on request; until then it shows the log.")
+                                      : tr("scribbler's root shell on the board's spare serial port (added when the printer was created). Attaches only on request; until then it shows the log."));
         }
         if (adbPage) {
             // the printer's files beside this computer's, over the same connection as the adb page's shell
             filesPage = new FilesPage(id);
             filesPage->setMinimumHeight(220);      // (its two panes ask for 360: with the graphs under it the window could not be 768 high)
-            addPage("files", tr("Files"), filesPage, tr("Copy files between this computer and the printer through its adb service: connected when asked"));
+            addPage("files", tr("Files"), filesPage, tr("Copy files between this computer and the printer through its adb service: connects on request"));
         }
         // USB sticks in the printer's socket: an image file, a folder of this computer, a blank one
         usbPage = new UsbPage(id);
         attachSection = new AttachSection(id);     // adapters and units, under the sticks
         usbPage->addSection(attachSection);
-        addPage("usb", tr("USB"), usbPage, tr("Plug a USB stick into the printer - an image file, a folder of this computer, a new blank stick - while it runs or for its next start"));
+        addPage("usb", tr("USB"), usbPage, tr("Plug a USB stick into the printer - an image file, a folder on this computer, or a new blank stick - while it runs or for its next start"));
         // the tweaks engine: saved per-printer settings we apply (fast heating, SimpleAF's heat soak, ...)
         tweaksPage = new TweaksPage(id);
         tweaksPage->onSettings = [this] { if (openSettings) openSettings(); };
         tweaksPage->onHardware = [this] { if (openHardware) openHardware(); };
-        addPage("tweaks", tr("Tweaks"), tweaksPage, tr("What is changed while the printer runs: what Klipper is given live, and how its controller chips run now (the choice is on the manager's Hardware page). All other settings: the manager's Settings page."));
+        addPage("tweaks", tr("Tweaks"), tweaksPage, tr("Changes while the printer runs: settings sent to Klipper live, and how its controller chips run now (chosen on the manager's Hardware page). For all other settings, see the manager's Settings page."));
         showPage(QSettings().value("printer-window/page/" + id).toString());
     }
     // One more shell through the adb service, in a tab of its own ("adb 2", "adb 3", ...) that can be
@@ -1438,7 +1438,7 @@ public:
         auto *p = new AdbPage(id, true);
         p->openTab = [this] { addShellTab(); };
         const QString name = QStringLiteral("adb%1").arg(++shellTabs + 1);
-        QDockWidget *d = addPage(name, tr("adb %1").arg(shellTabs + 1), p, tr("One more shell through the printer's adb service"));
+        QDockWidget *d = addPage(name, tr("adb %1").arg(shellTabs + 1), p, tr("Another shell through the printer's adb service"));
         termOf.insert(name, p->terminal);
         // (a view like the others: in View after the other tabs, hidden and shown again with its shell)
         watch(d);
@@ -1529,7 +1529,7 @@ public:
             auto *d = new FlashAgainDialog(id, banner->current(), this);
             d->setAttribute(Qt::WA_DeleteOnClose);
             connect(d, &QDialog::accepted, this, [this, d] {
-                statusBar()->showMessage(tr("%1 Klipper still says it lost the chip: FIRMWARE_RESTART brings it back.").arg(d->said), 60000);
+                statusBar()->showMessage(tr("%1 Klipper still reports the chip as lost: FIRMWARE_RESTART brings it back.").arg(d->said), 60000);
                 poll();
             });
             d->show();
@@ -1766,7 +1766,7 @@ private:
         connect(job->addAction(tr("P&ause the print")), &QAction::triggered, this, [this] { lan("pause", QString(), true); });
         connect(job->addAction(tr("&Resume the print")), &QAction::triggered, this, [this] { lan("resume", QString(), true); });
         connect(job->addAction(tr("&Stop the print")), &QAction::triggered, this, [this] {
-            if (!sure(this, windowTitle(), tr("Stop the print?"), tr("It cannot be taken up again."), tr("Stop the print")))
+            if (!sure(this, windowTitle(), tr("Stop the print?"), tr("It cannot be resumed."), tr("Stop the print")))
                 return;
             // said at once and until the printer says the print has ended: it finishes its move (a homing,
             // a probing) first, which can take a minute
@@ -1800,14 +1800,14 @@ private:
         // the vibration recorder (vibration.h): its pane is where it is stopped and seen
         recordAct = job->addAction(tr("Record &vibrations"));
         recordAct->setCheckable(true);
-        recordAct->setToolTip(tr("The head's motion each millisecond of the printer's time, and the accelerometers' readings, into a file; live graphs in the Vibration pane"));
+        recordAct->setToolTip(tr("Records the head's motion for every millisecond of printer time, and the accelerometer readings, to a file; live graphs in the Vibration pane"));
         connect(recordAct, &QAction::triggered, this, [this](bool on) {
             showVibration();
             vibPane->record(on);
         });
         // copies of a golden printer, calibrated three ways, the same moves recorded (shaperab.h)
         auto *ab = job->addAction(tr("&Compare input shapers (A/B)…"));
-        ab->setToolTip(tr("No shaping against Klipper's calibration (and your own), on copies of a golden printer: how much the head rings after each move"));
+        ab->setToolTip(tr("Compares no shaping with Klipper's calibration (and your own) on copies of a golden printer: how much the head rings after each move"));
         connect(ab, &QAction::triggered, this, [this] { ShaperAbDialog::open(id, openPrinter); });
         job->addSeparator();
         jobNote = job->addAction(QString());
@@ -1837,7 +1837,7 @@ private:
                 if (loud)
                     complain(this, r);
                 else if (jobService == "moonraker")     // (Moonraker answers; Klipper behind it is not ready: starting, or in error)
-                    jobLabel->setText(tr("Moonraker answers, Klipper not ready yet (%1)").arg(klippyState.isEmpty() ? tr("starting") : klippyState));
+                    jobLabel->setText(tr("Moonraker is up, Klipper not ready yet (%1)").arg(klippyState.isEmpty() ? tr("starting") : klippyState));
                 else
                     jobLabel->setText(waitingWords());
                 return;
@@ -1952,7 +1952,7 @@ private:
         for (qsizetype i = 0; i < filament.size(); i++) {
             if (i == 0)
                 heading(tr("Filament"));
-            QString n = filament.size() > 1 ? tr("Filament at switch %1 taken out").arg(i + 1) : tr("Filament taken out");
+            QString n = filament.size() > 1 ? tr("Filament removed at switch %1").arg(i + 1) : tr("Filament removed");
             filamentActs << hand(n, QStringLiteral("filament%1=out").arg(i), QStringLiteral("filament%1=in").arg(i));
         }
         buildBoxes();
@@ -1960,7 +1960,7 @@ private:
         for (qsizetype i = 0; i < fans.size(); i++) {
             if (i == 0)
                 heading(tr("Fans"));
-            QString n = i == 0 ? tr("Heat break fan held still") : i == 1 ? tr("Mainboard fan held still") : tr("Fan %1 held still").arg(i + 1);
+            QString n = i == 0 ? tr("Heat break fan stalled") : i == 1 ? tr("Mainboard fan stalled") : tr("Fan %1 stalled").arg(i + 1);
             fanActs << hand(n, QStringLiteral("fan%1=blocked").arg(i), QStringLiteral("fan%1=ok").arg(i));
         }
         heading(tr("Thermistors"));
@@ -1970,7 +1970,7 @@ private:
         heaterActs << hand(tr("Nozzle heater broken"), "hotend_heater=dead", "hotend_heater=ok");
         heaterActs << hand(tr("Bed heater broken"), "bed_heater=dead", "bed_heater=ok");
 
-        auto *note = new QLabel(tr("What one could do to a real printer. The firmware finds out the way it would: by its sensors."));
+        auto *note = new QLabel(tr("Things you could do to a real printer. The firmware notices the same way it would there: through its sensors."));
         note->setWordWrap(true);
         note->setEnabled(false);
         note->setContentsMargins(0, 10, 0, 0);
@@ -1986,7 +1986,7 @@ private:
         for (qsizetype b = 0; b < list.size(); b++) {
             heading(list.size() > 1 ? tr("Filament box %1").arg(b + 1) : tr("Filament box"));
             auto *g = new QGridLayout;
-            const QString columns[] = {tr("Slot"), tr("Taken out"), tr("Run empty"), tr("Stuck")};
+            const QString columns[] = {tr("Slot"), tr("Removed"), tr("Run empty"), tr("Stuck")};
             for (int c = 0; c < 4; c++)
                 g->addWidget(new QLabel(columns[c]), 0, c);
             auto check = [this](const QString &on, const QString &off) {
@@ -2005,7 +2005,7 @@ private:
             g->setColumnStretch(4, 1);
             handsLayout->addLayout(g);
             auto *cable = check(QStringLiteral("cfs%1=off").arg(b + 1), QStringLiteral("cfs%1=on").arg(b + 1));
-            cable->setText(tr("Its cable pulled"));
+            cable->setText(tr("Cable unplugged"));
             handsLayout->addWidget(cable);
         }
     }
@@ -2072,7 +2072,7 @@ private:
         g->setColumnStretch(5, 1);
         handsLayout->addLayout(g);
         auto *cable = check(QStringLiteral("nano=off"), QStringLiteral("nano=on"));
-        cable->setText(tr("Its cable pulled"));
+        cable->setText(tr("Cable unplugged"));
         handsLayout->addWidget(cable);
     }
 
@@ -2114,7 +2114,7 @@ private:
                 a->setCheckable(true);
                 a->setData(c.turn);
                 if (!mount::name(s, c.turn).isEmpty())
-                    a->setToolTip(tr("A real mount of this printer's screen: not counted as a difference from the real printer"));
+                    a->setToolTip(tr("A real mounting of this printer's screen: not counted as a difference from the real printer"));
                 mountTurns->addAction(a);
                 const int turn = c.turn;
                 connect(a, &QAction::triggered, this, [this, turn] { setMount(turn); });
@@ -2136,7 +2136,7 @@ private:
         async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, label, live](const QJsonObject &r) {
             complain(this, r);
             if (r["ok"].toBool())
-                statusBar()->showMessage(live ? tr("Screen mounted: %1, turned now").arg(label) : tr("Screen mounted: %1, from the next start").arg(label), 8000);
+                statusBar()->showMessage(live ? tr("Screen mounted: %1, rotated now").arg(label) : tr("Screen mounted: %1, from the next start").arg(label), 8000);
             poll();
             if (changed)
                 changed();
@@ -2156,7 +2156,7 @@ private:
         if (soundButton)
             soundButton->follow(QJsonObject(), false);
         setWindowTitle(tr("scribbler - %1 - deleted").arg(title.isEmpty() ? id : title));
-        statusBar()->showMessage(tr("This printer was deleted: nothing of it runs any more. Close this window."));
+        statusBar()->showMessage(tr("This printer was deleted and is no longer running. Close this window."));
     }
 
     void display(const QJsonObject &status)
@@ -2231,7 +2231,7 @@ private:
                 tips << v.toString();
             tweakLabel->setText(on.isEmpty() ? QString() : tr("Tweaks on: <b>%1</b>").arg(on.join(" · ").toHtmlEscaped()));
             tweakLabel->setToolTip(on.isEmpty() ? QString()
-                                   : tr("Less faithful than the printer, or faster (Machine > Settings changes them).") + (tips.isEmpty() ? QString() : "\n" + tips.join("\n")));
+                                   : tr("Less faithful than the real printer, or faster (change them in Machine > Settings).") + (tips.isEmpty() ? QString() : "\n" + tips.join("\n")));
             tweakLabel->setVisible(!on.isEmpty());
         }
 
@@ -2257,7 +2257,7 @@ private:
             } else {
                 network->addAction(tr("Connected by %1").arg(networkName(net)))->setEnabled(false);
                 if ((net == "wifi" || net == "both") && webUi.isEmpty() && jobService.isEmpty())   // the emulated chip finds one network; joining it is the printer's business
-                    network->addAction(tr("Join the network \"scribbler-open\" (or \"scribbler\", password scribbler) on the printer's own screen first"))->setEnabled(false);
+                    network->addAction(tr("First join the network \"scribbler-open\" (or \"scribbler\", password scribbler) on the printer's screen"))->setEnabled(false);
                 network->addSeparator();
                 auto openAt = [this](const QString &label, int at) {
                     const QUrl url(QStringLiteral("http://127.0.0.1:%1/").arg(at));
@@ -2269,7 +2269,7 @@ private:
                 const bool moonUp = svc["moonraker_port"].toInt() != 0;
                 auto offer = [&](const QString &kind, const QString &label, int at) {
                     if ((kind == "mainsail" || kind == "fluidd") && !moonUp)
-                        network->addAction(tr("%1: starting… (it opens once Moonraker answers)").arg(names.value(kind)))->setEnabled(false);
+                        network->addAction(tr("%1: starting… (available once Moonraker responds)").arg(names.value(kind)))->setEnabled(false);
                     else
                         openAt(label, at);
                 };
@@ -2292,16 +2292,16 @@ private:
                         continue;
                     listed.insert(pg["kind"].toString());
                     const QString name = names.value(pg["kind"].toString(), tr("another web page"));
-                    offer(pg["kind"].toString(), tr("Open %1 (also on it, its port %2)").arg(name).arg(pg["guest_port"].toInt()), pg["port"].toInt());
+                    offer(pg["kind"].toString(), tr("Open %1 (also on the printer, port %2)").arg(name).arg(pg["guest_port"].toInt()), pg["port"].toInt());
                 }
                 if (svc["moonraker_port"].toInt())
-                    openAt(tr("Open Moonraker, the API that jobs go through"), svc["moonraker_port"].toInt());
+                    openAt(tr("Open Moonraker, the API that print jobs use"), svc["moonraker_port"].toInt());
                 if (svc["creality_port"].toInt())
                     network->addAction(tr("Creality Print reaches it at 127.0.0.1, port %1").arg(svc["creality_port"].toInt()))->setEnabled(false);
                 if (!running)
-                    network->addAction(tr("Its web page and services are looked for while it runs (at 127.0.0.1, ports from %1)").arg(port))->setEnabled(false);
+                    network->addAction(tr("Its web page and services are detected while it runs (at 127.0.0.1, ports from %1)").arg(port))->setEnabled(false);
                 else if (found.isEmpty() && jobService.isEmpty())
-                    network->addAction(tr("Nothing answers on its network yet: looking for Mainsail, Fluidd, Moonraker and Creality's services"))->setEnabled(false);
+                    network->addAction(tr("No answer on its network yet: looking for Mainsail, Fluidd, Moonraker and Creality's services"))->setEnabled(false);
             }
             if (adb) {
                 // for development: the adb daemon that was put on this printer when it was made
@@ -2444,17 +2444,17 @@ private:
         } else if (p.contains("probe")) {
             pr = p["probe"].toBool() ? tr("closed") : tr("open");
         }
-        probe->setText(pr.isEmpty() ? tr("in the bed or nozzle") : pr);
+        probe->setText(pr.isEmpty() ? tr("built into the bed or nozzle") : pr);
         // what the printer shows (Klipper's), the thermistor's beside it where the two differ (shell::temp)
         const shell::Temp nozzleT = shell::temp(p, "hotend"), bedT = shell::temp(p, "bed"), chamberT = shell::temp(p, "chamber");
         tempLabel->setText(tr("Nozzle %1%3 · bed %2%4").arg(shell::tempText(p, "hotend"), shell::tempText(p, "bed"))
                                .arg(heating[0].toInt() ? tr(" (heating)") : QString(), heating[1].toInt() ? tr(" (heating)") : QString()));
         const QJsonObject shownBy = p["shown"].toObject();
         const bool known = shownBy.contains("hotend") || shownBy.contains("bed"), differ = !std::isnan(nozzleT.at) || !std::isnan(bedT.at);
-        tempLabel->setToolTip(!known ? tr("The temperatures at the emulated thermistors (the printer's own figures are not known: a thermistor of a kind this program does not know)")
-                              : (shownBy["from"].toString() == "klipper" ? tr("The temperatures the printer shows: its Klipper's, read through Moonraker.")
-                                                                          : tr("The temperatures the printer shows, computed: worked out from the printer's configuration (its thermistors' curves and tables), as its Klipper reads them - Moonraker does not answer."))
-                                    + (differ ? tr("\nIn brackets the emulated thermistor's own, where the two differ: this firmware reads that thermistor through a table of its own (or Klipper lags a heater that climbs fast).")
+        tempLabel->setToolTip(!known ? tr("The temperatures at the emulated thermistors (the printer's own readings are unknown: this program does not recognise the thermistor type)")
+                              : (shownBy["from"].toString() == "klipper" ? tr("The temperatures the printer shows: read from its Klipper through Moonraker.")
+                                                                          : tr("The temperatures the printer shows, computed from its configuration (its thermistors' curves and tables) the way its Klipper reads them - Moonraker is not responding."))
+                                    + (differ ? tr("\nIn brackets: the emulated thermistor's own value, where the two differ (this firmware reads that thermistor through its own table, or Klipper lags behind a fast-rising heater).")
                                               : QString()));
         double slow = p["slow"].toDouble(1);
         QString why = p["slow_for"].toString();
@@ -2505,7 +2505,7 @@ private:
         const QJsonArray own = s["leds"].toObject()["rgb"].toArray();
         if (!own.isEmpty() && !boardStrip) {
             boardStrip = new LedStrip;
-            boardStrip->setToolTip(tr("The printer's light strip, as its board drives it"));
+            boardStrip->setToolTip(tr("The printer's light strip, as set by its board"));
             ledLayout->addWidget(boardStrip);
         }
         if (boardStrip) {
@@ -2740,7 +2740,7 @@ public:
         // only what has been seen to work, unless asked: untested printers, and those the
         // emulator cannot run yet (shown with the reason, and not to be made)
         untested = new QCheckBox(tr("Show untested printers"));
-        untested->setToolTip(tr("Also the printers that have never been run in emulation, and those that cannot be yet"));
+        untested->setToolTip(tr("Also list printers that have never been run in emulation, and those that can't be yet"));
         untested->setChecked(QSettings().value("new-printer/untested", false).toBool());
         left->addWidget(untested);
         top->addLayout(left);
@@ -2756,12 +2756,12 @@ public:
         name->setMaxLength(60);
         form->addRow(tr("Name"), name);
         source = new QComboBox;
-        source->addItem(tr("New, from the firmware (as it leaves the factory)"), QString());
+        source->addItem(tr("New, from the firmware (factory fresh)"), QString());
         form->addRow(tr("Storage"), source);
         // a printer made from its owner's eMMC (the Creator 5): the chips' firmware from a folder, or the image's own
         chips = new QComboBox;
         chips->setToolTip(tr("The controller chips' firmware: a folder with mainBoardGD.hex, eBoard.hex, heaterBoard.hex and levelBoard.hex "
-                             "(OpenCreator's Kalico builds or FlashForge's own), or FlashForge's that the image has"));
+                             "(OpenCreator's Kalico builds or FlashForge's own), or the FlashForge firmware in the image"));
         chips->addItem(tr("FlashForge's, from the image"), QString());
         chips->addItem(tr("Choose a folder..."), QStringLiteral("?"));
         form->addRow(tr("Chip firmware"), chips);
@@ -2772,11 +2772,11 @@ public:
         // (as wide as its longest entry, in the field and in its list: the lines' names are long)
         lines->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         lines->view()->setTextElideMode(Qt::ElideNone);
-        lines->setToolTip(tr("Creality keeps more than one firmware line for some printers; each is made and runs differently here"));
+        lines->setToolTip(tr("Creality has more than one firmware line for some printers; each is created and runs differently here"));
         form->addRow(tr("Firmware"), lines);
         loader = new QComboBox;
         loader->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-        loader->setToolTip(tr("What starts the firmware. Creality's own comes from a factory package of the board's family, with the partition table; nocryboot is the nocry project's open replacement, fetched from its releases"));
+        loader->setToolTip(tr("What starts the firmware. Creality's own comes from a factory package for the board's family, with the partition table; nocryboot is the nocry project's open replacement, downloaded from its releases"));
         form->addRow(tr("Boot loader"), loader);
         l->addLayout(form);
         // the two dials (print experience, hardware) and, with Advanced, each setting they set
@@ -2785,9 +2785,9 @@ public:
         // developer access: our adb service and a root shell, put into the new printer's storage
         // (`create`'s adb=on shell=on; the daemon comes with this program). Only now, when it is made.
         developer = new QCheckBox(tr("adb access"));
-        developer->setToolTip(tr("Puts an adb service without password (nocry-adbd) into the new printer: "
+        developer->setToolTip(tr("Installs an adb service without a password (nocry-adbd) on the new printer: "
                                  "the adb page of its window, \"scribbler adb\", and \"adb connect 127.0.0.1:PORT\" from this computer. "
-                                 "Recipes and golden printers need it. It can only be chosen now, when the printer is made."));
+                                 "Recipes and golden printers need it. It can only be chosen now, when the printer is created."));
         wantDeveloper = newPrinterDeveloper();
         l->addWidget(developer);
         developerNote = new QLabel;
@@ -2798,8 +2798,8 @@ public:
         connect(developer, &QCheckBox::clicked, this, [this](bool on) { wantDeveloper = on; });
         // the root shell on the board's spare serial port: a box of its own, off unless ticked (`create`'s shell=on)
         serialShell = new QCheckBox(tr("Root shell on a spare serial port (the Shell page of the printer's window; can only be chosen now)"));
-        serialShell->setToolTip(tr("Puts a start-up script into the new printer that runs a root shell without password on its spare serial port. "
-                                   "It can only be chosen now, when the printer is made."));
+        serialShell->setToolTip(tr("Adds a start-up script to the new printer that runs a root shell without a password on its spare serial port. "
+                                   "It can only be chosen now, when the printer is created."));
         l->addWidget(serialShell);
         // a tweak, less faithful than the printer (off unless chosen, every time): the first-start pages and the
         // calibration written as done (`create`'s skip_setup=on; the Tweaks tab has it afterwards)
@@ -2820,7 +2820,7 @@ public:
         bar->hide();
         whole->addWidget(bar);
         buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-        make = buttons->addButton(tr("Make it"), QDialogButtonBox::AcceptRole);
+        make = buttons->addButton(tr("Create"), QDialogButtonBox::AcceptRole);
         whole->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(make, &QPushButton::clicked, this, [this] { go(); });
@@ -2838,7 +2838,7 @@ public:
             const QString d = source->currentData().toString();
             if (d == "?dumps" || d == "?image") {
                 const QString last = QSettings().value("new-printer/emmc-dir").toString();
-                const QString f = d == "?dumps" ? QFileDialog::getExistingDirectory(this, tr("The folder of the printer's eMMC dumps (mmcblk0-first8M.img, mmcblk0p1.img ...)"), last)
+                const QString f = d == "?dumps" ? QFileDialog::getExistingDirectory(this, tr("Folder with the printer's eMMC dumps (mmcblk0-first8M.img, mmcblk0p1.img ...)"), last)
                                                 : QFileDialog::getOpenFileName(this, tr("An eMMC image of the printer"), last, tr("Disk images (*.img *.bin);;All files (*)"));
                 if (!f.isEmpty()) {
                     QSettings().setValue("new-printer/emmc-dir", QFileInfo(f).absolutePath());
@@ -2850,7 +2850,7 @@ public:
         });
         connect(chips, &QComboBox::activated, this, [this] {
             if (chips->currentData().toString() == "?") {
-                const QString f = QFileDialog::getExistingDirectory(this, tr("The folder of the chips' firmware (mainBoardGD.hex, eBoard.hex, heaterBoard.hex, levelBoard.hex)"),
+                const QString f = QFileDialog::getExistingDirectory(this, tr("Folder with the chips' firmware (mainBoardGD.hex, eBoard.hex, heaterBoard.hex, levelBoard.hex)"),
                                                                     QSettings().value("new-printer/chips-dir").toString());
                 if (!f.isEmpty()) {
                     QSettings().setValue("new-printer/chips-dir", f);
@@ -2999,10 +2999,10 @@ private:
         const QString hadLoader = loader->currentData().toString();
         loader->clear();
         for (const auto &v : m["boot_loaders"].toArray())
-            loader->addItem(v.toString() == "factory" ? tr("Creality's (from a factory package of the board's family)")
+            loader->addItem(v.toString() == "factory" ? tr("Creality's (from a factory package for the board's family)")
                             : v.toString() == "nocryboot" ? tr("nocryboot (open, from the nocry project)") : v.toString(), v.toString());
         if (loader->count() == 0)
-            loader->addItem(tr("Comes with the firmware"), QString());
+            loader->addItem(tr("Included with the firmware"), QString());
         else if (!fresh)
             loader->setItemText(0, tr("As in the image"));
         loader->setCurrentIndex(fresh ? qMax(0, loader->findData(hadLoader)) : 0);
@@ -3020,9 +3020,9 @@ private:
             if (fromEmmc)
                 text += "<p>" + m["firmware"].toObject()["where"].toString().toHtmlEscaped() + "</p>";
             else
-            text += "<p>" + (m["firmware_at_hand"].toBool() ? tr("Its firmware is at hand.")
+            text += "<p>" + (m["firmware_at_hand"].toBool() ? tr("Firmware ready.")
                              : m["can_fetch"].toBool() ? fetchWords(m["id"].toString())
-                             : tr("<b>Its firmware is missing.</b> Put the file into %1").arg(firmwareDir.toHtmlEscaped())) + "</p>";
+                             : tr("<b>Firmware missing.</b> Put the file in %1").arg(firmwareDir.toHtmlEscaped())) + "</p>";
         }
         about->setText(text);
         if (!named)
@@ -3051,7 +3051,7 @@ private:
             serialShell->setChecked(false);
         const QString devNote = !can ? QString()
                                 : !dev["can"].toBool() ? dev["why"].toString()
-                                : !devCan ? tr("Goes into a new printer's storage only, not into a copy of an existing image.")
+                                : !devCan ? tr("Only for a new printer's storage, not for a copy of an existing image.")
                                 : !dev["adb"].toBool() ? dev["note"].toString()
                                 : (tr("Can only be chosen now. Installs scribbler's small adb service (nocry-adbd) on the printer's disk.") + " " + dev["note"].toString()).trimmed();
         developerNote->setText(devNote);
@@ -3063,12 +3063,12 @@ private:
         if (!skipCan)
             skipSetup->setChecked(false);
         skipSetup->setEnabled(skipCan);
-        skipSetup->setToolTip(tr("The printer starts at its home screen, ready: what its first-start pages and device calibration leave in its storage is written "
-                                 "there now, the calibration results as that calibration measures this simulated printer. Less faithful than the printer; "
-                                 "shown in its window while on, and in the Tweaks tab, where it can be switched off again while the printer is off."));
+        skipSetup->setToolTip(tr("The printer starts ready, at its home screen: what its first-start pages and device calibration would save is written "
+                                 "to its storage now, with the calibration results measured on this simulated printer. Less faithful than the real printer; "
+                                 "shown in its window while on, and in the Tweaks tab, where you can turn it off again while the printer is off."));
         skipSetupNote->setText(!can ? QString()
                                : !skip["can"].toBool() ? skip["why"].toString()
-                               : !fresh ? tr("For a new printer from the firmware only.")
+                               : !fresh ? tr("Only for a new printer from the firmware.")
                                : skip["writes"].toString().isEmpty() ? tr("Skips %1.").arg(skip["skips"].toString())
                                : tr("Skips %1. Written on the printer's disk: %2.").arg(skip["skips"].toString(), skip["writes"].toString()));
         skipSetupNote->setEnabled(skipCan);
@@ -3093,7 +3093,7 @@ private:
     QHash<QString, QString> fetchSaid;
     QString fetchWords(const QString &id)
     {
-        const QString waiting = tr("Its firmware will be fetched from its maker.");
+        const QString waiting = tr("Firmware will be downloaded from the maker.");
         if (fetchSaid.contains(id))
             return fetchSaid[id];
         fetchSaid.insert(id, waiting);
@@ -3114,8 +3114,8 @@ private:
                 unknown |= !f["size"].isDouble();
             }
             const QString said = hosts.isEmpty() ? waiting
-                                 : bytes > 0   ? tr("Its firmware will be fetched from %1 (%2%3 MB).").arg(hosts.join(", ")).arg(unknown ? tr("over ") : QString()).arg(qRound(bytes / 1e6))
-                                               : tr("Its firmware will be fetched from %1 (its size is told when it is fetched).").arg(hosts.join(", "));
+                                 : bytes > 0   ? tr("Firmware will be downloaded from %1 (%2%3 MB).").arg(hosts.join(", ")).arg(unknown ? tr("over ") : QString()).arg(qRound(bytes / 1e6))
+                                               : tr("Firmware will be downloaded from %1 (size unknown until the download starts).").arg(hosts.join(", "));
             fetchSaid.insert(id, said);
             const int row = models->currentRow();
             if (row >= 0 && row < list.size() && list.at(row).toObject()["id"].toString() == id && about->text().contains(waiting))
@@ -3179,7 +3179,7 @@ private:
         async(this, [this, n, m, s, o, choice] {
                   QJsonObject r = take(nvm_create_with_json(n.constData(), m.constData(), s.constData(), o.constData(), &NewPrinterDialog::line, this));
                   if (r["ok"].toBool()) {
-                      // the dials' settings onto it (a unit whose program is not at hand: a note)
+                      // the dials' settings onto it (a unit whose program is missing gets a note)
                       const QJsonObject c = take(nvm_tweaks_choose_json(r["id"].toString().toUtf8().constData(), choice.constData()));
                       r["notes"] = c["ok"].toBool() ? c["notes"] : QJsonArray{c["error"]};
                   }
@@ -3195,7 +3195,7 @@ private:
                       for (const auto &v : r["notes"].toArray())
                           notes << v.toString();
                       if (!notes.isEmpty())
-                          QMessageBox::information(this, windowTitle(), tr("The printer was made; some of the presets' settings could not be set:\n%1").arg(notes.join("\n")));
+                          QMessageBox::information(this, windowTitle(), tr("The printer was created, but some preset settings could not be applied:\n%1").arg(notes.join("\n")));
                       accept();
                   } else {
                       log->appendPlainText(tr("Failed: %1").arg(r["error"].toString()));
@@ -3236,12 +3236,12 @@ private:
         sourcesFor = int(emmc);
         source->clear();
         if (emmc) {
-            // (nothing chosen yet: "Make it" waits for the printer's eMMC)
+            // (nothing chosen yet: "Create" waits for the printer's eMMC)
             source->addItem(tr("Choose the printer's eMMC:"), QStringLiteral("?"));
             source->addItem(tr("An eMMC image file..."), QStringLiteral("?image"));
             source->addItem(tr("A folder of the printer's eMMC dumps..."), QStringLiteral("?dumps"));
         } else {
-            source->addItem(tr("New, from the firmware (as it leaves the factory)"), QString());
+            source->addItem(tr("New, from the firmware (factory fresh)"), QString());
         }
         for (const auto &v : images)
             source->addItem(tr("A copy of %1").arg(QFileInfo(v).fileName()), v);
@@ -3313,7 +3313,7 @@ static bool askModValues(QWidget *parent, const QJsonObject &mod, const QJsonObj
         l->addWidget(sim);
     }
     auto *bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
-    bb->addButton(mod["installed"].toBool() ? QObject::tr("Change") : QObject::tr("Fit it"), QDialogButtonBox::AcceptRole);
+    bb->addButton(mod["installed"].toBool() ? QObject::tr("Change") : QObject::tr("Install"), QDialogButtonBox::AcceptRole);
     QObject::connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
     QObject::connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
     l->addWidget(bb);
@@ -3372,7 +3372,7 @@ public:
         auto say = [shown, ap] {
             QString t = tr("Light and Dark are scribbler's own colours, on every platform. Now: %1.").arg(ap->shownNow());
             if (!ap->oneOffSource().isEmpty())
-                t += " " + tr("For this run as %1 says; kept: %2. A choice here replaces it and is kept.")
+                t += " " + tr("For this run, as set by %1; saved setting: %2. Choosing here replaces it and is saved.")
                                 .arg(ap->oneOffSource(), appearance::modeName(ap->keptMode()));
             shown->setText(t);
         };
@@ -3392,8 +3392,8 @@ public:
         first->addItem(tr("Fluidd first, then Mainsail"), "fluidd");
         first->setCurrentIndex(qMax(0, first->findData(webUiFirst())));
         web->addRow(tr("Preferred web interface:"), first);
-        auto *note = new QLabel(tr("When a printer has both (SimpleAF puts Fluidd and Mainsail on it), this one is the printer's web page: "
-                                   "first in its window's Network menu and the link beside its job. The other stays listed."));
+        auto *note = new QLabel(tr("When a printer has both (SimpleAF installs Fluidd and Mainsail), this one is used as the printer's web page: "
+                                   "first in its window's Network menu and the link next to its job. The other is still listed."));
         note->setWordWrap(true);
         note->setEnabled(false);
         web->addRow(note);
@@ -3417,11 +3417,11 @@ public:
         }
         auto *fdev = new QCheckBox(tr("adb access"));
         fdev->setObjectName("new-printer-developer");
-        fdev->setToolTip(tr("New printers get an adb service without password (nocry-adbd on the printer's disk), where the model can have it"));
+        fdev->setToolTip(tr("New printers get an adb service without password (nocry-adbd on the printer's disk), where the model supports it"));
         fdev->setChecked(newPrinterDeveloper());
         fresh->addRow(fdev);
         connect(fdev, &QCheckBox::toggled, this, [](bool on) { QSettings().setValue("preferences/new-printer-adb", on); });
-        auto *fnote = new QLabel(tr("The dials the create dialog starts with; it keeps the last ones used. Each printer's own settings stay editable in its window's Tweaks tab. %1")
+        auto *fnote = new QLabel(tr("The starting dials in the New printer dialog; it remembers the last ones used. Each printer's settings stay editable in its window's Tweaks tab. %1")
                                      .arg(k1c["chips_note"].toString()));
         fnote->setWordWrap(true);
         fnote->setEnabled(false);
@@ -3433,8 +3433,8 @@ public:
         autoAttach->setObjectName("terminal-attach-on-open");
         autoAttach->setChecked(QSettings().value("preferences/terminal-attach-on-open", false).toBool());
         ports->addRow(autoAttach);
-        auto *pnote = new QLabel(tr("A board's serial port serves one program at a time. Off, a tab shows the port's log and takes the port only "
-                                    "when you press Attach, so that scribbler console and scripts can have it. Either way a port is let go of "
+        auto *pnote = new QLabel(tr("A board's serial port serves one program at a time. When this is off, a tab shows the port's log and takes the port only "
+                                    "when you press Attach, so that scribbler console and scripts can use it. Either way, the port is released "
                                     "with Detach and when the printer's window closes."));
         pnote->setWordWrap(true);
         pnote->setEnabled(false);
@@ -3452,8 +3452,8 @@ public:
         soundVolume->setRange(0, 100);
         soundVolume->setValue(soundDefaultVolume());
         sounds->addRow(tr("Volume"), soundVolume);
-        auto *snote = new QLabel(tr("A printer's buzzer is heard while its window is open. The speaker button at the bottom of a printer's window "
-                                    "switches that printer alone, and keeps its own volume; printers without a choice of their own follow this."));
+        auto *snote = new QLabel(tr("You hear a printer's buzzer while its window is open. The speaker button at the bottom of a printer's window "
+                                    "switches that printer only, and has its own volume; printers without their own setting follow this one."));
         snote->setWordWrap(true);
         snote->setEnabled(false);
         sounds->addRow(snote);
@@ -3469,11 +3469,11 @@ public:
         onQuit->addItem(tr("Stop them"), int(quitting::Choice::Stop));
         onQuit->setCurrentIndex(qMax(0, onQuit->findData(int(quitting::remembered()))));
         quit->addRow(tr("Printers still running:"), onQuit);
-        auto *qnote = new QLabel(tr("Asked only when printers are running. When the launcher ends with nobody to ask - the session ends, or it is told "
-                                    "to end (SIGTERM: a service's restart, a kill) - nothing is asked: this choice is followed, and with Ask the "
-                                    "printers are left running, since a lost print is the worse mistake. Printers left running are in the list "
-                                    "again the next time the launcher opens; scribbler stop ID switches one off. With Stop, a printer the launcher "
-                                    "starts is also stopped should the launcher crash or be killed."));
+        auto *qnote = new QLabel(tr("Only asked when printers are running. If the launcher has to quit without asking - the session ends, or it is told "
+                                    "to stop (SIGTERM: a service restart, a kill) - this choice is followed, and with Ask the "
+                                    "printers are left running, since losing a print is the worse mistake. Printers left running are back in the list "
+                                    "the next time the launcher opens; scribbler stop ID switches one off. With Stop, printers the launcher "
+                                    "started are also stopped if the launcher crashes or is killed."));
         qnote->setWordWrap(true);
         qnote->setEnabled(false);
         quit->addRow(qnote);
@@ -3512,25 +3512,25 @@ public:
 
         newAct = new QAction(themed("list-add", QStyle::SP_FileDialogNewFolder), tr("&New…"), this);
         newAct->setShortcut(QKeySequence::New);
-        newAct->setToolTip(tr("Make a printer"));
+        newAct->setToolTip(tr("Create a printer"));
         startAct = new QAction(themed("media-playback-start", QStyle::SP_MediaPlay), tr("&Start"), this);
         startAct->setShortcut(QKeySequence(tr("Ctrl+R")));
         showAct = new QAction(themed("video-display", QStyle::SP_ComputerIcon), tr("&Open screen"), this);
         showAct->setShortcut(QKeySequence(tr("Ctrl+O")));
-        showAct->setToolTip(tr("Open the printer's window (also while it is off: for what is done for its next start)"));
+        showAct->setToolTip(tr("Open the printer's window (also while it is off, to set things up for its next start)"));
         offAct = new QAction(themed("system-shutdown", QStyle::SP_MediaStop), tr("Power &off"), this);
         removeAct = new QAction(themed("edit-delete", QStyle::SP_TrashIcon), tr("&Remove…"), this);
         fromAct = new QAction(tr("New from a &snapshot…"), this);
-        fromAct->setToolTip(tr("Make a printer from a snapshot: a printer's kept state, such as one that has its first start behind it"));
+        fromAct->setToolTip(tr("Create a printer from a snapshot: a printer's saved state, such as one that has already done its first start"));
         renameAct = new QAction(tr("Re&name…"), this);
         renameAct->setShortcut(QKeySequence(Qt::Key_F2));
         copyAct = new QAction(tr("&Duplicate…"), this);
-        copyAct->setToolTip(tr("A second printer like this one, with its storage as it is now (the printer must be off)"));
+        copyAct->setToolTip(tr("Another printer like this one, with a copy of its current storage (the printer must be off)"));
         reportAct = new QAction(themed("document-export", QStyle::SP_DialogSaveButton), tr("&Export printer report…"), this);
-        reportAct->setToolTip(tr("One zip file for a bug report: versions, hardware file, settings, logs, chips and crash reports; private details taken out, every file shown first"));
+        reportAct->setToolTip(tr("A zip file for a bug report: versions, hardware file, settings, logs, chips and crash reports; private details removed, and you see every file first"));
         connect(reportAct, &QAction::triggered, this, [this] { exportReport(current); });
         snapAct = new QAction(tr("&Take a snapshot…"), this);
-        snapAct->setToolTip(tr("Keep this printer's state under a name, to make printers from later (the printer must be off)"));
+        snapAct->setToolTip(tr("Save this printer's state under a name, to create printers from later (the printer must be off)"));
         connect(fromAct, &QAction::triggered, this, [this] { newFromSnapshot(); });
         connect(renameAct, &QAction::triggered, this, [this] { renamePrinter(); });
         connect(copyAct, &QAction::triggered, this, [this] { duplicatePrinter(); });
@@ -3572,7 +3572,7 @@ public:
         pm->addSeparator();
         // copies of a golden printer, calibrated three ways, the same moves recorded (shaperab.h)
         auto *abAct = pm->addAction(tr("&Compare input shapers (A/B)…"));
-        abAct->setToolTip(tr("No shaping against Klipper's calibration (and your own), on copies of a golden printer: how much the head rings after each move"));
+        abAct->setToolTip(tr("Compares no shaping with Klipper's calibration (and your own) on copies of a golden printer: how much the head rings after each move"));
         connect(abAct, &QAction::triggered, this, [this] { ShaperAbDialog::open(current, [this](const QString &other) { openWindow(other); }); });
         pm->addSeparator();
         pm->addAction(reportAct);
@@ -3602,7 +3602,7 @@ public:
         connect(aboutAct, &QAction::triggered, this, [this] {
             QMessageBox::about(this, tr("About scribbler"),
                                tr("<h3>scribbler %1</h3><p>Emulated 3D printers (Creality, Sovol, Snapmaker, FlashForge): the board with its screen and Klipper, the printer's microcontrollers running their maker's own firmware, and a simulated machine for them to move.</p>"
-                                  "<p>The emulators are QEMU with this project's machines. Printers are kept in<br>%2</p>"
+                                  "<p>The emulators are QEMU with this project's machines. Printers are stored in<br>%2</p>"
                                   "<p>Named after Tom Stanton's description of a 3D printer scribbling one layer and moving up; called nocry-vm until December 2026.</p>"
                                   "<p>GPL-2.0-or-later. Not affiliated with Creality or any other maker.</p>")
                                    .arg(QApplication::applicationVersion(), work.toHtmlEscaped()));
@@ -4084,7 +4084,7 @@ private:
                 continue;       // (it was there before this launcher: the red row says it)
             const bool loop = c["kind"].toString() == "loop";
             const QString name = m["name"].toString(id);
-            const QString body = loop ? tr("%1: chip \"%2\" keeps resetting - %3. Klipper cannot reach it.").arg(name, chip, c["words"].toString(c["short"].toString()))
+            const QString body = loop ? tr("%1: chip \"%2\" keeps resetting - %3. Klipper can't reach it.").arg(name, chip, c["words"].toString(c["short"].toString()))
                                       : tr("%1: chip \"%2\" locked up - %3. Klipper has lost it.").arg(name, chip, c["words"].toString());
             notify::desktopNotify(loop ? tr("A chip keeps resetting") : tr("A chip crashed"), body, [this, id] {
                 if (PrinterWindow *w = openWindow(id)) {
@@ -4161,7 +4161,7 @@ private:
         l->addLayout(previewHolder, 1);
         auto *row = new QHBoxLayout;
         row->setContentsMargins(12, 4, 12, 6);
-        auto *lead = new shell::OneLine(tr("The mouse is the finger on the screen. Files, USB sticks, the machine in 3D, the graphs and the bed are in the printer's own window."));
+        auto *lead = new shell::OneLine(tr("The mouse acts as your finger on the screen. Files, USB sticks, the 3D view, the graphs and the bed are in the printer's own window."));
         lead->setColor(shell::look().softer);
         row->addWidget(lead, 1);
         auto *own = new QPushButton(tr("Open its window"));
@@ -4192,7 +4192,7 @@ private:
     {
         auto *page = new QWidget;
         auto *l = new QVBoxLayout(page);
-        auto *lead = new QLabel(tr("A mod is a part on a free pin and the lines in printer.cfg that tell Klipper about it, as on a real printer. Without mods this is the printer as it left the factory."));
+        auto *lead = new QLabel(tr("A mod is a part on a free pin plus the lines in printer.cfg that tell Klipper about it, as on a real printer. Without mods, the printer is as it left the factory."));
         lead->setWordWrap(true);
         l->addWidget(lead);
         auto *split = new QSplitter;
@@ -4209,8 +4209,8 @@ private:
         modText->setTextFormat(Qt::RichText);
         sl->addWidget(modText, 1);
         auto *row = new QHBoxLayout;
-        modFit = new QPushButton(tr("Fit it…"));
-        modRemove = new QPushButton(tr("Take it off"));
+        modFit = new QPushButton(tr("Install…"));
+        modRemove = new QPushButton(tr("Remove"));
         row->addWidget(modFit);
         row->addWidget(modRemove);
         row->addStretch(1);
@@ -4271,7 +4271,7 @@ private:
                 g->setFlags(Qt::ItemIsEnabled);
                 g->setFirstColumnSpanned(true);
             }
-            auto *it = new QTreeWidgetItem(g, {m["name"].toString(), m["installed"].toBool() ? tr("Fitted") : m["available"].toBool() ? QString() : tr("Not yet")});
+            auto *it = new QTreeWidgetItem(g, {m["name"].toString(), m["installed"].toBool() ? tr("Installed") : m["available"].toBool() ? QString() : tr("Not yet")});
             it->setData(0, Qt::UserRole, m["id"].toString());
             if (!m["available"].toBool())
                 it->setForeground(0, palette().placeholderText());
@@ -4281,7 +4281,7 @@ private:
         modTree->expandAll();
         modTree->setCurrentItem(sel);
         // (the printer's printer.cfg is never written: fitted parts it does not have are said, with where their lines come from)
-        modNote->setText(QStringList{runningNow ? tr("The printer is running: what is fitted or taken off now is on the simulated printer after the next start.") : QString(),
+        modNote->setText(QStringList{runningNow ? tr("The printer is running: mods installed or removed now take effect on the simulated printer at the next start.") : QString(),
                                      r["note"].toString()}.filter(QRegularExpression(QStringLiteral("."))).join("\n"));
         showMod();
     }
@@ -4299,7 +4299,7 @@ private:
     {
         const QJsonObject m = currentMod();
         modFit->setEnabled(m["available"].toBool());
-        modFit->setText(m["installed"].toBool() ? tr("Change…") : tr("Fit it…"));
+        modFit->setText(m["installed"].toBool() ? tr("Change…") : tr("Install…"));
         modRemove->setEnabled(m["installed"].toBool());
         if (m.isEmpty())
             return modText->clear();
@@ -4307,13 +4307,13 @@ private:
         if (!m["simulated"].toString().isEmpty())
             t += tr("<p><b>On the simulated printer:</b> %1</p>").arg(m["simulated"].toString().toHtmlEscaped());
         if (!m["available"].toBool())
-            t += tr("<p><b>Not yet:</b> %1</p>").arg(m["why_not"].toString().toHtmlEscaped());
+            t += tr("<p><b>Not available yet:</b> %1</p>").arg(m["why_not"].toString().toHtmlEscaped());
         if (m["installed"].toBool()) {
             QStringList v;
             const QJsonObject vals = m["values"].toObject();
             for (const QString &k : vals.keys())
                 v << QStringLiteral("%1: %2").arg(k, vals[k].toVariant().toString());
-            t += tr("<p><b>Fitted</b> (%1)</p>").arg(v.join(", ").toHtmlEscaped());
+            t += tr("<p><b>Installed</b> (%1)</p>").arg(v.join(", ").toHtmlEscaped());
         }
         modText->setText(t);
     }
@@ -4350,7 +4350,7 @@ private:
         files->setRootIsDecorated(false);
         files->header()->setSectionResizeMode(0, QHeaderView::Stretch);
         l->addWidget(files, 1);
-        addFile = new QPushButton(tr("Put a G-code file on it…"));
+        addFile = new QPushButton(tr("Add a G-code file…"));
         l->addWidget(addFile, 0, Qt::AlignLeft);
         connect(addFile, &QPushButton::clicked, this, [this] {
             QString f = QFileDialog::getOpenFileName(this, tr("Put a G-code file on the printer"), QString(), tr("G-code (*.gcode *.g);;All files (*)"));
@@ -4481,7 +4481,7 @@ private:
         logFind->setAccessibleName(tr("Find in this log"));
         logFind->setClearButtonEnabled(true);
         logFind->setMaximumWidth(260);
-        logFind->setToolTip(tr("Enter: the next place; Shift+Enter: the one before"));
+        logFind->setToolTip(tr("Enter: next match; Shift+Enter: previous match"));
         logFind->installEventFilter(this);
         row->addWidget(logFind, 1);
         logFound = new QLabel;
@@ -4490,7 +4490,7 @@ private:
         logFollow = new QCheckBox(tr("Follow"));
         logFollow->setChecked(true);
         row->addWidget(logFollow);
-        auto *again = new QPushButton(tr("Read again"));
+        auto *again = new QPushButton(tr("Reload"));
         row->addWidget(again);
         logHint = new shell::OneLine;
         logHint->setColor(look.softer);
@@ -4539,7 +4539,7 @@ private:
                 found << c;
         if (found.isEmpty()) {
             logText->setExtraSelections(marks);
-            logFound->setText(logDeep ? tr("not in the %1 lines of this log").arg(QLocale().toString(doc->blockCount())) : tr("not in this log"));
+            logFound->setText(logDeep ? tr("not found in the %1 lines of this log").arg(QLocale().toString(doc->blockCount())) : tr("not found in this log"));
             return;
         }
         // (the place: the one at or after the cursor, or the next / the one before it)
@@ -4608,7 +4608,7 @@ private:
                         last = lines[n].trimmed();
                 }
                 logWrongText[k] = last;
-                logWrongLine[k]->setText(last.isEmpty() ? QString() : (k ? tr("Klipper's last error: %1") : tr("At its last start: %1")).arg(last));
+                logWrongLine[k]->setText(last.isEmpty() ? QString() : (k ? tr("Klipper's last error: %1") : tr("Last start: %1")).arg(last));
                 logWrongLine[k]->setVisible(!last.isEmpty());
                 logWrongShow[k]->setVisible(!last.isEmpty());
                 any = any || !last.isEmpty();
@@ -4627,7 +4627,7 @@ private:
                 logCrashRow->hide();
             }
             logWrong->setVisible(any);
-            logFine->setText(tr("Nothing went wrong, as far as the start's log and Klipper's say."));
+            logFine->setText(tr("No errors in the start log or Klipper's log."));
             logFine->setVisible(!any);
         });
     }
@@ -4638,7 +4638,7 @@ private:
         if (which.isEmpty() || current.isEmpty() || logBusy)
             return;
         logBusy = true;
-        logHint->setText(which == "klippy" ? tr("Read from the printer's storage: while it runs, the last lines may be missing.") : QString());
+        logHint->setText(which == "klippy" ? tr("Read from the printer's storage: while it is running, the last lines may be missing.") : QString());
         QByteArray i = current.toUtf8(), w = which.toUtf8();
         // (the last 400 lines to read along; while something is looked for, as much as the library gives: LOG_ALL lines)
         const bool deep = !logFind->text().isEmpty();
@@ -4759,7 +4759,7 @@ private:
         if (w == filesStack && status.isEmpty() && runningNow)        // (whether it has adb is not known yet)
             QTimer::singleShot(400, this, [this] { loadTab(); });
         if (w == filesStack && !filesPanes && fresh("files")) {
-            filesLead->setText(runningNow ? tr("The printer is running: files can be put on its own storage here only while it is off. A USB stick can be plugged in while it runs: the USB page of the printer's window.") : tr("Files put here are on the printer's own storage when it starts, as if copied from a USB stick."));
+            filesLead->setText(runningNow ? tr("The printer is running: you can only add files to its storage here while it is off. To plug in a USB stick while it runs, use the USB page of the printer's window.") : tr("Files added here are on the printer's own storage when it starts, as if copied from a USB stick."));
             addFile->setEnabled(!runningNow);
             async(this, [i] { return take(nvm_files_json(i.constData())); }, [this, asked](const QJsonObject &r) {
                 if (asked != current)
@@ -4768,7 +4768,7 @@ private:
                 for (const auto &v : r["files"].toArray())
                     new QTreeWidgetItem(files, {v.toObject()["name"].toString(), human(v.toObject()["bytes"].toDouble())});
                 if (!files->topLevelItemCount())
-                    new QTreeWidgetItem(files, {tr("No files on it")});
+                    new QTreeWidgetItem(files, {tr("No files")});
             });
         } else if (w == logText->parentWidget() && fresh("logs")) {
             async(this, [i] { return take(nvm_logs_json(i.constData())); }, [this, asked](const QJsonObject &r) {
@@ -4808,7 +4808,7 @@ private:
         if (current.isEmpty())
             return;
         bool ok = false;
-        const QString to = QInputDialog::getText(this, tr("Rename the printer"), tr("Its name in the list and on its window"), QLineEdit::Normal, currentName, &ok).trimmed();
+        const QString to = QInputDialog::getText(this, tr("Rename the printer"), tr("Name shown in the list and on its window"), QLineEdit::Normal, currentName, &ok).trimmed();
         if (!ok || to.isEmpty() || to == currentName)
             return;
         QByteArray i = current.toUtf8(), v = QJsonDocument(QJsonObject{{"name", to}}).toJson(QJsonDocument::Compact);
@@ -4838,7 +4838,7 @@ private:
         if (current.isEmpty() || runningNow)
             return;
         bool ok = false;
-        const QString name = QInputDialog::getText(this, tr("Duplicate the printer"), tr("A second printer like \"%1\", with its storage as it is now. Its name:").arg(currentName),
+        const QString name = QInputDialog::getText(this, tr("Duplicate the printer"), tr("Another printer like \"%1\", with a copy of its current storage. Name:").arg(currentName),
                                                    QLineEdit::Normal, tr("%1 copy").arg(currentName), &ok).trimmed();
         if (ok && !name.isEmpty())
             makeBySnapshot("copy", current, name, tr("Copying \"%1\"…").arg(currentName));
@@ -4851,7 +4851,7 @@ private:
         QDialog d(this);
         d.setWindowTitle(tr("Take a snapshot"));
         auto *form = new QFormLayout(&d);
-        auto *lead = new QLabel(tr("Keeps the state of \"%1\" under a name. Printers can be made from it later, in seconds.").arg(currentName));
+        auto *lead = new QLabel(tr("Saves the state of \"%1\" under a name. You can create printers from it later, in seconds.").arg(currentName));
         lead->setWordWrap(true);
         form->addRow(lead);
         auto *name = new QLineEdit(QString(current).left(60));
@@ -4859,8 +4859,8 @@ private:
         name->setToolTip(tr("Lower-case letters, digits, - _ and ."));
         form->addRow(tr("Name"), name);
         auto *note = new QLineEdit;
-        note->setPlaceholderText(tr("What state it is in: self-check done, SimpleAF installed …"));
-        form->addRow(tr("What it is"), note);
+        note->setPlaceholderText(tr("Its state: self-check done, SimpleAF installed …"));
+        form->addRow(tr("Description"), note);
         auto *bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
         bb->addButton(tr("Take the snapshot"), QDialogButtonBox::AcceptRole);
         connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
@@ -4876,7 +4876,7 @@ private:
             statusBar()->clearMessage();
             complain(this, r);
             if (r["ok"].toBool())
-                statusBar()->showMessage(tr("Snapshot \"%1\" taken. File > New from a snapshot makes printers from it.").arg(said), 8000);
+                statusBar()->showMessage(tr("Snapshot \"%1\" taken. Use File > New from a snapshot to create printers from it.").arg(said), 8000);
         });
     }
 
@@ -4886,11 +4886,11 @@ private:
         QDialog d(this);
         d.setWindowTitle(tr("New printer from a snapshot"));
         auto *l = new QVBoxLayout(&d);
-        auto *lead = new QLabel(tr("A snapshot is a printer's kept state. A printer made from one is there in seconds, in that state, with a name and ports of its own."));
+        auto *lead = new QLabel(tr("A snapshot is a printer's saved state. A printer created from one is ready in seconds, in that state, with its own name and ports."));
         lead->setWordWrap(true);
         l->addWidget(lead);
         auto *tree = new QTreeWidget;
-        tree->setHeaderLabels({tr("Snapshot"), tr("Model"), tr("Taken"), tr("What it is")});
+        tree->setHeaderLabels({tr("Snapshot"), tr("Model"), tr("Taken"), tr("Description")});
         tree->setRootIsDecorated(false);
         tree->setAlternatingRowColors(true);
         tree->setTextElideMode(Qt::ElideRight);
@@ -4915,7 +4915,7 @@ private:
         form->addRow(tr("Name of the new printer"), name);
         l->addLayout(form);
         auto *bb = new QDialogButtonBox(QDialogButtonBox::Cancel);
-        QPushButton *make = bb->addButton(tr("Make the printer"), QDialogButtonBox::AcceptRole);
+        QPushButton *make = bb->addButton(tr("Create the printer"), QDialogButtonBox::AcceptRole);
         make->setEnabled(false);
         connect(bb, &QDialogButtonBox::accepted, &d, &QDialog::accept);
         connect(bb, &QDialogButtonBox::rejected, &d, &QDialog::reject);
@@ -4932,7 +4932,7 @@ private:
         });
         connect(tree, &QTreeWidget::itemDoubleClicked, &d, [make] { if (make->isEnabled()) make->click(); });
         if (!tree->topLevelItemCount())
-            about->setText(tr("There are no snapshots yet. Take one of a printer that is off: Printer > Take a snapshot."));
+            about->setText(tr("No snapshots yet. To take one, switch a printer off and choose Printer > Take a snapshot."));
         else
             tree->setCurrentItem(tree->topLevelItem(0));
         d.resize(820, 520);
@@ -4943,7 +4943,7 @@ private:
             });
         if (d.exec() != QDialog::Accepted || !tree->currentItem())
             return;
-        makeBySnapshot("from", tree->currentItem()->text(0), name->text().trimmed(), tr("Making \"%1\" from the snapshot %2…").arg(name->text().trimmed(), tree->currentItem()->text(0)));
+        makeBySnapshot("from", tree->currentItem()->text(0), name->text().trimmed(), tr("Creating \"%1\" from the snapshot %2…").arg(name->text().trimmed(), tree->currentItem()->text(0)));
     }
 
     void start()
@@ -4998,7 +4998,7 @@ private:
         if (current.isEmpty() || runningNow)
             return;
         if (!sure(this, windowTitle(), tr("Remove \"%1\"?").arg(currentName),
-                  tr("The printer is deleted with its storage and everything on it. This cannot be undone."), tr("Remove the printer")))
+                  tr("The printer is deleted along with its storage and everything on it. This cannot be undone."), tr("Remove the printer")))
             return;
         if (PrinterWindow *w = windows.take(current)) {
             w->quiet = true;
@@ -5123,11 +5123,11 @@ int main(int argc, char **argv)
         if (only.error() != QLockFile::LockFailedError) {
             // no other launcher: the lock file itself could not be made (the folder is missing
             // or cannot be written)
-            const QString why = QObject::tr("The folder for the printers cannot be written: %1").arg(QDir::toNativeSeparators(work));
+            const QString why = QObject::tr("Can't write to the printers folder: %1").arg(QDir::toNativeSeparators(work));
             fprintf(stderr, "scribbler: %s\n", qPrintable(why));
             if (args0.size() <= 1) {
                 QMessageBox box(QMessageBox::Critical, QObject::tr("scribbler"), why);
-                box.setInformativeText(QObject::tr("Make it, or give write access to it, and start the launcher again. Another folder can be named in the environment variable SCRIBBLER_WORK."));
+                box.setInformativeText(QObject::tr("Create it or make it writable, then start the launcher again. You can choose another folder with the environment variable SCRIBBLER_WORK."));
                 if (envSet("DIALOG_GRAB"))
                     QTimer::singleShot(1000, &box, [&box] {
                         box.grab().save(envValue("DIALOG_GRAB"));
@@ -5144,7 +5144,7 @@ int main(int argc, char **argv)
         const QJsonObject open = info.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(info.readAll()).object() : QJsonObject();
         const bool known = open["pid"].toDouble() == double(pid);
         const bool same = known && open["build"].toString() == build;
-        const QString other = known ? open["build"].toString() : QObject::tr("an older build, which does not say which");
+        const QString other = known ? open["build"].toString() : QObject::tr("an older build that does not report its version");
         // the request: a line in a file the open launcher takes away when it has read it
         bool taken = false;
         QFile f(requestFile);
@@ -5171,15 +5171,15 @@ int main(int argc, char **argv)
         QMessageBox box(QMessageBox::Information, QObject::tr("scribbler"), QString());
         QPushButton *again = nullptr;
         if (taken) {
-            box.setText(QObject::tr("Another launcher is already open for these printers (process %1). It was asked to show its window.").arg(pid));
-            box.setInformativeText(QObject::tr("It is another build than this one:\n  open: %1\n  this: %2\nTo use this one, close that launcher first - its printers can go on running - and start this again.").arg(other, build));
-            again = box.addButton(QObject::tr("Bring it to the front again"), QMessageBox::ActionRole);
+            box.setText(QObject::tr("Another launcher is already open for these printers (process %1). It has been asked to show its window.").arg(pid));
+            box.setInformativeText(QObject::tr("It is a different build from this one:\n  open: %1\n  this: %2\nTo use this one, close that launcher first - its printers can keep running - and start this one again.").arg(other, build));
+            again = box.addButton(QObject::tr("Bring it to the front"), QMessageBox::ActionRole);
         } else {
             box.setIcon(QMessageBox::Warning);
-            box.setText(QObject::tr("A launcher is already open for these printers (process %1), but it does not answer.").arg(pid));
-            box.setInformativeText(QObject::tr("Its window may be hidden, or it hangs (%1). If it does not come back, end that process and start the launcher again. %2").arg(other,
-                known ? QObject::tr("Printers it started go on running when it is ended that way (unless its Preferences say to stop them when it quits); the new launcher lists them.")
-                      : QObject::tr("Printers started by a launcher that old go on running when it is ended; the new launcher lists them.")));
+            box.setText(QObject::tr("A launcher is already open for these printers (process %1), but it is not responding.").arg(pid));
+            box.setInformativeText(QObject::tr("Its window may be hidden, or it is hung (%1). If it does not recover, end that process and start the launcher again. %2").arg(other,
+                known ? QObject::tr("Printers it started keep running when it is ended that way (unless its Preferences are set to stop them on quit); the new launcher lists them.")
+                      : QObject::tr("Printers started by such an old launcher keep running when it is ended; the new launcher lists them.")));
             again = box.addButton(QObject::tr("Try again"), QMessageBox::ActionRole);
         }
         box.addButton(QMessageBox::Close);

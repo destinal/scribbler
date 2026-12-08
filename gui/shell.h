@@ -239,7 +239,7 @@ inline State describe(const QJsonObject &status, const QJsonObject &job, bool st
             st.pill = QObject::tr("Starting");
             st.words = QObject::tr("starting");
             st.now = QObject::tr("Starting up");
-            st.more = QObject::tr("Its emulators are being started");
+            st.more = QObject::tr("Starting the emulators");
         } else {
             st.pill = QObject::tr("Off");
             st.now = QObject::tr("Switched off");
@@ -270,7 +270,7 @@ inline State describe(const QJsonObject &status, const QJsonObject &job, bool st
         const QString said = crash["klipper"].toObject()["message"].toString();
         st.waitMore = (words.isEmpty() ? QString() : words + QStringLiteral(". "))
                       + (said.isEmpty() ? QString() : QObject::tr("Klipper says \"%1\". ").arg(said))
-                      + (loop ? QObject::tr("It goes on until its program or the printer's computer stops resetting it.")
+                      + (loop ? QObject::tr("This continues until the chip's program or the printer's computer stops resetting it.")
                               : QObject::tr("The chip stays stopped until it is flashed again or reset."));
         return st;
     }
@@ -300,11 +300,11 @@ inline State describe(const QJsonObject &status, const QJsonObject &job, bool st
             st.pill = QObject::tr("Starting");
             st.words = QObject::tr("starting");
             st.now = QObject::tr("Starting up");
-            st.waitMore = wifi ? QObject::tr("Usual in the first minutes after power-on. On Wi-Fi it must have joined \"scribbler-open\" on its own screen.")
-                               : QObject::tr("Usual in the first minutes after power-on. Nothing to do yet.");
+            st.waitMore = wifi ? QObject::tr("Normal for the first few minutes after power-on. On Wi-Fi, the printer must first join \"scribbler-open\" on its own screen.")
+                               : QObject::tr("Normal for the first few minutes after power-on. Nothing to do yet.");
         } else {
-            st.waitMore = wifi ? QObject::tr("It is on Wi-Fi: join the network \"scribbler-open\" on the printer's own screen.")
-                               : QObject::tr("Started %1 minutes ago, longer than usual. Its screen may say why.").arg(int(age / 60));
+            st.waitMore = wifi ? QObject::tr("It uses Wi-Fi: join the network \"scribbler-open\" on the printer's screen.")
+                               : QObject::tr("Started %1 minutes ago, which is longer than usual. The printer's screen may show why.").arg(int(age / 60));
         }
         return st;
     }
@@ -318,14 +318,14 @@ inline State describe(const QJsonObject &status, const QJsonObject &job, bool st
             st.words = QObject::tr("Klipper stopped");
             st.now = QObject::tr("Klipper stopped");
             st.wait = klippy == "shutdown" ? QObject::tr("Klipper shut down") : QObject::tr("Klipper stopped with an error");
-            st.waitMore = QObject::tr("Its log says why. The printer does nothing until Klipper is restarted.");
+            st.waitMore = QObject::tr("See its log for the reason. The printer won't do anything until Klipper is restarted.");
         } else {
             st.pill = QObject::tr("Starting");
             st.words = QObject::tr("starting");
             st.now = QObject::tr("Starting up");
             st.more = QObject::tr("Linux is up; Klipper is connecting");
             st.wait = QObject::tr("Waiting for Klipper to connect to its chips");
-            st.waitMore = QObject::tr("Usual at this point. Nothing to do yet.");
+            st.waitMore = QObject::tr("Normal at this stage. Nothing to do yet.");
         }
         return st;
     }
@@ -446,7 +446,7 @@ public:
     QLineEdit *filter;
     QListWidget *list;
     QString sortBy = QStringLiteral("name");        // "name", or "used": the one started last first
-    // golden printers being made (nvm_wizard_json "jobs"): rows under "Being made", after the printers
+    // golden printers being made (nvm_wizard_json "jobs"): rows under "Being created", after the printers
     QJsonArray jobs;
 
     explicit PrinterSide(QAction *newAct)
@@ -555,7 +555,7 @@ public:
                 if (k.startsWith('#')) {
                     it->setFlags(Qt::NoItemFlags);
                     it->setData(HeadingRole, true);
-                    it->setData(NameRole, k == "#on" ? tr("Running") : k == "#off" ? tr("Off") : tr("Being made"));
+                    it->setData(NameRole, k == "#on" ? tr("Running") : k == "#off" ? tr("Off") : tr("Being created"));
                 } else if (k.startsWith(QStringLiteral("#job:"))) {
                     it->setFlags(Qt::NoItemFlags);      // (not a printer to mark: the wizard follows it)
                 }
@@ -775,7 +775,7 @@ private:
     void follow()
     {
         main->setText(on ? tr("Open screen") : tr("Start"));
-        main->setToolTip(on ? tr("This printer's own window: its screen and what can be done at the printer") : tr("Switch the printer on"));
+        main->setToolTip(on ? tr("Open the printer's window: its screen and controls") : tr("Switch the printer on"));
         main->setEnabled((on ? openAct : startAct)->isEnabled());
         power->setVisible(on);
         power->setEnabled(offAct->isEnabled());
@@ -834,7 +834,7 @@ public:
         moreButton = new QToolButton(this);
         moreButton->setProperty("shell", "chip");
         moreButton->setText(tr("More"));
-        moreButton->setToolTip(tr("Those there is no room for"));
+        moreButton->setToolTip(tr("Actions that don't fit here"));
         moreButton->setPopupMode(QToolButton::InstantPopup);
         moreButton->setMenu(more);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);

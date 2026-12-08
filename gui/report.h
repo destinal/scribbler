@@ -57,7 +57,7 @@ private:
         auto *v = new QVBoxLayout(this);
         v->setSpacing(10);
         auto *lead = new QLabel(tr("One zip file to attach to a bug report: versions, the hardware file and settings, the logs, the chips' states and crash reports. "
-                                   "The programs themselves and the printer's storage are not in it. Private details are taken out: your user name and home folder, "
+                                   "The programs themselves and the printer's storage are not included. Private details are removed: your user name and home folder, "
                                    "serial numbers, MAC addresses, Wi-Fi names and passwords, tokens and keys, addresses on your network."));
         lead->setWordWrap(true);
         v->addWidget(lead);
@@ -84,7 +84,7 @@ private:
         files = new QTreeWidget;
         files->setAccessibleName(tr("The files in the zip"));
         files->setRootIsDecorated(false);
-        files->setHeaderLabels({tr("In the zip"), tr("Size"), tr("What it is"), tr("Private")});
+        files->setHeaderLabels({tr("In the zip"), tr("Size"), tr("Description"), tr("Private")});
         files->header()->setStretchLastSection(false);
         files->header()->setSectionResizeMode(0, QHeaderView::Interactive);     // (as wide as its names, up to about half: shown())
         files->setTextElideMode(Qt::ElideMiddle);
@@ -109,7 +109,7 @@ private:
         bf.setBold(true);
         fileName->setFont(bf);
         rh->addWidget(fileName, 1);
-        auto *how = new QLabel(tr("as it will be saved · taken out: highlighted"));
+        auto *how = new QLabel(tr("as it will be saved · removed parts highlighted"));
         how->setStyleSheet(QStringLiteral("color: %1;").arg(l.softer.name()));
         rh->addWidget(how);
         rl->addLayout(rh);
@@ -127,7 +127,7 @@ private:
         split->setStretchFactor(0, 3);
         split->setStretchFactor(1, 2);
         v->addWidget(split, 1);
-        auto *warn = new QLabel(tr("scribbler takes out what it knows to look for. Look through the files before you share the report: something private in a file name or a G-code comment would not be found."));
+        auto *warn = new QLabel(tr("scribbler removes what it knows to look for. Check the files before you share the report: something private in a file name or a G-code comment would not be found."));
         warn->setWordWrap(true);
         warn->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 7px 10px; }").arg(l.noteBack.name(), l.noteText.name(), l.noteLine.name()));
         v->addWidget(warn);
@@ -189,7 +189,7 @@ private:
         text->clear();
         fileName->clear();
         kinds->clear();
-        sums->setText(tr("Gathering the files and taking private details out…"));
+        sums->setText(tr("Collecting the files and removing private details…"));
         setCursor(Qt::BusyCursor);
         if (envSet("REPORT_FIXTURE")) {
             QTimer::singleShot(0, this, [this] { shown(fixture("report-preview.json")); });
@@ -205,7 +205,7 @@ private:
         unsetCursor();
         const shell::Look l = shell::look();
         if (!r["ok"].toBool()) {
-            sums->setText(tr("The report could not be put together: %1").arg(r["error"].toString()));
+            sums->setText(tr("Could not create the report: %1").arg(r["error"].toString()));
             return;
         }
         last = r;
@@ -225,7 +225,7 @@ private:
             it->setToolTip(2, what);
             const int out = f["taken_out"].toInt();
             if (out) {
-                it->setText(3, tr("%1 taken out").arg(out));
+                it->setText(3, tr("%1 removed").arg(out));
                 it->setForeground(3, l.waitText);
                 it->setBackground(3, l.waitBack);
                 QStringList t;
@@ -244,7 +244,7 @@ private:
         // what could not go in (a log not found, Klipper's messages while the printer is off)
         for (const QJsonValue &v : r["missing"].toArray()) {
             const QJsonObject m = v.toObject();
-            s += QStringLiteral("\n") + tr("Not in it: %1 - %2").arg(m["name"].toString(), m["why"].toString());
+            s += QStringLiteral("\n") + tr("Left out: %1 - %2").arg(m["name"].toString(), m["why"].toString());
         }
         sums->setText(s);
         // in all the files: so many of each kind (never the values)
@@ -254,7 +254,7 @@ private:
             if (x.value().toInt())
                 said << QStringLiteral("%1 %2").arg(x.value().toInt()).arg(names[x.key()].toString(x.key()));
         kindsAll = said.isEmpty() ? tr("Nothing private was found in the files.")
-                                  : tr("Taken out, in all the files: %1. The same thing always gets the same stand-in (<lan-ip-1> is one address everywhere), so the logs still line up. The real values are not written anywhere.").arg(said.join(QStringLiteral(", ")));
+                                  : tr("Removed from all the files: %1. Each value always gets the same placeholder (<lan-ip-1> is the same address everywhere), so the logs still line up. The real values are not written anywhere.").arg(said.join(QStringLiteral(", ")));
         kinds->setText(kindsAll);
         save->setEnabled(!fs.isEmpty());
         if (files->topLevelItemCount())
@@ -301,7 +301,7 @@ private:
         if (r["truncated"].toBool())
             c.insertText(QStringLiteral("\n") + tr("… (only the first 4 MB are shown here; the whole file is in the zip)"), plain);
         text->moveCursor(QTextCursor::Start);
-        kinds->setText(n ? tr("%n place(s) taken out in this file. ", nullptr, n) + kindsAll : kindsAll);
+        kinds->setText(n ? tr("%n item(s) removed from this file. ", nullptr, n) + kindsAll : kindsAll);
     }
 
     QString listText() const

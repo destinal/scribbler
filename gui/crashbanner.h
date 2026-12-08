@@ -54,9 +54,9 @@ public:
         auto *b = new QHBoxLayout;
         b->setSpacing(6);
         flash = button(tr("Flash again…"), "primary");
-        flash->setToolTip(tr("Write a whole program into the chip, as a programmer on its debug pins would; a dialog says which first"));
+        flash->setToolTip(tr("Write a complete program to the chip, as a programmer on its debug pins would; you choose which one first"));
         chips = button(tr("Show chips"), "plain");
-        chips->setToolTip(tr("The Chips panel, on this chip"));
+        chips->setToolTip(tr("Open the Chips panel at this chip"));
         copy = button(tr("Copy details"), "plain");
         copy->setToolTip(tr("The crash report's text, for a bug report"));
         log = button(tr("Klipper's log"), "plain");
@@ -261,19 +261,19 @@ private:
         const QJsonObject offer = record.value(QLatin1String("flash_again")).toObject();
         flash->setVisible(red && offer["offer"].toBool() && !small_);
         if (red)
-            flash->setToolTip(offer["words"].toString().isEmpty() ? tr("Write a whole program into the chip, as a programmer on its debug pins would; a dialog says which first") : offer["words"].toString());
+            flash->setToolTip(offer["words"].toString().isEmpty() ? tr("Write a complete program to the chip, as a programmer on its debug pins would; you choose which one first") : offer["words"].toString());
         chips->setVisible(!small_ && (red || !stop.value(QLatin1String("chip")).toString().isEmpty()));
         copy->setVisible(!small_);
         log->setVisible(!red && !small_);
         details->setVisible(red && n > 0 && !small_);
         details->setText(open ? tr("Less") : tr("Details"));
-        details->setToolTip(open ? tr("Hide the evidence") : tr("What the chip's processor and its program show: where it stopped, its fault registers, the program against the one it should be"));
+        details->setToolTip(open ? tr("Hide details") : tr("What the chip's processor and program show: where it stopped, its fault registers, and the program compared with the expected one"));
         if (red) {
             smaller->setText(small_ ? tr("Larger") : tr("Smaller"));
-            smaller->setToolTip(small_ ? tr("The whole banner again") : tr("Only the title: the banner stays while the chip is crashed"));
+            smaller->setToolTip(small_ ? tr("Show the full banner") : tr("Title only: the banner stays while the chip is crashed"));
         } else {
             smaller->setText(QStringLiteral("✕"));
-            smaller->setToolTip(tr("Close: Klipper's message is in its log; RESTART or FIRMWARE_RESTART in Klipper brings the chip back"));
+            smaller->setToolTip(tr("Close: Klipper's message stays in its log; RESTART or FIRMWARE_RESTART in Klipper brings the chip back"));
         }
         smaller->setAccessibleName(red ? smaller->text() : tr("Close"));
         QTimer::singleShot(0, this, [this] {
@@ -315,8 +315,8 @@ public:
         v->setSpacing(10);
         v->setSizeConstraint(QLayout::SetMinimumSize);      // (never smaller than its choices: they come later, from the core)
         const QString board = rec.value(QLatin1String("board")).toString(), part = rec.value(QLatin1String("part")).toString();
-        lead = new QLabel(board.isEmpty() && part.isEmpty() ? tr("Choose the whole program the chip gets:")
-                          : tr("The %1's chip%2. Choose the whole program it gets:").arg(board.isEmpty() ? tr("printer") : board, part.isEmpty() ? QString() : QStringLiteral(", ") + part));
+        lead = new QLabel(board.isEmpty() && part.isEmpty() ? tr("Choose the complete program to write to the chip:")
+                          : tr("The %1's chip%2. Choose the complete program to write to it:").arg(board.isEmpty() ? tr("printer") : board, part.isEmpty() ? QString() : QStringLiteral(", ") + part));
         lead->setWordWrap(true);
         lead->setMinimumWidth(596);         // (the dialog's width: its layout keeps it at least as large as its contents)
         v->addWidget(lead);
@@ -326,11 +326,11 @@ public:
         waiting = new QLabel(tr("Reading the chip's programs…"));
         choices->addWidget(waiting);
         group = new QButtonGroup(this);
-        auto *note = new QLabel(tr("Written straight into the chip's flash, as a programmer on its debug pins would, and the chip is reset. The printer's own updater is not run, and nothing on the printer's storage changes. Klipper loses the chip and says so: FIRMWARE_RESTART brings it back."));
+        auto *note = new QLabel(tr("Written directly to the chip's flash, as a programmer on its debug pins would, and the chip is reset. The printer's own updater is not run, and nothing on the printer's storage changes. Klipper loses the chip and reports an error: FIRMWARE_RESTART brings it back."));
         note->setWordWrap(true);
         note->setStyleSheet(QStringLiteral("QLabel { background: %1; color: %2; border: 1px solid %3; border-radius: 6px; padding: 7px 10px; }").arg(l.noteBack.name(), l.noteText.name(), l.noteLine.name()));
         v->addWidget(note);
-        hint = new QLabel(tr("The printer's own way instead: <b>Boot loader</b> starts the chip in its boot loader; then run the printer's updater as you did before. The chip stays crashed until one of the two is done - scribbler never flashes it by itself."));
+        hint = new QLabel(tr("Or use the printer's own way: <b>Boot loader</b> starts the chip in its boot loader; then run the printer's updater as you did before. The chip stays crashed until you do one or the other - scribbler never flashes it automatically."));
         hint->setWordWrap(true);
         hint->setStyleSheet(QStringLiteral("color: %1;").arg(l.softer.name()));
         v->addWidget(hint);
@@ -410,10 +410,10 @@ private:
             const bool factory = stamp == "factory" || e["how"].toString() == "factory";
             QString head = e["label"].toString(e["version"].toString());
             if (factory)
-                head = tr("The firmware package's own (factory)");
+                head = tr("From the firmware package (factory)");
             QString tag;
             if (!pick.isEmpty() && stamp.startsWith(pick.left(qMax(8, int(pick.size())))))
-                tag = why == "prefix" ? tr("the program it began") : why == "last-whole" ? tr("the last whole program") : tr("suggested");
+                tag = why == "prefix" ? tr("the interrupted program") : why == "last-whole" ? tr("the last complete program") : tr("suggested");
             QStringList second;
             if (e["size"].isDouble())
                 second << tr("%1 bytes").arg(QLocale().toString(e["size"].toInteger()));
@@ -428,10 +428,10 @@ private:
                 second << e["how"].toString();
             second << tr("flash history entry %1").arg(n--);
             QString third;
-            if (tag == tr("the program it began") && prog["size"].isDouble())
-                third = tr("The broken flash was this program's first %1 bytes.").arg(QLocale().toString(prog["size"].toInteger()));
+            if (tag == tr("the interrupted program") && prog["size"].isDouble())
+                third = tr("The interrupted flash wrote the first %1 bytes of this program.").arg(QLocale().toString(prog["size"].toInteger()));
             if (e["gone"].toBool())
-                third = tr("Its file is gone: it cannot be flashed again.");
+                third = tr("Its file no longer exists, so it cannot be flashed again.");
             QAbstractButton *b = choice(head, tag, second.join(QStringLiteral(" · ")), third, l);
             b->setProperty("stamp", stamp);
             b->setEnabled(!e["gone"].toBool());
@@ -439,10 +439,10 @@ private:
                 chosen = b;
         }
         if (entries.isEmpty()) {
-            auto *none = new QLabel(tr("This chip has no flash history (it has not been flashed since the printer was made): its program is the firmware package's own."));
+            auto *none = new QLabel(tr("This chip has no flash history (it has not been flashed since the printer was created): it runs the program from the firmware package."));
             none->setWordWrap(true);
             choices->addWidget(none);
-            QAbstractButton *b = choice(tr("The firmware package's own (factory)"), QString(), QString(), QString(), l);
+            QAbstractButton *b = choice(tr("From the firmware package (factory)"), QString(), QString(), QString(), l);
             b->setProperty("stamp", QStringLiteral("factory"));
         }
         QAbstractButton *other = choice(tr("Another file…"), QString(), tr("a .bin or .hex for this chip"), QString(), l);
@@ -544,7 +544,7 @@ private:
             if (!r["ok"].toBool(true) || r.contains("error")) {
                 QString e = r["error"].toString();
                 if (e.contains(QLatin1String("no such chips operation")))
-                    e = tr("This build cannot flash a file that is not in the chip's history yet: choose one of its programs, or put the file through the printer's own updater.");
+                    e = tr("This build can't flash a file that is not yet in the chip's history: choose one of its programs, or install the file with the printer's own updater.");
                 QMessageBox::warning(this, windowTitle(), tr("Nothing was flashed: %1").arg(e));
                 go->setEnabled(group->checkedButton());
                 boot->setEnabled(!boot->toolTip().isEmpty());
