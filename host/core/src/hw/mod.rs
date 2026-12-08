@@ -33,6 +33,7 @@
 pub mod check;
 pub mod compile;
 pub mod config;
+pub mod config_now;
 pub mod edit;
 pub mod import;
 pub mod klipper;

@@ -78,7 +78,7 @@ pub fn group_of(context: &str, key: &str) -> &'static str {
     let k = key.to_ascii_lowercase();
     if k == "step" || k.starts_with("step_") {
         "steps"
-    } else if k == "adc" || k == "analog_in" {
+    } else if k == "adc" || k == "analog_in" || c.starts_with("thermistor") {
         "adc"
     } else if ["dir", "en", "enable"].contains(&k.as_str()) {
         "motion"
@@ -119,7 +119,7 @@ pub fn signals_of(desc: &Value, hw: &Value) -> Vec<Value> {
             _ => {}
         }
     }
-    // the machine file's parts: "stepper_x step"
+    // the hardware file's parts: "stepper_x step"
     for p in hw["parts"].as_array().into_iter().flatten() {
         let mut refs = Vec::new();
         walk(&p["sim"], "", "", &mut refs);
@@ -172,7 +172,7 @@ pub fn signals(m: &Machine) -> Result<Value> {
     if desc.is_null() {
         bail!("This printer has no hardware description yet. Start it once first.");
     }
-    let hw = crate::hw::of_printer(m).map(|h| h.0).unwrap_or(Value::Null);
+    let hw = crate::hw::netlist::view::of_printer(&m.dir);
     let pins = signals_of(&desc, &hw);
     let groups: Vec<Value> = GROUPS
         .iter()

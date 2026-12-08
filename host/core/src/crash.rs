@@ -2293,7 +2293,7 @@ pub fn klipper_names(desc: &Value) -> Vec<String> {
 /// their program (`simulated`: the chips set to simulated, which run no code).
 pub fn watched(m: &Machine, run_dir: &Path, simulated: &dyn Fn(&str) -> bool) -> Vec<Watched> {
     let ends = crate::qmp::Endpoints::load(run_dir);
-    let hw = crate::hw::load(&m.dir).ok().flatten().unwrap_or(Value::Null);
+    let hw = crate::hw::netlist::view::of_printer(&m.dir);
     let printer = json!({"id": m.id, "name": m.name(), "model": m.model()["name"].as_str().or(m.meta["model"].as_str()), "firmware": m.meta["firmware_version"]});
     chips_to_watch(&m.desc(), &hw, &|n| ends.find(n), simulated, &m.dir, printer)
 }

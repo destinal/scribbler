@@ -1398,7 +1398,7 @@ pub fn of_printer(m: &crate::machine::Machine, fresh: bool) -> anyhow::Result<Re
     let doc = jsonc::parse(&text).map_err(|e| anyhow::anyhow!("{}:{}  {}", crate::hw::FILE, e.line, e.what))?;
     let (machine, _) = super::read_text(&text, &defs)?;
     let (files, source) = if fresh {
-        match crate::hw::config::current(m) {
+        match crate::hw::config_now::current(m) {
             Ok(x) => x,
             Err(e) => (IndexMap::new(), format!("{e:#}")),
         }

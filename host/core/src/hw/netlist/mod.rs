@@ -52,6 +52,7 @@ pub mod run;
 pub mod schema;
 pub mod unknown;
 pub mod update;
+pub mod view;
 
 use super::library;
 use indexmap::IndexMap;
@@ -2308,7 +2309,7 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
     if let (Some(last), Ok(now)) = (run::history_files(&m.dir).last(), std::fs::read_to_string(m.dir.join(super::FILE))) {
         if let Ok(before) = std::fs::read_to_string(last) {
             if before != now {
-                s["edited_by_hand"] = json!(super::config::unified(super::FILE, &before, &now));
+                s["edited_by_hand"] = json!(super::config_now::unified(super::FILE, &before, &now));
             }
         }
     }

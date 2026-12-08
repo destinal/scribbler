@@ -4,7 +4,7 @@
 //!
 //! The simulator's tables are positional and its JSON is compared byte for byte, so three
 //! things of cfg.rs are reproduced here and nowhere else:
-//! - **the order of the keys**: `super::super::ORDER` (the table the format 1 compiler keeps
+//! - **the order of the keys**: `ORDER` (the table the format 1 compiler kept
 //!   already) - the rules below insert in any order and `ordered` sorts by it;
 //! - **the order inside the arrays**: axes X, Y, Z, E by the kinematics' motors; drivers in the
 //!   axes' order; everything else in the file's order of parts; chips in the file's order of
@@ -83,11 +83,78 @@ fn par<'a>(params: &'a Map<String, Value>, name: &str) -> &'a Value {
     params.get(name).unwrap_or(&NONE)
 }
 
+/// printer.json's keys in the order they are written (first what the configuration's reading wrote, in its order,
+/// then the kit's, then what a start and a run add). A key the table does not know goes to the end.
+const ORDER: &[&str] = &[
+    "name",
+    "kinematics",
+    "corexy",
+    "mcus",
+    "absent",
+    "core",
+    "axes",
+    "drivers",
+    "travel",
+    "frame_give",
+    "sensorless",
+    "z_stall_at",
+    "bed_size",
+    "height",
+    "start",
+    "hotend",
+    "bed",
+    "hotends",
+    "chamber",
+    "thermistors",
+    "heaters",
+    "chamber_fans",
+    "docks",
+    "coils",
+    "mains",
+    "feeders",
+    "analog",
+    "touch",
+    "gauge_per_mm",
+    "wire",
+    "cutter",
+    "cut_switch",
+    "cut_switch_high",
+    "wiper",
+    "z_limits",
+    "gauges",
+    "probe",
+    "leds",
+    "lcd",
+    "buzzer",
+    "held_low",
+    "selector",
+    "fans",
+    "accel",
+    "accels",
+    "i2c",
+    "changer",
+    "x_stop",
+    "eddy",
+    "z_motors",
+    "gantry_points",
+    "probe_offset",
+    "pad",
+    "thermistor_tables",
+    "held_high",
+    "accel_spi",
+    "unwired_sensors",
+    "kit",
+    "box",
+    "guesses",
+    "heat",
+    "probes",
+];
+
 /// The description's keys in cfg.rs's order (a key the table does not know goes to the end). `after`: keys that
 /// cfg.rs writes right behind another one for this machine (key, the key it follows), in that order - the table has
 /// one place a key, and cfg.rs writes the Creator 5's own keys where it reads their sections.
 fn ordered(d: Map<String, Value>, after: &[(&str, &str)]) -> Value {
-    let table = |k: &str| super::super::ORDER.iter().position(|(key, _)| *key == k).unwrap_or(usize::MAX);
+    let table = |k: &str| ORDER.iter().position(|key| *key == k).unwrap_or(usize::MAX);
     let place = |k: &str| match after.iter().position(|(key, _)| *key == k) {
         Some(n) => (table(after[n].1), n + 1),
         None => (table(k), 0),

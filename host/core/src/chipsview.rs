@@ -494,7 +494,7 @@ pub fn status(m: &Machine) -> Value {
     let sims = simchips::status(m);
     let klipper = if running && !chips.is_empty() { klipper(m, &chips) } else { Err("the printer is off".into()) };
     let done = if running { actions(m) } else { json!({}) };
-    let hw = crate::hw::load(&m.dir).ok().flatten().unwrap_or(Value::Null);
+    let hw = crate::hw::netlist::view::of_printer(&m.dir);
     let mut list = Vec::new();
     let names: Vec<String> = chips.iter().map(|c| klipper_name(c).0).collect();
     for (index, c) in chips.iter().enumerate() {
@@ -508,7 +508,7 @@ pub fn status(m: &Machine) -> Value {
             .find(|b| b["chips"].as_array().into_iter().flatten().any(|k| k["id"] == name))
             .and_then(|b| b["name"].as_str().or(b["id"].as_str()).or(b["part"].as_str()))
             .map(|b| json!(b))
-            .unwrap_or_else(|| unknown("the printer has no machine file (hardware.json) that says which board the chip is on"));
+            .unwrap_or_else(|| unknown("this printer has no hardware file (hardware.json) yet to say which board the chip is on: it gets one at its next start"));
         let program = program(m, c);
         let set = sim["kind"].as_str().unwrap_or(simchips::EMULATED);
         let now = sim["running_as"].as_str().unwrap_or(set);
