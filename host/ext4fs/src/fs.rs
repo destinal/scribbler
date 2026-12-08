@@ -287,7 +287,7 @@ impl Fs {
         if incompat & !INCOMPAT_KNOWN != 0 {
             fail!(
                 Unsupported,
-                "the file system has features not known here: {}",
+                "the file system has unsupported features: {}",
                 names(incompat & !INCOMPAT_KNOWN, &INCOMPAT_NAMES).join(", ")
             );
         }
@@ -335,7 +335,7 @@ impl Fs {
             fail!(Corrupt, "the superblock's checksum is wrong");
         }
         if csum && sb[0x175] != 1 {
-            fail!(Unsupported, "the file system's checksums are of a kind not known here ({})", sb[0x175]);
+            fail!(Unsupported, "the file system's checksums are of an unsupported kind ({})", sb[0x175]);
         }
         let seed = if incompat & INCOMPAT_CSUM_SEED != 0 { le32(&sb, 0x270) } else { crc32c(!0, &sb[104..120]) };
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);

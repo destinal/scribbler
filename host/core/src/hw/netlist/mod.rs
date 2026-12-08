@@ -553,7 +553,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                     line: doc.line(&path),
                     path,
                     what: format!(
-                        "true (fitted; also when nothing is said) or false (kept in the file, not built into the machine), not {}",
+                        "true (fitted; also when not given) or false (kept in the file, not built into the machine), not {}",
                         jsonc::compact(other)
                     ),
                 }),
@@ -643,7 +643,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         r.say(
             Level::Warning,
             "ack",
-            "\"ack\" is a list of the config check's keys (texts), as `scribbler hw ID ack KEY` writes them: not used as it is".into(),
+            "\"ack\" is a list of the config check's keys (texts), as `scribbler hw ID ack KEY` writes them: ignored in this form".into(),
         );
     }
 
@@ -907,7 +907,13 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 continue;
             }
             other => {
-                r.error(&format!("{path}.enabled"), format!("true (the part is fitted; also when nothing is said) or false (kept in the file, not built into the machine), not {}", jsonc::compact(other)));
+                r.error(
+                    &format!("{path}.enabled"),
+                    format!(
+                        "true (the part is fitted; also when not given) or false (kept in the file, not built into the machine), not {}",
+                        jsonc::compact(other)
+                    ),
+                );
                 continue;
             }
         }
@@ -1536,7 +1542,7 @@ pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Com
         let doc = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).unwrap_or_default();
         let unasked: Vec<String> = c.machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED && !c.unproven).map(|c| {
             let path = format!("{}.run", c.path());
-            Issue { level: Level::Error, line: doc.line(&path), path, what: format!("simulated chips have not been seen through a print on the {} yet: write \"unproven\": true beside it to try one all the same (`scribbler hw {} run {} simulated --unproven`), or use \"emulated\"",
+            Issue { level: Level::Error, line: doc.line(&path), path, what: format!("simulated chips have not been seen through a print on the {} yet: write \"unproven\": true beside it to try one anyway (`scribbler hw {} run {} simulated --unproven`), or use \"emulated\"",
                                                                                    model["name"].as_str().unwrap_or("this model"), m.id, c.id) }.say()
         }).collect();
         if !unasked.is_empty() {
@@ -1560,7 +1566,9 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
         eprintln!("warning: {}", i.say());
     }
     if keep_lock(&m.dir, &defs_of(&m.dir), &c.machine)? {
-        eprintln!("note: {LOCK} was written anew from the library as it is now (it was missing, or the machine uses a definition it did not have)");
+        eprintln!(
+            "note: {LOCK} was rewritten from the library as it is now (it was missing, or the machine uses a definition it did not have)"
+        );
     }
     if m.meta["settings"]["hardware"].as_str() == Some("stock") {
         eprintln!("note: the setting hardware=stock is not needed any more and is ignored: this printer runs from its {}, whatever its printer.cfg says", super::FILE);

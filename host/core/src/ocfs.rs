@@ -228,7 +228,7 @@ pub fn version_of(file: &Path) -> Option<String> {
     (!v.is_empty()).then(|| v.to_string())
 }
 
-/// The package for a model: one at hand in the firmware folders (the model's "files"), else the
+/// The package for a model: one found in the firmware folders (the model's "files"), else the
 /// one this program knows by its SHA-256, fetched from OCFS's releases ("fetch": url, file,
 /// size, sha256). Without either: said, with what to do.
 pub fn package_for(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
@@ -236,7 +236,7 @@ pub fn package_for(model: &Value, say: &dyn Fn(&str)) -> Result<PathBuf> {
     let fetch = &fw["fetch"];
     let pinned = fetch["sha256"].as_str();
     let files: Vec<String> = fw["files"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
-    // (the pinned package by its name first; else any at hand)
+    // (the pinned package by its name first; else any found)
     let named: Vec<String> = fetch["file"].as_str().map(str::to_string).into_iter().collect();
     if let Some(at_hand) = crate::firmware::find(&named).or_else(|| crate::firmware::find(&files)) {
         return Ok(at_hand);

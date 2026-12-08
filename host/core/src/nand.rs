@@ -555,7 +555,7 @@ pub fn change_ubifs(image: &Path, volume: &str, change: &mut dyn FnMut(&mut crat
     }
     let back = Fs::read(whole, LEB).and_then(|fs| fs.to_tree()).context("the new file system could not be read back")?;
     if !ubifs::same(&tree, &back) {
-        bail!("the new file system did not read back as it was meant to be: nothing was changed");
+        bail!("the new file system did not read back as expected: nothing was changed");
     }
     rewrite_volume(&mut img, volume, &new)?;
     // into a file beside the image first, which then takes its place: never half an image
@@ -899,7 +899,7 @@ fn development_stick(stick: &Path, o: &allwinner::Options, say: &dyn Fn(&str)) -
     })();
     let _ = std::fs::remove_file(&script);
     made?;
-    say(&format!("adb: a USB stick with the adb daemon, which the printer's firmware starts from it by itself, on port 5555 of its USB network adapter{}", allwinner::said_tty(o.adb_uart)));
+    say(&format!("adb: a USB stick with the adb daemon, which the printer's firmware starts from it automatically, on port 5555 of its USB network adapter{}", allwinner::said_tty(o.adb_uart)));
     Ok(())
 }
 

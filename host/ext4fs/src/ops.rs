@@ -251,7 +251,7 @@ impl Fs {
         if inode.flags() & STRANGE_FL != 0 {
             fail!(
                 Unsupported,
-                "inode {} is of a kind not known here (inode flags {:#x}: compressed, encrypted or inline data)",
+                "inode {} is of an unsupported kind (inode flags {:#x}: compressed, encrypted or inline data)",
                 inode.ino,
                 inode.flags() & STRANGE_FL
             );
@@ -347,7 +347,7 @@ impl Fs {
             fail!(Unsupported, "{path}: the file system was still at work on this file when the printer was switched off (it is on its list of inodes to finish); it is left alone");
         }
         if inode.flags() & STRANGE_FL != 0 {
-            fail!(Unsupported, "{path} is of a kind not known here (inode flags {:#x})", inode.flags() & STRANGE_FL);
+            fail!(Unsupported, "{path} is of an unsupported kind (inode flags {:#x})", inode.flags() & STRANGE_FL);
         }
         if inode.ino < 11 && inode.ino != 2 {
             fail!(Invalid, "{path} is one of the file system's own inodes");
@@ -427,7 +427,7 @@ impl Fs {
         if dir.flags() & STRANGE_FL != 0 {
             fail!(
                 Unsupported,
-                "{path}: its directory is of a kind not known here (inode flags {:#x}: encrypted, inline data or case-insensitive)",
+                "{path}: its directory is of an unsupported kind (inode flags {:#x}: encrypted, inline data or case-insensitive)",
                 dir.flags() & STRANGE_FL
             );
         }

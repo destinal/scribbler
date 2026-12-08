@@ -487,7 +487,7 @@ pub fn run(m: &Machine) -> Result<()> {
             Ok(mut now) => {
                 if let Err(e) = crate::machine::follow_slot(&mut now, &|l| println!("{l}")) {
                     eprintln!(
-                        "the printer's storage names another slot to start from, which could not be taken ({e:#}): it starts as it was"
+                        "the printer's storage names another slot to start from, which could not be taken ({e:#}): it starts from the same slot as before"
                     );
                 }
                 run_once(&now, &run)
@@ -525,7 +525,7 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
     // The description is made here once more: the launcher that prepared this start may be a
     // window opened before this program was built, with older rules and an older list of models.
     if let Err(e) = m.prepare() {
-        eprintln!("the printer's description could not be made anew ({e:#}): going on with the one there is");
+        eprintln!("the printer's description could not be rebuilt ({e:#}): continuing with the existing one");
     }
     let mut desc: Value = serde_json::from_slice(&std::fs::read(m.dir.join("printer.json")).context("the printer has no description")?)?;
     // The fitted parts on the RS-485 line are this start's (the settings as they are now): the
@@ -1545,7 +1545,7 @@ fn start(
                 run.join(crate::adblink::STATE_FILE),
                 Default::default(),
             ) {
-                eprintln!("the adb line is not served (port {port}: {e}); adb over the network goes on");
+                eprintln!("the adb line is not served (port {port}: {e}); adb over the network still works");
             }
         }
         let network = setting("network", "none");

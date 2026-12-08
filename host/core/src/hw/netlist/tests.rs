@@ -86,10 +86,7 @@ fn what_the_bridge_leaves_out_and_takes_from_the_firmware_is_said() {
     assert!(out.report[0].starts_with("model_fan (fan/fan, [output_pin fan0]): a fan without a speed signal"), "{}", out.report[0]);
     // microsteps of the three UART drivers: from the configuration, said; the extruder's driver has none to set
     assert_eq!(out.from_firmware.len(), 3, "{:?}", out.from_firmware);
-    assert_eq!(
-        out.from_firmware[0],
-        "stepper_x: microsteps 16, from printer.cfg's [stepper_x] microsteps (the driver is told at run time)"
-    );
+    assert_eq!(out.from_firmware[0], "stepper_x: microsteps 16, from printer.cfg's [stepper_x] microsteps (set in the driver at run time)");
 }
 
 #[test]
@@ -692,7 +689,7 @@ fn a_chip_is_simulated_with_a_chosen_files_dictionary() {
     std::fs::write(&mine, program(&made_up("gd32f303xe", json!({}), &[], &[]))).unwrap();
     let said = run::set(&m, Some("mcu"), SIMULATED, false, Some(&mine)).unwrap();
     assert!(
-        said.iter().any(|l| l.contains("simulated with the dictionary from my klipper.bin") && l.contains("chip's flash stay as they are")),
+        said.iter().any(|l| l.contains("simulated with the dictionary from my klipper.bin") && l.contains("chip's flash are not changed")),
         "{said:?}"
     );
     assert!(file(&m).contains("\"dict\": \"chip-dict/mcu/my klipper.bin\""), "{}", file(&m));
@@ -1393,7 +1390,7 @@ fn the_creator_5_templates_give_cfg_rs_s_printer_json_byte_for_byte() {
     assert_eq!(out.from_firmware.len(), 7, "{:?}", out.from_firmware);
     assert!(
         out.from_firmware.contains(
-            &"stepper_x: run_current 1.8, from printer.cfg's [mclib stepper_y] run_current (the driver is told at run time)".to_string()
+            &"stepper_x: run_current 1.8, from printer.cfg's [mclib stepper_y] run_current (set in the driver at run time)".to_string()
         ),
         "{:?}",
         out.from_firmware
@@ -2252,7 +2249,7 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
     assert_eq!(moves.len(), 1);
     assert_eq!(
         (moves[0]["moved"].as_str(), moves[0]["how"].as_str(), moves[0]["template"].as_str(), moves[0]["identical"].as_bool()),
-        (Some("to the template"), Some("by itself at its start"), Some(KE), Some(true))
+        (Some("to the template"), Some("automatically at its start"), Some(KE), Some(true))
     );
     assert_eq!(
         (moves[0]["bytes"].as_u64(), &moves[0]["settings"], &moves[0]["differences"]),
@@ -2261,7 +2258,7 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
     let history = edit::history(&m).unwrap().join("\n");
     assert!(
         history.contains(&format!(
-            "to the template {KE}, by itself at its start: the same hardware byte for byte ({} bytes of printer.json)",
+            "to the template {KE}, automatically at its start: the same hardware byte for byte ({} bytes of printer.json)",
             legacy.len()
         )),
         "{history}"
@@ -2363,7 +2360,7 @@ fn a_move_is_undone_byte_for_byte_and_not_made_again_by_itself() {
     // the dry run lists what moving would change, and moves nothing
     let dry = adopt::adopt_with(&mut m, true, true).unwrap();
     assert!(!dry.switched && !dry.identical && !dry.differences.is_empty() && !adopted(&m.dir), "{:?}", dry.lines);
-    assert!(dry.lines.iter().any(|l| l.starts_with("Would be moved all the same (--anyway)")), "{:?}", dry.lines);
+    assert!(dry.lines.iter().any(|l| l.starts_with("Would be moved anyway (--anyway)")), "{:?}", dry.lines);
     let refused = adopt::adopt(&mut m, false).unwrap();
     assert!(!refused.switched && !adopted(&m.dir) && refused.lines.last().unwrap().ends_with("adopt --anyway"), "{:?}", refused.lines);
     // moved all the same: the differences are in the record, the chip as it ran (with its dictionary) in the file

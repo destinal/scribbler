@@ -346,7 +346,7 @@ pub fn devices() -> Result<Vec<Device>> {
         }
         #[cfg(target_os = "macos")]
         {
-            d.remedy = Some("macOS does not let go of storage, keyboards, mice and some cameras without root: plugging one of those in fails, and nothing here asks for root".to_string());
+            d.remedy = Some("macOS does not release storage, keyboards, mice and some cameras without root: plugging one of those in fails, and nothing here asks for root".to_string());
         }
     }
     Ok(all)
@@ -452,7 +452,7 @@ pub fn plug(m: &mut Machine, what: &str, keep: bool, force: bool, say: &dyn Fn(&
     let shown = format!("{:04x}:{:04x} {} (bus {} port {})", d.vendor, d.product, d.name, d.bus, d.port);
     if let Some(why) = &d.refuse {
         if !force {
-            bail!("{shown} is not plugged in: {why}. (--force plugs it in all the same)");
+            bail!("{shown} is not plugged in: {why}. (--force plugs it in anyway)");
         }
         say(&format!("forced: {why}"));
     }
@@ -492,7 +492,7 @@ pub fn plug(m: &mut Machine, what: &str, keep: bool, force: bool, say: &dyn Fn(&
     } else if keep {
         say(&format!("{shown} is remembered as {slot}: given to the printer at every start"));
     } else {
-        bail!("the printer is off: a device of this computer is plugged in while it runs, or with \"keep\" for every start");
+        bail!("the printer is off: a device of this computer can only be plugged in while it runs, or with \"keep\" for every start");
     }
     let mut all = now;
     for x in &mut all {

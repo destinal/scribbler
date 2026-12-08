@@ -99,7 +99,7 @@ pub fn adb_option(v: &Value, model: &Value, board: &Board) -> Result<Option<Path
 
 /// adb for a new printer whose making was given no "adb" at all: on by default - the daemon that
 /// comes with this program, wherever the model can have it (`access`). None, with a line saying
-/// so, where it cannot: no daemon for its processor at hand, or a copy of an existing image of a
+/// so, where it cannot: no daemon available for its processor, or a copy of an existing image of a
 /// model whose services go into a new image only. (adb=off: nothing of ours on the printer's disk.)
 pub fn adb_default(model: &Value, copy: bool, say: &dyn Fn(&str)) -> Option<PathBuf> {
     let board = Board::of_model(model).filter(|b| b.has_adb() && model["state"] != "not yet" && model["pad"].is_string())?;
@@ -113,7 +113,7 @@ pub fn adb_default(model: &Value, copy: bool, say: &dyn Fn(&str)) -> Option<Path
             Some(d)
         }
         None => {
-            say(&format!("adb: not put on this printer: no adb daemon for its processor ({}) was found (scribbler where --tools); adb=off says so without this line", names(arch_of(&board))[0]));
+            say(&format!("adb: not put on this printer: no adb daemon for its processor ({}) was found (scribbler where --tools); adb=off does the same without this message", names(arch_of(&board))[0]));
             None
         }
     }
@@ -160,7 +160,7 @@ pub fn access(model: &Value) -> Value {
     }
     if adb && board.image_kind() == crate::flashforge::KIND {
         notes.push("adb goes onto the copy of the printer's eMMC made here (usershare: the daemon and its start script in /usr/prog/scribbler), over its USB network; \
-                    the dumps or image it is made from stay as they are. One line that starts it is added as the second line of the printer's early hook, /usr/prog/module/driver.sh \
+                    the dumps or image it is made from are not changed. One line that starts it is added as the second line of the printer's early hook, /usr/prog/module/driver.sh \
                     (\"[ -x /usr/prog/scribbler/adb.sh ] && /usr/prog/scribbler/adb.sh start\"), and put back before a start where OpenCreator's installer or an update rewrote that file.".into());
     }
     json!({"can": true, "adb": adb, "shell": shell, "copy": nand || board.image_kind() == crate::sovol::KIND || board.image_kind() == crate::flashforge::KIND,
@@ -229,7 +229,7 @@ mod tests {
             // "off" is said: no daemon, and the default is not asked (machine::create_with asks it only for no "adb" at all)
             assert_eq!(adb_option(&json!("off"), &m, &board).unwrap(), None, "{id}");
             assert!(!json!("off").is_null());
-            // nothing said: the shipped daemon where one is at hand for the processor, else a line that says why not
+            // nothing said: the shipped daemon where one exists for the processor, else a line that says why not
             said.borrow_mut().clear();
             let got = adb_default(&m, false, &say);
             assert_eq!(got, daemon(arch_of(&board)), "{id}");

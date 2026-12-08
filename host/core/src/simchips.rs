@@ -28,7 +28,7 @@ arrives late. A command it has no model of stops it with an error that names the
 
 /// Status of a simulated chip whose flash was written through its boot loader while the printer ran, where the
 /// model could not go over to the new program by itself.
-pub const FLASHED: &str = "a new program was written to this chip's flash; the simulated chip goes on as before and speaks by the new \
+pub const FLASHED: &str = "a new program was written to this chip's flash; the simulated chip carries on as before and uses the new \
 program's dictionary from the printer's next whole start (stop, start), if it is Klipper";
 
 /// The models on which simulated chips have been seen to work through a print: the Hardware
@@ -522,7 +522,7 @@ pub fn note(desc: &Value, settings: &Value) -> String {
         "Controller chips: {}. Each can be our own model of the chip (simulated: no emulated processor, far less of this \
              computer) or its real firmware in emulation: set ID chip.NAME=simulated|emulated, or chips=... for all; from the \
              printer's next start. A simulated chip speaks by its own program's dictionary, or by that of a firmware file you \
-             choose: set ID chip.NAME=simulated dict=FILE (the printer's disk and the chip's flash stay as they are). {LIMITS}",
+             choose: set ID chip.NAME=simulated dict=FILE (the printer's disk and the chip's flash are not changed). {LIMITS}",
         each.join(", ")
     )
 }

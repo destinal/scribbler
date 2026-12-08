@@ -113,7 +113,7 @@ pub fn at_start(m: &crate::machine::Machine, d: Value, guesses: Vec<String>, wri
             if on {
                 return Err(e.context("the machine file (hardware.json) could not be made"));
             }
-            eprintln!("warning: the printer's machine file (hardware.json) could not be made ({e:#}); the start goes on without it");
+            eprintln!("warning: the printer's machine file (hardware.json) could not be made ({e:#}); the start continues without it");
         }
     }
     if !on {

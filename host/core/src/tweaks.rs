@@ -230,8 +230,8 @@ pub fn dials(model: &Value, settings: &Value) -> Value {
     out
 }
 
-/// Turns a dial: its settings set one by one (a unit whose program is not at hand is left as it
-/// is, with a note) and the dial remembered. The notes.
+/// Turns a dial: its settings set one by one (a unit whose program is missing is left unchanged,
+/// with a note) and the dial remembered. The notes.
 pub fn set_dial(m: &mut Machine, dial: &str, preset: &str) -> Result<Vec<String>> {
     let want = expand(dial, preset, &m.model())?;
     let mut notes = Vec::new();
@@ -638,7 +638,7 @@ pub fn set(m: &mut Machine, id: &str, value: &Value) -> Result<Value> {
             if value_in(t, &m.meta["settings"]) == "on" {
                 "on: the printer's disk is changed where needed before each start, from the next"
             } else {
-                "off: nothing is changed on the printer's disk (what was changed before stays as it is)"
+                "off: nothing is changed on the printer's disk (earlier changes stay)"
             }
             .to_string(),
         ),

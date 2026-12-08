@@ -88,7 +88,7 @@ pub fn model(id: &str) -> Option<Value> {
     models().as_array()?.iter().find(|m| m["id"] == id).cloned()
 }
 
-/// The models, each with whether its firmware is at hand or can be fetched.
+/// The models, each with whether its firmware is on this computer or can be fetched.
 pub fn models_listed() -> Value {
     let mut all = models();
     for m in all.as_array_mut().unwrap() {
@@ -188,7 +188,7 @@ pub fn check_stage_timeout(v: &Value) -> Result<Value> {
     let n = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())).filter(|n| *n <= 3600);
     let Some(n) = n else {
         bail!(
-            "n32_stage_timeout (for tests only): seconds after which a Nations chip's boot stage starts the application by itself, \
+            "n32_stage_timeout (for tests only): seconds after which a Nations chip's boot stage starts the application on its own, \
                0..3600; 0 = it waits for ever, as modelled. FlashForge's real boot stage is not known to do this"
         )
     };
@@ -627,7 +627,7 @@ impl Machine {
             }
         }
         let Some(name) = nano::program_in(&from, hardware) else {
-            bail!("the feed unit's own program (cfs4_{hardware}_...bin) was not found: this printer's firmware package \"{package}\" is no longer at hand. \
+            bail!("the feed unit's own program (cfs4_{hardware}_...bin) was not found: this printer's firmware package \"{package}\" is no longer on this computer. \
                    Put the files of its usr/share/klipper/fw/cfs_nano into {}", dir.display());
         };
         std::fs::create_dir_all(&dir)?;
@@ -750,7 +750,7 @@ impl Machine {
                     Some(Ok(())) => println!("the printer was switched off with its last changes only in its storage's journal: read from a copy of the image with the journal settled \
                                               ({}; removed again) - the printer's own image is not touched", if cow { "copy-on-write" } else { "copied in full" }),
                     _ => {
-                        println!("the printer's storage has its last changes only in its journal, and a copy of it could not be settled: the configuration is read as it is on the \
+                        println!("the printer's storage has its last changes only in its journal, and a copy of it could not be settled: the configuration is read as it stands on the \
                                   image, which may be older than what a start reads");
                         view = View(None);
                         let _ = std::fs::remove_file(&copy);
@@ -1625,7 +1625,7 @@ impl Machine {
                         // simulated with the dictionary of a chosen file: checked, and a copy kept in the printer's folder
                         Some(file) => {
                             let rel = crate::simdict::take(&self.dir, &chip_of(name), Path::new(file)).map_err(|e| anyhow!(e))?;
-                            eprintln!("chip {name}: {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash stay as they are", crate::simdict::said(&rel));
+                            eprintln!("chip {name}: {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash are not changed", crate::simdict::said(&rel));
                             set[crate::simchips::dict_key(name)] = json!(rel);
                         }
                         // simulated by its own program's dictionary: said now if there is none
@@ -1809,7 +1809,7 @@ impl Machine {
                 }
                 self.meta["settings"][k] = if checked == "model" || checked == "off" { Value::Null } else { checked };
             } else if k == "resonance_file" {
-                bail!("resonance_file: written with resonance=FILE (the file's name), not by itself");
+                bail!("resonance_file: set through resonance=FILE (the file's name), not directly");
             } else if crate::tweaks::is_setting(k) {
                 // a live tweak (heat_soak): saved here, applied by `tweaks`
                 self.meta["settings"][k] = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
@@ -2397,7 +2397,7 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             m["why"].as_str().unwrap_or("its board is not emulated")
         );
     }
-    let board = Board::of_model(&m).ok_or_else(|| anyhow!("the model's board is not known"))?;
+    let board = Board::of_model(&m).ok_or_else(|| anyhow!("the model's board is unknown"))?;
     let allwinner = board.image_kind() == "creality-allwinner";
     // Creality's Ingenic boards: the services go into rootfs_data of the image nocry-core writes (`ingenic`)
     let ingenic = board.image_kind() == "creality-ingenic";
@@ -2852,7 +2852,7 @@ pub fn follow_slot(m: &mut Machine, say: &dyn Fn(&str)) -> Result<bool> {
 /// update of another version, or one built from the maker's by someone else.
 pub fn install_update(m: &mut Machine, update: &Path, say: &dyn Fn(&str)) -> Result<()> {
     let model = model(m.meta["model"].as_str().unwrap_or("")).ok_or_else(|| anyhow!("unknown model"))?;
-    let board = Board::of_model(&model).ok_or_else(|| anyhow!("the model's board is not known"))?;
+    let board = Board::of_model(&model).ok_or_else(|| anyhow!("the model's board is unknown"))?;
     if board.image_kind() != crate::snapmaker::KIND {
         bail!(
             "the {} is not made from an update file that could be installed this way; it updates itself as the real printer does",
@@ -2910,7 +2910,7 @@ pub fn install_update(m: &mut Machine, update: &Path, say: &dyn Fn(&str)) -> Res
 /// `snapmaker::Origin`.
 pub fn update_file_info(model_id: &str, file: &Path) -> Result<Value> {
     let model = model(model_id).ok_or_else(|| anyhow!("unknown model {model_id}"))?;
-    let board = Board::of_model(&model).ok_or_else(|| anyhow!("the model's board is not known"))?;
+    let board = Board::of_model(&model).ok_or_else(|| anyhow!("the model's board is unknown"))?;
     if board.image_kind() != crate::snapmaker::KIND || !crate::snapmaker::is_update(file) {
         return Ok(json!({"update": false}));
     }

@@ -368,7 +368,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
     let Some((id, template)) = template_for(&model) else {
         anyhow::bail!(
-            "there is no template for the model \"{model}\" yet: the printer stays as it is (Legacy: it follows its printer.cfg)"
+            "there is no template for the model \"{model}\" yet: the printer stays unchanged (Legacy: it follows its printer.cfg)"
         );
     };
     let mut lines = Vec::new();
@@ -398,10 +398,10 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
         );
         now = dir.0.join("cfg-now").join("printer.cfg");
         scratch = Some(dir);
-        lines.push("compared with printer.json as a start would write it now (made anew from the printer's configuration and settings, beside the printer: nothing of the printer was written)".into());
+        lines.push("compared with printer.json as a start would write it now (rebuilt from the printer's configuration and settings, beside the printer: nothing of the printer was written)".into());
     } else if !m.running() && by == By::Adopt {
         m.prepare().map_err(|e| anyhow::anyhow!("the printer's description could not be made as a start would make it: {e:#}"))?;
-        lines.push("compared with printer.json as a start writes it now (made anew from the printer's configuration and settings)".into());
+        lines.push("compared with printer.json as a start writes it now (rebuilt from the printer's configuration and settings)".into());
     } else if by == By::Start {
         lines.push("compared with the printer.json this start wrote from the printer's configuration and settings".into());
     }
@@ -421,7 +421,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
         &[
             format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
             format!("Made from the template {id} by {how}. Edit it by hand: it is checked at every start,"),
-            "and what is wrong is said with its line. The printer's printer.cfg is not read to build the machine and".into(),
+            "and each problem is reported with its line. The printer's printer.cfg is not read to build the machine and".into(),
             "nothing writes it. (\"title\" is printer.json's name: change it freely. A chip's \"run\" is how it runs:".into(),
             "\"emulated\" - the device's actual firmware in an emulated processor, the most accurate - or \"simulated\" -".into(),
             "our own translation of the firmware into scribbler's engine, fast and only as accurate as our translation.)".into(),
@@ -456,7 +456,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
     let take_anyway = anyway && by == By::Adopt;
     if !identical {
         lines.push(format!("{}: the template {id} does not give this printer's printer.json. What differs (\"{}\": as the printer is now, from its printer.cfg; \"{}\": as the template makes it):",
-                           if take_anyway && !dry_run { "Moved all the same (--anyway)" } else if take_anyway { "Would be moved all the same (--anyway)" } else { "NOT adopted" },
+                           if take_anyway && !dry_run { "Moved anyway (--anyway)" } else if take_anyway { "Would be moved anyway (--anyway)" } else { "NOT adopted" },
                            NOW_AND_TEMPLATE.0, NOW_AND_TEMPLATE.1));
         for l in &differences {
             lines.push(format!("  {l}"));
@@ -472,9 +472,9 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
         }
         if !take_anyway {
             lines.push(if by == By::Adopt {
-                format!("The printer stays as it is (Legacy: it follows its printer.cfg). To move it all the same, taking the template's machine with these differences: scribbler hw {} adopt --anyway", m.id)
+                format!("The printer stays unchanged (Legacy: it follows its printer.cfg). To move it anyway, taking the template's machine with these differences: scribbler hw {} adopt --anyway", m.id)
             } else {
-                "The printer stays as it is (Legacy: it follows its printer.cfg).".into()
+                "The printer stays unchanged (Legacy: it follows its printer.cfg).".into()
             });
             return Ok(Outcome { identical, switched: false, lines, template: id, differences });
         }
@@ -555,7 +555,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By, anyway: bool
     }
     m.save()?;
     let how = match by {
-        By::Start => "by itself at its start",
+        By::Start => "automatically at its start",
         By::Adopt if !identical => "by hand, with its differences accepted",
         By::Adopt => "by hand",
         By::Create(_) => "when it was made",
@@ -587,7 +587,7 @@ pub fn at_start(m: &mut crate::machine::Machine) -> Vec<String> {
         return Vec::new();
     }
     if let Some(mods) = m.meta["mods"].as_object().filter(|o| !o.is_empty()) {
-        return vec![format!("hardware: follows its printer.cfg (Legacy) and is not moved to the template {id} by itself: its fitted parts ({}) are lines of its printer.cfg only. \
+        return vec![format!("hardware: follows its printer.cfg (Legacy) and is not moved to the template {id} automatically: its fitted parts ({}) are lines of its printer.cfg only. \
                              `scribbler hw {} adopt --dry-run` says what moving would change", mods.keys().cloned().collect::<Vec<_>>().join(", "), m.id)];
     }
     match adopt_by(m, false, By::Start, false) {
@@ -723,7 +723,10 @@ pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     };
     let _ = std::fs::remove_file(m.dir.join(super::LEGACY_JSON));
     record(&m.dir, json!({"stamp": ms_now(), "moved": "back", "how": "by hand", "same_as_before": same}))?;
-    lines.push(format!("it stays so: a start no longer moves it to its template by itself; `scribbler hw {} adopt` does, by hand", m.id));
+    lines.push(format!(
+        "it stays that way: a start no longer moves it to its template automatically; `scribbler hw {} adopt` does it by hand",
+        m.id
+    ));
     Ok(lines)
 }
 
@@ -797,7 +800,7 @@ pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> any
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
     let Some((id, template)) = template_for(&model) else {
         anyhow::bail!(
-            "there is no hardware template for the model \"{model}\": a printer without a Klipper configuration cannot be made of it"
+            "there is no hardware template for the model \"{model}\": a printer without a Klipper configuration cannot be made from it"
         );
     };
     let mut text = text_of(
@@ -805,7 +808,7 @@ pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> any
         &[
             format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
             format!("Made from the template {id} by `scribbler create`, with no printer.cfg to read: the printer's storage held no"),
-            "Klipper configuration yet. Edit it by hand: it is checked at every start, and what is wrong is said with its line.".into(),
+            "Klipper configuration yet. Edit it by hand: it is checked at every start, and each problem is reported with its line.".into(),
             "The printer's printer.cfg is not read to build the machine and nothing writes it. (\"title\" is printer.json's name:".into(),
             "change it freely. A chip's \"run\" is how it runs: \"emulated\" - the device's actual firmware in an emulated processor,"
                 .into(),

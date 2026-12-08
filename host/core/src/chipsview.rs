@@ -86,7 +86,7 @@ fn link(chip: &Value) -> Value {
 /// there is one (boards.json "chips": "supply", "reset" - the K1 family's PB28 and PA07), modelled.
 fn shares_power(m: &Machine, chip: &str) -> Value {
     let Ok(board) = m.board() else {
-        return unknown("the printer's board is not known");
+        return unknown("the printer's board is unknown");
     };
     let reset = board
         .chip_reset_pin(chip)
@@ -276,7 +276,7 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
                                 "commands_without_model": sim["unmodelled"], "error": sim["error"], "flashed": sim["flashed"]});
         if word(ctl_text, "loadfail").is_some() {
             l["simulated"]["chosen_failed"] = json!(
-                "The chosen program has no Klipper dictionary; the simulated chip goes on as before (it speaks by the program it had)."
+                "The chosen program has no Klipper dictionary; the simulated chip carries on as before (with the dictionary of the program it had)."
             );
         }
     }
@@ -382,7 +382,7 @@ fn live(m: &Machine, index: usize, chip: &Value, sim: &Value, klipper: &Result<V
             ),
         )
     } else {
-        ("running", "Running; whether Klipper talks to it is not known".to_string())
+        ("running", "Running; unknown whether Klipper is talking to it".to_string())
     };
     l["state"] = json!(state);
     l["state_words"] = json!(words);
@@ -429,17 +429,17 @@ fn can(m: &Machine, chip: &Value, sim: &Value, running: bool) -> Value {
     let family = chip["family"].as_str().unwrap_or("");
     let simulated = sim["running_as"] == SIMULATED;
     let kind = link(chip)["kind"].as_str().unwrap_or("").to_string();
-    let reset = json!({"ok": true, "words": "The chip's reset button: its pins let go (heaters off), its program starts again. Klipper loses the chip and says so; FIRMWARE_RESTART brings it back."});
+    let reset = json!({"ok": true, "words": "The chip's reset button: its pins are released (heaters off), its program starts again. Klipper loses the chip and reports it; FIRMWARE_RESTART brings it back."});
     let power = if family == "rp2040" {
         json!({"ok": false, "why": "An RP2040's power cannot be switched in the emulator yet; Reset can."})
     } else if simulated && kind != "serial" {
-        json!({"ok": false, "why": format!("A simulated chip on {} cannot be switched off yet (it would come back on the bus by itself); Reset can, or set the chip to emulated.", if kind == "usb" { "USB" } else { "CAN" })})
+        json!({"ok": false, "why": format!("A simulated chip on {} cannot be switched off yet (it would come back on the bus on its own); Reset can, or set the chip to emulated.", if kind == "usb" { "USB" } else { "CAN" })})
     } else {
         json!({"ok": true, "words": format!("Power off for a second, then on: the chip loses its memory and starts from nothing. {}", shares_power(m, name).as_str().unwrap_or(""))})
     };
     let boot = match family {
         "gd32f303" | "gd32e230" if chip["board"] != "creator5" => {
-            json!({"ok": true, "same_as_reset": true, "words": "This chip's boot loader (Creality's) runs at every reset and hands over to the program by itself: the same as Reset."})
+            json!({"ok": true, "same_as_reset": true, "words": "This chip's boot loader (Creality's) runs at every reset and hands over to the program on its own: the same as Reset."})
         }
         "gd32h737" if chip["board"] == "creator5" => {
             json!({"ok": true, "words": "Reset with the BOOT0 pin high: the chip's ROM loader has the serial line until a flasher starts a program or the chip is reset again."})
@@ -452,7 +452,7 @@ fn can(m: &Machine, chip: &Value, sim: &Value, running: bool) -> Value {
     // "Run this one" while the printer runs: in place where the chip's emulator can take another program at a reset
     let next =
         |why: &str| json!({"now": false, "words": format!("{why} The chosen program runs from the printer's next start (stop, start).")});
-    let now = |how: &str| json!({"now": true, "words": format!("In place: the chip is held, {how}, and let go - it starts the chosen program. Klipper loses the chip and says so; FIRMWARE_RESTART brings it back on the new program.")});
+    let now = |how: &str| json!({"now": true, "words": format!("In place: the chip is held, {how}, and released - it starts the chosen program. Klipper loses the chip and reports it; FIRMWARE_RESTART brings it back on the new program.")});
     let using = if family == "rp2040" {
         next("An RP2040's flash cannot be replaced while the printer runs yet.")
     } else if simulated && kind != "serial" {
@@ -463,9 +463,9 @@ fn can(m: &Machine, chip: &Value, sim: &Value, running: bool) -> Value {
     } else {
         match load.as_deref() {
             Some("flash") => now("its flash replaced by the chosen program"),
-            Some("model") => now("its model made anew from the chosen program's dictionary (a simulated chip runs no code)"),
+            Some("model") => now("its model rebuilt from the chosen program's dictionary (a simulated chip runs no code)"),
             Some("flash-file") => json!({"now": true, "not_factory": true,
-                "words": "In place for a flashed program: the chip is reset and its model made anew from the program's dictionary (a simulated chip runs no code). \
+                "words": "In place for a flashed program: the chip is reset and its model rebuilt from the program's dictionary (a simulated chip runs no code). \
                           The firmware package's own program (factory): from the printer's next start with this emulator build."}),
             Some(_) => next("This chip was started without a program file of its own."),
             None => next("This emulator build cannot put another program into a running chip (it is older than the Chips view)."),
@@ -577,7 +577,7 @@ fn record(m: &Machine, chip: &str, action: &str, said: &str, q: &Endpoint) {
 
 fn klipper_will(m: &Machine) -> &'static str {
     let _ = m;
-    "Klipper will lose the chip and say so (FIRMWARE_RESTART, or RESTART after a shutdown, brings it back)."
+    "Klipper will lose the chip and report it (FIRMWARE_RESTART, or RESTART after a shutdown, brings it back)."
 }
 
 /// The chip's reset button.
@@ -585,7 +585,8 @@ pub fn reset(m: &Machine, name: &str) -> Result<String> {
     let (chip, q) = chip_of(m, name)?;
     let known = chip["name"].as_str().unwrap_or(name).to_string();
     crate::qmp::ask(&q, "system_reset", json!({}))?;
-    let said = format!("chip \"{known}\" was reset (its reset button): its pins let go, its program starts again. {}", klipper_will(m));
+    let said =
+        format!("chip \"{known}\" was reset (its reset button): its pins are released, its program starts again. {}", klipper_will(m));
     record(m, &known, "Reset", &said, &q);
     Ok(said)
 }
@@ -692,7 +693,7 @@ pub fn use_program(m: &Machine, name: &str, which: &str, now: bool) -> Result<St
         bail!("{said}");
     }
     let said = format!(
-        "{} now: the chip was held, its program replaced{} and the chip let go. {}",
+        "{} now: the chip was held, its program replaced{} and the chip released. {}",
         said.trim_end_matches(" from its next start")
             .replace(" already: nothing changed", " (it was the chip's program already; loaded again)"),
         if before.as_deref() == Some(file.as_path()) { "" } else { " (another file)" },
@@ -761,9 +762,9 @@ pub fn use_file(m: &Machine, name: &str, file: &Path, now: bool) -> Result<Strin
 pub fn text(status: &Value, only: Option<&str>) -> String {
     let say = |v: &Value| -> String {
         match v {
-            Value::Object(o) if o.contains_key("unknown") => format!("not known - {}", o["unknown"].as_str().unwrap_or("")),
+            Value::Object(o) if o.contains_key("unknown") => format!("unknown - {}", o["unknown"].as_str().unwrap_or("")),
             Value::String(s) => s.clone(),
-            Value::Null => "not known".into(),
+            Value::Null => "unknown".into(),
             v => v.to_string(),
         }
     };
@@ -912,9 +913,9 @@ mod tests {
             "reports": unknown("the printer is off"), "live": unknown("the printer is off"), "shares_power": "Not modelled."}]});
         let t = text(&s, None);
         assert!(
-            t.contains("not known - no Klipper dictionary")
+            t.contains("unknown - no Klipper dictionary")
                 && t.contains("fw/a.bin (10 bytes)")
-                && t.contains("not known - the printer is off"),
+                && t.contains("unknown - the printer is off"),
             "{t}"
         );
         assert!(!t.contains("/home/"), "{t}");

@@ -250,7 +250,7 @@ pub fn plan_always(t: &Target, rules_now: &str, find: Finder) -> Result<Vec<Step
 /// "Forget": the file written anew without our lines for that device.
 pub fn plan_forget(vendor: u16, product: u16, rules_now: &str, find: Finder) -> Result<Vec<Step>> {
     if !ours(rules_now).contains(&(vendor, product)) {
-        bail!("{vendor:04x}:{product:04x} was not allowed always by scribbler (no rule of ours for it in {RULES})");
+        bail!("{vendor:04x}:{product:04x} was not permanently allowed by scribbler (no rule of ours for it in {RULES})");
     }
     Ok(vec![Step { argv: vec![need(find, "tee")?, RULES.into()], stdin: Some(without(rules_now, vendor, product)) }])
 }
@@ -375,7 +375,7 @@ pub fn platform_note() -> &'static str {
     if cfg!(windows) {
         "Windows gives a device to the emulator only with the WinUSB driver on it: put it on that one device with Zadig (https://zadig.akeo.ie). Nothing here changes drivers or asks for an administrator."
     } else if cfg!(target_os = "macos") {
-        "macOS does not let go of storage, keyboards, mice and some cameras unless the emulator runs as root, and nothing here asks for that; other devices (serial adapters, most devices of their maker's own class) need nothing."
+        "macOS does not release storage, keyboards, mice and some cameras unless the emulator runs as root, and nothing here asks for that; other devices (serial adapters, most devices of their maker's own class) need nothing."
     } else {
         "Allow access is for Linux."
     }
@@ -489,7 +489,7 @@ pub fn allow(what: &str, mode: Mode, internal_agent: bool, say: &dyn Fn(&str)) -
     let by_hand: Vec<String> = steps.iter().map(Step::shown).collect();
     let Some(elevate) = elevator() else {
         bail!(
-            "there is no pkexec on this computer (polkit), so the password cannot be asked here. As root, by hand:\n  {}",
+            "there is no pkexec on this computer (polkit), so the password cannot be asked for here. Run as root:\n  {}",
             by_hand.join("\n  ")
         );
     };
@@ -537,14 +537,14 @@ pub fn forget(vp: &str, internal_agent: bool, say: &dyn Fn(&str)) -> Result<Valu
     let steps = plan_forget(v, p, &now, &system_program)?;
     let by_hand = vec![format!("remove these two lines from {RULES}:\n    {}\n    {}", marker(v, p), rule(v, p))];
     let Some(elevate) = elevator() else {
-        bail!("there is no pkexec on this computer (polkit), so the password cannot be asked here. As root, by hand: {}", by_hand[0]);
+        bail!("there is no pkexec on this computer (polkit), so the password cannot be asked for here. Run as root: {}", by_hand[0]);
     };
     say("asking for the administrator's password (1 command as root)...");
     let o = run(&steps, &elevate, internal_agent);
     let mut r = outcome_json(&o, &steps, &by_hand, &elevate);
     if o == Outcome::Done {
         let line = format!(
-            "{v:04x}:{p:04x} is no longer allowed always; a device of it that is plugged in now keeps its permission until it is unplugged"
+            "{v:04x}:{p:04x} is no longer permanently allowed; a device of that kind that is plugged in now keeps its permission until it is unplugged"
         );
         say(&line);
         r["said"] = json!(line);

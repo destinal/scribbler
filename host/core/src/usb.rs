@@ -89,8 +89,8 @@ pub fn step_line(v: &Value) -> Option<String> {
                 None => "no".into(),
             }
         ),
-        "not-asked" => format!("whether the printer mounted it is not known ({})", v["why"].as_str().unwrap_or("")),
-        "asking" => "asking the printer to let go...".into(),
+        "not-asked" => format!("unknown whether the printer mounted it ({})", v["why"].as_str().unwrap_or("")),
+        "asking" => "asking the printer to release it...".into(),
         "pulling" => "pulling it out...".into(),
         "pulled" => "pulled".into(),
         "checking" => "checking the stick...".into(),
@@ -537,7 +537,7 @@ pub fn plug_with(
             bail!("{}: smaller than 1 MiB - not a stick's image", path.display());
         }
         if size.is_some() {
-            bail!("size= is for a folder's stick; an image file is as large as it is");
+            bail!("size= is for a folder's stick; an image file keeps its own size");
         }
     }
     if crate::composite::on(m) {
@@ -791,10 +791,10 @@ fn let_go_line(l: &LetGo) -> String {
     match l {
         LetGo::Clean => "the printer unmounted it".into(),
         LetGo::Busy(mp) => {
-            format!("the printer would not unmount it ({mp} is in use): taken out all the same, after its Linux wrote out what it held")
+            format!("the printer would not unmount it ({mp} is in use): taken out anyway, after its Linux wrote out what it held")
         }
         LetGo::NotSeen => "the printer's Linux had no such disk".into(),
-        LetGo::NotAsked(why) => format!("the printer was not asked to unmount it ({why}): taken out as it was"),
+        LetGo::NotAsked(why) => format!("the printer was not asked to unmount it ({why}): taken out without unmounting"),
     }
 }
 

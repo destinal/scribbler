@@ -28,7 +28,7 @@ Fault registers at the lockup
   BFAR       (not valid: BFARVALID clear)
   SHCSR      0x00010800
 
-What faulted first: not known - the stack at SP could not be read (outside the chip's memory)
+What faulted first: unknown - the stack at SP could not be read (outside the chip's memory)
 
 Program
   file       chip-flash/mcu.bin    36 096 bytes   SHA-256 dab0df6f 34b91952...   whole (no .partial mark)

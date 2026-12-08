@@ -418,7 +418,7 @@ fn hold_line(mut s: Box<dyn Stream>, sh: &Arc<Shared>, seen: &mut bool) {
                     // the session's bytes are out of step: it is over, and ours starts the next
                     let hex: String = buf.iter().take(48).map(|b| format!("{b:02x}")).collect();
                     sh.log(&format!(
-                        "in a session, what came is no message ({} bytes at hand, the first: {hex}): starting over",
+                        "in a session, received bytes that are not a message ({} bytes, starting: {hex}): starting over",
                         buf.len()
                     ));
                     buf.clear();

@@ -26,7 +26,7 @@ fn at(e: String) -> anyhow::Error {
 /// takes effect and what the config check now finds.
 fn write(m: &Machine, old: &str, new: &str, mut said: Vec<String>) -> anyhow::Result<Vec<String>> {
     if new == old {
-        said.push("nothing to change: the file says so already".to_string());
+        said.push("nothing to change: the file already has this".to_string());
         return Ok(said);
     }
     let l = super::lowered_text(&m.dir, &m.dir.join("cfg-now"), new).map_err(|e| anyhow::anyhow!("NOT done - {e:#}"))?;

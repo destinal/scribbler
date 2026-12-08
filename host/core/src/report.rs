@@ -250,7 +250,7 @@ fn readme(b: &Bundle) -> String {
     for (_, w) in KINDS {
         t += &format!("  {w}\n");
     }
-    t += "Anything else is as it was: read the files before you share them.\n";
+    t += "Everything else is unchanged: read the files before you share them.\n";
     if !b.notes.is_empty() {
         t += "\nCut to keep the report small:\n";
         for n in &b.notes {
@@ -509,7 +509,7 @@ pub fn versions(client: &Value, running: &[String]) -> String {
     }
     t += &format!("operating system: {}\n", os_words());
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(0);
-    t += &format!("processor: {}, {cores} threads\n", cpu_words().unwrap_or_else(|| "not known".into()));
+    t += &format!("processor: {}, {cores} threads\n", cpu_words().unwrap_or_else(|| "unknown".into()));
     for name in ["qemu-system-mipsel", "qemu-system-arm", "qemu-system-aarch64", "qemu-system-riscv64"] {
         match crate::paths::emulator(name) {
             Ok(p) => {

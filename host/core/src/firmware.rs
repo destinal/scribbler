@@ -237,7 +237,7 @@ pub(crate) fn family(model: &Value) -> Option<FamilyId> {
 /// `os` is a factory package and its own are used as they are.
 ///
 /// The partition table is always a factory package's: the firmware's own where it is one, a
-/// package of the family that is at hand ("boot" of models.json), or else the family's
+/// package of the family that is on this computer ("boot" of models.json), or else the family's
 /// exemplar, fetched once from Creality's releases on GitHub and checked (nocry's
 /// `catalog::boot_area`). The loader is that package's too ("factory"), or nocryboot, put where
 /// the chip's boot ROM looks for a loader.
@@ -249,7 +249,7 @@ pub fn boot_area(model: &Value, loader: &str, os: &Path, say: &dyn Fn(&str)) -> 
             false => bail!("unknown boot loader \"{loader}\" ({})", boot_loaders(model).join(" or ")),
         }
     }
-    let fam = family(model).ok_or_else(|| anyhow!("the {name}'s board family is not known"))?;
+    let fam = family(model).ok_or_else(|| anyhow!("the {name}'s board family is unknown"))?;
     let own = os.extension().is_some_and(|e| e == "ingenic");
     if own && loader == "factory" {
         return Ok(None);
@@ -326,7 +326,7 @@ fn nocryboot(fam: FamilyId, say: &dyn Fn(&str)) -> Result<Vec<u8>> {
         Err(e) => {
             let mut kept = crate::cfg::matching(&dir, &format!("nocryboot-{which}-*.bin"));
             kept.sort_by_key(|p| version_key(&version_of(p)));
-            kept.pop().ok_or(e).context("nocryboot is not at hand and could not be fetched")?
+            kept.pop().ok_or(e).context("nocryboot is not on this computer and could not be downloaded")?
         }
     };
     let spl = std::fs::read(&file)?;
@@ -564,7 +564,7 @@ mod tests {
         );
         assert!(description_agrees(&json!({"size": 217567786, "sha256": sha.to_uppercase()}), sha).is_ok());
         assert!(description_agrees(&json!({"sha256": "00"}), sha).is_err() && description_agrees(&json!({"md5": "1a"}), sha).is_err());
-        // a copy at hand with that hash is used without asking anybody; nothing is fetched over plain http
+        // a local copy with that hash is used without asking anybody; nothing is fetched over plain http
         let dir = std::env::temp_dir().join(format!("scribbler-fetch-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("u.bin"), b"abc").unwrap();

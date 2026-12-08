@@ -133,10 +133,7 @@ pub fn check(hw: &Value) -> Vec<Issue> {
                 &mut out,
                 "info",
                 &at,
-                format!(
-                    "\"{}\" of the description is kept as it is: this program does not know what it is",
-                    p["key"].as_str().unwrap_or("")
-                ),
+                format!("\"{}\" of the description is kept unchanged: this program does not recognise it", p["key"].as_str().unwrap_or("")),
             );
         }
         let dev = p["part"].as_str().map(|r| (r, library::device(r)));

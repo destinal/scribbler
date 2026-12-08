@@ -287,7 +287,7 @@ fn k1_write(image: &Path, scratch: &Path, on: bool, fs_ok: &dyn Fn(&disk::Fs) ->
         let mut f = std::fs::OpenOptions::new().read(true).write(true).open(image)?;
         crate::ext4::make(&mut f, offset, bytes, "")?;
         f.sync_all()?;
-        lines.push(format!("{K1_PART} formatted (ext4), as the firmware formats it at its first start; it mounts it as it is"));
+        lines.push(format!("{K1_PART} formatted (ext4), as the firmware formats it at its first start; it mounts it as is"));
     }
     let fs = disk::Fs { image, offset };
     fs_ok(&fs)?;

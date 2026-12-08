@@ -1449,7 +1449,7 @@ pub fn at_start(m: &crate::machine::Machine) -> anyhow::Result<()> {
     let report = match of_printer(m, false) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("note: the config check could not be made ({e:#}); the start goes on");
+            eprintln!("note: the config check could not be run ({e:#}); the start continues");
             return Ok(());
         }
     };

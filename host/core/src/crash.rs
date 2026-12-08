@@ -188,7 +188,7 @@ const CFSR_BITS: [(u32, &str, &str); 20] = [
     (7, "MMARVALID", "MMFAR holds the address"),
     (8, "IBUSERR", "an instruction fetch failed on the bus"),
     (9, "PRECISERR", "a data access failed on the bus (BFAR has the address)"),
-    (10, "IMPRECISERR", "a data access failed on the bus (the address is not known)"),
+    (10, "IMPRECISERR", "a data access failed on the bus (the address is unknown)"),
     (11, "UNSTKERR", "unstacking on an exception's return failed on the bus"),
     (12, "STKERR", "pushing onto the stack failed on the bus"),
     (13, "LSPERR", "stacking the FP registers failed on the bus"),
@@ -823,8 +823,8 @@ pub fn fill_words(r: &mut Value) {
                 more += &format!(" {whole}: {what}. Flashing the same program again will not help; a reset starts it again, another program may not have the fault.");
             }
             _ => {
-                more = format!("{who} locked up at {at} and stays stopped, as a real one would, until it is reset or its power is cycled. Why is not known: {}.",
-                               if p.is_null() { "this emulator build does not report the fault, and the chip's program file is not known" } else { "nothing in its program or the emulator's report explains it" });
+                more = format!("{who} locked up at {at} and stays stopped, as a real one would, until it is reset or its power is cycled. The cause is unknown: {}.",
+                               if p.is_null() { "this emulator build does not report the fault, and the chip's program file is unknown" } else { "nothing in its program or the emulator's report explains it" });
             }
         }
         if diagnosis != "unknown" {
@@ -1226,7 +1226,7 @@ pub fn report_text(r: &Value) -> String {
         } else {
             String::new()
         };
-        kv(&mut o, "PC", format!("{}{pc_note}", l["pc"].as_str().unwrap_or("not known")));
+        kv(&mut o, "PC", format!("{}{pc_note}", l["pc"].as_str().unwrap_or("unknown")));
         if l["from"] == "emulator" {
             kv(
                 &mut o,
@@ -1249,7 +1249,7 @@ pub fn report_text(r: &Value) -> String {
                     name,
                     format!(
                         "{}{}",
-                        l[key].as_str().unwrap_or("not known"),
+                        l[key].as_str().unwrap_or("unknown"),
                         if b.is_empty() {
                             String::new()
                         } else {
@@ -1268,7 +1268,7 @@ pub fn report_text(r: &Value) -> String {
                     },
                 );
             }
-            kv(&mut o, "SHCSR", l["shcsr"].as_str().unwrap_or("not known").to_string());
+            kv(&mut o, "SHCSR", l["shcsr"].as_str().unwrap_or("unknown").to_string());
             if let Some(f) = l["stacked"].as_object() {
                 let g = |k: &str| f.get(k).and_then(Value::as_str).unwrap_or("?").to_string();
                 o += &format!("\nWhat faulted first (the frame stacked at SP {})\n", l["sp"].as_str().unwrap_or("?"));
@@ -1308,7 +1308,7 @@ pub fn report_text(r: &Value) -> String {
                 let bare = |k: &str| g(k).trim_start_matches("0x").to_string();
                 o += &format!("  r0 {}  r1 {}  r2 {}  r3 {}  r12 {}\n", bare("r0"), bare("r1"), bare("r2"), bare("r3"), bare("r12"));
             } else if l["stack_readable"] == false {
-                o += "\nWhat faulted first: not known - the stack at SP could not be read (outside the chip's memory)\n";
+                o += "\nWhat faulted first: unknown - the stack at SP could not be read (outside the chip's memory)\n";
             }
         } else {
             kv(&mut o, "registers", format!("{OLD_EMULATOR} (only the PC): the diagnosis is from the PC and the program file"));
@@ -1396,7 +1396,7 @@ pub fn report_text(r: &Value) -> String {
             },
         );
     } else {
-        o += "  not known (the chip's program file is not in the printer's folder)\n";
+        o += "  unknown (the chip's program file is not in the printer's folder)\n";
     }
     let hist = r["history"].as_array().cloned().unwrap_or_default();
     o += &format!("\nFlash history of \"{}\" (newest last)\n", r["chip"].as_str().unwrap_or(""));

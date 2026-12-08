@@ -448,7 +448,7 @@ fn unplug_now(m: &Machine, name: &str) -> Result<()> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    bail!("the emulator did not let go of the adapter {name}")
+    bail!("the emulator did not release the adapter {name}")
 }
 
 fn has_firmware_units(m: &Machine, adapter: &str) -> bool {
@@ -797,14 +797,14 @@ pub fn attach(m: &mut Machine, what: &str, words: &[&str], say: &dyn Fn(&str)) -
         };
         let driver = text(&cat["chips"][&chip], "driver");
         if k["unknown"] == true {
-            say(&format!("which drivers this printer's kernel has is not known here: {chip} is plugged in; `dmesg` on the printer says whether a serial port came of it"));
+            say(&format!("this printer's kernel drivers are unknown here: {chip} is plugged in; `dmesg` on the printer shows whether a serial port appeared"));
         } else if !drives(&k, driver) {
             let has = if driven.is_empty() { "none of this adapter's chips".to_string() } else { driven.join(", ") };
             if !force {
-                bail!("this printer's kernel ({}) has no driver for {chip} ({driver}); it has {has}. `force` plugs it in all the same (for a kernel module of your own)", text(&k, "kernel"));
+                bail!("this printer's kernel ({}) has no driver for {chip} ({driver}); it has {has}. `force` plugs it in anyway (for a kernel module of your own)", text(&k, "kernel"));
             }
             say(&format!(
-                "this printer's kernel ({}) has no driver for {chip} ({driver}): plugged in all the same, as you said",
+                "this printer's kernel ({}) has no driver for {chip} ({driver}): plugged in anyway, as requested",
                 text(&k, "kernel")
             ));
         }
@@ -1453,7 +1453,7 @@ pub fn tree_lines(m: &Machine, t: &Value, sticks: &Value) -> Vec<String> {
         "kernel: {}; adapter drivers: {}",
         text(k, "kernel"),
         if k["unknown"] == true {
-            "not known here".to_string()
+            "unknown here".to_string()
         } else {
             k["drivers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         }
@@ -1712,7 +1712,7 @@ pub fn catalogue_lines() -> Vec<String> {
             "  {name:<28} {}: {} [{}]",
             text(k, "kernel"),
             if k["unknown"] == true {
-                "not known".to_string()
+                "unknown".to_string()
             } else {
                 k["drivers"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
             },

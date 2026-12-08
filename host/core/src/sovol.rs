@@ -338,7 +338,7 @@ mod tests {
         let len = u32::from_le_bytes(b[root + 60..root + 64].try_into().unwrap()) as usize;
         let data = 512 * (129 + 32);
         assert_eq!(&b[data..data + len], format!("ssid={WIFI_SSID}\r\npassword={WIFI_PASSWORD}\r\n").as_bytes());
-        // where a program that reads FAT is at hand, it must agree
+        // where a program that reads FAT is installed, it must agree
         if let Ok(out) = std::process::Command::new("mdir").arg("-i").arg(&path).arg("::").output() {
             if out.status.success() {
                 assert!(String::from_utf8_lossy(&out.stdout).to_lowercase().contains("wifi"), "{}", String::from_utf8_lossy(&out.stdout));

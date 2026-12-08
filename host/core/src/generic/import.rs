@@ -112,7 +112,9 @@ pub fn draft(cfg: &Path, options: &Value) -> Result<Value> {
                 None => mark(
                     &mut undecided,
                     name,
-                    format!("chip \"{name}\": its family is not known (give fw.{name}=klipper.bin or chip.{name}=FAMILY): left out of the draft"),
+                    format!(
+                        "chip \"{name}\": its family is unknown (give fw.{name}=klipper.bin or chip.{name}=FAMILY): left out of the draft"
+                    ),
                 ),
             }
         }
@@ -144,7 +146,7 @@ pub fn draft(cfg: &Path, options: &Value) -> Result<Value> {
                     b["part"] = json!(part);
                 }
                 (None, None) => {
-                    mark(&mut undecided, &cfg_name, format!("chip \"{cfg_name}\": its board is not known (board.{cfg_name}=PART)"))
+                    mark(&mut undecided, &cfg_name, format!("chip \"{cfg_name}\": its board is unknown (board.{cfg_name}=PART)"))
                 }
             }
         }

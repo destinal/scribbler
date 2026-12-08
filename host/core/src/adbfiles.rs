@@ -1200,7 +1200,7 @@ pub fn push(c: &Connection, sources: &[PathBuf], dest: &str, decide: &dyn Fn(&Co
                 Ok(Some(mode)) if mode & S_IFMT == S_IFDIR || mode & S_IFMT == S_IFLNK => {}
                 Ok(Some(_)) => {
                     blocked.insert(dir.clone());
-                    ctl.item(*n, |i| i.errors.push(format!("{dir}: something that is no folder has this name on the printer")));
+                    ctl.item(*n, |i| i.errors.push(format!("{dir}: something that is not a folder has this name on the printer")));
                 }
                 Err(e) => {
                     ctl.item(*n, |i| i.errors.push(format!("{dir}: {e:#}")));

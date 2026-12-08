@@ -183,9 +183,7 @@ pub fn set_in_text(
             let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
             crate::simchips::can_simulate(&entry).map_err(|e| anyhow::anyhow!(e))?;
             if !proven && !unproven_ok {
-                anyhow::bail!(
-                    "simulated chips have not been seen through a print on this model yet. To try one all the same, say so: {how_to}"
-                );
+                anyhow::bail!("simulated chips have not been seen through a print on this model yet. To try one anyway: {how_to}");
             }
         }
         let path = c.path();
@@ -257,7 +255,7 @@ fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dic
                 let rel = crate::simdict::take(&m.dir, &entry, file).map_err(|e| anyhow::anyhow!(e))?;
                 new = super::jsonc::set(&new, &path, &json!(rel)).map_err(|e| anyhow::anyhow!("{}: {e}", crate::hw::FILE))?;
                 lines.push(format!(
-                    "  {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash stay as they are",
+                    "  {} (a copy is kept in the printer's folder, {rel}); the printer's disk and the chip's flash are not changed",
                     crate::simdict::said(&rel)
                 ));
             }
@@ -375,7 +373,7 @@ pub fn enable(m: &Machine, part: &str, on: bool) -> anyhow::Result<Vec<String>> 
                 if chips.len() == 1 { "it" } else { "them" },
                 if parts.is_empty() { "none".to_string() } else { parts.join(", ") }
             ));
-            out.push(format!("  the firmware is not told: Klipper will look for {} on {} serial line, find nothing, and say so (as with the board unplugged)", chips.join(", "), if chips.len() == 1 { "its" } else { "their" }));
+            out.push(format!("  the firmware is not told: Klipper will look for {} on {} serial line, find nothing, and report it (as with the board unplugged)", chips.join(", "), if chips.len() == 1 { "its" } else { "their" }));
         }
         out.push(when);
         return Ok(out);

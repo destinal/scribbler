@@ -90,7 +90,7 @@ impl Fs {
         if dir.flags() & STRANGE_FL != 0 {
             fail!(
                 Unsupported,
-                "directory {} is of a kind not known here (inode flags {:#x}: encrypted, inline data or case-insensitive)",
+                "directory {} is of an unsupported kind (inode flags {:#x}: encrypted, inline data or case-insensitive)",
                 dir.ino,
                 dir.flags() & STRANGE_FL
             );

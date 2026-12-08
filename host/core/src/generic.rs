@@ -172,7 +172,7 @@ pub fn new_printer(
 ) -> Result<()> {
     let NewPrinter { dir, id, name, model_id } = p;
     let plan = plan(m, source, options, say)?;
-    let board = crate::board::Board::of_model(m).ok_or_else(|| anyhow!("the model's board is not known"))?;
+    let board = crate::board::Board::of_model(m).ok_or_else(|| anyhow!("the model's board is unknown"))?;
     let card = dir.join("disk.img");
     say(&format!("copying {}", plan.image.file_name().unwrap_or_default().to_string_lossy()));
     crate::machine::copy_sparse(&plan.image, &card, say)?;

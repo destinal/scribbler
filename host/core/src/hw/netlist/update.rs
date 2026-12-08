@@ -157,10 +157,10 @@ fn template_at_start(dir: &Path, config: &Path) -> Vec<String> {
         // only what still reads and runs
         if let Err(e) = super::lowered_text(dir, config, &new_text) {
             return vec![format!("note: the template {id} has corrections since this printer took it (rev {from_rev} -> {to_rev}); they were NOT taken, because the hardware file \
-                                 would not run with them ({}): it stays as it is", format!("{e:#}").lines().next().unwrap_or(""))];
+                                 would not run with them ({}): it is unchanged", format!("{e:#}").lines().next().unwrap_or(""))];
         }
         if let Err(e) = super::run::save(dir, &new_text) {
-            return vec![format!("note: the template {id}'s corrections could not be written ({e}): the hardware file stays as it is")];
+            return vec![format!("note: the template {id}'s corrections could not be written ({e}): the hardware file is unchanged")];
         }
     }
     // the lock holds the template as it is now: each correction is judged once
@@ -274,7 +274,7 @@ pub fn update(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<Str
         anyhow::bail!(
             "{}",
             if open.is_empty() {
-                "there is no template correction that was left for you to take".to_string()
+                "there is no pending template correction to take".to_string()
             } else {
                 format!(
                     "no such correction: {word}. There are: {}",
@@ -317,10 +317,7 @@ fn update_boards(m: &crate::machine::Machine, word: &str) -> anyhow::Result<Vec<
         lines.push(format!("boards.{name}: {is} rev {from} -> {to} (the library's)"));
     }
     if lines.is_empty() {
-        anyhow::bail!(
-            "there is no board correction that was left for you to take{}",
-            if word == "all" { String::new() } else { format!(" as {word}") }
-        );
+        anyhow::bail!("there is no pending board correction to take{}", if word == "all" { String::new() } else { format!(" as {word}") });
     }
     lines.push(format!("from the printer's next start; `scribbler hw {} undo` takes it back", m.id));
     Ok(lines)
@@ -472,7 +469,7 @@ fn boards_at_start(dir: &Path, config: &Path) -> Vec<String> {
 }
 
 fn board_kept_line(name: &str, is: &str, from: u64, to: u64, why: &str) -> String {
-    format!("board correction NOT taken ({is} rev {from} -> {to}, board {name}): {why}; it stays as it is. `scribbler hw ID update boards.{name}` takes the library's")
+    format!("board correction NOT taken ({is} rev {from} -> {to}, board {name}): {why}; it stays unchanged. `scribbler hw ID update boards.{name}` takes the library's")
 }
 
 /// For `hw ID` and the config check: the board corrections that stand untaken, and those taken at a start that the

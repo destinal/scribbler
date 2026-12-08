@@ -833,7 +833,7 @@ pub fn before_start(m: &crate::machine::Machine) {
             Err(e) => eprintln!("adb: the early hook could not be checked ({e:#}): adb may not start"),
         }
     } else if has_adb_line(&image) {
-        println!("adb: this printer has no adb (it was made without), but the early hook on its disk (/usr/prog/module/driver.sh) has the line that starts one: left as it is");
+        println!("adb: this printer has no adb (it was made without), but the early hook on its disk (/usr/prog/module/driver.sh) has the line that starts one: left unchanged");
     }
     // FlashForge's start-up names the model, and OpenCreator picks its Klipper configuration by it at each boot
     if setting_on(&m.meta, KEEP_MACHINE) {

@@ -209,7 +209,7 @@ pub fn replay(dev: &mut dyn Storage) -> Result<bool> {
     let (maxlen, first, sequence, start) = (be32(&jsb, 16) as u64, be32(&jsb, 20) as u64, be32(&jsb, 24), be32(&jsb, 28) as u64);
     let jincompat = if kind == SUPERBLOCK_V2 { be32(&jsb, 40) } else { 0 };
     if jincompat & !J_INCOMPAT_KNOWN != 0 {
-        bail!("the journal has features not known here ({:#x})", jincompat & !J_INCOMPAT_KNOWN);
+        bail!("the journal has unsupported features ({:#x})", jincompat & !J_INCOMPAT_KNOWN);
     }
     if maxlen > map.len() as u64 || first == 0 || first >= maxlen || map[..maxlen as usize].contains(&0) {
         bail!("the journal is larger than its file");

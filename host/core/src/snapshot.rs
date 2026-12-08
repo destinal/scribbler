@@ -396,7 +396,7 @@ pub fn create_from(name: &str, snapshot: &str, settings: &Value, say: &dyn Fn(&s
     let s = Snapshot::open(snapshot)?;
     let taken = s.machine()?;
     if machine::model(taken["model"].as_str().unwrap_or("")).is_none() {
-        bail!("the snapshot's model \"{}\" is not known to this scribbler", taken["model"].as_str().unwrap_or(""));
+        bail!("the snapshot's model \"{}\" is unknown to this version of scribbler", taken["model"].as_str().unwrap_or(""));
     }
     std::fs::create_dir_all(paths::machines())?;
     let id = machine::slug(name);

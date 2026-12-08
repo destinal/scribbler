@@ -103,7 +103,7 @@ pub fn kernel(m: &Machine) -> Value {
     let model = m.model()["id"].as_str().unwrap_or("").to_string();
     let mut k = cat["kernels"][board_id(m)].clone();
     if !k.is_object() {
-        k = json!({"kernel": "not known here", "uvcvideo": null});
+        k = json!({"kernel": "unknown here", "uvcvideo": null});
     }
     if let Some(own) = cat["models"][&model].as_object() {
         for (key, v) in own {
@@ -319,7 +319,7 @@ fn unplug_now(m: &Machine, name: &str) -> Result<()> {
             std::thread::sleep(Duration::from_millis(100));
         }
         if !gone {
-            bail!("the emulator did not let go of the camera {name}");
+            bail!("the emulator did not release the camera {name}");
         }
     }
     let _ = ask(&pad, "chardev-remove", json!({"id": format!("{name}-cam")}));
@@ -363,8 +363,8 @@ pub fn attach(m: &mut Machine, words: &[&str], say: &dyn Fn(&str)) -> Result<Val
     match k["uvcvideo"].as_bool() {
         Some(false) if !force => bail!("this printer's kernel ({}) has no camera driver (uvcvideo): the printer would see a USB device and make no camera of it. \
                                         `force` plugs one in all the same (for a kernel module of your own)", text(&k, "kernel")),
-        Some(false) => say(&format!("this printer's kernel ({}) has no uvcvideo: plugged in all the same, as you said", text(&k, "kernel"))),
-        None => say("whether this printer's kernel has a camera driver (uvcvideo) is not known here: `dmesg` on the printer says whether a /dev/video came of it"),
+        Some(false) => say(&format!("this printer's kernel ({}) has no uvcvideo: plugged in anyway, as requested", text(&k, "kernel"))),
+        None => say("unknown here whether this printer's kernel has a camera driver (uvcvideo): `dmesg` on the printer shows whether a /dev/video appeared"),
         _ => {}
     }
     if let Some(n) = k["notice"].as_str() {

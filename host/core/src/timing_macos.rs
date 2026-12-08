@@ -554,7 +554,7 @@ fn way(out: &mut String, beats: &mut String, name: &str, rows: (Row, Row), prepa
                 (rows.0)(&mut a, name, &*sleep);
                 (rows.1)(&mut b, name, &*sleep);
             }
-            None => a.push_str(&format!("  {name:<34} not to be had on this macOS\n")),
+            None => a.push_str(&format!("  {name:<34} not available on this macOS\n")),
         })
         .join()
         .unwrap()

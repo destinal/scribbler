@@ -2120,7 +2120,7 @@ fn generic_heaters(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<St
             .into(),
     );
     if !unknown_kinds.is_empty() {
-        guesses.push(format!("thermistors of a type not known here, read as an EPCOS 100K: {}", unknown_kinds.join(", ")));
+        guesses.push(format!("thermistors of an unknown type, read as an EPCOS 100K: {}", unknown_kinds.join(", ")));
     }
     if !chamber_heater {
         return;

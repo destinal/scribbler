@@ -871,7 +871,7 @@ impl Origin {
         if !self.base.is_empty() {
             what += &format!(", built from {MAKER}'s {}", self.base);
         }
-        Some(format!("note: {what}. It was not built by {MAKER}; scribbler goes on with it as it is."))
+        Some(format!("note: {what}. It was not built by {MAKER}; scribbler uses it anyway."))
     }
 }
 
@@ -1905,7 +1905,7 @@ mod tests {
         assert!(unlz4(&before, 1000).is_err());
         assert!(unlz4(&frame[..frame.len() - 6], 1000).is_err());
         assert!(unlz4(b"not lz4 at all", 1000).is_err());
-        // where the lz4 program is at hand, its own frame of something that compresses
+        // where the lz4 program is installed, its own frame of something that compresses
         let dir = std::env::temp_dir().join(format!("scribbler-u1-lz4-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let text: Vec<u8> = (0..200_000u32).flat_map(|i| format!("line {} of the kernel\n", i % 977).into_bytes()).collect();
@@ -2022,7 +2022,7 @@ mod tests {
         assert!(!theirs.makers());
         assert_eq!(theirs.signs.len(), 5);
         assert_eq!(theirs.warning().unwrap(),
-            "note: this update file says it is \"2.0.0-paxx12-24\" (variant \"extended\"), built from Snapmaker's 2.0.0.205_20260914173503. It was not built by Snapmaker; scribbler goes on with it as it is.");
+            "note: this update file says it is \"2.0.0-paxx12-24\" (variant \"extended\"), built from Snapmaker's 2.0.0.205_20260914173503. It was not built by Snapmaker; scribbler uses it anyway.");
         // one sign is enough, each by itself
         assert!(!Origin::from_parts("2.1.2.159abc", true, Some("2.1.2.159_20261110113009"), None, None).makers());
         assert!(!Origin::from_parts("2.1.2.159", false, Some("2.1.2.159_20261110113009"), None, None).makers());
@@ -2033,7 +2033,7 @@ mod tests {
         assert_eq!((none.makers(), none.says.as_str()), (false, "2.1.2.159"));
         assert_eq!(
             none.warning().unwrap(),
-            "note: this update file says it is \"2.1.2.159\". It was not built by Snapmaker; scribbler goes on with it as it is."
+            "note: this update file says it is \"2.1.2.159\". It was not built by Snapmaker; scribbler uses it anyway."
         );
         // what a file says is shown without its control characters, and not at any length
         let odd = Origin::from_parts("1", true, Some(&format!("a\x1b[31mb\n{}", "x".repeat(500))), None, None);
@@ -2059,7 +2059,7 @@ mod tests {
         }
     }
 
-    /// Snapmaker's own update file, where one is at hand: SCRIBBLER_U1_UPDATE=<the file> cargo test --release -- --ignored a_real_update
+    /// Snapmaker's own update file, if you have one: SCRIBBLER_U1_UPDATE=<the file> cargo test --release -- --ignored a_real_update
     #[test]
     #[ignore]
     fn a_real_update() {

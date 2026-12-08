@@ -751,7 +751,7 @@ fn files_that_are_there_already_with(v2: bool) {
     push(&c, &[here.join("gcodes"), here.join("benchy")], "/data", &answer(Answer::Overwrite), &ctl).unwrap();
     let p = ctl.progress();
     assert!(p.items[0].errors[0].contains("a folder of this name is in the way"), "{p:?}");
-    assert!(p.items[1].errors[0].contains("something that is no folder has this name"), "{p:?}");
+    assert!(p.items[1].errors[0].contains("something that is not a folder has this name"), "{p:?}");
     assert_eq!(fs.lock().unwrap()["/data/benchy"].data, b"in the way");
     // from the printer: "cancel" at the first question stops it all
     asked.lock().unwrap().clear();

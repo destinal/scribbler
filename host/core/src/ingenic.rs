@@ -155,7 +155,7 @@ pub fn development(image: &Path, o: &Options, board: &Board, say: &dyn Fn(&str))
         crate::ext4::make(&mut f, offset, bytes, "")?;
         f.sync_all()?;
     }
-    say(&format!("{}: formatted (ext4) for the development services; the firmware mounts it as it is", board.overlay_partition()));
+    say(&format!("{}: formatted (ext4) for the development services; the firmware mounts it as is", board.overlay_partition()));
     let fs = crate::disk::Fs { image, offset };
     fs.check()?;
     let tmp = std::env::temp_dir().join(format!("scribbler-ingenic-{}", std::process::id()));

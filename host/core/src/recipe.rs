@@ -1248,7 +1248,7 @@ impl<'a> Run<'a> {
                 bail!("no such file: {}", p.display());
             }
             self.vars.insert(var.clone(), p.to_string_lossy().to_string());
-            return Ok(format!("{var} = {} (a file of this computer, taken as it is)", p.display()));
+            return Ok(format!("{var} = {} (a file on this computer, used unchanged)", p.display()));
         }
         let (url, file, sha) = (self.s(&s["fetch"])?, self.s(&s["file"])?, self.s(&s["sha256"])?);
         // (its progress as it comes; the outcome is the step's line in the log)

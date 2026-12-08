@@ -90,7 +90,7 @@ fn imposed(part: &Part, name: &str, key: &str, own: bool, cfg: Option<&Config>) 
         .and_then(|s| s.get(key))
         .and_then(|v| v.split('#').next().unwrap_or("").trim().parse::<f64>().ok())
     {
-        Some(v) => (v, format!("{}: {name} {v}, from printer.cfg's [{section}] {key} (the driver is told at run time)", part.id)),
+        Some(v) => (v, format!("{}: {name} {v}, from printer.cfg's [{section}] {key} (set in the driver at run time)", part.id)),
         None if cfg.is_some() => {
             (default, format!("{}: {name} {default}, the driver's default: printer.cfg's [{section}] has no {key}", part.id))
         }

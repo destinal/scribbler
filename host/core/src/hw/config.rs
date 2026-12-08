@@ -48,7 +48,7 @@ impl Via {
 pub fn via(m: &Machine) -> Via {
     if m.running() {
         let Some(dir) = adbfiles::places(m).into_iter().find(|(what, _)| what == "Klipper configuration").map(|(_, p)| p) else {
-            return Via::No("the printer is on, and where its Klipper configuration is on it is not known for this board".into());
+            return Via::No("the printer is on, and where its Klipper configuration lives on this board is unknown".into());
         };
         if m.meta["settings"]["adb"] != true && m.meta["settings"]["adb"].as_str().is_none_or(|s| s.is_empty()) {
             return Via::No("the printer is on and was made without adb, so its configuration cannot be read while it runs".into());
@@ -530,9 +530,9 @@ pub fn leftovers(m: &Machine) -> Vec<String> {
     if !out.is_empty() {
         let kept = backups(m);
         out.push(match kept.last() {
-            Some(first) => format!("scribbler leaves all of this as it is (it no longer writes the printer's configuration). To have the configuration as it was, edit it yourself; \
+            Some(first) => format!("scribbler leaves all of this unchanged (it no longer writes the printer's configuration). To restore the original configuration, edit it yourself; \
                                     the files as they were before scribbler's first write are on this computer in {}", first["folder"].as_str().unwrap_or("")),
-            None => "scribbler leaves all of this as it is (it no longer writes the printer's configuration). To have the configuration as it was, take those lines out yourself".to_string(),
+            None => "scribbler leaves all of this unchanged (it no longer writes the printer's configuration). To restore the original configuration, take those lines out yourself".to_string(),
         });
     }
     out

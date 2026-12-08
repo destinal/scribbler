@@ -49,7 +49,7 @@ impl Fs {
                     crate::Error::new(crate::ErrorKind::Corrupt, format!("the file system has no journal and was in use when it was let go of, and its inode {ino} cannot be followed ({e}): nothing was written into it. It needs e2fsck (the machine it belongs to may run that at its next start)"))
                 };
                 if inode.flags() & crate::fs::STRANGE_FL != 0 {
-                    return Err(damaged(crate::Error::new(crate::ErrorKind::Unsupported, "a kind of file not known here")));
+                    return Err(damaged(crate::Error::new(crate::ErrorKind::Unsupported, "an unsupported kind of file")));
                 }
                 if self.has_map(&inode) {
                     let map = self.map(&inode).map_err(damaged)?;
