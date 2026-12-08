@@ -231,7 +231,7 @@ fn klippy_sockets(c: &crate::adb::Connection) -> Vec<String> {
 
 /// Klipper's socket, opened through the adb daemon's localfilesystem: service (as `adb forward
 /// tcp:N localfilesystem:PATH` does): the first of `klippy_sockets` that opens.
-fn open_klippy_socket(c: &crate::adb::Connection) -> Option<crate::adb::AdbStream> {
+pub(crate) fn open_klippy_socket(c: &crate::adb::Connection) -> Option<crate::adb::AdbStream> {
     klippy_sockets(c).into_iter().find_map(|p| c.open(&format!("localfilesystem:{p}")).ok())
 }
 

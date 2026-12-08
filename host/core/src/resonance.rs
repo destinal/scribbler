@@ -108,8 +108,8 @@ fn table(v: &Value, nx: usize, ny: usize, what: &str, positive: bool) -> Result<
 pub fn check_profile(v: &Value) -> Result<Value> {
     let o = v.as_object().ok_or_else(|| anyhow!("resonance: an object {{\"modes\": [...]}}"))?;
     for k in o.keys() {
-        if !matches!(k.as_str(), "modes" | "sources" | "about") {
-            bail!("resonance: no key \"{k}\" (modes, sources, about)");
+        if !matches!(k.as_str(), "modes" | "sources" | "about" | "disturbances" | "sensor") {
+            bail!("resonance: no key \"{k}\" (modes, sources, about, disturbances, sensor)");
         }
     }
     let modes = o.get("modes").and_then(Value::as_array).ok_or_else(|| anyhow!("resonance: \"modes\", a list"))?;
@@ -185,6 +185,8 @@ pub fn check_profile(v: &Value) -> Result<Value> {
             p.insert(k.into(), s.clone());
         }
     }
+    // (planted disturbances and the sensor's timing: fsx.rs)
+    crate::fsx::check_profile(o, &mut p)?;
     Ok(Value::Object(p))
 }
 
@@ -270,7 +272,9 @@ pub fn count(d: &Value) -> usize {
 pub fn say(v: &Value) -> String {
     let modes = |p: &Value| p["modes"].as_array().map(Vec::len).unwrap_or(0);
     match v {
-        Value::Object(_) => format!("own profile, {} mode{}", modes(v), if modes(v) == 1 { "" } else { "s" }),
+        Value::Object(_) => {
+            format!("own profile, {} mode{}{}", modes(v), if modes(v) == 1 { "" } else { "s" }, crate::fsx::say_profile(v))
+        }
         Value::Array(a) => format!(
             "own profiles ({})",
             a.iter()
@@ -330,6 +334,14 @@ pub fn describe(d: &mut Value, settings: &Value, guesses: &mut Vec<String>) {
     {
         d["accel_ideal"] = json!(true);
         guesses.push("accelerometers without their noise and offsets (accel_ideal: less faithful than the printer)".into());
+    }
+    if crate::tweaks::check_setting("accel_exact", &settings["accel_exact"]).ok().as_ref().and_then(Value::as_str) == Some("on")
+        && !accels(d).is_empty()
+    {
+        d["accel_exact"] = json!(true);
+        guesses.push(
+            "accelerometers that sample at the exact instant, their clock on time (accel_exact: less faithful than the printer)".into(),
+        );
     }
 }
 
@@ -424,6 +436,9 @@ mod tests {
         let mut d = d0.clone();
         describe(&mut d, &json!({"resonance": two(), "accel_ideal": "off"}), &mut Vec::new());
         assert!(d["accel"]["resonance"].is_object() && d["accels"][0]["resonance"].is_object() && d.get("accel_ideal").is_none());
+        let mut d = d0.clone();
+        describe(&mut d, &json!({"accel_exact": "on"}), &mut g);
+        assert_eq!((d["accel_exact"].clone(), g.len()), (json!(true), 3));
         // a printer without an accelerometer: nothing
         let mut d = json!({"mcus": []});
         describe(&mut d, &json!({"accel_ideal": "on"}), &mut Vec::new());

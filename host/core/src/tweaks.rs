@@ -502,7 +502,7 @@ pub fn list(m: &Machine) -> Value {
                 let run = if running { read_json(&m.run_dir().join("printer.json")) } else { Value::Null };
                 // (the saved value is shown beside it, as saved_text: the state says only when it applies)
                 let now = match id {
-                    "accel_ideal" => json!(if run["accel_ideal"] == true { "on" } else { "off" }),
+                    "accel_ideal" | "accel_exact" => json!(if run[id] == true { "on" } else { "off" }),
                     // (the setting this run's description was made with: resonance::describe)
                     "resonance" => {
                         if run["resonance_setting"].is_null() {
@@ -513,7 +513,7 @@ pub fn list(m: &Machine) -> Value {
                     }
                     _ => saved.clone(),
                 };
-                let waits = running && matches!(id, "accel_ideal" | "resonance") && now != saved;
+                let waits = running && matches!(id, "accel_ideal" | "accel_exact" | "resonance") && now != saved;
                 e["state"] = json!(if !running {
                     "from the next start".to_string()
                 } else if waits {

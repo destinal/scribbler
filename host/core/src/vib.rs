@@ -78,6 +78,25 @@ pub fn sensor_files(rec: &Path) -> Vec<PathBuf> {
 /// Starts recording into `file` (default: the printer's folder, vib/vib-SECONDS.csv), and every
 /// accelerometer's readings beside it (sensor_stem()). -> the file.
 pub fn start(m: &Machine, file: Option<&Path>) -> Result<PathBuf> {
+    start_with(m, file, None)
+}
+
+/// The synchronised export beside a recording (fsx.rs): the head's model every `head_us`, Klipper's
+/// motion_report captured unless `klipper` is false.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Export {
+    pub head_us: u32,
+    pub klipper: bool,
+}
+
+impl Default for Export {
+    fn default() -> Export {
+        Export { head_us: 1000, klipper: true }
+    }
+}
+
+/// `start`, with the export (fsx.rs) if asked.
+pub fn start_with(m: &Machine, file: Option<&Path>, export: Option<Export>) -> Result<PathBuf> {
     let chips = chips(m)?;
     let (name, e, _) = chips.iter().find(|(_, _, s)| s["steps_x"] == true).ok_or_else(|| {
         anyhow!("no chip's emulator of this printer has the vibration recorder (an emulator from before it, or none steps X): install a newer scribbler and start the printer again")
@@ -113,6 +132,13 @@ pub fn start(m: &Machine, file: Option<&Path>) -> Result<PathBuf> {
             }
         }
     }
+    if let Some(x) = export {
+        let t0 = t0.ok_or_else(|| anyhow!("the export needs the recording's start time from the emulator: install a newer scribbler"));
+        if let Err(err) = t0.and_then(|t0| crate::fsx::start(m, &path, t0, x.head_us, x.klipper)) {
+            let _ = stop(m);
+            return Err(err);
+        }
+    }
     std::fs::create_dir_all(folder(m))?;
     std::fs::write(folder(m).join("last"), text)?;
     Ok(path)
@@ -123,7 +149,7 @@ pub fn stop(m: &Machine) -> Result<Option<PathBuf>> {
     let mut file = None;
     for (name, e, s) in chips(m)? {
         let sensors = s["sensors"].as_array().is_some_and(|a| !a.is_empty());
-        if s["recording"] == true || sensors {
+        if s["recording"] == true || sensors || s["export"].is_object() {
             ask(&e, "qom-set", json!({"path": "/machine", "property": "vib", "value": "stop"}))
                 .with_context(|| format!("the {name} chip's emulator"))?;
         }
@@ -147,8 +173,19 @@ pub fn status(m: &Machine) -> Result<Value> {
             })
         })
         .collect();
+    let export: Vec<Value> = chips
+        .iter()
+        .filter(|(_, _, s)| s["export"].is_object())
+        .map(|(name, _, s)| {
+            let mut x = s["export"].clone();
+            x["chip"] = json!(name);
+            x
+        })
+        .collect();
     Ok(match rec {
-        Some((name, _, s)) => json!({"recording": true, "chip": name, "path": s["path"], "rows": s["rows"], "sensors": sensors}),
+        Some((name, _, s)) => {
+            json!({"recording": true, "chip": name, "path": s["path"], "rows": s["rows"], "sensors": sensors, "export": export})
+        }
         None => json!({"recording": false, "available": chips.iter().any(|(_, _, s)| s["steps_x"] == true), "last": last(m)}),
     })
 }
@@ -484,18 +521,65 @@ pub fn summarise(rows: &[Row], file: &str) -> Value {
     })
 }
 
-/// `vib ID start [FILE] | stop | status | summary [FILE]`
+/// `vib ID start`'s words after "start": [FILE] [--export] [--head-us N] [--no-klipper] -> (FILE, the export).
+pub fn start_args(args: &[String]) -> Result<(Option<PathBuf>, Option<Export>)> {
+    let (mut file, mut export, mut x) = (None, false, Export::default());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--export" => export = true,
+            "--no-klipper" => x.klipper = false,
+            "--head-us" => {
+                let v = it.next().ok_or_else(|| anyhow!("--head-us: microseconds, 50 to 1000000"))?;
+                x.head_us =
+                    v.parse().ok().filter(|n| (50..=1_000_000).contains(n)).ok_or_else(|| anyhow!("--head-us: 50 to 1000000, not {v}"))?;
+            }
+            o if o.starts_with("--") => bail!("vib ID start [FILE] [--export [--head-us N] [--no-klipper]]: not \"{o}\""),
+            f if file.is_none() => file = Some(PathBuf::from(f)),
+            f => bail!("vib ID start: one file, not also \"{f}\""),
+        }
+    }
+    if !export && (x != Export::default()) {
+        bail!("--head-us and --no-klipper go with --export");
+    }
+    Ok((file, export.then_some(x)))
+}
+
+/// `vib ID start [FILE] [--export ...] | stop | status | summary [FILE] | export-summary [INDEX] | klipper FILE`
 pub fn cli(m: &Machine, args: &[String]) -> Result<Value> {
     match args.first().map(String::as_str) {
         Some("start") => {
-            let p = start(m, args.get(1).map(Path::new))?;
-            let sensors = status(m).map(|s| s["sensors"].clone()).unwrap_or(json!([]));
-            Ok(json!({"recording": true, "path": p, "sensors": sensors}))
+            let (file, export) = start_args(&args[1..])?;
+            let p = start_with(m, file.as_deref(), export)?;
+            let st = status(m).unwrap_or(Value::Null);
+            let mut out = json!({"recording": true, "path": p, "sensors": st["sensors"].clone()});
+            if export.is_some() {
+                out["export"] = json!(crate::fsx::index_of(&p));
+            }
+            Ok(out)
         }
         Some("stop") => {
             let Some(p) = stop(m)? else { bail!("it was not recording") };
             let s = summary(&p)?;
-            Ok(json!({"stopped": true, "path": p, "summary": write_summary(&p, &s)?, "run": s["run"], "sensors": s["sensors"]}))
+            let mut out = json!({"stopped": true, "path": p, "summary": write_summary(&p, &s)?, "run": s["run"], "sensors": s["sensors"]});
+            let ix = crate::fsx::index_of(&p);
+            if ix.is_file() {
+                // (the emulators have closed their files: what they wrote)
+                out["export"] = crate::fsx::summary(&ix).unwrap_or_else(|e| json!({"index": ix, "error": format!("{e:#}")}));
+            }
+            Ok(out)
+        }
+        Some("export-summary") => {
+            let p = match args.get(1) {
+                Some(f) => PathBuf::from(f),
+                None => crate::fsx::index_of(&last(m).ok_or_else(|| anyhow!("nothing recorded yet: vib ID start --export"))?),
+            };
+            crate::fsx::summary(&p)
+        }
+        Some("klipper") => {
+            let out = args.get(1).ok_or_else(|| anyhow!("vib ID klipper FILE"))?;
+            let n = crate::fsx::klipper_capture(m, Path::new(out), &|| true)?;
+            Ok(json!({"klipper": out, "messages": n}))
         }
         Some("status") | None => status(m),
         Some("summary") => {
@@ -506,7 +590,7 @@ pub fn cli(m: &Machine, args: &[String]) -> Result<Value> {
             let s = summary(&p)?;
             Ok(json!({"path": p, "summary": write_summary(&p, &s)?, "run": s["run"], "sensors": s["sensors"]}))
         }
-        Some(other) => bail!("vib ID start [FILE] | stop | status | summary [FILE]: not \"{other}\""),
+        Some(other) => bail!("vib ID start [FILE] [--export] | stop | status | summary [FILE] | export-summary [INDEX]: not \"{other}\""),
     }
 }
 

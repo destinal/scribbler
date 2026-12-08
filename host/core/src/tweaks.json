@@ -150,6 +150,22 @@
       "advanced": true
     },
     {
+      "id": "accel_exact",
+      "label": "Accelerometers that sample at the exact instant (less faithful)",
+      "short": "Exact-instant accelerometers",
+      "line": "Each measurement is the carriage's acceleration at one instant, with no clock error, delay or jitter.",
+      "description": "A real accelerometer averages the motion over each measurement interval, and a resonance profile can add its clock error, filter delay and timing jitter (\"sensor\": odr_error_ppm, delay_us, jitter_us). With this on, the emulated accelerometers take the simulated carriage's acceleration at the instant of each measurement instead, with their clock exactly on time. For checking phase-sensitive algorithms against a known answer. Noise and offsets are a separate setting (Accelerometers without their noise).",
+      "warning": "Less faithful than the printer: a real sensor averages, and its clock is off by a little. Leave it off to test what a real printer's calibration would find.",
+      "layer": "emulator",
+      "applies": {"firmware": ["any"]},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "accel_exact"},
+      "apply": {"setting": "accel_exact"},
+      "undo": {"setting": "accel_exact", "value": "off"},
+      "after": "next-start",
+      "advanced": true
+    },
+    {
       "id": "mips_big_tlb",
       "label": "Bigger TLB in the board's processor (less faithful)",
       "short": "Bigger processor TLB",

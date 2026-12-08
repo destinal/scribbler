@@ -113,7 +113,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      out; with -- CMD it runs CMD then resumes, else it holds the freeze until you press
                                      Enter, run `thaw`, or the safety timeout (default 120 s) resumes it. See docs/klipper-hooking.md
   thaw ID                            resume a frozen printer (its virtual clock advances again)
-  vib ID start [FILE]|stop|status|summary [FILE]
+  vib ID start [FILE] [--export [--head-us N] [--no-klipper]]|stop|status|summary [FILE]|export-summary [INDEX]
                                      the vibration recorder: what the resonance model says the head truly
                                      does (its deviation from the stepped place, um, and its acceleration),
                                      a CSV line per millisecond of the printer's time, from the chip that
@@ -124,6 +124,15 @@ const USAGE: &str = "usage: scribbler <command>
                                      it, each accelerometer's readings as the firmware took them
                                      (FILE-accel-CHIP.csv: time, raw counts, mm/s^2, on the printer's axes);
                                      the summary adds their rate and the noise while the head is still
+                                     --export (off unless asked; for phase work, e.g. FieldShaper): beside
+                                     FILE, FILE-export.json and each chip's FILE-export-chipN.fsx - every
+                                     step pulse with its time, direction and the driver's electrical phase
+                                     (MSCNT), every accelerometer sample as made (raw and without noise)
+                                     and when the firmware read it, the model's true head every --head-us
+                                     (default 1000), each chip's clock - all on the printer's shared clock
+                                     (the logic analyzer's); and Klipper's motion_report (its commanded
+                                     trajectory and step queues) in FILE-export-klipper.jsonl, unless
+                                     --no-klipper. tools/fsx.py reads them; docs/accelerometers.md says how
   plastic ID start [FILE]|stop|status
                                      simulated plastic: records the head's true path (the resonance model's
                                      deviation from the stepped place) and the extruder each millisecond, from
@@ -163,7 +172,10 @@ const USAGE: &str = "usage: scribbler <command>
                                      then deleted (--keep); a table and DIR/report.json (default:
                                      Documents/scribbler/shaper-ab-TIME). --progress json: one JSON line
                                      per step; \"stop-after\" or \"stop-now\" on stdin stops it. One at a time.
-                                     --leftovers / --delete-leftovers: copies left behind by a stopped comparison
+                                     --leftovers / --delete-leftovers: copies left behind by a stopped comparison.
+                                     The table adds how much of X's motion shows in Y and back (%); --export
+                                     also writes each recording's synchronised export (vib --export) and adds
+                                     the head's motion at each motor's electrical period (VFA, um)
   fault ID list|set|clear|status|log|plan|plans
                                      simulate hardware faults on the printer's parts (the emulated hardware only, never
                                      Klipper's files): list (this printer's parts and their possible faults); set PART=KIND

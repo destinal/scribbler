@@ -1868,7 +1868,7 @@ impl Machine {
                 }
                 let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
                 self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
-            } else if k == "accel_ideal" || k == "resonance" {
+            } else if k == "accel_ideal" || k == "accel_exact" || k == "resonance" {
                 // the accelerometers (resonance::describe): from the next start; "model" is the model's own profile again
                 let checked = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
                 if k == "resonance" {
