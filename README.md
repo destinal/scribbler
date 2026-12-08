@@ -1048,10 +1048,28 @@ the path the nozzle really took. scribbler turns that into the printed part, wit
 on its walls. It is a **simulation**, only as close to a real print as the printer's
 resonance profile (the default profiles are guesses: docs/fidelity.md).
 
+**In the printer window**: switch it on in the **Tweaks** tab, under **Simulated plastic**
+(off by default; `scribbler set ID plastic=on` does the same). While it is on, every print is
+recorded by itself, however it was started; switched on during a print, recording starts at
+once. Then:
+
+- the **Machine** pane draws the part along the head's true path. Its colour menu has
+  **By deviation** (blue inward, red outward, the scale beside it); **Exaggerate** draws the
+  deviation ×1 (true size, the default) up to ×50, across the path only; **Walls** gives the
+  outer walls' deviation; **Export the part…** writes PLY, 3MF or STL;
+- the **Vibration** pane gets a second mode, **Unrolled wall**: the outer wall laid flat,
+  layers up. Hover for the layer, the place and the deviation; drag across ripples along a
+  layer to measure them (their number, wavelength and frequency).
+
+The last 5 recordings are kept per printer; the oldest are deleted when a print starts, and
+the printer's log (launch.log) says which. **Recordings kept** on the Tweaks tab, `scribbler plastic ID keep N`
+or `scribbler set ID plastic_keep=N` changes it (0 keeps all).
+
 ```
-scribbler plastic ID start          # record (off until started; nothing is recorded otherwise)
+scribbler plastic ID start          # record now, by hand (also with the switch off)
 scribbler plastic ID status         # recording?, rows, what it costs the emulator
 scribbler plastic ID stop
+scribbler plastic ID keep [N]       # how many recordings are kept (0: all)
 scribbler plastic ID export part.ply [--exaggerate 20] [--tier 0|1|2] [--outer] [--layers A-B]
 scribbler plastic ID ringing [--band 10 | --bands 1-5,6-15]
 scribbler plastic ID wall wall.png
