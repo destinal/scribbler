@@ -973,18 +973,20 @@ index dc83f3b..4e0086c 100644
  
  /*
 diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
-index b1b6c00..eb7ebcd 100644
+index b1b6c00..364a3ad 100644
 --- a/accel/tcg/icount-common.c
 +++ b/accel/tcg/icount-common.c
-@@ -36,6 +36,7 @@
+@@ -36,7 +36,9 @@
  #include "system/runstate.h"
  #include "hw/core/cpu.h"
  #include "exec/icount.h"
 +#include "system/cpu-timers.h"
  #include "system/cpu-timers-internal.h"
++#include "hw/misc/scribbler_vcpu_wait.h"
  
  /*
-@@ -45,6 +46,8 @@
+  * ICOUNT: Instruction Counter
+@@ -45,6 +47,8 @@
   * is TCG-specific, and does not need to be built for other accels.
   */
  static bool icount_sleep = true;
@@ -993,7 +995,7 @@ index b1b6c00..eb7ebcd 100644
  /* Arbitrarily pick 1MIPS as the minimum allowable speed.  */
  #define MAX_ICOUNT_SHIFT 10
  
-@@ -232,6 +235,7 @@ static void icount_warp_rt(void)
+@@ -232,6 +236,7 @@ static void icount_warp_rt(void)
  {
      unsigned seq;
      int64_t warp_start;
@@ -1001,7 +1003,7 @@ index b1b6c00..eb7ebcd 100644
  
      /*
       * The icount_warp_timer is rescheduled soon after vm_clock_warp_start
-@@ -246,6 +250,21 @@ static void icount_warp_rt(void)
+@@ -246,6 +251,21 @@ static void icount_warp_rt(void)
          return;
      }
  
@@ -1023,7 +1025,7 @@ index b1b6c00..eb7ebcd 100644
      seqlock_write_lock(&timers_state.vm_clock_seqlock,
                         &timers_state.vm_clock_lock);
      if (runstate_is_running()) {
-@@ -254,6 +273,9 @@ static void icount_warp_rt(void)
+@@ -254,6 +274,9 @@ static void icount_warp_rt(void)
          int64_t warp_delta;
  
          warp_delta = clock - timers_state.vm_clock_warp_start;
@@ -1033,7 +1035,7 @@ index b1b6c00..eb7ebcd 100644
          if (icount_enabled() == ICOUNT_ADAPTATIVE) {
              /*
               * In adaptive mode, do not let QEMU_CLOCK_VIRTUAL run too far
-@@ -276,7 +298,7 @@ static void icount_warp_rt(void)
+@@ -276,7 +299,7 @@ static void icount_warp_rt(void)
                         &timers_state.vm_clock_lock);
  
      if (qemu_clock_expired(QEMU_CLOCK_VIRTUAL)) {
@@ -1042,7 +1044,7 @@ index b1b6c00..eb7ebcd 100644
      }
  }
  
-@@ -289,6 +311,93 @@ static void icount_timer_cb(void *opaque)
+@@ -289,6 +312,121 @@ static void icount_timer_cb(void *opaque)
      icount_warp_rt();
  }
  
@@ -1059,14 +1061,42 @@ index b1b6c00..eb7ebcd 100644
 + * icount_start_warp_timer() would have set the warp timer to, then moves the clock on as the
 + * warp timer would (icount_account_warp_timer()) and runs the timers.  Anything else that
 + * wakes the processor (an interrupt raised by the main loop, a timer put earlier) ends the wait
-+ * as before.  While it waits the main loop leaves the warp alone.  Linux only (a wait to the
-+ * nanosecond with the main loop's timer slack of 1 ns); SCRIBBLER_VCPU_SLEEP=0: as QEMU has it.
++ * as before.  While it waits the main loop leaves the warp alone.  On Linux the wait is on the
++ * processor's condition variable (to the nanosecond with the main loop's timer slack of 1 ns); on
++ * Windows and macOS, where such a wait ends late, on an event every kick sets and a timer that
++ * ends when asked (hw/misc/scribbler_vcpu_wait.h; none to be had there: as QEMU has it).
++ * SCRIBBLER_VCPU_SLEEP=0: as QEMU has it, everywhere.
 + */
 +bool icount_vcpu_sleeping;
 +
++#ifdef SCRIBBLER_VCPU_WAIT
++static ScribblerVcpuWait vcpu_wait;
++
++/* the idle processor's thread, the big lock dropped: until the next kick or ns (> 0) have passed */
++void icount_vcpu_wait_ns(int64_t ns)
++{
++    svw_wait_ns(&vcpu_wait, ns);
++}
++
++/* a kick of the processors (rr_kick_vcpu_thread()) while their thread waits */
++void icount_vcpu_kick(void)
++{
++    svw_kick(&vcpu_wait);
++}
++#endif
++
 +bool icount_vcpu_sleeps_itself(void)
 +{
-+#ifdef __linux__
++#ifdef SCRIBBLER_VCPU_WAIT
++    static gsize on;            /* 0 not known yet, 1 no, 2 yes (asked first by any thread) */
++
++    if (g_once_init_enter(&on)) {
++        g_once_init_leave(&on, icount_sleep && replay_mode == REPLAY_MODE_NONE && !qtest_enabled() &&
++                          !(g_getenv("SCRIBBLER_VCPU_SLEEP") && !strcmp(g_getenv("SCRIBBLER_VCPU_SLEEP"), "0")) &&
++                          svw_init(&vcpu_wait) ? 2 : 1);
++    }
++    return on == 2;
++#elif defined(__linux__)
 +    static int on = -1;
 +
 +    if (on < 0) {
@@ -1136,7 +1166,7 @@ index b1b6c00..eb7ebcd 100644
  void icount_start_warp_timer(void)
  {
      int64_t clock;
-@@ -296,6 +405,10 @@ void icount_start_warp_timer(void)
+@@ -296,6 +434,10 @@ void icount_start_warp_timer(void)
  
      assert(icount_enabled());
  
@@ -1147,7 +1177,7 @@ index b1b6c00..eb7ebcd 100644
      /*
       * Nothing to do if the VM is stopped: QEMU_CLOCK_VIRTUAL timers
       * do not fire, so computing the deadline does not make sense.
-@@ -350,7 +463,21 @@ void icount_start_warp_timer(void)
+@@ -350,7 +492,21 @@ void icount_start_warp_timer(void)
           * the vCPU isn't running any insns and thus doesn't advance the
           * QEMU_CLOCK_VIRTUAL.
           */
@@ -1170,7 +1200,7 @@ index b1b6c00..eb7ebcd 100644
              /*
               * We never let VCPUs sleep in no sleep icount mode.
               * If there is a pending QEMU_CLOCK_VIRTUAL timer we just advance
-@@ -364,7 +491,7 @@ void icount_start_warp_timer(void)
+@@ -364,7 +520,7 @@ void icount_start_warp_timer(void)
                          timers_state.qemu_icount_bias + deadline);
              seqlock_write_unlock(&timers_state.vm_clock_seqlock,
                                   &timers_state.vm_clock_lock);
@@ -1179,7 +1209,7 @@ index b1b6c00..eb7ebcd 100644
          } else {
              /*
               * We do stop VCPUs and only advance QEMU_CLOCK_VIRTUAL after some
-@@ -386,7 +513,7 @@ void icount_start_warp_timer(void)
+@@ -386,7 +542,7 @@ void icount_start_warp_timer(void)
                                   clock + deadline);
          }
      } else if (deadline == 0) {
@@ -1366,14 +1396,69 @@ index d0f7b41..7730745 100644
  }
  
 diff --git a/accel/tcg/tcg-accel-ops-rr.c b/accel/tcg/tcg-accel-ops-rr.c
-index cdaa3e1..0382c75 100644
+index cdaa3e1..92827c5 100644
 --- a/accel/tcg/tcg-accel-ops-rr.c
 +++ b/accel/tcg/tcg-accel-ops-rr.c
-@@ -112,6 +112,22 @@ static void rr_wait_io_event(void)
+@@ -37,6 +37,7 @@
+ #include "tcg-accel-ops.h"
+ #include "tcg-accel-ops-rr.h"
+ #include "tcg-accel-ops-icount.h"
++#include "hw/misc/scribbler_vcpu_wait.h"     /* scribbler: SCRIBBLER_VCPU_WAIT */
+ 
+ /* Kick all RR vCPUs */
+ void rr_kick_vcpu_thread(CPUState *unused)
+@@ -46,6 +47,18 @@ void rr_kick_vcpu_thread(CPUState *unused)
+     CPU_FOREACH(cpu) {
+         tcg_kick_vcpu_thread(cpu);
+     };
++#ifdef SCRIBBLER_VCPU_WAIT
++    /*
++     * scribbler: their thread may be waiting for its next timer on its own event, not on
++     * halt_cond (rr_wait_io_event()).  What woke them is in place before the look at the mark;
++     * the thread puts the mark up before its last look at its work (Dekker's: one of the two
++     * sees the other).
++     */
++    smp_mb();
++    if (qatomic_read(&icount_vcpu_sleeping)) {
++        icount_vcpu_kick();
++    }
++#endif
+ }
+ 
+ /*
+@@ -112,6 +125,50 @@ static void rr_wait_io_event(void)
  
      while (all_cpu_threads_idle()) {
          rr_stop_kick_timer();
-+#ifndef _WIN32
++#ifdef SCRIBBLER_VCPU_WAIT
++        if (icount_enabled() && icount_vcpu_sleeps_itself()) {
++            /*
++             * scribbler: sleep to the next timer here (icount-common.c), as below, but on an event
++             * every kick sets and a timer that ends when asked, the big lock dropped
++             * (hw/misc/scribbler_vcpu_wait.h): the mark goes up first, then the last look - a kick
++             * from now on ends the wait (rr_kick_vcpu_thread()).
++             */
++            int64_t ns;
++
++            qatomic_set_mb(&icount_vcpu_sleeping, true);
++            if (!all_cpu_threads_idle()) {
++                qatomic_set(&icount_vcpu_sleeping, false);
++                break;
++            }
++            ns = icount_vcpu_idle_wait_ns();
++            if (ns >= 0) {
++                if (ns > 0) {
++                    bql_unlock();
++                    icount_vcpu_wait_ns(ns);
++                    bql_lock();
++                }
++                qatomic_set(&icount_vcpu_sleeping, false);
++                break;
++            }
++            qatomic_set(&icount_vcpu_sleeping, false);
++            qemu_notify_event();        /* no timer: the main loop's way */
++        }
++#elif !defined(_WIN32)
 +        if (icount_enabled() && icount_vcpu_sleeps_itself()) {
 +            /* scribbler: sleep to the next timer here (icount-common.c); the loop then moves the clock on and runs it */
 +            int64_t ns = icount_vcpu_idle_wait_ns();
@@ -1392,7 +1477,7 @@ index cdaa3e1..0382c75 100644
          qemu_cond_wait_bql(first_cpu->halt_cond);
      }
  
-@@ -225,10 +241,11 @@ static void *rr_cpu_thread_fn(void *arg)
+@@ -225,10 +282,11 @@ static void *rr_cpu_thread_fn(void *arg)
              qatomic_set(&cpu->exit_request, false);
          }
  
@@ -4080,10 +4165,10 @@ index f7f7020..e0792fa 100644
  /**
   * tlb_flush_by_mmuidx_all_cpus_synced:
 diff --git a/include/exec/icount.h b/include/exec/icount.h
-index 7a26b40..3097d46 100644
+index 7a26b40..1ba2a38 100644
 --- a/include/exec/icount.h
 +++ b/include/exec/icount.h
-@@ -71,6 +71,11 @@ int64_t icount_round(int64_t count);
+@@ -71,6 +71,14 @@ int64_t icount_round(int64_t count);
  /* if the CPUs are idle, start accounting real time to virtual clock. */
  void icount_start_warp_timer(void);
  void icount_account_warp_timer(void);
@@ -4091,6 +4176,9 @@ index 7a26b40..3097d46 100644
 +bool icount_vcpu_sleeps_itself(void);
 +int64_t icount_vcpu_idle_wait_ns(void);
 +extern bool icount_vcpu_sleeping;
++/* where the wait is not on halt_cond (Windows, macOS: hw/misc/scribbler_vcpu_wait.h) */
++void icount_vcpu_wait_ns(int64_t ns);
++void icount_vcpu_kick(void);
 +void icount_notify_clock(void);
  void icount_notify_exit(void);
  

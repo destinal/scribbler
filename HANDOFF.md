@@ -14501,3 +14501,35 @@ revision (two files each now); the SV08's gantry points are the configuration's;
 2796e7b (a core chip's pins; an endstop that is the section's own motor's stall or own switch) have no unit test of
 their own; the i8's own board was seen only to Klipper ready (the core is not simulated). Not run: the K2 Pro and K3
 with the thermistor change; the K1 family on the installed emulator (it cannot start them with HEAD's CLI).
+
+## An idle chip's processor sleeps to its next timer itself on Windows and macOS too (2026-12-07, job lagport)
+- **Why:** on Linux the idle chip's vCPU thread waits for its next timer itself (icount_vcpu_sleeps_itself(),
+  rr_wait_io_event()); on Windows and macOS every timer went main loop -> warp timer -> kick -> vCPU thread, and
+  idle chips cost ~1.7 CPUs where Linux needs ~1.1 (lagfix, OCFS C5 on 4 CPUs) - the Creator 5's chips fell behind.
+- **How:** a condition variable's timed wait ends late there (Windows: whole ms at the tick; macOS: coalesced), so
+  the thread drops the BQL and waits for an event every kick sets or a timer that ends when asked -
+  qemu/hw/misc/scribbler_vcpu_wait.h: Windows auto-reset event + high-resolution waitable timer
+  (WaitForMultipleObjects); macOS one kqueue, EVFILT_USER + EVFILT_TIMER NOTE_CRITICAL with no leeway; else QEMU's
+  QemuMutex/QemuCond + flag (the test build on Linux, -DSCRIBBLER_VCPU_WAIT_EVENT). The kick: rr_kick_vcpu_thread()
+  (every qemu_cpu_kick() of the rr processors) after a full barrier, when icount_vcpu_sleeping is up; the vCPU
+  thread puts the mark up before its last look at its work (no lost wake-up; the event stays set until a wait takes
+  it). Virtual time as on Linux (icount_vcpu_idle_wait_ns() unchanged); the main loop's warp handling off while the
+  mark is up. Off (QEMU's way) where none can be had: no hires timer, SCRIBBLER_HIRES_WAIT=0 (Windows), 'w' not in
+  SCRIBBLER_MAC_TIMING (macOS). SCRIBBLER_VCPU_SLEEP=0: off on all three. Linux default build: the same machine code
+  as before (objdump of both objects: only __LINE__ constants differ). build.sh: to_patch icount_vcpu_kick.
+- **Tests:** the header alone (`cc -DSCRIBBLER_VCPU_WAIT_TEST -x c qemu/hw/misc/scribbler_vcpu_wait.h -lpthread`;
+  and with x86_64-w64-mingw32-gcc ... -lwinmm, run under Wine): 1206 checks (kick before, during and after a wait,
+  200 kick races, 1000 waits of 0.2 ms) pass on both. The changed QEMU files compiled for Windows with mingw-w64
+  (MSYS2's glib headers; not linked, not run). macOS: not compiled here (no SDK).
+- **Measured on Linux** (host shared with other agents, load 7-27; e = the Windows/macOS path built on Linux,
+  n = the same with SCRIBBLER_VCPU_SLEEP=0, i.e. what Windows/macOS did; fast heating on):
+  | case | Linux path | e | n |
+  |---|---|---|---|
+  | C5 Pro (OCFS Kalico), idle 60 s: chips' CPU (2 runs each) | 0.90-1.16 | 0.80, 0.93 | 1.56, 1.78 |
+  | the same, idle factor mean | 1.000-1.012 | 1.000, 1.000 | 1.054, 1.204 |
+  | OCFS C5 first start on CPUs 0-3, 120 s after flash: chips' CPU (3/3/2 runs) | 0.96-0.98 | 0.90-1.00 | 1.48, 1.53 |
+  | K1C (Creality's firmware), idle chips' CPU (8/7/3 runs) | 0.78-0.92 | 0.78-0.92 | 0.92-1.07 |
+  | `timing --emulators`, two chips at rest 30 s (8/5/4 runs): chips' clock, factor | 0.954-1.000, 1.00-1.28 | 1.0000, 1.00 | 0.62-0.997, 1.01-5.03 |
+  G28 ok in every run (C5 Pro 26-84 s, K1C 43-74 s, longer at higher load on every path). Idle factors and stall
+  lines vary with the host's load on every path alike (a Linux-path K1C run had 1.59 and 12 stalls).
+- **Not tested:** real Windows and macOS (the release build and the printer-speed workflow are the next look).

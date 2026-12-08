@@ -151,6 +151,9 @@ to_patch mips_jtlb_entries target/mips/cpu.c \
 # ... before a lockup kept the processor's state for the machine's chip-fault (lockup_snapshot)
 to_patch lockup_snapshot hw/intc/armv7m_nvic.c \
     hw/intc/armv7m_nvic.c include/hw/intc/armv7m_nvic.h
+# ... before an idle chip's processor slept to its next timer itself on Windows and macOS too (icount_vcpu_kick)
+to_patch icount_vcpu_kick accel/tcg/tcg-accel-ops-rr.c \
+    accel/tcg/icount-common.c accel/tcg/tcg-accel-ops-rr.c include/exec/icount.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

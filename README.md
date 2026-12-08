@@ -2212,7 +2212,10 @@ has been offered to QEMU.
   monitor's thread besides, none of which had anything to do. Now the processor's thread
   sleeps to its next timer itself, and only timer lists with a timer due are told. An idle
   Snapmaker U1's head chip went from 18 % of a host core to 3.6 %, its main chip from 24 % to
-  8 %. Linux only; `SCRIBBLER_VCPU_SLEEP=0` gives the old way.
+  8 %. On Linux the processor's thread waits on its condition variable; on Windows and macOS,
+  where such a wait ends late, on an event that every kick of the processor sets and a timer
+  that ends when asked (`hw/misc/scribbler_vcpu_wait.h`: a high-resolution waitable timer; a
+  kqueue timer and user event). `SCRIBBLER_VCPU_SLEEP=0` gives the old way, on all three.
 
 **Added**
 
