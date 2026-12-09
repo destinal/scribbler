@@ -86,25 +86,32 @@ pub fn touch(args: &[String]) -> Result<()> {
     if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
         bail!("touch: the screen is {w} x {h}; {x}, {y} is not on it");
     }
-    // a printer switched on a moment ago: its emulator answers within a few seconds
-    let began = std::time::Instant::now();
-    let mut q = loop {
-        let end = m.endpoints().find("pad-qmp");
-        match end.map(|e| scribbler_core::qmp::Qmp::connect(&e, Duration::from_secs(2))) {
-            Some(Ok(q)) => break q,
-            _ if began.elapsed() > Duration::from_secs(15) => bail!("the printer does not answer (is it switched on?)"),
-            _ => std::thread::sleep(Duration::from_millis(50)),
+    // a printer switched on a moment ago: its emulator answers within a few seconds. The emulator's QMP socket takes
+    // one client at a time, so it is held only to send: the finger goes down, the socket is free for the hold (a
+    // screenshot, the window's own touches), and a new connection lifts the finger.
+    let connect = |within: Duration| -> Result<scribbler_core::qmp::Qmp> {
+        let began = std::time::Instant::now();
+        loop {
+            let end = m.endpoints().find("pad-qmp");
+            match end.map(|e| scribbler_core::qmp::Qmp::connect(&e, Duration::from_secs(2))) {
+                Some(Ok(q)) => return Ok(q),
+                _ if began.elapsed() > within => bail!("the printer does not answer (is it switched on?)"),
+                _ => std::thread::sleep(Duration::from_millis(50)),
+            }
         }
     };
     let at = |v: f64, size: f64| ((v * 32768.0 / size) as i64).clamp(0, 32767);
     let button = |down: bool| serde_json::json!({"events": [{"type": "btn", "data": {"button": "left", "down": down}}]});
-    q.cmd(
-        "input-send-event",
-        serde_json::json!({"events": [{"type": "abs", "data": {"axis": "x", "value": at(x, w)}}, {"type": "abs", "data": {"axis": "y", "value": at(y, h)}}]}),
-    )?;
-    q.cmd("input-send-event", button(true))?;
+    {
+        let mut q = connect(Duration::from_secs(15))?;
+        q.cmd(
+            "input-send-event",
+            serde_json::json!({"events": [{"type": "abs", "data": {"axis": "x", "value": at(x, w)}}, {"type": "abs", "data": {"axis": "y", "value": at(y, h)}}]}),
+        )?;
+        q.cmd("input-send-event", button(true))?;
+    }
     std::thread::sleep(hold);
-    q.cmd("input-send-event", button(false))?;
+    connect(Duration::from_secs(15))?.cmd("input-send-event", button(false))?;
     Ok(())
 }
 
