@@ -63,6 +63,10 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// 12 x 12 mesh, flat as its emulated chip's, and a print); then with SimpleAF's load cell Z offset (the gauge on a
 /// single HX711): LOAD_CELL_CALIBRATE with a weight on the bed, load cell taps within 0.001 mm of its emulated
 /// chip's, and a print with the load cell wipe and Z tap.)
+/// The QIDI Plus 4: 2026-12-09, its mainboard chip (Klipper v0.12.0-65 built for its STM32F402 as an STM32F401; the
+/// tool head's STM32F103 on a serial line cannot be simulated yet and stayed emulated) - G28, Z_TILT_ADJUST on its two
+/// Z motors and a print through QIDI's own PRINT_START (nozzle wipe, a 9 x 9 mesh, the filament width sensor on) to
+/// its end, with fast heating.
 const PROVEN: &[&str] = &[
     "k1c",
     "k1",
@@ -82,6 +86,7 @@ const PROVEN: &[&str] = &[
     "k3",
     "ender5-max",
     "ender3-v3-se",
+    "qidi-plus4",
 ];
 
 pub fn proven(model: &Value) -> bool {

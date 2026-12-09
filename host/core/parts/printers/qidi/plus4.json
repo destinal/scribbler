@@ -28,8 +28,7 @@
         "chips": {
           "U_1": {
             "firmware": "stock",
-            "run": "simulated",
-            "unproven": true
+            "run": "simulated"
           }
         }
       }
