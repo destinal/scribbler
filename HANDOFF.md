@@ -14665,3 +14665,30 @@ with the thermistor change; the K1 family on the installed emulator (it cannot s
   configurations (`uart_address: 3`) no longer matched their templates' description, so a new K1C and a new CR-10 SE were
   drafted from printer.cfg. The Ender-5 Max boards got address 3. Re-checked on main 676a170 + 6b710c4: a new K1C and a
   new CR-10 SE are copies of their templates again.
+
+## Nebula Pad and K1 serial ports against the stock firmware (2026-12-09, job nebuart)
+
+Read with python3 -I from the stock images (F004 1.2.0.24, CR-10 SE F003 1.1.0.28, KE F005 1.1.0.12, NEBULA
+1.1.0.30, K1 1.3.3.5 and 1.3.3.46, the K1 Max CFS-C package's kernel); nothing of them was run on the host.
+
+- **Nebula stock kernel** (one device tree in F003, F004, F005 and NEBULA): UART1 PC23/PC24 f1, UART3 PD00-PD03 f1,
+  UART4 PA02/PA03 f1, UART5 PC05/PC06 f3, UART6 PA06/PA07 f1, UART7 PA08/PA09 f1 on; UART0 and UART2 without status
+  or pins; UART8, UART9 disabled. **Console: ttyS4** - the KE package's loader passes `console=ttyS4,115200n8`
+  (the K1's `console=ttyS2`); the OTA updates carry no loader. Bluetooth: bt_enable_bsa.sh `/dev/ttyS3` (K1: ttyS0).
+- **printer.cfg:** KE and the retail pad's configs: `[mcu]` ttyS1 only. CR-10 SE (its own F003 1.1.0.28 folder, v1.2.20):
+  ttyS1 + nozzle ttyS7, **no leveling chip**, its pressure sensor on the tool head (`pres0_adc_pins: nozzle_mcu:PB1`).
+  F004's update carries an older config/F003/printer.cfg (v1.2.10, "400x400x400", corexy) with `[mcu leveling_mcu]`
+  ttyS6 and a GD32E230 leveling board: an Ender-5 Max draft filed under F003, not the CR-10 SE. Ender-5 Max: ttyS1,
+  ttyS7, leveling ttyS6. Our templates match (KE/V3 SE UART1; CR-10 SE UART1+7; Ender-5 Max UART1+7+6): unchanged.
+- **S13mcu_update:** F003/F004: mcu0 ttyS1, noz0 ttyS7, nothing for bed0 (no bed0 file in fw/F003 or fw/F004). SEEN on a
+  stock Ender-5 Max (emulated mainboard and tool head): handshakes on ttyS1 and ttyS7 only, Klipper ready with the
+  simulated leveling board on ttyS6. K1 family: mcu0 ttyS7, bed0 ttyS9, noz0 ttyS1.
+- **adb's serial line on the pad: ttyS5** (was ttyS6). Shell and adb on one line: the shell gives way, as on the
+  Ender-5 Max before. Printers made before: `ingenic::adb_line_follows_board` at each start (script on rootfs_data
+  rewritten, setting follows, the shell's script removed if it was on ttyS5; disk_changes=discard: left on ttyS6).
+- **UART pin gate (X2000E):** `x2000_uart_pins.h` (places/functions from Linux 6.6 pinctrl-ingenic.c, = the DTB groups),
+  `serial_mm_set_wired` in the QEMU patch. Seen with SCRIBBLER_X2000_UART_PINS=1: KE/CR-10 SE/Ender-5 Max get 4 (loader),
+  then 1, 3, 5, 6, 7; K1C 2 (loader), then 1, 3, 5, 7, 9 - never 6. Brief transients of UART0/2/3 while the SPL sets
+  up its ports. **Not seen:** nocry's kernel on a Nebula Pad (PA06/PA07 by nocry-mcu), the CFS-C line, a live SWD session.
+- **First start of a K1C:** S13mcu_update's handshakes fail ("identify fail", the loaders' 16 s are over); the same
+  on the installed emulators (baseline, new printer) - not from this change; the second start handshakes all three.
