@@ -14789,3 +14789,32 @@ Read with python3 -I from the stock images (F004 1.2.0.24, CR-10 SE F003 1.1.0.2
   "the printer's computer was not flat out" (board_busy < 930 per mille) - a board the host starves is not counted as
   busy. It was not changed: no failure was traced to it in the runs after fix 2. Each sweep's "Wait for calculations"
   on the board took minutes under load (up to about 6) (Creality's calc_freq_response). The stock self-check recipe itself was not run.
+
+## The debug port's pins on the GD32F303 / STM32F103 and the GD32E230 (2026-12-09, job gd32swj)
+
+- **What the real chip does** (GD32F30x User Manual Rev 3.0 8.3.1, 8.4.3 table 8-3, 8.5.10, 11.2; RM0008 AFIO_MAPR and
+  31.4.3; GD32E23x User Manual 6.3.1, 6.4, 9.2): after every reset PA13 (SWDIO, pull-up), PA14 (SWCLK, pull-down), PA15
+  (JTDI, pull-up), PB3 (JTDO, no pull) and PB4 (NJTRST, pull-up) are the debug port's. SWJ_CFG (AFIO_PCF0 bits 26:24):
+  000 all held, 001 PB4 free, 010 PA15/PB3/PB4 free (SWD stays), 100 all free and SWD off; other values no effect;
+  write-only ("undefined" when read). AFIO needs RCU_APB2EN.AFEN. The E230 has only SWD: PA13/PA14 leave a reset in
+  alternate function 0 with their pulls (GPIOA_CTL 0x28000000, GPIOA_PUD 0x24000000); its pin modes free them.
+- **Model:** `qemu/hw/arm/gd32_swj.h` (pure; stand-alone test `cd qemu/hw/arm && cc -o t gd32_swj_test.c && ./t`, 61
+  checks), used by gd32f303.c for family F303 without Artery (GD32F303, STM32F103): held pins are not driven whatever the
+  port registers say, read the pin with the debug port's pulls; SWJ_CFG kept in afio[1], reads 0; the K1 SW-DP answers
+  nothing while SWJ_CFG is 100 (until a reset: held, pulsed, the loader, halt at reset). A simulated chip starts with the
+  pins free. Chip log lines: "the program set AFIO_PCF0 SWJ_CFG to ..." and "the program set PB3 as an output, but the
+  pin is still the debug port's (...)". Not modelled: AT32, N32, STM32F4, H737 debug pins (reset values unchanged); trace.
+- **Which programs write it** (chip alone, config_digital_out on PB3/PB4/PA15): never - the K1 family's stock mcu0_004,
+  noz0_002/003/004 and the Kalico K1 mcu0_021/noz0_026 (they use PB4 only as an input: tach, so nothing changes for them);
+  100 - KE/CR-10 SE/Ender-5 Max (stock and Kalico), Hi, SPARKX; 010 - K2, K3 tool head, the Ender-3 V3 SE's Klipper.
+- **Commit:** 2ef4820.
+- **Seen (my emulators; fast heating on unless said):** Ender-5 Max (mcu + nozzle emulated): stock programs write 100, ready,
+  E +10/-10 back to 0, model fan PB15 and hotend fan PB3 switch (capture). nocry's tool-head build that never writes SWJ_CFG:
+  chip log names PB3 and PB4, PB3 never switches, PB4 stays high, E +10 then -10 ends at +20; the same build with SWJ_CFG 100:
+  all work. K1C (all three emulated): ready; SWD read (swdread's sequence through /dev/mem, `t/swd/swdmem.c` in the job's
+  folder) while stock Klipper runs: IDs, 64 KiB = the program file; with a program that writes 100: "no answer"; after a
+  reset pulse (loader) and with NRST held: reads again. KE, CR-10 SE (also G28), Hi (all chips emulated): ready, E both ways.
+  Stand-alone: gd32_swj 61/0, scribbler_swd 127/0, PRINTER_BOARDS 206/0, KLIPPER_SIM 2685/0; fault tests a-k ok; cargo
+  fmt/clippy/test clean (no host change).
+- **Not done:** Ender-3 V3 SE to ready (needs its SimpleAF recipe; its program writes 010, checked alone). A nocry-mcu run on
+  the rescue image. AT32/N32/STM32F4/H737 debug pins (their reset values are still "all GPIO").
