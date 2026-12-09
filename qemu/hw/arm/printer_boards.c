@@ -5913,6 +5913,8 @@ struct BoardState {
     bool kw_moving, kw_pressed;         /* ... steps ahead, the board late (kw_lead()): ScribblerClock.moving, .pressed */
     int64_t kw_lead_low;                /* the least time a command came with in this episode, when that slowed time; INT64_MAX none */
     int64_t kw_reach_low;               /* the least reach of the steps queued in this episode, when that slowed time (kw_reach_pct()); INT64_MAX none */
+    int64_t kw_short_low;               /* ... when it did not (kw_reach_unguarded()); INT64_MAX none */
+    bool kw_short_rest, kw_short_idle;  /* ... why not: the steps queued ended at rest; the board was not flat out */
 
     Accel accel[NACCEL];
     struct {
@@ -9265,6 +9267,28 @@ static int stall_pct(BoardState *s, int64_t rt, int max_pct)
     return s->stall_chip >= 0 ? max_pct : 100;
 }
 
+/*
+ * The steps queued here down to a quarter of KW_REACH_LOW without the reach guard slowing time
+ * (kw_reach_pct()): said once the reach is back, with the reason - the queued steps ended at rest,
+ * or the board's busiest processor was not flat out (a board the host does not run, or one
+ * waiting on something else: slowing gives it nothing).  So that a later "steps had run out" can
+ * be told apart from a guard that acted too late.
+ */
+static void kw_reach_unguarded(BoardState *s, int64_t now, int64_t ahead, bool open, bool at_speed, int busy, int reach)
+{
+    if (!open && reach <= 100 && ahead > 0 && ahead < KW_REACH_LOW / 4) {
+        s->kw_short_low = MIN(s->kw_short_low, ahead);
+        s->kw_short_rest |= !at_speed;
+        s->kw_short_idle |= busy < KW_REACH_BUSY_PM;
+    } else if (s->kw_short_low != INT64_MAX && (ahead <= 0 || ahead >= KW_REACH_LOW / 4)) {
+        fprintf(stderr, "Klipper late at %.3f s: the steps queued were down to %.1f ms ahead and time was not slowed for it (%s%s%s)\n",
+                now / 1e9, s->kw_short_low / 1e6, s->kw_short_rest ? "they ended at rest" : "",
+                s->kw_short_rest && s->kw_short_idle ? ", " : "", s->kw_short_idle ? "the printer's computer was not flat out" : "");
+        s->kw_short_low = INT64_MAX;
+        s->kw_short_rest = s->kw_short_idle = false;
+    }
+}
+
 static void kw_tick(void *opaque)
 {
     BoardState *s = opaque;
@@ -9312,12 +9336,25 @@ static void kw_tick(void *opaque)
         /* the steps queued here running short while the board computes: as a deadline, not held (kw_reach_pct()) */
         int64_t ahead = kw_step_ahead(&s->kw, now);
 
-        reach = kw_reach_pct(ahead, open, kw_steps_at_speed(&s->kw), qatomic_read(&c->board_busy), max_pct);
+        /*
+         * While an accelerometer measures (a resonance test, SHAPER_CALIBRATE), steps that end at rest
+         * still mean more to come: Klipper's test runs every half-period of its shaking to a stop and on
+         * into the next, so the queued steps often end with the motor standing.  Counted as at speed
+         * there, else the guard missed a board that fell a second behind in the middle of a sweep
+         * (an Ender-5 Max, mainboard simulated, host load 16-30, 2026-12-09: the moves came 0.97 s
+         * after their first step was due - "Timer too close" from Creality's firmware - then "Move
+         * queue overflow").
+         */
+        bool at_speed = kw_steps_at_speed(&s->kw) || (s->w && (qatomic_read(&s->w->slow) & SLOW_ACCEL_ANY));
+        int busy = qatomic_read(&c->board_busy);
+
+        reach = kw_reach_pct(ahead, open, at_speed, busy, max_pct);
         if (reach > 100) {
             s->kw_reach_low = MIN(s->kw_reach_low, ahead);
             next = MAX(MIN(next, ahead / 8), 20 * SCALE_US);
         }
         want = MAX(want, reach);
+        kw_reach_unguarded(s, now, ahead, open, at_speed, busy, reach);
     }
     if (want < cur && s->kw_rt) {
         /* back down as lag does: 2 % a millisecond - of the host's time, which the factor stretches; a deadline's held 2 s first */
@@ -11919,6 +11956,7 @@ static void board_init(BoardState *s)
     s->stall_chip = -1;
     s->kw_lead_low = INT64_MAX;
     s->kw_reach_low = INT64_MAX;
+    s->kw_short_low = INT64_MAX;
     if (s->world_path) {
         QemuThread beat;
 
