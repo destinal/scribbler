@@ -354,6 +354,7 @@ struct KSim {
     uint64_t late_said;
     /* state */
     bool shutdown, configured, restarting;
+    bool hung;                          /* the program is stuck for good (ks_hang()): it takes nothing, says nothing, until the chip is reset */
     int shutdown_id;
     uint32_t crc;
     KsObj **oid;
@@ -611,6 +612,19 @@ static void ks_send_block(KSim *k, const uint8_t *msg, int len)
 }
 
 static void ks_shutdown(KSim *k, const char *why);
+
+/*
+ * The program is stuck for good, as a firmware caught in a loop with its interrupts off: it makes no further step,
+ * reads nothing from its line and says nothing (no "shutdown" either - Klipper finds the chip gone: "Lost communication
+ * with MCU").  Its outputs stay as they are.  Only a reset of the chip ends it (ksim_restart()).
+ */
+static void ks_hang(KSim *k, const char *why)
+{
+    if (!k->hung) {
+        k->hung = true;
+        ks_say(k, "the program hangs: %s", why);
+    }
+}
 static void ks_hold(KSim *k);
 static void ks_release(KSim *k);
 
@@ -2195,7 +2209,7 @@ static void ks_clear(KSim *k)
     k->seen_tm.at = 0;
     memset(k->watch, 0, sizeof(k->watch));
     memset(k->seen, 0, sizeof(k->seen));
-    k->shutdown = k->configured = k->restarting = false;
+    k->shutdown = k->configured = k->restarting = k->hung = false;
     k->crc = 0;
     k->moves = 0;
     k->move_count = 0;
@@ -2291,7 +2305,7 @@ static KSim *ksim_new(const KsHw *hw, const char *chip, const char *json, size_t
 
 static void ksim_wake(KSim *k)
 {
-    k->hw.wake_at(k->hw.opaque, k->nheap ? k->heap[0]->t : UINT64_MAX);
+    k->hw.wake_at(k->hw.opaque, k->nheap && !k->hung ? k->heap[0]->t : UINT64_MAX);
 }
 
 /* the chip starts (again): its clock is `now` (0 at its power-on), nothing is configured, and it says "starting" */
@@ -2337,7 +2351,7 @@ static void ksim_run(KSim *k, uint64_t now)
     bool was = k->running;
 
     k->running = true;
-    while (k->nheap && k->heap[0]->t <= now && !k->restarting) {
+    while (k->nheap && k->heap[0]->t <= now && !k->restarting && !k->hung) {
         KsTimer *tm = k->heap[0];
 
         ks_timer_del(k, tm);
@@ -2499,6 +2513,9 @@ static void ksim_rx(KSim *k, const uint8_t *buf, int len, uint64_t now)
     k->running = true;
     if (!k->held) {
         k->arrived = now;
+    }
+    if (k->hung) {
+        len = 0;                        /* (a program stuck in an interrupt reads nothing from its line) */
     }
     if (len > (int)sizeof(k->rx) - k->rx_len) {
         len = sizeof(k->rx) - k->rx_len;
