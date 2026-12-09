@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/sparkx-i8-own",
-  "rev": 1,
+  "rev": 2,
   "name": "SPARKX i8 (own board)",
   "about": "The SPARKX i8 on its own board (CR3SUF030C10: the T113's own RISC-V core is Klipper's \"mcu\" and drives the motion) as a machine (format 3). What is on the core's pins - the X, Y and Z motors' lines, the Y switch, the bed's heater, the cutter's line, the probe's line - is in the file and not simulated yet: today's runtime leaves those parts out and says so.",
   "fits": [
@@ -16,7 +16,8 @@
     "where the cutter's lever stands (X -36.9: the middle of [limit_pos_detect] cut_pos_min -40 and cut_pos_max -34, less cut_pos_offset): cfg.rs's guess for the i8 on the i7's boards, applied here; not in today's description (the cutter's line is on the core)",
     "heater powers: guesses (cfg.rs's own: 60 W, 300 W; models.json has no bed_watts for this model)",
     "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - read through a table of the configuration's own ([thermistor my_thermistor]); the simulated thermistor follows that table (\"thermistor_tables\", read from the configuration at each start, as for a printer that follows its printer.cfg)",
-    "gate: the bridge's output equals the installed CLI's `describe` of this configuration with the model's hints (src/testdata/hw/desc-i8own-stock.json)"
+    "gate: the bridge's output equals the installed CLI's `describe` of this configuration with the model's hints (src/testdata/hw/desc-i8own-stock.json)",
+    "what the machine shares with filament boxes (\"boxes\"): [box] filament_sensor and switch_pin of the stock box.cfg"
   ],
   "machine": {
     "format": 3,
@@ -245,6 +246,10 @@
           "feels": "y"
         }
       }
+    },
+    "boxes": {
+      "feeds": "filament_sensor",
+      "cutter_switch": "head.nozzle.PC10"
     },
     "mechanics": {
       "kinematics": {

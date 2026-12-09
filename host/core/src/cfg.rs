@@ -9,7 +9,7 @@
 //! - the Klipper configuration parser everything shares (`read`, `parse`, `Config`, `matching`, `wildcard`);
 //! - what a start still asks a printer.cfg, because the firmware sets it and not the hardware: a driver's
 //!   microsteps and current and the "calibration" block's figures (read by `hw::netlist::bridge`, section and key),
-//!   `saved_calibration`, `thermistor_tables`; and `box_coupling` (wiring, read here until the file has a key for it).
+//!   `saved_calibration`, `thermistor_tables`.
 //!
 //! From printer.cfg come the chips, which pin steps which motor and how far a step goes, the
 //! stepper drivers and their serial lines, end switches or sensorless homing, heaters and
@@ -2451,13 +2451,21 @@ fn sovol_gantry(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<Strin
 
 // ---- filament boxes (CFS; see cfs.rs): only for a printer fitted with them
 
-/// What the simulated machine of a printer with filament boxes needs besides its description
-/// (the description's "box"): which of the "held_low" switches the boxes' filament arrives in
-/// ([box] filament_sensor names a [filament_switch_sensor]; they are counted as `describe`
-/// counts them), and the pin of the switch at the cutter ([box] switch_pin; the K3 has it in
-/// a section [cut]).
-pub fn box_coupling(path: &Path) -> Value {
-    let cfg = read(path);
+/// What a configuration says of the machine's coupling to filament boxes: the importer's reading of [box] and
+/// [cut] (`hw import` writes it into the hardware file as "boxes"; `hw::netlist::boxes`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BoxWiring {
+    /// the section of the filament switch the boxes' filament arrives in ([box] filament_sensor names a
+    /// [filament_switch_sensor]), where the configuration has that section
+    pub sensor: Option<String>,
+    /// that switch among the description's "held_low" (counted as `describe` counts them); 0 where none is named
+    pub index: usize,
+    /// the switch at the cutter ([box] switch_pin; the K3 has it in a section [cut]): Klipper's name of its chip, and the pin
+    pub cut_switch: Option<(String, String)>,
+}
+
+/// `BoxWiring` of a configuration.
+pub fn box_wiring(cfg: &Config) -> BoxWiring {
     let mcus: Vec<String> = cfg
         .keys()
         .filter(|s| (*s == "mcu" || s.starts_with("mcu ")) && *s != "mcu rpi")
@@ -2466,7 +2474,7 @@ pub fn box_coupling(path: &Path) -> Value {
             n => n.to_string(),
         })
         .collect();
-    let p = Printer::new(&cfg, mcus, HashSet::new(), HashSet::new());
+    let p = Printer::new(cfg, mcus, HashSet::new(), HashSet::new());
     let wanted = p.sec("box").and_then(|b| b.get("filament_sensor")).map(|n| format!("filament_switch_sensor {}", n.trim()));
     let (mut index, mut n) = (0, 0);
     for (name, s) in cfg.iter() {
@@ -2477,8 +2485,34 @@ pub fn box_coupling(path: &Path) -> Value {
             n += 1;
         }
     }
-    let switch = ["box", "cut"].iter().find_map(|sec| p.pin(p.sec(sec).and_then(|b| b.get("switch_pin"))));
-    json!({"filament": index, "cut_switch": pin_json(switch)})
+    let cut_pin = ["box", "cut"].iter().find_map(|sec| p.pin(p.sec(sec).and_then(|b| b.get("switch_pin"))));
+    let cut_switch = cut_pin.as_ref().and_then(|t| {
+        let (chip, pin) = t.split_once(':')?;
+        Some((p.mcus.get(chip.parse::<usize>().ok()?)?.clone(), pin.to_string()))
+    });
+    BoxWiring { sensor: wanted.filter(|w| cfg.contains_key(w)), index, cut_switch }
+}
+
+/// The description's "box" as a configuration gives it: which of the "held_low" switches the boxes' filament
+/// arrives in, and the pin of the switch at the cutter, its chip numbered as the description `d` numbers its chips
+/// (a chip the description leaves out - the SPARKX i8's own board's [mcu], which is the printer's computer - is not
+/// counted). For a printer that has no hardware file yet (the reading its new file is compared with); a printer
+/// with one has this in the file (`hw::netlist::boxes`).
+pub fn box_coupling(path: &Path, d: &Value) -> Value {
+    let w = box_wiring(&read(path));
+    let short = |n: &str| match n {
+        "leveling_mcu" | "bed_mcu" => "bed".to_string(),
+        n => n.strip_suffix("_mcu").unwrap_or(n).to_string(),
+    };
+    let cut = w.cut_switch.as_ref().and_then(|(chip, pin)| {
+        let chips = d["mcus"].as_array()?;
+        let i = chips
+            .iter()
+            .position(|c| c["cfg_name"].as_str() == Some(chip.as_str()) || c["name"].as_str() == Some(chip.as_str()))
+            .or_else(|| chips.iter().position(|c| c["name"].as_str() == Some(short(chip).as_str())))?;
+        Some(format!("{i}:{pin}"))
+    });
+    json!({"filament": w.index, "cut_switch": pin_json(cut)})
 }
 
 #[cfg(test)]

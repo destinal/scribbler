@@ -18,7 +18,7 @@ behind the code. The same key lists exist as JSON Schema files in `host/core/sch
 - [A small example](#a-small-example)
 - [The file, key by key](#the-file-key-by-key)
 - [References](#references)
-- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, drivers that share a serial line, chips on USB and CAN, run modes
+- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, drivers that share a serial line, chips on USB and CAN, filament boxes, run modes
 - [A file drafted from printer.cfg](#a-file-drafted-from-printercfg): import, the draft block, review, confirm, accept
 - [Printers made by an earlier version](#printers-made-by-an-earlier-version)
 - [What a start still reads from printer.cfg](#what-a-start-still-reads-from-printercfg)
@@ -121,6 +121,7 @@ A key that is not in these tables is an error.
 | `parts` | object | no | none | The parts, by your names for them. See [Parts](#parts). |
 | `mechanics` | object | yes | | See [Mechanics](#mechanics). |
 | `calibration` | object | no | none | Figures the firmware's calibration found. See [Calibration](#calibration). |
+| `boxes` | object | no | none | What the machine shares with filament boxes: the filament switch they feed and the cutter's switch. See [Filament boxes](#filament-boxes). |
 | `ack` | list of text | no | none | Config check findings you have accepted. See [ack](#ack). |
 | `notes` | list of text | no | none | Remarks about the machine. |
 | `note` | text | no | none | One remark. Every object below may have a `note` too. |
@@ -465,6 +466,37 @@ the only kind). The bit rate is set by the chip's firmware: the rate the firmwar
 wins, and `bitrate` in the file is used only when the firmware does not say one. scribbler does
 not configure `can0` inside the printer's system; bring it up there as you do on the real computer.
 
+### Filament boxes
+
+A printer made for filament boxes (a CFS, a feed unit) shares two things with them: the filament
+switch that the boxes' filament arrives at, and the switch at the filament cutter. Both are
+wiring, so the file says them:
+
+```jsonc
+"boxes": {"feeds": "filament_sensor", "cutter_switch": "head.nozzle.PB1"}
+```
+
+| Key | Type | Required | What it is |
+|---|---|---|---|
+| `feeds` | text | no | The `filament/switch` part the boxes' filament arrives at. Without it, the machine's first filament switch. |
+| `cutter_switch` | text | no | Where the cutter's switch is wired: a raw pin (`"head.nozzle.PB1"`), one signal of a connector (`"head.CUT_SWITCH.signal"`), or the name of a `filament/cutter-switch` part where the machine has one. Without it, the machine has no switch at the cutter. |
+| `note` | text | no | A remark. |
+
+The key changes nothing while no boxes are fitted. With boxes or a feed unit fitted (the settings
+`cfs` and `feed_unit`), the simulated boxes push filament into the switch named by `feeds` and
+work the cutter's switch on that pin.
+
+The shipped templates of printers that take boxes have the key. In the firmware's configuration
+the same two facts are `[box] filament_sensor` and `[box] switch_pin` (on a K3, `[cut]
+switch_pin`). `hw import` writes the key from them, and the config check (`hw ID lint`) reports a
+`printer.cfg` that says otherwise; `hw ID fix` then writes the configuration's value into the
+file. A printer made before the key existed gets it at its next start, with one line that says
+so: from its template, or, for a file that was drafted from its own `printer.cfg`, from that
+`printer.cfg`, once.
+
+The K1 Series CFS Upgrade Kit does not use this key. Its head sensor (`"feeds_from"`) and its
+`filament/cutter-switch` part say the same for the kit.
+
 ### Run modes
 
 A controller chip runs in one of two ways, chosen by its `run`:
@@ -570,7 +602,6 @@ the printer's `printer.cfg` at each start (read only), and the start lists each 
 | A stepper driver's `microsteps` (TMC2208, TMC2209, TMC2240, and the motor control built into the Creator 5's and K3's main chip) and that built-in driver's `run_current` | The driver's or stepper's section | The firmware writes them into the driver when Klipper starts. The same driver chip can be set either way; changing the value in `printer.cfg` changes the real machine too. The library marks such a parameter `"set_by": "firmware"`. |
 | The numbers named in the file's [`calibration`](#calibration) block (tool holder positions, nozzle offsets) | The section and key each entry names, and on a Creator 5 the firmware's saved calibration, which overrides them | The firmware's own calibration measured them on this printer and stores them itself. |
 | The hot end's and the bed's thermistor table, where the configuration defines its own (`[thermistor NAME]` with temperature and resistance points) | Those sections | The firmware converts the reading with them; the simulated thermistor must use the same table to show the same temperature. |
-| With filament boxes fitted: which filament switch the boxes feed, and the pin of the switch at the cutter | `[box]` (`filament_sensor`, `switch_pin`), or `[cut]` | This one *is* wiring, and belongs in the file. It is not there yet: see [Not built yet](#not-built-yet). |
 
 If `printer.cfg` lacks a value, the file's own figure or the part type's default is used, and
 the start says that too. Nothing else is taken from `printer.cfg` when a printer starts.
@@ -834,7 +865,5 @@ These are in the design but not in the program. Do not use them in a file.
 - **A thermistor on SPI** (a MAX31865 for a PT100), and a probe that is a coil read over I2C or
   USB (`probe/btt-eddy`, `sensor/ldc1612`) as a part of the machine: such a part is kept in the
   file and not simulated. An eddy probe is simulated as an attachment only.
-- **The filament boxes' coupling as part of the file.** Which filament switch the boxes feed, and
-  the cutter's switch, are still read from `[box]` or `[cut]` in `printer.cfg` at each start.
 - **A user's own library folder.** The library is what is compiled into the program.
 - **`kinematics.motors` derived from `drives`.** Both are written today and must agree.

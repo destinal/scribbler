@@ -811,6 +811,26 @@
             "required": ["section", "key"]
           }
         },
+        "boxes": {
+          "type": "object",
+          "title": "the filament boxes' coupling",
+          "properties": {
+            "feeds": {
+              "type": "string",
+              "description": "The filament switch part (filament/switch) the boxes' filament arrives at."
+            },
+            "cutter_switch": {
+              "type": "string",
+              "description": "Where the switch at the filament cutter is wired: a raw pin (\"head.nozzle.PB1\"), one signal of a connector (\"head.CUT_SWITCH.signal\"), or the name of a filament/cutter-switch part."
+            },
+            "note": {
+              "type": "string",
+              "description": "A remark for people; shown in the Hardware page, not used."
+            }
+          },
+          "additionalProperties": false,
+          "description": "What the machine shares with filament boxes, when some are fitted: the filament switch they feed and the switch at the cutter."
+        },
         "ack": {
           "type": "array",
           "items": {

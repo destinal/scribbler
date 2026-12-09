@@ -314,6 +314,17 @@ impl Tie {
     }
 }
 
+/// Where a printer's coupling to filament boxes is read (the description's "box").
+#[derive(Clone, Copy)]
+pub(crate) enum BoxesFrom<'a> {
+    /// the printer's own hardware file (`"boxes"`)
+    File,
+    /// a hardware file that is not yet the printer's, read
+    Machine(&'a crate::hw::netlist::Machine),
+    /// a printer.cfg ([box], [cut]): a printer that has no hardware file yet
+    Config(&'a Path),
+}
+
 impl Machine {
     pub fn open(id: &str) -> Result<Machine> {
         let dir = paths::machines().join(id);
@@ -612,27 +623,42 @@ impl Machine {
 
     /// The description's "box" - what the simulated machine shares with filament boxes, or with
     /// a feed unit that has a filament for each hot end ("paths": 4) - for a printer whose
-    /// settings fit it with one; from the configuration `prepare` left in cfg-now.
+    /// settings fit it with one. The coupling itself is the hardware file's (`"boxes"`).
     pub fn box_member(&self) -> Option<Value> {
         self.box_member_in(&self.desc())
     }
 
     /// As `box_member`, with the simulated machine's description `d` (the K1 CFS kit's coupling is
-    /// to switches of the description, not of a [box] in printer.cfg: hardware_mods.rs).
+    /// to switches of the description: hardware_mods.rs).
     pub fn box_member_in(&self, d: &Value) -> Option<Value> {
-        self.box_member_from(d, &self.dir.join("cfg-now").join("printer.cfg"))
+        self.box_member_with(
+            d,
+            self.boxes_from(&self.dir.join("cfg-now").join("printer.cfg")),
+            crate::hardware_mods::kit_of(self),
+            &self.hw_settings(),
+        )
     }
 
-    /// As `box_member_in`, with the configuration at `cfg` (a description made without writing cfg-now).
-    fn box_member_from(&self, d: &Value, cfg: &Path) -> Option<Value> {
-        self.box_member_with(d, cfg, crate::hardware_mods::kit_of(self), &self.hw_settings())
+    /// Where this printer's coupling to filament boxes is read: its hardware file; for a printer that has none
+    /// yet, the configuration at `cfg` (the reading its new file is compared with).
+    fn boxes_from<'a>(&self, cfg: &'a Path) -> BoxesFrom<'a> {
+        if crate::hw::netlist::adopted(&self.dir) {
+            BoxesFrom::File
+        } else {
+            BoxesFrom::Config(cfg)
+        }
     }
 
-    /// `box_member_from` with the kit and the settings given (a hardware file not yet the printer's: `hw ID adopt`).
-    fn box_member_with(&self, d: &Value, cfg: &Path, kit: Option<Value>, settings: &Value) -> Option<Value> {
-        let cfg = cfg.to_path_buf();
+    /// `box_member_in` with where the coupling is read, the kit and the settings given (a hardware file not yet
+    /// the printer's: `hw ID adopt`).
+    fn box_member_with(&self, d: &Value, from: BoxesFrom<'_>, kit: Option<Value>, settings: &Value) -> Option<Value> {
         let model = crate::hardware_mods::model_with_kit(self.base_model(), kit.as_ref());
         let settings = settings.clone();
+        let coupling = || match from {
+            BoxesFrom::File => crate::hw::netlist::boxes::coupling_of(&self.dir, d),
+            BoxesFrom::Machine(m) => crate::hw::netlist::boxes::coupling(m, d),
+            BoxesFrom::Config(cfg) => cfg::box_coupling(cfg, d),
+        };
         if let (None, Some(k)) = (crate::runner::units_test(&self.dir), &kit) {
             if cfs::count(&model, &settings) == 0 && crate::units::wanted(&model, &settings).is_empty() {
                 return None;
@@ -641,7 +667,7 @@ impl Machine {
         }
         if let Some(text) = crate::runner::units_test(&self.dir) {
             // a development test (runner.rs, UNITS_TEST): coupled as the units in the file want it
-            let mut b = cfg::box_coupling(&cfg);
+            let mut b = coupling();
             if text.lines().any(|l| l.starts_with("unit ")) && !text.lines().any(|l| l.trim() == "heads 1") {
                 b["paths"] = json!(4);
             }
@@ -649,9 +675,9 @@ impl Machine {
         }
         if cfs::count(&model, &settings) > 0 || !crate::units::wanted(&model, &settings).is_empty() {
             // (a CFS mini alone, running its own program, is coupled as a box: units.rs)
-            Some(cfg::box_coupling(&cfg))
+            Some(coupling())
         } else if nano::fitted(&self.model(), &self.meta["settings"]) {
-            let mut b = cfg::box_coupling(&cfg);
+            let mut b = coupling();
             if !nano::one_head(&self.model()) {
                 b["paths"] = json!(4);
             }
@@ -974,19 +1000,33 @@ impl Machine {
         self.describe_rest_from(d, guesses, &self.dir.join("cfg-now").join("printer.cfg"))
     }
 
-    /// `describe_rest` with the configuration at `cfg` (cfg-now's printer.cfg, or a copy made without writing it).
+    /// `describe_rest` for a printer whose configuration's copy is at `cfg` (cfg-now's printer.cfg, or a copy made
+    /// without writing it): read only for the boxes' coupling of a printer that has no hardware file yet.
     pub(crate) fn describe_rest_from(&self, d: &mut Value, guesses: &mut Vec<String>, cfg: &Path) {
-        self.describe_rest_with(d, guesses, cfg, crate::hardware_mods::kit_of(self), &self.hw_settings())
+        self.describe_rest_with(d, guesses, self.boxes_from(cfg), crate::hardware_mods::kit_of(self), &self.hw_settings())
     }
 
-    /// `describe_rest_from` with the K1 CFS kit and the settings given: those of a hardware file that is not yet the
-    /// printer's (`hw ID adopt` compares what it would make).
-    pub(crate) fn describe_rest_with(&self, d: &mut Value, guesses: &mut Vec<String>, cfg: &Path, kit: Option<Value>, settings: &Value) {
+    /// `describe_rest` for a hardware file that is not yet the printer's, read as `machine` (`hw ID adopt` compares
+    /// what it would make): the boxes' coupling is that file's.
+    pub(crate) fn describe_rest_of(&self, d: &mut Value, guesses: &mut Vec<String>, machine: &crate::hw::netlist::Machine) {
+        self.describe_rest_with(d, guesses, BoxesFrom::Machine(machine), crate::hardware_mods::kit_of(self), &self.hw_settings())
+    }
+
+    /// `describe_rest_from` with where the boxes' coupling is read, the K1 CFS kit and the settings given: those of
+    /// a hardware file that is not yet the printer's (`hw ID adopt` compares what it would make).
+    pub(crate) fn describe_rest_with(
+        &self,
+        d: &mut Value,
+        guesses: &mut Vec<String>,
+        from: BoxesFrom<'_>,
+        kit: Option<Value>,
+        settings: &Value,
+    ) {
         // fitted hardware the configuration does not know (the K1 CFS kit's head: hardware_mods.rs)
         if let Some(k) = &kit {
             guesses.extend(crate::hardware_mods::describe_kit(d, k));
         }
-        if let Some(b) = self.box_member_with(d, cfg, kit, settings) {
+        if let Some(b) = self.box_member_with(d, from, kit, settings) {
             d["box"] = b;
         }
         // the accelerometers: the user's own resonance profile, noiseless (both off unless chosen; `resonance`)

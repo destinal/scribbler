@@ -584,6 +584,80 @@ impl Check<'_> {
         self.out.findings.last_mut().unwrap()
     }
 
+    /// The file's `"boxes"` against the configuration's [box] (and a K3's [cut]): the filament switch the boxes
+    /// feed, and the pin of the switch at the cutter. `fix` writes the configuration's into the file.
+    fn boxes(&mut self) {
+        let cfg = self.cfg;
+        let has = self.m.boxes.clone().unwrap_or_default();
+        if let Some(val) = cfg.get("box", "filament_sensor") {
+            let name = val.text.trim().to_string();
+            let section = format!("filament_switch_sensor {name}");
+            let wants = self.m.parts.iter().find(|p| p.rule == "filament-switch" && p.cfg == section).map(|p| p.id.clone());
+            // (a file that names no switch has the boxes feed the machine's first one)
+            let first = self
+                .m
+                .parts
+                .iter()
+                .find(|p| p.rule == "filament-switch" && p.params.get("present") == Some(&json!("low")))
+                .map(|p| p.id.clone());
+            match (wants, &has.feeds) {
+                (Some(w), Some(h)) if w == *h => self.out.ok += 1,
+                (Some(w), None) if Some(&w) == first.as_ref() => self.out.ok += 1,
+                (Some(w), h) => {
+                    let what = match h {
+                        Some(h) => format!("the hardware file has the filament boxes feeding {h} (\"boxes\": \"feeds\"), and the configuration has them feeding {w}: with boxes fitted, the simulated filament arrives at {h} and the firmware waits for it at {w}"),
+                        None => format!("the hardware file does not say which filament switch the boxes feed (\"boxes\": \"feeds\"), and the configuration says {w}: with boxes fitted, the simulated filament arrives at the machine's first filament switch"),
+                    };
+                    self.find(
+                        Class::Wrong,
+                        format!("box.filament_sensor={name}"),
+                        format!("[box] filament_sensor {name}"),
+                        Some(val),
+                        what,
+                        None,
+                    )
+                    .fix = Some(Fix {
+                        say: format!("the boxes feed {w} (\"boxes\": \"feeds\")"),
+                        edits: vec![("boxes.feeds".to_string(), json!(w))],
+                    });
+                }
+                // (a switch the machine does not have: the pin check says what there is to say of it)
+                (None, _) => {}
+            }
+        }
+        for section in ["box", "cut"] {
+            let Some(val) = cfg.get(section, "switch_pin") else { continue };
+            let Some(mut r) = pin_refs(&val.text).into_iter().next() else { continue };
+            if let Some(pin) = self.aliases.get(&(r.chip.clone(), r.pin.clone())) {
+                r.pin = pin.clone();
+            }
+            let Some(Some(chip)) = self.mcus.get(&r.chip).copied() else { break };
+            let wants = super::Pin { chip, pin: r.pin.clone() };
+            if has.cutter_switch.as_ref() == Some(&wants) {
+                self.out.ok += 1;
+                break;
+            }
+            let written = super::boxes::pin_written(self.m, &wants);
+            let what = match &has.cutter_switch {
+                Some(h) => format!("the hardware file has the cutter's switch on {} (\"boxes\": \"cutter_switch\"), and the configuration reads it on {}:{}: with boxes fitted, the simulated switch changes a pin the firmware does not read", super::boxes::pin_written(self.m, h), r.chip, r.pin),
+                None => format!("the hardware file does not say where the cutter's switch is (\"boxes\": \"cutter_switch\"), and the configuration reads it on {}:{}: with boxes fitted, the firmware never sees the cutter's switch change", r.chip, r.pin),
+            };
+            self.find(
+                Class::Wrong,
+                format!("{section}.switch_pin={}:{}", r.chip, r.pin),
+                format!("[{section}] switch_pin {}", val.text.trim()),
+                Some(val),
+                what,
+                None,
+            )
+            .fix = Some(Fix {
+                say: format!("the cutter's switch is on {written} (\"boxes\": \"cutter_switch\")"),
+                edits: vec![("boxes.cutter_switch".to_string(), json!(written))],
+            });
+            break;
+        }
+    }
+
     /// Where a part with one signal would be written to sit on a pin: the connector of its kind
     /// that has that pin, else the raw pin.
     fn where_is(&self, p: &Part, chip: usize, pin: &str) -> Option<String> {
@@ -1108,6 +1182,10 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
         }
     }
 
+    // (the pin of the cutter's switch that the file's "boxes" names: simulated with the filament boxes, not a part)
+    if let Some(pin) = m.boxes.as_ref().and_then(|b| b.cutter_switch.as_ref()) {
+        c.unmodelled.entry((pin.chip, pin.pin.clone())).or_insert_with(|| "the switch at the filament cutter (\"boxes\")".to_string());
+    }
     // ---- the chips: where the configuration expects each, and where the machine has it
     for (section, sec) in &cfg.sections {
         let (kind, rest) = kind_of(section);
@@ -1298,6 +1376,9 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
                 Some(form);
         }
     }
+
+    // ---- what the machine shares with filament boxes ("boxes"): [box] filament_sensor and switch_pin ([cut] on a K3)
+    c.boxes();
 
     // ---- the figures a calibration finds: where the configuration has each (the bridge reads them at each start)
     for cal in &m.calibration {

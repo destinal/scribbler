@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/k3",
-  "rev": 1,
+  "rev": 2,
   "name": "Creality K3",
   "about": "The K3 as a machine (format 3): the mainboard's GD32H737 drives X, Y and Z itself (GigaDevice's mclib: port J's bits, the motors' coils simulated) and heats four hot ends that a nozzle changer takes from a rack along the back into the one tool head; the tool head's GD32F303 steps the extruder (a closed-loop drive on the RS-485 line) and reads the nozzle's pressure sensor.",
   "fits": [
@@ -16,7 +16,8 @@
     "where the frame stops X and Y, how far the belts give, the clamp's travel (3 mm), the eddy sensor's answer, the PCF8574's levels (four 0.4 mm nozzles), the wiper's push: guesses, cfg.rs's own",
     "thermistors: the configuration's own tables (my_thermistor, custom_bed_thermistor, ntc_100k_b4300) - [extruder]'s and the bed's are followed by the simulated thermistors (\"thermistor_tables\", read from the configuration at each start, as cfg.rs reads them); [extruder1..3]'s and the chamber's are answered by the simulator's one built-in curve (the runtime takes a table for the first hot end and the bed only) (ack: the four hot ends' my_thermistor, the bed's custom_bed_thermistor, the chamber's ntc_100k_b4300)",
     "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
-    "the gate: the installed CLI's `describe` of the golden printer k3-stock's configuration (src/testdata/hw/desc-k3-stock.json); the extruder's controller behind the tool head's chip (\"behind\") as the K2's"
+    "the gate: the installed CLI's `describe` of the golden printer k3-stock's configuration (src/testdata/hw/desc-k3-stock.json); the extruder's controller behind the tool head's chip (\"behind\") as the K2's",
+    "what the machine shares with filament boxes (\"boxes\"): [box] filament_sensor and [cut] switch_pin of the stock box.cfg"
   ],
   "machine": {
     "title": "Creality K3",
@@ -334,6 +335,10 @@
         },
         "cfg": "nozzle_manager"
       }
+    },
+    "boxes": {
+      "feeds": "filament_sensor",
+      "cutter_switch": "head.nozzle.PB9"
     },
     "mechanics": {
       "kinematics": {

@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/ender3-v4",
-  "rev": 1,
+  "rev": 2,
   "name": "Ender-3 V4",
   "about": "The stock Ender-3 V4 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [
@@ -19,7 +19,8 @@
     "the bed: 800 W on 220 V mains (models.json \"bed_watts\"); the hot end: a guess (cfg.rs's 60 W)",
     "the chip under the bed: the package has no firmware for it, the tool head's runs in it (models.json \"stand_in\"; the board hi-bed-board)",
     "acknowledged (\"ack\"): [extruder] sensor_type my_thermistor - read through a table of the configuration's own ([thermistor my_thermistor]); the simulated thermistor follows that table (\"thermistor_tables\", read from the configuration at each start, as for a printer that follows its printer.cfg)",
-    "gate: the bridge's output equals the installed CLI's `describe` of this configuration with the model's hints (src/testdata/hw/desc-v4-stock.json)"
+    "gate: the bridge's output equals the installed CLI's `describe` of this configuration with the model's hints (src/testdata/hw/desc-v4-stock.json)",
+    "what the machine shares with filament boxes (\"boxes\"): [box] filament_sensor of the stock box.cfg; its switch_pin is the part cut_switch"
   ],
   "machine": {
     "format": 3,
@@ -242,6 +243,10 @@
           "feels": "y"
         }
       }
+    },
+    "boxes": {
+      "feeds": "filament_sensor",
+      "cutter_switch": "cut_switch"
     },
     "mechanics": {
       "kinematics": {

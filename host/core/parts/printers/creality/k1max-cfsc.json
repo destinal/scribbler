@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/k1max-cfsc",
-  "rev": 2,
+  "rev": 3,
   "name": "K1 Max (CFS-C firmware)",
   "about": "The K1 Max on Creality's CFS-C firmware line (1.1.0.27) as a machine (format 3): the K1 Max's three boards, configured otherwise by this firmware - prtouch_v3 reads the bed's four gauges, the belts' pulleys are counted at 40 mm a turn, there is a nozzle wiper, no speed signals of fans are checked, and the extruder's driver is configured on one wire with a DIAG line.",
   "fits": [
@@ -279,6 +279,9 @@
         }
       }
     },
+    "boxes": {
+      "feeds": "filament_sensor"
+    },
     "mechanics": {
       "kinematics": {
         "type": "corexy",
@@ -380,6 +383,7 @@
     "the thermistor on the mainboard's chamber socket is this firmware's [temperature_sensor chassis] (it switches [temperature_fan chassis_fan]); no chamber sensor",
     "fans: none has a speed signal in this firmware's configuration (no [fan_feedback]); [heater_fan hotend_fan] on the tool head's PB5, [fan_generic model_fan] (inverted) on its PB8, [fan_generic side_fan] on the mainboard's PB1, the chassis fan on PC0",
     "bed size 300 x 300: [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it; heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
-    "gate: the bridge's output equals src/testdata/hw/desc-k1maxcfsc.json byte for byte (hw/netlist/tests.rs)"
+    "gate: the bridge's output equals src/testdata/hw/desc-k1maxcfsc.json byte for byte (hw/netlist/tests.rs)",
+    "what the machine shares with filament boxes (\"boxes\"): [box] filament_sensor of the stock box.cfg (it has no switch_pin: the CFS-C line has no switch at a cutter)"
   ]
 }

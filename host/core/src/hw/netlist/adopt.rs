@@ -282,9 +282,9 @@ pub(super) fn candidate(m: &crate::machine::Machine, text: String, defs: Defs, n
     if fitted.kit.is_some() {
         let mut settings = m.meta["settings"].clone();
         super::kit::settings_of(&fitted, &mut settings);
-        m.describe_rest_with(&mut made, &mut guesses, now, fitted.kit.clone(), &settings);
+        m.describe_rest_with(&mut made, &mut guesses, crate::machine::BoxesFrom::Machine(&read), fitted.kit.clone(), &settings);
     } else {
-        m.describe_rest_from(&mut made, &mut guesses, now);
+        m.describe_rest_of(&mut made, &mut guesses, &read);
     }
     let mut notes: Vec<String> = issues.iter().map(|i| format!("note: {}", i.say())).collect();
     notes.extend(out.from_firmware.iter().map(|f| format!("from the firmware: {f}")));

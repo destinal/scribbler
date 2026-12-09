@@ -326,6 +326,15 @@ pub fn hardware(whole_file: bool) -> Value {
         ],
         &["section", "key"],
     );
+    let boxes = obj(
+        "the filament boxes' coupling",
+        vec![
+            ("feeds", text(), "The filament switch part (filament/switch) the boxes' filament arrives at."),
+            ("cutter_switch", text(), "Where the switch at the filament cutter is wired: a raw pin (\"head.nozzle.PB1\"), one signal of a connector (\"head.CUT_SWITCH.signal\"), or the name of a filament/cutter-switch part."),
+            ("note", text(), NOTE),
+        ],
+        &[],
+    );
     let mut keys = vec![
         ("$schema", text(), "Where this schema is, for an editor. Not used by scribbler."),
         ("format", json!({"const": 3}), "The format of the file. Always 3."),
@@ -337,6 +346,7 @@ pub fn hardware(whole_file: bool) -> Value {
         ("parts", map("Open map: the parts by the names the file gives them. Lower-case letters, digits and _.", part()), "Everything plugged into the boards or mounted on the machine."),
         ("mechanics", mechanics(), "What moves: bodies, joints, tools, and which motor moves which axis."),
         ("calibration", map("Open map: the path of a number in this file (\"mechanics.changer.docks[0].at[0]\", \"parts.probe.mount.at[1]\") -> where the printer's configuration has it.", figure), "Figures a calibration of the firmware found on this one printer. Read from the configuration at each start; the number in the file is used where the configuration has none."),
+        ("boxes", boxes, "What the machine shares with filament boxes, when some are fitted: the filament switch they feed and the switch at the cutter."),
         ("ack", list(text()), "Findings of the config check that are known and meant, as `hw ID ack KEY` writes them."),
         ("notes", list(text()), "Remarks about the machine as a whole."),
         ("note", text(), NOTE),

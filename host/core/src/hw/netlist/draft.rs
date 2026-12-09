@@ -1876,6 +1876,23 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         }
     }
     let Some(machine) = machine else { bail!("the import could not make a hardware file that reads") };
+    // ---- what the machine shares with filament boxes ([box] filament_sensor and switch_pin, or [cut]): the file's "boxes"
+    let machine = match super::boxes::key_from_config(&machine, &cfg) {
+        Some(key) => {
+            file["boxes"] = key;
+            let text = crate::jsonfmt::to_string(&file);
+            match super::read_text(&text, &defs) {
+                Ok((m, _)) => m,
+                Err(_) => {
+                    // (a cutter switch on a pin the file cannot name: left out, and said)
+                    file.as_object_mut().map(|f| f.shift_remove("boxes"));
+                    undecided.push(json!({"at": "boxes", "what": "the filament boxes' coupling ([box] / [cut] of the configuration) could not be written: add \"boxes\" by hand if the printer has filament boxes"}));
+                    machine
+                }
+            }
+        }
+        None => machine,
+    };
     for j in &no_motor {
         undecided.push(json!({"at": "mechanics.joints", "what": format!("the {j} axis is left out of the mechanics: the draft has no motor that drives it")}));
         came_from.retain(|k, _| !k.starts_with(&format!("mechanics.joints.{j}")));

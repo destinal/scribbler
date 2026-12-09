@@ -34,6 +34,7 @@
 //! board, the export of configuration lines from a format 3 machine.
 
 pub mod adopt;
+pub mod boxes;
 pub mod bridge;
 pub mod draft;
 pub mod draft_boards;
@@ -357,6 +358,8 @@ pub struct Machine {
     pub wires: Vec<Wire>,
     /// the figures a calibration finds, read from the printer's configuration at each start (`"calibration"`)
     pub calibration: Vec<Calibrated>,
+    /// what the machine shares with filament boxes when some are fitted (`"boxes"`; `boxes`)
+    pub boxes: Option<boxes::Boxes>,
 }
 
 /// A calibration figure: a number of the file that is not hardware but what a calibration of the
@@ -639,6 +642,7 @@ pub fn read(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             pin.chip -= gone.iter().filter(|g| **g < pin.chip).count();
         }
     }
+    boxes::without_chips(&mut m.boxes, &gone);
     // (a line to a chip that is not built ends nowhere: it goes with the chip)
     m.wires.retain(|w| !gone.contains(&w.a.chip) && !gone.contains(&w.b.chip));
     for w in &mut m.wires {
@@ -1689,6 +1693,13 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         _ => r.error("calibration", "\"calibration\" is an object: each figure's path in this file -> {\"section\": ..., \"key\": ...}, where the printer's configuration has it".into()),
     }
 
+    // ---- what the machine shares with filament boxes: the switch they feed, the cutter's switch
+    let boxes = {
+        let pins: std::collections::HashMap<String, Pin> =
+            parts.iter().filter_map(|p| Some((p.id.clone(), p.signals.get("signal")?.clone()))).collect();
+        boxes::read(&mut r, v, defs, &|id| pins.get(id).cloned(), &taken)
+    };
+
     // a part in a port of a part that is not fitted (boxes on a cable taken out) goes with it
     loop {
         let gone: Vec<usize> =
@@ -1722,6 +1733,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         off: Vec::new(),
         wires: r.wires,
         calibration,
+        boxes,
     };
     ((!failed).then_some(machine), r.issues)
 }
@@ -2053,6 +2065,10 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
     for l in marks_in_one_line(update::at_start(&m.dir, config)) {
         eprintln!("{}", l.replace("hw ID ", &format!("hw {} ", m.id)));
     }
+    // a file from a printer.cfg, made before the file had the filament boxes' coupling: taken from printer.cfg, once
+    if let Some(l) = boxes::at_start(&m.dir, config) {
+        eprintln!("note: {}", l.replace("hw ID ", &format!("hw {} ", m.id)));
+    }
     let c = checked(m, config).map_err(|e| for_printer(e, &m.id))?;
     run::notice_hand_edit(&m.dir);
     for i in c.issues.iter().filter(|i| i.level == Level::Warning) {
@@ -2119,7 +2135,7 @@ pub fn changes_from_template(file: &Value, defs: &Defs) -> Option<Vec<String>> {
         }
         out.extend(theirs.keys().filter(|k| !mine.contains_key(*k)).map(|k| format!("{group}.{k} (removed)")));
     }
-    for key in ["nets", "mechanics", "calibration", "notes"] {
+    for key in ["nets", "mechanics", "calibration", "boxes", "notes"] {
         if file[key] != t[key] {
             out.push(key.to_string());
         }
@@ -2257,6 +2273,17 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
             w.b.pin,
             pad = 78usize.saturating_sub(10 + w.ends[0].len() + w.ends[1].len()).max(1)
         ));
+    }
+    // what the machine shares with filament boxes ("boxes")
+    if let Some(b) = &c.machine.boxes {
+        let cut = b.cutter_switch.as_ref().map(|p| {
+            let chip = &c.machine.chips[p.chip];
+            format!("the cutter's switch is on {}.{}.{}", chip.board, chip.def, p.pin)
+        });
+        let said: Vec<String> = b.feeds.as_ref().map(|f| format!("they feed {f}")).into_iter().chain(cut).collect();
+        if !said.is_empty() {
+            out.push(format!("  filament boxes, when fitted: {}", said.join("; ")));
+        }
     }
     // the joints' figures that say where they come from ("marks": the firmware's tuning, a guess)
     for (name, j) in c.machine.mechanics["joints"].as_object().into_iter().flatten() {
@@ -2475,6 +2502,8 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
     Some(s)
 }
 
+#[cfg(test)]
+mod boxes_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]

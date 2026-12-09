@@ -1837,6 +1837,8 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     old["machine"]["parts"]["bed_heater"]["marks"]["watts"] = json!("guessed");
     old["machine"]["notes"] = json!(["heaters: 60 W hotend, 300 W bed"]);
     assert_ne!(old["machine"], lib["machine"], "the Hi's template says 800 W now");
+    // (the template's revision as it is now: it has had other corrections since)
+    let now = lib["rev"].as_u64().unwrap();
     let made = |name: &str, change: &dyn Fn(String) -> String| {
         let m = printer(name, "hi", json!({}));
         for f in std::fs::read_dir(hi_fw(&[])).unwrap().flatten() {
@@ -1861,7 +1863,9 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
     assert_eq!(watts(&m), json!(800));
     assert!(
-        said.iter().any(|l| l.starts_with("template correction taken (creality/hi rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800")),
+        said.iter()
+            .any(|l| l
+                .starts_with(&format!("template correction taken (creality/hi rev 1 -> {now}): parts.bed_heater.set.watts 300 -> 800"))),
         "{said:?}"
     );
     assert_eq!((said.len(), saves(&m)), (3, 2), "the watts, their mark, the note; the text before and the text now: {said:?}");
@@ -1871,10 +1875,10 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     );
     assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["bed"]["watts"], json!(800.0));
     assert!(update::lines(&m.dir)[0]
-        .starts_with("template correction taken at a start (creality/hi rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800"));
+        .starts_with(&format!("template correction taken at a start (creality/hi rev 1 -> {now}): parts.bed_heater.set.watts 300 -> 800")));
     // the next start has nothing to take; the lock holds the template as it is now
     assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
-    assert_eq!(defs_of(&m.dir).get("printers", HI).unwrap()["rev"], json!(2));
+    assert_eq!(defs_of(&m.dir).get("printers", HI).unwrap()["rev"], json!(now));
     // undone: 300 again, and it stays - an undone correction is the user's choice
     edit::undo(&m).unwrap();
     assert_eq!((file(&m), watts(&m)), (before, json!(300)));

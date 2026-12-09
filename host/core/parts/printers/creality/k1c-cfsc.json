@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/k1c-cfsc",
-  "rev": 2,
+  "rev": 3,
   "name": "K1C (CFS-C firmware)",
   "about": "The K1C on Creality's CFS-C firmware line (1.1.0.27) as a machine (format 3): the K1C's three boards, configured as this firmware does - prtouch_v3 reads the bed's four gauges, a nozzle wiper, no speed signals of fans are checked, the extruder's driver configured on one wire with a DIAG line (the K1 Max's template on the same line, with the K1C's figures).",
   "fits": [
@@ -277,6 +277,9 @@
         }
       }
     },
+    "boxes": {
+      "feeds": "filament_sensor"
+    },
     "mechanics": {
       "kinematics": {
         "type": "corexy",
@@ -366,6 +369,7 @@
     "the nozzle wiper: [prtouch_v3] prth_clr_* as cfg.rs reads them (the strip from X 154 to 170 at Y 220; how hard it pushes: a guess)",
     "where the frame stops X and Y (the joints' ranges, hard_stops): a guess, cfg.rs's own",
     "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
-    "no golden printer of this model: the gate is the installed CLI's `describe` of the configuration with the K1 Max CFS-C golden's chip firmware (the same package; src/testdata/hw/desc-k1ccfsc.json)"
+    "no golden printer of this model: the gate is the installed CLI's `describe` of the configuration with the K1 Max CFS-C golden's chip firmware (the same package; src/testdata/hw/desc-k1ccfsc.json)",
+    "what the machine shares with filament boxes (\"boxes\"): as the K1 Max's on the same CFS-C firmware line ([box] filament_sensor; no switch_pin): no stock configuration of the K1C's own was at hand"
   ]
 }
