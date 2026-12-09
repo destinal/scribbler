@@ -5002,6 +5002,9 @@ typedef struct BoardDesc {
         int tx_pin, rx_pin;         /* the serial line: one wire (the same pin twice) or two */
         int diag_pin;
         uint8_t version;            /* 0x20: TMC2208 and the like, 0x21: TMC2209 */
+        /* its address on a serial line it shares with other drivers ("addr", 0-3: the TMC2209's MS1/MS2 straps -
+           a BTT SKR Mini E3 has four on one pin); -1: none said, it takes every datagram on its line */
+        int addr;
         /* a driver on an SPI bus of its chip instead (a TMC2240, version 0x40: the Snapmaker U1's X and Y): the
            bus's number there, the pin that selects it (NOPIN: on a serial line, as above) */
         int spi_bus, cs_pin;
@@ -5347,6 +5350,8 @@ typedef struct Driver {
     struct BoardState *board;
     int tx_pin, rx_pin, diag_pin;
     uint8_t version;
+    int addr;                       /* its address on a shared line; -1: it takes every datagram (driver_addressed()) */
+    struct Driver *read_from;       /* the driver the read being answered was addressed to (NULL: this one) */
     uint32_t reg[128];
     TmcLine line;                   /* what the chip has put on the line, not yet taken */
     bool read_waits;                /* the last datagram taken was a read, not answered yet: */
@@ -6528,11 +6533,41 @@ static void driver_trace_edges(Driver *d, uint64_t now, const char *why)
     g_string_free(g, true);
 }
 
+/*
+ * Several drivers on one wire, each strapped to an address of its own (a BTT SKR Mini E3: four
+ * TMC2209 on one pin; "addr" in the description): the first of them in the description hears
+ * the wire for all, and a datagram is that driver's whose address it names - none's if no
+ * driver there has the address (nothing is written, nothing answers, as on the board).  A
+ * driver with no address said takes every datagram on its wire, whatever address it names.
+ */
+static Driver *driver_addressed(Driver *d, int addr)
+{
+    BoardState *s = d->board;
+    int i;
+
+    if (d->addr < 0) {
+        return d;
+    }
+    for (i = 0; i < s->d->ndriver; i++) {
+        if (s->driver[i].tx_pin == d->tx_pin && s->driver[i].cs_pin == NOPIN && s->driver[i].addr == addr) {
+            return &s->driver[i];
+        }
+    }
+    return NULL;
+}
+
 /* a whole datagram from the chip, its last stop bit ending at `end`: a write is done, a read kept to be answered */
-static void driver_datagram(Driver *d, const uint8_t *msg, int len, uint64_t bt, uint64_t end)
+static void driver_datagram(Driver *wire, const uint8_t *msg, int len, uint64_t bt, uint64_t end)
 {
     bool ok = tmc_crc(msg, len - 1) == msg[len - 1] && (msg[0] & 0xf) == 5;
+    Driver *d = driver_addressed(wire, msg[1]);
 
+    if (!d) {
+        if (tmc_trace) {
+            fprintf(stderr, "tmc %d datagram for address %d: no driver on this line has it\n", (int)(wire - wire->board->driver), msg[1]);
+        }
+        return;
+    }
     CAP_TMC(d - d->board->driver, 0, msg, len);
 
     if (tmc_trace) {
@@ -6551,15 +6586,17 @@ static void driver_datagram(Driver *d, const uint8_t *msg, int len, uint64_t bt,
         d->reg[IFCNT] = (d->reg[IFCNT] + 1) & 0xff;
         return;
     }
-    d->read_reg = msg[2];
-    d->read_bt = bt;
-    d->read_end = end;
-    d->read_waits = true;
+    wire->read_from = d;
+    wire->read_reg = msg[2];
+    wire->read_bt = bt;
+    wire->read_end = end;
+    wire->read_waits = true;
 }
 
 /* the answer to a read of `reg`: sync, master address, register, value, CRC */
-static void driver_reply(Driver *d, int reg, uint8_t ans[8])
+static void driver_reply(Driver *wire, int reg, uint8_t ans[8])
 {
+    Driver *d = wire->read_from ? wire->read_from : wire;
     uint32_t v = d->reg[reg];
 
     if (reg == IOIN) {
@@ -11588,6 +11625,7 @@ static void board_init(BoardState *s)
         dr->rx_pin = d->driver[i].rx_pin;
         dr->diag_pin = d->driver[i].diag_pin;
         dr->version = d->driver[i].version;
+        dr->addr = d->driver[i].addr;
         dr->spi_bus = d->driver[i].spi_bus;
         dr->cs_pin = d->driver[i].cs_pin;
         dr->diag_low = d->driver[i].diag_low;
@@ -11876,6 +11914,9 @@ static char *boards_get_description(Object *obj, Error **errp)
         if (d->driver[i].cs_pin != NOPIN) {
             desc_put_pin(o, "cs", d->driver[i].cs_pin);
             g_string_append_printf(o, "\"spi\": %d, \"diag_low\": %s, ", d->driver[i].spi_bus, d->driver[i].diag_low ? "true" : "false");
+        }
+        if (d->driver[i].addr >= 0) {
+            g_string_append_printf(o, "\"addr\": %d, ", d->driver[i].addr);
         }
         g_string_append_printf(o, "\"version\": %d}", d->driver[i].version);
     }
@@ -12328,6 +12369,7 @@ static const BoardDesc *desc_load(const char *path)
                 d->driver[d->ndriver].cs_pin = desc_pin(sub, "cs");
                 d->driver[d->ndriver].spi_bus = desc_num(sub, "spi", 0);
                 d->driver[d->ndriver].diag_low = qdict_get_try_bool(sub, "diag_low", false);
+                d->driver[d->ndriver].addr = desc_num(sub, "addr", -1);
                 d->driver[d->ndriver++].version = desc_num(sub, "version", 0x21);
             }
         }
