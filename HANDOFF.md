@@ -14692,3 +14692,33 @@ Read with python3 -I from the stock images (F004 1.2.0.24, CR-10 SE F003 1.1.0.2
   up its ports. **Not seen:** nocry's kernel on a Nebula Pad (PA06/PA07 by nocry-mcu), the CFS-C line, a live SWD session.
 - **First start of a K1C:** S13mcu_update's handshakes fail ("identify fail", the loaders' 16 s are over); the same
   on the installed emulators (baseline, new printer) - not from this change; the second start handshakes all three.
+
+## Emulated STM32F4 chips (2026-12-09, job f4emu): the QIDI Plus 4's mainboard chip and the Octopus's F446 run their own Klipper
+
+- **Commits:** 2484912 (the chip model), 5c9cdbe (Plus 4: mainboard chip emulated, hardware-file keys), e8d0a9a (Octopus:
+  the F446 on USB).
+- **Model:** `qemu/hw/arm/stm32f4.c` (+ `stm32f4.h`, `stm32f4_parts.h` with a stand-alone test: `cc -DSTM32F4_TEST -x c
+  stm32f4_parts.h -lm && ./t`, 37 checks). Family `GD32_STM32F4` on GD32State, as the N32s are: SysTick/DWT, the ports
+  (the E230 layout), USART1 and EXTI are gd32f303.c's; OTG_FS is at32.c's controller (now exported). The file's head says
+  what is modelled and what is not (not: hardware PWM on pins, timers' compare/capture, DMA, I2C, scan/continuous ADC,
+  SPI interrupts, SYSCFG memory remap, the boot loaders, flash kept in a file).
+- **Description keys** (printer_boards.c): a `stm32f401`/`stm32f446` chip that is not simulated runs on it; `crystal_hz`
+  (from the board file's chip `crystal_hz`; none: 8 MHz for an F401, 12 MHz for an F446), `app_at` (none: 0x08008000;
+  the processor starts with VTOR there - the loader itself is not run). On USB (`serial` /dev/serial/by-id/...) the first
+  "serial" is the cable. A simulated F401/F446 is unchanged.
+- **Software SPI drivers:** a `drivers` entry with `cs` and `clk`/`mosi`/`miso` is decoded at the pin level for an emulated
+  chip (`driver_soft_pin()`, SPI mode 3). The bridge writes those pins for a TMC2240 whose board gives them.
+- **Hardware file:** board chip key `crystal_hz` (schema); a board's `shared` map now also lets the parts on its connectors
+  share those pins (qidi/plus4-mainboard rev 2: PA5/PA6/PA7). The Octopus's board file has no `crystal_hz`: a generic
+  printer's printer.json must stay byte for byte what cfg.rs makes of its printer.cfg (the 12 MHz default stands in).
+- **Watchdog:** the IWDG resets the chip when not fed (reset cause "watchdog"; the processor is halted at the bite, the
+  machine's reset follows from the main loop).
+- **Seen (fast heating on):** Plus 4 with U_1 emulated: ready 120 s, DUMP_TMC on both TMC2240s (IOIN 0x40), G28, heaters,
+  Z_TILT_ADJUST (0.334 -> 0.0003), QIDI's PRINT_START print to the end (609 s). The same printer with U_1 simulated: ready,
+  G28, bed heated, Z_TILT_ADJUST. Octopus (generic-cb1, Klipper's generic-bigtreetech-octopus-v1.1.cfg + virtual_sdcard):
+  ready 62 s, G28, heaters, a short print to the end. chip-check basics PASS: Plus 4 build, FreeDi's qd_mcu.bin, Octopus
+  build (USB). Regression: fresh stock K1C (all chips emulated) and Ender-5 Max (mcu, nozzle emulated) to ready.
+- **Not done / known:** QIDI's own mainboard firmware does not exist publicly (the proof ran the Klipper build the model
+  uses); the Plus 4's crystal (8 MHz) is assumed; the CB1's klippy sees the Octopus at 181.44 MHz with the simulated chip
+  too (the CB1 board's clock, not looked into); Klipper's generic Octopus cfg needs [virtual_sdcard] to print from
+  Moonraker. Template default for the Plus 4's U_1 stays simulated (owner's rule for new printers).
