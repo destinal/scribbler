@@ -85,7 +85,7 @@ fn entries(index: &Value) -> &[Value] {
     index["entries"].as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-fn sha256(data: &[u8]) -> String {
+pub(crate) fn sha256(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -250,6 +250,9 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
         (None, Some((_, d))) => (d.as_slice(), if how == HOW_USE { HOW_USE } else { HOW_FACTORY }, now(), true),
         (None, None) => return Ok(None),
     };
+    // (the flash as it is - a program flashed over a longer one keeps the older one's end after it - and the program
+    // in it; a package's file is the program itself, its SHA-256 the factory entry's)
+    let (raw, data) = (data, if is_package { data } else { program_of(data) });
     if data.is_empty() {
         return Ok(None); // an erased chip: no program to keep
     }
@@ -261,13 +264,17 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
             entries(&index).iter().rev().filter_map(|e| entry_file(printer, chip, e).and_then(|f| image(&f)).map(|d| (label(e), d)));
         if let Some((of, _)) = others
             .chain(pkg.iter().map(|(_, d)| ("the firmware package's own program".to_string(), d.clone())))
-            .find(|(_, whole)| strict_prefix(data, whole))
+            .find(|(_, whole)| strict_prefix(raw, whole))
         {
-            println!("chip \"{chip}\": its program is the first {} bytes of {of}, the rest erased: a flash cut off, not kept as a new program in its history", written_len(data));
+            println!("chip \"{chip}\": its program is the first {} bytes of {of}, the rest erased: a flash cut off, not kept as a new program in its history", written_len(raw));
             return Ok(None);
         }
     }
-    if entries(&index).last().is_some_and(|e| e["sha256"] == sha.as_str()) {
+    // (the newest entry, kept by a version that took the flash's stale end along: the same program all the same)
+    let same = |e: &Value| {
+        e["sha256"] == sha.as_str() || entry_file(printer, chip, e).and_then(|f| image(&f)).is_some_and(|d| sha256(program_of(&d)) == sha)
+    };
+    if entries(&index).last().is_some_and(same) {
         if index != read(printer, chip) {
             save(printer, chip, &index)?;
         }
@@ -304,6 +311,25 @@ pub fn look(printer: &Path, chip: &str, package: Option<&Path>, loader: &str, ho
     // the user is told of a flash (flashnote.rs: not of the factory's entry, nor of one found)
     crate::flashnote::added(printer, chip, &e, previous.as_ref());
     Ok(Some(e))
+}
+
+/// The length a Creality program says it has: the upper half of the 32-bit word at +0x20C, after its version at
+/// +0x200 ("mcu0_005_000"; 25 of 25 of Creality's GD32 programs checked say their exact length there, some others
+/// 0). None where that is not plausible: no such version, below 0x210, not a multiple of 4, or longer than the image.
+pub fn stated_len(data: &[u8]) -> Option<usize> {
+    let version = data.get(0x200..0x20c)?;
+    if !(version.iter().all(u8::is_ascii_graphic) && version[4] == b'_' && version[8] == b'_') {
+        return None;
+    }
+    let n = (u32::from_le_bytes(data.get(0x20c..0x210)?.try_into().ok()?) >> 16) as usize;
+    (n >= 0x210 && n.is_multiple_of(4) && n <= data.len()).then_some(n)
+}
+
+/// The program in an image of a chip's program area: as long as it says it is (`stated_len`), else up to its last
+/// byte that is not erased. (Cut at the erased end, a program flashed over a longer one would keep the end of the
+/// older one: real flash is erased only where the loader writes.)
+pub fn program_of(data: &[u8]) -> &[u8] {
+    &data[..stated_len(data).unwrap_or_else(|| written_len(data))]
 }
 
 /// How much of a program's image is written: up to its last byte that is not 0xFF (erased flash).
@@ -1068,6 +1094,64 @@ mod tests {
         assert!(look(&d, "mcu", Some(&pkg), "", HOW_FLASHED, None).unwrap().is_some());
         assert!(strict_prefix(&[1, 2, 0xff], &[1, 2, 3]) && !strict_prefix(&[1, 2, 3], &[1, 2, 3]) && !strict_prefix(&[1, 3], &[1, 2, 3]));
         assert_eq!(written_len(&[1, 0xff, 2, 0xff, 0xff]), 3);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A program flashed over a longer one: the flash keeps the older one's end after it (the loader erases only the
+    /// pages it writes). The program is as long as it says at +0x20C, so it is the package's program again - its
+    /// entry names the package, with the program's size - and an entry an older version kept with that end is the
+    /// same program, not a new one.
+    #[test]
+    fn a_program_is_as_long_as_it_says() {
+        let d = printer("length");
+        let sized = |tag: &[u8], n: usize, fill: u8| {
+            let mut p = vec![fill; n];
+            p[0x200..0x20c].copy_from_slice(tag);
+            p[0x20c..0x210].copy_from_slice(&(((n as u32) << 16) | 0x5a3c).to_le_bytes());
+            p
+        };
+        let stock = sized(b"mcu0_005_000", 0x400, 0x11);
+        let longer = sized(b"mcu0_021_000", 0x800, 0x22);
+        let pkg = d.join("fw/mcu0_001_G32-mcu0_005_000.bin");
+        std::fs::write(&pkg, &stock).unwrap();
+        let look = |how| look(&d, "mcu", Some(&pkg), "mcu0_001_G32", how, Some(0.0)).unwrap();
+        flash(&d, &longer);
+        assert!(look(HOW_FLASHED).is_some());
+        let mut over = longer.clone();
+        over[..0x400].copy_from_slice(&stock);
+        flash(&d, &over);
+        let back = look(HOW_FLASHED).expect("the stock program back is an entry");
+        assert_eq!((back["ref"].as_str(), back["size"].as_u64()), (Some("fw/mcu0_001_G32-mcu0_005_000.bin"), Some(0x400)));
+        assert_eq!(back["sha256"], sha256(&stock));
+        // the same flash again: nothing
+        assert!(look(HOW_FLASHED).is_none());
+        // a newest entry kept whole by an older version (the stale end in its copy and its SHA-256): the same program
+        let mut index = read(&d, "mcu");
+        std::fs::write(dir(&d, "mcu").join("older.bin"), &over).unwrap();
+        index["entries"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"stamp": "older", "file": "older.bin", "sha256": sha256(&over), "how": HOW_FLASHED}));
+        save(&d, "mcu", &index).unwrap();
+        assert!(look(HOW_FLASHED).is_none());
+        // what is plausible: a version at +0x200, at least 0x210 bytes, whole words, within the image
+        assert_eq!((stated_len(&stock), program_of(&over)), (Some(0x400), &stock[..]));
+        let said = |n: u32, tag: &[u8]| {
+            let mut p = stock.clone();
+            p[0x200..0x20c].copy_from_slice(tag);
+            p[0x20e..0x210].copy_from_slice(&(n as u16).to_le_bytes());
+            stated_len(&p)
+        };
+        assert_eq!(said(0x3fc, b"mcu0_005_000"), Some(0x3fc));
+        assert_eq!(
+            [said(0x401, b"mcu0_005_000"), said(0x20c, b"mcu0_005_000"), said(0x404, b"mcu0_005_000"), said(0x400, b"mcu0x005_000")],
+            [None, None, None, None]
+        );
+        // none said (some of Creality's programs have 0 there, others' programs no version): to the last byte not erased
+        let mut erased = stock.clone();
+        erased[0x20e..0x210].copy_from_slice(&[0, 0]);
+        erased.extend([0xff; 64]);
+        assert_eq!(program_of(&erased).len(), 0x400);
         let _ = std::fs::remove_dir_all(&d);
     }
 

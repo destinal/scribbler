@@ -122,6 +122,15 @@ fn file_facts(file: &Path) -> Value {
     let mut f = json!({"size": size});
     f["sha256"] =
         crate::firmware::file_sha256(file).map(|s| json!(s)).unwrap_or_else(|e| unknown(format!("the file could not be read: {e}")));
+    // (the program in the file, where it is shorter: as long as it says, after it what the flash kept of an older one -
+    // the flash history keeps the program alone)
+    if let Some(data) = crate::flashhist::image(file) {
+        let program = crate::flashhist::program_of(&data);
+        if program.len() < data.len() {
+            f["program_size"] = json!(program.len());
+            f["program_sha256"] = json!(crate::flashhist::sha256(program));
+        }
+    }
     match crate::firmware::dictionary(file) {
         Some(d) => {
             f["version"] = json!({"app": d["app"].as_str().unwrap_or("Klipper"), "version": d["version"], "build": d["build_versions"],
@@ -159,7 +168,11 @@ fn program(m: &Machine, chip: &Value) -> Value {
     let package = json!({"file": package_file, "package": m.meta["firmware"], "version": m.meta["firmware_version"], "says": m.meta["firmware_says"]});
     let flashed = file.starts_with(m.dir.join(crate::runner::CHIP_FLASH));
     // (the newest entry is what the chip runs: flashhist's rule; one whose SHA-256 is the file's is looked for all the same)
-    let entry = entries.iter().enumerate().rev().find(|(_, e)| e["sha256"] == p["sha256"]);
+    let entry = entries
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, e)| e["sha256"] == p["sha256"] || (p["program_sha256"].is_string() && e["sha256"] == p["program_sha256"]));
     p["origin"] = if flashed {
         match entry {
             Some((i, e)) => {
@@ -824,6 +837,9 @@ pub fn text(status: &Value, only: Option<&str>) -> String {
             line("loader's name", say(&p["loader_name"]));
             line("file", format!("{} ({} bytes)", say(&p["file_in_printer"]), p["size"]));
             line("sha256", say(&p["sha256"]));
+            if let Some(n) = p["program_size"].as_u64() {
+                line("program", format!("its first {n} bytes, SHA-256 {} (as long as the program says; the rest is erased flash or what an earlier program left)", say(&p["program_sha256"])));
+            }
             line("where from", say(&p["origin"]["words"]));
         } else {
             line("program", say(p));
