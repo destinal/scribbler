@@ -1314,6 +1314,15 @@ scribbler checks each emulated chip once a second. When one crashes:
   diagnosis, the fault's registers, the program the chip runs and the one it was meant to be,
   the chip's flash history and resets. The last 20 are kept; snapshots don't include them.
 
+When the resets are expected - a tool on the printer that reprograms or backs up the chips
+switches their power on purpose - press Dismiss on the banner: the banner goes, and the window
+and the list say "Running" again. The alert is back if the chip recovers and then fails again, or
+another chip fails; chips the printer's computer resets together are dismissed together. Nothing
+else changes: the Chips view, the report and `scribbler list` / `status` still say what
+happened, and nothing is remembered after the printer is switched off. On a printer started
+with your own system (`kernel=FILE`) on which Klipper has not answered, the banner says who
+resets the chip and leaves Klipper out.
+
 The diagnosis is worked out from what the emulator reports (the fault registers, the vector
 table, the program's bytes) and the chip's flash history: a program only partly written (the
 fault handler or the code it jumped to is in erased flash, often with the `.partial` mark a

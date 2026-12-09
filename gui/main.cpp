@@ -78,6 +78,7 @@ static QJsonObject withFixture(QJsonObject s)
     for (const QString &k : {QStringLiteral("chip_crash"), QStringLiteral("chip_crashes"), QStringLiteral("klipper_stop")})
         if (f.contains(k))
             s[k] = f[k];
+    s.remove(QStringLiteral("chip_alert"));     // (the fixture's crash alerts: shell::crashAlert)
     return s;
 }
 
@@ -432,6 +433,7 @@ public:
         banner->onLog = [this] { showPage("klipper"); };
         banner->onReport = [this](const QString &file) { openInPrinterFolder(file); };
         banner->onClosed = [this] { crashBar->hide(); };
+        banner->onDismiss = [this](const QJsonObject &record) { dismissCrash(record); };
         // -- a fault the firmware reacted to (faults.h): a banner of its own under that one
         addToolBarBreak();
         faultBar = addToolBar(tr("Fault"));
@@ -818,6 +820,44 @@ public:
         statusBar()->showMessage(text, 60000);
         restartKlipperNow->show();
         QTimer::singleShot(60000, restartKlipperNow, [this] { restartKlipperNow->hide(); });
+    }
+
+    // Dismiss: the banner and the state beside the name are quiet for this crash of this chip, at once here and - kept by
+    // the core for the run (nvm_crash_json "dismiss") - in the list and in every other window. They are back when the chip
+    // runs again and then crashes again, or another chip does. The record, its report and the Chips view stay.
+    void dismissCrash(const QJsonObject &record)
+    {
+        // (with it the chips the printer's computer resets together with this one - its supply switched, its reset line
+        // pulled: one alert, not one after the other; the core's rule, crash.rs same_event)
+        const QString chip = record["chip"].toString();
+        const auto byBoard = [](const QJsonObject &r) {
+            const QString why = r["loop"].toObject()["why"].toString();
+            return r["kind"].toString() == "loop" && (why == "power" || why == "pin");
+        };
+        QStringList keys{shell::crashAlertKey(record)}, names{record["klipper_name"].toString(chip)};
+        for (const QJsonValue &v : withFixture(statusShown)["chip_crashes"].toArray()) {
+            const QJsonObject r = v.toObject();
+            if (r["chip"].toString() != chip && byBoard(record) && byBoard(r) && r["loop"].toObject()["why"] == record["loop"].toObject()["why"]) {
+                keys << shell::crashAlertKey(r);
+                names << r["klipper_name"].toString(r["chip"].toString());
+            }
+        }
+        for (const QString &k : std::as_const(keys))
+            crashDismissed.insert(k);
+        display(statusShown);
+        statusBar()->showMessage((names.size() == 1 ? tr("Alert dismissed (%1); it returns if the chip fails again.") : tr("Alert dismissed (%1); it returns if one fails again.")).arg(names.join(QStringLiteral(", "))), 10000);
+        if (!crashFixture().isEmpty())
+            return;     // (the self-test's pictures: no record in the core)
+        const QByteArray i = id.toUtf8(), j = QJsonDocument(QJsonObject{{"op", "dismiss"}, {"chip", chip}}).toJson(QJsonDocument::Compact);
+        async(this, [i, j] { return take(nvm_crash_json(i.constData(), j.constData())); }, [this, keys](const QJsonObject &r) {
+            if (r["ok"].toBool())
+                return;
+            // (not kept: said, and the alert is shown again as long as it lasts)
+            for (const QString &k : keys)
+                crashDismissed.remove(k);
+            display(statusShown);
+            statusBar()->showMessage(tr("The alert could not be dismissed: %1").arg(r["error"].toString()), 10000);
+        });
     }
 
     // Copy details: the chip's crash report, as text (nvm_crash_json "report")
@@ -2292,7 +2332,16 @@ private:
 
     void display(const QJsonObject &status)
     {
-        const QJsonObject s = withFixture(status);
+        statusShown = status;
+        QJsonObject s = withFixture(status);
+        // an alert dismissed here a moment ago: quiet at once, before the core's next status says so (dismissCrash)
+        if (crashDismissed.contains(shell::crashAlertKey(shell::crashAlert(s)))) {
+            QJsonValue next;        // (the next one that alerts, if there is one)
+            for (const QJsonValue &v : s["chip_crashes"].toArray())
+                if (next.isNull() && v.toObject()["over"].isNull() && !crashDismissed.contains(shell::crashAlertKey(v.toObject())))
+                    next = v;
+            s["chip_alert"] = next;
+        }
         title = s["name"].toString();
         running = s["running"].toBool();
         for (auto *t : terminals)
@@ -2324,7 +2373,8 @@ private:
         {
             const QJsonObject crash = s["running"].toBool() ? s["chip_crash"].toObject() : QJsonObject();
             const QJsonObject stop = s["running"].toBool() ? s["klipper_stop"].toObject() : QJsonObject();
-            const bool show = banner->set(crash, stop);
+            // (the banner: the crash that alerts - not one dismissed; the Chips view and the log's notes: the record)
+            const bool show = banner->set(s["running"].toBool() ? shell::crashAlert(s) : QJsonObject(), stop);
             if (show != crashBar->isVisible())
                 crashBar->setVisible(show);
             crashDir = s["dir"].toString();
@@ -2734,6 +2784,8 @@ private:
     ChipsView *chipsView = nullptr;
     QToolBar *crashBar = nullptr;       // the banner's (crashbanner.h)
     CrashBanner *banner = nullptr;
+    QSet<QString> crashDismissed;       // the alerts dismissed in this window (shell::crashAlertKey), until the core's status has them
+    QJsonObject statusShown;            // the status last displayed
     QToolBar *faultBar = nullptr;       // a fault the firmware reacted to (faults.h)
     FaultBanner *faultBanner = nullptr;
     FaultsPanel *faultsPanel = nullptr;
@@ -4172,6 +4224,7 @@ private:
                     m["running"] = true;
                     if (!c.isEmpty())
                         m["chip_crash"] = c;
+                    m.remove(QStringLiteral("chip_alert"));
                     ms[n] = m;
                 }
             notifyCrashes(ms);
@@ -4335,8 +4388,10 @@ private:
                 continue;       // (it was there before this launcher: the red row says it)
             const bool loop = c["kind"].toString() == "loop";
             const QString name = m["name"].toString(id);
-            const QString body = loop ? tr("%1: chip \"%2\" keeps resetting - %3. Klipper can't reach it.").arg(name, chip, c["words"].toString(c["short"].toString()))
-                                      : tr("%1: chip \"%2\" locked up - %3. Klipper has lost it.").arg(name, chip, c["words"].toString());
+            // (Klipper's part only where Klipper is what runs on the printer: not on a system of the user's own without it)
+            const bool klipper = c["klipper_runs"].toBool(true);
+            const QString body = loop ? (klipper ? tr("%1: chip \"%2\" keeps resetting - %3. Klipper can't reach it.") : tr("%1: chip \"%2\" keeps resetting - %3.")).arg(name, chip, c["words"].toString(c["short"].toString()))
+                                      : (klipper ? tr("%1: chip \"%2\" locked up - %3. Klipper has lost it.") : tr("%1: chip \"%2\" locked up - %3.")).arg(name, chip, c["words"].toString());
             notify::desktopNotify(loop ? tr("A chip keeps resetting") : tr("A chip crashed"), body, [this, id] {
                 if (PrinterWindow *w = openWindow(id)) {
                     w->showNormal();

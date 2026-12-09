@@ -170,6 +170,20 @@ inline QString crashWords(const QJsonObject &c)
     return w;
 }
 
+// The crash a status (or a list entry) alerts of: the core's chip_alert - the first current record whose alert
+// the user has not dismissed, null when all were (crashbanner.h "Dismiss") - else, from a core or a fixture
+// without it, its chip_crash. The banner, the state beside the name and the list's red row; the record itself
+// (the Chips view, the logs' notes) is chip_crash and chip_crashes, dismissed or not.
+inline QJsonObject crashAlert(const QJsonObject &status)
+{
+    return status.contains(QLatin1String("chip_alert")) ? status[QLatin1String("chip_alert")].toObject() : status[QLatin1String("chip_crash")].toObject();
+}
+// What a dismissal is of: this chip, this kind of crash, this time it began
+inline QString crashAlertKey(const QJsonObject &c)
+{
+    return c.isEmpty() ? QString() : QStringLiteral("%1|%2|%3").arg(c["chip"].toString(), c["kind"].toString()).arg(c["since"].toDouble(), 0, 'f', 1);
+}
+
 // The core's words of a crash say its times in UTC ("14:02:31 UTC"): here in this computer's local time ("07:02:31")
 inline QString crashLocal(const QJsonObject &c, QString words)
 {
@@ -254,7 +268,8 @@ inline State describe(const QJsonObject &status, const QJsonObject &job, bool st
     st.now = QObject::tr("Running");
     st.more = temps;
     // a chip that crashed (dead or keeps resetting) first: the printer runs, but it cannot work (crashbanner.h)
-    const QJsonObject crash = status["chip_crash"].toObject();
+    // (not one whose alert was dismissed: crashAlert)
+    const QJsonObject crash = crashAlert(status);
     if (!crash.isEmpty() && crash["over"].isNull()) {
         const bool loop = crash["kind"].toString() == "loop";
         const QString chip = crash["klipper_name"].toString(crash["chip"].toString());
@@ -574,7 +589,8 @@ public:
                 QPair<int, QString> told = said.value(id, {run ? int(State::On) : int(State::Off), run ? tr("running") : QString()});
                 // a chip of it crashed: said by the list itself (summary's chip_crash), for every running printer;
                 // once that is over, what was said of it last is no longer true either
-                const QJsonObject crash = run ? m["chip_crash"].toObject() : QJsonObject();
+                // (not one whose alert was dismissed: crashAlert)
+                const QJsonObject crash = run ? crashAlert(m) : QJsonObject();
                 if (!crash.isEmpty())
                     told = {int(State::Trouble), crashWords(crash)};
                 else if (told.first == State::Trouble)

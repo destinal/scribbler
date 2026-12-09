@@ -28,6 +28,8 @@ use crate::qmp::Endpoint;
 
 /// The run's record of its crashed chips, in the run's folder.
 pub const FILE: &str = "chip-crash.json";
+/// The alerts the user dismissed in this run (`dismiss`), beside it: the keys (`alert_key`) of their records.
+pub const DISMISSED: &str = "chip-crash-dismissed.json";
 /// The crash reports, in the printer's folder.
 pub const REPORTS: &str = "crash-reports";
 /// How many crash reports a printer keeps.
@@ -672,6 +674,14 @@ fn utc_name(t: f64) -> String {
     crate::flashhist::date(t).1 + "Z"
 }
 
+/// Whether Klipper is what talks to the chips, as far as is known: it has spoken of this crash or
+/// answered when the crash was found, or the printer runs the system on its disk (whose Klipper
+/// may not be up yet). Not so: a system of the user's own (`set ID kernel=FILE`) on which no
+/// Klipper answered - a rescue or flashing tool, say. A record without these facts (an older one): Klipper.
+pub fn klipper_runs(r: &Value) -> bool {
+    r["klipper"]["message"].is_string() || r["klipper_answers"] == true || r["own_system"] != true
+}
+
 fn k_said(r: &Value) -> String {
     let k = r["klipper_name"].as_str().unwrap_or("mcu");
     match r["klipper"]["message"].as_str() {
@@ -709,6 +719,7 @@ pub fn fill_words(r: &mut Value) {
     let ends = p["written_len"].as_u64().map(grouped).unwrap_or_default();
     let exp = &p["expected"];
     let diagnosis = r["diagnosis"].as_str().unwrap_or("unknown").to_string();
+    let klipper = klipper_runs(r);
     let (words, short, mut fix) = match diagnosis.as_str() {
         "partial-program" => ("its program is only partly written", "partly written program", "Flash the chip again."),
         "empty-flash" => ("its flash is empty", "empty flash", "Flash a program into the chip."),
@@ -728,17 +739,25 @@ pub fn fill_words(r: &mut Value) {
         r["title"] = json!(format!("Chip \"{k}\" keeps resetting: {n} resets in the last 20 s"));
         r["words"] = json!(format!("{n} resets in the last 20 s"));
         r["short"] = json!(format!("keeps resetting ({n} in 20 s)"));
-        let how = match r["loop"]["why"].as_str().unwrap_or("program") {
-            "pin" => format!("is reset{every} by the printer's computer through its reset line"),
-            "power" => format!("loses its power{every}: the printer's computer switches its supply off and on"),
-            "loader" => format!("is restarted{every} by its boot loader starting the program"),
+        // (a system of the user's own with no Klipper on it: only what is known - who resets the chip, and that a
+        // tool which reprograms or backs up chips does so on purpose; nothing of what Klipper would say)
+        let how = match (r["loop"]["why"].as_str().unwrap_or("program"), klipper) {
+            ("pin", true) => format!("is reset{every} by the printer's computer through its reset line"),
+            ("pin", false) => format!("is reset{every} through its reset line by the system running on the printer"),
+            ("power", true) => format!("loses its power{every}: the printer's computer switches its supply off and on"),
+            ("power", false) => format!("loses its power{every}: the system running on the printer switches the chip's supply off and on"),
+            ("loader", _) => format!("is restarted{every} by its boot loader starting the program"),
             _ => format!("is reset by its own program{every} (a system reset request)"),
         };
-        more += &format!("{who} {how}, before Klipper gets an answer from it.");
+        more += &format!("{who} {how}{}", if klipper { ", before Klipper gets an answer from it." } else { "." });
         if r["loop"]["after_lockup"] == true {
             more += &format!(" Each time, it locked up first ({}).", if words.is_empty() { "its program faults" } else { words });
         }
-        more += &format!(" {}", k_said(r));
+        if klipper {
+            more += &format!(" {}", k_said(r));
+        } else if diagnosis == "reset-by-board" {
+            more += " A tool that reprograms or backs up the chips does this on purpose.";
+        }
         if p["file"].is_string() {
             let entry = p["history_entry"].as_u64();
             more += &format!(
@@ -749,7 +768,9 @@ pub fn fill_words(r: &mut Value) {
                     .unwrap_or_default()
             );
         }
-        if diagnosis == "reset-by-board" {
+        if diagnosis == "reset-by-board" && !klipper {
+            more += " The chip's program is not the cause. This printer was started with your own system (kernel=FILE), and Klipper has not answered on it.";
+        } else if diagnosis == "reset-by-board" {
             more += " The chip's program is not the cause; look at what on the printer's computer resets it.";
         } else {
             more += &format!(" {fix}");
@@ -828,7 +849,9 @@ pub fn fill_words(r: &mut Value) {
             }
         }
         if diagnosis != "unknown" {
-            more += &format!(" {}", k_said(r));
+            if klipper {
+                more += &format!(" {}", k_said(r));
+            }
             if diagnosis == "partial-program" || diagnosis == "empty-flash" {
                 more += &format!(" {fix}");
             }
@@ -838,7 +861,11 @@ pub fn fill_words(r: &mut Value) {
         more += " (The fault registers are not reported by this emulator build: this is from the PC and the program file.)";
     }
     if diagnosis == "reset-by-board" {
-        fix = "Look at what on the printer's computer resets the chip.";
+        fix = if klipper {
+            "Look at what on the printer's computer resets the chip."
+        } else {
+            "Nothing, if a tool on the printer is reprogramming or backing up its chips. Otherwise look at what on the printer's system resets the chip."
+        };
     }
     r["more"] = json!(more);
     r["fix"] = json!(fix);
@@ -983,6 +1010,10 @@ pub fn make_record(
         "kind": if lp.is_some() && !ctl.dead { "loop" } else { "dead" },
         "since": (since * 10.0).round() / 10.0, "since_utc": iso(since), "run_started": run_started,
     });
+    if chip.printer["own_system"] == true {
+        // (started with a system of the user's own, `set ID kernel=FILE`: `klipper_runs`)
+        r["own_system"] = json!(true);
+    }
     let mut evidence: Vec<&str> = d.as_ref().map(|d| d.evidence.clone()).unwrap_or_default();
     let mut diagnosis = d.as_ref().map(|d| d.diagnosis).unwrap_or("unknown");
     if let Some(lp) = lp.filter(|_| !ctl.dead) {
@@ -1581,7 +1612,70 @@ pub fn status_line(r: &Value) -> String {
 /// The record as the list shows it.
 pub fn summary_of(r: &Value, count: usize) -> Value {
     json!({"chip": r["chip"], "klipper_name": r["klipper_name"], "kind": r["kind"], "diagnosis": r["diagnosis"], "words": r["words"],
-           "short": r["short"], "since": r["since"], "report": r["report"], "count": count})
+           "short": r["short"], "since": r["since"], "report": r["report"], "count": count, "klipper_runs": klipper_runs(r)})
+}
+
+// ---- alerts dismissed
+//
+// A current record alerts: the window's banner, its state ("Running · chip keeps resetting") and
+// the list's red row. The user may dismiss the alert of a record: it is quiet until that record
+// is over. A new record - the chip runs again and then crashes again, or crashes another way,
+// or another chip does - has a key of its own and alerts again. Chips that the printer's
+// computer is resetting together (`same_event`: the K1 family's three chips on one switched
+// supply) are one alert to dismiss, not three in a row. Only the alert goes: the record,
+// its report, the Chips view, the log's notes and the CLI's words are as they were. The keys are
+// kept in the run's folder: a restart of the printer forgets them.
+
+/// What a dismissal is of: this chip, this kind of crash, this time it began.
+pub fn alert_key(r: &Value) -> String {
+    format!("{}|{}|{}", r["chip"].as_str().unwrap_or(""), r["kind"].as_str().unwrap_or(""), r["since"])
+}
+
+/// The keys dismissed in this run.
+pub fn dismissed(run: &Path) -> Vec<String> {
+    std::fs::read(run.join(DISMISSED))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["dismissed"].as_array().map(|a| a.iter().filter_map(|k| k.as_str().map(str::to_string)).collect()))
+        .unwrap_or_default()
+}
+
+/// The current records that alert: those not dismissed, earliest first.
+pub fn alerts_in(all: &Value, dismissed: &[String]) -> Vec<Value> {
+    current_in(all).into_iter().filter(|r| !dismissed.contains(&alert_key(r))).collect()
+}
+
+/// Whether two current records are one event for a dismissal: the same chip's, or two chips in a
+/// reset loop that the printer's computer makes the same way (it switches their supply, or pulls
+/// their reset line). Chips that reset themselves, and chips that locked up, are each their own.
+pub fn same_event(a: &Value, b: &Value) -> bool {
+    let by_board = |r: &Value| r["kind"] == "loop" && matches!(r["loop"]["why"].as_str(), Some("power" | "pin"));
+    a["chip"] == b["chip"] || (by_board(a) && by_board(b) && a["loop"]["why"] == b["loop"]["why"])
+}
+
+/// Dismisses the alert of `chip`'s current record and of those that are the same event
+/// (`same_event`); without a chip: of every current record.
+/// Returns the keys now dismissed; those of records that are over are dropped.
+pub fn dismiss(run: &Path, chip: Option<&str>) -> Result<Vec<String>> {
+    let current = current_in(&read(run));
+    let before = dismissed(run);
+    let mut keys: Vec<String> = current.iter().map(alert_key).filter(|k| before.contains(k)).collect();
+    let of_chip = chip.map(|c| current.iter().find(|r| r["chip"] == c || r["klipper_name"] == c));
+    let found = match (chip, of_chip) {
+        (Some(c), Some(None)) => anyhow::bail!("chip \"{c}\" has no crash to dismiss"),
+        _ if current.is_empty() => anyhow::bail!("no chip has a crash to dismiss"),
+        (_, first) => first.flatten(),
+    };
+    for r in current.iter().filter(|r| found.is_none_or(|f| same_event(f, r))) {
+        let k = alert_key(r);
+        if !keys.contains(&k) {
+            keys.push(k);
+        }
+    }
+    let tmp = run.join(format!("{DISMISSED}.new"));
+    std::fs::write(&tmp, serde_json::to_vec_pretty(&json!({"version": 1, "dismissed": keys}))?)?;
+    std::fs::rename(&tmp, run.join(DISMISSED))?;
+    Ok(keys)
 }
 
 /// A chip's latest crash report: (its name relative to the printer's folder, its text).
@@ -1926,8 +2020,9 @@ impl Watch {
     }
 
     pub fn with(printer: &Path, run: &Path, run_started: Option<f64>, chips: Vec<Watched>, ask: Ask, klipper: KlipperWord) -> Watch {
-        // a crash of an earlier run is not current
+        // a crash of an earlier run is not current, and nothing dismissed then is dismissed now
         let _ = std::fs::remove_file(run.join(FILE));
+        let _ = std::fs::remove_file(run.join(DISMISSED));
         let n = chips.len();
         Watch {
             printer: printer.to_path_buf(),
@@ -2149,8 +2244,10 @@ impl Watch {
         }
         // whether Klipper had the chip when it crashed (ready, or shut down after it had it): its loss then reads "Lost
         // communication"; else Klipper's start meets a chip that does not answer - "Timeout on connect", "Unable to connect"
+        // (and whether Klipper answered at all: on a system of the user's own it may not be there - `klipper_runs`)
         let had = (self.klipper)().map(|(state, _)| matches!(state.as_str(), "ready" | "shutdown"));
         r["klipper_had_it"] = json!(had.unwrap_or(false));
+        r["klipper_answers"] = json!(had.is_some());
         fill_words(&mut r);
         self.records["chips"][&name] = r;
         self.states[i].klipper_since = Some(Instant::now());
@@ -2243,12 +2340,16 @@ fn prune(dir: &Path, keep: usize) {
     }
 }
 
-/// A running printer's status gets `chip_crash` (the first current record) and `chip_crashes`,
+/// A running printer's status gets `chip_crash` (the first current record), `chip_crashes` and
+/// `chip_alert` (the first one whose alert was not dismissed, or null: what the banner and the
+/// window's state show),
 /// or - Klipper shut down or in error with no chip crashed - `klipper_stop` (FORMAT.md).
 /// `message`: Klipper's state_message from Moonraker at that port.
 pub fn add_to_status(s: &mut Value, run_dir: &Path, desc: &Value, message: &dyn Fn(u16) -> String) {
-    let current = current_in(&read(run_dir));
+    let all = read(run_dir);
+    let current = current_in(&all);
     if let Some(first) = current.first() {
+        s["chip_alert"] = alerts_in(&all, &dismissed(run_dir)).first().cloned().unwrap_or(Value::Null);
         s["chip_crash"] = first.clone();
         s["chip_crashes"] = json!(current);
     } else if let Some(state) = s["services"]["klippy"].as_str().filter(|k| matches!(*k, "shutdown" | "error")).map(str::to_string) {
@@ -2259,10 +2360,14 @@ pub fn add_to_status(s: &mut Value, run_dir: &Path, desc: &Value, message: &dyn 
     }
 }
 
-/// A running printer's line in the list gets `chip_crash` (`summary_of`) while a chip is down.
+/// A running printer's line in the list gets `chip_crash` (`summary_of`) while a chip is down, and
+/// `chip_alert`: the same of the first record whose alert was not dismissed, or null (the red row).
 pub fn add_to_summary(v: &mut Value, run_dir: &Path) {
-    let current = current_in(&read(run_dir));
+    let all = read(run_dir);
+    let current = current_in(&all);
     if let Some(first) = current.first() {
+        let alerts = alerts_in(&all, &dismissed(run_dir));
+        v["chip_alert"] = alerts.first().map(|r| summary_of(r, alerts.len())).unwrap_or(Value::Null);
         v["chip_crash"] = summary_of(first, current.len());
     }
 }
@@ -2289,13 +2394,20 @@ pub fn klipper_names(desc: &Value) -> Vec<String> {
         .collect()
 }
 
+/// What a record says of the printer (`Chip::printer`): its names, and whether it was started with a
+/// system of the user's own in place of the one on its disk (`set ID kernel=FILE`: `klipper_runs`).
+pub fn printer_facts(m: &Machine) -> Value {
+    let own = m.meta["settings"][crate::machine::OWN_KERNEL].is_string() && m.dir.join(crate::machine::OWN_KERNEL_FILE).is_file();
+    json!({"id": m.id, "name": m.name(), "model": m.model()["name"].as_str().or(m.meta["model"].as_str()), "firmware": m.meta["firmware_version"],
+           "own_system": own})
+}
+
 /// The chips of a started printer for the watch: those with an emulator of their own that runs
 /// their program (`simulated`: the chips set to simulated, which run no code).
 pub fn watched(m: &Machine, run_dir: &Path, simulated: &dyn Fn(&str) -> bool) -> Vec<Watched> {
     let ends = crate::qmp::Endpoints::load(run_dir);
     let hw = crate::hw::netlist::view::of_printer(&m.dir);
-    let printer = json!({"id": m.id, "name": m.name(), "model": m.model()["name"].as_str().or(m.meta["model"].as_str()), "firmware": m.meta["firmware_version"]});
-    chips_to_watch(&m.desc(), &hw, &|n| ends.find(n), simulated, &m.dir, printer)
+    chips_to_watch(&m.desc(), &hw, &|n| ends.find(n), simulated, &m.dir, printer_facts(m))
 }
 
 /// The same from the printer's description, its hardware file and its endpoints.

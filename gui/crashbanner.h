@@ -5,8 +5,11 @@
 // The banner is red while a chip of the printer is dead (its processor locked up) or keeps
 // resetting: the status's chip_crash (the run's run/chip-crash.json record, FORMAT.md). It names
 // the chip and the diagnosis in its title, says in its text what happened and what to do, and
-// opens the evidence ("Details"). It cannot be closed while the chip is crashed, only made
-// smaller; it goes when the chip runs again. Amber, quieter, where Klipper shut a healthy chip
+// opens the evidence ("Details"). It can be made smaller, and dismissed: "Dismiss" takes the
+// banner and the window's "chip keeps resetting" away for this crash of this chip (the core keeps
+// that for the run: crash.rs "alerts dismissed"); the chip's record, its report and the Chips view
+// stay, and the banner is back when the chip runs again and then crashes again, or another chip
+// does. Without that it goes when the chip runs again. Amber, quieter, where Klipper shut a healthy chip
 // down (status's klipper_stop: "Timer too close"): without Flash again, and that one can be
 // closed (until Klipper says something else).
 //
@@ -27,6 +30,7 @@ public:
     std::function<void(const QString &)> onReport;         // the report file's link: its path in the printer's folder
     std::function<void(const QString &)> onDebug;          // Debug…: the chip (a debugger reads its memory and registers: chipdebug.h)
     std::function<void()> onRestartKlipper;                // Restart Klipper (the amber one: klipperrestart.h)
+    std::function<void(const QJsonObject &)> onDismiss;    // Dismiss (the red one): the record whose alert goes
 
     CrashBanner()
     {
@@ -69,7 +73,9 @@ public:
         restartKlipper->setToolTip(klipperrestart::tip());
         details = button(tr("Details"), "link");
         smaller = button(QString(), "link");
-        for (QPushButton *x : {flash, restartKlipper, chips, copy, log, debug, details, smaller})
+        dismiss = button(tr("Dismiss"), "plain");
+        dismiss->setToolTip(tr("Hide this alert. It comes back if the chip fails again. The chip's crash report and its entry in the Chips panel stay."));
+        for (QPushButton *x : {flash, restartKlipper, chips, copy, log, debug, details, smaller, dismiss})
             b->addWidget(x);
         h->addLayout(b);
         h->setAlignment(b, Qt::AlignTop);
@@ -92,7 +98,7 @@ public:
             small_ = false;
             follow();
         });
-        // red: made smaller and larger again (never closed while the chip is crashed); amber: closed
+        // red: made smaller and larger again (Dismiss is the button beside it); amber: closed
         connect(smaller, &QPushButton::clicked, this, [this] {
             if (!record.isEmpty()) {
                 small_ = !small_;
@@ -106,6 +112,7 @@ public:
                     onClosed();
             }
         });
+        connect(dismiss, &QPushButton::clicked, this, [this] { if (onDismiss && !record.isEmpty()) onDismiss(record); });
         connect(more, &QLabel::linkActivated, this, [this](const QString &href) { if (onReport) onReport(href); });
         // (shown and hidden by its toolbar: the window's, as set() says; a widget in a toolbar is not hidden itself)
     }
@@ -287,6 +294,7 @@ private:
             smaller->setToolTip(tr("Close: Klipper's message stays in its log; Restart Klipper brings the chip back"));
         }
         smaller->setAccessibleName(red ? smaller->text() : tr("Close"));
+        dismiss->setVisible(red && onDismiss);      // (while it is small too)
         QTimer::singleShot(0, this, [this] {
             setFixedHeight(sizeHint().height());
             updateGeometry();
@@ -299,7 +307,7 @@ private:
     QLabel *icon, *title, *more;
     QGridLayout *grid;
     QWidget *rowsBox;
-    QPushButton *flash, *chips, *copy, *log, *debug, *restartKlipper, *details, *smaller;
+    QPushButton *flash, *chips, *copy, *log, *debug, *restartKlipper, *details, *smaller, *dismiss;
 };
 
 // "Flash chip "mcu" again": the chip's whole programs from its flash history, the one the record

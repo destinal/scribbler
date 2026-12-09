@@ -9,7 +9,9 @@ use std::ffi::c_char;
 
 /// {"op": "current"} -> {"run_started", "chips": {name: record}, "current": [records not over]} |
 /// {"op": "report", "chip"} -> {"file", "text"} (the chip's latest crash report; without "chip": any chip's) |
-/// {"op": "annotate", "lines": ["text" | {"text", "time"}]} -> {"notes": [null | note]} (crashvis FORMAT.md).
+/// {"op": "annotate", "lines": ["text" | {"text", "time"}]} -> {"notes": [null | note]} (crashvis FORMAT.md) |
+/// {"op": "dismiss", "chip"} -> {"dismissed": [keys]} (the chip's current alert - and that of chips the printer's computer
+/// resets together with it - is quiet until its crash is over; without "chip": all).
 #[no_mangle]
 pub unsafe extern "C" fn nvm_crash_json(id: *const c_char, op: *const c_char) -> *mut c_char {
     let (id, op) = (text(id), text(op));
@@ -31,6 +33,11 @@ pub unsafe extern "C" fn nvm_crash_json(id: *const c_char, op: *const c_char) ->
             "annotate" => {
                 let lines = op["lines"].as_array().cloned().unwrap_or_default();
                 Ok(json!({"notes": crash::annotate_values(&m, &lines)}))
+            }
+            // (the alert only - the banner, the window's state, the list's red row - until that crash is over; the record stays)
+            "dismiss" => {
+                anyhow::ensure!(m.running(), "the printer is off");
+                Ok(json!({"dismissed": crash::dismiss(&m.run_dir(), op["chip"].as_str())?}))
             }
             o => anyhow::bail!("no such crash operation \"{o}\""),
         }

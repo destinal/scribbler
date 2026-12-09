@@ -1615,7 +1615,7 @@ fn start(
     // a chip that crashes: found, explained and written down (run/chip-crash.json, crash-reports/), nothing done to it
     let watched = |simulated_chips: &[String]| {
         let hw = crate::hw::netlist::view::of_printer(&m.dir);
-        let printer = serde_json::json!({"id": m.id, "name": m.name(), "model": m.model()["name"].as_str().or(m.meta["model"].as_str()), "firmware": m.meta["firmware_version"]});
+        let printer = crate::crash::printer_facts(m);
         crate::crash::chips_to_watch(
             desc,
             &hw,

@@ -850,7 +850,7 @@ fn the_status_and_the_list_say_it() {
         v["chip_crash"],
         json!({"chip": "mcu", "klipper_name": "mcu", "kind": "dead", "diagnosis": "partial-program",
                                        "words": "its program is only partly written", "short": "partly written program", "since": T,
-                                       "report": "crash-reports/2026-12-07T14-02-31Z_mcu.txt", "count": 2})
+                                       "report": "crash-reports/2026-12-07T14-02-31Z_mcu.txt", "count": 2, "klipper_runs": true})
     );
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -905,4 +905,187 @@ fn the_chips_view_says_why() {
     assert_eq!(status_line(&r), "chip \"mcu\" crashed at 14:02:31 UTC (lockup): partly written program");
     assert_eq!(status_line(&loop_record()), "chip \"nozzle_mcu\" keeps resetting (9 in 20 s) since 14:02:31 UTC");
     assert_eq!(reason(&loop_record()), "chip \"nozzle_mcu\" keeps resetting (9 resets in the last 20 s): resets itself");
+}
+
+/// A dismissed alert is quiet until its crash is over; the same chip crashing again, or another
+/// chip, alerts again; the record itself stays as it was, and a new run forgets what was dismissed.
+#[test]
+fn a_dismissed_alert_is_quiet_until_the_crash_is_over() {
+    let (d, run) = printer("dismiss");
+    let (nozzle, mcu) = (FakeEmulator::start(), FakeEmulator::start());
+    let watch = |nozzle: &FakeEmulator, mcu: &FakeEmulator| {
+        let n = Chip { name: "nozzle".into(), klipper_name: "nozzle_mcu".into(), family: "gd32f303".into(), ..chip() };
+        Watch::new(
+            &d,
+            &run,
+            Some(RUN),
+            vec![
+                Watched { chip: n, endpoint: Endpoint::Tcp(nozzle.port), package: None, rp2040: false },
+                Watched { chip: chip(), endpoint: Endpoint::Tcp(mcu.port), package: None, rp2040: false },
+            ],
+            Box::new(|| None),
+        )
+    };
+    let status = || {
+        let (mut s, mut v) = (json!({}), json!({}));
+        add_to_status(&mut s, &run, &json!({}), &|_| String::new());
+        add_to_summary(&mut v, &run);
+        (s, v)
+    };
+    let mut w = watch(&nozzle, &mcu);
+    mcu.set("chip-ctl", "power=on resets=1 resets_20s=0");
+    assert!(dismiss(&run, None).is_err(), "nothing to dismiss");
+    assert!(status().0.get("chip_alert").is_none());
+
+    // the nozzle's chip loses its power three times: it alerts
+    let mut all = vec![(0u64, "start", "host")];
+    all.extend([41200u64, 43300, 45400].iter().map(|t| (*t, "power", "board")));
+    nozzle.set("chip-ctl", "power=on resets=4 reset_why=power resets_20s=3");
+    nozzle.set("chip-fault", &ring_of(&all, 45500).to_string());
+    watch_now(&mut w);
+    let (s, v) = status();
+    assert_eq!((s["chip_alert"]["chip"].as_str(), v["chip_alert"]["chip"].as_str()), (Some("nozzle"), Some("nozzle")));
+    let first = alert_key(&s["chip_crash"]);
+    assert!(first.starts_with("nozzle|loop|"), "{first}");
+
+    // dismissed (by Klipper's name too): no alert, the record as before
+    assert!(dismiss(&run, Some("mcu")).is_err(), "that chip has no crash");
+    let before = read(&run);
+    assert_eq!(dismiss(&run, Some("nozzle_mcu")).unwrap(), vec![first.clone()]);
+    let (s, v) = status();
+    assert!(s["chip_alert"].is_null() && v["chip_alert"].is_null(), "{s} {v}");
+    assert_eq!((s["chip_crash"]["chip"].as_str(), s["chip_crashes"].as_array().map(Vec::len)), (Some("nozzle"), Some(1)));
+    assert_eq!((v["chip_crash"]["chip"].as_str(), v["chip_crash"]["count"].as_u64()), (Some("nozzle"), Some(1)));
+    assert_eq!(read(&run), before, "the record is untouched");
+
+    // the loop goes on (one more reset): still quiet
+    all.push((47500, "power", "board"));
+    nozzle.set("chip-ctl", "power=on resets=5 reset_why=power resets_20s=4");
+    nozzle.set("chip-fault", &ring_of(&all, 47600).to_string());
+    watch_now(&mut w);
+    assert_eq!(read(&run)["chips"]["nozzle"]["loop"]["count"], 4);
+    assert!(status().0["chip_alert"].is_null());
+
+    // another chip crashes meanwhile: that one alerts
+    mcu.set("chip-ctl", "power=on loader=none resets=1 rx=0 tx=0 baud=0 hz=600000000 load=flash dead=lockup pc=0x8004a30");
+    watch_now(&mut w);
+    let (s, v) = status();
+    assert_eq!((s["chip_alert"]["chip"].as_str(), s["chip_alert"]["kind"].as_str()), (Some("mcu"), Some("dead")));
+    assert_eq!((v["chip_alert"]["chip"].as_str(), v["chip_alert"]["count"].as_u64()), (Some("mcu"), Some(1)));
+    assert_eq!((s["chip_crash"]["chip"].as_str(), v["chip_crash"]["count"].as_u64()), (Some("nozzle"), Some(2)));
+    let both = dismiss(&run, None).unwrap();
+    assert_eq!(both.len(), 2);
+    assert!(status().0["chip_alert"].is_null());
+
+    // the nozzle's loop ends, and later begins again: a new alert
+    nozzle.set("chip-ctl", "power=on resets=5 reset_why=power resets_20s=0");
+    nozzle.set("chip-fault", &ring_of(&all, 70000).to_string());
+    watch_now(&mut w);
+    assert!(read(&run)["chips"]["nozzle"]["over"].is_number());
+    assert!(status().0["chip_alert"].is_null(), "the lockup's alert stays dismissed");
+    std::thread::sleep(Duration::from_millis(120)); // (a record's time is kept to 0.1 s)
+    all.extend([90000u64, 92000, 94000].iter().map(|t| (*t, "power", "board")));
+    nozzle.set("chip-ctl", "power=on resets=8 reset_why=power resets_20s=3");
+    nozzle.set("chip-fault", &ring_of(&all, 94100).to_string());
+    watch_now(&mut w);
+    let s = status().0;
+    assert_eq!(s["chip_alert"]["chip"], "nozzle");
+    assert_ne!(alert_key(&s["chip_alert"]), first);
+    // (the key of the crash that is over is dropped at the next dismissal)
+    let keys = dismiss(&run, Some("nozzle")).unwrap();
+    assert!(!keys.contains(&first) && keys.len() == 2, "{keys:?}");
+
+    // chips the printer's computer resets together are one event; one that resets itself is its own, a lockup too
+    let lp = |chip: &str, why: &str| json!({"chip": chip, "kind": "loop", "since": T, "over": null, "loop": {"why": why}});
+    assert!(same_event(&lp("mcu", "power"), &lp("nozzle", "power")) && same_event(&lp("mcu", "pin"), &lp("bed", "pin")));
+    assert!(!same_event(&lp("mcu", "power"), &lp("nozzle", "pin")) && !same_event(&lp("mcu", "program"), &lp("nozzle", "program")));
+    assert!(same_event(&lp("mcu", "program"), &lp("mcu", "program")));
+    let mut dead = lp("bed", "power");
+    dead["kind"] = json!("dead");
+    assert!(!same_event(&lp("mcu", "power"), &dead));
+    let all = json!({"version": 1, "chips": {"mcu": lp("mcu", "power"), "nozzle": lp("nozzle", "power"), "bed": dead, "eddy": lp("eddy", "program")}});
+    std::fs::write(run.join(FILE), all.to_string()).unwrap();
+    let mut keys = dismiss(&run, Some("nozzle")).unwrap();
+    keys.sort();
+    assert_eq!(keys, [alert_key(&lp("mcu", "power")), alert_key(&lp("nozzle", "power"))]);
+    let left: Vec<String> = alerts_in(&all, &dismissed(&run)).iter().map(|r| r["chip"].as_str().unwrap().to_string()).collect();
+    assert_eq!(left, ["bed", "eddy"]);
+
+    // a new run: nothing is dismissed
+    drop(w);
+    let _w = watch(&nozzle, &mcu);
+    assert!(dismissed(&run).is_empty());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The words claim what is known: Klipper's message only where Klipper is what runs on the printer.
+#[test]
+fn the_words_without_klipper() {
+    let power = |r: &mut Value| {
+        r["loop"]["why"] = json!("power");
+        r["diagnosis"] = json!("reset-by-board");
+    };
+    // the printer's own system (Klipper may not be up yet): as before
+    let mut r = loop_record();
+    power(&mut r);
+    fill_words(&mut r);
+    let more = r["more"].as_str().unwrap();
+    assert!(klipper_runs(&r));
+    assert!(
+        more.contains("loses its power about every 2.1 s: the printer's computer switches its supply off and on, before Klipper gets an answer from it.")
+            && more.contains("\"mcu 'nozzle_mcu': Unable to connect\"")
+            && more.contains("look at what on the printer's computer resets it"),
+        "{more}"
+    );
+    // a system of the user's own on which no Klipper answered: nothing of Klipper's
+    let mut r = loop_record();
+    power(&mut r);
+    r["klipper"] = Value::Null;
+    r["own_system"] = json!(true);
+    r["klipper_answers"] = json!(false);
+    fill_words(&mut r);
+    let more = r["more"].as_str().unwrap();
+    assert!(!klipper_runs(&r));
+    assert_eq!(
+        more,
+        "The nozzle board's chip (GD32F303) loses its power about every 2.1 s: the system running on the printer switches the chip's supply off and on. \
+         A tool that reprograms or backs up the chips does this on purpose. It runs chip-flash/nozzle.bin (history entry 2, Kalico v2026.08.00-14-g95698ac7). \
+         The chip's program is not the cause. This printer was started with your own system (kernel=FILE), and Klipper has not answered on it."
+    );
+    assert!(
+        r["fix"].as_str().unwrap().starts_with("Nothing, if a tool on the printer is reprogramming or backing up its chips."),
+        "{}",
+        r["fix"]
+    );
+    assert_eq!(summary_of(&r, 1)["klipper_runs"], false);
+    // ... through the reset line; and its own program's resets
+    r["loop"]["why"] = json!("pin");
+    fill_words(&mut r);
+    assert!(
+        r["more"]
+            .as_str()
+            .unwrap()
+            .contains("is reset about every 2.1 s through its reset line by the system running on the printer. A tool that"),
+        "{}",
+        r["more"]
+    );
+    r["loop"]["why"] = json!("program");
+    r["diagnosis"] = json!("resets-itself");
+    fill_words(&mut r);
+    let more = r["more"].as_str().unwrap();
+    assert!(more.contains("(a system reset request). It runs") && !more.contains("Klipper"), "{more}");
+    // Klipper answered there, or has spoken of the chip: its words again
+    r["klipper_answers"] = json!(true);
+    fill_words(&mut r);
+    assert!(r["more"].as_str().unwrap().contains("Klipper will report this as"), "{}", r["more"]);
+    r["klipper_answers"] = json!(false);
+    r["klipper"] = json!({"state": "error", "message": "mcu 'nozzle_mcu': Unable to connect"});
+    fill_words(&mut r);
+    assert!(r["more"].as_str().unwrap().contains("Klipper reports this as"), "{}", r["more"]);
+    // a locked-up chip on such a system: no word of Klipper's either
+    let mut r = partial_record();
+    r["klipper"] = Value::Null;
+    r["own_system"] = json!(true);
+    fill_words(&mut r);
+    assert!(!r["more"].as_str().unwrap().contains("Klipper"), "{}", r["more"]);
 }
