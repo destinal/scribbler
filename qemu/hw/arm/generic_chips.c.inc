@@ -1,7 +1,9 @@
 /*
  * The chips of generic Klipper boards (F5: a Voron's BigTreeTech Octopus and EBB36), which so
  * far exist here only as simulated chips (klipper_sim*.c.inc): ST's STM32F446 (the Octopus
- * v1.1, Octopus Pro) and STM32G0B1 (the EBB36 and EBB42, SKR Mini E3 V3, Manta M5P).  No
+ * v1.1, Octopus Pro), STM32G0B1 (the EBB36 and EBB42, SKR Mini E3 V3, Manta M5P) and STM32F401
+ * (the QIDI Plus 4's mainboard, whose part QIDI calls an STM32F402: Klipper's F401 build; its
+ * analogue inputs are the F446's ADC1 ones, its calibration words at the same addresses).  No
  * emulated model of them yet: a printer that asks for one emulated is told so and stopped.
  *
  * What is theirs, for the simulated chip and the printer around it:
@@ -28,7 +30,7 @@
  * GPL-2.0-or-later, as QEMU.
  */
 
-enum { GEN_NONE, GEN_F446, GEN_G0B1 };
+enum { GEN_NONE, GEN_F446, GEN_G0B1, GEN_F401 };
 
 static int gen_family[NMCU];
 static uint8_t gen_uid[NMCU][12];
@@ -39,7 +41,7 @@ static bool gen_has_uuid[NMCU];
 /* every "family" a description may name (simchips.rs and the parts library's chip files have the same) */
 static const char *const gen_known[] = {
     "gd32f303", "gd32e230", "gd32h737", "n32g455", "n32g430", "stm32f103", "rp2040", "at32f403a", "at32f415",
-    "stm32f446", "stm32g0b1", NULL,
+    "stm32f446", "stm32g0b1", "stm32f401", NULL,
 };
 
 static bool gen_hex(const char *text, uint8_t *out, int n)
@@ -67,7 +69,8 @@ static void gen_desc_chip(int n, const QDict *sub, const char *path)
     const char *uuid = qdict_get_try_str(sub, "canbus_uuid");
     int i;
 
-    gen_family[n] = !g_strcmp0(family, "stm32f446") ? GEN_F446 : !g_strcmp0(family, "stm32g0b1") ? GEN_G0B1 : GEN_NONE;
+    gen_family[n] = !g_strcmp0(family, "stm32f446") ? GEN_F446 : !g_strcmp0(family, "stm32g0b1") ? GEN_G0B1 :
+                    !g_strcmp0(family, "stm32f401") ? GEN_F401 : GEN_NONE;
     for (i = 0; family && gen_known[i] && strcmp(gen_known[i], family); i++) {
     }
     if (family && !gen_known[i]) {
@@ -90,7 +93,8 @@ static void gen_desc_chip(int n, const QDict *sub, const char *path)
 /* the family's name as the description gave it (for the description read back); NULL: not one of these */
 static const char *gen_family_name(int n)
 {
-    return gen_family[n] == GEN_F446 ? "stm32f446" : gen_family[n] == GEN_G0B1 ? "stm32g0b1" : NULL;
+    return gen_family[n] == GEN_F446 ? "stm32f446" : gen_family[n] == GEN_G0B1 ? "stm32g0b1" :
+           gen_family[n] == GEN_F401 ? "stm32f401" : NULL;
 }
 
 /*
@@ -132,6 +136,9 @@ static int gen_adc_input(int chip, int pin)
             return 10 + n;
         }
         return port == 5 && f4_port_f[n] >= 0 ? 2 * 32 + f4_port_f[n] : -1;
+    case GEN_F401:
+        /* one converter: PA0-7 0-7, PB0-1 8-9, PC0-5 10-15 (the F446's ADC1 inputs; an F401 has no port F) */
+        return port == 0 && n < 8 ? n : port == 1 && n < 2 ? 8 + n : port == 2 && n < 6 ? 10 + n : -1;
     case GEN_G0B1:
         return port < 3 ? g0[port][n] : -1;
     default:
@@ -151,7 +158,7 @@ static unsigned gen_sensor_reading(double celsius)
 static bool gen_peek(int chip, uint32_t addr, int size, uint32_t *v)
 {
     /* (the reading at 30 C, and at 110 C (F446) or 130 C (G0B1), each at the reference the maker calibrates at) */
-    switch (gen_family[chip] == GEN_F446 ? addr : gen_family[chip] == GEN_G0B1 ? addr | 0x80000000u : 0) {
+    switch (gen_family[chip] == GEN_F446 || gen_family[chip] == GEN_F401 ? addr : gen_family[chip] == GEN_G0B1 ? addr | 0x80000000u : 0) {
     case 0x1FFF7A2Cu:
         *v = lround((0.76) / 3.3 * 4095);
         return true;

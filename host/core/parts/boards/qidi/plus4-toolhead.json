@@ -1,0 +1,121 @@
+{
+  "schema": "board",
+  "id": "qidi/plus4-toolhead",
+  "rev": 1,
+  "name": "Plus 4 tool head board (STM32F103 / GD32F303)",
+  "about": "The Plus 4's tool head board (\"mcu\" in the configuration, which calls its temperature sensor GD32): the extruder's driver (TMC2209), the hot end's heater with a MAX6675 thermocouple converter on a software SPI bus, the three hot end fans and the part fan with its speed signal, an ADXL345, the inductive probe, the filament width sensor. Its program (an STM32F103 build of Klipper, 72 MHz, USART1 on PB6/PB7 at 500000) sits at 0x08002000 behind an 8 KiB boot loader (Katapult) that is not run here: the chip starts the program as the loader does. Emulated as a GD32F303, as the V3 SE's mainboard is.",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "gd32f303",
+      "firmware": {
+        "stock": "klipper-plus4-toolhead"
+      },
+      "wiring": "plus4-toolhead"
+    }
+  ],
+  "fits": [
+    {
+      "model": "qidi-plus4",
+      "chip": "mcu"
+    }
+  ],
+  "onboard": {
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB9",
+        "dir": "mcu.PB8",
+        "en": "mcu.PC15",
+        "uart": "mcu.PC13"
+      }
+    }
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 500000,
+      "label": "functional"
+    },
+    "E_MOTOR": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "functional"
+    },
+    "HEATER0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB3"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "TC": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "mcu.PB12",
+        "clk": "mcu.PB13",
+        "miso": "mcu.PB14"
+      },
+      "note": "the MAX6675 thermocouple converter of the hot end (the configuration also names PA11 as the bus's output: nothing is sent to a MAX6675)",
+      "label": "functional"
+    },
+    "FAN_HOTEND": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB5"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_HOTEND2": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB4"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_HOTEND3": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB10"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_MODEL": {
+      "type": "fan-tach",
+      "signals": {
+        "gate": "mcu.PA8",
+        "tach": "mcu.PA9"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "PROBE": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PA10"
+      },
+      "note": "[qdprobe] pin: the inductive probe (low over the bed)",
+      "label": "functional"
+    },
+    "ACCEL": {
+      "type": "spi-soft",
+      "signals": {
+        "cs": "mcu.PA4",
+        "clk": "mcu.PA5",
+        "mosi": "mcu.PA7",
+        "miso": "mcu.PA6"
+      },
+      "label": "functional"
+    }
+  },
+  "labels_known": false,
+  "sources": [
+    "QIDI's printer.cfg of the Plus 4 as its eMMC image PLus4_2024_6_29 has it (/home/mks/printer_data/config/printer.cfg): every pin here",
+    "the dictionary of a Klipper build for this board (MCU stm32f103xe, 72 MHz, USART1 PB7/PB6 at 500000; linked at 0x08002000)"
+  ]
+}

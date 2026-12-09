@@ -1,0 +1,220 @@
+{
+  "schema": "board",
+  "id": "qidi/plus4-mainboard",
+  "rev": 1,
+  "name": "Plus 4 mainboard chip (STM32F402, as Klipper's STM32F401)",
+  "about": "The controller chip on the Plus 4's main board (the board QIDI's wiki calls X-7; the chip is \"U_1\" in the configuration): the X and Y drivers (TMC2240 on a software SPI bus, sensorless), both Z drivers (TMC2209), the bed and chamber heaters, the chamber's fans, the bed's contact sensors. Its program sits at 0x08008000 behind a boot loader that takes an update over the serial line (QIDI's hid-flash); QIDI does not publish the program. Simulated only: there is no emulated STM32F4 yet.",
+  "chips": [
+    {
+      "id": "U_1",
+      "family": "stm32f401",
+      "firmware": {
+        "stock": "klipper-plus4-mainboard"
+      }
+    }
+  ],
+  "fits": [
+    {
+      "model": "qidi-plus4",
+      "chip": "U_1"
+    }
+  ],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2240",
+      "pins": {
+        "step": "U_1.PB4",
+        "dir": "U_1.PB3",
+        "en": "U_1.PB5",
+        "cs": "U_1.PD2",
+        "diag": "U_1.PB8"
+      },
+      "set": {
+        "microsteps": 32
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2240",
+      "pins": {
+        "step": "U_1.PC14",
+        "dir": "U_1.PC13",
+        "en": "U_1.PC15",
+        "cs": "U_1.PB9",
+        "diag": "U_1.PC0"
+      },
+      "set": {
+        "microsteps": 32
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "U_1.PB1",
+        "dir": "U_1.PB6",
+        "en": "U_1.PB0",
+        "uart": "U_1.PB7",
+        "diag": "U_1.PA13"
+      }
+    },
+    "drv_z1": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "U_1.PC10",
+        "dir": "U_1.PA15",
+        "en": "U_1.PC11",
+        "uart": "U_1.PC5",
+        "diag": "U_1.PC12"
+      }
+    }
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "baud": 500000,
+      "label": "functional"
+    },
+    "X_MOTOR": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "functional"
+    },
+    "Y_MOTOR": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "functional"
+    },
+    "Z_MOTOR": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "label": "functional"
+    },
+    "Z1_MOTOR": {
+      "type": "coils",
+      "from": "drv_z1.motor",
+      "label": "functional"
+    },
+    "HEATER_BED": {
+      "type": "power",
+      "signals": {
+        "gate": "U_1.PB10"
+      },
+      "volts": 24,
+      "note": "the gate of the bed's relay; the bed itself is a mains heater",
+      "label": "functional"
+    },
+    "TH_BED": {
+      "type": "analog",
+      "signals": {
+        "signal": "U_1.PA0"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "HEATER_CHAMBER": {
+      "type": "power",
+      "signals": {
+        "gate": "U_1.PC8"
+      },
+      "volts": 24,
+      "note": "the gate of the chamber heater's relay (a mains PTC heater with its own fan)",
+      "label": "functional"
+    },
+    "TH_CHAMBER": {
+      "type": "analog",
+      "signals": {
+        "signal": "U_1.PA1"
+      },
+      "pullup_ohm": 4700,
+      "label": "functional"
+    },
+    "TH_CHAMBER_GUARD": {
+      "type": "analog",
+      "signals": {
+        "signal": "U_1.PC2"
+      },
+      "pullup_ohm": 4700,
+      "note": "[temperature_sensor Chamber_Thermal_Protection_Sensor]: the sensor on the chamber heater itself",
+      "label": "functional"
+    },
+    "FAN_AUX": {
+      "type": "power",
+      "signals": {
+        "gate": "U_1.PA8"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_CIRCULATION": {
+      "type": "power",
+      "signals": {
+        "gate": "U_1.PC9"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "FAN_CHAMBER_HEATER": {
+      "type": "power",
+      "signals": {
+        "gate": "U_1.PA4"
+      },
+      "volts": 24,
+      "note": "[chamber_fan chamber_fan]: the fan of the chamber heater (QIDI's own Klipper module)",
+      "label": "functional"
+    },
+    "FAN_BOARD": {
+      "type": "power",
+      "signals": {
+        "gate": "U_1.PC4"
+      },
+      "volts": 24,
+      "label": "functional"
+    },
+    "LIGHT": {
+      "type": "power",
+      "signals": {
+        "gate": "U_1.PC7"
+      },
+      "volts": 24,
+      "note": "[output_pin caselight]",
+      "label": "functional"
+    },
+    "BEEPER": {
+      "type": "gpio",
+      "signals": {
+        "signal": "U_1.PA2"
+      },
+      "label": "functional"
+    },
+    "BED_SENSE": {
+      "type": "gpio",
+      "signals": {
+        "signal": "U_1.PC1"
+      },
+      "note": "[smart_effector] pin: the bed's contact sensors (high: the nozzle presses on the bed)",
+      "label": "functional"
+    },
+    "BED_SENSE_POWER": {
+      "type": "gpio",
+      "signals": {
+        "signal": "U_1.PA14"
+      },
+      "note": "[output_pin ctlyd]: QIDI's macros switch it on before probing with the bed's sensors",
+      "label": "functional"
+    },
+    "FILAMENT_TANGLE": {
+      "type": "gpio",
+      "signals": {
+        "signal": "U_1.PC3"
+      },
+      "note": "[filament_switch_sensor fila]",
+      "label": "functional"
+    }
+  },
+  "labels_known": false,
+  "sources": [
+    "QIDI's printer.cfg of the Plus 4 as its eMMC image PLus4_2024_6_29 has it (/home/mks/printer_data/config/printer.cfg): every pin here",
+    "the dictionary of a Klipper build for this board (MCU stm32f401xc, 84 MHz, USART1 PA10/PA9 at 500000; linked at 0x08008000)",
+    "QIDI's screen program (/root/xindi/build/xindi: its strings name the update, \"/root/hid-flash /root/klipper.bin ttyS0\")"
+  ]
+}

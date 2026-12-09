@@ -1,0 +1,79 @@
+{
+  "schema": "chip",
+  "id": "stm32f401",
+  "name": "ST STM32F401 (and the part QIDI calls STM32F402)",
+  "core": "cortex-m4",
+  "clock_hz": 84000000,
+  "ports": "A-E,H",
+  "pins_per_port": 16,
+  "adc": {
+    "PA0": 0,
+    "PA1": 1,
+    "PA2": 2,
+    "PA3": 3,
+    "PA4": 4,
+    "PA5": 5,
+    "PA6": 6,
+    "PA7": 7,
+    "PB0": 8,
+    "PB1": 9,
+    "PC0": 10,
+    "PC1": 11,
+    "PC2": 12,
+    "PC3": 13,
+    "PC4": 14,
+    "PC5": 15
+  },
+  "peripherals": {
+    "usart0": {
+      "tx": ["PA9", "PB6"],
+      "rx": ["PA10", "PB7"]
+    },
+    "usart1": {
+      "tx": ["PA2", "PD5"],
+      "rx": ["PA3", "PD6"]
+    },
+    "usart5": {
+      "tx": ["PC6", "PA11"],
+      "rx": ["PC7", "PA12"]
+    },
+    "spi0": {
+      "sck": ["PA5", "PB3"],
+      "miso": ["PA6", "PB4"],
+      "mosi": ["PA7", "PB5"]
+    },
+    "spi1": {
+      "sck": ["PB13", "PB10"],
+      "miso": ["PB14", "PC2"],
+      "mosi": ["PB15", "PC3"]
+    },
+    "spi2": {
+      "sck": ["PB3", "PC10"],
+      "miso": ["PB4", "PC11"],
+      "mosi": ["PB5", "PC12"]
+    },
+    "i2c0": {
+      "scl": ["PB6", "PB8"],
+      "sda": ["PB7", "PB9"]
+    },
+    "usbd": {
+      "dm": ["PA11"],
+      "dp": ["PA12"]
+    }
+  },
+  "emulator": {
+    "program": "qemu-system-arm",
+    "machine": "printer-boards",
+    "family": "stm32f401",
+    "model": "none yet: simulated only (qemu/hw/arm/generic_chips.c.inc: its analogue inputs, calibration words)"
+  },
+  "simulated": true,
+  "klipper_mcu": ["stm32f401*"],
+  "about": "The QIDI Plus 4's mainboard chip (QIDI and its community call the part an STM32F402; Klipper's STM32F401 build runs on it, at 84 MHz). Simulated only: no emulated model yet.",
+  "sources": [
+    "Klipper's src/stm32/adc.c (the analogue pins of an STM32F4: ADC1 inputs 0-15 on PA0-7, PB0-1, PC0-5; an F401 has one converter and no port F)",
+    "Klipper's src/stm32/serial.c, spi.c and i2c.c (the pins its STM32F4 build offers for each bus), and the dictionary of a Klipper build for this board (MCU stm32f401xc, CLOCK_FREQ 84000000, BUS_PINS_*)",
+    "analogue inputs as the simulator numbers them: 32 x converter + input (qemu/hw/arm/generic_chips.c.inc)",
+    "RM0368 (STM32F401xB/C and xD/E reference manual) and DS9716 (datasheet: pin definitions, temperature sensor)"
+  ]
+}

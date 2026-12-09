@@ -173,6 +173,10 @@
             }
           },
           "description": "For a thermistor: [temperature, ohm] points of its curve."
+        },
+        "thermocouple": {
+          "type": "string",
+          "description": "For a thermocouple converter in a thermistor's place: its kind (\"max6675\")."
         }
       },
       "additionalProperties": false,

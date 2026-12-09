@@ -1,0 +1,34 @@
+{
+  "schema": "device",
+  "id": "probe/bed-contact",
+  "rev": 1,
+  "kind": "probe",
+  "name": "Bed contact sensors (the nozzle touches the bed)",
+  "about": "Sensors under the bed that feel the nozzle pressing on it anywhere (the QIDI Plus 4's piezo sensors, read by Klipper's [smart_effector]): one line to a chip, at its \"pressed\" level while the nozzle is on the bed. Modelled as a switch: the line changes the moment the nozzle reaches the bed's surface and stays so while it presses - a real piezo sensor gives a pulse whose size depends on how fast the nozzle arrives, and can be set off by a knock. \"mount\" \"at\": the middle of the bed.",
+  "netlist": {
+    "plugs": "gpio",
+    "signals": ["signal"],
+    "rule": "pad",
+    "params": {
+      "pressed": {
+        "default": "high",
+        "values": ["low", "high"],
+        "about": "the level of its line while the nozzle presses on the bed ([smart_effector] pin without \"!\": high)"
+      },
+      "top": {
+        "default": 0.0,
+        "unit": "mm",
+        "about": "how far above the bed's surface it answers: 0, the surface itself"
+      },
+      "reach": {
+        "default": 300.0,
+        "unit": "mm",
+        "about": "how far from its place it still answers: more than half the bed's diagonal, the whole bed"
+      }
+    }
+  },
+  "sources": [
+    "QIDI's printer.cfg of the Plus 4 ([smart_effector] pin: U_1:PC1) and its macros (QIDI_PROBE_PIN_1, then PROBE: the Z offset's reference)",
+    "the runtime's pressure switch (qemu/hw/arm/printer_boards.c pad_closed()), which the SV08's cleaning pad uses"
+  ]
+}

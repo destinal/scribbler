@@ -265,11 +265,24 @@ pub fn wifi_stick(path: &Path) -> Result<()> {
 }
 
 /// The controller chips' firmware, which is not in the image: Sovol publishes one file for
-/// both chips beside it (the model's "chip_firmware": its name's pattern). Looked for where
+/// both chips beside it (the model's "chip_firmware": its name's pattern, or a list of
+/// patterns where each chip has its own file). Looked for where
 /// the image is - in its directory, the one above, and the directories beside its own - and
 /// copied into the printer's `fw` directory, where it is found from then on.
 pub fn chip_firmware(model: &serde_json::Value, fw: &Path) -> Result<()> {
-    let Some(pattern) = model["chip_firmware"].as_str() else { return Ok(()) };
+    // one pattern, or a list of them where each chip has a file of its own (the QIDI Plus 4's two)
+    let patterns: Vec<&str> = match &model["chip_firmware"] {
+        serde_json::Value::String(one) => vec![one.as_str()],
+        serde_json::Value::Array(all) => all.iter().filter_map(|p| p.as_str()).collect(),
+        _ => return Ok(()),
+    };
+    for pattern in patterns {
+        chip_firmware_file(model, fw, pattern)?;
+    }
+    Ok(())
+}
+
+fn chip_firmware_file(model: &serde_json::Value, fw: &Path, pattern: &str) -> Result<()> {
     if !crate::cfg::matching(fw, pattern).is_empty() {
         return Ok(());
     }

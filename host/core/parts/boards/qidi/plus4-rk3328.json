@@ -1,0 +1,41 @@
+{
+  "schema": "board",
+  "id": "qidi/plus4-rk3328",
+  "rev": 1,
+  "name": "Plus 4 main board SoC (Rockchip RK3328, Makerbase MKS Pi design)",
+  "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
+  "host": {
+    "board": "rk3328",
+    "variant": null
+  },
+  "chips": [],
+  "fits": [
+    {
+      "model": "qidi-plus4",
+      "chip": "host"
+    }
+  ],
+  "connectors": {
+    "UART0": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS0",
+      "note": "the mainboard chip's line ([mcu U_1] serial), 500000 baud",
+      "label": "functional"
+    },
+    "UART2": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyS2",
+      "note": "the tool head chip's line ([mcu] serial), 500000 baud; the cable to the tool head. (ttyS1 is the serial screen's.)",
+      "label": "functional"
+    }
+  },
+  "labels_known": false,
+  "sources": [
+    "host/core/src/boards.json \"rk3328\"",
+    "host/core/src/models.json pad",
+    "QIDI's printer.cfg of the Plus 4 as its eMMC image PLus4_2024_6_29 has it (/home/mks/printer_data/config/printer.cfg): every pin here ([mcu], [mcu U_1] serial)",
+    "the image's device tree (/boot/dtb/rockchip/rk3328-roc-cc.dtb, model \"Makerbase mks-pi\"): aliases serial0..2"
+  ]
+}

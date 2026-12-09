@@ -950,6 +950,14 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
 /// is the printer. Its chips are emulated: they start erased, and a simulated chip is our model
 /// of a program (`scribbler hw ID run ...` once the printer's system has flashed them).
 pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> anyhow::Result<()> {
+    from_template_as(m, true, say)
+}
+
+/// For a printer of a model whose machine is its template and nothing else (models.json
+/// "hardware": "template" - a model brought up on the hardware file alone, which the older
+/// reading of printer.cfg never knew): the template becomes the printer's own hardware file
+/// when it is made, each chip running as the template says. `erased`: `from_template`'s case.
+pub fn from_template_as(m: &mut crate::machine::Machine, erased: bool, say: &dyn Fn(&str)) -> anyhow::Result<()> {
     let model = m.meta["model"].as_str().unwrap_or("").to_string();
     let Some((id, template)) = template_for(&model) else {
         anyhow::bail!(
@@ -960,8 +968,17 @@ pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> any
         &machine_from(&id, template, m.meta["name"].as_str()),
         &[
             format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
-            format!("Made from the template {id} by `scribbler create`, with no printer.cfg to read: the printer's storage held no"),
-            "Klipper configuration yet. Edit it by hand: it is checked at every start, and each problem is reported with its line.".into(),
+            if erased {
+                format!("Made from the template {id} by `scribbler create`, with no printer.cfg to read: the printer's storage held no")
+            } else {
+                format!("Made from the template {id} by `scribbler create`: this model's machine is its template, whatever the")
+            },
+            if erased {
+                "Klipper configuration yet. Edit it by hand: it is checked at every start, and each problem is reported with its line."
+                    .to_string()
+            } else {
+                "configuration says. Edit it by hand: it is checked at every start, and each problem is reported with its line.".to_string()
+            },
             "The printer's printer.cfg is not read to build the machine and nothing writes it. (\"title\" is printer.json's name:".into(),
             "change it freely. A chip's \"run\" is how it runs: \"emulated\" - the device's actual firmware in an emulated processor,"
                 .into(),
@@ -971,7 +988,7 @@ pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> any
     );
     let defs = Defs::library();
     let (read, _) = super::read_text(&text, &defs)?;
-    for chip in &read.chips {
+    for chip in read.chips.iter().filter(|_| erased) {
         let (new, _) =
             super::run::set_in_text(&text, std::slice::from_ref(chip), &Value::Null, None, crate::simchips::EMULATED, false, true, "")?;
         text = new;
@@ -982,13 +999,22 @@ pub fn from_template(m: &mut crate::machine::Machine, say: &dyn Fn(&str)) -> any
     if let Some(s) = m.meta["settings"].as_object_mut() {
         s.retain(|k, _| !crate::simchips::is_setting(k));
     }
-    m.meta["settings"]["preset_hardware"] = json!("emulated");
+    m.meta["settings"]["preset_hardware"] = json!(if erased { "emulated" } else { "mixed" });
     m.save()?;
     say(&format!(
         "hardware: the printer has its own {} (format {FORMAT}), a copy of the template {id}: edit it by hand or with `scribbler hw {}`",
         crate::hw::FILE,
         m.id
     ));
+    if !erased {
+        let chips = super::run::chips(&m.dir).unwrap_or_default();
+        say(&format!(
+            "chips: {}; the printer's own computer emulated. To change: scribbler hw {} run CHIP|all emulated|simulated",
+            chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", "),
+            m.id
+        ));
+        return Ok(());
+    }
     say(&format!("chips: {} emulated (erased until the printer's system flashes them); the printer's own computer emulated. Once flashed: scribbler hw {} run CHIP|all emulated|simulated",
                  read.chips.iter().map(|c| c.id.as_str()).collect::<Vec<_>>().join(", "), m.id));
     Ok(())

@@ -22,6 +22,7 @@ pub mod detach;
 pub mod developer;
 pub mod disk;
 pub mod doctor;
+pub mod extlinux;
 pub mod nano;
 pub mod ocfs;
 pub mod probes;

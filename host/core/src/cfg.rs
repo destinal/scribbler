@@ -600,7 +600,7 @@ pub fn describe(path: &Path, fw: Option<&Path>) -> Result<(Value, Vec<String>)> 
 /// F5's generic boards' chip families (the library's chip files with no emulated model: `simchips::simulated_only`)
 /// by the MCU a firmware's dictionary names ("stm32f446xx").
 pub(crate) fn generic_family(mcu: &str) -> Option<&'static str> {
-    ["stm32f446", "stm32g0b1"].into_iter().find(|f| crate::simchips::simulated_only(f) && mcu.starts_with(f))
+    ["stm32f446", "stm32g0b1", "stm32f401"].into_iter().find(|f| crate::simchips::simulated_only(f) && mcu.starts_with(f))
 }
 
 /// A generic printer's chip as its printer.cfg knows it (F5): its canbus_uuid on CAN; on USB, the number in its
@@ -750,7 +750,7 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
                 && !chip.starts_with("gd32h737")
                 && !chip.starts_with("stm32f103")
             {
-                bail!("{file} is for a \"{chip}\": the simulator has GD32F303, GD32E230, GD32H737, STM32F103, STM32F446 and STM32G0B1 chips only");
+                bail!("{file} is for a \"{chip}\": the simulator has GD32F303, GD32E230, GD32H737, STM32F103, STM32F401, STM32F446 and STM32G0B1 chips only");
             }
             if chip.starts_with("gd32h737") {
                 h737.insert(name.clone());

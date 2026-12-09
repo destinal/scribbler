@@ -1045,6 +1045,10 @@ impl Machine {
             crate::hw::netlist::net::check(&self.dir, &network, |kind| board.network_device(kind).is_some())
                 .map_err(|e| anyhow!("{}", e.replace("hw ID", &format!("hw {}", self.id))))?;
         }
+        // an image started by its extlinux.conf: U-Boot's part - the kernel, RAM disk and device tree it names (`extlinux`)
+        if self.board().is_ok_and(|b| b.image_kind() == crate::extlinux::KIND) {
+            crate::extlinux::boot_files(&self.image(), &self.dir)?;
+        }
         // a printer made by an earlier version, with no hardware file of its own yet (it followed its printer.cfg): it
         // is given one here first, by itself (hw::netlist::adopt::at_start; said in the note) - compared with the
         // machine its printer.cfg describes, read this once. Its printer.json is then made from the file, as
@@ -2547,6 +2551,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     let snapmaker = board.image_kind() == crate::snapmaker::KIND;
     // FlashForge's Creator 5: an owner's eMMC (a folder of dumps or an image), the chips' firmware from a folder (`flashforge`)
     let flashforge = board.image_kind() == crate::flashforge::KIND;
+    // a maker's whole disk image started by its extlinux.conf, used as it is (`extlinux`: the QIDI Plus 4)
+    let extlinux = board.image_kind() == crate::extlinux::KIND;
     // a generic Klipper printer (F5): the user's card image, printer.cfg and chip firmware (`generic`)
     let generic = crate::generic::is_generic(&m);
     // ... or, with no FlashForge firmware at all, from an OpenCreator from Scratch package onto an erased eMMC, its chips
@@ -2667,14 +2673,14 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
                 m["name"].as_str().unwrap_or("model")
             );
         }
-        if !(allwinner || nand || whole || ingenic || snapmaker || flashforge || generic)
+        if !(allwinner || nand || whole || ingenic || snapmaker || flashforge || generic || extlinux)
             || (dev.shell && board.shell().is_none())
             || (dev.adb.is_some() && !board.has_adb())
-            || ((whole || snapmaker || flashforge) && !dev.without.is_empty())
+            || ((whole || snapmaker || flashforge || extlinux) && !dev.without.is_empty())
         {
             bail!("the {} has no such development services", m["name"].as_str().unwrap_or("model"));
         }
-        if source.is_some() && !nand && !whole && !flashforge && !generic {
+        if source.is_some() && !nand && !whole && !flashforge && !generic && !extlinux {
             bail!("development services go into a new image only, not into a copy of an existing one");
         }
         if let (Some(adbd), Some(arch)) = (&dev.adb, board.adb_arch()) {
@@ -2787,7 +2793,7 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             None if nand => {
                 crate::nand::new_image(&image, &os, &dev, &board.nand_layout(), say)?;
             }
-            None if whole => {
+            None if whole || extlinux => {
                 say("copying the image");
                 copy_sparse(&os, &image, say)?;
             }
@@ -2842,7 +2848,15 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
                 crate::nand::development(&image, stick.as_deref(), &adb_via, &dev, say)?;
             }
         }
-        if whole {
+        if extlinux {
+            // the size of the board's eMMC module; adb as a unit of ours on the image's copy (as on the SV08's)
+            crate::extlinux::fit_module(&image)?;
+            crate::extlinux::boot_files(&image, &dir)?;
+            if let Some(adbd) = &dev.adb {
+                crate::sovol::add_adb(&image, &dir, adbd, dev.adb_uart, dev.adb_keep)?;
+                say("adb: a unit on the printer runs nocry-adbd on port 5555 of its network");
+            }
+        } else if whole {
             // the size of the board's eMMC module; the screen that is connected; the stick with its network
             crate::sovol::fit_module(&image, firmware::IMAGE_BYTES)?;
             crate::sovol::set_screen(&image, crate::sovol::SCREENS[0])?;
@@ -2949,7 +2963,14 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         }
         let mut mach = Machine { id: id.clone(), dir: dir.clone(), meta };
         mach.save()?;
-        if let Some(note) = mach.prepare_new()? {
+        let note = if m["hardware"] == "template" {
+            // a model whose machine is its template alone (the QIDI Plus 4): the printer's own hardware file at once
+            crate::hw::netlist::adopt::from_template_as(&mut mach, false, say)?;
+            mach.prepare()?
+        } else {
+            mach.prepare_new()?
+        };
+        if let Some(note) = note {
             say(&note);
         }
         if skip_setup {

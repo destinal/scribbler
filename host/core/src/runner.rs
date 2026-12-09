@@ -1034,10 +1034,22 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
         for (flag, value) in [
             ("-kernel", s.dir.join(kernel).display().to_string()),
             ("-dtb", s.dir.join(dtb).display().to_string()),
-            ("-append", crate::snapmaker::slot_append(s.dir, append)),
+            // (an image started by its extlinux.conf: the command line of that file, `extlinux::boot_files`)
+            (
+                "-append",
+                if board.image_kind() == crate::extlinux::KIND {
+                    crate::extlinux::append(s.dir)
+                } else {
+                    crate::snapmaker::slot_append(s.dir, append)
+                },
+            ),
         ] {
             add(flag);
             add(&value);
+        }
+        if let Some(initrd) = board.kernel_initrd().map(|f| s.dir.join(f)).filter(|f| f.is_file()) {
+            add("-initrd");
+            add(&initrd.display().to_string());
         }
     }
     if let Some(mib) = board.memory() {

@@ -4,7 +4,8 @@
 //!
 //! boards.json, by the name of the board:
 //! - "name", "soc": for people.
-//! - "family": "ingenic-x2000", "allwinner-t113", "allwinner-h616" or "rockchip-rk3562".
+//! - "family": "ingenic-x2000", "allwinner-t113", "allwinner-h616", "rockchip-rk3562" or
+//!   "rockchip-rk3328".
 //! - "emulator": the program; "machine": its -M; "machine_options": what follows it, as the
 //!   emulator takes it ("screen=480x800,panel=dsi").
 //! - "variants": what differs between the printers one board entry serves, by a name that a
@@ -38,7 +39,10 @@
 //!   "snapmaker-update" (`snapmaker`): Snapmaker's update file unpacked into a GPT eMMC image.
 //! - "kernel": {"image", "dtb", "append"} - the emulator is given the kernel, its device tree
 //!   (files in the printer's directory, taken out of the update when the printer is made) and
-//!   the command line, where the board's own boot chain is not run (the U1's RK3562).
+//!   the command line, where the board's own boot chain is not run (the U1's RK3562). With
+//!   "initrd" a RAM disk goes with them. On an "extlinux-disk" image (`extlinux`: a maker's whole
+//!   disk image started as its U-Boot would, by extlinux.conf - the Plus 4's RK3328) the three
+//!   files and the command line are taken out of the image's boot partition at each start.
 //! - "card": the file in the printer's directory that is its SD card, on a board that has one
 //!   beside its flash chip.
 //! - "nand": on a NAND board, what is its own (`nand::Layout`): "rest", the volume that takes
@@ -300,6 +304,12 @@ impl Board {
     pub fn kernel(&self) -> Option<(&str, &str, &str)> {
         let k = &self.v["kernel"];
         Some((k["image"].as_str()?, k["dtb"].as_str()?, k["append"].as_str().unwrap_or("")))
+    }
+
+    /// The RAM disk given with the kernel, where the board's "kernel" names one ("initrd": the
+    /// Plus 4's Armbian image has one): a file in the printer's directory.
+    pub fn kernel_initrd(&self) -> Option<&str> {
+        self.v["kernel"]["initrd"].as_str()
     }
 
     /// The directory on the SD card that holds printer_data, on a board that keeps it there.

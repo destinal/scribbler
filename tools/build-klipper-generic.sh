@@ -8,6 +8,11 @@
 # usage: build-klipper-generic.sh BOARD [KLIPPER_COMMIT]
 #   BOARD: octopus-v1.1   STM32F446, 32 KiB boot loader, 12 MHz crystal, USB (PA11/PA12)
 #          ebb36-v1.2     STM32G0B1, no boot loader, 8 MHz crystal, CAN on PB0/PB1 at 1 Mbit/s
+#          plus4-mainboard  STM32F401 (the QIDI Plus 4's "U_1"), 32 KiB boot loader, 8 MHz crystal, USART1 PA10/PA9 at 500000
+#          plus4-toolhead   STM32F103 (the QIDI Plus 4's tool head), 8 KiB boot loader (Katapult), 8 MHz crystal,
+#                           USART1 PB7/PB6 at 500000
+#          For the Plus 4 give KLIPPER_COMMIT 96ab906946ed558b961a7d8e0e56fb6aebf15316 (v0.12.0-65), the Klipper of QIDI's
+#          image PLus4_2024_6_29: its klippy does not talk to firmware built from Klipper v0.13 ("Multi-byte msgtag").
 #   KLIPPER_COMMIT: default bfb71bc2 (v0.12.0-125, 2024-03-15): the Klipper of BTT's CB1 image V2.3.4,
 #          so that the chips' firmware is the one that image's own checkout would build.
 # Needs: git, make, python3, an arm-none-eabi-gcc on PATH (or CROSS_PREFIX=/path/to/arm-none-eabi-).
@@ -38,7 +43,25 @@ CONFIG_STM32_CLOCK_REF_8M=y
 CONFIG_STM32_MMENU_CANBUS_PB0_PB1=y
 CONFIG_CANBUS_FREQUENCY=1000000"
         WANT=CONFIG_CANBUS_FREQUENCY=1000000 ;;
-    *) echo "BOARD: octopus-v1.1 or ebb36-v1.2" >&2; exit 2 ;;
+    plus4-mainboard)
+        CONFIG="CONFIG_LOW_LEVEL_OPTIONS=y
+CONFIG_MACH_STM32=y
+CONFIG_MACH_STM32F401=y
+CONFIG_STM32_FLASH_START_8000=y
+CONFIG_STM32_CLOCK_REF_8M=y
+CONFIG_STM32_SERIAL_USART1=y
+CONFIG_SERIAL_BAUD=500000"
+        WANT=CONFIG_SERIAL_BAUD=500000 ;;
+    plus4-toolhead)
+        CONFIG="CONFIG_LOW_LEVEL_OPTIONS=y
+CONFIG_MACH_STM32=y
+CONFIG_MACH_STM32F103=y
+CONFIG_STM32_FLASH_START_2000=y
+CONFIG_STM32_CLOCK_REF_8M=y
+CONFIG_STM32_SERIAL_USART1_ALT_PB7_PB6=y
+CONFIG_SERIAL_BAUD=500000"
+        WANT=CONFIG_STM32_SERIAL_USART1_ALT_PB7_PB6=y ;;
+    *) echo "BOARD: octopus-v1.1, ebb36-v1.2, plus4-mainboard or plus4-toolhead" >&2; exit 2 ;;
 esac
 command -v "${CROSS_PREFIX}gcc" >/dev/null || { echo "no ${CROSS_PREFIX}gcc: install an ARM cross compiler (arm-none-eabi-gcc, -newlib) or give CROSS_PREFIX" >&2; exit 1; }
 

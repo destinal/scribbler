@@ -810,6 +810,13 @@ impl Check<'_> {
                 self.out.ok += 1;
                 return;
             }
+            // (a thermocouple converter in the thermistor's place: the section's sensor_pin is its select line)
+            if key == "sensor_pin"
+                && here.iter().any(|(i, s)| self.m.parts[*i].rule == "thermistor" && self.m.parts[*i].cfg == owner && s == "cs")
+            {
+                self.out.ok += 1;
+                return;
+            }
             let p = self.m.parts[*i].clone();
             let what = format!("expects {}'s {signal} line; {} is {}'s {s} ({})", noun(rule), r.pin, p.id, self.place(&p, s));
             let own = mine.first().map(|i| self.m.parts[*i].clone());

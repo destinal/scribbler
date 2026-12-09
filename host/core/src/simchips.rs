@@ -106,14 +106,14 @@ pub fn chip_named(desc: &Value, name: &str) -> Option<String> {
 }
 
 /// The chip families the simulated chip has a model of on a serial port of the board.
-const ON_SERIAL: &[&str] = &["gd32f303", "gd32e230", "at32f403a", "n32g455", "n32g430"];
+const ON_SERIAL: &[&str] = &["gd32f303", "gd32e230", "at32f403a", "n32g455", "n32g430", "stm32f401"];
 /// ... and on USB alone (klipper_sim_usb.c.inc).
 const ON_USB: &[&str] = &["stm32f103", "at32f415", "rp2040", "stm32f446", "stm32g0b1"];
 /// ... and on a CAN bus, by the canbus_uuid printer.cfg names (klipper_sim_can.c.inc; F5's generic boards: the EBB36).
 const ON_CAN: &[&str] = &["stm32g0b1", "stm32f446"];
 /// The families that have a simulated model only, no emulated one yet (F5: qemu/hw/arm/generic_chips.c.inc): a printer
 /// with one of them runs it simulated, and setting it to emulated is refused.
-const SIMULATED_ONLY: &[&str] = &["stm32f446", "stm32g0b1"];
+const SIMULATED_ONLY: &[&str] = &["stm32f446", "stm32g0b1", "stm32f401"];
 
 /// Whether a chip family has no emulated model yet (it can only be simulated).
 pub fn simulated_only(family: &str) -> bool {

@@ -1,0 +1,19 @@
+{
+  "schema": "device",
+  "id": "thermocouple/max6675",
+  "rev": 1,
+  "name": "Maxim MAX6675 thermocouple converter",
+  "kind": "thermocouple",
+  "about": "A type K thermocouple read by a MAX6675 converter, in a thermistor's place: the firmware reads 16 bits from it over three pins (a software SPI bus; nothing is sent to it), 0.25 degrees C a step, 0 to 1023.75 C. It answers with the temperature of the heater it senses. Emulated chips only: the simulated chip has no model of Klipper's thermocouple commands yet. An open thermocouple cannot be set yet.",
+  "netlist": {
+    "plugs": "spi-soft",
+    "signals": ["cs", "clk", "miso"],
+    "rule": "thermistor",
+    "thermocouple": "max6675",
+    "params": {}
+  },
+  "sources": [
+    "Maxim's MAX6675 data sheet (19-2235): the 16-bit word - a dummy sign bit, 12 bits of temperature, the open-thermocouple bit, the device ID bit, a three-state bit - shifted out most significant bit first, a new bit at each falling edge of the clock",
+    "Klipper's src/thermocouple.c and klippy/extras/spi_temperature.py (MAX6675: SPI mode 0, two bytes read)"
+  ]
+}

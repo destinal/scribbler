@@ -190,6 +190,7 @@ struct GD32State {
     struct At32 *at;
     uint32_t sram_size;             /* 0: an F303's 64 KiB */
     int us_irqn;                    /* 0: USART1's own interrupt; else the one of the UART that stands in its place */
+    bool us_on_usart0;              /* a whole chip whose line to the printer is USART0 (PA9/PA10 or PB6/PB7), not USART1: the QIDI Plus 4's tool head */
     /* a byte sent on SPI bus `bus` (1..4, the chip's numbering): what came back */
     uint8_t (*spi_bus_byte)(void *board, int bus, uint8_t out);
     /* the coil of a nozzle's probe on the pin a timer counts (at32.c, "the coil"): its frequency now, Hz; 0: none */

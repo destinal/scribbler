@@ -4967,6 +4967,13 @@ typedef struct BoardDesc {
     bool sd_loader[NMCU];
 #define E3V3SE_APP 0x08007000
     /*
+     * The same for another board whose chip starts a program behind a loader that is in no file of
+     * ours: where the program is linked ("board": "plus4-toolhead" - the QIDI Plus 4's tool head,
+     * an STM32F103 build at 0x08002000 behind Katapult's 8 KiB; USART1 on PB6/PB7).
+     */
+    uint32_t loader_app[NMCU];
+#define PLUS4_HEAD_APP 0x08002000
+    /*
      * CoreXY: the X and Y entries are the two belt motors, A = x + y and B = x - y.
      * Sensorless: no end switches; a motor that is driven against the end of its travel
      * stalls and its driver says so on its DIAG pin.
@@ -5217,6 +5224,14 @@ typedef struct BoardDesc {
         int pin, count;
     } led[NLED];
     AccelDesc accel[NACCEL];
+    /*
+     * A thermocouple converter in the place of the hot end's thermistor ("thermocouple": a
+     * MAX6675 on three pins of a chip - the QIDI Plus 4's tool head); cs NOPIN: none.  The
+     * hot end then has no analogue input ("adc_mcu": -1).
+     */
+    struct {
+        int cs, clk, miso;
+    } tc;
     bool accel_ideal;               /* "accel_ideal" (the setting; less faithful): accelerometers without their noise and offsets */
     bool accel_exact;               /* "accel_exact" (likewise): each reading the acceleration at its instant, at the nominal rate */
     struct {                        /* a PCF8574 (eight pins behind an I2C address) on two pins of a chip, or scl NOPIN */
@@ -5780,6 +5795,10 @@ struct BoardState {
     int64_t kw_reach_low;               /* the least reach of the steps queued in this episode, when that slowed time (kw_reach_pct()); INT64_MAX none */
 
     Accel accel[NACCEL];
+    struct {
+        bool selected, clk;
+        uint16_t out;               /* the bits still to go out, the next one on top */
+    } tc;
 
     /* motors the chip drives itself: see board_motor_sense() */
     struct {
@@ -9509,6 +9528,49 @@ static uint8_t accel_spi_byte(Accel *a, uint8_t in)
     return back;
 }
 
+/*
+ * A MAX6675 on a software SPI bus.  It measures while it is not selected; when its select line
+ * goes low the measurement is held and its top bit is on the data line, and each falling edge
+ * of the clock puts the next bit out (the firmware reads at the rising edges).  The 16 bits: a
+ * dummy 0, the temperature in quarters of a degree C (12 bits, 0 to 1023.75), "the thermocouple
+ * is open" (never here), the device's ID bit (0) and a bit that floats (0).  The temperature is
+ * the hot end's own, with no noise and none of the converter's 0.22 s between measurements.
+ */
+static bool tc_pin(BoardState *s, int pin, int level)
+{
+    const BoardDesc *d = s->d;
+
+    if (d->tc.cs == NOPIN || !pin_here(s, d->tc.cs)) {
+        return false;
+    }
+    if (pin == d->tc.cs) {
+        bool selected = level == 0;
+
+        if (selected && !s->tc.selected) {
+            double quarters;
+
+            heater_advance(s, &s->hotend);
+            quarters = MIN(MAX(s->hotend.temp * 4 + 0.5, 0), 4095);
+            s->tc.out = (uint16_t)quarters << 3;
+            pin_set(s, d->tc.miso, s->tc.out >> 15);
+            s->tc.out <<= 1;
+        }
+        s->tc.selected = selected;
+        return true;
+    }
+    if (pin == d->tc.clk) {
+        bool clk = level != 0;
+
+        if (s->tc.selected && s->tc.clk && !clk) {
+            pin_set(s, d->tc.miso, s->tc.out >> 15);
+            s->tc.out <<= 1;
+        }
+        s->tc.clk = clk;
+        return s->tc.selected;
+    }
+    return false;
+}
+
 static bool accel_pin(Accel *a, int pin, int level)
 {
     BoardState *s = a->board;
@@ -11027,6 +11089,9 @@ static void board_pin_out(void *opaque, int chip_pin, int level)
      * Two accelerometers on one chip may share clock and data lines: each is shown the
      * edge, the one whose select line is low takes it.
      */
+    if (tc_pin(s, pin, level)) {
+        return;
+    }
     for (i = k = 0; i < NACCEL; i++) {
         k |= accel_pin(&s->accel[i], pin, level);
     }
@@ -11941,6 +12006,14 @@ static char *boards_get_description(Object *obj, Error **errp)
         }
         g_string_append(o, "]}, ");
     }
+    if (d->tc.cs != NOPIN) {
+        g_string_append(o, "\"thermocouple\": {\"type\": \"max6675\", ");
+        desc_put_pin(o, "cs", d->tc.cs);
+        desc_put_pin(o, "clk", d->tc.clk);
+        desc_put_pin(o, "miso", d->tc.miso);
+        g_string_truncate(o, o->len - 2);
+        g_string_append(o, "}, ");
+    }
     g_string_append(o, "\"accels\": [");
     for (i = k = 0; i < NACCEL; i++) {
         const AccelDesc *a = &d->accel[i];
@@ -12177,7 +12250,9 @@ static const BoardDesc *desc_load(const char *path)
                                    !g_strcmp0(qdict_get_try_str(sub, "family"), "at32f415") ? AT32_F415 : 0;
                 d->creator5[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "creator5");
                 d->no_boot_stage[d->nmcu] = !qdict_get_try_bool(sub, "boot_stage", true);
-                d->sd_loader[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "e3v3se");
+                d->sd_loader[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "e3v3se") ||
+                                        !g_strcmp0(qdict_get_try_str(sub, "board"), "plus4-toolhead");
+                d->loader_app[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "plus4-toolhead") ? PLUS4_HEAD_APP : E3V3SE_APP;
                 d->family[d->nmcu++] = !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32e230") ? GD32_E230 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32h737") ? GD32_H737 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "n32g455") ? GD32_N32G455 :
@@ -12605,6 +12680,14 @@ static const BoardDesc *desc_load(const char *path)
         }
     }
     d->accel_ideal = qdict_get_try_bool(o, "accel_ideal", false);
+    sub = qdict_get_qdict(o, "thermocouple");
+    d->tc.cs = desc_pin(sub, "cs");
+    d->tc.clk = desc_pin(sub, "clk");
+    d->tc.miso = desc_pin(sub, "miso");
+    if (d->tc.cs != NOPIN && (d->tc.clk == NOPIN || d->tc.miso == NOPIN || g_strcmp0(qdict_get_try_str(sub, "type"), "max6675"))) {
+        error_report("desc: \"thermocouple\": a \"type\" \"max6675\" with its \"cs\", \"clk\" and \"miso\" pins");
+        exit(1);
+    }
     d->accel_exact = qdict_get_try_bool(o, "accel_exact", false);
     for (i = 0; i < 2; i++) {
         d->bed_size[i] = desc_item(qdict_get_qlist(o, "bed_size"), i, 220);
@@ -13123,6 +13206,11 @@ static void boards_init(MachineState *machine)
         icount_idle_catch_up = !scribbler_getenv("IDLE_CATCHUP") || atoi(scribbler_getenv("IDLE_CATCHUP")) != 0;
         /* its boot loader reads the SD card; it says nothing on the line to the printer */
         s->bootloader = false;
+        if (d->loader_app[s->chip] == PLUS4_HEAD_APP) {
+            /* the Plus 4's tool head: Klipper's line is USART1 as ST counts (GigaDevice's USART0), on PB6/PB7 */
+            mcu->us_on_usart0 = true;
+            mcu->us_irqn = 37;
+        }
     }
     if (s->uid_tag) {
         mcu->uid[10] = s->uid_tag;              /* (before gd32_init(), which puts the number where the program reads it) */
@@ -13159,8 +13247,8 @@ static void boards_init(MachineState *machine)
          */
         uint8_t *flash = gd32_flash(mcu);
 
-        gd32_load_image(mcu, machine->kernel_filename, E3V3SE_APP);
-        memcpy(flash, flash + (E3V3SE_APP - 0x08000000), 8);
+        gd32_load_image(mcu, machine->kernel_filename, d->loader_app[s->chip]);
+        memcpy(flash, flash + (d->loader_app[s->chip] - 0x08000000), 8);
     } else if (machine->kernel_filename && (d->stm32[s->chip] || d->at32[s->chip])) {
         stm32_load(mcu, machine->kernel_filename);  /* (an Artery chip's firmware too is its flash from the start) */
     } else if (machine->kernel_filename && (d->family[s->chip] == GD32_N32G455 || d->family[s->chip] == GD32_N32G430)) {

@@ -554,6 +554,7 @@ pub fn device() -> Value {
             ("network", text(), "For a network adapter: \"ethernet\" or \"wifi\"."),
             ("kit_name", text(), "The kit it belongs to, by its plain name."),
             ("points", list(list(number())), "For a thermistor: [temperature, ohm] points of its curve."),
+            ("thermocouple", text(), "For a thermocouple converter in a thermistor's place: its kind (\"max6675\")."),
         ],
         &["rule"],
     );

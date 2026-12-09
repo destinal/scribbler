@@ -336,6 +336,19 @@ static bool sim_spi(void *opaque, int cs_pin, const uint8_t *out, uint8_t *in, i
     BoardState *s = c->board;
     int i, n;
 
+    for (i = 0; i < s->d->ndriver && cs_pin >= 0; i++) {
+        /* a stepper driver on SPI (a TMC2240, on a bus of the chip or on pins of its own: found by its select pin) */
+        Driver *d = &s->driver[i];
+
+        if (d->cs_pin == NOPIN || d->cs_pin != (s->chip << 8 | cs_pin)) {
+            continue;
+        }
+        d->spi_n = 0;                   /* selected: a datagram begins */
+        for (n = 0; n < len; n++) {
+            in[n] = driver_spi_byte(d, out[n]);
+        }
+        return true;
+    }
     if (s->d->lcd.clk != NOPIN && cs_pin >= 0 && s->d->lcd.cs == (s->chip << 8 | cs_pin)) {
         /* the screen the chip draws (the SV08's UC1701): its bytes, a command or picture by the A0 line Klipper has set */
         bool picture = s->d->lcd.a0 != NOPIN && pin_get(s, s->d->lcd.a0);

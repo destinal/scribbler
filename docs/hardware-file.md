@@ -634,6 +634,7 @@ A connector:
 | `network` | text | For a network adapter. |
 | `kit_name` | text | The plain name of the kit it belongs to. |
 | `points` | list | For a thermistor: `[temperature, ohm]` points of its curve. |
+| `thermocouple` | text | For a thermocouple converter in a thermistor's place: its kind (`"max6675"`). |
 
 ### Kit files
 

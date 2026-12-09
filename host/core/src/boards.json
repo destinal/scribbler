@@ -105,6 +105,19 @@
   "usb": {"stick": {"bus": "usb-bus.1"}},
   "adb": {"network": true, "guest_port": 5555, "arch": "aarch64", "uart": 1}
  },
+ "rk3328": {
+  "name": "Plus 4 main board", "soc": "Rockchip RK3328", "family": "rockchip-rk3328",
+  "emulator": "qemu-system-aarch64", "machine": "qidi-plus4",
+  "uarts": 3, "console": 3, "rotate": null, "tb_size": 1024,
+  "image": "extlinux-disk",
+  "kernel": {"image": "kernel.img", "dtb": "board.dtb", "initrd": "initrd.img", "append": ""},
+  "data": {"dir": "/home/mks", "mbr_partition": 2},
+  "networks": {"ethernet": {"nic": "user", "device": "usb-net,bus=usb-bus.1,port=1"}},
+  "usb": {"stick": {"bus": "usb-bus.0"}},
+  "shell": null,
+  "adb": {"network": true, "guest_port": 5555, "arch": "aarch64"},
+  "chips": {"reconnect_ms": 500}
+ },
  "creator5": {
   "name": "Creator 5 mainboard", "soc": "Ingenic X2600", "family": "ingenic-x2600",
   "emulator": "qemu-system-mipsel", "machine": "creator5",

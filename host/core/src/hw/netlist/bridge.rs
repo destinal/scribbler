@@ -793,7 +793,20 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 let sensor = m.parts.iter().find(|t| t.rule == "thermistor" && t.raw["senses"] == json!(p.id));
                 let adc = sensor
                     .and_then(|t| t.signals.get("signal"))
-                    .and_then(|pin| Some((pin.chip, crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin)?)));
+                    .and_then(|pin| Some((json!(pin.chip), crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin)?)));
+                // a thermocouple converter in the thermistor's place (a MAX6675 on three pins of a chip): no analogue
+                // input; the emulator answers the chip's reads on those pins with the heater's temperature
+                let converter = sensor
+                    .filter(|_| key == "hotend" && !further && !d.contains_key("thermocouple"))
+                    .and_then(|t| Some((t, defs.get("devices", &t.is)?["netlist"]["thermocouple"].as_str()?.to_string())))
+                    .and_then(|(t, kind)| Some((kind, t.signals.get("cs")?, t.signals.get("clk")?, t.signals.get("miso")?)));
+                let adc = match (&converter, adc) {
+                    (Some(_), _) => Some((json!(-1), 0)),
+                    (None, adc) => adc,
+                };
+                if let Some((kind, cs, clk, miso)) = &converter {
+                    d.insert("thermocouple".into(), json!({"type": kind, "cs": cs.text(), "clk": clk.text(), "miso": miso.text()}));
+                }
                 match (p.signals.get("gate"), adc) {
                     (Some(gate), Some((chip, channel))) => {
                         let mut h = json!({"pin": gate.text(), "adc_mcu": chip, "adc_channel": channel});

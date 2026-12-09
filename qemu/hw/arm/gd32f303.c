@@ -1612,6 +1612,10 @@ static void rcu_changed(GD32State *s)
 
     s->us_clk = div & 4 ? hz >> (div - 3) : hz;         /* USART1 is on APB1 */
     s->can0.clock_hz = s->us_clk;                       /* and CAN0 */
+    if (s->us_on_usart0) {
+        div = s->rcu[0x04 / 4] >> 11 & 7;               /* USART0 is on APB2 */
+        s->us_clk = div & 4 ? hz >> (div - 3) : hz;
+    }
 
     if (hz != s->hz) {
         s->cyc_base = gd32_cycles(s);
@@ -2302,6 +2306,10 @@ static uint64_t periph_read(void *opaque, hwaddr addr, unsigned size)
     if (s->stm32 && stm32_periph_read(s, page, reg, &v)) {
         return v;
     }
+    if (s->us_on_usart0 && (page == USART0 || page == USART1)) {
+        /* the line to the printer is USART0's (us_on_usart0); nothing is on USART1 then */
+        return page == USART0 ? usart_read(s, reg) : reg == 0 ? US_TC | US_TBE : 0;
+    }
     if (s->whole && whole_read(s, page, reg, &v)) {
         return v;
     }
@@ -2373,6 +2381,12 @@ static void periph_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         return;
     }
     if (s->stm32 && stm32_periph_write(s, page, reg, val)) {
+        return;
+    }
+    if (s->us_on_usart0 && (page == USART0 || page == USART1)) {
+        if (page == USART0) {
+            usart_write(s, reg, val);
+        }
         return;
     }
     if (s->whole && whole_write(s, page, reg, val)) {

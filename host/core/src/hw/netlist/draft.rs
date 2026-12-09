@@ -435,6 +435,21 @@ impl Raise<'_> {
         // (cfg.rs's own figure unless the configuration is of a mains bed: nothing in a configuration says a heater's power)
         p.marks.insert("watts".into(), json!(GUESSED));
         self.add(p, section, "heater_pin");
+        // a thermocouple converter in the thermistor's place (sensor_type: MAX6675, on three pins of a chip)
+        let converter = self.cfg.get(section).and_then(|s| s.get("sensor_type")).is_some_and(|t| t.trim().eq_ignore_ascii_case("MAX6675"));
+        let bus = |key: &str| self.pins.of(section, key).map(|(c, p, _)| (c, p));
+        if let (true, Some(cs), Some(clk), Some(miso)) =
+            (converter, bus("sensor_pin"), bus("spi_software_sclk_pin"), bus("spi_software_miso_pin"))
+        {
+            let mut t = Proto::new(&format!("{}_temp", id.trim_end_matches("_heater")), "thermocouple/max6675");
+            t.lines.insert("cs".into(), cs);
+            t.lines.insert("clk".into(), clk);
+            t.lines.insert("miso".into(), miso);
+            t.fields.insert("senses".into(), json!(id));
+            self.add(t, section, "sensor_pin");
+            self.raised.push(key);
+            return;
+        }
         let chip = h["adc_mcu"].as_u64().unwrap_or(0) as usize;
         let pin = self
             .pins

@@ -145,6 +145,13 @@
         "bed0_110_G21-bed0_025_000.bin"
       ]
     },
+    "qidi/plus4": {
+      "fw": [
+        "klipper-plus4-mainboard.bin",
+        "klipper-plus4-toolhead.bin"
+      ],
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 128\n[stepper_z1]\nmicrosteps: 128\n[extruder]\nmicrosteps: 16\n"
+    },
     "sovol/sv08": {
       "fw": [
         "Sv08_klipper_7.22.bin"
