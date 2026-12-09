@@ -202,6 +202,90 @@ pub fn development(image: &Path, o: &Options, board: &Board, say: &dyn Fn(&str))
     Ok(())
 }
 
+/// The serial line the adb daemon's start-up script on a printer's disk serves (`--tty /dev/ttySn`), if any.
+fn script_tty(script: &str) -> Option<u32> {
+    let at = script.find("--tty /dev/ttyS")? + "--tty /dev/ttyS".len();
+    script[at..].chars().take_while(char::is_ascii_digit).collect::<String>().parse().ok()
+}
+
+/// The script with every mention of the serial line `from` turned into `to` (the daemon's
+/// `--tty` and the service's hold on the line).
+fn script_moved(script: &str, from: u32, to: u32) -> String {
+    let (old, new) = (format!("/dev/ttyS{from}"), format!("/dev/ttyS{to}"));
+    // (ttyS1 must not catch ttyS10: only a mention not followed by a digit)
+    let mut out = String::with_capacity(script.len());
+    let mut rest = script;
+    while let Some(at) = rest.find(&old) {
+        let after = &rest[at + old.len()..];
+        out.push_str(&rest[..at]);
+        out.push_str(if after.starts_with(|c: char| c.is_ascii_digit()) { &old } else { &new });
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
+/// adb's serial line follows the board: the Nebula Pad's was ttyS6 until 2026-12-09, the line of
+/// the Ender-5 Max's leveling board on the real printers, and is now ttyS5, which no Creality
+/// printer on the pad uses (boards.json "adb"; a model's own "adb_uart" before it). A printer made
+/// before keeps its adb over the line: at each start the start-up script scribbler put on its
+/// disk (rootfs_data: /upper/etc/init.d/S09nocry_adbd - scribbler's own file, nothing of the
+/// firmware's) is pointed at the board's line if it names another, and the printer's setting
+/// `adb_uart` with it. A shell of its own on that line gives way to adb, as on a printer made now
+/// (its script goes, and `shell`). A disk whose changes are discarded (disk_changes=discard) is
+/// left as it is, and so is the setting: adb stays on its old line there, which still works.
+/// Some(line) when something was changed.
+pub fn adb_line_follows_board(m: &mut crate::machine::Machine) -> Result<Option<String>> {
+    let Ok(board) = m.board() else { return Ok(None) };
+    let (model, image, id) = (m.model(), m.image(), m.id.clone());
+    follow_board(&image, &board, &model, &mut m.meta["settings"], &id)
+}
+
+/// `adb_line_follows_board` on the disk image and the printer's settings.
+fn follow_board(
+    image: &Path,
+    board: &Board,
+    model: &serde_json::Value,
+    settings: &mut serde_json::Value,
+    id: &str,
+) -> Result<Option<String>> {
+    let Some(was) = settings["adb_uart"].as_u64().map(|u| u as u32) else { return Ok(None) };
+    let Some((board_uart, _)) = board.adb_uart() else { return Ok(None) };
+    if board.image_kind() != "creality-ingenic" || model["development"] == "initramfs" || crate::diskimage::discards(settings) {
+        return Ok(None);
+    }
+    let uart = model["adb_uart"].as_u64().map_or(board_uart, |u| u as u32);
+    let script_path = format!("/upper/etc/init.d/{ADB_SCRIPT}");
+    let fs = crate::disk::Fs::open(image, board.overlay_partition());
+    let script = fs.as_ref().map(|fs| String::from_utf8_lossy(&fs.read(&script_path)).into_owned()).unwrap_or_default();
+    let on_disk = script_tty(&script);
+    if was == uart && on_disk.is_none_or(|u| u == uart) {
+        return Ok(None);
+    }
+    let from = on_disk.unwrap_or(was);
+    let shell_there = board.shell().is_some_and(|(u, _)| u == uart);
+    let mut shell_gone = false;
+    if let (Some(fs), Some(old)) = (&fs, on_disk.filter(|u| *u != uart)) {
+        let tmp = std::env::temp_dir().join(format!("scribbler-adb-script-{}", std::process::id()));
+        std::fs::write(&tmp, script_moved(&script, old, uart))?;
+        let r = fs.write(&script_path, &tmp);
+        let _ = std::fs::remove_file(&tmp);
+        r?;
+        fs.script(&[format!("sif {script_path} mode 0100755"), format!("sif {script_path} uid 0"), format!("sif {script_path} gid 0")])?;
+        if shell_there && fs.list("/upper/etc/init.d").iter().any(|e| e.name == SHELL_SCRIPT) {
+            fs.script(&[format!("rm /upper/etc/init.d/{SHELL_SCRIPT}")])?;
+            shell_gone = true;
+        }
+    }
+    settings["adb_uart"] = serde_json::json!(uart);
+    if shell_there && settings["shell"] == true {
+        settings.as_object_mut().map(|o| o.remove("shell"));
+        shell_gone = true;
+    }
+    let shell = if shell_gone { format!("; the shell that was there is now adb's (scribbler adb {id})") } else { String::new() };
+    Ok(Some(format!("adb's serial line moved from ttyS{from} to ttyS{uart}, which the real printers leave free{shell}")))
+}
+
 /// The CFS-C line's start-up script for the adb daemon, in the initramfs's /etc/init.d (rcS runs
 /// them in order before seed.sh): rootfs_data mounted read-only on /run/scribbler once its
 /// device is there (mdev makes it at S10), then nocry-adbd from it, again when it ends; what it
@@ -392,6 +476,106 @@ mod tests {
                 && format!("/run/scribbler{INITRAMFS_ADBD}") == "/run/scribbler/nocry-adbd"
         );
         assert!(INITRAMFS_ADB_SCRIPT > "etc/init.d/S10mdev" && INITRAMFS_SHELL_SCRIPT > "etc/init.d/S10mdev");
+    }
+
+    #[test]
+    fn the_adb_script_names_its_line() {
+        let six = crate::allwinner::with_tty(ADB_SERVICE, Some(6), true);
+        assert_eq!(script_tty(&six), Some(6));
+        assert_eq!(script_tty(ADB_SERVICE), None);
+        let five = script_moved(&six, 6, 5);
+        assert_eq!(five, crate::allwinner::with_tty(ADB_SERVICE, Some(5), true));
+        assert!(!five.contains("ttyS6") && five.matches("/dev/ttyS5").count() == 3, "{five}");
+        // ttyS1 does not catch ttyS10
+        assert_eq!(script_moved("--tty /dev/ttyS10 /dev/ttyS1;", 1, 5), "--tty /dev/ttyS10 /dev/ttyS5;");
+    }
+
+    /// A disk with rootfs_data as `development` leaves it: ext4, the adb script (on `uart`) and the shell's.
+    fn disk_with_services(name: &str, uart: u32, shell: bool) -> std::path::PathBuf {
+        use std::io::{Seek, SeekFrom, Write};
+        let image = std::env::temp_dir().join(format!("scribbler-adbline-{name}-{}.img", std::process::id()));
+        let total: u64 = 16 * 2048; // 16 MiB in sectors
+        let part = crate::allwinner::Part { name: "rootfs_data", first: 2048, sectors: 12 * 2048 };
+        let (head, tail) = crate::allwinner::gpt(total, std::slice::from_ref(&part));
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&image).unwrap();
+        f.set_len(total * 512).unwrap();
+        f.write_all(&head).unwrap();
+        f.seek(SeekFrom::Start((total - 33) * 512)).unwrap();
+        f.write_all(&tail).unwrap();
+        crate::ext4::make(&mut f, part.first * 512, part.sectors * 512, "").unwrap();
+        drop(f);
+        let fs = crate::disk::Fs::open(&image, "rootfs_data").unwrap();
+        fs.mkdirs("/upper/etc/init.d").unwrap();
+        let tmp = image.with_extension("script");
+        let put = |path: &str, text: &str| {
+            std::fs::write(&tmp, text).unwrap();
+            fs.write(path, &tmp).unwrap();
+        };
+        put(&format!("/upper/etc/init.d/{ADB_SCRIPT}"), &crate::allwinner::with_tty(ADB_SERVICE, Some(uart), true));
+        if shell {
+            put(&format!("/upper/etc/init.d/{SHELL_SCRIPT}"), SHELL_SERVICE);
+        }
+        let _ = std::fs::remove_file(tmp);
+        image
+    }
+
+    #[test]
+    fn a_printer_made_with_adb_on_ttys6_moves_to_ttys5() {
+        let nebula = Board::by_id("nebula").unwrap();
+        assert_eq!(nebula.adb_uart(), Some((5, "")), "no real printer on the pad uses ttyS5");
+        let ke = serde_json::json!({"id": "ender3-v3-ke"});
+        let image = disk_with_services("ke", 6, true);
+        let mut settings = serde_json::json!({"adb": true, "adb_uart": 6, "shell": true});
+        let said = follow_board(&image, &nebula, &ke, &mut settings, "t1").unwrap().unwrap();
+        assert_eq!(said, "adb's serial line moved from ttyS6 to ttyS5, which the real printers leave free; the shell that was there is now adb's (scribbler adb t1)");
+        assert_eq!(settings, serde_json::json!({"adb": true, "adb_uart": 5}));
+        let fs = crate::disk::Fs::open(&image, "rootfs_data").unwrap();
+        let script = String::from_utf8(fs.read(&format!("/upper/etc/init.d/{ADB_SCRIPT}"))).unwrap();
+        assert_eq!(script, crate::allwinner::with_tty(ADB_SERVICE, Some(5), true));
+        assert!(!fs.list("/upper/etc/init.d").iter().any(|e| e.name == SHELL_SCRIPT));
+        // once: the next start finds nothing to do
+        assert_eq!(follow_board(&image, &nebula, &ke, &mut settings, "t1").unwrap(), None);
+        let _ = std::fs::remove_file(&image);
+
+        // without a shell; and a disk whose rootfs_data lost the script (a factory reset): the setting alone
+        let image = disk_with_services("noshell", 6, false);
+        let mut settings = serde_json::json!({"adb": true, "adb_uart": 6});
+        let said = follow_board(&image, &nebula, &ke, &mut settings, "t2").unwrap().unwrap();
+        assert_eq!(said, "adb's serial line moved from ttyS6 to ttyS5, which the real printers leave free");
+        let fs = crate::disk::Fs::open(&image, "rootfs_data").unwrap();
+        fs.script(&[format!("rm /upper/etc/init.d/{ADB_SCRIPT}")]).unwrap();
+        let mut settings = serde_json::json!({"adb": true, "adb_uart": 6});
+        assert!(follow_board(&image, &nebula, &ke, &mut settings, "t2").unwrap().is_some());
+        assert_eq!(settings["adb_uart"], 5);
+        let _ = std::fs::remove_file(&image);
+
+        // the setting already says 5 but another disk of the printer's (`disk ID`) still has ttyS6: the script follows
+        let image = disk_with_services("otherdisk", 6, false);
+        let mut settings = serde_json::json!({"adb": true, "adb_uart": 5});
+        assert!(follow_board(&image, &nebula, &ke, &mut settings, "t3").unwrap().is_some());
+        assert_eq!(
+            script_tty(&String::from_utf8_lossy(
+                &crate::disk::Fs::open(&image, "rootfs_data").unwrap().read(&format!("/upper/etc/init.d/{ADB_SCRIPT}"))
+            )),
+            Some(5)
+        );
+        let _ = std::fs::remove_file(&image);
+
+        // disk_changes=discard: the file is left as it is, and adb stays where it was
+        let image = disk_with_services("discard", 6, false);
+        let mut settings = serde_json::json!({"adb": true, "adb_uart": 6, "disk_changes": "discard"});
+        assert_eq!(follow_board(&image, &nebula, &ke, &mut settings, "t4").unwrap(), None);
+        assert_eq!(settings["adb_uart"], 6);
+        let _ = std::fs::remove_file(&image);
+
+        // a K1 (adb on ttyS5 from the start) and a printer without adb on a line: nothing
+        let k1 = Board::by_id("k1").unwrap();
+        let image = disk_with_services("k1", 5, true);
+        let mut settings = serde_json::json!({"adb": true, "adb_uart": 5, "shell": true});
+        assert_eq!(follow_board(&image, &k1, &serde_json::json!({"id": "k1c"}), &mut settings, "t5").unwrap(), None);
+        let mut settings = serde_json::json!({"adb": true});
+        assert_eq!(follow_board(&image, &nebula, &ke, &mut settings, "t5").unwrap(), None);
+        let _ = std::fs::remove_file(&image);
     }
 
     /// A whole new image from a firmware, with the services: only where the firmware and

@@ -1142,6 +1142,8 @@ impl Machine {
         crate::diskimage::before_start(self)?;
         // a K1-family or Nebula Pad disk made before it had its chip's size: grown by the room after its table, once
         let grown = crate::diskimage::grow_old_ingenic(self)?;
+        // a Nebula Pad printer made with adb on the line its board no longer gives adb (ttyS6): its script follows, once
+        let adb_moved = crate::ingenic::adb_line_follows_board(self)?;
         // an image started by its extlinux.conf: U-Boot's part - the kernel, RAM disk and device tree it names (`extlinux`)
         if self.board().is_ok_and(|b| b.image_kind() == crate::extlinux::KIND) {
             crate::extlinux::boot_files(&self.image(), &self.dir)?;
@@ -1161,6 +1163,9 @@ impl Machine {
         let mut note = self.prepare()?;
         if let Some(g) = grown {
             note = Some(note.into_iter().chain([g]).collect::<Vec<_>>().join("\n"));
+        }
+        if let Some(a) = adb_moved {
+            note = Some(note.into_iter().chain([a]).collect::<Vec<_>>().join("\n"));
         }
         if !moved.is_empty() {
             note = Some(note.into_iter().chain(moved).collect::<Vec<_>>().join("\n"));
@@ -2814,8 +2819,7 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     // adb on the board's spare UART besides (`adblink`), with a daemon that serves a serial line
     // (nocry-adbd since 0.2.0); an older one is started for the network alone, as it was
     if let (Some(adbd), Some((board_uart, _))) = (&dev.adb, board.adb_uart()) {
-        // a model whose own chips use the board's spare UART takes another (models.json "adb_uart": the Ender-5 Max's
-        // leveling board is on ttyS6, so adb goes on the shell's ttyS5, and the shell with it)
+        // a model whose own chips use the board's spare UART takes another (models.json "adb_uart")
         let uart = m["adb_uart"].as_u64().map_or(board_uart, |u| u as u32);
         if uart != board_uart {
             say(&format!("adb: ttyS{board_uart} is one of this printer's chip lines: adb on ttyS{uart}"));

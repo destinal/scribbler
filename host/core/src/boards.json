@@ -9,7 +9,7 @@
   "usb": {"option": "usb=on", "hub": "usb2", "stick": {"bus": "usb-bus.0"}, "composite": ["camera", "storage"], "composite_gap_ms": 0,
           "composite_stock_camera": "udev-rule"},
   "shell": {"uart": 5, "option": ""},
-  "adb": {"network": true, "guest_port": 5555, "arch": "mips", "uart": 6},
+  "adb": {"network": true, "guest_port": 5555, "arch": "mips", "uart": 5},
   "chips": {"bootloader": true, "writable": true}
  },
  "k1": {

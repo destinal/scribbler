@@ -15,7 +15,7 @@
   "chips": {"mcu": {"loader": "mcu0_120_G32"}, "nozzle_mcu": {"loader": "noz0_120_G30"},
             "leveling_mcu": {"firmware": "bed0_110_G21-bed0_003_000.bin", "family": "gd32e230", "simulated_only": true, "loader": "bed0_110_G21"}},
   "chips_note": "The three boot loaders call themselves mcu0_120_G32, noz0_120_G30 and bed0_110_G21 (the K1's IDs): read from ONE real Ender-5 Max's /tmp/mcu_update.log (2026-12-08, a unit running SimpleAF). Creality's F004 update names its two chip files mcu0_001_G32 and noz0_001_G30 and has none for the leveling board, so its own updater finds no file for a real unit's loaders, writes nothing and only starts the chips. What program the factory puts on the three chips is therefore not known: the update's two 005 programs stand in for the mainboard's and the tool head's, and the leveling board is simulated. Whether units with 001 loaders exist is not known either.",
-  "fw_also": ["K1/bed0_110_G21-bed0_003_000.bin"], "adb_uart": 5,
+  "fw_also": ["K1/bed0_110_G21-bed0_003_000.bin"],
   "lamps": {"green_pin": {"color": "00d040", "group": "status light"}, "yellow_pin": {"color": "ffc000", "group": "status light"},
             "red_pin": {"color": "ff2020", "group": "status light"}, "light_pin": {"color": "ffffff", "group": "chamber light"}},
   "z_frame_at": 407,
