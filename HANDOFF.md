@@ -14577,7 +14577,7 @@ with the thermistor change; the K1 family on the installed emulator (it cannot s
 - **Generic printers' title:** printer.json's name for a generic model is the model's name, not "Creality printer,
   from cfg-now/printer.cfg" (`cfg::Hints::title`). Templated models are unchanged.
 
-## 2026-12-08: a weight on the bed for a single load cell; the Ender-3 V3 SE's simulated chip (job paulq)
+## 2026-12-08: a weight on the bed for a single load cell; the Ender-3 V3 SE's simulated chip
 
 - **bed_weight on one gauge.** `control ID bed_weight=GRAMS` (printer_boards.c, `gauge_weight`) acts on any gauge
   that is under the bed: several (the K1 family, shared by `gauge_share`) or one that has a place on the bed (x or y
