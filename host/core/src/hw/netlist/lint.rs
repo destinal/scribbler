@@ -699,6 +699,26 @@ impl Check<'_> {
         f.fix = Some(Fix { say: format!("enables {id} again"), edits: vec![(format!("parts.{id}.enabled"), json!(true))] });
     }
 
+    /// A software SPI line of a section ([tmc2240 stepper_x] spi_software_sclk_pin, [extruder] spi_software_mosi_pin
+    /// of a MAX6675) that has no part on its pin: the bus of the section's own device, which its select line (cs)
+    /// finds on the same chip. The hardware file carries a driver's select line but not its bus lines, and a
+    /// device without such a line (nothing is sent to a MAX6675) leaves that line of the bus unconnected: both
+    /// are fine. A device that has the line on another pin: Err (the part, its line). None: not a software SPI
+    /// line, or no device of the section selected on that chip.
+    fn soft_spi(&self, owner: &str, chip: usize, key: &str) -> Option<Result<(), (Part, &'static str)>> {
+        let line = match key {
+            "spi_software_sclk_pin" => "clk",
+            "spi_software_mosi_pin" => "mosi",
+            "spi_software_miso_pin" => "miso",
+            _ => return None,
+        };
+        let p = self.m.parts.iter().find(|p| p.cfg == owner && p.signals.get("cs").is_some_and(|cs| cs.chip == chip))?;
+        match p.signals.get(line) {
+            None => Some(Ok(())),
+            Some(_) => Some(Err((p.clone(), line))),
+        }
+    }
+
     /// One pin of one key.
     #[expect(clippy::too_many_arguments, reason = "what its one caller knows about the pin; a struct for them would be built only there")]
     fn pin(&mut self, section: &str, key: &str, val: &Val, r: &PinRef, spec: Option<&Value>, owner: &str, untabled: &mut Vec<String>) {
@@ -749,6 +769,14 @@ impl Check<'_> {
                 }
             } else if let Some(g) = ghost {
                 self.disabled(g, tail, says, val, &r.pin, "");
+            } else if let Some(bus) = self.soft_spi(owner, chip, key) {
+                match bus {
+                    Ok(()) => self.out.ok += 1,
+                    Err((p, line)) => {
+                        let what = format!("{}'s {line} line is on {} in the hardware file", p.id, self.place(&p, line));
+                        self.find(Class::Wrong, tail, says, Some(val), what, Some((&p, false)));
+                    }
+                }
             } else {
                 self.find(
                     Class::Nothing,

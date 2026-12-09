@@ -208,18 +208,16 @@ fn config_check(hardware: &str, printer_cfg: &str) -> super::lint::Report {
 
 /// The config check of the template against QIDI's configuration: the filament width sensor, the bed's contact
 /// sensors, the inductive probe and the chamber heater's fan are checked like any part, and a pin or a polarity
-/// changed in the configuration is named. (What stays "nothing there": the software SPI lines of the X and Y
-/// drivers and of the thermocouple converter, which the check does not compare yet, and [output_pin ctlyd].)
+/// changed in the configuration is named. The software SPI lines of the X and Y drivers and of the thermocouple
+/// converter are their devices' buses (a MAX6675 has no input line: its spi_software_mosi_pin goes nowhere); a
+/// converter's clock moved to another pin is named. (What stays "nothing there": [output_pin ctlyd].)
 #[test]
 fn the_plus4_s_configuration_checks_against_its_template() {
     let keys = |cfg: &str| -> Vec<String> {
         config_check(&template_with(|_| {}), cfg).findings.iter().filter(|f| !f.acked).map(|f| f.key.clone()).collect()
     };
     let stock = keys(PLUS4_CFG);
-    assert!(stock.iter().all(|k| k.starts_with("nothing:")), "{stock:#?}");
-    assert_eq!(stock.iter().filter(|k| k.contains("spi_software")).count(), 7, "{stock:#?}");
-    assert!(stock.contains(&"nothing:output_pin/ctlyd.pin:U_1.PA14".to_string()), "{stock:#?}");
-    assert_eq!(stock.len(), 8, "{stock:#?}");
+    assert_eq!(stock, ["nothing:output_pin/ctlyd.pin:U_1.PA14"]);
     let more = |cfg: String| -> Vec<String> { keys(&cfg).into_iter().filter(|k| !stock.contains(k)).collect() };
     assert_eq!(more(PLUS4_CFG.replace("adc2: PA3", "adc2: PA1")), ["wrong:hall_filament_width_sensor.adc2:mcu.PA1"]);
     let flipped = more(PLUS4_CFG.replace("pin: !PA10", "pin: PA10"));
@@ -228,4 +226,11 @@ fn the_plus4_s_configuration_checks_against_its_template() {
     assert!(flipped.len() == 1 && flipped[0].contains("smart_effector"), "{flipped:?}");
     let moved = more(PLUS4_CFG.replace("[chamber_fan chamber_fan]\npin: U_1:PA4", "[chamber_fan chamber_fan]\npin: U_1:PB15"));
     assert!(moved.len() == 1 && moved[0].contains("chamber_fan"), "{moved:?}");
+    // a software SPI line: the converter's clock on another pin, a driver's bus on a chip without the driver
+    assert_eq!(
+        more(PLUS4_CFG.replace("spi_software_sclk_pin: PB13", "spi_software_sclk_pin: PB15")),
+        ["wrong:extruder.spi_software_sclk_pin:mcu.PB15"]
+    );
+    let elsewhere = PLUS4_CFG.replace("cs_pin: U_1:PD2\nspi_software_sclk_pin: U_1:PA5", "cs_pin: U_1:PD2\nspi_software_sclk_pin: PB0");
+    assert_eq!(more(elsewhere), ["nothing:tmc2240/stepper_x.spi_software_sclk_pin:mcu.PB0"]);
 }
