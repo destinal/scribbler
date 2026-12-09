@@ -171,6 +171,14 @@ public:
             if (!rows.contains(key) && shape[key].isDouble())
                 addKnob({key, QStringLiteral("bed_") + key, QString(key).replace('_', ' '), QString(), -1.5, 1.5, 0.01, 2, 0, QString(), false, true, 0});
         const QJsonObject settings = shape["more"].toObject();
+        // a bed with load cells under it: something can be put on it (the machine names "weight" only there)
+        if (settings.contains("weight") && !rows.contains("weight")) {
+            addKnob({QStringLiteral("weight"), QStringLiteral("bed_weight"), tr("Weight on the bed"),
+                     tr("A known weight on the middle of the bed, for calibrating the load cells; 0 takes it off"), 0, 10000, 100, 0, 3, QString(), true, false, 0});
+            moreButton->setToolTip(tr("A bow that grows as the bed heats, probe repeatability, and a weight on the bed"));
+            if (settings["weight"].toDouble() > 0)
+                moreOpen = true;
+        }
         bool busy = false;
         setting = true;
         for (auto it = rows.begin(); it != rows.end(); ++it) {
@@ -253,7 +261,7 @@ private:
         QString tip;        // said in full where the label is short
         double lo, hi, step;
         int decimals;
-        int unit;           // 0 mm, 1 times, 2 °C
+        int unit;           // 0 mm, 1 times, 2 °C, 3 g
         QString of;         // a setting of this term: shown with it
         bool more;          // in the "more" area
         bool height = true; // an amount of height (its key is directly in bed_shape)
@@ -427,7 +435,7 @@ private:
     bool moreSet() const
     {
         const double gain = amount("warm_gain");
-        return amount("warm_bow") != 0 || amount("noise") != 0 || (gain != 0 && qAbs(gain - 1) > 1e-6);
+        return amount("warm_bow") != 0 || amount("noise") != 0 || amount("weight") > 0 || (gain != 0 && qAbs(gain - 1) > 1e-6);
     }
 
     // The height the terms give at u, v from -1 (left, front) to 1, by the machine's formulas
@@ -472,6 +480,8 @@ private:
 
     static QString figure(const Knob &k, double v)
     {
+        if (k.unit == 3)
+            return tr("%1 g").arg(v, 0, 'f', k.decimals);
         return k.unit == 1 ? tr("%1 times").arg(v, 0, 'f', k.decimals) : k.unit == 2 ? tr("%1 °C").arg(v, 0, 'f', k.decimals) : tr("%1 mm").arg(v, 0, 'f', k.decimals);
     }
 
@@ -500,6 +510,9 @@ private:
                 t = a > 0 ? tr("on, %1 mm").arg(a, 0, 'f', 2) : tr("off");
             } else if (key == "warm_gain") {
                 t = a == 0 || qAbs(a - 1) < 1e-6 ? tr("off") : t;
+            } else if (key == "weight") {
+                amber = a > 0;      // (something left on the bed: said)
+                t = a > 0 ? t : tr("none");
             }
             r.value->setText(t);
             QPalette p = r.value->palette();
@@ -547,6 +560,8 @@ private:
             on << tr("grows with heat");
         if (amount("noise") > 0)
             on << tr("probe noise on");
+        if (amount("weight") > 0)
+            on << tr("%1 g on the bed").arg(amount("weight"), 0, 'f', 0);
         moreButton->setText((moreOpen ? tr("Less") : tr("More")) + (on.isEmpty() ? QString() : QStringLiteral(" · ") + on.join(QStringLiteral(" · "))));
         moreButton->setStyleSheet(on.isEmpty() ? QString() : QStringLiteral("QPushButton { color: %1; }").arg(l.waitText.name()));
         moreButton->setVisible(further);

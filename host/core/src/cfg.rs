@@ -585,6 +585,10 @@ pub struct Hints {
     /// Where the frame's bottom stops the bed, as the nozzle's height over it (models.json "z_frame_at"), where the
     /// configuration does not tell.
     pub z_frame_at: Option<f64>,
+    /// Where a single strain gauge carries the bed (models.json "gauge_at": [x, y], the bed's coordinates), on a model
+    /// whose one gauge is under the bed and not in the tool head (the Ender-3 V3 SE): something put on the bed
+    /// weighs on it. The configuration does not tell.
+    pub gauge_at: Option<(f64, f64)>,
     /// Chips of the configuration that something else than the firmware folder runs (the
     /// printer's attachments: an eddy probe's own chip, a CAN toolhead board), as it names
     /// them: left out of the description without a word about their firmware.
@@ -635,6 +639,7 @@ impl Hints {
             fans,
             lamps,
             z_frame_at: model["z_frame_at"].as_f64(),
+            gauge_at: model["gauge_at"][0].as_f64().zip(model["gauge_at"][1].as_f64()),
             x_stop_direct: model["x_stop"] == "direct",
             chip_firmware: model["chip_firmware"].as_str().map(str::to_string),
             cut_switch: model["cut_switch"] == true,
@@ -1350,7 +1355,8 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         for i in 0..n {
             let (ck, da) = (p.pin(t.get(&format!("pres{i}_clk_pins"))), p.pin(t.get(&format!("pres{i}_sdo_pins"))));
             let adc = p.adc(t.get(&format!("pres{i}_adc_pins")));
-            let (x, y) = if n == 4 { corners[i] } else { (0.0, 0.0) };
+            // (one gauge: in the tool head - no place, 0, 0 - unless the model says where under the bed it is)
+            let (x, y) = if n == 4 { corners[i] } else { hints.gauge_at.filter(|_| n == 1).unwrap_or((0.0, 0.0)) };
             if let (Some(ck), Some(da)) = (ck, da) {
                 gauges.push(json!({"clock": ck, "data": da, "x": x, "y": y}));
             } else if let Some(adc) = adc {

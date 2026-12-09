@@ -203,7 +203,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      bed_bump= with bed_bump_x= bed_bump_y= bed_bump_width=, bed_wave= with bed_wave_length=,
                                      bed_warm_bow= bed_warm_gain= bed_warm_temp= (the warm bed), bed_noise= bed_noise_seed=
                                      (a probe that does not repeat), bed=flat (README: A bed that is not flat),
-                                     bed_weight=6000 (grams put on the middle of a bed with load cells; 0 takes it off) ...
+                                     bed_weight=3000 (grams put on the middle of a bed that has load cells under it; 0 takes it off) ...
                                      and to a Snapmaker U1's tool heads and docks (the carriage picks them up and returns them on its own):
                                      tool=0 (that head, 0 to 3, put onto the carriage by hand; tool=none: all in their docks, as at
                                      the start), head2=out (taken away, from its dock or off the carriage; =in: back in its dock),

@@ -80,3 +80,20 @@ fn every_template_gives_its_reference_output() {
         assert!(name == "inputs.json" || known.contains(&name), "testdata/templates/{name} is no template's reference");
     }
 }
+
+/// A single gauge's place says where it is: under the bed (the Ender-3 V3 SE's - `control bed_weight=` weighs on
+/// it, printer_boards.c gauges_under_bed()) or, with no place (0, 0), in the tool head, where a weight on the bed
+/// is nothing to it.
+#[test]
+fn a_single_gauge_under_the_bed_has_a_place_and_one_in_the_head_has_none() {
+    let place = |id: &str| {
+        let d: Value = serde_json::from_str(&std::fs::read_to_string(folder().join(file_of(id))).unwrap()).unwrap();
+        let gauges = d["gauges"].as_array().unwrap().clone();
+        assert_eq!(gauges.len(), 1, "{id}");
+        (gauges[0]["x"].as_f64().unwrap(), gauges[0]["y"].as_f64().unwrap())
+    };
+    assert_eq!(place("creality/ender3-v3-se"), (20.0, 25.0));
+    for head in ["creality/hi", "creality/k2", "creality/cr10-se"] {
+        assert_eq!(place(head), (0.0, 0.0), "{head}");
+    }
+}

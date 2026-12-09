@@ -769,6 +769,38 @@ scribbler control my-k1c bed=flat
 Like everything done with `control`, the shape is a state of the running machine: a printer
 that is switched off and on again has a flat bed.
 
+## A weight on the bed (calibrating load cells)
+
+Kalico's `LOAD_CELL_CALIBRATE` (SimpleAF with load cells) asks you to put a known weight on the
+bed. `scribbler control ID bed_weight=GRAMS` puts one on the middle of the simulated bed, and
+`bed_weight=0` takes it off; the Bed panel has it as "Weight on the bed" under More. Nothing is
+on the bed unless you put it there, and a printer that is switched off and on again has an
+empty bed.
+
+It works on printers whose load cells sit under the bed: the K1 family (four, one near each
+corner, sharing the weight) and the Ender-3 V3 SE (one). A printer whose gauge is in the tool
+head refuses it.
+
+```
+LOAD_CELL_CALIBRATE                          # in the printer's console (Fluidd, Mainsail)
+TARE                                         # with the bed empty
+scribbler control my-printer bed_weight=3000 # on this computer: 3 kg on the bed
+CALIBRATE GRAMS=3000
+ACCEPT                                       # then SAVE_CONFIG
+scribbler control my-printer bed_weight=0    # take it off again
+```
+
+Kalico refuses a weight that changes the reading by less than 1 % of the sensor's range: use
+3000 g on an Ender-3 V3 SE (1100 g is the least it takes), 6000 g on a K1. The
+calibration comes out near 80 counts a gram.
+
+That figure is ours, not a measurement: the gauges read 80 counts more for each gram on them,
+chosen to agree with the weights SimpleAF's wiki asks for on a K1 and with how stiff the
+simulated bed is under the nozzle (150000 counts for a millimetre pressed in). The one gauge
+of an Ender-3 V3 SE reads the whole weight, as it reads all of the nozzle's push wherever the
+nozzle is; on the real printer it sits under one corner of the bed and feels only part of a
+weight in the middle.
+
 ## Bed probes you can fit
 
 A probe on the tool head that the printer was not sold with, wired to its pins. The simulated

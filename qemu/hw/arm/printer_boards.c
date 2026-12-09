@@ -1471,6 +1471,32 @@ static double gauge_share(int n, const double *gx, const double *gy, int me, dou
 }
 
 /*
+ * Whether the gauges sit under the bed, so that something put on the bed weighs on them: several
+ * do (the K1's four), and one alone does where the description gives it a place on the bed (the
+ * Ender-3 V3 SE's, under the bed's front left).  One with no place (0, 0) is in the tool
+ * head and carries the nozzle: a weight on the bed is nothing to it.
+ */
+static bool gauges_under_bed(int n, const double *gx, const double *gy)
+{
+    return n > 1 || (n == 1 && (gx[0] != 0 || gy[0] != 0));
+}
+
+/*
+ * What gauge `me` reads more for a weight on the middle of the bed (mid_x, mid_y) that is worth
+ * `counts` on all the gauges together.  Several share it as they share the nozzle's push.  One
+ * alone under the bed reads all of it, as it reads all of the nozzle's push wherever the nozzle
+ * is: the model has that one gauge carry the whole bed.  (A real V3 SE's sits under one corner
+ * and gets only part of a weight in the middle; how much is not known to us.)
+ */
+static double gauge_weight(int n, const double *gx, const double *gy, int me, double mid_x, double mid_y, double counts)
+{
+    if (!gauges_under_bed(n, gx, gy) || me < 0 || me >= n) {
+        return 0;
+    }
+    return counts * gauge_share(n, gx, gy, me, mid_x, mid_y);
+}
+
+/*
  * A pressure sensor on an analogue input (the CR-10 SE: the "ceramic pressure sensitive" piezo
  * piece behind the nozzle, its amplifier on the tool head chip's PB1): half of full scale at
  * rest, more the harder the nozzle is pressed, `per_mm` for a millimetre into the bed.
@@ -4200,6 +4226,23 @@ int main(void)
         }
         CHECK(fabs(sum - 1) < 1e-12 && at_mid < 1e-12 && gauge_share(4, gx, gy, 0, 15, 15) == 1 && gauge_share(4, gx, gy, 3, 15, 15) == 0,
               "four gauges: the shares add up to 1 (%.6f), a quarter each in the middle, all on the corner pressed", sum);
+        {
+            /* a weight on the bed (control bed_weight=): 3 kg at 80 counts a gram */
+            const double one_x[1] = { 20 }, one_y[1] = { 25 }, head_x[1] = { 0 }, head_y[1] = { 0 };
+            double four = 0;
+
+            for (i = 0; i < 4; i++) {
+                four += gauge_weight(4, gx, gy, i, 110, 110, 3000 * 80.0);
+            }
+            CHECK(fabs(four - 240000) < 1e-6 && fabs(gauge_weight(4, gx, gy, 2, 110, 110, 3000 * 80.0) - 60000) < 1e-6,
+                  "a weight on the bed: four gauges under it share it, a quarter each from the middle (%.0f counts together)", four);
+            CHECK(gauges_under_bed(1, one_x, one_y) && gauge_weight(1, one_x, one_y, 0, 110, 110, 3000 * 80.0) == 240000 &&
+                  gauge_weight(1, one_x, one_y, 0, 110, 110, 0) == 0,
+                  "a weight on the bed: one gauge under the bed (the Ender-3 V3 SE's) reads all of it, and nothing with the bed empty");
+            CHECK(!gauges_under_bed(1, head_x, head_y) && gauge_weight(1, head_x, head_y, 0, 110, 110, 3000 * 80.0) == 0 &&
+                  !gauges_under_bed(0, head_x, head_y),
+                  "a weight on the bed: a gauge in the tool head does not feel it");
+        }
         /*
          * model 1: the converters run on their own clocks (what the boards do).  model 0: the
          * next conversion started by the read, as the boards had it until 2026-12-04 - kept
@@ -5349,6 +5392,10 @@ static const Heater generic_default = { NOPIN, 0, 0, 40, 2, 150 };
  * Kalico refuses a calibration whose readings differ by less than 1 % of the four HX711s' range
  * (4 x 2^23), and SimpleAF's wiki says ~6 kg is needed on a K1, "at a pinch 4.5 kg" - about
  * 80 counts a gram (4.5 kg: 1.07 %).  The nozzle pushed 1 mm into the bed is 1875 g so.
+ * The one gauge under an Ender-3 V3 SE's bed is given the same figure - an assumption:
+ * nothing of its was measured.  It is what agrees with its 150000 counts for the nozzle
+ * pushed 1 mm in (the same 1875 g), and Kalico's 1 % of one HX711's range (83886 counts) then
+ * asks for 1.05 kg or more.
  */
 #define GAUGE_PER_GRAM      80.0
 #define FAN_RPM         4800        /* a fan that is switched on */
@@ -7439,7 +7486,7 @@ static void gauge_ready(void *opaque)
     if (height < 0) {
         v += -height * d->gauge_per_mm * share;
     }
-    if (d->ngauge > 1 && s->w->bed_load) {
+    if (s->w->bed_load) {
         double gx[NGAUGE], gy[NGAUGE];
         int i;
 
@@ -7447,7 +7494,7 @@ static void gauge_ready(void *opaque)
             gx[i] = d->gauge[i].x;
             gy[i] = d->gauge[i].y;
         }
-        v += s->w->bed_load * GAUGE_PER_GRAM * gauge_share(d->ngauge, gx, gy, g->index, d->bed_size[0] / 2, d->bed_size[1] / 2);
+        v += gauge_weight(d->ngauge, gx, gy, g->index, d->bed_size[0] / 2, d->bed_size[1] / 2, s->w->bed_load * GAUGE_PER_GRAM);
     }
     if (d->wiper_reach > 0 && d->ngauge == 1) {
         /* the nozzle dragged through the wiping strip (the K2's PRES_CHECK wants to see that) */
@@ -13678,7 +13725,18 @@ static void boards_set_control(Object *obj, const char *value, Error **errp)
                 return;
             }
         } else if (!strcmp(words[i], "bed_weight")) {
-            w->bed_load = MAX(g_ascii_strtod(v, NULL), 0);    /* grams on the bed's middle; 0 or "off": taken away */
+            double grams = MAX(g_ascii_strtod(v, NULL), 0), gx[NGAUGE], gy[NGAUGE];
+            int k;
+
+            for (k = 0; k < s->d->ngauge; k++) {
+                gx[k] = s->d->gauge[k].x;
+                gy[k] = s->d->gauge[k].y;
+            }
+            if (grams > 0 && !gauges_under_bed(s->d->ngauge, gx, gy)) {
+                error_setg(errp, "control: bed_weight: this printer has no load cell under its bed, so nothing would feel the weight");
+                return;
+            }
+            w->bed_load = grams;                /* grams on the bed's middle; 0 or "off": taken away */
         } else if ((n = faults_control(s, words[i], v, errp))) {
             if (n < 0) {
                 return;                         /* (F3: faultN=..., faults=clear) */
@@ -13795,17 +13853,31 @@ static char *boards_get_status(Object *obj, Error **errp)
         enum { BED_GRID = 9 };
         const BedMore *m = &w->bed_more;
         double warmth = bed_warmth(m, w->temp[1], s->room);
+        char weight[40];
 
         bed_bump_place(&w->bed_more, d->bed_size[0], d->bed_size[1]);       /* (the place it is at, said or not) */
+        {
+            /* "weight": grams put on the bed (control bed_weight=) - only where gauges under the bed feel it */
+            double gx[NGAUGE], gy[NGAUGE];
+
+            for (i = 0; i < d->ngauge; i++) {
+                gx[i] = d->gauge[i].x;
+                gy[i] = d->gauge[i].y;
+            }
+            weight[0] = 0;
+            if (gauges_under_bed(d->ngauge, gx, gy)) {
+                g_snprintf(weight, sizeof(weight), ", \"weight\": %g", w->bed_load);
+            }
+        }
 
         g_string_append_printf(o, ", \"twist\": %g, \"corner_fl\": %g, \"corner_fr\": %g, \"corner_bl\": %g, \"corner_br\": %g, "
                                "\"bump\": %g, \"wave\": %g, \"warm_bow\": %g, \"more\": {\"bump_x\": %g, \"bump_y\": %g, "
                                "\"bump_width\": %g, \"wave_length\": %g, \"warm_gain\": %g, \"warm_temp\": %g, \"noise\": %g, "
-                               "\"noise_seed\": %u}, \"now\": {\"bed\": %.1f, \"warmth\": %.3f}",
+                               "\"noise_seed\": %u%s}, \"now\": {\"bed\": %.1f, \"warmth\": %.3f}",
                                m->twist, m->corner[0], m->corner[1], m->corner[2], m->corner[3], m->bump, m->wave, m->warm_bow,
                                m->bump_x, m->bump_y, m->bump_width > 0 ? m->bump_width : BED_BUMP_WIDTH,
                                m->wave_length > 0 ? m->wave_length : BED_WAVE_LENGTH, m->warm_gain > 0 ? m->warm_gain : 1,
-                               m->warm_temp > s->room + 1 ? m->warm_temp : BED_WARM_TEMP, m->noise, m->noise_seed, w->temp[1], warmth);
+                               m->warm_temp > s->room + 1 ? m->warm_temp : BED_WARM_TEMP, m->noise, m->noise_seed, weight, w->temp[1], warmth);
         if (!bed_is_flat(w->bed_tilt, w->bed_bow, m)) {
             g_string_append(o, ", \"grid\": [");
             for (i = 0; i < BED_GRID; i++) {

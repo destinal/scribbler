@@ -130,7 +130,13 @@ pub fn built_in(m: &Machine) -> Vec<(String, String)> {
     if d["gauges"].as_array().is_some_and(|g| g.len() > 1) {
         out.push(("strain gauges under the bed (load cells)".to_string(), "[prtouch_v2]; under SimpleAF [load_cell_probe]".to_string()));
     } else if d["gauges"].as_array().is_some_and(|g| g.len() == 1) {
-        out.push(("a strain gauge at the nozzle".to_string(), "Creality's [prtouch_v2] / [prtouch_v3]".to_string()));
+        // one with a place on the bed sits under it (the Ender-3 V3 SE's); else it is in the tool head
+        let g = &d["gauges"][0];
+        let under_bed = g["x"].as_f64().unwrap_or(0.0) != 0.0 || g["y"].as_f64().unwrap_or(0.0) != 0.0;
+        out.push((
+            if under_bed { "a strain gauge under the bed that the nozzle presses on" } else { "a strain gauge at the nozzle" }.to_string(),
+            "Creality's [prtouch_v2] / [prtouch_v3]".to_string(),
+        ));
     }
     if d["probe"]["pin"].is_string() {
         out.push((format!("a switch probe on {}", cfg_pin(&d, text(&d["probe"], "pin"))), "[probe]".to_string()));

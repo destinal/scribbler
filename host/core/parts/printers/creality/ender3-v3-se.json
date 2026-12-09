@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/ender3-v3-se",
-  "rev": 1,
+  "rev": 2,
   "name": "Ender-3 V3 SE (Nebula Smart Kit)",
   "about": "The Ender-3 V3 SE with Creality's Nebula Smart Kit (C13 mainboard) as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. The KE's machine with the V3 SE's mechanics; the mainboard's program is pellcorp's Kalico (SimpleAF).",
   "fits": [
@@ -133,12 +133,17 @@
         "is": "load-cell/hx711",
         "on": "main.STRAIN",
         "mount": {
-          "body": "head"
+          "body": "bed",
+          "at": [20, 25, 0]
         },
         "cfg": "prtouch_v2",
         "set": {
           "counts_per_mm": 150000
-        }
+        },
+        "marks": {
+          "mount": "guessed"
+        },
+        "note": "the strain gauge the nozzle is pressed on for the Z offset: one, under the bed (owners place it under the front left corner; SimpleAF taps at 20, 25), wired to the mainboard. Being under the bed it also feels a weight put on the bed (control bed_weight=)"
       },
       "filament_sensor": {
         "is": "filament/switch",
