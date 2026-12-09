@@ -25,6 +25,11 @@
           "key": "microsteps"
         },
         "about": "Klipper writes it into the driver at run time; taken from the firmware's configuration at each start until the runtime reads the driver's register (hw-netlist-design.md 5.5)"
+      },
+      "address": {
+        "default": null,
+        "values": [null, 0, 1, 2, 3],
+        "about": "The driver's address on its serial line, set by how its MS1 and MS2 pins are tied on the board (0-3). Give it where several drivers share one line (a BTT SKR Mini E3: four on one pin); Klipper's uart_address must be the same. Without it the driver has its line to itself and answers every request on it."
       }
     }
   }

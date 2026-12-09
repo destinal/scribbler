@@ -276,3 +276,78 @@ fn every_part_type_has_a_netlist_description() {
         assert_eq!(crate::hw::library::device(is).unwrap()["netlist"]["rule"], rule, "{is}");
     }
 }
+
+const SKR: &str = include_str!("../../generic/skr-mini-e3-v3.cfg");
+
+/// Four drivers on one serial line, each at its address (a BTT SKR Mini E3 V3.0): the import finds the board, every
+/// part is on one of its connectors, each driver's address reaches printer.json, and the whole is what cfg.rs reads.
+#[test]
+fn drivers_that_share_a_serial_line_are_told_apart_by_their_addresses() {
+    let dir = std::env::temp_dir().join(format!("scribbler-identity-skr-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let fw = dir.join("fw");
+    std::fs::create_dir_all(&fw).unwrap();
+    let cfg = dir.join("printer.cfg");
+    std::fs::write(&cfg, SKR).unwrap();
+    std::fs::write(fw.join("mcu.bin"), dict_only(json!({"MCU": "stm32g0b1xx"}))).unwrap();
+    let options = Options { fw: Some(fw.clone()), title: Some("x".into()), ..Options::default() };
+    let d = draft(&cfg, &options).unwrap();
+    let f = &d.file;
+    assert_eq!(f["boards"]["main"]["is"], "bigtreetech/skr-mini-e3-v3", "{}", d.said.join("\n"));
+    assert!(f["draft"]["chips"][0]["fit"].as_str().unwrap().starts_with("25 of 25 lines"), "{}", f["draft"]["chips"][0]);
+    // every part on a connector of the board, none on a raw pin; the motors say nothing of their drivers (the
+    // board's own lines and addresses are the configuration's)
+    for (id, p) in f["parts"].as_object().unwrap() {
+        let on = p["on"].as_str().unwrap_or_else(|| panic!("{id} is on raw pins: {p}"));
+        assert_eq!(on.matches('.').count(), 1, "{id} is on a raw pin: {on}");
+        assert!(p["driver"].is_null(), "{id}: {p}");
+    }
+    let on = |id: &str| f["parts"][id]["on"].as_str().unwrap_or_default().to_string();
+    assert_eq!([on("stepper_x"), on("stepper_y"), on("stepper_z"), on("extruder")], ["main.XM", "main.YM", "main.ZAM", "main.EM"]);
+    assert_eq!([on("hotend"), on("hotend_temp"), on("bed_heater"), on("bed_temp")], ["main.E0", "main.TH0", "main.HB", "main.THB"]);
+    assert_eq!([on("x_stop"), on("y_stop"), on("z_stop")], ["main.X_STOP", "main.Y_STOP", "main.Z_STOP"]);
+    assert_eq!(f["draft"]["not_carried"], json!([]), "{}", d.said.join("\n"));
+    // lowered: one entry for each driver, on the same two pins, with its address; each axis has its own
+    let ours = lowered(&d.text, Some(&fw), &cfg);
+    let drivers: Vec<(String, i64)> =
+        ours["drivers"].as_array().unwrap().iter().map(|dr| (format!("{} {}", dr["tx"], dr["rx"]), dr["addr"].as_i64().unwrap())).collect();
+    let line = "\"0:PC10\" \"0:PC11\"".to_string();
+    assert_eq!(drivers, vec![(line.clone(), 0), (line.clone(), 2), (line.clone(), 1), (line, 3)]);
+    let of_axis: Vec<i64> = ours["axes"].as_array().unwrap().iter().map(|a| a["driver"].as_i64().unwrap()).collect();
+    assert_eq!(of_axis, vec![0, 1, 2, 3]);
+    // ... byte for byte what cfg.rs reads of the same printer.cfg
+    let (mut theirs, _) = crate::cfg::describe_with(&cfg, Some(&fw), &crate::cfg::Hints::default()).unwrap();
+    theirs["name"] = json!("x");
+    assert_eq!(serde_json::to_string_pretty(&ours).unwrap(), serde_json::to_string_pretty(&theirs).unwrap());
+
+    // a printer whose configuration has a driver at another address than the board's says so on the motor
+    let moved = SKR
+        .replace("uart_address: 3", "uart_address: 1")
+        .replace("uart_address: 1\nrun_current: 0.580", "uart_address: 3\nrun_current: 0.580");
+    std::fs::write(&cfg, &moved).unwrap();
+    let d2 = draft(&cfg, &options).unwrap();
+    assert_eq!(d2.file["parts"]["stepper_z"]["driver"], json!({"set": {"address": 3}}), "{}", d2.text);
+    assert_eq!(d2.file["parts"]["extruder"]["driver"], json!({"set": {"address": 1}}));
+    assert_eq!(lowered(&d2.text, Some(&fw), &cfg)["drivers"][2]["addr"], 3);
+
+    // what is wrong is said: two drivers at one address on the line; an address no TMC2209 has; a parameter it has not
+    let says = |change: &dyn Fn(&mut Value), what: &str| {
+        let mut file = d.file.clone();
+        change(&mut file);
+        let said = match read_text(&crate::jsonfmt::to_string(&file), &Defs::library()) {
+            Ok((_, issues)) => issues.iter().map(|i| format!("{}: {}", i.path, i.what)).collect::<Vec<_>>().join("\n"),
+            Err(e) => e.to_string(),
+        };
+        assert!(said.contains(what), "wanted \"{what}\" in:\n{said}");
+    };
+    says(&|f| f["parts"]["stepper_y"]["driver"] = json!({"set": {"address": 0}}), "already has address 0");
+    says(&|f| f["parts"]["stepper_y"]["driver"] = json!({"set": {"address": 7}}), "7 is not one of");
+    says(&|f| f["parts"]["stepper_y"]["driver"] = json!({"set": {"speed": 1}}), "has no parameter \"speed\"");
+    // on raw pins the motor names its driver with the address
+    std::fs::write(&cfg, SKR).unwrap();
+    let board = [("mcu".to_string(), "generic/chip-stm32g0b1".to_string())].into_iter().collect();
+    let raw = draft(&cfg, &Options { fw: Some(fw.clone()), title: Some("x".into()), board, ..Options::default() }).unwrap();
+    assert_eq!(raw.file["parts"]["stepper_y"]["driver"], json!({"is": "driver/tmc2209", "set": {"address": 2}}));
+    assert_eq!(serde_json::to_string_pretty(&lowered(&raw.text, Some(&fw), &cfg)).unwrap(), serde_json::to_string_pretty(&theirs).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}

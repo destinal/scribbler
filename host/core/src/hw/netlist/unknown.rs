@@ -81,11 +81,19 @@ pub(super) fn raw_motor(r: &mut Reading, defs: &Defs, id: &str, p: &Value) -> Op
         }
     }
     let dpath = format!("parts.{id}.driver");
-    let dis = match &p["driver"] {
-        Value::Null => NO_BUS_DRIVER,
-        Value::String(s) => s.as_str(),
+    // "driver/tmc2209", or with the driver's own parameters {"is": "driver/tmc2209", "set": {"address": 2}}
+    let with_set =
+        p["driver"].as_object().filter(|o| o.get("is").is_some_and(Value::is_string) && o.keys().all(|k| k == "is" || k == "set"));
+    let dis = match (&p["driver"], with_set) {
+        (Value::Null, _) => NO_BUS_DRIVER,
+        (Value::String(s), _) => s.as_str(),
+        (_, Some(o)) => o["is"].as_str().unwrap_or(NO_BUS_DRIVER),
         _ => {
-            r.error(&dpath, "a motor on raw pins names its driver chip by type: \"driver\": \"driver/tmc2209\"".into());
+            r.error(
+                &dpath,
+                "a motor on raw pins names its driver chip by type: \"driver\": \"driver/tmc2209\", or {\"is\": \"driver/tmc2209\", \"set\": {\"address\": 2}} (its lines are under \"on\")"
+                    .into(),
+            );
             return None;
         }
     };
@@ -114,6 +122,11 @@ pub(super) fn raw_motor(r: &mut Reading, defs: &Defs, id: &str, p: &Value) -> Op
     if let Some(version) = dty["params"]["version"].as_i64() {
         params.insert("version".into(), json!(version));
     }
+    if let Some(set) = with_set.and_then(|o| o.get("set")) {
+        if !driver_set(r, &format!("{dpath}.set"), dis, dty, set, &mut params) {
+            return None;
+        }
+    }
     let driver = Driver {
         id: format!("{id}_driver"),
         is: dis.to_string(),
@@ -123,6 +136,34 @@ pub(super) fn raw_motor(r: &mut Reading, defs: &Defs, id: &str, p: &Value) -> Op
         cfg: None,
     };
     Some((signals, driver))
+}
+
+/// A driver's own parameters, said for one motor (`"driver": {"set": {"address": 2}}`): each must be a parameter
+/// of the driver's type and one of its allowed values. They go into `params`. false: something was wrong, and said.
+pub(super) fn driver_set(r: &mut Reading, path: &str, dis: &str, dty: &Value, set: &Value, params: &mut Map<String, Value>) -> bool {
+    let Some(set) = set.as_object() else {
+        r.error(path, "the driver's parameters, as an object: {\"address\": 2}".into());
+        return false;
+    };
+    let mut ok = true;
+    for (name, value) in set {
+        let spath = format!("{path}.{name}");
+        let decl = &dty["netlist"]["params"][name];
+        if decl.is_null() {
+            let names: Vec<&String> = dty["netlist"]["params"].as_object().into_iter().flatten().map(|(k, _)| k).collect();
+            let has = if names.is_empty() { "none".to_string() } else { names.iter().map(|n| n.as_str()).collect::<Vec<_>>().join(", ") };
+            r.error(&spath, format!("a {dis} has no parameter \"{name}\" (it has: {has})"));
+            ok = false;
+            continue;
+        }
+        if let Some(allowed) = decl["values"].as_array().filter(|a| !a.contains(value)) {
+            r.error(&spath, format!("{value} is not one of {}", allowed.iter().map(Value::to_string).collect::<Vec<_>>().join(", ")));
+            ok = false;
+            continue;
+        }
+        params.insert(name.clone(), value.clone());
+    }
+    ok
 }
 
 /// A net from the host board as a whole to a chip board's line, the device said by the net: the chips of that

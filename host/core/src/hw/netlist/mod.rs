@@ -933,6 +933,8 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
 
     // ---- the parts
     let mut parts: Vec<Part> = Vec::new();
+    // the serial lines of drivers that have an address: (chip, pin) -> (address, the motor part) of each driver on it
+    let mut driver_lines: std::collections::HashMap<(usize, String), Vec<(i64, String)>> = std::collections::HashMap::new();
     // what is on a pin already: (chip, pin) -> (who, whether it says "shared", whether it is a part, where the file says so)
     let mut taken: IndexMap<(usize, String), (String, bool, bool, String)> = IndexMap::new();
     for (key, who, shared, path) in net_pins {
@@ -1255,6 +1257,13 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                                 .collect();
                             for (signal, target) in p["driver"].as_object().into_iter().flatten() {
                                 let spath = format!("parts.{id}.driver.{signal}");
+                                if signal == "set" {
+                                    // (the driver's own parameters for this printer: its address on a shared line)
+                                    if let Some(dr) = driver.as_mut() {
+                                        ok &= unknown::driver_set(&mut r, &spath, dis, dty, target, &mut dr.params);
+                                    }
+                                    continue;
+                                }
                                 if !lines.contains(signal) {
                                     r.error(&spath, format!("{did} (a {dis}) has no line \"{signal}\""));
                                     ok = false;
@@ -1295,12 +1304,16 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                             let mut dis = p["driver"].clone();
                             if let Some(map) = p["driver"].as_object() {
                                 dis = map.get("is").cloned().unwrap_or(Value::Null);
-                                for (line, target) in map.iter().filter(|(k, _)| *k != "is") {
+                                for (line, target) in map.iter().filter(|(k, _)| *k != "is" && *k != "set") {
                                     if target.is_null() {
                                         on.remove(line);
                                     } else {
                                         on.insert(line.clone(), target.clone());
                                     }
+                                }
+                                // (the module's own parameters: `raw_motor` reads them with its type)
+                                if let Some(set) = map.get("set") {
+                                    dis = json!({"is": dis, "set": set});
                                 }
                             }
                             match unknown::raw_motor(&mut r, defs, id, &json!({"on": on, "driver": dis})) {
@@ -1393,10 +1406,32 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
         }
         // what the pins can do, and whether they are free
         let shared = p["shared"] == true;
+        // a driver strapped to an address shares its serial line with the other drivers on it (a TMC2209's
+        // "address"): the line is one user's, and two drivers there must not have the same address
+        let address = driver.as_ref().and_then(|d| d.params.get("address")).and_then(Value::as_i64);
         for (signal, pin) in &signals {
             if signal == "en" {
                 // (the drivers' enable line: one for all of them on these boards, and no part's own)
                 continue;
+            }
+            if let (Some(address), "uart" | "uart_tx") = (address, signal.as_str()) {
+                let key = (pin.chip, pin.pin.clone());
+                if let Some(others) = driver_lines.get_mut(&key) {
+                    if let (Some((_, other)), true) = (others.iter().find(|(a, _)| *a == address), signal == "uart") {
+                        let c = &r.chips[pin.chip];
+                        let what = format!(
+                            "the driver of part \"{other}\" already has address {address} on {}.{}.{}: each driver on one serial line needs an address of its own (0-3)",
+                            c.board, c.id, pin.pin
+                        );
+                        r.error(&on_path, what);
+                        ok = false;
+                    }
+                    others.push((address, id.clone()));
+                    continue;
+                }
+                if !taken.contains_key(&key) {
+                    driver_lines.insert(key, vec![(address, id.clone())]);
+                }
             }
             let family = r.chips[pin.chip].family.clone();
             let analogue = nl["plugs"] == "analog";

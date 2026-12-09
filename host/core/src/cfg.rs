@@ -430,6 +430,36 @@ fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
 
+/// A UART driver's address on its serial line, where several drivers share one line ([tmc2209 stepper_y]
+/// uart_address: 2 - a BTT SKR Mini E3's four on one pin): the section's own `uart_address`, or Klipper's default 0
+/// where another driver's section on the same pin says one. None: no section on this line says an address (one
+/// driver on its line, or several that all answer as one - the Creator 5's extruders).
+fn uart_address(p: &Printer, t: &Section, rx: &str) -> Option<i64> {
+    let said = |s: &Section| s.get("uart_address").and_then(|v| v.split('#').next().unwrap_or("").trim().parse::<i64>().ok());
+    if let Some(a) = said(t) {
+        return Some(a);
+    }
+    let shared =
+        p.cfg.iter().any(|(name, s)| name.starts_with("tmc22") && said(s).is_some() && p.pin(s.get("uart_pin")).as_deref() == Some(rx));
+    shared.then_some(0)
+}
+
+/// Which of "drivers" is the driver of the motor `name`: by its serial line and, on a shared line, its address
+/// (-1: none).
+fn driver_index(p: &Printer, kinds: &[&str], name: &str, drivers: Option<&Value>) -> i64 {
+    let Some((t, rx)) = kinds.iter().find_map(|kind| {
+        let t = p.sec(&format!("{kind} {name}"))?;
+        Some((t, p.pin(t.get("uart_pin"))?))
+    }) else {
+        return -1;
+    };
+    let addr = uart_address(p, t, &rx);
+    drivers
+        .and_then(Value::as_array)
+        .and_then(|l| l.iter().position(|dr| dr["rx"] == json!(rx) && dr["addr"].as_i64() == addr))
+        .map_or(-1, |n| n as i64)
+}
+
 fn pin_json(p: Option<String>) -> Value {
     p.map(Value::String).unwrap_or(Value::Null)
 }
@@ -864,8 +894,12 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
             let Some(t) = p.sec(&format!("{kind} {name}")) else { continue };
             let Some(rx) = p.pin(t.get("uart_pin")) else { continue };
             driver = drivers.len() as i64;
-            drivers.push(json!({"tx": p.pin(t.get("tx_pin")).unwrap_or_else(|| rx.clone()), "rx": rx,
-                                "diag": pin_json(p.pin(t.get("diag_pin"))), "version": version}));
+            let mut entry = json!({"tx": p.pin(t.get("tx_pin")).unwrap_or_else(|| rx.clone()), "rx": rx,
+                                   "diag": pin_json(p.pin(t.get("diag_pin"))), "version": version});
+            if let Some(a) = uart_address(&p, t, &rx) {
+                entry["addr"] = json!(a);
+            }
+            drivers.push(entry);
         }
         // a driver on an SPI bus of its chip ([tmc2240 stepper_x] cs_pin, spi_bus: spi2 - the Snapmaker U1's X and Y)
         if let Some((t, cs)) = p.sec(&format!("tmc2240 {name}")).and_then(|t| Some((t, p.pin(t.get("cs_pin"))?))) {
@@ -945,8 +979,12 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         for (kind, version) in [("tmc2209", 0x21), ("tmc2208", 0x20), ("tmc2225", 0x20), ("tmc2226", 0x21)] {
             let Some(t) = p.sec(&format!("{kind} {name}")) else { continue };
             let Some(rx) = p.pin(t.get("uart_pin")) else { continue };
-            drivers.push(json!({"tx": p.pin(t.get("tx_pin")).unwrap_or_else(|| rx.clone()), "rx": rx,
-                                "diag": pin_json(p.pin(t.get("diag_pin"))), "version": version}));
+            let mut entry = json!({"tx": p.pin(t.get("tx_pin")).unwrap_or_else(|| rx.clone()), "rx": rx,
+                                   "diag": pin_json(p.pin(t.get("diag_pin"))), "version": version});
+            if let Some(a) = uart_address(&p, t, &rx) {
+                entry["addr"] = json!(a);
+            }
+            drivers.push(entry);
         }
     }
     d.insert("axes".into(), Value::Array(axes));
@@ -1095,9 +1133,7 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         }
         let get = |k: &str| s.and_then(|s| s.get(k));
         let right = get("extruder_grab_dir").is_some_and(|v| v.trim().eq_ignore_ascii_case("true"));
-        let uart = ["tmc2209", "tmc2208"].iter().find_map(|kind| p.pin(p.sec(&format!("{kind} {name}"))?.get("uart_pin")));
-        let driver =
-            uart.and_then(|rx| d.get("drivers")?.as_array()?.iter().position(|dr| dr["rx"] == json!(rx))).map(|n| n as i64).unwrap_or(-1);
+        let driver = driver_index(&p, &["tmc2209", "tmc2208"], name, d.get("drivers"));
         dock_heads.push(json!({"x": at[0], "y": at[1], "latch": num(s, "horizontal_move_x", 10.0) * if right { 1.0 } else { -1.0 },
                                "retract": num(s, "retract_x_dist", 1.5), "offset": offsets[n],
                                "step": pin_json(p.pin(get("step_pin"))), "dir": pin_json(p.pin(get("dir_pin"))),
@@ -2271,13 +2307,7 @@ fn sovol_gantry(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<Strin
                     * gear
                     / num(s, "rotation_distance", num(z, "rotation_distance", 40.0));
                 // its driver chip among "drivers" (which says whether it steps on both edges of the pulse): by its serial pin
-                let uart = ["tmc2209", "tmc2208", "tmc2225", "tmc2226"]
-                    .iter()
-                    .find_map(|kind| p.pin(p.sec(&format!("{kind} {name}"))?.get("uart_pin")));
-                let driver = uart
-                    .and_then(|rx| d.get("drivers")?.as_array()?.iter().position(|dr| dr["rx"] == json!(rx)))
-                    .map(|n| n as i64)
-                    .unwrap_or(-1);
+                let driver = driver_index(p, &["tmc2209", "tmc2208", "tmc2225", "tmc2226"], name, d.get("drivers"));
                 motors.push(json!({"step": pin_json(p.pin(get("step_pin"))), "dir": pin_json(p.pin(get("dir_pin"))), "dir_low_is_up": p.inverted(get("dir_pin")),
                                    "steps_per_mm": steps, "driver": driver, "x": at[i][0], "y": at[i][1]}));
             }

@@ -384,10 +384,9 @@ mod tests {
             (&c[0]["mcu"], &c[0]["board"], &c[0]["runs"]),
             (&json!("stm32f446xx"), &json!("BigTreeTech Octopus v1.1 (STM32F446)"), &json!(true))
         );
-        assert_eq!(
-            (&c[1]["family"], &c[1]["board"], &c[1]["runs"]),
-            (&json!("stm32g0b1"), &json!("BigTreeTech EBB36 CAN v1.2 (STM32G0B1)"), &json!(true))
-        );
+        // (the library has two boards with a G0B1 - the EBB36 and the SKR Mini E3 V3.0: the firmware alone does not
+        // tell which, so none is named; the import tells them apart by the configuration's pins)
+        assert_eq!((&c[1]["family"], &c[1]["board"], &c[1]["runs"]), (&json!("stm32g0b1"), &Value::Null, &json!(true)));
         // another chip's firmware, a file that is not one: said
         let r = read(&cfg, &json!({"fw.mcu": other, "fw.EBBCan": junk}));
         assert!(r["chips"][0]["problem"].as_str().unwrap().contains("lpc1769"));

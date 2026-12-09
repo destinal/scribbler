@@ -17,6 +17,8 @@ pub struct Proto {
     pub lines: IndexMap<String, (usize, String)>,
     /// a motor's driver chip, by type (None: one without a bus)
     pub driver: Option<String>,
+    /// that driver's address on a serial line it shares with other drivers (uart_address), where one is said
+    pub address: Option<i64>,
     /// the configuration switches it with the line low ("!")
     pub active_low: bool,
     /// a thermistor's pull-up, where the configuration says one
@@ -35,6 +37,7 @@ impl Proto {
             is: is.to_string(),
             lines: IndexMap::new(),
             driver: None,
+            address: None,
             active_low: false,
             pullup: None,
             bus: None,
@@ -126,6 +129,9 @@ fn fit(def: &Value, chip_def: &str, i: usize, protos: &[Proto]) -> (usize, Index
                         (None, true) => {}
                     }
                 }
+                if p.address.is_some() {
+                    overrides.insert("set".to_string(), json!(true));
+                }
                 used.push(name);
                 placements.insert(p.id.clone(), Placement { connector: name.clone(), overrides });
                 continue;
@@ -148,6 +154,10 @@ fn fit(def: &Value, chip_def: &str, i: usize, protos: &[Proto]) -> (usize, Index
                     }
                     (None, true) => {}
                 }
+            }
+            // the soldered driver's address is the board's; the configuration's own where it says another
+            if drv["set"]["address"].as_i64() != p.address {
+                overrides.insert("set".to_string(), json!(true));
             }
             used.push(name);
             placements.insert(p.id.clone(), Placement { connector: name.clone(), overrides });
@@ -322,6 +332,10 @@ pub fn place(p: &Proto, fits: &[Fit], board_ids: &[String]) -> (String, Value) {
                         // (a driver module in a socket: its type)
                         return (line.clone(), json!(p.driver.as_deref().unwrap_or(unknown::NO_BUS_DRIVER)));
                     }
+                    if line == "set" {
+                        // (the driver's address on a shared line, as this printer's configuration has it)
+                        return (line.clone(), json!({"address": p.address}));
+                    }
                     (line.clone(), if v.is_null() { Value::Null } else { p.lines.get(line).map(|l| json!(raw(l))).unwrap_or(Value::Null) })
                 })
                 .collect();
@@ -335,7 +349,10 @@ pub fn place(p: &Proto, fits: &[Fit], board_ids: &[String]) -> (String, Value) {
             let on: Map<String, Value> = p.lines.iter().map(|(line, l)| (line.clone(), json!(raw(l)))).collect();
             part.insert("on".into(), Value::Object(on));
             if let (true, Some(d)) = (motor, p.driver.as_ref().filter(|d| *d != unknown::NO_BUS_DRIVER)) {
-                part.insert("driver".into(), json!(d));
+                match p.address {
+                    Some(a) => part.insert("driver".into(), json!({"is": d, "set": {"address": a}})),
+                    None => part.insert("driver".into(), json!(d)),
+                };
             }
         }
         None => {

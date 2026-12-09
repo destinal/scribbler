@@ -98,7 +98,8 @@ fn a_config_of_a_library_board_s_pins_goes_back_onto_its_connectors() {
     assert!(m.part("stepper_x").unwrap().driver.is_some());
 }
 
-/// A board the library does not have: never the nearest by family (the audit's SKR Mini E3 on an EBB36).
+/// A board the library does not have: never the nearest by family (the audit's SKR Mini E3 on an EBB36). Its X
+/// motor is wired as an SKR Mini E3 V3.0's - the driver at an address on its serial line - and nothing else is.
 const UNKNOWN_BOARD: &str = "\
 # a board of our own: STM32G0B1
 [mcu]
@@ -126,34 +127,34 @@ uart_address: 0
 run_current: 0.58
 
 [stepper_y]
-step_pin: PB10
-dir_pin: !PB2
-enable_pin: !PB11
+step_pin: PE1
+dir_pin: !PE2
+enable_pin: !PE3
 microsteps: 16
 rotation_distance: 40
-endstop_pin: ^PC1
+endstop_pin: ^PD6
 position_endstop: 0
 position_max: 235
 
 [stepper_z]
-step_pin: PB0
-dir_pin: PC5
-enable_pin: !PB1
+step_pin: PA8
+dir_pin: PA9
+enable_pin: !PA10
 microsteps: 16
 rotation_distance: 8
-endstop_pin: ^PC2
+endstop_pin: ^PF2
 position_endstop: 0
 position_max: 250
 
 [extruder]
-step_pin: PB3
-dir_pin: !PB4
-enable_pin: !PD1
+step_pin: PB7
+dir_pin: !PB8
+enable_pin: !PB9
 microsteps: 16
 rotation_distance: 33.5
 nozzle_diameter: 0.4
 filament_diameter: 1.75
-heater_pin: PC8
+heater_pin: PA15
 sensor_type: EPCOS 100K B57560G104F
 sensor_pin: PA0
 control: pid
@@ -164,18 +165,18 @@ min_temp: 0
 max_temp: 250
 
 [heater_bed]
-heater_pin: PC9
+heater_pin: PD0
 sensor_type: ATC Semitec 104GT-2
-sensor_pin: PC4
+sensor_pin: PA1
 control: watermark
 min_temp: 0
 max_temp: 130
 
 [heater_fan heatbreak]
-pin: PC7
+pin: PF0
 
 [fan]
-pin: PC6
+pin: PF1
 
 [probe]
 pin: ^PC14
@@ -205,7 +206,8 @@ fn a_board_the_library_does_not_have_is_a_chip_with_parts_on_raw_pins() {
         x["on"],
         json!({"step": "main.mcu.PB13", "dir": "main.mcu.PB12", "en": "main.mcu.PB14", "uart": "main.mcu.PC11", "uart_tx": "main.mcu.PC10"})
     );
-    assert_eq!(x["driver"], "driver/tmc2209");
+    // (its driver's address on the serial line, as the configuration's uart_address has it)
+    assert_eq!(x["driver"], json!({"is": "driver/tmc2209", "set": {"address": 0}}));
     assert_eq!(x["set"]["sense"], -1);
     assert_eq!(f["parts"]["x_stop"]["on"], "main.mcu.PC0");
     assert_eq!(f["parts"]["x_stop"]["marks"]["at"], "from-config");
@@ -226,7 +228,7 @@ fn a_board_the_library_does_not_have_is_a_chip_with_parts_on_raw_pins() {
     assert!(issues.iter().all(|i| i.level != super::Level::Error), "{issues:#?}");
     // and the bridge gives the motors' drivers on their bus, as cfg.rs reads them
     let out = super::bridge::lower(&m, &super::Defs::library(), None, None).unwrap();
-    assert_eq!(out.description["drivers"][0], json!({"tx": "0:PC10", "rx": "0:PC11", "diag": null, "version": 33}));
+    assert_eq!(out.description["drivers"][0], json!({"tx": "0:PC10", "rx": "0:PC11", "diag": null, "version": 33, "addr": 0}));
     assert_eq!(out.description["mcus"][0]["serial"], f["nets"][0]["device"]);
     assert_eq!(f["draft"]["not_carried"].as_array().unwrap().len(), 0, "{}", d.said.join("\n"));
     assert_eq!(out.description["probe"]["pin"], format!("0:{}", f["parts"]["probe"]["on"].as_str().unwrap().rsplit('.').next().unwrap()));

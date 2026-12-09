@@ -8,6 +8,7 @@
 # usage: build-klipper-generic.sh BOARD [KLIPPER_COMMIT]
 #   BOARD: octopus-v1.1   STM32F446, 32 KiB boot loader, 12 MHz crystal, USB (PA11/PA12)
 #          ebb36-v1.2     STM32G0B1, no boot loader, 8 MHz crystal, CAN on PB0/PB1 at 1 Mbit/s
+#          skr-mini-e3-v3 STM32G0B1, 8 KiB boot loader, 8 MHz crystal, USB (PA11/PA12)
 #          plus4-mainboard  STM32F401 (the QIDI Plus 4's "U_1"), 32 KiB boot loader, 8 MHz crystal, USART1 PA10/PA9 at 500000
 #          plus4-toolhead   STM32F103 (the QIDI Plus 4's tool head), 8 KiB boot loader (Katapult), 8 MHz crystal,
 #                           USART1 PB7/PB6 at 500000
@@ -43,6 +44,14 @@ CONFIG_STM32_CLOCK_REF_8M=y
 CONFIG_STM32_MMENU_CANBUS_PB0_PB1=y
 CONFIG_CANBUS_FREQUENCY=1000000"
         WANT=CONFIG_CANBUS_FREQUENCY=1000000 ;;
+    skr-mini-e3-v3)
+        CONFIG="CONFIG_LOW_LEVEL_OPTIONS=y
+CONFIG_MACH_STM32=y
+CONFIG_MACH_STM32G0B1=y
+CONFIG_STM32_FLASH_START_2000=y
+CONFIG_STM32_CLOCK_REF_8M=y
+CONFIG_STM32_USB_PA11_PA12=y"
+        WANT=CONFIG_STM32_USB_PA11_PA12=y ;;
     plus4-mainboard)
         CONFIG="CONFIG_LOW_LEVEL_OPTIONS=y
 CONFIG_MACH_STM32=y
@@ -61,7 +70,7 @@ CONFIG_STM32_CLOCK_REF_8M=y
 CONFIG_STM32_SERIAL_USART1_ALT_PB7_PB6=y
 CONFIG_SERIAL_BAUD=500000"
         WANT=CONFIG_STM32_SERIAL_USART1_ALT_PB7_PB6=y ;;
-    *) echo "BOARD: octopus-v1.1, ebb36-v1.2, plus4-mainboard or plus4-toolhead" >&2; exit 2 ;;
+    *) echo "BOARD: octopus-v1.1, ebb36-v1.2, skr-mini-e3-v3, plus4-mainboard or plus4-toolhead" >&2; exit 2 ;;
 esac
 command -v "${CROSS_PREFIX}gcc" >/dev/null || { echo "no ${CROSS_PREFIX}gcc: install an ARM cross compiler (arm-none-eabi-gcc, -newlib) or give CROSS_PREFIX" >&2; exit 1; }
 

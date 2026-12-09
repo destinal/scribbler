@@ -146,7 +146,7 @@ fn part() -> Value {
                 "For a part on one raw pin: what a board's connector would say of the line.",
             ),
             ("via", text(), "For a switch another chip copies onto a line: the connector of that line (\"head.SWAP\")."),
-            ("driver", either(vec![text(), map("Open map: a line of the on-board driver behind the part's socket (the driver type's signals, \"diag\", \"uart_tx\") -> a raw pin, or null for a line this printer's firmware does not use.", either(vec![text(), json!({"type": "null"})]))]), "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says. For a motor on raw pins (\"on\": {\"step\": ..., \"dir\": ...}): the type of its driver chip, \"driver/tmc2209\"."),
+            ("driver", either(vec![text(), map("Open map: a line of the on-board driver behind the part's socket (the driver type's signals, \"diag\", \"uart_tx\") -> a raw pin, or null for a line this printer's firmware does not use; \"is\" -> the type of a driver module; \"set\" -> the driver's own parameters ({\"address\": 2}).", either(vec![text(), json!({"type": "null"}), map("A driver's parameters: name -> value.", json!({}))]))]), "Where this printer uses the lines of its on-board motor driver otherwise than the board's definition says. For a motor on raw pins (\"on\": {\"step\": ..., \"dir\": ...}): the type of its driver chip, \"driver/tmc2209\". With \"set\": the driver's address on a serial line it shares with other drivers."),
         ],
         &["is"],
     )

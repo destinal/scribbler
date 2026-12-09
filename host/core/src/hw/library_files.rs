@@ -5,6 +5,7 @@ const FILES: &[(&str, &str)] = &[
     ("boards/bigtreetech/cb1.json", include_str!("../../parts/boards/bigtreetech/cb1.json")),
     ("boards/bigtreetech/ebb36-v1.2.json", include_str!("../../parts/boards/bigtreetech/ebb36-v1.2.json")),
     ("boards/bigtreetech/octopus-v1.1.json", include_str!("../../parts/boards/bigtreetech/octopus-v1.1.json")),
+    ("boards/bigtreetech/skr-mini-e3-v3.json", include_str!("../../parts/boards/bigtreetech/skr-mini-e3-v3.json")),
     ("boards/creality/cr10se-mainboard.json", include_str!("../../parts/boards/creality/cr10se-mainboard.json")),
     ("boards/creality/cr10se-toolhead.json", include_str!("../../parts/boards/creality/cr10se-toolhead.json")),
     ("boards/creality/e5max-leveling-board.json", include_str!("../../parts/boards/creality/e5max-leveling-board.json")),

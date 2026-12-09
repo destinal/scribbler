@@ -494,6 +494,7 @@ impl Raise<'_> {
                     _ => "driver/tmc2209",
                 };
                 p.driver = Some(is.to_string());
+                p.address = dr["addr"].as_i64();
                 if let Some(cs) = dpin(&dr["cs"]) {
                     p.lines.insert("cs".into(), cs);
                 }
@@ -585,6 +586,7 @@ impl Raise<'_> {
                     }
                     .to_string(),
                 );
+                p.address = dr["addr"].as_i64();
                 if let Some(rx) = dpin(&dr["rx"]) {
                     p.lines.insert("uart".into(), rx.clone());
                     if let Some(tx) = dpin(&dr["tx"]).filter(|tx| *tx != rx) {
@@ -608,10 +610,20 @@ impl Raise<'_> {
         // ---- a driver no axis names: a further motor, whose driver chip is there and answers
         for dr in d["drivers"].as_array().into_iter().flatten() {
             let Some(rx) = dpin(&dr["rx"]) else { continue };
-            if self.protos.iter().any(|p| p.lines.get("uart") == Some(&rx)) {
+            // (on a line several drivers share, a driver is told from the others by its address)
+            let addr = dr["addr"].as_i64();
+            if self.protos.iter().any(|p| p.lines.get("uart") == Some(&rx) && p.address == addr) {
                 continue;
             }
-            let Some((driver_section, _)) = self.pins.section_with(&rx, |s| s.starts_with("tmc")) else { continue };
+            let at_address = |s: &str| {
+                let said = self
+                    .cfg
+                    .get(s)
+                    .and_then(|k| k.get("uart_address"))
+                    .and_then(|v| v.split('#').next().unwrap_or("").trim().parse::<i64>().ok());
+                addr.is_none() || said.unwrap_or(0) == addr.unwrap_or(0)
+            };
+            let Some((driver_section, _)) = self.pins.section_with(&rx, |s| s.starts_with("tmc") && at_address(s)) else { continue };
             let Some(section) = driver_section.split_whitespace().nth(1).map(str::to_string) else { continue };
             let (Some((c1, step, _)), Some((c2, dir, _))) = (self.pins.of(&section, "step_pin"), self.pins.of(&section, "dir_pin")) else {
                 continue;
@@ -629,6 +641,7 @@ impl Raise<'_> {
                 }
                 .to_string(),
             );
+            p.address = addr;
             p.lines.insert("uart".into(), rx.clone());
             if let Some(tx) = dpin(&dr["tx"]).filter(|tx| *tx != rx) {
                 p.lines.insert("uart_tx".into(), tx);

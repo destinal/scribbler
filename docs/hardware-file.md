@@ -18,7 +18,7 @@ behind the code. The same key lists exist as JSON Schema files in `host/core/sch
 - [A small example](#a-small-example)
 - [The file, key by key](#the-file-key-by-key)
 - [References](#references)
-- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, chips on USB and CAN, run modes
+- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, drivers that share a serial line, chips on USB and CAN, run modes
 - [A file drafted from printer.cfg](#a-file-drafted-from-printercfg): import, the draft block, review, confirm, accept
 - [Printers made by an earlier version](#printers-made-by-an-earlier-version)
 - [What a start still reads from printer.cfg](#what-a-start-still-reads-from-printercfg)
@@ -212,6 +212,9 @@ another's.
   the driver chip's type, `"driver": "driver/tmc2209"`. The lines a motor on raw pins may name
   are `step`, `dir`, `en`, `uart`, `uart_tx`, `diag` and `cs`.
 
+In all three, `"set"` inside `driver` gives the driver's own parameters. The one that matters is
+a TMC2209's `address`; see [Drivers that share a serial line](#drivers-that-share-a-serial-line).
+
 ### Mechanics
 
 | Key | Type | Required | What it is |
@@ -394,6 +397,41 @@ uses it to find the part's pins in `printer.cfg`, and `export-config` uses it to
 The config check gives each finding a key. `hw ID ack KEY` adds the key to the file's `ack`
 list, which means "known, and meant". Acknowledged findings are no longer counted. `hw ID unack`
 removes one.
+
+### Drivers that share a serial line
+
+A TMC2209 has an address, 0 to 3, set by how two of its pins are tied on the board. Some boards
+use that to put all their drivers on one serial line of the chip: a BigTreeTech SKR Mini E3 V3.0
+has four on one pin, and Klipper tells them apart by `uart_address`.
+
+The address is the driver type's parameter `address`. A board definition gives it for each
+soldered driver, and a motor in that board's socket needs nothing more:
+
+```jsonc
+// in the board definition (bigtreetech/skr-mini-e3-v3)
+"onboard": {"drv_y": {"is": "driver/tmc2209", "set": {"address": 2},
+                      "pins": {"step": "mcu.PB10", "dir": "mcu.PB2", "en": "mcu.PB11", "uart": "mcu.PC11", "uart_tx": "mcu.PC10"}}}
+// in the hardware file
+"stepper_y": {"is": "motor/stepper", "on": "main.YM", "drives": "y"}
+```
+
+Where the printer differs from the board, or the motor is on raw pins or in a socket for a
+driver module, the part says it under `driver`:
+
+```jsonc
+"stepper_y": {"is": "motor/stepper", "on": "main.YM", "drives": "y", "driver": {"set": {"address": 1}}}
+"stepper_y": {"is": "motor/stepper", "drives": "y", "driver": {"is": "driver/tmc2209", "set": {"address": 2}},
+              "on": {"step": "main.mcu.PB10", "dir": "main.mcu.PB2", "en": "main.mcu.PB11", "uart": "main.mcu.PC11", "uart_tx": "main.mcu.PC10"}}
+```
+
+Drivers with an address may share their `uart` and `uart_tx` pins without `"shared": true`; two
+of them with the same address on one line is an error. The simulated machine then has one driver
+for each address: each keeps its own registers and answers only requests sent to its address,
+and a request to an address no driver has gets no answer. The address must be the one
+`printer.cfg` has as `uart_address`, or Klipper talks to another driver than the motor's.
+
+A driver without an `address` (every driver on a line of its own) answers whatever address a
+request names, as before.
 
 ### Chips on USB and CAN
 
@@ -779,7 +817,8 @@ These are in the design but not in the program. Do not use them in a file.
   simply equal the connector's `type`, and analogue inputs are the one pin capability checked.
 - **A part's `model`**: a choice between physical models. The key is accepted and not used.
 - **Chip `firmware` other than `"stock"`**.
-- **Nets of more than two connectors**, and buses with addresses.
+- **Nets of more than two connectors**, and buses with addresses (other than stepper drivers on
+  one serial line, which have their `address`).
 - **A complete `printer.cfg` from the hardware file.** `export-config --all` writes the pin keys
   of every part, not a whole configuration. (The option was called `--whole`; that spelling still
   works.)

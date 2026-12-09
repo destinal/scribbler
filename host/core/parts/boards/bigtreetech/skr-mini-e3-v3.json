@@ -1,0 +1,242 @@
+{
+  "schema": "board",
+  "id": "bigtreetech/skr-mini-e3-v3",
+  "rev": 1,
+  "name": "BigTreeTech SKR Mini E3 V3.0 (STM32G0B1)",
+  "about": "A drop-in mainboard for the Ender 3 and similar printers: four TMC2209 drivers soldered on, all on one serial line of the chip and told apart by their addresses; the hot end's and the bed's heaters and thermistors, three fans, four switch inputs, a probe plug, on USB to the host computer. Its chip is simulated only for now.",
+  "chips": [
+    {
+      "id": "mcu",
+      "family": "stm32g0b1"
+    }
+  ],
+  "fits": [],
+  "onboard": {
+    "drv_x": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB13",
+        "dir": "mcu.PB12",
+        "en": "mcu.PB14",
+        "uart": "mcu.PC11",
+        "uart_tx": "mcu.PC10"
+      },
+      "set": {
+        "address": 0
+      }
+    },
+    "drv_y": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB10",
+        "dir": "mcu.PB2",
+        "en": "mcu.PB11",
+        "uart": "mcu.PC11",
+        "uart_tx": "mcu.PC10"
+      },
+      "set": {
+        "address": 2
+      }
+    },
+    "drv_z": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB0",
+        "dir": "mcu.PC5",
+        "en": "mcu.PB1",
+        "uart": "mcu.PC11",
+        "uart_tx": "mcu.PC10"
+      },
+      "set": {
+        "address": 1
+      }
+    },
+    "drv_e": {
+      "is": "driver/tmc2209",
+      "pins": {
+        "step": "mcu.PB3",
+        "dir": "mcu.PB4",
+        "en": "mcu.PD1",
+        "uart": "mcu.PC11",
+        "uart_tx": "mcu.PC10"
+      },
+      "set": {
+        "address": 3
+      }
+    }
+  },
+  "shared": {
+    "mcu.PC11": "the four drivers' one serial line (BTT's diagram: \"Motor UART\", RX): each driver answers at its own address",
+    "mcu.PC10": "the four drivers' one serial line (BTT's diagram: \"Motor UART\", TX)"
+  },
+  "connectors": {
+    "HOST": {
+      "type": "uart",
+      "role": "device",
+      "note": "the board's line to the host: USB on PA11/PA12 (the micro-USB socket), or the TFT plug's serial port (PA2/PA3) where its Klipper was built for that",
+      "label": "functional"
+    },
+    "XM": {
+      "type": "coils",
+      "from": "drv_x.motor",
+      "label": "printed"
+    },
+    "YM": {
+      "type": "coils",
+      "from": "drv_y.motor",
+      "label": "printed"
+    },
+    "ZAM": {
+      "type": "coils",
+      "from": "drv_z.motor",
+      "note": "the Z driver has two sockets wired together, ZAM and ZBM, for printers with two Z motors: both motors turn as one",
+      "label": "printed"
+    },
+    "EM": {
+      "type": "coils",
+      "from": "drv_e.motor",
+      "label": "printed"
+    },
+    "HB": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC9"
+      },
+      "volts": 24,
+      "note": "the bed's heater; the board runs on 12 V or 24 V",
+      "label": "printed"
+    },
+    "E0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC8"
+      },
+      "volts": 24,
+      "note": "the hot end's heater",
+      "label": "printed"
+    },
+    "THB": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PC4"
+      },
+      "label": "printed"
+    },
+    "TH0": {
+      "type": "analog",
+      "signals": {
+        "signal": "mcu.PA0"
+      },
+      "label": "printed"
+    },
+    "FAN0": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC6"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "FAN1": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC7"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "FAN2": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PB15"
+      },
+      "volts": 24,
+      "label": "printed"
+    },
+    "X_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC0"
+      },
+      "note": "printed \"X-STOP\"; with the X-DIAG jumper set, the X driver's DIAG line is on it too",
+      "label": "printed"
+    },
+    "Y_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC1"
+      },
+      "note": "printed \"Y-STOP\"; with the Y-DIAG jumper set, the Y driver's DIAG line is on it too",
+      "label": "printed"
+    },
+    "Z_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC2"
+      },
+      "note": "printed \"Z-STOP\"; with the Z-DIAG jumper set, the Z driver's DIAG line is on it too",
+      "label": "printed"
+    },
+    "E0_STOP": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC15"
+      },
+      "note": "printed \"E0-STOP\": the filament switch's plug; with the E0-DIAG jumper set, the extruder driver's DIAG line is on it too",
+      "label": "printed"
+    },
+    "Z_PROBE": {
+      "type": "servo-probe",
+      "signals": {
+        "control": "mcu.PA1",
+        "signal": "mcu.PC14"
+      },
+      "note": "printed \"Z-PROBE\": PC14, GND, PA1, PWR, GND; BTT's configuration has a BLTouch's sensor on PC14 and its control on PA1",
+      "label": "printed"
+    },
+    "PWR_DET": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC12"
+      },
+      "note": "printed \"PWR-DET\": the input of a power-loss module",
+      "label": "printed"
+    },
+    "PS_ON": {
+      "type": "gpio",
+      "signals": {
+        "signal": "mcu.PC13"
+      },
+      "note": "printed \"PS-ON\": the output that switches a power supply or relay module",
+      "label": "printed"
+    },
+    "NEOPIXEL": {
+      "type": "led",
+      "signals": {
+        "signal": "mcu.PA8"
+      },
+      "note": "printed \"Neopixel1\": GND, PA8, PWR",
+      "label": "printed"
+    }
+  },
+  "unmodelled": {
+    "mcu.PA4": "the SD card socket's select line (SPI1: clock PA5, MISO PA6, MOSI PA7; card detect PC3)",
+    "mcu.PA9": "the EXP1 display header (PB5, PA15, PA9, PA10, PB9, PB8, PD6)",
+    "mcu.PD0": "the I/O header (PD0, PD2, PD3, PD4, PD5)"
+  },
+  "power": {
+    "in_v": 24,
+    "about": "12 V or 24 V"
+  },
+  "firmware": {
+    "klipper": "Klipper for an STM32G0B1, 8 KiB boot loader, 8 MHz crystal, USB on PA11/PA12 (Klipper's config/generic-bigtreetech-skr-mini-e3-v3.0.cfg)",
+    "file": "the user's klipper.bin"
+  },
+  "labels_known": true,
+  "labels_about": "the connectors are named as BTT's pin diagram for the board prints them (\"printed\"; a \"-\" of the print is written \"_\" here, and \"Neopixel1\" is NEOPIXEL); HOST is our name. The drivers' addresses on their one serial line are those of BTT's Klipper configuration for the board (uart_address: X 0, Y 2, Z 1, extruder 3). The DIAG jumpers are open as shipped: no driver's stall line is given here; a printer with a jumper set says so on the motor (\"driver\": {\"diag\": \"main.mcu.PC0\"}). The thermistor inputs' pull-ups are not in the diagram: not given here.",
+  "sources": [
+    "BTT's pin diagram hardware/BTT SKR MINI E3 V3.0/Hardware/BTT E3 SKR MINI V3.0_PIN.pdf (github.com/bigtreetech/BIGTREETECH-SKR-mini-E3): every connector's name and pins, the motor serial line (PC10 TX, PC11 RX), the DIAG jumpers",
+    "BTT's firmware/V3.0/Klipper/SKR-mini-E3-V3.0-klipper.cfg in the same repository: the drivers' addresses (uart_address), the BLTouch's pins on Z-PROBE",
+    "Klipper's config/generic-bigtreetech-skr-mini-e3-v3.0.cfg: the same pins and addresses, the firmware's build options"
+  ]
+}

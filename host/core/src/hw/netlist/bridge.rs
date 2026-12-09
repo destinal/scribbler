@@ -83,6 +83,27 @@ fn par<'a>(params: &'a Map<String, Value>, name: &str) -> &'a Value {
     params.get(name).unwrap_or(&NONE)
 }
 
+/// A driver's entry among "drivers" with its address on a serial line it shares with other drivers ("addr": the
+/// driver type's parameter "address", where the board or the part gives one; without, the entry is as it always was
+/// and the driver takes every datagram on its line).
+fn addressed(mut entry: Value, dr: &super::Driver) -> Value {
+    if let Some(a) = par(&dr.params, "address").as_i64() {
+        entry["addr"] = json!(a);
+    }
+    entry
+}
+
+/// Which of "drivers" is this motor's: by its serial line, and its address where several drivers share the line
+/// (-1: none).
+fn driver_of(motor: &Part, drivers: Option<&Value>) -> i64 {
+    let Some(rx) = motor.signals.get("uart").map(|x| json!(x.text())) else { return -1 };
+    let addr = motor.driver.as_ref().and_then(|dr| par(&dr.params, "address").as_i64());
+    drivers
+        .and_then(Value::as_array)
+        .and_then(|l| l.iter().position(|dr| dr["rx"] == rx && dr["addr"].as_i64() == addr))
+        .map_or(-1, |n| n as i64)
+}
+
 /// printer.json's keys in the order they are written (first what the configuration's reading wrote, in its order,
 /// then the kit's, then what a start and a run add). A key the table does not know goes to the end.
 const ORDER: &[&str] = &[
@@ -630,7 +651,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         {
             driver = drivers.len() as i64;
             let tx = p.signals.get("uart_tx").unwrap_or(uart);
-            drivers.push(json!({"tx": tx.text(), "rx": uart.text(), "diag": pin("diag"), "version": par(&dr.params, "version")}));
+            drivers.push(addressed(
+                json!({"tx": tx.text(), "rx": uart.text(), "diag": pin("diag"), "version": par(&dr.params, "version")}),
+                dr,
+            ));
         }
         // a driver on an SPI controller of its chip (the Snapmaker U1's X and Y TMC2240s)
         if let (Some(dr), Some(cs)) = (p.driver.as_ref().filter(|dr| dr.interface == "spi"), p.signals.get("cs").filter(|x| !on_core(x))) {
@@ -686,7 +710,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             (p.driver.as_ref().filter(|dr| dr.interface == "uart"), p.signals.get("uart").filter(|x| !on_core(x)))
         {
             let tx = p.signals.get("uart_tx").unwrap_or(uart);
-            drivers.push(json!({"tx": tx.text(), "rx": uart.text(), "diag": p.signals.get("diag").map(|x| json!(x.text())).unwrap_or(Value::Null), "version": par(&dr.params, "version")}));
+            drivers.push(addressed(
+                json!({"tx": tx.text(), "rx": uart.text(), "diag": p.signals.get("diag").map(|x| json!(x.text())).unwrap_or(Value::Null), "version": par(&dr.params, "version")}),
+                dr,
+            ));
         }
     }
     d.insert("axes".into(), Value::Array(axes));
@@ -1430,9 +1457,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 continue;
             };
             let pin = |s: &str| motor.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
-            let rx = motor.signals.get("uart").map(|x| json!(x.text()));
-            let driver =
-                rx.and_then(|rx| d.get("drivers").and_then(Value::as_array)?.iter().position(|dr| dr["rx"] == rx)).map_or(-1, |n| n as i64);
+            let driver = driver_of(motor, d.get("drivers"));
             heads.push(json!({"x": f(&k["at"][0]), "y": f(&k["at"][1]), "latch": f(&k["latch"]), "retract": f(&k["retract"]), "offset": off,
                               "step": pin("step"), "dir": pin("dir"), "dir_low_is_up": f(par(&motor.params, "sense")) < 0.0, "driver": driver}));
             offsets.push(off);
@@ -1636,11 +1661,7 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
             let microsteps = p.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
             let steps = f(par(&p.params, "steps_per_rev")) * microsteps * 1.0 / f(&mech["joints"]["z"]["mm_per_rev"]);
-            let rx = p.signals.get("uart").map(|x| json!(x.text()));
-            let driver = rx
-                .and_then(|rx| d.get("drivers").and_then(Value::as_array)?.iter().position(|dr| dr["rx"] == rx))
-                .map(|n| n as i64)
-                .unwrap_or(-1);
+            let driver = driver_of(p, d.get("drivers"));
             motors.push(
                 json!({"step": pin("step"), "dir": pin("dir"), "dir_low_is_up": f(par(&p.params, "sense")) < 0.0, "steps_per_mm": steps,
                                "driver": driver, "x": f(&z["at"][0]), "y": f(&z["at"][1])}),
