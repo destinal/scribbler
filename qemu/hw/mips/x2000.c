@@ -797,6 +797,52 @@ static void x2000_set_rotate(Object *obj, Visitor *v, const char *name, void *op
     X2000_MACHINE(obj)->rotate = deg;       /* the display takes it up at its next refresh */
 }
 
+/*
+ * Fields of the machine set by -machine options.  (QEMU's object_class_property_add_uint32_ptr
+ * takes the address of one value for the whole class, not an offset into each machine: given
+ * offsetof(), setting the option wrote to that small number as an address and the emulator
+ * crashed at start.)
+ */
+static void x2000_get_usb_hub_ports(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    visit_type_uint32(v, name, &X2000_MACHINE(obj)->usb_hub_ports, errp);
+}
+
+static void x2000_set_usb_hub_ports(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    uint32_t n;
+
+    if (!visit_type_uint32(v, name, &n, errp)) {
+        return;
+    }
+    if (n > 15) {
+        error_setg(errp, "usb-hub-ports: 1 to 15 (0: the default, 7)");
+        return;
+    }
+    X2000_MACHINE(obj)->usb_hub_ports = n;
+}
+
+static void x2000_get_touch_addr(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    uint32_t a = X2000_MACHINE(obj)->touch_addr == 0x14 ? 0x14 : 0x5d;
+
+    visit_type_uint32(v, name, &a, errp);
+}
+
+static void x2000_set_touch_addr(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    uint32_t a;
+
+    if (!visit_type_uint32(v, name, &a, errp)) {
+        return;
+    }
+    if (a != 0x5d && a != 0x14) {
+        error_setg(errp, "touch-addr: 0x5d or 0x14");
+        return;
+    }
+    X2000_MACHINE(obj)->touch_addr = a;
+}
+
 static bool x2000_get_eth_phy_wedge(Object *obj, Error **errp)
 {
     return X2000_MACHINE(obj)->eth_phy_wedge;
@@ -866,8 +912,7 @@ static void x2000_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "usb-hub", x2000_get_usb_hub, x2000_set_usb_hub);
     object_class_property_set_description(oc, "usb-hub",
         "The hub in front of the USB port: usb2 (a high-speed hub, as on the board; the default), usb1 (QEMU's full-speed hub), none");
-    object_class_property_add_uint32_ptr(oc, "usb-hub-ports", (uint32_t *)offsetof(X2000State, usb_hub_ports),
-                                         OBJ_PROP_FLAG_READWRITE);
+    object_class_property_add(oc, "usb-hub-ports", "uint32", x2000_get_usb_hub_ports, x2000_set_usb_hub_ports, NULL, NULL);
     object_class_property_set_description(oc, "usb-hub-ports", "The ports of that hub (default 7)");
     object_class_property_add_str(oc, "rs485-unit", x2000_get_rs485_unit, x2000_set_rs485_unit);
     object_class_property_set_description(oc, "rs485-unit", "With cfs-usb=ch341: character devices (ID:ID...) that are the line to units in emulators of their own");
@@ -900,7 +945,7 @@ static void x2000_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_bool(oc, "swd", x2000_get_swd, x2000_set_swd);
     object_class_property_set_description(oc, "swd", "The K1 family: the mainboard chip's debug port (SWD) on PA06 and PA10 is "
                                           "served by the chip's emulator (its machine has the same option): docs/swd.md");
-    object_class_property_add_uint32_ptr(oc, "touch-addr", (uint32_t *)offsetof(X2000State, touch_addr), OBJ_PROP_FLAG_READWRITE);
+    object_class_property_add(oc, "touch-addr", "uint32", x2000_get_touch_addr, x2000_set_touch_addr, NULL, NULL);
     object_class_property_set_description(oc, "touch-addr",
         "The K1's touch chip's bus address from power-on until a system resets the chip: 0x5d (default) or 0x14. "
         "The chip takes it from its interrupt pin's level at the end of a reset; what that level is on the board at "

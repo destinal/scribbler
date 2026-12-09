@@ -4,8 +4,8 @@ model, hw/i2c/designware_i2c.c with this repository's patch) against the devices
 
 usage: python3 -I tools/x2000-i2c-check.py QEMU_SYSTEM_MIPSEL
 
-Each machine ("creator5": the touch chip at 0x14 on I2C0; "k1": the touch chip at 0x14 on I2C4,
-the configuration memory at 0x50 on I2C2) starts with QEMU's qtest accelerator (no processor
+Each machine ("creator5": the touch chip at 0x14 on I2C0; "k1": the touch chip on I2C4 - at 0x5d,
+and again with the machine option touch-addr=0x14 at 0x14 - and the configuration memory at 0x50 on I2C2) starts with QEMU's qtest accelerator (no processor
 runs; this script is the bus master) and its qtest line on a TCP connection to 127.0.0.1 that
 QEMU makes to this script, so it runs alike on Linux, macOS and Windows.
 
@@ -43,7 +43,7 @@ class Emu:
         l.bind(('127.0.0.1', 0))
         l.listen(1)
         l.settimeout(0.1)
-        self.log = open(os.path.join(tmp, machine + '.log'), 'w')
+        self.log = open(os.path.join(tmp, machine.replace(',', '_').replace('=', '-') + '.log'), 'w')
         self.p = subprocess.Popen([qemu, '-M', machine, '-accel', 'qtest',
                                    '-qtest', 'tcp:127.0.0.1:%d,nodelay=on' % l.getsockname()[1],
                                    '-display', 'none', '-nodefaults'],
@@ -255,13 +255,15 @@ def creator5(e):
     check('re-enabled after a cut transfer: "911"', got == b'911', got)
 
 
-def k1(e):
+def k1(e, touch=0x5d):
     t = Bus(e, 4)
-    t.setup(0x14)
+    t.setup(touch)
     got = reg_read(t, 0x8140, 3)
-    check('k1 I2C4 touch chip: "911" (auto repeated START)', got == b'911', got)
+    check('k1 I2C4 touch chip at 0x%02x: "911" (auto repeated START)' % touch, got == b'911', got)
     got = reg_read(t, 0x8140, 3, restart_bit=True)
-    check('k1 I2C4 touch chip: "911" (RESTART bit)', got == b'911', got)
+    check('k1 I2C4 touch chip at 0x%02x: "911" (RESTART bit)' % touch, got == b'911', got)
+    if touch != 0x5d:
+        return
     m = Bus(e, 2)
     m.setup(0x50)
     m.w(DC, 0x10)
@@ -288,7 +290,8 @@ def main():
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     with tempfile.TemporaryDirectory() as tmp:
-        for machine, fn in (('creator5', creator5), ('k1', k1)):
+        for machine, fn in (('creator5', creator5), ('k1', k1),
+                            ('k1,touch-addr=0x14', lambda e: k1(e, 0x14))):
             e = Emu(sys.argv[1], machine, tmp)
             try:
                 fn(e)

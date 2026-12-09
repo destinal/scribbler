@@ -30,6 +30,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
+#include "qapi/visitor.h"
 #include "qemu/units.h"
 #include "qemu/error-report.h"
 #include "qemu/log.h"
@@ -642,6 +643,26 @@ static char *x2600_get_spl(Object *obj, Error **errp)
     return g_strdup(X2600_MACHINE(obj)->spl_run ? "run" : "played");
 }
 
+/* (not object_class_property_add_uint32_ptr: that takes one value's address for the whole class, not an offset) */
+static void x2600_get_socid(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    visit_type_uint32(v, name, &X2600_MACHINE(obj)->socid, errp);
+}
+
+static void x2600_set_socid(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    uint32_t id;
+
+    if (!visit_type_uint32(v, name, &id, errp)) {
+        return;
+    }
+    if (id > 0xfffff) {
+        error_setg(errp, "socid: 20 bits (0 to 0xfffff)");
+        return;
+    }
+    X2600_MACHINE(obj)->socid = id;
+}
+
 static void x2600_set_spl(Object *obj, const char *value, Error **errp)
 {
     if (strcmp(value, "run") && strcmp(value, "played")) {
@@ -678,7 +699,7 @@ static void creator5_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "spl",
         "How Linux is started: played (default) - the SPL's work is done in its place; "
         "run - the boot ROM hands over to the SPL on the eMMC (0x4400), which sets clocks and memory up and starts Linux itself");
-    object_class_property_add_uint32_ptr(oc, "socid", (uint32_t *)offsetof(X2600State, socid), OBJ_PROP_FLAG_READWRITE);
+    object_class_property_add(oc, "socid", "uint32", x2600_get_socid, x2600_set_socid, NULL, NULL);
     object_class_property_set_description(oc, "socid",
         "The SoC information burnt into the efuse (20 bits; 0, the default: by the memory - 0x38200, an X2600H with "
         "512 MiB of DDR3, with -m 512M; 0x18000, an X2600E with 256 MiB, with -m 256M or less. The SPL picks its memory set by it)");
