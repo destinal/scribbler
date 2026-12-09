@@ -319,6 +319,9 @@ template's sources name; the hints are in the templates, as for the others).
   switch, the clamp's switch and motor and travel, `front`, `slot`, the calibration buttons:
   `changer`), **the PCF8574** on two pins (`io/pcf8574`, rule "i2c", on a connector of type
   "i2c-soft": `i2c`), **the eddy sensor** (`probe/k3-eddy`, rule "eddy", its `mount.at`: `eddy`),
+  **an eddy probe that is a chip of its own on USB** (`probe/btt-eddy`, rule "eddy-probe", in a connector of
+  type "usb": the record `scribbler attach` keeps for one, under `fitted_probes`, which a start fits as it
+  fits an attached probe - its chip one more of `mcus`, its coil one of `probes`),
   **where the filament cutter stops the head** (`mechanics.cutter_stop`: `x_stop`), the
   LSM6DSO on a software bus. The config check takes a motor's own stall bit (`[stepper_x] endstop_pin
   PJ7`) or a switch of the section's own (the clamp's, `[extruder] endstop_pin`) as the section's

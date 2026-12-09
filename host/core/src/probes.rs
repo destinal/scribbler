@@ -375,6 +375,14 @@ fn attach_eddy(m: &mut Machine, what: &str, t: &Value, mut probes: Vec<Value>, w
     if probes.iter().filter(|q| q["chip"].is_string()).count() >= 1 {
         bail!("one eddy probe of its own chip at a time");
     }
+    if let Some(part) = eddy_parts(m).first() {
+        bail!(
+            "this printer's hardware file already has an eddy probe (the part \"{part}\"): one eddy probe of its own chip at a time. \
+             To change it: scribbler hw {} set {part} ...; to take it off: scribbler hw {} remove {part}",
+            m.id,
+            m.id
+        );
+    }
     let number = |key: &str, otherwise: f64, lo: f64, hi: f64| -> Result<f64> {
         match option(key) {
             Some(v) => v
@@ -446,21 +454,72 @@ pub fn detach(m: &mut Machine, name: &str, say: &dyn Fn(&str)) -> Result<Option<
     Ok(Some(gone))
 }
 
-/// The attached probes into a description about to be run ("probes"); a port's built-in probe unplugged.
+/// printer.json's key for the probes that the printer's hardware file has as parts and that are fitted as attached
+/// ones are (an eddy probe of its own chip, `probe/btt-eddy`): a list of records like those `attach` keeps. The
+/// bridge writes it (`from_part`); `fit` takes it out again and fits each record.
+pub const FITTED: &str = "fitted_probes";
+
+/// A probe of the hardware file as the record `attach` would have kept for it: one description, whichever way
+/// the probe came to the printer. `kind`: how its chip runs where the part says ("firmware" or "simulated").
+/// `at`: the coil beside the nozzle in X and Y, and its height over the nozzle's tip.
+pub fn from_part(name: &str, kind_of_type: &str, chip: &str, kind: Option<&str>, at: [f64; 3], seed: u64) -> Value {
+    let mut p = json!({"name": name, "type": kind_of_type, "on": "usb", "pins": [], "x_offset": at[0], "y_offset": at[1], "z": at[2], "seed": seed, "chip": chip});
+    if let Some(k) = kind {
+        p["kind"] = json!(k);
+    }
+    p
+}
+
+/// The eddy probes a hardware file has as parts (enabled parts of a type that is fitted as an attachment is): their names.
+pub fn eddy_parts(m: &Machine) -> Vec<String> {
+    let file = std::fs::read_to_string(m.dir.join(crate::hw::FILE)).ok().and_then(|t| crate::hw::netlist::jsonc::parse(&t).ok());
+    let Some(file) = file else { return Vec::new() };
+    file.value["parts"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, p)| {
+            p["enabled"] != false && crate::hw::library::device(text(p, "is")).is_some_and(|t| t["netlist"]["rule"] == "eddy-probe")
+        })
+        .map(|(id, _)| id.clone())
+        .collect()
+}
+
+/// The probes into a description about to be run ("probes"; an eddy probe's chip into "mcus"): those the hardware
+/// file has as parts (the description's `FITTED`), then the attached ones; a port's built-in probe unplugged.
 pub fn fit(m: &Machine, desc: &mut Value) {
-    let probes = stored(m);
-    if probes.is_empty() {
+    fit_these(desc, &stored(m), &|line| eprintln!("{line}"), &eddy_firmware);
+}
+
+/// `fit` with the attached probes given. An attached eddy probe is not plugged in where the hardware file has
+/// one as a part (one eddy probe of its own chip at a time: the file's is the printer's own), and that is said.
+/// `firmware`: where an eddy probe type's firmware file is (`eddy_firmware`).
+pub fn fit_these(desc: &mut Value, attached: &[Value], say: &dyn Fn(&str), firmware: &dyn Fn(&Value) -> std::path::PathBuf) {
+    let own: Vec<Value> = desc.as_object_mut().and_then(|o| o.shift_remove(FITTED)).and_then(|v| v.as_array().cloned()).unwrap_or_default();
+    if own.is_empty() && attached.is_empty() {
         return;
     }
     let cat = catalogue();
+    let is_eddy = |p: &Value| text(&cat["types"][text(p, "type")], "kind") == "eddy";
+    let own_eddy = own.iter().find(|p| is_eddy(p)).map(|p| text(p, "name").to_string());
+    let mut probes = own.clone();
+    for p in attached {
+        match &own_eddy {
+            Some(part) if is_eddy(p) => say(&format!(
+                "{}: not plugged in - this printer's hardware file has an eddy probe of its own (the part \"{part}\"), and one such probe is fitted at a time. Detach it (scribbler detach), or remove the part.",
+                text(p, "name")
+            )),
+            _ => probes.push(p.clone()),
+        }
+    }
     let mut list = Vec::new();
     for p in &probes {
         let t = &cat["types"][text(p, "type")];
         if text(t, "kind") == "eddy" {
             // a chip of its own on the USB socket: one more of "mcus", and the probe naming it
-            let firmware = eddy_firmware(t);
+            let firmware = firmware(t);
             if !firmware.is_file() {
-                eprintln!("{}: not plugged in at this start - {}", text(p, "name"), eddy_missing(t));
+                say(&format!("{}: not plugged in at this start - {}", text(p, "name"), eddy_missing(t)));
                 continue;
             }
             let Some(mcus) = desc["mcus"].as_array_mut() else { continue };

@@ -262,13 +262,14 @@ fn every_part_type_has_a_netlist_description() {
         .map(|(_, i)| i.iter().map(|i| i.say()).collect::<Vec<_>>().join("\n"))
         .unwrap_or_else(|e| format!("{e:#}"));
     assert!(e.contains("no part type \"toolhead/nozzle-wiper\" in the library"), "{e}");
-    // the common probes are parts now; an eddy probe is kept in the file and not built
+    // the common probes are parts, and so is an eddy probe that is a chip of its own on USB; an LDC1612 on one of
+    // the printer's chips is kept in the file and not built
     for (is, rule) in [
         ("probe/switch", "probe"),
         ("probe/tap", "probe"),
         ("probe/bltouch", "touch"),
         ("probe/crtouch", "touch"),
-        ("probe/btt-eddy", "attachment"),
+        ("probe/btt-eddy", "eddy-probe"),
         ("sensor/ldc1612", "attachment"),
     ] {
         assert_eq!(crate::hw::library::device(is).unwrap()["netlist"]["rule"], rule, "{is}");
@@ -348,4 +349,98 @@ fn drivers_that_share_a_serial_line_are_told_apart_by_their_addresses() {
     assert_eq!(raw.file["parts"]["stepper_y"]["driver"], json!({"is": "driver/tmc2209", "set": {"address": 2}}));
     assert_eq!(serde_json::to_string_pretty(&lowered(&raw.text, Some(&fw), &cfg)).unwrap(), serde_json::to_string_pretty(&theirs).unwrap());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An eddy probe that is a Klipper chip of its own on USB (a BTT Eddy): the import raises [probe_eddy_current] and
+/// its [mcu] into one part, and a start fits that part exactly as it fits an attached probe - one description.
+#[test]
+fn an_eddy_probe_of_the_file_is_fitted_as_an_attached_one_is() {
+    let dir = std::env::temp_dir().join(format!("scribbler-identity-eddy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let fw = dir.join("fw");
+    std::fs::create_dir_all(&fw).unwrap();
+    let cfg = dir.join("printer.cfg");
+    let eddy = "\n[mcu eddy]\nserial: /dev/serial/by-id/usb-Klipper_rp2040_0123456789ABCDEF-if00\n\n\
+        [probe_eddy_current btt_eddy]\nsensor_type: ldc1612\ni2c_mcu: eddy\ni2c_bus: i2c0f\nx_offset: -20\ny_offset: 5.5\nz_offset: 2.5\n\n\
+        [temperature_probe btt_eddy]\nsensor_type: Generic 3950\nsensor_pin: eddy:gpio26\n\n\
+        [temperature_sensor btt_eddy_mcu]\nsensor_type: temperature_mcu\nsensor_mcu: eddy\n";
+    std::fs::write(&cfg, format!("{SKR}{eddy}")).unwrap();
+    std::fs::write(fw.join("mcu.bin"), dict_only(json!({"MCU": "stm32g0b1xx"}))).unwrap();
+    let options = Options { fw: Some(fw.clone()), title: Some("x".into()), ..Options::default() };
+    let d = draft(&cfg, &options).unwrap();
+    let f = &d.file;
+    // one part for the probe and its chip, in the host board's USB socket; the chip is no board of the machine
+    assert_eq!(
+        f["parts"]["btt_eddy"],
+        json!({"is": "probe/btt-eddy", "on": "host.USB", "cfg": "probe_eddy_current btt_eddy", "set": {"x_offset": -20, "y_offset": 5.5}}),
+        "{}",
+        d.said.join("\n")
+    );
+    assert_eq!(f["boards"].as_object().unwrap().len(), 2, "{}", f["boards"]);
+    assert_eq!((&f["draft"]["not_carried"], &f["draft"]["unread"]), (&json!([]), &json!([])), "{}", d.said.join("\n"));
+    assert!(d.said.iter().all(|l| !l.contains("chip eddy")), "{}", d.said.join("\n"));
+    // lowered: the record `attach` would keep, under the description's own key ...
+    let ours = lowered(&d.text, Some(&fw), &cfg);
+    let record = json!({"name": "btt_eddy", "type": "btt-eddy", "on": "usb", "pins": [], "x_offset": -20.0, "y_offset": 5.5, "z": 2.5, "seed": 1, "chip": "eddy"});
+    assert_eq!(ours[crate::probes::FITTED], json!([record]));
+    // ... and nothing else differs from the same printer without the probe
+    std::fs::write(&cfg, SKR).unwrap();
+    let plain = lowered(&draft(&cfg, &options).unwrap().text, Some(&fw), &cfg);
+    let mut without = ours.clone();
+    without.as_object_mut().unwrap().remove(crate::probes::FITTED);
+    assert_eq!(without, plain);
+    // a start fits it: the same chip and the same probe as from an attached probe of the same figures
+    let firmware = dir.join("eddy.uf2");
+    std::fs::write(&firmware, b"x").unwrap();
+    let said = std::cell::RefCell::new(Vec::new());
+    let say = |l: &str| said.borrow_mut().push(l.to_string());
+    let (mut from_part, mut from_attached) = (ours.clone(), plain.clone());
+    // (what a start adds after the bridge's keys stays where it is: the two are the same text)
+    from_part["heat"] = json!({"fast": 20.0});
+    from_attached["heat"] = json!({"fast": 20.0});
+    crate::probes::fit_these(&mut from_part, &[], &say, &|_| firmware.clone());
+    crate::probes::fit_these(&mut from_attached, std::slice::from_ref(&record), &say, &|_| firmware.clone());
+    assert_eq!(serde_json::to_string_pretty(&from_part).unwrap(), serde_json::to_string_pretty(&from_attached).unwrap());
+    assert!(from_part.get(crate::probes::FITTED).is_none() && said.borrow().is_empty(), "{:?}", said.borrow());
+    let chip = from_part["mcus"].as_array().unwrap().last().unwrap().clone();
+    assert_eq!((&chip["name"], &chip["family"], &chip["attached"]), (&json!("eddy"), &json!("rp2040"), &json!("btt_eddy")));
+    assert_eq!(from_part["probes"], json!([{"name": "btt_eddy", "kind": "eddy", "chip": 1, "off": [-20.0, 5.5], "z": 2.5, "seed": 1}]));
+    // an attached eddy probe beside the file's own: the file's is fitted, the attached one is not, and that is said
+    let mut both = ours.clone();
+    let mut other = record.clone();
+    other["name"] = json!("btt-eddy");
+    both["heat"] = json!({"fast": 20.0});
+    crate::probes::fit_these(&mut both, &[other], &say, &|_| firmware.clone());
+    assert_eq!(both, from_part);
+    assert!(
+        said.borrow().len() == 1 && said.borrow()[0].contains("has an eddy probe of its own (the part \"btt_eddy\")"),
+        "{:?}",
+        said.borrow()
+    );
+    // how its chip runs, and its figures, are the part's to say; a second such probe is refused
+    let text = d.text.replace("\"x_offset\": -20", "\"z\": 3, \"seed\": 7, \"x_offset\": -20");
+    let mut file: Value = super::jsonc::parse(&text).unwrap().value;
+    file["parts"]["btt_eddy"]["run"] = json!("simulated");
+    let again = lowered(&file.to_string(), Some(&fw), &cfg);
+    let r = &again[crate::probes::FITTED][0];
+    assert_eq!((&r["z"], &r["seed"], &r["kind"]), (&json!(3.0), &json!(7), &json!("simulated")));
+    file["parts"]["second"] = json!({"is": "probe/btt-eddy", "on": "host.USB", "shared": true});
+    let defs = Defs::library();
+    let refused = match read_text(&file.to_string(), &defs) {
+        Ok((m, issues)) if issues.iter().all(|i| i.level != Level::Error) => {
+            bridge::lower(&m, &defs, Some(&fw), Some(&crate::cfg::read(&cfg))).err().unwrap_or_default().join("\n")
+        }
+        Ok((_, issues)) => issues.iter().map(|i| i.say()).collect::<Vec<_>>().join("\n"),
+        Err(e) => format!("{e:#}"),
+    };
+    // (the reader refuses it for the socket it is in; on a board with two sockets the bridge refuses the second probe)
+    assert!(refused.contains("has part \"btt_eddy\" in it already") || refused.contains("one at a time"), "{refused}");
+    // an LDC1612 on one of the printer's own chips: no part, and the reason is said
+    let on_board = eddy.replace("i2c_mcu: eddy", "i2c_mcu: mcu").replace("i2c_bus: i2c0f", "i2c_bus: i2c3_PB3_PB4\nintb_pin: PA3");
+    std::fs::write(&cfg, format!("{SKR}{on_board}")).unwrap();
+    let d = draft(&cfg, &options).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(d.file["parts"]["btt_eddy"].is_null());
+    let unread = d.file["draft"]["unread"].to_string();
+    assert!(unread.contains("probe_eddy_current btt_eddy") && unread.contains("sensor/ldc1612"), "{unread}");
 }

@@ -18,7 +18,7 @@ behind the code. The same key lists exist as JSON Schema files in `host/core/sch
 - [A small example](#a-small-example)
 - [The file, key by key](#the-file-key-by-key)
 - [References](#references)
-- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, drivers that share a serial line, chips on USB and CAN, filament boxes, run modes
+- [Topics](#topics): set, enabled, shared, marks, calibration, cfg, ack, drivers that share a serial line, chips on USB and CAN, an eddy probe on USB, filament boxes, run modes
 - [A file drafted from printer.cfg](#a-file-drafted-from-printercfg): import, the draft block, review, confirm, accept
 - [Printers made by an earlier version](#printers-made-by-an-earlier-version)
 - [What a start still reads from printer.cfg](#what-a-start-still-reads-from-printercfg)
@@ -466,6 +466,40 @@ the only kind). The bit rate is set by the chip's firmware: the rate the firmwar
 wins, and `bitrate` in the file is used only when the firmware does not say one. scribbler does
 not configure `can0` inside the printer's system; bring it up there as you do on the real computer.
 
+### An eddy probe on USB
+
+A BigTreeTech Eddy on USB is a probe with a Klipper chip of its own (`[mcu eddy]`, an RP2040 that
+reads the coil). In the file it is one part, plugged into the USB socket of the printer's
+computer. The chip is the probe's own: it is not a board of the machine and has no net.
+
+```jsonc
+"probe": {"is": "probe/btt-eddy", "on": "host.USB", "cfg": "probe_eddy_current btt_eddy",
+          "set": {"x_offset": -23, "y_offset": 0}}
+```
+
+- `x_offset`, `y_offset`: where the coil is beside the nozzle, as in `printer.cfg`.
+- `z`: how far the coil is above the nozzle's tip, in mm (2.5 unless you say otherwise).
+  `printer.cfg` does not have this figure.
+- `chip`: the chip's name in `printer.cfg`, `"eddy"` unless you say otherwise.
+- `seed`: the seed of the coil's reading noise.
+- `run`: `"emulated"` (the Eddy's own firmware in an emulated RP2040) or `"simulated"`. Without
+  it the probe's chip runs as the printer's other chips do.
+
+The import writes this part when `printer.cfg` has a `[probe_eddy_current]` with an LDC1612 on a
+chip whose serial device is an RP2040's. The probe's thermistor and its chip's temperature
+sensor belong to the same part.
+
+This is the same simulated probe that `scribbler attach ID btt-eddy` plugs in, built by the same
+code from the same figures: the part is for a printer that has the probe as its own hardware, the
+attachment for trying one on a printer that does not. A printer has one such probe at a time.
+`attach ID btt-eddy` is refused while the file has the part, and if a printer ends up with both,
+a start fits the file's probe, leaves the attached one out, and says so. As with an attached
+Eddy, its firmware must be in the cache (`tools/fetch-btt-eddy.sh`); without it the probe is left
+out of that start, with a note. scribbler does not write the probe's sections into `printer.cfg`.
+
+An LDC1612 on one of the printer's own chips (`sensor/ldc1612`) is not simulated; see
+[Not built yet](#not-built-yet).
+
 ### Filament boxes
 
 A printer made for filament boxes (a CFS, a feed unit) shares two things with them: the filament
@@ -861,8 +895,9 @@ These are in the design but not in the program. Do not use them in a file.
 - **Importing the parts on a host's own core chip** (the SPARKX i8 with its own board), and the
   parts of a tool changer (several hot ends, docks). The import lists them as not read or not
   carried.
-- **A thermistor on SPI** (a MAX31865 for a PT100), and a probe that is a coil read over I2C or
-  USB (`probe/btt-eddy`, `sensor/ldc1612`) as a part of the machine: such a part is kept in the
-  file and not simulated. An eddy probe is simulated as an attachment only.
+- **A thermistor on SPI** (a MAX31865 for a PT100), and an eddy probe's coil sensor on one of the
+  printer's own chips (`sensor/ldc1612` on a tool head board's I2C): such a part is kept in the
+  file and not simulated. An eddy probe that is a chip of its own on USB is simulated; see
+  [An eddy probe on USB](#an-eddy-probe-on-usb).
 - **A user's own library folder.** The library is what is compiled into the program.
 - **`kinematics.motors` derived from `drives`.** Both are written today and must agree.

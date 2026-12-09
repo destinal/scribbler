@@ -1,15 +1,53 @@
 {
   "schema": "device",
   "id": "probe/btt-eddy",
-  "rev": 1,
+  "rev": 2,
   "kind": "probe",
   "name": "BTT Eddy (USB)",
-  "about": "An eddy-current probe that is a Klipper chip of its own (an RP2040 with an LDC1612; board bigtreetech/btt-eddy-usb) on the printer's USB socket; the coil sits z mm over the nozzle's tip. Simulated only as an attachment (`scribbler attach ID eddy`): as a part of a hardware file it is kept and not built into the simulated machine.",
-  "sources": ["host/core/src/attachments.json probes", "qemu/hw/arm/probe_attached.c.inc (kind eddy)"],
+  "about": "An eddy-current probe that is a Klipper chip of its own (an RP2040 with an LDC1612; board bigtreetech/btt-eddy-usb) on the printer's USB socket; the coil sits z mm over the nozzle's tip. As a part of a hardware file it is the same simulated device `scribbler attach ID btt-eddy` fits: one more Klipper chip of the printer ([mcu eddy]) and a coil that reads the simulated bed.",
+  "sources": [
+    "host/core/src/attachments.json probes.btt-eddy (the type the part is fitted as; its firmware)",
+    "host/core/src/probes.rs (fit)",
+    "qemu/hw/arm/probe_attached.c.inc (kind eddy)"
+  ],
   "netlist": {
     "plugs": "usb",
-    "rule": "attachment",
+    "rule": "eddy-probe",
     "hot_plug": true,
-    "params": {}
+    "run": {
+      "values": ["emulated", "simulated"],
+      "about": "How the probe's own chip runs: its firmware in an emulated RP2040, or scribbler's model of it. Without \"run\": as the printer's chips setting says."
+    },
+    "params": {
+      "chip": {
+        "default": "eddy",
+        "about": "The probe's chip as the configuration names it: [mcu eddy]."
+      },
+      "x_offset": {
+        "default": -23.0,
+        "unit": "mm",
+        "range": [-100, 100],
+        "about": "The coil's place beside the nozzle, in X (Klipper's x_offset)."
+      },
+      "y_offset": {
+        "default": 0.0,
+        "unit": "mm",
+        "range": [-100, 100],
+        "about": "The coil's place beside the nozzle, in Y (Klipper's y_offset)."
+      },
+      "z": {
+        "default": 2.5,
+        "unit": "mm",
+        "range": [0.5, 10],
+        "about": "How far the coil is above the nozzle's tip."
+      },
+      "seed": {
+        "default": 1,
+        "about": "The seed of the coil's reading noise: two printers with the same seed read alike."
+      }
+    }
+  },
+  "params": {
+    "attachment": "btt-eddy"
   }
 }

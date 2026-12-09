@@ -1250,7 +1250,8 @@ pub fn differences(a: &Value, b: &Value) -> Vec<String> {
             .collect()
     };
     keys.into_iter()
-        .filter(|k| !["name", "guesses", "absent"].contains(&k.as_str()))
+        // (a probe fitted as an attached one is - `probes::FITTED` - is the file's alone: cfg.rs has no reading of it)
+        .filter(|k| !["name", "guesses", "absent", crate::probes::FITTED].contains(&k.as_str()))
         .filter(|k| {
             let (x, y) = (a.get(k).unwrap_or(&Value::Null), b.get(k).unwrap_or(&Value::Null));
             // (a key that is not there and one that says nothing are the same machine)
@@ -1305,6 +1306,17 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
     let cfg = cfg::read(path);
     let lines = Lines::read(path);
     let file_name = path.file_name().unwrap_or_default().to_string_lossy().to_string();
+    // an eddy-current probe that is a Klipper chip of its own on USB (a BTT Eddy: an RP2040 with the LDC1612 on its
+    // own I2C): its section and its chip. The chip is the probe's, not a board's: the part probe/btt-eddy stands for both.
+    let eddy: Option<(String, String)> = cfg.iter().find_map(|(section, keys)| {
+        let chip = keys.get("i2c_mcu")?.trim().to_string();
+        let serial = cfg.get(&format!("mcu {chip}"))?.get("serial")?;
+        (section.split_whitespace().next() == Some("probe_eddy_current")
+            && keys.get("sensor_type").map(|v| v.trim()) == Some("ldc1612")
+            && serial.contains("rp2040"))
+        .then(|| (section.clone(), chip))
+    });
+    let eddy_chip = eddy.as_ref().map(|(_, c)| c.as_str());
     let names: Vec<String> = cfg
         .keys()
         .filter(|s| (*s == "mcu" || s.starts_with("mcu ")) && *s != "mcu rpi")
@@ -1312,6 +1324,7 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             "" => "mcu".to_string(),
             n => n.to_string(),
         })
+        .filter(|n| Some(n.as_str()) != eddy_chip)
         .collect();
     if names.is_empty() {
         bail!("{} names no controller chip (it has no [mcu] section)", path.display());
@@ -1338,6 +1351,7 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
 
     // ---- 1. cfg.rs's description, with a family for every chip that can be told one
     let mut hints = o.model.as_ref().map(Hints::of_model).unwrap_or_default();
+    hints.elsewhere.extend(eddy_chip.map(str::to_string));
     let mut found: Vec<Family> = Vec::new();
     // (a folder of this call's own: two imports of one program in one second must not share it)
     static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -1386,7 +1400,13 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             (json!({"mcus": [], "absent": names}), Vec::new())
         }
     };
-    let absent: Vec<String> = d["absent"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(str::to_string)).collect();
+    let absent: Vec<String> = d["absent"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.as_str().map(str::to_string))
+        .filter(|n| Some(n.as_str()) != eddy_chip)
+        .collect();
     let present: Vec<String> = names.iter().filter(|n| !absent.contains(n)).cloned().collect();
     let families: Vec<String> =
         d["mcus"].as_array().into_iter().flatten().map(|m| m["family"].as_str().unwrap_or("").to_string()).collect();
@@ -1634,6 +1654,49 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         }
         parts.insert(id, part);
     }
+    // the eddy probe of its own chip: one part in the host board's USB socket
+    let mut eddy_unread: Option<String> = None;
+    if let Some((section, chip)) = &eddy {
+        let usb = library::board(&host.board)
+            .and_then(|b| b["connectors"].as_object())
+            .and_then(|c| c.iter().find(|(_, c)| c["type"] == "usb").map(|(name, _)| name.clone()));
+        let keys = &cfg[section];
+        let figure = |k: &str| keys.get(k).and_then(|v| v.trim().parse::<f64>().ok());
+        match usb {
+            Some(usb) => {
+                let mut id = id_of(section.split_whitespace().nth(1).unwrap_or("eddy_probe"));
+                while parts.contains_key(&id) {
+                    id.push('_');
+                }
+                let mut set = Map::new();
+                if chip != "eddy" {
+                    set.insert("chip".into(), json!(chip));
+                }
+                for k in ["x_offset", "y_offset"] {
+                    if let Some(v) = figure(k) {
+                        set.insert(k.into(), num(v));
+                    }
+                }
+                let mut part = json!({"is": "probe/btt-eddy", "on": format!("host.{usb}"), "cfg": section});
+                if !set.is_empty() {
+                    part["set"] = Value::Object(set);
+                }
+                if let Some(at) = lines.of(section, "") {
+                    came_from.insert(format!("parts.{id}"), json!(at));
+                }
+                said.push(format!(
+                    "[{section}] with its chip [mcu {chip}]: an eddy probe on USB, the part \"{id}\" (probe/btt-eddy). Its coil's height over the nozzle is not in printer.cfg: the type's 2.5 mm stands"
+                ));
+                parts.insert(id, part);
+            }
+            None => {
+                eddy_unread = Some(format!(
+                    "an eddy probe that is a chip of its own on USB: the library's {} has no USB socket to plug it into. `scribbler attach ID btt-eddy` fits one",
+                    host.board
+                ))
+            }
+        }
+    }
 
     // ---- the mechanics
     let kin = cfg.get("printer").and_then(|s| s.get("kinematics")).map(|s| s.trim().to_string()).unwrap_or_else(|| "cartesian".to_string());
@@ -1751,6 +1814,19 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         if kind == "mcu" || kind == "board_pins" || part_sections.contains(section) {
             continue;
         }
+        // what is on the eddy probe's own chip is the probe's (its coil, its thermistor, its chip's temperature)
+        if let Some((eddy_section, chip)) = &eddy {
+            let on_it = keys.iter().any(|(k, v)| {
+                (k.ends_with("_mcu") && v.trim() == chip)
+                    || (k.ends_with("pin") && v.trim().trim_start_matches(['!', '^', '~']).starts_with(&format!("{chip}:")))
+            });
+            if on_it {
+                if let (true, Some(why)) = (section == eddy_section, &eddy_unread) {
+                    unread.push(json!({"section": section, "why": why, "pins": []}));
+                }
+                continue;
+            }
+        }
         let pin_keys: Vec<(&String, &String)> =
             keys.iter().filter(|(k, v)| (k.ends_with("pin") || k.ends_with("pins")) && !v.contains("virtual_endstop")).collect();
         if pin_keys.is_empty() {
@@ -1772,7 +1848,7 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             (Some(chip), _) => format!("on chip \"{chip}\", which is left out of the draft"),
             (_, "probe") => "a probe whose pin cfg.rs could not read as a switch input".to_string(),
             (_, "bltouch") => "a BLTouch or CR Touch whose two pins cfg.rs could not read".to_string(),
-            (_, "probe_eddy_current") => "an eddy-current probe: it is simulated only as an attachment (`scribbler attach ID eddy`). It can be added to the file as probe/btt-eddy or sensor/ldc1612, which is kept and not simulated".to_string(),
+            (_, "probe_eddy_current") => "an eddy-current probe whose sensor is on one of the printer's chips: that is not simulated (a BTT Eddy on USB, a chip of its own, is: the part type probe/btt-eddy). It can be added to the file as sensor/ldc1612, which is kept and not built".to_string(),
             (_, "output_pin") => "an output the firmware switches: nothing in the configuration says what is on it".to_string(),
             (_, "gcode_button") | (_, "duplicate_pin_override") | (_, "static_digital_output") | (_, "multi_pin") => "not hardware by itself: a pin given a use by the firmware's configuration".to_string(),
             (_, "stepper_z1" | "stepper_z2" | "stepper_z3" | "extruder1" | "extruder2" | "extruder3" | "extruder_stepper" | "manual_stepper") => "a further motor: the import raises the motors of X, Y, Z and the first extruder only".to_string(),

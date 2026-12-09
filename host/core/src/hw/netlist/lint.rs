@@ -1230,6 +1230,12 @@ pub fn check(m: &Machine, doc: &jsonc::Doc, defs: &Defs, ghosts: &[Part], cfg: &
                        format!("needs chip {name}, and {} is disabled in the hardware file (\"enabled\": false{line}) with the {} part(s) on it: Klipper will wait for the chip and stop", o.name(), o.parts.len()), None)
                     .fix = Some(Fix { say: format!("enables {} again", o.name()), edits: vec![(o.path.clone(), json!(true))] });
             }
+            // the chip of an eddy probe that is a part of the file (probe/btt-eddy): the probe's own, fitted with it
+            (None, Some(_))
+                if m.parts.iter().any(|p| p.rule == "eddy-probe" && p.params.get("chip").and_then(Value::as_str) == Some(name)) =>
+            {
+                c.out.ok += 1;
+            }
             (None, Some(val)) if !is_host(cfg, section) => {
                 let chips: Vec<String> = m
                     .chips

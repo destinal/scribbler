@@ -14,7 +14,13 @@
       "chip": "host"
     }
   ],
-  "connectors": {},
+  "connectors": {
+    "USB": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the USB-A sockets of the board the CB1 is plugged into (a Manta, the Pi4B adapter): a probe that is a Klipper chip of its own on USB goes here; the emulated H616 has its USB host ports"
+    }
+  },
   "labels_known": false,
   "sources": [
     "host/core/src/boards.json \"h616\" variant \"cb1\"",
