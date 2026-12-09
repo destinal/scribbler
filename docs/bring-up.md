@@ -261,11 +261,15 @@ chip family usually arrives simulated first.
 > development**, small: the model listened for Klipper on another UART than this board uses, so
 > a switch was added for it (about 20 lines).
 >
-> *Mainboard, STM32F401: simulated only.* scribbler had no STM32F4 at all. **Emulator
+> *Mainboard, STM32F401: simulated first.* scribbler had no STM32F4 at all. **Emulator
 > development**, small: the simulated chip learned the F401's analogue pins (about 30 lines),
-> and the library got a chip file, `host/core/parts/chips/stm32f401.json`. An emulated STM32F4
-> is a new chip model, a large piece of work. It has not been written. So on a Plus 4 in
-> scribbler, the real mainboard program does not run. scribbler's model of it does.
+> and the library got a chip file, `host/core/parts/chips/stm32f401.json`. So for the bring-up,
+> scribbler's model of the mainboard program ran, not the program itself. An emulated STM32F4
+> is a new chip model, a large piece of work, and it came later: `qemu/hw/arm/stm32f4.c`
+> (about 1400 lines: clocks, flash, ports, serial ports, SPI, converters, timers, watchdog),
+> plus a model of the software SPI bus the board's two TMC2240 drivers sit on. Now the real
+> mainboard program can run too (`scribbler hw ID run U_1 emulated`); a new Plus 4 still
+> starts with that chip simulated.
 >
 > *The thermocouple.* The Plus 4 reads its hot end through a MAX6675 chip, not a thermistor.
 > scribbler had no such part. **Emulator development**, small: a MAX6675 model (about 50 lines)

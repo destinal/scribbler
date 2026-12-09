@@ -356,7 +356,8 @@ One chip pin normally has one user. When two things share a pin on purpose, both
 `"shared": true`: two parts (a motor whose driver's stall line is also an end switch), or a
 part and a net.
 
-Board definitions handle the usual cases themselves: one enable line for all drivers is listed
+Board definitions handle the usual cases themselves: one enable line for all drivers, or the
+clock and data lines of a software SPI bus its drivers share (the Plus 4 mainboard's), is listed
 under the board's `shared` and needs nothing in your file.
 
 ### marks
@@ -707,7 +708,7 @@ file's meaning changes.
 | Key | Type | What it is |
 |---|---|---|
 | `schema`, `id`, `rev`, `name`, `about`, `sources` | | As for every library file. |
-| `chips` | list | The controller chips: `id` (its name on the board), `family` (a chip file), `firmware` (`stock`: how its files in `fw/` begin; or `file`: one file name), `wiring`, `stand_in` (`of`, `cfg_name`), `core`. |
+| `chips` | list | The controller chips: `id` (its name on the board), `family` (a chip file), `firmware` (`stock`: how its files in `fw/` begin; or `file`: one file name), `wiring`, `crystal_hz` (the crystal that clocks it: an emulated STM32F4 runs from it), `stand_in` (`of`, `cfg_name`), `core`. |
 | `host` | object | Present on a host board: `board` and `variant` name the emulated computer. |
 | `fits` | list | The models that have the board: `model`, `chip`. |
 | `connectors` | object | The connectors by name. See below. |

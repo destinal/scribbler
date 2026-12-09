@@ -1,16 +1,17 @@
 {
   "schema": "board",
   "id": "qidi/plus4-mainboard",
-  "rev": 1,
+  "rev": 2,
   "name": "Plus 4 mainboard chip (STM32F402, as Klipper's STM32F401)",
-  "about": "The controller chip on the Plus 4's main board (the board QIDI's wiki calls X-7; the chip is \"U_1\" in the configuration): the X and Y drivers (TMC2240 on a software SPI bus, sensorless), both Z drivers (TMC2209), the bed and chamber heaters, the chamber's fans, the bed's contact sensors. Its program sits at 0x08008000 behind a boot loader that takes an update over the serial line (QIDI's hid-flash); QIDI does not publish the program. Simulated only: there is no emulated STM32F4 yet.",
+  "about": "The controller chip on the Plus 4's main board (the board QIDI's wiki calls X-7; the chip is \"U_1\" in the configuration): the X and Y drivers (TMC2240 on a software SPI bus, sensorless), both Z drivers (TMC2209), the bed and chamber heaters, the chamber's fans, the bed's contact sensors. Its program sits at 0x08008000 behind a boot loader that takes an update over the serial line (QIDI's hid-flash); QIDI does not publish the program. The chip can be emulated (an STM32F401, from an 8 MHz crystal - assumed, not known) or simulated.",
   "chips": [
     {
       "id": "U_1",
       "family": "stm32f401",
       "firmware": {
         "stock": "klipper-plus4-mainboard"
-      }
+      },
+      "crystal_hz": 8000000
     }
   ],
   "fits": [
@@ -27,7 +28,10 @@
         "dir": "U_1.PB3",
         "en": "U_1.PB5",
         "cs": "U_1.PD2",
-        "diag": "U_1.PB8"
+        "diag": "U_1.PB8",
+        "clk": "U_1.PA5",
+        "mosi": "U_1.PA7",
+        "miso": "U_1.PA6"
       },
       "set": {
         "microsteps": 32
@@ -40,7 +44,10 @@
         "dir": "U_1.PC13",
         "en": "U_1.PC15",
         "cs": "U_1.PB9",
-        "diag": "U_1.PC0"
+        "diag": "U_1.PC0",
+        "clk": "U_1.PA5",
+        "mosi": "U_1.PA7",
+        "miso": "U_1.PA6"
       },
       "set": {
         "microsteps": 32
@@ -66,6 +73,11 @@
         "diag": "U_1.PC12"
       }
     }
+  },
+  "shared": {
+    "U_1.PA5": "the X and Y drivers' software SPI bus (printer.cfg's spi_software_sclk_pin): each driver has its own select line",
+    "U_1.PA7": "the X and Y drivers' software SPI bus (spi_software_mosi_pin)",
+    "U_1.PA6": "the X and Y drivers' software SPI bus (spi_software_miso_pin)"
   },
   "connectors": {
     "HOST": {

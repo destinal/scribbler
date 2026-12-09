@@ -660,10 +660,10 @@ pub fn describe(path: &Path, fw: Option<&Path>) -> Result<(Value, Vec<String>)> 
     describe_with(path, fw, &Hints::default())
 }
 
-/// F5's generic boards' chip families (the library's chip files with no emulated model: `simchips::simulated_only`)
-/// by the MCU a firmware's dictionary names ("stm32f446xx").
+/// F5's generic boards' chip families (the library's chip files ST's parts have) by the MCU a firmware's dictionary
+/// names ("stm32f446xx").
 pub(crate) fn generic_family(mcu: &str) -> Option<&'static str> {
-    ["stm32f446", "stm32g0b1", "stm32f401"].into_iter().find(|f| crate::simchips::simulated_only(f) && mcu.starts_with(f))
+    ["stm32f446", "stm32g0b1", "stm32f401"].into_iter().find(|f| mcu.starts_with(f))
 }
 
 /// A generic printer's chip as its printer.cfg knows it (F5): its canbus_uuid on CAN; on USB, the number in its

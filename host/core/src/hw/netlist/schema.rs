@@ -409,6 +409,7 @@ pub fn board() -> Value {
                 "Which firmware file is this chip's.",
             ),
             ("wiring", text(), "The wiring around the chip that its emulator knows by name."),
+            ("crystal_hz", whole(), "The crystal on the board that clocks the chip, Hz (an STM32F4's HSE): its emulator runs from it."),
             (
                 "stand_in",
                 obj(

@@ -272,6 +272,8 @@ pub struct Chip {
     pub firmware_file: Option<String>,
     /// the wiring of the board around it that the chip's emulator knows by name (the description's "board": "creator5")
     pub wiring: Option<String>,
+    /// the crystal on its board, Hz (the board's "crystal_hz": an emulated STM32F4's HSE)
+    pub crystal_hz: Option<u64>,
     /// the chip of the machine whose firmware runs in this one where the package has none of its own (the board's
     /// "stand_in": {"of": "nozzle", "cfg_name": "bed_mcu"} - the Hi's chip under the bed), and what the
     /// configuration calls this chip
@@ -742,6 +744,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 firmware: c["firmware"]["stock"].as_str().map(str::to_string),
                 firmware_file: c["firmware"]["file"].as_str().map(str::to_string),
                 wiring: c["wiring"].as_str().map(str::to_string),
+                crystal_hz: c["crystal_hz"].as_u64(),
                 stand_in: c["stand_in"]["of"]
                     .as_str()
                     .map(|of| (of.to_string(), c["stand_in"]["cfg_name"].as_str().unwrap_or(cid).to_string())),
@@ -1456,6 +1459,12 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 continue;
             }
             let key = (pin.chip, pin.pin.clone());
+            // (a line the board itself shares between its soldered parts - a software SPI bus of its drivers, the
+            // Plus 4's: the board's "shared" says so, and a part on it shares it as the board does)
+            let chip = &r.chips[pin.chip];
+            if r.boards.get(&chip.board).is_some_and(|(_, b)| b["shared"].get(format!("{}.{}", chip.def, pin.pin)).is_some()) {
+                continue;
+            }
             match taken.get(&key) {
                 Some((other, other_shared, is_part, _)) if !(shared && *other_shared) => {
                     let c = &r.chips[pin.chip];

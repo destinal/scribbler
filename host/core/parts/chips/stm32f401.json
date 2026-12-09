@@ -65,11 +65,11 @@
     "program": "qemu-system-arm",
     "machine": "printer-boards",
     "family": "stm32f401",
-    "model": "none yet: simulated only (qemu/hw/arm/generic_chips.c.inc: its analogue inputs, calibration words)"
+    "model": "qemu/hw/arm/stm32f4.c (emulated); qemu/hw/arm/generic_chips.c.inc (simulated: its analogue inputs, calibration words)"
   },
   "simulated": true,
   "klipper_mcu": ["stm32f401*"],
-  "about": "The QIDI Plus 4's mainboard chip (QIDI and its community call the part an STM32F402; Klipper's STM32F401 build runs on it, at 84 MHz). Simulated only: no emulated model yet.",
+  "about": "The QIDI Plus 4's mainboard chip (QIDI and its community call the part an STM32F402; Klipper's STM32F401 build runs on it, at 84 MHz). Emulated (qemu/hw/arm/stm32f4.c) or simulated.",
   "sources": [
     "Klipper's src/stm32/adc.c (the analogue pins of an STM32F4: ADC1 inputs 0-15 on PA0-7, PB0-1, PC0-5; an F401 has one converter and no port F)",
     "Klipper's src/stm32/serial.c, spi.c and i2c.c (the pins its STM32F4 build offers for each bus), and the dictionary of a Klipper build for this board (MCU stm32f401xc, CLOCK_FREQ 84000000, BUS_PINS_*)",

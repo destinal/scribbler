@@ -58,6 +58,10 @@
             "type": "string",
             "description": "The wiring around the chip that its emulator knows by name."
           },
+          "crystal_hz": {
+            "type": "integer",
+            "description": "The crystal on the board that clocks the chip, Hz (an STM32F4's HSE): its emulator runs from it."
+          },
           "stand_in": {
             "type": "object",
             "title": "a stand-in",

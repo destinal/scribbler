@@ -4,7 +4,7 @@
   "rev": 1,
   "kind": "driver",
   "name": "Trinamic TMC2240 (SPI)",
-  "about": "Stepper driver on an SPI bus of the chip (the Snapmaker U1's X and Y).",
+  "about": "Stepper driver on an SPI bus of the chip (the Snapmaker U1's X and Y), or on a software SPI bus the firmware drives on plain pins (the QIDI Plus 4's X and Y: the board gives the driver clk, mosi and miso pins beside cs; an emulated chip's bits are then read off those pins).",
   "params": {
     "version": 64,
     "spi": "the chip's SPI bus number"

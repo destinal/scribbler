@@ -539,6 +539,10 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             if let Some(wiring) = &c.wiring {
                 e.insert("board".into(), json!(wiring));
             }
+            // (the crystal that clocks it, where the board says: an emulated STM32F4 runs from it)
+            if let Some(hz) = c.crystal_hz {
+                e.insert("crystal_hz".into(), json!(hz));
+            }
             // how Klipper tells the chip on USB or CAN (after its firmware, as cfg.rs writes it)
             super::identity::lower(c, firmware_file.as_deref(), &mut e, &mut out.from_firmware);
         } else {
@@ -661,8 +665,15 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         // a driver on an SPI controller of its chip (the Snapmaker U1's X and Y TMC2240s)
         if let (Some(dr), Some(cs)) = (p.driver.as_ref().filter(|dr| dr.interface == "spi"), p.signals.get("cs").filter(|x| !on_core(x))) {
             driver = drivers.len() as i64;
-            drivers.push(json!({"cs": cs.text(), "spi": par(&dr.params, "spi"), "diag": pin("diag"), "diag_low": par(&dr.params, "diag_active") != "high",
-                                "version": par(&dr.params, "version")}));
+            let mut d = json!({"cs": cs.text(), "spi": par(&dr.params, "spi"), "diag": pin("diag"), "diag_low": par(&dr.params, "diag_active") != "high",
+                               "version": par(&dr.params, "version")});
+            // ... or on a software bus of its chip (the Plus 4's): its clock and data lines, which an emulated chip drives itself
+            if let (Some(clk), Some(mosi), Some(miso)) = (p.signals.get("clk"), p.signals.get("mosi"), p.signals.get("miso")) {
+                d["clk"] = json!(clk.text());
+                d["mosi"] = json!(mosi.text());
+                d["miso"] = json!(miso.text());
+            }
+            drivers.push(d);
         }
         let mut a = json!({"step": pin("step"), "dir": pin("dir"), "stop": stop, "dir_low_is_up": f(par(&p.params, "sense")) < 0.0,
                            "steps_per_mm": steps, "driver": driver, "stop_at": stop_at, "stop_high": stop_high});

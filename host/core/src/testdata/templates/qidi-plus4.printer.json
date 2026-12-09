@@ -14,7 +14,8 @@
       "name": "U_1",
       "family": "stm32f401",
       "serial": "/dev/ttyS0",
-      "firmware": "klipper-plus4-mainboard.bin"
+      "firmware": "klipper-plus4-mainboard.bin",
+      "crystal_hz": 8000000
     }
   ],
   "absent": [],
@@ -66,14 +67,20 @@
       "spi": null,
       "diag": "1:PB8",
       "diag_low": true,
-      "version": 64
+      "version": 64,
+      "clk": "1:PA5",
+      "mosi": "1:PA7",
+      "miso": "1:PA6"
     },
     {
       "cs": "1:PB9",
       "spi": null,
       "diag": "1:PC0",
       "diag_low": true,
-      "version": 64
+      "version": 64,
+      "clk": "1:PA5",
+      "mosi": "1:PA7",
+      "miso": "1:PA6"
     },
     {
       "tx": "1:PB7",

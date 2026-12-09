@@ -878,6 +878,7 @@ pub fn fill_words(r: &mut Value) {
             "pin" => "each by the printer's computer through the chip's reset line",
             "power" => "each the printer's computer switching the chip's supply",
             "loader" => "each its boot loader starting the program",
+            "watchdog" => "each by its watchdog, which the program stopped feeding",
             _ => "each the program's own (a system reset request)",
         };
         words += &format!(", {why}");
