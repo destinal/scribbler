@@ -2069,6 +2069,10 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
     if let Some(l) = boxes::at_start(&m.dir, config) {
         eprintln!("note: {}", l.replace("hw ID ", &format!("hw {} ", m.id)));
     }
+    // a file titled by its printer.cfg's path by an earlier version: the model's name instead, once
+    if let Some(l) = adopt::retitle_at_start(&m.dir, &m.model()) {
+        eprintln!("note: {l}");
+    }
     let c = checked(m, config).map_err(|e| for_printer(e, &m.id))?;
     run::notice_hand_edit(&m.dir);
     for i in c.issues.iter().filter(|i| i.level == Level::Warning) {

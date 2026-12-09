@@ -241,6 +241,9 @@ pub struct Outcome {
     pub differences: Vec<String>,
     /// the file was drafted from the printer's own printer.cfg (the import), not copied from a template
     pub drafted: bool,
+    /// the new file's title where it is not the one the printer had (`title_of`): printer.json is then the same apart
+    /// from its "name"
+    pub retitled: Option<String>,
 }
 
 /// Who asks for the printer's own file.
@@ -346,13 +349,17 @@ pub fn moves_said(m: &crate::machine::Machine) -> Vec<String> {
                 given(e["drafted"] == true, e["template"].as_str().unwrap_or("?")),
                 e["how"].as_str().unwrap_or("by hand"),
                 if e["identical"] == true {
-                    format!(": the same machine byte for byte ({} bytes of printer.json)", e["bytes"])
+                    let apart = if e["title"].is_object() { " apart from its title" } else { "" };
+                    format!(": the same machine byte for byte{apart} ({} bytes of printer.json)", e["bytes"])
                 } else {
                     format!(" - the nearest match ({n} difference(s)):")
                 }
             )
         };
         out.push(format!("  {}  {when}  {what}", e["stamp"]));
+        if let (Some(was), Some(now)) = (e["title"]["was"].as_str(), e["title"]["now"].as_str()) {
+            out.push(format!("      title: \"{now}\" (it was \"{was}\")"));
+        }
         for d in e["differences"].as_array().into_iter().flatten().filter_map(Value::as_str) {
             out.push(format!("      {d}"));
         }
@@ -390,15 +397,10 @@ fn drafted(
     m: &crate::machine::Machine,
     from: &std::path::Path,
     now: &std::path::Path,
-    title: Option<&str>,
     how: &str,
 ) -> anyhow::Result<Candidate> {
-    let o = super::draft::Options {
-        model: Some(m.model()),
-        fw: Some(m.dir.join("fw")),
-        title: title.map(str::to_string),
-        ..super::draft::Options::default()
-    };
+    // (titled as its template titles printers, else by the model's name: `draft`'s own choice)
+    let o = super::draft::Options { model: Some(m.model()), fw: Some(m.dir.join("fw")), ..super::draft::Options::default() };
     let d = super::draft::draft(from, &o)?;
     let text = format!(
         "// The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT}).\n\
@@ -464,16 +466,20 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         anyhow::bail!("this printer has no printer.json to compare with");
     };
     let has_value: Value = serde_json::from_slice(&has)?;
-    // (today's description is titled by the configuration's path; the title is the printer's to change afterwards)
-    let title = has_value["name"].as_str();
+    // (a description from printer.cfg is titled by the configuration's path, "Creality printer, from
+    // cfg-now/printer.cfg"; the new file takes its template's title, or the model's name: the title is set aside when
+    // the two are compared, and is the printer's to change afterwards)
+    let title_before = has_value["name"].as_str().unwrap_or("").to_string();
     let how = match by {
         By::Adopt => format!("`scribbler hw {} adopt`", m.id),
         By::Start => "itself at a start".to_string(),
         By::Create(_) => "`scribbler create`".to_string(),
     };
     let same = |c: &Candidate, words: (&str, &str)| -> anyhow::Result<(bool, Vec<String>)> {
-        let identical = serde_json::to_vec_pretty(&c.made)? == has;
-        Ok((identical, if identical { Vec::new() } else { differences(&has_value, &c.made, words) }))
+        let mut made = c.made.clone();
+        made["name"] = has_value["name"].clone();
+        let identical = serde_json::to_vec_pretty(&made)? == has;
+        Ok((identical, if identical { Vec::new() } else { differences(&has_value, &made, words) }))
     };
     // ---- its model's template
     let mut pick: Option<(Candidate, Source, bool, Vec<String>)> = None;
@@ -502,7 +508,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     }
     if let (Some((id, template)), true) = (&template, pick.is_none()) {
         let from_template = text_of(
-            &machine_from(id, template, title),
+            &machine_from(id, template, None),
             &[
                 format!("The hardware of this printer: its boards, the parts plugged into them, the mechanics (format {FORMAT})."),
                 format!("Made from the template {id} by {how}. Edit it by hand: it is checked at every start,"),
@@ -541,7 +547,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     }
     // ---- not the same machine: the printer's own printer.cfg, read once more by the import
     if !pick.as_ref().is_some_and(|p| p.2) {
-        match drafted(m, &read_until_now(m, &now), &now, title, &how) {
+        match drafted(m, &read_until_now(m, &now), &now, &how) {
             Ok(c) => {
                 let (identical, d) = same(&c, NOW_AND_DRAFT)?;
                 // (the nearer of the two; the template where they are as near)
@@ -580,8 +586,16 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         }
     }
     let words = if drafted { NOW_AND_DRAFT } else { NOW_AND_TEMPLATE };
+    let retitled = c.made["name"].as_str().filter(|t| *t != title_before).map(str::to_string);
+    if let Some(t) = &retitled {
+        lines.push(format!("title: \"{t}\" (it was \"{title_before}\"); change it freely in the file"));
+    }
     if identical {
-        lines.push(format!("{from} gives this printer's printer.json byte for byte ({} bytes)", has.len()));
+        lines.push(format!(
+            "{from} gives this printer's printer.json byte for byte{} ({} bytes)",
+            if retitled.is_some() { " apart from its title" } else { "" },
+            has.len()
+        ));
     } else {
         lines.push(format!(
             "{from} is the nearest to this printer, but not the same machine. What differs (\"{}\": as the printer was, from its printer.cfg; \"{}\": as its hardware file makes it):",
@@ -665,7 +679,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     }
     if dry_run {
         lines.push("dry run: nothing was changed".into());
-        return Ok(Outcome { identical, switched: false, lines, template, differences, drafted });
+        return Ok(Outcome { identical, switched: false, lines, template, differences, drafted, retitled });
     }
     let (read, _) = super::read_text(&text, &c.defs)?;
     // what the printer was, to put back (`unadopt`): its printer.json, and how its settings said its chips run
@@ -703,7 +717,8 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     record(
         &m.dir,
         json!({"stamp": ms_now(), "moved": "to the template", "template": template, "drafted": drafted, "how": how, "identical": identical,
-               "bytes": has.len(), "differences": differences, "settings": chip_settings}),
+               "bytes": has.len(), "differences": differences, "settings": chip_settings,
+               "title": retitled.as_ref().map(|t| json!({"was": title_before, "now": t}))}),
     )?;
     lines.push(format!(
         "from its next start the printer runs from {} ({} parts on {} board(s)); its printer.cfg is checked against it, and no longer builds the machine",
@@ -712,7 +727,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         read.uses.iter().filter(|u| u.starts_with("boards/")).count()
     ));
     lines.push(format!("to put the files back as they were: scribbler hw {} unadopt", m.id));
-    Ok(Outcome { identical, switched: true, lines, template, differences, drafted })
+    Ok(Outcome { identical, switched: true, lines, template, differences, drafted, retitled })
 }
 
 fn read_has_kit(read: &super::Machine) -> bool {
@@ -745,17 +760,19 @@ pub(super) fn said_of_move(m: &crate::machine::Machine, o: &Outcome, when: &str)
         .unwrap_or(0);
     let kept = if m.dir.join(BEFORE).is_file() { format!(" The old file is kept as {BEFORE}.") } else { String::new() };
     let review = if open > 0 { format!(" {open} item(s) to look over: scribbler hw {} review.", m.id) } else { String::new() };
+    let title = o.retitled.as_ref().map(|t| format!(" Its title is now \"{t}\".")).unwrap_or_default();
     if o.identical {
         format!(
-            "hardware: {when} the printer was given its own hardware file ({}, format {FORMAT}), {what}. It describes the same machine as before, byte for byte.{kept}{review} \
+            "hardware: {when} the printer was given its own hardware file ({}, format {FORMAT}), {what}. It describes the same machine as before, byte for byte{}.{title}{kept}{review} \
              To put the files back: scribbler hw {} unadopt",
             crate::hw::FILE,
+            if o.retitled.is_some() { " apart from its title" } else { "" },
             m.id
         )
     } else {
         format!(
             "hardware: {when} the printer was given its own hardware file ({}, format {FORMAT}), {what} - the nearest match, marked as a draft. \
-             It differs from the machine printer.cfg described in {} place(s): {}{}.{kept}{review} To put the files back: scribbler hw {} unadopt",
+             It differs from the machine printer.cfg described in {} place(s): {}{}.{title}{kept}{review} To put the files back: scribbler hw {} unadopt",
             crate::hw::FILE,
             o.differences.len(),
             o.differences.first().cloned().unwrap_or_default(),
@@ -784,6 +801,39 @@ pub fn at_start(m: &mut crate::machine::Machine) -> Vec<String> {
             crate::hw::FILE
         )],
     }
+}
+
+/// What a printer's hardware file is titled when nothing else is asked: its template's title (the file's "from"),
+/// else the title of its model's template, else the model's name.
+fn title_of(file: &Value, model: &Value) -> Option<String> {
+    let of = |t: &Value| t["machine"]["title"].as_str().map(str::to_string);
+    file["from"]
+        .as_str()
+        .and_then(|id| library::get("printers", id))
+        .and_then(of)
+        .or_else(|| model["id"].as_str().and_then(template_for).and_then(|(_, t)| of(t)))
+        .or_else(|| model["name"].as_str().map(str::to_string))
+}
+
+/// The title the description read from printer.cfg gave every printer ("Creality printer, from cfg-now/printer.cfg"),
+/// which files made by earlier versions took over.
+fn titled_by_config(title: &str) -> bool {
+    title.starts_with("Creality printer, from ") && title.ends_with("printer.cfg")
+}
+
+/// At a start: a hardware file still titled by its printer's configuration path (`titled_by_config`) takes the
+/// title a new printer of its model gets (`title_of`), once, with one line. Any other title is the printer's own.
+pub(super) fn retitle_at_start(dir: &std::path::Path, model: &Value) -> Option<String> {
+    let text = std::fs::read_to_string(dir.join(crate::hw::FILE)).ok()?;
+    let doc = super::jsonc::parse(&text).ok()?;
+    let old = doc.value["title"].as_str().filter(|t| titled_by_config(t))?;
+    let new = title_of(&doc.value, model)?;
+    let changed = super::jsonc::set(&text, "title", &json!(new)).ok()?;
+    super::run::save(dir, &changed).ok()?;
+    Some(format!(
+        "{}: the title \"{old}\" is now \"{new}\", the model's name, as new printers have it (change it freely in the file)",
+        crate::hw::FILE
+    ))
 }
 
 /// Puts a printer's files back as they were before it was given its own hardware file (`adopt_by`): its format 1

@@ -196,12 +196,15 @@ fn a_generic_printer_on_a_format_1_file_moves_to_format_3_at_its_next_start() {
     assert_eq!(file["boards"]["ebbcan"]["chips"]["mcu"]["run"], "simulated");
     assert!(m.meta["settings"].get("chips").is_none());
     assert!(super::review::is_draft(&file));
-    // what its next start makes of the file: the same printer.json, byte for byte
+    // what its next start makes of the file: the same printer.json, byte for byte (a generic printer's description was
+    // titled by its model's name already, as the file is)
     let now = m.dir.join("cfg-now").join("printer.cfg");
     let c = super::checked(&m, &now).unwrap();
     let (mut d, mut guesses) = (c.out.description, c.out.guesses);
     m.describe_rest_from(&mut d, &mut guesses, &now);
     assert_eq!(String::from_utf8(serde_json::to_vec_pretty(&d).unwrap()).unwrap(), String::from_utf8(has).unwrap());
+    assert_eq!(file["title"], m.model()["name"]);
+    assert!(!said[0].contains("title"), "{said:?}");
     // the config check finds both chips where printer.cfg expects them, the one on CAN by its canbus_uuid
     let report = super::lint::of_printer(&m, false).unwrap();
     let found: Vec<String> = report.findings.iter().map(|f| format!("{:?} {} {}", f.class, f.key, f.what)).collect();

@@ -619,6 +619,9 @@ fn a_new_printer_of_a_templated_model_is_made_on_the_file_with_its_chips_simulat
     let c = checked(&m, &m.dir.join("cfg-now")).unwrap();
     let (mut d, mut g) = (c.out.description.clone(), c.out.guesses.clone());
     m.describe_rest(&mut d, &mut g);
+    // (titled by the model's name, not by the configuration's path as the reading of printer.cfg titled it)
+    assert_eq!(d["name"], "Ender-3 V3 KE");
+    d["name"] = json!("Creality printer, from cfg-now/printer.cfg");
     assert_eq!(String::from_utf8(serde_json::to_vec_pretty(&d).unwrap()).unwrap(), data("netlist", "ke-stock.printer.json"));
 
     // the choice: run=emulated (and the dial's word for the chips' firmware, mixed)
@@ -862,11 +865,29 @@ fn a_chip_is_simulated_only_where_it_can_be_and_unproven_only_when_asked() {
 }
 
 #[test]
+fn a_file_titled_by_its_configuration_s_path_takes_the_model_s_name_once() {
+    let mut m = printer("retitle", "ender3-v3-ke", json!({}));
+    adopt::at_create(&mut m, None, &|_| {}).unwrap();
+    assert!(file(&m).contains("\"title\": \"Ender-3 V3 KE\""), "{}", file(&m));
+    // as an earlier version made it
+    let old = file(&m).replacen("\"title\": \"Ender-3 V3 KE\"", "\"title\": \"Creality printer, from cfg-now/printer.cfg\"", 1);
+    run::save(&m.dir, &old).unwrap();
+    let said = adopt::retitle_at_start(&m.dir, &m.model()).unwrap();
+    assert_eq!(said, "hardware.json: the title \"Creality printer, from cfg-now/printer.cfg\" is now \"Ender-3 V3 KE\", the model's name, as new printers have it (change it freely in the file)");
+    assert_eq!(file(&m), old.replacen("Creality printer, from cfg-now/printer.cfg", "Ender-3 V3 KE", 1));
+    assert!(adopt::retitle_at_start(&m.dir, &m.model()).is_none());
+    // a title of the printer's own stays
+    run::save(&m.dir, &old.replacen("Creality printer, from cfg-now/printer.cfg", "My KE", 1)).unwrap();
+    assert!(adopt::retitle_at_start(&m.dir, &m.model()).is_none());
+    assert!(file(&m).contains("\"title\": \"My KE\""));
+}
+
+#[test]
 fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
     let mut m = printer("show", "ender3-v3-ke", json!({}));
     adopt::at_create(&mut m, None, &|_| {}).unwrap();
     let lines = show(&m).unwrap();
-    assert_eq!(lines[0], "Creality printer, from cfg-now/printer.cfg - runs from its hardware.json (format 3); template creality/ender3-v3-ke (rev 1), unchanged");
+    assert_eq!(lines[0], "Ender-3 V3 KE - runs from its hardware.json (format 3); template creality/ender3-v3-ke (rev 1), unchanged");
     // (the second line is the config check's, phase 3: this folder's printer.cfg has four sections)
     assert!(lines[1].starts_with("config check: "), "{}", lines[1]);
     assert_eq!(lines[2], "  board host = creality/nebula-pad (rev 1)   the printer's own computer: always emulated");
@@ -2325,7 +2346,7 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
     assert!(
         said[0].starts_with(
             "hardware: at this start the printer was given its own hardware file (hardware.json, format 3), a copy of the template \
-             creality/ender3-v3-ke. It describes the same machine as before, byte for byte."
+             creality/ender3-v3-ke. It describes the same machine as before, byte for byte apart from its title. Its title is now \"Ender-3 V3 KE\"."
         ),
         "{}",
         said[0]
@@ -2353,9 +2374,9 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
     let history = edit::history(&m).unwrap().join("\n");
     assert!(
         history.contains(&format!(
-            "given a copy of the template {KE}, automatically at its start: the same machine byte for byte ({} bytes of printer.json)",
+            "given a copy of the template {KE}, automatically at its start: the same machine byte for byte apart from its title ({} bytes of printer.json)",
             legacy.len()
-        )),
+        )) && history.contains("title: \"Ender-3 V3 KE\" (it was \"Creality printer, from cfg-now/printer.cfg\")"),
         "{history}"
     );
     assert!(history.contains("to put the files back as they were: scribbler hw netlist-test-auto-moves unadopt"), "{history}");
@@ -2363,6 +2384,8 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
     let c = checked(&m, &m.dir.join("cfg-now")).unwrap();
     let (mut d, mut g) = (c.out.description.clone(), c.out.guesses.clone());
     m.describe_rest(&mut d, &mut g);
+    assert_eq!(d["name"], "Ender-3 V3 KE");
+    d["name"] = json!("Creality printer, from cfg-now/printer.cfg");
     assert_eq!(serde_json::to_vec_pretty(&d).unwrap(), legacy);
     // once on its file, a start has nothing more to do
     assert!(adopt::at_start(&mut m).is_empty());
@@ -2486,7 +2509,7 @@ fn a_move_is_put_back_byte_for_byte_and_made_again_at_the_next_start() {
     // the start moves it: the chip as it ran (with its dictionary) is in the file
     let said = adopt::at_start(&mut m);
     assert!(
-        adopted(&m.dir) && said[0].contains("drafted from its printer.cfg. It describes the same machine as before, byte for byte."),
+        adopted(&m.dir) && said[0].contains("drafted from its printer.cfg. It describes the same machine as before, byte for byte apart from its title."),
         "{said:?}"
     );
     assert!(file(&m).contains("\"run\": \"simulated\"") && file(&m).contains("\"dict\": \"chip-dict/mcu/klipper.hex\""), "{}", file(&m));

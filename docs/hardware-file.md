@@ -114,7 +114,7 @@ A key that is not in these tables is an error.
 | Key | Type | Required | Default | What it is |
 |---|---|---|---|---|
 | `format` | `3` | yes | | The format of the file. |
-| `title` | text | no | empty | The printer's name in reports. |
+| `title` | text | no | empty | The printer's name in reports (printer.json's `name`). A new file takes its template's title, or the model's name; change it freely. A file that an earlier version titled after its configuration ("Creality printer, from cfg-now/printer.cfg") is given the model's name at its next start, once. |
 | `from` | text | no | none | The template the file was made from, such as `"creality/ender3-v3-ke"`. Used to show what you changed. |
 | `boards` | object | yes | | The boards, by your names for them. See [Boards](#boards). |
 | `nets` | list | no | none | The cables between boards. See [Nets](#nets). |
