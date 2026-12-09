@@ -1747,6 +1747,12 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
                     marks.insert("range".into(), json!(FROM_CONFIG));
                 }
             }
+            // where the frame's bottom stops the bed (cfg.rs's z_stall_at: its guess for a Z homed by its driver's stall,
+            // or the model's figure, models.json "z_frame_at"): the joint's frame_at, which the bridge lowers to it
+            if let (2, Some(at)) = (i, d["z_stall_at"].as_f64()) {
+                j.insert("frame_at".into(), num(at));
+                marks.insert("frame_at".into(), json!(GUESSED));
+            }
         }
         let turn = get("rotation_distance").unwrap_or(40.0) / gear;
         j.insert("mm_per_rev".into(), num(turn));

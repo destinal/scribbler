@@ -232,6 +232,19 @@ fn a_board_the_library_does_not_have_is_a_chip_with_parts_on_raw_pins() {
     assert_eq!(out.description["mcus"][0]["serial"], f["nets"][0]["device"]);
     assert_eq!(f["draft"]["not_carried"].as_array().unwrap().len(), 0, "{}", d.said.join("\n"));
     assert_eq!(out.description["probe"]["pin"], format!("0:{}", f["parts"]["probe"]["on"].as_str().unwrap().rsplit('.').next().unwrap()));
+    assert!(f["mechanics"]["joints"]["z"]["frame_at"].is_null());
+    // a Z homed by its driver's stall at its top: where the frame's bottom stops the bed is the z joint's frame_at,
+    // a guess (cfg.rs's: 0.2 mm past where it homes), and the bridge gives what cfg.rs reads
+    let stall = UNKNOWN_BOARD.replace(
+        "endstop_pin: ^PF2\nposition_endstop: 0\nposition_max: 250",
+        "endstop_pin: tmc2209_stepper_z:virtual_endstop\nposition_endstop: 250\nposition_max: 250",
+    );
+    let d = drafted("stall", &stall, &[]);
+    let z = &d.file["mechanics"]["joints"]["z"];
+    assert_eq!((z["frame_at"].as_f64(), &z["marks"]["frame_at"]), (Some(250.2), &json!("guessed")), "{z}");
+    let (m, _) = super::read_text(&d.text, &super::Defs::library()).unwrap();
+    assert_eq!(super::bridge::lower(&m, &super::Defs::library(), None, None).unwrap().description["z_stall_at"], json!(250.2));
+    assert!(!d.file["draft"]["not_carried"].as_array().unwrap().iter().any(|n| n["key"] == "z_stall_at"), "{}", d.file["draft"]);
     // board.NAME= puts it on a library board all the same, the score said
     let forced = drafted("forced", UNKNOWN_BOARD, &[("board.mcu", "generic/chip-stm32g0b1"), ("board.host", "creality/nebula-pad")]);
     assert_eq!(forced.file["boards"]["host"]["is"], "creality/nebula-pad");
