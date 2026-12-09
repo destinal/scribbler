@@ -774,7 +774,9 @@ CR_OK, CR_BAD, CR_DONE = b'\x75\x8a', b'\x1f\xe0', b'\x20\xdf'
 def img_cr_app(version):
     """(h): a program behind Creality's loader (linked at 0x08003000, its version at 0x200): it sends
     its stack pointer as it found it (4 bytes, little-endian) and a 'K' on USART1, whose
-    registers it does not set up - the loader left it on at 115 200 - and stops"""
+    registers it does not set up - the loader left it on at 115 200 - and stops.  Before each
+    byte it waits for the data register to be free (TBE), as a program that sends without
+    interrupts must: a byte written sooner replaces the one still there (gd32f303.c)"""
     m = Img(CR_APP, 0x1400)
     seed = sum(version.encode())
     m.b[0x300:] = bytes((i * 7 + seed) & 0xff for i in range(0x1400 - 0x300))     # (the rest: this program's own bytes)
@@ -784,10 +786,13 @@ def img_cr_app(version):
         m.word(4 * v, CR_APP + 0x1f1)
     o = m.code(0x100, 0x4668)               # mov r0, sp
     o = m.ldr_lit(o, 1, 0x180)              # ldr r1, =0x40004404 (USART1's DATA)
+    o = m.code(o, 0x1f0b)                   # subs r3, r1, #4 (USART1's STAT)
     for i in range(4):
+        o = m.code(o, 0x681a, 0x0612, 0xd5fc)   # ldr r2, [r3]; lsls r2, r2, #24; bpl (back to the ldr): TBE
         o = m.code(o, 0x7008)               # strb r0, [r1]
         if i < 3:
             o = m.code(o, 0x0a00)           # lsrs r0, r0, #8
+    o = m.code(o, 0x681a, 0x0612, 0xd5fc)
     m.code(o, 0x204b, 0x7008, B_SELF)       # movs r0, #'K'; strb r0, [r1]; b .
     m.word(0x180, 0x40004404)
     m.code(0x1f0, B_SELF)

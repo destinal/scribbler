@@ -5754,6 +5754,9 @@ struct BoardState {
     int chip;                       /* the chip this emulator runs */
     bool bootloader;                /* it starts in Creality's boot loader (gd32f303.c) */
     char *boot_hw;                  /* ... which says this as its own half of the version ("mcu0_120_G32") */
+    uint32_t flash_prog_us;         /* ... and a word programmed over that port takes this long (0: the data sheet's typical time) */
+    GD32State *swd_chip;            /* ... the chip, for a test's fault (swd-fault-in) */
+    bool swd;                       /* the chip's debug port is wired to the board (the file beside the world's: SWD_LINK_FILE) */
     bool boot_fast;                 /* ... and (LESS FAITHFUL, opt-in) does not wait its 16 s after a reset the program asked for */
     char *boot_flash;               /* ... and takes a new program, kept in this file */
     char *sim_fw;                   /* the chip is simulated, not emulated: its firmware file, for the dictionary (klipper_sim_board.c.inc) */
@@ -13367,6 +13370,14 @@ static void boards_init(MachineState *machine)
             mcu->us_irqn = 37;
         }
     }
+    if (s->bootloader && !d->stm32[s->chip] && !d->at32[s->chip] &&
+        (d->family[s->chip] == GD32_F303 || d->family[s->chip] == GD32_E230)) {
+        /* one of Creality's own chips, behind Creality's loader: its real flash, named by the loader's ID (gd32_creality_chip()) */
+        uint8_t uid[12] = { 's', 'c', 'r', 'i', 'b', 'b', 'l', 'e', 'r', 0, 0, s->chip };
+        g_autofree char *base = g_path_get_basename(machine->kernel_filename ?: s->sim_fw ?: "");
+
+        gd32_creality_chip(mcu, s->boot_hw && *s->boot_hw ? s->boot_hw : base, uid);
+    }
     if (s->uid_tag) {
         mcu->uid[10] = s->uid_tag;              /* (before gd32_init(), which puts the number where the program reads it) */
     }
@@ -13430,6 +13441,14 @@ chip_made:
         gd32_boot_loader(mcu, base);
         gd32_boot_loader_writable(mcu, s->boot_hw, s->boot_flash);
         gd32_boot_fast(mcu, s->boot_fast);
+        if (s->swd && s->world_path && !s->sim_fw && d->family[s->chip] == GD32_F303) {
+            /* its debug port, wired to the printer's board (the K1 family's mainboard chip): swd=on */
+            g_autofree char *link = g_strdup_printf("%s.swd", s->world_path);
+
+            gd32_debug_port(mcu, link);
+            gd32_flash_prog_us(mcu, s->flash_prog_us);
+            s->swd_chip = mcu;
+        }
     } else if (s->boot_flash && *s->boot_flash) {
         /* a chip whose ROM's USB loader is played on the board's side (the U1's: usb_chip_link.c's DFU): its program is kept there */
         mcu->boot_flash_path = g_strdup(s->boot_flash);
@@ -14112,6 +14131,45 @@ static void boards_set_boot_fast(Object *obj, bool value, Error **errp)
     BOARDS_MACHINE(obj)->boot_fast = value;
 }
 
+static void boards_get_flash_prog_us(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    visit_type_uint32(v, name, &BOARDS_MACHINE(obj)->flash_prog_us, errp);
+}
+
+static void boards_set_flash_prog_us(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    visit_type_uint32(v, name, &BOARDS_MACHINE(obj)->flash_prog_us, errp);
+}
+
+/* (while the chip runs too: a test asks for a fault through QMP's qom-set) */
+static void boards_get_swd_fault_in(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    BoardState *s = BOARDS_MACHINE(obj);
+    uint32_t n = s->swd_chip ? s->swd_chip->dbg_fault_in : 0;
+
+    visit_type_uint32(v, name, &n, errp);
+}
+
+static void boards_set_swd_fault_in(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    BoardState *s = BOARDS_MACHINE(obj);
+    uint32_t n;
+
+    if (visit_type_uint32(v, name, &n, errp) && s->swd_chip) {
+        s->swd_chip->dbg_fault_in = n;
+    }
+}
+
+static bool boards_get_swd(Object *obj, Error **errp)
+{
+    return BOARDS_MACHINE(obj)->swd;
+}
+
+static void boards_set_swd(Object *obj, bool value, Error **errp)
+{
+    BOARDS_MACHINE(obj)->swd = value;
+}
+
 static char *boards_get_boot_hw(Object *obj, Error **errp)
 {
     return g_strdup(BOARDS_MACHINE(obj)->boot_hw);
@@ -14186,6 +14244,19 @@ static void boards_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "boot-hw", boards_get_boot_hw, boards_set_boot_hw);
     object_class_property_set_description(oc, "boot-hw", "With bootloader=on: the loader's own half of the version it "
                                           "says (\"mcu0_120_G32\"); the other half is the program's own, at 0x200 in it");
+    object_class_property_add_bool(oc, "swd", boards_get_swd, boards_set_swd);
+    object_class_property_set_description(oc, "swd", "With bootloader=on and world=, a GD32F303 that runs its program: the chip's "
+                                          "debug port (SWD) is wired to the printer's board, which shares a file beside the "
+                                          "world's with the chip for it (the board's machine has the same option): docs/swd.md");
+    object_class_property_add(oc, "flash-prog-us", "uint32", boards_get_flash_prog_us, boards_set_flash_prog_us, NULL, NULL);
+    object_class_property_set_description(oc, "flash-prog-us", "With swd=on, for trying a programming tool: a word programmed "
+                                          "over the debug port takes this many microseconds, and the erases the longest "
+                                          "times the chip's data sheet allows (800 ms a page). 0, the default: the data "
+                                          "sheet's typical times (47.5 us a word, 45 ms a page); its maximum is 215");
+    object_class_property_add(oc, "swd-fault-in", "uint32", boards_get_swd_fault_in, boards_set_swd_fault_in, NULL, NULL);
+    object_class_property_set_description(oc, "swd-fault-in", "With swd=on, for trying a programming tool: the memory access "
+                                          "through the debug port that many from now is answered with a bus error (one "
+                                          "fault; 0: none). May be set while the chip runs");
     object_class_property_add_bool(oc, "boot-fast", boards_get_boot_fast, boards_set_boot_fast);
     object_class_property_set_description(oc, "boot-fast", "With bootloader=on, less faithful: after a reset the chip's own "
                                           "program asked for (Klipper's FIRMWARE_RESTART) the loader starts the program "

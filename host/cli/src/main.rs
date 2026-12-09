@@ -249,8 +249,12 @@ const USAGE: &str = "usage: scribbler <command>
                                      ports (N,N...|off: more of the printer's TCP ports on this computer, beside the usual
                                      ones; where each is: status's net_more),
                                      touch_addr (0x5d|0x14, the K1 family: the touch chip's bus address from power-on until
-                                     a system resets it; Creality's sets 0x14 itself).
-                                     All three take effect at the next start
+                                     a system resets it; Creality's sets 0x14 itself),
+                                     flash_times (typical|max|MICROSECONDS, the K1 family: how long the mainboard chip takes
+                                     to erase and program its flash over its debug port - the data sheet's typical times
+                                     (47.5 us a word), its longest ones (215 us), or a time per word of your own, for
+                                     trying a programming tool; docs/swd.md).
+                                     All four take effect at the next start
                                      fast_restart (on|off, less faithful, off unless chosen: on printers whose controller
                                      chips start in Creality's boot loader, FIRMWARE_RESTART skips the 16 s the loader
                                      waits for a handshake after a chip resets itself - about 10 s sooner; switching the

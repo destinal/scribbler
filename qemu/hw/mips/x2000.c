@@ -23,6 +23,7 @@
 #include "hw/sd/sd.h"
 #include "hw/i2c/designware_i2c.h"
 #include "hw/i2c/bitbang_i2c.h"
+#include "../misc/scribbler_swd.h"
 #include "hw/net/npcm_gmac.h"
 #include "hw/usb/hcd-dwc2.h"
 #include "hw/usb/usb.h"
@@ -278,6 +279,115 @@ static void x2000_chip_lines_init(X2000State *s)
         s->gpio_out[pins[i]] = irq[i];
     }
     qemu_register_reset(x2000_chip_lines_reset, s);
+}
+
+/*
+ * The mainboard chip's debug port (SWD).  On the K1 family's boards the chip's SWCLK and SWDIO
+ * are wired to PA06 and PA10 of this computer (the nocry project read a real K1 Max's chip
+ * through them), and a system works them as plain pins.  The port itself is the chip's, in the
+ * chip's emulator; here is the wire (../misc/scribbler_swd.h): each rising edge of SWCLK is
+ * taken with what the system drives on SWDIO, and what the chip drives is the level PA10 reads.
+ * Whole transactions go to the chip through the file the two emulators share, and the answer
+ * is waited for: a quarter of a second at most, and a chip that did not answer is not asked
+ * again for a second.  Let go by both sides SWDIO reads high: the chip's pin has a pull-up
+ * from its reset [GD32F303 data sheet, pin definitions: PA13 JTMS/SWDIO].  Nothing here
+ * depends on how fast the clock is.
+ * swd=on: the chip's emulator serves the port (a chip that runs its program; a simulated one
+ * has none, and the two pins are plain pins with nothing on them, as before).
+ */
+typedef struct X2000Swd {
+    X2000State *s;
+    SwdWire wire;
+    SwdLink *link;
+    int clk, io;
+    bool clk_level, busy;
+    uint32_t power_seen;
+    int64_t dead_until;                     /* the chip did not answer: not asked again before (host's time, us) */
+} X2000Swd;
+
+static unsigned x2000_swd_xfer(void *opaque, unsigned op, uint32_t arg, uint32_t extra, uint32_t *data)
+{
+    X2000Swd *p = opaque;
+    SwdLink *l = p->link;
+    int64_t t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), began = g_get_monotonic_time();
+    uint32_t n;
+
+    if (began < p->dead_until) {
+        return SWD_ACK_NONE;
+    }
+    qatomic_set(&l->op, op);
+    qatomic_set(&l->arg, arg);
+    qatomic_set(&l->extra, extra);
+    qatomic_set(&l->t_lo, (uint32_t)t);
+    qatomic_set(&l->t_hi, (uint32_t)(t >> 32));
+    n = qatomic_read(&l->asked) + 1;
+    qatomic_set(&l->asked, n);
+    while (qatomic_read(&l->done) != n) {
+        int64_t waited = g_get_monotonic_time() - began;
+
+        if (waited > 250000) {
+            warn_report_once("k1: the mainboard chip's debug port does not answer (is the chip's emulator running?)");
+            p->dead_until = g_get_monotonic_time() + 1000000;
+            return SWD_ACK_NONE;
+        }
+        if (waited > 300) {
+            g_usleep(50);
+        }
+    }
+    *data = qatomic_read(&l->data);
+    return qatomic_read(&l->ack);
+}
+
+void x2000_swd_pins_update(X2000State *s, int port)
+{
+    X2000Swd *p = s->swd_port;
+    X2000Gpio *g = &s->gpio[port];
+    uint32_t out = ~g->intr & g->mask & ~g->pat1;
+    bool clk;
+
+    if (p->busy || port != p->clk / 32) {
+        return;
+    }
+    /* (the clock counts only while the system drives it) */
+    clk = (out >> p->clk % 32 & 1) && (g->pat0 >> p->clk % 32 & 1);
+    if (clk == p->clk_level) {
+        return;
+    }
+    p->clk_level = clk;
+    if (clk) {
+        uint32_t power = qatomic_read(&p->link->power);
+        bool up;
+
+        if (power != p->power_seen) {
+            p->power_seen = power;
+            swd_wire_power_on(&p->wire);    /* the chip was without power: its port is as after power-on */
+        }
+        swd_wire_clock(&p->wire, out >> p->io % 32 & 1, g->pat0 >> p->io % 32 & 1);
+        up = p->wire.drive ? p->wire.level : true;
+        p->busy = true;
+        qemu_set_irq(s->gpio_in[p->io], up);
+        p->busy = false;
+    }
+}
+
+static void x2000_swd_init(X2000State *s, int clk, int io)
+{
+    X2000Swd *p = g_new0(X2000Swd, 1);
+
+    assert(clk / 32 == io / 32);
+    p->link = cpu_clock_share_file(SWD_LINK_FILE, sizeof(SwdLink));
+    if (!p->link) {
+        warn_report("k1: cannot share %s: the mainboard chip's debug port is not connected", SWD_LINK_FILE);
+        g_free(p);
+        return;
+    }
+    p->s = s;
+    p->clk = clk;
+    p->io = io;
+    p->power_seen = qatomic_read(&p->link->power);
+    swd_wire_init(&p->wire, x2000_swd_xfer, p);
+    qemu_set_irq(s->gpio_in[io], 1);
+    s->swd_port = p;
 }
 
 /*
@@ -653,6 +763,19 @@ void x2000_init(MachineState *ms)
     if (xc->chip_supply_gpio && xc->chip_nrst_gpio) {
         x2000_chip_lines_init(s);           /* (after x2000_reset: its reset puts the pins at rest first) */
     }
+    if (s->swd && xc->swd_clk_gpio) {
+        x2000_swd_init(s, xc->swd_clk_gpio, xc->swd_io_gpio);
+    }
+}
+
+static bool x2000_get_swd(Object *obj, Error **errp)
+{
+    return X2000_MACHINE(obj)->swd;
+}
+
+static void x2000_set_swd(Object *obj, bool value, Error **errp)
+{
+    X2000_MACHINE(obj)->swd = value;
 }
 
 static void x2000_get_rotate(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
@@ -774,6 +897,9 @@ static void x2000_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "net-links",
         "Read only: which networks are in use, as JSON (ethernet: link and receiver on; wifi: joined)");
 
+    object_class_property_add_bool(oc, "swd", x2000_get_swd, x2000_set_swd);
+    object_class_property_set_description(oc, "swd", "The K1 family: the mainboard chip's debug port (SWD) on PA06 and PA10 is "
+                                          "served by the chip's emulator (its machine has the same option): docs/swd.md");
     object_class_property_add_uint32_ptr(oc, "touch-addr", (uint32_t *)offsetof(X2000State, touch_addr), OBJ_PROP_FLAG_READWRITE);
     object_class_property_set_description(oc, "touch-addr",
         "The K1's touch chip's bus address from power-on until a system resets the chip: 0x5d (default) or 0x14. "
@@ -811,6 +937,8 @@ static void k1_class_init(ObjectClass *oc, const void *data)
     X2000_MACHINE_CLASS(oc)->rotate = 270;      /* a 480 x 800 panel on its side */
     X2000_MACHINE_CLASS(oc)->wifi_wake_gpio = 3 * 32 + 5;      /* PD5 (101 in the K1's device tree) */
     X2000_MACHINE_CLASS(oc)->sdio_wifi = true;
+    X2000_MACHINE_CLASS(oc)->swd_clk_gpio = 0 * 32 + 6;        /* PA06: the mainboard chip's SWCLK */
+    X2000_MACHINE_CLASS(oc)->swd_io_gpio = 0 * 32 + 10;        /* PA10: its SWDIO */
     X2000_MACHINE_CLASS(oc)->chip_supply_gpio = 1 * 32 + 28;   /* PB28: mcu_reset.sh's PWR_PIN */
     X2000_MACHINE_CLASS(oc)->chip_nrst_gpio = 0 * 32 + 7;      /* PA07: its RESET_PIN */
 }

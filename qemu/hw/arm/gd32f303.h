@@ -10,6 +10,7 @@
 #include "hw/arm/armv7m.h"
 #include "chardev/char-fe.h"
 #include "bxcan.h"
+#include "gd32_fmc.h"
 
 #define GD32_HZ         120000000
 #define GD32_NPORT      7           /* ports A to G: an F303's and an E230's */
@@ -97,6 +98,12 @@ struct GD32State {
     unsigned us_sent;               /* bytes the chip has sent since its reset (a whole chip: gd32_whole()) */
     QEMUBH *us_tx_bh;
     unsigned us_tx_watch;
+    /* a program that sends by watching the flags (no transmit interrupt), one of Creality's chips: usart_poll_send() */
+    bool us_buf_full, us_sh_busy, us_tc_seen;
+    uint8_t us_buf;
+    int64_t us_sh_until;
+    QEMUTimer *us_sh_timer;
+    unsigned us_tx_lost;            /* bytes written over one that had not left the data register yet */
     uint32_t us_stat, us_ctl[3], us_baud;
     uint32_t us_fcs;                /* H737: the FIFO's control and status register */
     uint32_t us_clk;                /* the clock the baud rate is divided from, Hz; 0: not worked out */
@@ -147,9 +154,22 @@ struct GD32State {
     int64_t cyc_t0;
     void (*flash_changed)(void *board);                 /* the firmware has erased or written flash */
     void (*dma_frame)(void *board, int channel, const uint16_t *data, int n);   /* what a DMA0 channel has sent, at its end */
-    bool fmc_locked;
-    int fmc_key;
-    uint32_t fmc_stat, fmc_ctl, fmc_addr;
+    Gd32Fmc fmcc;                   /* the flash controller (gd32_fmc.h) */
+    /* its writes kept in the chip's files (a chip with Creality's loader): what changed since the last keeping */
+    bool keep_dirty, keep_marked;
+    uint32_t keep_lo, keep_hi;
+    QEMUTimer *keep_timer;
+    bool creality_chip;             /* one of Creality's own chips: its real flash size, its size word, erased flash before the program */
+    /* the debug port (gd32_dbg in gd32f303.c) */
+    struct GD32Dbg *dbg;
+    bool dbg_access;                /* the access under way is the debug port's ... */
+    int64_t dbg_now;                /* ... at this time of its host's clock */
+    bool dbg_bus_error;             /* ... and ended in a bus error */
+    bool dbg_halted;                /* the core is halted by the debug port (DHCSR.S_HALT) */
+    bool dbg_reset_halt;            /* the next reset ends halted (C_DEBUGEN with VC_CORERESET or C_HALT) */
+    bool dbg_at_reset;              /* ... since a reset, before its first instruction */
+    uint32_t dbg_fault_in;          /* a test's: the access through the debug port that many from now is a bus error (0: none) */
+    int64_t dbg_boot_left;          /* Creality's loader's wait that was left when the core was halted (-1: none) */
     unsigned flash_writes;
     GD32Timer tim[6];               /* TIMER1 to TIMER6 */
     GD32Timer tim0;                 /* TIMER0, the advanced timer: PWM only (the CFS box's hub motor) */
@@ -255,6 +275,10 @@ struct GD32State {
  * its number and flash size readable, timers, DMA0, CAN0 (bxcan.c).
  */
 void gd32_whole(GD32State *s, const uint8_t uid[12], uint32_t flash_size);
+/* One of Creality's chips, named by its loader ("mcu0_120_G32": the last three characters are the chip's type): before gd32_init() */
+void gd32_creality_chip(GD32State *s, const char *loader_id, const uint8_t uid[12]);
+/* The chip's debug port (SWD), served to the board's emulator through this file (../misc/scribbler_swd.h): after gd32_init() */
+void gd32_debug_port(GD32State *s, const char *link_path);
 void gd32_usart_cut(GD32State *s, bool cut);
 /* a whole chip: a frame from another node on CAN0's bus; false when its filters or state do not take it */
 bool gd32_can_receive(GD32State *s, const BxCanFrame *f);
@@ -300,6 +324,7 @@ void gd32_boot_again(GD32State *s);
  * loader starts the program at once instead of after its 16 s without a handshake
  */
 void gd32_boot_fast(GD32State *s, bool on);
+void gd32_flash_prog_us(GD32State *s, uint32_t us);
 /* ... and the pins the loader drives while it runs, driven again (after the model let go of its own) */
 void gd32_boot_pins(GD32State *s);
 /* what hangs on the chip's USART2: the boards of this description (t113_rs485.h); false if it cannot be read */

@@ -43,11 +43,14 @@
 #define CHIP_FLASH_FOPEN g_fopen    /* (file names as glib has them, on every system) */
 #include "chip_loaders.c.inc"
 #include "../misc/scribbler_chip_lines.h"
+#include "../misc/scribbler_swd.h"
+#include "qemu/thread.h"
 #include "chip_fault.c.inc"
 
 #define FLASH_BASE      0x08000000
 #define FLASH_SIZE      (512 * KiB)
 #define GD32_APP_OFFSET 0x3000
+#define LOADER_AREA_SUFFIX ".loader"     /* beside the chip's program file: its first 12 KiB, once written through the debug port */
 #define SRAM_BASE       0x20000000
 #define SRAM_SIZE       (64 * KiB)
 #define PERIPH_BASE     0x40000000
@@ -571,6 +574,8 @@ static void usart_update(GD32State *s)
 
 static void rcu_changed(GD32State *s);
 static void gd32_cpu_gate(GD32State *s);
+static void dbg_power_lost(GD32State *s);
+static void dbg_at_reset(GD32State *s);
 
 /*
  * ---- Creality's boot loader ----
@@ -661,7 +666,7 @@ static bool boot_write(void *chip, uint32_t at, const uint8_t *data, unsigned le
         return false;                               /* past the flash's end */
     }
     memcpy(app + at, data, len);
-    if (at < 8) {
+    if (at < 8 && !s->creality_chip) {
         memcpy(memory_region_get_ram_ptr(&s->flash), app, 8);     /* (the two words a reset reads: gd32_load_app()) */
     }
     s->boot_extent = MAX(s->boot_extent, at + len);
@@ -736,6 +741,11 @@ static void boot_start(GD32State *s, bool own)
             rcu_changed(s);
         }
         /* its line's USART on, at 115 200 (the program finds it so) */
+        s->us_baud = (s->us_clk + BOOT_BAUD / 2) / BOOT_BAUD;
+        s->us_ctl[0] = 1 << 13 | 1 << 3 | 1 << 2;
+        usart_update(s);
+    } else if (!s->sim_rx && s->family == GD32_E230) {
+        /* an E230's loader speaks on the same line at the same rate, so its USART is on as well; its clock is not known (the model's stays) */
         s->us_baud = (s->us_clk + BOOT_BAUD / 2) / BOOT_BAUD;
         s->us_ctl[0] = 1 << 13 | 1 << 3 | 1 << 2;
         usart_update(s);
@@ -819,6 +829,9 @@ static void boot_then(GD32State *s, int what)
 
 static void boot_byte(GD32State *s, uint8_t b)
 {
+    if (s->dbg_halted) {
+        return;                         /* the core is halted by the debug port: the loader's code does not run */
+    }
     boot_then(s, cr_byte(s->boot_cr, b));
 }
 
@@ -915,7 +928,16 @@ void gd32_boot_loader_writable(GD32State *s, const char *hw, const char *flash_p
         boot_id(s);
     }
     if (flash_path && *flash_path) {
+        g_autofree char *area = g_strconcat(flash_path, LOADER_AREA_SUFFIX, NULL);
+        g_autofree char *data = NULL;
+        gsize len;
+
         s->boot_flash_path = g_strdup(flash_path);
+        /* the loader's own area, if the debug port has ever written it (fmc_keep_now()) */
+        if (s->creality_chip && g_file_get_contents(area, &data, &len, NULL) && len == GD32_APP_OFFSET) {
+            memcpy(memory_region_get_ram_ptr(&s->flash), data, len);
+            info_report("the chip's first 12 KiB (the loader's area) are %s's", area);
+        }
     }
 }
 
@@ -1183,6 +1205,9 @@ static uint32_t usart_read(GD32State *s, unsigned reg)
 {
     switch (reg) {
     case 0x00:
+        if (s->us_stat & US_TC) {
+            s->us_tc_seen = true;           /* (the first half of clearing it: usart_poll_send()) */
+        }
         return s->us_stat;
     case 0x04:
         {
@@ -1271,6 +1296,91 @@ static void usart_tx_bh(void *opaque)
 
     if (!s->us_tx_watch) {
         usart_tx_flush(s);
+    }
+}
+
+static void usart_send(GD32State *s, uint8_t ch);
+
+/*
+ * Sending by watching the flags, on one of Creality's chips.  The data register is a buffer of
+ * one byte in front of the shift register [GD32F30x User Manual 17.3.3 and USART_STAT0]:
+ *   - a byte written goes to the shift register when that is free, and TBE is set again; one
+ *     written while the buffer still holds a byte replaces it;
+ *   - TC is set when a byte has left and none waits ("if the TBE bit has been set, this bit is
+ *     set when the transmission of current data is complete"), and it is set after a reset;
+ *   - an F303 clears TC by "reading the USART_STAT0 register and then writing the USART_DATA
+ *     register" (or by writing 0 to it); a write without that read leaves it set.  An E230
+ *     has the same sequence [GD32E23x User Manual Rev 1.0, 16.3.3: "This bit can be cleared by
+ *     a software sequence: reading the USART_STAT register and then writing the USART_TDATA
+ *     register"] beside TCC in USART_INTC, which is all its register table names (USART_STAT
+ *     bit 6); the two places of the manual do not agree, and both ways clear it here.
+ * So a program that waits for TC between its bytes sends them one by one - if TC was cleared;
+ * and one started by Creality's loader, which leaves TC set, loses its first byte unless it
+ * reads the status first: the second write comes within nanoseconds and replaces the first in
+ * the buffer (seen on a real mainboard chip by the nocry project).
+ * Not from the manual: how long a byte waits in the buffer before a free shift register takes
+ * it - taken as one sample time, a sixteenth of a bit.
+ * Only for a program that has neither transmit interrupt on: Klipper sends from its interrupt
+ * and never looks at these flags, and its bytes go out at once as before (usart_send()).
+ */
+static bool usart_polled(GD32State *s)
+{
+    return s->creality_chip && !s->sim_rx && !(s->us_ctl[0] & (US_TC | US_TBE));
+}
+
+static int64_t usart_bit_ns(GD32State *s)
+{
+    return s->us_baud && s->us_clk ? MAX((int64_t)(s->us_baud & 0xffff) * NANOSECONDS_PER_SECOND / s->us_clk, 1) : 8681;
+}
+
+static void usart_shift(void *opaque)
+{
+    GD32State *s = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (s->us_sh_busy && now >= s->us_sh_until) {
+        s->us_sh_busy = false;
+    }
+    if (!s->us_sh_busy && s->us_buf_full) {
+        s->us_buf_full = false;
+        s->us_sh_busy = true;
+        s->us_sh_until = now + 10 * usart_bit_ns(s);       /* start, 8 data, stop */
+        s->us_stat |= US_TBE;
+        usart_send(s, s->us_buf);
+        timer_mod(s->us_sh_timer, s->us_sh_until);
+    } else if (!s->us_sh_busy) {
+        s->us_stat |= US_TC;
+    } else {
+        timer_mod(s->us_sh_timer, s->us_sh_until);
+    }
+    usart_update(s);
+}
+
+/* a write of the data register: it clears TC if a read of the status saw it set */
+static void usart_poll_send(GD32State *s, uint8_t ch)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (!(s->us_ctl[0] & (1 << 3))) {
+        return;                             /* the transmitter is off */
+    }
+    if (s->us_tc_seen) {
+        s->us_stat &= ~US_TC;
+    }
+    s->us_tc_seen = false;
+    if (s->us_buf_full) {
+        s->us_tx_lost++;
+        if (s->us_tx_lost == 1) {
+            warn_report("the chip's program wrote a byte to its serial port while the one before had not left the data register: that one is lost");
+        }
+    }
+    s->us_buf = ch;
+    s->us_stat &= ~US_TBE;
+    if (!s->us_buf_full) {
+        s->us_buf_full = true;
+        if (!s->us_sh_busy) {
+            timer_mod(s->us_sh_timer, now + MAX(usart_bit_ns(s) / 16, 1));
+        }
     }
 }
 
@@ -1368,7 +1478,11 @@ uint32_t gd32_usart_e230_read(GD32State *s, unsigned reg)
     case 0x00: return (s->us_ctl[0] & ~(1 << 13)) | (s->us_ctl[0] >> 13 & 1);
     case 0x04: case 0x08: return s->us_ctl[reg / 4];
     case 0x0c: return s->us_baud;
-    case 0x1c: return s->us_stat;
+    case 0x1c:
+        if (s->us_stat & US_TC) {
+            s->us_tc_seen = true;           /* (the first half of clearing it: usart_poll_send()) */
+        }
+        return s->us_stat;
     case 0xd0: return s->family == GD32_H737 ? s->us_fcs | US_FCS_TX_FLAGS : 0;
     case 0x24:
         s->us_stat &= ~US_RBNE;
@@ -1386,7 +1500,13 @@ void gd32_usart_e230_write(GD32State *s, unsigned reg, uint32_t val)
     case 0x04: case 0x08: s->us_ctl[reg / 4] = val; break;
     case 0x0c: s->us_baud = val; break;
     case 0x20: s->us_stat &= ~(val & US_TC); break;
-    case 0x28: usart_send(s, val); break;
+    case 0x28:
+        if (usart_polled(s)) {
+            usart_poll_send(s, val);
+        } else {
+            usart_send(s, val);
+        }
+        break;
     case 0xd0:
         if (s->family == GD32_H737) {
             s->us_fcs = val & ~(US_FCS_TX_FLAGS | 1 << 7);
@@ -1521,7 +1641,11 @@ static void usart_write(GD32State *s, unsigned reg, uint32_t val)
         s->us_stat &= val | ~(US_RBNE | US_TC);         /* these two are cleared by writing 0 */
         break;
     case 0x04:
-        usart_send(s, ch);
+        if (usart_polled(s)) {
+            usart_poll_send(s, ch);
+        } else {
+            usart_send(s, ch);
+        }
         break;
     case 0x08:
         s->us_baud = val;
@@ -1627,23 +1751,30 @@ static void rcu_changed(GD32State *s)
 
 /* flash and the FMC */
 
-#define FMC_PAGE    0x800
-#define FMC_BUSY    (1 << 0)
-#define FMC_PGERR   (1 << 2)
-#define FMC_WPERR   (1 << 4)
-#define FMC_ENDF    (1 << 5)
-#define FMC_PG      (1 << 0)
-#define FMC_PER     (1 << 1)
-#define FMC_START   (1 << 6)
-#define FMC_LK      (1 << 7)
-
-static void flash_touched(GD32State *s, hwaddr at, hwaddr len)
+/*
+ * The controller itself is gd32_fmc.h.  Two users: the chip's own program (clock 0, the chip's
+ * time; its operations are over at once, as they always were here) and the debug port's host
+ * (clock 1, the board's time as the port's link carries it: gd32_dbg, below; operations take
+ * the data sheet's typical times).
+ */
+static int fmc_clock(GD32State *s, int64_t *now)
 {
+    *now = s->dbg_access ? s->dbg_now : qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    return s->dbg_access ? 1 : 0;
+}
+
+static void fmc_keep_soon(GD32State *s, hwaddr at, hwaddr len);
+
+static void flash_touched(void *opaque, uint32_t at, uint32_t len)
+{
+    GD32State *s = opaque;
+
     memory_region_flush_rom_device(&s->flash, at, len);     /* code translated from there is no longer what is there */
     s->flash_writes++;
     if (s->flash_changed) {
         s->flash_changed(s->board);
     }
+    fmc_keep_soon(s, at, len);
 }
 
 static uint64_t flash_read(void *opaque, hwaddr addr, unsigned size)
@@ -1656,22 +1787,11 @@ static uint64_t flash_read(void *opaque, hwaddr addr, unsigned size)
 static void flash_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     GD32State *s = opaque;
-    uint8_t *p = (uint8_t *)memory_region_get_ram_ptr(&s->flash) + addr;
-    unsigned i;
+    int64_t now;
+    int clock = fmc_clock(s, &now);
 
-    if (s->fmc_locked || !(s->fmc_ctl & FMC_PG) || size < 2) {
-        s->fmc_stat |= FMC_WPERR;
-        return;
-    }
-    for (i = 0; i < size; i++) {
-        if (p[i] != 0xff) {
-            s->fmc_stat |= FMC_PGERR;           /* not erased: nothing is written */
-            return;
-        }
-    }
-    stn_le_p(p, size, val);
-    s->fmc_stat |= FMC_ENDF;
-    flash_touched(s, addr, size);
+    s->fmcc.flash = memory_region_get_ram_ptr(&s->flash);
+    gd32_fmc_program(&s->fmcc, addr, val, size, clock, now);
 }
 
 static const MemoryRegionOps flash_ops = {
@@ -1679,61 +1799,117 @@ static const MemoryRegionOps flash_ops = {
     .valid.min_access_size = 1, .valid.max_access_size = 4,
 };
 
+static void fmc_keep_now(GD32State *s, bool whole);
+
 static uint32_t fmc_read(GD32State *s, unsigned reg)
 {
-    switch (reg) {
-    case 0x00: return s->fmc[0];
-    case 0x0c: return s->fmc_stat;
-    case 0x10: return s->fmc_ctl | (s->fmc_locked ? FMC_LK : 0);
-    case 0x14: return s->fmc_addr;
-    case 0x50: return FMC_LK;                   /* the second bank, which a chip of 256 KiB has not */
+    int64_t now;
+    int clock = fmc_clock(s, &now);
+
+    if (reg == 0x00) {
+        return s->fmc[0];
     }
-    return 0;
+    return gd32_fmc_read(&s->fmcc, reg, clock, now);
 }
 
 static void fmc_write(GD32State *s, unsigned reg, uint32_t val)
 {
-    switch (reg) {
-    case 0x00:
-        s->fmc[0] = val;
-        break;
-    case 0x04:                                  /* two keys, one after the other, open it */
-        if (val == 0x45670123) {
-            s->fmc_key = 1;
-        } else {
-            if (s->fmc_key == 1 && val == 0xcdef89ab) {
-                s->fmc_locked = false;
-            }
-            s->fmc_key = 0;
-        }
-        break;
-    case 0x0c:
-        s->fmc_stat &= ~(val & (FMC_PGERR | FMC_WPERR | FMC_ENDF));
-        break;
-    case 0x10:
-        if (s->fmc_locked) {
-            break;
-        }
-        s->fmc_ctl = val & 0x3f;
-        if ((val & FMC_START) && (val & FMC_PER)) {
-            hwaddr at = (s->fmc_addr - FLASH_BASE) & ~(hwaddr)(FMC_PAGE - 1);
+    int64_t now;
+    int clock = fmc_clock(s, &now);
+    bool was_locked = s->fmcc.locked;
 
-            if (s->fmc_addr >= FLASH_BASE && at < s->flash_size) {
-                memset((uint8_t *)memory_region_get_ram_ptr(&s->flash) + at, 0xff, FMC_PAGE);
-                s->fmc_stat |= FMC_ENDF;
-                flash_touched(s, at, FMC_PAGE);
-            } else {
-                s->fmc_stat |= FMC_WPERR;
-            }
-        }
-        if (val & FMC_LK) {
-            s->fmc_locked = true;
-        }
-        break;
-    case 0x14:
-        s->fmc_addr = val;
-        break;
+    if (reg == 0x00) {
+        s->fmc[0] = val;
+        return;
     }
+    s->fmcc.flash = memory_region_get_ram_ptr(&s->flash);
+    if (!gd32_fmc_write(&s->fmcc, reg, val, clock, now)) {
+        s->dbg_bus_error = true;                /* (a wrong key: the debug port's access ends in a bus error) */
+    }
+    if (s->fmcc.locked && !was_locked) {
+        fmc_keep_now(s, true);                  /* locked again: whoever wrote the flash is done */
+    }
+}
+
+/*
+ * What the flash controller changed, kept in the chip's files - for a chip with Creality's
+ * loader, whose program is kept in a file (boot_flash_path: the printer's chip-flash/<chip>.bin,
+ * the program's area from 0x08003000) as the loader's own uploads are.  The program's area goes
+ * into that file in place, with the `.partial` mark beside it (chip_flash_part()) a moment
+ * after the last change; when the controller is locked again or the chip is reset the file is
+ * written whole, as long as the program reaches, and the mark goes.  The first 12 KiB - the
+ * loader's area, which no file of the printer's holds - go to <file>.loader, written whole; a
+ * chip that has that file starts with it.  (A whole chip's board keeps its flash itself:
+ * flash_changed.)
+ */
+static void fmc_keep_now(GD32State *s, bool whole)
+{
+    uint8_t *flash = memory_region_get_ram_ptr(&s->flash);
+    uint32_t size = memory_region_size(&s->flash);
+    g_autoptr(GError) err = NULL;
+
+    if (!s->boot_have || !s->boot_flash_path || !s->creality_chip) {
+        s->keep_dirty = false;
+        return;
+    }
+    timer_del(s->keep_timer);
+    if (s->keep_dirty && s->keep_lo < GD32_APP_OFFSET) {
+        g_autofree char *area = g_strconcat(s->boot_flash_path, LOADER_AREA_SUFFIX, NULL);
+
+        if (!g_file_set_contents(area, (const char *)flash, GD32_APP_OFFSET, &err)) {
+            warn_report("the chip's first 12 KiB could not be kept in %s: %s", area, err->message);
+            g_clear_error(&err);
+        }
+    }
+    if (s->keep_dirty && s->keep_hi > GD32_APP_OFFSET) {
+        uint32_t lo = MAX(s->keep_lo, GD32_APP_OFFSET);
+
+        if (!chip_flash_part(s->boot_flash_path, lo - GD32_APP_OFFSET, flash + lo, s->keep_hi - lo, false)) {
+            warn_report("the chip's flash could not be kept in %s", s->boot_flash_path);
+        }
+        s->keep_marked = true;
+    }
+    s->keep_dirty = false;
+    if (whole && s->keep_marked) {
+        g_autofree char *mark = g_strconcat(s->boot_flash_path, ".partial", NULL);
+        uint32_t end = size;
+
+        /* as long as the program reaches: to the last byte that is not erased (at least the two words a start reads) */
+        while (end > GD32_APP_OFFSET + 8 && flash[end - 1] == 0xff) {
+            end--;
+        }
+        end = MIN(size, (end + 3) & ~3u);
+        s->boot_extent = end - GD32_APP_OFFSET;
+        if (g_file_set_contents(s->boot_flash_path, (const char *)flash + GD32_APP_OFFSET, s->boot_extent, &err)) {
+            g_unlink(mark);
+            info_report("the chip's program as the flash controller left it (%u bytes) is kept in %s", s->boot_extent, s->boot_flash_path);
+        } else {
+            warn_report("the chip's flash could not be kept in %s: %s", s->boot_flash_path, err->message);
+        }
+        s->keep_marked = false;
+    }
+}
+
+static void fmc_keep_timer(void *opaque)
+{
+    fmc_keep_now(opaque, false);
+}
+
+static void fmc_keep_soon(GD32State *s, hwaddr at, hwaddr len)
+{
+    if (!s->boot_have || !s->boot_flash_path || !s->creality_chip) {
+        return;
+    }
+    if (!s->keep_dirty) {
+        s->keep_lo = at;
+        s->keep_hi = at + len;
+        s->keep_dirty = true;
+    } else {
+        s->keep_lo = MIN(s->keep_lo, at);
+        s->keep_hi = MAX(s->keep_hi, at + len);
+    }
+    /* (the host's clock: a halted chip's own time may stand still) */
+    timer_mod(s->keep_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 200);
 }
 
 /* DMA0 */
@@ -2035,9 +2211,7 @@ static void whole_reset(GD32State *s)
     s->us_sent = 0;
     s->rxq_len = 0;
     timer_del(s->us_rt_timer);
-    s->fmc_locked = true;
-    s->fmc_key = 0;
-    s->fmc_stat = s->fmc_ctl = s->fmc_addr = 0;
+    gd32_fmc_reset(&s->fmcc);
     for (i = 0; i < 6; i++) {
         memset(s->tim[i].reg, 0, sizeof(s->tim[i].reg));
         tim_update(&s->tim[i]);
@@ -2128,6 +2302,25 @@ static void whole_init(GD32State *s, Object *owner, const char *name, DeviceStat
     stw_le_p(sys + 0x7e0, s->flash_size / KiB);
     stw_le_p(sys + 0x7e2, 48);
     memcpy(sys + 0x7e8, s->uid, 12);
+}
+
+/*
+ * One of Creality's chips.  Its loader's ID ends in the chip's type, and the type says how much
+ * flash it has: G32 a GD32F303xE, 512 KiB; G30 a GD32F303xB, 128 KiB; G21 a GD32E230x8, 64 KiB
+ * (the mainboard's was read whole from a real K1 Max: 512 KiB and the size word 0x0200; the
+ * other two by their part numbers).  Other types are not known and keep the model's 512 KiB.
+ * Such a chip has its flash erased (0xff) where no program is, its size in KiB in the word at
+ * 0x1FFF F7E0 [GD32F30x User Manual 1.5.1; the same address on an E230], and - an F303 - the
+ * flash controller, for its own program and for the debug port.
+ */
+void gd32_creality_chip(GD32State *s, const char *loader_id, const uint8_t uid[12])
+{
+    size_t n = loader_id ? strlen(loader_id) : 0;
+    const char *type = n >= 12 ? loader_id + 9 : "";
+
+    s->creality_chip = true;
+    s->flash_size = !strncmp(type, "G30", 3) ? 128 * KiB : !strncmp(type, "G21", 3) ? 64 * KiB : 512 * KiB;
+    memcpy(s->uid, uid, 12);
 }
 
 void gd32_whole(GD32State *s, const uint8_t uid[12], uint32_t flash_size)
@@ -2298,7 +2491,7 @@ static uint64_t periph_read(void *opaque, hwaddr addr, unsigned size)
         }
         return v;
     case FMC:
-        if (s->whole) {
+        if (s->whole || s->creality_chip) {
             return fmc_read(s, reg);
         }
         return reg < 0x10 ? s->fmc[reg / 4] : 0;
@@ -2373,7 +2566,7 @@ static void periph_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         }
         return;
     case FMC:
-        if (s->whole) {
+        if (s->whole || s->creality_chip) {
             fmc_write(s, reg, val);
         } else if (reg < 0x10) {
             s->fmc[reg / 4] = val;
@@ -2496,7 +2689,7 @@ static void gd32_cpu_gate(GD32State *s)
         s->ctl_cpu_known = true;
     }
     /* (Creality's loader, when the chip has it, runs first and starts the processor: boot_go()) */
-    cs->start_powered_off = s->ctl_cpu_off || s->ctl_off || s->board_held || s->boot_have;
+    cs->start_powered_off = s->ctl_cpu_off || s->ctl_off || s->board_held || s->boot_have || s->dbg_reset_halt;
 }
 
 /*
@@ -2514,6 +2707,9 @@ static bool gd32_supply(GD32State *s, unsigned who, bool off)
     s->ctl_off = off ? was | who : was & ~who;
     if (!was == !s->ctl_off) {
         return false;
+    }
+    if (s->ctl_off && s->dbg) {
+        dbg_power_lost(s);
     }
     gd32_cpu_gate(s);
     if (s->ctl_off) {
@@ -2868,6 +3064,286 @@ void gd32_reset_note(GD32State *s, int why, int by)
     s->reset_lockups = scribbler_lockup.count;
 }
 
+/*
+ * ---- the debug port ----
+ * An ARM SW-DP with one memory access port (../misc/scribbler_swd.h), as far as reading and
+ * writing the chip's flash needs it (docs/swd.md).  The two wires are pins of the board's
+ * computer, in another emulator; that one decodes them and sends whole transactions through a
+ * small shared file, which a thread here serves.  The access port's memory is the processor's
+ * address space - flash, memory, every peripheral, with their side effects - and the flash
+ * controller (gd32_fmc.h), which counts the time for the port's operations on the board's clock.
+ *
+ * The core's debug registers, of which QEMU's processor has none [ARMv7-M Architecture
+ * Reference Manual, C1.6]:
+ *   DHCSR 0xE000EDF0  written with the key 0xA05F in its top half: C_DEBUGEN, C_HALT (C_STEP
+ *                     and C_MASKINTS are kept and do nothing).  Read: those, S_REGRDY, S_HALT,
+ *                     S_RETIRE_ST while it runs, S_RESET_ST (a reset since the last read);
+ *   DEMCR 0xE000EDFC  VC_CORERESET: a reset ends halted, before the first instruction;
+ *   AIRCR             SYSRESETREQ resets the chip as its own program's request does.
+ * Halted, the processor does not run; Creality's loader, which is played here and not run, is
+ * halted with it: it takes no bytes and its 16 s stand still.  Let go after a reset, the chip
+ * starts as after any reset - the loader first.  The debug registers keep their values across
+ * a reset of the chip and lose them with its power; that C_HALT too holds across a reset is
+ * read from how debuggers use it (OpenOCD clears it before a "reset run"), the manual leaves
+ * its reset to the implementation.  Not modelled: reading and writing the core's registers
+ * (DCRSR, DCRDR), single steps, break- and watchpoints, the vector catches other than the
+ * reset's.  The identification values: DPIDR 0x2BA01477 (read from a real K1 mainboard's chip
+ * by the nocry project), the access port's IDR 0x24770011 and its ROM table's address
+ * 0xE00FF003 (ARM's for the Cortex-M3/M4's AHB-AP; not read from this chip).
+ */
+typedef struct GD32Dbg {
+    GD32State *s;
+    SwdLink *link;
+    SwdDp dp;
+    QemuThread thread;
+    uint32_t dhcsr, demcr;
+    bool reset_seen;                /* S_RESET_ST */
+    int reset_pending;              /* the port asked for a reset that has not happened yet */
+} GD32Dbg;
+
+#define DBG_DHCSR       0xe000edf0u
+#define DBG_DEMCR       0xe000edfcu
+#define DBG_AIRCR       0xe000ed0cu
+#define DHCSR_C_DEBUGEN (1u << 0)
+#define DHCSR_C_HALT    (1u << 1)
+
+/* a word programmed by a debug port's host takes this long, the erases the data sheet's longest times (0: all typical; gd32_fmc.h) */
+void gd32_flash_prog_us(GD32State *s, uint32_t us)
+{
+    s->fmcc.prog_ns = (int64_t)us * 1000;
+}
+
+/* a test's fault (the machine's swd-fault-in): this access through the debug port is the one to fail */
+static bool dbg_fault_now(GD32State *s)
+{
+    if (s->dbg_fault_in && !--s->dbg_fault_in) {
+        info_report("debug port: a bus error on this access, as asked for (swd-fault-in)");
+        return true;
+    }
+    return false;
+}
+
+static void dbg_cpu_halt(CPUState *cs, run_on_cpu_data data)
+{
+    cs->halted = 1;
+    arm_set_cpu_power_state(ARM_CPU(cs), PSCI_OFF);     /* (nothing wakes it: arm_cpu_has_work()) */
+}
+
+/* (a core that was halted while asleep in WFI wakes once for nothing, which WFI allows) */
+static void dbg_cpu_run(CPUState *cs, run_on_cpu_data data)
+{
+    arm_set_cpu_power_state(ARM_CPU(cs), PSCI_ON);
+    cs->halted = 0;
+}
+
+static bool dbg_core_runs(GD32State *s)
+{
+    return !s->ctl_off && !s->board_held && !(s->boot_have && s->boot) && !s->sim_rx;
+}
+
+static void dbg_apply(GD32State *s)
+{
+    GD32Dbg *d = s->dbg;
+    bool en = d->dhcsr & DHCSR_C_DEBUGEN, want = en && (d->dhcsr & DHCSR_C_HALT);
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    s->dbg_reset_halt = en && ((d->demcr & 1) || (d->dhcsr & DHCSR_C_HALT));
+    gd32_cpu_gate(s);
+    if (want && !s->dbg_halted) {
+        s->dbg_halted = true;
+        s->dbg_at_reset = false;
+        s->dbg_boot_left = -1;
+        if (s->boot_have && s->boot) {
+            /* the loader stands still */
+            if (timer_pending(s->boot_wait_timer)) {
+                s->dbg_boot_left = MAX(timer_expire_time_ns(s->boot_wait_timer) - now, 0);
+            }
+            timer_del(s->boot_wait_timer);
+            timer_del(s->boot_quiet_timer);
+            timer_del(s->boot_go_timer);
+        } else if (dbg_core_runs(s)) {
+            async_run_on_cpu(CPU(s->armv7m.cpu), dbg_cpu_halt, RUN_ON_CPU_NULL);
+        }
+        info_report("debug port: the core is halted");
+    } else if (!want && s->dbg_halted) {
+        bool at_reset = s->dbg_at_reset;
+
+        s->dbg_halted = s->dbg_at_reset = false;
+        if (s->ctl_off || s->board_held) {
+            /* (nothing runs until the power or the reset line lets it) */
+        } else if (at_reset && s->boot_have) {
+            boot_start(s, false);
+        } else if (s->boot_have && s->boot) {
+            if (s->dbg_boot_left >= 0) {
+                timer_mod(s->boot_wait_timer, now + s->dbg_boot_left);
+            }
+        } else if (!s->sim_rx) {
+            async_run_on_cpu(CPU(s->armv7m.cpu), dbg_cpu_run, RUN_ON_CPU_NULL);
+        }
+        s->dbg_boot_left = -1;
+        info_report("debug port: the core runs again%s", at_reset ? " (from its reset)" : "");
+        if (s->fmcc.n_programs || s->fmcc.n_erases || s->fmcc.while_busy) {
+            /* what the port's host did to the flash meanwhile: a programming tool's waits show here */
+            info_report("debug port: erased pages: %u; words or half words programmed: %u (%.1f us each; the shortest time from one "
+                        "to the next was %.1f us); writes or commands dropped because they came while the flash was busy: %u",
+                        s->fmcc.n_erases, s->fmcc.n_programs, (s->fmcc.prog_ns ?: GD32_FMC_PROG_NS) / 1000.0,
+                        s->fmcc.least_between / 1000.0, s->fmcc.while_busy);
+            s->fmcc.n_programs = s->fmcc.n_erases = s->fmcc.while_busy = 0;
+            s->fmcc.last_program = s->fmcc.least_between = 0;
+        }
+    }
+}
+
+/* the chip is reset (gd32_reset()): halted from it, if the debug port asked for that */
+static void dbg_at_reset(GD32State *s)
+{
+    GD32Dbg *d = s->dbg;
+
+    qatomic_set(&d->reset_pending, 0);
+    d->reset_seen = true;
+    s->dbg_halted = s->dbg_at_reset = s->dbg_reset_halt && !s->ctl_off;
+    s->dbg_boot_left = -1;
+    if (s->dbg_halted) {
+        d->dhcsr |= DHCSR_C_HALT;
+        info_report("debug port: the chip was reset and its core is halted before its first instruction");
+    }
+}
+
+/* the chip's power is gone: so is everything the debug port was told */
+static void dbg_power_lost(GD32State *s)
+{
+    GD32Dbg *d = s->dbg;
+
+    d->dhcsr = d->demcr = 0;
+    s->dbg_reset_halt = false;
+    s->dbg_halted = s->dbg_at_reset = false;
+    swd_dp_power_on(&d->dp);
+    qatomic_set(&d->link->power, qatomic_read(&d->link->power) + 1);
+    gd32_cpu_gate(s);
+}
+
+static bool dbg_mem_read(void *opaque, uint32_t addr, unsigned size, uint32_t *val)
+{
+    GD32State *s = opaque;
+    GD32Dbg *d = s->dbg;
+    uint8_t buf[4] = { 0 };
+    MemTxResult r;
+
+    if (addr == DBG_DHCSR && size == 4) {
+        *val = (d->dhcsr & 0xf) | 1u << 16 | (uint32_t)s->dbg_halted << 17 | (s->dbg_halted ? 0 : 1u << 24) | (uint32_t)d->reset_seen << 25;
+        d->reset_seen = false;
+        return true;
+    }
+    if (addr == DBG_DEMCR && size == 4) {
+        *val = d->demcr;
+        return true;
+    }
+    if (dbg_fault_now(s)) {
+        *val = 0;
+        return false;
+    }
+    s->dbg_bus_error = false;
+    s->dbg_access = true;
+    r = address_space_read(CPU(s->armv7m.cpu)->as, addr, MEMTXATTRS_UNSPECIFIED, buf, size);
+    s->dbg_access = false;
+    *val = ldl_le_p(buf);
+    return r == MEMTX_OK && !s->dbg_bus_error;
+}
+
+static bool dbg_mem_write(void *opaque, uint32_t addr, unsigned size, uint32_t val)
+{
+    GD32State *s = opaque;
+    GD32Dbg *d = s->dbg;
+    uint8_t buf[4];
+    MemTxResult r;
+
+    if (addr == DBG_DHCSR && size == 4) {
+        if (val >> 16 == 0xa05f) {
+            d->dhcsr = val & 0xf;
+            if (!(d->dhcsr & DHCSR_C_DEBUGEN)) {
+                d->dhcsr = 0;                   /* (the other three mean nothing without it) */
+            }
+            dbg_apply(s);
+        }
+        return true;
+    }
+    if (addr == DBG_DEMCR && size == 4) {
+        d->demcr = val & 0x010007f1;
+        dbg_apply(s);
+        return true;
+    }
+    if (addr == DBG_AIRCR && size == 4 && val >> 16 == 0x05fa && (val & 4)) {
+        qatomic_set(&d->reset_pending, 1);      /* (the next transaction waits for it: dbg_thread()) */
+    }
+    if (dbg_fault_now(s)) {
+        return false;
+    }
+    stl_le_p(buf, val);
+    s->dbg_bus_error = false;
+    s->dbg_access = true;
+    r = address_space_write(CPU(s->armv7m.cpu)->as, addr, MEMTXATTRS_UNSPECIFIED, buf, size);
+    s->dbg_access = false;
+    return r == MEMTX_OK && !s->dbg_bus_error;
+}
+
+static void *dbg_thread(void *opaque)
+{
+    GD32Dbg *d = opaque;
+    GD32State *s = d->s;
+    SwdLink *l = d->link;
+    int64_t hot_until = 0;
+
+    for (;;) {
+        uint32_t asked = qatomic_read(&l->asked);
+
+        if (asked != qatomic_read(&l->done)) {
+            uint32_t data = 0, ack;
+            int tries;
+
+            /* a reset the port asked for happens in the emulator's main loop: let it, before the next transaction */
+            for (tries = 0; qatomic_read(&d->reset_pending) && tries < 400; tries++) {
+                g_usleep(500);
+            }
+            bql_lock();
+            s->dbg_now = (int64_t)(qatomic_read(&l->t_lo) | (uint64_t)qatomic_read(&l->t_hi) << 32);
+            if (s->ctl_off) {
+                ack = SWD_ACK_NONE;             /* no power: nothing drives the line */
+            } else {
+                ack = swd_dp_op(&d->dp, qatomic_read(&l->op), qatomic_read(&l->arg), qatomic_read(&l->extra), &data);
+            }
+            bql_unlock();
+            qatomic_set(&l->data, data);
+            qatomic_set(&l->ack, ack);
+            qatomic_set(&l->done, asked);
+            hot_until = g_get_monotonic_time() + 50000;
+        } else if (g_get_monotonic_time() < hot_until) {
+            g_thread_yield();                   /* in the middle of a conversation: the answer at once */
+        } else {
+            g_usleep(2000);
+        }
+    }
+    return NULL;
+}
+
+void gd32_debug_port(GD32State *s, const char *link_path)
+{
+    GD32Dbg *d = g_new0(GD32Dbg, 1);
+    SwdTarget t = { .opaque = s, .mem_read = dbg_mem_read, .mem_write = dbg_mem_write };
+
+    d->link = cpu_clock_share_file(link_path, sizeof(SwdLink));
+    if (!d->link) {
+        warn_report("gd32: cannot share %s: the chip's debug port is not connected to the board", link_path);
+        g_free(d);
+        return;
+    }
+    d->s = s;
+    swd_dp_init(&d->dp, &t, 0x2ba01477, 0x24770011, 0xe00ff003, 0xfff);
+    s->dbg = d;
+    qatomic_set(&d->link->done, qatomic_read(&d->link->asked));     /* (nothing of an earlier run is owed) */
+    qatomic_set(&d->link->there, qatomic_read(&d->link->there) + 1);
+    qemu_thread_create(&d->thread, "swd", dbg_thread, d, QEMU_THREAD_DETACHED);
+}
+
 /* the chip's own program asks for a reset (AIRCR.SYSRESETREQ): the reset QEMU's NVIC asks for with nothing on its line, named */
 static void gd32_sysresetreq(void *opaque, int n, int level)
 {
@@ -2911,6 +3387,8 @@ void gd32_reset(GD32State *s)
         port_changed(s, n);
     }
     s->us_stat = US_TC | US_TBE;
+    s->us_buf_full = s->us_sh_busy = s->us_tc_seen = false;
+    timer_del(s->us_sh_timer);
     memset(s->us_ctl, 0, sizeof(s->us_ctl));
     s->us_baud = s->sim_baud;           /* (0 but for a chip without a program: gd32_sim_baud()) */
     s->us_fcs = 0;
@@ -2937,9 +3415,16 @@ void gd32_reset(GD32State *s)
         s->t2_cnt = 0;
         t2_update(s);
     }
+    if (s->creality_chip || s->whole) {
+        fmc_keep_now(s, true);                  /* (what a programmer left unlocked) */
+        gd32_fmc_reset(&s->fmcc);
+    }
+    if (s->dbg) {
+        dbg_at_reset(s);
+    }
     if (s->boot_have) {
-        /* Creality's loader runs from every reset - with the chip's power and its reset line let go */
-        if (s->ctl_off || s->board_held) {
+        /* Creality's loader runs from every reset - with the chip's power and its reset line let go, and the core not halted */
+        if (s->ctl_off || s->board_held || s->dbg_halted) {
             boot_stop(s);
         } else {
             boot_start(s, why == GD32_WHY_PROGRAM);
@@ -2965,7 +3450,14 @@ void gd32_load_app(GD32State *s, const char *file)
      * chip with bootloader=on: the loader's model starts it, boot_go()).
      */
     memcpy(flash + GD32_APP_OFFSET, data, len);
-    memcpy(flash, data, 8);
+    if (!s->creality_chip) {
+        memcpy(flash, data, 8);
+    }
+    /*
+     * (One of Creality's chips: the loader's 12 KiB are not ours to make up.  They read erased,
+     * unless the debug port has written them and they are kept - gd32_boot_loader_writable() -
+     * and what the loader does is played by its model either way.)
+     */
     s->prog_kind = 1;
     s->boot_extent = len;
 }
@@ -3058,7 +3550,7 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     g_autofree char *n_gpio = g_strdup_printf("%s.gpio", name);
     DeviceState *armv7m;
     /* a whole chip with more flash than an F303's 512 KiB, or more memory than its 64 KiB (an AT32F403A: at32.c) */
-    uint64_t flash_size = s->whole ? MAX(FLASH_SIZE, s->flash_size) : FLASH_SIZE;
+    uint64_t flash_size = s->whole ? MAX(FLASH_SIZE, s->flash_size) : s->creality_chip ? s->flash_size : FLASH_SIZE;
     uint64_t sram_size = s->sram_size ?: SRAM_SIZE;
 
     s->family = family;
@@ -3075,12 +3567,36 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     } else if (n32) {
         n32_map(s, owner, name);
     } else {
-        if (s->whole) {
+        if (s->whole || (s->creality_chip && !e230)) {
             /* flash that the firmware can erase and write through the FMC: reads are the memory's, writes come to flash_write() */
             memory_region_init_rom_device(&s->flash, NULL, &flash_ops, s, n_flash, flash_size, &error_fatal);
         } else {
             memory_region_init_rom(&s->flash, NULL, n_flash, flash_size, &error_fatal);
         }
+        if (s->creality_chip) {
+            g_autofree char *n_sys = g_strdup_printf("%s.sysmem", name);
+            uint8_t *sys;
+
+            memset(memory_region_get_ram_ptr(&s->flash), 0xff, flash_size);
+            /* the chip's own words: its flash in KiB, and (an F303) its number; the word for its memory's size is not set (not known for each type) */
+            memory_region_init_rom(&s->sysmem, NULL, n_sys, 0x1000, &error_fatal);
+            memory_region_add_subregion(&s->mem, 0x1ffff000, &s->sysmem);
+            sys = memory_region_get_ram_ptr(&s->sysmem);
+            memset(sys, 0xff, 0x1000);
+            stw_le_p(sys + 0x7e0, flash_size / KiB);
+            if (!e230) {
+                memcpy(sys + 0x7e8, s->uid, 12);
+            }
+        }
+        s->fmcc.size = flash_size;
+        s->fmcc.page = 0x800;
+        s->fmcc.opaque = s;
+        s->fmcc.touched = flash_touched;
+        s->fmcc.zero_ok = !s->stm32 && !s->at32;
+        s->fmcc.timed[1] = true;                /* (the debug port's host: gd32_fmc.h) */
+        s->fmcc.locked = true;
+        s->keep_timer = timer_new_ms(QEMU_CLOCK_REALTIME, fmc_keep_timer, s);
+        s->dbg_boot_left = -1;
         memory_region_init_alias(&s->flash_alias, owner, n_alias, &s->flash, 0, flash_size);
         memory_region_add_subregion(&s->mem, FLASH_BASE, &s->flash);
         memory_region_add_subregion(&s->mem, 0, &s->flash_alias);
@@ -3186,6 +3702,7 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     }
     qemu_chr_fe_init(&s->chr, usart1, &error_abort);
     s->us_tx_bh = qemu_bh_new(usart_tx_bh, s);
+    s->us_sh_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_shift, s);
     s->us_rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_rx_timer, s);
     s->hq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, usart_hold_timer, s);
     s->hq_off = g_strcmp0(scribbler_getenv("LINE_HOLD"), "0") == 0;

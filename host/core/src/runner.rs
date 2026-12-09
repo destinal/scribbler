@@ -747,6 +747,16 @@ pub fn chip_args(board: &Board, settings: &Value, c: &Chip, kernel: &Path, ends:
     chip_args_with(board, settings, c, kernel, ends, None)
 }
 
+/// The printer's `flash_times` setting as the microseconds a word takes to program over the mainboard chip's debug
+/// port (docs/swd.md): "max" is the data sheet's 215; None: its typical times.
+fn flash_prog_us(settings: &Value) -> Option<u64> {
+    if settings["flash_times"] == "max" {
+        Some(215)
+    } else {
+        settings["flash_times"].as_u64()
+    }
+}
+
 /// As `chip_args`, with a boot loader that takes a new program (`ChipFlash`).
 pub fn chip_args_with(
     board: &Board,
@@ -774,10 +784,16 @@ pub fn chip_args_with(
         String::new()
     };
     // ... and where the board's computer switches its supply or drives its reset line (the K1 family's PB28, PA07), it follows them
+    // ... and its debug port, where that is wired to the board's computer and the chip runs its program (docs/swd.md)
     let lines = format!(
-        "{}{}",
+        "{}{}{}",
         if board.chip_supply_pin(&c.name).is_some() { ",supply-net=on" } else { "" },
-        if board.chip_reset_pin(&c.name).is_some() { ",reset-line=on" } else { "" }
+        if board.chip_reset_pin(&c.name).is_some() { ",reset-line=on" } else { "" },
+        match (board.chip_swd(&c.name) && sim.is_empty() && board.chips_bootloader(), flash_prog_us(settings)) {
+            (true, Some(us)) => format!(",swd=on,flash-prog-us={us}"),
+            (true, None) => ",swd=on".to_string(),
+            _ => String::new(),
+        }
     );
     // LESS FAITHFUL, opt-in (`fast_restart`): the loader skips its 16 s after a reset the chip's own program asked for
     let fast = if board.chips_bootloader() && settings["fast_restart"] == "on" { ",boot-fast=on" } else { "" };
@@ -1001,6 +1017,10 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     }
     if let Some(r) = s.settings["rotate"].as_i64().or(board.rotate()) {
         machine += &format!(",rotate={r}");
+    }
+    if s.chips.iter().any(|c| board.chip_swd(&c.name) && !crate::simchips::simulated(s.settings, &c.name)) {
+        // a chip that runs its program has its debug port, on two pins of this computer (x2000.c; the chip's swd=on)
+        machine += ",swd=on";
     }
     if let Some((_, Some(option))) = board.network_with(&network, s.settings) {
         machine += &format!(",{option}");
@@ -1270,7 +1290,7 @@ fn start(
     // made anew. An emulator keeps the clock file it opened; a new one under it and the two
     // would no longer slow down together.
     // ("world.lines": a chip's reset and boot pin as the board drives them, scribbler_chip_lines.h)
-    for f in ["world", "world.lines", "clock", "motion.log", crate::cfs::LINK, crate::adblink::STATE_FILE, STOPPING] {
+    for f in ["world", "world.lines", "world.swd", "clock", "motion.log", crate::cfs::LINK, crate::adblink::STATE_FILE, STOPPING] {
         let _ = std::fs::remove_file(run.join(f));
     }
     // ... and the last run's sounds
@@ -1792,13 +1812,25 @@ mod tests {
         let k1 = Board::by_id("k1").unwrap();
         // (its chips' lines carry bytes at the baud rate: line-rate=on, since 2026-12-04)
         // (the three chips' supply is switched by the X2000's PB28, the mainboard chip's reset is its PA07: supply-net=on, reset-line=on)
+        // (the mainboard chip's debug port is wired to the X2000's PA06 and PA10: swd=on, on the chip and on the board)
         // its console is ttyS2; a chip on the last UART too, to see the order
         let chips = [chip(0, "mcu", 1), chip(1, "nozzle", 3), chip(2, "bed", 4), chip(3, "spare", 9)];
         assert_eq!(line(&chip_args(&k1, &Value::Null, &chips[1], Path::new("/m/fw/nozzle.bin"), &mut ends)),
                    "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=1,world=world,bootloader=on,line-rate=on,supply-net=on -kernel /m/fw/nozzle.bin \
                     -serial unix:nozzle.sock,server=on,wait=off -monitor unix:nozzle-mon.sock,server=on,wait=off -qmp unix:nozzle-qmp.sock,server=on,wait=off");
         assert!(line(&chip_args(&k1, &Value::Null, &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends))
-            .contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on -kernel "));
+            .contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on,swd=on -kernel "));
+        // ... its flash at the data sheet's longest times, where that is asked for; a simulated chip has no debug port
+        assert!(line(&chip_args(&k1, &json!({"flash_times": "max"}), &chips[0], Path::new("/m/fw/mcu.bin"), &mut ends))
+            .contains(",reset-line=on,swd=on,flash-prog-us=215 -kernel "));
+        assert!(line(&chip_args(
+            &k1,
+            &json!({"chip.mcu": "simulated", "flash_times": "max"}),
+            &chips[0],
+            Path::new("/m/fw/mcu.bin"),
+            &mut ends
+        ))
+        .contains(",supply-net=on,reset-line=on,sim="));
         assert!(line(&chip_args(&k1, &Value::Null, &chips[3], Path::new("/m/fw/spare.bin"), &mut ends))
             .contains("chip=3,world=world,bootloader=on,line-rate=on -kernel "));
         // the K1's chips start in Creality's loader, which takes a new program (SimpleAF's Kalico)
@@ -1828,9 +1860,9 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1");
+        assert_eq!(machine, "k1,swd=on");
         assert_eq!(line(&args),
-                   "-M k1 -accel tcg,tb-size=512 -name scribbler: K1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
+                   "-M k1,swd=on -accel tcg,tb-size=512 -name scribbler: K1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial unix:pad-nozzle.sock \
                     -serial unix:pad-bed.sock -serial null -serial null -serial null -serial null -serial unix:pad-spare.sock \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
@@ -1851,7 +1883,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,rotate=180,ethernet=on");
+        assert_eq!(machine, "k1,rotate=180,swd=on,ethernet=on");
         // the Ethernet PHY's trace and the K1 Max's CFS-C fault
         let fault = json!({"network": "ethernet", "eth_trace": "on", "eth_fault": "pb28_phy_wedge"});
         let (machine, _) = board_args(
@@ -1869,7 +1901,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,ethernet=on,eth-trace=/m/eth-trace.log,eth-phy-power=PB28,eth-phy-wedge=on");
+        assert_eq!(machine, "k1,swd=on,ethernet=on,eth-trace=/m/eth-trace.log,eth-phy-power=PB28,eth-phy-wedge=on");
         assert!(line(&args).ends_with("-nic user,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,hostfwd=tcp:127.0.0.1:8408-:7125"));
         // the touch chip's address before a system has reset it, and a port of the user's choosing
         let touch = json!({"network": "wifi", "touch_addr": "0x14", "ports": [5560]});
@@ -2691,7 +2723,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,ethernet=on");
+        assert_eq!(machine, "k1,swd=on,ethernet=on");
         let l = line(&args);
         assert!(l.contains("-serial chardev:console -serial null -serial unix:pad-mcu.sock \
                             -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -serial null -serial null -serial null \
@@ -2724,7 +2756,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,ethernet=on,eth-phy-power=PB28,eth-phy-wedge=on");
+        assert_eq!(machine, "k1,swd=on,ethernet=on,eth-phy-power=PB28,eth-phy-wedge=on");
         assert!(line(&args).ends_with("-nic user,model=npcm-gmac,id=ethernet,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,\
                                        hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:8701-:4409,hostfwd=tcp:127.0.0.1:5555-:5555 \
                                        -nic user,model=x2000-wifi,net=10.0.3.0/24,id=wifi -qmp unix:pad-net.sock,server=on,wait=off"), "{}", line(&args));

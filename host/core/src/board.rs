@@ -427,6 +427,13 @@ impl Board {
         self.chip_line("reset", chip)
     }
 
+    /// Whether this chip's debug port (SWD) is wired to two pins of the board's computer ("chips": {"swd": {"clk", "io",
+    /// "chips"}}: the K1 family's mainboard chip, on PA06 and PA10), so a system on the board can read and write the
+    /// chip's flash through it (docs/swd.md).
+    pub fn chip_swd(&self, chip: &str) -> bool {
+        self.v["chips"]["swd"]["chips"].as_array().is_some_and(|a| a.iter().any(|c| c.as_str() == Some(chip)))
+    }
+
     /// The chips on the board's switched supply ("chips": {"supply": {"chips"}}), and what switches it ("by").
     pub fn supply_chips(&self) -> (Vec<&str>, Option<&str>) {
         let s = &self.v["chips"]["supply"];
@@ -617,11 +624,12 @@ mod tests {
             (Some("PB28"), Some("PB28"), Some("PB28"), None)
         );
         assert_eq!((k1.chip_reset_pin("mcu"), k1.chip_reset_pin("nozzle")), (Some("PA07"), None));
+        assert!(k1.chip_swd("mcu") && !k1.chip_swd("nozzle") && !k1.chip_swd("bed"));
         assert_eq!(k1.supply_chips().0, ["mcu", "nozzle", "bed"]);
         assert!(k1.supply_chips().1.is_some_and(|by| by.contains("mcu_reset.sh")));
         for id in ["nebula", "t113", "h616", "rk3562", "creator5"] {
             let b = Board::by_id(id).unwrap();
-            assert!(b.chip_supply_pin("mcu").is_none() && b.chip_reset_pin("mcu").is_none(), "{id}");
+            assert!(b.chip_supply_pin("mcu").is_none() && b.chip_reset_pin("mcu").is_none() && !b.chip_swd("mcu"), "{id}");
         }
     }
 

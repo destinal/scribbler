@@ -242,9 +242,9 @@ static uint32_t flash_reg_read(GD32State *s, unsigned reg)
 {
     switch (reg) {
     case 0x00: return s->fmc[0];
-    case 0x0c: case 0x4c: return s->fmc_stat;
-    case 0x10: case 0x50: return s->fmc_ctl | (s->fmc_locked ? FL_OPLK : 0);
-    case 0x14: case 0x54: return s->fmc_addr;
+    case 0x0c: case 0x4c: return s->fmcc.stat;
+    case 0x10: case 0x50: return s->fmcc.ctl | (s->fmcc.locked ? FL_OPLK : 0);
+    case 0x14: case 0x54: return s->fmcc.addr;
     case 0x1c: return 0x03fffffc;               /* user system data: nothing protected */
     case 0x20: return 0xffffffff;               /* erase and program protection: none */
     }
@@ -261,40 +261,40 @@ static void flash_reg_write(GD32State *s, unsigned reg, uint32_t val)
         break;
     case 0x04: case 0x44:                       /* two keys, one after the other, open it */
         if (val == 0x45670123) {
-            s->fmc_key = 1;
+            s->fmcc.key = 1;
         } else {
-            if (s->fmc_key == 1 && val == 0xcdef89ab) {
-                s->fmc_locked = false;
+            if (s->fmcc.key == 1 && val == 0xcdef89ab) {
+                s->fmcc.locked = false;
             }
-            s->fmc_key = 0;
+            s->fmcc.key = 0;
         }
         break;
     case 0x0c: case 0x4c:
-        s->fmc_stat &= ~(val & (FL_PRGMERR | FL_EPPERR | FL_ODF));
+        s->fmcc.stat &= ~(val & (FL_PRGMERR | FL_EPPERR | FL_ODF));
         break;
     case 0x10: case 0x50:
-        if (s->fmc_locked) {
+        if (s->fmcc.locked) {
             break;
         }
-        s->fmc_ctl = val & 0x3f;
+        s->fmcc.ctl = val & 0x3f;
         if ((val & FL_ERSTR) && (val & FL_SECERS)) {
-            hwaddr at = (s->fmc_addr - 0x08000000) & ~(hwaddr)(a->flash_sector - 1);
+            hwaddr at = (s->fmcc.addr - 0x08000000) & ~(hwaddr)(a->flash_sector - 1);
 
-            if (s->fmc_addr >= 0x08000000 && at < s->flash_size) {
+            if (s->fmcc.addr >= 0x08000000 && at < s->flash_size) {
                 memset(gd32_flash(s) + at, 0xff, a->flash_sector);
                 memory_region_flush_rom_device(&s->flash, at, a->flash_sector);
                 s->flash_writes++;
-                s->fmc_stat |= FL_ODF;
+                s->fmcc.stat |= FL_ODF;
             } else {
-                s->fmc_stat |= FL_EPPERR;
+                s->fmcc.stat |= FL_EPPERR;
             }
         }
         if (val & FL_OPLK) {
-            s->fmc_locked = true;
+            s->fmcc.locked = true;
         }
         break;
     case 0x14: case 0x54:
-        s->fmc_addr = val;
+        s->fmcc.addr = val;
         break;
     }
 }

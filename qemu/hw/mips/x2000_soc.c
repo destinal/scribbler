@@ -620,6 +620,9 @@ static void gpio_update(X2000State *s, int p)
     if (s->i2c_pins) {
         x2000_i2c_pins_update(s, p);    /* the touch chip's bus worked by hand */
     }
+    if (s->swd_port) {
+        x2000_swd_pins_update(s, p);    /* the mainboard chip's debug port */
+    }
 }
 
 static void x2000_gpio_set(void *opaque, int n, int level)

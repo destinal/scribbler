@@ -1986,6 +1986,24 @@ impl Machine {
                     }
                     None => bail!("kernel: a uImage file, or off"),
                 }
+            } else if k == "flash_times" {
+                // the mainboard chip's flash as its debug port's host sees it (docs/swd.md): the data sheet's typical times, or
+                // its longest ones, or a time per word in microseconds, for trying a programming tool (the chip's
+                // flash-prog-us): from the next start
+                if self.board().map(|b| b.machine() != "k1").unwrap_or(true) {
+                    bail!("flash_times: only on the K1 family's boards (the mainboard chip's debug port is wired to the board there)");
+                }
+                let us = v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok()));
+                match (v.as_str(), us) {
+                    (Some("typical" | "off"), _) => {
+                        if let Some(o) = self.meta["settings"].as_object_mut() {
+                            o.remove(k);
+                        }
+                    }
+                    (Some("max"), _) => self.meta["settings"][k] = json!("max"),
+                    (_, Some(us)) if (48..=1_000_000).contains(&us) => self.meta["settings"][k] = json!(us),
+                    _ => bail!("flash_times: typical (the default), max, or the microseconds a word takes (48 to 1000000)"),
+                }
             } else if k == "touch_addr" {
                 // the K1 family's touch chip (a Goodix GT9xx): its bus address from power-on until a system resets it (x2000.c touch-addr)
                 if self.board().map(|b| b.machine() != "k1").unwrap_or(true) {

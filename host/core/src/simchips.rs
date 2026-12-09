@@ -695,7 +695,7 @@ mod tests {
         let mcu = Chip { n: 0, name: "mcu".into(), firmware: "mcu.bin".into(), uart: 7, usb: false, stand_in_as: None, loader: None };
         let l = line(chip_args(&k1, &settings, &mcu, std::path::Path::new("/m/fw/mcu.bin"), &mut ends));
         assert!(
-            l.contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on -kernel /m/fw/mcu.bin ")
+            l.contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on,swd=on -kernel /m/fw/mcu.bin ")
                 && !l.contains("sim=")
         );
     }

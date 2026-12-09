@@ -1468,6 +1468,39 @@ read them where the processor locked up, but it can't make the chip run again (s
 just wait; press Ctrl+C). Simulated chips are refused, with the reason: none of their program
 runs. Nothing is added until you ask, and after the printer's next start no chip has a debugger.
 
+## A rescue system on a K1, and the mainboard chip's debug port
+
+A K1-family printer can start a system of your own in place of the one on its disk, such as
+the [nocry](https://github.com/destinal/nocry) project's rescue image, and that system can
+read and write the controller chips: the tool head's and the bed's through their boot
+loaders, the mainboard chip's whole flash through its debug port (SWD), which the K1's board
+wires to two pins of its computer. [docs/swd.md](docs/swd.md) says what of that port is
+modelled and what each answer rests on.
+
+    scribbler create rescue-k1 k1c run=emulated adb=on
+    scribbler set rescue-k1 network=wifi kernel=nocry-rescue-k1.uImage ports=5560,5555
+    scribbler start rescue-k1
+    scribbler status rescue-k1          # net_port: the web page (80); net_more: 5560 and 5555
+
+`kernel=FILE` starts the image directly; `kernel=off` goes back to the disk's own system. With
+nocryboot on the disk and the rescue image stored by nocry's installer, the real way in works
+too: `scribbler touch rescue-k1 780 240 --hold 12` right after `start` holds a finger on the
+screen while the boot picture shows. The chips must be emulated (`run=emulated`): a simulated
+chip has no flash controller and no debug port.
+
+The rescue system comes up on the Wi-Fi network the printer's own firmware has saved, or opens
+an access point of its own, which the emulator cannot join from outside: join `scribbler-open`
+on its screen (Wi-Fi > Connect to a network) or in Creality's system beforehand. Its services
+for a computer are off until switched on under Advanced > Remote access.
+
+`scribbler set NAME flash_times=max` makes the mainboard chip take the longest erase and
+program times its data sheet allows, to try a programming tool's waits; the chip's log
+(`scribbler log NAME mcu`) says afterwards how the tool timed its writes.
+
+An emulated chip holds no copy of Creality's boot loader: its first 12 KiB read as erased
+flash until something is written there (a whole image of a real chip, restored over the debug
+port, is kept and read back). The loader that answers is scribbler's own model either way.
+
 ## Capturing signals: the logic analyzer
 
 scribbler can show what a logic analyzer clipped onto the board's pins would show. It records
