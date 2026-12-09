@@ -9362,7 +9362,9 @@ shared QEMU tree has the klipper_sim_nebula.c.inc link (added by hand).
 2. A clean emulated CR-10 SE recording (G28 without timeouts, Z_OFFSET_AUTO, a print) and its
    replay - expected equivalent; and the emulated CR-10 SE's SHAPER_CALIBRATE for comparison.
 3. "line_rate" on the nebula board: not set - the CR-10 SE's simulated sweep passed without it;
-   the emulated one not run; the KE has no accelerometer to try.
+   the emulated one not run; the KE has no accelerometer to try. **CLOSED 2026-12-09 (job lagsweep): set** - without
+   it the Ender-5 Max's sweep ended in "Move queue overflow" under host load (see "The Nebula Pad's chip lines at the
+   baud rate" at the end).
 4. Cross-chip homing (CR-Touch on the tool head, Z on the mainboard) times out under host load
    (key21) mostly with an emulated tool head (3 at each first G28), once in 50 probes all
    simulated: a case for the dynamic slow-down.
@@ -10340,7 +10342,8 @@ K1C/KE/U1 unchanged (chip-check, a G28 each).
   the dictionaries are in rec/cr10-emu) - blocked by the homing above; and the emulated CR-10 SE's
   SHAPER_CALIBRATE AXIS=X to set beside the simulated one (mzv 53.6 Hz).
 - (3) "line_rate" on the nebula board (boards.json "nebula" has no "chips" block): not set. The
-  simulated CR-10 SE's sweep passed without it; try the emulated sweep with and without it.
+  simulated CR-10 SE's sweep passed without it; try the emulated sweep with and without it. **CLOSED 2026-12-09
+  (job lagsweep): set** (see "The Nebula Pad's chip lines at the baud rate" at the end).
 - (6) The K1 family on the CFS-C line (prtouch_v3) - not started.
 Printers: simcr10 (now chips=simulated + chip.nozzle=emulated, Wi-Fi saved, fast_heat=on), simke,
 chipswitch - stopped, kept. My emulator and CLI builds: ~/scribbler-work/src/simchip2-work/qrun and
@@ -14722,3 +14725,67 @@ Read with python3 -I from the stock images (F004 1.2.0.24, CR-10 SE F003 1.1.0.2
   uses); the Plus 4's crystal (8 MHz) is assumed; the CB1's klippy sees the Octopus at 181.44 MHz with the simulated chip
   too (the CB1 board's clock, not looked into); Klipper's generic Octopus cfg needs [virtual_sdcard] to print from
   Moonraker. Template default for the Plus 4's U_1 stays simulated (owner's rule for new printers).
+## The Nebula Pad's chip lines at the baud rate, and a resonance test's moves running out (job lagsweep, 2026-12-09)
+
+- **The fault (key:2000; e5follow, e5bed):** on an Ender-5 Max with its mainboard chip simulated (the default for
+  new printers), the input-shaping sweep ended in "MCU 'mcu' shutdown: Move queue overflow" on a busy host.
+- **Cause 1, the line:** boards.json's "nebula" board was the only Creality Ingenic board without "line_rate", so
+  bytes reached its chips at once instead of at the dictionary's 230400 baud. Klipper (serialqueue.c) works out each
+  block's arrival from that rate. After a burst - its host was kept waiting, then caught up - it believed its bytes
+  were still on the wire when the chip already had them. Its round-trip times went negative (srtt down to -1.3 to
+  -1.8 s; min_half_rtt -0.09 to -0.60 s at every such shutdown: e5f4, e5bed try3/try4, this job's 8). Its estimate
+  of the chip's clock then ran ahead by the change in that error, and queue_steps went out before their place in the
+  move queue was free. It is the K2's old fault (T113 board) and the K1 family's (ec3df53), with the same cure.
+  The dynamic slow-down could not see it: no emulator was behind, none stalled, no deadline was near. And slowing
+  time stretches Klipper's clock along with the chips'.
+- **Fix 1:** "line_rate": true on "nebula" (KE, CR-10 SE, Ender-5 Max, Ender-3 V3 SE), so the chips' command lines
+  gain line-rate=on. It paces only the bytes going into a chip, emulated or simulated, not its answers and not
+  Creality's loader. Faithful timing, so no switch (main's decision). The two open notes "(3) line_rate on the nebula
+  board" above are marked closed.
+- **Cause 2, Klipper a second late (seen once line_rate was on):** with other programs at load 16-30, Klipper's
+  reactor stopped for about 3 s in a sweep, and its moves reached the chip 0.97 s after their first step was due.
+  Creality's firmware only prints "Timer too close" and runs a late move at once. That motor then stays a second
+  behind Klipper's plan, and the queue overflows. The chip's reach guard (kw_reach_pct) acts only when the queued
+  steps end with the motor at speed. A resonance test stops the motor every half-swing, so in a sweep it was mostly
+  blind.
+- **Fix 2 (printer_boards.c kw_tick):** while an accelerometer measures (World.slow & SLOW_ACCEL_ANY), steps that end
+  at rest count as more to come. Still dynamic: time slows only while the reach is under 0.5 s and the board is flat
+  out, and the less is left, the slower. A new chip-log line says when the reach fell under 125 ms and time was NOT
+  slowed, and why: "they ended at rest" (the normal end of a run of moves) or "the printer's computer was not flat
+  out". docs/fidelity.md's time rules gain the row "Klipper's moves running out".
+- **Measured** (Ender-5 Max from e5max-stock, all three chips simulated, fast heating 5x from the snapshot;
+  G28 + TEST_RESONANCES AXIS=X sent to /tmp/printer; load from bin/burn.py workers plus other jobs; everything in
+  ~/scribbler-work/src/lagsweep-work/runs, results.txt):
+
+  | | runs | Move queue overflow | least srtt |
+  |---|---|---|---|
+  | before, burners (load 6-20) | b1-b7 | 6 of 7 | -1.3 to -1.8 s (b2, passed: -0.25) |
+  | before, no burners of mine (load 5-23) | ub1-ub4 | 2 of 4 | -0.38 to -1.45 s |
+  | line_rate only, burners (load 8-36) | a1-a6 | 0 of 6 | 0.000 |
+  | line_rate only, no burners (load 16-30) | ua1-ua2 | 2 of 2 (cause 2) | 0.000 |
+  | line_rate + fix 2, burners (load 15-28) | c1-c6 | 0 of 6 | 0.000 |
+  | line_rate + fix 2, no burners (load 7-17) | uc1-uc4 | 0 of 4 | 0.000 |
+
+  Time factor (status "slow" every 2 s): before/after back to back without burners, the same emulators (ub3/uc3,
+  ub4/uc4): slowed in 23-48 % / 33-39 % of samples, mean 1.25-1.27 / 1.59-1.77 (the before runs ended early in
+  their shutdown). The extra is the busy-board rule: with the line at its speed the moves arrive later, and the reach
+  dips under 0.5 s more often. Start to Klipper ready: 41-47 s before, 42-43 s after.
+  On the tree as committed (main 88d69b5 + these changes): one more loaded sweep passed (f1, load 19-20, srtt 0.000),
+  and stock K1C and Ender-5 Max (mainboard and tool head emulated) reached Klipper ready.
+- **FIRMWARE_RESTART after the overflow:** 9 of 10 came back ready in 25-70 s, each with two "Timeout on connect"
+  while a chip sat in Creality's loader for its 16 s. Once (ub3) it ended in key1 "Unhandled exception during run".
+  That is a race in Klipper's own connect code: the identify callback of a timed-out session was still waiting when
+  disconnect() set serialqueue to None. When it went on, serialqueue_send(None) raised a TypeError, which is not a
+  serialhdl.error and so went uncaught. Not ours: Klipper stays as shipped. The loader's 16 s is faithful, and
+  `fast_restart=on` (opt-in, less faithful) avoids it.
+- **Ready checks on line_rate (+ fix 2):** all from snapshots, after the fix: Ender-5 Max with mainboard and tool head EMULATED
+  (Creality's own firmware on the paced line; e5max-stock as made) ready in 54 s, G28 to X200.5 Y200.2 Z50; KE
+  (ke-stock, emulated) ready in 39 s, G28 to 110/110/5; Ender-3 V3 SE (e3v3se-simpleaf, Kalico on the emulated
+  STM32F103) ready in 54 s, G28 to 112/110/5; CR-10 SE (cr10se-stock, emulated) ready in 38-69 s (3 starts after,
+  2 before). Its G28 printed Creality's "#output: Timer too close" once, both before (1 of 2) and after (1 of 3),
+  with no shutdown. The end of its G28 was seen once (before) - the check's log copy stopped updating in the other
+  runs. K1C (k1c-stock, line_rate already on) ready in 58 s; G28 not seen to finish in the check's 3 minutes.
+- **Left open:** the busy gate of the reach guard. Most mid-motion short reaches in a sweep were not slowed for
+  "the printer's computer was not flat out" (board_busy < 930 per mille) - a board the host starves is not counted as
+  busy. It was not changed: no failure was traced to it in the runs after fix 2. Each sweep's "Wait for calculations"
+  on the board took minutes under load (up to about 6) (Creality's calc_freq_response). The stock self-check recipe itself was not run.
