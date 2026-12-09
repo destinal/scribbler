@@ -1180,6 +1180,19 @@ static void usart_receive(void *opaque, const uint8_t *buf, int size)
     int64_t at = s->hq_off ? now : MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
     int i;
 
+    /*
+     * The other end hands a byte over when it starts to send it; the chip has it when its
+     * stop bit has come, ten bits later at the line's rate.  Without this a loader's (or a
+     * program's) answer to a one-byte request was back at the board before the request could
+     * have left it: 80 us after a 0x75 that takes 87 us on the wire.  For every chip on this
+     * USART model, the loaders' models (chip_loaders.c.inc, the E230's) and simulated chips too.
+     */
+    if (!s->hq_off) {
+        int64_t bit = s->us_baud && s->us_clk ? MAX((int64_t)(s->us_baud & 0xffff) * NANOSECONDS_PER_SECOND / s->us_clk, 1) : 8681;
+
+        at += 10 * bit;
+    }
+
     if (at > now) {
         s->hq_held += size;
         s->hq_longest = MAX(s->hq_longest, at - now);

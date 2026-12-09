@@ -169,6 +169,9 @@ to_patch sdbus_take_data_error include/hw/sd/sd.h \
 # ... before the X2000's MAC knew the 8-word descriptors Ingenic's own driver asks for (gmac_desc_step)
 to_patch gmac_desc_step hw/net/npcm_gmac.c \
     hw/net/npcm_gmac.c
+# ... before a chip's line took (and lost) bytes while nobody served its receiver (serial_nobody_listens)
+to_patch serial_nobody_listens hw/char/serial.c \
+    hw/char/serial.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
