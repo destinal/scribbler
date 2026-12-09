@@ -264,7 +264,7 @@ which comes before the hardware file's. Both are opt-in and shown among the twea
 
 ### The last stock models
 
-Each gate is the installed program's `describe` of the model's stock configuration with the
+Each gate is the installed program's `describe` (a command since removed) of the model's stock configuration with the
 model's hints, and its guesses, byte for byte (the fixture `src/testdata/hw/desc-*.json` each
 template's sources name; the hints are in the templates, as for the others).
 

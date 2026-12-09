@@ -235,7 +235,7 @@ fn a_generic_printer_whose_draft_differs_moves_all_the_same_and_says_what_differ
         said[0].contains("drafted from its printer.cfg - the nearest match, marked as a draft")
             && said[0].contains("in 1 place(s)")
             && said[0].contains("bed")
-            && said[0].contains("unadopt"),
+            && !said[0].contains("unadopt"),
         "{said:?}"
     );
     // it runs from the drafted file now; the format 1 file and the printer.json it had are kept beside
@@ -245,11 +245,6 @@ fn a_generic_printer_whose_draft_differs_moves_all_the_same_and_says_what_differ
     let record = super::adopt::moves(&m.dir);
     assert_eq!((record[0]["identical"].as_bool(), record[0]["drafted"].as_bool()), (Some(false), Some(true)));
     assert_eq!(record[0]["differences"].as_array().map(Vec::len), Some(1));
-    // ... and `unadopt` puts the files back
-    super::adopt::unadopt(&mut m).unwrap();
-    assert!(!super::adopted(&m.dir));
-    assert_eq!(std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap(), before);
-    assert_eq!(m.meta["settings"]["chips"], "simulated");
     let _ = std::fs::remove_dir_all(&m.dir);
 }
 

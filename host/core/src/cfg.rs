@@ -5,7 +5,7 @@
 //! (hw::netlist). What is left for this module:
 //! - the importer's reader: `describe_with` is what `hw::netlist::draft` turns into a hardware file (`hw import`,
 //!   `create` of a generic printer), what `hw::netlist::adopt` compares a printer's new file with when it is given
-//!   one, and what the `describe` command prints;
+//!   one (the `describe` command that printed it is gone);
 //! - the Klipper configuration parser everything shares (`read`, `parse`, `Config`, `matching`, `wildcard`);
 //! - what a start still asks a printer.cfg, because the firmware sets it and not the hardware: a driver's
 //!   microsteps and current and the "calibration" block's figures (read by `hw::netlist::bridge`, section and key),
@@ -654,7 +654,8 @@ impl Hints {
 }
 
 /// printer.cfg at `path` (its includes beside it) and the directory with the chips' firmware
-/// -> (the description, what was guessed)
+/// -> (the description, what was guessed). (The tests' shorthand: everything else gives its hints.)
+#[cfg(test)]
 pub fn describe(path: &Path, fw: Option<&Path>) -> Result<(Value, Vec<String>)> {
     describe_with(path, fw, &Hints::default())
 }

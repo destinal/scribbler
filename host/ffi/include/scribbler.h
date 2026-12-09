@@ -114,7 +114,7 @@ char *nvm_hw_config_json(const char *id, const char *what);
 /* A printer on its own hardware file (format 3; `scribbler hw ID ...`), for the Hardware page.
  * nvm_hw_file_json: {"ok", "running", "adopted" (it runs from a hardware file of its own),
  *   "template" (its model's, or null: adopt can be offered where there is one), "kept" (a file of
- *   its own from before an unadopt is beside it), and, adopted: "hardware_file" (what
+ *   its own kept by an earlier version's unadopt is beside it), and, adopted: "hardware_file" (what
  *   `scribbler hw ID --json` prints: boards, chips, parts and disabled ones with their params,
  *   off, changes, acknowledged, config_check), "choices": {"types": [{id, name, kind, about,
  *   plugs, signals, params}] (the part types such a machine can have), "connectors": [{where
@@ -131,7 +131,7 @@ char *nvm_hw_config_json(const char *id, const char *what);
  *   "undo"} | {"op": "history"} | {"op": "revert", "to": stamp or "template"} | {"op": "lint",
  *   "all"} (printer.cfg read anew; adds "report") | {"op": "ack"|"unack", "key"} | {"op": "fix",
  *   "key" (absent: all the config can cure)} | {"op": "adopt", "dry_run"} (adds "identical",
- *   "switched") | {"op": "unadopt"} | {"op": "kits"} (adds "kits": [{id, name, about, fits, fitted,
+ *   "switched") | {"op": "kits"} (adds "kits": [{id, name, about, fits, fitted,
  *   params}]) | {"op": "kit-preview", "kit", "values"} (adds "preview": {parts [{name, is, type_name, label,
  *   on, choices, set, run, takes, guessed}], note, lines, params}) | {"op": "add-kit", "kit", "values",
  *   "dry_run"} | {"op": "remove-kit", "kit"} | {"op": "replace", "part", "type", "values"} | {"op":

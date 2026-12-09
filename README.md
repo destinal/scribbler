@@ -2416,7 +2416,7 @@ Any printer: `run-machine.sh` starts a printer from its own Klipper configuratio
 `-M printer-boards,desc=<file>` simulates that, one emulator for each chip on the SoC's
 UART the configuration names. Each `[mcu NAME]` runs the firmware folder's file named for it
 (`mcu0_`, `noz0_`, `bed0_` for Creality's three, otherwise `NAME*.bin`); one with no such file
-is left out as if unplugged, and `describe`, `create` and each start report it (Klipper then
+is left out as if unplugged, and `create` and each start report it (Klipper then
 reports "mcu 'NAME': Unable to connect"). KE and K1 run this way and nothing about them is
 hard-coded in the simulator. The CR-10 SE (two chips; image from `nocry fetch F003`) passes its whole
 first-start self-check: heating, homing X and Y without end switches and Z with its CR-Touch

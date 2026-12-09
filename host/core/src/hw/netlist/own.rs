@@ -4,7 +4,7 @@
 //! when the printer is made, or, for a printer made before this, at its next start (`adopt`). Where the
 //! drafted file does not give, byte for byte, the printer.json the printer ran from until then, what
 //! differs is listed in the file's draft block and said. The format 1 file it had is kept beside the new
-//! one (`BEFORE`), its printer.json as `LEGACY_JSON`, and `unadopt` puts the files back.
+//! one (`BEFORE`), its printer.json as `LEGACY_JSON`.
 //!
 //! The file is a draft like any import's: `hw ID review` lists what in it is guessed, inferred or taken
 //! from the configuration.

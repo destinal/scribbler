@@ -625,12 +625,6 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      --via (or $SCRIBBLER_LAN_VIA): that service on a printer with both (the Hi, the K2
                                      family, the K3). Through Creality's, a change's ack says whether the printer
                                      reported it done
-  describe PRINTER.CFG [FW-DIR] [model=MODEL] [CHIP=DONOR ...]
-                                     the simulator's description of a Klipper configuration; model=: a model of
-                                     models.json or a file with one (FILE.json); bed_mcu=nozzle_mcu:
-                                     a chip without firmware of its own runs another's (as the Hi's does).
-                                     This is what the import reads from a printer.cfg (`hw import` makes the
-                                     hardware file from it); no printer runs from it
   The hardware file - machines/ID/hardware.json (format 3): boards, the parts on their connectors, the mechanics.
   Reference: docs/hardware-file.md. A printer of a model with a template, or drafted from its printer.cfg, runs from it.
   hw ID [check|json|--json]          show the machine: its template and what you changed, boards, chips and how each
@@ -657,14 +651,12 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      or `plug` settles it as well. accept ends the draft. None of this is required:
                                      a draft runs as it is, and `hw ID` shows \"Draft: from printer.cfg, not
                                      reviewed\" until you accept it
-  hw ID adopt [--dry-run] | unadopt | moves | run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]
+  hw ID adopt [--dry-run] | moves | run CHIP|all emulated|simulated [dict=FILE] [--unproven] [--now [--restart-klipper] [--during-print]]
                                      adopt: give a printer made by an earlier version its hardware file now (a start
                                      does the same by itself): its model's template where that is the same machine,
                                      byte for byte in printer.json; else a draft from its own printer.cfg; else the
                                      nearer of the two, marked as a draft with what differs listed. --dry-run: show
-                                     what it would get and change nothing. unadopt: put the files back as they were
-                                     before, for an earlier version of scribbler (this version gives the printer a
-                                     hardware file again at its next start). moves: how the printer came to its file.
+                                     what it would get and change nothing. moves: how the printer came to its file.
                                      run: how a chip runs - emulated (the device's
                                      actual firmware in an emulated processor: most accurate, about a core per chip) or
                                      simulated (our own translation of the firmware into scribbler's engine: fast, only
@@ -1129,38 +1121,11 @@ fn go(args: &[String]) -> Result<()> {
             };
             show(&id()?.lan_via(action, &rest[1..].join(" "), &via)?);
         }
-        "describe" => {
-            let Some(cfg) = args.get(1) else { bail!("describe PRINTER.CFG [FW-DIR]") };
-            let mut hints = scribbler_core::cfg::Hints::default();
-            let mut fw = None;
-            for a in &args[2..] {
-                if a == "--machine-file" {
-                    bail!("describe --machine-file made a format 1 machine file, which is retired. The hardware file (format 3) is made by: scribbler hw import PRINTER.CFG [model=ID] [fw=FOLDER] --out FILE");
-                }
-                match a.split_once('=') {
-                    // what a model knows besides (its chips' firmware files and families, fan signals ...)
-                    Some(("model", id)) if !Path::new(a).exists() => {
-                        // a model of models.json, or one in a file of its own (a model being written: model=FILE.json)
-                        let model = if id.ends_with(".json") && Path::new(id).is_file() {
-                            serde_json::from_str(&std::fs::read_to_string(id)?)?
-                        } else {
-                            let Some(model) = scribbler_core::machine::model(id) else { bail!("no model \"{id}\"") };
-                            model
-                        };
-                        let stand_in = std::mem::take(&mut hints.stand_in);
-                        hints = scribbler_core::cfg::Hints::of_model(&model);
-                        hints.stand_in.extend(stand_in);
-                    }
-                    Some((chip, donor)) if !Path::new(a).exists() => drop(hints.stand_in.insert(chip.to_string(), donor.to_string())),
-                    _ => fw = Some(Path::new(a)),
-                }
-            }
-            let (d, guesses) = scribbler_core::cfg::describe_with(Path::new(cfg), fw, &hints)?;
-            for g in guesses {
-                eprintln!("guess: {g}");
-            }
-            show(&d);
-        }
+        "describe" => bail!(
+            "`describe` has been removed. To read a printer.cfg, use `scribbler hw import PRINTER.CFG [model=ID] [fw=FOLDER]` \
+             (it prints a hardware file, or writes one with --out FILE). To see the printer.json a printer's hardware file \
+             gives, use `scribbler hw ID json`"
+        ),
         "hw" if args.get(1).map(String::as_str) == Some("import") => hwimport::run(&args[2..])?, // (F5: no printer yet)
         "hw" => hw::run(&mut id()?, &args[2.min(args.len())..])?,
         "chips" => chips::run(&id()?, &args[2.min(args.len())..])?,

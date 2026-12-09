@@ -52,14 +52,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
         return Ok(());
     }
     if args.first().map(String::as_str) == Some("unadopt") {
-        // the printer's files as they were before it was given its hardware file (for an earlier scribbler); the file is kept beside
-        if let Some(other) = args.get(1) {
-            bail!("hw ID unadopt: not \"{other}\"");
-        }
-        for l in hw::netlist::adopt::unadopt(m)? {
-            println!("{l}");
-        }
-        return Ok(());
+        bail!("`hw ID unadopt` has been removed: every printer now runs from its hardware file. To take back a change to the file, use `scribbler hw {} undo` (`scribbler hw {} history` lists the changes)", m.id, m.id);
     }
     if args.first().map(String::as_str) == Some("run") {
         // how a controller chip runs, written into the printer's hardware file in place; with --now also switched while it runs
@@ -325,7 +318,7 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
             }
             Some(op @ ("topology" | "pins" | "templates" | "config")) => bail!("{}", retired(op)),
             Some(other) => bail!("there is no `hw ID {other}`. There are: hw ID (the machine), check, json, --json, \
-                                  lint, ack, unack, fix, set, plug, add, remove, rename, replace, board, export-config, kits, add-kit, remove-kit, holder, disable, enable, run, history, undo, revert, update, moves, backups, unadopt; or edit the file by hand (checked at each start)"),
+                                  lint, ack, unack, fix, set, plug, add, remove, rename, replace, board, export-config, kits, add-kit, remove-kit, holder, disable, enable, run, history, undo, revert, update, moves, backups; or edit the file by hand (checked at each start)"),
         };
     }
     // a printer with no hardware file (made by an earlier version and not started since): nothing describes its

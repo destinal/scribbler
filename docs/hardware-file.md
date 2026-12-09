@@ -583,9 +583,9 @@ The start says in one line which of these happened. The printer's chips keep run
 they did. The old files are kept beside the new one (`hardware.format1.json`,
 `printer.legacy.json`), and `hw ID moves` tells the story afterwards.
 
-`hw ID unadopt` puts the old files back, for use with an earlier version of scribbler. This
-version does not run a printer without a hardware file, so its next start here gives the printer
-one again (the same one, if it still describes the same machine).
+An earlier version had `hw ID unadopt` to put the old files back; it has been removed. A printer
+put back that way keeps its format 3 file beside the old ones (`hardware.format3.json`), and its
+next start takes that file up again if it still describes the same machine.
 
 A printer that cannot be given a file - its `printer.cfg` is missing or cannot be read - does
 not start. The error says so and names the command that makes a file by hand
@@ -615,11 +615,11 @@ the exception noted for the lock.
 |---|---|
 | `hardware.lock.json` | The lock: each library definition the printer uses, with its revision, a fingerprint and its whole text. The printer runs from these. `"strict": true` means the file is held to the strict check (see [What is checked](#what-is-checked)). Editing a definition here by hand is noticed, and library corrections then no longer overwrite it. |
 | `hw-history/` | The previous `hardware.json` at every save, and at every hand edit a start notices. The newest 20. `hw ID history`, `undo` and `revert` use it. |
-| `hardware.moves.json` | A log of how the printer came to its hardware file (and of any `unadopt`). The newest 20. `hw ID moves` reads it. |
+| `hardware.moves.json` | A log of how the printer came to its hardware file (and of any `unadopt` by an earlier version). The newest 20. `hw ID moves` reads it. |
 | `hardware.updates.json` | What a start took, and what it left, when the template had a newer revision. The newest 10. |
-| `hardware.format1.json` | The format 1 file the printer had before it was given its format 3 file. Nothing reads it; it is kept for `unadopt`. |
-| `hardware.format3.json`, `hardware.format3.lock.json` | The format 3 file and lock, kept by `unadopt`. The next start picks them up again if they still describe the same machine. |
-| `printer.legacy.json` | The `printer.json` that was made from the printer's `printer.cfg` when it was given its file: what the new file was compared with. Kept for `unadopt`. |
+| `hardware.format1.json` | The format 1 file the printer had before it was given its format 3 file. Nothing reads it; it is kept for reference. |
+| `hardware.format3.json`, `hardware.format3.lock.json` | The format 3 file and lock, kept by an earlier version's `unadopt`. The next start picks them up again if they still describe the same machine. |
+| `printer.legacy.json` | The `printer.json` that was made from the printer's `printer.cfg` when it was given its file: what the new file was compared with. Kept for reference. |
 | `printer.json` | What the emulators read. It is made from the hardware file at each start. |
 
 ## The library
@@ -760,7 +760,6 @@ the previous file to the history.
 | `hw ID update [PATH]` | Takes a correction of the template or a board that a start left alone. |
 | `hw ID history`, `undo`, `revert STAMP` | Lists earlier saves, takes the last change back, or goes back to one. |
 | `hw ID adopt [--dry-run]` | Gives a printer made by an earlier version its hardware file now, instead of at its next start. `--dry-run` only shows what it would get and what would differ. See [Printers made by an earlier version](#printers-made-by-an-earlier-version). |
-| `hw ID unadopt` | Puts the files back as they were before that, for an earlier version of scribbler. |
 | `hw ID moves` | How the printer came to its hardware file. |
 | `hw ID backups` | Configuration files that an early version of scribbler changed, as they were before. They are kept on this computer. |
 | `hw import printer.cfg [model=ID] [fw=FOLDER] [fw.CHIP=klipper.bin] [chip.CHIP=FAMILY] [board.CHIP=BOARD] [title=TEXT] [--out FILE]` | Drafts a hardware file from a `printer.cfg`. See [A file drafted from printer.cfg](#a-file-drafted-from-printercfg). |

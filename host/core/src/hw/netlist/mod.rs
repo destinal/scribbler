@@ -71,8 +71,8 @@ pub const LOCK: &str = "hardware.lock.json";
 /// The format 1 file a printer had before it was adopted, kept beside the new one.
 pub const BEFORE: &str = "hardware.format1.json";
 
-/// A format 3 file and its lock, kept when a printer is taken back to its printer.cfg
-/// (`adopt::unadopt`): a later `adopt` takes the file up again if it still gives the printer.
+/// A format 3 file and its lock, kept when an earlier version took a printer back to its printer.cfg (its
+/// `hw ID unadopt`, removed since): the next start or `adopt` takes the file up again if it still gives the printer.
 pub const KEPT: &str = "hardware.format3.json";
 pub const KEPT_LOCK: &str = "hardware.format3.lock.json";
 
@@ -84,8 +84,8 @@ pub const HISTORY: &str = "hw-history";
 /// (`adopt::moves`; the newest 20).
 pub const MOVES: &str = "hardware.moves.json";
 
-/// The printer.json a printer had, following its printer.cfg, when it moved to its own hardware file: what
-/// `adopt::unadopt` compares the printer.json of its printer.cfg with when it goes back.
+/// The printer.json a printer had, following its printer.cfg, when it moved to its own hardware file (kept for
+/// the record: what the new file was compared with).
 pub const LEGACY_JSON: &str = "printer.legacy.json";
 
 /// Does this printer run from a format 3 hardware file? (Also true for one whose file cannot be

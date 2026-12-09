@@ -136,7 +136,7 @@ fn library_boards() -> Vec<Value> {
 /// The printer's hardware for the window's page: {"running", "adopted" (it runs from a hardware
 /// file of its own), "hardware_file" (`scribbler hw ID --json`), "choices" (what can be added
 /// and where), "template" (the model's, if it has one: `adopt` can be offered), "kept" (a file
-/// of its own from before `unadopt` is beside it), "moves" (its moves to a file of its own and back, in
+/// of its own kept by an earlier version's `unadopt` is beside it: its next start takes it up), "moves" (its moves to a file of its own and back, in
 /// words: `adopt::moves_said`), "taken_back" (its user took it back: a start does not move it by itself)}.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
@@ -166,7 +166,7 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
 /// | "rename" (part, to) | "disable" / "enable" (what: a part, a board, board.chip) | "run"
 /// (chip or "all", kind) | "undo" | "history" | "revert" (to: a stamp or "template") | "lint"
 /// (read anew) | "ack" / "unack" / "fix" (key; fix without one: all from the config) | "adopt"
-/// (dry_run, anyway) | "unadopt" | "kits" (adds "kits") | "kit-preview" (kit, values: the add-kit words; adds
+/// (dry_run, anyway) | "kits" (adds "kits") | "kit-preview" (kit, values: the add-kit words; adds
 /// "preview") | "add-kit" (kit, values, dry_run) | "remove-kit" (kit) | "replace" (part, type, values) | "board"
 /// (board, type) | "update" (path: a correction's path, boards.NAME or all) | "export" (parts: [] for all; adds
 /// "text": printer.cfg lines to put in by hand - nothing writes printer.cfg). The answer: {"lines": what the command says}; adopt adds "identical",
@@ -232,7 +232,6 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
                 out["differences"] = json!(done.differences);
                 done.lines
             }
-            "unadopt" => netlist::adopt::unadopt(&mut m)?,
             // phases 6 and 7: kits, another type in a part's place, another board, a correction taken, the lines
             "kits" => {
                 out["kits"] = json!(netlist::kit::offered(&m));

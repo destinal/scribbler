@@ -3,7 +3,7 @@
 //! hardware.json - at its start, at `scribbler create`, or by `scribbler hw ID adopt`. The template is taken where
 //! the bridge then makes byte for byte the printer.json the printer had; else a file drafted from the printer's
 //! own printer.cfg (`draft`); else the nearer of the two, as a draft, with what differs said. What the printer
-//! had is kept beside the new file, and `unadopt` puts it back.
+//! had is kept beside the new file.
 
 use super::{bridge, Defs, BEFORE, FORMAT, KEPT, KEPT_LOCK, LOCK};
 use crate::hw::library;
@@ -364,9 +364,6 @@ pub fn moves_said(m: &crate::machine::Machine) -> Vec<String> {
             out.push(format!("      {d}"));
         }
     }
-    if super::adopted(&m.dir) && all.last().is_some_and(|e| e["moved"] != "back") {
-        out.push(format!("to put the files back as they were: scribbler hw {} unadopt (while it is off)", m.id));
-    }
     out
 }
 
@@ -375,7 +372,7 @@ pub fn moves_said(m: &crate::machine::Machine) -> Vec<String> {
 enum Source {
     /// its model's template
     Template,
-    /// the file it had before `unadopt` (KEPT)
+    /// the file an earlier version's `unadopt` kept (KEPT)
     Kept,
     /// drafted from its own printer.cfg by the import (`draft`)
     Draft,
@@ -393,12 +390,7 @@ fn read_until_now(m: &crate::machine::Machine, now: &std::path::Path) -> std::pa
 
 /// The printer's file drafted from its own printer.cfg (`draft`), as a candidate: with the lines every printer's
 /// own file begins with.
-fn drafted(
-    m: &crate::machine::Machine,
-    from: &std::path::Path,
-    now: &std::path::Path,
-    how: &str,
-) -> anyhow::Result<Candidate> {
+fn drafted(m: &crate::machine::Machine, from: &std::path::Path, now: &std::path::Path, how: &str) -> anyhow::Result<Candidate> {
     // (titled as its template titles printers, else by the model's name: `draft`'s own choice)
     let o = super::draft::Options { model: Some(m.model()), fw: Some(m.dir.join("fw")), ..super::draft::Options::default() };
     let d = super::draft::draft(from, &o)?;
@@ -484,7 +476,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     // ---- its model's template
     let mut pick: Option<(Candidate, Source, bool, Vec<String>)> = None;
     let id = template.as_ref().map(|(id, _)| id.clone());
-    // the file it had before `unadopt`, where that still gives the printer
+    // the file an earlier version's `unadopt` kept, where that still gives the printer
     if let Ok(kept) = std::fs::read_to_string(m.dir.join(KEPT)) {
         let defs = std::fs::read_to_string(m.dir.join(KEPT_LOCK))
             .ok()
@@ -682,7 +674,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         return Ok(Outcome { identical, switched: false, lines, template, differences, drafted, retitled });
     }
     let (read, _) = super::read_text(&text, &c.defs)?;
-    // what the printer was, to put back (`unadopt`): its printer.json, and how its settings said its chips run
+    // what the printer was, for the record: its printer.json, and how its settings said its chips run
     let chip_settings: Map<String, Value> = m.meta["settings"]
         .as_object()
         .into_iter()
@@ -726,7 +718,6 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         read.parts.len(),
         read.uses.iter().filter(|u| u.starts_with("boards/")).count()
     ));
-    lines.push(format!("to put the files back as they were: scribbler hw {} unadopt", m.id));
     Ok(Outcome { identical, switched: true, lines, template, differences, drafted, retitled })
 }
 
@@ -763,21 +754,18 @@ pub(super) fn said_of_move(m: &crate::machine::Machine, o: &Outcome, when: &str)
     let title = o.retitled.as_ref().map(|t| format!(" Its title is now \"{t}\".")).unwrap_or_default();
     if o.identical {
         format!(
-            "hardware: {when} the printer was given its own hardware file ({}, format {FORMAT}), {what}. It describes the same machine as before, byte for byte{}.{title}{kept}{review} \
-             To put the files back: scribbler hw {} unadopt",
+            "hardware: {when} the printer was given its own hardware file ({}, format {FORMAT}), {what}. It describes the same machine as before, byte for byte{}.{title}{kept}{review}",
             crate::hw::FILE,
             if o.retitled.is_some() { " apart from its title" } else { "" },
-            m.id
         )
     } else {
         format!(
             "hardware: {when} the printer was given its own hardware file ({}, format {FORMAT}), {what} - the nearest match, marked as a draft. \
-             It differs from the machine printer.cfg described in {} place(s): {}{}.{title}{kept}{review} To put the files back: scribbler hw {} unadopt",
+             It differs from the machine printer.cfg described in {} place(s): {}{}.{title}{kept}{review}",
             crate::hw::FILE,
             o.differences.len(),
             o.differences.first().cloned().unwrap_or_default(),
             if o.differences.len() > 1 { "; ..." } else { "" },
-            m.id
         )
     }
 }
@@ -785,7 +773,7 @@ pub(super) fn said_of_move(m: &crate::machine::Machine, o: &Outcome, when: &str)
 /// At a start of a printer that has no format 3 hardware file yet (made by an earlier version: it followed its
 /// printer.cfg, or had a format 1 file), once its printer.json is written the old way: the printer is given its
 /// own hardware file, always (`adopt_by`) - and says so in one line. Its chips go on running as they do; the move
-/// is in its record (`moves`, `hw ID history`) and `unadopt` puts the files back. A printer on its file already:
+/// is in its record (`moves`, `hw ID history`). A printer on its file already:
 /// the K1 CFS kit of its settings moves into the file (`kit::move_in`). Nothing is done while the printer runs.
 pub fn at_start(m: &mut crate::machine::Machine) -> Vec<String> {
     if super::adopted(&m.dir) && !m.running() {
@@ -834,109 +822,6 @@ pub(super) fn retitle_at_start(dir: &std::path::Path, model: &Value) -> Option<S
         "{}: the title \"{old}\" is now \"{new}\", the model's name, as new printers have it (change it freely in the file)",
         crate::hw::FILE
     ))
-}
-
-/// Puts a printer's files back as they were before it was given its own hardware file (`adopt_by`): its format 1
-/// file is hardware.json again, its format 3 file and lock are kept beside (KEPT, KEPT_LOCK), how its chips run
-/// goes back into its settings, and its printer.json is the one it had. Only while it is off. This is for going
-/// back to an earlier version of this program: this version runs every printer from a hardware file, so its next
-/// start gives the printer one again - the kept file, where that still describes the same machine.
-pub fn unadopt(m: &mut crate::machine::Machine) -> anyhow::Result<Vec<String>> {
-    if !super::adopted(&m.dir) {
-        anyhow::bail!("this printer has no hardware file of its own yet: there is nothing to put back");
-    }
-    if m.running() {
-        anyhow::bail!("Switch the printer off first (scribbler stop {}).", m.id);
-    }
-    let moved = moves(&m.dir).into_iter().next_back().filter(|e| e["moved"] == "to the template");
-    if moved.is_none() && !m.dir.join(BEFORE).is_file() && !m.dir.join(super::LEGACY_JSON).is_file() {
-        anyhow::bail!(
-            "this printer was made on its hardware file: there is nothing older to put back. `scribbler hw {} undo` takes back the last change to the file; `scribbler hw {} history` lists them",
-            m.id,
-            m.id
-        );
-    }
-    let mut lines = Vec::new();
-    let chips = super::run::chips(&m.dir);
-    // (the K1 CFS kit as the file's parts: a setting again)
-    let kit_fitted = super::kit::of_printer(&m.dir);
-    let file = m.dir.join(crate::hw::FILE);
-    std::fs::rename(&file, m.dir.join(KEPT))?;
-    let _ = std::fs::rename(m.dir.join(LOCK), m.dir.join(KEPT_LOCK));
-    let had_before = std::fs::rename(m.dir.join(BEFORE), &file).is_ok();
-    if !m.meta["settings"].is_object() {
-        m.meta["settings"] = json!({});
-    }
-    // how its settings said the chips run when it moved: taken back as they were, word for word, where the file still has
-    // the chips run so (else said anew from the file)
-    let as_they_were = moved.as_ref().and_then(|e| e["settings"].as_object().cloned()).filter(|was| {
-        let was = Value::Object(was.clone());
-        chips.as_ref().is_ok_and(|chips| {
-            chips.iter().all(|c| crate::simchips::kind(&was, &c.id) == c.run && crate::simchips::dict_of(&was, &c.id) == c.dict.as_deref())
-        })
-    });
-    let s = m.meta["settings"].as_object_mut().unwrap();
-    s.retain(|k, _| !crate::simchips::is_setting(k));
-    match &chips {
-        Ok(chips) if as_they_were.is_some() => {
-            s.extend(as_they_were.clone().unwrap_or_default());
-            lines.push(format!(
-                "chips: {} - the printer's settings again, as they were when it moved (chips=, chip.NAME=)",
-                chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", ")
-            ));
-        }
-        Ok(chips) => {
-            let simulated: Vec<&super::Chip> = chips.iter().filter(|c| c.run == crate::simchips::SIMULATED).collect();
-            if !chips.is_empty() && simulated.len() == chips.len() {
-                s.insert("chips".into(), json!(crate::simchips::SIMULATED));
-            } else {
-                for c in &simulated {
-                    s.insert(format!("chip.{}", c.id), json!(crate::simchips::SIMULATED));
-                }
-            }
-            // (simulated with the dictionary of a chosen file: the setting says it again)
-            for c in &simulated {
-                if let Some(d) = &c.dict {
-                    s.insert(crate::simchips::dict_key(&c.id), json!(d));
-                }
-            }
-            lines.push(format!(
-                "chips: {} - now the printer's settings again (chips=, chip.NAME=)",
-                chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", ")
-            ));
-        }
-        Err(e) => {
-            lines.push(format!("the hardware file could not be read ({e:#}): its chips' run mode is not carried over; they run emulated"))
-        }
-    }
-    if let Some(f) = kit_fitted.filter(|f| f.kit.is_some()) {
-        let s = m.meta["settings"].as_object_mut().unwrap();
-        if !s.contains_key("cfs_kit") {
-            let mut back = json!({});
-            super::kit::settings_of(&f, &mut back);
-            s.extend(back.as_object().cloned().unwrap_or_default());
-            lines.push(format!(
-                "the K1 Series CFS Upgrade Kit: a setting again (cfs_kit=on, cfs={}) - its figures are the library's again, not the file's",
-                f.boxes
-            ));
-        }
-    }
-    m.save()?;
-    // the printer.json it had when it moved
-    let legacy = m.dir.join(super::LEGACY_JSON);
-    let had_json = legacy.is_file() && std::fs::rename(&legacy, m.dir.join("printer.json")).is_ok();
-    record(&m.dir, json!({"stamp": ms_now(), "moved": "back", "how": "by hand"}))?;
-    lines.push(format!(
-        "put back: the printer's files are as they were before it was given its own hardware file. Its {} is kept as {KEPT}{}{}",
-        crate::hw::FILE,
-        if had_before { format!(", its earlier format 1 file is {} again", crate::hw::FILE) } else { String::new() },
-        if had_json { ", and its printer.json is the one it had then" } else { "" }
-    ));
-    lines.push(format!(
-        "this version of scribbler runs every printer from a hardware file: at its next start (or with `scribbler hw {} adopt`) the printer is given one again - the kept file, where it still describes the same machine",
-        m.id
-    ));
-    Ok(lines)
 }
 
 /// For `scribbler create` and the window's New printer, once the printer's first description is made from its

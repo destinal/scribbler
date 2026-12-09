@@ -932,17 +932,18 @@ fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
     assert!(status(&printer("show-legacy", "ender3-v3-ke", json!({}))).is_none());
 }
 
-#[test]
-fn only_a_printer_that_was_moved_has_files_to_put_back() {
-    // one with no hardware file of its own yet
-    let mut m = printer("unadopt-none", "ender3-v3-ke", json!({}));
-    assert!(adopt::unadopt(&mut m).unwrap_err().to_string().contains("there is nothing to put back"));
-    // one made on its template, with no configuration to read: there was nothing before the file
-    adopt::from_template(&mut m, &|_| {}).unwrap();
-    let before = file(&m);
-    let e = adopt::unadopt(&mut m).unwrap_err().to_string();
-    assert!(e.starts_with("this printer was made on its hardware file: there is nothing older to put back") && e.contains("undo"), "{e}");
-    assert!(adopted(&m.dir) && file(&m) == before && !m.dir.join(KEPT).exists());
+/// A printer's files as an earlier version's `hw ID unadopt` (removed since) left them: its hardware file and lock kept
+/// beside (KEPT, KEPT_LOCK), its format 1 file and the printer.json it had back in their places, its chips' settings as
+/// they were when it moved, and the move back in its record.
+fn as_an_earlier_unadopt_left_it(m: &mut Printer) {
+    std::fs::rename(m.dir.join(crate::hw::FILE), m.dir.join(KEPT)).unwrap();
+    std::fs::rename(m.dir.join(LOCK), m.dir.join(KEPT_LOCK)).unwrap();
+    let _ = std::fs::rename(m.dir.join(BEFORE), m.dir.join(crate::hw::FILE));
+    std::fs::rename(m.dir.join(LEGACY_JSON), m.dir.join("printer.json")).unwrap();
+    let was = moves_of(m).last().and_then(|e| e["settings"].as_object().cloned()).unwrap_or_default();
+    m.meta["settings"].as_object_mut().unwrap().extend(was);
+    m.save().unwrap();
+    adopt::record(&m.dir, json!({"stamp": adopt::ms_now(), "moved": "back", "how": "by hand"})).unwrap();
 }
 
 /// Every file of a folder: its path, when it was written, what is in it.
@@ -1029,7 +1030,7 @@ fn a_dry_run_writes_nothing_of_the_printer_s() {
     assert!(m.dir.join("cfg-hw/printer.cfg").is_file() && folder(&m.dir) != before);
 }
 
-/// adopt -> unadopt -> adopt on a real configuration, each step compared with what a start
+/// adopt -> an earlier version's unadopt -> adopt on a real configuration, each step compared with what a start
 /// writes: needs a KE's stock configuration folder, which is the maker's and not in the
 /// repository, and its chip's firmware file (cfg.rs reads the chip's kind out of it).
 /// SCRIBBLER_NETLIST_KE names a KE printer's folder (its cfg/ and fw/ are copied; nothing is
@@ -1074,11 +1075,10 @@ fn adopt_unadopt_adopt_on_a_real_configuration() {
     std::fs::write(m.dir.join(crate::hw::FILE), file(&m).replace("\"stepper_x\"", "// mine\n    \"stepper_x\"")).unwrap();
     m.set_settings(&json!({"chip.mcu": "emulated"})).unwrap();
     let mine = file(&m);
-    // unadopt: the old way again, byte for byte, the chips as the file had them
-    let said = adopt::unadopt(&mut m).unwrap();
-    assert!(!adopted(&m.dir) && said.iter().any(|l| l.contains("byte for byte the same")), "{said:?}");
+    // as an earlier version's `unadopt` left it: the old way again, byte for byte
+    as_an_earlier_unadopt_left_it(&mut m);
+    assert!(!adopted(&m.dir));
     assert_eq!(json(&m), legacy);
-    assert_eq!(crate::simchips::kind(&stored_settings(&m), "mcu"), EMULATED);
     assert_eq!(std::fs::read_to_string(m.dir.join(KEPT)).unwrap(), mine);
     m.set_settings(&json!({"chips": "simulated"})).unwrap();
     std::fs::remove_file(m.dir.join("printer.json")).unwrap();
@@ -2351,7 +2351,7 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
         "{}",
         said[0]
     );
-    assert!(said[0].ends_with("To put the files back: scribbler hw netlist-test-auto-moves unadopt"), "{}", said[0]);
+    assert!(!said[0].contains("unadopt"), "{}", said[0]);
     // the chips go on as they ran: the file says it, machine.json no longer does
     assert_eq!(run_of(&m), SIMULATED);
     assert!(stored_settings(&m).as_object().unwrap().keys().all(|k| !crate::simchips::is_setting(k)), "{}", stored_settings(&m));
@@ -2379,7 +2379,6 @@ fn a_legacy_printer_whose_template_gives_its_printer_json_moves_at_its_start() {
         )) && history.contains("title: \"Ender-3 V3 KE\" (it was \"Creality printer, from cfg-now/printer.cfg\")"),
         "{history}"
     );
-    assert!(history.contains("to put the files back as they were: scribbler hw netlist-test-auto-moves unadopt"), "{history}");
     // what its next start makes from the file is the same printer.json
     let c = checked(&m, &m.dir.join("cfg-now")).unwrap();
     let (mut d, mut g) = (c.out.description.clone(), c.out.guesses.clone());
@@ -2469,10 +2468,11 @@ fn a_legacy_printer_whose_template_differs_is_given_the_nearest_file_as_a_draft(
 }
 
 /// A KE that follows a configuration of its own (the template differs from it): its start gives it a file drafted from
-/// that configuration; `unadopt` then puts its files back byte for byte - printer.json, its format 1 machine file, its settings word
-/// for word (a chosen dictionary too) - and the next start gives it a hardware file again.
+/// that configuration, its chips as its settings ran them (a chosen dictionary too). Put back as an earlier version's
+/// `unadopt` left such a printer - printer.json, its format 1 machine file, its settings word for word - its next start
+/// takes the kept file up again.
 #[test]
-fn a_move_is_put_back_byte_for_byte_and_made_again_at_the_next_start() {
+fn a_move_put_back_by_an_earlier_version_is_taken_up_again_at_the_next_start() {
     use crate::simdict::tests::{made_up, program};
     let mut m = printer("undo", "ender3-v3-ke", json!({}));
     std::fs::create_dir_all(m.dir.join("cfg")).unwrap();
@@ -2509,7 +2509,9 @@ fn a_move_is_put_back_byte_for_byte_and_made_again_at_the_next_start() {
     // the start moves it: the chip as it ran (with its dictionary) is in the file
     let said = adopt::at_start(&mut m);
     assert!(
-        adopted(&m.dir) && said[0].contains("drafted from its printer.cfg. It describes the same machine as before, byte for byte apart from its title."),
+        adopted(&m.dir)
+            && said[0]
+                .contains("drafted from its printer.cfg. It describes the same machine as before, byte for byte apart from its title."),
         "{said:?}"
     );
     assert!(file(&m).contains("\"run\": \"simulated\"") && file(&m).contains("\"dict\": \"chip-dict/mcu/klipper.hex\""), "{}", file(&m));
@@ -2522,29 +2524,27 @@ fn a_move_is_put_back_byte_for_byte_and_made_again_at_the_next_start() {
         (Some("automatically at its start"), Some(true), Some(true))
     );
     assert_eq!(record[0]["settings"], json!({"chips": "emulated", "chip.mcu": "simulated", "chip.mcu.dict": "chip-dict/mcu/klipper.hex"}));
-    // back: byte for byte what it was
-    let said = adopt::unadopt(&mut m).unwrap();
-    assert!(!adopted(&m.dir), "{said:?}");
-    assert!(said.iter().any(|l| l.starts_with("put back: the printer's files are as they were")), "{said:?}");
-    assert!(said.iter().any(|l| l.contains("as they were when it moved")), "{said:?}");
+    // an earlier version's `unadopt` (removed since) put the files back as they were; the next start takes the kept file up
+    let kept = file(&m);
+    as_an_earlier_unadopt_left_it(&mut m);
+    assert!(!adopted(&m.dir) && m.dir.join(KEPT).is_file());
     for (f, bytes) in keep.iter().zip(&before) {
         assert_eq!(&std::fs::read(m.dir.join(f)).unwrap(), bytes, "{f}");
     }
     assert_eq!(stored_settings(&m), settings);
-    assert!(!m.dir.join(LEGACY_JSON).exists() && m.dir.join(KEPT).is_file());
-    let record = moves_of(&m);
-    assert_eq!((record.len(), record[1]["moved"].as_str()), (2, Some("back")));
     let history = adopt::moves_said(&m).join("\n");
     assert!(history.contains("its files put back as they were before, by hand"), "{history}");
-    // a printer made on its file has nothing older to put back; and the next start gives this one a hardware file again
     let said = adopt::at_start(&mut m);
     assert!(adopted(&m.dir) && moves_of(&m).len() == 3, "{said:?}");
+    assert!(said[0].contains("the hardware file it had before (kept as hardware.format3.json), taken up again"), "{said:?}");
+    assert_eq!(file(&m), kept);
+    assert!(!m.dir.join(KEPT).exists());
     let _ = std::fs::remove_dir_all(&files);
 }
 
 /// The same on a real KE's configuration (as `adopt_unadopt_adopt_on_a_real_configuration`: SCRIBBLER_NETLIST_KE names
 /// a KE printer's folder, its cfg/ and fw/ are copied, nothing is written there; `cargo test -- --ignored real_ke_moves`):
-/// its start moves it by itself, byte for byte; `unadopt` brings back byte for byte the printer.json and settings it had.
+/// its start moves it by itself, byte for byte.
 #[test]
 #[ignore]
 fn a_real_ke_moves_at_its_start_and_back_byte_for_byte() {
@@ -2562,8 +2562,7 @@ fn a_real_ke_moves_at_its_start_and_back_byte_for_byte() {
     }
     // a start: printer.json from printer.cfg, then the move
     m.prepare_new().unwrap();
-    let (legacy, format1, settings) =
-        (std::fs::read(m.dir.join("printer.json")).unwrap(), std::fs::read(m.dir.join(crate::hw::FILE)).unwrap(), stored_settings(&m));
+    let legacy = std::fs::read(m.dir.join("printer.json")).unwrap();
     let said = adopt::at_start(&mut m);
     assert!(adopted(&m.dir) && said[0].starts_with("hardware: moved to its model's template"), "{said:?}");
     assert_eq!(run_of(&m), SIMULATED);
@@ -2571,14 +2570,7 @@ fn a_real_ke_moves_at_its_start_and_back_byte_for_byte() {
     std::fs::remove_file(m.dir.join("printer.json")).unwrap();
     m.prepare_new().unwrap();
     assert_eq!(std::fs::read(m.dir.join("printer.json")).unwrap(), legacy);
-    // back
-    let said = adopt::unadopt(&mut m).unwrap();
-    assert!(said.iter().any(|l| l.contains("from its printer.cfg: byte for byte the same")), "{said:?}");
-    assert_eq!(std::fs::read(m.dir.join("printer.json")).unwrap(), legacy);
-    assert_eq!(std::fs::read(m.dir.join(crate::hw::FILE)).unwrap(), format1);
-    assert_eq!(stored_settings(&m), settings);
-    assert!(adopt::at_start(&mut m).is_empty() && !adopted(&m.dir));
-    eprintln!("moved and back, byte for byte: {} bytes of printer.json", legacy.len());
+    eprintln!("moved, byte for byte: {} bytes of printer.json", legacy.len());
 }
 
 // ---- the Ender-5 Max: a Nebula Pad with three chip boards, the four gauges on a leveling board under the bed
