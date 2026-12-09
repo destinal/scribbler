@@ -1961,6 +1961,16 @@ impl Machine {
                     bail!("hardware: stock (the stock configuration the printer was made with, and its mods: for another firmware that writes its own printer.cfg, such as SimpleAF) or config (the printer's own printer.cfg at each start, the default)");
                 }
                 self.meta["settings"][k] = v.clone();
+                // (going in the next release: said once here, as at a start)
+                if crate::hw::netlist::adopted(&self.dir) {
+                    eprintln!(
+                        "note: {}",
+                        crate::mods::going(&self.meta, &self.id).filter(|_| v == "stock").unwrap_or_else(|| format!(
+                            "The setting hardware= no longer does anything for this printer, which runs from its {}. It will be removed in the next release.",
+                            crate::hw::FILE
+                        ))
+                    );
+                }
             } else if k == "eth_fault" || k == "eth_trace" {
                 // the Ethernet PHY of the X2000E boards (x2000_eth.c): a fault to reproduce, a trace; from the next start
                 let ok = match k.as_str() {

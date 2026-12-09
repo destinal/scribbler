@@ -2001,8 +2001,9 @@ Tested in runs through the launcher (2026-11-30):
 
 - **The K1 Series CFS Upgrade Kit, a fitted part** (`scribbler set ID cfs_kit=on` on a K1, K1C,
   K1 Max or K1 SE, then `cfs=1..4`, `cfs_slots`, `cfs_emulation=model|firmware` as on the Hi). It
-  is for SimpleAF with the AFC add-on (Creality's own kit firmware is not emulated), so the printer
-  should be created with `hardware=stock`. What it fits: the kit's tool head in the simulated machine
+  is for SimpleAF with the AFC add-on (Creality's own kit firmware is not emulated). Its parts go
+  into the printer's hardware file, so SimpleAF's own printer.cfg does not change the machine (the
+  setting `hardware=stock` is no longer needed, and goes in the next release). What it fits: the kit's tool head in the simulated machine
   (the filament sensor on the nozzle chip's PA10; the cutter lever, struck along +Y against the
   frame's pin, whose switch on PA8 closes near the end of its travel; the purge chute and wiper
   strip at the back edge, with a check that reports - in `status` under `printer.kit`, and the

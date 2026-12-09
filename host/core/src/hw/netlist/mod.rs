@@ -2086,8 +2086,9 @@ pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(V
             "note: {LOCK} was rewritten from the library as it is now (it was missing, or the machine uses a definition it did not have)"
         );
     }
-    if m.meta["settings"]["hardware"].as_str() == Some("stock") {
-        eprintln!("note: the setting hardware=stock is not needed any more and is ignored: this printer runs from its {}, whatever its printer.cfg says", super::FILE);
+    // (hardware=stock and machine.json's "mods": going one release after this notice)
+    if let Some(n) = crate::mods::going(&m.meta, &m.id) {
+        eprintln!("note: {n}");
     }
     let file =
         std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).map(|d| d.value).unwrap_or_default();
@@ -2171,6 +2172,7 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
     let mut out = vec![format!("{} - runs from its {} (format {FORMAT}); {from}", c.machine.title, super::FILE)];
     // (a file made by `hw import` and not accepted yet: "Draft: from printer.cfg, not reviewed (N items)")
     out.extend(review::status_line(&v));
+    out.extend(crate::mods::going(&m.meta, &m.id).map(|n| format!("note: {n}")));
     if let Ok(report) = lint::of_printer(m, false) {
         out.push(format!("{}{}", report.line(&m.id), if lint::strict(m) { "   (lint=strict: a start refuses on problems)" } else { "" }));
     }

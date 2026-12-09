@@ -35,6 +35,28 @@ fn ends(line: &str, id: &str) -> bool {
     l == end(id)
 }
 
+/// What a printer with its own hardware file is told of the two things it may still have that are going (removed one
+/// release after this notice): the setting hardware=stock and fitted parts kept in machine.json ("mods"). None where it
+/// has neither. One notice, for a start, `hw ID` and `set ID hardware=`.
+pub fn going(meta: &Value, id: &str) -> Option<String> {
+    let stock = meta["settings"]["hardware"].as_str() == Some("stock");
+    let mods: Vec<&String> = meta["mods"].as_object().map(|m| m.keys().collect()).unwrap_or_default();
+    let mut said = Vec::new();
+    if stock {
+        said.push(format!(
+            "The setting hardware=stock no longer does anything for this printer, which runs from its {} whatever its printer.cfg says. It will be removed in the next release",
+            crate::hw::FILE
+        ));
+    }
+    if !mods.is_empty() {
+        said.push(format!(
+            "Parts fitted the old way, in machine.json (\"mods\": {}), will be removed in the next release. Parts belong in the hardware file now: `scribbler hw {id}` lists them, `scribbler hw {id} add` adds one",
+            mods.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    (!said.is_empty()).then(|| format!("{}.", said.join(". ")))
+}
+
 /// printer.cfg without the mod: its block gone, the lines it commented out back
 pub fn strip(text: &str, id: &str) -> String {
     let tag = format!("#scribbler:{id}:");
@@ -343,5 +365,22 @@ mod tests {
         assert!(now.contains("# >>> scribbler mod: led") && now.contains("#scribbler:led:[neopixel x]"), "{now}");
         assert_eq!(installed(&now), vec!["led".to_string()]);
         assert!(strip(&now, "led").contains("[neopixel x]\npin: PA1") && !strip(&now, "led").contains("PB2"));
+    }
+
+    #[test]
+    fn hardware_stock_and_fitted_parts_get_one_notice_that_they_are_going() {
+        assert_eq!(going(&json!({"settings": {}}), "p"), None);
+        assert_eq!(going(&json!({"settings": {"hardware": "config"}, "mods": {}}), "p"), None);
+        let stock = going(&json!({"settings": {"hardware": "stock"}}), "p").unwrap();
+        assert!(
+            stock.starts_with("The setting hardware=stock no longer does anything") && stock.ends_with("in the next release."),
+            "{stock}"
+        );
+        let both = going(&json!({"settings": {"hardware": "stock"}, "mods": {"led_strip": {}, "fan": {}}}), "p").unwrap();
+        assert!(both.starts_with(&stock[..stock.len() - 1]), "{both}");
+        assert!(
+            both.contains("(\"mods\": led_strip, fan)") && both.contains("`scribbler hw p add`") && both.ends_with("adds one."),
+            "{both}"
+        );
     }
 }
