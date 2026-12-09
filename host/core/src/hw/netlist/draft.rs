@@ -405,6 +405,18 @@ impl Raise<'_> {
         id
     }
 
+    /// Whether a chip is on the tool head: named so (nozzle_mcu, an EBB board), or the chip that steps the
+    /// extruder while another steps X (QIDI's Plus 4: [mcu] is its tool head, the mainboard [mcu U_1]).
+    fn head_chip(&self, c: usize) -> bool {
+        let named = self
+            .pins
+            .present
+            .get(c)
+            .is_some_and(|n| n != "mcu" && (n.contains("nozzle") || n.contains("head") || n.contains("ebb") || n.contains("EBB")));
+        let chip_of = |i: usize| dpin(&self.d["axes"][i]["step"]).map(|(c, _)| c);
+        named || (chip_of(3) == Some(c) && chip_of(0).is_some_and(|x| x != c))
+    }
+
     fn add(&mut self, mut p: Proto, section: &str, key: &str) {
         if !section.is_empty() {
             if p.id != section {
@@ -915,8 +927,10 @@ impl Raise<'_> {
                 if present == "high" {
                     p.fields.insert("set".into(), json!({"present": "high"}));
                 }
-                if self.cfg.get(&section).is_some() && pin.0 > 0 {
-                    p.fields.insert("mount".into(), json!({"body": "head"}));
+                // (on the tool head's chip: on the head; on another chip of a printer that has one: on the frame)
+                if self.cfg.get(&section).is_some() && (0..self.pins.present.len()).any(|c| self.head_chip(c)) {
+                    let body = if self.head_chip(pin.0) { "head" } else { "frame" };
+                    p.fields.insert("mount".into(), json!({ "body": body }));
                     p.marks.insert("mount".into(), json!(INFERRED));
                 }
                 p.lines.insert("signal".into(), pin);
@@ -940,6 +954,11 @@ impl Raise<'_> {
                 if let Some(v) = said.filter(|v| Some(*v) != defaults[key]["default"].as_f64()) {
                     set.insert(key.into(), num(v));
                     p.marks.insert(key.into(), json!(FROM_CONFIG));
+                    // (its own line of printer.cfg, as written there, for the review)
+                    let written = self.cfg.get(HALL).and_then(|s| s.keys().find(|k| k.eq_ignore_ascii_case(key))).cloned();
+                    if let Some(at) = written.and_then(|k| self.lines.of(HALL, &k)) {
+                        self.from.insert(format!("parts.{HALL}.{key}"), json!(at));
+                    }
                 }
             }
             // (what an empty sensor reads: nothing says)
@@ -1040,14 +1059,7 @@ impl Raise<'_> {
                     }
                 }
                 // (the part's fan and the hot end's are on the head; so is what a tool head's own chip switches)
-                let body = if ["fan", "heater_fan"].contains(&kind)
-                    || self.pins.present.get(c).is_some_and(|n| {
-                        n != "mcu" && (n.contains("nozzle") || n.contains("head") || n.contains("ebb") || n.contains("EBB"))
-                    }) {
-                    "head"
-                } else {
-                    "frame"
-                };
+                let body = if ["fan", "heater_fan"].contains(&kind) || self.head_chip(c) { "head" } else { "frame" };
                 p.active_low = inverted;
                 p.fields.insert("mount".into(), json!({"body": body}));
                 p.marks.insert("mount".into(), json!(INFERRED));

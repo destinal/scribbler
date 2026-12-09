@@ -151,6 +151,26 @@ fn the_plus4_s_configuration_drafts_as_its_template() {
     let _ = std::fs::remove_dir_all(&fw);
 }
 
+/// What the review shows of the Plus 4's draft: each calibration value of the width sensor with its own line of
+/// printer.cfg (not the section's adc1 line), the part fan on the tool head (its chip is [mcu], the one that steps
+/// the extruder) and the filament switch on the frame (it is on the mainboard's chip [mcu U_1]).
+#[test]
+fn the_plus4_s_review_points_at_the_right_lines_and_bodies() {
+    let (d, _, fw) = drafted("review", Some("qidi-plus4"));
+    let p = &d.file["parts"];
+    assert_eq!((&p["cooling_fan"]["mount"]["body"], &p["cooling_fan"]["marks"]["mount"]), (&json!("head"), &json!("inferred")));
+    assert_eq!((&p["fila"]["mount"]["body"], &p["fila"]["marks"]["mount"]), (&json!("frame"), &json!("inferred")));
+    // the frame's fans on the mainboard stay on the frame
+    assert_eq!(p["auxiliary_cooling_fan"]["mount"]["body"], "frame");
+    let items = super::review::items(&d.text).unwrap();
+    let from = |path: &str| items.iter().find(|i| i.path == path).and_then(|i| i.from.clone()).unwrap_or_default();
+    assert_eq!(from("parts.hall_filament_width_sensor.raw_dia1"), "printer.cfg:25 [hall_filament_width_sensor] raw_dia1");
+    assert_eq!(from("parts.hall_filament_width_sensor.raw_dia2"), "printer.cfg:26 [hall_filament_width_sensor] raw_dia2");
+    // (what has no line of its own still shows its section's)
+    assert_eq!(from("parts.hall_filament_width_sensor.empty"), "printer.cfg:21 [hall_filament_width_sensor] adc1");
+    let _ = std::fs::remove_dir_all(&fw);
+}
+
 /// Without the model's hints the serial lines still tell the host board, and the mainboard is found by its pins.
 /// (The tool head is not: its firmware says STM32F103 and the board's chip is a GD32F303 - only the model's own
 /// board is taken across that.)
