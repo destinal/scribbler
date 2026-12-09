@@ -14596,3 +14596,34 @@ with the thermistor change; the K1 family on the installed emulator (it cannot s
   printer, and the load cell calibration with a print on the load cell wipe and Z tap.
 - Not done: Kalico's CALIBRATE with identical readings divides by zero (its "Internal error" and shutdown) - theirs,
   not reported by us. The KE's and CR-10 SE's gauge place was not looked at.
+
+## 2026-12-09: hardware file tidy-up (job hwtidy)
+
+- **Filament boxes' coupling in the file** (b5c37d8): top-level key `"boxes": {"feeds": PART, "cutter_switch": REF}`
+  (hw/netlist/boxes.rs; tests boxes_tests.rs). `feeds`: a filament/switch part; `cutter_switch`: a raw pin, a
+  connector's signal, or a filament/cutter-switch part's name (the Ender-3 V4's). Read only where boxes or a feed unit
+  are fitted; gives printer.json's "box" as `cfg::box_coupling` did. Ten templates carry it, rev +1 each (Hi, K2, K2
+  Pro, K3, SPARKX i7, i8, i8 own board, Ender-3 V4, K1C and K1 Max CFS-C); templated printers take it as a template
+  correction, files drafted from printer.cfg before the key take it from printer.cfg once (`boxes::at_start`).
+  `cfg::box_coupling` is left for one use: reading a printer that has no hardware file yet (`prepare_unmoved`).
+  `hw ID lint` reports a printer.cfg that disagrees, `fix` writes the configuration's value. The K1 CFS kit keeps its
+  own parts (no key). k1c-cfsc's key is the K1 Max CFS-C's (no stock K1C CFS-C configuration on hand). Found on the
+  way: the old reading numbered the i8-own's cutter chip among all [mcu] sections (one too high); now as the
+  description numbers chips. One-off check (not committed): 20 stock configurations, key == template's and "box"
+  equal, 20 of 20. Reference outputs unchanged.
+- **Titles** (dbc8c49): a new file's title is its template's ("Hi", "K1C"), else the model's name; `adopt_by`
+  compares with printer.json's "name" set aside and says "byte for byte apart from its title"; the record has
+  "title": {"was", "now"} and `hw ID history` shows it. `adopt::retitle_at_start` (from `netlist::at_start`): a file
+  titled "Creality printer, from .../printer.cfg" takes the model's name once; any other title stays.
+- **Removed** (8b74700): `hw ID unadopt` (CLI says to use `undo` / `history`), the FFI op "unadopt",
+  `adopt::unadopt`, and the "To put the files back" lines; `describe PRINTER.CFG` (CLI says to use `hw import` /
+  `hw ID json`); `cfg::describe` is test-only. The pick-up of a file kept by a released version's unadopt
+  (hardware.format3.json) stays, tested with `as_an_earlier_unadopt_left_it` in netlist/tests.rs. The regression
+  script ~/scribbler-work/src/i7-work/regress/describe-all.sh calls `describe` and no longer works with a new CLI.
+- **Going notice** (7768e19): `mods::going` - one notice for hardware=stock and machine.json "mods", at a start, in
+  `hw ID`, and on `set ID hardware=`. Removal itself is for the next release.
+- **Checks run:** fmt, clippy -D warnings, cargo test --workspace on each commit's tree (core 576-579 passed). CLI by
+  hand: `describe` and `hw ID unadopt` print their pointers. Before a start, a Hi from the hi-cfs-stock golden on the
+  template rev 2 shows the config check's WRONG [box] switch_pin (the file has no cutter switch yet). No printer was
+  started for this work (load 12-23 and all four agent slots taken during the session): the start-time template
+  correction, the retitle line and the notice were seen in unit tests only. GUI not rebuilt (gui/ unchanged).
