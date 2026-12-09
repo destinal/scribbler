@@ -242,10 +242,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      10 a K1's nozzle swings 211..227 C around 220), and PID_CALIBRATE gives values for the
                                      faster heater - leave it at 1 when calibrating).
                                      Both take effect at the next start
-                                     kernel (FILE|off: a system of your own in place of the one on the printer's disk, on
-                                     the K1 family and the Nebula Pad's printers. FILE is a uImage that unpacks itself and
-                                     needs nothing passed to it, such as nocry's rescue image; it is copied into the
-                                     printer's folder. The disk stays as it is and the system can use it),
+                                     boot_image, or kernel (FILE|off: a system of your own in place of the one on the
+                                     printer's disk, on the K1 family and the Nebula Pad's printers. FILE is a uImage that
+                                     unpacks itself and needs nothing passed to it, such as nocry's rescue image; it is
+                                     copied into the printer's folder. The disk stays attached as usual and the system can
+                                     use it; off: the printer's own system again; status's boot_image),
                                      ports (N,N...|off: more of the printer's TCP ports on this computer, beside the usual
                                      ones; where each is: status's net_more),
                                      touch_addr (0x5d|0x14, the K1 family: the touch chip's bus address from power-on until

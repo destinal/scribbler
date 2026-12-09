@@ -393,7 +393,8 @@ inline QColor pillText(const Look &l, State::Kind k)
 // ---------------------------------------------------------------------------------------------
 // The list
 
-enum Role { IdRole = Qt::UserRole, OnRole, NameRole, ModelRole, WordsRole, KindRole, HeadingRole };
+// (NoteRole: a third line in amber, for what must not be forgotten - a boot image in place of the printer's system)
+enum Role { IdRole = Qt::UserRole, OnRole, NameRole, ModelRole, WordsRole, KindRole, HeadingRole, NoteRole };
 
 class RowPainter : public QStyledItemDelegate
 {
@@ -404,7 +405,8 @@ public:
         const int line = o.fontMetrics.height();
         if (i.data(HeadingRole).toBool())
             return QSize(100, line + (i.row() ? 18 : 6));
-        return QSize(100, qMax(48, 2 * line + 16));
+        const bool note = !i.data(NoteRole).toString().isEmpty();
+        return QSize(100, qMax(48, (note ? 3 : 2) * line + 16));
     }
     void paint(QPainter *p, const QStyleOptionViewItem &o, const QModelIndex &i) const override
     {
@@ -439,7 +441,8 @@ public:
         p->drawEllipse(QPointF(r.left() + 13, r.center().y()), 5, 5);
         const int x = int(r.left()) + 28, w = int(r.width()) - 36;
         const int h1 = o.fontMetrics.height(), h2 = QFontMetrics(small).height();
-        const int top = int(r.top() + (r.height() - h1 - h2 - 2) / 2);
+        const QString note = i.data(NoteRole).toString();
+        const int top = int(r.top() + (r.height() - h1 - h2 - 2 - (note.isEmpty() ? 0 : h2 + 2)) / 2);
         QFont name = o.font;
         name.setWeight(QFont::Medium);
         p->setFont(name);
@@ -450,6 +453,10 @@ public:
         const QString words = i.data(WordsRole).toString();
         const QString second = words.isEmpty() ? i.data(ModelRole).toString() : i.data(ModelRole).toString() + QStringLiteral(" · ") + words;
         p->drawText(QRect(x, top + h1 + 2, w, h2), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(small).elidedText(second, Qt::ElideRight, w));
+        if (!note.isEmpty()) {
+            p->setPen(l.waitText);
+            p->drawText(QRect(x, top + h1 + h2 + 4, w, h2), Qt::AlignLeft | Qt::AlignVCenter, QFontMetrics(small).elidedText(note, Qt::ElideRight, w));
+        }
         p->restore();
     }
 };
@@ -577,6 +584,7 @@ public:
             }
         }
         int row = -1, first = -1, i = 0;
+        bool relayout = false;
         for (const QList<QJsonObject> *group : {&on, &off}) {
             if (!group->isEmpty())
                 i++;        // (its heading)
@@ -601,8 +609,13 @@ public:
                 set(it, ModelRole, m["model_name"].toString());
                 set(it, KindRole, group == &on && !run ? int(State::Wait) : told.first);
                 set(it, WordsRole, group == &on && !run ? tr("starting") : told.second);
+                // a boot image of the user's own in place of its system (the summary's boot_image)
+                const QString boot = m["boot_image"].toString();
+                const QString note = boot.isEmpty() ? QString() : run ? tr("Started from %1").arg(boot) : tr("Starts from %1").arg(boot);
+                relayout = relayout || it->data(NoteRole).toString().isEmpty() != note.isEmpty();       // (a row of three lines, or two)
+                set(it, NoteRole, note);
                 it->setData(Qt::AccessibleTextRole, QStringLiteral("%1, %2, %3").arg(m["name"].toString(), m["model_name"].toString(), !crash.isEmpty() ? crashWords(crash) : run ? tr("running") : tr("off")));
-                it->setToolTip(m["name"].toString());
+                it->setToolTip(boot.isEmpty() ? m["name"].toString() : tr("%1\n%2, not its own system").arg(m["name"].toString(), run ? tr("Started from %1").arg(boot) : tr("Starts from %1").arg(boot)));
                 if (id == keep)
                     row = i;
                 if (first < 0)
@@ -628,6 +641,8 @@ public:
             it->setToolTip(state == "making" ? j["label"].toString() : j["error"].toString());
         }
         list->setCurrentRow(row >= 0 ? row : first);
+        if (relayout && same)
+            list->doItemsLayout();
         if (!same)
             list->verticalScrollBar()->setValue(at);
         block.unblock();

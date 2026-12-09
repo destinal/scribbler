@@ -366,6 +366,9 @@ public:
         faultPill = new QLabel;     // "1 fault on" (amber), "1 fault armed" (blue): faults.h
         faultPill->hide();
         al->addWidget(faultPill);
+        bootPill = new QLabel;      // "Started from nocry-rescue-k1.uImage, not its own system" (amber): showBootImage
+        bootPill->hide();
+        al->addWidget(bootPill);
         al->addStretch(1);
         tl->addWidget(about, 1);
         auto small = [look](const QString &text) {
@@ -2423,6 +2426,7 @@ private:
             faultsWere = now;
             faultsSeen = true;
         }
+        showBootImage(s);
         flashnote::statusLine(s, &flashShown, statusBar());      // a chip flashed: a line for half a minute (flashnote.h)
         // a new run: the graphs begin again
         if (running && s["started"].toDouble() != runStarted) {
@@ -2792,6 +2796,32 @@ private:
     QDockWidget *faultsDock = nullptr;
     QMenu *faultsMenu = nullptr;
     QLabel *faultPill = nullptr;
+    QLabel *bootPill = nullptr;
+
+    // A boot image of the user's own in place of the printer's system (status's boot_image): an amber
+    // pill beside the state, so it isn't forgotten - what this run started from, or the next start's
+    void showBootImage(const QJsonObject &s)
+    {
+        const QJsonObject b = s["boot_image"].toObject();
+        const bool running = s["running"].toBool();
+        const QString file = b["file"].toString(), now = b["now"].toString();
+        const QString text = running && !now.isEmpty() ? tr("Started from %1, not its own system").arg(now)
+                             : !file.isEmpty() ? (running ? tr("Next start: %1, not its own system").arg(file) : tr("Starts from %1, not its own system").arg(file))
+                                               : QString();
+        QString tip = tr("A boot image of your own runs in place of the system on the printer's disk; the disk stays connected. Change it in the launcher's Settings, under Boot image.");
+        if (running && b["pending"].toBool())
+            tip += QStringLiteral("\n") + (file.isEmpty() ? tr("From the next start: the printer's own system.") : tr("From the next start: %1.").arg(file));
+        bootPill->setVisible(!text.isEmpty());
+        if (text.isEmpty())
+            return;
+        bootPill->setText(text);
+        bootPill->setToolTip(tip);
+        const shell::Look look = shell::look();
+        const QString css = QStringLiteral("background: %1; color: %2; border-radius: 10px; padding: 3px 10px; font-size: %3px; font-weight: 600;")
+                                .arg(look.waitBack.name(), look.waitText.name()).arg(look.small());
+        if (css != bootPill->styleSheet())
+            bootPill->setStyleSheet(css);
+    }
     QMap<int, QString> faultsWere;      // each fault's state at the last status: on, armed, waiting (Klipper's console's lines)
     bool faultsSeen = false;
     double flashShown = double(QDateTime::currentMSecsSinceEpoch()) / 1000.0;     // the newest chip flashed shown on the status line

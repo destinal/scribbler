@@ -1,6 +1,7 @@
 // The manager's Settings page: everything that is set for one printer, in one place. Groups:
 // "Faster, less faithful" (the tweaks of our own code and Klipper's: fast heating ...),
-// "Changes to the printer's own disk" (the few things written there, each named), "Network",
+// "Changes to the printer's own disk" (the few things written there, each named), "Network", "Startup" (a boot image
+// of one's own in place of the printer's system, where the board can start one),
 // "This printer" (its name, how its screen is mounted, how far it may slow down, its sounds). Each setting is one line and
 // a switch; the long explanation is behind "More". At the top: how many things differ from the
 // real printer. A change is kept at once (there is no Save) and takes effect at the printer's
@@ -211,6 +212,8 @@ public:
             QComboBox *c = items["screen"].choice;
             c->setCurrentIndex(qMax(0, c->findData(arg.toInt())));
             emit c->activated(c->currentIndex());
+        } else if (what == "bootimage") {      // "bootimage FILE|off": as chosen in "Boot image", without the file picker
+            setSettings(QJsonObject{{"boot_image", arg.isEmpty() ? QStringLiteral("off") : arg}}, tr("Boot image"));
         } else if (what == "mountlist" && items.contains("screen")) {  // "mountlist FILE.png": its list, open, as a picture
             QComboBox *c = items["screen"].choice;
             c->showPopup();
@@ -345,11 +348,13 @@ private:
         }
         if (!tweaks["chips"].toArray().isEmpty())
             fast << QStringLiteral("chips");
-        QStringList net, own, cfs;
+        QStringList net, own, cfs, boot;
         if (hwk::cfsState(hw, kits).applies)
             cfs << QStringLiteral("cfs_kit") << QStringLiteral("cfs") << QStringLiteral("cfs_emulation");
         if (!status.isEmpty()) {
             net << QStringLiteral("network");
+            if (status["boot_image"].isObject())        // (the boards that can start one: the status says)
+                boot << QStringLiteral("bootimage");
             own << QStringLiteral("name");
             if (mount::has(status))
                 own << QStringLiteral("screen");
@@ -361,7 +366,7 @@ private:
                 own << QStringLiteral("fixed");
             own << QStringLiteral("sound");
         }
-        const QStringList all = QStringList() << fast << QStringLiteral("|") << disk << QStringLiteral("|") << cfs << QStringLiteral("|") << net << QStringLiteral("|") << own << (hidden ? "h" : "");
+        const QStringList all = QStringList() << fast << QStringLiteral("|") << disk << QStringLiteral("|") << cfs << QStringLiteral("|") << net << QStringLiteral("|") << boot << QStringLiteral("|") << own << (hidden ? "h" : "");
         if (all != shown || id.isEmpty()) {
             shown = all;
             items.clear();
@@ -377,6 +382,7 @@ private:
                 group(tr("CFS filament boxes"), tr("These three are shortcuts: each changes parts of the printer's hardware."), cfs, QString());
                 group(tr("Network"), hwk::netFromParts(hw) ? tr("How the printer sees the outside world. The choices come from the network parts on the Hardware page.")
                                                            : tr("How the printer sees the outside world."), net, QString());
+                group(tr("Startup"), tr("What the printer starts when it's switched on. A change takes effect the next time it starts; its disk stays connected either way."), boot, QString());
                 group(tr("This printer"), tr("Stored on this computer only: nothing here is written to the printer."), own, QString());
             }
         }
@@ -510,6 +516,25 @@ private:
             it.choice->setAccessibleName(tr("Network"));
             QComboBox *c = it.choice;
             connect(c, &QComboBox::activated, this, [this, c] { setSettings(QJsonObject{{"network", c->currentData().toString()}}, tr("Network")); });
+            h->addWidget(it.choice);
+        } else if (key == "bootimage") {
+            // its own system, the boot image chosen, or another file (the file picker)
+            it.choice = new QComboBox;
+            it.choice->setAccessibleName(tr("Boot image"));
+            QComboBox *c = it.choice;
+            connect(c, &QComboBox::activated, this, [this, c] {
+                const QString want = c->currentData().toString();
+                const bool own = status["boot_image"].toObject()["file"].isNull();
+                if (want == "own" && !own) {
+                    setSettings(QJsonObject{{"boot_image", "off"}}, tr("Boot image"));
+                } else if (want == "choose") {
+                    const QString f = QFileDialog::getOpenFileName(this, tr("Choose a boot image"), QString(), tr("Boot images (*.uImage *.uimage *.img *.bin);;All files (*)"));
+                    if (!f.isEmpty())
+                        setSettings(QJsonObject{{"boot_image", QDir::toNativeSeparators(f)}}, tr("Boot image"));
+                    else
+                        refreshItems();     // (cancelled: back to what is set)
+                }
+            });
             h->addWidget(it.choice);
         } else if (key == "name") {
             it.edit = new QLineEdit;
@@ -732,6 +757,36 @@ private:
                 detail = tr("With a cable the printer gets an address automatically, and its web page and Creality's LAN protocol are reachable on this computer (127.0.0.1). "
                             "On Wi-Fi it sees the networks \"scribbler\" (password \"scribbler\") and \"scribbler-open\"; join one from the printer's screen. "
                             "With both, as on a real K1 Max, this computer uses whichever is active: Ethernet first, Wi-Fi when Ethernet goes down.");
+            } else if (it.key == "bootimage") {
+                const QJsonObject b = status["boot_image"].toObject();
+                const QString file = b["file"].toString(), now = b["now"].toString();
+                if (!it.choice->view()->isVisible()) {
+                    QSignalBlocker block(it.choice);
+                    it.choice->clear();
+                    it.choice->addItem(tr("The printer's own system (from its disk)"), QStringLiteral("own"));
+                    if (!file.isEmpty())
+                        it.choice->addItem(file, QStringLiteral("file"));
+                    it.choice->insertSeparator(it.choice->count());
+                    it.choice->addItem(tr("Choose a file…"), QStringLiteral("choose"));
+                    it.choice->setCurrentIndex(file.isEmpty() ? 0 : 1);
+                }
+                name = tr("Boot image");
+                line = file.isEmpty() ? tr("Starts the system on its own disk, as the real printer does.")
+                                      : tr("Starts %1 instead of its own system. Its disk stays connected.").arg(file);
+                if (b["pending"].toBool()) {
+                    line += QStringLiteral(" ") + (now.isEmpty() ? tr("Running its own system until the next start.") : tr("Running %1 until the next start.").arg(now));
+                    tag = tr("from the next start");
+                    amber = true;
+                } else if (!file.isEmpty()) {
+                    tag = tr("not its own system");
+                    amber = true;
+                }
+                detail = tr("A boot image of your own is started in place of the system on the printer's disk, for example nocry's rescue image. "
+                            "It must be a uImage that unpacks itself and needs nothing passed to it. "
+                            "The disk stays connected as usual, so the system you start can read and write it. "
+                            "The file is copied into the printer's folder; the original isn't needed afterwards. "
+                            "Takes effect the next time the printer starts. "
+                            "Command line: scribbler set %1 boot_image=FILE (off: its own system again).").arg(id);
             } else if (it.key == "name") {
                 name = tr("Name");
                 line = tr("Shown in the list and on the printer's window.");
@@ -897,7 +952,10 @@ private:
     {
         const QByteArray i = id.toUtf8(), v = QJsonDocument(o).toJson(QJsonDocument::Compact);
         async(this, [i, v] { return take(nvm_set_settings_json(i.constData(), v.constData())); }, [this, name](const QJsonObject &r) {
-            say(r["ok"].toBool() ? tr("%1: saved.").arg(name) : r["error"].toString(), !r["ok"].toBool());
+            QString error = r["error"].toString();
+            if (error.startsWith(QStringLiteral("kernel: ")))     // (the boot image's setting, by its command-line name)
+                error = tr("Can't use that boot image: %1").arg(error.mid(8));
+            say(r["ok"].toBool() ? tr("%1: saved.").arg(name) : error, !r["ok"].toBool());
             fetch();
             if (onChanged)
                 onChanged();

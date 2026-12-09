@@ -1208,6 +1208,8 @@ impl Machine {
                // (when it was made and last started: a list sorted by "last used")
                "created": self.meta["created"], "started": self.meta["started"],
                "running": running, "mods": self.meta["mods"].as_object().map(|m| m.keys().cloned().collect::<Vec<_>>()).unwrap_or_default()});
+        // the boot image it starts from in place of its own system (`bootimage`)
+        crate::bootimage::add_to_summary(&mut v, self, running);
         // a chip of its run that crashed and is still down (crash.rs; one small file read)
         if running {
             crate::crash::add_to_summary(&mut v, &self.run_dir());
@@ -1329,6 +1331,10 @@ impl Machine {
                     .unwrap_or(Value::Null);
             }
             s["screen_mount"] = mount;
+        }
+        // the boot image it starts from in place of its own system, where the board can (`bootimage`)
+        if let Some(b) = crate::bootimage::status(self, running) {
+            s["boot_image"] = b;
         }
         // the controller chips, each simulated or emulated (`simchips`)
         s["chips"] = crate::simchips::status(self);
@@ -1643,6 +1649,8 @@ impl Machine {
     /// "fast_heat", "heat_scale",
     /// "wifi": the Wi-Fi chip, one of the board's `wifi_chips`); null removes one.
     pub fn set_settings(&mut self, update: &Value) -> Result<()> {
+        // (boot_image= is kernel= by the name the launcher shows: `bootimage`)
+        let update = &crate::bootimage::alias(update);
         if !self.meta["settings"].is_object() {
             self.meta["settings"] = json!({});
         }

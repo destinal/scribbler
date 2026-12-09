@@ -187,6 +187,16 @@ public:
         if (simulated)
             rows << QStringList{simulated == 1 ? tr("1 controller chip simulated: our own translation of its firmware's code, not the firmware itself (fast, only as accurate as our translation)")
                                                 : tr("%1 controller chips simulated: our own translation of their firmware's code, not the firmware itself (fast, only as accurate as our translation)").arg(simulated)};
+        {
+            // a boot image of the user's own in place of its system (status's boot_image: this run's, else the next start's)
+            const QJsonObject b = s["boot_image"].toObject();
+            const QString now = b["now"].toString(), file = b["file"].toString();
+            if (on && !now.isEmpty())
+                rows << QStringList{tr("Started from the boot image %1, not its own system (the disk stays connected)").arg(now)};
+            else if (!file.isEmpty())
+                rows << QStringList{on ? tr("From the next start: the boot image %1, not its own system").arg(file)
+                                       : tr("Starts from the boot image %1, not its own system (the disk stays connected)").arg(file)};
+        }
         for (const auto &v : s["tweaks_on"].toArray()) {
             const QJsonObject t = v.toObject();
             const QString value = t["value"].toString();

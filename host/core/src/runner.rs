@@ -572,6 +572,7 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
     crate::attach::fit(m, &mut desc, run); // the heads boxes the user attached can feed (`attach ID cfs feeds=t0`)
     crate::simchips::mark_loaders(&mut desc, &m.model()); // what each chip's boot loader calls itself, where the model says
     std::fs::write(run.join("printer.json"), serde_json::to_vec_pretty(&desc)?)?;
+    crate::bootimage::record_start(m, run); // the boot image this run starts, for the launcher's note
     let chips = chips(&desc)?;
     let fw = m.dir.join("fw");
     let mut ends = Endpoints::new(run);
