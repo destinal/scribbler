@@ -623,6 +623,9 @@ static void gpio_update(X2000State *s, int p)
     if (s->swd_port) {
         x2000_swd_pins_update(s, p);    /* the mainboard chip's debug port */
     }
+    if (s->uart_pins) {
+        x2000_uart_pins_update(s);      /* the UARTs whose pins are theirs */
+    }
 }
 
 static void x2000_gpio_set(void *opaque, int n, int level)

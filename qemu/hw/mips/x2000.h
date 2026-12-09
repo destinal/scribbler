@@ -190,6 +190,9 @@ struct X2000State {
     struct X2000I2cPins *i2c_pins;  /* I2C4's two wires driven as plain pins (x2000.c) */
     struct ChipLines *chip_lines;   /* the chips' supply and the mainboard chip's NRST, as the chips' emulators see them (x2000.c) */
     bool chip_off, chip_low;        /* ... as last written: the supply off, NRST low */
+    struct SerialMM *uart[X2000_NUART];     /* the UARTs (x2000.c) ... */
+    bool uart_pins;                 /* ... carry data only while their pins are theirs (X2000E: x2000_uart_pins.h) */
+    uint32_t uarts_wired;           /* ... the UARTs that do now (bit n: UART n) */
 };
 
 struct USBBus;
@@ -209,6 +212,7 @@ void x2000_update_irq(X2000State *s);
 /* x2000.c */
 void x2000_swd_pins_update(X2000State *s, int port);
 void x2000_i2c_pins_update(X2000State *s, int port);
+void x2000_uart_pins_update(X2000State *s);
 
 /* x2000_msc.c */
 void x2000_msc_card_irq(void *opaque, int n, int level);

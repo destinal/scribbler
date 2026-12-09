@@ -172,6 +172,9 @@ to_patch gmac_desc_step hw/net/npcm_gmac.c \
 # ... before a chip's line took (and lost) bytes while nobody served its receiver (serial_nobody_listens)
 to_patch serial_nobody_listens hw/char/serial.c \
     hw/char/serial.c
+# ... before a UART whose pins are not its own reached nothing (serial_mm_set_wired)
+to_patch serial_mm_set_wired hw/char/serial-mm.c \
+    hw/char/serial.c hw/char/serial-mm.c include/hw/char/serial.h include/hw/char/serial-mm.h
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 

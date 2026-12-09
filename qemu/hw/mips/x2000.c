@@ -36,6 +36,7 @@
 #include "system/cpu-timers.h"
 #include "hw/core/irq.h"
 #include "x2000.h"
+#include "x2000_uart_pins.h"
 #include "../misc/scribbler_bcm43430.h"
 #include "../misc/scribbler_chip_lines.h"
 
@@ -84,6 +85,58 @@ static bool x2000_load_spl(X2000State *s)
 }
 
 /*
+ * The UARTs reach the outside only while their pins are theirs (x2000_uart_pins.h): what a UART
+ * sends before then goes nowhere, and what its far end sends is lost, as on the chip.  Each
+ * change of a port's function registers looks again (x2000_soc.c, gpio_update).
+ * SCRIBBLER_X2000_UART_PINS=1 says each change on the emulator's standard error.
+ */
+void x2000_uart_pins_update(X2000State *s)
+{
+    X2000PinRegs ports[X2000_NGPIO];
+    uint32_t wired, changed;
+    int n;
+
+    if (!s->uart_pins) {
+        return;
+    }
+    for (n = 0; n < X2000_NGPIO; n++) {
+        ports[n] = (X2000PinRegs){ s->gpio[n].intr, s->gpio[n].mask, s->gpio[n].pat1, s->gpio[n].pat0 };
+    }
+    wired = x2000_uarts_wired(ports);
+    changed = wired ^ s->uarts_wired;
+    s->uarts_wired = wired;
+    for (n = 0; n < X2000_NUART; n++) {
+        if ((changed >> n & 1) && s->uart[n]) {
+            serial_mm_set_wired(s->uart[n], wired >> n & 1);
+            if (scribbler_getenv("X2000_UART_PINS")) {
+                fprintf(stderr, "x2000: UART%d %s\n", n, wired >> n & 1 ? "has its pins" : "is off its pins");
+            }
+        }
+    }
+}
+
+/* the console UART's pins at its usual place given to it, as a loader that printed there leaves them */
+static void x2000_console_pins(X2000State *s)
+{
+    const X2000UartPlace *place;
+    int i;
+
+    if (!s->uart_pins || !x2000_uart_place(X2000_MACHINE_GET_CLASS(s)->console_uart, &place)) {
+        return;
+    }
+    for (i = 0; i < 2; i++) {
+        X2000Gpio *g = &s->gpio[place->pin[i] / 32];
+        uint32_t bit = 1u << place->pin[i] % 32;
+
+        g->intr &= ~bit;
+        g->mask &= ~bit;
+        g->pat1 = place->func & 2 ? g->pat1 | bit : g->pat1 & ~bit;
+        g->pat0 = place->func & 1 ? g->pat0 | bit : g->pat0 & ~bit;
+    }
+    x2000_uart_pins_update(s);
+}
+
+/*
  * "-kernel FILE": a system of the user's own, started in place of the one on the eMMC.  FILE is a
  * legacy uImage that needs nothing passed to it (not compressed by U-Boot's reckoning: a kernel
  * that unpacks itself, with its device tree and, if it wants one, its RAM disk inside) - the form
@@ -93,7 +146,9 @@ static bool x2000_load_spl(X2000State *s)
  *    loader of a K1C's stock eMMC run in this emulator, 2026-12-09, its writes to the unit in
  *    their order; the kernel's clock driver reads the PLLs and dividers from there);
  *  - the kernel's arguments as that loader passes them: a0 = 2, a1 = { "", line }, and the line
- *    is -append's ("" unless given: the kernel's own, from its device tree, then stands alone).
+ *    is -append's ("" unless given: the kernel's own, from its device tree, then stands alone);
+ *  - the console's two pins given to its UART, as a loader that printed there leaves them
+ *    (x2000_console_pins).
  * The eMMC, if the machine has one, is there for the system to use.
  */
 #define UIMAGE_MAGIC    0x27051956
@@ -146,6 +201,7 @@ static bool x2000_load_kernel(X2000State *s)
     for (i = 0; i < ARRAY_SIZE(x2000_loader_clocks); i++) {
         s->cpm[x2000_loader_clocks[i].reg >> 2] = x2000_loader_clocks[i].val;
     }
+    x2000_console_pins(s);
 
     /* argv[0] (empty), argv[1] (the whole line), then the vector */
     argv[0] = cpu_to_le32(0x80000000u | at);
@@ -172,6 +228,7 @@ static void x2000_reset(void *opaque)
     int n;
 
     x2000_soc_reset(s);
+    x2000_uart_pins_update(s);                  /* every pin a GPIO input: no UART reaches its pins */
     for (n = 0; n < X2000_NCPU; n++) {
         CPUState *cs = CPU(s->cpu[n]);
 
@@ -627,6 +684,15 @@ void x2000_init(MachineState *ms)
             fifo8_create(&uart->serial.xmit_fifo, 64);
         }
         x2000_uart_ordered(sysmem, uart, X2000_UART + n * 0x1000);
+        s->uart[n] = uart;
+        serial_mm_set_wired(uart, false);       /* (until its pins are its: x2000_uart_pins_update) */
+    }
+    /* the X2000E's UARTs and their pins (the X2600's places are other ones, not modelled: always on) */
+    s->uart_pins = s->soc == &x2000_layout;
+    if (!s->uart_pins) {
+        for (n = 0; n < s->soc->nuart; n++) {
+            serial_mm_set_wired(s->uart[n], true);
+        }
     }
 
     /* MSC0: the eMMC.  MSC1: Wi-Fi (Creality's boards).  MSC2 has nothing connected. */
