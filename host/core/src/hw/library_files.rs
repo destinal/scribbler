@@ -142,6 +142,8 @@ const FILES: &[(&str, &str)] = &[
     ("devices/thermistor/generic-3950.json", include_str!("../../parts/devices/thermistor/generic-3950.json")),
     ("devices/thermistor/ntc-100k-mgb18.json", include_str!("../../parts/devices/thermistor/ntc-100k-mgb18.json")),
     ("devices/thermistor/ntc-100k.json", include_str!("../../parts/devices/thermistor/ntc-100k.json")),
+    ("devices/thermistor/semitec-104gt2.json", include_str!("../../parts/devices/thermistor/semitec-104gt2.json")),
+    ("devices/thermistor/semitec-104nt4.json", include_str!("../../parts/devices/thermistor/semitec-104nt4.json")),
     ("devices/thermistor/table.json", include_str!("../../parts/devices/thermistor/table.json")),
     ("devices/thermocouple/max6675.json", include_str!("../../parts/devices/thermocouple/max6675.json")),
     ("devices/unit/creality-cfs.json", include_str!("../../parts/devices/unit/creality-cfs.json")),

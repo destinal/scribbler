@@ -1,0 +1,22 @@
+{
+  "schema": "device",
+  "id": "thermistor/semitec-104gt2",
+  "rev": 1,
+  "kind": "thermistor",
+  "name": "ATC Semitec 104GT-2 thermistor",
+  "about": "A 100 kilohm glass NTC (E3D's hot ends, many printers' stock hot ends) with the curve Klipper calls \"ATC Semitec 104GT-2\": three (degrees C, ohms) points. Sensing the hot end or the bed it is read as the runtime's one built-in thermistor; sensing a further heater its own curve and its socket's pull-up are carried.",
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "thermistor",
+    "params": {},
+    "points": [
+      [20, 126800],
+      [150, 1360],
+      [300, 80.65]
+    ]
+  },
+  "sources": [
+    "Klipper's klippy/extras/temperature_sensors.cfg ([thermistor ATC Semitec 104GT-2]), as host/core/src/cfg.rs KLIPPER_THERMISTORS has it"
+  ]
+}

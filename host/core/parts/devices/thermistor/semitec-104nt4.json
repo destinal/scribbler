@@ -1,0 +1,22 @@
+{
+  "schema": "device",
+  "id": "thermistor/semitec-104nt4",
+  "rev": 1,
+  "kind": "thermistor",
+  "name": "ATC Semitec 104NT-4-R025H42G thermistor",
+  "about": "A 100 kilohm glass NTC for higher temperatures (E3D's Revo and other 300 C hot ends) with the curve Klipper calls \"ATC Semitec 104NT-4-R025H42G\": three (degrees C, ohms) points. Sensing the hot end or the bed it is read as the runtime's one built-in thermistor; sensing a further heater its own curve and its socket's pull-up are carried.",
+  "netlist": {
+    "plugs": "analog",
+    "signals": ["signal"],
+    "rule": "thermistor",
+    "params": {},
+    "points": [
+      [25, 100000],
+      [160, 1074],
+      [300, 82.78]
+    ]
+  },
+  "sources": [
+    "Klipper's klippy/extras/temperature_sensors.cfg ([thermistor ATC Semitec 104NT-4-R025H42G]), as host/core/src/cfg.rs KLIPPER_THERMISTORS has it"
+  ]
+}

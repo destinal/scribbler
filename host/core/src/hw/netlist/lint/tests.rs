@@ -280,6 +280,11 @@ fn what_the_configuration_changed_is_named() {
             .replace("sensor_type: EPCOS 100K B57560G104F\nsensor_pin: PC4", "sensor_pin: PC4"),
     );
     assert_eq!(one(&r).key, "wrong:heater_bed.sensor_type=Generic/3950");
+    // a Semitec 104GT-2 in printer.cfg, the library's EPCOS in the file: named, and the fix makes it the library's 104GT-2
+    let r = lint(&ke(), &PRINTER_CFG.replacen("sensor_type: EPCOS 100K B57560G104F", "sensor_type: ATC Semitec 104GT-2", 1));
+    let f = one(&r);
+    assert!(f.key.starts_with("wrong:") && f.key.ends_with(".sensor_type=ATC/Semitec/104GT-2"), "{}", f.key);
+    assert!(f.fix.as_ref().is_some_and(|x| x.edits[0].1 == json!("thermistor/semitec-104gt2")), "{:?}", f.fix);
     let r = lint(&ke(), &format!("{PRINTER_CFG}\n[tmc2209 extruder]\nuart_pin: PB15\n"));
     assert_eq!(keys(&r), ["nostart:tmc2209/extruder:driver", "nothing:tmc2209/extruder.uart_pin:mcu.PB15"]);
     // microsteps are the firmware's to say (the declared exception): not a finding

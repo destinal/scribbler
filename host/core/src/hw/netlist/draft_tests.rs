@@ -549,6 +549,44 @@ fn import_against_the_templates() {
     }
 }
 
+/// A thermistor that printer.cfg names by a type of Klipper's: the library's part of that type where it has one (the
+/// ATC Semitec 104GT-2 of mainline Klipper's SKR Mini E3 configurations); where it has none, the nearest by name,
+/// marked guessed and said in the draft's undecided list with its printer.cfg line - not quietly an NTC 100k.
+#[test]
+fn a_thermistor_type_the_library_lacks_is_said_not_swapped_quietly() {
+    let text =
+        config_of("creality/ke-mainboard").replacen("sensor_type: EPCOS 100K B57560G104F", "sensor_type: ATC Semitec 104GT-2", 1).replace(
+            "sensor_type: EPCOS 100K B57560G104F\ncontrol: watermark",
+            "sensor_type: Honeywell 100K 135-104LAG-J01\ncontrol: watermark",
+        );
+    let d = drafted("thermistors", &text, &[("chip.mcu", "gd32f303"), ("board.mcu", "creality/ke-mainboard")]);
+    let p = &d.file["parts"];
+    assert_eq!((&p["hotend_temp"]["is"], &p["hotend_temp"]["marks"]["is"]), (&json!("thermistor/semitec-104gt2"), &Value::Null));
+    assert_eq!((&p["bed_temp"]["is"], &p["bed_temp"]["marks"]["is"]), (&json!("thermistor/ntc-100k"), &json!("guessed")));
+    let said: Vec<&str> = d.file["draft"]["undecided"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|u| u["what"].as_str())
+        .filter(|w| w.contains("sensor_type"))
+        .collect();
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("[heater_bed] sensor_type \"Honeywell 100K 135-104LAG-J01\": the library has no part of this type, so bed_temp is a thermistor/ntc-100k"), "{}", said[0]);
+    let items = super::review::items(&d.text).unwrap();
+    assert!(
+        items.iter().any(|i| i.mark == "undecided" && i.from.as_deref().is_some_and(|f| f.ends_with("[heater_bed] sensor_type"))),
+        "{items:#?}"
+    );
+    // the 104NT-4 too; a table of the configuration's own is not asked about
+    let own = format!("{}\n[thermistor my_bed]\ntemperature1: 25\nresistance1: 100000\ntemperature2: 150\nresistance2: 1770\ntemperature3: 250\nresistance3: 230\n", config_of("creality/ke-mainboard"))
+        .replacen("sensor_type: EPCOS 100K B57560G104F", "sensor_type: ATC Semitec 104NT-4-R025H42G", 1)
+        .replace("sensor_type: EPCOS 100K B57560G104F\ncontrol: watermark", "sensor_type: my_bed\ncontrol: watermark");
+    let d = drafted("thermistors-own", &own, &[("chip.mcu", "gd32f303"), ("board.mcu", "creality/ke-mainboard")]);
+    assert_eq!(d.file["parts"]["hotend_temp"]["is"], "thermistor/semitec-104nt4");
+    assert_eq!(d.file["parts"]["bed_temp"]["is"], "thermistor/table");
+    assert!(!d.file["draft"]["undecided"].to_string().contains("sensor_type"), "{}", d.file["draft"]["undecided"]);
+}
+
 /// A further heater ([heater_generic]) with its thermistor, and the fans of the chamber - one section on two pins.
 #[test]
 fn a_chamber_heater_and_the_chamber_s_fans_become_parts() {

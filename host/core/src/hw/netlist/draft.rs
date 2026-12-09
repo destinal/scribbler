@@ -392,7 +392,18 @@ struct Raise<'a> {
     own: bool,
     /// the model's boards that hang on a line behind one of its chips: (the chip's name, their description's file)
     behind: Vec<(String, String)>,
+    /// thermistors printer.cfg names by a type the library lacks: (section, the type's name, the part, the type taken)
+    lacked: Vec<(String, String, String, String)>,
 }
+
+/// Klipper's thermistor types that the library has a part type for, by Klipper's name.
+const LIBRARY_THERMISTORS: &[(&str, &str)] = &[
+    ("EPCOS 100K B57560G104F", "thermistor/ntc-100k"),
+    ("Generic 3950", "thermistor/generic-3950"),
+    ("NTC 100K MGB18-104F39050L32", "thermistor/ntc-100k-mgb18"),
+    ("ATC Semitec 104GT-2", "thermistor/semitec-104gt2"),
+    ("ATC Semitec 104NT-4-R025H42G", "thermistor/semitec-104nt4"),
+];
 
 impl Raise<'_> {
     fn take(&mut self, base: &str) -> String {
@@ -432,6 +443,13 @@ impl Raise<'_> {
     /// The thermistor type of a section's sensor_type, and whether that is certain.
     fn thermistor(&self, section: &str) -> (&'static str, bool) {
         let ty = self.cfg.get(section).and_then(|s| s.get("sensor_type")).map(|s| s.trim().to_string()).unwrap_or_default();
+        if let Some((_, is)) = LIBRARY_THERMISTORS.iter().find(|(name, _)| name.eq_ignore_ascii_case(&ty)) {
+            return (is, true);
+        }
+        if self.lacked_thermistor(section).is_some() {
+            // (a type of Klipper's, or a name nothing defines, that the library has no part for: its nearest by name, unsure)
+            return (if ty.contains("3950") { "thermistor/generic-3950" } else { "thermistor/ntc-100k" }, false);
+        }
         if ty.contains("MGB18") {
             ("thermistor/ntc-100k-mgb18", true)
         } else if ty.contains("3950") {
@@ -440,6 +458,30 @@ impl Raise<'_> {
             ("thermistor/ntc-100k", true)
         } else {
             ("thermistor/ntc-100k", false)
+        }
+    }
+
+    /// A section's sensor_type that names a sensor the library has no type for: one of Klipper's own
+    /// ("Honeywell 100K 135-104LAG-J01", "PT1000") or a name no [thermistor NAME] of the configuration defines. None: no
+    /// sensor_type, one of the library's, or the configuration's own table.
+    fn lacked_thermistor(&self, section: &str) -> Option<String> {
+        let ty = self.cfg.get(section)?.get("sensor_type")?.trim().to_string();
+        let library = LIBRARY_THERMISTORS.iter().any(|(name, _)| name.eq_ignore_ascii_case(&ty));
+        let own_table = self.cfg.keys().any(|s| s.strip_prefix("thermistor ").is_some_and(|n| n.trim() == ty));
+        // (what is not read through an analogue input - a converter on a bus, the chip's own sensor - is not this question;
+        // a PT1000 or an AD595 is: read there, it would be taken for a thermistor)
+        let other = ["MAX", "BME", "DS18", "HTU", "SHT", "LM75", "AHT", "SI70", "temperature_", "motor_"]
+            .iter()
+            .any(|p| ty.to_ascii_uppercase().starts_with(&p.to_ascii_uppercase()));
+        (!ty.is_empty() && !library && !own_table && !other).then_some(ty)
+    }
+
+    /// A thermistor part's type where printer.cfg names one the library lacks: its "is" marked guessed, and the
+    /// draft's undecided list says so.
+    fn flag_thermistor(&mut self, t: &mut Proto, section: &str) {
+        if let Some(name) = self.lacked_thermistor(section) {
+            t.marks.insert("is".into(), json!(GUESSED));
+            self.lacked.push((section.to_string(), name, t.id.clone(), t.is.clone()));
         }
     }
 
@@ -490,6 +532,7 @@ impl Raise<'_> {
                 t.pullup = table["pullup"].as_f64();
             } else if !sure {
                 t.marks.insert("is".into(), json!(INFERRED));
+                self.flag_thermistor(&mut t, section);
             }
             self.add(t, section, "sensor_pin");
         }
@@ -763,6 +806,7 @@ impl Raise<'_> {
                 let mut t = Proto::new("chamber_temp", self.thermistor(&section).0);
                 t.lines.insert("signal".into(), pin);
                 t.fields.insert("mount".into(), json!({"body": "chamber"}));
+                self.flag_thermistor(&mut t, &section);
                 self.add(t, &section, &key);
                 self.raised.push("chamber");
             }
@@ -775,6 +819,7 @@ impl Raise<'_> {
             let id = self.take(name);
             let mut p = Proto::new(&id, self.thermistor(&section).0);
             p.lines.insert("signal".into(), pin);
+            self.flag_thermistor(&mut p, &section);
             self.add(p, &section, &key);
         }
         self.raised.push("thermistors");
@@ -1537,9 +1582,14 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         z_motors: Vec::new(),
         own: o.model.as_ref().is_none_or(crate::generic::is_generic),
         behind: o.model.as_ref().and_then(crate::board::Board::of_model).map(|b| b.behind_files()).unwrap_or_default(),
+        lacked: Vec::new(),
     };
     r.run();
-    let Raise { mut protos, from: mut came_from, z_motors, raised, direct, .. } = r;
+    let Raise { mut protos, from: mut came_from, z_motors, raised, direct, lacked, .. } = r;
+    for (section, name, id, is) in lacked {
+        undecided.push(json!({"at": lines.of(&section, "sensor_type").unwrap_or_default(),
+                              "what": format!("[{section}] sensor_type \"{name}\": the library has no part of this type, so {id} is a {is} for now and its temperatures may read wrong. Set its type by hand, or confirm to keep it")}));
+    }
 
     // ---- 3. the boards
     let model_id = o.model.as_ref().and_then(|m| m["id"].as_str()).unwrap_or("").to_string();
