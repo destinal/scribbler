@@ -14627,3 +14627,41 @@ with the thermistor change; the K1 family on the installed emulator (it cannot s
   template rev 2 shows the config check's WRONG [box] switch_pin (the file has no cutter switch yet). No printer was
   started for this work (load 12-23 and all four agent slots taken during the session): the start-time template
   correction, the retitle line and the notice were seen in unit tests only. GUI not rebuilt (gui/ unchanged).
+
+## Ender-5 Max follow-ups (2026-12-08/09, job e5follow): loader IDs, hx711s and dirzctl from the firmware, the bed's bottom, the lights, SimpleAF with the leveling board emulated
+
+- **Commits:** 2a72133 (simulated hx711s and dirzctl as Creality's K1 bed and mainboard programs do them), f93e072 (loader
+  IDs, lights, the bed's bottom, the drivers' address 3 on the Ender-5 Max boards), 6b710c4 (recipe e5max-simpleaf).
+- **Loader IDs:** the chips' loaders answer as one real unit's (mcu0_120_G32 / noz0_120_G30 / bed0_110_G21, models.json
+  "chips" "loader"). Creality's updater then flashes nothing ("we should keep only one firmware file"); SimpleAF's Kalico
+  files are named for these loaders and are flashed. Rests on one machine's log (docs/gd32-bootloader.md "Loader IDs").
+- **hx711s (simulated):** as the K1 bed program 003/004 does it: a fixed 6.25 ms poll, no reading while any gauge is not
+  ready, `it` = ms from the end of the previous reading as uint8 (wraps), `tr` counts down from N to 1, debug_hx711s on
+  config/add, shutdowns for more than 4 gauges or an index past the count.
+- **dirzctl (simulated):** a second DIRZCTL during a run either hangs the chip or takes over, as on the emulated
+  mainboard (8 tries there: 3 took over, 5 hung with "Lost communication"). Why, from the program: the timer is added
+  again without being removed. Also seen, not looked into: one DIRZCTL pulse moves Z two steps of the world.
+- **The bed's bottom:** template creality/ender5-max rev 2, joints.z "frame_at": 407 (guessed: 0.5 mm past
+  position_max). **Lights:** new device led/lamp; the status light (green/yellow/red) and chamber light.
+- **CR-10 SE and KE:** their screen apps have no bed-power check at the first warm-up (the Ender-5 Max's is in
+  display-server, "yyyzzz815 ... hotbed power corrupt"). Static only, on the tested firmware versions.
+- **SimpleAF (recipe e5max-simpleaf, from e5max-stock, ~12 min):** installer.sh needs `--force` on an Ender-5 Max
+  (SimpleAF's own guard: no stock chip programs to go back to). After the power cycle S13mcu_update handshakes ttyS1,
+  ttyS6, ttyS7 and flashes mcu0_110, bed0_105, noz0_107 (three "fw_update success"); `set chip.bed=emulated` is then
+  allowed (chip-flash/bed.bin exists) and goes into hardware.json. Seen: Kalico ready with all three chips emulated,
+  LOAD_CELL_CALIBRATE with bed_weight=6000 -> counts_per_gram 80.00017, G28, PROBE z=0.0736. The base printer had its
+  mainboard and tool head emulated. **Not tested:** the recipe on a base with simulated mainboard and tool head (what
+  `golden make e5max-simpleaf --with-base` makes); the recipe switches only the bed.
+- **Known, not fixed (key:2000):** with all three chips simulated, the stock self-check's input-shaping sweep on X
+  ended in "MCU 'mcu' shutdown: Move queue overflow" (94 Hz, host load 11-15). On the screen it shows as "key:2000 - An
+  unknown error occurred during printing". master-server's fault code is 2000 + Klipper's key, and Creality's mcu.py
+  gives most chip shutdowns no key. The dynamic slow-down did not act before it (no lag or late line; the accelerometer
+  at 1/1). e5bed saw the same in its runs 3 and 4. With the mainboard and tool head emulated the sweep passed
+  (ei 63.8 / 52.4 Hz).
+  For comparison: a chip power cycle gives key560 (2560) and a reset of the bed chip key562 (2562).
+- **Also seen:** FIRMWARE_RESTART on the stock printer after that shutdown: "Timeout on connect" twice (the chips sit in
+  Creality's 16 s loader), then key1 "Unhandled exception" (2001); a whole stop and start worked.
+- **Found on main on 2026-12-08 (not mine, reported):** after the "driver's address" change, Creality's stock
+  configurations (`uart_address: 3`) no longer matched their templates' description, so a new K1C and a new CR-10 SE were
+  drafted from printer.cfg. The Ender-5 Max boards got address 3. Re-checked on main 676a170 + 6b710c4: a new K1C and a
+  new CR-10 SE are copies of their templates again.
