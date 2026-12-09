@@ -9,14 +9,14 @@
 //!   part on that pin (the generic rule); for the kinds of section in `lint-klipper.json` the
 //!   key's role is known and the part must be of the right kind, on the right signal, and the
 //!   part the section belongs to (the typed rule), and a few figures are compared (steps per mm,
-//!   the end switch's place, travel, the thermistor's type, the driver's kind).
+//!   the end switch's place, travel, the thermistor's type, the driver's kind and its address on its serial line).
 //! - A part with `"enabled": false` is absent: a section that needs it is reported as such.
 //! - A finding has a stable key; `ack` keeps keys in the machine file's `"ack"` list (written in
 //!   place), and an acknowledged finding is counted and not shown.
 //! - Nothing here stops a start, unless asked: `start --strict` or the setting `lint=strict`
 //!   refuses on "would not start" and "will misbehave" findings that are not acknowledged.
 
-use super::{jsonc, Defs, Machine, Part};
+use super::{jsonc, Defs, Driver, Machine, Part};
 use crate::hw::library;
 use indexmap::IndexMap;
 use serde_json::{json, Value};
@@ -1117,10 +1117,68 @@ impl Check<'_> {
                         Some((p, false)),
                     );
                 }
-                Some(_) => self.out.ok += 1,
+                Some(d) => {
+                    self.out.ok += 1;
+                    if let Some(ours) = d.params.get("address").and_then(Value::as_i64) {
+                        self.address(section, p, d, ours);
+                    }
+                }
                 None => {}
             }
         }
+    }
+
+    /// A driver strapped to an address answers only requests sent to it; Klipper sends the section's
+    /// `uart_address` (0 where it has none). Another address: no answer at all, or another motor's driver answers.
+    fn address(&mut self, section: &str, p: &Part, d: &Driver, ours: i64) {
+        let cfg = self.cfg;
+        let said = cfg.get(section, "uart_address");
+        let theirs = match said.map(|v| v.text.trim().parse::<i64>()) {
+            None => 0,
+            Some(Ok(a)) => a,
+            // (not a number: Klipper's own error at start-up, not the machine's)
+            Some(Err(_)) => return,
+        };
+        if theirs == ours {
+            self.out.ok += 1;
+            return;
+        }
+        let sec = &cfg.sections[section];
+        let at = said.cloned().unwrap_or(Val { text: String::new(), file: sec.file.clone(), line: sec.line });
+        // the driver that has that address on the same line, if any
+        let line = p.signals.get("uart");
+        let other = self
+            .m
+            .parts
+            .iter()
+            .find(|o| {
+                o.id != p.id
+                    && line.is_some_and(|l| o.signals.get("uart").is_some_and(|ol| (ol.chip, &ol.pin) == (l.chip, &l.pin)))
+                    && o.driver.as_ref().and_then(|od| od.params.get("address")).and_then(Value::as_i64) == Some(theirs)
+            })
+            .map(|o| o.id.clone());
+        let asks = if said.is_some() {
+            format!("the firmware talks to {}'s driver at address {theirs}", p.id)
+        } else {
+            format!("the firmware talks to {}'s driver at address 0 (the section has no uart_address)", p.id)
+        };
+        let (class, what) = match &other {
+            Some(o) => (
+                Class::Wrong,
+                format!("{asks}; on the board ({}) it has address {ours}, and {theirs} is {o}'s driver: the firmware will set up {o}'s driver as {}'s", d.id, p.id),
+            ),
+            None => (
+                Class::NoStart,
+                format!("{asks}; on the board ({}) it has address {ours}: no driver answers at {theirs}, and Klipper stops", d.id),
+            ),
+        };
+        let says = if said.is_some() { format!("[{section}] uart_address {theirs}") } else { format!("[{section}]") };
+        let f = self.find(class, format!("{section}.uart_address={theirs}"), says, Some(&at), what, Some((p, false)));
+        // the printer's own word on its driver ("driver": {"set": {"address": N}}, beside an "is" where it has one)
+        f.fix = Some(Fix {
+            say: format!("gives {}'s driver address {theirs}", p.id),
+            edits: vec![(format!("parts.{}.driver.set.address", p.id), json!(theirs))],
+        });
     }
 }
 

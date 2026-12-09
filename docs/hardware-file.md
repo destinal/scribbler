@@ -429,7 +429,10 @@ Drivers with an address may share their `uart` and `uart_tx` pins without `"shar
 of them with the same address on one line is an error. The simulated machine then has one driver
 for each address: each keeps its own registers and answers only requests sent to its address,
 and a request to an address no driver has gets no answer. The address must be the one
-`printer.cfg` has as `uart_address`, or Klipper talks to another driver than the motor's.
+`printer.cfg` has as `uart_address` (0 where a section has none), or Klipper talks to another
+driver than the motor's, or to none. The config check (`hw ID lint`) compares the two: no driver
+at that address means Klipper will not start; another motor's driver there means it will
+misbehave. `hw ID fix` gives the motor's driver the configuration's address.
 
 A driver alone on its line can have an address too. Creality's boards tie their TMC2209s to
 address 3 and their stock `printer.cfg` says `uart_address: 3`, so those board definitions say

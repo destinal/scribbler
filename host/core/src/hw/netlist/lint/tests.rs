@@ -524,6 +524,7 @@ position_min: -5
 position_max: 229
 [tmc2209 stepper_x]
 uart_pin:PA9
+uart_address: 3
 diag_pin: ^PB12
 [stepper_y]
 step_pin: PB8
@@ -537,6 +538,7 @@ position_min: -0.5
 position_max: 227
 [tmc2209 stepper_y]
 uart_pin:PA10
+uart_address: 3
 diag_pin: ^PB13
 [stepper_z]
 step_pin: PB6
@@ -551,6 +553,7 @@ position_max: 255
 position_min: -5
 [tmc2209 stepper_z]
 uart_pin: PA11
+uart_address: 3
 diag_pin: ^PB14
 [extruder]
 step_pin: nozzle_mcu:PB1
@@ -563,6 +566,7 @@ sensor_type: EPCOS 100K B57560G104F
 sensor_pin: nozzle_mcu:PA0
 [tmc2209 extruder]
 uart_pin: nozzle_mcu:PB11
+uart_address: 3
 tx_pin: nozzle_mcu:PB10
 [heater_bed]
 heater_pin: PB10
@@ -622,8 +626,8 @@ fn the_stock_k1c_checks_clean() {
     let r = lint(&k1c(), K1C_CFG);
     assert!(keys(&r).is_empty(), "{:#?}", r.lines("K1C", "k1c", true));
     // the three chips' lines, every pin of the sections above (the case light's and the line held high: known to
-    // the boards, not modelled), the figures, both sensorless axes, the accelerometer's axes
-    assert_eq!((r.ok, r.host, r.count(Class::Note)), (75, 0, 0), "{:#?}", r.lines("K1C", "k1c", true));
+    // the boards, not modelled), the figures, both sensorless axes, the accelerometer's axes, the drivers' addresses
+    assert_eq!((r.ok, r.host, r.count(Class::Note)), (79, 0, 0), "{:#?}", r.lines("K1C", "k1c", true));
     assert!(r.lines("K1C", "k1c", true).last().unwrap().starts_with("not compared: pull-ups"));
 }
 
@@ -675,6 +679,42 @@ fn what_differs_on_a_k1c_is_named() {
     assert_eq!(keys(&r), ["disabled:mcu/leveling_mcu.serial=/dev/ttyS9", "nothing:prtouch_v2.step_swap_pin:mcu.PC10"]);
 }
 
+/// A driver strapped to an address answers only at that address (the K1C's four TMC2209s, each alone on its line, at
+/// 3): the section's uart_address, or Klipper's 0 where it has none, against the board's.
+#[test]
+fn a_driver_at_another_address_than_the_configuration_s_is_named() {
+    let hw = k1c();
+    // no uart_address: Klipper talks to address 0
+    let r = lint(&hw, &K1C_CFG.replacen("uart_pin:PA10\nuart_address: 3\n", "uart_pin:PA10\n", 1));
+    let f = one(&r);
+    assert_eq!(
+        (f.class, f.key.as_str(), f.says.as_str()),
+        (Class::NoStart, "nostart:tmc2209/stepper_y.uart_address=0", "[tmc2209 stepper_y]")
+    );
+    assert_eq!(
+        f.what,
+        "the firmware talks to stepper_y's driver at address 0 (the section has no uart_address); on the board (drv_y) it has \
+         address 3: no driver answers at 0, and Klipper stops"
+    );
+    let fix = f.fix.as_ref().unwrap();
+    assert_eq!(fix.edits, [("parts.stepper_y.driver.set.address".to_string(), json!(0))]);
+    // the fix taken: the printer's own word on its driver, and the check is clean
+    let fixed = jsonc::set(&hw, &fix.edits[0].0, &fix.edits[0].1).unwrap();
+    assert!(keys(&lint(&fixed, &K1C_CFG.replacen("uart_pin:PA10\nuart_address: 3\n", "uart_pin:PA10\n", 1))).is_empty());
+    // another number: named at its line
+    let cfg = K1C_CFG.replacen("uart_pin: nozzle_mcu:PB11\nuart_address: 3", "uart_pin: nozzle_mcu:PB11\nuart_address: 1", 1);
+    let r = lint(&hw, &cfg);
+    let f = one(&r);
+    assert_eq!(
+        (f.class, f.key.as_str(), f.says.as_str()),
+        (Class::NoStart, "nostart:tmc2209/extruder.uart_address=1", "[tmc2209 extruder] uart_address 1")
+    );
+    let line = cfg.lines().position(|l| l == "uart_address: 1").unwrap() + 1;
+    assert_eq!(f.at, Some(("printer.cfg".to_string(), line)));
+    // not a number: Klipper's own error, not the machine's
+    assert!(keys(&lint(&hw, &K1C_CFG.replacen("uart_address: 3", "uart_address: three", 1))).is_empty());
+}
+
 /// A joint's mm a turn that the machine reads from the configuration at each start ("calibration") is the
 /// configuration's, as the bridge takes it: listed, not compared (the K1 Max's CFS-C firmware changes its own
 /// configuration between 40 and 72 mm a turn; a start of the golden printer found 72).
@@ -687,7 +727,7 @@ fn a_figure_read_from_the_configuration_at_each_start_is_not_compared() {
     for c in [K1C_CFG, cfg.as_str()] {
         let r = lint(&read, c);
         assert!(keys(&r).is_empty(), "{:#?}", r.lines("K1C", "k1c", true));
-        assert_eq!((r.ok, r.calibration.len()), (73, 2), "{:?}", r.calibration);
+        assert_eq!((r.ok, r.calibration.len()), (77, 2), "{:?}", r.calibration);
     }
 }
 

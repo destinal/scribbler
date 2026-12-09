@@ -319,6 +319,36 @@ fn drivers_that_share_a_serial_line_are_told_apart_by_their_addresses() {
     theirs["name"] = json!("x");
     assert_eq!(serde_json::to_string_pretty(&ours).unwrap(), serde_json::to_string_pretty(&theirs).unwrap());
 
+    // the config check: each section's uart_address against its driver's; on a shared line, a wrong address is
+    // another motor's driver
+    let addresses = |text: &str| {
+        let defs = Defs::library();
+        let doc = super::jsonc::parse(&d.text).unwrap();
+        let (m, _) = read_text(&d.text, &defs).unwrap();
+        let files = [("printer.cfg".to_string(), text.to_string())].into_iter().collect();
+        let r = super::lint::check(&m, &doc, &defs, &super::lint::ghosts(&doc, &defs), &super::lint::Cfg::read(&files), "a test");
+        r.findings
+            .into_iter()
+            .filter(|f| f.key.contains("uart_address"))
+            .map(|f| (f.class, f.key, f.what, f.fix.map(|x| x.edits)))
+            .collect::<Vec<_>>()
+    };
+    assert!(addresses(SKR).is_empty());
+    let found = addresses(&SKR.replace("uart_address: 2", "uart_address: 1"));
+    assert_eq!(
+        found,
+        [(
+            super::lint::Class::Wrong,
+            "wrong:tmc2209/stepper_y.uart_address=1".to_string(),
+            "the firmware talks to stepper_y's driver at address 1; on the board (drv_y) it has address 2, and 1 is stepper_z's driver: \
+             the firmware will set up stepper_z's driver as stepper_y's"
+                .to_string(),
+            Some(vec![("parts.stepper_y.driver.set.address".to_string(), json!(1))])
+        )]
+    );
+    // X has address 0: Klipper's default without the line
+    assert!(addresses(&SKR.replace("uart_address: 0\n", "")).is_empty());
+
     // a printer whose configuration has a driver at another address than the board's says so on the motor
     let moved = SKR
         .replace("uart_address: 3", "uart_address: 1")
