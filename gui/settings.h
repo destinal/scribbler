@@ -486,6 +486,10 @@ private:
                 connect(spin, &QSpinBox::editingFinished, this, [this, tid, kind, spin] {
                     const QJsonObject t = tweak(tid);
                     const int n = spin->value();
+                    // (leaving the box is not a choice: only a number other than the one shown is written)
+                    if (n == spin->property("shown").toInt())
+                        return;
+                    spin->setProperty("shown", n);
                     if (kind == "number")
                         setTweak(tid, QByteArray::number(n));
                     else if (isOn(t["saved"]))
@@ -523,7 +527,10 @@ private:
             it.choice = new QComboBox;
             it.choice->setAccessibleName(tr("Network"));
             QComboBox *c = it.choice;
-            connect(c, &QComboBox::activated, this, [this, c] { setSettings(QJsonObject{{"network", c->currentData().toString()}}, tr("Network")); });
+            connect(c, &QComboBox::activated, this, [this, c] {
+                if (c->currentData().toString() != c->property("shown").toString())
+                    setSettings(QJsonObject{{"network", c->currentData().toString()}}, tr("Network"));
+            });
             h->addWidget(it.choice);
         } else if (key == "bootimage") {
             // its own system, the boot image chosen, or another file (the file picker)
@@ -595,8 +602,12 @@ private:
             it.real->setAccessibleName(tr("At most this much slower"));
             QDoubleSpinBox *s = it.real;
             connect(s, &QDoubleSpinBox::editingFinished, this, [this, s] {
-                if (s->value() != status["settings"].toObject()["lag_slow"].toDouble())
-                    setSettings(QJsonObject{{"lag_slow", s->value() > 0 ? QJsonValue(s->value()) : QJsonValue()}}, tr("Slow-down limit"));
+                // (leaving the box is not a choice: only a value other than the one shown is written - so opening the
+                // settings never writes the default as a setting of its own)
+                if (s->value() == s->property("shown").toDouble())
+                    return;
+                s->setProperty("shown", s->value());
+                setSettings(QJsonObject{{"lag_slow", s->value() > 0 ? QJsonValue(s->value()) : QJsonValue()}}, tr("Slow-down limit"));
             });
             h->addWidget(it.real);
         } else if (key == "fixed") {
@@ -618,7 +629,10 @@ private:
             for (int n = 0; n <= 4; n++)
                 it.choice->addItem(QString::number(n), n);
             QComboBox *c = it.choice;
-            connect(c, &QComboBox::activated, this, [this, c] { setSettings(QJsonObject{{"cfs", c->currentData().toInt()}}, tr("Number of CFS boxes")); });
+            connect(c, &QComboBox::activated, this, [this, c] {
+                if (c->currentData().toInt() != c->property("shown").toInt())
+                    setSettings(QJsonObject{{"cfs", c->currentData().toInt()}}, tr("Number of CFS boxes"));
+            });
             h->addWidget(it.choice);
         } else if (key == "sound") {
             it.onOff = new Switch;
@@ -710,6 +724,7 @@ private:
                     if (v > it.spin->maximum())     // (set higher on the command line: shown as it is)
                         it.spin->setMaximum(v);
                     it.spin->setValue(v);
+                    it.spin->setProperty("shown", it.spin->value());
                     it.spin->setEnabled(can);
                     it.spin->setVisible(kind == "number" || isOn(saved));
                     it.spin->setToolTip(t["warning"].toString());
@@ -758,6 +773,7 @@ private:
                     for (const auto &v : status["networks"].toArray())
                         it.choice->addItem(netName(v.toString()), v.toString());
                     it.choice->setCurrentIndex(qMax(0, it.choice->findData(netNow)));
+                    it.choice->setProperty("shown", it.choice->currentData());
                     // (a network whose part is disabled can't be chosen: said in the list)
                     if (auto *m = qobject_cast<QStandardItemModel *>(it.choice->model()))
                         for (int i = 0; i < it.choice->count(); i++)
@@ -888,7 +904,9 @@ private:
                             "or one of Klipper's deadlines gets close; Klipper never sees the clock jump. Default: at most 20 times; 1: never.");
                 if (!it.real->hasFocus()) {
                     QSignalBlocker b(it.real);
-                    it.real->setValue(set["lag_slow"].toDouble());
+                    // (a number, or the text the command line stores: "lag_slow=20")
+                    it.real->setValue(set["lag_slow"].toVariant().toDouble());
+                    it.real->setProperty("shown", it.real->value());
                 }
             } else if (it.key == "fixed") {
                 QStringList fixed;
@@ -920,6 +938,7 @@ private:
                     if (!it.choice->view()->isVisible()) {
                         QSignalBlocker b(it.choice);
                         it.choice->setCurrentIndex(int(c.boxes.size()));
+                        it.choice->setProperty("shown", int(c.boxes.size()));
                     }
                     it.choice->setEnabled(c.fitted);
                     it.link->setText(!c.fitted ? tr("Needs the kit.")
