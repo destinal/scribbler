@@ -181,6 +181,8 @@ struct GT9xxState {
     I2CSlave parent_obj;
     X2000State *m;
     int int_gpio;                   /* the interrupt line's pin */
+    int rst_gpio;                   /* the reset line's pin; -1: not on a pin of the board's computer */
+    bool in_reset;                  /* the reset line is low: the chip answers nothing */
     unsigned w, h;                  /* the chip's frame */
     uint16_t reg;
     unsigned byte;
@@ -234,8 +236,38 @@ static void gt9xx_report(void *opaque)
     }
 }
 
+/*
+ * The chip's bus address is not fixed: it takes it at the end of each reset from the level of
+ * its interrupt pin - high: 0x14 (0x28/0x29 on the wire), low: 0x5d (0xba/0xbb) [Goodix GT911
+ * data sheet, "I2C address selection" in the power-on timing; and so the drivers do it: Goodix's
+ * reference driver, which Creality's gt9xx_touch.ko is built from, pulls reset low, sets INT to
+ * "address is 0x14", lets reset go and makes it an input again - gtp_reset_guitar()].  It keeps
+ * the address until its next reset: a restart of the board's computer does not reset the chip.
+ * While reset is low it answers nothing.
+ */
+static void gt9xx_reset_line(void *opaque, int n, int level)
+{
+    GT9xxState *s = opaque;
+
+    if (!level) {
+        s->in_reset = true;
+        return;
+    }
+    if (s->in_reset) {
+        bool high = s->m->gpio[s->int_gpio / 32].level >> s->int_gpio % 32 & 1;
+
+        s->in_reset = false;
+        i2c_slave_set_address(I2C_SLAVE(s), high ? 0x14 : 0x5d);
+        *gt9xx_at(s, 0x814e) = 0;
+        s->posted = s->taken = 0;
+    }
+}
+
 static int gt9xx_event(I2CSlave *i2c, enum i2c_event event)
 {
+    if (X2000_GT9XX(i2c)->in_reset) {
+        return -1;                              /* no acknowledge */
+    }
     if (event == I2C_START_SEND) {
         X2000_GT9XX(i2c)->byte = 0;
     }
@@ -327,14 +359,24 @@ static const TypeInfo gt9xx_types[] = {
 
 DEFINE_TYPES(gt9xx_types)
 
-void x2000_gt9xx_init(X2000State *m, I2CBus *bus, int int_gpio, unsigned width, unsigned height)
+void x2000_gt9xx_init(X2000State *m, I2CBus *bus, int int_gpio, int rst_gpio, uint8_t addr, unsigned width, unsigned height)
 {
-    GT9xxState *s = X2000_GT9XX(i2c_slave_create_simple(bus, TYPE_X2000_GT9XX, 0x14));
+    GT9xxState *s = X2000_GT9XX(i2c_slave_create_simple(bus, TYPE_X2000_GT9XX, addr));
     uint8_t *cfg = gt9xx_at(s, 0x8047), sum = 0;
     int i;
 
     s->m = m;
     s->int_gpio = int_gpio;
+    s->rst_gpio = rst_gpio;
+    if (rst_gpio >= 0) {
+        /*
+         * The reset line rests high: the driver leaves the pin an input after its pulse, and the
+         * chip works on - a pull-up on the board (not seen; the chip could not work otherwise).
+         */
+        qemu_set_irq(m->gpio_in[rst_gpio], 1);
+        m->gpio[rst_gpio / 32].watch |= 1u << rst_gpio % 32;
+        m->gpio_out[rst_gpio] = qemu_allocate_irq(gt9xx_reset_line, s, 0);
+    }
     s->w = width;
     s->h = height;
     s->report = timer_new_ns(QEMU_CLOCK_VIRTUAL, gt9xx_report, s);

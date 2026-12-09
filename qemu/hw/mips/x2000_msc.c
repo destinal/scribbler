@@ -28,6 +28,8 @@
 #define TRNS_ACMD23     0x0008
 #define PRNSTS_DOING    0x0300      /* a read or a write is under way */
 
+#define NIS_CARDINT     0x0100
+
 static const MemoryRegionOps *sdhci_ops;
 
 static uint64_t x2000_msc_read(void *opaque, hwaddr addr, unsigned size)
@@ -35,8 +37,32 @@ static uint64_t x2000_msc_read(void *opaque, hwaddr addr, unsigned size)
     return sdhci_ops->read(opaque, addr, size);
 }
 
+/*
+ * The card's interrupt (an SDIO card's, on DAT1; QEMU's controller has none).  The status bit
+ * is the wire's level while its status enable is set: writing a one to it does not clear it,
+ * the driver takes the enable away until it has served the card [SD Host Controller Simplified
+ * Specification 3.00, 2.2.18 "Card Interrupt"].
+ */
+static bool x2000_msc_card_asks(SDHCIState *s)
+{
+    X2000State *m = X2000_MACHINE(qdev_get_machine());
+    int i;
+
+    for (i = 0; i < 3; i++) {
+        if (m->msc[i] == s) {
+            return m->msc_card_irq[i];
+        }
+    }
+    return false;
+}
+
 static void x2000_msc_irq(SDHCIState *s)
 {
+    if (x2000_msc_card_asks(s) && (s->norintstsen & NIS_CARDINT)) {
+        s->norintsts |= NIS_CARDINT;
+    } else {
+        s->norintsts &= ~NIS_CARDINT;
+    }
     if (s->norintsts & s->norintstsen & NIS_ERR) {
         s->norintsts |= NIS_ERR;
     }
@@ -111,6 +137,9 @@ static void x2000_msc_write(void *opaque, hwaddr addr, uint64_t val, unsigned si
         sdbus_do_command(&s->sdbus, &req, resp, sizeof(resp));
     }
     sdhci_ops->write(opaque, addr, val, size);
+    if (x2000_msc_card_asks(s) || (s->norintsts & NIS_CARDINT)) {
+        x2000_msc_irq(s);
+    }
     if (addr <= REG_BLKGAP && addr + size > REG_BLKGAP && idle &&
         (val >> ((REG_BLKGAP - addr) * 8)) & 1) {
         s->norintsts |= NIS_TRSCMP;
@@ -125,6 +154,14 @@ static void x2000_msc_write(void *opaque, hwaddr addr, uint64_t val, unsigned si
         s->rspreg[0] = 0x00000900;              /* ready for data, state: transfer */
         x2000_msc_irq(s);
     }
+}
+
+void x2000_msc_card_irq(void *opaque, int n, int level)
+{
+    X2000State *m = opaque;
+
+    m->msc_card_irq[n] = level;
+    x2000_msc_irq(m->msc[n]);
 }
 
 static const MemoryRegionOps x2000_msc_ops = {

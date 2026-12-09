@@ -32,6 +32,53 @@ pub const SSH_GUEST_PORT: u16 = 22;
 /// The camera streamer's port on a printer: forwarded, and no web page of its own (a stream).
 pub const CAMERA_GUEST_PORT: u16 = 8080;
 
+/// The printer's setting for a system of the user's own, started in place of the one on its disk
+/// (`set ID kernel=FILE`, the Ingenic X2000E boards), and the copy of that file in the printer's folder.
+pub const OWN_KERNEL: &str = "kernel";
+pub const OWN_KERNEL_FILE: &str = "own-kernel.uimage";
+
+/// Whether `image` is a kernel the board's emulator can start by itself: a legacy uImage that the
+/// loader does not have to unpack (x2000.c). The error completes "FILE ...".
+pub fn check_own_kernel(image: &[u8]) -> std::result::Result<(), String> {
+    if image.len() < 64 || image[..4] != [0x27, 0x05, 0x19, 0x56] {
+        return Err("is not a uImage (a kernel image with U-Boot's 64-byte header)".into());
+    }
+    if image[31] != 0 {
+        return Err("is a uImage the loader would have to unpack; only one that unpacks itself can be started".into());
+    }
+    let size = u32::from_be_bytes([image[12], image[13], image[14], image[15]]) as usize;
+    if size > image.len() - 64 {
+        return Err("is cut short".into());
+    }
+    Ok(())
+}
+
+/// The setting `ports`: the printer's TCP ports to bring to this computer beside the usual ones,
+/// "5560,8000" (or a list of numbers); "off" or nothing: none. At most eight.
+pub fn check_ports(v: &Value) -> std::result::Result<Vec<u16>, String> {
+    let words: Vec<String> = match v {
+        Value::Array(a) => a.iter().map(|x| x.as_str().map(str::to_string).unwrap_or_else(|| x.to_string())).collect(),
+        Value::Number(n) => vec![n.to_string()],
+        Value::String(t) if t == "off" || t.is_empty() => Vec::new(),
+        Value::String(t) => t.split(',').map(|w| w.trim().to_string()).collect(),
+        _ => return Err("ports: port numbers of the printer, comma-separated (ports=5560,8000), or off".into()),
+    };
+    let mut list: Vec<u16> = Vec::new();
+    for w in words {
+        let p = w.parse::<u16>().ok().filter(|p| *p != 0).ok_or_else(|| format!("ports: \"{w}\" is not a port number (1 to 65535)"))?;
+        if GUEST_PORTS.contains(&p) || MORE_GUEST_PORTS.contains(&p) {
+            return Err(format!("ports: the printer's port {p} is on this computer already (see status)"));
+        }
+        if !list.contains(&p) {
+            list.push(p);
+        }
+    }
+    if list.len() > 8 {
+        return Err("ports: at most eight".into());
+    }
+    Ok(list)
+}
+
 /// Where the ports of MORE_GUEST_PORTS are given from (below them: net_port's, from 8401 up)
 const MORE_PORTS_FROM: u64 = 8701;
 
@@ -993,7 +1040,7 @@ impl Machine {
             if !self.meta["net_more"].is_object() {
                 self.meta["net_more"] = json!({});
             }
-            for g in MORE_GUEST_PORTS {
+            for g in self.more_guest_ports() {
                 if !self.meta["net_more"][g.to_string()].is_u64() {
                     let mut port = MORE_PORTS_FROM;
                     while taken(&used, port) {
@@ -1027,7 +1074,18 @@ impl Machine {
     /// The printer's ports added since GUEST_PORTS that it was given (`allocate_ports`): (its
     /// port on the printer, the port of this computer).
     pub fn net_more(&self) -> Vec<(u16, u64)> {
-        MORE_GUEST_PORTS.iter().filter_map(|g| self.meta["net_more"][g.to_string()].as_u64().map(|p| (*g, p))).collect()
+        self.more_guest_ports().iter().filter_map(|g| self.meta["net_more"][g.to_string()].as_u64().map(|p| (*g, p))).collect()
+    }
+
+    /// MORE_GUEST_PORTS and the ports the printer's setting `ports` adds.
+    fn more_guest_ports(&self) -> Vec<u16> {
+        let mut all = MORE_GUEST_PORTS.to_vec();
+        for p in self.meta["settings"]["ports"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+            if !all.contains(&(p as u16)) {
+                all.push(p as u16);
+            }
+        }
+        all
     }
 
     fn start_with(&mut self, tied: bool) -> Result<(Option<String>, Option<Tie>)> {
@@ -1905,6 +1963,56 @@ impl Machine {
                 }
                 let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
                 self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
+            } else if k == OWN_KERNEL {
+                // a system of the user's own, started in place of the one on the printer's disk (x2000.c -kernel): from the next start
+                if self.board().map(|b| !matches!(b.machine(), "k1" | "nebula")).unwrap_or(true) {
+                    bail!("kernel: only on the Ingenic X2000E boards (the K1 family, the Nebula Pad's printers)");
+                }
+                let kept = self.dir.join(OWN_KERNEL_FILE);
+                match v.as_str() {
+                    Some("off" | "") => {
+                        let _ = std::fs::remove_file(&kept);
+                        if let Some(o) = self.meta["settings"].as_object_mut() {
+                            o.remove(k);
+                        }
+                    }
+                    Some(file) => {
+                        let image = std::fs::read(file).with_context(|| format!("kernel: cannot read {file}"))?;
+                        check_own_kernel(&image).map_err(|e| anyhow!("kernel: {file} {e}"))?;
+                        std::fs::write(&kept, &image)?;
+                        // (the file's name only, never its path: no home folder in the settings)
+                        let name = Path::new(file).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        self.meta["settings"][k] = json!(name);
+                    }
+                    None => bail!("kernel: a uImage file, or off"),
+                }
+            } else if k == "touch_addr" {
+                // the K1 family's touch chip (a Goodix GT9xx): its bus address from power-on until a system resets it (x2000.c touch-addr)
+                if self.board().map(|b| b.machine() != "k1").unwrap_or(true) {
+                    bail!("touch_addr: only on the K1 family's boards (their touch chip takes its address at a reset)");
+                }
+                match v.as_str().map(str::to_ascii_lowercase).as_deref() {
+                    Some("0x5d") => {
+                        if let Some(o) = self.meta["settings"].as_object_mut() {
+                            o.remove(k);
+                        }
+                    }
+                    Some("0x14") => self.meta["settings"][k] = json!("0x14"),
+                    _ => bail!("touch_addr: 0x5d (the default) or 0x14"),
+                }
+            } else if k == "ports" {
+                // more of the printer's TCP ports on this computer, beside the usual ones (`allocate_ports`): from the next start
+                let list = check_ports(v).map_err(|e| anyhow!(e))?;
+                if let Some(o) = self.meta["net_more"].as_object_mut() {
+                    o.retain(|g, _| MORE_GUEST_PORTS.iter().any(|m| m.to_string() == *g) || list.iter().any(|p| p.to_string() == *g));
+                }
+                if list.is_empty() {
+                    if let Some(o) = self.meta["settings"].as_object_mut() {
+                        o.remove(k);
+                    }
+                } else {
+                    self.meta["settings"][k] = json!(list);
+                }
             } else if k == "fast_restart" {
                 // LESS FAITHFUL, opt-in: Creality's loader in the chips skips its 16 s after a reset the chip's own program
                 // asked for (the chips' boot-fast=on, runner.rs chip_args_with): from the next start
@@ -3152,5 +3260,41 @@ mod heat_tests {
         assert_eq!(heat_description(&json!({"fast_heat": "off", "heat_scale": 1})), None);
         assert_eq!(heat_description(&json!({"fast_heat": "on"})), Some(json!({"fast": FAST_HEAT, "scale": 1.0})));
         assert_eq!(heat_description(&json!({"heat_scale": 10})), Some(json!({"fast": 1.0, "scale": 10.0})));
+    }
+}
+
+#[cfg(test)]
+mod own_kernel_tests {
+    use super::*;
+
+    fn uimage(compression: u8, data: usize, stated: u32) -> Vec<u8> {
+        let mut b = vec![0u8; 64 + data];
+        b[..4].copy_from_slice(&[0x27, 0x05, 0x19, 0x56]);
+        b[12..16].copy_from_slice(&stated.to_be_bytes());
+        b[31] = compression;
+        b
+    }
+
+    #[test]
+    fn a_kernel_of_ones_own_is_a_whole_uimage_that_unpacks_itself() {
+        assert!(check_own_kernel(&uimage(0, 4096, 4096)).is_ok());
+        assert!(check_own_kernel(&uimage(0, 4096, 100)).is_ok(), "what follows the image is ignored");
+        assert!(check_own_kernel(&uimage(1, 4096, 4096)).unwrap_err().contains("unpack"));
+        assert!(check_own_kernel(&uimage(0, 4096, 4097)).unwrap_err().contains("cut short"));
+        assert!(check_own_kernel(&[0u8; 4096]).unwrap_err().contains("not a uImage"));
+        assert!(check_own_kernel(&[0x27, 0x05, 0x19, 0x56]).is_err());
+    }
+
+    #[test]
+    fn more_ports_are_a_short_list_of_ports_not_forwarded_already() {
+        assert_eq!(check_ports(&json!("5560, 8000")).unwrap(), vec![5560, 8000]);
+        assert_eq!(check_ports(&json!(5560)).unwrap(), vec![5560]);
+        assert_eq!(check_ports(&json!([5560, "8000", 5560])).unwrap(), vec![5560, 8000]);
+        assert!(check_ports(&json!("off")).unwrap().is_empty());
+        assert!(check_ports(&json!("80")).unwrap_err().contains("already"), "port 80 is one of the usual ones");
+        assert!(check_ports(&json!("0")).is_err());
+        assert!(check_ports(&json!("70000")).is_err());
+        assert!(check_ports(&json!("ssh")).is_err());
+        assert!(check_ports(&json!("1,2,3,4,5,6,7,8,9")).unwrap_err().contains("eight"));
     }
 }

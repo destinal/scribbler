@@ -1015,6 +1015,10 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
             machine += ",eth-phy-power=PB28,eth-phy-wedge=on";
         }
     }
+    if board.machine() == "k1" && s.settings["touch_addr"] == "0x14" {
+        // the touch chip's address before any system has reset it (`set ID touch_addr=`; 0x5d unless said)
+        machine += ",touch-addr=0x14";
+    }
     if let Some((_, option)) = shell.filter(|(_, o)| !o.is_empty()) {
         machine += &format!(",{option}");
     }
@@ -1041,6 +1045,13 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
         // boot0's work is the emulator's; what it loads is the update's boot package
         add("-bios");
         add(&s.dir.join(bios).display().to_string());
+    }
+    if let Some(own) =
+        s.settings[crate::machine::OWN_KERNEL].as_str().map(|_| s.dir.join(crate::machine::OWN_KERNEL_FILE)).filter(|f| f.is_file())
+    {
+        // a system of the user's own in place of the one on the disk (`set ID kernel=FILE`; x2000.c)
+        add("-kernel");
+        add(&own.display().to_string());
     }
     if let Some((kernel, dtb, append)) = board.kernel() {
         // the board's boot chain is not run: the emulator starts the kernel itself (the Snapmaker U1)
@@ -1860,6 +1871,27 @@ mod tests {
         );
         assert_eq!(machine, "k1,ethernet=on,eth-trace=/m/eth-trace.log,eth-phy-power=PB28,eth-phy-wedge=on");
         assert!(line(&args).ends_with("-nic user,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,hostfwd=tcp:127.0.0.1:8408-:7125"));
+        // the touch chip's address before a system has reset it, and a port of the user's choosing
+        let touch = json!({"network": "wifi", "touch_addr": "0x14", "ports": [5560]});
+        let (machine, args) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &touch,
+                net_port: Some(8405),
+                net_more: &[(5560, 8707)],
+                adb_port: None,
+                chips: &chips[..1],
+                unwired: &[],
+            },
+            &mut ends,
+        );
+        assert!(machine.contains(",touch-addr=0x14"), "{machine}");
+        assert!(line(&args).contains("hostfwd=tcp:127.0.0.1:8707-:5560"), "{}", line(&args));
+        // (a kernel of the user's own is passed only while its copy is in the printer's folder: none in /m)
+        assert!(!args.iter().any(|a| a == "-kernel"));
         // a port added since (Mainsail's 4409), at a port of this computer of its own: the others as they were
         let (_, args) = board_args(
             &k1,

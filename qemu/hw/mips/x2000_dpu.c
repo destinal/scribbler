@@ -63,6 +63,7 @@ typedef struct X2000Dpu {
     uint32_t reg[0x10000 / 4];
     uint32_t st;                    /* event flags */
     bool cmp, srd;                  /* which path runs */
+    bool frame_given;               /* DC_FRM_CFG_ADDR written while the composer runs: its next frame */
     uint32_t frame, chain;          /* descriptor being shown / next one to take */
     uint32_t shown, shown_srd;      /* what the window draws from (0: nothing) */
     bool shown_is_srd;
@@ -103,9 +104,12 @@ static void dpu_vsync(void *opaque)
         } else if (desc[2] & 8) {               /* go on with the simple-read chain */
             d->cmp = false;
             d->srd = true;
+        } else if (d->frame_given) {
+            d->frame = d->reg[DC_FRM_CFG_ADDR >> 2];
         } else {
             d->frame = desc[0];
         }
+        d->frame_given = false;
     } else if (d->srd) {
         dpu_read_mem(d->chain, desc, 5 * 4);
         d->shown_srd = d->chain;
@@ -165,6 +169,18 @@ static void dpu_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 
     d->reg[addr >> 2] = val;
     switch (addr) {
+    case DC_FRM_CFG_ADDR:
+        /*
+         * A frame's address given while the composer runs is the frame it goes on with, in
+         * place of the one its current frame names as next.  Ingenic's driver for Linux 6.6
+         * relies on it (fb_stage/dpu_ctrl.c dpu_ctrl_comp_start): its frames each name
+         * themselves as next, it writes the next one's address here without a start, and
+         * waits - "until the hardware has really read the descriptor", 400 ms at most - for
+         * the "composing begun" interrupt at which DC_FRM_CHAIN_SITE reads that address.
+         * Inferred from that driver; the controller's manual was not seen.
+         */
+        d->frame_given = d->cmp;
+        break;
     case DC_FRM_CFG_CTRL:
         if (val & 1) {
             uint32_t ctrl;
@@ -182,6 +198,7 @@ static void dpu_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
                 break;
             }
             d->frame = d->reg[DC_FRM_CFG_ADDR >> 2];
+            d->frame_given = false;
             d->cmp = true;
             d->srd = false;
             dpu_kick(d);

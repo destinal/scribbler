@@ -242,6 +242,15 @@ const USAGE: &str = "usage: scribbler <command>
                                      10 a K1's nozzle swings 211..227 C around 220), and PID_CALIBRATE gives values for the
                                      faster heater - leave it at 1 when calibrating).
                                      Both take effect at the next start
+                                     kernel (FILE|off: a system of your own in place of the one on the printer's disk, on
+                                     the K1 family and the Nebula Pad's printers. FILE is a uImage that unpacks itself and
+                                     needs nothing passed to it, such as nocry's rescue image; it is copied into the
+                                     printer's folder. The disk stays as it is and the system can use it),
+                                     ports (N,N...|off: more of the printer's TCP ports on this computer, beside the usual
+                                     ones; where each is: status's net_more),
+                                     touch_addr (0x5d|0x14, the K1 family: the touch chip's bus address from power-on until
+                                     a system resets it; Creality's sets 0x14 itself).
+                                     All three take effect at the next start
                                      fast_restart (on|off, less faithful, off unless chosen: on printers whose controller
                                      chips start in Creality's boot loader, FIRMWARE_RESTART skips the 16 s the loader
                                      waits for a handshake after a chip resets itself - about 10 s sooner; switching the
@@ -512,6 +521,11 @@ const USAGE: &str = "usage: scribbler <command>
                                      --wav FILE: as a sound file. The launcher's window plays them on this computer's
                                      sound card (set ID sound=on|off, sound_volume=0..100; not set: per its Preferences)
 For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an error state, 3 could not be done):
+  touch ID X Y [--hold SECONDS]      a finger on the printer's screen at X, Y (pixels, as its window shows it), for a
+                                     quarter of a second or as long as --hold says. A hold started right after `start`
+                                     is there when the boot loader looks: with nocryboot and a stored rescue system,
+                                     `start ID` then `touch ID 240 400 --hold 30` brings up the rescue system, as holding
+                                     the real screen at power-on does. In the window: press and hold the mouse button
   wait ID STATE [--timeout S] [--grace S] [--quiet]
                                      until the printer is: running | ready (Klipper ready) | idle (ready, not printing, no
                                      commands running) | printing | print-done (complete, cancelled or failed; also one that
@@ -1218,6 +1232,7 @@ fn go(args: &[String]) -> Result<()> {
         }
         "delete" => id()?.delete()?,
         "wait" => jobs::wait(args)?,
+        "touch" => jobs::touch(args)?,
         "run-test" => jobs::run_test(args)?,
         "logs" => jobs::logs(args)?,
         "snapshot" => jobs::snapshot(args)?,

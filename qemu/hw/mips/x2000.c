@@ -22,6 +22,7 @@
 #include "hw/char/serial-mm.h"
 #include "hw/sd/sd.h"
 #include "hw/i2c/designware_i2c.h"
+#include "hw/i2c/bitbang_i2c.h"
 #include "hw/net/npcm_gmac.h"
 #include "hw/usb/hcd-dwc2.h"
 #include "hw/usb/usb.h"
@@ -81,6 +82,88 @@ static bool x2000_load_spl(X2000State *s)
     return true;
 }
 
+/*
+ * "-kernel FILE": a system of the user's own, started in place of the one on the eMMC.  FILE is a
+ * legacy uImage that needs nothing passed to it (not compressed by U-Boot's reckoning: a kernel
+ * that unpacks itself, with its device tree and, if it wants one, its RAM disk inside) - the form
+ * nocryboot and Ingenic's loaders start.  The board's own loader does not run; what it would have
+ * done to the chip before the jump is put here:
+ *  - the clock unit as Creality's first-stage loader leaves it (x2000_loader_clocks[]: SEEN, the
+ *    loader of a K1C's stock eMMC run in this emulator, 2026-12-09, its writes to the unit in
+ *    their order; the kernel's clock driver reads the PLLs and dividers from there);
+ *  - the kernel's arguments as that loader passes them: a0 = 2, a1 = { "", line }, and the line
+ *    is -append's ("" unless given: the kernel's own, from its device tree, then stands alone).
+ * The eMMC, if the machine has one, is there for the system to use.
+ */
+#define UIMAGE_MAGIC    0x27051956
+#define KERNEL_ARGV_AT  0x00008000      /* the argument strings: low memory, below any kernel */
+
+static const struct { hwaddr reg; uint32_t val; } x2000_loader_clocks[] = {
+    { 0x20, 0 }, { 0xec, 7 }, { 0x28, 0 }, { 0x24, 0 },
+    { 0x00, 0x9a094410 },       /* CPCCR */
+    { 0x10, 0x03100861 },       /* CPAPCR: the loader's console says 03100869 - with the "on" bit the unit adds */
+    { 0x14, 0x07c04841 },       /* CPMPCR (07c04849) */
+    { 0x18, 0x03101861 },       /* CPEPCR (03101869) */
+    { 0x2c, 0xa0000002 },       /* DDRCDR */
+    { 0x30, 0x680000fe }, { 0x4c, 0x680000fe }, { 0x50, 0x60000002 }, { 0x54, 0x680000fe }, { 0x58, 0x680000fe },
+    { 0x5c, 0x680000fe }, { 0x60, 0x40000000 }, { 0x64, 0x680000fe }, { 0x68, 0x60200007 }, { 0x6c, 0x680000fe },
+    { 0x74, 0x680000fe }, { 0x78, 0x680000fe }, { 0x7c, 0x40000000 }, { 0x84, 0x40000000 }, { 0x8c, 0x40000000 },
+    { 0xa4, 0x40000000 }, { 0xa8, 0x40000000 }, { 0xdc, 0x680000fe },
+};
+
+static bool x2000_load_kernel(X2000State *s)
+{
+    MachineState *ms = MACHINE(s);
+    CPUMIPSState *env = &s->cpu[0]->env;
+    const char *line = ms->kernel_cmdline ? ms->kernel_cmdline : "";
+    g_autofree char *img = NULL;
+    uint32_t size, load, ep, argv[2], at = KERNEL_ARGV_AT;
+    gsize len;
+    int i;
+
+    if (!g_file_get_contents(ms->kernel_filename, &img, &len, NULL)) {
+        error_report("cannot read the kernel '%s'", ms->kernel_filename);
+        exit(1);
+    }
+    if (len < 64 || ldl_be_p(img) != UIMAGE_MAGIC) {
+        error_report("%s is not a uImage (a kernel image with U-Boot's 64-byte header)", ms->kernel_filename);
+        exit(1);
+    }
+    size = ldl_be_p(img + 12);
+    load = ldl_be_p(img + 16);
+    ep = ldl_be_p(img + 20);
+    if (img[31] != 0) {
+        error_report("%s: a uImage for the loader to unpack (compression %u) is not supported; one that unpacks itself is",
+                     ms->kernel_filename, (uint8_t)img[31]);
+        exit(1);
+    }
+    if (size > len - 64 || (load & 0x1fffffff) + (uint64_t)size > MIN(ms->ram_size, 256 * MiB)) {
+        error_report("%s: the uImage is cut short, or does not fit the board's memory at %#x", ms->kernel_filename, load);
+        exit(1);
+    }
+    address_space_write(&address_space_memory, load & 0x1fffffff, MEMTXATTRS_UNSPECIFIED, img + 64, size);
+    for (i = 0; i < ARRAY_SIZE(x2000_loader_clocks); i++) {
+        s->cpm[x2000_loader_clocks[i].reg >> 2] = x2000_loader_clocks[i].val;
+    }
+
+    /* argv[0] (empty), argv[1] (the whole line), then the vector */
+    argv[0] = cpu_to_le32(0x80000000u | at);
+    address_space_write(&address_space_memory, at, MEMTXATTRS_UNSPECIFIED, "", 1);
+    at += 4;
+    argv[1] = cpu_to_le32(0x80000000u | at);
+    address_space_write(&address_space_memory, at, MEMTXATTRS_UNSPECIFIED, line, strlen(line) + 1);
+    at = ROUND_UP(at + strlen(line) + 1, 4);
+    address_space_write(&address_space_memory, at, MEMTXATTRS_UNSPECIFIED, argv, sizeof(argv));
+    env->active_tc.gpr[4] = 2;
+    env->active_tc.gpr[5] = (int32_t)(0x80000000u | at);
+    env->active_tc.gpr[6] = 0;
+    env->active_tc.gpr[7] = 0;
+    env->CP0_Status &= ~(1 << CP0St_ERL);
+    cpu_set_pc(CPU(s->cpu[0]), (int32_t)ep);
+    info_report("x2000: -kernel: the uImage \"%.32s\" starts at %#x in place of the system on the eMMC", img + 32, ep);
+    return true;
+}
+
 static void x2000_reset(void *opaque)
 {
     X2000State *s = opaque;
@@ -100,6 +183,11 @@ static void x2000_reset(void *opaque)
             CPU(s->cpu[0])->halted = 1;
             s->in_reset[0] = true;
         }
+        return;
+    }
+    if (MACHINE(s)->kernel_filename) {
+        s->usb_boot = false;
+        x2000_load_kernel(s);
         return;
     }
     s->usb_boot = !x2000_load_spl(s);
@@ -190,6 +278,66 @@ static void x2000_chip_lines_init(X2000State *s)
         s->gpio_out[pins[i]] = irq[i];
     }
     qemu_register_reset(x2000_chip_lines_reset, s);
+}
+
+/*
+ * I2C4's two wires worked as plain pins.  The touch chip hangs on PC25 (clock) and PC26 (data).
+ * The kernels give the pins to the I2C4 controller; a boot loader that wants to know whether
+ * the screen is touched (nocryboot) has no driver for the controller and works the bus by hand:
+ * the pins as open-drain GPIOs - driven low, or let go for the pull-up to raise.  So the same
+ * devices answer on the pins: what the system drives goes to QEMU's bit-banged master
+ * (hw/i2c/bitbang_i2c.c) on the controller's own bus, and the data wire's level - low while the
+ * system or a device holds it - is what the pin reads.  Let go, both wires read high (the bus's
+ * pull-ups: without them no I2C bus works).  While the pins belong to the controller nothing
+ * drives them here and the bus is the controller's alone.
+ */
+typedef struct X2000I2cPins {
+    bitbang_i2c_interface bb;
+    int scl, sda;                           /* GPIO numbers */
+    bool scl_up, sda_up;                    /* as the system leaves them: not driven low */
+    bool busy;
+} X2000I2cPins;
+
+void x2000_i2c_pins_update(X2000State *s, int port)
+{
+    X2000I2cPins *p = s->i2c_pins;
+    X2000Gpio *g = &s->gpio[port];
+    uint32_t low = ~g->intr & g->mask & ~g->pat1 & ~g->pat0;     /* plain outputs at 0 */
+    bool scl_up, sda_up;
+    int wire = -1;
+
+    if (p->busy || port != p->scl / 32) {
+        return;
+    }
+    scl_up = !(low >> p->scl % 32 & 1);
+    sda_up = !(low >> p->sda % 32 & 1);
+    if (scl_up != p->scl_up) {
+        p->scl_up = scl_up;
+        wire = bitbang_i2c_set(&p->bb, BITBANG_I2C_SCL, scl_up);
+    }
+    if (sda_up != p->sda_up) {
+        p->sda_up = sda_up;
+        wire = bitbang_i2c_set(&p->bb, BITBANG_I2C_SDA, sda_up);
+    }
+    if (wire >= 0) {
+        p->busy = true;
+        qemu_set_irq(s->gpio_in[p->sda], wire);
+        p->busy = false;
+    }
+}
+
+static void x2000_i2c_pins_init(X2000State *s, I2CBus *bus, int scl, int sda)
+{
+    X2000I2cPins *p = g_new0(X2000I2cPins, 1);
+
+    assert(scl / 32 == sda / 32);
+    bitbang_i2c_init(&p->bb, bus);
+    p->scl = scl;
+    p->sda = sda;
+    p->scl_up = p->sda_up = true;
+    qemu_set_irq(s->gpio_in[scl], 1);
+    qemu_set_irq(s->gpio_in[sda], 1);
+    s->i2c_pins = p;
 }
 
 /*
@@ -404,12 +552,16 @@ void x2000_init(MachineState *ms)
         sysbus_connect_irq(SYS_BUS_DEVICE(dev), 0, s->irq[s->soc->irq_i2c0 - n]);
         s->i2c[n] = I2C_BUS(qdev_get_child_bus(dev, "i2c-bus"));
     }
+    if (xc->ns2009 || xc->gt9xx) {
+        x2000_i2c_pins_init(s, s->i2c[4], 2 * 32 + 25, 2 * 32 + 26);       /* PC25, PC26 */
+    }
     if (xc->ns2009) {
         x2000_ns2009_init(s, s->i2c[4]);
         x2000_bl24c16_init(s, s->i2c[2]);       /* the printer's configuration memory, through the cable */
     }
     if (xc->gt9xx) {
-        x2000_gt9xx_init(s, s->i2c[4], 0 * 32 + 3, 480, 800);  /* PA03, a 480 x 800 panel */
+        /* interrupt PA03, reset PA00, a 480 x 800 panel; its address until a system resets it: touch-addr */
+        x2000_gt9xx_init(s, s->i2c[4], 0 * 32 + 3, 0 * 32 + 0, s->touch_addr == 0x14 ? 0x14 : 0x5d, 480, 800);
         x2000_bl24c16_init(s, s->i2c[2]);       /* the K1 has the configuration memory on its own board */
     }
 
@@ -494,6 +646,7 @@ void x2000_init(MachineState *ms)
     if (xc->sdio_wifi) {
         scribbler_bcm43430_init(qdev_get_child_bus(DEVICE(s->msc[1]), "sd-bus"),
                                 &s->gpio_in[X2000_MACHINE_GET_CLASS(s)->wifi_wake_gpio], TYPE_X2000_WIFI, false);
+        scribbler_bcm43430_card_irq(qemu_allocate_irq(x2000_msc_card_irq, s, 1));
     }
 
     qemu_register_reset(x2000_reset, s);
@@ -621,6 +774,11 @@ static void x2000_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "net-links",
         "Read only: which networks are in use, as JSON (ethernet: link and receiver on; wifi: joined)");
 
+    object_class_property_add_uint32_ptr(oc, "touch-addr", (uint32_t *)offsetof(X2000State, touch_addr), OBJ_PROP_FLAG_READWRITE);
+    object_class_property_set_description(oc, "touch-addr",
+        "The K1's touch chip's bus address from power-on until a system resets the chip: 0x5d (default) or 0x14. "
+        "The chip takes it from its interrupt pin's level at the end of a reset; what that level is on the board at "
+        "power-on, with nothing driving it, is not known (taken as low: 0x5d). Creality's system resets it to 0x14");
     object_class_property_add(oc, "rotate", "uint32", x2000_get_rotate, x2000_set_rotate, NULL, NULL);
     object_class_property_set_description(oc, "rotate",
         "Show the picture turned clockwise by 0, 90, 180 or 270 degrees (for a panel mounted on its side)");

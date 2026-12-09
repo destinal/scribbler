@@ -66,6 +66,48 @@ fn exit(code: i32) -> ! {
     std::process::exit(code)
 }
 
+/// `touch ID X Y [--hold SECONDS]`: a finger on the printer's screen, as a touch in its window.
+/// X, Y in the screen's pixels as the window shows it. With --hold it stays down that long - also
+/// across the printer's own restart, and from the moment a printer just switched on first listens,
+/// which is how a boot loader that looks for a held screen is told (nocryboot's way into its
+/// rescue system).
+pub fn touch(args: &[String]) -> Result<()> {
+    let (words, opts) = options(&args[1..], &["hold"])?;
+    check(&opts, &["hold"])?;
+    let (Some(id), Some(x), Some(y)) =
+        (words.first(), words.get(1).and_then(|w| w.parse::<f64>().ok()), words.get(2).and_then(|w| w.parse::<f64>().ok()))
+    else {
+        bail!("touch ID X Y [--hold SECONDS]   (X, Y: pixels of the screen as its window shows it)")
+    };
+    let hold = seconds(&opts, "hold")?.unwrap_or(Duration::from_millis(250));
+    let m = Machine::open(id)?;
+    let model = m.model();
+    let (w, h) = (model["screen"][0].as_f64().unwrap_or(800.0), model["screen"][1].as_f64().unwrap_or(480.0));
+    if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
+        bail!("touch: the screen is {w} x {h}; {x}, {y} is not on it");
+    }
+    // a printer switched on a moment ago: its emulator answers within a few seconds
+    let began = std::time::Instant::now();
+    let mut q = loop {
+        let end = m.endpoints().find("pad-qmp");
+        match end.map(|e| scribbler_core::qmp::Qmp::connect(&e, Duration::from_secs(2))) {
+            Some(Ok(q)) => break q,
+            _ if began.elapsed() > Duration::from_secs(15) => bail!("the printer does not answer (is it switched on?)"),
+            _ => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let at = |v: f64, size: f64| ((v * 32768.0 / size) as i64).clamp(0, 32767);
+    let button = |down: bool| serde_json::json!({"events": [{"type": "btn", "data": {"button": "left", "down": down}}]});
+    q.cmd(
+        "input-send-event",
+        serde_json::json!({"events": [{"type": "abs", "data": {"axis": "x", "value": at(x, w)}}, {"type": "abs", "data": {"axis": "y", "value": at(y, h)}}]}),
+    )?;
+    q.cmd("input-send-event", button(true))?;
+    std::thread::sleep(hold);
+    q.cmd("input-send-event", button(false))?;
+    Ok(())
+}
+
 pub fn wait(args: &[String]) -> Result<()> {
     let r = (|| -> Result<i32> {
         let (words, opts) = options(&args[1..], &["timeout", "grace"])?;

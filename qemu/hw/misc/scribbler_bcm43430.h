@@ -15,6 +15,8 @@ void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_mo
 /* the chip's enable line WL_REG_ON, as a qemu_irq handler (boards that switch the chip) */
 void scribbler_bcm43430_reg_on(void *opaque, int n, int level);
 /* joined to a network and past its key agreement: packets go through */
+/* the card's own interrupt on the SDIO bus (DAT1), for a host controller that takes it: high while it asks */
+void scribbler_bcm43430_card_irq(qemu_irq irq);
 bool scribbler_bcm43430_up(void);
 
 #endif

@@ -127,6 +127,7 @@ struct X2000State {
     I2CBus *i2c[6];
     SDHCIState *msc[3];
     bool msc_acmd23[3];             /* "auto CMD23" chosen in the transfer mode register */
+    bool msc_card_irq[3];           /* an SDIO card on the controller asks for attention (x2000_msc.c) */
     BlockBackend *emmc;
     uint32_t erase_start, erase_end;    /* sectors named by the eMMC erase commands */
     qemu_irq irq[X2000_NIRQ];       /* interrupt inputs, for the devices */
@@ -182,6 +183,8 @@ struct X2000State {
     char *eth_phy_reset, *eth_phy_power;   /* the PHY's reset pin (default PC05); a pin its supply follows (what-if) */
     bool eth_phy_wedge;             /* what-if: a PHY re-powered with its reset line high stops answering MDIO */
     struct X2000Pwm *pwm;           /* the PWM block and the buzzer on it (x2000_soc.c), where the layout has one */
+    uint32_t touch_addr;            /* the K1's touch chip's bus address at power-on (0x5d or 0x14): x2000.c */
+    struct X2000I2cPins *i2c_pins;  /* I2C4's two wires driven as plain pins (x2000.c) */
     struct ChipLines *chip_lines;   /* the chips' supply and the mainboard chip's NRST, as the chips' emulators see them (x2000.c) */
     bool chip_off, chip_low;        /* ... as last written: the supply off, NRST low */
 };
@@ -200,12 +203,18 @@ void x2000_soc_init(X2000State *s, MemoryRegion *sysmem);
 void x2000_soc_reset(X2000State *s);
 void x2000_update_irq(X2000State *s);
 
+/* x2000.c */
+void x2000_i2c_pins_update(X2000State *s, int port);
+
+/* x2000_msc.c */
+void x2000_msc_card_irq(void *opaque, int n, int level);
+
 /* x2000_eeprom.c */
 void x2000_bl24c16_init(X2000State *s, I2CBus *bus);
 
 /* x2000_touch.c */
 void x2000_ns2009_init(X2000State *s, I2CBus *bus);
-void x2000_gt9xx_init(X2000State *s, I2CBus *bus, int int_gpio, unsigned width, unsigned height);
+void x2000_gt9xx_init(X2000State *s, I2CBus *bus, int int_gpio, int rst_gpio, uint8_t addr, unsigned width, unsigned height);
 
 
 /* x2000_eth.c */

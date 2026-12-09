@@ -69,6 +69,7 @@
 
 typedef struct Bcm43430 {
     qemu_irq *wake;                 /* the chip's interrupt line to the SoC: a GPIO input of the board's */
+    qemu_irq card_irq;              /* the card's interrupt on the bus (DAT1), where the host controller takes it */
     bool has_reg_on, powered;       /* the board switches the chip (WL_REG_ON); the line's level */
     const char *nic_model;
     NICState *nic;
@@ -84,6 +85,8 @@ typedef struct Bcm43430 {
         unsigned func, addr, len, pos;
         uint8_t buf[512 * 512];
     } xfer;
+    uint8_t tx_frame[4096];         /* a frame from the host that came in more than one write, so far */
+    unsigned tx_have;
 
     /* the chip behind function 1 */
     uint8_t ram[WIFI_RAM_SIZE];
@@ -114,6 +117,13 @@ typedef struct Bcm43430 {
 static Bcm43430 *the_wifi;         /* one chip per board; the card object carries no state of its own */
 
 /* Joined to a network and past its key agreement: the frames go through (the machine's "net-links") */
+void scribbler_bcm43430_card_irq(qemu_irq irq)
+{
+    if (the_wifi) {
+        the_wifi->card_irq = irq;
+    }
+}
+
 bool scribbler_bcm43430_up(void)
 {
     return the_wifi && the_wifi->on_air && the_wifi->joined && the_wifi->link.state == 3;
@@ -124,10 +134,28 @@ bool scribbler_bcm43430_up(void)
 
 /* ---- frames to the host ---- */
 
+/*
+ * The card's own interrupt, the SDIO standard's: the card holds the bus's DAT1 wire low while
+ * function 1 has something to say and the host has enabled it - the card's "interrupt enable"
+ * register (0x04): bit 0 all of them, bit 1 function 1's [SDIO Simplified Specification 3.00,
+ * 6.9 and 8].  It is how a driver is told when it was not given the "host wake" line: the
+ * kernel's brcmfmac without an out-of-band interrupt in its device tree node claims function
+ * 1's interrupt and reads the chip's interrupt status there (bcmsdh.c brcmf_sdiod_intr_register,
+ * brcmf_sdiod_ib_irqhandler); function 2's handler does nothing.  What the chip has to say is
+ * the same as on the wake line: its interrupt status under the host's mask.
+ */
+static bool wifi_card_irq(Bcm43430 *w)
+{
+    return (w->intstatus & w->hostintmask) && (w->f0[0x04] & 0x03) == 0x03;
+}
+
 static void wifi_irq(Bcm43430 *w)
 {
     if (!g_queue_is_empty(&w->rxq)) {
         w->intstatus |= I_HMB_FRAME_IND;
+    }
+    if (w->card_irq) {
+        qemu_set_irq(w->card_irq, wifi_card_irq(w));
     }
     qemu_set_irq(*w->wake, !!(w->intstatus & w->hostintmask));
 }
@@ -502,6 +530,16 @@ static void wifi_command(Bcm43430 *w, const uint8_t *req, size_t reqlen)
             out[2] = n;
             out[3] = sizeof(w->event_mask);
             memcpy(out + 4, w->event_mask, n);
+        } else if (cmd == 262 && !set && !strcmp(name, "chanspecs") && (lduw_le_p(val) & 0x3800) > 0x1000) {
+            /*
+             * The channels of one width, asked for with a channel word that names it (bits 11
+             * to 13: 2 is 20 MHz, 3 is 40 MHz).  The chip has 20 MHz channels only [Cypress
+             * CYW43438 data sheet: single-stream 802.11n, 20 MHz channels, 72.2 Mbit/s]; the
+             * mainline driver asks for the 40 MHz ones too and warns about every channel of
+             * another width in the answer (cfg80211.c brcmf_enable_bw40_2g).  None: a count
+             * of zero.  What the chip's own firmware answers here was not seen.
+             */
+            stl_le_p(out, 0);
         } else if (cmd == 262 && !set) {
             int r = wifi_getvar(w, name, out, len);
 
@@ -798,6 +836,9 @@ static uint8_t io_read(Bcm43430 *w, unsigned func, unsigned a)
         if (a == 0x03) {                        /* functions ready: 1 always, 2 once the firmware runs */
             return w->f0[0x02] & (w->running ? 0x06 : 0x02);
         }
+        if (a == 0x05) {                        /* interrupts pending: function 1's */
+            return w->intstatus & w->hostintmask ? 0x02 : 0;
+        }
         return a < sizeof(w->f0) ? w->f0[a] : 0;
     }
     if (func == 1 && a >= 0x10000 && a < 0x10020) {
@@ -907,7 +948,31 @@ static void xfer_written(Bcm43430 *w)
     unsigned a = w->xfer.addr, i;
 
     if (w->xfer.func == 2) {
-        if (w->running) {
+        /*
+         * A frame says its own length (its first two bytes; the next two the same inverted),
+         * and may come in more than one write: the kernel's SDIO layer sends what is not a
+         * whole number of blocks as the whole blocks in one command and the rest in a second
+         * one (drivers/mmc/core/sdio_io.c sdio_io_rw_ext_helper), and the mainline driver
+         * hands it frames of any length.  So a write that does not hold all of its frame is
+         * kept, and the following ones complete it.
+         */
+        if (!w->running) {
+            w->tx_have = 0;
+        } else if (w->tx_have) {
+            unsigned n = MIN(w->xfer.len, sizeof(w->tx_frame) - w->tx_have);
+
+            memcpy(w->tx_frame + w->tx_have, w->xfer.buf, n);
+            w->tx_have += n;
+            if (w->tx_have >= lduw_le_p(w->tx_frame) || w->tx_have == sizeof(w->tx_frame)) {
+                n = w->tx_have;
+                w->tx_have = 0;
+                wifi_frame(w, w->tx_frame, n);
+            }
+        } else if (w->xfer.len >= 4 && lduw_le_p(w->xfer.buf) > w->xfer.len && w->xfer.len < sizeof(w->tx_frame) &&
+                   (lduw_le_p(w->xfer.buf) ^ lduw_le_p(w->xfer.buf + 2)) == 0xffff) {
+            memcpy(w->tx_frame, w->xfer.buf, w->xfer.len);
+            w->tx_have = w->xfer.len;
+        } else {
             wifi_frame(w, w->xfer.buf, w->xfer.len);
         }
     } else if (w->xfer.func == 1 && a >= 0x8000 && a < 0x10000) {
@@ -1019,6 +1084,7 @@ static void wifi_chip_reset(Bcm43430 *w)
     w->running = w->joined = false;
     timer_del(w->scan_timer);
     w->link.state = 0;
+    w->tx_have = 0;
     w->intstatus = w->hostintmask = 0;
     w->f0[0x00] = 0x32;                         /* card register layout 2, SDIO 2.0 */
     w->f0[0x08] = 0x02;                         /* can do multi-block transfers */

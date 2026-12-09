@@ -609,7 +609,7 @@ static void x2600_init(MachineState *ms)
      * frame with the window's turn of 90 gives (x2000_touch.c).  Reported in the window's
      * 800 x 480 frame, no tap landed.
      */
-    x2000_gt9xx_init(s, s->i2c[0], 2 * 32 + 7, 480, 800);
+    x2000_gt9xx_init(s, s->i2c[0], 2 * 32 + 7, -1, 0x14, 480, 800);
     /*
      * PC06 high.  FlashForge's kernel hands its messages to the consoles only while this pin
      * reads high: console_unlock() looks at it (jzgpio_sta_get(2, 6)) on its first five calls
