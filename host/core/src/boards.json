@@ -10,7 +10,7 @@
           "composite_stock_camera": "udev-rule"},
   "shell": {"uart": 5, "option": ""},
   "adb": {"network": true, "guest_port": 5555, "arch": "mips", "uart": 5},
-  "chips": {"bootloader": true, "writable": true}
+  "chips": {"bootloader": true, "writable": true, "line_rate": true}
  },
  "k1": {
   "name": "K1 mainboard", "soc": "Ingenic X2000E", "family": "ingenic-x2000",
