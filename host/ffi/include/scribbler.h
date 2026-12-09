@@ -202,6 +202,10 @@ char *nvm_set_mod_json(const char *id, const char *mod, int install, const char 
  * "probe_slow":..,"lag_slow":..}; a null value removes the setting. */
 char *nvm_set_settings_json(const char *id, const char *settings_json);
 
+/* The printer's disk image copied into its folder and made its disk (diskimage.rs; while it is off):
+ * {"ok":true,"path":"...","said":["copy-on-write: ..."]} */
+char *nvm_disk_copy_json(const char *id);
+
 /* {"ok":true,"logs":[{"id","name"}]} and the last lines of one: {"ok":true,"text":"..."} */
 char *nvm_logs_json(const char *id);
 char *nvm_log_json(const char *id, const char *which, int lines);

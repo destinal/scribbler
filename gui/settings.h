@@ -1,7 +1,7 @@
 // The manager's Settings page: everything that is set for one printer, in one place. Groups:
 // "Faster, less faithful" (the tweaks of our own code and Klipper's: fast heating ...),
-// "Changes to the printer's own disk" (the few things written there, each named), "Network", "Startup" (a boot image
-// of one's own in place of the printer's system, where the board can start one),
+// "Changes to the printer's own disk" (the few things written there, each named), "Network", "Startup and storage" (a
+// boot image of one's own in place of the printer's system, where the board can start one; the disk image file),
 // "This printer" (its name, how its screen is mounted, how far it may slow down, its sounds). Each setting is one line and
 // a switch; the long explanation is behind "More". At the top: how many things differ from the
 // real printer. A change is kept at once (there is no Save) and takes effect at the printer's
@@ -214,6 +214,10 @@ public:
             emit c->activated(c->currentIndex());
         } else if (what == "bootimage") {      // "bootimage FILE|off": as chosen in "Boot image", without the file picker
             setSettings(QJsonObject{{"boot_image", arg.isEmpty() ? QStringLiteral("off") : arg}}, tr("Boot image"));
+        } else if (what == "disk") {       // "disk FILE": chosen with Change…, without the file picker
+            setSettings(QJsonObject{{"disk", arg}}, tr("Disk image"));
+        } else if (what == "copydisk") {   // "copydisk": Copy into folder… pressed (its question follows)
+            QTimer::singleShot(0, this, [this] { copyDisk(); });
         } else if (what == "mountlist" && items.contains("screen")) {  // "mountlist FILE.png": its list, open, as a picture
             QComboBox *c = items["screen"].choice;
             c->showPopup();
@@ -243,6 +247,8 @@ private:
         QLineEdit *edit = nullptr;
         QPushButton *button = nullptr;
         QLabel *link = nullptr;         // what it changes on the Hardware page, with "Show them"
+        QCheckBox *check = nullptr;     // (the disk image: keep it unchanged)
+        QPushButton *button2 = nullptr; // (the disk image: Copy into folder…)
         resonance::Choice *profile = nullptr;      // (kind "profile": a file, or the model's)
     };
 
@@ -355,6 +361,8 @@ private:
             net << QStringLiteral("network");
             if (status["boot_image"].isObject())        // (the boards that can start one: the status says)
                 boot << QStringLiteral("bootimage");
+            if (status["disk"].isObject())
+                boot << QStringLiteral("disk");
             own << QStringLiteral("name");
             if (mount::has(status))
                 own << QStringLiteral("screen");
@@ -382,7 +390,7 @@ private:
                 group(tr("CFS filament boxes"), tr("These three are shortcuts: each changes parts of the printer's hardware."), cfs, QString());
                 group(tr("Network"), hwk::netFromParts(hw) ? tr("How the printer sees the outside world. The choices come from the network parts on the Hardware page.")
                                                            : tr("How the printer sees the outside world."), net, QString());
-                group(tr("Startup"), tr("What the printer starts when it's switched on. A change takes effect the next time it starts; its disk stays connected either way."), boot, QString());
+                group(tr("Startup and storage"), tr("What the printer starts, and the disk image it uses. Changes take effect the next time it starts."), boot, QString());
                 group(tr("This printer"), tr("Stored on this computer only: nothing here is written to the printer."), own, QString());
             }
         }
@@ -536,6 +544,26 @@ private:
                 }
             });
             h->addWidget(it.choice);
+        } else if (key == "disk") {
+            // the disk image file: another one (Change…), a copy in the printer's folder; below, keep it unchanged
+            it.button2 = new QPushButton(tr("Copy into folder…"));
+            it.button2->setProperty("shell", "small");
+            it.button2->setToolTip(tr("Copy this disk image into the printer's folder and use the copy. The file it came from is left as it is."));
+            connect(it.button2, &QPushButton::clicked, this, [this] { copyDisk(); });
+            h->addWidget(it.button2);
+            it.button = new QPushButton(tr("Change…"));
+            it.button->setProperty("shell", "small");
+            it.button->setToolTip(tr("Use another disk image file. Nothing is copied: the printer reads and writes that file where it is."));
+            connect(it.button, &QPushButton::clicked, this, [this] {
+                const QString now = status["disk"].toObject()["path"].toString();
+                const QString f = QFileDialog::getOpenFileName(this, tr("Choose a disk image"), QFileInfo(now).absolutePath(), tr("Disk images (*.img *.bin);;All files (*)"));
+                if (!f.isEmpty() && QFileInfo(f).absoluteFilePath() != QFileInfo(now).absoluteFilePath())
+                    setSettings(QJsonObject{{"disk", QDir::toNativeSeparators(f)}}, tr("Disk image"));
+            });
+            h->addWidget(it.button);
+            it.check = new QCheckBox(tr("Keep this image unchanged (changes are thrown away when the printer stops)"));
+            QCheckBox *c = it.check;
+            connect(c, &QCheckBox::clicked, this, [this](bool on) { setSettings(QJsonObject{{"disk_changes", on ? "discard" : "keep"}}, tr("Keep this image unchanged")); });
         } else if (key == "name") {
             it.edit = new QLineEdit;
             it.edit->setMaxLength(60);
@@ -598,6 +626,8 @@ private:
             h->addWidget(it.onOff);
         }
         v->addLayout(h);
+        if (it.check)
+            v->addWidget(it.check);
         it.detail = words(QString(), l.soft);
         it.detail->setTextInteractionFlags(Qt::TextSelectableByMouse);
         it.detail->hide();
@@ -787,6 +817,40 @@ private:
                             "The file is copied into the printer's folder; the original isn't needed afterwards. "
                             "Takes effect the next time the printer starts. "
                             "Command line: scribbler set %1 boot_image=FILE (off: its own system again).").arg(id);
+            } else if (it.key == "disk") {
+                const QJsonObject d = status["disk"].toObject(), run = d["run"].toObject();
+                const QString path = QDir::toNativeSeparators(d["path"].toString());
+                const bool missing = d["missing"].toBool(), discard = d["changes"].toString() == "discard";
+                // (a long path shortened in its middle: the folder's start and the file's name stay)
+                const QString shortPath = it.line->fontMetrics().elidedText(path, Qt::ElideMiddle, 340);
+                name = tr("Disk image");
+                line = missing ? tr("Missing: %1. Put the file back, or choose another one.").arg(shortPath)
+                               : tr("%1 · %2").arg(shortPath, QLocale().formattedDataSize(qint64(d["bytes"].toDouble()), 1, QLocale::DataSizeTraditionalFormat));
+                line += QStringLiteral("\n") + (discard ? tr("Changes are thrown away when the printer stops; the file stays as it is.") : tr("Changes are written to this file."));
+                if (running && !run.isEmpty() && (run["changes"].toString() == "discard") != discard)
+                    line += QStringLiteral(" ") + (run["changes"].toString() == "discard" ? tr("(This run throws its changes away.)") : tr("(This run writes its changes to the file.)"));
+                it.line->setToolTip(path);
+                it.button->setEnabled(!running);
+                it.button2->setVisible(!d["in_folder"].toBool(true) && !missing);
+                it.button2->setEnabled(!running);
+                {
+                    QSignalBlocker block(it.check);
+                    it.check->setChecked(discard);
+                }
+                if (missing) {
+                    tag = tr("missing");
+                    amber = true;
+                } else if (running) {
+                    tag = tr("only while off");
+                    tagTip = tr("The disk image can be changed while the printer is off.");
+                }
+                detail = tr("The printer's eMMC as a file, like a virtual machine's disk: the printer's system reads and writes it where it is. "
+                            "Change… makes another image file the printer's disk; nothing is copied. It must be an image of the same kind: the same partitions as the disk now. "
+                            "The controller chips' flash, the settings and the hardware stay as they are: they don't change with the disk. "
+                            "One running printer at a time can use a file. "
+                            "Copy into folder… copies the image into the printer's folder and uses the copy. "
+                            "Deleting the printer never deletes an image outside its folder. "
+                            "Command line: scribbler set %1 disk=FILE, disk_changes=keep|discard; scribbler disk %1 copy.").arg(id);
             } else if (it.key == "name") {
                 name = tr("Name");
                 line = tr("Shown in the list and on the printer's window.");
@@ -959,6 +1023,24 @@ private:
             fetch();
             if (onChanged)
                 onChanged();
+        });
+    }
+
+    // the disk image copied into the printer's folder, and made its disk (nvm_disk_copy_json): asked first, with its size
+    void copyDisk()
+    {
+        const QJsonObject d = status["disk"].toObject();
+        const QString size = QLocale().formattedDataSize(qint64(d["bytes"].toDouble()), 1, QLocale::DataSizeTraditionalFormat);
+        if (QMessageBox::question(this, tr("Copy into folder"),
+                                  tr("Copy %1 (%2) into the printer's folder and use the copy?\n\nThe file it came from is left as it is. Where the file system can, the copy shares its blocks with the original and takes no room at first.")
+                                      .arg(QDir::toNativeSeparators(d["path"].toString()), size))
+            != QMessageBox::Yes)
+            return;
+        say(tr("Copying the disk image (%1)…").arg(size));
+        const QByteArray i = id.toUtf8();
+        async(this, [i] { return take(nvm_disk_copy_json(i.constData())); }, [this](const QJsonObject &r) {
+            say(r["ok"].toBool() ? tr("The printer now uses its own copy: %1.").arg(QDir::toNativeSeparators(r["path"].toString())) : r["error"].toString(), !r["ok"].toBool());
+            fetch();
         });
     }
 

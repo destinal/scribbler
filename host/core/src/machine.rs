@@ -437,8 +437,9 @@ impl Machine {
         fs.settle()
     }
 
+    /// Its disk image: the file its setting `disk` names, wherever it is, else disk.img in its folder (`diskimage`).
     pub fn image(&self) -> PathBuf {
-        self.dir.join("disk.img")
+        crate::diskimage::path(&self.dir, &self.meta["settings"])
     }
 
     /// Where the emulators' sockets and logs go. Socket paths must stay short (about 100
@@ -784,6 +785,8 @@ impl Machine {
     /// `unmoved`: a printer with no hardware file is described from its printer.cfg (the move's comparison).
     fn described(&self, into: Option<&Path>, unmoved: bool) -> Result<(Option<String>, Vec<u8>)> {
         let dry = into.is_some();
+        // (disk_changes=discard: the disk image is only read here as well - its journal settled on a copy - so the file stays as it was: `diskimage`)
+        let untouched = dry || crate::diskimage::discards(&self.meta["settings"]);
         // a Creator 5, while it is off: adb's line in its early hook kept (a printer made with adb); its
         // start-up's model name and its camera streamer's set-up changed only with their settings on,
         // else read and said (`flashforge::before_start`)
@@ -793,7 +796,7 @@ impl Machine {
         // (dry: the configuration's copy goes into the caller's folder, under the same names as in the
         // printer's, so that the description's title is the same)
         let base = into.map(Path::to_path_buf).unwrap_or_else(|| self.dir.clone());
-        if !dry && self.config_volume().is_none() && !self.running() {
+        if !untouched && self.config_volume().is_none() && !self.running() {
             // printer.cfg as the printer left it: what it saved last may be only in the journal
             // of a file system it did not unmount (`disk::Fs::settle`; a failure there stops
             // the writing below, not the start)
@@ -816,7 +819,7 @@ impl Machine {
             }
         }
         let mut view = View(None);
-        if dry && self.config_volume().is_none() && !self.running() {
+        if untouched && self.config_volume().is_none() && !self.running() {
             let image = self.data_image();
             if self.data_fs(&image).is_some_and(|fs| crate::ext4::needs_recovery(fs.image, fs.offset)) {
                 let dir = crate::paths::work().join("tmp");
@@ -1095,6 +1098,8 @@ impl Machine {
             crate::hw::netlist::net::check(&self.dir, &network, |kind| board.network_device(kind).is_some())
                 .map_err(|e| anyhow!("{}", e.replace("hw ID", &format!("hw {}", self.id))))?;
         }
+        // its disk image there, and used by no other running printer (`diskimage`)
+        crate::diskimage::before_start(self)?;
         // an image started by its extlinux.conf: U-Boot's part - the kernel, RAM disk and device tree it names (`extlinux`)
         if self.board().is_ok_and(|b| b.image_kind() == crate::extlinux::KIND) {
             crate::extlinux::boot_files(&self.image(), &self.dir)?;
@@ -1336,6 +1341,8 @@ impl Machine {
         if let Some(b) = crate::bootimage::status(self, running) {
             s["boot_image"] = b;
         }
+        // its disk image: where, how big, missing, whether a run keeps what it writes (`diskimage`)
+        s["disk"] = crate::diskimage::status(self, running);
         // the controller chips, each simulated or emulated (`simchips`)
         s["chips"] = crate::simchips::status(self);
         // a printer that runs from its hardware file (`hw::netlist`): the template, the boards, the parts, the lock
@@ -1669,6 +1676,11 @@ impl Machine {
                 if k != "cfs_emulation" {
                     let _ = std::fs::remove_file(self.dir.join(cfs::STORE));
                 }
+                continue;
+            }
+            // its disk image, and whether a run keeps what it writes there (`diskimage`)
+            if let Some(r) = crate::diskimage::set(self, k, v) {
+                r?;
                 continue;
             }
             if k == "name" {

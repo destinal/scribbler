@@ -5380,8 +5380,12 @@ private:
     {
         if (current.isEmpty() || runningNow)
             return;
+        // (a disk image outside the printer's folder is not deleted with it: status's disk, diskimage.rs)
+        const QJsonObject disk = status["disk"].toObject();
+        const QString kept = disk["in_folder"].toBool(true) ? QString()
+                             : QStringLiteral(" ") + tr("Its disk image, %1, is outside the printer's folder and is kept.").arg(QDir::toNativeSeparators(disk["path"].toString()));
         if (!sure(this, windowTitle(), tr("Remove \"%1\"?").arg(currentName),
-                  tr("The printer is deleted along with its storage and everything on it. This cannot be undone."), tr("Remove the printer")))
+                  tr("The printer is deleted along with its storage and everything on it. This cannot be undone.") + kept, tr("Remove the printer")))
             return;
         if (PrinterWindow *w = windows.take(current)) {
             w->quiet = true;

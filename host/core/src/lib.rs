@@ -22,6 +22,7 @@ pub mod crash;
 pub mod detach;
 pub mod developer;
 pub mod disk;
+pub mod diskimage;
 pub mod doctor;
 pub mod extlinux;
 pub mod nano;

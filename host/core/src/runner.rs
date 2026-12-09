@@ -502,6 +502,8 @@ pub fn run(m: &Machine) -> Result<()> {
             None
         }
     };
+    // its disk image's lock, held as long as the run lock: one running printer on a file (`diskimage`)
+    let _disk = crate::diskimage::hold(m)?;
     let run = m.run_dir();
     // a run before this one may still be tidying up (`stop` waits for it, a start by other means may not)
     wait_gone(&m.dir, Duration::from_secs(10));
@@ -573,6 +575,7 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
     crate::simchips::mark_loaders(&mut desc, &m.model()); // what each chip's boot loader calls itself, where the model says
     std::fs::write(run.join("printer.json"), serde_json::to_vec_pretty(&desc)?)?;
     crate::bootimage::record_start(m, run); // the boot image this run starts, for the launcher's note
+    crate::diskimage::record_start(m, run); // how this run uses its disk image (status's disk "run")
     let chips = chips(&desc)?;
     let fw = m.dir.join("fw");
     let mut ends = Endpoints::new(run);
@@ -1113,13 +1116,14 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     if board.nand() {
         // the image is a flash chip's contents; beside it the board's SD card
         // (each under the fault filter: faults_io::drive)
-        add(&crate::faults_io::drive(&comma(s.image), "if=mtd,cache=writeback"));
+        // (disk_changes=discard: on a temporary overlay - `diskimage`)
+        add(&crate::faults_io::drive(&comma(s.image), &format!("if=mtd,cache=writeback{}", crate::diskimage::drive_options(s.settings))));
         if let Some(card) = board.card() {
             add("-drive");
             add(&crate::faults_io::drive(&comma(&s.dir.join(card)), "if=sd,cache=writeback"));
         }
     } else {
-        add(&crate::faults_io::drive(&comma(s.image), "if=sd,cache=writeback"));
+        add(&crate::faults_io::drive(&comma(s.image), &format!("if=sd,cache=writeback{}", crate::diskimage::drive_options(s.settings))));
     }
     add("-display");
     add("none");

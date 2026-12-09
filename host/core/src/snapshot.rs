@@ -199,6 +199,11 @@ fn copy_file(from: &Path, to: &Path, c: &mut Copied) -> Result<()> {
         .with_context(|| format!("copying {}", from.display()))
 }
 
+/// A copy-on-write copy of one file, where the file system can make one (`diskimage`: else a whole copy, after a look at the room).
+pub(crate) fn clone_only(from: &Path, to: &Path) -> bool {
+    reflink(from, to)
+}
+
 /// A copy of one image file, copy-on-write where the file system can (else its bytes, holes kept). Whether it was copy-on-write.
 pub(crate) fn copy_image(from: &Path, to: &Path) -> Result<bool> {
     let mut c = Copied::default();
@@ -329,13 +334,17 @@ fn store(src: &Path, name: &str, t: &Taking, from: Value, say: &dyn Fn(&str)) ->
     if dir.exists() {
         bail!("there is a snapshot \"{name}\" already (scribbler snapshot-delete {name})");
     }
-    let machine: Value = serde_json::from_slice(&std::fs::read(src.join("machine.json"))?).context("its machine.json")?;
+    let mut machine: Value = serde_json::from_slice(&std::fs::read(src.join("machine.json"))?).context("its machine.json")?;
     std::fs::create_dir_all(root())?;
     let partial = root().join(format!(".{name}.partial"));
     let _ = std::fs::remove_dir_all(&partial);
     let mut c = Copied::default();
     let made = (|| -> Result<Value> {
         copy_tree(src, &partial.join(FILES), true, &mut c, say)?;
+        // a disk image outside the printer's folder: its contents in the snapshot as disk.img (`diskimage`)
+        if crate::diskimage::take_along(src, &partial.join(FILES), &mut machine["settings"], say)? {
+            std::fs::write(partial.join(FILES).join("machine.json"), serde_json::to_vec_pretty(&machine)?)?;
+        }
         let model_id = machine["model"].as_str().unwrap_or("");
         let model = machine::model(model_id).unwrap_or(Value::Null);
         let taken = now();
@@ -468,6 +477,8 @@ pub fn duplicate(m: &Machine, name: &str, say: &dyn Fn(&str)) -> Result<String> 
         say(&format!("a copy of {}", m.name()));
         copy_tree(&m.dir, &partial, true, &mut c, say)?;
         let mut meta = fresh_meta(taken);
+        // a disk image outside the printer's folder: the copy gets its contents as its own disk.img (`diskimage`)
+        crate::diskimage::take_along(&m.dir, &partial, &mut meta["settings"], say)?;
         meta["name"] = json!(name);
         meta["created"] = json!(now());
         meta["copy_of"] = json!({"printer": m.id, "name": m.name()});

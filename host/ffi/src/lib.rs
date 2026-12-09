@@ -416,6 +416,21 @@ pub unsafe extern "C" fn nvm_set_settings_json(id: *const c_char, settings: *con
 ///
 /// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
+pub unsafe extern "C" fn nvm_disk_copy_json(id: *const c_char) -> *mut c_char {
+    let id = text(id);
+    guarded(move || {
+        let mut m = Machine::open(&id)?;
+        let lines = std::sync::Mutex::new(Vec::<String>::new());
+        let path =
+            scribbler_core::diskimage::copy_into_folder(&mut m, &|l| lines.lock().unwrap_or_else(|e| e.into_inner()).push(l.to_string()))?;
+        Ok(json!({ "path": path, "said": lines.into_inner().unwrap_or_default() }))
+    })
+}
+
+/// # Safety
+///
+/// Each string argument is NULL or a NUL-terminated string that stays valid while the call runs.
+#[no_mangle]
 pub unsafe extern "C" fn nvm_logs_json(id: *const c_char) -> *mut c_char {
     let id = text(id);
     guarded(move || Ok(json!({ "logs": Machine::open(&id)?.logs() })))

@@ -247,6 +247,18 @@ const USAGE: &str = "usage: scribbler <command>
                                      unpacks itself and needs nothing passed to it, such as nocry's rescue image; it is
                                      copied into the printer's folder. The disk stays attached as usual and the system can
                                      use it; off: the printer's own system again; status's boot_image),
+                                     disk (FILE, while the printer is off: its disk image - eMMC, SD card or flash chip -
+                                     as a virtual machine's disk file: the printer's system reads and writes FILE where
+                                     it is, nothing is copied. A new printer's is disk.img in its folder. FILE must be an
+                                     image of the same kind (the same partitions as the printer's disk now; a flash chip's
+                                     of the same size). The chips' flash, the settings and the hardware stay as they are.
+                                     One running printer at a time on a file; a missing file stops the start, the setting
+                                     kept. Snapshots and copies of the printer get the file's contents in their own folder;
+                                     deleting the printer never deletes a file outside its folder. status's disk;
+                                     `disk ID copy` makes a copy in the printer's folder its disk),
+                                     disk_changes (keep|discard: discard starts each run on a temporary layer over the
+                                     disk image, so what the printer writes is thrown away when it stops and the file
+                                     stays as it was; keep, the default: written to the file),
                                      ports (N,N...|off: more of the printer's TCP ports on this computer, beside the usual
                                      ones; where each is: status's net_more),
                                      touch_addr (0x5d|0x14, the K1 family: the touch chip's bus address from power-on until
@@ -581,6 +593,11 @@ Snapshots, \"golden printers\" (kept in the work directory's snapshots; copy-on-
   snapshot-import FOLDER NAME [--note TEXT] [--took DURATION]
                                      a copy of a switched-off printer's folder made by hand, into the snapshots (read only)
   snapshot-delete NAME
+Disk image (the printer's eMMC as a file; `set ID disk=FILE` chooses it):
+  disk ID                            its disk image: where, its size, whether it is there, whether runs keep their changes
+  disk ID copy                       copy the disk image into the printer's folder (copy-on-write where the file system
+                                     can, else a whole copy, with 1 GB to spare) and make the copy its disk; the file it
+                                     came from is left as it is. While the printer is off
 Recipes (scripted setup steps, shipped with this program; a user's own in <work>/recipes/*.json):
   recipe list [--json] | recipe show ID
                                      the recipes: which models, what each starts from, its golden printer's name
@@ -1240,7 +1257,26 @@ fn go(args: &[String]) -> Result<()> {
                 }
             }
         }
-        "delete" => id()?.delete()?,
+        "delete" => {
+            let m = id()?;
+            // (a disk image outside the printer's folder is not deleted with it: `diskimage`)
+            let kept = (!scribbler_core::diskimage::in_folder(&m.meta["settings"])).then(|| m.image());
+            m.delete()?;
+            if let Some(k) = kept {
+                println!("its disk image {} is outside its folder and was kept", k.display());
+            }
+        }
+        "disk" => match args.get(2).map(String::as_str) {
+            None => {
+                let m = id()?;
+                show(&scribbler_core::diskimage::status(&m, m.running()));
+            }
+            Some("copy") => {
+                let mut m = id()?;
+                scribbler_core::diskimage::copy_into_folder(&mut m, &|l| println!("{l}"))?;
+            }
+            Some(other) => bail!("disk ID [copy] (not \"{other}\"); to choose another disk image: scribbler set ID disk=FILE"),
+        },
         "wait" => jobs::wait(args)?,
         "touch" => jobs::touch(args)?,
         "run-test" => jobs::run_test(args)?,
