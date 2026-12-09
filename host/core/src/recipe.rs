@@ -70,6 +70,7 @@ const SHIPPED: &[(&str, &str)] = &[
     ("k2-stock.json", include_str!("../recipes/k2-stock.json")),
     ("cr10se-stock.json", include_str!("../recipes/cr10se-stock.json")),
     ("e5max-stock.json", include_str!("../recipes/e5max-stock.json")),
+    ("e5max-simpleaf.json", include_str!("../recipes/e5max-simpleaf.json")),
     ("sparkx-stock.json", include_str!("../recipes/sparkx-stock.json")),
     ("creator5-ocfs.json", include_str!("../recipes/creator5-ocfs.json")),
     ("creator5-pro-ocfs.json", include_str!("../recipes/creator5-pro-ocfs.json")),

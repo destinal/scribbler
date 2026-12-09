@@ -177,6 +177,7 @@ const README_MINUTES: &[(&str, f64)] = &[
     ("creator5-ocfs", 75.0),
     ("creator5-pro-ocfs", 75.0),
     ("e3v3se-simpleaf", 39.0),
+    ("e5max-simpleaf", 12.0),
     ("k1-simpleaf", 12.0),
     ("k1c-simpleaf-cfs-afc", 4.0),
     ("u1-extended", 3.0),
