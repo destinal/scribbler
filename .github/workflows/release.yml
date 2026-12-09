@@ -105,6 +105,9 @@ jobs:
       - name: Machine options
         # the boards' -machine number options, set and read back (a K1's touch-addr=0x14 once crashed the emulator at start)
         run: python3 -I tools/machine-options-check.py work/build/qemu-system-mipsel
+      - name: X2000 / X2600 I2C
+        # the DesignWare I2C controller against the touch chips and the K1's configuration memory (no processor runs)
+        run: python3 -I tools/x2000-i2c-check.py work/build/qemu-system-mipsel
       - name: Package
         run: |
           V=${GITHUB_REF_NAME#v}; [[ "$GITHUB_REF" == refs/tags/* ]] || V=dev
