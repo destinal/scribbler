@@ -97,3 +97,43 @@ fn a_single_gauge_under_the_bed_has_a_place_and_one_in_the_head_has_none() {
         assert_eq!(place(head), (0.0, 0.0), "{head}");
     }
 }
+
+/// A driver's address on its serial line is the one the model's stock configuration talks to (`uart_address`):
+/// a new printer is given its template only while cfg.rs's reading of its stock printer.cfg is the template's
+/// machine, and the address is part of that reading. The stock configurations are a vendor's and not in the
+/// repository, so inputs.json carries this one fact of each: under "cfg", the driver's section of every motor
+/// whose driver type has an address, with its `uart_address` line where the stock configuration has one.
+#[test]
+fn every_template_s_driver_addresses_are_its_stock_configuration_s() {
+    let inputs: Value = serde_json::from_str(&std::fs::read_to_string(folder().join("inputs.json")).unwrap()).unwrap();
+    let defs = Defs::library();
+    let mut wrong = Vec::new();
+    let mut checked = 0;
+    for (id, template) in &library::list("printers") {
+        let cfg = crate::cfg::parse(inputs["templates"][id.as_str()]["cfg"].as_str().unwrap_or(""), std::path::Path::new("."));
+        let (m, _) =
+            read_text(&adopt::text_of(&adopt::machine_from(id, template, None), &[]), &defs).unwrap_or_else(|e| panic!("{id}: {e}"));
+        for p in &m.parts {
+            let Some(driver) = p.driver.as_ref().filter(|d| d.params.contains_key("address")) else { continue };
+            let section = format!("{} {}", driver.is.rsplit('/').next().unwrap_or(""), p.cfg);
+            let Some(keys) = cfg.get(&section) else {
+                wrong.push(format!(
+                    "{id}: inputs.json's \"cfg\" has no [{section}]: write the section there with the stock configuration's uart_address \
+                     line, or with none where the stock configuration has none"
+                ));
+                continue;
+            };
+            let stock = keys.get("uart_address").and_then(|v| v.trim().parse::<i64>().ok());
+            let has = driver.params["address"].as_i64();
+            checked += 1;
+            if stock != has {
+                wrong.push(format!(
+                    "{id}: [{section}] uart_address is {stock:?} in the stock configuration and {has:?} on the template's board (\"set\": \
+                     {{\"address\": N}} on the board's driver): a new printer of this model would not get its template"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(checked >= 40, "{checked} drivers checked");
+}

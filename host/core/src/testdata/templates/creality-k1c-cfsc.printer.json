@@ -70,25 +70,29 @@
       "tx": "0:PA9",
       "rx": "0:PA9",
       "diag": "0:PB12",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "0:PA10",
       "rx": "0:PA10",
       "diag": "0:PB13",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "0:PA11",
       "rx": "0:PA11",
       "diag": "0:PB14",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "1:PB11",
       "rx": "1:PB11",
       "diag": "0:PB12",
-      "version": 33
+      "version": 33,
+      "addr": 3
     }
   ],
   "travel": [

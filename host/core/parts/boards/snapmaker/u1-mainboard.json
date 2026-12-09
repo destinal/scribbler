@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "snapmaker/u1-mainboard",
+  "rev": 1,
   "name": "Snapmaker U1 main chip (AT32F403A)",
   "about": "The U1's main chip: X/Y TMC2240 on SPI, Z, bed, the docks' sensors, the feeders.",
   "chips": [
@@ -182,6 +183,9 @@
         "en": "mcu.PB2",
         "uart": "mcu.PB4",
         "diag": "mcu.PC15"
+      },
+      "set": {
+        "address": 0
       }
     }
   },

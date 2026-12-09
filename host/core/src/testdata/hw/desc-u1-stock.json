@@ -96,31 +96,36 @@
       "tx": "0:PB4",
       "rx": "0:PB4",
       "diag": "0:PC15",
-      "version": 33
+      "version": 33,
+      "addr": 0
     },
     {
       "tx": "1:PA15",
       "rx": "1:PA15",
       "diag": null,
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "2:PA15",
       "rx": "2:PA15",
       "diag": null,
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "3:PA15",
       "rx": "3:PA15",
       "diag": null,
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "4:PA15",
       "rx": "4:PA15",
       "diag": null,
-      "version": 33
+      "version": 33,
+      "addr": 3
     }
   ],
   "travel": [

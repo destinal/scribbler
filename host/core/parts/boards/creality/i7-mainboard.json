@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "creality/i7-mainboard",
+  "rev": 1,
   "name": "SPARKX i7 mainboard chip (CR3CN250101C13)",
   "about": "The SPARKX i7's motion chip (the i8 on the i7's board too).",
   "chips": [
@@ -114,6 +115,9 @@
         "en": "mcu.PA11",
         "uart": "mcu.PA9",
         "diag": "mcu.PA8"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_y": {
@@ -124,6 +128,9 @@
         "en": "mcu.PA11",
         "uart": "mcu.PA10",
         "diag": "mcu.PA6"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_z": {

@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/k1-mainboard",
-  "rev": 1,
+  "rev": 2,
   "name": "K1 family mainboard chip (CR4CU220812S12 board)",
   "about": "The K1 family's motion chip on the mainboard with the X2000E: drivers on UART, bed heater, fans.",
   "chips": [
@@ -48,6 +48,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PA9",
         "diag": "mcu.PB12"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_y": {
@@ -58,6 +61,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PA10",
         "diag": "mcu.PB13"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_z": {
@@ -68,6 +74,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PA11",
         "diag": "mcu.PB14"
+      },
+      "set": {
+        "address": 3
       }
     }
   },

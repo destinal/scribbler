@@ -1,5 +1,5 @@
 {
-  "about": "What each printer template is lowered with for its reference output (NAME.printer.json beside this file): the names of its chips' firmware files as a printer's fw/ folder has them (their contents are not read), and the firmware's own settings a start reads from printer.cfg (a driver's microsteps and current). A new template needs a line here and its reference: SCRIBBLER_WRITE_REFERENCE=1 cargo test -p scribbler-core reference_output. Not in a reference: what a start takes from the printer's own printer.cfg beyond these (the firmware's own thermistor tables, calibration figures), and the boards behind a chip",
+  "about": "What each printer template is lowered with for its reference output (NAME.printer.json beside this file): the names of its chips' firmware files as a printer's fw/ folder has them (their contents are not read), and the firmware's own settings a start reads from printer.cfg (a driver's microsteps and current), and each TMC2209's section with the uart_address its stock configuration has (reference_tests.rs: the template's boards must say the same address). A new template needs a line here and its reference: SCRIBBLER_WRITE_REFERENCE=1 cargo test -p scribbler-core reference_output. Not in a reference: what a start takes from the printer's own printer.cfg beyond these (the firmware's own thermistor tables, calibration figures), and the boards behind a chip",
   "templates": {
     "creality/ender3-v3-ke": {
       "fw": [
@@ -12,7 +12,7 @@
         "mcu0_001_G32-mcu0_005_000.bin",
         "noz0_001_G30-noz0_005_000.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/ender3-v3-se": {
       "fw": [
@@ -26,7 +26,7 @@
         "noz0_001_G30-noz0_005_000.bin",
         "bed0_110_G21-bed0_003_000.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/k1": {
       "fw": [
@@ -38,7 +38,7 @@
         "noz0_110_S06-noz0_000_000.bin",
         "noz0_120_G30-noz0_003_000.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/k1c": {
       "fw": [
@@ -50,7 +50,7 @@
         "noz0_110_S06-noz0_000_000.bin",
         "noz0_120_G30-noz0_003_000.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/k1-se": {
       "fw": [
@@ -62,7 +62,7 @@
         "noz0_110_S06-noz0_000_000.bin",
         "noz0_120_G30-noz0_003_000.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/k1-max": {
       "fw": [
@@ -74,7 +74,7 @@
         "noz0_110_S06-noz0_000_000.bin",
         "noz0_120_G30-noz0_003_000.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/k1c-cfsc": {
       "fw": [
@@ -82,7 +82,7 @@
         "noz0_120_G30.bin",
         "bed0_110_G21.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/k1max-cfsc": {
       "fw": [
@@ -90,7 +90,7 @@
         "noz0_120_G30.bin",
         "bed0_110_G21.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 32\n[extruder]\nmicrosteps: 16\n[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/hi": {
       "fw": [
@@ -103,7 +103,8 @@
       "fw": [
         "mcu0_140_G31-mcu0_022_000.bin",
         "noz0_110_G30-noz0_019_000.bin"
-      ]
+      ],
+      "cfg": "[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/k2": {
       "fw": [
@@ -129,40 +130,45 @@
         "mcu0_110_G31-mcu0_028_000.bin",
         "noz0_110_G30-noz0_026_000.bin",
         "bed0_110_G21-bed0_017_000.bin"
-      ]
+      ],
+      "cfg": "[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "creality/sparkx-i8": {
       "fw": [
         "mcu0_110_G31-mcu0_027_000.bin",
         "noz0_110_G31-noz0_031_000.bin",
         "bed0_110_G21-bed0_017_000.bin"
-      ]
+      ],
+      "cfg": "[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n"
     },
     "creality/sparkx-i8-own": {
       "fw": [
         "amp_rv0.bin",
         "noz0_110_G31-noz0_043_010.bin",
         "bed0_110_G21-bed0_025_000.bin"
-      ]
+      ],
+      "cfg": "[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n"
     },
     "qidi/plus4": {
       "fw": [
         "klipper-plus4-mainboard.bin",
         "klipper-plus4-toolhead.bin"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 128\n[stepper_z1]\nmicrosteps: 128\n[extruder]\nmicrosteps: 16\n"
+      "cfg": "[stepper_x]\nmicrosteps: 32\n[stepper_y]\nmicrosteps: 32\n[stepper_z]\nmicrosteps: 128\n[stepper_z1]\nmicrosteps: 128\n[extruder]\nmicrosteps: 16\n[tmc2209 extruder]\n[tmc2209 stepper_z]\n[tmc2209 stepper_z1]\n"
     },
     "sovol/sv08": {
       "fw": [
         "Sv08_klipper_7.22.bin"
-      ]
+      ],
+      "cfg": "[tmc2209 stepper_x]\nuart_address: 3\n[tmc2209 stepper_y]\nuart_address: 3\n[tmc2209 stepper_z]\nuart_address: 3\n[tmc2209 stepper_z1]\nuart_address: 3\n[tmc2209 stepper_z2]\nuart_address: 3\n[tmc2209 stepper_z3]\nuart_address: 3\n[tmc2209 extruder]\nuart_address: 3\n"
     },
     "snapmaker/u1": {
       "fw": [
         "at32f403a.bin",
         "at32f415.bin",
         "gd32h757.bin"
-      ]
+      ],
+      "cfg": "[tmc2209 stepper_z]\nuart_address: 0\n[tmc2209 extruder]\nuart_address: 3\n[tmc2209 extruder1]\nuart_address: 3\n[tmc2209 extruder2]\nuart_address: 3\n[tmc2209 extruder3]\nuart_address: 3\n"
     },
     "flashforge/creator5": {
       "fw": [
@@ -171,7 +177,7 @@
         "heaterBoard.hex",
         "levelBoard.hex"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[mclib stepper_x]\nrun_current: 1.8\n[mclib stepper_y]\nrun_current: 1.8\n[mclib stepper_z]\nrun_current: 1.3\n"
+      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[mclib stepper_x]\nrun_current: 1.8\n[mclib stepper_y]\nrun_current: 1.8\n[mclib stepper_z]\nrun_current: 1.3\n[tmc2209 extruder]\nuart_address: 0\n[tmc2209 extruder1]\nuart_address: 0\n[tmc2209 extruder2]\nuart_address: 0\n[tmc2209 extruder3]\nuart_address: 0\n"
     },
     "flashforge/creator5-pro": {
       "fw": [
@@ -180,7 +186,7 @@
         "heaterBoard.hex",
         "levelBoard.hex"
       ],
-      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[mclib stepper_x]\nrun_current: 1.8\n[mclib stepper_y]\nrun_current: 1.8\n[mclib stepper_z]\nrun_current: 1.3\n"
+      "cfg": "[stepper_x]\nmicrosteps: 16\n[stepper_y]\nmicrosteps: 16\n[stepper_z]\nmicrosteps: 16\n[extruder]\nmicrosteps: 16\n[mclib stepper_x]\nrun_current: 1.8\n[mclib stepper_y]\nrun_current: 1.8\n[mclib stepper_z]\nrun_current: 1.3\n[tmc2209 extruder]\nuart_address: 0\n[tmc2209 extruder1]\nuart_address: 0\n[tmc2209 extruder2]\nuart_address: 0\n[tmc2209 extruder3]\nuart_address: 0\n"
     }
   }
 }

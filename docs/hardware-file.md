@@ -430,8 +430,14 @@ for each address: each keeps its own registers and answers only requests sent to
 and a request to an address no driver has gets no answer. The address must be the one
 `printer.cfg` has as `uart_address`, or Klipper talks to another driver than the motor's.
 
-A driver without an `address` (every driver on a line of its own) answers whatever address a
-request names, as before.
+A driver alone on its line can have an address too. Creality's boards tie their TMC2209s to
+address 3 and their stock `printer.cfg` says `uart_address: 3`, so those board definitions say
+`"address": 3`; such a driver answers only at its address. A driver without an `address` answers
+whatever address a request names. Several motors on one soldered driver (a Creator 5's four
+extruders, each part `"shared": true`) are one driver at one address.
+
+A template's boards must give the addresses the model's stock configuration talks to: a new
+printer gets its template only while the two describe the same machine.
 
 ### Chips on USB and CAN
 

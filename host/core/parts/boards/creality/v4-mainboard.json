@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "creality/v4-mainboard",
+  "rev": 1,
   "name": "Ender-3 V4 mainboard chip (CR4NU200360C20)",
   "about": "The Ender-3 V4's motion chip beside its T113.",
   "chips": [
@@ -102,7 +103,10 @@
         "uart": "mcu.PA9",
         "diag": "mcu.PA8"
       },
-      "note": "DIAG on PA8: the line the chip's own firmware finds the cutter's lever by ([limit_pos_detect] endstop_pin); [tmc2209 stepper_x] names no diag_pin, so a printer's part says \"driver\": {\"diag\": null}"
+      "note": "DIAG on PA8: the line the chip's own firmware finds the cutter's lever by ([limit_pos_detect] endstop_pin); [tmc2209 stepper_x] names no diag_pin, so a printer's part says \"driver\": {\"diag\": null}",
+      "set": {
+        "address": 3
+      }
     },
     "drv_y": {
       "is": "driver/tmc2209",
@@ -112,6 +116,9 @@
         "en": "mcu.PA11",
         "uart": "mcu.PA10",
         "diag": "mcu.PA6"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_z": {

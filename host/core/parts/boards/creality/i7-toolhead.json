@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/i7-toolhead",
-  "rev": 1,
+  "rev": 2,
   "name": "SPARKX i7 tool-head board",
   "about": "The i7's tool-head board.",
   "chips": [
@@ -133,6 +133,9 @@
         "en": "nozzle.PB2",
         "uart": "nozzle.PB11",
         "uart_tx": "nozzle.PB10"
+      },
+      "set": {
+        "address": 3
       }
     }
   },

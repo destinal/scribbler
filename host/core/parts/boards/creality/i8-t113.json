@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "creality/i8-t113",
+  "rev": 1,
   "name": "SPARKX i8 own board (Allwinner T113, CR3SUF030C10)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's. Its own RISC-V core (C906) is Klipper's \"mcu\" here and drives the motion; what is on the core's pins is not simulated yet.",
   "host": {
@@ -129,6 +130,9 @@
         "en": "mcu.PE6",
         "uart": "mcu.PE11",
         "diag": "mcu.PD15"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_y": {
@@ -139,6 +143,9 @@
         "en": "mcu.PE6",
         "uart": "mcu.PE0",
         "diag": "mcu.PE5"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_z": {

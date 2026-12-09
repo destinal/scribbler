@@ -935,6 +935,8 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
     let mut parts: Vec<Part> = Vec::new();
     // the serial lines of drivers that have an address: (chip, pin) -> (address, the motor part) of each driver on it
     let mut driver_lines: std::collections::HashMap<(usize, String), Vec<(i64, String)>> = std::collections::HashMap::new();
+    // the motor parts on such a line that say "shared", each with its board's driver ("drv_e")
+    let mut soldered: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     // what is on a pin already: (chip, pin) -> (who, whether it says "shared", whether it is a part, where the file says so)
     let mut taken: IndexMap<(usize, String), (String, bool, bool, String)> = IndexMap::new();
     for (key, who, shared, path) in net_pins {
@@ -1416,7 +1418,12 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
             }
             if let (Some(address), "uart" | "uart_tx") = (address, signal.as_str()) {
                 let key = (pin.chip, pin.pin.clone());
-                if let Some(others) = driver_lines.get_mut(&key) {
+                // (several motors on ONE soldered driver - a Creator 5's four extruders, each part "shared": the pins' own rule)
+                let own = driver.as_ref().map(|d| d.id.clone()).filter(|d| shared && !d.is_empty());
+                let same_driver = |other: &str| own.is_some() && soldered.get(other) == own.as_ref();
+                if driver_lines.get(&key).is_some_and(|others| others.iter().any(|(_, other)| same_driver(other))) {
+                    soldered.insert(id.clone(), own.clone().unwrap_or_default());
+                } else if let Some(others) = driver_lines.get_mut(&key) {
                     if let (Some((_, other)), true) = (others.iter().find(|(a, _)| *a == address), signal == "uart") {
                         let c = &r.chips[pin.chip];
                         let what = format!(
@@ -1431,6 +1438,7 @@ fn read_whole(doc: &jsonc::Doc, defs: &Defs) -> (Option<Machine>, Vec<Issue>) {
                 }
                 if !taken.contains_key(&key) {
                     driver_lines.insert(key, vec![(address, id.clone())]);
+                    soldered.insert(id.clone(), own.unwrap_or_default());
                 }
             }
             let family = r.chips[pin.chip].family.clone();

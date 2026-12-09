@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/cr10se-toolhead",
-  "rev": 1,
+  "rev": 2,
   "name": "CR-10 SE tool-head board",
   "about": "The CR-10 SE's tool-head board: CR-Touch, piezo sensor, accelerometer.",
   "chips": [
@@ -28,7 +28,10 @@
         "en": "nozzle.PB2",
         "uart": "nozzle.PB10"
       },
-      "note": "its UART on one pin; no DIAG line in the configuration"
+      "note": "its UART on one pin; no DIAG line in the configuration",
+      "set": {
+        "address": 3
+      }
     }
   },
   "connectors": {

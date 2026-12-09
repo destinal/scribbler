@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "creality/v4-toolhead",
+  "rev": 1,
   "name": "Ender-3 V4 tool-head board",
   "about": "The Ender-3 V4's tool-head board: the extruder's driver, the hot end, the nozzle's pressure sensor, the X end switch, the filament and cutter switches, two fans with speed signals, an accelerometer. A board of its own, not the Hi's head configured otherwise: the Hi's head reads its hot-end fan's speed on PA9 (an input) and switches the fan by PB7; the V4's switches its hot-end fan BY PA9 (!PA9, an output, speed on PA8) and uses PB7 as the fan's supply switch - one line cannot be the fan's speed input on one board and its gate on the other. Its fan and switch lines are the SPARKX i7/i8 head's (PA9/PA8, PA11/PB9, PB7); whether it is that board is not known.",
   "chips": [
@@ -130,7 +131,8 @@
         "uart_tx": "nozzle.PB10"
       },
       "set": {
-        "microsteps": 8
+        "microsteps": 8,
+        "address": 3
       },
       "note": "microsteps: the stock configuration's [extruder], used where a printer has no configuration to read it from"
     }

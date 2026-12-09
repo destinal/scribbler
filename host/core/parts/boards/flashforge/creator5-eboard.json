@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "flashforge/creator5-eboard",
-  "rev": 1,
+  "rev": 2,
   "name": "Creator 5 eBoard (carriage board, N32G455)",
   "about": "The Creator 5's board on the carriage, a Nations N32G455 on the SoC's ttyS5: the extruders' step, direction and driver lines, the tool lock's motor and its sensors, the Y end switch, the probe pin's coil, the accelerometer, the model fan.",
   "chips": [
@@ -33,7 +33,10 @@
         "uart": "eboard.PB11",
         "uart_tx": "eboard.PB10"
       },
-      "note": "the configuration has a [tmc2209] section for each of the four extruders on these same pins, all at address 0: one driver in each tool head, reached through the head on the carriage - or one here; which is not known. Written as one here; each head's motor is a part on its socket (\"shared\")."
+      "note": "the configuration has a [tmc2209] section for each of the four extruders on these same pins, all at address 0: one driver in each tool head, reached through the head on the carriage - or one here; which is not known. Written as one here; each head's motor is a part on its socket (\"shared\").",
+      "set": {
+        "address": 0
+      }
     },
     "drv_lock": {
       "is": "driver/a4988",

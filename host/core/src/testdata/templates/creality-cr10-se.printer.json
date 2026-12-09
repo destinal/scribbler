@@ -64,25 +64,29 @@
       "tx": "0:PB12",
       "rx": "0:PB12",
       "diag": "0:PB10",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "0:PB13",
       "rx": "0:PB13",
       "diag": "0:PB11",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "0:PB14",
       "rx": "0:PB14",
       "diag": null,
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "1:PB10",
       "rx": "1:PB10",
       "diag": null,
-      "version": 33
+      "version": 33,
+      "addr": 3
     }
   ],
   "travel": [

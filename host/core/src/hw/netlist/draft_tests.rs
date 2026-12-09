@@ -383,6 +383,62 @@ fn what_an_unknown_board_needs_of_the_format_is_checked() {
     fails(&|v| v["nets"][0]["join"][1] = json!("main.NOPE"), "has no line to a host called NOPE");
 }
 
+/// What `create` decides for a new printer of each model, on this computer's stock configurations (the same list as
+/// the import proof's): the description cfg.rs makes of the model's stock printer.cfg beside what the model's
+/// template lowers to. A model whose line says a difference gets a drafted hardware file, not its template.
+/// `SCRIBBLER_IMPORT_PROOF=FILE cargo test -- --ignored stock_configurations_against_their_templates --nocapture`;
+/// with `SCRIBBLER_TEMPLATES_MATCH=model,model,...` the test fails when one of those models differs.
+#[test]
+#[ignore]
+fn stock_configurations_against_their_templates() {
+    use super::{adopt, bridge, read_text, Defs};
+    let Some(list) = std::env::var_os("SCRIBBLER_IMPORT_PROOF") else {
+        println!("SCRIBBLER_IMPORT_PROOF is not set: nothing compared");
+        return;
+    };
+    let must: Vec<String> =
+        std::env::var("SCRIBBLER_TEMPLATES_MATCH").map(|v| v.split(',').map(|m| m.trim().to_string()).collect()).unwrap_or_default();
+    let defs = Defs::library();
+    let mut failed: Vec<String> = Vec::new();
+    println!("| model | the stock configuration's description against the template's |");
+    println!("|---|---|");
+    for line in std::fs::read_to_string(list).unwrap().lines() {
+        let words: Vec<&str> = line.split('\t').collect();
+        let [model, cfg, fw, ..] = words[..] else { continue };
+        let (cfg, fw) = (std::path::Path::new(cfg), std::path::Path::new(fw));
+        let said = (|| -> Result<String, String> {
+            let (tid, template) = adopt::template_for(model).ok_or("no template")?;
+            let hints = crate::machine::model(model).as_ref().map(crate::cfg::Hints::of_model).unwrap_or_default();
+            let (has, _) = crate::cfg::describe_with(cfg, Some(fw), &hints).map_err(|e| format!("cfg.rs does not read it: {e:#}"))?;
+            let (m, _) = read_text(&adopt::text_of(&adopt::machine_from(&tid, template, None), &[]), &defs).map_err(|e| e.to_string())?;
+            let made = bridge::lower(&m, &defs, Some(fw), Some(&crate::cfg::read(cfg)))
+                .map_err(|r| format!("the template does not lower here: {}", r.join("; ")))?
+                .description;
+            // (the boards behind a chip are put into its entry by a start, for both alike: machine.rs `prepare`)
+            let (mut has, mut made) = (has, made);
+            for d in [&mut has, &mut made] {
+                for chip in d["mcus"].as_array_mut().into_iter().flatten() {
+                    chip.as_object_mut().map(|c| c.remove("behind"));
+                }
+            }
+            let diffs: Vec<String> = super::draft::differences(&has, &made)
+                .into_iter()
+                .map(|k| {
+                    super::draft::first_difference(&k, has.get(&k).unwrap_or(&Value::Null), made.get(&k).unwrap_or(&Value::Null))
+                        .unwrap_or(k)
+                })
+                .collect();
+            Ok(if diffs.is_empty() { "the same machine".to_string() } else { diffs.join("; ") })
+        })()
+        .unwrap_or_else(|e| e);
+        if must.iter().any(|m| m == model) && said != "the same machine" {
+            failed.push(format!("{model}: {said}"));
+        }
+        println!("| {model} | {} |", said.replace('\n', " / ").chars().take(400).collect::<String>());
+    }
+    assert!(failed.is_empty(), "a new printer of these models would not get its template:\n{}", failed.join("\n"));
+}
+
 /// The proof against the templates, on this computer's stock configurations (firmware: never in the repository).
 /// `SCRIBBLER_IMPORT_PROOF=FILE cargo test -- --ignored import_against_the_templates --nocapture`; FILE has a line a
 /// model: model<TAB>printer.cfg<TAB>firmware folder. For each: the draft made of its stock printer.cfg with the

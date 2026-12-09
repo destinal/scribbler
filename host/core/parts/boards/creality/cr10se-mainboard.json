@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/cr10se-mainboard",
-  "rev": 1,
+  "rev": 2,
   "name": "CR-10 SE mainboard",
   "about": "The CR-10 SE's mainboard behind its Nebula Pad.",
   "chips": [
@@ -28,6 +28,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PB12",
         "diag": "mcu.PB10"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_y": {
@@ -38,6 +41,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PB13",
         "diag": "mcu.PB11"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_z": {
@@ -48,7 +54,10 @@
         "en": "mcu.PC3",
         "uart": "mcu.PB14"
       },
-      "note": "no DIAG line in the configuration (Z is homed by the CR-Touch)"
+      "note": "no DIAG line in the configuration (Z is homed by the CR-Touch)",
+      "set": {
+        "address": 3
+      }
     }
   },
   "shared": {

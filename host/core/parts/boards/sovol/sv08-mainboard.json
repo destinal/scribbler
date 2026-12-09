@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "sovol/sv08-mainboard",
+  "rev": 1,
   "name": "SV08 mainboard chip (STM32F103)",
   "about": "The SV08's mainboard chip, on USB.",
   "chips": [
@@ -155,6 +156,9 @@
         "en": "mcu.PE3",
         "uart": "mcu.PE1",
         "diag": "mcu.PE15"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_y": {
@@ -165,6 +169,9 @@
         "en": "mcu.PB9",
         "uart": "mcu.PB7",
         "diag": "mcu.PE13"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_z": {
@@ -175,7 +182,10 @@
         "en": "mcu.PC1",
         "uart": "mcu.PE6"
       },
-      "note": "the board's Z3 socket ([stepper_z])"
+      "note": "the board's Z3 socket ([stepper_z])",
+      "set": {
+        "address": 3
+      }
     },
     "drv_z1": {
       "is": "driver/tmc2209",
@@ -185,7 +195,10 @@
         "en": "mcu.PD4",
         "uart": "mcu.PD2"
       },
-      "note": "the board's Z1 socket ([stepper_z1])"
+      "note": "the board's Z1 socket ([stepper_z1])",
+      "set": {
+        "address": 3
+      }
     },
     "drv_z2": {
       "is": "driver/tmc2209",
@@ -195,7 +208,10 @@
         "en": "mcu.PB5",
         "uart": "mcu.PD6"
       },
-      "note": "the board's Z2 socket ([stepper_z2])"
+      "note": "the board's Z2 socket ([stepper_z2])",
+      "set": {
+        "address": 3
+      }
     },
     "drv_z3": {
       "is": "driver/tmc2209",
@@ -205,7 +221,10 @@
         "en": "mcu.PD12",
         "uart": "mcu.PD10"
       },
-      "note": "the board's Z4 socket ([stepper_z3])"
+      "note": "the board's Z4 socket ([stepper_z3])",
+      "set": {
+        "address": 3
+      }
     }
   },
   "unmodelled": {

@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/k1-nozzle-board",
-  "rev": 1,
+  "rev": 2,
   "name": "K1 family tool-head board",
   "about": "The K1 family's tool-head board: extruder driver, hot end, fans, ADXL345.",
   "chips": [
@@ -49,7 +49,10 @@
         "uart": "nozzle.PB11",
         "uart_tx": "nozzle.PB10"
       },
-      "note": "its UART on two pins (uart_pin PB11, tx_pin PB10); no DIAG line in the configuration"
+      "note": "its UART on two pins (uart_pin PB11, tx_pin PB10); no DIAG line in the configuration",
+      "set": {
+        "address": 3
+      }
     }
   },
   "connectors": {

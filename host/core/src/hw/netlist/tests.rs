@@ -2029,7 +2029,7 @@ fn a_holder_is_shown_beside_the_firmware_s_belief_and_moved_in_the_file() {
 }
 
 /// A board's correction reaches the printers that took the board before it: the SPARKX i7's tool head, whose
-/// hot-end fan runs with its pin low (rev 1; rev 0 had it high). Taken at the next start where the lock's copy is
+/// hot-end fan runs with its pin low (since rev 1; rev 0 had it high; rev 2 is the library's now). Taken at the next start where the lock's copy is
 /// the library's, one save, said; `undo` takes it back and it is not taken again; a copy edited by hand stays,
 /// said at the start, by `hw ID` and in the config check, until `hw ID update boards.NAME`.
 #[test]
@@ -2038,7 +2038,7 @@ fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
     const I7: &str = "creality/sparkx-i7";
     const HEAD: &str = "creality/i7-toolhead";
     let lib = library::get("boards", HEAD).unwrap();
-    assert_eq!(lib["rev"], json!(1));
+    assert_eq!(lib["rev"], json!(2));
     let mut old = lib.clone();
     old.as_object_mut().unwrap().remove("rev");
     old["connectors"]["FAN_HOTEND"].as_object_mut().unwrap().remove("active");
@@ -2069,25 +2069,25 @@ fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(
         said[0].starts_with(
-            "board correction taken (creality/i7-toolhead rev 0 -> 1, board head): connectors.FAN_HOTEND.active nothing -> \"low\""
+            "board correction taken (creality/i7-toolhead rev 0 -> 2, board head): connectors.FAN_HOTEND.active nothing -> \"low\""
         ),
         "{said:?}"
     );
-    assert_eq!((saves(&m), &jsonc::parse(&file(&m)).unwrap().value["boards"]["head"]["rev"]), (before + 1, &json!(1)));
+    assert_eq!((saves(&m), &jsonc::parse(&file(&m)).unwrap().value["boards"]["head"]["rev"]), (before + 1, &json!(2)));
     assert_eq!(hot_end_low(&m), json!(true));
     // the machine is the library's again, byte for byte
     assert_eq!(compile(&m.dir, &cfg_now(&m)).unwrap().out.description, lowered_with(&text, None, &m.dir.join("fw")).description);
     assert!(update::lines(&m.dir)
         .iter()
-        .any(|l| l.starts_with("board correction taken at a start (creality/i7-toolhead rev 0 -> 1, board head)")));
+        .any(|l| l.starts_with("board correction taken at a start (creality/i7-toolhead rev 0 -> 2, board head)")));
     assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty() && defs_of(&m.dir).newer_in_library().is_empty());
-    assert!(show(&m).unwrap().iter().any(|l| l.starts_with("  board head = creality/i7-toolhead (rev 1)")), "{:?}", show(&m));
+    assert!(show(&m).unwrap().iter().any(|l| l.starts_with("  board head = creality/i7-toolhead (rev 2)")), "{:?}", show(&m));
     // undone: the first revision again, and not taken again; `update` takes it when asked
     edit::undo(&m).unwrap();
     assert_eq!((file(&m), hot_end_low(&m)), (text.clone(), json!(false)));
     assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty());
     assert!(
-        update::lines(&m.dir).iter().any(|l| l.starts_with("board correction taken back (creality/i7-toolhead rev 1 -> 0, board head)")),
+        update::lines(&m.dir).iter().any(|l| l.starts_with("board correction taken back (creality/i7-toolhead rev 2 -> 0, board head)")),
         "{:?}",
         update::lines(&m.dir)
     );
@@ -2101,7 +2101,7 @@ fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
     let m = made("bcorr-own", json!({"rev": 0, "hash": hash(&old), "definition": mine}));
     let kept = file(&m);
     let said = update::at_start(&m.dir, &cfg_now(&m));
-    assert!(said.len() == 1 && said[0].starts_with("board correction NOT taken (creality/i7-toolhead rev 0 -> 1, board head): this printer's copy of the board (hardware.lock.json, \"boards/creality/i7-toolhead\") was edited by hand"), "{said:?}");
+    assert!(said.len() == 1 && said[0].starts_with("board correction NOT taken (creality/i7-toolhead rev 0 -> 2, board head): this printer's copy of the board (hardware.lock.json, \"boards/creality/i7-toolhead\") was edited by hand"), "{said:?}");
     assert_eq!((file(&m), hot_end_low(&m)), (kept, json!(false)));
     assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("board correction NOT taken")));
     assert!(update::boards_not_taken(&m.dir)[0].contains("`scribbler hw ID update boards.head`"));
@@ -2111,8 +2111,8 @@ fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
     assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty() && update::boards_not_taken(&m.dir).is_empty());
     // a lock written now keeps each definition's fingerprint, and the board's entry may only name a revision it holds
     let lock: Value = serde_json::from_str(&std::fs::read_to_string(m.dir.join(LOCK)).unwrap()).unwrap();
-    assert_eq!(lock["definitions"][format!("boards/{HEAD}@1")]["hash"], json!(hash(lib)));
-    let wrong = read_text(&file(&m).replace("\"rev\": 1", "\"rev\": 7"), &defs_of(&m.dir)).unwrap_err().to_string();
+    assert_eq!(lock["definitions"][format!("boards/{HEAD}@2")]["hash"], json!(hash(lib)));
+    let wrong = read_text(&file(&m).replace("\"rev\": 2", "\"rev\": 7"), &defs_of(&m.dir)).unwrap_err().to_string();
     assert!(wrong.contains("this printer's lock has no revision 7 of the board \"creality/i7-toolhead\""), "{wrong}");
 }
 
@@ -2134,7 +2134,7 @@ fn the_k1_max_cfs_c_template_gives_cfg_rs_s_description_byte_for_byte() {
     let out = lowered_with(&text, Some(&cfg), &dir);
     assert_eq!(serde_json::to_string_pretty(&out.description).unwrap(), data("hw", "desc-k1maxcfsc.json").trim_end());
     // the extruder's driver: one wire on the tool head's PB11, its DIAG the mainboard's PB12 - the X driver's
-    assert_eq!(out.description["drivers"][3], json!({"tx": "1:PB11", "rx": "1:PB11", "diag": "0:PB12", "version": 33}));
+    assert_eq!(out.description["drivers"][3], json!({"tx": "1:PB11", "rx": "1:PB11", "diag": "0:PB12", "version": 33, "addr": 3}));
     assert_eq!(out.description["drivers"][0]["diag"], json!("0:PB12"));
     // X's and Y's mm a turn are the configuration's at each start: the firmware keeps two configurations (40 and
     // 72 mm a turn) and changes the active one itself

@@ -1,6 +1,7 @@
 {
   "schema": "board",
   "id": "snapmaker/u1-toolhead",
+  "rev": 1,
   "name": "Snapmaker U1 tool head (AT32F415)",
   "about": "Each of the U1's four tool heads: extruder driver, heater, fans, nozzle coil, the head's sensors, accelerometer; on USB. One definition for the four: a machine names each head's chip (\"chips\": {\"e0\": {\"name\": \"e1\"}}), as Klipper does",
   "chips": [
@@ -132,6 +133,9 @@
         "dir": "e0.PA9",
         "en": "e0.PB2",
         "uart": "e0.PA15"
+      },
+      "set": {
+        "address": 3
       }
     }
   },
