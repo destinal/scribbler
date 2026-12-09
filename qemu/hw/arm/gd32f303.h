@@ -25,7 +25,7 @@ typedef struct GD32H7 GD32H7;
  * H737 (Cortex-M7, 600 MHz; what only it has is in gd32h737.c); and Nations' N32G455 and
  * N32G430 (Cortex-M4F, 144 and 128 MHz; FlashForge's Creator 5: n32g4xx.c)
  */
-typedef enum { GD32_F303, GD32_E230, GD32_H737, GD32_N32G455, GD32_N32G430 } GD32Family;
+typedef enum { GD32_F303, GD32_E230, GD32_H737, GD32_N32G455, GD32_N32G430, GD32_STM32F4 } GD32Family;
 
 typedef struct GD32Timer {
     struct GD32State *chip;
@@ -226,6 +226,7 @@ struct GD32State {
     bool h7_creator5;
     char *h7_lines_path;            /* ... its reset and BOOT0 lines from the printer's board: the file they come through (NULL: none) */
     struct N32 *n32;                /* N32G455, N32G430: the rest of the chip (n32g4xx.c) */
+    struct Stm32F4 *f4;             /* ST's STM32F401, STM32F446: the rest of the chip (stm32f4.c) */
     /* a hand at the board (the machine's "chip-ctl", gd32_ctl_set()): the chip's power taken away; what the chip has seen */
     uint8_t ctl_off;                /* without power: the processor off, every pin let go, the line deaf and mute; */
 #define CTL_OFF_HAND    1           /* ... by a hand (chip-ctl "off") */
@@ -294,7 +295,7 @@ void gd32_load_app(GD32State *s, const char *file);
 uint32_t gd32_load_image(GD32State *s, const char *file, uint32_t raw_at);
 void gd32_reset(GD32State *s);
 /* the cause of the reset the machine is about to ask for, or a restart of the processor that is no chip reset */
-enum { GD32_WHY_START = 1, GD32_WHY_HOST, GD32_WHY_POWER, GD32_WHY_PIN, GD32_WHY_LOADER, GD32_WHY_PROGRAM };
+enum { GD32_WHY_START = 1, GD32_WHY_HOST, GD32_WHY_POWER, GD32_WHY_PIN, GD32_WHY_LOADER, GD32_WHY_PROGRAM, GD32_WHY_WATCHDOG };
 enum { GD32_BY_HOST = 1, GD32_BY_BOARD, GD32_BY_CHIP };
 void gd32_reset_why(GD32State *s, int why, int by);
 void gd32_reset_note(GD32State *s, int why, int by);
@@ -388,5 +389,10 @@ uint32_t gd32_usart_e230_read(GD32State *s, unsigned reg);
 void gd32_usart_e230_write(GD32State *s, unsigned reg, uint32_t val);
 uint32_t gd32_gpio_f303_read(GD32State *s, int n, unsigned reg);
 void gd32_gpio_f303_write(GD32State *s, int n, unsigned reg, uint32_t val);
+/* ... and an STM32F4's (stm32f4.c): EXTI as the F303's (its lines' ports in afio[2..5], SYSCFG's EXTICR), the clock it runs at */
+uint32_t gd32_exti_read(GD32State *s, unsigned reg);
+void gd32_exti_write(GD32State *s, unsigned reg, uint32_t val);
+void gd32_exti_look(GD32State *s);
+void gd32_set_hz(GD32State *s, uint32_t hz);
 
 #endif

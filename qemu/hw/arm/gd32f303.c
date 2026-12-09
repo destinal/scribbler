@@ -37,6 +37,7 @@
 #include "hw/intc/armv7m_nvic.h"
 #include "gd32h737.h"
 #include "n32g4xx.h"
+#include "stm32f4.h"
 #include "t113_rs485.h"
 #include "target/arm/cpu.h"
 #include "target/arm/internals.h"
@@ -340,7 +341,7 @@ static uint16_t exti_levels(GD32State *s)
     for (n = 0; n < 16; n++) {
         unsigned port = s->afio[(0x08 + 4 * (n / 4)) / 4] >> (4 * (n % 4)) & 15;
 
-        if (port < GD32_NPORT) {
+        if (port < s->nport) {
             level |= (port_levels(&s->port[port]) >> n & 1) << n;
         }
     }
@@ -351,7 +352,7 @@ static void exti_look(GD32State *s)
 {
     uint16_t level, rose, fell;
 
-    if (s->family != GD32_F303 || !(s->exti[EXTI_RTEN] | s->exti[EXTI_FTEN])) {
+    if ((s->family != GD32_F303 && s->family != GD32_STM32F4) || !(s->exti[EXTI_RTEN] | s->exti[EXTI_FTEN])) {
         return;                     /* no such thing, or nobody watches (exti_write() looks afresh when somebody does) */
     }
     level = exti_levels(s);
@@ -384,6 +385,24 @@ static void exti_write(GD32State *s, unsigned reg, uint32_t val)
     }
     exti_look(s);
     exti_irqs(s);
+}
+
+/* the same for an STM32F4 (stm32f4.c): the registers are the F1's; the lines' ports are SYSCFG's EXTICR, kept in afio[] */
+uint32_t gd32_exti_read(GD32State *s, unsigned reg)
+{
+    return reg < 0x18 ? s->exti[reg / 4] : 0;
+}
+
+void gd32_exti_write(GD32State *s, unsigned reg, uint32_t val)
+{
+    if (reg < 0x18) {
+        exti_write(s, reg, val);
+    }
+}
+
+void gd32_exti_look(GD32State *s)
+{
+    exti_look(s);
 }
 
 /* a chip without a program whose model hears of its pins (gd32_sim()): the level the chip sees at `pin` (-1: nobody asks) */
@@ -1742,6 +1761,17 @@ void gd32_usart_f303_write(GD32State *s, unsigned reg, uint32_t val)
     usart_write(s, reg, val);
 }
 
+/* a whole chip's clock is now `hz` (an STM32F4's: stm32f4.c reckons it from its RCC) */
+void gd32_set_hz(GD32State *s, uint32_t hz)
+{
+    if (hz && hz != s->hz) {
+        s->cyc_base = gd32_cycles(s);
+        s->cyc_t0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        s->hz = hz;
+        systick_arm(s);
+    }
+}
+
 static void rcu_changed(GD32State *s)
 {
     uint32_t hz = rcu_sys_hz(s);
@@ -2896,7 +2926,7 @@ static void gd32_ctl_load_now(CPUState *cpu, run_on_cpu_data data)
 }
 
 /* the reset ring (gd32_reset_note()): the last entry's cause, and how many entries lie within the last `seconds` of the chip's time */
-static const char *const gd32_why_words[] = { "none", "start", "host", "power", "pin", "loader", "program" };
+static const char *const gd32_why_words[] = { "none", "start", "host", "power", "pin", "loader", "program", "watchdog" };
 static const char *const gd32_by_words[] = { "none", "host", "board", "chip" };
 
 static const char *gd32_why_word(GD32State *s)
@@ -3387,7 +3417,7 @@ void gd32_reset(GD32State *s)
     memset(s->afio, 0, sizeof(s->afio));
     memset(s->exti, 0, sizeof(s->exti));
     s->exti_level = 0;
-    if (s->family == GD32_F303 && s->exti_irq[0]) {
+    if ((s->family == GD32_F303 || s->family == GD32_STM32F4) && s->exti_irq[0]) {
         exti_irqs(s);
     }
     memset(s->fwdgt, 0, sizeof(s->fwdgt));
@@ -3420,6 +3450,9 @@ void gd32_reset(GD32State *s)
     }
     if (s->n32) {
         n32_reset(s);
+    }
+    if (s->f4) {
+        stm32f4_reset(s);
     }
     if (s->t2_timer) {
         s->t2_ch0cv = 0;
@@ -3556,6 +3589,7 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
 {
     bool e230 = family == GD32_E230, h737 = family == GD32_H737;
     bool n32 = family == GD32_N32G455 || family == GD32_N32G430;
+    bool f4 = family == GD32_STM32F4;       /* (s->f4 made by stm32f4_chip()) */
     g_autofree char *n_mem = g_strdup_printf("%s.mem", name), *n_flash = g_strdup_printf("%s.flash", name);
     g_autofree char *n_alias = g_strdup_printf("%s.flash.alias", name), *n_sram = g_strdup_printf("%s.sram", name);
     g_autofree char *n_periph = g_strdup_printf("%s.periph", name), *n_clk = g_strdup_printf("%s.sysclk", name);
@@ -3567,10 +3601,11 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     uint64_t sram_size = s->sram_size ?: SRAM_SIZE;
 
     s->family = family;
-    s->hz = h737 ? GD32H737_HZ : e230 ? 72000000 : family == GD32_N32G455 ? N32G455_HZ : family == GD32_N32G430 ? N32G430_HZ : GD32_HZ;
-    s->nport = h737 ? GD32_PORTS : family == GD32_N32G430 ? 4 : GD32_NPORT;
+    s->hz = h737 ? GD32H737_HZ : e230 ? 72000000 : family == GD32_N32G455 ? N32G455_HZ : family == GD32_N32G430 ? N32G430_HZ :
+            f4 ? 16000000 : GD32_HZ;
+    s->nport = h737 ? GD32_PORTS : family == GD32_N32G430 ? 4 : f4 ? 8 : GD32_NPORT;
     /* the USART's clock: an H737's 150 MHz, an N32's USART1 on half the processor's */
-    s->us_clk = h737 ? GD32H737_HZ / 4 : e230 ? 72000000 : n32 ? s->hz / 2 : 60000000;
+    s->us_clk = h737 ? GD32H737_HZ / 4 : e230 ? 72000000 : n32 ? s->hz / 2 : f4 ? 16000000 : 60000000;
     s->sysclk = clock_new(owner, n_clk);
     clock_set_hz(s->sysclk, s->hz);
 
@@ -3579,6 +3614,8 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
         gd32h737_map(s, owner, name);
     } else if (n32) {
         n32_map(s, owner, name);
+    } else if (f4) {
+        stm32f4_map(s, owner, name);
     } else {
         if (s->whole || (s->creality_chip && !e230)) {
             /* flash that the firmware can erase and write through the FMC: reads are the memory's, writes come to flash_write() */
@@ -3638,7 +3675,7 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     scribbler_lockup_stops = true;
     object_initialize_child(owner, name, &s->armv7m, TYPE_ARMV7M);
     armv7m = DEVICE(&s->armv7m);
-    qdev_prop_set_uint32(armv7m, "num-irq", h737 ? GD32H737_NIRQ : s->at32 ? 96 : n32 ? N32_NIRQ : 68);
+    qdev_prop_set_uint32(armv7m, "num-irq", h737 ? GD32H737_NIRQ : s->at32 ? 96 : n32 ? N32_NIRQ : f4 ? 97 : 68);
     qdev_prop_set_uint8(armv7m, "num-prio-bits", 4);
     qdev_prop_set_string(armv7m, "cpu-type", h737 ? ARM_CPU_TYPE_NAME("cortex-m7") : ARM_CPU_TYPE_NAME("cortex-m4"));
     qdev_prop_set_bit(armv7m, "enable-bitband", !h737);     /* a Cortex-M7 has no bit-band areas */
@@ -3673,16 +3710,19 @@ void gd32_init(GD32State *s, Object *owner, const char *name, GD32Family family,
     if (n32) {
         n32_connect(s);
     }
-    if (family == GD32_F303) {
-        static const int exti_irqn[7] = { 6, 7, 8, 9, 10, 23, 40 };
+    if (family == GD32_F303 || f4) {
+        static const int exti_irqn[7] = { 6, 7, 8, 9, 10, 23, 40 };     /* (an STM32F4's are the same) */
         int i;
 
         for (i = 0; i < 7; i++) {
             s->exti_irq[i] = qdev_get_gpio_in(armv7m, exti_irqn[i]);
         }
     }
-    if (s->whole) {
+    if (s->whole && !f4) {
         whole_init(s, owner, name, armv7m);
+    }
+    if (f4) {
+        stm32f4_connect(s, owner, name, armv7m);
     }
     if (s->stm32) {
         stm32_connect(s, armv7m);

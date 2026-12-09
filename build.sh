@@ -51,6 +51,11 @@ if ! grep -q "'n32g4xx.c'" hw/arm/meson.build; then
     sed "s/files('gd32f303.c', 'gd32h737.c', /files('gd32f303.c', 'gd32h737.c', 'n32g4xx.c', /" hw/arm/meson.build > hw/arm/meson.build.new
     mv hw/arm/meson.build.new hw/arm/meson.build
 fi
+# ... and before the emulated STM32F4 chips came (the QIDI Plus 4's mainboard chip, the Octopus's)
+if ! grep -q "'stm32f4.c'" hw/arm/meson.build; then
+    sed "s/'n32g4xx.c', /'n32g4xx.c', 'stm32f4.c', /" hw/arm/meson.build > hw/arm/meson.build.new
+    mv hw/arm/meson.build.new hw/arm/meson.build
+fi
 # ... and before the QIDI Plus 4's board came (the RK3328 machine, beside the RK3562's)
 if ! grep -q "'rk3328.c'" hw/arm/meson.build; then
     sed "s/files('rk3562.c', /files('rk3562.c', 'rk3328.c', /" hw/arm/meson.build > hw/arm/meson.build.new

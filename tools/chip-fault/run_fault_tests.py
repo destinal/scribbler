@@ -47,6 +47,14 @@ Tests (all by default):
                faithful, the printer's setting fast_restart): the first K 16 s after power-on all
                the same, then one after each reset at once; a reset from outside (QMP) still has
                its whole window and its handshake.  Takes about a minute
+  k  stm32f4   an emulated STM32F401 (stm32f4.c) runs a little script of register writes, waits and
+               reads, the reads sent on USART1: the reset flags (power-on, then cleared by RMVF),
+               DBGMCU's ID, the flash size word, port A's reset state and a pin driven, Klipper's
+               clock set-up (crystal, PLL to 84 MHz, the switch), the flash controller (unlock,
+               a 16 KiB sector erased - busy 250 ms - a word written and read back, locked
+               again), ADC1's VREFINT; then
+               it starts the independent watchdog and stops: 0.5 s later the chip resets by it
+               (chip-fault: watchdog/chip; RCC_CSR: IWDGRSTF and PINRSTF at the next start)
 
 No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
 it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
@@ -1087,9 +1095,158 @@ def t_fast_restart(qemu, tmp, c):
         e.close()
 
 
+# ---- (k) an STM32F401: a script of writes, waits and reads, the reads on USART1 ----
+
+F4_W, F4_SEND, F4_WAIT, F4_WAITCLR = 1, 2, 3, 4
+
+
+def img_f4_script(script):
+    """(k): a program that runs `script` (op, address, value): 1 writes the value, 2 sends the word
+    read there on USART1 (4 bytes, least significant first), 3 waits until all bits of the value
+    are set there, 4 until none is; then b ."""
+    base = 0x08000000
+    m = Img(base, 0x800)
+    m.word(0x00, 0x20010000)
+    m.word(0x04, base + 0x101)
+    for v in range(2, 16):
+        m.word(4 * v, base + 0x1f1)
+    o = m.ldr_lit(0x100, 4, 0x1e0)          # ldr r4, =script
+    o = m.ldr_lit(o, 5, 0x1e4)              # ldr r5, =0x40011000 (USART1)
+    loop = o
+    o = m.code(o, 0xcc07)                   # ldmia r4!, {r0, r1, r2}
+    o = m.code(o, 0x2801)                   # cmp r0, #1
+    j_write = o
+    o += 2                                  # beq write
+    o = m.code(o, 0x2802)                   # cmp r0, #2
+    j_send = o
+    o += 2                                  # beq send
+    o = m.code(o, 0x2803)                   # cmp r0, #3
+    j_wait = o
+    o += 2                                  # beq wait
+    o = m.code(o, 0x2804)                   # cmp r0, #4
+    j_clr = o
+    o += 2                                  # beq waitclr
+    o = m.code(o, B_SELF)                   # b .  (the end)
+    write = o
+    o = m.code(o, 0x600a)                   # str r2, [r1]
+    o = m.code(o, b_cond(0xe, o, loop))
+    send = o
+    o = m.code(o, 0x680b, 0x2604)           # ldr r3, [r1]; movs r6, #4
+    byte = o
+    o = m.code(o, 0x682f, 0x063f)           # 1: ldr r7, [r5] (SR); lsls r7, r7, #24 (TXE to N)
+    o = m.code(o, b_cond(0x5, o, byte))     #    bpl 1b
+    o = m.code(o, 0x606b, 0x0a1b, 0x3e01)   #    str r3, [r5, #4] (DR); lsrs r3, r3, #8; subs r6, #1
+    o = m.code(o, b_cond(0x1, o, byte))     #    bne 1b
+    o = m.code(o, b_cond(0xe, o, loop))
+    wait = o
+    o = m.code(o, 0x680b, 0x4013, 0x4293)   # 2: ldr r3, [r1]; ands r3, r2; cmp r3, r2
+    o = m.code(o, b_cond(0x1, o, wait))     #    bne 2b
+    o = m.code(o, b_cond(0xe, o, loop))
+    clr = o
+    o = m.code(o, 0x680b, 0x4213)           # 3: ldr r3, [r1]; tst r3, r2
+    o = m.code(o, b_cond(0x1, o, clr))      #    bne 3b
+    o = m.code(o, b_cond(0xe, o, loop))
+    assert o <= 0x1e0
+    for at, to in ((j_write, write), (j_send, send), (j_wait, wait), (j_clr, clr)):
+        m.code(at, b_cond(0x0, at, to))     # beq
+    m.code(0x1f0, B_SELF)
+    m.word(0x1e0, base + 0x200)
+    m.word(0x1e4, 0x40011000)
+    for i, (op, addr, val) in enumerate(script + [(0, 0, 0)]):
+        m.word(0x200 + 12 * i, op)
+        m.word(0x204 + 12 * i, addr)
+        m.word(0x208 + 12 * i, val)
+    assert 0x200 + 12 * len(script) + 12 <= 0x800
+    return m.bytes()
+
+
+RCC, CSR, CR, PLLCFGR, CFGR = 0x40023800, 0x40023874, 0x40023800, 0x40023804, 0x40023808
+F4_SCRIPT = [
+    (F4_W, RCC + 0x44, 0x10),               # APB2ENR: USART1
+    (F4_W, 0x40011008, 139),                # BRR: 115200 at 16 MHz (HSI)
+    (F4_W, 0x4001100c, 0x2008),             # CR1: UE, TE
+    (F4_SEND, CSR, 0),                      # [0] the reset's flags
+    (F4_W, CSR, 0x01000000),                # RMVF
+    (F4_SEND, CSR, 0),                      # [1] cleared
+    (F4_SEND, 0xe0042000, 0),               # [2] DBGMCU_IDCODE
+    (F4_SEND, 0x1fff7a20, 0),               # [3] the flash size (KiB) in the top half
+    (F4_SEND, 0x40020000, 0),               # [4] GPIOA_MODER, clock off: 0
+    (F4_W, RCC + 0x30, 0x1),                # AHB1ENR: GPIOA
+    (F4_SEND, 0x40020000, 0),               # [5] GPIOA_MODER after reset
+    (F4_W, 0x40020000, 0xa8000001),         # PA0 an output
+    (F4_W, 0x40020018, 0x1),                # BSRR: PA0 high
+    (F4_SEND, 0x40020010, 0),               # [6] IDR
+    (F4_W, CR, 0x00010081),                 # HSEON (Klipper's clock_setup: 8 MHz crystal, PLL to 84 MHz)
+    (F4_WAIT, CR, 0x00020000),              # HSERDY
+    (F4_W, PLLCFGR, 0x07412a04),            # HSE / 4 * 168 / 4, Q 7
+    (F4_W, CR, 0x01010081),                 # PLLON
+    (F4_W, 0x40023c00, 0x705),              # FLASH_ACR: 5 wait states, caches, prefetch
+    (F4_WAIT, CR, 0x02000000),              # PLLRDY
+    (F4_W, CFGR, 0x9002),                   # APB1, APB2 / 2; SW = PLL
+    (F4_WAIT, CFGR, 0x8),                   # SWS = PLL
+    (F4_W, 0x40011008, 84),                 # BRR: 500000 at 42 MHz (APB2)
+    (F4_SEND, CFGR, 0),                     # [7] CFGR with SWS
+    (F4_SEND, 0x40023c00, 0),               # [8] FLASH_ACR
+    (F4_W, 0x40023c04, 0x45670123),         # FLASH_KEYR
+    (F4_W, 0x40023c04, 0xcdef89ab),
+    (F4_SEND, 0x40023c10, 0),               # [9] FLASH_CR: unlocked
+    (F4_W, 0x40023c10, 0x1020a),            # sector 1 (0x08004000, 16 KiB: busy 250 ms), PSIZE 32, SER, STRT
+    (F4_WAITCLR, 0x40023c0c, 0x10000),      # BSY
+    (F4_W, 0x40023c10, 0x201),              # PG, PSIZE 32
+    (F4_W, 0x08004000, 0x12345678),
+    (F4_WAITCLR, 0x40023c0c, 0x10000),
+    (F4_SEND, 0x08004000, 0),               # [10] the word written
+    (F4_SEND, 0x08004004, 0),               # [11] erased next to it
+    (F4_W, 0x40023c10, 0x80000000),         # LOCK
+    (F4_SEND, 0x40023c10, 0),               # [12] locked
+    (F4_SEND, 0x40023c0c, 0),               # [13] SR: no error
+    (F4_W, RCC + 0x44, 0x110),              # APB2ENR: USART1, ADC1
+    (F4_W, 0x40012304, 1 << 23),            # ADC_CCR: TSVREFE
+    (F4_W, 0x40012008, 1),                  # ADC1_CR2: ADON
+    (F4_W, 0x40012034, 17),                 # SQR3: VREFINT
+    (F4_W, 0x40012008, 0x40000001),         # SWSTART
+    (F4_WAIT, 0x40012000, 0x2),             # EOC
+    (F4_SEND, 0x4001204c, 0),               # [14] DR
+    (F4_W, 0x40003000, 0x5555),             # IWDG: PR 0, RLR 0xfff (Klipper's), start: 512 ms
+    (F4_W, 0x40003004, 0),
+    (F4_W, 0x40003008, 0xfff),
+    (F4_W, 0x40003000, 0xcccc),
+]
+F4 = {'name': 'chip-fault-stm32f401', 'kinematics': 'corexy',
+      'mcus': [{'name': 'mcu', 'family': 'stm32f401', 'crystal_hz': 8000000, 'app_at': 0x08000000}]}
+
+
+def t_stm32f4(qemu, tmp, c):
+    e = Emu(qemu, tmp, F4, img_f4_script(F4_SCRIPT), world=True)
+    try:
+        got = e.recv(4 * 15, timeout=10)
+        w = [struct.unpack_from('<I', got, 4 * i)[0] for i in range(len(got) // 4)]
+        c.eq('words sent', len(w), 15)
+        want = [0x0e000000, 0, 0x10000423, None, 0, 0xa8000000, None, 0x900a, 0x705, 0, 0x12345678, 0xffffffff,
+                0x80000000, 0, 1502]
+        for i, (g, x) in enumerate(zip(w, want)):
+            if x is not None:
+                c.eq('word %d' % i, h(g), h(x))
+        if len(w) == 15:
+            c.eq('flash size', w[3] >> 16, 256)
+            c.true('PA0 reads high', w[6] & 1, h(w[6]))
+        # the watchdog: started (after the erase's 250 ms) and never fed, 4096 x 4 / 32 kHz later the chip resets; the script runs again
+        again = e.recv(4, timeout=5)
+        c.eq('CSR at the next start', h(struct.unpack('<I', again)[0]) if len(again) == 4 else None, h(0x24000000))
+        r = e.fault()['resets']
+        c.true('ring: watchdog/chip', any((x['why'], x['by']) == ('watchdog', 'chip') for x in r), r)
+        bites = [x['chip_ms'] for x in r if x['why'] == 'watchdog']
+        first = [x['chip_ms'] for x in r if x['why'] == 'start']
+        # (not before 250 + 512 ms; the reset itself is the machine's, which an emulator behind the host's clock records later)
+        c.true('not before 250 + 512 ms after the start (chip time)', bites and first and 760 <= bites[0] - first[0] < 3000, (first, bites))
+    finally:
+        e.close()
+
+
 TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
          ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark),
-         ('h', 'creality', t_creality), ('i', 'creality-sim', t_creality_sim), ('j', 'fast-restart', t_fast_restart)]
+         ('h', 'creality', t_creality), ('i', 'creality-sim', t_creality_sim), ('j', 'fast-restart', t_fast_restart),
+         ('k', 'stm32f4', t_stm32f4)]
 
 
 def main(argv):

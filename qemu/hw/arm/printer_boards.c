@@ -65,6 +65,7 @@
 #include "gd32h737.h"
 #include "rp2040.h"
 #include "n32g4xx.h"
+#include "stm32f4.h"
 #include "creality_cfs.h"
 #include <math.h>
 #endif
@@ -5050,6 +5051,15 @@ typedef struct BoardDesc {
     uint32_t loader_app[NMCU];
 #define PLUS4_HEAD_APP 0x08002000
     /*
+     * An emulated STM32F401 or STM32F446 ("family": "stm32f401", "stm32f446"; stm32f4.c): its
+     * board's crystal ("crystal_hz"; none said: 8 MHz) and where its program is linked ("app_at";
+     * none said: 0x08008000, behind the 32 KiB boot loader of the Plus 4's mainboard and the
+     * Octopus).  Simulated, these chips are what they were (family GD32_F303, generic_chips.c.inc).
+     */
+    int f4[NMCU];                       /* STM32F4_F401, STM32F4_F446; 0: not one */
+    uint32_t crystal_hz[NMCU];
+    uint32_t app_at[NMCU];
+    /*
      * CoreXY: the X and Y entries are the two belt motors, A = x + y and B = x - y.
      * Sensorless: no end switches; a motor that is driven against the end of its travel
      * stalls and its driver says so on its DIAG pin.
@@ -5084,6 +5094,8 @@ typedef struct BoardDesc {
         /* a driver on an SPI bus of its chip instead (a TMC2240, version 0x40: the Snapmaker U1's X and Y): the
            bus's number there, the pin that selects it (NOPIN: on a serial line, as above) */
         int spi_bus, cs_pin;
+        /* ... or on a software bus of its chip ("clk", "mosi", "miso": the Plus 4's TMC2240s): the bus's pins, for an emulated chip */
+        int sclk_pin, mosi_pin, miso_pin;
         bool diag_low;              /* its stall line is low while it says "stalled" (Klipper's "!" before diag0_pin) */
     } driver[NDRIVER];
     Heater hotend, bed;
@@ -5459,6 +5471,11 @@ typedef struct Driver {
     bool diag_low;
     uint8_t spi_in[5], spi_out[5];
     int spi_n;
+    /* on a software SPI bus (driver_soft_pin()): its pins, whether it is selected, the clock and data as last seen, the bits of this byte */
+    int sclk, mosi, miso;
+    bool sw_sel, sw_clk, sw_mosi;
+    uint8_t sw_in;
+    int sw_bit;
     /* on a chip's serial port (board_uart_out()): the datagram coming, the answer going, after a while */
     uint8_t ubuf[8], ureply[8];
     int ulen, uart;
@@ -6501,6 +6518,8 @@ static int piezo_rest(void)
     return rest;
 }
 
+static unsigned gen_sensor_reading(double celsius);     /* (generic_chips.c.inc) */
+
 static unsigned board_adc_read(void *opaque, int channel)
 {
     McuLink *l = opaque;
@@ -6588,6 +6607,9 @@ static unsigned board_adc_read(void *opaque, int channel)
             return 0;
         }
         return s->d->creator5[l->index] ? h737_sensor_reading(chip_heat(s, l)) : 1000;
+    }
+    if (channel == 18 && s->d->f4[l->index]) {
+        return gen_sensor_reading(s->room + 12);    /* an emulated STM32F4's own sensor: ADC1's input 18 (as the simulated one) */
     }
     if (channel == 16 && s->d->family[l->index] == GD32_N32G455) {
         return n32g455_sensor_reading(chip_heat(s, l));     /* ADC1's input 16 (its datasheet, 2.27) */
@@ -6952,6 +6974,62 @@ static uint8_t driver_spi_byte(Driver *d, uint8_t out)
         stl_be_p(d->spi_out + 1, v);
     }
     return back;
+}
+
+/*
+ * The same driver on a software SPI bus (an emulated chip that drives the bus's pins itself:
+ * the QIDI Plus 4's TMC2240s, Klipper's spi_software.c in SPI mode 3).  While its select line is
+ * low it puts the next bit out at each falling edge of the clock (the first one with the
+ * select) and takes the data line at each rising edge; eight bits are a byte for
+ * driver_spi_byte().  The data out is let go when the select line goes up (another driver may
+ * share it).  The clock and data pins are shown to every such driver (they share them); true:
+ * the pin is one of such a bus's.
+ */
+static bool driver_soft_pin(BoardState *s, int pin, int level)
+{
+    bool mine = false;
+    int i;
+
+    for (i = 0; i < s->d->ndriver; i++) {
+        Driver *d = &s->driver[i];
+
+        if (d->sclk == NOPIN || d->cs_pin == NOPIN || !pin_here(s, d->cs_pin)) {
+            continue;
+        }
+        if (pin == d->cs_pin) {
+            bool sel = level == 0;
+
+            if (sel && !d->sw_sel) {
+                d->sw_bit = 0;
+                d->spi_n = 0;                   /* a datagram begins */
+                pin_set(s, d->miso, d->spi_out[0] >> 7);
+            } else if (!sel && d->sw_sel) {
+                d->spi_n = 0;
+                pin_set(s, d->miso, -1);
+            }
+            d->sw_sel = sel;
+            mine = true;
+        } else if (pin == d->sclk) {
+            bool clk = level > 0;
+
+            mine = true;
+            if (d->sw_sel && clk != d->sw_clk) {
+                if (!clk) {
+                    pin_set(s, d->miso, d->spi_out[d->spi_n] >> (7 - d->sw_bit % 8) & 1);
+                } else {
+                    d->sw_in = d->sw_in << 1 | d->sw_mosi;
+                    if (++d->sw_bit % 8 == 0) {
+                        driver_spi_byte(d, d->sw_in);
+                    }
+                }
+            }
+            d->sw_clk = clk;
+        } else if (pin == d->mosi) {
+            d->sw_mosi = level > 0;
+            mine = true;
+        }
+    }
+    return mine;
 }
 
 /*
@@ -11219,6 +11297,14 @@ static void board_pin_out(void *opaque, int chip_pin, int level)
             return;
         }
     }
+    if (driver_soft_pin(s, pin, level)) {
+        /* (a converter or an accelerometer on the same software bus sees its clock and data too) */
+        tc_pin(s, pin, level);
+        for (i = 0; i < NACCEL; i++) {
+            accel_pin(&s->accel[i], pin, level);
+        }
+        return;
+    }
     if (d->sel.npos && (pin == d->sel.motor[0] || pin == d->sel.motor[1])) {
         selector_pin(s, pin == d->sel.motor[1], level);
         return;
@@ -11774,6 +11860,9 @@ static void board_init(BoardState *s)
         dr->spi_bus = d->driver[i].spi_bus;
         dr->cs_pin = d->driver[i].cs_pin;
         dr->diag_low = d->driver[i].diag_low;
+        dr->sclk = d->driver[i].sclk_pin;
+        dr->mosi = d->driver[i].mosi_pin;
+        dr->miso = d->driver[i].miso_pin;
         if (dr->cs_pin != NOPIN) {
             /* on an SPI bus: no serial line to listen on */
             if (pin_here(s, dr->cs_pin)) {
@@ -12060,6 +12149,11 @@ static char *boards_get_description(Object *obj, Error **errp)
             desc_put_pin(o, "cs", d->driver[i].cs_pin);
             g_string_append_printf(o, "\"spi\": %d, \"diag_low\": %s, ", d->driver[i].spi_bus, d->driver[i].diag_low ? "true" : "false");
         }
+        if (d->driver[i].sclk_pin != NOPIN) {
+            desc_put_pin(o, "clk", d->driver[i].sclk_pin);
+            desc_put_pin(o, "mosi", d->driver[i].mosi_pin);
+            desc_put_pin(o, "miso", d->driver[i].miso_pin);
+        }
         if (d->driver[i].addr >= 0) {
             g_string_append_printf(o, "\"addr\": %d, ", d->driver[i].addr);
         }
@@ -12245,7 +12339,8 @@ static int desc_pin(const QDict *o, const char *key)
     }
     /* an H737 has ports to K; its port J is where the K3's firmware has the motors it drives itself */
     if (sscanf(v, "%d:P%c%d", &mcu, &port, &n) != 3 || mcu < 0 || mcu >= NMCU || port < 'A' ||
-        port > (desc_reading && desc_reading->family[mcu] == GD32_H737 ? 'K' : 'G') || n < 0 || n > 15) {
+        port > (desc_reading && desc_reading->family[mcu] == GD32_H737 ? 'K' : desc_reading && desc_reading->f4[mcu] ? 'H' : 'G') ||
+        n < 0 || n > 15) {
         error_report("desc: \"%s\" is not a pin (\"<chip>:P<port><number>\")", v);
         exit(1);
     }
@@ -12439,6 +12534,10 @@ static const BoardDesc *desc_load(const char *path)
                 d->sd_loader[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "e3v3se") ||
                                         !g_strcmp0(qdict_get_try_str(sub, "board"), "plus4-toolhead");
                 d->loader_app[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "plus4-toolhead") ? PLUS4_HEAD_APP : E3V3SE_APP;
+                d->f4[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "stm32f401") ? STM32F4_F401 :
+                                 !g_strcmp0(qdict_get_try_str(sub, "family"), "stm32f446") ? STM32F4_F446 : 0;
+                d->crystal_hz[d->nmcu] = desc_num(sub, "crystal_hz", 8000000);
+                d->app_at[d->nmcu] = desc_num(sub, "app_at", STM32F4_APP_DEFAULT);
                 d->family[d->nmcu++] = !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32e230") ? GD32_E230 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32h737") ? GD32_H737 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "n32g455") ? GD32_N32G455 :
@@ -12512,6 +12611,9 @@ static const BoardDesc *desc_load(const char *path)
                 d->driver[d->ndriver].rx_pin = desc_pin(sub, "rx");
                 d->driver[d->ndriver].diag_pin = desc_pin(sub, "diag");
                 d->driver[d->ndriver].cs_pin = desc_pin(sub, "cs");
+                d->driver[d->ndriver].sclk_pin = desc_pin(sub, "clk");
+                d->driver[d->ndriver].mosi_pin = desc_pin(sub, "mosi");
+                d->driver[d->ndriver].miso_pin = desc_pin(sub, "miso");
                 d->driver[d->ndriver].spi_bus = desc_num(sub, "spi", 0);
                 d->driver[d->ndriver].diag_low = qdict_get_try_bool(sub, "diag_low", false);
                 d->driver[d->ndriver].addr = desc_num(sub, "addr", -1);
@@ -13399,7 +13501,18 @@ static void boards_init(MachineState *machine)
         s->bootloader = false;              /* (Creality's loader is the printer's own chips', bootloader=on is for them) */
         goto chip_made;
     }
-    if (d->stm32[s->chip]) {
+    if (d->f4[s->chip] && !s->sim_fw) {
+        /* an STM32F401 / F446 running its program (stm32f4.c); its line to the printer is USART1, the first "serial" */
+        uint8_t uid[12] = { 's', 'c', 'r', 'i', 'b', 'b', 'l', 'e', 'r', 0, 0, s->chip };
+
+        if (d->stm32[s->chip]) {
+            error_report("chip \"%s\": an emulated STM32F4 has no USB port yet - set it to simulated (chip.%s=simulated)",
+                         d->mcu_name[s->chip], d->mcu_name[s->chip]);
+            exit(1);
+        }
+        stm32f4_chip(mcu, d->f4[s->chip], d->crystal_hz[s->chip], uid);
+        s->bootloader = false;                  /* (Creality's loader is not in front of it: its own, not run, starts the program) */
+    } else if (d->stm32[s->chip]) {
         /* its line to the printer is its USB port: the first "serial" is that cable (usb_chip_link.h), no UART */
         stm32f103(mcu, s->chip, s->sim_fw ? NULL : serial_hd(0));     /* (a simulated chip's device has the cable: sim_chip_init()) */
     } else if (d->at32[s->chip] == AT32_F403A) {
@@ -13445,7 +13558,7 @@ static void boards_init(MachineState *machine)
         mcu->lines_supply = s->supply_net;
         mcu->lines_nrst = s->reset_line;
     }
-    gd32_init(mcu, OBJECT(machine), d->mcu_name[s->chip], d->family[s->chip],
+    gd32_init(mcu, OBJECT(machine), d->mcu_name[s->chip], mcu->f4 ? GD32_STM32F4 : d->family[s->chip],
               d->stm32[s->chip] || d->at32[s->chip] == AT32_F415 ? NULL : serial_hd(0));
     if (d->behind[s->chip]) {
         /* RS-485 boards on this chip's second serial port (the K2's extruder drive) */
@@ -13467,6 +13580,8 @@ static void boards_init(MachineState *machine)
 
         gd32_load_image(mcu, machine->kernel_filename, d->loader_app[s->chip]);
         memcpy(flash, flash + (d->loader_app[s->chip] - 0x08000000), 8);
+    } else if (machine->kernel_filename && mcu->f4) {
+        stm32f4_load(mcu, machine->kernel_filename, d->app_at[s->chip]);
     } else if (machine->kernel_filename && (d->stm32[s->chip] || d->at32[s->chip])) {
         stm32_load(mcu, machine->kernel_filename);  /* (an Artery chip's firmware too is its flash from the start) */
     } else if (machine->kernel_filename && (d->family[s->chip] == GD32_N32G455 || d->family[s->chip] == GD32_N32G430)) {
