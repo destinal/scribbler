@@ -20,6 +20,12 @@
  * PHY answers at MDIO address 0 (a real K1 Max's log says "PHY ID 001cc816 at 0"); nothing
  * answers at other addresses (reads 0xffff, as a bus with a pull-up).
  *
+ * The MAC under two drivers: Creality's 4.4 system uses stmmac, with the 4-word "normal"
+ * descriptors (the feature register here, the NPCM model's, does not offer the others - what a
+ * real X2000's says is not known); Ingenic's own driver (ingenic_mac, in newer kernels) asks for
+ * the 8-word alternate descriptors (bus mode ATDS) and keeps 8 bytes of its own after each (DSL 1):
+ * the model takes both (the patch's gmac_desc_step in QEMU's npcm_gmac.c).
+ *
  * Board wiring: PHYRSTB on a SoC GPIO (eth-phy-reset, default PC05: soc_mac_driver.sh's
  * mac0_phy_reset_gpio). eth-phy-power=PIN makes the PHY's supply follow an output pin (high:
  * powered) - a what-if for tests, not known wiring of any board. With it and the environment's

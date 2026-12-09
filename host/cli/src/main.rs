@@ -254,7 +254,10 @@ const USAGE: &str = "usage: scribbler <command>
                                      to erase and program its flash over its debug port - the data sheet's typical times
                                      (47.5 us a word), its longest ones (215 us), or a time per word of your own, for
                                      trying a programming tool; docs/swd.md).
-                                     All four take effect at the next start
+                                     outside (on|off: off cuts the printer off from everything beyond this computer - no
+                                     internet, no local network - so nothing on it can fetch or send anything; its web
+                                     pages, adb and the other forwarded ports still work from this computer).
+                                     All five take effect at the next start
                                      fast_restart (on|off, less faithful, off unless chosen: on printers whose controller
                                      chips start in Creality's boot loader, FIRMWARE_RESTART skips the 16 s the loader
                                      waits for a handshake after a chip resets itself - about 10 s sooner; switching the

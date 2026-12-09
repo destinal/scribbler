@@ -1212,6 +1212,10 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
         // the emulator's own little network; the printer's servers on ports of this computer
         let fwd: Vec<String> = net_forwards(board, s).iter().map(|(h, g)| format!("hostfwd=tcp:127.0.0.1:{h}-:{g}")).collect();
         let nic = board.network_with(&network, s.settings).map(|(nic, _)| nic).unwrap_or("user");
+        // `outside=off`: the printer reaches nothing beyond this computer - no internet, no local network - while its
+        // own servers stay reachable on this computer's ports (QEMU's user network, restrict=on)
+        let shut = if s.settings["outside"] == "off" { ",restrict=on" } else { "" };
+        let nic = format!("{nic}{shut}");
         if let Some(device) = board.network_device(&network) {
             // a network adapter on the board's USB (the Creator 5's usb-net): the same network as a netdev and its device
             add("-netdev");
@@ -1226,7 +1230,7 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
                     // start on the first and follow the one in use (`follow_network`, on the "pad-net" monitor)
                     add(&format!("{nic},id={first},{}", fwd.join(",")));
                     add("-nic");
-                    add(&format!("{second_nic},id={second}"));
+                    add(&format!("{second_nic}{shut},id={second}"));
                     add("-qmp");
                     add(&ends.get(NET_QMP).qemu_server());
                 }
@@ -1244,7 +1248,8 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     {
         // development: a network adapter of its own for the adb daemon put on the printer
         add("-netdev");
-        add(&format!("user,id=adb,hostfwd=tcp:127.0.0.1:{port}-:{guest}"));
+        let shut = if s.settings["outside"] == "off" { ",restrict=on" } else { "" };
+        add(&format!("user{shut},id=adb,hostfwd=tcp:127.0.0.1:{port}-:{guest}"));
         add("-device");
         add(&format!("{device},netdev=adb,id=adbnet"));
         if let Some(stick) = board.adb_stick().filter(|_| s.settings["adb_via"] != "overlay") {
@@ -1884,6 +1889,24 @@ mod tests {
             &mut ends,
         );
         assert_eq!(machine, "k1,rotate=180,swd=on,ethernet=on");
+        // outside=off: the printer's network reaches nothing beyond this computer; its forwarded ports stay
+        let shut = json!({"network": "ethernet", "outside": "off"});
+        let (_, shut_args) = board_args(
+            &k1,
+            &BoardStart {
+                name: "K1",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &shut,
+                net_port: Some(8405),
+                net_more: &[],
+                adb_port: None,
+                chips: &chips[..1],
+                unwired: &[],
+            },
+            &mut ends,
+        );
+        assert!(line(&shut_args).contains("-nic user,restrict=on,hostfwd=tcp:127.0.0.1:8405-:80,"), "{}", line(&shut_args));
         // the Ethernet PHY's trace and the K1 Max's CFS-C fault
         let fault = json!({"network": "ethernet", "eth_trace": "on", "eth_fault": "pb28_phy_wedge"});
         let (machine, _) = board_args(

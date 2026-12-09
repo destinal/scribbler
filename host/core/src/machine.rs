@@ -1986,6 +1986,18 @@ impl Machine {
                     }
                     None => bail!("kernel: a uImage file, or off"),
                 }
+            } else if k == "outside" {
+                // off: the printer reaches nothing beyond this computer (no internet, no local network); its own servers stay
+                // reachable on this computer's ports (runner.rs: the user network's restrict=on): from the next start
+                match v.as_str() {
+                    Some("on") => {
+                        if let Some(o) = self.meta["settings"].as_object_mut() {
+                            o.remove(k);
+                        }
+                    }
+                    Some("off") => self.meta["settings"][k] = json!("off"),
+                    _ => bail!("outside: on (the default) or off"),
+                }
             } else if k == "flash_times" {
                 // the mainboard chip's flash as its debug port's host sees it (docs/swd.md): the data sheet's typical times, or
                 // its longest ones, or a time per word in microseconds, for trying a programming tool (the chip's

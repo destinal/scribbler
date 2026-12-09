@@ -1502,6 +1502,11 @@ an access point of its own, which the emulator cannot join from outside: join `s
 on its screen (Wi-Fi > Connect to a network) or in Creality's system beforehand. Its services
 for a computer are off until switched on under Advanced > Remote access.
 
+`scribbler set NAME outside=off` cuts a printer off from everything beyond this computer - no
+internet, no local network - so a system under test can fetch nothing and send nothing, while
+its web pages, adb and the other forwarded ports still answer here. It works for every printer,
+and `outside=on` (the default) undoes it.
+
 `scribbler set NAME flash_times=max` makes the mainboard chip take the longest erase and
 program times its data sheet allows, to try a programming tool's waits; the chip's log
 (`scribbler log NAME mcu`) says afterwards how the tool timed its writes.

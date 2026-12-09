@@ -166,6 +166,9 @@ to_patch icount_vcpu_kick accel/tcg/tcg-accel-ops-rr.c \
 # ... before a card's storage that fails showed as a data error, a busy card as busy (sdbus_take_data_error)
 to_patch sdbus_take_data_error include/hw/sd/sd.h \
     hw/sd/sd.c hw/sd/sdhci.c hw/sd/allwinner-sdhost.c include/hw/sd/sd.h
+# ... before the X2000's MAC knew the 8-word descriptors Ingenic's own driver asks for (gmac_desc_step)
+to_patch gmac_desc_step hw/net/npcm_gmac.c \
+    hw/net/npcm_gmac.c
 # our own files: linked, so that edits in this repository are what gets built
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
