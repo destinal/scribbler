@@ -1025,8 +1025,9 @@ impl Machine {
             used.extend(m.meta["adb_port"].as_u64());
             used.extend(m.meta["adb_uart_port"].as_u64());
         }
-        // (nor one something else of this computer listens on: a printer of another work directory)
-        let taken = |used: &Vec<u64>, p: u64| used.contains(&p) || std::net::TcpListener::bind(("127.0.0.1", p as u16)).is_err();
+        // (nor one something else of this computer listens on: a printer of another work directory; nor one where
+        // adb servers look for Android emulators: `ports::KEPT_CLEAR`)
+        let taken = |used: &[u64], p: u64| crate::ports::taken(used, p, &crate::ports::free_now);
         let network = self.meta["settings"]["network"].as_str().unwrap_or("none").to_string();
         if network != "none" && !self.meta["net_port"].is_u64() {
             let mut port = 8401;
@@ -1042,10 +1043,7 @@ impl Machine {
             }
             for g in self.more_guest_ports() {
                 if !self.meta["net_more"][g.to_string()].is_u64() {
-                    let mut port = MORE_PORTS_FROM;
-                    while taken(&used, port) {
-                        port += 1;
-                    }
+                    let port = crate::ports::first_from(MORE_PORTS_FROM, &used, &crate::ports::free_now);
                     self.meta["net_more"][g.to_string()] = json!(port);
                     used.push(port);
                 }
@@ -1054,19 +1052,13 @@ impl Machine {
         // development: the adb daemon put on the printer, on a port of this computer
         let adb = self.board().ok().and_then(|b| b.adb().map(|_| ())).is_some() && self.meta["settings"]["adb"] == true;
         if adb && !self.meta["adb_port"].is_u64() {
-            let mut port = 5555;
-            while taken(&used, port) {
-                port += 1;
-            }
+            let port = crate::ports::first_from(crate::ports::ADB_FROM, &used, &crate::ports::free_now);
             self.meta["adb_port"] = json!(port);
             used.push(port);
         }
         // ... and the port on which its run serves the adb line of its spare UART (`adblink`)
         if self.meta["settings"]["adb_uart"].is_u64() && !self.meta["adb_uart_port"].is_u64() {
-            let mut port = 5655;
-            while taken(&used, port) {
-                port += 1;
-            }
+            let port = crate::ports::first_from(crate::ports::ADB_UART_FROM, &used, &crate::ports::free_now);
             self.meta["adb_uart_port"] = json!(port);
         }
     }

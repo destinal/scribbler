@@ -332,7 +332,12 @@ window is closed.
   K1C, the Creator 5 (over its network) - the SV08 and the U1) also has an **adb** tab: a shell through that service in
   the same terminal, connected only when you press its "Connect". The launcher speaks adb's
   protocol itself - no adb program is needed - and your own `adb connect 127.0.0.1:PORT`
-  works alongside it. `scribbler adb ID` opens that shell in your own terminal; `scribbler adb
+  works alongside it (PORT is `adb_port` in `scribbler status ID`, and in the launcher's
+  Overview). Printers get their adb ports from 5605 up (adb over the spare serial line: from
+  5655 up), never 5554-5585: that is where adb looks for Android emulators by itself, and a
+  printer listening there showed up in `adb devices` as "emulator-5554 offline". A printer
+  made by an earlier version that has a port in that range gets a new one at its next start,
+  and the start says so. `scribbler adb ID` opens that shell in your own terminal; `scribbler adb
   ID COMMAND` prints a command's output, its errors on standard error, and returns its exit
   status as `scribbler`'s. The shell is sent the window's size, and again whenever it changes.
   The daemon put on the printer is nocry-adbd, from the [nocry](https://github.com/destinal/nocry)

@@ -359,7 +359,9 @@ const USAGE: &str = "usage: scribbler <command>
                                      (Ctrl-] leaves; it gets this terminal's size), or COMMAND run there: its output,
                                      its errors, its exit status as this program's (not with the older daemon on printers
                                      made before 2026-12, which does not report it). No adb program is needed; your own
-                                     `adb connect 127.0.0.1:PORT` works alongside it.
+                                     `adb connect 127.0.0.1:PORT` works alongside it (status: adb_port; from 5605 up,
+                                     never 5554-5585, where adb looks for Android emulators: a printer with a port
+                                     there gets a new one at its next start).
                                      On boards with a spare UART for it (all but the K3 and the SPARKX i8's own board) a
                                      printer made with nocry-adbd 0.2.0 or newer has adb on that UART too: available from
                                      the first start, with or without a network, whether Wi-Fi is joined or not. The printer's run

@@ -363,6 +363,10 @@ pub fn on(m: &Machine, ask: &Ask) -> Result<Value> {
         (Some(p), _) if others.contains(&p) => bail!("port {p} is already used by another chip's debugger"),
         (Some(p), Some(h)) if p == h => p,
         (Some(p), _) => {
+            if crate::ports::ADB_SCAN.contains(&u64::from(p)) {
+                let (from, to) = (crate::ports::ADB_SCAN.start(), crate::ports::ADB_SCAN.end());
+                bail!("port {p} is in the range adb searches for Android emulators ({from}-{to}): the chip would be listed in `adb devices` as an emulator. Pick another (--port N), or leave out --port to get a free one");
+            }
             if std::net::TcpListener::bind(("127.0.0.1", p)).is_err() {
                 bail!("port {p} on 127.0.0.1 is in use by another program: pick another (--port N), or leave out --port to get a free one");
             }
