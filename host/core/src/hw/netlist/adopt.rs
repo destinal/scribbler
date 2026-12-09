@@ -617,7 +617,7 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
     }
     // (a chip with no program of its own, models.json "simulated_only": simulated whatever is asked)
     let mut made = c.made.clone();
-    crate::simchips::mark_simulated_only(&mut made, &m.model());
+    crate::simchips::mark_simulated_only(&mut made, &m.model(), &m.dir);
     for chip in c.read.chips.iter().filter(|c| !c.core) {
         let entry = made["mcus"].as_array().into_iter().flatten().find(|e| e["name"] == chip.id.as_str()).cloned().unwrap_or(Value::Null);
         let can = crate::simchips::can_simulate(&entry);

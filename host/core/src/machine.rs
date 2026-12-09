@@ -1719,7 +1719,7 @@ impl Machine {
                     let _ = self.prepare();
                 }
                 let mut desc = self.desc();
-                crate::simchips::mark_simulated_only(&mut desc, &self.model());
+                crate::simchips::mark_simulated_only(&mut desc, &self.model(), &self.dir);
                 let mut set = crate::simchips::check_setting(&desc, &self.meta["settings"], k, v).map_err(|e| anyhow!(e))?;
                 let chip_of =
                     |name: &str| desc["mcus"].as_array().into_iter().flatten().find(|c| c["name"] == name).cloned().unwrap_or(Value::Null);

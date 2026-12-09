@@ -573,6 +573,18 @@ pub struct Hints {
     /// known, so they are never emulated (models.json "simulated_only": true - the Ender-5 Max's leveling board,
     /// simulated with the dictionary of the K1 bed board's build that its update carries).
     pub simulated_only: Vec<String>,
+    /// What a chip's boot loader calls itself, where that is not what the chip's firmware file is named by
+    /// (models.json "chips": {"mcu": {"loader": "mcu0_120_G32"}} - the Ender-5 Max, whose loaders answer with the
+    /// K1's IDs while Creality's update names its files mcu0_001_G32 and noz0_001_G30): the chip's name in the
+    /// configuration -> the loader's 12 characters.
+    pub loaders: IndexMap<String, String>,
+    /// Plain lights on pins of their own (models.json "lamps": {"green_pin": {"color": "00d040", "group": "status
+    /// light"}} - the Ender-5 Max's status light and chamber light, [output_pin NAME] each): the section's name ->
+    /// (its colour as shown, RRGGBB; the light it is part of, shown as one strip).
+    pub lamps: IndexMap<String, (String, String)>,
+    /// Where the frame's bottom stops the bed, as the nozzle's height over it (models.json "z_frame_at"), where the
+    /// configuration does not tell.
+    pub z_frame_at: Option<f64>,
     /// Chips of the configuration that something else than the firmware folder runs (the
     /// printer's attachments: an eddy probe's own chip, a CAN toolhead board), as it names
     /// them: left out of the description without a word about their firmware.
@@ -606,14 +618,29 @@ impl Hints {
             .collect();
         let simulated_only =
             model["chips"].as_object().into_iter().flatten().filter(|(_, v)| v["simulated_only"] == true).map(|(k, _)| k.clone()).collect();
+        let loaders = model["chips"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter_map(|(k, v)| Some((k.clone(), v["loader"].as_str()?.to_string())))
+            .collect();
+        let lamps = model["lamps"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), (v["color"].as_str().unwrap_or("ffffff").to_string(), v["group"].as_str().unwrap_or(k).to_string())))
+            .collect();
         Hints {
             stand_in,
             fans,
+            lamps,
+            z_frame_at: model["z_frame_at"].as_f64(),
             x_stop_direct: model["x_stop"] == "direct",
             chip_firmware: model["chip_firmware"].as_str().map(str::to_string),
             cut_switch: model["cut_switch"] == true,
             chips,
             simulated_only,
+            loaders,
             elsewhere: Vec::new(),
             // (a printer of the user's own is not its board maker's: named by its model)
             title: (model["generic"] == true).then(|| model["name"].as_str().map(str::to_string)).flatten(),
@@ -1013,6 +1040,12 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
             d.insert("z_stall_at".into(), json!(round3(home + 0.2)));
             guesses.push(format!("where the frame's bottom stops the bed: the nozzle {} mm over it", round3(home + 0.2)));
         }
+    }
+    // ... or where the model says the frame stops the bed (models.json "z_frame_at": a machine that drives its bed
+    // into its bottom end without homing there - the Ender-5 Max's bed tilt calibration)
+    if let Some(at) = hints.z_frame_at.filter(|_| !d.contains_key("z_stall_at")) {
+        d.insert("z_stall_at".into(), json!(at));
+        guesses.push(format!("where the frame's bottom stops the bed: the nozzle {} mm over it", round3(at)));
     }
 
     let pair = |text: Option<&String>| -> Option<[f64; 2]> {
@@ -1551,6 +1584,22 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         leds.push(json!({"name": words.next().unwrap_or("neopixel"), "pin": pin,
                          "count": sec.get("chain_count").and_then(|v| v.trim().parse::<i64>().ok()).unwrap_or(1),
                          "order": sec.get("color_order").map(|o| o.split(',').next().unwrap_or("GRB").trim().to_string()).unwrap_or_else(|| "GRB".into())}));
+    }
+    // plain lights on pins of their own ([output_pin NAME]): nothing in a printer.cfg says that such a pin is a light,
+    // so the model does (models.json "lamps": NAME -> its colour as shown and the light it is part of). One strip of
+    // lights a group, a light three bytes (printer_boards.c lamp_pin()).
+    for (name, (color, group)) in &hints.lamps {
+        let sec = cfg.get(&format!("output_pin {name}"));
+        let Some(pin) = sec.and_then(|s| p.pin(s.get("pin"))) else { continue };
+        let lamp = json!({"pin": pin, "color": color, "low": p.inverted(sec.and_then(|s| s.get("pin")))});
+        match leds.iter_mut().find(|l| l["lamps"].is_array() && l["name"] == group.as_str()) {
+            Some(l) => {
+                let lamps = l["lamps"].as_array_mut().expect("a group of lamps");
+                lamps.push(lamp);
+                l["count"] = json!(lamps.len());
+            }
+            None => leds.push(json!({"name": group, "pin": Value::Null, "count": 1, "order": "RGB", "lamps": [lamp]})),
+        }
     }
     d.insert("leds".into(), Value::Array(leds));
 

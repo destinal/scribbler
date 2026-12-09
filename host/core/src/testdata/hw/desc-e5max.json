@@ -72,25 +72,29 @@
       "tx": "0:PB12",
       "rx": "0:PB12",
       "diag": "0:PB10",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "0:PB13",
       "rx": "0:PB13",
       "diag": "0:PB11",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "0:PB14",
       "rx": "0:PB14",
       "diag": "0:PB0",
-      "version": 33
+      "version": 33,
+      "addr": 3
     },
     {
       "tx": "1:PB10",
       "rx": "1:PB10",
       "diag": null,
-      "version": 33
+      "version": 33,
+      "addr": 3
     }
   ],
   "travel": [
@@ -104,6 +108,7 @@
     ]
   ],
   "sensorless": false,
+  "z_stall_at": 407.0,
   "bed_size": [
     400.0,
     400.0
@@ -156,7 +161,44 @@
       "y": 385.0
     }
   ],
-  "leds": [],
+  "leds": [
+    {
+      "name": "status light",
+      "pin": null,
+      "count": 3,
+      "order": "RGB",
+      "lamps": [
+        {
+          "pin": "0:PA0",
+          "color": "00d040",
+          "low": false
+        },
+        {
+          "pin": "0:PA1",
+          "color": "ffc000",
+          "low": false
+        },
+        {
+          "pin": "0:PC1",
+          "color": "ff2020",
+          "low": false
+        }
+      ]
+    },
+    {
+      "name": "chamber light",
+      "pin": null,
+      "count": 1,
+      "order": "RGB",
+      "lamps": [
+        {
+          "pin": "0:PC0",
+          "color": "ffffff",
+          "low": false
+        }
+      ]
+    }
+  ],
   "held_low": {
     "0": "0:PC6"
   },

@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/ender5-max",
-  "rev": 1,
+  "rev": 2,
   "name": "Ender-5 Max",
   "about": "The stock Ender-5 Max as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. A Nebula Pad with three controller boards behind it (the mainboard's chip, the tool head's, the leveling board's under the bed); a CoreXY whose X and Y home against limit switches at their far ends, and whose bed is probed by the four strain gauges under it.",
   "fits": [
@@ -228,6 +228,41 @@
         },
         "cfg": "output_pin MainBoardFan"
       },
+      "status_green": {
+        "is": "led/lamp",
+        "on": "main.LIGHT_GREEN",
+        "cfg": "output_pin green_pin",
+        "set": {
+          "color": "00d040",
+          "group": "status light"
+        }
+      },
+      "status_yellow": {
+        "is": "led/lamp",
+        "on": "main.LIGHT_YELLOW",
+        "cfg": "output_pin yellow_pin",
+        "set": {
+          "color": "ffc000",
+          "group": "status light"
+        }
+      },
+      "status_red": {
+        "is": "led/lamp",
+        "on": "main.LIGHT_RED",
+        "cfg": "output_pin red_pin",
+        "set": {
+          "color": "ff2020",
+          "group": "status light"
+        }
+      },
+      "chamber_light": {
+        "is": "led/lamp",
+        "on": "main.LIGHT_CHAMBER",
+        "cfg": "output_pin light_pin",
+        "set": {
+          "group": "chamber light"
+        }
+      },
       "accel": {
         "is": "accel/adxl345",
         "on": "nozzle.ACCEL",
@@ -287,10 +322,12 @@
           "on": "frame",
           "axis": "z",
           "range": [-5, 406.5],
+          "frame_at": 407,
           "mm_per_rev": 3.993,
           "marks": {
             "mm_per_rev": "from-config",
-            "range": "from-config"
+            "range": "from-config",
+            "frame_at": "guessed"
           }
         },
         "e": {
@@ -317,7 +354,9 @@
     "Creality's printer.cfg F004, Ender-5 Max firmware 1.2.0.24 (printer.cfg): every pin, the three serial lines, rotation distances (63.874 and 64.024 mm a turn for X and Y, 3.993 for Z), travel, the limit switches' positions (400.5, 401)",
     "the four gauges' places: a guess, cfg.rs's own - the bed's corners, 15 mm in, in the order [prtouch_v2] numbers them",
     "bed size 400 x 400: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it; heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
-    "not in this machine: the status and chamber lights, [output_pin Height_module2]",
+    "the status light (green, yellow, red: [output_pin green_pin], yellow_pin, red_pin) and the chamber light ([output_pin light_pin]): plain lights on four pins of the mainboard; their colours as shown are ours",
+    "the bed's bottom (joints.z.frame_at 407): a guess - 0.5 mm beyond [stepper_z] position_max (406.5). Creality's bed tilt calibration (CX_HOTBED_QINXIE_CALI) drives the bed 40 mm down from Z 400 to run it against that end; where the frame really stops it is not known",
+    "not in this machine: [output_pin Height_module2]",
     "the leveling board's chip has no published program: a printer made from this machine simulates it (models.json \"simulated_only\")",
     "gate: the bridge's output equals src/testdata/hw/desc-e5max.json byte for byte (hw/netlist/tests.rs)"
   ]

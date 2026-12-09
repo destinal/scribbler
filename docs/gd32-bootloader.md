@@ -329,6 +329,22 @@ The K1 firmware folder holds one app per loader ID:
 The middle number is a board or loader revision. The last part is probably the chip
 type. Only `mcu0_120_G32` has been read.
 
+The Ender-5 Max is the one model whose update names its files by other IDs than its loaders
+give. Creality's F004 update carries `mcu0_001_G32-mcu0_005_000.bin` and
+`noz0_001_G30-noz0_005_000.bin`, and nothing for the leveling board. One real Ender-5 Max's
+`/tmp/mcu_update.log` (read on 2026-12-08, a unit running SimpleAF) shows its three loaders
+answering `mcu0_120_G32`, `noz0_120_G30` and `bed0_110_G21` - the K1's IDs. This rests on that
+one machine's log; whether units with `001` loaders exist is not known. The emulated and
+simulated Ender-5 Max answers as that unit does (models.json `"chips"`: `"loader"`; the chip
+emulator's `boot-hw=`). Seen in the emulated printer with Creality's 1.2.0.24: the stock updater
+handshakes the mainboard and the tool head (its script sets no port for the bed), reads
+`mcu0_120_G32-mcu0_005_000` and `noz0_120_G30-noz0_005_000`, finds no file beginning with either
+ID, logs "we should keep only one firmware file for mcu0_120_G32 board!" (and the same for
+`noz0_120_G30`), writes nothing and starts both programs. So what program the factory puts on
+the three chips is not known: the update's two `005` programs stand in for the mainboard's and
+the tool head's, and the leveling board is simulated. A firmware whose folder does hold files
+for these IDs (SimpleAF's Kalico builds, `fw/F004`) flashes all three through the loaders.
+
 ### `mcu_util`'s state machine
 
 Options: `-i PORT`, `-f FILE`, `-c` (handshake), `-g` (version), `-u` (update, then

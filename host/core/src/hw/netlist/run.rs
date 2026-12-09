@@ -242,7 +242,7 @@ fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dic
     let l = super::lowered(&m.dir, &m.dir.join("cfg-now"))?;
     // (a chip with no program of its own, models.json "simulated_only": marked, so that it is never set emulated)
     let mut desc = l.out.description.clone();
-    crate::simchips::mark_simulated_only(&mut desc, &m.model());
+    crate::simchips::mark_simulated_only(&mut desc, &m.model(), &m.dir);
     let mcus = &desc["mcus"];
     let how_to = format!(
         "scribbler hw {} run {} simulated{} --unproven",

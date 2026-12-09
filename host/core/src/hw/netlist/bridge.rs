@@ -392,6 +392,7 @@ const READ: &[(&str, &[&str])] = &[
     ("i2c", &["address", "pins"]),
     ("eddy", &["hz", "rise", "width", "reach"]),
     ("led", &["count", "order"]),
+    ("lamp", &["color", "group"]),
     ("display", &["click"]),
     ("buzzer", &["pwm"]),
     ("fan", &["ppr", "paired"]),
@@ -1155,6 +1156,33 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 if let Some(pin) = p.signals.get("signal") {
                     leds.push(json!({"name": p.cfg.split_whitespace().nth(1).unwrap_or("neopixel"), "pin": pin.text(),
                                      "count": par(&p.params, "count").as_i64().unwrap_or(1), "order": par(&p.params, "order").as_str().unwrap_or("GRB")}));
+                }
+            }
+            // a plain light on a pin of its own ([output_pin NAME]): shown with its group's, as one more strip of lights
+            // (qemu/hw/arm/printer_boards.c lamp_pin(): three bytes a light, red, green, blue)
+            "lamp" => {
+                if let Some(pin) = p.signals.get("gate") {
+                    let named = p.cfg.split_whitespace().nth(1).unwrap_or(&p.id).to_string();
+                    let group = par(&p.params, "group").as_str().filter(|g| !g.is_empty()).map(str::to_string).unwrap_or(named);
+                    let color = par(&p.params, "color").as_str().unwrap_or("ffffff").to_ascii_lowercase();
+                    if color.len() != 6 || !color.chars().all(|c| c.is_ascii_hexdigit()) {
+                        refused.push(format!("parts.{}: \"color\": \"{color}\" is not a colour as RRGGBB", p.id));
+                    }
+                    let lamp = json!({"pin": pin.text(), "color": color, "low": p.connector["active"] == "low"});
+                    match leds.iter_mut().find(|l| l["lamps"].is_array() && l["name"] == group.as_str()) {
+                        Some(l) => {
+                            let lamps = l["lamps"].as_array_mut().expect("a group of lamps");
+                            if lamps.len() >= 8 {
+                                refused.push(format!(
+                                    "parts.{}: a ninth light in the group \"{group}\" - today's runtime shows 8 together",
+                                    p.id
+                                ));
+                            }
+                            lamps.push(lamp);
+                            l["count"] = json!(lamps.len());
+                        }
+                        None => leds.push(json!({"name": group, "pin": Value::Null, "count": 1, "order": "RGB", "lamps": [lamp]})),
+                    }
                 }
             }
             // a screen the chip draws itself, with its knob (the SV08's UC1701); the buzzer beside it is the machine's buzzer

@@ -192,7 +192,16 @@ fn program(m: &Machine, chip: &Value) -> Value {
     let stem = Path::new(package_file).file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     p["loader_name"] = match entry.and_then(|(_, e)| e["reports"].as_str()) {
         Some(r) => json!(r),
-        None if !flashed && stem.contains("_G") && stem.contains('-') => json!(stem),
+        // (a loader that calls itself otherwise than the package's file does - models.json "chips": "loader" - says
+        // its own half first, then the program's)
+        None if !flashed && stem.contains("_G") && stem.contains('-') => {
+            let loaders = crate::cfg::Hints::of_model(&m.model()).loaders;
+            let own = loaders.iter().find(|(n, _)| n.as_str() == name || simchips::short_name(n) == name).map(|(_, id)| id.as_str());
+            match (own, stem.split_once('-')) {
+                (Some(id), Some((_, program))) => json!(format!("{id}-{program}")),
+                _ => json!(stem),
+            }
+        }
         None => unknown("this chip's loader gives no name of its own for the program, or none is recorded"),
     };
     p

@@ -329,7 +329,7 @@ fn the_marks_reach_a_printer_made_before_them() {
     assert_eq!(said.len(), 6, "{said:#?}");
     assert_eq!(
         marks_in_one_line(said),
-        ["template correction taken (creality/ender5-max rev 1 -> 1): 6 parts and joints now say where their figures come from (\"marks\"); nothing in the machine changes; `scribbler hw ID undo` takes it back"]
+        ["template correction taken (creality/ender5-max rev 2 -> 2): 6 parts and joints now say where their figures come from (\"marks\"); nothing in the machine changes; `scribbler hw ID undo` takes it back"]
     );
     let other =
         vec!["template correction taken (x rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800 - the value was the template's".to_string()];

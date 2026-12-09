@@ -1116,6 +1116,35 @@ impl Raise<'_> {
             self.add(p, &section, &key);
             self.raised.push("accel_spi");
         }
+        // ---- plain lights on pins of their own, a group of them one entry (the model names them: cfg.rs Hints::lamps)
+        for l in d["leds"].as_array().into_iter().flatten() {
+            let group = l["name"].as_str().unwrap_or("light");
+            for lamp in l["lamps"].as_array().into_iter().flatten() {
+                let Some(pin) = dpin(&lamp["pin"]) else { continue };
+                // (its section: the [output_pin] on that pin - of that chip, as far as the prefix tells)
+                let Some((section, _)) = self.cfg.iter().find(|(n, s)| {
+                    n.starts_with("output_pin ")
+                        && s.get("pin").is_some_and(|p| {
+                            let p = p.trim().trim_start_matches(['!', '^', '~']);
+                            let (chip, name) = p.split_once(':').map(|(c, n)| (Some(c.trim()), n.trim())).unwrap_or((None, p));
+                            name == pin.1 && chip.is_none_or(|c| c == "mcu") == (pin.0 == 0)
+                        })
+                }) else {
+                    continue;
+                };
+                let section = section.clone();
+                let id = self.take(section.split_whitespace().nth(1).unwrap_or("light"));
+                let mut p = Proto::new(&id, "led/lamp");
+                p.lines.insert("gate".into(), pin);
+                let mut set = Map::new();
+                if lamp["color"].as_str().is_some_and(|c| c != "ffffff") {
+                    set.insert("color".into(), lamp["color"].clone());
+                }
+                set.insert("group".into(), json!(group));
+                p.fields.insert("set".into(), Value::Object(set));
+                self.add(p, &section, "pin");
+            }
+        }
         // ---- light strips
         for l in d["leds"].as_array().into_iter().flatten() {
             let (Some(pin), Some(name)) = (dpin(&l["pin"]), l["name"].as_str()) else { continue };

@@ -1,0 +1,24 @@
+{
+  "schema": "device",
+  "id": "led/lamp",
+  "rev": 1,
+  "kind": "led",
+  "name": "Light (on/off by its pin)",
+  "about": "A plain light switched by a pin: a status light's one colour, a chamber light. Lights with the same \"group\" are shown together as one row, in the order written. A light dimmed by switching it fast is shown as each edge comes (it flickers).",
+  "netlist": {
+    "plugs": "power",
+    "signals": ["gate"],
+    "rule": "lamp",
+    "params": {
+      "color": {
+        "default": "ffffff",
+        "about": "its colour when lit, as RRGGBB"
+      },
+      "group": {
+        "default": "",
+        "about": "lights of one group are shown together under this name; none: the light alone, under its section's name"
+      }
+    }
+  },
+  "sources": ["qemu/hw/arm/printer_boards.c lamp_pin()", "Klipper's [output_pin NAME]"]
+}

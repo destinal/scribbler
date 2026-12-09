@@ -1918,7 +1918,7 @@ pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Com
         // (a chip that can only be simulated - a generic board's, one with no program of its own - has no other way to
         // run: nothing to ask for)
         let mut desc = c.out.description.clone();
-        crate::simchips::mark_simulated_only(&mut desc, &model);
+        crate::simchips::mark_simulated_only(&mut desc, &model, &m.dir);
         let only =
             |id: &str| desc["mcus"].as_array().into_iter().flatten().any(|e| e["name"] == id && crate::simchips::chip_simulated_only(e));
         let unasked: Vec<String> = c.machine.chips.iter().filter(|c| c.run == crate::simchips::SIMULATED && !c.unproven && !only(&c.id)).map(|c| {

@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/e5max-toolhead",
-  "rev": 1,
+  "rev": 2,
   "name": "Ender-5 Max tool-head board",
   "about": "The Ender-5 Max's tool-head board: extruder driver, hot end, its fans, the accelerometer.",
   "chips": [
@@ -27,6 +27,9 @@
         "dir": "nozzle.PB4",
         "en": "nozzle.PB2",
         "uart": "nozzle.PB10"
+      },
+      "set": {
+        "address": 3
       },
       "note": "its UART on one pin; no DIAG line in the configuration"
     }
@@ -107,6 +110,7 @@
   "sources": [
     "pins and what is on them: Creality's printer.cfg F004, Ender-5 Max firmware 1.2.0.24",
     "host/core/src/cfg.rs (how printer.cfg names them)",
+    "the driver's address 3: [tmc2209 extruder] uart_address: 3 of that printer.cfg",
     "connectors and the on-board driver: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's; which fan is which: its section names ([heater_fan nozzle_fan], [output_pin fan0], [output_pin fan1]); the pins of the line to the pad are not known"
   ]
 }

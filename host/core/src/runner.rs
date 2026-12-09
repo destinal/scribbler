@@ -56,6 +56,9 @@ pub struct Chip {
     pub usb: bool,
     /// it runs another chip's firmware, having none of its own: under this file name
     pub stand_in_as: Option<String>,
+    /// what its boot loader calls itself where that is not what its firmware file is named by (models.json
+    /// "chips": {NAME: {"loader": "mcu0_120_G32"}}, `simchips::mark_loaders`); None: the file's name says it
+    pub loader: Option<String>,
 }
 
 pub const NO_UART: u32 = u32::MAX;
@@ -80,7 +83,8 @@ pub fn chips(desc: &Value) -> Result<Vec<Chip>> {
             bail!("chip \"{name}\": neither on one of the SoC's UARTs nor on USB ({serial})");
         };
         let stand_in_as = m["stand_in"]["as"].as_str().filter(|n| !n.is_empty() && !n.contains(['/', '\\'])).map(str::to_string);
-        out.push(Chip { n, name, firmware: firmware.to_string(), uart, usb, stand_in_as });
+        let loader = m["loader"].as_str().filter(|l| loader_id(l)).map(str::to_string);
+        out.push(Chip { n, name, firmware: firmware.to_string(), uart, usb, stand_in_as, loader });
     }
     // (a printer whose controllers are not emulated yet runs its board alone: `Machine::prepare`)
     if out.is_empty() && desc["controllers"] != "absent" {
@@ -102,6 +106,7 @@ pub fn core(desc: &Value, n: usize) -> Option<Chip> {
         uart,
         usb: false,
         stand_in_as: None,
+        loader: None,
     })
 }
 
@@ -565,6 +570,7 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
     }
     crate::probes::fit(m, &mut desc); // bed probes the user attached (`attach ID bltouch` ...)
     crate::attach::fit(m, &mut desc, run); // the heads boxes the user attached can feed (`attach ID cfs feeds=t0`)
+    crate::simchips::mark_loaders(&mut desc, &m.model()); // what each chip's boot loader calls itself, where the model says
     std::fs::write(run.join("printer.json"), serde_json::to_vec_pretty(&desc)?)?;
     let chips = chips(&desc)?;
     let fw = m.dir.join("fw");
@@ -696,6 +702,12 @@ pub struct ChipFlash {
     pub file: std::path::PathBuf,
 }
 
+/// Whether `id` can be a Creality loader's own half of the version it says: 12 characters ("mcu0_120_G32") that can be
+/// given to the emulator's option parser.
+pub fn loader_id(id: &str) -> bool {
+    id.len() == 12 && id.is_ascii() && !id.contains(['/', '\\', ',', ' ', '='])
+}
+
 /// The chip's `ChipFlash` on a board whose loaders take programs; none for a chip that runs
 /// another's firmware (its version is made up so that no update matches it: `cfg::stand_in_name`).
 pub fn chip_flash(board: &Board, dir: &Path, c: &Chip) -> Option<ChipFlash> {
@@ -715,8 +727,10 @@ pub fn chip_flash(board: &Board, dir: &Path, c: &Chip) -> Option<ChipFlash> {
     }
     // (Creality names a chip's file by what its loader says, "mcu0_120_G32-mcu0_004_000.bin"; the K1 CFS-C
     // firmware's files are the loader's half alone, "mcu0_120_G32.bin", the program's half read at 0x200 by check_fw.py)
-    let hw = c.firmware.split_once('-').map(|(hw, _)| hw).or_else(|| c.firmware.strip_suffix(".bin"))?;
-    if hw.len() != 12 || !hw.is_ascii() || hw.contains(['/', '\\', ',']) {
+    // ... unless the model says what this chip's loader calls itself (the Ender-5 Max: its loaders answer with the K1's
+    // IDs while Creality's update names the files otherwise - `Chip::loader`)
+    let hw = c.loader.as_deref().or_else(|| c.firmware.split_once('-').map(|(hw, _)| hw)).or_else(|| c.firmware.strip_suffix(".bin"))?;
+    if !loader_id(hw) {
         return None;
     }
     let flash = dir.join(CHIP_FLASH);
@@ -1700,7 +1714,7 @@ mod tests {
     }
 
     fn chip(n: usize, name: &str, uart: u32) -> Chip {
-        Chip { n, name: name.into(), firmware: format!("{name}.bin"), uart, usb: false, stand_in_as: None }
+        Chip { n, name: name.into(), firmware: format!("{name}.bin"), uart, usb: false, stand_in_as: None, loader: None }
     }
 
     /// The command lines as they were before the boards became data (written out from that

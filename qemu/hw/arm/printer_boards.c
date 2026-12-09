@@ -4839,6 +4839,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(BoardState, BOARDS_MACHINE)
 #define NLED            2
 #define NACCEL          2           /* the Hi: one on the tool head, one on the bed */
 #define LED_MAX         64          /* lights in a strip, at most */
+#define LAMP_MAX        8           /* plain lights shown as one group, at most */
 #define NHOTEND_MORE    3           /* hot ends besides the first (the K3 has four, one in the head and three in a rack) */
 #define NGENERIC        4           /* further heaters ([heater_generic] ...) whose state the World carries; the description's are its own */
 #define NI2C            2
@@ -5225,6 +5226,18 @@ typedef struct BoardDesc {
     bool buzzer_pwm;
     struct {                        /* strips of WS2812 lights ("NeoPixel"), or pin NOPIN */
         int pin, count;
+        /*
+         * ... or a group of plain lights shown together, each switched by a pin of its own ("lamps": the
+         * Ender-5 Max's status light - green, yellow, red - and its chamber light): nlamp of them, each its
+         * pin, whether it is lit while the pin is low, and its colour.  They are shown as a strip is, one
+         * light each, three bytes in the order red, green, blue (lamp_pin()).
+         */
+        int nlamp;
+        struct {
+            int pin;
+            bool low;
+            uint8_t rgb[3];
+        } lamp[LAMP_MAX];
     } led[NLED];
     AccelDesc accel[NACCEL];
     /*
@@ -10130,6 +10143,24 @@ static void led_pin(BoardState *s, int n, int level)
     }
 }
 
+/*
+ * A plain light on a pin of its own: lit while the pin is at its "on" level, in its colour; dark
+ * otherwise (a pin let go, level < 0, is dark).  Kept where a strip's bytes are, so that whatever
+ * shows strips shows these: light K of group N is bytes 3K..3K+2, red, green, blue.  (A light
+ * dimmed by switching it fast would flicker here: each edge is shown as it comes.)
+ */
+static void lamp_pin(BoardState *s, int n, int k, int level)
+{
+    const typeof(s->d->led[0]) *l = &s->d->led[n];
+    bool on = level >= 0 && (level > 0) != l->lamp[k].low;
+    int c;
+
+    for (c = 0; c < 3; c++) {
+        s->w->led[n][k * 3 + c] = on ? l->lamp[k].rgb[c] : 0;
+    }
+    s->w->led_bytes[n] = l->nlamp * 3;
+}
+
 /* ---- a PCF8574 on a hand-made I2C bus ---- */
 
 static void i2c_sda(I2cDev *d, bool low)
@@ -11140,6 +11171,12 @@ static void board_pin_out(void *opaque, int chip_pin, int level)
             led_pin(s, i, level);
             return;
         }
+        for (k = 0; k < d->led[i].nlamp; k++) {
+            if (pin == d->led[i].lamp[k].pin) {
+                lamp_pin(s, i, k, level);
+                return;
+            }
+        }
     }
     for (i = 0; i < NI2C; i++) {
         if (i2c_pin(&s->i2c[i], pin, level)) {
@@ -11548,6 +11585,12 @@ static void board_init(BoardState *s)
             }
         }
         memset(s->w->led_bytes, 0, sizeof(s->w->led_bytes));
+        for (i = 0; i < NLED; i++) {            /* plain lights: there, and dark */
+            if (d->led[i].nlamp) {
+                memset(s->w->led[i], 0, d->led[i].nlamp * 3);
+                s->w->led_bytes[i] = d->led[i].nlamp * 3;
+            }
+        }
         s->w->sel_angle = 0;                    /* a filament selector at its first place */
         ap_world_reset(s);                      /* attached probes: stowed, untriggered */
         memset(&s->w->faults, 0, sizeof(s->w->faults));     /* no faults (F3): they end with the printer's power */
@@ -12076,7 +12119,7 @@ static char *boards_get_description(Object *obj, Error **errp)
     for (i = 0; i < NLED; i++) {
         g_string_append_printf(o, "%s{", i ? ", " : "");
         desc_put_pin(o, "pin", d->led[i].pin);
-        g_string_append_printf(o, "\"count\": %d}", d->led[i].count);
+        g_string_append_printf(o, "\"count\": %d, \"lamps\": %d}", d->led[i].count, d->led[i].nlamp);
     }
     g_string_append(o, "]}");
     return g_string_free(o, false);
@@ -12996,6 +13039,7 @@ static const BoardDesc *desc_load(const char *path)
     }
     for (i = 0; i < NLED; i++) {
         d->led[i].pin = NOPIN;
+        d->led[i].nlamp = 0;
     }
     l = qdict_get_qlist(o, "leds");
     i = 0;
@@ -13003,7 +13047,29 @@ static const BoardDesc *desc_load(const char *path)
         QLIST_FOREACH_ENTRY(l, e) {
             sub = qobject_to(QDict, qlist_entry_obj(e));
             if (sub && i < NLED) {
+                QList *lamps = qdict_get_qlist(sub, "lamps");
+                const QListEntry *le;
+
                 d->led[i].pin = desc_pin(sub, "pin");
+                d->led[i].nlamp = 0;
+                if (lamps) {
+                    QLIST_FOREACH_ENTRY(lamps, le) {
+                        QDict *lamp = qobject_to(QDict, qlist_entry_obj(le));
+                        typeof(d->led[0].lamp[0]) *to = &d->led[i].lamp[d->led[i].nlamp];
+                        const char *colour = lamp ? qdict_get_try_str(lamp, "color") : NULL;
+                        unsigned rgb = colour ? strtoul(colour, NULL, 16) : 0xffffff;
+
+                        if (!lamp || d->led[i].nlamp >= LAMP_MAX || desc_pin(lamp, "pin") == NOPIN) {
+                            continue;
+                        }
+                        to->pin = desc_pin(lamp, "pin");
+                        to->low = qdict_get_try_bool(lamp, "low", false);
+                        to->rgb[0] = rgb >> 16;
+                        to->rgb[1] = rgb >> 8;
+                        to->rgb[2] = rgb;
+                        d->led[i].nlamp++;
+                    }
+                }
                 d->led[i++].count = desc_num(sub, "count", 1);
             }
         }
@@ -13903,7 +13969,7 @@ static char *boards_get_status(Object *obj, Error **errp)
     faults_status(s, o);
     g_string_append(o, ", \"leds\": [");
     for (i = n = 0; i < NLED; i++) {
-        if (d->led[i].pin != NOPIN) {
+        if (d->led[i].pin != NOPIN || d->led[i].nlamp) {
             g_string_append_printf(o, "%s[", n++ ? ", " : "");
             for (k = 0; k < MIN(w->led_bytes[i], LED_MAX * 4); k++) {
                 g_string_append_printf(o, "%s%d", k ? ", " : "", w->led[i][k]);

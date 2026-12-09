@@ -1,9 +1,9 @@
 {
   "schema": "board",
   "id": "creality/e5max-mainboard",
-  "rev": 1,
+  "rev": 2,
   "name": "Ender-5 Max mainboard",
-  "about": "The Ender-5 Max's mainboard behind its Nebula Pad: the three motor drivers, the bed heater, the X and Y limit switches.",
+  "about": "The Ender-5 Max's mainboard behind its Nebula Pad: the three motor drivers, the bed heater, the X and Y limit switches, the status light's three colours and the chamber light.",
   "chips": [
     {
       "id": "mcu",
@@ -28,6 +28,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PB12",
         "diag": "mcu.PB10"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_y": {
@@ -38,6 +41,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PB13",
         "diag": "mcu.PB11"
+      },
+      "set": {
+        "address": 3
       }
     },
     "drv_z": {
@@ -48,6 +54,9 @@
         "en": "mcu.PC3",
         "uart": "mcu.PB14",
         "diag": "mcu.PB0"
+      },
+      "set": {
+        "address": 3
       },
       "note": "Z homes by the driver's stall line ([stepper_z] endstop_pin: tmc2209_stepper_z:virtual_endstop) when prtouch does not take G28 Z over"
     }
@@ -123,6 +132,42 @@
       "active": "low",
       "label": "functional"
     },
+    "LIGHT_GREEN": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA0"
+      },
+      "volts": 24,
+      "note": "the status light's green ([output_pin green_pin])",
+      "label": "functional"
+    },
+    "LIGHT_YELLOW": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PA1"
+      },
+      "volts": 24,
+      "note": "the status light's yellow ([output_pin yellow_pin])",
+      "label": "functional"
+    },
+    "LIGHT_RED": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC1"
+      },
+      "volts": 24,
+      "note": "the status light's red ([output_pin red_pin])",
+      "label": "functional"
+    },
+    "LIGHT_CHAMBER": {
+      "type": "power",
+      "signals": {
+        "gate": "mcu.PC0"
+      },
+      "volts": 24,
+      "note": "the chamber light ([output_pin light_pin])",
+      "label": "functional"
+    },
     "PROBE_SYNC": {
       "type": "line",
       "signals": {
@@ -133,11 +178,7 @@
     }
   },
   "unmodelled": {
-    "mcu.PA7": "a line the configuration holds high ([output_pin Height_module2]); what it switches is not known",
-    "mcu.PA0": "the status light's green ([output_pin green_pin])",
-    "mcu.PC1": "the status light's red ([output_pin red_pin])",
-    "mcu.PA1": "the status light's yellow ([output_pin yellow_pin])",
-    "mcu.PC0": "the chamber light ([output_pin light_pin])"
+    "mcu.PA7": "a line the configuration holds high ([output_pin Height_module2]); what it switches is not known"
   },
   "power": {
     "in_v": 24,
@@ -147,6 +188,8 @@
   "sources": [
     "pins and what is on them: Creality's printer.cfg F004, Ender-5 Max firmware 1.2.0.24",
     "host/core/src/cfg.rs (how printer.cfg names them)",
+    "the drivers' address 3: [tmc2209 stepper_x], _y and _z uart_address: 3 of that printer.cfg (each on a line of its own)",
+    "the lights: [output_pin green_pin], yellow_pin, red_pin and light_pin of that printer.cfg (plain outputs; the supply voltage of the lights is assumed to be the board's 24 V)",
     "connectors and on-board drivers: functional names of ours (hw-netlist-design.md 12.1), their pins the stock printer.cfg's; the pins of the line to the pad are not known"
   ]
 }

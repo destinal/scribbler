@@ -13,6 +13,7 @@
 //!
 //! What a simulated chip is not: see `LIMITS`.
 use serde_json::{json, Value};
+use std::path::Path;
 
 use crate::machine::Machine;
 use crate::qmp::Endpoints;
@@ -127,12 +128,39 @@ pub fn chip_simulated_only(chip: &Value) -> bool {
 }
 
 /// Marks the description's chips that the model says have no program of their own (models.json "chips": {NAME:
-/// {"simulated_only": true}}, `cfg::Hints::simulated_only`) as `chip_simulated_only`.
-pub fn mark_simulated_only(desc: &mut Value, model: &Value) {
+/// {"simulated_only": true}}, `cfg::Hints::simulated_only`) as `chip_simulated_only` - unless the printer in `dir` has
+/// since been given one (`own_program`).
+pub fn mark_simulated_only(desc: &mut Value, model: &Value, dir: &Path) {
     let names: Vec<String> = crate::cfg::Hints::of_model(model).simulated_only.iter().map(|n| short_name(n).to_string()).collect();
     for chip in desc["mcus"].as_array_mut().into_iter().flatten() {
-        if chip["name"].as_str().is_some_and(|n| names.iter().any(|s| s == n)) {
+        if chip["name"].as_str().is_some_and(|n| names.iter().any(|s| s == n) && !own_program(dir, n)) {
             chip["simulated_only"] = json!(true);
+        }
+    }
+}
+
+/// Whether the printer in `dir` holds a program of chip `name`'s own: one written into the chip through its boot
+/// loader (`runner::CHIP_FLASH`), which the printer's updater only does with a file its firmware folder has for what
+/// that loader calls itself. So a chip no published firmware has a program for (the stock Ender-5 Max's leveling
+/// board) can be emulated from the day a firmware that does have one is put on the printer (SimpleAF's Kalico builds).
+/// A program counts as the loader itself counts it: '_' at its 0x204 and 0x208 ("bed0_105_000").
+pub fn own_program(dir: &Path, name: &str) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 0x20c];
+    std::fs::File::open(dir.join(crate::runner::CHIP_FLASH).join(format!("{name}.bin")))
+        .and_then(|mut f| f.read_exact(&mut head))
+        .is_ok_and(|()| head[0x204] == b'_' && head[0x208] == b'_')
+}
+
+/// Writes into the description's chips what the model says their boot loaders call themselves (models.json "chips":
+/// {NAME: {"loader": "mcu0_120_G32"}}, `cfg::Hints::loaders`): "loader", which the runner gives the chip's emulator
+/// in place of the first half of its firmware file's name (`runner::chip_flash`).
+pub fn mark_loaders(desc: &mut Value, model: &Value) {
+    let loaders = crate::cfg::Hints::of_model(model).loaders;
+    for chip in desc["mcus"].as_array_mut().into_iter().flatten() {
+        let Some(name) = chip["name"].as_str() else { continue };
+        if let Some((_, id)) = loaders.iter().find(|(n, _)| short_name(n) == name || n.as_str() == name) {
+            chip["loader"] = json!(id);
         }
     }
 }
@@ -450,7 +478,7 @@ fn has_dictionary(file: &std::path::Path) -> bool {
 pub fn window(m: &Machine) -> Value {
     let model = m.model();
     let mut desc = m.desc();
-    mark_simulated_only(&mut desc, &model);
+    mark_simulated_only(&mut desc, &model, &m.dir);
     let mut list = status(m);
     for e in list.as_array_mut().into_iter().flatten() {
         let name = e["name"].as_str().unwrap_or("").to_string();
@@ -658,12 +686,13 @@ mod tests {
         let line = |a: Vec<std::ffi::OsString>| a.iter().map(|a| a.to_string_lossy().to_string()).collect::<Vec<_>>().join(" ");
         let k1 = crate::board::Board::by_id("k1").unwrap();
         let mut ends = Endpoints::new(std::path::Path::new("/run/x"));
-        let nozzle = Chip { n: 1, name: "nozzle".into(), firmware: "nozzle.bin".into(), uart: 1, usb: false, stand_in_as: None };
+        let nozzle =
+            Chip { n: 1, name: "nozzle".into(), firmware: "nozzle.bin".into(), uart: 1, usb: false, stand_in_as: None, loader: None };
         let settings = json!({"chip.nozzle": "simulated"});
         assert_eq!(line(chip_args(&k1, &settings, &nozzle, std::path::Path::new("/m/fw/noz,1.bin"), &mut ends)),
                    "-display none -icount shift=3,sleep=on,align=on -M printer-boards,desc=printer.json,chip=1,world=world,bootloader=on,line-rate=on,supply-net=on,sim=/m/fw/noz,,1.bin \
                     -serial unix:nozzle.sock,server=on,wait=off -monitor unix:nozzle-mon.sock,server=on,wait=off -qmp unix:nozzle-qmp.sock,server=on,wait=off");
-        let mcu = Chip { n: 0, name: "mcu".into(), firmware: "mcu.bin".into(), uart: 7, usb: false, stand_in_as: None };
+        let mcu = Chip { n: 0, name: "mcu".into(), firmware: "mcu.bin".into(), uart: 7, usb: false, stand_in_as: None, loader: None };
         let l = line(chip_args(&k1, &settings, &mcu, std::path::Path::new("/m/fw/mcu.bin"), &mut ends));
         assert!(
             l.contains("chip=0,world=world,bootloader=on,line-rate=on,supply-net=on,reset-line=on -kernel /m/fw/mcu.bin ")
@@ -726,8 +755,23 @@ mod tests {
             {"name": "mcu", "family": "gd32f303", "serial": "/dev/ttyS1", "firmware": "mcu0_001_G32-mcu0_005_000.bin"},
             {"name": "bed", "family": "gd32e230", "serial": "/dev/ttyS6", "firmware": "bed0_110_G21-bed0_003_000.bin"}
         ]});
-        mark_simulated_only(&mut desc, &model);
+        let dir = std::env::temp_dir().join(format!("scribbler-simonly-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(crate::runner::CHIP_FLASH)).unwrap();
+        mark_simulated_only(&mut desc, &model, &dir);
         assert!(!chip_simulated_only(&desc["mcus"][0]) && chip_simulated_only(&desc["mcus"][1]));
+        // a program written into the chip through its loader (a firmware that has one for it): it may be emulated
+        let mut program = vec![0u8; 0x400];
+        program[0x200..0x20c].copy_from_slice(b"bed0_105_000");
+        let file = dir.join(crate::runner::CHIP_FLASH).join("bed.bin");
+        std::fs::write(&file, &program[..0x100]).unwrap();
+        assert!(!own_program(&dir, "bed"), "a file cut short is no program");
+        std::fs::write(&file, &program).unwrap();
+        let mut again = desc.clone();
+        again["mcus"][1].as_object_mut().unwrap().remove("simulated_only");
+        mark_simulated_only(&mut again, &model, &dir);
+        assert!(own_program(&dir, "bed") && !chip_simulated_only(&again["mcus"][1]));
+        let _ = std::fs::remove_dir_all(&dir);
         let s = json!({});
         let e = check_setting(&desc, &s, "chip.bed", &json!("emulated")).unwrap_err();
         assert!(e.contains("no program of its own"), "{e}");

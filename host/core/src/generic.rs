@@ -428,8 +428,9 @@ mod tests {
         std::fs::write(dir.join("printer.json"), json!({"mcus": [{"name": "mcu"}, {"name": "EBBCan", "can_bitrate": 500000}]}).to_string())
             .unwrap();
         let mut ends = crate::qmp::Endpoints::new(&dir);
-        let usb = Chip { n: 0, name: "mcu".into(), firmware: "mcu.bin".into(), uart: NO_UART, usb: true, stand_in_as: None };
-        let can = Chip { n: 1, name: "EBBCan".into(), firmware: "EBBCan.bin".into(), uart: NO_UART, usb: false, stand_in_as: None };
+        let usb = Chip { n: 0, name: "mcu".into(), firmware: "mcu.bin".into(), uart: NO_UART, usb: true, stand_in_as: None, loader: None };
+        let can =
+            Chip { n: 1, name: "EBBCan".into(), firmware: "EBBCan.bin".into(), uart: NO_UART, usb: false, stand_in_as: None, loader: None };
         let line = |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().to_string()).collect::<Vec<_>>().join(" ");
         assert!(chip_can_args(&usb, &mut ends).is_empty());
         assert!(line(chip_can_args(&can, &mut ends)).starts_with("-machine can=bus -chardev "));
@@ -445,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_can_chip_is_neither_on_a_uart_nor_on_usb() {
-        let c = |uart, usb| Chip { n: 1, name: "EBBCan".into(), firmware: "EBBCan.bin".into(), uart, usb, stand_in_as: None };
+        let c = |uart, usb| Chip { n: 1, name: "EBBCan".into(), firmware: "EBBCan.bin".into(), uart, usb, stand_in_as: None, loader: None };
         assert!(on_can(&c(NO_UART, false)));
         assert!(!on_can(&c(NO_UART, true)) && !on_can(&c(1, false)));
     }
