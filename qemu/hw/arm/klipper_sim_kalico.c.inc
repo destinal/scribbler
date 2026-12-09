@@ -17,6 +17,10 @@
  *   query_hx711s_status oid        sensor_bulk_status (clock, query_ticks, next_sequence,
  *                                  buffered bytes, possible_overflows)
  *   hx711s_attach_load_cell_probe  each sample's sum also goes to that probe
+ *   config_hx71x oid gain_channel dout_pin sclk_pin, query_hx71x, query_hx71x_status,
+ *   hx71x_attach_load_cell_probe   one HX711 alone (the Ender-3 V3 SE's gauge under
+ *                                  SimpleAF, sensor_type hx711): the same stream, a sample is
+ *                                  its one count
  *   config_load_cell_probe oid sos_filter_oid
  *   load_cell_probe_set_range      safety_counts_min/max, tare_counts, trigger_grams,
  *                                  grams_per_count (Q2: 29 fraction bits)
@@ -32,7 +36,7 @@
  *                                  sections, coefficients with coeff_int_bits integer bits and
  *                                  states in Q16 (done here in floating point)
  *   spi_set_sw_bus                 Kalico's name for spi_set_software_bus
- * Not modelled (clear error): the ADS1220 and the single HX71x (no K1 has them), spi_angle.
+ * Not modelled (clear error): the ADS1220 and ADS131M0x, spi_angle.
  */
 
 /* the responses this family sends, as the firmware's dictionary has them */
@@ -331,6 +335,23 @@ static void ks_hx711s_attach(KSim *k, const int64_t *a, const uint8_t *data, int
     }
 }
 
+/* ---- one HX711 alone: the same object with one gauge, under the single converter's command names ---- */
+
+static void ks_config_hx71x(KSim *k, const int64_t *a, const uint8_t *data, int dlen)
+{
+    KsObj *o = ks_obj_new(k, a[0], KO_HX711S);
+
+    if (o) {
+        o->tm.fn = ks_hx_event;
+        ks_hx(o)->n = 1;
+        ks_hx(o)->lcp = -1;
+        ks_hx(o)->dout[0] = a[2];
+        ks_hx(o)->sclk[0] = a[3];
+        k->hw.pin_input(k->hw.opaque, a[2], 0);
+        ks_pin_out(k, a[3], 0);
+    }
+}
+
 /* ---- what this family registers ---- */
 
 static KsRsp *const ks_kalico_rsps[] = {
@@ -346,6 +367,10 @@ static const KsCmd ks_kalico_cmds[] = {
     { "query_hx711s oid=%c rest_ticks=%u", ks_query_hx711s },
     { "query_hx711s_status oid=%c", ks_query_hx711s_status },
     { "hx711s_attach_load_cell_probe oid=%c load_cell_probe_oid=%c", ks_hx711s_attach },
+    { "config_hx71x oid=%c gain_channel=%c dout_pin=%u sclk_pin=%u", ks_config_hx71x },
+    { "query_hx71x oid=%c rest_ticks=%u", ks_query_hx711s },
+    { "query_hx71x_status oid=%c", ks_query_hx711s_status },
+    { "hx71x_attach_load_cell_probe oid=%c load_cell_probe_oid=%c", ks_hx711s_attach },
     { "config_load_cell_probe oid=%c sos_filter_oid=%c", ks_config_load_cell_probe },
     { "load_cell_probe_set_range oid=%c safety_counts_min=%i safety_counts_max=%i tare_counts=%i trigger_grams=%u grams_per_count=%i", ks_lcp_set_range },
     { "load_cell_probe_home oid=%c trsync_oid=%c trigger_reason=%c error_reason=%c clock=%u rest_ticks=%u timeout=%u", ks_lcp_home },

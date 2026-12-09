@@ -794,6 +794,37 @@ static void test_kalico(void)
     t_run(70000);
     m = t_last(KR_TRSYNC_STATE);
     CHECK(m && m->v[1] == 0 && m->v[2] == 5);
+
+    /* one HX711 alone (config_hx71x: the Ender-3 V3 SE's gauge under SimpleAF): a sample is its one count */
+    t_new(true);
+    t_configure(4);
+    CMD(110, "config_trsync", L(0));
+    CMD(111, "config_sos_filter", L(1), L(4));
+    CMD(112, "config_load_cell_probe", L(2), L(1));
+    CMD(113, "config_hx71x", L(3), L(1), L(0), L(16));
+    CMD(120, "finalize_config", L(1));
+    CMD(121, "hx71x_attach_load_cell_probe", L(3), L(2));
+    CMD(122, "sos_filter_set_active", L(1), L(0), L(2));
+    T.gauge[0] = 83000;
+    /* 80 counts a gram (grams_per_count 0.0125 in Q2), trigger at 75 g: 6000 counts above the tare */
+    CMD(130, "load_cell_probe_set_range", L(2), L(-1000000), L(1000000), L(83000), L(75), L((int64_t)(0.0125 * (1 << 29))));
+    CMD(1000, "query_hx71x", L(3), L(1250));
+    t_run(20000);
+    m = t_last(KR_BULK_DATA);
+    CHECK(m && m->dlen == 48 && (m->data[0] | m->data[1] << 8 | m->data[2] << 16) == 83000 && m->data[3] == 0);
+    CHECK(t_count(KR_BULK_DATA) == 1);          /* 15 samples of 4 bytes: one message of 12, three wait */
+    CMD(20001, "query_hx71x_status", L(3));
+    m = t_last(KR_BULK_STATUS);
+    CHECK(m && m->v[1] == 20001 && m->v[3] == 1 && m->v[4] == 12);
+    CMD(25000, "trsync_start", L(0), L(26000), L(5000), L(4));
+    CMD(25001, "load_cell_probe_home", L(2), L(0), L(1), L(5), L(30000), L(1250), L(3));
+    T.gauge[0] = 83000 + 5000;              /* 62.5 g */
+    t_run(40000);
+    CHECK(!t_last(KR_TRSYNC_STATE) || t_last(KR_TRSYNC_STATE)->v[1] == 1);
+    T.gauge[0] = 83000 + 7000;              /* 87.5 g */
+    t_run(42500);
+    m = t_last(KR_TRSYNC_STATE);
+    CHECK(m && m->v[1] == 0 && m->v[2] == 1 && !T.k->shutdown);
 }
 
 /* the probe: gauges on one chip, the Z motor on another, the swap line between them (here: one made-up board, pin 80) */
