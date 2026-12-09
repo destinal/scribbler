@@ -303,6 +303,55 @@ pub fn before_start(m: &Machine) -> Result<()> {
     Ok(())
 }
 
+/// A K1-family or Nebula Pad disk image made by scribbler 0.1.24 or earlier ends at the factory
+/// partition table's last sector, with no room for a backup table after it, and readers that check
+/// for that room (nocry-fbd) refuse the table. Such a file - exactly `firmware::OLD_IMAGE_BYTES`
+/// long, its table's backup header and last usable sector on its last sector - is given the chip's
+/// size (`firmware::IMAGE_BYTES`) by appending zeros, wherever the file is (`disk=`); nothing else
+/// in it changes. Any other size (a board's own eMMC read off it, an image of another size) is
+/// left alone, and so is a run that discards its changes (disk_changes=discard keeps the file as it
+/// is: the line says so). Some(line) when there is something to say.
+pub fn grow_old_ingenic(m: &Machine) -> Result<Option<String>> {
+    if !m.board().is_ok_and(|b| b.image_kind() == "creality-ingenic") {
+        return Ok(None);
+    }
+    grow_file(&path(&m.dir, &m.meta["settings"]), discards(&m.meta["settings"]))
+}
+
+/// `grow_old_ingenic` on the file itself.
+fn grow_file(file: &Path, discard: bool) -> Result<Option<String>> {
+    if std::fs::metadata(file).map(|md| md.len()).unwrap_or(0) != crate::firmware::OLD_IMAGE_BYTES || !old_table(file) {
+        return Ok(None);
+    }
+    if discard {
+        return Ok(Some(format!(
+            "The disk image is the size earlier versions made ({}): with disk_changes=discard it is left so; \
+             nocry and other tools that check the partition table may not read it. Start once with disk_changes=keep to give it the board's size.",
+            crate::snapshot::human_bytes(crate::firmware::OLD_IMAGE_BYTES)
+        )));
+    }
+    let f = std::fs::OpenOptions::new().write(true).open(file).with_context(|| format!("opening {}", file.display()))?;
+    f.set_len(crate::firmware::IMAGE_BYTES).with_context(|| format!("growing {}", file.display()))?;
+    Ok(Some(format!(
+        "Disk image grown to the board's eMMC size ({} more at its end, after the partitions; nothing in them changed): {}",
+        crate::snapshot::human_bytes(crate::firmware::IMAGE_BYTES - crate::firmware::OLD_IMAGE_BYTES),
+        file.display()
+    )))
+}
+
+/// Whether the file's GPT is the factory table as earlier versions left it: its backup header and
+/// last usable sector on the file's last sector.
+fn old_table(file: &Path) -> bool {
+    let last = crate::firmware::OLD_IMAGE_BYTES / 512 - 1;
+    let mut h = [0u8; 92];
+    let ok = std::fs::File::open(file).and_then(|mut f| {
+        f.seek(SeekFrom::Start(512))?;
+        f.read_exact(&mut h)
+    });
+    let q = |at: usize| u64::from_le_bytes(h[at..at + 8].try_into().unwrap());
+    ok.is_ok() && &h[..8] == b"EFI PART" && q(32) == last && q(48) == last
+}
+
 /// Written by the run as it starts: how it uses its disk, for status's "run".
 pub fn record_start(m: &Machine, run: &Path) {
     let s = &m.meta["settings"];
@@ -518,6 +567,56 @@ mod tests {
         drop(held);
         assert_eq!(holder(&f), None);
         assert_eq!(key(&f), key(&d.join(".").join("disk.img")), "one file, one lock, however its path is written");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A sparse file of `len` bytes with a GPT header whose backup header and last usable sector are `last`.
+    fn sized(file: &Path, len: u64, last: u64) {
+        use std::io::Write;
+        let mut f = std::fs::File::create(file).unwrap();
+        f.set_len(len).unwrap();
+        let mut h = [0u8; 92];
+        h[..8].copy_from_slice(b"EFI PART");
+        h[24..32].copy_from_slice(&1u64.to_le_bytes());
+        h[32..40].copy_from_slice(&last.to_le_bytes());
+        h[40..48].copy_from_slice(&34u64.to_le_bytes());
+        h[48..56].copy_from_slice(&last.to_le_bytes());
+        f.seek(SeekFrom::Start(512)).unwrap();
+        f.write_all(&h).unwrap();
+    }
+
+    #[test]
+    fn old_ingenic_images_grow_and_nothing_else_does() {
+        use crate::firmware::{IMAGE_BYTES, OLD_IMAGE_BYTES};
+        let d = tmp("grow");
+        let last = OLD_IMAGE_BYTES / 512 - 1;
+        let len = |f: &Path| std::fs::metadata(f).unwrap().len();
+        // made by an earlier version: grown, its table as it was
+        let old = d.join("old.img");
+        sized(&old, OLD_IMAGE_BYTES, last);
+        let line = grow_file(&old, false).unwrap().expect("a line about it");
+        assert!(line.contains("grown") && line.contains("old.img"), "{line}");
+        assert_eq!(len(&old), IMAGE_BYTES);
+        assert_eq!(grow_file(&old, false).unwrap(), None, "once");
+        let mut h = [0u8; 92];
+        let mut f = std::fs::File::open(&old).unwrap();
+        f.seek(SeekFrom::Start(512)).unwrap();
+        f.read_exact(&mut h).unwrap();
+        assert_eq!(u64::from_le_bytes(h[32..40].try_into().unwrap()), last, "the factory table is not rewritten");
+        // discarded changes: left as it is, said so
+        let kept = d.join("kept.img");
+        sized(&kept, OLD_IMAGE_BYTES, last);
+        assert!(grow_file(&kept, true).unwrap().unwrap().contains("disk_changes=discard"));
+        assert_eq!(len(&kept), OLD_IMAGE_BYTES);
+        // the old size with another table (not one we made), and another size (a board's own eMMC): untouched
+        let other_table = d.join("other-table.img");
+        sized(&other_table, OLD_IMAGE_BYTES, last - 33);
+        assert_eq!(grow_file(&other_table, false).unwrap(), None);
+        assert_eq!(len(&other_table), OLD_IMAGE_BYTES);
+        let dump = d.join("dump.img");
+        sized(&dump, OLD_IMAGE_BYTES + 512, last);
+        assert_eq!(grow_file(&dump, false).unwrap(), None);
+        assert_eq!(len(&dump), OLD_IMAGE_BYTES + 512);
         let _ = std::fs::remove_dir_all(&d);
     }
 }

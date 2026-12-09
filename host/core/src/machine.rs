@@ -1100,6 +1100,8 @@ impl Machine {
         }
         // its disk image there, and used by no other running printer (`diskimage`)
         crate::diskimage::before_start(self)?;
+        // a K1-family or Nebula Pad disk made before it had its chip's size: grown by the room after its table, once
+        let grown = crate::diskimage::grow_old_ingenic(self)?;
         // an image started by its extlinux.conf: U-Boot's part - the kernel, RAM disk and device tree it names (`extlinux`)
         if self.board().is_ok_and(|b| b.image_kind() == crate::extlinux::KIND) {
             crate::extlinux::boot_files(&self.image(), &self.dir)?;
@@ -1117,6 +1119,9 @@ impl Machine {
             bail!("{}", moved.join("\n"));
         }
         let mut note = self.prepare()?;
+        if let Some(g) = grown {
+            note = Some(note.into_iter().chain([g]).collect::<Vec<_>>().join("\n"));
+        }
         if !moved.is_empty() {
             note = Some(note.into_iter().chain(moved).collect::<Vec<_>>().join("\n"));
         }
@@ -3008,7 +3013,7 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             }
         } else if whole {
             // the size of the board's eMMC module; the screen that is connected; the stick with its network
-            crate::sovol::fit_module(&image, firmware::IMAGE_BYTES)?;
+            crate::sovol::fit_module(&image, crate::sovol::MODULE_BYTES)?;
             crate::sovol::set_screen(&image, crate::sovol::SCREENS[0])?;
             let one_port = dev.adb_uart.is_some() && dev.adb_uart == board.shell().map(|s| s.0);
             if dev.shell && one_port {

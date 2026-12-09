@@ -52,6 +52,10 @@ pub fn is_image(path: &Path) -> bool {
 }
 
 /// Gives the copy of the published image the size of the eMMC module, if it is smaller.
+/// The size the SV08's image is given (its 8 GB eMMC module); the value the Ingenic boards' images
+/// had before they were given their measured size, kept here as it was (not measured on a module).
+pub const MODULE_BYTES: u64 = 7_819_231_232;
+
 pub fn fit_module(image: &Path, bytes: u64) -> Result<()> {
     if !is_image(image) {
         bail!("{} is not a Sovol disk image (no partition table with the board's loader behind it)", image.display());

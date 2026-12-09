@@ -1792,9 +1792,11 @@ Without the launcher - the Ingenic boards (for the Hi see its own section):
     SCALE=2 ./run.sh nebula,rotate=90 <image>    # the same picture in a window twice the size
 
 An eMMC image is a full-disk image of a board: a backup made with `nocry backup`, or a new one
-made from a firmware file with nocry (7457 MiB is the size of the boards' eMMC; the file is sparse):
+made from a firmware file with nocry (7,820,083,200 bytes is the size of the boards' eMMC - measured
+on a K1 Max and a Nebula Pad, assumed for the K1, K1C and K1 SE; the partition table ends 1,664
+sectors before that, room for a backup table; the file is sparse):
 
-    truncate -s 7457M board.img
+    truncate -s 7820083200 board.img
     nocry restore --target board.img --os Ender-3_V3_KE_1.1.0.12.ingenic --yes
 
 `-bios FILE` starts a first-stage loader from a file instead of the one on the image (like

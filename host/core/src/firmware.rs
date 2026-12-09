@@ -462,7 +462,21 @@ pub fn fetch_checked(
     crate::fetch::resumable(url, &dest, &want, say)
 }
 
-pub const IMAGE_BYTES: u64 = 7_819_231_232; // the 8 GB eMMC of these boards
+/// The 8 GB eMMC of the Ingenic boards (the K1 family and the Nebula Pad): 15,273,600 sectors of
+/// 512 bytes (7,820,083,200 bytes). Measured on two boards: a K1 Max's whole eMMC read off it, and
+/// a Nebula Pad's eMMC seen over USB mass storage (nocry's docs/ums-recovery.md, 2026-11-25). The
+/// K1, K1C and K1 SE have the K1 Max's mainboard (CR4CU220812S12) and are ASSUMED to have the
+/// same chip. What matters: the partition table is fitted to the storage as Creality's factory tool does it
+/// (nocry's restore: the size rounded down to whole MiB), which puts its last usable sector and
+/// its backup header at sector 15,271,935 - as on the K1 Max that was read - and a chip of this
+/// size has 1,664 sectors after that: room for a backup table (33 sectors), which partition-table
+/// readers check for (nocry-fbd refuses a table whose last usable sector is the disk's last one).
+pub const IMAGE_BYTES: u64 = 7_820_083_200;
+
+/// What scribbler 0.1.24 and earlier made these images with: exactly up to the factory table's
+/// last sector, no room after it. Such a disk grows to `IMAGE_BYTES` at its next start
+/// (`diskimage::grow_old_ingenic`).
+pub const OLD_IMAGE_BYTES: u64 = 7_819_231_232;
 
 /// A new eMMC image with the firmware on it, as it leaves the factory: boot area, both system
 /// slots, an identity record with a generated serial number, empty data partitions.
