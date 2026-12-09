@@ -44,6 +44,8 @@ typedef struct GD32Port {
     uint16_t ext_drive, ext_level;  /* what the board drives */
     uint16_t pulled, idle;          /* pins with a pull resistor on the board, and which way it pulls */
     uint16_t out_drive, out_level;  /* what the chip drives, as last told to the board */
+    uint16_t swj_held, swj_up;      /* F303: pins the debug port holds, and those it pulls up (gd32_swj.h) */
+    uint16_t swj_told;              /* ... set as outputs by the program while held: said in the log once */
 } GD32Port;
 
 struct GD32State {

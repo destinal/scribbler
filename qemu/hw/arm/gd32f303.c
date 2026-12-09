@@ -47,6 +47,7 @@
 #include "../misc/scribbler_swd.h"
 #include "qemu/thread.h"
 #include "chip_fault.c.inc"
+#include "gd32_swj.h"
 
 #define FLASH_BASE      0x08000000
 #define FLASH_SIZE      (512 * KiB)
@@ -266,6 +267,9 @@ static void port_drive(GD32Port *p, uint16_t *drive, uint16_t *level)
         *drive |= 1 << n;
         *level |= high << n;
     }
+    /* (an F303's pins that its debug port still holds: what the port's registers say does not reach them; gd32_swj.h) */
+    *drive &= ~p->swj_held;
+    *level &= ~p->swj_held;
 }
 
 static uint16_t port_levels(GD32Port *p)
@@ -281,6 +285,7 @@ static uint16_t port_levels(GD32Port *p)
         }
     }
     v |= p->octl & pulled;
+    v = (v & ~p->swj_held) | p->swj_up;             /* the debug port's own pulls on its pins, not the port's */
     v = (v & ~p->pulled) | (p->idle & p->pulled);   /* the board's resistor is the stronger one */
     v = (v & ~p->ext_drive) | (p->ext_level & p->ext_drive);
     port_drive(p, &drive, &level);
@@ -454,12 +459,89 @@ int gd32_pin_pull(GD32State *s, int pin)
 
         return pud == 1 ? 1 : pud == 2 ? 0 : -1;
     }
+    if (p->swj_held >> n & 1) {
+        uint16_t up, down;
+
+        gd32_swj_pulls(gd32_swj_cfg(s->afio[1]), pin / 16, &up, &down);
+        return up >> n & 1 ? 1 : down >> n & 1 ? 0 : -1;
+    }
     return ((p->ctl >> (4 * n)) & 0xf) == 8 ? p->octl >> n & 1 : -1;
 }
 
 int gd32_get_pin(GD32State *s, int pin)
 {
     return port_levels(&s->port[pin / 16]) >> (pin % 16) & 1;
+}
+
+/*
+ * ---- the debug port's pins (F303, F103: gd32_swj.h) ----
+ * Kept as SWJ_CFG in bits 26:24 of afio[1] (AFIO_PCF0), which read as 0.  A chip without a program
+ * of its own (gd32_sim()) has them free: it plays a program, and every program that uses them frees
+ * them.  An Artery chip (at32.c) and the N32s are not modelled here.
+ */
+static bool swj_modelled(GD32State *s)
+{
+    return s->family == GD32_F303 && !s->at32;
+}
+
+static void swj_set(GD32State *s, uint32_t pcf0, bool program)
+{
+    static const char *const what[] = {
+        [GD32_SWJ_FULL] = "JTAG and SWD on, all five pins the debug port's",
+        [GD32_SWJ_NO_NJTRST] = "JTAG without NJTRST and SWD on: PB4 the program's",
+        [GD32_SWJ_SWD_ONLY] = "JTAG off, SWD on: PA15, PB3 and PB4 the program's",
+        [GD32_SWJ_OFF] = "JTAG and SWD off: PA13, PA14, PA15, PB3 and PB4 the program's",
+    };
+    unsigned cfg = gd32_swj_cfg(pcf0);
+    int n, i;
+
+    if (program && cfg != gd32_swj_cfg(s->afio[1])) {
+        info_report("gd32: the program set AFIO_PCF0 SWJ_CFG to %u%u%u (%s)", cfg >> 2 & 1, cfg >> 1 & 1, cfg & 1, what[cfg]);
+    }
+    s->afio[1] = pcf0;
+    for (n = 0; n < 2 && n < s->nport; n++) {
+        GD32Port *p = &s->port[n];
+        uint16_t held = gd32_swj_held(cfg, n), up = 0, down;
+
+        if (held) {
+            gd32_swj_pulls(cfg, n, &up, &down);
+        }
+        for (i = 0; program && i < 16; i++) {
+            if ((p->swj_told & ~held) >> i & 1) {
+                info_report("gd32: P%c%d is the program's now: it drives it as its registers say", 'A' + n, i);
+            }
+        }
+        p->swj_told &= held;
+        if (held != p->swj_held || up != p->swj_up) {
+            p->swj_held = held;
+            p->swj_up = up;
+            port_changed(s, n);
+        }
+    }
+    exti_look(s);
+}
+
+/* the program set a pin the debug port holds as an output: said once a pin, until the next reset */
+static void swj_tell(GD32State *s, int n)
+{
+    GD32Port *p = &s->port[n];
+    int i;
+
+    for (i = 0; i < 16; i++) {
+        if ((p->swj_held & ~p->swj_told) >> i & 1 && (p->ctl >> (4 * i)) & 3) {
+            p->swj_told |= 1 << i;
+            info_report("gd32: the program set P%c%d as an output, but the pin is still the debug port's (%s; AFIO_PCF0 "
+                        "SWJ_CFG is %u%u%u): it does not drive it, as on the real chip",
+                        'A' + n, i, gd32_swj_pin_role(n, i), gd32_swj_cfg(s->afio[1]) >> 2 & 1,
+                        gd32_swj_cfg(s->afio[1]) >> 1 & 1, gd32_swj_cfg(s->afio[1]) & 1);
+        }
+    }
+}
+
+/* SWDIO and SWCLK reach the chip's SW-DP (an F303's program can have given them to its GPIO) */
+static bool swj_sw_dp(GD32State *s)
+{
+    return !swj_modelled(s) || gd32_swj_sw_dp(gd32_swj_cfg(s->afio[1]));
 }
 
 static uint32_t gpio_read(GD32State *s, int n, unsigned reg)
@@ -486,6 +568,9 @@ static void gpio_write(GD32State *s, int n, unsigned reg, uint32_t val)
     case 0x10: p->octl = (p->octl | (val & 0xffff)) & ~(val >> 16); break;
     case 0x14: p->octl &= ~val; break;
     default: return;                            /* lock, speed */
+    }
+    if (reg < 0x08 && p->swj_held) {
+        swj_tell(s, n);
     }
     port_changed(s, n);
     exti_look(s);
@@ -2515,7 +2600,10 @@ static uint64_t periph_read(void *opaque, hwaddr addr, unsigned size)
         /* status: the high-drive mode is on and switched to as soon as it is asked for */
         return reg == 0 ? s->pmu[0] : reg == 4 ? (s->pmu[0] & (3 << 16)) : 0;
     case AFIO:
-        return reg < 0x20 ? s->afio[reg / 4] : 0;
+        if (swj_modelled(s) && !(s->rcu[0x18 / 4] & 1)) {
+            return 0;                           /* its clock is off (RCU_APB2EN AFEN) */
+        }
+        return reg >= 0x20 ? 0 : reg == 0x04 ? gd32_pcf0_read(s->afio[1]) : s->afio[reg / 4];
     case EXTI:
         return reg < 0x18 ? s->exti[reg / 4] : 0;
     case GPIOA ... GPIOA + 0x400 * (GD32_NPORT - 1):
@@ -2582,7 +2670,12 @@ static void periph_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         }
         return;
     case AFIO:
-        if (reg < 0x20) {
+        if (swj_modelled(s) && !(s->rcu[0x18 / 4] & 1)) {
+            return;                             /* its clock is off (RCU_APB2EN AFEN): the write is lost */
+        }
+        if (reg == 0x04 && swj_modelled(s)) {
+            swj_set(s, gd32_pcf0_write(s->afio[1], val), true);
+        } else if (reg < 0x20) {
             s->afio[reg / 4] = val;
             exti_look(s);
         }
@@ -3351,6 +3444,8 @@ static void *dbg_thread(void *opaque)
             s->dbg_now = (int64_t)(qatomic_read(&l->t_lo) | (uint64_t)qatomic_read(&l->t_hi) << 32);
             if (s->ctl_off) {
                 ack = SWD_ACK_NONE;             /* no power: nothing drives the line */
+            } else if (!swj_sw_dp(s)) {
+                ack = SWD_ACK_NONE;             /* SWJ_CFG 100: the two pins are the program's, the port hears nothing */
             } else {
                 ack = swd_dp_op(&d->dp, qatomic_read(&l->op), qatomic_read(&l->arg), qatomic_read(&l->extra), &data);
             }
@@ -3427,7 +3522,17 @@ void gd32_reset(GD32State *s)
         s->port[n].mode = s->port[n].pud = s->port[n].omode = 0;
         s->port[n].e230 = s->family != GD32_F303 && s->family != GD32_N32G455;
         s->port[n].octl = 0;
+        s->port[n].swj_told = 0;
         port_changed(s, n);
+    }
+    if (s->family == GD32_E230 && s->nport) {
+        s->port[0].mode = GD32_E230_GPIOA_CTL; /* PA13, PA14: the debug port's (SWDIO, SWCLK), with their pulls */
+        s->port[0].pud = GD32_E230_GPIOA_PUD;
+        port_changed(s, 0);
+    }
+    if (swj_modelled(s)) {
+        /* the debug port has its five pins, unless no program of the chip's own runs (swj_modelled()) */
+        swj_set(s, s->sim_rx ? GD32_SWJ_OFF << GD32_SWJ_SHIFT : 0, false);
     }
     s->us_stat = US_TC | US_TBE;
     s->us_buf_full = s->us_sh_busy = s->us_tc_seen = false;

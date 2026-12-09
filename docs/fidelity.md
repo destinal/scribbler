@@ -32,6 +32,12 @@ The device's own firmware binary runs instruction by instruction on an emulated 
   additions (Creality's prtouch, FlashForge's motor commands) work without being modelled.
 - **Limits:** it is only as faithful as the peripheral models. A peripheral the firmware
   uses in a way we did not model shows up as a fault in emulation, not on the real device.
+- **The debug port's pins** are the debug port's after every reset, as on the chip: PA13,
+  PA14, PA15, PB3 and PB4 on a GD32F303 or STM32F103, PA13 and PA14 on a GD32E230. A program
+  that uses them as outputs must hand them over first (the F303's AFIO SWJ_CFG; the E230's
+  pin modes), or they do not drive - the fan or motor on them does nothing, as on the real
+  printer. The chip's log says so ("the program set PB3 as an output, but the pin is still
+  the debug port's").
 - **Cost:** the most processor time. Controller firmware rarely sleeps, so an emulated chip
   costs time even while the printer is idle. As measured on a SimpleAF K1C, three emulated
   chips take 22-32 % of one core together.
