@@ -1656,12 +1656,13 @@ fn the_hi_template_gives_cfg_rs_s_description_and_guesses() {
             "speed signal 1:PA10 belongs to the fan switched by 1:PA11",
             "speed signal 1:PB9 belongs to the fan switched by 1:PA11",
             "accelerometer [lis2dw x] rides on the tool head: it feels the travel in X only",
-            "accelerometer [lis2dw y] rides on the bed: it feels the travel in Y only"
+            "accelerometer [lis2dw y] rides on the bed: it feels the travel in Y only",
+            "two Z motors, one at each side; they start level with each other"
         ]
     );
     assert_eq!(adopt::template_for("hi").map(|(id, _)| id).as_deref(), Some(HI));
-    // not carried: the second Z motor (its driver answers; one motor moves the joint), the mainboard's fan (no speed signal)
-    assert_eq!(out.report.len(), 2, "{:?}", out.report);
+    // not carried: the mainboard's fan (no speed signal); the second Z motor is carried since [z_tilt]'s two motors are
+    assert_eq!(out.report.len(), 1, "{:?}", out.report);
 }
 
 #[test]
@@ -1679,7 +1680,7 @@ fn the_hi_s_parts_drive_the_description() {
     let with_own = lowered_with(&text, Some(&hi_cfg()), &hi_fw(&["bed0_110_G30-bed0_001_000.bin"]));
     assert_eq!(
         (with_own.description["mcus"][2].get("stand_in"), &with_own.description["mcus"][2]["firmware"], with_own.guesses.len()),
-        (None, &json!("bed0_110_G30-bed0_001_000.bin"), 9)
+        (None, &json!("bed0_110_G30-bed0_001_000.bin"), 10)
     );
     // the cutter's lever moved
     assert_eq!(d(&text.replace("\"at\": 283.85", "\"at\": 280"))["cutter"], json!({"stalled": "0:PA8", "at": 280.0}));

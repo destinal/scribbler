@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/hi",
-  "rev": 3,
+  "rev": 4,
   "name": "Hi",
   "about": "The stock Hi as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [
@@ -280,7 +280,21 @@
           "y": "stepper_y",
           "z": "stepper_z",
           "e": "extruder"
-        }
+        },
+        "z_motors": [
+          {
+            "motor": "stepper_z",
+            "at": [40, 130]
+          },
+          {
+            "motor": "stepper_z1",
+            "at": [220, 130]
+          }
+        ],
+        "gantry_points": [
+          [40, 130],
+          [220, 130]
+        ]
       },
       "bodies": {
         "frame": {},

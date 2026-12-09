@@ -353,13 +353,13 @@
                     },
                     "minItems": 2,
                     "maxItems": 2,
-                    "description": "Where it lifts the gantry: [x, y] in mm."
+                    "description": "Where it lifts the gantry or the bed: [x, y] in mm."
                   }
                 },
                 "additionalProperties": false,
                 "required": ["motor", "at"]
               },
-              "description": "Further Z motors, each lifting a corner of a gantry."
+              "description": "The Z motors where there are several: four, each lifting a corner of a gantry, or two, one at each side of a bed. The first is the Z axis's own."
             },
             "gantry_points": {
               "type": "array",
@@ -371,7 +371,7 @@
                 "minItems": 2,
                 "maxItems": 2
               },
-              "description": "The corners such a gantry is levelled at: [x, y] each."
+              "description": "The points such a gantry or bed is levelled at: [x, y] each."
             }
           },
           "additionalProperties": false,

@@ -351,6 +351,11 @@ fn num(v: f64) -> Value {
     }
 }
 
+/// A configuration value as a number ("1.50", "14397 # raw", "2.0").
+fn number(text: &str) -> Option<f64> {
+    text.split(['#', ';']).next().unwrap_or("").trim().parse().ok()
+}
+
 fn id_of(text: &str) -> String {
     let mut id: String = text.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     while id.contains("__") {
@@ -376,6 +381,9 @@ struct Raise<'a> {
     protos: Vec<Proto>,
     /// the description's keys that became parts
     raised: Vec<&'static str>,
+    /// the description's keys of parts that were read from the configuration itself, where cfg.rs reads nothing:
+    /// what the bridge then says under them is the draft's own, not something printer.cfg has and the parts lack
+    direct: Vec<&'static str>,
     /// path -> the line of printer.cfg it came from
     from: Map<String, Value>,
     /// the motors of Z that lift a gantry's corners, as the mechanics list them
@@ -448,6 +456,8 @@ impl Raise<'_> {
             t.fields.insert("senses".into(), json!(id));
             self.add(t, section, "sensor_pin");
             self.raised.push(key);
+            // (cfg.rs knows no converter: it takes sensor_pin for an analogue input)
+            self.direct.extend(["thermocouple", "hotend"]);
             return;
         }
         let chip = h["adc_mcu"].as_u64().unwrap_or(0) as usize;
@@ -793,6 +803,50 @@ impl Raise<'_> {
             self.add(p, "probe", "pin");
             self.raised.push("probe");
         }
+        // ---- probes in sections cfg.rs does not read
+        // [smart_effector] pin (Duet3D's effector; on a QIDI Plus 4 sensors under the bed): a line that is at its
+        // level while the nozzle presses on the bed, wherever on the bed
+        if let (Some((c, pin, inverted)), true) = (self.pins.of("smart_effector", "pin"), d["pad"].is_null()) {
+            let mut p = Proto::new("smart_effector", "probe/bed-contact");
+            p.lines.insert("signal".into(), (c, pin));
+            if inverted {
+                p.fields.insert("set".into(), json!({"pressed": "low"}));
+            }
+            let (x, y) = (d["bed_size"][0].as_f64().unwrap_or(0.0) / 2.0, d["bed_size"][1].as_f64().unwrap_or(0.0) / 2.0);
+            p.fields.insert("mount".into(), json!({"body": "bed", "at": [num(x), num(y)]}));
+            // (the section says a nozzle-contact probe; that it answers over the whole bed from its middle is the type's)
+            p.marks.insert("is".into(), json!(INFERRED));
+            p.marks.insert("mount".into(), json!(INFERRED));
+            self.add(p, "smart_effector", "pin");
+            self.direct.push("pad");
+        }
+        // [qdprobe] pin (QIDI's and Makerbase's module): a second input of the firmware's probe, which a command
+        // switches to - on their printers an inductive probe beside the nozzle. It sits where the firmware's probe
+        // section says the probe is (x_offset, y_offset: the same probe object measures through either input).
+        if let (Some((c, pin, inverted)), true) = (self.pins.of("qdprobe", "pin"), d["probe"].is_null()) {
+            let mut p = Proto::new("qdprobe", "probe/inductive");
+            p.lines.insert("signal".into(), (c, pin));
+            if !inverted {
+                p.fields.insert("set".into(), json!({"triggered": "high"}));
+            }
+            p.marks.insert("is".into(), json!(INFERRED));
+            let offsets = ["probe", "bltouch", "smart_effector"].iter().find_map(|s| {
+                let s = self.cfg.get(*s)?;
+                let get = |k: &str| s.get(k).and_then(|v| number(v)).unwrap_or(0.0);
+                (s.contains_key("x_offset") || s.contains_key("y_offset")).then(|| (get("x_offset"), get("y_offset")))
+            });
+            match offsets.filter(|(x, y)| *x != 0.0 || *y != 0.0) {
+                Some((x, y)) => {
+                    p.fields.insert("mount".into(), json!({"body": "head", "at": [num(x), num(y)]}));
+                    p.marks.insert("mount".into(), json!(FROM_CONFIG));
+                }
+                None => {
+                    p.fields.insert("mount".into(), json!({"body": "head"}));
+                }
+            }
+            self.add(p, "qdprobe", "pin");
+            self.direct.extend(["probe", "probe_offset"]);
+        }
         // ---- the gauges
         let gauges: Vec<&Value> = d["gauges"].as_array().into_iter().flatten().collect();
         let corners = ["gauge_front_left", "gauge_front_right", "gauge_back_left", "gauge_back_right"];
@@ -870,6 +924,36 @@ impl Raise<'_> {
             }
             self.raised.push(key);
         }
+        // ---- a Hall filament width sensor ([hall_filament_width_sensor] adc1, adc2: two analogue inputs)
+        const HALL: &str = "hall_filament_width_sensor";
+        if let (Some((c1, adc1, _)), Some((c2, adc2, _))) = (self.pins.of(HALL, "adc1"), self.pins.of(HALL, "adc2")) {
+            let mut p = Proto::new(HALL, "filament/hall-width");
+            p.lines.insert("adc1".into(), (c1, adc1));
+            p.lines.insert("adc2".into(), (c2, adc2));
+            // the sensor's calibration points, where the configuration has other ones than Klipper's defaults
+            let defaults = library::device("filament/hall-width").map(|t| t["netlist"]["params"].clone()).unwrap_or(Value::Null);
+            let mut set = Map::new();
+            for key in ["cal_dia1", "raw_dia1", "cal_dia2", "raw_dia2"] {
+                // (Klipper reads the keys without regard to capitals: its own name for them is "Cal_dia1")
+                let said =
+                    self.cfg.get(HALL).and_then(|s| s.iter().find(|(k, _)| k.eq_ignore_ascii_case(key))).and_then(|(_, v)| number(v));
+                if let Some(v) = said.filter(|v| Some(*v) != defaults[key]["default"].as_f64()) {
+                    set.insert(key.into(), num(v));
+                    p.marks.insert(key.into(), json!(FROM_CONFIG));
+                }
+            }
+            // (what an empty sensor reads: nothing says)
+            set.insert("empty".into(), json!(0));
+            p.marks.insert("empty".into(), json!(GUESSED));
+            p.fields.insert("set".into(), Value::Object(set));
+            // on another chip than the one that steps X: on the tool head, as far as a configuration tells
+            if dpin(&d["axes"][0]["step"]).is_some_and(|(c, _)| c != c1) {
+                p.fields.insert("mount".into(), json!({"body": "head"}));
+                p.marks.insert("mount".into(), json!(INFERRED));
+            }
+            self.add(p, HALL, "adc1");
+            self.direct.push("analog");
+        }
         // ---- the switch at the filament cutter
         if let Some(pin) = dpin(&d["cut_switch"]) {
             let (section, k) = self.pins.section_with(&pin, |_| true).unwrap_or_default();
@@ -913,7 +997,8 @@ impl Raise<'_> {
             let name = section.split_whitespace().nth(1).unwrap_or(kind);
             let by_name =
                 kind == "output_pin" && name.to_ascii_lowercase().contains("fan") && !name.to_ascii_lowercase().starts_with("en_");
-            if !(["fan", "heater_fan", "fan_generic", "controller_fan", "temperature_fan"].contains(&kind) || by_name) {
+            // ([chamber_fan NAME]: QIDI's module, the fan of a chamber heater - Klipper's fan with a heater's name)
+            if !(["fan", "heater_fan", "fan_generic", "controller_fan", "temperature_fan", "chamber_fan"].contains(&kind) || by_name) {
                 continue;
             }
             // ("multi_pin: NAME": each pin of [multi_pin NAME] is a fan)
@@ -931,14 +1016,29 @@ impl Raise<'_> {
             let reads_chamber = keys.get("sensor_pin").and_then(|v| self.pins.parse(v)).is_some_and(|(c, pin, _)| {
                 (Some(c as u64), self.families.get(c).and_then(|f| library::adc_channel(f, &pin))) == chamber_in
             });
-            let in_chamber = kind == "temperature_fan" && (name.to_ascii_lowercase().contains("chamber") || reads_chamber);
+            let in_chamber =
+                kind == "temperature_fan" && (name.to_ascii_lowercase().contains("chamber") || reads_chamber) || kind == "chamber_fan";
+            // the fan's own speed signal (tachometer_pin), where cfg.rs made no speed signal of it above
+            let tach =
+                keys.get("tachometer_pin").and_then(|v| self.pins.parse(v)).map(|(c, pin, _)| (c, pin)).filter(|t| !taken.contains(t));
             for one in &several {
                 let Some((c, pin, inverted)) = self.pins.parse(one) else { continue };
                 if taken.contains(&(c, pin.clone())) {
                     continue;
                 }
                 let id = self.take(if kind == "fan" { "part_fan" } else { name });
-                let mut p = Proto::new(&id, "fan/fan");
+                let with_tach = tach.clone().filter(|_| several.len() == 1);
+                let mut p = Proto::new(&id, if with_tach.is_some() { "fan/fan-tach" } else { "fan/fan" });
+                p.lines.insert("gate".into(), (c, pin.clone()));
+                if let Some(tach) = with_tach {
+                    p.lines.insert("tach".into(), tach);
+                    let ppr = keys.get("tachometer_ppr").and_then(|v| number(v)).unwrap_or(2.0);
+                    // (the section names the fan and its signal together: nothing to pair by a rule)
+                    p.fields.insert("set".into(), json!({"ppr": num(ppr), "paired": "configured"}));
+                    if !self.direct.contains(&"fans") {
+                        self.direct.push("fans");
+                    }
+                }
                 // (the part's fan and the hot end's are on the head; so is what a tool head's own chip switches)
                 let body = if ["fan", "heater_fan"].contains(&kind)
                     || self.pins.present.get(c).is_some_and(|n| {
@@ -948,7 +1048,6 @@ impl Raise<'_> {
                 } else {
                     "frame"
                 };
-                p.lines.insert("gate".into(), (c, pin));
                 p.active_low = inverted;
                 p.fields.insert("mount".into(), json!({"body": body}));
                 p.marks.insert("mount".into(), json!(INFERRED));
@@ -1421,13 +1520,14 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         families: families.clone(),
         protos: Vec::new(),
         raised: Vec::new(),
+        direct: Vec::new(),
         from: Map::new(),
         z_motors: Vec::new(),
         own: o.model.as_ref().is_none_or(crate::generic::is_generic),
         behind: o.model.as_ref().and_then(crate::board::Board::of_model).map(|b| b.behind_files()).unwrap_or_default(),
     };
     r.run();
-    let Raise { mut protos, from: mut came_from, z_motors, raised, .. } = r;
+    let Raise { mut protos, from: mut came_from, z_motors, raised, direct, .. } = r;
 
     // ---- 3. the boards
     let model_id = o.model.as_ref().and_then(|m| m["id"].as_str()).unwrap_or("").to_string();
@@ -1856,6 +1956,8 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             (_, "bltouch") => "a BLTouch or CR Touch whose two pins cfg.rs could not read".to_string(),
             (_, "probe_eddy_current") => "an eddy-current probe whose sensor is on one of the printer's chips: that is not simulated (a BTT Eddy on USB, a chip of its own, is: the part type probe/btt-eddy). It can be added to the file as sensor/ldc1612, which is kept and not built".to_string(),
             (_, "output_pin") => "an output the firmware switches: nothing in the configuration says what is on it".to_string(),
+            (_, "smart_effector") => "a nozzle-contact probe: the draft has a probe on another pin already, and today's runtime carries one".to_string(),
+            (_, "qdprobe") => "a second input of the firmware's probe: the draft has a probe already, and today's runtime carries one".to_string(),
             (_, "gcode_button") | (_, "duplicate_pin_override") | (_, "static_digital_output") | (_, "multi_pin") => "not hardware by itself: a pin given a use by the firmware's configuration".to_string(),
             (_, "stepper_z1" | "stepper_z2" | "stepper_z3" | "extruder1" | "extruder2" | "extruder3" | "extruder_stepper" | "manual_stepper") => "a further motor: the import raises the motors of X, Y, Z and the first extruder only".to_string(),
             (_, "heater_generic") => "a further heater: the import has no rule for it yet (heater/generic is in the library)".to_string(),
@@ -1992,6 +2094,47 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             for key in differences(&d, &out.description) {
                 if key == "wire" && raised_wire {
                     continue;
+                }
+                // (a chip on a board that was named, whose file gives the chip another family than its firmware does:
+                // the board's word stands, and is no loss)
+                if key == "mcus" {
+                    let bare = |v: &Value| -> Vec<Value> {
+                        v.as_array()
+                            .into_iter()
+                            .flatten()
+                            .enumerate()
+                            .map(|(i, m)| {
+                                let mut m = m.as_object().cloned().unwrap_or_default();
+                                let named = fits.get(i).is_some_and(|f| f.named);
+                                m.retain(|k, _| {
+                                    !(["firmware", "stand_in", "cfg_name", "board", "uid", "simulated_only"].contains(&k.as_str())
+                                        || named && k == "family")
+                                });
+                                Value::Object(m)
+                            })
+                            .collect()
+                    };
+                    if bare(&d["mcus"]) == bare(&out.description["mcus"]) {
+                        continue;
+                    }
+                }
+                // (a part read from the configuration where cfg.rs reads nothing: the draft has more, not less)
+                let nothing = |v: Option<&Value>| {
+                    v.is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty) || v.as_object().is_some_and(Map::is_empty))
+                };
+                if direct.contains(&key.as_str()) && nothing(d.get(&key)) {
+                    continue;
+                }
+                // (a thermocouple converter, which cfg.rs takes for an analogue input: the heater is the same otherwise)
+                if key == "hotend" && direct.contains(&"hotend") {
+                    let no_input = |v: &Value| {
+                        let mut h = v.as_object().cloned().unwrap_or_default();
+                        h.retain(|k, _| k != "adc_mcu" && k != "adc_channel");
+                        Value::Object(h)
+                    };
+                    if same(&no_input(&d["hotend"]), &no_input(&out.description["hotend"])) {
+                        continue;
+                    }
                 }
                 let what = plain(&key);
                 let mut entry = json!({"key": key, "what": if what.is_empty() { format!("\"{key}\" of printer.cfg as cfg.rs reads it") } else { what.to_string() }});

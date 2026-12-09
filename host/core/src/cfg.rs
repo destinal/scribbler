@@ -939,7 +939,9 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
             let bus = t.get("spi_bus").and_then(|b| {
                 b.trim().trim_start_matches("spi").chars().take_while(char::is_ascii_digit).collect::<String>().parse::<i64>().ok()
             });
-            if let Some(bus) = bus {
+            // ... or on pins of its own that the firmware makes a bus of (spi_software_sclk_pin: the QIDI Plus 4's X and
+            // Y): no bus of the chip ("spi": null), the driver is found by its select pin
+            if bus.is_some() || t.contains_key("spi_software_sclk_pin") {
                 driver = drivers.len() as i64;
                 drivers.push(json!({"cs": cs, "spi": bus, "diag": pin_json(p.pin(t.get("diag0_pin"))), "diag_low": p.inverted(t.get("diag0_pin")), "version": 0x40}));
             }
@@ -1060,7 +1062,7 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
     };
     let mesh = p.sec("bed_mesh");
     let bed = match (pair(mesh.and_then(|m| m.get("mesh_min"))), pair(mesh.and_then(|m| m.get("mesh_max")))) {
-        (Some(lo), Some(hi)) => [lo[0] + hi[0], lo[1] + hi[1]],
+        (Some(lo), Some(hi)) => mesh_bed(lo, hi, probe_offsets(&p)),
         _ => [num(p.sec("stepper_x"), "position_max", 220.0), num(p.sec("stepper_y"), "position_max", 220.0)],
     };
     d.insert("bed_size".into(), json!(bed));
@@ -2318,6 +2320,28 @@ pub(crate) fn thermistor_tables(cfg: &Config) -> Map<String, Value> {
         .collect()
 }
 
+/// How far the probe sits from the nozzle in X and Y, as the configuration's probe section says (x_offset, y_offset);
+/// [0, 0] where it has none or the probe is the nozzle.
+fn probe_offsets(p: &Printer) -> [f64; 2] {
+    let section = p.cfg.iter().find(|(name, s)| {
+        let kind = name.split_whitespace().next().unwrap_or("");
+        ["probe", "bltouch", "smart_effector", "probe_eddy_current"].contains(&kind)
+            && (s.contains_key("x_offset") || s.contains_key("y_offset"))
+    });
+    [num(section.map(|(_, s)| s), "x_offset", 0.0), num(section.map(|(_, s)| s), "y_offset", 0.0)]
+}
+
+/// The bed's size from the area [bed_mesh] probes (mesh_min, mesh_max). A mesh leaves the same margin at both ends
+/// of an axis, so the bed is as long as the two ends add up to. Not so where the probe sits beside the nozzle and
+/// the mesh begins exactly as far in as the probe is off: there the nozzle stands at 0 and the mesh could not begin
+/// sooner, so that margin is the probe's offset and says nothing of the bed (the QIDI Plus 4: x_offset 25, mesh
+/// from X 25 to 295 on a 305 mm plate). The margin of that axis is then taken to be the other axis's.
+fn mesh_bed(lo: [f64; 2], hi: [f64; 2], probe: [f64; 2]) -> [f64; 2] {
+    let pushed_in = |i: usize| probe[i] > 0.0 && (lo[i] - probe[i]).abs() < 1e-6;
+    let margin = |i: usize| if pushed_in(i) && !pushed_in(1 - i) { lo[1 - i] } else { lo[i] };
+    [hi[0] + margin(0), hi[1] + margin(1)]
+}
+
 /// What a machine like the Sovol SV08 has that Creality's have not, each only where the
 /// configuration has its section (so that other printers' descriptions stay as they are):
 /// - [quad_gantry_level] with [stepper_z1..3]: four Z motors, each lifting a corner of the
@@ -2338,38 +2362,53 @@ fn sovol_gantry(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<Strin
         let v: Vec<f64> = text.map(|t| t.split([',', '\n']).filter_map(|v| v.trim().parse().ok()).collect()).unwrap_or_default();
         v.chunks(2).filter(|c| c.len() == 2).map(|c| [c[0], c[1]]).collect()
     };
+    // the Z motors at these places, as "z_motors" has them
+    let z_motors = |names: &[&str], at: &[[f64; 2]], d: &Map<String, Value>| -> Vec<Value> {
+        let mut motors = Vec::new();
+        for (i, name) in names.iter().enumerate() {
+            let s = p.sec(name);
+            let get = |k: &str| s.and_then(|s| s.get(k));
+            // rotation_distance, gear_ratio and microsteps may be given for the first only
+            let z = p.sec("stepper_z");
+            let gear: f64 = get("gear_ratio")
+                .or(z.and_then(|z| z.get("gear_ratio")))
+                .map(String::as_str)
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|g| {
+                    let (a, b) = g.split_once(':')?;
+                    Some(a.trim().parse::<f64>().ok()? / b.trim().parse::<f64>().ok()?)
+                })
+                .product();
+            let steps = num(s, "full_steps_per_rotation", num(z, "full_steps_per_rotation", 200.0))
+                * num(s, "microsteps", num(z, "microsteps", 16.0))
+                * gear
+                / num(s, "rotation_distance", num(z, "rotation_distance", 40.0));
+            // its driver chip among "drivers" (which says whether it steps on both edges of the pulse): by its serial pin
+            let driver = driver_index(p, &["tmc2209", "tmc2208", "tmc2225", "tmc2226"], name, d.get("drivers"));
+            motors.push(json!({"step": pin_json(p.pin(get("step_pin"))), "dir": pin_json(p.pin(get("dir_pin"))), "dir_low_is_up": p.inverted(get("dir_pin")),
+                               "steps_per_mm": steps, "driver": driver, "x": at[i][0], "y": at[i][1]}));
+        }
+        motors
+    };
     if let Some(q) = p.sec("quad_gantry_level") {
         let c = pair(q.get("gantry_corners"));
         if c.len() == 2 && p.sec("stepper_z3").is_some() {
             let at = [[c[0][0], c[0][1]], [c[0][0], c[1][1]], [c[1][0], c[1][1]], [c[1][0], c[0][1]]];
-            let mut motors = Vec::new();
-            for (i, name) in ["stepper_z", "stepper_z1", "stepper_z2", "stepper_z3"].iter().enumerate() {
-                let s = p.sec(name);
-                let get = |k: &str| s.and_then(|s| s.get(k));
-                // rotation_distance, gear_ratio and microsteps may be given for the first only
-                let z = p.sec("stepper_z");
-                let gear: f64 = get("gear_ratio")
-                    .or(z.and_then(|z| z.get("gear_ratio")))
-                    .map(String::as_str)
-                    .unwrap_or("")
-                    .split(',')
-                    .filter_map(|g| {
-                        let (a, b) = g.split_once(':')?;
-                        Some(a.trim().parse::<f64>().ok()? / b.trim().parse::<f64>().ok()?)
-                    })
-                    .product();
-                let steps = num(s, "full_steps_per_rotation", num(z, "full_steps_per_rotation", 200.0))
-                    * num(s, "microsteps", num(z, "microsteps", 16.0))
-                    * gear
-                    / num(s, "rotation_distance", num(z, "rotation_distance", 40.0));
-                // its driver chip among "drivers" (which says whether it steps on both edges of the pulse): by its serial pin
-                let driver = driver_index(p, &["tmc2209", "tmc2208", "tmc2225", "tmc2226"], name, d.get("drivers"));
-                motors.push(json!({"step": pin_json(p.pin(get("step_pin"))), "dir": pin_json(p.pin(get("dir_pin"))), "dir_low_is_up": p.inverted(get("dir_pin")),
-                                   "steps_per_mm": steps, "driver": driver, "x": at[i][0], "y": at[i][1]}));
-            }
+            let motors = z_motors(&["stepper_z", "stepper_z1", "stepper_z2", "stepper_z3"], &at, d);
             d.insert("z_motors".into(), Value::Array(motors));
             d.insert("gantry_points".into(), json!(pair(q.get("points"))));
             guesses.push("four Z motors lift the gantry's corners; how far apart they start is the simulator's to say".into());
+        }
+    } else if let Some(t) = p.sec("z_tilt") {
+        // [z_tilt] with [stepper_z1] and two z_positions: two Z motors, one at each side - of a bed (the QIDI Plus 4) or
+        // of a gantry (Creality's Hi) - each at its z_position; "gantry_points": where the firmware probes to level it
+        let at = pair(t.get("z_positions"));
+        if at.len() == 2 && p.sec("stepper_z1").is_some() && p.sec("stepper_z2").is_none() {
+            let motors = z_motors(&["stepper_z", "stepper_z1"], &at, d);
+            d.insert("z_motors".into(), Value::Array(motors));
+            d.insert("gantry_points".into(), json!(pair(t.get("points"))));
+            guesses.push("two Z motors, one at each side; they start level with each other".into());
         }
     }
     if let Some(t) = p.sec("probe").filter(|t| p.pin(t.get("pin")).is_some()) {
@@ -3125,5 +3164,31 @@ cut_pos_max:-10
         assert!(bed("bed_power_type: AC\npower_calibration_power_220: 0.75\n"));
         assert!(!bed("bed_power_type:DC\npower_calibration_power_220: 0.75\n"));
         assert!(!bed("pid_kp: 37\n"));
+    }
+
+    /// The bed's size from the mesh: both ends' margins as a rule; where the probe beside the nozzle is what keeps
+    /// the mesh off one axis's low end, that axis takes the other's margin (the QIDI Plus 4: 305 mm, not 320).
+    #[test]
+    fn a_probe_s_offset_does_not_make_the_bed_bigger() {
+        // no probe offset: the margins as the mesh leaves them
+        assert_eq!(mesh_bed([10.0, 10.0], [210.0, 210.0], [0.0, 0.0]), [220.0, 220.0]);
+        // the Plus 4: x_offset 25, the mesh from X 25 (the nozzle at 0), Y 10 to 295
+        assert_eq!(mesh_bed([25.0, 10.0], [295.0, 295.0], [25.0, 1.3]), [305.0, 305.0]);
+        // ... the same in Y
+        assert_eq!(mesh_bed([10.0, 25.0], [295.0, 295.0], [0.0, 25.0]), [305.0, 305.0]);
+        // a mesh that starts further in than the probe's offset: a margin of its own
+        assert_eq!(mesh_bed([30.0, 10.0], [290.0, 295.0], [25.0, 0.0]), [320.0, 305.0]);
+        // a probe behind or left of the nozzle keeps no mesh off the low end
+        assert_eq!(mesh_bed([5.0, 5.0], [215.0, 215.0], [-5.0, 5.0]), [220.0, 220.0]);
+        // both axes so: nothing to take from, the margins as they are
+        assert_eq!(mesh_bed([20.0, 20.0], [200.0, 200.0], [20.0, 20.0]), [220.0, 220.0]);
+        // the offset read from the probe's section, whichever kind
+        let offsets = |text: &str| {
+            let cfg = parse(text, Path::new("."));
+            probe_offsets(&Printer::new(&cfg, vec!["mcu".into()], HashSet::new(), HashSet::new()))
+        };
+        assert_eq!(offsets("[smart_effector]\npin: PC1\nx_offset: 25\ny_offset: 1.3\n"), [25.0, 1.3]);
+        assert_eq!(offsets("[bltouch]\nsensor_pin: PA1\ncontrol_pin: PA2\nx_offset: -30\n"), [-30.0, 0.0]);
+        assert_eq!(offsets("[probe]\npin: PA1\n"), [0.0, 0.0]);
     }
 }

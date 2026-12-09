@@ -1,0 +1,50 @@
+{
+  "schema": "device",
+  "id": "filament/hall-width",
+  "rev": 1,
+  "kind": "filament",
+  "name": "Hall filament width sensor",
+  "about": "A lever the filament pushes aside, with a magnet between two Hall sensors: two analogue outputs whose sum tells how thick the filament is (Klipper's [hall_filament_width_sensor]). The firmware also takes \"thinner than its least diameter\" to mean that the filament has run out. Here the two outputs stand still: with filament in the sensor they add up to what the calibration points give for \"diameter\", without it to what they give for \"empty\". The sum is split evenly between the two outputs (on a real sensor it need not be), and there is no noise and no change along the filament. Whether filament is in it is the machine's to say, as for a filament switch: `scribbler control ID filamentN=out`, N counting on after the filament switches.",
+  "netlist": {
+    "plugs": "hall-width",
+    "signals": ["adc1", "adc2"],
+    "rule": "filament-width",
+    "params": {
+      "diameter": {
+        "default": 1.75,
+        "unit": "mm",
+        "range": [0.5, 4.0],
+        "about": "how thick the filament in it is"
+      },
+      "empty": {
+        "default": 0.0,
+        "unit": "mm",
+        "range": [0.0, 4.0],
+        "about": "what it measures with no filament in it (the lever at rest). Must be under the firmware's min_diameter for a run-out to be seen"
+      },
+      "cal_dia1": {
+        "default": 1.5,
+        "unit": "mm",
+        "about": "the first calibration point: a rod of this diameter ([hall_filament_width_sensor] cal_dia1) ..."
+      },
+      "raw_dia1": {
+        "default": 9500,
+        "about": "... makes the two outputs add up to this, as Klipper counts it: 10000 is one input's full scale (raw_dia1)"
+      },
+      "cal_dia2": {
+        "default": 2.0,
+        "unit": "mm",
+        "about": "the second calibration point's diameter (cal_dia2)"
+      },
+      "raw_dia2": {
+        "default": 10500,
+        "about": "the second calibration point's sum (raw_dia2)"
+      }
+    }
+  },
+  "sources": [
+    "Klipper's klippy/extras/hall_filament_width_sensor.py: the diameter is cal_dia1 + (cal_dia2 - cal_dia1) / (raw_dia2 - raw_dia1) * (adc1 + adc2 - raw_dia1), each input read as a fraction of full scale times 10000; filament is there while the diameter is above min_diameter. The defaults here are that module's",
+    "QIDI's printer.cfg of the Plus 4 ([hall_filament_width_sensor] adc1: PA2, adc2: PA3 on the tool head; cal_dia 1.5 and 2.0 at raw 14397 and 15058)",
+    "not measured on a sensor: how the sum divides between the two outputs, and what an empty sensor reads"
+  ]
+}

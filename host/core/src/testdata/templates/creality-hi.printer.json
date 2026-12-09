@@ -199,6 +199,36 @@
       "feels": "y"
     }
   ],
+  "z_motors": [
+    {
+      "step": "0:PB4",
+      "dir": "0:PA5",
+      "dir_low_is_up": false,
+      "steps_per_mm": 800.0,
+      "driver": 0,
+      "x": 40.0,
+      "y": 130.0
+    },
+    {
+      "step": "0:PB6",
+      "dir": "0:PB5",
+      "dir_low_is_up": false,
+      "steps_per_mm": 800.0,
+      "driver": 2,
+      "x": 220.0,
+      "y": 130.0
+    }
+  ],
+  "gantry_points": [
+    [
+      40.0,
+      130.0
+    ],
+    [
+      220.0,
+      130.0
+    ]
+  ],
   "guesses": [
     "chip \"bed_mcu\" has no firmware in the package: the firmware of \"nozzle_mcu\" runs in its place",
     "heaters: 60 W hotend, 800 W mains bed on 220 V",
@@ -209,6 +239,7 @@
     "speed signal 1:PA10 belongs to the fan switched by 1:PA11",
     "speed signal 1:PB9 belongs to the fan switched by 1:PA11",
     "accelerometer [lis2dw x] rides on the tool head: it feels the travel in X only",
-    "accelerometer [lis2dw y] rides on the bed: it feels the travel in Y only"
+    "accelerometer [lis2dw y] rides on the bed: it feels the travel in Y only",
+    "two Z motors, one at each side; they start level with each other"
   ]
 }

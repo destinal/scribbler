@@ -78,6 +78,8 @@ pub struct Fit {
     pub runner_up: Option<String>,
     /// said by the user or the model's own board: nothing to check
     pub certain: bool,
+    /// the board was named - by the user (board.NAME=) or as the model's own - and not found by the chip's family
+    pub named: bool,
     pub placements: IndexMap<String, Placement>,
 }
 
@@ -200,6 +202,7 @@ pub fn choose(i: usize, family: &str, protos: &[Proto], forced: Option<&str>, mo
         said,
         runner_up,
         certain: false,
+        named: false,
         placements: IndexMap::new(),
     };
     if let Some(board) = forced {
@@ -218,6 +221,7 @@ pub fn choose(i: usize, family: &str, protos: &[Proto], forced: Option<&str>, mo
             ),
             runner_up: None,
             certain: true,
+            named: true,
             placements,
         };
     }
@@ -227,10 +231,14 @@ pub fn choose(i: usize, family: &str, protos: &[Proto], forced: Option<&str>, mo
         if unknown::is_chip_board(&id) || def["host"].is_object() || !has_host_line(def) {
             continue;
         }
-        for c in def["chips"].as_array().into_iter().flatten().filter(|c| c["family"] == family && c["core"] != true) {
+        let own = def["fits"].as_array().into_iter().flatten().any(|f| f["model"] == model && f["chip"] == short);
+        let chips: Vec<&Value> = def["chips"].as_array().into_iter().flatten().filter(|c| c["core"] != true).collect();
+        // (a model's own board is the model's word for this chip, also where the board's file gives the chip another
+        // family than its firmware names: the QIDI Plus 4's tool head, an STM32F103 build on a chip emulated as a GD32F303)
+        let named = own && chips.len() == 1 && !chips.iter().any(|c| c["family"] == family);
+        for c in chips.iter().filter(|c| c["family"] == family || named) {
             let Some(chip) = c["id"].as_str() else { continue };
             let (matched, placements) = fit(def, chip, i, protos);
-            let own = def["fits"].as_array().into_iter().flatten().any(|f| f["model"] == model && f["chip"] == short);
             scored.push((matched, own, id.clone(), chip.to_string(), placements));
         }
     }
@@ -264,6 +272,7 @@ pub fn choose(i: usize, family: &str, protos: &[Proto], forced: Option<&str>, mo
         ),
         runner_up,
         certain: best.1 && best.0 == total,
+        named: best.1,
         placements: best.4.clone(),
     }
 }

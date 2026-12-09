@@ -97,6 +97,21 @@ static double gantry_height(const double x[NZMOTOR], const double y[NZMOTOR], co
 }
 
 /*
+ * A bed that hangs on two Z motors, one at each side (the QIDI Plus 4; Klipper's [z_tilt] with
+ * two z_positions).  Each motor's screw holds the bed at its place; the bed between them is
+ * stiff, so the nozzle's height over it changes evenly along the line through the two screws
+ * and not at all across it - which is what Klipper's z_tilt reckons with.  h: how far the
+ * nozzle is over the bed at each screw.
+ */
+static double screws_height(const double x[2], const double y[2], const double h[2], double at_x, double at_y)
+{
+    double dx = x[1] - x[0], dy = y[1] - y[0], len2 = dx * dx + dy * dy;
+    double t = len2 > 0 ? ((at_x - x[0]) * dx + (at_y - y[0]) * dy) / len2 : 0;
+
+    return h[0] + (h[1] - h[0]) * t;
+}
+
+/*
  * The bed's surface: how far it is from flat, as the person at the printer set it ("control",
  * the words bed_...).  Every amount is 0 unless set, the shapes add up, and bed_surface() is
  * the one place that says how high the bed's top is at a spot - every probe reads it through
@@ -3678,6 +3693,23 @@ int main(void)
         CHECK(gantry_height(CX, CY, h, -60, -10) == 1 && gantry_height(CX, CY, h, -60, 420) == 2 &&
               gantry_height(CX, CY, h, 410, 420) == 4 && gantry_height(CX, CY, h, 410, -10) == 3, "gantry: each corner is as high as its motor holds it");
         CHECK(fabs(gantry_height(CX, CY, h, 175, 205) - 2.5) < 1e-9, "gantry: the middle is the corners' mean (%g)", gantry_height(CX, CY, h, 175, 205));
+        {
+            /* a bed on two screws (the QIDI Plus 4's z_positions): one 0.4 mm lower than the other */
+            static const double SX[2] = { -17.5, 335.7 }, SY[2] = { 138.5, 138.5 };
+            double sh[2] = { 5.0, 5.4 };
+
+            CHECK(screws_height(SX, SY, sh, -17.5, 0) == 5.0 && fabs(screws_height(SX, SY, sh, 335.7, 300) - 5.4) < 1e-12,
+                  "screws: over each screw the bed is where the screw holds it, whatever the Y");
+            CHECK(fabs(screws_height(SX, SY, sh, 159.1, 138.5) - 5.2) < 1e-9, "screws: half way between them, the mean (%g)",
+                  screws_height(SX, SY, sh, 159.1, 138.5));
+            /* Klipper's z_tilt from two probed points (0 and 255 at Y 138.5): the line through them, read at the screws */
+            {
+                double p0 = screws_height(SX, SY, sh, 0, 138.5), p1 = screws_height(SX, SY, sh, 255, 138.5);
+                double slope = (p1 - p0) / 255, at0 = p0 + slope * (SX[0] - 0), at1 = p0 + slope * (SX[1] - 0);
+
+                CHECK(fabs((at1 - at0) - 0.4) < 1e-9, "screws: two probed points give the screws' difference back (%g)", at1 - at0);
+            }
+        }
     }
     /* the Creator 5's eddy pins (eddy_tip()): its cup at 15.8, 215.28, radius 4, 1 mm deep, a 1 mm wall; the plate 1 mm */
     {
@@ -5235,7 +5267,8 @@ typedef struct BoardDesc {
      * Four Z motors, one at each corner of a gantry (the SV08; "z_motors"): see
      * gantry_height().  The first is the Z axis' own motor (axis[AXIS_Z], the world's
      * pos[AXIS_Z]); the others have a place of their own (the world's zpos).  nz 0: one Z
-     * motor, as on every other printer.
+     * motor, as on every other printer.  nz 2: two motors, one at each side of a bed (the
+     * QIDI Plus 4): screws_height().
      */
     int nz;
     struct {
@@ -6105,16 +6138,17 @@ static double height_beside(BoardState *s, double off_x, double off_y)
     double zc = z_count(s), z = zc / s->axis[AXIS_Z].steps_per_mm;
 
     if (d->nz) {
-        /* a gantry on four motors: as high here as its corners say */
-        double h[NZMOTOR];
+        /* a gantry on four motors: as high here as its corners say; a bed on two: as its two screws say */
+        double h[NZMOTOR] = { 0 };
         int i;
 
         h[0] = z;
-        for (i = 1; i < NZMOTOR; i++) {
+        for (i = 1; i < d->nz; i++) {
             /* (the others' counts are bare: at another chip's time they are taken to have moved as the first did) */
             h[i] = w->zpos[i] / d->zmotor[i].steps_per_mm + (z - w->pos[AXIS_Z] / s->axis[AXIS_Z].steps_per_mm);
         }
-        z = gantry_height(d->zmotor_x, d->zmotor_y, h, coordinate(s, AXIS_X) + off_x, coordinate(s, AXIS_Y) + off_y);
+        z = d->nz == 2 ? screws_height(d->zmotor_x, d->zmotor_y, h, coordinate(s, AXIS_X) + off_x, coordinate(s, AXIS_Y) + off_y)
+                       : gantry_height(d->zmotor_x, d->zmotor_y, h, coordinate(s, AXIS_X) + off_x, coordinate(s, AXIS_Y) + off_y);
     }
     if (!bed_is_flat(w->bed_tilt, w->bed_bow, &w->bed_more)) {
         double x = coordinate(s, AXIS_X) + off_x, y = coordinate(s, AXIS_Y) + off_y;
@@ -6966,10 +7000,27 @@ static bool head_sense(BoardState *s, int head, int sense)
     case SENSE_LATCHED:
         return !out && on;
     case SENSE_FILAMENT:
-        return w->filament_out >> head & 1;
+        return faults_filament_bits(s) >> head & 1;     /* (with F3's runout, as a filament switch) */
     default:
         return on;
     }
+}
+
+/*
+ * Is filament `n` (a bit of the world's filament_out) told by an analogue sensor that is no tool
+ * head's of a changer - a Hall filament width sensor (the QIDI Plus 4's), whose two outputs are
+ * two "analog" entries of SENSE_FILAMENT?  It is then listed with the filament switches.
+ */
+static bool filament_sensed_analog(const BoardDesc *d, int n)
+{
+    int i;
+
+    for (i = 0; i < d->nanalog && !d->dock.n; i++) {
+        if (d->analog[i].sense == SENSE_FILAMENT && d->analog[i].head == n) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* the carriage has moved (in the emulator of the chip that steps X and Y) */
@@ -11598,11 +11649,12 @@ static void board_init(BoardState *s)
         s->w->pos[AXIS_Z] = d->start[2] * s->axis[AXIS_Z].steps_per_mm;
         s->w->pos[AXIS_E] = 0;
         {
-            /* a gantry on four motors is not level when it is switched on: its corners this much (mm) off the first */
+            /* a gantry on four motors is not level when it is switched on: its corners this much (mm) off the first
+               (a bed on two screws starts level: nothing says how far a real one is out) */
             static const double askew[NZMOTOR] = { 0, 0.9, -0.6, 0.4 };
 
             for (i = 1; i < d->nz; i++) {
-                s->w->zpos[i] = (d->start[2] + askew[i]) * d->zmotor[i].steps_per_mm;
+                s->w->zpos[i] = (d->start[2] + (d->nz == NZMOTOR ? askew[i] : 0)) * d->zmotor[i].steps_per_mm;
             }
             s->w->pad_hit = 0;
         }
@@ -13039,7 +13091,7 @@ static const BoardDesc *desc_load(const char *path)
             }
         }
     }
-    d->nz = i == NZMOTOR ? NZMOTOR : 0;
+    d->nz = i == NZMOTOR || i == 2 ? i : 0;    /* four at a gantry's corners, or two at a bed's sides (screws_height()) */
     sub = qdict_get_qdict(o, "pad");
     d->pad.pin = desc_pin(sub, "pin");
     d->pad.low = sub && qdict_get_try_bool(sub, "low", false);
@@ -13851,7 +13903,7 @@ static char *boards_get_status(Object *obj, Error **errp)
     }
     g_string_append(o, "], \"filament\": [");
     for (i = n = 0; i < 4; i++) {
-        if (d->held_low[i] != NOPIN || d->held_high[i] != NOPIN) {
+        if (d->held_low[i] != NOPIN || d->held_high[i] != NOPIN || filament_sensed_analog(d, i)) {
             g_string_append_printf(o, "%s%s", n++ ? ", " : "", w->filament_out >> i & 1 ? "false" : "true");
         }
     }
@@ -13977,8 +14029,9 @@ static char *boards_get_status(Object *obj, Error **errp)
     }
     ap_status(s, o);
     if (d->nz) {
-        /* the gantry's four corners, mm over the bed's level, in Klipper's order of the Z motors */
-        g_string_append_printf(o, ", \"gantry\": [%.4f", w->pos[AXIS_Z] / s->axis[AXIS_Z].steps_per_mm);
+        /* the gantry's four corners, mm over the bed's level, in Klipper's order of the Z motors
+           (a bed on two screws: the nozzle's height over it at each, "z_screws") */
+        g_string_append_printf(o, ", \"%s\": [%.4f", d->nz == 2 ? "z_screws" : "gantry", w->pos[AXIS_Z] / s->axis[AXIS_Z].steps_per_mm);
         for (i = 1; i < d->nz; i++) {
             g_string_append_printf(o, ", %.4f", w->zpos[i] / d->zmotor[i].steps_per_mm);
         }

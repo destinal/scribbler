@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "qidi/plus4",
-  "rev": 1,
+  "rev": 2,
   "name": "Plus 4",
   "about": "The stock QIDI Plus 4 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [
@@ -15,6 +15,14 @@
       "host": {
         "is": "qidi/plus4-rk3328"
       },
+      "head": {
+        "is": "qidi/plus4-toolhead",
+        "chips": {
+          "mcu": {
+            "firmware": "stock"
+          }
+        }
+      },
       "main": {
         "is": "qidi/plus4-mainboard",
         "chips": {
@@ -24,22 +32,14 @@
             "unproven": true
           }
         }
-      },
-      "head": {
-        "is": "qidi/plus4-toolhead",
-        "chips": {
-          "mcu": {
-            "firmware": "stock"
-          }
-        }
       }
     },
     "nets": [
       {
-        "join": ["host.UART0", "main.HOST"]
+        "join": ["host.UART2", "head.HOST"]
       },
       {
-        "join": ["host.UART2", "head.HOST"]
+        "join": ["host.UART0", "main.HOST"]
       }
     ],
     "parts": {
@@ -172,6 +172,24 @@
           "present": "high"
         }
       },
+      "filament_width": {
+        "is": "filament/hall-width",
+        "on": "head.FILAMENT_WIDTH",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "hall_filament_width_sensor",
+        "set": {
+          "raw_dia1": 14397,
+          "raw_dia2": 15058,
+          "empty": 0
+        },
+        "marks": {
+          "raw_dia1": "from-config",
+          "raw_dia2": "from-config",
+          "empty": "guessed"
+        }
+      },
       "auxiliary_cooling_fan": {
         "is": "fan/fan",
         "on": "main.FAN_AUX",
@@ -187,6 +205,14 @@
           "body": "frame"
         },
         "cfg": "fan_generic chamber_circulation_fan"
+      },
+      "chamber_fan": {
+        "is": "fan/fan",
+        "on": "main.FAN_CHAMBER_HEATER",
+        "mount": {
+          "body": "chamber"
+        },
+        "cfg": "chamber_fan chamber_fan"
       },
       "board_fan": {
         "is": "fan/fan",
@@ -228,7 +254,8 @@
         },
         "cfg": "fan_generic cooling_fan",
         "set": {
-          "ppr": 2
+          "ppr": 2,
+          "paired": "configured"
         }
       },
       "accel": {
@@ -246,6 +273,14 @@
         "is": "sound/buzzer",
         "on": "main.BEEPER",
         "cfg": "output_pin beeper"
+      },
+      "case_light": {
+        "is": "led/lamp",
+        "on": "main.LIGHT",
+        "cfg": "output_pin caselight",
+        "set": {
+          "group": "chamber light"
+        }
       }
     },
     "mechanics": {
@@ -256,7 +291,21 @@
           "y": "stepper_y",
           "z": "stepper_z",
           "e": "extruder"
-        }
+        },
+        "z_motors": [
+          {
+            "motor": "stepper_z",
+            "at": [-17.5, 138.5]
+          },
+          {
+            "motor": "stepper_z1",
+            "at": [335.7, 138.5]
+          }
+        ],
+        "gantry_points": [
+          [0, 138.5],
+          [255, 138.5]
+        ]
       },
       "bodies": {
         "frame": {},
@@ -272,7 +321,7 @@
           "moves": "head",
           "on": "gantry",
           "axis": "x",
-          "range": [-1.5, 307],
+          "range": [-1.7, 307.5],
           "hard_stops": true,
           "mm_per_rev": 39.83,
           "marks": {
@@ -284,7 +333,7 @@
           "moves": "gantry",
           "on": "frame",
           "axis": "y",
-          "range": [-2, 325],
+          "range": [-2.2, 325.5],
           "hard_stops": true,
           "mm_per_rev": 39.83,
           "marks": {
@@ -322,12 +371,12 @@
       ]
     },
     "notes": [
-      "The two Z motors lift the bed as one: a bed tilted by its two screws ([z_tilt]) is not modelled.",
       "The bed's contact sensors ([smart_effector]) are a plain switch here: on while the nozzle is on the bed's surface."
     ]
   },
   "sources": [
     "QIDI's printer.cfg of the Plus 4 as its eMMC image PLus4_2024_6_29 has it (/home/mks/printer_data/config/printer.cfg): every pin here",
-    "drafted by `scribbler hw import` from that file and gone through item by item (docs/bring-up.md)"
+    "drafted by `scribbler hw import` from that file and gone through item by item (docs/bring-up.md)",
+    "the frame's stops in X and Y (joints' \"range\"): the import's rule for an axis homed against the frame - 0.2 mm beyond where it homes to, 0.5 mm beyond the far end of its travel; not measured"
   ]
 }

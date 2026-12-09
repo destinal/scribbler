@@ -236,8 +236,8 @@ a TMC2209's `address`; see [Drivers that share a serial line](#drivers-that-shar
 |---|---|---|
 | `type` | text | `"cartesian"`, `"corexy"` or `"corexz"`. |
 | `motors` | object | Joint name → motor part: the motor the firmware moves that axis with. See below. |
-| `z_motors` | list | Further Z motors that each lift a corner of a gantry: `{"motor": "stepper_z1", "at": [x, y]}`. Both keys are required. |
-| `gantry_points` | list of `[x, y]` | The points such a gantry is levelled at. |
+| `z_motors` | list | The Z motors, where the machine has several: `{"motor": "stepper_z1", "at": [x, y]}`, both keys required. Four that each lift a corner of a gantry (Klipper's `[quad_gantry_level]`), or two that lift a bed, one at each side (`[z_tilt]` with two `z_positions`). The first is the Z axis's own motor. |
+| `gantry_points` | list of `[x, y]` | The points such a gantry or bed is levelled at. |
 
 A motor says which joint it turns with `drives`. `kinematics.motors` then names, for each axis,
 the motor the firmware addresses as that axis. When two motors drive one joint (two Z motors,
@@ -563,7 +563,10 @@ What the import decides, and how it says so:
   can identify is left out and listed; the rest is still drafted.
 - **Each chip's board** is the library board whose connectors match the configuration's pins
   best. The match and the runner-up are written down. A board is taken when at least 75% of the
-  chip's lines are on its connectors; `board.CHIP=BOARD` names one yourself.
+  chip's lines are on its connectors; `board.CHIP=BOARD` names one yourself. With `model=`, the
+  model's own board is taken even when the chip's firmware is built for another family than the
+  board's chip (the QIDI Plus 4's tool head runs an STM32F103 build; its board's chip is emulated
+  as a GD32F303).
 - **A chip no board fits** sits on a board that is only a chip (`generic/chip-stm32f446`, one for
   each chip family). Its parts are on raw pins: `"on": "main.mcu.PA8"`, a motor with its driver's
   lines and `"driver": "driver/tmc2209"`, and `"line": {"active": "low"}` where the configuration
@@ -576,6 +579,14 @@ What the import decides, and how it says so:
 - **A chip's firmware** is `fw/CHIP.bin` in the printer's folder where its board names no file.
 - **Figures the configuration does not state** are marked `guessed`, `inferred` or
   `from-config`, on parts, joints and bodies (`"bed": {"size": [235, 235], "marks": {"size": "inferred"}}`).
+- **Several Z motors** become `mechanics.kinematics.z_motors`, each at its position: four from
+  `[quad_gantry_level]` (`gantry_corners`), or two from `[z_tilt]` with `[stepper_z1]` and two
+  `z_positions`. `gantry_points` are the points the firmware probes to level them. The two start
+  level with each other.
+- **The bed's size** comes from the area `[bed_mesh]` probes, with the same margin at both ends of
+  each axis. Where the probe sits beside the nozzle and the mesh starts exactly as far in as the
+  probe's offset, that margin says nothing about the bed, so that axis takes the other axis's
+  margin (the Plus 4: 305 mm, not 320).
 
 The `draft` block at the top of the file keeps what the import was not sure of:
 

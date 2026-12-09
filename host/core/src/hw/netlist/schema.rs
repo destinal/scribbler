@@ -164,8 +164,8 @@ fn mechanics() -> Value {
                     vec![
                         ("type", text(), "\"cartesian\", \"corexy\" or \"corexz\"."),
                         ("motors", map("Open map: a joint's name -> the motor part the firmware moves that axis with. Each must be a motor whose \"drives\" is that joint.", name()), "The motor of each axis (x, y, z, e): where several motors drive one joint, the one named here is the axis's first."),
-                        ("z_motors", list(obj("a Z motor", vec![("motor", name(), "The motor part."), ("at", numbers(2), "Where it lifts the gantry: [x, y] in mm.")], &["motor", "at"])), "Further Z motors, each lifting a corner of a gantry."),
-                        ("gantry_points", list(numbers(2)), "The corners such a gantry is levelled at: [x, y] each."),
+                        ("z_motors", list(obj("a Z motor", vec![("motor", name(), "The motor part."), ("at", numbers(2), "Where it lifts the gantry or the bed: [x, y] in mm.")], &["motor", "at"])), "The Z motors where there are several: four, each lifting a corner of a gantry, or two, one at each side of a bed. The first is the Z axis's own."),
+                        ("gantry_points", list(numbers(2)), "The points such a gantry or bed is levelled at: [x, y] each."),
                     ],
                     &[],
                 ),

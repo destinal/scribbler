@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "qidi/plus4-toolhead",
-  "rev": 1,
+  "rev": 2,
   "name": "Plus 4 tool head board (STM32F103 / GD32F303)",
   "about": "The Plus 4's tool head board (\"mcu\" in the configuration, which calls its temperature sensor GD32): the extruder's driver (TMC2209), the hot end's heater with a MAX6675 thermocouple converter on a software SPI bus, the three hot end fans and the part fan with its speed signal, an ADXL345, the inductive probe, the filament width sensor. Its program (an STM32F103 build of Klipper, 72 MHz, USART1 on PB6/PB7 at 500000) sits at 0x08002000 behind an 8 KiB boot loader (Katapult) that is not run here: the chip starts the program as the loader does. Emulated as a GD32F303, as the V3 SE's mainboard is.",
   "chips": [
@@ -100,6 +100,15 @@
         "signal": "mcu.PA10"
       },
       "note": "[qdprobe] pin: the inductive probe (low over the bed)",
+      "label": "functional"
+    },
+    "FILAMENT_WIDTH": {
+      "type": "hall-width",
+      "signals": {
+        "adc1": "mcu.PA2",
+        "adc2": "mcu.PA3"
+      },
+      "note": "[hall_filament_width_sensor] adc1, adc2: the two Hall sensors of the filament width sensor in the tool head",
       "label": "functional"
     },
     "ACCEL": {

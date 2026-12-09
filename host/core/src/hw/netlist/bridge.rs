@@ -372,6 +372,7 @@ const READ: &[(&str, &[&str])] = &[
     ("driver", &["microsteps"]),
     ("endstop", &["pressed", "via_read"]),
     ("filament-switch", &["present"]),
+    ("filament-width", &["diameter", "empty", "cal_dia1", "raw_dia1", "cal_dia2", "raw_dia2"]),
     ("cut-switch", &["rest"]),
     ("selector", &["codes", "lit"]),
     ("hotend", &["watts"]),
@@ -751,6 +752,8 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     let mut z_limits = Map::new();
     let mut chamber_fans: Vec<(Value, (String, String))> = Vec::new();
     let mut analogue_guess = None;
+    // Hall filament width sensors (filament/hall-width)
+    let mut widths: Vec<&Part> = Vec::new();
     // CS1237s ([prtouch_v3]): Some(read as CS1237s, not as HX711s)
     let mut cs1237: Option<bool> = None;
     let mut hotends = Vec::new();
@@ -1051,6 +1054,8 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     high.insert(high.len().to_string(), json!(pin.text()));
                 }
             }
+            // a filament width sensor's two analogue outputs: lowered after the switches, whose numbers its filament follows
+            "filament-width" => widths.push(p),
             // the switch at the filament cutter (the Ender-3 V4's, simulated without filament boxes): pressed while the
             // tool head pushes the cutter's lever in
             // the switch beside a lever the head strikes (the K1 CFS kit's): lowered with the lever, after the rest
@@ -1667,6 +1672,57 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
         ));
         d.insert("feeders".into(), Value::Array(feeders));
     }
+    // ---- Hall filament width sensors: each output an analogue input held at one level with filament in the sensor
+    // and at another without. Whether filament is there is the world's bit for it, as for a filament switch
+    // (`control filamentN=out`): the sensors count on after the switches.
+    for (k, p) in widths.iter().enumerate() {
+        let n = low_parts.max(low.len()).max(high.len()) + k;
+        if n >= 4 {
+            refused.push(format!("parts.{}: today's runtime carries 4 filament switches and width sensors together", p.id));
+            continue;
+        }
+        let pins: Vec<(usize, Option<i64>)> = ["adc1", "adc2"]
+            .iter()
+            .filter_map(|s| p.signals.get(*s))
+            .map(|pin| (pin.chip, crate::hw::library::adc_channel(&m.chips[pin.chip].family, &pin.pin)))
+            .collect();
+        let (dia1, raw1, dia2, raw2) =
+            (f(par(&p.params, "cal_dia1")), f(par(&p.params, "raw_dia1")), f(par(&p.params, "cal_dia2")), f(par(&p.params, "raw_dia2")));
+        if pins.len() != 2 || pins.iter().any(|(_, channel)| channel.is_none()) {
+            refused.push(format!("parts.{}: its two outputs need a pin with an analogue input each", p.id));
+            continue;
+        }
+        if dia1 == dia2 || raw1 == raw2 {
+            refused.push(format!("parts.{}.set: the two calibration points are the same, so no diameter can be told from them", p.id));
+            continue;
+        }
+        // the two outputs for a diameter, of 4095 each: their sum as the calibration's line gives it, split evenly
+        let levels = |mm: f64| -> (i64, i64) {
+            let raw = raw1 + (mm - dia1) * (raw2 - raw1) / (dia2 - dia1);
+            let sum = (raw * 4095.0 / 10000.0).round().clamp(0.0, 8190.0) as i64;
+            (sum / 2, sum - sum / 2)
+        };
+        let (with, without) = (levels(f(par(&p.params, "diameter"))), levels(f(par(&p.params, "empty"))));
+        let name = p.cfg.split_whitespace().next().unwrap_or(&p.cfg).to_string();
+        for (i, (chip, channel)) in pins.iter().enumerate() {
+            let (value, carried) = if i == 0 { (with.0, without.0) } else { (with.1, without.1) };
+            analog.push(json!({"mcu": chip, "channel": channel, "value": value, "head": n, "carried": carried, "sense": 4,
+                               "name": format!("{name} adc{}", i + 1)}));
+        }
+        guesses.push((
+            41,
+            format!(
+                "the filament width sensor ({}): its two outputs read {} and {} of 4095 with {} mm filament in it, {} and {} with none \
+                 (control filament{n}=out); how the sum divides between them and what an empty sensor reads are assumed",
+                p.id,
+                with.0,
+                with.1,
+                par(&p.params, "diameter"),
+                without.0,
+                without.1
+            ),
+        ));
+    }
     if !analog.is_empty() {
         d.insert("analog".into(), Value::Array(analog));
     }
@@ -1705,7 +1761,8 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
     if !tables.is_empty() {
         d.insert("thermistor_tables".into(), Value::Object(tables));
     }
-    // ---- four Z motors, each lifting a corner of the gantry (the SV08: mechanics.kinematics.z_motors, the first the axes' Z)
+    // ---- four Z motors, each lifting a corner of the gantry (the SV08: mechanics.kinematics.z_motors, the first the axes' Z),
+    // or two, one at each side of a bed (the QIDI Plus 4, [z_tilt])
     let zs = mech["kinematics"]["z_motors"].as_array().cloned().unwrap_or_default();
     if !zs.is_empty() {
         let mut motors = Vec::new();
@@ -1715,7 +1772,16 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 continue;
             };
             let pin = |s: &str| p.signals.get(s).map(|x| json!(x.text())).unwrap_or(Value::Null);
-            let microsteps = p.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
+            let mut microsteps = p.driver.as_ref().map(|dr| f(par(&dr.params, "microsteps"))).unwrap_or(16.0);
+            // (the microsteps the configuration sets in the driver, as for the axes' motors - the first is the Z axis's
+            // own and said there already)
+            for (name, key, own) in p.driver.iter().flat_map(|dr| &dr.by_firmware).filter(|(name, _, _)| name == "microsteps") {
+                let (v, said) = imposed(p, name, key, *own, cfg);
+                microsteps = v;
+                if i > 0 {
+                    out.from_firmware.push(said);
+                }
+            }
             let steps = f(par(&p.params, "steps_per_rev")) * microsteps * 1.0 / f(&mech["joints"]["z"]["mm_per_rev"]);
             let driver = driver_of(p, d.get("drivers"));
             motors.push(
@@ -1723,17 +1789,23 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                                "driver": driver, "x": f(&z["at"][0]), "y": f(&z["at"][1])}),
             );
         }
-        if motors.len() != 4 || zs[0]["motor"] != mech["kinematics"]["motors"]["z"] {
+        if ![2, 4].contains(&motors.len()) || zs[0]["motor"] != mech["kinematics"]["motors"]["z"] {
             refused.push(
-                "mechanics.kinematics.z_motors: today's runtime lifts a gantry by four Z motors, the first of them the Z axis's motor"
+                "mechanics.kinematics.z_motors: today's runtime has four Z motors at a gantry's corners or two, one at each side, the first of them the Z axis's motor"
                     .to_string(),
             );
         }
+        let motors_n = motors.len();
         d.insert("z_motors".into(), Value::Array(motors));
         let points: Vec<Value> =
             mech["kinematics"]["gantry_points"].as_array().into_iter().flatten().map(|pt| json!([f(&pt[0]), f(&pt[1])])).collect();
         d.insert("gantry_points".into(), Value::Array(points));
-        guesses.push((52, "four Z motors lift the gantry's corners; how far apart they start is the simulator's to say".to_string()));
+        // (in cfg.rs's order: four before the SV08's pressure switch, two last - after what [z_tilt] machines have)
+        guesses.push(if motors_n == 2 {
+            (75, "two Z motors, one at each side; they start level with each other".to_string())
+        } else {
+            (52, "four Z motors lift the gantry's corners; how far apart they start is the simulator's to say".to_string())
+        });
     }
     d.insert("held_low".into(), Value::Object(low));
     d.insert("fans".into(), Value::Array(fans));

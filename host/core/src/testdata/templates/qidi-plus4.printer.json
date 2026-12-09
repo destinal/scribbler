@@ -4,24 +4,24 @@
   "corexy": true,
   "mcus": [
     {
-      "name": "U_1",
-      "family": "stm32f401",
-      "serial": "/dev/ttyS0",
-      "firmware": "klipper-plus4-mainboard.bin"
-    },
-    {
       "name": "mcu",
       "family": "gd32f303",
       "serial": "/dev/ttyS2",
       "firmware": "klipper-plus4-toolhead.bin",
       "board": "plus4-toolhead"
+    },
+    {
+      "name": "U_1",
+      "family": "stm32f401",
+      "serial": "/dev/ttyS0",
+      "firmware": "klipper-plus4-mainboard.bin"
     }
   ],
   "absent": [],
   "axes": [
     {
-      "step": "0:PB4",
-      "dir": "0:PB3",
+      "step": "1:PB4",
+      "dir": "1:PB3",
       "stop": null,
       "dir_low_is_up": true,
       "steps_per_mm": 160.68290233492343,
@@ -30,8 +30,8 @@
       "stop_high": false
     },
     {
-      "step": "0:PC14",
-      "dir": "0:PC13",
+      "step": "1:PC14",
+      "dir": "1:PC13",
       "stop": null,
       "dir_low_is_up": true,
       "steps_per_mm": 160.68290233492343,
@@ -40,8 +40,8 @@
       "stop_high": false
     },
     {
-      "step": "0:PB1",
-      "dir": "0:PB6",
+      "step": "1:PB1",
+      "dir": "1:PB6",
       "stop": null,
       "dir_low_is_up": false,
       "steps_per_mm": 6400.0,
@@ -50,8 +50,8 @@
       "stop_high": false
     },
     {
-      "step": "1:PB9",
-      "dir": "1:PB8",
+      "step": "0:PB9",
+      "dir": "0:PB8",
       "stop": null,
       "dir_low_is_up": false,
       "steps_per_mm": 531.7559426005039,
@@ -62,46 +62,46 @@
   ],
   "drivers": [
     {
-      "cs": "0:PD2",
+      "cs": "1:PD2",
       "spi": null,
-      "diag": "0:PB8",
+      "diag": "1:PB8",
       "diag_low": true,
       "version": 64
     },
     {
-      "cs": "0:PB9",
+      "cs": "1:PB9",
       "spi": null,
-      "diag": "0:PC0",
+      "diag": "1:PC0",
       "diag_low": true,
       "version": 64
     },
     {
-      "tx": "0:PB7",
-      "rx": "0:PB7",
-      "diag": "0:PA13",
+      "tx": "1:PB7",
+      "rx": "1:PB7",
+      "diag": "1:PA13",
       "version": 33
     },
     {
-      "tx": "1:PC13",
-      "rx": "1:PC13",
+      "tx": "0:PC13",
+      "rx": "0:PC13",
       "diag": null,
       "version": 33
     },
     {
-      "tx": "0:PC5",
-      "rx": "0:PC5",
-      "diag": "0:PC12",
+      "tx": "1:PC5",
+      "rx": "1:PC5",
+      "diag": "1:PC12",
       "version": 33
     }
   ],
   "travel": [
     [
-      -1.5,
-      307.0
+      -1.7,
+      307.5
     ],
     [
-      -2.0,
-      325.0
+      -2.2,
+      325.5
     ]
   ],
   "sensorless": true,
@@ -116,20 +116,20 @@
     20
   ],
   "hotend": {
-    "pin": "1:PB3",
+    "pin": "0:PB3",
     "adc_mcu": -1,
     "adc_channel": 0,
     "watts": 80.0
   },
   "bed": {
-    "pin": "0:PB10",
-    "adc_mcu": 0,
+    "pin": "1:PB10",
+    "adc_mcu": 1,
     "adc_channel": 0,
     "watts": 1000.0
   },
   "thermistors": [
     {
-      "mcu": 0,
+      "mcu": 1,
       "channel": 12,
       "name": "Chamber_Thermal_Protection_Sensor"
     }
@@ -138,8 +138,8 @@
     {
       "name": "chamber",
       "section": "heater_generic chamber",
-      "pin": "0:PC8",
-      "adc_mcu": 0,
+      "pin": "1:PC8",
+      "adc_mcu": 1,
       "adc_channel": 1,
       "sensor": {
         "points": [
@@ -164,44 +164,108 @@
       "joule_per_k": 100.0
     }
   ],
+  "analog": [
+    {
+      "mcu": 0,
+      "channel": 2,
+      "value": 3015,
+      "head": 1,
+      "carried": 2542,
+      "sense": 4,
+      "name": "hall_filament_width_sensor adc1"
+    },
+    {
+      "mcu": 0,
+      "channel": 3,
+      "value": 3016,
+      "head": 1,
+      "carried": 2542,
+      "sense": 4,
+      "name": "hall_filament_width_sensor adc2"
+    }
+  ],
   "gauges": [],
   "probe": {
-    "pin": "1:PA10",
+    "pin": "0:PA10",
     "invert": true,
     "z": 2.0
   },
-  "leds": [],
+  "leds": [
+    {
+      "name": "chamber light",
+      "pin": null,
+      "count": 1,
+      "order": "RGB",
+      "lamps": [
+        {
+          "pin": "1:PC7",
+          "color": "ffffff",
+          "low": false
+        }
+      ]
+    }
+  ],
   "buzzer": {
-    "pin": "0:PA2",
+    "pin": "1:PA2",
     "pwm": false
   },
   "held_low": {},
   "fans": [
     {
-      "drive0": "1:PA8",
+      "drive0": "0:PA8",
       "drive1": null,
-      "tach": "1:PA9",
+      "tach": "0:PA9",
       "drive_low": false,
       "ppr": 2.0
     }
   ],
   "accel": {
-    "cs": "1:PA4",
-    "clk": "1:PA5",
-    "mosi": "1:PA7",
-    "miso": "1:PA6",
+    "cs": "0:PA4",
+    "clk": "0:PA5",
+    "mosi": "0:PA7",
+    "miso": "0:PA6",
     "map": [
       -1,
       -3,
       2
     ]
   },
+  "z_motors": [
+    {
+      "step": "1:PB1",
+      "dir": "1:PB6",
+      "dir_low_is_up": false,
+      "steps_per_mm": 6400.0,
+      "driver": 2,
+      "x": -17.5,
+      "y": 138.5
+    },
+    {
+      "step": "1:PC10",
+      "dir": "1:PA15",
+      "dir_low_is_up": false,
+      "steps_per_mm": 6400.0,
+      "driver": 4,
+      "x": 335.7,
+      "y": 138.5
+    }
+  ],
+  "gantry_points": [
+    [
+      0.0,
+      138.5
+    ],
+    [
+      255.0,
+      138.5
+    ]
+  ],
   "probe_offset": [
     25.0,
     1.3
   ],
   "pad": {
-    "pin": "0:PC1",
+    "pin": "1:PC1",
     "low": false,
     "x": 152.5,
     "y": 152.5,
@@ -209,23 +273,23 @@
     "z": 0.0
   },
   "held_high": {
-    "0": "0:PC3"
+    "0": "1:PC3"
   },
   "thermocouple": {
     "type": "max6675",
-    "cs": "1:PB12",
-    "clk": "1:PB13",
-    "miso": "1:PB14"
+    "cs": "0:PB12",
+    "clk": "0:PB13",
+    "miso": "0:PB14"
   },
   "guesses": [
-    "where the frame stops stepper_x: [-1.5, 307]",
-    "where the frame stops stepper_y: [-2, 325]",
-    "The two Z motors lift the bed as one: a bed tilted by its two screws ([z_tilt]) is not modelled.",
+    "where the frame stops stepper_x: [-1.7, 307.5]",
+    "where the frame stops stepper_y: [-2.2, 325.5]",
     "The bed's contact sensors ([smart_effector]) are a plain switch here: on while the nozzle is on the bed's surface.",
     "further heaters ([heater_generic], [heater_chamber]): a chamber heater 200 W (a PTC element with its fan, 100 J/K, 100 C above the air at full power), a heater of anything else 40 W on a lump of 150 J/K (80 C above the room)",
     "the chamber: its air and what warms with it 4000 J/K, 4 W/K through the walls to the room, 0.7 W/K from the bed, 0.05 W/K from each hot end, 12 W/K more with all its fans running (moving air out)",
+    "the filament width sensor (filament_width): its two outputs read 3015 and 3016 of 4095 with 1.75 mm filament in it, 2542 and 2542 with none (control filament1=out); how the sum divides between them and what an empty sensor reads are assumed",
     "the switch probe closes with the nozzle 2 mm over the bed",
     "the nozzle's pressure switch stands at X 152.5 Y 152.5, its top 0 mm above the bed, and closes when the nozzle touches it",
-    "speed signal 1:PA9 belongs to the fan switched by 1:PA8"
+    "two Z motors, one at each side; they start level with each other"
   ]
 }

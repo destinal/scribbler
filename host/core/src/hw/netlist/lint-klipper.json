@@ -56,7 +56,15 @@
       }
     },
     {
-      "kind": ["fan", "heater_fan", "controller_fan", "fan_generic", "temperature_fan", "heater_fan_throttled"],
+      "kind": ["hall_filament_width_sensor"],
+      "family": "klipper",
+      "keys": {
+        "adc1": {"rule": "filament-width", "signal": "adc1", "dir": "in"},
+        "adc2": {"rule": "filament-width", "signal": "adc2", "dir": "in"}
+      }
+    },
+    {
+      "kind": ["fan", "heater_fan", "controller_fan", "fan_generic", "temperature_fan", "heater_fan_throttled", "chamber_fan"],
       "family": "klipper",
       "keys": {
         "pin": {"rule": "fan", "signal": "gate", "dir": "out",
@@ -117,6 +125,22 @@
       "keys": {
         "pin": {"rule": "probe", "signal": "signal", "dir": "in",
                 "inverted": {"param": "triggered", "is": "low", "else": "high", "means": "the firmware would see the probe triggered while it is free, and free while triggered"}}
+      }
+    },
+    {
+      "kind": ["qdprobe"],
+      "family": "klipper",
+      "keys": {
+        "pin": {"rule": "probe", "signal": "signal", "dir": "in",
+                "inverted": {"param": "triggered", "is": "low", "else": "high", "means": "the firmware would see the probe triggered while it is free, and free while triggered"}}
+      }
+    },
+    {
+      "kind": ["smart_effector"],
+      "family": "klipper",
+      "keys": {
+        "pin": {"rule": "pad", "signal": "signal", "dir": "in",
+                "inverted": {"param": "pressed", "is": "low", "else": "high", "means": "the firmware would see the nozzle on the bed while it is off it, and off it while it presses"}}
       }
     },
     {
@@ -234,12 +258,14 @@
     "thermistor": "a thermistor",
     "touch": "a touch probe",
     "filament-switch": "a filament switch",
+    "filament-width": "a filament width sensor",
     "fan": "a fan",
     "gauge": "a load cell",
     "accel": "an accelerometer",
     "line": "a line between two chips",
     "heater": "a further heater",
     "probe": "a probe",
+    "pad": "a bed contact sensor",
     "switch": "a switch",
     "monitor": "an analogue monitor",
     "fixture": "a calibration cup",

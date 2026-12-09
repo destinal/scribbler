@@ -98,6 +98,7 @@ const FILES: &[(&str, &str)] = &[
     ("devices/fan/tach-signal.json", include_str!("../../parts/devices/fan/tach-signal.json")),
     ("devices/filament/cutter-lever.json", include_str!("../../parts/devices/filament/cutter-lever.json")),
     ("devices/filament/cutter-switch.json", include_str!("../../parts/devices/filament/cutter-switch.json")),
+    ("devices/filament/hall-width.json", include_str!("../../parts/devices/filament/hall-width.json")),
     ("devices/filament/i8-selector.json", include_str!("../../parts/devices/filament/i8-selector.json")),
     ("devices/filament/struck-lever.json", include_str!("../../parts/devices/filament/struck-lever.json")),
     ("devices/filament/switch.json", include_str!("../../parts/devices/filament/switch.json")),

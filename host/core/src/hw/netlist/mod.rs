@@ -2513,6 +2513,8 @@ mod boxes_tests;
 #[cfg(test)]
 mod identity_tests;
 #[cfg(test)]
+mod plus4_tests;
+#[cfg(test)]
 mod reference_tests;
 #[cfg(test)]
 mod strict_tests;
