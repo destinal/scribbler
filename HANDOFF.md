@@ -14577,3 +14577,22 @@ with the thermistor change; the K1 family on the installed emulator (it cannot s
 - **Generic printers' title:** printer.json's name for a generic model is the model's name, not "Creality printer,
   from cfg-now/printer.cfg" (`cfg::Hints::title`). Templated models are unchanged.
 
+## 2026-12-08: a weight on the bed for a single load cell; the Ender-3 V3 SE's simulated chip (job paulq)
+
+- **bed_weight on one gauge.** `control ID bed_weight=GRAMS` (printer_boards.c, `gauge_weight`) acts on any gauge
+  that is under the bed: several (the K1 family, shared by `gauge_share`) or one that has a place on the bed (x or y
+  not 0 - the Ender-3 V3 SE's, at 20, 25). One gauge reads the whole weight. A printer whose gauge is in the tool head
+  (place 0, 0) refuses the control with a reason. 80 counts a gram (GAUGE_PER_GRAM) is our assumption for the SE.
+  The status says the weight in bed_shape.more.weight only where gauges are under the bed; the Bed panel shows its
+  "Weight on the bed" knob (under More) from that key.
+- **Where the SE's gauge is.** Template creality/ender3-v3-se rev 2: nozzle_gauge mount body "bed", at [20, 25, 0],
+  marked guessed. The legacy description must equal the template's byte for byte or a new printer is drafted from
+  its printer.cfg (and is then not simulated by default): models.json "gauge_at": [20, 25] -> `cfg::Hints::gauge_at`
+  gives a single gauge that place. The KE and the CR-10 SE were left as they are (their templates say "head").
+- **Single HX711 in the simulated Kalico chip** (klipper_sim_kalico.c.inc): config_hx71x, query_hx71x,
+  query_hx71x_status, hx71x_attach_load_cell_probe - the hx711s object with one gauge. SimpleAF's
+  `installer.sh --loadcells-zoffset` on the SE uses it.
+- **Ender-3 V3 SE proven with its chip simulated** (simchips.rs PROVEN): the recipe e3v3se-simpleaf from a new
+  printer, and the load cell calibration with a print on the load cell wipe and Z tap.
+- Not done: Kalico's CALIBRATE with identical readings divides by zero (its "Internal error" and shutdown) - theirs,
+  not reported by us. The KE's and CR-10 SE's gauge place was not looked at.

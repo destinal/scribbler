@@ -63,7 +63,7 @@ and a print.
 | Ender-3 V3 KE (F005) | Ingenic X2000E, Nebula Pad | **works** (re-tested 2026-12-01; simulated chips) | the first-start self-check, a print to "Print complete", G-code over Creality's LAN protocol, Wi-Fi joined from the screen; its golden printer by the recipe ke-stock (2026-12-04): first-start pages, Wi-Fi with its password, the whole self-check |
 | CR-10 SE (F003) | Ingenic X2000E, Nebula Pad | **works** (2026-12-04; simulated chips) | Wi-Fi, Klipper ready, heating over the LAN protocol; the whole first-start self-check from the screen (Z offset, 7 x 7 mesh, input shaping) by the recipe cr10se-stock, with nothing slowed by hand; then a mesh and a two-layer square printed to its end |
 | Ender-5 Max (F004) | Ingenic X2000E, Nebula Pad | **works** (2026-12-08; simulated chips) | Wi-Fi, Klipper ready with its three chips, the whole first-start self-check from the screen (bed tilt calibration by the four load cells under the bed, 8 x 8 mesh, input shaping on X and Y) by the recipe e5max-stock, a two-layer square to "Print complete"; the same with its mainboard and tool head emulated, with the same results. Creality publishes no program for its leveling board, so that chip is always simulated |
-| Ender-3 V3 SE (Nebula Smart Kit, C13 mainboard) with **SimpleAF** | Ingenic X2000E, Nebula Pad | **works** (2026-12-06) | the recipe e3v3se-simpleaf from a new printer (37 min): touch calibration and Wi-Fi on the pad's screen, SimpleAF cloned and installed by the printer, pellcorp's Kalico in the mainboard chip (a file you supply), G28, a 12 x 12 mesh on the CR-Touch, a short print to complete. Creality's stock firmware for it is not offered |
+| Ender-3 V3 SE (Nebula Smart Kit, C13 mainboard) with **SimpleAF** | Ingenic X2000E, Nebula Pad | **works** (2026-12-08; simulated chip) | the recipe e3v3se-simpleaf from a new printer (39 min): touch calibration and Wi-Fi on the pad's screen, SimpleAF cloned and installed by the printer, pellcorp's Kalico in the mainboard chip (a file you supply), G28, a 12 x 12 mesh on the CR-Touch, a short print to complete; the same with its chip emulated. With SimpleAF's load cell Z offset (`installer.sh --loadcells-zoffset`): LOAD_CELL_CALIBRATE with a weight on the bed, and a print with the load cell wipe and Z tap, on either kind of chip. Creality's stock firmware for it is not offered |
 | K1 | Ingenic X2000E | **works** (re-tested 2026-12-01; simulated chips) | Wi-Fi joined from the screen, G28 and heating over the LAN protocol, the whole first-start self-check, Creality's 7-minute test print to its end; input shaping to its recommendation, with time slowing down automatically and nothing set by hand |
 | K1 Max | Ingenic X2000E | **works** (2026-12-01; simulated chips) | G28 and heating over the LAN protocol on Ethernet, the whole first-start self-check, Creality's sample Benchy (16 min) started from the screen to "Print complete"; Ethernet and Wi-Fi at once (`network=both`) |
 | K1C | Ingenic X2000E | **works** (2026-12-06; simulated chips) | Klipper ready with its chips, the first-start pages, Creality's 7-minute test print to "Print complete"; the whole self-check from the screen, input shaping included (it ended in "Move queue overflow" until the chips' serial lines were paced at their baud rate, 2026-12-03); SHAPER_CALIBRATE with Klipper's defaults without an overflow (2026-12-06) |
@@ -1623,7 +1623,7 @@ your own firmware, and rebuild them after an update of the emulators:
     scribbler golden make ke-stock                 # a new Ender-3 V3 KE, first start and self-check (12 min)
     scribbler golden make cr10se-stock             # a new CR-10 SE, first start and self-check (35 min)
     scribbler golden make e5max-stock              # a new Ender-5 Max, first start and self-check (30 min)
-    scribbler golden make e3v3se-simpleaf          # a new Ender-3 V3 SE with SimpleAF, calibrated (37 min)
+    scribbler golden make e3v3se-simpleaf          # a new Ender-3 V3 SE with SimpleAF, calibrated (39 min)
     scribbler golden make k1c-stock                # a new K1C (--model k1-se: a K1 SE), first start and self-check (23 min)
     scribbler golden make k1-simpleaf              # from k1c-stock: SimpleAF, calibrated -> k1c-simpleaf (12 min)
     scribbler golden make k1c-simpleaf-cfs-afc     # from k1c-simpleaf: the K1 CFS kit with AFC (4 min)
@@ -2312,6 +2312,11 @@ not offered, and the C14 mainboard is not emulated. Tested (2026-12-06, emulated
 touch calibration and Wi-Fi joined with its password on its screen, SimpleAF cloned and
 installed by the printer, Kalico ready, G28, a 12 x 12 mesh on the CR-Touch, a short print to
 complete; and an AFC external buffer on a box feeding its head (see `attach ID buffer`).
+
+A new printer runs its mainboard chip simulated (2026-12-08: the same recipe to a complete
+print; `scribbler hw ID run all emulated` puts the chip's own program back). SimpleAF's load cell
+Z offset (`installer.sh --loadcells-zoffset`) works on either: calibrate it with
+[a weight on the bed](#a-weight-on-the-bed-calibrating-load-cells).
 
 ### The CFS filament box
 

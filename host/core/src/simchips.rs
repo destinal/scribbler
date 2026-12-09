@@ -57,7 +57,12 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// The Ender-5 Max: 2026-12-08, firmware 1.2.0.24, its mainboard and tool head (mcu0_001_G32 and noz0_001_G30 005;
 /// its leveling board is always simulated) - the whole first-start self-check from the screen (the tilt calibration
 /// by the four load cells: the same answer as its emulated chips give; an 8 x 8 mesh within 0.054 mm of theirs; the
-/// same input shapers on X and Y) and a print.)
+/// same input shapers on X and Y) and a print.
+/// The Ender-3 V3 SE (Nebula Smart Kit) with SimpleAF: 2026-12-08, pellcorp's Kalico v2026.08.00-47 in its one chip
+/// (e3v3se.bin), SimpleAF main at d509bce - the recipe e3v3se-simpleaf from a new printer (G28 on the CR-Touch, its
+/// 12 x 12 mesh, flat as its emulated chip's, and a print); then with SimpleAF's load cell Z offset (the gauge on a
+/// single HX711): LOAD_CELL_CALIBRATE with a weight on the bed, load cell taps within 0.001 mm of its emulated
+/// chip's, and a print with the load cell wipe and Z tap.)
 const PROVEN: &[&str] = &[
     "k1c",
     "k1",
@@ -76,6 +81,7 @@ const PROVEN: &[&str] = &[
     "snapmaker-u1",
     "k3",
     "ender5-max",
+    "ender3-v3-se",
 ];
 
 pub fn proven(model: &Value) -> bool {
@@ -743,6 +749,7 @@ mod tests {
                 && proven(&json!({"id": "k2-pro"}))
                 && proven(&json!({"id": "snapmaker-u1"}))
                 && proven(&json!({"id": "k3"}))
+                && proven(&json!({"id": "ender3-v3-se"}))
         );
     }
 
