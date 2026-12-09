@@ -9468,7 +9468,7 @@ describe-all byte-identical for every model.
 
 ## The U1 updates itself from a USB stick: the chips' ROM DFU loader, the A/B slots; a stick for a file that is no disk image (2026-12-04)
 
-A user (Paul) on an emulated U1 (stock 2.1.2.159 after a night of calibration) tried to install
+A user on an emulated U1 (stock 2.1.2.159 after a night of calibration) tried to install
 paxx12's Extended Firmware U1_extended_2.0.0-paxx12-24_upgrade.bin (the stable release; base
 2.0.0.205) from a USB stick through the screen. (1) The window's "Plug in a file..." with the .bin:
 the updater saw nothing. (2) A folder stick holding it: the updater found it, then "Firmware
