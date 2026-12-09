@@ -371,6 +371,10 @@ void at32_reset(GD32State *s);
 uint32_t at32_sys_hz(GD32State *s);
 bool at32_periph_read(GD32State *s, unsigned page, unsigned reg, uint32_t *v);
 bool at32_periph_write(GD32State *s, unsigned page, unsigned reg, uint32_t val);
+/* the F415's USB controller (Synopsys' OTG FS), for another chip that has it - an STM32F4 (stm32f4.c): its cable, its registers, its reset */
+struct Otg *at32_otg_new(GD32State *s, Chardev *usb);
+void at32_otg_map(struct Otg *u, Object *owner, const char *name, MemoryRegion *mem, hwaddr base, qemu_irq irq);
+void at32_otg_reset(struct Otg *u);
 /* the F303's USART1 and timers, for a chip that has them at other addresses (and the N32s: n32g4xx.c) */
 uint32_t gd32_usart_f303_read(GD32State *s, unsigned reg);
 void gd32_usart_f303_write(GD32State *s, unsigned reg, uint32_t val);

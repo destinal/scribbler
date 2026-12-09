@@ -5052,9 +5052,11 @@ typedef struct BoardDesc {
 #define PLUS4_HEAD_APP 0x08002000
     /*
      * An emulated STM32F401 or STM32F446 ("family": "stm32f401", "stm32f446"; stm32f4.c): its
-     * board's crystal ("crystal_hz"; none said: 8 MHz) and where its program is linked ("app_at";
-     * none said: 0x08008000, behind the 32 KiB boot loader of the Plus 4's mainboard and the
-     * Octopus).  Simulated, these chips are what they were (family GD32_F303, generic_chips.c.inc).
+     * board's crystal ("crystal_hz"; none said: 8 MHz for an F401, 12 MHz for an F446 - the
+     * BigTreeTech Octopus's, whose printers are described from their printer.cfg, which does not
+     * say it) and where its program is linked ("app_at"; none said: 0x08008000, behind the 32 KiB
+     * boot loader of the Plus 4's mainboard and the Octopus).  Simulated, these chips are what
+     * they were (family GD32_F303, generic_chips.c.inc).
      */
     int f4[NMCU];                       /* STM32F4_F401, STM32F4_F446; 0: not one */
     uint32_t crystal_hz[NMCU];
@@ -12536,7 +12538,7 @@ static const BoardDesc *desc_load(const char *path)
                 d->loader_app[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "board"), "plus4-toolhead") ? PLUS4_HEAD_APP : E3V3SE_APP;
                 d->f4[d->nmcu] = !g_strcmp0(qdict_get_try_str(sub, "family"), "stm32f401") ? STM32F4_F401 :
                                  !g_strcmp0(qdict_get_try_str(sub, "family"), "stm32f446") ? STM32F4_F446 : 0;
-                d->crystal_hz[d->nmcu] = desc_num(sub, "crystal_hz", 8000000);
+                d->crystal_hz[d->nmcu] = desc_num(sub, "crystal_hz", d->f4[d->nmcu] == STM32F4_F446 ? 12000000 : 8000000);
                 d->app_at[d->nmcu] = desc_num(sub, "app_at", STM32F4_APP_DEFAULT);
                 d->family[d->nmcu++] = !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32e230") ? GD32_E230 :
                                        !g_strcmp0(qdict_get_try_str(sub, "family"), "gd32h737") ? GD32_H737 :
@@ -13505,12 +13507,10 @@ static void boards_init(MachineState *machine)
         /* an STM32F401 / F446 running its program (stm32f4.c); its line to the printer is USART1, the first "serial" */
         uint8_t uid[12] = { 's', 'c', 'r', 'i', 'b', 'b', 'l', 'e', 'r', 0, 0, s->chip };
 
-        if (d->stm32[s->chip]) {
-            error_report("chip \"%s\": an emulated STM32F4 has no USB port yet - set it to simulated (chip.%s=simulated)",
-                         d->mcu_name[s->chip], d->mcu_name[s->chip]);
-            exit(1);
-        }
         stm32f4_chip(mcu, d->f4[s->chip], d->crystal_hz[s->chip], uid);
+        if (d->stm32[s->chip]) {
+            stm32f4_usb(mcu, serial_hd(0));     /* on USB (an Octopus): the first "serial" is that cable (usb_chip_link.h), no UART */
+        }
         s->bootloader = false;                  /* (Creality's loader is not in front of it: its own, not run, starts the program) */
     } else if (d->stm32[s->chip]) {
         /* its line to the printer is its USB port: the first "serial" is that cable (usb_chip_link.h), no UART */

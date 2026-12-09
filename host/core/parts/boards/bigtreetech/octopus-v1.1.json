@@ -3,7 +3,7 @@
   "id": "bigtreetech/octopus-v1.1",
   "rev": 1,
   "name": "BigTreeTech Octopus v1.1 (STM32F446)",
-  "about": "A Voron's usual mainboard: eight socketed stepper drivers, four hot-end heaters and the bed's, five thermistors, six fans, on USB to the host computer. The F446 version (BTT also made one with an STM32F429: not this file). Its chip is simulated only for now.",
+  "about": "A Voron's usual mainboard: eight socketed stepper drivers, four hot-end heaters and the bed's, five thermistors, six fans, on USB to the host computer. The F446 version (BTT also made one with an STM32F429: not this file), clocked from a 12 MHz crystal. Its chip can be emulated (an STM32F446 on its USB port) or simulated.",
   "chips": [
     {
       "id": "mcu",

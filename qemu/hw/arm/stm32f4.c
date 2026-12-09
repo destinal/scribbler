@@ -54,8 +54,12 @@
  *   (reset_why "watchdog") - Klipper feeds it from its main loop.  LSI at 32 kHz.
  * - SYSCFG's EXTICR and gd32f303.c's EXTI (lines 0-15 from the pins; interrupts 6-10, 23, 40).
  * - RTC's backup registers: kept through every reset (the backup domain).
+ * - USB OTG_FS (0x50000000, interrupt 67), where the board has the chip's USB port on a cable
+ *   (the Octopus's line to its computer): at32.c's model of the same Synopsys controller (the
+ *   AT32F415's), in device mode as Klipper's usbotg.c drives it; what it leaves out is said
+ *   there.  Its clock enable (AHB2ENR) is not looked at.
  * Everything else the firmware writes reads back as written (DMA, I2C, the RTC itself, WWDG,
- * CRC, SDIO, USB, ...); a first access to such a register is reported with -d unimp, once.
+ * CRC, SDIO, OTG_HS, ...); a first access to such a register is reported with -d unimp, once.
  *
  * The boot loader in front of the program (the Plus 4's: QIDI's hid-flash speaks to it; an
  * Octopus's: BTT's 32 KiB one) is in no file of ours and not run: the chip starts the program
@@ -195,6 +199,7 @@ struct Stm32F4 {
     qemu_irq adc_irq;
     uint32_t uart[NUART][0x1c / 4];
     uint32_t dbg_cr, dbg_apb1, dbg_apb2;
+    struct Otg *otg;                        /* OTG_FS, where the board has a USB cable on it (stm32f4_usb()) */
     F4Clocks clk;
     uint32_t keep[PERIPH_SIZE / 4];         /* registers that are kept, nothing more */
     uint8_t told[PERIPH_SIZE / 4];
@@ -1262,6 +1267,11 @@ void stm32f4_chip(GD32State *s, int variant, uint32_t crystal_hz, const uint8_t 
     s->us_irqn = STM32F4_USART1_IRQ;
 }
 
+void stm32f4_usb(GD32State *s, Chardev *usb)
+{
+    s->f4->otg = at32_otg_new(s, usb);
+}
+
 void stm32f4_map(GD32State *s, Object *owner, const char *name)
 {
     Stm32F4 *f = s->f4;
@@ -1339,6 +1349,11 @@ void stm32f4_connect(GD32State *s, Object *owner, const char *name, DeviceState 
     f->adc_irq = qdev_get_gpio_in(armv7m, ADC_IRQ);
     f->adc_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, f4_adc_timer, f);
     f->iwdg_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, f4_iwdg_bite, f);
+    if (f->otg) {
+        g_autofree char *n_otg = g_strdup_printf("%s.usb-otg", name);
+
+        at32_otg_map(f->otg, owner, n_otg, &s->mem, 0x50000000, qdev_get_gpio_in(armv7m, 67));     /* OTG_FS, its interrupt */
+    }
     memory_region_init_io(&f->dbgmcu, owner, &f4_dbgmcu_ops, f, n_dbg, 0x10);
     memory_region_add_subregion_overlap(&s->armv7m.container, DBGMCU_BASE, &f->dbgmcu, 10);
     /* Klipper sleeps between its timers: its time is made up after (as for an STM32F103: stm32f103()) */
@@ -1397,6 +1412,9 @@ void stm32f4_reset(GD32State *s)
     f->dbg_cr = f->dbg_apb1 = f->dbg_apb2 = 0;
     /* the ports as after reset: port A's PA13-15 and B's PB3-4 are the debug port's */
     f4_reset_pulse(f, RCC_AHB1RSTR, 0xff);
+    if (f->otg) {
+        at32_otg_reset(f->otg);
+    }
 }
 
 uint32_t stm32f4_load(GD32State *s, const char *file, uint32_t app)

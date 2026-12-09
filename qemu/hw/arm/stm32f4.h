@@ -23,6 +23,8 @@ enum { STM32F4_F401 = 401, STM32F4_F446 = 446 };
  * number.  The family given to gd32_init() is GD32_STM32F4.
  */
 void stm32f4_chip(GD32State *s, int variant, uint32_t crystal_hz, const uint8_t uid[12]);
+/* ... and its USB port (OTG_FS on PA11/PA12) with the cable `usb` (usb_chip_link.h): Klipper's line on a USB build (the Octopus's); before gd32_init() */
+void stm32f4_usb(GD32State *s, Chardev *usb);
 /* the chip's memory and peripherals, into s->mem; before the processor is made (gd32_init()) */
 void stm32f4_map(GD32State *s, Object *owner, const char *name);
 /* its interrupt lines and the debug unit's ID; after the processor is made */

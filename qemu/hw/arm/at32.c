@@ -904,6 +904,33 @@ static void otg_reset(Otg *u)
     }
 }
 
+/*
+ * The same controller for another chip that has it: an STM32F4's OTG_FS (stm32f4.c; Klipper's
+ * src/stm32/usbotg.c drives both alike) - its cable on `usb`, its registers at `base` in `mem`,
+ * its interrupt `irq`; reset with the chip.
+ */
+struct Otg *at32_otg_new(GD32State *s, Chardev *usb)
+{
+    Otg *u = g_new0(Otg, 1);
+
+    u->chip = s;
+    qemu_chr_fe_init(&u->chr, usb, &error_abort);
+    qemu_chr_fe_set_handlers(&u->chr, otg_cable_can_receive, otg_cable_receive, otg_cable_event, NULL, u, NULL, true);
+    return u;
+}
+
+void at32_otg_map(struct Otg *u, Object *owner, const char *name, MemoryRegion *mem, hwaddr base, qemu_irq irq)
+{
+    memory_region_init_io(&u->io, owner, &otg_ops, u, name, OTG_SIZE);
+    memory_region_add_subregion(mem, base, &u->io);
+    u->irq = irq;
+}
+
+void at32_otg_reset(struct Otg *u)
+{
+    otg_reset(u);
+}
+
 /* ---- the chip ---- */
 
 bool at32_periph_read(GD32State *s, unsigned page, unsigned reg, uint32_t *v)

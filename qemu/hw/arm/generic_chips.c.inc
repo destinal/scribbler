@@ -4,8 +4,8 @@
  * STM32G0B1 (the EBB36 and EBB42, SKR Mini E3 V3, Manta M5P) and STM32F401 (the QIDI Plus 4's
  * mainboard, whose part QIDI calls an STM32F402: Klipper's F401 build; its analogue inputs are
  * the F446's ADC1 ones, its calibration words at the same addresses).  The F401 and F446 can
- * also be emulated (stm32f4.c; an F446 on its serial line only, not yet on USB); the G0B1 has
- * no emulated model yet: a printer that asks for one emulated is told so and stopped.
+ * also be emulated (stm32f4.c, on a serial line or USB); the G0B1 has no emulated model yet: a
+ * printer that asks for one emulated is told so and stopped.
  *
  * What is theirs, for the simulated chip and the printer around it:
  * - the family by the description's "family" ("stm32f446", "stm32g0b1"); a family nobody here
