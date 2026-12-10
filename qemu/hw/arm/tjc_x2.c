@@ -44,6 +44,7 @@
 #include "hw/core/qdev-properties.h"
 #include "hw/arm/armv7m.h"
 #include "hw/arm/boot.h"
+#include "exec/cputlb.h"
 #include "hw/arm/machines-qom.h"
 #include "hw/misc/unimp.h"
 #include "chardev/char-fe.h"
@@ -90,8 +91,14 @@ typedef struct TjcUart {
     CharFrontend chr;
     uint8_t fifo[256];
     unsigned head, count;
-    QEMUTimer *rx_timer;                /* bytes come in at the line's rate, one per character time */
-    int64_t rx_next;
+    /* the line: bytes taken from the other end in chunks, each with the time it arrives at the line's rate (one per
+     * character time); they enter the FIFO at that time, seen as soon as the firmware looks (status or data read) */
+    uint8_t lq[1024];
+    int64_t lq_at[1024];
+    unsigned lq_head, lq_count;
+    int64_t line_free;                  /* when the line is next free: the last byte's arrival */
+    int64_t rx_signalled;               /* the last time the timer brought bytes in */
+    QEMUTimer *rx_timer;
 } TjcUart;
 
 typedef struct TjcTimer {
@@ -182,37 +189,65 @@ static int64_t uart_char_ns(TjcUart *u)
     return 10 * NANOSECONDS_PER_SECOND / MAX(baud, 300);
 }
 
+/* At most this often the interrupt for newly arrived bytes is raised (a byte waits for it up to this long, as an
+ * interrupt on the real panel may: the firmware masks its UART interrupt in its critical sections); the firmware that
+ * reads the status sees each byte at its own time. One event per byte made QEMU's main loop the panel's main cost. */
+#define UART_RX_EVENT_NS (250 * SCALE_US)
+
+/* bytes whose time has come go into the FIFO; the timer is set for the next one */
+static void uart_line_in(TjcUart *u, bool from_timer)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    bool took = false;
+
+    while (u->lq_count && u->lq_at[u->lq_head] <= now && u->count < sizeof(u->fifo)) {
+        u->fifo[(u->head + u->count++) % sizeof(u->fifo)] = u->lq[u->lq_head];
+        u->lq_head = (u->lq_head + 1) % sizeof(u->lq);
+        u->lq_count--;
+        took = true;
+    }
+    if (took) {
+        u->m->rx_last = now;
+        if (u->lq_count < sizeof(u->lq) / 2) {
+            qemu_chr_fe_accept_input(&u->chr);
+        }
+    }
+    if (from_timer) {
+        u->rx_signalled = now;
+    }
+    if (u->lq_count) {
+        timer_mod(u->rx_timer, MAX(u->lq_at[u->lq_head], u->rx_signalled + UART_RX_EVENT_NS));
+    }
+}
+
 static int uart_can_receive(void *opaque)
 {
     TjcUart *u = opaque;
-    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    if (u->count >= sizeof(u->fifo)) {
-        return 0;
-    }
-    if (now < u->rx_next) {
-        timer_mod(u->rx_timer, u->rx_next);
-        return 0;
-    }
-    return 1;
+    return sizeof(u->lq) - u->lq_count;
 }
 
 static void uart_rx_due(void *opaque)
 {
     TjcUart *u = opaque;
 
-    qemu_chr_fe_accept_input(&u->chr);
+    uart_line_in(u, true);
+    uart_update(u);
 }
 
 static void uart_receive(void *opaque, const uint8_t *buf, int size)
 {
     TjcUart *u = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), ch = uart_char_ns(u);
 
-    for (int i = 0; i < size && u->count < sizeof(u->fifo); i++) {
-        u->fifo[(u->head + u->count++) % sizeof(u->fifo)] = buf[i];
+    for (int i = 0; i < size && u->lq_count < sizeof(u->lq); i++) {
+        unsigned at = (u->lq_head + u->lq_count++) % sizeof(u->lq);
+
+        u->line_free = MAX(u->line_free, now) + ch;
+        u->lq[at] = buf[i];
+        u->lq_at[at] = u->line_free;
     }
-    u->m->rx_last = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    u->rx_next = u->m->rx_last + size * uart_char_ns(u);
+    uart_line_in(u, false);
     uart_update(u);
 }
 
@@ -227,15 +262,21 @@ static bool uart_read(TjcX2 *s, hwaddr off, uint64_t *v)
         switch (off - u->base) {
         case 0x00:
             *v = 0;
+            if (!u->count) {
+                uart_line_in(u, false);
+            }
             if (u->count) {
                 *v = u->fifo[u->head];
                 u->head = (u->head + 1) % sizeof(u->fifo);
                 u->count--;
-                qemu_chr_fe_accept_input(&u->chr);
             }
             uart_update(u);
             return true;
         case 0x14:
+            if (!u->count) {
+                uart_line_in(u, false);
+                uart_update(u);
+            }
             *v = (u->count ? 0x20 : 0) | 0x80;
             return true;
         case 0x18:
@@ -494,13 +535,13 @@ static const MemoryRegionOps xip_ops = {
 /* ---- idle: the firmware never sleeps (no WFI). With nothing to do it spins: its main loop checks its queues between
  * interrupt enables in the NVIC (its critical sections), and its delays read the microsecond clock (0x40007124). When
  * it has done only that for TJC_IDLE_AFTER, with no byte on its line for TJC_IDLE_QUIET, its processor is parked as a
- * WFI would park it, for TJC_IDLE_SLICE at a time, always just after an enable (interrupts on); any interrupt (a byte,
- * a touch, its 4 ms tick) wakes it at once. It sees the same registers and the true time throughout: its loop just
+ * WFI would park it, for TJC_IDLE_SLICE at a time or until the next byte on its line comes in, always just after an
+ * enable (interrupts on); any interrupt (a byte, a touch, its 4 ms tick) wakes it at once. It sees the same registers and the true time throughout: its loop just
  * goes round less often, and a delay may end up to a slice late, as an interrupt on the real panel would make it.
  * The NVIC's enable and pending registers are watched through a window that passes every access on unchanged. */
 #define TJC_IDLE_AFTER  (200 * SCALE_US)
 #define TJC_IDLE_SLICE  (500 * SCALE_US)
-#define TJC_IDLE_QUIET  (2 * SCALE_MS)
+#define TJC_IDLE_QUIET  (200 * SCALE_US)
 
 static void tjc_busy(TjcX2 *s)
 {
@@ -527,13 +568,23 @@ static void tjc_spin(TjcX2 *s, bool may_park)
         s->poll_t0 = now;
         return;
     }
+    int64_t until = now + TJC_IDLE_SLICE;
+
     if (!may_park || now - s->poll_t0 < TJC_IDLE_AFTER || now - s->rx_last < TJC_IDLE_QUIET ||
         s->uart[0].count || s->uart[1].count || s->touch_ready) {
         return;
     }
+    for (int i = 0; i < 2; i++) {               /* woken when the next byte comes in, not later */
+        if (s->uart[i].lq_count) {
+            until = MIN(until, s->uart[i].lq_at[s->uart[i].lq_head]);
+        }
+    }
+    if (until <= now) {
+        return;
+    }
     first_cpu->halted = 1;
     cpu_exit(first_cpu);
-    timer_mod(s->idle_timer, now + TJC_IDLE_SLICE);
+    timer_mod(s->idle_timer, until);
 }
 
 /* ---- the peripheral space */
@@ -894,6 +945,9 @@ static void tjc_reset(void *opaque)
     for (int i = 0; i < 2; i++) {
         s->uart[i].count = 0;
         s->uart[i].head = 0;
+        s->uart[i].lq_count = 0;
+        s->uart[i].lq_head = 0;
+        timer_del(s->uart[i].rx_timer);
     }
     for (int i = 0; i < ARRAY_SIZE(s->tim); i++) {
         if (s->tim[i].t) {
@@ -1025,6 +1079,10 @@ static void tjc_init(MachineState *machine)
     object_property_set_link(OBJECT(armv7m), "memory", OBJECT(sys), &error_abort);
     sysbus_realize(SYS_BUS_DEVICE(armv7m), &error_fatal);
     armv7m_load_kernel(s->armv7m.cpu, NULL, 0, TJC_SDRAM_SIZE);  /* (no file: only the processor's reset at a restart) */
+    /* the firmware reads its devices in the middle of nearly every block, and none of this machine's devices changes
+     * the address space once it runs: the access is done in place and the block runs on (cputlb.c tcg_io_in_place;
+     * an interrupt the access raises is taken at the block's end, as a timer's is). SCRIBBLER_IO_IN_PLACE=0: QEMU's way */
+    tcg_io_in_place = g_strcmp0(scribbler_getenv("IO_IN_PLACE"), "0") != 0;
 
     memory_region_init_io(&s->cache, NULL, &cache_ops, s, "tjc.cache", 0x1000);
     memory_region_add_subregion_overlap(&s->armv7m.container, 0xe0042000, &s->cache, 10);

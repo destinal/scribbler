@@ -14999,3 +14999,30 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   stay shut down until FIRMWARE_RESTART (as on a real Pi).
 - **Not done:** CE1 (spidev0.0 only), an accelerometer on the Pi's I2C or software SPI, the CB1's SPI, other host boards;
   pi3b.json has no "rev" (a printer made before 384b4bd keeps the old board in its lock: no host_pins).
+
+## The QIDI Plus 4's touch screen: an emulated TJC X2 panel (jobs tjc, tjc2, 2026-12-09/10)
+
+- **What:** `qemu-system-arm -M tjc-x2` (qemu/hw/arm/tjc_x2.c, tjc_x2_display.c.inc, tjc_x2_touch.c.inc) runs the panel's own
+  firmware, taken from QIDI's screen program (.tft) as TJC's boot code would leave it, with the program in the panel's
+  serial flash. Written from our own register notes (tjc-work/NOTES.md); nothing of TJC's or QIDI's is in the repo.
+- **On a Plus 4** (host/core/src/serial_screen.rs, boards.json "serial_screen" on rk3328): the panel is an emulator of its
+  own, started before the board's, on a reconnecting socket that is the board's ttyS1; its display is the printer's
+  screen ("vnc"; the board's own goes to "pad-vnc"); taps in the window are its touch. The person supplies QIDI's
+  `QD_Plus4_UI` beside the image (firmware/qidi-plus4/QD_Plus4_UI); without it the printer runs with no screen.
+  `screen=off` leaves the panel out. Its flash is kept in the printer's folder (screen-flash.bin).
+- **Faithful parts:** model check (record "TJC8048X250_011C", 15-16 chars ending R/N/C), factory records and settings
+  block (OUR synthetic content, marked), flash controller command phases, LTDC-like LCD controller with its frame IRQ 48,
+  DMA2D-like 2D engine, UART paced at the programmed baud, watchdog restart after a download (firmware re-read from
+  flash), SPI master (empty SD slot). QIDI's /root/uart upload (whmi-wri at 921600, 4 KB blocks, 05 acks) works.
+- **Touch:** the firmware knows resistive (model=..._011R), Goodix-style I2C 0x5d (touch=gt, default) and FocalTech-style
+  0x38 (touch=ft), bit-banged on port 0x40011000. Which one the real panel's CST3240 speaks is not known.
+- **Host CPU:** the firmware never executes WFI; tjc_x2.c parks it while it only spins (NVIC enables, delay loops) - see
+  the "idle" comment there. QEMU's NVIC got a fast path for enabling a non-pending, non-active IRQ (patch section
+  nvic_enable_fast). The panel must not run on -icount (MMIO-heavy firmware crawls there). Received bytes wait in a
+  timed line queue and enter the FIFO at their own time (seen at once by a status read; the interrupt at most every
+  250 us): one main-loop event per byte had been the panel's main cost. Device accesses are done in place
+  (tcg_io_in_place). Profile with xindi driving it (2026-12-10): the firmware is busy redrawing values; what remains
+  is guest code and device accesses, plus its wait for the LCD's frame interrupt, a pure memory loop the idle
+  detector cannot see without matching the firmware's own code.
+- **Not done / open:** the USB stick does not mount at gcodes/sda1 in the Plus 4 image (QIDI's USB update route untested);
+  the "UI version doesn't match firmware" notice (UI 2.1.3 against the image's xindi) stays, it blocks nothing.
