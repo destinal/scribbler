@@ -112,6 +112,14 @@ public:
         form->insertRow(row + 4, tr("Hardware"), draftRow);
         for (QWidget *w : QList<QWidget *>{cardRow, cfgRow, fwRow, canNote, draftRow})
             rows << w << form->labelForField(w);
+        draftLabel = form->labelForField(draftRow);
+        // Wrapped texts: the form gives a row the height its text needs at the form's whole width, so the row has to be
+        // that wide. One that is not "expanding" stays at its narrower hint and loses lines (on macOS every row does,
+        // unless the form is told otherwise).
+        for (QWidget *w : {fwRow, static_cast<QWidget *>(draftRow)})
+            w->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+        if (form->fieldGrowthPolicy() == QFormLayout::FieldsStayAtSizeHint)
+            form->setFieldGrowthPolicy(QFormLayout::ExpandingFieldsGrow);
     }
 
     // The model the printer is made as (models.json's id: the import prefers its boards among equals)
@@ -369,7 +377,14 @@ private:
         return out;
     }
 
-    void setDraftShown() { draftRow->setVisible(shown && !cfg->text().isEmpty() && error.isEmpty() && (drafting || !draft.isEmpty())); }
+    // (its label with it: no "Hardware" beside nothing before there is a printer.cfg)
+    void setDraftShown()
+    {
+        const bool on = shown && !cfg->text().isEmpty() && error.isEmpty() && (drafting || !draft.isEmpty());
+        draftRow->setVisible(on);
+        if (draftLabel)
+            draftLabel->setVisible(on);
+    }
 
     // The draft in a few lines: what was recognised, each chip's board, what to check, what was left unread
     void showDraft()
@@ -597,6 +612,7 @@ private:
     QJsonArray shownSystems;            // the systems the menu was filled from
     QFrame *chipsFrame, *canNote, *draftRow;
     QLabel *draftText;
+    QPointer<QWidget> draftLabel;       // the form's "Hardware" beside draftRow
     QString model;                      // the model the printer is made as
     QJsonObject draft;                  // the last draft of its hardware file (nvm_hw_draft_json)
     bool drafting = false;
