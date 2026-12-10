@@ -14865,5 +14865,10 @@ Read with python3 -I from the stock images (F004 1.2.0.24, CR-10 SE F003 1.1.0.2
   device) and costs no process of its own.
 - **Tests:** chip-fault test (l) sim-line pins the figures chip-ctl gives (V3 SE 230032 / 72 MHz, also after a
   reset; 250000 when asked for; a Creality F303 230769 / 120 MHz). It fails on eeeb846's binary.
+- **What a user on 0.1.24 (or a main build before e339eb6 without bf980e8) can do:** on this file 0.1.24's
+  simulated chip also stopped without extra load (A2: Move queue overflow after 30 s at load 8-9; A3 with burners
+  the same). Running the mainboard chip emulated (`hw ID run all emulated`, the Hardware page's Emulated) printed
+  it to complete with and without burners (E1 at load 14-22, E2 at load 7-17; srtt >= 0.001). The emulated chip
+  used about 14 % of a core.
 - SimpleAF's Kalico writes no "Stats" lines into klippy.log. srtt and freq were read from Moonraker's
   mcu last_stats every ~10 s (paul2-work bin/sample.sh).
