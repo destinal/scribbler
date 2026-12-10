@@ -80,6 +80,16 @@
  * stiffness, unknown here).  It rests at the middle of its travel; with no filament through it
  * it rests there too.
  *
+ * A filament blocked beyond the box's outlet (a person's `cfsNx=clog`: a finger held where the
+ * filament leaves the head's filament switch, or a blocked hot end): its front end goes no
+ * further than CFS_CLOG mm past the head's switch - or than where it already is, if that is
+ * further on.  Up to there it moves as ever, so the switch sees it come; then what the hub
+ * pushes goes into the buffer until that reads "full" and the hub stands against it, and the
+ * extruder's gears, turning forwards, slip on it or never reach it.  Pulling back still works.
+ * Only `=ok` frees it (a spool put in or taken out does not); then what the buffer holds pushes
+ * the front end on, up to the gears (chosen: the buffer as a spring - how a real box's buffer
+ * gives back its travel was not read from anything).
+ *
  * A spool that ends (runs out, or is taken out with its filament far in the tube): the
  * filament's other end leaves the slot's inlet CFS_INLET mm before the hub and is then moved
  * only by what pulls the filament - the hub's motor until the end is past it, then the
@@ -130,6 +140,7 @@
 #define CFS_JOINT       150.0           /* mm before the switch where the tubes of several boxes join (chosen) */
 #define CFS_INLET       200.0           /* mm from a slot's inlet (where a spool's end leaves it) to the hub (chosen) */
 #define CFS_XBUF_AT     100.0           /* mm before the head's switch where a buffer of the user's sits in the tube (chosen) */
+#define CFS_CLOG        10.0            /* mm past the head's switch where a clog stops the filament: the switch's exit (chosen) */
 #define CFS_FEED_MAX    2600.0          /* "fed more than the maximum length" (the firmware's number was not read; chosen) */
 #define CFS_SLICE       0.002           /* s: the motion is reckoned in steps no longer than this */
 
@@ -155,6 +166,8 @@ typedef struct CfsSlot {
     bool present;               /* a spool is in, its filament in the inlet */
     bool tagged;
     bool jam;                   /* the filament is stuck in the box: no motor moves it */
+    bool clog;                  /* ... blocked beyond the box's outlet: its front end goes no further than clog_at */
+    double clog_at;             /* mm past the hub */
     bool read;                  /* pre-loaded: drawn in, its tag read */
     char tag[41];
     double total_mm, left_mm;
@@ -508,7 +521,7 @@ static uint8_t box_mode(const CfsBox *b)
  */
 static void box_move(Cfs *c, CfsBox *b, double dt, double de)
 {
-    double gears = box_gears(c, b), tip = b->tip, buf = b->buf, feed, moved, left;
+    double gears = box_gears(c, b), tip = b->tip, buf = b->buf, feed, moved, left, block;
     double xslack = c->xslack[b->path];
     bool jam, xthrough = box_through_xbuf(c, b);
     int i;
@@ -517,6 +530,7 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
         return;
     }
     jam = !b->ended && b->slot[b->out].jam;
+    block = b->slot[b->out].clog ? b->slot[b->out].clog_at : 1e9;
     /* (a filament whose end is past the hub: its motor has nothing to move) */
     feed = jam || (b->ended && b->tail >= 0) ? 0 : b->hub * c->speed * dt;
     if (b->tip > gears + 1e-9 || (b->tip >= gears - 1e-9 && de > 0)) {
@@ -527,6 +541,9 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
          */
         double d = de < gears - b->tip ? gears - b->tip : de;
 
+        if (d > 0 && b->tip + d > block) {
+            d = block > b->tip ? block - b->tip : 0;    /* blocked beyond the gears: they slip */
+        }
         b->tip += d;
         /* full (> 0): the hub's motor pushes against it and stands; taut (< 0): pulled through the box, or the motor pulls and stands */
         left = box_slack(c, b, feed - d);
@@ -542,6 +559,9 @@ static void box_move(Cfs *c, CfsBox *b, double dt, double de)
             if (o != b && o->path == b->path && o->out >= 0 && o->tip > box_tube(c, o) - CFS_JOINT && b->tip <= box_tube(c, b) - CFS_JOINT) {
                 stop = box_tube(c, b) - CFS_JOINT;
             }
+        }
+        if (block < stop) {
+            stop = block > b->tip ? block : b->tip;     /* blocked beyond the outlet: the buffer fills against it */
         }
         b->tip += feed;
         if (b->tip > stop) {
@@ -1787,8 +1807,22 @@ bool cfs_control(Cfs *c, int64_t now, const char *word)
         }
     } else if (!strcmp(value, "jam")) {
         s->jam = true;
+    } else if (!strcmp(value, "clog")) {
+        /* blocked beyond the box's outlet: just past the head's switch, or where its front end already is */
+        s->clog = true;
+        s->clog_at = box_tube(c, b) + CFS_CLOG;
+        if (b->out == letter - 'A' && b->tip > s->clog_at) {
+            s->clog_at = b->tip;
+        }
     } else if (!strcmp(value, "ok")) {
-        s->jam = false;
+        if (s->clog && b->out == letter - 'A' && !b->ended && b->tip < box_gears(c, b)) {
+            /* the block goes: the buffer's slack pushes the front end on, at most to the gears (the head comment) */
+            double d = box_gears(c, b) - b->tip < b->buf ? box_gears(c, b) - b->tip : b->buf;
+
+            b->tip += d;
+            b->buf -= d;
+        }
+        s->jam = s->clog = false;
     } else {
         return false;
     }
@@ -1849,8 +1883,9 @@ void cfs_status(const Cfs *c, char *out, int max)
         for (k = 0; k < 4; k++) {
             const CfsSlot *s = &b->slot[k];
 
-            PUT("%s{\"spool\": %s, \"tag\": \"%s\", \"left\": %d, \"jam\": %s}", k ? ", " : "", s->present ? "true" : "false",
-                s->present && s->tagged ? s->tag : "", s->present ? (int)(s->left_mm * 100 / s->total_mm + 0.5) : 0, s->jam ? "true" : "false");
+            PUT("%s{\"spool\": %s, \"tag\": \"%s\", \"left\": %d, \"jam\": %s, \"clog\": %s}", k ? ", " : "", s->present ? "true" : "false",
+                s->present && s->tagged ? s->tag : "", s->present ? (int)(s->left_mm * 100 / s->total_mm + 0.5) : 0, s->jam ? "true" : "false",
+                s->clog ? "true" : "false");
         }
         PUT("]}");
     }

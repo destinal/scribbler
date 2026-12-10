@@ -94,7 +94,8 @@ double cfs_xbuf(const Cfs *c, int path);
 
 /*
  * What a person does to a box while it runs, one word: cfs1a=out (the spool of box 1's slot A
- * is taken out), =in (put back), =empty (it runs out), =jam (it is stuck), =ok; cfs1=off
+ * is taken out), =in (put back), =empty (it runs out), =jam (it is stuck), =clog (its filament
+ * is blocked beyond the box's outlet, just past the head's switch), =ok; cfs1=off
  * (the box's cable is pulled), =on; cfs1_temp=30, cfs1_humidity=55.  False: not understood.
  */
 bool cfs_control(Cfs *c, int64_t now, const char *word);

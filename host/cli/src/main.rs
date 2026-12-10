@@ -217,7 +217,9 @@ const USAGE: &str = "usage: scribbler <command>
                                      stops), hand=120/80 (to X 120, Y 80 mm), hand=off (let go; also happens when the
                                      motors turn on)
                                      and to its filament boxes: cfs1a=out (box 1, slot A: the spool taken out), =in,
-                                     =empty (it runs out), =jam, =ok; cfs1=off (the box's cable pulled), =on
+                                     =empty (it runs out), =jam (stuck in the box), =clog (blocked beyond the box: just
+                                     past the head's filament sensor, as a finger held there, or a blocked hot end; the
+                                     box's buffer fills), =ok; cfs1=off (the box's cable pulled), =on
                                      and to a feed unit (CFS nano): nano_a=out (inlet A: the filament pulled out), =in, =empty,
                                      =jam, =clog (blocked beyond the unit), =ok; nano=off (its cable pulled), =on; a K3's spool tags: tag_a=off (not
                                      read), =on, tag_a=pla/FF0000/80 (another spool), tags=off (the readers' cable pulled), =on
@@ -460,7 +462,7 @@ const USAGE: &str = "usage: scribbler <command>
                                      the box (now: the adapter is unplugged and plugged back in), kind=firmware Creality's own
                                      program in an emulated chip (from the next start; the program comes from a Hi's or
                                      K2's firmware package unpacked on this computer). Boxes are numbered after the
-                                     printer's own: `control ID cfs1a=out|in|empty|jam|ok`, `cfs1=off|on` and the
+                                     printer's own: `control ID cfs1a=out|in|empty|jam|clog|ok`, `cfs1=off|on` and the
                                      status's \"cfs\" are theirs too. feeds=tN: the box's outlet goes through tube= mm of
                                      tube (1500 on the U1, 1100 elsewhere) into that head, whose filament sensor and
                                      extruder then see the box's filament (a printer without boxes of its own; several

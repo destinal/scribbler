@@ -2885,6 +2885,109 @@ static void feed_tests(void)
     cfs_free(c);
 }
 
+/*
+ * A filament blocked beyond the box's outlet (cfs1a=clog): a finger held at the exit of the head's
+ * filament switch while the box loads, as AFC's CFS unit loads (stage 0, 4, 5 until the head's
+ * switch, the extruder 10 mm, stage 6, 5 mm, stage 7 of 3 mm), then the same once it is free, then
+ * a hot end that blocks with the filament loaded.
+ */
+static void box_has(const char *what, const char *a, const char *b)
+{
+    char json[4096];
+
+    cfs_status(boards.cfs, json, sizeof(json));
+    unit_expect(what, strstr(json, a) && (!b || strstr(json, b)));
+    if (!strstr(json, a) || (b && !strstr(json, b))) {
+        printf("       %s\n", json);
+    }
+}
+
+static void clog_tests(void)
+{
+    static const char *const lines[] = {
+        "box 43465341000000000000000a cfs0_050_G30-cfs0_000_152 NOCRYVMCFS000000001",
+        "slot 1 A AB1240276A21010010E539350330000001000000 100", "slot 1 B none", "slot 1 C none", "slot 1 D none",
+        "tube 1100", "speed 100",
+    };
+    double e = 0;
+    int i;
+
+    memset(&boards, 0, sizeof(boards));
+    for (i = 0; i < (int)(sizeof(lines) / sizeof(lines[0])); i++) {
+        if (!rs485_describe(&boards, lines[i])) {
+            printf("FAILED: description line: %s\n", lines[i]);
+            failed++;
+        }
+    }
+    test_now += 1000000000ll;
+    check("clog: Klipper's loader-to-application", "f7ff04000b01c8", "");
+    check("clog: address 01", "f7fe1000a00143465341000000000000000af5", "f7011100a0010043465341000000000000000aa4 f7011100a0010043465341000000000000000aa4 f7011100a0010043465341000000000000000aa4");
+    later("clog: A pre-loaded", 2500, "");
+    cfs_machine(boards.cfs, e, 0);
+    unit_expect("clog: a finger at the exit of the head's switch", cfs_control(boards.cfs, test_now, "cfs1a=clog") && !cfs_control(boards.cfs, test_now, "cfs1e=clog"));
+    box_has("clog: shown", "\"clog\": true", NULL);
+    check("clog: feed A, stage 0", "f70106ff10010000c3", "");
+    later("clog: ... not yet", 4000, "");
+    later("clog: ... at the hub", 400, "f701040010000f");
+    check("clog: feed A, stage 4: acknowledged at once", "f70106ff1001040097", "f701030010cd");
+    later("clog: on its way", 8000, "");
+    unit_expect("clog: the head's switch sees it", cfs_at_toolhead(boards.cfs) == 1);
+    later("clog: against the finger", 1000, "");
+    box_has("clog: its front end 10 mm past the switch, the buffer full", "\"tip\": 1110.0", "\"buffer\": \"full\"");
+    status("clog: stage 5: the feed has ended, nothing moves", "f70106ff1001050082", 0x0c, 0);
+    check("clog: buffer full", "f70103ff0571", "f701040005011e");
+    /* AFC: the extruder 10 mm - its gears never reach the filament - then stage 6, 5 mm, stage 7 */
+    cfs_machine(boards.cfs, e += 10, 0);
+    later("clog: the extruder turns", 500, "");
+    check("clog: the buffer stays full", "f70103ff0571", "f701040005011e");
+    check("clog: stage 6 with the buffer full: at once", "f70106ff10010600bd", "f701030010cd");
+    cfs_machine(boards.cfs, e += 5, 0);
+    check("clog: stage 7, 3 mm more", "f70106ff10010703a1", "");
+    later("clog: ... it does not go: 0e", 1100, "f701030e101b");
+    check("clog: the buffer is still full (Creality's printers: key837)", "f70103ff0571", "f701040005011e");
+    box_has("clog: still 10 mm past the switch", "\"tip\": 1110.0", NULL);
+    /* the finger taken away: what the buffer holds pushes the filament on to the gears, which then take it */
+    unit_expect("clog: free again", cfs_control(boards.cfs, test_now, "cfs1a=ok"));
+    box_has("clog: at the gears, half the buffer given back", "\"tip\": 1125.0", "\"buffer\": \"between\", \"buffer_mm\": 15.0");
+    box_has("clog: not shown", "\"clog\": false", NULL);
+    cfs_machine(boards.cfs, e += 10, 0);
+    later("clog: the extruder turns 10 mm", 500, "");
+    box_has("clog: the gears have it", "\"tip\": 1135.0", NULL);
+    /* out of the gears again, blocked where it is: the box can pull it back */
+    cfs_machine(boards.cfs, e -= 20, 0);
+    later("clog: a retract of 20 mm", 500, "");
+    unit_expect("clog: blocked again", cfs_control(boards.cfs, test_now, "cfs1a=clog"));
+    check("clog: pull back to the buffer", "f70105ff110000f5", "");
+    later("clog: ... taut", 400, "f701030011ca");
+    check("clog: buffer empty", "f70103ff0571", "f7010400050217");
+    unit_expect("clog: free again, nothing in the buffer to push it", cfs_control(boards.cfs, test_now, "cfs1a=ok"));
+    box_has("clog: nothing pushed it on", "\"buffer_mm\": 0.0", "\"tip\": 1124.9");
+    check("free: feed A, stage 4", "f70106ff1001040097", "f701030010cd");
+    later("free: up to the gears that stand", 1000, "");
+    box_has("free: at the gears, the buffer full", "\"tip\": 1125.0", "\"buffer\": \"full\"");
+    status("free: stage 5: the feed has ended", "f70106ff1001050082", 0x0c, 0);
+    cfs_machine(boards.cfs, e += 10, 0);
+    later("free: the extruder takes 10 mm", 500, "");
+    check("free: out of the buffer", "f70103ff0571", "f7010400050019");
+    check("free: stage 6: the buffer is filled again", "f70106ff10010600bd", "");
+    later("free: ... full", 200, "f701030010cd");
+    cfs_machine(boards.cfs, e += 5, 0);
+    check("free: stage 7, 3 mm more", "f70106ff10010703a1", "");
+    later("free: ... done", 200, "f701030010cd");
+    box_has("free: in the gears", "\"tip\": 1140.0", NULL);
+    /* a hot end that blocks with the filament loaded: the gears slip, nothing leaves the box */
+    unit_expect("hot end: blocked", cfs_control(boards.cfs, test_now, "cfs1a=clog"));
+    check("hot end: wheel to zero", "f70104ff0e00a5", "f70103000e97");
+    cfs_machine(boards.cfs, e += 20, 0);
+    later("hot end: the extruder turns 20 mm", 500, "");
+    box_has("hot end: where it was", "\"tip\": 1140.0", NULL);
+    wheel("hot end: the wheel stands", -0.01, 0.01);
+    cfs_machine(boards.cfs, e -= 30, 0);
+    later("hot end: a retract of 30 mm", 500, "");
+    box_has("hot end: a retract still pulls it back", "\"tip\": 1125.0", NULL);
+    unit_expect("hot end: free again", cfs_control(boards.cfs, test_now, "cfs1a=ok"));
+}
+
 int main(void)
 {
     rs485_boards_hi(&boards);
@@ -3165,6 +3268,7 @@ int main(void)
     feed_tests();
     xbuf_tests();
     nozzle_tests();
+    clog_tests();
     {
         /* the K1 CFS kit's box ("selfstart"): its program starts by itself, unless a tool speaks the loader's protocol */
         Cfs *k = cfs_new();

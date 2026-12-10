@@ -573,7 +573,7 @@ the program on the printer that speaks to the box is yours.
   or K2's firmware package unpacked on this computer - create such a printer once). Up to four
   on one line. A CFS has no address switch: whatever talks to the boxes assigns the addresses.
 - **The person at the box**: boxes are numbered after the printer's own, so
-  `scribbler control ID cfs1a=out|in|empty|jam|ok`, `cfs1=off|on` and the `"cfs"` of
+  `scribbler control ID cfs1a=out|in|empty|jam|clog|ok`, `cfs1=off|on` and the `"cfs"` of
   `scribbler status ID` work as for a Hi's box.
 - **Watching the bus**: every byte on the line, with the machine's time and its direction
   (`>` from the printer, `<` to it), is in `run/NAME.tap` in the printer's folder; a firmware
@@ -2349,6 +2349,7 @@ Z offset (`installer.sh --loadcells-zoffset`) works on either: calibrate it with
 
     scribbler set my-hi cfs=on                    # a box with four PLA colours; cfs=2: two boxes
     scribbler control my-hi cfs1a=out             # at the box: a spool out, in, empty, jammed
+    scribbler control my-hi cfs1a=clog            # its filament blocked past the head's filament sensor; =ok frees it
 
 Creality's four-spool box can be fitted to a Hi, a K2 or a K2 Pro. It is a model of the box on
 the printer's RS-485 line - its replies, its slots and tags, and the filament's path to the
@@ -2359,6 +2360,17 @@ work, the K2 shows Creality's errors for a slot that runs out and for a jam, and
 job on the Hi changed slot in mid-print and finished. Not tried: several boxes, running out
 during a print. The CFS-C kit of the K1 family is described with the K1C on that line below; the CFS mini is not emulated; the K3's CFS
 nano is described with the K3.
+
+A filament blocked beyond the box, as when you hold a finger where it leaves the printer's
+filament sensor, or a blocked hot end: `scribbler control ID cfs1a=clog` (the printer window's
+hand controls: **Blocked**), and `cfs1a=ok` frees it. The filament still reaches the sensor, which
+trips; it stops 10 mm further on, before the extruder's gears. What the box pushes after that
+fills its buffer until the buffer reads full and the box's motor stalls, and the extruder's gears
+turn without taking it. A filament already in the gears stops where it is, and the gears slip.
+Pulling it back still works. When it is freed, what the buffer holds pushes the filament on to
+the gears, which take it when they turn (our choice: how a real box's buffer gives back its
+travel is not known). The same word works on an attached box (`attach ID cfs`), whether it runs
+as our model or its own firmware.
 
 ## The first Ingenic board, as found (2026-11-28; history - the table above is current)
 

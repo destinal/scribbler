@@ -16,7 +16,10 @@
  *   climate RH CELSIUS           what the humidity sensor reads
  *   at LETTER TIP [TAIL]         (store) where a slot's filament ends
  *   left LETTER MM               (store) what is on a slot's spool
- * control: cfs1a=out, =in, =empty, =jam, =ok (the frame: cfs1=off, =on); the launcher says cfsNa=...
+ * control: cfs1a=out, =in, =empty, =jam, =clog, =ok (the frame: cfs1=off, =on); the launcher says cfsNa=...
+ *   (clog: the filament blocked beyond the box's outlet, CLOG mm past the head's switch or where its front end
+ *   already is if further on; =ok: the buffer's slack pushes it on, at most to the gears - creality_cfs.c says the
+ *   same of the model)
  *
  * The pins, from the program (cfs0_000_152; ~/scribbler-work/src/cfs.md 3.4 and units-firmware-rs485.md
  * 1.2, its decompiled code) - and what of it was SEEN in the emulator is said in units-firmware-build.md:
@@ -78,6 +81,7 @@
 #define ODO         225.0           /* the odometer's wheel */
 #define OUTLET      260.0           /* the buffer, at the box's outlet */
 #define BUFFER      30.0
+#define CLOG        10.0            /* as creality_cfs.c: past the head's switch, where a clog stops the filament */
 #define GEARS       25.0            /* as creality_cfs.c */
 #define CUTTER      5.0
 #define NOZZLE      60.0
@@ -118,6 +122,8 @@ static const int cfs_i2c[NBUS][2] = { { GD32_PIN('B', 8), GD32_PIN('B', 9) }, { 
 
 typedef struct CfsSlotW {
     bool present, jam, carded;
+    bool clog;                  /* blocked beyond the box's outlet: its front end goes no further than clog_at */
+    double clog_at;
     char record[49];            /* the tag's record ("": a blank card) */
     double tip;                 /* where the filament's front end is, from the inlet switch (0: none in) */
     double tail;                /* where its other end is, once the spool has run out (-1: on the spool) */
@@ -235,7 +241,7 @@ static double move(UnitFrame *u, int i, double mm, bool by_slot)
     }
     if (mm > 0) {
         if (!held) {
-            d = MIN(mm, MAX(gears(w) - s->tip, 0));
+            d = MIN(mm, MAX((s->clog ? MIN(s->clog_at, gears(w)) : gears(w)) - s->tip, 0));
             s->tip += d;
             moved += d;
             mm -= d;
@@ -287,6 +293,12 @@ static void extrude(UnitFrame *u, int i, double mm)
     CfsSlotW *s = &w->s[i];
     double d;
 
+    if (mm > 0 && s->clog) {
+        mm = MIN(mm, MAX(s->clog_at - s->tip, 0));      /* blocked beyond the gears: they slip */
+        if (mm <= 0) {
+            return;
+        }
+    }
     if (mm > 0) {
         d = MIN(mm, w->slack);
         w->slack -= d;
@@ -836,8 +848,17 @@ static bool cb_control(UnitFrame *u, int slot, const char *what, Error **errp)
         }
     } else if (!strcmp(what, "jam")) {
         s->jam = true;
+    } else if (!strcmp(what, "clog")) {
+        s->clog = true;
+        s->clog_at = MAX(head(w) + CLOG, s->tip);
     } else if (!strcmp(what, "ok")) {
-        s->jam = false;
+        if (s->clog && cb_out(w) == slot && s->tip >= OUTLET && s->tip < gears(w) && s->tail < 0) {
+            double d = MIN(w->slack, gears(w) - s->tip);    /* the block goes: the buffer pushes it on (as the model) */
+
+            s->tip += d;
+            w->slack -= d;
+        }
+        s->jam = s->clog = false;
     } else {
         return false;
     }
@@ -862,9 +883,9 @@ static void cb_status(UnitFrame *u, GString *o)
         CfsSlotW *s = &w->s[i];
 
         g_string_append_printf(o, "%s{\"spool\": %s, \"card\": %s, \"record\": \"%s\", \"tip\": %.1f, \"tail\": %.1f, \"loose\": %.1f, \"left_mm\": %.0f, "
-                               "\"angle\": %.0f, \"jam\": %s, \"motor_mm_s\": %.1f, \"sense_v\": %.2f, \"red\": %d, \"white\": %d}", i ? ", " : "",
+                               "\"angle\": %.0f, \"jam\": %s, \"clog\": %s, \"motor_mm_s\": %.1f, \"sense_v\": %.2f, \"red\": %d, \"white\": %d}", i ? ", " : "",
                                s->present ? "true" : "false", s->carded ? "true" : "false", s->record, s->tip, s->tail, s->loose, s->left, s->angle,
-                               s->jam ? "true" : "false", s->motor.speed, s->motor.sense, u->level[cfs_red[i]], u->level[cfs_white[i]]);
+                               s->jam ? "true" : "false", s->clog ? "true" : "false", s->motor.speed, s->motor.sense, u->level[cfs_red[i]], u->level[cfs_white[i]]);
     }
     g_string_append_printf(o, "], \"i2c\": [%u, %u, %u, %u]", w->i2c[0].starts, w->i2c[1].starts, w->i2c[2].starts, w->i2c[3].starts);
 }

@@ -428,7 +428,8 @@ What was chosen or left out:
   to the hub, 30 mm of buffer, and 100 mm/s at the hub. What is printed leaves the path at the
   nozzle, so the filament's end stays there: a retract of 65 mm takes it out of the gears.
 - **The filament is rigid:** it does not stretch, kink or buckle. The tube has no friction, and
-  nothing jams in it on its own (`control cfs1a=jam` jams a slot).
+  nothing jams in it on its own (`control cfs1a=jam` jams a slot in the box; `control cfs1a=clog`
+  blocks it 10 mm past the head's sensor, before the gears, so the box's buffer fills against it).
 - **Tip forming is not modelled:** a filament end has no shape, so there is no stringing and no
   tip that fails to form. On unload, the retract simply takes the filament out of the gears.
 - **No cutter on this path:** a fed head's cuts stay 0. A head without a filament switch has
