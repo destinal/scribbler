@@ -494,7 +494,9 @@ saved. The two can differ, and then the simulated printer does what a real one w
   do. `hw ID` says the same in lines, and the config check gives it as a note.
 
 A Snapmaker U1 docks its heads the other way round: the carriage goes into the dock. A carriage
-more than 1 mm off a dock's X is blocked by the dock: the move stops at the dock's front. The
+more than 1 mm off a dock's X is blocked by the dock: the move stops at the dock's front. With a head
+on it, it has room in front of that head's own empty dock, where the printer cleans the nozzle (5 mm
+wide, up to 6 mm before the dock's depth; from the printer's macros, 0.7 mm to spare). The
 printer window's "Look closely" shows the carriage's pin against the head's socket while the
 carriage is near a dock, as a person bends down to look during the screen's dock adjustment.
 

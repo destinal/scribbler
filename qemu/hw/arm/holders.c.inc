@@ -35,6 +35,17 @@
  * (empty: the dock's X; with its own head: the X it latched at) - no deeper than the dock, and at
  * the dock's depth along its sideways (latching) travel.  With a head on it, only into that
  * head's dock, or one whose head was taken away.
+ *   The printer cleans a nozzle in front of that head's own, then empty, dock.  From its own
+ * configuration (firmware 2.1.2.159): MOVE_TO_DISCARD_FILAMENT_POSITION goes to the far end of the
+ * latching travel (horizontal_move_x, 10 mm from the dock's X) at Y 300.5, and
+ * INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD strokes from there over the 5 mm towards the dock's X, up
+ * to Y 325.5: 6.7 mm before the depth of 332.2, the same for all four heads.  So there, and with
+ * that head on, the carriage may be DOCK_CLEAN_MM wide (DOCK_ALIGN_MM to spare) and up to
+ * DOCK_CLEAN_DEPTH_MM before the depth.  Further in only in line, as before: off the line it
+ * strikes the dock there and never reaches the depth where a head latches.  (Until 2026-12-10 it
+ * struck the fronts' line in the first stroke, lost 5 mm and missed its dock: no new U1 got through
+ * its calibration.)  An estimate: the 0.7 mm the depth has to spare over the strokes; where a real
+ * dock begins to touch a head off its line is not known.
  *
  * ---- the hand (control hand=...) ----
  * A person pushing the carriage, as the Creator 5's holder calibration asks ("Move the master
@@ -67,6 +78,8 @@
 #define HOLDER_GUIDE_MM     3.0     /* a head on the carriage off its holder's line strikes the guides this far out */
 #define HOLDER_DEPTH_MM     40.0    /* how far a head on the carriage reaches past its face (X) */
 #define DOCK_FRONT_MM       12.0    /* the U1: the docked heads' fronts, before the docks' depth */
+#define DOCK_CLEAN_MM       5.0     /* ... its nozzle cleaning before a head's own empty dock: how wide, from the latching travel's far end */
+#define DOCK_CLEAN_DEPTH_MM 6.0     /* ... and how near the dock's depth (the strokes end 6.7 before it) */
 
 /* the holders as they are now */
 typedef struct Holders {
@@ -170,6 +183,13 @@ static bool docks_allow(const Docks *k, double x, double y)
         if (y >= k->y[i] - k->seat ? x >= x0 && x <= x1 : fabs(x - entry) <= k->align) {
             return true;
         }
+        if (k->carried == i && y <= k->y[i] - DOCK_CLEAN_DEPTH_MM + 1e-6) {
+            double far = k->x[i] + k->latch[i], in = far - copysign(DOCK_CLEAN_MM, k->latch[i]);
+
+            if (x >= MIN(far, in) - k->align && x <= MAX(far, in) + k->align) {
+                return true;                    /* its nozzle cleaned in front of its own dock */
+            }
+        }
     }
     return false;
 }
@@ -247,6 +267,58 @@ int main(void)
         assert(docks_allow(&k, 94.2, 325) && !docks_allow(&k, 102.7, 325) && !docks_allow(&k, 35, 325));
         k.out = 1;
         assert(docks_allow(&k, 35, 325));
+    }
+    /*
+     * The U1 cleans a nozzle in front of that head's own dock: the strokes of its macro
+     * (INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD, mirrored for heads 1 to 3) from the far end of the
+     * latching travel, the machine's place up to 0.3 mm off Klipper's
+     */
+    {
+        static const double stroke[][2] = { { 0, 10 }, { -1, 15 }, { -4, -10 }, { 5, -5 }, { -5, 10 }, { 1, 5 }, { 4, -15 }, { -1, 15 },
+                                            { -2, -15 }, { -2, 15 }, { 5, -15 }, { -1, 15 }, { 0, -15 }, { -1, 15 }, { 0, -15 }, { -1, 15 },
+                                            { 0, -15 }, { -1, 15 }, { -1, -8 }, { 5, -7 }, { 0, -10 } };
+        Docks k = { 4, { 35, 102.7, 170.2, 237.7 }, { 332.2, 332.2, 332.2, 332.2 }, { 10, -10, -10, -10 }, { 1.5, 1.5, 1.5, 1.5 },
+                    0, -1, 1.0, 0.5 };
+        int h, i, j, e;
+
+        for (h = 0; h < 4; h++) {
+            double side = k.latch[h] > 0 ? 1 : -1, far = k.x[h] + k.latch[h], line = far - side * k.retract[h], deepest = 0, off, y;
+
+            for (e = -1; e <= 1; e++) {
+                double x = far + 0.3 * e, at = 300.5 + 0.3 * e;
+
+                k.carried = h;
+                for (i = 0; i < (int)(sizeof(stroke) / sizeof(stroke[0])); i++) {
+                    for (j = 1; j <= 50; j++) {
+                        assert(docks_allow(&k, x + side * stroke[i][0] * j / 50, at + stroke[i][1] * j / 50));
+                    }
+                    x += side * stroke[i][0];
+                    at += stroke[i][1];
+                    deepest = at > deepest ? at : deepest;
+                }
+                assert(fabs(x - far - 0.3 * e) < 1e-9 && fabs(at - 300.5 - 0.3 * e) < 1e-9);
+            }
+            assert(fabs(deepest - 325.8) < 1e-9);
+            /* off its line by more than 1 mm it goes no deeper than the cleaning does, and never to where a head latches */
+            for (off = -12; off <= 12; off += 0.25) {
+                for (y = 300; docks_allow(&k, line + off, y + 0.01) && y < 340; y += 0.01) {
+                }
+                assert(fabs(off) <= 1 ? fabs(y - 332.2) < 0.02 : y <= 332.2 - DOCK_CLEAN_DEPTH_MM + 0.02);
+            }
+            /* 5 mm off (as a carriage that lost steps): stopped 6 mm short; on the dock's other half at the heads' fronts */
+            assert(!docks_allow(&k, line - side * 3, 326.3) && !docks_allow(&k, line - side * 5, 320.3) && !docks_allow(&k, k.x[h], 320.3));
+            /* the same place before every other dock, its head in it: the heads' fronts, as before */
+            for (i = 0; i < 4; i++) {
+                if (i != h) {
+                    double there = k.x[i] + k.latch[i] - (k.latch[i] > 0 ? 2.5 : -2.5);
+
+                    assert(docks_allow(&k, there, 320.2) && !docks_allow(&k, there, 320.3) && !docks_allow(&k, there, 325.5));
+                }
+            }
+            /* the empty carriage before that dock, its head in it: no cleaning there */
+            k.carried = -1;
+            assert(!docks_allow(&k, far - side * 2.5, 320.3));
+        }
     }
     printf("holders: all passed\n");
     return 0;

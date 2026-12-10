@@ -15058,3 +15058,16 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   Klipper's stop for the leveling board arrived 1.8 ms after the mainboard's lift (592 lifts: median 46 ms before it), so the gauges' trigger line was
   still up. Creality's firmware stops on the line's level in either direction (prtouch_v2.c), so the simulated chips are right; the late message is
   the fault, and no rule of the lag control watches for it.
+
+## Snapmaker U1: a new printer gets through its calibration again (2026-12-10, job pass16)
+
+- **The fault:** since cb8b726 (in 0.1.24) no new U1 finished its first-start calibration, emulated or simulated: "extruder failed to return to park
+  position" after nozzle 1's cleaning. The carriage off a dock's line is stopped at the docks' fronts (12 mm before their depth, Y 320.2), and the
+  printer's own cleaning strokes (INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD) go to Y 325.5 in front of the carried head's own, empty dock. It lost 5 mm.
+  Unseen because the golden u1-stock is older (2026-12-03).
+- **Fix (holders.c.inc docks_allow()):** with a head on, in front of its own dock: DOCK_CLEAN_MM (5) wide from the latching travel's far end, up to
+  DOCK_CLEAN_DEPTH_MM (6) before the depth. From the macros, the same for all four heads; the strokes end 6.7 mm before it, the 0.7 mm to spare is an
+  estimate. Further in only within 1 mm of the line, as before, so a misaligned head never reaches the latching depth. Occupied docks, the empty carriage
+  and the Creator 5's holders: unchanged.
+- **Checked:** HOLDERS_TEST (old cases unchanged; the new ones fail on the old rule), printer_boards 233, klipper_sim 2685, fault tests a-l. New U1s:
+  simulated, the whole recipe in 47 min (mzv 53.2 / 43.8 Hz) and a two-tool print, late 0; emulated, through the offsets of all four heads.
