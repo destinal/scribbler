@@ -14896,3 +14896,36 @@ The owner's report: "when I clear the bed, it clears in the main GUI, but it doe
 - **Not done / not run:** the simulated plastic's hiding (plastic=on) was not run live (code path: nvm_plastic_cleared,
   1 s poll); exports (`plastic export`, the window's Export the part) still export the recording, cleared or not;
   a printer restarted after a clear was not run live (the runner removes the mark with motion.log).
+
+## Raspberry Pi 3 Model B as a printer's computer (job rpi3b, 2026-12-09)
+
+- **Commits:** eb364e0 (QEMU's Raspberry Pi models: watchdog, mini UART, SD erase, DWC2 empty packet), 131b331 (the Pi 3B:
+  machine, LAN9514, firmware stand-in, generic-pi3b).
+- **Machine** `raspi3b-scribbler` (qemu/hw/arm/raspi3b_scribbler.c): QEMU's raspi3b plus the generic timer at 19.2 MHz
+  (a compat property on the A53s: they are made inside the SoC's realize), vcram-size = gpu_mem, the mini UART's clock
+  from cprman "vpu-out", and the LAN9514: `scribbler-lan9514-hub` (subtype of scribbler-usb2-hub, 0424:9514, 5 ports, no
+  strings) on DWC2 port 1, `scribbler-smsc95xx` (qemu/hw/misc, 0424:ec00) on 1.1 (`-nic user,model=lan9514`), USB-A
+  sockets 1.2-1.5 (boards.json chips.usb.sockets; a USB-CAN adapter's socket is chips.can.port, 1.5).
+- **Firmware stand-in:** host/core/src/rpiboot.rs at EVERY start (machine.rs start hook, like extlinux.rs) reads config.txt
+  ([all]/[pi3] filters, include, kernel/arm_64bit/initramfs/auto_initramfs/device_tree/os_prefix/overlay_prefix/cmdline/
+  dtoverlay+params/dtparam/gpu_mem(_1024)/enable_uart) and cmdline.txt from the card's FAT partition (extlinux::Boot)
+  into the printer's boot/: kernel.img, initrd.img, board.dtb, overlays/NN-name.dtbo, firmware.txt (the plan), append.txt
+  (the firmware's prefix: coherent_pool, 8250.nr_uarts, smsc95xx.macaddr, vc_mem... + cmdline.txt). The machine
+  (`boot-plan=FILE`; QEMU's own "firmware" property name was taken) merges overlays with libfdt, sets parameters through
+  __overrides__ (raspi_firmware.c.inc: strings, status on/off, numbers :;.#, booleans ?!, literals, fragment control
+  +-=!; an overlay's dtparam it does not have goes to the base tree, as MainsailOS's i2c_arm after disable-bt needs),
+  adds /system linux,serial+revision, /serial-number, /model, MAC on &ethernet, local-bd-address, and turns
+  console=serial0/1 into ttyAMA0/ttyS0 by the alias. Serial = FNV-1a of the printer id, MAC B8:27:EB + its low 24 bits.
+  Why every start: Raspberry Pi OS's first start gives the card a new disk ID and rewrites cmdline.txt (seen).
+- **QEMU fixes (patch sections + stand-alone tests):** bcm2835_powermgt.c watchdog (scribbler_bcm2835_wdog.h, 16);
+  bcm2835_aux.c mini UART (scribbler_bcm2835_miniuart.h, 26); sd.c erase -> blk_pwrite_zeroes MAY_UNMAP (+ runner
+  discard=unmap on SD drives); hcd-dwc2.c: mps 0 with length 0 sent as an empty packet (Linux dwc2's split status stage;
+  every full-speed device behind a high-speed hub failed "descriptor read/all, error -110" before). build.sh to_patch
+  lines bring patched trees up.
+- **Seen** (MainsailOS 3.0.2 arm64, sha256 checked; fast heating on, outside off): one boot, no workaround; eth0 smsc95xx
+  + DHCP; Mainsail/Moonraker on the forwards; Octopus F446 emulated on USB 1-1.2 (by-id link); Klipper ready 449 s
+  (first klippy start compiles c_helper on the Pi); run-test 3-layer square complete. SV08 (from a copy of sv08-stock)
+  and CB1 (generic-cb1) to Klipper ready on the same build, fstrim there: 3.1 / 3.6 GiB trimmed, image files shrank.
+- **Not done:** ADXL345 on SPI0 (design in ~/scribbler-work/src/rpi3b-work/NOTES.md), header UART routing by GPIO14/15
+  (PL011 = first -serial, mini UART = second, as raspi3b), GPIO inputs/edge interrupts, Wi-Fi/BT (mmc1 timeouts ~20 s per
+  boot), HDMI (vc4/v3d), expgpio (ACT/PWR LEDs), 32-bit images (arm_64bit=0), overlay_map.dtb.
