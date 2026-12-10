@@ -508,6 +508,30 @@ What is chosen or left out:
   into a dock not deep enough, so that the head falls, is not modelled either.
 - **Friction and force:** none. A hand goes where it is pushed until something stops it.
 
+### The QIDI Plus 4's touch screen is not registered
+
+The Plus 4's screen is a TJC panel with a processor of its own. scribbler runs the panel's own
+firmware and QIDI's screen program on it. A real panel has also been registered by TJC. The
+emulated one has not, and scribbler does not make a registration up, so the panel's firmware
+treats it as an unregistered panel:
+
+- **From the start:** a coloured band with the word "unregistered!" lies across the middle of every
+  page and hides what is under it. The rest of the page is readable, and touch works.
+- **After about 10 minutes:** the screen program's text and numbers disappear. Pictures, icons and
+  the band stay. In our runs this came 10 to 12 minutes after the start.
+- **Touch, once the text has gone:** about half of the taps do nothing. In our tests all 16 taps
+  before the text went changed the page, and 12 of 26 after it. The panel still reports every
+  touch. Our guess, not proven, is that QIDI's program on the main board loses some of them among
+  the panel's error messages about the missing text.
+
+Klipper and printing are not affected. What you can do:
+
+- **Use the printer's web page** (Fluidd). It works throughout.
+- **Stop and start the printer**, when it is not printing: text and touch come back, for about as
+  long again.
+- **Leave the screen out:** `scribbler set ID screen=off`, from the next start. It also saves the
+  processor core the panel takes.
+
 ## Time on a busy computer
 
 A printer is several emulators (its main computer and each emulated chip) whose clocks must

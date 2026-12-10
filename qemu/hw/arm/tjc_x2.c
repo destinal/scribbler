@@ -22,11 +22,13 @@
  * The display (tjc_x2_display.c.inc) is a QEMU graphic console, 800 x 480 as the firmware sets the controller up;
  * touch (tjc_x2_touch.c.inc) comes from QEMU's absolute pointer: a capacitive controller on the bit-banged I2C bus
  * (touch=gt or touch=ft) or, for model=TJC8048X250_011R, the resistive screen's converter at 0x4000c000.
- * The serial flash (32 MiB here) holds, as on a panel whose program was downloaded: the factory records at 0x110000
+ * The serial flash (32 MiB here) holds, as on a panel whose program was downloaded: the factory record at 0x110000
  * (ours, synthetic), the settings block at 0x120000/0x130000 (with the touch calibration) and the screen program at
  * 0x160000.
+ * The panel has no registration from TJC and none is made up for it: its firmware says so on the screen
+ * ("unregistered!"), and after some minutes it no longer draws the program's text. docs/fidelity.md tells the user.
  * flash=FILE keeps it between runs (made from tft=FILE the first time); a program downloaded into the panel stays.
- * The factory records are always written anew from the options (model=, touch=).
+ * The factory record is always written anew from the options (model=, touch=).
  * The panel's boot code (in the chip, not in the .tft) is stood in for: the firmware is taken from the screen program
  * in flash, its words un-XORed with its length (all but the header block at 0x1c8, which is stored as is), and put at
  * address 0, which is what the boot code leaves behind.
@@ -66,7 +68,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(TjcX2, TJC_X2_MACHINE)
 #define TJC_SDRAM_SIZE  (8 * MiB)
 #define TJC_XIP_BASE    0x10000000
 #define TJC_XIP_SIZE    (256 * MiB)
-#define TJC_FLASH_RECORDS 0x110000       /* the factory records */
+#define TJC_FLASH_RECORDS 0x110000       /* the factory record */
+#define TJC_FLASH_REGISTRATION 0x110800  /* a registered panel's second record: left empty */
 #define TJC_FLASH_SETTINGS 0x120000      /* the settings block (and its second home at 0x130000) */
 #define TJC_FLASH_PROGRAM 0x160000       /* where the panel keeps the screen program */
 #define TJC_RES_TABLE   0x20000          /* the .tft's resource table: 12 x {addr, len, type...}, addr from here */
@@ -763,12 +766,12 @@ static const MemoryRegionOps cache_ops = {
     .valid = { .min_access_size = 4, .max_access_size = 4 },
 };
 
-/* ---- the panel's factory records, made here: OUR OWN synthetic content (scribbler's), not copied from any panel.
+/* ---- the panel's factory record, made here: OUR OWN synthetic content (scribbler's), not copied from any panel.
  *
- * The firmware reads two 0x80-byte records from flash: "GFYR" at 0x110000 (its first 0x24 bytes: the model string, 20
- * bytes, then the fields the firmware itself defaults to when the record is missing) and "DSDR" at 0x110800 (8 bytes,
- * then a check word over the flash chip's unique ID). Each record: 0x7c bytes XOR (0x0f + i), then a CRC word (the CRC
- * unit's, over the plain record's 31 words, the unique ID's 2 words and the tag's word). */
+ * The firmware reads a 0x80-byte record, "GFYR", at 0x110000: its first 0x24 bytes are the model string (20 bytes), then
+ * the fields the firmware itself defaults to when the record is missing. 0x7c bytes XOR (0x0f + i), then a CRC word (the
+ * CRC unit's, over the record's 31 words as stored, the flash chip's unique ID's 2 words and the tag's word).
+ * A panel registered by TJC has a second record, with its serial number. Ours is not registered: that place is empty. */
 
 static uint32_t crc_words(uint32_t crc, const uint8_t *p, size_t n)
 {
@@ -828,7 +831,7 @@ static void tjc_settings_block(TjcX2 *s)
     }
 }
 
-static void tjc_factory_records(TjcX2 *s)
+static void tjc_factory_record(TjcX2 *s)
 {
     static const char mark[] = "scribbler: synthetic factory record";
     uint8_t body[0x7c];
@@ -847,11 +850,8 @@ static void tjc_factory_records(TjcX2 *s)
     memcpy(body + 0x40, mark, sizeof(mark));
     tjc_record(s, TJC_FLASH_RECORDS, "GFYR", body);
 
-    memset(body, 0, sizeof(body));
-    memcpy(body, "SCRIBBLR", 8);                 /* the panel's serial number (comok shows it): ours */
-    stl_le_p(body + 8, crc_words(0x6ccee, fl_uid, 8));
-    memcpy(body + 0x40, mark, sizeof(mark));
-    tjc_record(s, TJC_FLASH_RECORDS + 0x800, "DSDR", body);
+    /* never registered (a flash file from a build that had a second record here loses it) */
+    memset(s->flash + TJC_FLASH_REGISTRATION, 0xff, 0x80);
 }
 
 /* ---- the stand-in for the boot code */
@@ -1008,7 +1008,7 @@ static void tjc_load(TjcX2 *s)
         tjc_settings_block(s);
         s->flash_dirty = true;
     }
-    tjc_factory_records(s);                      /* the panel's identity: always as the options say */
+    tjc_factory_record(s);                       /* the panel's identity: always as the options say */
 
     fw = g_malloc(TJC_FW_MAX);
     if (!tjc_firmware(s, fw)) {
