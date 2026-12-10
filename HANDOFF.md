@@ -14929,3 +14929,42 @@ The owner's report: "when I clear the bed, it clears in the main GUI, but it doe
 - **Not done:** ADXL345 on SPI0 (design in ~/scribbler-work/src/rpi3b-work/NOTES.md), header UART routing by GPIO14/15
   (PL011 = first -serial, mini UART = second, as raspi3b), GPIO inputs/edge interrupts, Wi-Fi/BT (mmc1 timeouts ~20 s per
   boot), HDMI (vc4/v3d), expgpio (ACT/PWR LEDs), 32-bit images (arm_64bit=0), overlay_map.dtb.
+
+## Where the Nebula Pad's emulator spends the host's CPU, and device accesses done in place (job padperf, 2026-12-09)
+
+A user's Ender-3 V3 SE (Nebula Smart Kit, SimpleAF, CFS) showed "speed compared with a real printer" at 5-50 %.
+Measured on a copy of the e3v3se-simpleaf snapshot with the mainboard chip simulated and a CH340 RS-485 adapter
+plus our CFS model attached (as the user), fast heating on, heat soak off, saved mesh; notes and raw files in
+~/scribbler-work/src/padperf-work (NOTES.md, runs/).
+- **The pad's emulator** (qemu-system-mipsel, two vCPU threads, MTTCG): 76-84 % of a host core idle at Klipper ready,
+  90-110 % printing. The guest itself is 75 % idle at ready (Moonraker 13 %, Klipper 4 %, the screen 1 %) and
+  42-60 % busy printing (Klipper 18 %, Moonraker 16 % of both cores).
+- **perf** (cpu-clock:u, the same picture idle and printing): translated code 38-42 %; looking up the next block
+  where the jump cache misses (qht) ~16 %; unwinding a host pc to the guest's state ~7.5 % (from cpu_io_recompile,
+  below); QEMU's TLB ~10 %; the guest TLB (r4k_*) 2 %; device models and interrupts ~2 % (no single device above
+  0.2 %); the main loop thread 7-12 %. The screen (DPU) does not show.
+- **USB start-of-frame interrupts:** with anything on the USB socket the board's high-speed hub is there, and
+  Linux's dwc2 keeps the SOF interrupt on while a periodic endpoint is queued (the hub's always is): 8000
+  interrupts a second, as a real board takes them. Measured with usb_hub=usb1 (full speed: 1000 a second; for
+  measuring only, not the board's hub): about 20 % of a host core at idle, ~28 us of the host for each.
+- **Fix (b9c3559):** QEMU (since 8.1.2) gives up a translated block at every device access that is not its last
+  instruction, unwinds, and runs the access as a block of its own. The X2000/X2600 machines now do device accesses
+  in place (tcg_io_in_place, also without instruction counting): idle 76-77 % -> 68 % of a host core; printing
+  (from 100 s into the run, two runs each) pad 98/99 % -> 95/93 %, time at real speed 79.3/78.5 % -> 81.8/84.3 %,
+  mean speed 96.3/95.6 % -> 97.0/97.3 %. Faithful: none of these devices changes the address space after the start
+  (QEMU's reason for the rule); an interrupt an access raises is taken at the end of the block, a few instructions
+  later. SCRIBBLER_IO_IN_PLACE=0: as before.
+- **Where the 5 % comes from:** almost all of it in the first ~100 s of a print (START_PRINT: homing and probing),
+  from the simulated mainboard chip's trsync guard (mcu.err: "a trsync deadline was down to 91.6 ms away; time passed
+  at down to 1/20 for 0.26-1.8 s", every ~0.3 s), not from the pad being short of the host's CPU. Wall time of the
+  benchy run did not change with this commit (522-526 s).
+- **No change seen** on a stock KE at idle (no USB attachment, so no dwc2 and its interrupts: 42-44 % before, 42-51 %
+  after with the host's load rising to 6.7). Retrying a NAKed USB bulk IN every 2 ms instead of 250 us (a private knob, not
+  committed) gained nothing measurable. A 512-entry cache of unwinds (in place of the one kept) gained nothing alone:
+  the unwinds came from cpu_io_recompile, which does its own look-up; not committed.
+- **Not done (candidates, faithful):** (1) user-mode jump-cache entries kept across a change of ASID on MIPS (ASID
+  tags, as the ARM side has since bbdbdbf): the qht look-ups are the largest item left (~16 %), estimated 5-10 % of
+  the pad's CPU, days of work and the stale-code tests (selfmod, stress) of the cpuspeed/mipsspeed jobs; (2) the dwc2
+  frame (SOF) timer in a thread of its own instead of the main loop (each SOF is a main-loop pass, ~11 us; ~8 % of a
+  core at 8000/s), portable through qemu_thread and qemu_sleep_ns_precise; (3) the trsync guard's 1/20 during
+  homing and probing (above) - the lag-control jobs' ground.
