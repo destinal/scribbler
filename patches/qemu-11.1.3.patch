@@ -2860,6 +2860,47 @@ index a7651f8..e6a6499 100644
      memset(s->vectors, 0, sizeof(s->vectors));
      memset(s->sec_vectors, 0, sizeof(s->sec_vectors));
      s->prigroup[M_REG_NS] = 0;
+diff --git a/hw/intc/armv7m_nvic.c b/hw/intc/armv7m_nvic.c
+index e6a6499..1468a92 100644
+--- a/hw/intc/armv7m_nvic.c
++++ b/hw/intc/armv7m_nvic.c
+@@ -2595,13 +2595,31 @@ static MemTxResult nvic_sysreg_write(void *opaque, hwaddr addr,
+     case 0x180 ... 0x1bf: /* NVIC Clear enable */
+         startvec = 8 * (offset - 0x180) + NVIC_FIRST_IRQ;
+ 
+-        for (i = 0, end = size * 8; i < end && startvec + i < s->num_irq; i++) {
+-            if (value & (1 << i) &&
+-                (attrs.secure || s->itns[startvec + i])) {
+-                s->vectors[startvec + i].enabled = setval;
++        {
++            /*
++             * scribbler (nvic_enable_fast): nvic_recompute_state reads a vector's
++             * enable bit only together with its pending bit (vectpending,
++             * vectpending_prio, vectpending_is_s_banked); exception_prio comes from
++             * the active bits alone. Enabling or disabling a vector that is neither
++             * pending nor active (a firmware's critical sections, thousands of
++             * times a second) changes none of them, so the scan of every vector is
++             * skipped then.
++             */
++            bool changed = false;
++
++            for (i = 0, end = size * 8; i < end && startvec + i < s->num_irq; i++) {
++                if (value & (1 << i) &&
++                    (attrs.secure || s->itns[startvec + i])) {
++                    VecInfo *vec = &s->vectors[startvec + i];
++
++                    changed |= vec->enabled != setval && (vec->pending || vec->active);
++                    vec->enabled = setval;
++                }
++            }
++            if (changed) {
++                nvic_irq_update(s);
+             }
+         }
+-        nvic_irq_update(s);
+         goto exit_ok;
+     case 0x200 ... 0x23f: /* NVIC Set pend */
+         /* the special logic in armv7m_nvic_set_pending()
 diff --git a/hw/mips/Kconfig b/hw/mips/Kconfig
 index b59cb2f..e886752 100644
 --- a/hw/mips/Kconfig

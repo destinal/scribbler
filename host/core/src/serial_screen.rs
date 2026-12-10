@@ -69,13 +69,11 @@ pub fn args(board: &Board, settings: &serde_json::Value, dir: &Path, vnc: &str, 
         m += &format!(",tft={}", comma(&program(board)?));
     }
     let mut a: Vec<OsString> = Vec::new();
-    // (its clock is its count of instructions, about a real panel's speed: when this computer is busy the panel and its line
-    // slow down together, instead of the line outrunning the panel - its firmware answers that with "buffer overflow")
+    // (no -icount: the panel's firmware touches its devices all the time, and counted instructions made it crawl; it keeps
+    // up with its line on the host's clock, and it is parked while it only spins - tjc_x2.c "idle")
     for s in [
         "-display",
         "none",
-        "-icount",
-        "shift=2,sleep=on,align=on",
         "-vnc",
         vnc,
         "-M",

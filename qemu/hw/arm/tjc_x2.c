@@ -43,11 +43,14 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/arm/armv7m.h"
+#include "hw/arm/boot.h"
 #include "hw/arm/machines-qom.h"
 #include "hw/misc/unimp.h"
 #include "chardev/char-fe.h"
 #include "system/address-spaces.h"
 #include "system/system.h"
+#include "system/runstate.h"
+#include "system/reset.h"
 #include "target/arm/cpu.h"
 #include "ui/console.h"
 #include "ui/input.h"
@@ -77,6 +80,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(TjcX2, TJC_X2_MACHINE)
 #define R_SYS_PINFLASH  0x2dc            /* bit 2: the first flash chip selected */
 #define FL_BASE         0x1000
 #define TIM_BASE        0x7000
+#define SPI_BASE        0x3000           /* SPI master: the SD card slot (no card here) */
 #define TIM_US          0x7124           /* free-running microsecond counter */
 
 typedef struct TjcUart {
@@ -117,6 +121,13 @@ struct TjcX2 {
     uint32_t cache_regs[0x200 / 4];
     uint32_t d2_clut[2][256];
     uint32_t d2_isr;
+    bool spi_rx;
+    bool poll_streak;                   /* idle: the firmware only spinning since poll_t0 */
+    int64_t rx_last;                    /* the last byte on a line */
+    MemoryRegion nvic_watch;
+    int64_t poll_t0;
+    QEMUTimer *idle_timer;
+    QEMUTimer *wdog_timer;
     qemu_irq lcd_irq;
     QEMUTimer *lcd_timer;
     QemuConsole *con;
@@ -200,7 +211,8 @@ static void uart_receive(void *opaque, const uint8_t *buf, int size)
     for (int i = 0; i < size && u->count < sizeof(u->fifo); i++) {
         u->fifo[(u->head + u->count++) % sizeof(u->fifo)] = buf[i];
     }
-    u->rx_next = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + size * uart_char_ns(u);
+    u->m->rx_last = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    u->rx_next = u->m->rx_last + size * uart_char_ns(u);
     uart_update(u);
 }
 
@@ -294,6 +306,8 @@ static void tim_expired(void *opaque)
 }
 
 static void tjc_flash_changed(TjcX2 *s);
+static void tjc_busy(TjcX2 *s);
+static void tjc_wdog_arm(TjcX2 *s);
 
 /* ---- the serial flash: a SPI NOR chip behind the controller at 0x40001000
  *
@@ -393,6 +407,7 @@ static uint64_t xip_read(void *opaque, hwaddr addr, unsigned size)
     uint8_t ph = s->fl_cmd >> 8;
     uint64_t v = 0;
 
+    tjc_busy(s);
     if ((ph & FL_PH_READ) && !(ph & FL_PH_ADDR)) {
         for (unsigned i = 0; i < size; i++) {
             v |= (uint64_t)flash_reply(s, s->fl_cmd & 0xff, s->fl_idx++) << (8 * i);
@@ -476,6 +491,51 @@ static const MemoryRegionOps xip_ops = {
 #include "tjc_x2_display.c.inc"
 #include "tjc_x2_touch.c.inc"
 
+/* ---- idle: the firmware never sleeps (no WFI). With nothing to do it spins: its main loop checks its queues between
+ * interrupt enables in the NVIC (its critical sections), and its delays read the microsecond clock (0x40007124). When
+ * it has done only that for TJC_IDLE_AFTER, with no byte on its line for TJC_IDLE_QUIET, its processor is parked as a
+ * WFI would park it, for TJC_IDLE_SLICE at a time, always just after an enable (interrupts on); any interrupt (a byte,
+ * a touch, its 4 ms tick) wakes it at once. It sees the same registers and the true time throughout: its loop just
+ * goes round less often, and a delay may end up to a slice late, as an interrupt on the real panel would make it.
+ * The NVIC's enable and pending registers are watched through a window that passes every access on unchanged. */
+#define TJC_IDLE_AFTER  (200 * SCALE_US)
+#define TJC_IDLE_SLICE  (500 * SCALE_US)
+#define TJC_IDLE_QUIET  (2 * SCALE_MS)
+
+static void tjc_busy(TjcX2 *s)
+{
+    s->poll_streak = false;
+}
+
+static void tjc_idle_wake(void *opaque)
+{
+    CPUState *cs = first_cpu;
+
+    if (cs->halted) {
+        cs->halted = 0;
+        qemu_cpu_kick(cs);
+    }
+}
+
+/* the firmware spun once more (read the clock, enabled an interrupt); `may_park`: interrupts are on here */
+static void tjc_spin(TjcX2 *s, bool may_park)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    if (!s->poll_streak) {
+        s->poll_streak = true;
+        s->poll_t0 = now;
+        return;
+    }
+    if (!may_park || now - s->poll_t0 < TJC_IDLE_AFTER || now - s->rx_last < TJC_IDLE_QUIET ||
+        s->uart[0].count || s->uart[1].count || s->touch_ready) {
+        return;
+    }
+    first_cpu->halted = 1;
+    cpu_exit(first_cpu);
+    timer_mod(s->idle_timer, now + TJC_IDLE_SLICE);
+}
+
 /* ---- the peripheral space */
 
 /* status bits the firmware waits on that the hardware sets at once here (what each waits for, from the code) */
@@ -487,16 +547,21 @@ static const struct { hwaddr off; uint32_t set, clear; } done_bits[] = {
 static uint64_t io_read(void *opaque, hwaddr off, unsigned size)
 {
     TjcX2 *s = opaque;
+
     uint64_t v = 0;
     hwaddr w = off & ~3;
 
+    if (w != TIM_US) {
+        tjc_busy(s);
+    }
     if (uart_read(s, w, &v)) {
         return v >> (8 * (off & 3));
     }
     switch (w) {
     case TIM_US:
         v = (uint32_t)now_us();
-        break;
+        tjc_spin(s, false);
+        return v >> (8 * (off & 3));
     case 0xa014:
         v = s->crc;
         break;
@@ -505,6 +570,13 @@ static uint64_t io_read(void *opaque, hwaddr off, unsigned size)
         break;
     case D2_BASE + 0x04:
         v = s->d2_isr;
+        break;
+    case SPI_BASE + 0x60:                       /* received byte: no SD card in the slot, its line stays high */
+        v = 0xff;
+        s->spi_rx = false;
+        break;
+    case SPI_BASE + 0x64:                       /* status: each byte is sent at once; bit 19 = a byte came in */
+        v = 0x100 | (s->spi_rx ? 0x80000 : 0);
         break;
     case 0xc010:
         v = touch_adc(s);
@@ -533,6 +605,7 @@ static void io_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
     TjcX2 *s = opaque;
     hwaddr w = off & ~3;
 
+    tjc_busy(s);
     if (size < 4) {
         uint32_t mask = (size == 1 ? 0xffu : 0xffffu) << (8 * (off & 3));
 
@@ -560,12 +633,22 @@ static void io_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
         d2_write(s, w - D2_BASE, v);
         return;
     }
+    if (w == SPI_BASE + 0x60) {                 /* a byte out, one in */
+        s->spi_rx = true;
+    }
     if (w >= LCD_BASE && w < LCD_BASE + 0x100) {
         lcd_write(s, w - LCD_BASE, v);
         return;
     }
     if (tjc_is_port(w)) {
         tjc_port_write(s, w, v);
+    }
+    if (w == 0x8000) {                          /* watchdog key */
+        if (v == 0xcccc || (v == 0xaaaa && timer_pending(s->wdog_timer))) {
+            s->regs[0x8000 / 4] = 0;
+            tjc_wdog_arm(s);
+        }
+        return;
     }
     if (w == FL_BASE + 0x08) {
         s->regs[w / 4] = v;
@@ -757,13 +840,82 @@ static void tjc_flash_changed(TjcX2 *s)
 
 /* ---- the stand-in for the boot code: the flash as the panel has it, the firmware from the program in it */
 
+#define TJC_FW_MAX      (512 * KiB)      /* the firmware's room (the firmware's own copies of itself are this size) */
+
+/* the panel firmware of the screen program in flash, as the boot code leaves it at address 0 (TJC_FW_MAX bytes) */
+static bool tjc_firmware(TjcX2 *s, uint8_t *out)
+{
+    const uint8_t *prog = s->flash + TJC_FLASH_PROGRAM;
+    uint32_t fw_at = TJC_RES_TABLE + ldl_le_p(prog + TJC_RES_TABLE + 12);
+    uint32_t fw_len = ldl_le_p(prog + TJC_RES_TABLE + 16), key = fw_len - 8;
+
+    if (prog[3] != 'T' || fw_len < 0x200 || fw_len - 8 > TJC_FW_MAX ||
+        fw_at + fw_len > s->flash_size - TJC_FLASH_PROGRAM) {
+        return false;
+    }
+    memset(out, 0, TJC_FW_MAX);
+    for (uint32_t i = 8; i + 4 <= fw_len; i += 4) {
+        uint32_t at = i - 8;                     /* address in the image */
+        bool header = at >= TJC_FW_HDR && at < TJC_FW_HDR + TJC_FW_HDR_LEN;
+
+        stl_le_p(out + at, ldl_le_p(prog + fw_at + i) ^ (header ? 0 : key));
+    }
+    return true;
+}
+
+/* the watchdog (0x40008000, the firmware uses it only to restart itself, after a download): 0x00 key (0x5555 unlock,
+ * 0xaaaa reload, 0xcccc start), 0x04 prescaler (4 << n of the 32 kHz clock), 0x08 reload. On expiry the panel
+ * restarts: its boot code runs the program now in flash. */
+static void tjc_wdog_arm(TjcX2 *s)
+{
+    uint32_t psc = 4 << MIN(s->regs[0x8004 / 4] & 7, 6), reload = (s->regs[0x8008 / 4] & 0xfff) + 1;
+
+    timer_mod(s->wdog_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + (int64_t)psc * reload * NANOSECONDS_PER_SECOND / 32000);
+}
+
+static void tjc_wdog_expired(void *opaque)
+{
+    TjcX2 *s = opaque;
+    uint8_t *rom = rom_ptr(0, TJC_FW_MAX);
+
+    if (rom && !tjc_firmware(s, rom)) {
+        warn_report("tjc-x2: no panel firmware in the program in flash; the panel restarts with the one it had");
+    }
+    qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+}
+
+/* the panel's own devices at a restart (its flash keeps what it holds) */
+static void tjc_reset(void *opaque)
+{
+    TjcX2 *s = opaque;
+
+    memset(s->regs, 0, sizeof(s->regs));
+    memset(s->port_out, 0, sizeof(s->port_out));
+    for (int i = 0; i < 2; i++) {
+        s->uart[i].count = 0;
+        s->uart[i].head = 0;
+    }
+    for (int i = 0; i < ARRAY_SIZE(s->tim); i++) {
+        if (s->tim[i].t) {
+            timer_del(s->tim[i].t);
+        }
+    }
+    timer_del(s->wdog_timer);
+    s->fl_cmd = s->fl_idx = s->fl_addr = 0;
+    s->fl_4byte = false;
+    s->d2_isr = 0;
+    s->spi_rx = false;
+    s->poll_streak = false;
+    s->i2c_state = I2C_IDLE;
+    s->i2c_sda = 1;
+    s->touch_ready = false;
+}
+
 static void tjc_load(TjcX2 *s)
 {
     gchar *raw;
     gsize len;
     GError *gerr = NULL;
-    uint32_t fw_at, fw_len, key;
-    const uint8_t *prog;
     uint8_t *fw;
 
     s->flash_size = 32 * MiB;
@@ -804,24 +956,43 @@ static void tjc_load(TjcX2 *s)
     }
     tjc_factory_records(s);                      /* the panel's identity: always as the options say */
 
-    prog = s->flash + TJC_FLASH_PROGRAM;
-    fw_at = TJC_RES_TABLE + ldl_le_p(prog + TJC_RES_TABLE + 12);
-    fw_len = ldl_le_p(prog + TJC_RES_TABLE + 16);
-    if (prog[3] != 'T' || fw_len < 0x200 || fw_len > 4 * MiB || fw_at + fw_len > s->flash_size - TJC_FLASH_PROGRAM) {
+    fw = g_malloc(TJC_FW_MAX);
+    if (!tjc_firmware(s, fw)) {
         error_report("tjc-x2: the panel's flash holds no screen program with a panel firmware");
         exit(1);
     }
-    key = fw_len - 8;
-    fw = g_malloc(fw_len);
-    for (uint32_t i = 0; i + 4 <= fw_len; i += 4) {
-        uint32_t at = i - 8;                     /* address in the image */
-        bool header = i >= 8 && at >= TJC_FW_HDR && at < TJC_FW_HDR + TJC_FW_HDR_LEN;
-
-        stl_le_p(fw + i, ldl_le_p(prog + fw_at + i) ^ (header ? 0 : key));
-    }
-    rom_add_blob_fixed("tjc-firmware", fw + 8, fw_len - 8, 0);
+    rom_add_blob_fixed("tjc-firmware", fw, TJC_FW_MAX, 0);
     g_free(fw);
 }
+
+/* the window over the NVIC's enable / pending registers (0xe000e100..0xe000e2ff): every access goes on to the NVIC */
+static MemTxResult nvic_watch_read(void *opaque, hwaddr off, uint64_t *v, unsigned size, MemTxAttrs attrs)
+{
+    TjcX2 *s = opaque;
+
+    return memory_region_dispatch_read(&s->armv7m.nvic.sysregmem, 0x100 + off, v, size_memop(size) | MO_LE, attrs);
+}
+
+static MemTxResult nvic_watch_write(void *opaque, hwaddr off, uint64_t v, unsigned size, MemTxAttrs attrs)
+{
+    TjcX2 *s = opaque;
+    MemTxResult r = memory_region_dispatch_write(&s->armv7m.nvic.sysregmem, 0x100 + off, v, size_memop(size) | MO_LE,
+                                                 attrs);
+
+    if (off < 0x80) {
+        tjc_spin(s, true);                      /* an enable: interrupts on again */
+    } else if (off >= 0x100) {
+        tjc_busy(s);                            /* pending set / cleared: something is going on */
+    }
+    return r;
+}
+
+static const MemoryRegionOps nvic_watch_ops = {
+    .read_with_attrs = nvic_watch_read,
+    .write_with_attrs = nvic_watch_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid = { .min_access_size = 1, .max_access_size = 4 },
+};
 
 static void tjc_init(MachineState *machine)
 {
@@ -853,9 +1024,12 @@ static void tjc_init(MachineState *machine)
     qdev_connect_clock_in(armv7m, "cpuclk", s->sysclk);
     object_property_set_link(OBJECT(armv7m), "memory", OBJECT(sys), &error_abort);
     sysbus_realize(SYS_BUS_DEVICE(armv7m), &error_fatal);
+    armv7m_load_kernel(s->armv7m.cpu, NULL, 0, TJC_SDRAM_SIZE);  /* (no file: only the processor's reset at a restart) */
 
     memory_region_init_io(&s->cache, NULL, &cache_ops, s, "tjc.cache", 0x1000);
     memory_region_add_subregion_overlap(&s->armv7m.container, 0xe0042000, &s->cache, 10);
+    memory_region_init_io(&s->nvic_watch, NULL, &nvic_watch_ops, s, "tjc.nvic-watch", 0x200);
+    memory_region_add_subregion_overlap(&s->armv7m.container, 0xe000e100, &s->nvic_watch, 10);
 
     static const struct { uint32_t base; int irq; } uarts[2] = { { 0x6000, 20 }, { 0x42000, 62 } };
     for (int i = 0; i < 2; i++) {
@@ -873,6 +1047,9 @@ static void tjc_init(MachineState *machine)
     s->tim[3].t = timer_new_ns(QEMU_CLOCK_VIRTUAL, tim_expired, &s->tim[3]);
     tjc_display_init(s, NULL, armv7m);
     tjc_touch_init(s);
+    s->idle_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, tjc_idle_wake, s);
+    s->wdog_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, tjc_wdog_expired, s);
+    qemu_register_reset(tjc_reset, s);
     s->flash_timer = timer_new_ms(QEMU_CLOCK_REALTIME, tjc_flash_save_timer, s);
     s->flash_exit.notify = tjc_flash_exit;
     qemu_add_exit_notifier(&s->flash_exit);
