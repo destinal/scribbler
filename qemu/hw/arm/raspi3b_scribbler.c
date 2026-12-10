@@ -25,6 +25,10 @@
  *     (hcd-dwc2), its first port the Ethernet chip (scribbler-smsc95xx, 0424:ec00: "-nic
  *     ...,model=lan9514"; no -nic: the chip with no cable), ports 2-5 the board's four USB-A
  *     sockets (bus "usb-bus.0", ports "1.2" ... "1.5": chips' USB cables go there).
+ *   - An ADXL345 on the 40-pin header's SPI0, its select on CE0 (GPIO8), where the printer's
+ *     description has one there ("cs": "host:gpio8"; accel-desc=printer.json, world=FILE: the
+ *     printer's World, which the chips' emulators share): printer_boards.c's accelerometer, made by
+ *     host_accel.c.inc.  Linux's spi-bcm2835 drives CE0 as a GPIO (cs-gpios in the board's tree).
  *
  * Not modelled here: the 40-pin header's UART routing by GPIO14/15's function (the PL011 is the
  * first -serial, the mini UART the second, as in raspi3b), GPIO inputs and their interrupts, the
@@ -45,6 +49,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/usb/usb.h"
+#include "hw/ssi/ssi.h"
 #include "target/arm/cpu-qom.h"
 #include "net/net.h"
 #include "qom/object.h"
@@ -56,6 +61,13 @@
 #define PI3B_TIMER_HZ       19200000
 #define PI3B_GPU_MEM_MIB    64          /* the firmware's default on a 1 GB board */
 #define PI3B_DTB_ROOM       (256 * KiB) /* room for what QEMU adds after the plan (memory, chosen) */
+
+#define PI3B_ACCEL_CS_GPIO  8           /* SPI0's CE0 */
+
+/* printer_boards.c (host_accel.c.inc) */
+void *pb_host_accel_new(const char *desc_path, const char *world_path, int gpio);
+void pb_host_accel_select(void *h, bool selected);
+uint8_t pb_host_accel_byte(void *h, uint8_t out);
 
 #define TYPE_PI3B_MACHINE MACHINE_TYPE_NAME("raspi3b-scribbler")
 OBJECT_DECLARE_SIMPLE_TYPE(Pi3bState, PI3B_MACHINE)
@@ -83,7 +95,70 @@ struct Pi3bState {
     uint32_t revision;
     char *model;
     uint32_t gpu_mem;
+    /* an accelerometer on SPI0 (CE0), where the printer's description has one there */
+    char *accel_desc, *world;
 };
+
+/* ---- a device on SPI0 with its select on a GPIO: the accelerometer (host_accel.c.inc) ---- */
+#define TYPE_PI3B_SPI_ACCEL "scribbler-pi3b-spi-accel"
+OBJECT_DECLARE_SIMPLE_TYPE(Pi3bSpiAccel, PI3B_SPI_ACCEL)
+
+struct Pi3bSpiAccel {
+    SSIPeripheral parent_obj;
+    void *accel;
+    bool high;                      /* its select line (input "select"): high is not selected */
+};
+
+static uint32_t pi3b_spi_accel_transfer(SSIPeripheral *dev, uint32_t val)
+{
+    Pi3bSpiAccel *d = PI3B_SPI_ACCEL(dev);
+
+    /* (the bus ORs what its devices send: one not selected sends nothing) */
+    return d->high ? 0 : pb_host_accel_byte(d->accel, val);
+}
+
+static void pi3b_spi_accel_select(void *opaque, int n, int level)
+{
+    Pi3bSpiAccel *d = opaque;
+
+    if (!!level != d->high) {
+        d->high = level;
+        pb_host_accel_select(d->accel, !level);
+    }
+}
+
+static void pi3b_spi_accel_realize(SSIPeripheral *dev, Error **errp)
+{
+    Pi3bSpiAccel *d = PI3B_SPI_ACCEL(dev);
+
+    d->high = true;
+    qdev_init_gpio_in_named(DEVICE(dev), pi3b_spi_accel_select, "select", 1);
+}
+
+static void pi3b_spi_accel_class_init(ObjectClass *oc, const void *data)
+{
+    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(oc);
+
+    k->realize = pi3b_spi_accel_realize;
+    k->transfer = pi3b_spi_accel_transfer;
+    k->cs_polarity = SSI_CS_NONE;   /* (its select is its own input, which starts high: not selected) */
+}
+
+/* the accelerometer, where the description has one on CE0: on SPI0's bus, its select GPIO8's output */
+static void pi3b_spi_accel(Pi3bState *s)
+{
+    BCMSocPeripheralBaseState *ps = BCM_SOC_PERIPHERALS_BASE(&s->soc.peripherals);
+    void *accel = pb_host_accel_new(s->accel_desc, s->world, PI3B_ACCEL_CS_GPIO);
+    DeviceState *dev;
+
+    if (!accel) {
+        return;
+    }
+    dev = qdev_new(TYPE_PI3B_SPI_ACCEL);
+    PI3B_SPI_ACCEL(dev)->accel = accel;
+    ssi_realize_and_unref(dev, ps->spi[0].bus, &error_fatal);
+    qdev_connect_gpio_out(DEVICE(&s->soc.peripherals.gpio), PI3B_ACCEL_CS_GPIO, qdev_get_gpio_in_named(dev, "select", 0));
+}
 
 static void pi3b_add_param(GArray *to, const char *nv)
 {
@@ -339,6 +414,33 @@ static void pi3b_init(MachineState *machine)
 
     raspi_base_machine_init(machine, &soc->parent_obj);
     pi3b_lan9514(s);
+    pi3b_spi_accel(s);
+}
+
+static char *pi3b_get_accel_desc(Object *obj, Error **errp)
+{
+    return g_strdup(PI3B_MACHINE(obj)->accel_desc);
+}
+
+static void pi3b_set_accel_desc(Object *obj, const char *value, Error **errp)
+{
+    Pi3bState *s = PI3B_MACHINE(obj);
+
+    g_free(s->accel_desc);
+    s->accel_desc = g_strdup(value);
+}
+
+static char *pi3b_get_world(Object *obj, Error **errp)
+{
+    return g_strdup(PI3B_MACHINE(obj)->world);
+}
+
+static void pi3b_set_world(Object *obj, const char *value, Error **errp)
+{
+    Pi3bState *s = PI3B_MACHINE(obj);
+
+    g_free(s->world);
+    s->world = g_strdup(value);
 }
 
 static char *pi3b_get_firmware(Object *obj, Error **errp)
@@ -373,9 +475,20 @@ static void pi3b_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "boot-plan", pi3b_get_firmware, pi3b_set_firmware);
     object_class_property_set_description(oc, "boot-plan",
         "the start the VideoCore firmware would make: a plan file of the launcher's (see raspi3b_scribbler.c)");
+    object_class_property_add_str(oc, "accel-desc", pi3b_get_accel_desc, pi3b_set_accel_desc);
+    object_class_property_set_description(oc, "accel-desc",
+        "the printer's description (printer.json): an ADXL345 it has on \"host:gpio8\" is on SPI0, CE0");
+    object_class_property_add_str(oc, "world", pi3b_get_world, pi3b_set_world);
+    object_class_property_set_description(oc, "world", "the printer's World, the file its chips' emulators share (world=)");
 }
 
 static const TypeInfo pi3b_types[] = {
+    {
+        .name = TYPE_PI3B_SPI_ACCEL,
+        .parent = TYPE_SSI_PERIPHERAL,
+        .instance_size = sizeof(Pi3bSpiAccel),
+        .class_init = pi3b_spi_accel_class_init,
+    },
     {
         .name = TYPE_PI3B_MACHINE,
         .parent = TYPE_RASPI_BASE_MACHINE,

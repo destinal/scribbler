@@ -4908,6 +4908,9 @@ int main(void)
 OBJECT_DECLARE_SIMPLE_TYPE(BoardState, BOARDS_MACHINE)
 
 #define NMCU            5           /* the Snapmaker U1 has five: the mainboard's and one in each of four tool heads */
+/* the printer's computer as a chip of its own, for pins of its header ("host:gpio8": an ADXL345 on a Raspberry Pi's
+   SPI0 that Klipper's Linux process reads); no chip's emulator runs it: the computer's emulator has it (host_accel.c.inc) */
+#define HOST_CHIP       NMCU
 #define NDRIVER         8           /* the Sovol SV08 has seven: X, Y, four on Z, the extruder */
 #define NFAN            10          /* the hot end's, the model's, and (the Hi) a second on the model fan's drive; the Snapmaker U1: two in each of four heads, and the chamber's */
 #define NFAN_FIRST       3           /* ... of which a description always names this many */
@@ -5583,6 +5586,7 @@ typedef struct Accel {
     double arm_x, arm_y, arm_moved; /* where the head was at the first word; how far it has gone since, mm */
     int arm_peak_pct;
     int64_t arm_since;
+    int64_t next_at;                /* on the printer's computer: when the next measurement is due (accel_next()) */
 } Accel;
 #define ACCEL_LSB       (9806.65 * 0.0039)  /* an ADXL345's: mm/s^2 for one count (full resolution) */
 
@@ -5766,7 +5770,7 @@ typedef struct World {
 /* an accelerometer's reason is its chip's own: two measure at once (the Hi's, on two chips) and one stops */
 enum { SLOW_PROBE = 2, SLOW_ACCEL = 4 };
 #define SLOW_ACCEL_ON(chip) (SLOW_ACCEL << (chip))
-#define SLOW_ACCEL_ANY      (SLOW_ACCEL_ON(NMCU) - SLOW_ACCEL)
+#define SLOW_ACCEL_ANY      (SLOW_ACCEL_ON(HOST_CHIP + 1) - SLOW_ACCEL)
 
 /*
  * A PCF8574 on an I2C bus that the chip's firmware makes by hand on two of its pins (the K3's
@@ -8024,16 +8028,23 @@ static bool xy_steps_here(BoardState *s)
     return (xyh_writer[0] || pin_here(s, s->axis[AXIS_X].step_pin)) && (xyh_writer[1] || pin_here(s, s->axis[AXIS_Y].step_pin));
 }
 
+/* (one on the printer's computer, whose emulator does not wait: host_accel.c.inc) */
+#define HOST_ACCEL_LATE_NS  (5 * SCALE_MS)
+static void host_follow_short(ResFollow *a, int64_t t);
+
 /* how far behind its own time an accelerometer takes the steps */
 static int64_t accel_late_ns(BoardState *s)
 {
+    if (s->chip == HOST_CHIP) {
+        return HOST_ACCEL_LATE_NS;
+    }
     return xy_steps_here(s) || !s->world_path || accel_sync_on() ? 0 : icount_align_advance_ns + SCALE_MS;
 }
 
 /* another chip's emulator steps X and Y, and an accelerometer here waits for its steps (follow_sync()) */
 static bool follow_waits(BoardState *s)
 {
-    return !xy_steps_here(s) && s->world_path && accel_sync_on();
+    return !xy_steps_here(s) && s->world_path && accel_sync_on() && s->chip != HOST_CHIP;
 }
 
 /*
@@ -8149,6 +8160,8 @@ static int64_t follow_now(ResFollow *a, bool *hist)
     }
     if (follow_waits(s)) {
         follow_sync(a, t);
+    } else if (s->chip == HOST_CHIP) {
+        host_follow_short(a, t);
     }
     *hist = true;
     return t;
@@ -8563,11 +8576,17 @@ static bool accel_log_start(BoardState *s, const char *stem, int64_t t0, Error *
  * Measuring ends: on the emulator's stderr, how long it waited for the stepping chip's emulator
  * (follow_sync()) since it began - the price of taking the steps at this emulator's own time.
  */
+static void host_accel_said(Accel *a, const char *why);
+
 static void accel_sync_said(Accel *a, const char *why)
 {
     ResFollow *f = &a->f;
     double span = (get_clock() - f->sync_since) / 1e9;
 
+    if (f->sync_since && a->board->chip == HOST_CHIP) {
+        host_accel_said(a, why);
+        return;
+    }
     if (!f->sync_since || !follow_waits(a->board)) {
         return;
     }
@@ -8595,7 +8614,8 @@ static void accel_start(Accel *a)
     a->head = a->count = 0;
     a->lost = a->taking = false;
     a->due[0] = a->due[1] = 0;
-    timer_mod(a->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + accel_period(a));
+    a->next_at = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + accel_period(a);
+    timer_mod(a->timer, a->next_at);
 }
 
 /* an LSM6DSO queues a word; full (512 words, or the fill level if the queue is held to that): the oldest is lost */
@@ -8661,6 +8681,21 @@ static double accel_knock(Accel *a, int i, double dt)
     return out;
 }
 
+/*
+ * The next measurement, a period on.  A chip's emulator keeps its timers to the instruction (icount):
+ * from now.  The computer's emulator does not: its main loop takes a timer up to some tens of
+ * microseconds late, and from now each delay would add up (some 3000 measurements a second where the
+ * chip makes 3200) - from when this one was due, as the chip's own clock goes; after a pause (the
+ * machine stopped) from now.
+ */
+static void accel_next(Accel *a, int period)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+
+    a->next_at = a->board->chip == HOST_CHIP && a->next_at + period > now - 20 * SCALE_MS ? a->next_at + period : now + period;
+    timer_mod(a->timer, a->next_at);
+}
+
 static void accel_sample(void *opaque)
 {
     Accel *a = opaque;
@@ -8710,7 +8745,7 @@ static void accel_sample(void *opaque)
                         coordinate(s, AXIS_X), coordinate(s, AXIS_Y), v[0], v[1], v[2]);
             }
         }
-        timer_mod(a->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + period);
+        accel_next(a, period);
         return;
     }
     if (a->count == ACCEL_FIFO && a->d->lis2dw && a->taking) {
@@ -8750,7 +8785,7 @@ static void accel_sample(void *opaque)
     }
     a->count++;
     a->fresh = true;
-    timer_mod(a->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + period);
+    accel_next(a, period);
 }
 
 /*
@@ -11751,6 +11786,37 @@ static void lcd_init(BoardState *s)
 
 #include "chip_rejoin.c.inc"     /* rejoin=on: a chip's emulator started anew while the printer runs */
 
+/* the description's accelerometer i, where this emulator runs the chip its select line is on (or the printer's computer's: host_accel.c.inc) */
+static void accel_setup(BoardState *s, int i)
+{
+    Accel *a = &s->accel[i];
+
+    a->board = s;
+    a->d = &s->d->accel[i];
+    if (!pin_here(s, a->d->cs)) {
+        return;
+    }
+    a->clk = true;
+    a->f.board = s;
+    a->f.head = a->d->head;
+    if (a->d->res.n) {
+        a->f.prof = a->d->res;
+    } else {
+        res_default(&a->f.prof, a->d->hz, a->d->feels);
+    }
+    accel_noise_init(a, i);
+    a->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, accel_sample, a);
+    if (a->d->lsm6dso) {
+        a->words = g_malloc0(sizeof(a->words[0]) * LSM_WORDS);
+        a->talk_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, lsm_left_alone, a);
+        lsm_reset(a);
+    } else if (a->d->lis2dw) {
+        lis2dw_reset(a);
+    } else {
+        a->reg[0x2c] = 0x0a;
+    }
+}
+
 static void board_init(BoardState *s)
 {
     const BoardDesc *d = s->d;
@@ -11971,32 +12037,7 @@ static void board_init(BoardState *s)
     touch_update(s);
     ap_init(s);
     for (i = 0; i < NACCEL; i++) {
-        Accel *a = &s->accel[i];
-
-        a->board = s;
-        a->d = &d->accel[i];
-        if (!pin_here(s, a->d->cs)) {
-            continue;
-        }
-        a->clk = true;
-        a->f.board = s;
-        a->f.head = a->d->head;
-        if (a->d->res.n) {
-            a->f.prof = a->d->res;
-        } else {
-            res_default(&a->f.prof, a->d->hz, a->d->feels);
-        }
-        accel_noise_init(a, i);
-        a->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, accel_sample, a);
-        if (a->d->lsm6dso) {
-            a->words = g_malloc0(sizeof(a->words[0]) * LSM_WORDS);
-            a->talk_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, lsm_left_alone, a);
-            lsm_reset(a);
-        } else if (a->d->lis2dw) {
-            lis2dw_reset(a);
-        } else {
-            a->reg[0x2c] = 0x0a;
-        }
+        accel_setup(s, i);
     }
     for (i = 0; i < d->ngauge; i++) {
         Gauge *g = &s->gauge[i];
@@ -12114,6 +12155,8 @@ static void desc_put_pin(GString *o, const char *key, int pin)
 {
     if (pin == NOPIN) {
         g_string_append_printf(o, "\"%s\": null, ", key);
+    } else if (pin >> 8 == HOST_CHIP) {
+        g_string_append_printf(o, "\"%s\": \"host:gpio%d\", ", key, pin & 0xff);
     } else {
         g_string_append_printf(o, "\"%s\": \"%d:P%c%d\", ", key, pin >> 8, 'A' + (pin & 0xff) / 16, (pin & 0xff) % 16);
     }
@@ -12372,6 +12415,10 @@ static int desc_pin(const QDict *o, const char *key)
 
     if (!v) {
         return NOPIN;
+    }
+    /* a pin of the printer's computer: "host:gpio<n>", 0 to 53 (a Raspberry Pi's GPIO numbers; host_accel.c.inc) */
+    if (sscanf(v, "host:gpio%d", &n) == 1 && n >= 0 && n < 54) {
+        return P(HOST_CHIP, 'A' + n / 16, n % 16);
     }
     /* an RP2040's pins: "<chip>:gpio<n>", 0 to 29 (port A for 0-15, B for 16-29: rp2040.h) */
     if (sscanf(v, "%d:gpio%d", &mcu, &n) == 2 && mcu >= 0 && mcu < NMCU && n >= 0 && n < RP2040_NGPIO) {
@@ -14525,5 +14572,7 @@ static const TypeInfo boards_types[] = {
 };
 
 DEFINE_TYPES(boards_types)
+
+#include "host_accel.c.inc"
 
 #endif  /* PRINTER_BOARDS_TEST */
