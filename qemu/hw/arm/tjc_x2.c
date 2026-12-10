@@ -19,7 +19,9 @@
  *   0x40020000  DMA controller (IRQ 4)                             0x40024000  2D engine
  *   0x40026000  LCD controller (IRQ 48: once a frame)              0x40042000  second UART (IRQ 62)
  *   0xe0042000  cache controller
- * The display (tjc_x2_display.c.inc) is a QEMU graphic console, 800 x 480 as the firmware sets the controller up.
+ * The display (tjc_x2_display.c.inc) is a QEMU graphic console, 800 x 480 as the firmware sets the controller up;
+ * touch (tjc_x2_touch.c.inc) comes from QEMU's absolute pointer: a capacitive controller on the bit-banged I2C bus
+ * (touch=gt or touch=ft) or, for model=TJC8048X250_011R, the resistive screen's converter at 0x4000c000.
  * The serial flash (32 MiB here) holds, as on a panel whose program was downloaded: the factory records at 0x110000
  * (ours, synthetic), the settings block at 0x120000/0x130000 (with the touch calibration) and the screen program at
  * 0x160000.
@@ -46,6 +48,7 @@
 #include "system/system.h"
 #include "target/arm/cpu.h"
 #include "ui/console.h"
+#include "ui/input.h"
 
 #define TYPE_TJC_X2_MACHINE MACHINE_TYPE_NAME("tjc-x2")
 OBJECT_DECLARE_SIMPLE_TYPE(TjcX2, TJC_X2_MACHINE)
@@ -61,6 +64,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(TjcX2, TJC_X2_MACHINE)
 #define TJC_FLASH_SETTINGS 0x120000      /* the settings block (and its second home at 0x130000) */
 #define TJC_FLASH_PROGRAM 0x160000       /* where the panel keeps the screen program */
 #define TJC_RES_TABLE   0x20000          /* the .tft's resource table: 12 x {addr, len, type...}, addr from here */
+#define TJC_ADC_X(x)    ((x) * 4 + 400)  /* the resistive screen's converter readings, matched by the calibration */
+#define TJC_ADC_Y(y)    ((y) * 5 + 400)  /* in the settings block */
 #define TJC_DEFAULT_MODEL "TJC8048X250_011C"   /* 15-16 characters ending in R, N or C: the firmware checks that */
 #define TJC_FW_HDR      0x1c8            /* the firmware image's header block (check word, build, length, tag): */
 #define TJC_FW_HDR_LEN  0xa0             /* stored unscrambled; the firmware compares it with the copy in flash */
@@ -110,6 +115,15 @@ struct TjcX2 {
     QemuConsole *con;
     uint32_t *lcd_buf;
     unsigned lcd_w, lcd_h;
+    int touch_kind;
+    unsigned tx, ty;                    /* the touch, in screen pixels */
+    int ax, ay;                         /* QEMU's pointer, 0..INPUT_EVENT_ABS_MAX */
+    bool bdown, touch_down, touch_ready;
+    QEMUTimer *touch_timer;
+    uint32_t port_out[8];
+    uint8_t i2c_state, i2c_nbit, i2c_sh, i2c_out, i2c_widx;
+    bool i2c_sda, i2c_ackclk, i2c_nack, i2c_rw;
+    uint16_t i2c_ptr;
     TjcUart uart[2];
     TjcTimer tim[8];
 };
@@ -423,6 +437,7 @@ static const MemoryRegionOps xip_ops = {
 };
 
 #include "tjc_x2_display.c.inc"
+#include "tjc_x2_touch.c.inc"
 
 /* ---- the peripheral space */
 
@@ -430,7 +445,6 @@ static const MemoryRegionOps xip_ops = {
 static const struct { hwaddr off; uint32_t set, clear; } done_bits[] = {
     { 0x0004, 0x40, 0 },        /* system: memory controller started (after 0x40009058 bit 31) */
     { 0xc008, 0x1000, 0x1 },    /* touch converter: start (bit 0) over at once, conversion done (bit 12) */
-    { 0x15000, 0x20, 0 },       /* port 0x40015000 input bit 5: the touch screen's pen-down line, high = not touched */
 };
 
 static uint64_t io_read(void *opaque, hwaddr off, unsigned size)
@@ -455,6 +469,9 @@ static uint64_t io_read(void *opaque, hwaddr off, unsigned size)
     case D2_BASE + 0x04:
         v = s->d2_isr;
         break;
+    case 0xc010:
+        v = touch_adc(s);
+        break;
     case R_SYS_PLLSTAT:
         v = s->regs[w / 4] | 0xff;          /* oscillators and PLLs ready */
         break;
@@ -462,7 +479,7 @@ static uint64_t io_read(void *opaque, hwaddr off, unsigned size)
         v = s->regs[w / 4] & ~0x100000;     /* clock switch done */
         break;
     default:
-        v = s->regs[w / 4];
+        v = tjc_is_port(w) && !(w & 0xfff) ? tjc_port_in(s, w) : s->regs[w / 4];
         for (int i = 0; i < ARRAY_SIZE(done_bits); i++) {
             if (done_bits[i].off == w) {
                 v = (v | done_bits[i].set) & ~done_bits[i].clear;
@@ -509,6 +526,9 @@ static void io_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
     if (w >= LCD_BASE && w < LCD_BASE + 0x100) {
         lcd_write(s, w - LCD_BASE, v);
         return;
+    }
+    if (tjc_is_port(w)) {
+        tjc_port_write(s, w, v);
     }
     if (w == FL_BASE + 0x08) {
         s->regs[w / 4] = v;
@@ -610,8 +630,6 @@ static void tjc_record(TjcX2 *s, uint32_t at, const char *tag, const uint8_t *bo
  * its program was downloaded and its touch screen calibrated: calibration (13 bytes) at 0x00 and 0x80, the settings at
  * 0x0d (first byte 1 = a program was downloaded whole; then the firmware's own defaults), CRC word at 0x1fc. The
  * calibration matches this machine's touch screen: x = 25000 * adc_x / 100000 - 100, y = 20000 * adc_y / 100000 - 80. */
-#define TJC_ADC_X(x)    ((x) * 4 + 400)
-#define TJC_ADC_Y(y)    ((y) * 5 + 400)
 
 static void tjc_settings_block(TjcX2 *s)
 {
@@ -644,10 +662,14 @@ static void tjc_factory_records(TjcX2 *s)
     static const char mark[] = "scribbler: synthetic factory record";
     uint8_t body[0x7c];
 
+    const char *model = s->model ? s->model : TJC_DEFAULT_MODEL;
+
+    s->touch_kind = model[strlen(model) - 1] == 'R' ? TOUCH_RES : model[strlen(model) - 1] == 'N' ? TOUCH_NONE
+                    : s->touch && !strcmp(s->touch, "ft") ? TOUCH_FT : TOUCH_GT;
     memset(body, 0, sizeof(body));
-    strncpy((char *)body, s->model ? s->model : TJC_DEFAULT_MODEL, 0x13);
+    strncpy((char *)body, model, 0x13);
     stw_le_p(body + 0x14, 0x0701);               /* the firmware's own defaults for the fields after the name */
-    stw_le_p(body + 0x16, 0);
+    stw_le_p(body + 0x16, s->touch_kind);       /* the touch screen: 1 resistive, 2 / 3 capacitive (see touch.c.inc) */
     stl_le_p(body + 0x18, 0x12c);
     stl_le_p(body + 0x1c, 0xffffffff);
     stl_le_p(body + 0x20, 0xffffffff);
@@ -762,6 +784,7 @@ static void tjc_init(MachineState *machine)
     s->tim[3].irq = qdev_get_gpio_in(armv7m, 54);
     s->tim[3].t = timer_new_ns(QEMU_CLOCK_VIRTUAL, tim_expired, &s->tim[3]);
     tjc_display_init(s, NULL, armv7m);
+    tjc_touch_init(s);
 }
 
 static char *tjc_get_tft(Object *obj, Error **errp)
@@ -793,6 +816,21 @@ static void tjc_set_model(Object *obj, const char *v, Error **errp)
     TJC_X2_MACHINE(obj)->model = g_strdup(v);
 }
 
+static char *tjc_get_touch(Object *obj, Error **errp)
+{
+    return g_strdup(TJC_X2_MACHINE(obj)->touch);
+}
+
+static void tjc_set_touch(Object *obj, const char *v, Error **errp)
+{
+    if (strcmp(v, "gt") && strcmp(v, "ft")) {
+        error_setg(errp, "tjc-x2: touch=gt or touch=ft");
+        return;
+    }
+    g_free(TJC_X2_MACHINE(obj)->touch);
+    TJC_X2_MACHINE(obj)->touch = g_strdup(v);
+}
+
 static void tjc_class_init(ObjectClass *oc, const void *data)
 {
     static const char * const valid_cpu_types[] = { ARM_CPU_TYPE_NAME("cortex-m4"), NULL };
@@ -809,6 +847,9 @@ static void tjc_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "model", tjc_get_model, tjc_set_model);
     object_class_property_set_description(oc, "model", "The panel's model in its (synthetic) factory record. Default "
                                           "TJC8048X250_011C (the Plus 4's: capacitive); TJC8048X250_011R is the resistive kind");
+    object_class_property_add_str(oc, "touch", tjc_get_touch, tjc_set_touch);
+    object_class_property_set_description(oc, "touch", "Which protocol the capacitive touch controller speaks: gt "
+                                          "(Goodix-style, I2C 0x5d; the default) or ft (FocalTech-style, 0x38)");
     object_class_property_set_description(oc, "tft", "The screen program (.tft) as stored in the panel's flash");
 }
 
