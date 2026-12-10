@@ -89,12 +89,16 @@ pub struct Model {
     /// tool heads with docks: the head on the carriage and the dock the carriage stands in (-1:
     /// none), once the record said (`head` lines)
     pub head: Option<(i32, i32)>,
+    /// "Clear the bed" (bedclear.rs): the run's mark beside motion.log, the stamp of the last one
+    /// taken in, and where in motion.log the bed is to be cleared (once read that far)
+    mark: PathBuf,
+    mark_seen: u64,
+    clear_at: Option<u64>,
 }
 
 impl Model {
     pub fn new(path: PathBuf) -> Model {
         Model {
-            path,
             offset: 0,
             rest: Vec::new(),
             strands: Vec::new(),
@@ -114,6 +118,10 @@ impl Model {
             held: None,
             stood: false,
             head: None,
+            mark: path.with_file_name(crate::bedclear::MARK),
+            mark_seen: 0,
+            clear_at: None,
+            path,
         }
     }
 
@@ -134,6 +142,14 @@ impl Model {
 
     /// Takes in what was written since the last call. True if anything was.
     pub fn poll(&mut self) -> bool {
+        // the bed cleared (for the whole printer: bedclear.rs) since the last look
+        if let Some((stamp, at)) = self.mark.parent().and_then(crate::bedclear::motion_mark) {
+            if stamp != self.mark_seen {
+                self.mark_seen = stamp;
+                self.clear_at = Some(at);
+            }
+        }
+        let mut cleared = false;
         let Ok(mut f) = File::open(&self.path) else { return false };
         let len = f.metadata().map(|m| m.len()).unwrap_or(0);
         if len < self.offset {
@@ -145,16 +161,30 @@ impl Model {
             self.head = None;
             self.clear();
         }
+        // (where the lines not yet taken in start)
+        let mut at = self.offset - self.rest.len() as u64;
+        if self.clear_at.is_some_and(|c| c <= at) {
+            // cleared where this has read already (a moment ago): from here
+            self.clear_at = None;
+            self.clear();
+            cleared = true;
+        }
         if len == self.offset || f.seek(SeekFrom::Start(self.offset)).is_err() {
-            return false;
+            return cleared;
         }
         let mut data = std::mem::take(&mut self.rest);
-        let Ok(n) = f.take(64 << 20).read_to_end(&mut data) else { return false };
+        let Ok(n) = f.take(64 << 20).read_to_end(&mut data) else { return cleared };
         self.offset += n as u64;
         let end = data.iter().rposition(|&b| b == b'\n').map(|i| i + 1).unwrap_or(0);
         self.rest = data[end..].to_vec();
         for line in data[..end].split(|&b| b == b'\n') {
+            if self.clear_at.is_some_and(|c| c <= at) {
+                // cleared before this line was written: what came before it is off the bed
+                self.clear_at = None;
+                self.clear();
+            }
             self.line(std::str::from_utf8(line).unwrap_or(""));
+            at += line.len() as u64 + 1;
         }
         true
     }
@@ -405,6 +435,56 @@ mod tests {
         assert_eq!(all.len(), 1, "{all:?}");
         let s = all[0];
         assert!((s[0] - 10.0).abs() < 0.01 && (s[2] - 58.0).abs() < 0.01, "{s:?}");
+    }
+
+    #[test]
+    fn a_cleared_bed_is_clear_for_every_reader_and_the_next_print_shows() {
+        let dir = std::env::temp_dir().join(format!("scribbler-bedclear-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("motion.log");
+        // a line printed along X at y (5 samples), then a travel away
+        let print = |y: u32, t0: u32, e0: f64| -> String {
+            let mut out = String::new();
+            for i in 0..5u32 {
+                out += &format!("{} {} {y} 0.2 {:.3} 220 60\n", t0 + 4 * i, 10 + 10 * i, e0 + 0.4 * f64::from(i));
+            }
+            out += &format!("{} 100 100 0.2 {:.3} 220 60\n", t0 + 20, e0 + 1.6);
+            out
+        };
+        let append = |text: &str| {
+            use std::io::Write;
+            std::fs::OpenOptions::new().create(true).append(true).open(&log).unwrap().write_all(text.as_bytes()).unwrap();
+        };
+        let laid = |m: &Model| m.strands.len() + usize::from(m.run.is_some());
+        append(&print(10, 0, 0.0));
+        let mut open = Model::new(log.clone());
+        open.poll();
+        assert_eq!(laid(&open), 1);
+        // the bed cleared now (bedclear.rs: motion.log's length then), then the next print
+        let at = std::fs::metadata(&log).unwrap().len();
+        std::fs::write(dir.join(crate::bedclear::MARK), format!("1000 {at}\n")).unwrap();
+        let epoch = open.epoch;
+        assert!(open.poll(), "a clear alone is a change");
+        assert_eq!((laid(&open), open.epoch), (0, epoch + 1));
+        append(&print(50, 100, 1.6));
+        open.poll();
+        assert_eq!(laid(&open), 1);
+        assert!(open.strands.iter().chain(open.run.iter()).all(|s| s[1] == 50.0), "{:?}", open.strands);
+        // a reader opened afterwards (another window, the webcam) reads it all and clears where the mark says
+        let mut later = Model::new(log.clone());
+        later.poll();
+        assert_eq!(laid(&later), 1);
+        assert!(later.strands.iter().chain(later.run.iter()).all(|s| s[1] == 50.0), "{:?}", later.strands);
+        // the same mark again changes nothing; a new one clears again
+        assert!(!open.poll());
+        assert_eq!(laid(&open), 1);
+        let at = std::fs::metadata(&log).unwrap().len();
+        std::fs::write(dir.join(crate::bedclear::MARK), format!("1001 {at}\n")).unwrap();
+        open.poll();
+        later.poll();
+        assert_eq!((laid(&open), laid(&later)), (0, 0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

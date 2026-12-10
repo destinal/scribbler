@@ -931,6 +931,9 @@ scribbler detach ID cam
   `http://<printer IP>:8080/...` into Fluidd's default camera) point at its address on the
   emulator's network, which this computer cannot reach: in Fluidd add a camera with the
   forwarded port.
+- **Clear the bed**: the window's **Clear the bed** (or `scribbler clear-bed ID`) takes the
+  printed part off the bed for the whole printer: every camera and every window, one opened later
+  too, shows the bed empty; the next print shows on it.
 - The window: USB page, "Adapters and units", **Add a camera…** / **Change the camera…**.
 
 ## Resonances: what the accelerometers feel

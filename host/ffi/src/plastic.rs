@@ -5,7 +5,7 @@ use crate::{guarded, text};
 use scribbler_core::machine::Machine;
 use scribbler_core::plastic::{self, Reader};
 use serde_json::Value;
-use std::ffi::c_char;
+use std::ffi::{c_char, c_int};
 use std::path::PathBuf;
 
 /// # Safety
@@ -31,6 +31,8 @@ pub struct nvm_plastic {
     reader: Option<Reader>,
     /// counts the recordings read: one more each time the printer's last recording is another
     epoch: u32,
+    /// the recording read was taken off the bed ("Clear the bed": bedclear.rs)
+    cleared: bool,
 }
 
 /// # Safety
@@ -38,7 +40,7 @@ pub struct nvm_plastic {
 /// `id` is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
 pub unsafe extern "C" fn nvm_plastic_open(id: *const c_char) -> *mut nvm_plastic {
-    Box::into_raw(Box::new(nvm_plastic { id: text(id), raw: None, reader: None, epoch: 0 }))
+    Box::into_raw(Box::new(nvm_plastic { id: text(id), raw: None, reader: None, epoch: 0, cleared: false }))
 }
 
 /// # Safety
@@ -57,7 +59,9 @@ pub unsafe extern "C" fn nvm_plastic_close(p: *mut nvm_plastic) {
 #[no_mangle]
 pub unsafe extern "C" fn nvm_plastic_poll(p: *mut nvm_plastic) -> i64 {
     let p = &mut *p;
-    let raw = Machine::open(&p.id).ok().and_then(|m| plastic::last(&m));
+    let m = Machine::open(&p.id).ok();
+    let raw = m.as_ref().and_then(plastic::last);
+    p.cleared = raw.is_some() && m.as_ref().and_then(scribbler_core::bedclear::plastic_cleared) == raw;
     if raw != p.raw {
         p.reader = raw.as_ref().map(|r| Reader::new(&plastic::bin_path(r)));
         p.raw = raw;
@@ -106,6 +110,14 @@ pub unsafe extern "C" fn nvm_plastic_vertices(p: *const nvm_plastic, from: u64, 
 #[no_mangle]
 pub unsafe extern "C" fn nvm_plastic_epoch(p: *const nvm_plastic) -> u32 {
     (*p).epoch
+}
+
+/// # Safety
+///
+/// `p` is a handle from `nvm_plastic_open` that has not been closed, and no other thread uses it during the call.
+#[no_mangle]
+pub unsafe extern "C" fn nvm_plastic_cleared(p: *const nvm_plastic) -> c_int {
+    c_int::from((*p).cleared)
 }
 
 /// # Safety

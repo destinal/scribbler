@@ -1300,7 +1300,18 @@ fn start(
     // made anew. An emulator keeps the clock file it opened; a new one under it and the two
     // would no longer slow down together.
     // ("world.lines": a chip's reset and boot pin as the board drives them, scribbler_chip_lines.h)
-    for f in ["world", "world.lines", "world.swd", "clock", "motion.log", crate::cfs::LINK, crate::adblink::STATE_FILE, STOPPING] {
+    // ("bed-cleared": where motion.log was when the bed was cleared - a new motion.log, a bed with nothing laid yet)
+    for f in [
+        "world",
+        "world.lines",
+        "world.swd",
+        "clock",
+        "motion.log",
+        crate::bedclear::MARK,
+        crate::cfs::LINK,
+        crate::adblink::STATE_FILE,
+        STOPPING,
+    ] {
         let _ = std::fs::remove_file(run.join(f));
     }
     // ... and the last run's sounds

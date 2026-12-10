@@ -668,13 +668,16 @@ pub unsafe extern "C" fn nvm_motion_strands(m: *const nvm_motion, from: u64, cou
     n as u64
 }
 
+/// "Clear the bed" for the whole printer (bedclear.rs): each motion handle, and each simulated
+/// plastic's, of every window and webcam takes it in at its next poll.
+///
 /// # Safety
 ///
-/// `m` is a handle from `nvm_motion_open` that has not been closed, and no other thread uses it
-/// during the call.
+/// `id` is NULL or a NUL-terminated string that stays valid while the call runs.
 #[no_mangle]
-pub unsafe extern "C" fn nvm_motion_clear(m: *mut nvm_motion) {
-    (*m).0.clear();
+pub unsafe extern "C" fn nvm_bed_clear(id: *const c_char) -> *mut c_char {
+    let id = text(id);
+    guarded(move || scribbler_core::bedclear::clear(&Machine::open(&id)?))
 }
 
 /// # Safety

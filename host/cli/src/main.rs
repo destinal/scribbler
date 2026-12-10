@@ -221,6 +221,9 @@ const USAGE: &str = "usage: scribbler <command>
                                      and to a feed unit (CFS nano): nano_a=out (inlet A: the filament pulled out), =in, =empty,
                                      =jam, =clog (blocked beyond the unit), =ok; nano=off (its cable pulled), =on; a K3's spool tags: tag_a=off (not
                                      read), =on, tag_a=pla/FF0000/80 (another spool), tags=off (the readers' cable pulled), =on
+  clear-bed ID                       take the printed part off the bed, as the window's Clear the bed does: every window
+                                     (one opened later too) and the printer's webcams show the bed empty; the next
+                                     print shows on it
   mods ID                            the parts that can be fitted, and the free pins
   mod ID MOD [key=value ...]         fit a part;  unmod ID MOD  takes it off (on the simulated printer, from the next start;
                                      its printer.cfg lines: hw ID export-config - the printer's configuration is not written)
@@ -1051,6 +1054,7 @@ fn go(args: &[String]) -> Result<()> {
         }
         "hardware" => show(&id()?.hardware()),
         "control" => id()?.control(&args[2..].join(" "))?,
+        "clear-bed" => println!("{}", scribbler_core::bedclear::cli(&id()?)?),
         "fault" => faults::run(&id()?, &args[2.min(args.len())..])?,
         "vib" => show(&scribbler_core::vib::cli(&id()?, &args[2..])?),
         "plastic" => {

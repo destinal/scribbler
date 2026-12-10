@@ -174,11 +174,6 @@ public:
         reshape();
         redraw();
     }
-    void clearPlastic()
-    {
-        nvm_motion_clear(motion);
-        poll();
-    }
     double filamentUsed() const { return used; }
     bool known() const { return pos[0] >= 0; }
 

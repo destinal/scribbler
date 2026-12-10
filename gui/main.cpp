@@ -570,10 +570,12 @@ public:
         ledLayout->setContentsMargins(0, 0, 0, 0);
         ml->addWidget(ledBox);
         auto *clear = new QPushButton(tr("Clear the bed"));
-        clear->setToolTip(tr("Removes the printed part from the view"));
+        clear->setToolTip(tr("Takes the printed part off the bed, in every window and on the webcam"));
         connect(clear, &QPushButton::clicked, this, [this] {
-            plan->clearPlastic();
-            solid->clearPlastic();
+            // the printer's, not this window's: every window and webcam takes it in (host/core bedclear.rs)
+            const QJsonObject r = take(nvm_bed_clear(this->id.toUtf8().constData()));
+            if (!r["ok"].toBool())
+                statusBar()->showMessage(tr("Could not clear the bed: %1").arg(r["error"].toString()), 20000);
             plasticView->cleared();
         });
         auto *bedRow = new QHBoxLayout;
@@ -1627,7 +1629,8 @@ public:
     // For the selftest: "sound" click|volume N|say (the speaker button); on the terminal in front: "type" TEXT (with \r for Enter, \e Escape, \cX Ctrl+X),
     // "size" (tell the far end the window's size), "scroll" LINES, "page" NAME, "grab" FILE.png; "attach" /
     // "detach" (the Console's or Shell's buttons), "closewindow" / "showwindow" (the window closed and opened again);
-    // "mount TURN" (View > Screen mounted), "mountmenu FILE.png" (that menu's picture); "grabhand FILE.png" ("Carriage by hand").
+    // "mount TURN" (View > Screen mounted), "mountmenu FILE.png" (that menu's picture); "grabhand FILE.png" ("Carriage by hand");
+    // "clearbed" (the Clear the bed button).
     void play(const QString &what, QString arg)
     {
         // (the page last come to the front, and its terminal if it has one)
@@ -1677,6 +1680,10 @@ public:
                 QTimer::singleShot(1500, d, [d, arg] { d->press(arg.section(' ', 1, 1) == "wait"); });
             if (shot.endsWith(".png"))
                 QTimer::singleShot(5000, d, [d, shot] { d->grab().save(shot); });
+        } else if (what == "clearbed") {    // "clearbed": the machine panel's Clear the bed, as if clicked
+            for (QPushButton *b : machineDock->findChildren<QPushButton *>())
+                if (b->text() == tr("Clear the bed"))
+                    b->click();
         } else if (what == "crash") {       // "crash details|smaller": the banner's Details or Smaller, as if clicked
             banner->setOpen(arg == "details");
             if (arg == "smaller")

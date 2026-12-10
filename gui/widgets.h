@@ -884,11 +884,6 @@ public:
         redraw = true;
         update();
     }
-    void clearPlastic()
-    {
-        nvm_motion_clear(motion);
-        poll();
-    }
     double filamentUsed() const { return used; }
     bool known() const { return pos[0] >= 0; }
     QSize sizeHint() const override { return {300, 300}; }

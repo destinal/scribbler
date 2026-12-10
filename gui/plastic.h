@@ -421,13 +421,11 @@ public:
         rebuild();
     }
     void setExaggeration(int x) { slider->setValue(qMax(0, int(stops().indexOf(x)))); }
-    // "Clear the bed": the part goes from the view until the next recording
+    // "Clear the bed" was pressed (nvm_bed_clear): taken in now rather than at the next second
     void cleared()
     {
-        hidden = true;
-        clearedEpoch = epoch;
-        solid->setSimulated({}, 0, 0);
-        place();
+        if (on)
+            poll();
     }
     void setModes(VibrationModes *m)
     {
@@ -492,8 +490,11 @@ private:
             verts.clear();
             changed = true;
         }
-        if (hidden && epoch != clearedEpoch)
-            hidden = false;
+        // taken off the bed ("Clear the bed", in any window or `scribbler clear-bed`): not drawn until the next recording
+        if (nvm_plastic_cleared(model) != (hidden ? 1 : 0)) {
+            hidden = !hidden;
+            changed = true;
+        }
         const size_t have = verts.size() / 12;
         if (n > 0 && size_t(n) > have) {
             verts.resize(size_t(n) * 12);
@@ -636,7 +637,7 @@ private:
     QLabel *times, *badge, *tag;
     Legend *legend;
     std::vector<float> verts;       // the model's vertices, 12 floats each (nvm_plastic_vertices)
-    quint32 epoch = 0, clearedEpoch = 0;
+    quint32 epoch = 0;
     quint64 from = 0;
     bool on = false, hidden = false;
     int ex = 1;

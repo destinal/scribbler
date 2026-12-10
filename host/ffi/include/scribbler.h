@@ -293,6 +293,8 @@ int64_t nvm_plastic_poll(nvm_plastic *p);
 uint64_t nvm_plastic_vertices(const nvm_plastic *p, uint64_t from, uint64_t count, float *to);
 /* One more each time nvm_plastic_poll found another recording (the vertices read so far start again). */
 uint32_t nvm_plastic_epoch(const nvm_plastic *p);
+/* 1 if the recording nvm_plastic_poll read was taken off the bed (nvm_bed_clear): not to be drawn. */
+int nvm_plastic_cleared(const nvm_plastic *p);
 /* The outer wall unrolled, from the vertices read so far: {"layers": [{"z", "h", "round" (the loop, mm),
  * "pts": [[place mm, outward deviation um, ms, joined 0|1], ...]}], "scale_um", "deviation"}. */
 char *nvm_plastic_wall_json(const nvm_plastic *p);
@@ -355,8 +357,11 @@ int nvm_motion_poll(nvm_motion *m, uint32_t *epoch, uint64_t *strands, double *p
 /* Copies finished strands from..from+count, 7 floats each: x0, y0, x1, y1, z, lift, filament mm.
  * Returns how many were copied. */
 uint64_t nvm_motion_strands(const nvm_motion *m, uint64_t from, uint64_t count, float *to);
-/* Forgets the plastic laid so far. */
-void nvm_motion_clear(nvm_motion *m);
+/* "Clear the bed" for the whole printer (host/core bedclear.rs; `scribbler clear-bed ID`): every
+ * nvm_motion handle of it - each window's, a webcam's, one opened later - forgets the plastic laid
+ * before now at its next nvm_motion_poll (the epoch goes up), and the simulated plastic's recording
+ * on the bed is cleared (nvm_plastic_cleared) until another starts. {"ok": true} or {"ok": false, "error"}. */
+char *nvm_bed_clear(const char *id);
 /* The filament of finished strands from..from+count, one word each: bit 31 the colour is known,
  * bits 24..30 the feed (1 + 4 * box + slot of a filament box or feed unit, 65 + n a nozzle
  * changer's hot end n, 0 not known), bits 0..23 the colour 0xRRGGBB. Returns how many. */

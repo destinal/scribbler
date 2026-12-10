@@ -9,6 +9,7 @@ pub mod adbfiles;
 pub mod adblink;
 pub mod allwinner;
 pub mod attach;
+pub mod bedclear;
 pub mod board;
 pub mod bootimage;
 pub mod buffers;
