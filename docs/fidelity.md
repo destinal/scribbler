@@ -166,6 +166,15 @@ switch `/oem/.debug` -, `/usr/local/sbin/nocry-adbd` with a unit on the SV08); o
 its early hook `/usr/prog/module/driver.sh`, put back before a start where an installer rewrote
 the file.
 
+One setting is less faithful **and on by default**, at the owner's choice: `screen_version` on the QIDI Plus 4.
+The touch screen is told another version number than the printer's software reports. At its start QIDI's xindi
+tells the screen its version (`logo.version.val=101` on the June 2024 image), and QIDI's screen program 2.1.3
+(UI 213) shows "UI version doesn't match firmware" unless that is 20103. By default scribbler replaces the number
+in that one instruction on the serial line with the number the screen program expects (read from the program),
+so no notice shows; nothing on the printer's disk or in xindi changes. `screen_version=off` gives the screen
+xindi's own number, as on a real Plus 4 with these versions (the notice shows; it blocks nothing). It is shown in
+the Settings page (marked "differs" and counted) and in the New printer dialog.
+
 Apart from these, the shortcuts never touch the emulated printer's own configuration: scribbler keeps the
 guest vanilla (it changes nothing on the printer's disk except putting down nocry-adbd), so
 people can develop against the real system. A shortcut that would need to run code inside

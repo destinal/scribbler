@@ -1167,9 +1167,11 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
                 }
             }
             None if serial_screen == Some(u) => {
-                // the serial screen's emulator (running by now): taken up again by itself as a chip's line
+                // the serial screen's emulator (running by now): taken up again by itself as a chip's line; through our
+                // relay while the screen is told another version (`serial_screen::relay`)
                 add("-chardev");
-                add(&ends.get(crate::serial_screen::END).qemu_chardev(crate::serial_screen::END, 500));
+                let end = crate::serial_screen::board_end(board, s.settings, s.dir);
+                add(&ends.get(end).qemu_chardev(crate::serial_screen::END, 500));
                 add("-serial");
                 add(&format!("chardev:{}", crate::serial_screen::END));
             }
@@ -1530,6 +1532,14 @@ fn start(
         children.push(cmd.spawn().context("starting the emulator of the screen")?);
         let qmp = ends.get(crate::serial_screen::QMP);
         wait_for("the screen", 30, children.last_mut().unwrap(), || Qmp::connect(&qmp, Duration::from_secs(1)).is_ok())?;
+        // the version the screen is told in place of the printer software's own (screen_version; not "off"): our relay on the line
+        if let Some(told) = crate::serial_screen::told(&board_, &m.meta["settings"], &m.dir) {
+            let seen = m.dir.join(crate::serial_screen::SEEN_FILE);
+            match crate::serial_screen::relay(ends.get(crate::serial_screen::TOLD_END), ends.get(crate::serial_screen::END), told, seen) {
+                Ok(()) => println!("the screen is told version {told} in place of the printer software's own (screen_version)"),
+                Err(e) => eprintln!("the screen's line could not be relayed ({e}): the printer runs without its touch screen's line"),
+            }
+        }
     }
     // ... and the other units that run their own program (`units`: the i7's CFS lite and CFS mini), each an emulator
     // of its own on the same bus; the model's description loses the boxes that are emulated so

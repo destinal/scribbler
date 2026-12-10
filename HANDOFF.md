@@ -15119,3 +15119,33 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
 - **Back on the list when:** the K3: the simulated mainboard has the eddy sensor's scans (`eddy_xy_start_line` and its kind) and k3-stock finishes. The Ender-5 Max: the
   stop that comes 1.8 ms after the mainboard's lift has begun is understood, and e5max-stock's mesh is right in many runs, not three.
 - **Not seen in this pass:** either model's recipe with emulated chips. The last records are e5max-stock 31 min (2026-12-09) and k3-stock 2 h 14 (2026-12-02).
+
+## QIDI Plus 4: the version the touch screen is told (2026-12-10, job p4ver)
+
+- **The notice:** at its start xindi sends the panel `logo.version.val=101` FF FF FF (a constant in xindi, June 2024 image). QIDI's
+  screen program 2.1.3 hides its "UI version doesn't match firmware" box (`vis ver,0` ...) only after `if(logo.version.val==20103)`:
+  it expects 20103 (2.1.3 as 2·10000 + 1·100 + 3), although the box shows it as "UI:213". Telling it 213 gives "UI:213 SOC:213"
+  and the notice still shows; 20103 hides it (seen). This replaces the notice's open point in the touch screen's section above.
+- **The setting `screen_version`** (owner's decision: on by default; less faithful, so it is marked "differs" and counted on the
+  Settings page): not set = the number the screen program expects, read from the program's own test (`serial_screen::expected_in`:
+  the compiled `if` before `vis ver,0`), from the panel's flash in the printer's folder first, then the program file; 20103 if neither
+  has it. `NUMBER`: that number. `program`: back to the default. `off`: no relay at all, the board's UART straight to the panel (faithful).
+  From the next start. No effect with screen=off (said in the window). CLI `set`, `create ... screen_version=`, `status`'s
+  "screen_version" {told, setting, program, program_from, program_label, printer_said, image_says, screen_off}; the New printer dialog's
+  "Screen version" row (Plus 4 only, models list "serial_screen"); the Settings page's "This printer" group.
+- **How (host only, serial_screen.rs `relay`, `Rewrite`):** unless off, the board's UART connects to "screen-told", a relay thread in the
+  run process, which connects to the panel's "screen" endpoint. Board -> panel only, exactly the instruction `logo.version.val=<1-10
+  digits>` FF FF FF at an instruction start has its digits replaced; bytes that may still become it wait (at most 30), everything else
+  passes at once. A download (`whmi-wri SIZE,...` / `whmi-wris`) passes SIZE raw bytes untouched (taken as given up after 10 s of
+  silence). Panel -> board is copied as it is. What it saw and told goes to the printer's folder (screen-version.json, not the
+  printer's disk). Nothing of xindi, its files, the printer's disk or tjc_x2.c changed.
+- **Existing Plus 4 printers** get the default at their next start (no setting stored = the program's number): the notice goes. The
+  owner's default work folder has no Plus 4 (checked 2026-12-10); only other jobs' test printers (plus4b-a, tji-p4).
+- **Seen** (one Plus 4 from PLus4_2024_6_29 with QD_Plus4_UI 2.1.3, fast heating on, installed emulators): default: xindi said 101,
+  the screen was told 20103, home page without the notice, Klipper ready in 67 s, taps Ctrl/Home 4 of 4; 777: the notice with
+  "SOC:777"; off: no relay endpoint, the notice with "SOC:101". QIDI's uploader with the default on (mksscreen.recovery on a USB stick
+  at power-on): 20540552 bytes through the relay in about 4.5 min, "Update finished.", then xindi's version told 20103 again and the
+  home page without the notice. Unit tests: the instruction, every cut into two and three reads, look-alikes untouched, downloads,
+  setting off, the relay over sockets, and the number read from QIDI's own program where it is on this computer.
+- **Not tested:** Windows and macOS (the relay uses the same Endpoint/Stream code as the chip taps: TCP there); a program of another
+  version (the test before `vis ver,0` is QIDI 2.1.3's; another program without it falls back to 20103, said in the window).

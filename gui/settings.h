@@ -2,7 +2,8 @@
 // "Faster, less faithful" (the tweaks of our own code and Klipper's: fast heating ...),
 // "Changes to the printer's own disk" (the few things written there, each named), "Network", "Startup and storage" (a
 // boot image of one's own in place of the printer's system, where the board can start one; the disk image file),
-// "This printer" (its name, how its screen is mounted, how far it may slow down, its sounds). Each setting is one line and
+// "This printer" (its name, how its screen is mounted, the version its serial touch screen is told, how far it may slow
+// down, its sounds). Each setting is one line and
 // a switch; the long explanation is behind "More". At the top: how many things differ from the
 // real printer. A change is kept at once (there is no Save) and takes effect at the printer's
 // next start, unless its line says otherwise.
@@ -326,6 +327,16 @@ private:
                 return v.toObject();
         return {};
     }
+    // the version the serial touch screen is told (status "screen_version", the Plus 4's): another than the printer's
+    // software says (seen at a start, else what QIDI's image is known to say), while the screen is there
+    bool screenToldOtherwise() const
+    {
+        const QJsonObject v = status["screen_version"].toObject();
+        if (v.isEmpty() || !v["told"].isDouble() || v["screen_off"].toBool())
+            return false;
+        const QJsonValue said = v["printer_said"].isDouble() ? v["printer_said"] : v["image_says"];
+        return !said.isDouble() || said.toDouble() != v["told"].toDouble();
+    }
     int simulatedChips() const
     {
         int n = 0;
@@ -366,6 +377,8 @@ private:
             own << QStringLiteral("name");
             if (mount::has(status))
                 own << QStringLiteral("screen");
+            if (status["screen_version"].isObject())       // (a touch screen with a processor of its own: the Plus 4's)
+                own << QStringLiteral("screenversion");
             own << QStringLiteral("lag");
             bool fixed = false;
             for (const char *k : {"slow", "busy_slow", "probe_slow"})
@@ -592,6 +605,38 @@ private:
                     setSettings(mount::setting(status, c->currentData().toInt()), tr("Screen mounted"));
             });
             h->addWidget(it.choice);
+        } else if (key == "screenversion") {
+            // the screen program's own version, another number (typed in the box beside), or what the printer's software says
+            it.spin = new QSpinBox;
+            it.spin->setRange(0, 2147483647);
+            it.spin->setAccessibleName(tr("Version number the screen is told"));
+            it.spin->hide();
+            h->addWidget(it.spin);
+            it.choice = new QComboBox;
+            it.choice->setAccessibleName(tr("Version the screen is told"));
+            QComboBox *c = it.choice;
+            QSpinBox *n = it.spin;
+            connect(c, &QComboBox::activated, this, [this, c, n] {
+                const QString want = c->currentData().toString();
+                if (want == c->property("shown").toString())
+                    return;
+                if (want == "number") {     // (written once the number is typed: the box beside)
+                    n->show();
+                    n->setFocus();
+                    n->selectAll();
+                    return;
+                }
+                n->hide();
+                setSettings(QJsonObject{{"screen_version", want == "off" ? QJsonValue("off") : QJsonValue()}}, tr("Version the screen is told"));
+            });
+            connect(n, &QSpinBox::editingFinished, this, [this, c, n] {
+                if (c->currentData().toString() != "number" || (c->property("shown").toString() == "number" && n->value() == n->property("shown").toInt()))
+                    return;
+                n->setProperty("shown", n->value());
+                c->setProperty("shown", QStringLiteral("number"));
+                setSettings(QJsonObject{{"screen_version", n->value()}}, tr("Version the screen is told"));
+            });
+            h->addWidget(it.choice);
         } else if (key == "lag") {
             it.real = new QDoubleSpinBox;
             it.real->setRange(0, 50);
@@ -680,6 +725,7 @@ private:
             n += differs(v.toObject());
         const int sim = simulatedChips();
         n += sim > 0;
+        n += screenToldOtherwise();
         summary->setText(tweaks.isEmpty() ? QString() : n == 0 ? tr("Same as the real printer: nothing turned on") : n == 1 ? tr("1 thing differs from the real printer") : tr("%1 things differ from the real printer").arg(n));
         summary->setVisible(!tweaks.isEmpty());
         summary->setStyleSheet(QStringLiteral("background: %1; color: %2; border-radius: 8px; padding: 7px 14px; font-weight: 500;")
@@ -896,6 +942,58 @@ private:
                     amber = true;
                 } else if (shown >= 0) {
                     tag = tr("immediate");
+                }
+            } else if (it.key == "screenversion") {
+                const QJsonObject v = status["screen_version"].toObject();
+                const QString setting = v["setting"].toString();
+                const int program = v["program"].toInt(), told = v["told"].toInt();
+                // (what the program shows itself as on its notice: "UI:213" for 20103)
+                const QString label = v["program_label"].isString() ? tr(" (UI %1)").arg(v["program_label"].toString()) : QString();
+                // what the printer's software says: seen on the line at a start, else what QIDI's image is known to say
+                const QString reports = v["printer_said"].isDouble() ? QString::number(v["printer_said"].toInt())
+                                                                     : tr("%1 on QIDI's June 2024 image").arg(v["image_says"].toInt());
+                if (!it.choice->view()->isVisible() && !it.spin->hasFocus()) {
+                    QSignalBlocker b(it.choice), b2(it.spin);
+                    it.choice->clear();
+                    it.choice->addItem(tr("%1, the screen program's own").arg(program), QStringLiteral("program"));
+                    it.choice->setItemData(0, tr("The number the screen program expects to be told"), Qt::ToolTipRole);
+                    it.choice->addItem(tr("Another number"), QStringLiteral("number"));
+                    it.choice->addItem(tr("The printer software's own"), QStringLiteral("off"));
+                    it.choice->setCurrentIndex(qMax(0, it.choice->findData(setting)));
+                    it.choice->setProperty("shown", setting);
+                    it.spin->setValue(setting == "number" ? told : program);
+                    it.spin->setProperty("shown", it.spin->value());
+                    it.spin->setVisible(setting == "number");
+                }
+                name = tr("Version the screen is told");
+                if (setting == "off")
+                    line = tr("The printer software's own (%1), as on a real Plus 4. The screen shows \"UI version doesn't match firmware\" "
+                              "unless that is the number its program%2 expects, %3.").arg(reports, label).arg(program);
+                else if (told == program)
+                    line = tr("%1, the number the screen program%2 expects, so it shows no version notice. The printer's software reports %3; "
+                              "a real Plus 4 with these versions shows \"UI version doesn't match firmware\".").arg(told).arg(label, reports);
+                else
+                    line = tr("%1, in place of the printer software's %2. The screen shows \"UI version doesn't match firmware\" "
+                              "unless this is the number its program%3 expects, %4.").arg(told).arg(reports, label).arg(program);
+                detail = tr("When it starts, the printer's software (QIDI's xindi) tells the touch screen its version, and the screen program compares that with "
+                            "its own. scribbler can change that number on its way to the screen, so the screen is told another one. Only that one "
+                            "message changes: the printer's software, its files and its disk stay exactly as they are, and so does everything else "
+                            "on the line. This is on by default, so the screen shows no notice; choose \"The printer software's own\" for a screen "
+                            "that behaves as on a real Plus 4. The notice blocks nothing either way. "
+                            "The number the screen program expects is read from the program itself (%1); QIDI's screen program 2.1.3 calls itself "
+                            "UI 213 and expects 20103. Takes effect the next time the printer starts. "
+                            "Command line: scribbler set %2 screen_version=NUMBER|program|off.")
+                             .arg(v["program_from"].toString() == "default" ? tr("not found in it, so %1 is assumed").arg(program)
+                                                                             : tr("%1 here").arg(program),
+                                  id);
+                if (v["screen_off"].toBool()) {
+                    line = tr("No effect while the touch screen is off (screen=off).") + QStringLiteral(" ") + line;
+                    tag = tr("no effect");
+                    tagTip = tr("The printer runs without its touch screen (screen=off)");
+                } else if (screenToldOtherwise()) {
+                    tag = tr("differs");
+                    tagTip = tr("A real Plus 4 with these versions shows the version notice");
+                    amber = true;
                 }
             } else if (it.key == "lag") {
                 name = tr("Slow-down limit");

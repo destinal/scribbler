@@ -3117,6 +3117,30 @@ public:
         loader->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         loader->setToolTip(tr("What starts the firmware. Creality's own comes from a factory package for the board's family, with the partition table; nocryboot is the nocry project's open replacement, downloaded from its releases"));
         form->addRow(tr("Boot loader"), loader);
+        // a touch screen with a processor of its own (the QIDI Plus 4's): the version it is told in place of the printer
+        // software's own (`create`'s screen_version; the Settings page has it afterwards)
+        screenRow = new QWidget;
+        auto *sr = new QHBoxLayout(screenRow);
+        sr->setContentsMargins(0, 0, 0, 0);
+        screenVersion = new QComboBox;
+        screenVersion->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        screenVersion->setAccessibleName(tr("Version the screen is told"));
+        sr->addWidget(screenVersion);
+        screenNumber = new QSpinBox;
+        screenNumber->setRange(0, 2147483647);
+        screenNumber->setAccessibleName(tr("Version number the screen is told"));
+        screenNumber->hide();
+        sr->addWidget(screenNumber);
+        sr->addStretch(1);
+        form->addRow(tr("Screen version"), screenRow);
+        screenNote = new QLabel;
+        screenNote->setWordWrap(true);
+        screenNote->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+        screenNote->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);     // (a wrapped row: genericprinter.h)
+        form->addRow(QString(), screenNote);
+        screenRows << screenRow << form->labelForField(screenRow) << screenNote << form->labelForField(screenNote);
+        connect(screenVersion, &QComboBox::activated, this, [this] { screenChosen(); });
+        connect(screenNumber, QOverload<int>::of(&QSpinBox::valueChanged), this, [this] { screenChosen(); });
         // a Klipper printer of the user's own (a generic model): the card image, printer.cfg and the chips' firmware instead
         for (QWidget *w : {static_cast<QWidget *>(source), static_cast<QWidget *>(osBox), static_cast<QWidget *>(osNote), static_cast<QWidget *>(loader)})
             makerRows << w << form->labelForField(w);
@@ -3223,7 +3247,8 @@ public:
 
     QString made;       // the new printer's id
     bool madeOwn = false;       // ... a Klipper printer of the user's own (its Hardware page is shown next)
-    // For the selftest: "model ID", "name TEXT", "source PATH" and "chips DIR" (an eMMC's printer), "make", and the dials' words (PresetDials::play)
+    // For the selftest: "model ID", "name TEXT", "source PATH" and "chips DIR" (an eMMC's printer), "screen_version program|off|N", "make",
+    // and the dials' words (PresetDials::play)
     void play(const QString &what, const QString &arg)
     {
         if (what == "model") {
@@ -3258,6 +3283,13 @@ public:
             pick(models->currentRow());
         } else if (what == "skip_setup") {
             skipSetup->setChecked(arg == "on" && skipSetup->isEnabled());
+        } else if (what == "screen_version") {     // "screen_version program|off|N": as chosen in "Screen version"
+            bool number = false;
+            const int n = arg.toInt(&number);
+            screenVersion->setCurrentIndex(qMax(0, screenVersion->findData(number ? QStringLiteral("number") : arg)));
+            if (number)
+                screenNumber->setValue(n);
+            screenChosen();
         } else if (what == "make") {
             go();
         } else if (what == "scroll") {      // "scroll end": the choices' bottom in view (a grab of the lower half)
@@ -3443,6 +3475,43 @@ private:
                                : tr("Skips %1. Written on the printer's disk: %2.").arg(skip["skips"].toString(), skip["writes"].toString()));
         skipSetupNote->setEnabled(skipCan);
         skipSetupNote->setVisible(!skipSetupNote->text().isEmpty());
+        // the version its serial touch screen is told (the QIDI Plus 4's): the screen program's own unless chosen
+        screenInfo = m["serial_screen"].toObject();
+        for (QWidget *w : std::as_const(screenRows))
+            if (w)
+                w->setVisible(!screenInfo.isEmpty());
+        if (!screenInfo.isEmpty()) {
+            const QString was = screenVersion->currentData().toString();
+            QSignalBlocker b(screenVersion);
+            screenVersion->clear();
+            screenVersion->addItem(tr("%1, the screen program's own (no version notice)").arg(screenInfo["version"].toInt()), QStringLiteral("program"));
+            screenVersion->addItem(tr("Another number"), QStringLiteral("number"));
+            screenVersion->addItem(tr("The printer software's own, as on a real Plus 4"), QStringLiteral("off"));
+            screenVersion->setCurrentIndex(qMax(0, screenVersion->findData(was)));
+            screenVersion->setEnabled(can);
+            screenNumber->setEnabled(can);
+            screenChosen();
+        }
+        fit();
+    }
+
+    // the note under "Screen version", for what is chosen there (and the number's box, for "Another number")
+    void screenChosen()
+    {
+        const QString c = screenVersion->currentData().toString();
+        const int own = screenInfo["version"].toInt(), says = screenInfo["image_says"].toInt();
+        // (what the program shows itself as on its notice: "UI 213" for 20103)
+        const QString label = screenInfo["label"].isString() ? tr(" (UI %1)").arg(screenInfo["label"].toString()) : QString();
+        screenNumber->setVisible(c == "number");
+        const QString notice = tr("\"UI version doesn't match firmware\"");
+        screenNote->setText(
+            c == "off" ? tr("The screen is told the printer software's own version: %1 on QIDI's June 2024 image. Its program%2 expects %3, so the screen "
+                            "shows %4, as a real Plus 4 with these versions does. The notice blocks nothing.").arg(says).arg(label).arg(own).arg(notice)
+            : c == "number" ? tr("The screen is told %1 in place of the printer software's %2. Unless that is the number its program%3 expects (%4), it shows %5. "
+                                 "Only what the screen is told changes, not the printer's software.").arg(screenNumber->value()).arg(says).arg(label).arg(own).arg(notice)
+                            : tr("The screen is told %1, the number its program%2 expects, in place of the printer software's %3 (QIDI's June 2024 image), so it "
+                                 "shows no version notice. A real Plus 4 with these versions shows %4. Only what the screen is told changes, not the printer's "
+                                 "software; you can change this later in Settings.").arg(own).arg(label).arg(says).arg(notice));
         fit();
     }
 
@@ -3674,6 +3743,13 @@ private:
         if (skipSetup->isEnabled() && skipSetup->isChecked())
             chosen["skip_setup"] = "on";
         skipSetup->setEnabled(false);
+        // the version the serial touch screen is told: said only when it is not the screen program's own
+        if (screenRow->isVisible() && screenVersion->currentData().toString() == "off")
+            chosen["screen_version"] = "off";
+        else if (screenRow->isVisible() && screenVersion->currentData().toString() == "number")
+            chosen["screen_version"] = QString::number(screenNumber->value());
+        screenVersion->setEnabled(false);
+        screenNumber->setEnabled(false);
         const QByteArray o = QJsonDocument(chosen).toJson(QJsonDocument::Compact);
         make->setEnabled(false);
         models->setEnabled(false);
@@ -3776,6 +3852,12 @@ private:
     QPushButton *make;
     QCheckBox *untested, *developer, *serialShell, *skipSetup;
     QLabel *developerNote, *skipSetupNote;
+    QWidget *screenRow;             // "Screen version": the QIDI Plus 4's touch screen (models.json's model "serial_screen")
+    QComboBox *screenVersion;
+    QSpinBox *screenNumber;
+    QLabel *screenNote;
+    QList<QPointer<QWidget>> screenRows;
+    QJsonObject screenInfo;         // the chosen model's "serial_screen" ({"version", "version_from", "image_says"}), or empty
     bool wantDeveloper = false;     // as chosen (a model that cannot have it shows it off)
     PresetDials *dials;
     QString dialsModel;

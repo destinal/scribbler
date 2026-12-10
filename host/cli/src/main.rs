@@ -49,7 +49,7 @@ const USAGE: &str = "usage: scribbler <command>
   os MODEL [--json]                  the operating systems a new printer of MODEL can have, the default marked: the
                                      maker's versions on this computer (or the one create downloads), the printer's
                                      other firmware lines, other systems. create's os=ID picks one
-  create NAME MODEL [IMAGE] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
+  create NAME MODEL [IMAGE] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on] [screen_version=N|off]
                                      create a printer (from MODEL's firmware, or from a copy of the eMMC image IMAGE).
                                      os=ID: its operating system, one of `os MODEL` (the id, or just the version when
                                      only one has it); without it, the default (marked there), as before. A system
@@ -104,6 +104,8 @@ const USAGE: &str = "usage: scribbler <command>
                                      printer's window and among run-test's speed-ups; set ID skip_setup=off removes it.
                                      It changes files on the printer's disk: the U1's gui_config.json and three result
                                      files under /oem/printer_data/config; the K1C's and K1 SE's system_config.json.
+                                     screen_version=N|off (the QIDI Plus 4: the version number its touch screen is told;
+                                     not given: the screen program's own - see set)
   where [--tools]                    the folder the printers are kept in; --tools: also the emulators, debugfs and the
                                      adb daemons this program would use, and where it looks for them
   timing [--emulators] [--seconds N]  how precise this computer's timers are and what a message between emulators costs;
@@ -328,6 +330,17 @@ const USAGE: &str = "usage: scribbler <command>
                                      printer; stock - the same, the image untouched; touch - Sovol's 5-inch HDMI touch
                                      screen alone, with KlipperScreen (a framebuffer stands in for the HDMI display
                                      engine; touch over USB); both - the knob LCD and the touch screen)
+                                     screen=off (the QIDI Plus 4: no touch screen; it saves the host core its processor takes)
+                                     screen_version (the QIDI Plus 4: the version number its touch screen is told in place of
+                                     the printer software's. At its start QIDI's xindi tells the screen its version, and the
+                                     screen program shows \"UI version doesn't match firmware\" unless that is the number it
+                                     expects - QIDI's June 2024 image says 101; QD_Plus4_UI 2.1.3, which shows itself as
+                                     UI:213, expects 20103. Not set: the number the screen program expects (read from it;
+                                     20103 if it can't be), so no notice - on by default, less faithful than a real Plus 4 with
+                                     these two versions; NUMBER: that number; program: back to the default; off: the printer
+                                     software's own, as on the printer. Only what the screen is told changes - that one
+                                     instruction on its line - never xindi or the printer's disk. No effect with screen=off;
+                                     status's screen_version. From the next start; at create too)
                                      heat_soak (on|off: SimpleAF's heat soak in START_PRINT; live): see tweak.
                                      skip_setup (on|off, while the printer is off: marks its first start as done in its
                                      storage, or clears that again as a factory reset does; see create)
