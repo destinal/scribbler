@@ -14872,3 +14872,27 @@ Read with python3 -I from the stock images (F004 1.2.0.24, CR-10 SE F003 1.1.0.2
   used about 14 % of a core.
 - SimpleAF's Kalico writes no "Stats" lines into klippy.log. srtt and freq were read from Moonraker's
   mcu last_stats every ~10 s (paul2-work bin/sample.sh).
+
+## Clear the bed for the whole printer (job bedclear, 2026-12-09)
+
+The owner's report: "when I clear the bed, it clears in the main GUI, but it does not clear on webcam".
+- **Cause:** the window's "Clear the bed" called nvm_motion_clear on that window's own two motion readers (the plan
+  and the 3D view) and hid the simulated plastic in that window only. Each reader of motion.log has its own model
+  read from the start: the webcam's renderer (`scribbler-gui --camera`, started by webcam.rs), another window and a
+  window opened later never heard of it. Every camera goes that way: `attach webcam` (any identity), the Creator 5's
+  built-in camera, the usb_composite camera - one fix covers them all. The K1C's stock camera service (cam_app) still
+  stops at the VPU's missing H.264 encoder, so no stock K1-family picture to show either way (see the webcam section).
+- **Fix (2a0ce36):** host/core/src/bedclear.rs. `clear` writes run/bed-cleared ("STAMP OFFSET": motion.log's length
+  then) and the printer folder's plastic-cleared (the simulated plastic's last recording). motion::Model reads the
+  mark at each poll and clears at OFFSET exactly (or at once if it has read past it), so its epoch goes up and the
+  camera's "same" shortcut does not hold the old picture. The start removes bed-cleared with motion.log;
+  plastic-cleared stays (the part stays off the bed until another recording). `scribbler clear-bed ID`; FFI
+  nvm_bed_clear, nvm_plastic_cleared; nvm_motion_clear removed. Window self-test step "clearbed" presses the button.
+- **SEEN** (K1C from the k1c-simpleaf snapshot, webcam attached at the K1C's camera place, fast heating, no START_PRINT;
+  pictures in ~/scribbler-work/src/bedclear-work/frames): print A's part on the webcam (Fluidd's /webcam/ snapshot,
+  stream kept open) -> "Clear the bed" pressed in a window -> webcam empty, the same renderer process (not restarted)
+  -> a window opened afterwards empty -> print B shows only B on the webcam and in a new window -> `clear-bed`: the
+  webcam changed 0.46 s after the command (snapshots polled every 50 ms).
+- **Not done / not run:** the simulated plastic's hiding (plastic=on) was not run live (code path: nvm_plastic_cleared,
+  1 s poll); exports (`plastic export`, the window's Export the part) still export the recording, cleared or not;
+  a printer restarted after a clear was not run live (the runner removes the mark with motion.log).
