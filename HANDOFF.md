@@ -15010,7 +15010,7 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   screen ("vnc"; the board's own goes to "pad-vnc"); taps in the window are its touch. The person supplies QIDI's
   `QD_Plus4_UI` beside the image (firmware/qidi-plus4/QD_Plus4_UI); without it the printer runs with no screen.
   `screen=off` leaves the panel out. Its flash is kept in the printer's folder (screen-flash.bin).
-- **Faithful parts:** model check (record "TJC8048X250_011C", 15-16 chars ending R/N/C), factory record and settings
+- **Faithful parts:** model check (record "TJC8048X250_011C", 15-16 chars ending R/N/C), factory records and settings
   block (OUR synthetic content, marked), flash controller command phases, LTDC-like LCD controller with its frame IRQ 48,
   DMA2D-like 2D engine, UART paced at the programmed baud, watchdog restart after a download (firmware re-read from
   flash), SPI master (empty SD slot). QIDI's /root/uart upload (whmi-wri at 921600, 4 KB blocks, 05 acks) works.
@@ -15024,12 +15024,12 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   (tcg_io_in_place). Profile with xindi driving it (2026-12-10): the firmware is busy redrawing values; what remains
   is guest code and device accesses, plus its wait for the LCD's frame interrupt, a pure memory loop the idle
   detector cannot see without matching the firmware's own code.
-- **Not registered, on purpose (the owner's decision, 2026-12-10):** the panel has no registration from TJC, and scribbler neither
-  makes one up nor works around the firmware's reaction to that. The panel shows the "unregistered!" band from the start, loses
-  the program's text after 10 to 12 min, and then about half of the taps do nothing (docs/fidelity.md: what the user sees and can do).
-  It is not a fault of the UART, the idle parking or the in-place accesses: don't look for it there, and don't "fix" it. Builds before
-  this change showed no band but lost the text too; d48bae6 only later, because it lost most of the firmware's timer ticks under
-  xindi's traffic. A printer made by one of those builds gets the same unregistered panel at its next start.
+- **Registered, as from the factory (the owner's decision, 2026-12-10):** our synthetic registration record has all its check
+  words, made in tjc_x2.c over our own flash unique ID; a flash file from an older build gets the full record at its next start.
+  History: up to 2cbdb8d the record was incomplete (from 2cbdb8d on, absent), and the panel's firmware reacted as to an
+  unregistered panel: an "unregistered!" band (2cbdb8d only), the program's text gone after about 10 min (d48bae6 later, as it lost
+  most of its timer ticks under xindi's traffic), then about half of the taps doing nothing (12 of 26 changed the page, against
+  16 of 16 with the text there). That was not the UART, the idle parking or the in-place accesses.
 - **Not done / open:** the USB stick does not mount at gcodes/sda1 in the Plus 4 image (QIDI's USB update route untested);
   the "UI version doesn't match firmware" notice (UI 2.1.3 against the image's xindi) stays, it blocks nothing.
 
