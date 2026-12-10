@@ -394,7 +394,7 @@ pub fn delete(name: &str) -> Result<()> {
 
 /// What a printer made from (or put back to) a snapshot keeps of its own: nothing of the
 /// printer it was taken of that ties it to that one - the ports of this computer (given anew,
-/// `Machine::allocate_ports`), when it was started.
+/// `Machine::give_ports`), when it was started.
 fn fresh_meta(mut meta: Value) -> Value {
     if let Some(o) = meta.as_object_mut() {
         for k in ["net_port", "net_more", "adb_port", "adb_uart_port", "started"] {
@@ -448,8 +448,7 @@ pub fn create_from(name: &str, snapshot: &str, settings: &Value, say: &dyn Fn(&s
         m.set_settings(settings)?;
     }
     // its own ports of this computer, none another printer has
-    m.allocate_ports();
-    m.save()?;
+    m.give_ports()?;
     Ok(id)
 }
 
@@ -492,8 +491,7 @@ pub fn duplicate(m: &Machine, name: &str, say: &dyn Fn(&str)) -> Result<String> 
     std::fs::rename(&partial, &dir)?;
     say(&format!("{} ({})", c.how(), human_bytes(c.bytes)));
     let mut copy = Machine::open(&id)?;
-    copy.allocate_ports();
-    copy.save()?;
+    copy.give_ports()?;
     Ok(id)
 }
 
@@ -527,6 +525,8 @@ pub fn restore(m: &Machine, snapshot: &str, say: &dyn Fn(&str)) -> Result<()> {
     }
     meta["from_snapshot"] = json!({"name": snapshot, "taken": s.meta["taken"], "restored": now()});
     std::fs::write(staged.join("machine.json"), serde_json::to_vec_pretty(&meta)?)?;
+    // (its machine.json is away for a moment: nobody is given its ports meanwhile)
+    let _held = crate::ports::hold(&paths::work()).inspect_err(|_| drop(std::fs::remove_dir_all(&staged)))?;
     // the printer's own files away (not what a run left, which the next start renews), the snapshot's in
     for e in std::fs::read_dir(&m.dir)?.flatten() {
         let name = e.file_name().to_string_lossy().to_string();

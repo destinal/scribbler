@@ -76,10 +76,12 @@ fn store(m: &mut Machine, cameras: Vec<Value>) -> Result<()> {
             fresh.meta["attachments"] = json!({});
         }
         fresh.meta["attachments"]["cameras"] = json!(cameras);
-        // its stream's port (8080) forwarded on a printer made before it was: given now, from the next start
-        fresh.allocate_ports();
     }
     fresh.save()?;
+    if !cameras.is_empty() {
+        // its stream's port (8080) forwarded on a printer made before it was: given now, from the next start
+        fresh.give_ports()?;
+    }
     m.meta = fresh.meta;
     Ok(())
 }

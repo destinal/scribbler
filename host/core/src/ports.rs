@@ -1,7 +1,7 @@
 //! The ports of this computer a printer keeps in its machine.json (net_port and the three after
 //! it, net_more, adb_port, adb_uart_port), checked again at each start: a port that something
 //! else listens on now, or that another printer of this work folder has kept (it may be off and
-//! start later), is given up here, and `Machine::allocate_ports` gives a free one in its place.
+//! start later), is given up here, and `Machine::ports_for_start` gives a free one in its place.
 //! What moved is said in one plain line each ("Port 5606 was in use; adb is on 5607 now.").
 //!
 //! No port of a printer is ever in the range the adb servers of this computer search for Android
@@ -10,8 +10,16 @@
 //! device/emulator". New ports are given from outside it (`ADB_FROM`, `ADB_UART_FROM`, the
 //! network's from 8401 and 8701: `Machine::allocate_ports`), and a kept one inside it is moved at
 //! the printer's next start, with a line that says so.
+//!
+//! Ports are chosen and written down under one lock for the whole work folder (`hold`): two
+//! printers started together would otherwise both find the same port free, each before the other's
+//! machine.json says it is taken, and the second's emulator fails with "Could not set up host
+//! forwarding rule".
 
+use anyhow::{bail, Context, Result};
 use serde_json::Value;
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The printer's ports on this computer: net_port's block (the printer's web page, Creality's
 /// LAN service, Fluidd or Mainsail, Moonraker - `machine::GUEST_PORTS`).
@@ -194,6 +202,47 @@ pub fn first_from(from: u64, used: &[u64], free: &dyn Fn(u16) -> bool) -> u64 {
     (from..).find(|p| !taken(used, *p, free)).unwrap_or(from)
 }
 
+/// How long a start waits for another program that is choosing ports (it takes milliseconds; one
+/// that was suspended in the middle of it must not hold up every start without a word).
+const HOLD_WAIT: Duration = Duration::from_secs(30);
+
+/// The right to choose ports in a work folder, from reading the other printers' machine.json to
+/// having written one's own; given back when dropped. It is the system's lock on an open file, so
+/// it goes with the program that has it however that ends (an exit, a crash, a kill), on Linux,
+/// macOS and Windows alike: the file that stays behind locks nothing. None where the work folder's
+/// file system has no locks: ports are then chosen without one.
+pub struct Held(#[allow(dead_code)] Option<std::fs::File>);
+
+/// Waits for the right to choose ports in this work folder (`Held`). Not to be asked for again by
+/// a thread that has it.
+pub fn hold(work: &Path) -> Result<Held> {
+    hold_for(work, HOLD_WAIT)
+}
+
+fn hold_for(work: &Path, wait: Duration) -> Result<Held> {
+    let file = work.join("ports.lock");
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&file)
+        .with_context(|| format!("opening {}", file.display()))?;
+    let until = Instant::now() + wait;
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(Held(Some(f))),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() < until => std::thread::sleep(Duration::from_millis(10)),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                bail!("another scribbler program is still choosing ports after {} s: try again in a moment", wait.as_secs())
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                eprintln!("{} cannot be locked ({e}): ports are chosen without a lock", file.display());
+                return Ok(Held(None));
+            }
+        }
+    }
+}
+
 /// Whether nothing listens on 127.0.0.1:PORT now (the address the printers' ports are on).
 pub fn free_now(port: u16) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_ok()
@@ -354,5 +403,99 @@ mod tests {
         assert!(clear_of_adb(5549) && clear_of_adb(5600) && clear_of_adb(8401) && clear_of_adb(8701));
         assert!(clear_of_adb(ADB_FROM) && clear_of_adb(ADB_UART_FROM) && ADB_FROM < ADB_UART_FROM);
         assert!(ADB_SCAN.clone().all(|p| !clear_of_adb(p)));
+    }
+
+    /// A work folder for a test with other processes, and this test program started again in it to do `what` (`as_another_program`).
+    fn work(name: &str) -> std::path::PathBuf {
+        let w = std::env::temp_dir().join(format!("scribbler-ports-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&w);
+        std::fs::create_dir_all(w.join("machines")).unwrap();
+        w
+    }
+    fn another_program(work: &Path, what: &str) -> std::process::Child {
+        std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["ports::tests::as_another_program", "--exact"])
+            .env("SCRIBBLER_WORK", work)
+            .env("SCRIBBLER_TEST_PORTS", what)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+    fn wait_for(what: &str, there: impl Fn() -> bool) {
+        let until = Instant::now() + Duration::from_secs(60);
+        while !there() {
+            assert!(Instant::now() < until, "{what}: not after 60 s");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Nothing by itself: what the tests below have other processes do.
+    #[test]
+    fn as_another_program() {
+        let Ok(what) = std::env::var("SCRIBBLER_TEST_PORTS") else { return };
+        let work = crate::paths::work();
+        if what == "hold" {
+            let _held = hold(&work).unwrap();
+            std::fs::write(work.join("held"), b"").unwrap();
+            std::thread::sleep(Duration::from_secs(120));
+            return;
+        }
+        // a printer's start, as far as its ports: read first, all of them let go at once
+        let mut m = crate::machine::Machine::open(&what).unwrap();
+        std::fs::write(work.join(format!("{what}.ready")), b"").unwrap();
+        wait_for("go", || work.join("go").exists());
+        m.ports_for_start().unwrap();
+    }
+
+    #[test]
+    fn printers_started_at_the_same_moment_get_ports_of_their_own() {
+        let w = work("together");
+        let file = |id: &str| w.join("machines").join(id).join("machine.json");
+        let new = |id: &str, meta: &Value| {
+            std::fs::create_dir_all(w.join("machines").join(id)).unwrap();
+            std::fs::write(file(id), serde_json::to_vec(meta).unwrap()).unwrap();
+        };
+        let read = |id: &str| -> Value { serde_json::from_slice(&std::fs::read(file(id)).unwrap()).unwrap() };
+        // one that has its ports and is off, and eight at their first start
+        let mut kept = printer(Some(8401), Some(5605));
+        kept["model"] = json!("k1c");
+        new("kept", &kept);
+        let ids: Vec<String> = (1..=8).map(|n| format!("new{n}")).collect();
+        for id in &ids {
+            new(id, &json!({"name": id, "model": "k1c", "settings": {"network": "wifi", "adb": true}}));
+        }
+        let mut started: Vec<_> = ids.iter().map(|id| another_program(&w, id)).collect();
+        wait_for("the starts", || ids.iter().all(|id| w.join(format!("{id}.ready")).exists()));
+        std::fs::write(w.join("go"), b"").unwrap();
+        for c in &mut started {
+            assert!(c.wait().unwrap().success());
+        }
+        assert_eq!(read("kept"), kept, "ports already given stay");
+        let mut owner = std::collections::BTreeMap::new();
+        for id in ids.iter().map(String::as_str).chain(["kept"]) {
+            let ports = super::kept(&read(id));
+            assert!(["net_port", "net_more.22", "adb_port"].iter().all(|k| ports.iter().any(|(have, _)| have == k)), "{id}: {ports:?}");
+            for (key, p) in ports {
+                for q in span(&key, p) {
+                    if let Some(other) = owner.insert(q, id.to_string()) {
+                        panic!("port {q} was given to both {other} and {id}");
+                    }
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&w);
+    }
+
+    #[test]
+    fn a_program_killed_while_choosing_ports_holds_up_nobody() {
+        let w = work("killed");
+        let mut c = another_program(&w, "hold");
+        wait_for("the other program's lock", || w.join("held").exists());
+        assert!(hold_for(&w, Duration::from_millis(100)).is_err(), "it is held by a program that lives");
+        c.kill().unwrap();
+        c.wait().unwrap();
+        assert!(w.join("ports.lock").is_file());
+        assert!(hold_for(&w, Duration::from_secs(5)).unwrap().0.is_some());
+        let _ = std::fs::remove_dir_all(&w);
     }
 }

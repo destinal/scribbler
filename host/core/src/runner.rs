@@ -544,10 +544,8 @@ fn run_once(m: &Machine, run: &Path) -> Result<bool> {
     let given;
     let m = match Machine::open(&m.id) {
         Ok(mut x) => {
-            let before = x.meta.clone();
-            x.allocate_ports();
-            if x.meta != before {
-                let _ = x.save();
+            if let Err(e) = x.give_ports() {
+                eprintln!("the printer's ports could not be looked over ({e:#}): it starts with the ones it has");
             }
             given = x;
             &given

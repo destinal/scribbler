@@ -1059,8 +1059,9 @@ impl Machine {
     /// another printer has: net_port (and the three after it: GUEST_PORTS) and net_more
     /// (MORE_GUEST_PORTS) with a network, adb_port with the adb daemon. Ports it has stay; a
     /// copy of another printer has that one's, which are removed from it first to give it its
-    /// own. Saved with the machine by the caller (`start` does at each start).
-    pub fn allocate_ports(&mut self) {
+    /// own. Called with the work folder's ports held, and saved before they are let go (`give_ports`,
+    /// `ports_for_start`).
+    fn allocate_ports(&mut self) {
         let others: Vec<Machine> = list().into_iter().filter(|m| m.id != self.id).collect();
         let mut used: Vec<u64> = Vec::new();
         for m in others.iter().chain(std::iter::once(&*self)) {
@@ -1107,6 +1108,42 @@ impl Machine {
             let port = crate::ports::first_from(crate::ports::ADB_UART_FROM, &used, &crate::ports::free_now);
             self.meta["adb_uart_port"] = json!(port);
         }
+    }
+
+    /// Gives the printer the ports it lacks (`allocate_ports`) and saves them, as one step that no
+    /// other program choosing ports in this work folder can come between (`ports::hold`).
+    pub fn give_ports(&mut self) -> Result<()> {
+        let _held = crate::ports::hold(&paths::work())?;
+        self.ports_as_saved();
+        let before = self.meta.clone();
+        self.allocate_ports();
+        if self.meta != before {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    /// The ports another program gave this printer since it was read here: they are its ports.
+    fn ports_as_saved(&mut self) {
+        let Ok(saved) = Machine::open(&self.id) else { return };
+        for k in ["net_port", "net_more", "adb_port", "adb_uart_port"] {
+            if !saved.meta[k].is_null() {
+                self.meta[k] = saved.meta[k].clone();
+            }
+        }
+    }
+
+    /// A start's part of the same: the kept ports that something else listens on now, or another
+    /// printer keeps, are given up for new ones (`ports`). Saved; the lines that say what moved.
+    pub(crate) fn ports_for_start(&mut self) -> Result<Vec<String>> {
+        let _held = crate::ports::hold(&paths::work())?;
+        self.ports_as_saved();
+        let others: Vec<(String, Value)> = list().into_iter().filter(|m| m.id != self.id).map(|m| (m.id, m.meta)).collect();
+        let adb = self.board().ok().and_then(|b| b.adb().map(|_| ())).is_some() && self.meta["settings"]["adb"] == true;
+        let moved = crate::ports::give_up_taken(&mut self.meta, &others, adb, &crate::ports::free_now);
+        self.allocate_ports();
+        self.save()?;
+        Ok(crate::ports::said(&moved, &self.meta))
     }
 
     /// The printer's ports added since GUEST_PORTS that it was given (`allocate_ports`): (its
@@ -1177,17 +1214,12 @@ impl Machine {
         if !moved.is_empty() {
             note = Some(note.into_iter().chain(moved).collect::<Vec<_>>().join("\n"));
         }
+        self.meta["started"] = json!(now());
         // its kept ports that something else listens on now, or another printer keeps: new ones (`ports`)
-        let others: Vec<(String, Value)> = list().into_iter().filter(|m| m.id != self.id).map(|m| (m.id, m.meta)).collect();
-        let adb = self.board().ok().and_then(|b| b.adb().map(|_| ())).is_some() && self.meta["settings"]["adb"] == true;
-        let moved = crate::ports::give_up_taken(&mut self.meta, &others, adb, &crate::ports::free_now);
-        self.allocate_ports();
-        let lines = crate::ports::said(&moved, &self.meta);
+        let lines = self.ports_for_start()?;
         if !lines.is_empty() {
             note = Some(note.into_iter().chain(lines).collect::<Vec<_>>().join("\n"));
         }
-        self.meta["started"] = json!(now());
-        self.save()?;
         let run = self.run_dir();
         let _ = std::fs::remove_dir_all(&run);
         std::fs::create_dir_all(&run)?;
