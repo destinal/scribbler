@@ -78,6 +78,7 @@ pub mod resonance;
 pub mod rfb;
 pub mod rpiboot;
 pub mod runner;
+pub mod serial_screen;
 pub mod services;
 pub mod shaper_ab;
 pub mod shown;

@@ -452,6 +452,15 @@ impl Board {
         self.v["chips"]["reconnect_ms"].as_u64()
     }
 
+    /// A serial touch screen with a processor of its own on one of the board's UARTs, run in an emulator of its own
+    /// (`serial_screen`): its UART, its emulator's machine, the names its program may have in the firmware folders
+    /// ("serial_screen": {"uart", "machine", "programs"}).
+    pub fn serial_screen(&self) -> Option<(u32, &str, Vec<String>)> {
+        let s = &self.v["serial_screen"];
+        let programs = s["programs"].as_array()?.iter().filter_map(|p| p.as_str().map(str::to_string)).collect();
+        Some((s["uart"].as_u64()? as u32, s["machine"].as_str()?, programs))
+    }
+
     /// The chip that draws the printer's screen itself, where the board has none ("chips": {"screen": NAME}).
     pub fn screen_chip(&self) -> Option<&str> {
         self.v["chips"]["screen"].as_str()

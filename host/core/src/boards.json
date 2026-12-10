@@ -117,7 +117,8 @@
   "usb": {"stick": {"bus": "usb-bus.0"}},
   "shell": null,
   "adb": {"network": true, "guest_port": 5555, "arch": "aarch64"},
-  "chips": {"reconnect_ms": 500}
+  "chips": {"reconnect_ms": 500},
+  "serial_screen": {"uart": 1, "machine": "tjc-x2", "programs": ["qidi-plus4/QD_Plus4_UI", "QD_Plus4_UI"]}
  },
  "rpi3": {
   "name": "Raspberry Pi 3 Model B", "soc": "Broadcom BCM2837", "family": "broadcom-bcm2837",

@@ -25,9 +25,11 @@
  * The serial flash (32 MiB here) holds, as on a panel whose program was downloaded: the factory records at 0x110000
  * (ours, synthetic), the settings block at 0x120000/0x130000 (with the touch calibration) and the screen program at
  * 0x160000.
- * The panel's boot code (in the chip, not in the .tft) is stood in for: the firmware is taken from the .tft, its
- * words un-XORed with its length (all but the header block at 0x1c8, which is stored as is), and put at address 0,
- * which is what the boot code leaves behind.
+ * flash=FILE keeps it between runs (made from tft=FILE the first time); a program downloaded into the panel stays.
+ * The factory records are always written anew from the options (model=, touch=).
+ * The panel's boot code (in the chip, not in the .tft) is stood in for: the firmware is taken from the screen program
+ * in flash, its words un-XORed with its length (all but the header block at 0x1c8, which is stored as is), and put at
+ * address 0, which is what the boot code leaves behind.
  */
 #include "qemu/osdep.h"
 #include "qemu/units.h"
@@ -53,7 +55,7 @@
 #define TYPE_TJC_X2_MACHINE MACHINE_TYPE_NAME("tjc-x2")
 OBJECT_DECLARE_SIMPLE_TYPE(TjcX2, TJC_X2_MACHINE)
 
-#define TJC_NIRQ        112
+#define TJC_NIRQ        64               /* the firmware's vector table has 112, but none above 62 is used */
 #define TJC_CPU_HZ      200000000
 #define TJC_IO_BASE     0x40000000
 #define TJC_IO_SIZE     0x50000
@@ -84,6 +86,8 @@ typedef struct TjcUart {
     CharFrontend chr;
     uint8_t fifo[256];
     unsigned head, count;
+    QEMUTimer *rx_timer;                /* bytes come in at the line's rate, one per character time */
+    int64_t rx_next;
 } TjcUart;
 
 typedef struct TjcTimer {
@@ -97,7 +101,10 @@ struct TjcX2 {
     ARMv7MState armv7m;
     Clock *sysclk;
     MemoryRegion sdram, sdram_alias, sram, io, xip, cache;
-    char *tft, *model, *touch;
+    char *tft, *model, *touch, *flash_file;
+    bool flash_dirty;
+    QEMUTimer *flash_timer;
+    Notifier flash_exit;
     uint8_t *flash;
     uint32_t flash_size;
     uint32_t fl_cmd, fl_idx, fl_addr;
@@ -154,11 +161,36 @@ static void uart_update(TjcUart *u)
     qemu_set_irq(u->irq, (ie & 0x20) && u->count);
 }
 
+/* one character's time on the line (start, 8 data, stop bits) at the rate the firmware set: 48 MHz / (oversampling *
+ * divider), register 0x04 bits 19:16 = oversampling - 1, bits 15:0 = divider */
+static int64_t uart_char_ns(TjcUart *u)
+{
+    uint32_t v = u->m->regs[(u->base + 0x04) / 4], div = v & 0xffff, osr = ((v >> 16) & 0xf) + 1;
+    uint64_t baud = div ? 48000000 / (osr * div) : 115200;
+
+    return 10 * NANOSECONDS_PER_SECOND / MAX(baud, 300);
+}
+
 static int uart_can_receive(void *opaque)
 {
     TjcUart *u = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    return sizeof(u->fifo) - u->count;
+    if (u->count >= sizeof(u->fifo)) {
+        return 0;
+    }
+    if (now < u->rx_next) {
+        timer_mod(u->rx_timer, u->rx_next);
+        return 0;
+    }
+    return 1;
+}
+
+static void uart_rx_due(void *opaque)
+{
+    TjcUart *u = opaque;
+
+    qemu_chr_fe_accept_input(&u->chr);
 }
 
 static void uart_receive(void *opaque, const uint8_t *buf, int size)
@@ -168,6 +200,7 @@ static void uart_receive(void *opaque, const uint8_t *buf, int size)
     for (int i = 0; i < size && u->count < sizeof(u->fifo); i++) {
         u->fifo[(u->head + u->count++) % sizeof(u->fifo)] = buf[i];
     }
+    u->rx_next = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + size * uart_char_ns(u);
     uart_update(u);
 }
 
@@ -260,6 +293,8 @@ static void tim_expired(void *opaque)
     tim_arm(s, t->ch);
 }
 
+static void tjc_flash_changed(TjcX2 *s);
+
 /* ---- the serial flash: a SPI NOR chip behind the controller at 0x40001000
  *
  * 0x10 is the byte count, 0x08 the command word: opcode in bits 7:0, the phases in bits 15:8 (0x08 command, 0x04 an
@@ -320,6 +355,7 @@ static void flash_erase(TjcX2 *s, uint32_t at, uint32_t len)
     at &= ~(len - 1);
     if (at < s->flash_size) {
         memset(s->flash + at, 0xff, MIN(len, s->flash_size - at));
+        tjc_flash_changed(s);
     }
     s->fl_sr[0] &= ~2;
 }
@@ -341,7 +377,7 @@ static void flash_simple(TjcX2 *s, uint8_t op, uint32_t at)
     case 0x04: s->fl_sr[0] &= ~2; return;
     case 0xb7: s->fl_4byte = true; return;
     case 0xe9: s->fl_4byte = false; return;
-    case 0x60: case 0xc7: memset(s->flash, 0xff, s->flash_size); s->fl_sr[0] &= ~2; return;
+    case 0x60: case 0xc7: memset(s->flash, 0xff, s->flash_size); s->fl_sr[0] &= ~2; tjc_flash_changed(s); return;
     case 0x66: case 0x99: case 0xab: case 0xb9: case 0x38: case 0xff: return;
     }
     if (flash_erase_size(op)) {
@@ -402,6 +438,7 @@ static void xip_write(void *opaque, hwaddr addr, uint64_t v, unsigned size)
                     s->flash[at + i] &= v >> (8 * i);
                 }
             }
+            tjc_flash_changed(s);
         }
         return;
     }
@@ -676,8 +713,6 @@ static void tjc_factory_records(TjcX2 *s)
     memcpy(body + 0x40, mark, sizeof(mark));
     tjc_record(s, TJC_FLASH_RECORDS, "GFYR", body);
 
-    tjc_settings_block(s);
-
     memset(body, 0, sizeof(body));
     memcpy(body, "SCRIBBLR", 8);                 /* the panel's serial number (comok shows it): ours */
     stl_le_p(body + 8, crc_words(0x6ccee, fl_uid, 8));
@@ -687,40 +722,93 @@ static void tjc_factory_records(TjcX2 *s)
 
 /* ---- the stand-in for the boot code */
 
+/* the panel's flash, kept in flash=FILE when given: written back a second after the firmware last changed it */
+static void tjc_flash_save(TjcX2 *s)
+{
+    GError *gerr = NULL;
+
+    if (!s->flash_file || !s->flash_dirty) {
+        return;
+    }
+    s->flash_dirty = false;
+    if (!g_file_set_contents(s->flash_file, (const gchar *)s->flash, s->flash_size, &gerr)) {
+        warn_report("tjc-x2: saving the panel's flash: %s", gerr->message);
+        g_error_free(gerr);
+    }
+}
+
+static void tjc_flash_save_timer(void *opaque)
+{
+    tjc_flash_save(opaque);
+}
+
+static void tjc_flash_exit(Notifier *n, void *data)
+{
+    tjc_flash_save(container_of(n, TjcX2, flash_exit));
+}
+
+static void tjc_flash_changed(TjcX2 *s)
+{
+    s->flash_dirty = true;
+    if (s->flash_file && s->flash_timer) {
+        timer_mod(s->flash_timer, qemu_clock_get_ms(QEMU_CLOCK_REALTIME) + 1000);
+    }
+}
+
+/* ---- the stand-in for the boot code: the flash as the panel has it, the firmware from the program in it */
+
 static void tjc_load(TjcX2 *s)
 {
     gchar *raw;
     gsize len;
     GError *gerr = NULL;
     uint32_t fw_at, fw_len, key;
+    const uint8_t *prog;
     uint8_t *fw;
 
-    if (!s->tft) {
-        error_report("tjc-x2: tft=FILE (the screen program) is needed");
-        exit(1);
-    }
-    if (!g_file_get_contents(s->tft, &raw, &len, &gerr)) {
-        error_report("tjc-x2: %s", gerr->message);
-        exit(1);
-    }
-    if (len < TJC_RES_TABLE + 24 || raw[3] != 'T') {
-        error_report("tjc-x2: %s is not a TJC screen program", s->tft);
-        exit(1);
-    }
     s->flash_size = 32 * MiB;
-    if (len > s->flash_size - TJC_FLASH_PROGRAM) {
-        error_report("tjc-x2: %s does not fit the panel's flash", s->tft);
-        exit(1);
-    }
     s->flash = g_malloc(s->flash_size);
     memset(s->flash, 0xff, s->flash_size);
-    memcpy(s->flash + TJC_FLASH_PROGRAM, raw, len);
-    tjc_factory_records(s);
+    if (s->flash_file && g_file_test(s->flash_file, G_FILE_TEST_EXISTS)) {
+        if (!g_file_get_contents(s->flash_file, &raw, &len, &gerr)) {
+            error_report("tjc-x2: %s", gerr->message);
+            exit(1);
+        }
+        if (len != s->flash_size) {
+            error_report("tjc-x2: %s is not the panel's flash (%u bytes)", s->flash_file, s->flash_size);
+            exit(1);
+        }
+        memcpy(s->flash, raw, len);
+        g_free(raw);
+    } else {
+        if (!s->tft) {
+            error_report("tjc-x2: tft=FILE (the screen program) is needed, or flash=FILE of an earlier run");
+            exit(1);
+        }
+        if (!g_file_get_contents(s->tft, &raw, &len, &gerr)) {
+            error_report("tjc-x2: %s", gerr->message);
+            exit(1);
+        }
+        if (len < TJC_RES_TABLE + 24 || raw[3] != 'T') {
+            error_report("tjc-x2: %s is not a TJC screen program", s->tft);
+            exit(1);
+        }
+        if (len > s->flash_size - TJC_FLASH_PROGRAM) {
+            error_report("tjc-x2: %s does not fit the panel's flash", s->tft);
+            exit(1);
+        }
+        memcpy(s->flash + TJC_FLASH_PROGRAM, raw, len);
+        g_free(raw);
+        tjc_settings_block(s);
+        s->flash_dirty = true;
+    }
+    tjc_factory_records(s);                      /* the panel's identity: always as the options say */
 
-    fw_at = TJC_RES_TABLE + ldl_le_p(raw + TJC_RES_TABLE + 12);
-    fw_len = ldl_le_p(raw + TJC_RES_TABLE + 16);
-    if (fw_len < 0x200 || fw_at + fw_len > len) {
-        error_report("tjc-x2: no panel firmware in %s", s->tft);
+    prog = s->flash + TJC_FLASH_PROGRAM;
+    fw_at = TJC_RES_TABLE + ldl_le_p(prog + TJC_RES_TABLE + 12);
+    fw_len = ldl_le_p(prog + TJC_RES_TABLE + 16);
+    if (prog[3] != 'T' || fw_len < 0x200 || fw_len > 4 * MiB || fw_at + fw_len > s->flash_size - TJC_FLASH_PROGRAM) {
+        error_report("tjc-x2: the panel's flash holds no screen program with a panel firmware");
         exit(1);
     }
     key = fw_len - 8;
@@ -729,11 +817,10 @@ static void tjc_load(TjcX2 *s)
         uint32_t at = i - 8;                     /* address in the image */
         bool header = i >= 8 && at >= TJC_FW_HDR && at < TJC_FW_HDR + TJC_FW_HDR_LEN;
 
-        stl_le_p(fw + i, ldl_le_p(raw + fw_at + i) ^ (header ? 0 : key));
+        stl_le_p(fw + i, ldl_le_p(prog + fw_at + i) ^ (header ? 0 : key));
     }
     rom_add_blob_fixed("tjc-firmware", fw + 8, fw_len - 8, 0);
     g_free(fw);
-    g_free(raw);
 }
 
 static void tjc_init(MachineState *machine)
@@ -777,6 +864,7 @@ static void tjc_init(MachineState *machine)
         u->m = s;
         u->base = uarts[i].base;
         u->irq = qdev_get_gpio_in(armv7m, uarts[i].irq);
+        u->rx_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, uart_rx_due, u);
         qemu_chr_fe_init(&u->chr, serial_hd(i), &error_abort);
         qemu_chr_fe_set_handlers(&u->chr, uart_can_receive, uart_receive, NULL, NULL, u, NULL, true);
     }
@@ -785,6 +873,12 @@ static void tjc_init(MachineState *machine)
     s->tim[3].t = timer_new_ns(QEMU_CLOCK_VIRTUAL, tim_expired, &s->tim[3]);
     tjc_display_init(s, NULL, armv7m);
     tjc_touch_init(s);
+    s->flash_timer = timer_new_ms(QEMU_CLOCK_REALTIME, tjc_flash_save_timer, s);
+    s->flash_exit.notify = tjc_flash_exit;
+    qemu_add_exit_notifier(&s->flash_exit);
+    if (s->flash_dirty) {
+        tjc_flash_changed(s);
+    }
 }
 
 static char *tjc_get_tft(Object *obj, Error **errp)
@@ -831,6 +925,17 @@ static void tjc_set_touch(Object *obj, const char *v, Error **errp)
     TJC_X2_MACHINE(obj)->touch = g_strdup(v);
 }
 
+static char *tjc_get_flash(Object *obj, Error **errp)
+{
+    return g_strdup(TJC_X2_MACHINE(obj)->flash_file);
+}
+
+static void tjc_set_flash(Object *obj, const char *v, Error **errp)
+{
+    g_free(TJC_X2_MACHINE(obj)->flash_file);
+    TJC_X2_MACHINE(obj)->flash_file = g_strdup(v);
+}
+
 static void tjc_class_init(ObjectClass *oc, const void *data)
 {
     static const char * const valid_cpu_types[] = { ARM_CPU_TYPE_NAME("cortex-m4"), NULL };
@@ -847,6 +952,9 @@ static void tjc_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "model", tjc_get_model, tjc_set_model);
     object_class_property_set_description(oc, "model", "The panel's model in its (synthetic) factory record. Default "
                                           "TJC8048X250_011C (the Plus 4's: capacitive); TJC8048X250_011R is the resistive kind");
+    object_class_property_add_str(oc, "flash", tjc_get_flash, tjc_set_flash);
+    object_class_property_set_description(oc, "flash", "A file that keeps the panel's serial flash (32 MiB) between runs: "
+                                          "made from tft= when it does not exist, then the panel runs what is in it");
     object_class_property_add_str(oc, "touch", tjc_get_touch, tjc_set_touch);
     object_class_property_set_description(oc, "touch", "Which protocol the capacitive touch controller speaks: gt "
                                           "(Goodix-style, I2C 0x5d; the default) or ft (FocalTech-style, 0x38)");

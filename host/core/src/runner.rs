@@ -1136,8 +1136,10 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
     add("-display");
     add("none");
     add("-vnc");
-    // (the printer's screen is the endpoint "vnc": the board's own, unless one of the chips draws it - `screen_ends`)
-    add(&vnc_arg(ends, screen_ends(board, s.settings).1));
+    // (the printer's screen is the endpoint "vnc": the board's own, unless one of the chips draws it - `screen_ends` -
+    // or a serial screen with its own processor is (`serial_screen`))
+    let serial_screen = crate::serial_screen::uart(board, s.settings, s.dir);
+    add(&vnc_arg(ends, if serial_screen.is_some() { "pad-vnc" } else { screen_ends(board, s.settings).1 }));
     // The SoC's serial ports as its emulator takes them: the console first, then the other UARTs in order.
     // The console is a socket a terminal can be attached to (`term`), and all it says goes to console.log.
     add("-chardev");
@@ -1165,6 +1167,13 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
                         add(&end.qemu_client());
                     }
                 }
+            }
+            None if serial_screen == Some(u) => {
+                // the serial screen's emulator (running by now): taken up again by itself as a chip's line
+                add("-chardev");
+                add(&ends.get(crate::serial_screen::END).qemu_chardev(crate::serial_screen::END, 500));
+                add("-serial");
+                add(&format!("chardev:{}", crate::serial_screen::END));
             }
             None if adb_uart == Some(u) => {
                 // not logged, and not labelled "shell": the emulator loses nothing on it
@@ -1509,6 +1518,20 @@ fn start(
         let at = args.iter().position(|a| a == "-monitor").unwrap_or(args.len());
         args.insert(at, ends.get("unit").qemu_chardev("unit", 500).into());
         args.insert(at, "-chardev".into());
+    }
+    // ... the serial touch screen with a processor of its own (`serial_screen`: the Plus 4's TJC panel): its emulator first
+    let board_ = m.board()?;
+    if let Some(note) = crate::serial_screen::missing(&board_, &m.meta["settings"], &m.dir) {
+        eprintln!("{note}");
+    }
+    let vnc = vnc_arg(ends, "vnc");
+    if let Some(a) = crate::serial_screen::args(&board_, &m.meta["settings"], &m.dir, &vnc, ends) {
+        let mut cmd = emulator("qemu-system-arm", run)?;
+        cmd.args(a).stdout(Stdio::null()).stderr(File::create(run.join("screen.err"))?);
+        ends.save()?;
+        children.push(cmd.spawn().context("starting the emulator of the screen")?);
+        let qmp = ends.get(crate::serial_screen::QMP);
+        wait_for("the screen", 30, children.last_mut().unwrap(), || Qmp::connect(&qmp, Duration::from_secs(1)).is_ok())?;
     }
     // ... and the other units that run their own program (`units`: the i7's CFS lite and CFS mini), each an emulator
     // of its own on the same bus; the model's description loses the boxes that are emulated so
