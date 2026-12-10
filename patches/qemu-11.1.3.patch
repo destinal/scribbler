@@ -307,7 +307,7 @@ index b2f4c80..53940e6 100644
  
  #ifndef CONFIG_USER_ONLY
 diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
-index dc83f3b..4e0086c 100644
+index dc83f3b..cf50191 100644
 --- a/accel/tcg/cputlb.c
 +++ b/accel/tcg/cputlb.c
 @@ -30,6 +30,7 @@
@@ -813,7 +813,7 @@ index dc83f3b..4e0086c 100644
      qemu_spin_unlock(&tlb->c.lock);
  }
  
-@@ -1270,6 +1653,23 @@ static inline void cpu_unaligned_access(CPUState *cpu, vaddr addr,
+@@ -1270,6 +1653,42 @@ static inline void cpu_unaligned_access(CPUState *cpu, vaddr addr,
                                            mmu_idx, retaddr);
  }
  
@@ -830,19 +830,38 @@ index dc83f3b..4e0086c 100644
 + * to a moment before the block's end, is seen at the end of the block and not straight after
 + * the instruction - as when QEMU does not count instructions at all.
 + * Off unless a machine switches it on (gd32h737.c does).
++ *   Without instruction counting (MTTCG: a board's emulator) QEMU gives up the block at a device
++ * access all the same - since 8.1.2 ("accel/tcg: Always require can_do_io"), for accesses that
++ * change the address space, such as a PCI configuration write: the block is searched for in the
++ * tree of all blocks, the state put back, and the access's instruction run again as a block of
++ * its own, then the rest of the block as another - two look-ups of blocks with flags of their
++ * own, which miss the jump cache.  A machine none of whose devices changes the address space
++ * once it runs can switch this on as well (x2000.c): the access is done in place and the block
++ * runs on.  An interrupt the access raises is taken at the block's end, a few instructions
++ * later, as one raised by a timer or by another processor is.
 + */
 +bool tcg_io_in_place;
 +static __thread int io_in_place;        /* an access is under way in place: 1 + the instructions after it */
 +
++/* the instructions of the block after the access at @retaddr, for an access done in place; -1: give the block up */
++static inline int io_in_place_after(CPUState *cpu, uintptr_t retaddr)
++{
++    if (!tcg_io_in_place) {
++        return -1;
++    }
++    /* (not counting instructions there is no count to put right: the block just runs on) */
++    return icount_enabled() ? cpu_io_insns_after(cpu, retaddr) : 0;
++}
++
  static MemoryRegionSection *
  io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
             vaddr addr, uintptr_t retaddr)
-@@ -1281,13 +1681,59 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1281,13 +1700,59 @@ io_prepare(hwaddr *out_offset, CPUState *cpu, CPUTLBEntryFull *full,
      mr_offset = full->xlat_offset + addr;
      cpu->mem_io_pc = retaddr;
      if (!cpu->neg.can_do_io) {
 -        cpu_io_recompile(cpu, retaddr);
-+        int after = tcg_io_in_place ? cpu_io_insns_after(cpu, retaddr) : -1;
++        int after = io_in_place_after(cpu, retaddr);
 +
 +        if (after < 0) {
 +            cpu_io_recompile(cpu, retaddr);
@@ -898,7 +917,7 @@ index dc83f3b..4e0086c 100644
  static void io_failed(CPUState *cpu, CPUTLBEntryFull *full, vaddr addr,
                        unsigned size, MMUAccessType access_type, int mmu_idx,
                        MemTxResult response, uintptr_t retaddr)
-@@ -1322,6 +1768,7 @@ static bool victim_tlb_hit(CPUState *cpu, size_t mmu_idx, size_t index,
+@@ -1322,6 +1787,7 @@ static bool victim_tlb_hit(CPUState *cpu, size_t mmu_idx, size_t index,
              copy_tlb_helper_locked(&tmptlb, tlb);
              copy_tlb_helper_locked(tlb, vtlb);
              copy_tlb_helper_locked(vtlb, &tmptlb);
@@ -906,7 +925,7 @@ index dc83f3b..4e0086c 100644
              qemu_spin_unlock(&cpu->neg.tlb.c.lock);
  
              CPUTLBEntryFull *f1 = &cpu->neg.tlb.d[mmu_idx].fulltlb[index];
-@@ -1949,6 +2396,7 @@ static uint64_t int_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1949,6 +2415,7 @@ static uint64_t int_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
          r = memory_region_dispatch_read(mr, mr_offset, &val,
                                          this_mop, full->attrs);
          if (unlikely(r != MEMTX_OK)) {
@@ -914,7 +933,7 @@ index dc83f3b..4e0086c 100644
              io_failed(cpu, full, addr, this_size, type, mmu_idx, r, ra);
          }
          if (this_size == 8) {
-@@ -1978,8 +2426,10 @@ static uint64_t do_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -1978,8 +2445,10 @@ static uint64_t do_ld_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -927,7 +946,7 @@ index dc83f3b..4e0086c 100644
  }
  
  static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
-@@ -2001,6 +2451,7 @@ static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2001,6 +2470,7 @@ static Int128 do_ld16_mmio_beN(CPUState *cpu, CPUTLBEntryFull *full,
                          MMU_DATA_LOAD, ra, mr, mr_offset);
      b = int_ld_mmio_beN(cpu, full, ret_be, addr + size - 8, 8, mmu_idx,
                          MMU_DATA_LOAD, ra, mr, mr_offset + size - 8);
@@ -935,7 +954,7 @@ index dc83f3b..4e0086c 100644
      return int128_make128(b, a);
  }
  
-@@ -2462,6 +2913,7 @@ static uint64_t int_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2462,6 +2932,7 @@ static uint64_t int_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
          r = memory_region_dispatch_write(mr, mr_offset, val_le,
                                           this_mop, full->attrs);
          if (unlikely(r != MEMTX_OK)) {
@@ -943,7 +962,7 @@ index dc83f3b..4e0086c 100644
              io_failed(cpu, full, addr, this_size, MMU_DATA_STORE,
                        mmu_idx, r, ra);
          }
-@@ -2492,8 +2944,10 @@ static uint64_t do_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2492,8 +2963,10 @@ static uint64_t do_st_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();
@@ -956,7 +975,7 @@ index dc83f3b..4e0086c 100644
  }
  
  static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
-@@ -2510,10 +2964,14 @@ static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
+@@ -2510,10 +2983,14 @@ static uint64_t do_st16_mmio_leN(CPUState *cpu, CPUTLBEntryFull *full,
      mr = section->mr;
  
      BQL_LOCK_GUARD();

@@ -35,6 +35,7 @@
 #include "system/system.h"
 #include "system/cpu-timers.h"
 #include "hw/core/irq.h"
+#include "exec/cputlb.h"
 #include "x2000.h"
 #include "x2000_uart_pins.h"
 #include "../misc/scribbler_bcm43430.h"
@@ -633,6 +634,16 @@ void x2000_init(MachineState *ms)
     int n, hd = 1;
 
     s->soc = xc->soc;
+    /*
+     * A device access in the middle of a translated block is done in place and the block runs
+     * on (tcg_io_in_place, accel/tcg/cputlb.c), not given up and run again from the access as a
+     * block of its own: none of these SoCs' devices changes the address space once the board
+     * runs.  On the Nebula Pad (an Ender-3 V3 SE with SimpleAF and a CFS adapter: Linux takes
+     * 8000 USB start-of-frame interrupts a second, each with device accesses) its emulator went
+     * from 76-77 % of a host core to 68-73 % at idle, and from 98-99 % to 93-95 % printing.
+     * SCRIBBLER_IO_IN_PLACE=0: as before.
+     */
+    tcg_io_in_place = g_strcmp0(scribbler_getenv("IO_IN_PLACE"), "0") != 0;
     if (ms->ram_size > s->soc->ram_max) {
         error_report("the chip takes at most %" PRIu64 " MiB of memory", s->soc->ram_max / MiB);
         exit(1);

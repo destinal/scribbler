@@ -187,6 +187,9 @@ to_patch serial_nobody_listens hw/char/serial.c \
 # ... before a UART whose pins are not its own reached nothing (serial_mm_set_wired)
 to_patch serial_mm_set_wired hw/char/serial-mm.c \
     hw/char/serial.c hw/char/serial-mm.c include/hw/char/serial.h include/hw/char/serial-mm.h
+# ... before a board's emulator (no instruction counting) could do device accesses in place (io_in_place_after)
+to_patch io_in_place_after accel/tcg/cputlb.c \
+    accel/tcg/cputlb.c
 # our own files: linked, so that edits in this repository are what gets built
 to_patch scribbler_bcm2835_wdog hw/misc/bcm2835_powermgt.c \
     hw/misc/bcm2835_powermgt.c include/hw/misc/bcm2835_powermgt.h
