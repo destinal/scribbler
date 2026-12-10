@@ -2167,8 +2167,8 @@ private:
         for (qsizetype b = 0; b < list.size(); b++) {
             heading(list.size() > 1 ? tr("Filament box %1").arg(b + 1) : tr("Filament box"));
             auto *g = new QGridLayout;
-            const QString columns[] = {tr("Slot"), tr("Removed"), tr("Run empty"), tr("Stuck")};
-            for (int c = 0; c < 4; c++)
+            const QString columns[] = {tr("Slot"), tr("Removed"), tr("Run empty"), tr("Stuck"), tr("Blocked")};
+            for (int c = 0; c < 5; c++)
                 g->addWidget(new QLabel(columns[c]), 0, c);
             auto check = [this](const QString &on, const QString &off) {
                 auto *box = new QCheckBox;
@@ -2181,9 +2181,31 @@ private:
                 g->addWidget(new QLabel(QString(QChar('A' + k))), k + 1, 0);
                 g->addWidget(check(slot + "=out", slot + "=in"), k + 1, 1);
                 g->addWidget(check(slot + "=empty", slot + "=in"), k + 1, 2);
-                g->addWidget(check(slot + "=jam", slot + "=ok"), k + 1, 3);
+                // stuck in the box, and blocked beyond it (a finger at the head's filament sensor, a blocked hot end):
+                // "=ok" frees the slot of both, so the other is put back while it stays ticked
+                auto *stuck = new QCheckBox, *blocked = new QCheckBox;
+                boxChecks << stuck << blocked;
+                auto freed = [this, slot](QCheckBox *other, const QString &again) {
+                    control(slot + "=ok" + (other->isChecked() ? " " + slot + again : QString()));
+                };
+                connect(stuck, &QCheckBox::clicked, this, [this, slot, freed, blocked](bool yes) {
+                    if (yes)
+                        control(slot + "=jam");
+                    else
+                        freed(blocked, "=clog");
+                });
+                connect(blocked, &QCheckBox::clicked, this, [this, slot, freed, stuck](bool yes) {
+                    if (yes)
+                        control(slot + "=clog");
+                    else
+                        freed(stuck, "=jam");
+                });
+                blocked->setToolTip(tr("Blocked past the box: the filament stops just after the printer's filament sensor, "
+                                       "as if a finger held it there or the hot end were clogged"));
+                g->addWidget(stuck, k + 1, 3);
+                g->addWidget(blocked, k + 1, 4);
             }
-            g->setColumnStretch(4, 1);
+            g->setColumnStretch(5, 1);
             handsLayout->addLayout(g);
             auto *cable = check(QStringLiteral("cfs%1=off").arg(b + 1), QStringLiteral("cfs%1=on").arg(b + 1));
             cable->setText(tr("Cable unplugged"));
@@ -2195,17 +2217,18 @@ private:
     void syncBoxes()
     {
         const QJsonArray list = boxes["boxes"].toArray();
-        for (qsizetype b = 0; b < list.size() && (b + 1) * 13 <= boxChecks.size(); b++) {
+        for (qsizetype b = 0; b < list.size() && (b + 1) * 17 <= boxChecks.size(); b++) {
             const QJsonObject box = list[b].toObject();
             const QJsonArray spools = box["slots"].toArray();
             for (int k = 0; k < 4 && k < spools.size(); k++) {
                 const QJsonObject slot = spools[k].toObject();
                 const bool spool = slot["spool"].toBool(), empty = !spool && slot["left"].toInt() == 0 && emptied.contains(b * 4 + k);
-                boxChecks[b * 13 + k * 3]->setChecked(!spool && !empty);
-                boxChecks[b * 13 + k * 3 + 1]->setChecked(empty);
-                boxChecks[b * 13 + k * 3 + 2]->setChecked(slot["jam"].toBool());
+                boxChecks[b * 17 + k * 4]->setChecked(!spool && !empty);
+                boxChecks[b * 17 + k * 4 + 1]->setChecked(empty);
+                boxChecks[b * 17 + k * 4 + 2]->setChecked(slot["jam"].toBool());
+                boxChecks[b * 17 + k * 4 + 3]->setChecked(slot["clog"].toBool());
             }
-            boxChecks[b * 13 + 12]->setChecked(!box["connected"].toBool());
+            boxChecks[b * 17 + 16]->setChecked(!box["connected"].toBool());
         }
     }
 
@@ -2924,7 +2947,7 @@ private:
     double zoom = 0;    // the screen fills the window unless a scale is chosen in View
     bool busy = false, built = false, running = false, sized = false, deleted = false;
     QJsonObject boxes;                  // the printer's filament boxes, as its status has them
-    QList<QCheckBox *> boxChecks;       // 13 for each box: its four slots' three, and its cable
+    QList<QCheckBox *> boxChecks;       // 17 for each box: its four slots' four, and its cable
     QSet<int> emptied;                  // slots whose spool was run empty here (and not taken out)
     QJsonObject unit;                   // the printer's filament feed unit (CFS nano), as its status has it
     QList<QCheckBox *> unitChecks;      // 13: its four inlets' three, and its cable
