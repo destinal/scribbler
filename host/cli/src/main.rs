@@ -46,8 +46,14 @@ const USAGE: &str = "usage: scribbler <command>
                                      the end
   models [--all]                     the printer models you can create that have been tested; --all: also the
                                      untested ones, and those the emulator cannot run yet, with the reason
-  create NAME MODEL [IMAGE] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
+  os MODEL [--json]                  the operating systems a new printer of MODEL can have, the default marked: the
+                                     maker's versions on this computer (or the one create downloads), the printer's
+                                     other firmware lines, other systems. create's os=ID picks one
+  create NAME MODEL [IMAGE] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on]
                                      create a printer (from MODEL's firmware, or from a copy of the eMMC image IMAGE).
+                                     os=ID: its operating system, one of `os MODEL` (the id, or just the version when
+                                     only one has it); without it, the default (marked there), as before. A system
+                                     of another firmware line makes the printer that line's model.
                                      run=simulated|emulated|mixed: how its controller chips run.
                                      emulated: the chip runs the device's actual firmware in an emulated processor - the
                                      most accurate, about a core of this computer per chip. simulated: our own translation
@@ -953,6 +959,18 @@ fn go(args: &[String]) -> Result<()> {
                 );
             }
         }
+        "os" => {
+            let Some(model) = args.get(1).filter(|a| !a.starts_with("--")) else { bail!("os MODEL [--json]") };
+            let list = scribbler_core::os_choice::choices(model)?;
+            if args.iter().any(|a| a == "--json") {
+                show(&serde_json::json!(list));
+            } else {
+                let name = machine::model(model).and_then(|m| m["name"].as_str().map(str::to_string)).unwrap_or_default();
+                for l in scribbler_core::os_choice::describe(&name, &list, model) {
+                    println!("{l}");
+                }
+            }
+        }
         "timing" => {
             let value = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1));
             let secs = value("--seconds").and_then(|s| s.parse().ok()).unwrap_or(10);
@@ -980,7 +998,7 @@ fn go(args: &[String]) -> Result<()> {
         "create" if args.iter().skip(2).any(|a| a.starts_with("from=")) => jobs::create_from(args, pairs)?,
         "create" => {
             let (Some(name), Some(model)) = (args.get(1), args.get(2)) else {
-                bail!("create NAME MODEL [IMAGE|DUMPS] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [run=simulated|emulated|mixed]")
+                bail!("create NAME MODEL [IMAGE|DUMPS] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [run=simulated|emulated|mixed]")
             };
             let (options, image): (Vec<String>, Vec<String>) =
                 args[3..].iter().cloned().partition(|a| a.contains('=') && !Path::new(a).exists());

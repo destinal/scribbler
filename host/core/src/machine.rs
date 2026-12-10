@@ -2743,6 +2743,17 @@ fn chosen(v: &Value) -> bool {
 /// `firmware::boot_loaders`: "factory", "nocryboot").
 pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &Value, say: &dyn Fn(&str)) -> Result<String> {
     let name = name.trim();
+    // os=ID: the operating system chosen (`os_choice`); another firmware line's or variant's makes the printer that model
+    let os_chosen = match options["os"].as_str().filter(|o| !o.is_empty()) {
+        Some(wanted) => {
+            let p = crate::os_choice::pick(model_id, wanted)?;
+            say(&format!("operating system: {}", p.choice["name"].as_str().unwrap_or(wanted)));
+            Some(p)
+        }
+        None => None,
+    };
+    let model_id = os_chosen.as_ref().map_or(model_id, |p| p.model.as_str());
+    let os_file = os_chosen.as_ref().and_then(|p| p.file.clone());
     let m = model(model_id).ok_or_else(|| anyhow!("unknown model"))?;
     if name.is_empty() {
         bail!("the printer needs a name");
@@ -2773,6 +2784,21 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     // erased (`ocfs`): a variant in models.json; the printer made is its base model
     let ocfs = crate::ocfs::is_variant(&m);
     let model_id = if ocfs { m["variant_of"].as_str().unwrap_or(model_id) } else { model_id };
+    if let (Some(p), Some(_)) = (&os_chosen, source) {
+        // (the Creator 5's own system comes with the owner's eMMC: IMAGE is how it is given)
+        if p.choice["where"] != "yours" {
+            bail!(
+                "os={}: give the operating system or the image (IMAGE), not both; a copy of an image keeps the system that is on it",
+                p.choice["id"].as_str().unwrap_or("")
+            );
+        }
+    }
+    // the chosen file is what the model is otherwise made from: a generic printer's card image, an OCFS package,
+    // a U1's update; for the others the firmware `create` would take (below, where `firmware::for_model` is asked)
+    let source = match (&os_file, generic || ocfs || snapmaker) {
+        (Some(f), true) => Some(f.as_path()),
+        _ => source,
+    };
     if ocfs && options["chips"].is_string() {
         bail!("chips=DIR: the chips of a printer made from an OCFS package start erased, and OCFS's first start flashes them; there is no firmware to give");
     }
@@ -2850,11 +2876,11 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         say("shell: adb has the spare serial port the shell would use: the shell is adb's (scribbler adb ID, the adb tab)");
     }
     for k in options.as_object().into_iter().flatten().map(|(k, _)| k) {
-        if !(matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | crate::first_start::KEY)
+        if !(matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | "os" | crate::first_start::KEY)
             || (flashforge && crate::flashforge::is_setting(k))
             || (generic && crate::generic::is_option(k)))
         {
-            bail!("unknown option \"{k}\" (shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on)");
+            bail!("unknown option \"{k}\" (os=ID, shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on)");
         }
     }
     // the first-start pages and calibration skipped (`first_start`): said now, before minutes of making an image
@@ -2984,9 +3010,10 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
             say("ready");
             return Ok(());
         }
-        let os = match update {
-            Some(file) => file.to_path_buf(),
-            None => firmware::for_model(&m, say)?,
+        let os = match (update, &os_file) {
+            (Some(file), _) => file.to_path_buf(),
+            (None, Some(file)) => file.clone(),
+            (None, None) => firmware::for_model(&m, say)?,
         };
         say(&format!("firmware: {}", os.file_name().unwrap_or_default().to_string_lossy()));
         // the chips' programs taken from files, not from the firmware (`chip_programs`): what and whence, kept in the record
@@ -3199,6 +3226,12 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
     if let Err(e) = made {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(e);
+    }
+    if let Some(p) = &os_chosen {
+        // (what it was made with, as chosen: id, name)
+        let mut mach = Machine::open(&id)?;
+        mach.meta["os"] = json!({"id": p.choice["id"], "name": p.choice["name"]});
+        mach.save()?;
     }
     Ok(id)
 }

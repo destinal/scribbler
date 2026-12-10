@@ -1,0 +1,32 @@
+{
+ "about": "The operating systems a new printer can be created with (`os_choice`): what each model's own firmware files are called is in models.json; here: the name each system is shown with, wider file patterns where models.json pins one version, the lowest version a model runs, a pattern for versions a file name gives in an unusual form, and systems that are not the maker's.",
+ "makers": {
+  "Creality": {"key": "creality", "name": "Creality firmware"},
+  "Sovol": {"key": "sovol", "name": "Sovol's system"},
+  "QIDI": {"key": "qidi", "name": "QIDI's system"},
+  "Snapmaker": {"key": "snapmaker", "name": "Snapmaker firmware"},
+  "FlashForge": {"key": "flashforge", "name": "FlashForge firmware"}
+ },
+ "models": {
+  "k1": {"files": ["CR4CU220812S11_1.3.*.ingenic", "*CR4CU220812S11_ota_img_V1.3.*.img"]},
+  "k1c": {"files": ["CR4CU220812S11_1.3.*.ingenic", "*CR4CU220812S11_ota_img_V1.3.*.img"]},
+  "k1-max": {"files": ["CR4CU220812S11_1.3.*.ingenic", "*CR4CU220812S11_ota_img_V1.3.*.img"]},
+  "k1-se": {"files": ["*CR4CU220812S11_ota_img_V1.3.*.img"], "from": "1.3.3.38"},
+  "k1c-cfsc": {"key": "cfsc", "name": "Creality firmware, CFS-C line"},
+  "k1max-cfsc": {"key": "cfsc", "name": "Creality firmware, CFS-C line"},
+  "ender3-v3-se": {"key": "simpleaf", "name": "SimpleAF base firmware"},
+  "generic-pi3b": {"key": "mainsailos", "name": "MainsailOS"},
+  "generic-cb1": {"key": "cb1", "name": "BigTreeTech's CB1 image", "version": "_(\\d{8})\\.img$"},
+  "qidi-plus4": {"version": "(?i)plus4_(\\d+_\\d+_\\d+)\\.img$"},
+  "snapmaker-u1": {"version": "^U1_(\\d+(?:\\.\\d+)+)_"},
+  "flashforge-creator5-ocfs": {"key": "ocfs", "name": "OpenCreator from Scratch", "version": "^OCFS-creator5-(.+)\\.ingenic$"},
+  "flashforge-creator5-pro-ocfs": {"key": "ocfs", "name": "OpenCreator from Scratch", "version": "^OCFS-creator5-(.+)\\.ingenic$"}
+ },
+ "others": [
+  {"key": "extended", "name": "U1 Extended Firmware", "kind": "community", "models": ["snapmaker-u1"],
+   "files": ["U1_extended_*.bin"], "version": "^U1_extended_(.+?)(?:_upgrade)?\\.bin$",
+   "about": "paxx12's build of Snapmaker's firmware (github.com/paxx12/SnapmakerU1-Extended-Firmware); put its file in the firmware folder"},
+  {"key": "crearmbian", "name": "crearmbian", "kind": "planned", "makers": ["Creality"], "files": [],
+   "about": "Armbian for Creality printers; no image has been released yet"}
+ ]
+}
