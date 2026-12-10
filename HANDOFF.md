@@ -14968,3 +14968,34 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   frame (SOF) timer in a thread of its own instead of the main loop (each SOF is a main-loop pass, ~11 us; ~8 % of a
   core at 8000/s), portable through qemu_thread and qemu_sleep_ns_precise; (3) the trsync guard's 1/20 during
   homing and probing (above) - the lag-control jobs' ground.
+
+## An ADXL345 on the Raspberry Pi 3's SPI0 (job rpi3b-adxl, 2026-12-09)
+
+- **Commits:** 3c82409 (emulator: the accelerometer on the Pi's SPI0), 384b4bd (import: [adxl345] on [mcu rpi] into
+  host.SPI0), and the one with this section (generic-pi3b "works").
+- **What it is:** Klipper's own setup (RPi_microcontroller.md, Measuring_Resonances.md): `[mcu rpi]` serial
+  /tmp/klipper_host_mcu, `[adxl345]` cs_pin: rpi:None (spi_bus spidev0.0), klipper_mcu built on the Pi by the user.
+  printer.json has it as `{"type": "adxl345", "cs": "host:gpio8", "bus": 0, "map", "feels"}`.
+- **Emulator:** printer_boards.c has the computer as a pseudo-chip, HOST_CHIP = NMCU ("host:gpioN" pins, its
+  SLOW_ACCEL bit: SLOW_ACCEL_ANY now covers bits 2-7), accel_setup() out of board_init() unchanged, and accel_next()
+  (the computer's next measurement from when the last was due; chips' unchanged: from now). host_accel.c.inc: a
+  BoardState of its own on the printer's World (chip HOST_CHIP, desc and axes as the chips have them), the same Accel
+  code, clock_epoch_look() each ms. raspi3b_scribbler.c: an SSI device on SPI0 (cs_polarity none, its own "select" input
+  from GPIO8's output: Linux's spi-bcm2835 drives CE0 as a GPIO, cs-gpios in the Pi's tree); options accel-desc=printer.json
+  and world=world (boards.json rpi3). Only a printer.json with "host:gpio8" makes it.
+- **Not waiting for the steps (follow_sync):** the Pi's measurements run in its main loop with the BQL held, which every
+  vCPU needs for each MMIO (SPI, DWC2 = the boards' USB, the LAN9514): a 20 ms wait stalls the whole Pi. The steps are
+  taken 5 ms (HOST_ACCEL_LATE_NS) behind the Pi's time instead; a later step is taken at once. pad.err says per
+  measurement run how many readings came before the steps were written: 0 of 419521 in the proof's SHAPER_CALIBRATE.
+- **Import:** draft.rs host_accels() (reads the cfg itself, as for the eddy probe; cfg.rs unchanged): an [adxl345] on an
+  [mcu X] whose serial is klipper_host_mcu -> accel/adxl345-spi in the host board's spi connector of its spi_bus that has
+  `host_pins.cs` (new connector key; pi3b.json SPI0: gpio8). Another bus: listed as not read. adxl345-spi (rev 2) took the
+  feels/resonance_hz/resonance parameters.
+- **Seen** (rpi3b-adxl: fresh generic-pi3b, MainsailOS 3.0.2, Octopus F446 emulated, fast heating, outside off): Klipper
+  ready with [mcu rpi] + [adxl345]; ACCELEROMETER_QUERY 592, 222, 10151 mm/s^2; ACCELEROMETER_MEASURE 3200.5/s;
+  SHAPER_CALIBRATE AXIS=X: MZV 53.4 Hz recommended, PSD peak 51.6 Hz (model default 52). K1C (emulated chips): query and
+  3200.1/s, its nozzle chip's waits unchanged.
+- **For a user:** `make flash` as pi asks for sudo's password on MainsailOS; after klipper-mcu restarts, the other boards
+  stay shut down until FIRMWARE_RESTART (as on a real Pi).
+- **Not done:** CE1 (spidev0.0 only), an accelerometer on the Pi's I2C or software SPI, the CB1's SPI, other host boards;
+  pi3b.json has no "rev" (a printer made before 384b4bd keeps the old board in its lock: no host_pins).
