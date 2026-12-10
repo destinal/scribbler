@@ -441,6 +441,23 @@ static bool cutter_held(double at, bool below, double end, double x)
 }
 
 /*
+ * X's end switch as its pin has it.  On the K2 and the K2 Pro that is no switch but the same
+ * "stalled" line (endstop_pin PB11: homed against the frame at 262, the cutter found at the other
+ * end): it says held up at either end, so the cutter's rule has it whole ("shared").  Everywhere
+ * else the switch is pressed from stop_at on.
+ *   Until 2026-12-10 both rules wrote that pin, each its own idea.  Against the cutter the switch's
+ * rule said "not pressed"; the cutter's put it right after a step of X's motor, and since c9f6f05
+ * (2026-12-07: on a CoreXY each step of either motor sees to both switches, as it must) the step of
+ * the other motor took it back.  Klipper never saw the motor stall at the cutter, drove on 28 mm,
+ * and the self-check ended in "Endstop x still triggered after retract" (key23): no new K2 got
+ * through it.
+ */
+static bool x_stop_pressed(bool shared, double at, bool below, double end, bool stop_above, double stop_at, double x)
+{
+    return shared ? cutter_held(at, below, end, x) : stop_above ? x >= stop_at : x <= stop_at;
+}
+
+/*
  * ---- the K1 Series CFS Upgrade Kit's tool head (kit_update()) ----
  * The kit's extruder has a cutter lever that the head strikes along +Y against a pin on the
  * frame at the back left, a switch that closes only near the end of the lever's travel, and a
@@ -4010,6 +4027,43 @@ int main(void)
               "a lever at the high end without a place at the low end (as before)");
         CHECK(cutter_held(-12.9, true, 1e9, -13) && !cutter_held(-12.9, true, 1e9, 230) && cutter_held(-12.9, true, 255, 256),
               "a lever at the low end, with and without the frame at the high end (the i7, the K2)");
+        /*
+         * The K2s: one line for X's homing (the frame at 262) and for the cutter (at -9.4), on a CoreXY.  The
+         * carriage is taken along X by steps of motor A and motor B in turn, half a step of X each, and the
+         * line read after every one, as its pin is set (axis_stop_update()): high at either end from there
+         * on, low between, whichever motor stepped last - and the plain switch's rule, which had the pin
+         * after motor B's steps until 2026-12-10, low all along the cutter.
+         */
+        {
+            const double half = 0.5 / 80;
+            bool right = true, plain_low = true;
+            double x, cut = 1e9, home = 1e9;
+            int step;
+
+            for (x = 20, step = 0; x > -15; x -= half, step++) {
+                bool line = x_stop_pressed(true, -9.4, true, 262, true, 262, x);
+
+                right &= line == (x <= -9.4);
+                plain_low &= !x_stop_pressed(false, -9.4, true, 262, true, 262, x);
+                cut = line && cut > 1e8 ? x : cut;
+            }
+            CHECK(right && fabs(cut + 9.4) <= half, "the K2's stalled line: the cutter met at X %.3f, held on after each of %d steps of either motor", cut, step);
+            CHECK(plain_low, "... where X's plain switch rule alone never sees it");
+            for (x = 240; x < 264; x += half) {
+                bool line = x_stop_pressed(true, -9.4, true, 262, true, 262, x);
+
+                right &= line == (x >= 262);
+                home = line && home > 1e8 ? x : home;
+            }
+            CHECK(right && fabs(home - 262) <= half, "... X homed against the frame at %.3f on the same line", home);
+            /* "still triggered after retract": 10 mm back from either end (homing_retract_dist) the line is low again */
+            CHECK(!x_stop_pressed(true, -9.4, true, 262, true, 262, 252) && !x_stop_pressed(true, -9.4, true, 262, true, 262, 0.6),
+                  "... and let go 10 mm back from either end");
+            /* a switch of its own (the Creator 5's X and Y, the K1's, the i7's at the high end): as before, the cutter or not */
+            CHECK(x_stop_pressed(false, 1e9, false, 1e9, false, 0, -0.01) && !x_stop_pressed(false, 1e9, false, 1e9, false, 0, 0.01) &&
+                  x_stop_pressed(false, -12.9, true, 1e9, true, 255, 255) && !x_stop_pressed(false, -12.9, true, 1e9, true, 255, -13),
+                  "an end switch of its own is pressed from its place on, at the low or the high end");
+        }
     }
     {
         /* the K1 CFS kit's back edge: the chute (min_z 30, side) and the wiper strip (counted only) */
@@ -10637,10 +10691,18 @@ static bool i2c_pin(I2cDev *d, int pin, int level)
 
 /* ---- motion ---- */
 
+/* X is homed by its motor's "stalled" line, the one that finds the cutter too (the K2s: x_stop_pressed()) */
+static bool stalled_is_stop(const BoardDesc *d)
+{
+    return d->cutter_pin != NOPIN && d->cutter_pin == d->axis[AXIS_X].stop_pin;
+}
+
 static void axis_stop_update(BoardState *s, int axis)
 {
     Axis *a = &s->axis[axis];
-    bool pressed = a->stop_above ? coordinate(s, axis) >= a->stop_at : coordinate(s, axis) <= a->stop_at;
+    const BoardDesc *d = s->d;
+    bool pressed = x_stop_pressed(axis == AXIS_X && stalled_is_stop(d), d->cutter_at, d->cutter_below, d->cutter_end,
+                                  a->stop_above, a->stop_at, coordinate(s, axis));
     int fault = faults_stop(s, axis);
 
     pressed = fault < 0 ? pressed : fault;      /* (F3: stuck pressed, never pressed) */
@@ -10688,14 +10750,15 @@ static void cutter_update(BoardState *s)
 {
     const BoardDesc *d = s->d;
 
-    if (d->cutter_pin != NOPIN) {
+    if (d->cutter_pin != NOPIN && !stalled_is_stop(d)) {
         double x = coordinate(s, AXIS_X);
         /*
          * The K2's lever stands at the low end of X, and the axis is homed by the same line
          * at the other end, where the carriage meets the frame: held up at either.  The
          * Ender-3 V4's lever is at the high end, and its firmware finds the place it purges
          * at by running the carriage against the frame at the low end, on the same line
-         * (EXTRUDE_POS_DETECT): there "end" is below the lever.
+         * (EXTRUDE_POS_DETECT): there "end" is below the lever.  (On the K2s the line is X's end
+         * switch as well, and axis_stop_update() has it.)
          */
         pin_set(s, d->cutter_pin, cutter_held(d->cutter_at, d->cutter_below, d->cutter_end, x));
     }

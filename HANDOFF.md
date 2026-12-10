@@ -15071,3 +15071,18 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   and the Creator 5's holders: unchanged.
 - **Checked:** HOLDERS_TEST (old cases unchanged; the new ones fail on the old rule), printer_boards 233, klipper_sim 2685, fault tests a-l. New U1s:
   simulated, the whole recipe in 47 min (mzv 53.2 / 43.8 Hz) and a two-tool print, late 0; emulated, through the offsets of all four heads.
+
+## K2 and K2 Pro: the self-check's cutter calibration completes again (2026-12-10, job pass16)
+
+- **The fault:** since c9f6f05 (in 0.1.24) no new K2 or K2 Pro finished its self-check, emulated or simulated: key23 "Endstop x still triggered after
+  retract" in the cutter calibration. Unseen because the golden printers are older (2026-12-05).
+- **Cause:** on these printers X's end switch is the X motor's "stalled" line (PB11), which finds the cutter's lever as well. axis_stop_update() wrote "X at
+  262 or more" to the pin, cutter_update() "held up at either end". c9f6f05 rightly has each step of either CoreXY motor see to both switches, but the
+  cutter followed X's motor only: after the other motor's steps the line was low against the lever. Klipper drove on to X -37. Proven by the same tree with
+  only c9f6f05 taken out.
+- **Fix (printer_boards.c x_stop_pressed(), stalled_is_stop()):** the shared line has one rule, which knows both ends, written after the steps of either motor.
+  A fault set on X's switch covers the cutter end too: it is one line. Other printers' switches, and c9f6f05, unchanged.
+- **Checked:** stand-alone printer_boards 238 (5 new; the cutter case fails on the old rule), klipper_sim 2685, holders, fault tests a-l. New printers, the
+  whole self-check: K2 simulated and emulated (zv 52.0 / 43.2 Hz both, a print each), K2 Pro simulated (zv 52.0 / 43.0 Hz). Creator 5 Pro, c9f6f05's case: with
+  the carriage on the edge of its Y switch (on the eboard) and X moves along it, G28 Y right 36 times of 36; its two-tool print complete.
+- **For tests:** a recipe run from a golden printer does not see what a change breaks in the first start. Both regressions above were in 0.1.24.
