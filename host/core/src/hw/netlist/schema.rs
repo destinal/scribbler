@@ -435,6 +435,11 @@ pub fn board() -> Value {
             ("from", text(), "For a motor socket: the on-board driver whose output it is (\"drv_x.coils\")."),
             ("role", words(&["controller", "device"]), "For a bus or serial line: which end this is. A net joins a controller with a device."),
             ("device", text(), "For the host's end of a serial line: the device file it is (\"/dev/ttyS1\")."),
+            (
+                "host_pins",
+                map("Open map: a signal's name -> the computer's own pin, as gpioN (\"gpio8\").", text()),
+                "On the host board: the computer's own pins behind the connector, which no controller chip has (a Raspberry Pi's SPI0 select, CE0, is gpio8): what a part there is wired to in the computer's emulator.",
+            ),
             ("baud", whole(), "A serial line's speed."),
             ("bus", anything(), "A bus's name or number as the firmware knows it."),
             ("volts", number(), "The voltage it switches or supplies."),

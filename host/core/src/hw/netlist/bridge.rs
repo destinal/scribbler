@@ -1222,6 +1222,30 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                     d.insert("buzzer".into(), json!({"pin": pin.text(), "pwm": par(&p.params, "pwm") == true}));
                 }
             }
+            // an ADXL345 on the printer's computer's own SPI (a Raspberry Pi's SPI0, read by Klipper's Linux process): its
+            // select is a pin of the computer ("host:gpio8"), whose emulator has it (qemu/hw/arm/host_accel.c.inc)
+            "accel" if p.is.ends_with("/adxl345-spi") && p.connector["host_pins"]["cs"].is_string() => {
+                let Some(map) = axes_map(par(&p.params, "axes_map").as_str().unwrap_or("")) else {
+                    refused.push(format!(
+                        "parts.{}.set.axes_map: {} is not three of x, y, z (each once, with - for the other way), such as \"x,-z,y\"",
+                        p.id,
+                        par(&p.params, "axes_map")
+                    ));
+                    continue;
+                };
+                let feels = par(&p.params, "feels").as_str().unwrap_or("xy").to_string();
+                let cs = format!("host:{}", p.connector["host_pins"]["cs"].as_str().unwrap_or(""));
+                let mut a = json!({"type": "adxl345", "cs": cs, "bus": 0, "map": map, "feels": feels});
+                if let Some(hz) = par(&p.params, "resonance_hz").as_array().filter(|hz| hz.len() == 2) {
+                    a["hz"] = json!(hz);
+                }
+                match resonance_of(p) {
+                    Ok(Some(r)) => a["resonance"] = r,
+                    Ok(None) => {}
+                    Err(e) => refused.push(e),
+                }
+                accels.push(a);
+            }
             // an ADXL345 on a chip's own SPI controller (the SV08's tool head): described, not simulated yet
             "accel" if p.is.ends_with("/adxl345-spi") => {
                 if let Some(cs) = p.signals.get("cs").filter(|_| !d.contains_key("accel_spi")) {

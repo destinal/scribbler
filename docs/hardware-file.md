@@ -577,6 +577,10 @@ What the import decides, and how it says so:
   `{"join": ["host", "main.HOST"], "device": "/dev/serial/by-id/usb-Klipper_..."}`.
   A chip on CAN gets `"canbus_uuid"` and a net with `"can"`; a chip Klipper finds by its USB
   serial number gets `"uid"`.
+- **An ADXL345 on Klipper's Linux process** (`[mcu rpi]` with `serial: /tmp/klipper_host_mcu`,
+  `[adxl345]` with `cs_pin: rpi:None`) is an `accel/adxl345-spi` in the host board's SPI connector
+  of its `spi_bus` (none given: `spidev0.0`), where the board has the computer's pin behind it
+  (`host_pins`): on a Raspberry Pi 3, `"on": "host.SPI0"`.
 - **A chip's firmware** is `fw/CHIP.bin` in the printer's folder where its board names no file.
 - **Figures the configuration does not state** are marked `guessed`, `inferred` or
   `from-config`, on parts, joints and bodies (`"bed": {"size": [235, 235], "marks": {"size": "inferred"}}`).
@@ -729,6 +733,7 @@ A connector:
 | `from` | text | For a motor socket: the on-board driver it comes from, such as `"drv_x.coils"`. A motor socket with `signals` instead (`step`, `dir`, `en`, `uart`) takes a driver module, and the part in it names the module (`"driver"`). |
 | `role` | `"controller"` or `"device"` | For a serial line or bus: which end this is. |
 | `device` | text | On the host: the device file, such as `"/dev/ttyS1"`. |
+| `host_pins` | object | On the host: signal name → the computer's own pin, `gpioN`, where no controller chip is behind the connector. A Raspberry Pi 3's `SPI0` has `{"cs": "gpio8"}`: an ADXL345 plugged there (`accel/adxl345-spi`) is read by Klipper's Linux process (`[mcu rpi]`) and simulated in the computer's emulator. |
 | `baud`, `bus` | | A serial line's speed; a bus's name. |
 | `volts`, `pullup_ohm`, `active`, `pull` | | Electrical facts the simulation uses: the voltage switched, an analogue input's pull-up, the level that means on (`"high"`, `"low"`), a pull resistor (`"up"`, `"down"`). |
 | `note` | text | A remark. |

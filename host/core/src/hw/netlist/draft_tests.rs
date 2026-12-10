@@ -620,3 +620,29 @@ fn a_chamber_heater_and_the_chamber_s_fans_become_parts() {
     let not: Vec<&str> = d.file["draft"]["not_carried"].as_array().unwrap().iter().filter_map(|n| n["key"].as_str()).collect();
     assert!(!not.contains(&"heaters") && !not.contains(&"chamber_fans"), "{:#}", d.file["draft"]["not_carried"]);
 }
+
+#[test]
+fn an_adxl345_on_klipper_s_linux_process_goes_into_the_pi_s_spi0() {
+    // Klipper's docs: [mcu rpi] on /tmp/klipper_host_mcu, [adxl345] cs_pin: rpi:None (spi_bus left out: spidev0.0)
+    let host = "\n[mcu rpi]\nserial: /tmp/klipper_host_mcu\n\n[adxl345]\ncs_pin: rpi:None\naxes_map: x,-y,z\n\n\
+                [resonance_tester]\naccel_chip: adxl345\nprobe_points: 100, 100, 20\n";
+    let text = config_of("creality/ke-mainboard") + host;
+    let d = drafted("pi-adxl", &text, &[("chip.mcu", "gd32f303"), ("board.host", "raspberrypi/pi3b")]);
+    let a = &d.file["parts"]["adxl345"];
+    assert_eq!((&a["is"], &a["on"], &a["set"]["axes_map"]), (&json!("accel/adxl345-spi"), &json!("host.SPI0"), &json!("x,-y,z")), "{a:#}");
+    let unread: Vec<&str> = d.file["draft"]["unread"].as_array().unwrap().iter().filter_map(|u| u["section"].as_str()).collect();
+    let not: Vec<&str> = d.file["draft"]["not_carried"].as_array().unwrap().iter().filter_map(|n| n["key"].as_str()).collect();
+    assert!(!unread.contains(&"adxl345") && !not.contains(&"accels"), "{unread:?} {not:?}");
+    // lowered: on a pin of the computer, which its emulator has (qemu/hw/arm/host_accel.c.inc)
+    let (m, issues) = super::read_text(&d.text, &super::Defs::library()).unwrap();
+    assert!(issues.iter().all(|i| i.level != super::Level::Error), "{issues:#?}");
+    let out = super::bridge::lower(&m, &super::Defs::library(), None, None).unwrap();
+    assert_eq!(out.description["accels"], json!([{"type": "adxl345", "cs": "host:gpio8", "bus": 0, "map": [1, -2, 3], "feels": "xy"}]));
+    assert!(out.description.get("accel_spi").is_none());
+    // on another bus of the process, which the Pi's board has no connector for: said, not placed
+    let other = text.replace("cs_pin: rpi:None\n", "cs_pin: rpi:None\nspi_bus: spidev1.0\n");
+    let d = drafted("pi-adxl-bus1", &other, &[("chip.mcu", "gd32f303"), ("board.host", "raspberrypi/pi3b")]);
+    assert!(d.file["parts"].get("adxl345").is_none());
+    let why = d.file["draft"]["unread"].as_array().unwrap().iter().find(|u| u["section"] == "adxl345").map(|u| u["why"].clone());
+    assert!(why.as_ref().and_then(Value::as_str).is_some_and(|w| w.contains("spidev1.0")), "{why:?}");
+}

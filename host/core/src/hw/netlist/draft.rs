@@ -1454,6 +1454,95 @@ pub fn first_difference(path: &str, theirs: &Value, ours: &Value) -> Option<Stri
 // ---------------------------------------------------------------------------------------------
 // the draft
 
+/// The [adxl345] sections on Klipper's process on the printer's own computer, each a part in the host board's
+/// SPI connector that has the computer's pins behind it (`host_pins`; the bridge makes it "host:gpioN"); what
+/// fits nowhere: (section, why).
+fn host_accels(
+    cfg: &cfg::Config,
+    host_board: &str,
+    lines: &Lines,
+    parts: &mut Map<String, Value>,
+    came_from: &mut Map<String, Value>,
+    said: &mut Vec<String>,
+) -> Vec<(String, String)> {
+    let host_chips: Vec<&str> = cfg
+        .iter()
+        .filter(|(_, k)| k.get("serial").is_some_and(|v| v.contains("klipper_host_mcu")))
+        .filter_map(|(s, _)| s.strip_prefix("mcu ").map(str::trim))
+        .collect();
+    let tester = cfg.get("resonance_tester");
+    let chip_for = |axis: &str| -> Option<String> {
+        let t = tester?;
+        t.get(&format!("accel_chip_{axis}")).or(t.get("accel_chip")).map(|v| v.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    let (chip_x, chip_y) = (chip_for("x"), chip_for("y"));
+    let mut unread = Vec::new();
+    for (section, keys) in cfg {
+        if section.split_whitespace().next() != Some("adxl345") {
+            continue;
+        }
+        let cs = keys.get("cs_pin").map(|v| v.trim().trim_start_matches(['!', '^', '~']).trim()).unwrap_or("");
+        let Some((chip, _)) = cs.split_once(':') else { continue };
+        if !host_chips.contains(&chip.trim()) {
+            continue;
+        }
+        if keys.contains_key("spi_software_sclk_pin") {
+            unread.push((section.clone(), "an accelerometer on the computer's own pins, on a software SPI bus: not simulated".to_string()));
+            continue;
+        }
+        let bus = keys.get("spi_bus").map(|b| b.trim().to_string()).unwrap_or_else(|| "spidev0.0".to_string());
+        let socket = library::board(host_board).and_then(|b| b["connectors"].as_object().cloned()).and_then(|c| {
+            c.iter()
+                .find(|(_, c)| c["type"] == "spi" && c["bus"].as_str() == Some(bus.as_str()) && c["host_pins"]["cs"].is_string())
+                .map(|(name, _)| name.clone())
+        });
+        let Some(socket) = socket else {
+            unread.push((
+                section.clone(),
+                format!("an accelerometer on the computer's {bus}: the library's {host_board} has no SPI connector of that bus"),
+            ));
+            continue;
+        };
+        let mut id = id_of(section);
+        while parts.contains_key(&id) {
+            id.push('_');
+        }
+        let (for_x, for_y) = (chip_x.as_deref() == Some(section.as_str()), chip_y.as_deref() == Some(section.as_str()));
+        let feels = match (for_x, for_y) {
+            (true, false) if chip_y.is_some() => "x",
+            (false, true) if chip_x.is_some() => "y",
+            _ => "xy",
+        };
+        let mut part = json!({"is": "accel/adxl345-spi", "on": format!("host.{socket}"), "mount": {"body": if feels == "y" { "bed" } else { "head" }}});
+        if id != *section {
+            part["cfg"] = json!(section);
+        }
+        let mut set = Map::new();
+        if keys.contains_key("spi_bus") {
+            set.insert("spi_bus".into(), json!(bus));
+        }
+        if let Some(map) = keys.get("axes_map").map(|m| m.split(',').map(str::trim).collect::<Vec<_>>().join(",")).filter(|m| m != "x,y,z")
+        {
+            set.insert("axes_map".into(), json!(map));
+        }
+        if feels != "xy" {
+            set.insert("feels".into(), json!(feels));
+            part["marks"] = json!({"feels": INFERRED});
+        }
+        if !set.is_empty() {
+            part["set"] = Value::Object(set);
+        }
+        if let Some(at) = lines.of(section, "cs_pin") {
+            came_from.insert(format!("parts.{id}"), json!(at));
+        }
+        said.push(format!(
+            "[{section}] on the computer's own Klipper process ([mcu {chip}]): an ADXL345 on its {bus}, the part \"{id}\" in host.{socket}"
+        ));
+        parts.insert(id, part);
+    }
+    unread
+}
+
 /// The draft machine of a printer.cfg.
 pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
     if !path.is_file() {
@@ -1860,6 +1949,12 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
         }
     }
 
+    // an accelerometer on the printer's computer: an [adxl345] on Klipper's own process there ([mcu rpi], serial
+    // /tmp/klipper_host_mcu; cs_pin: rpi:None), in the host board's SPI connector of its spi_bus (none given: the
+    // process's first, spidev0.0) where the board has the computer's own pins behind one ("host_pins")
+    let host_unread = host_accels(&cfg, &host.board, &lines, &mut parts, &mut came_from, &mut said);
+    let host_accel = parts.values().any(|p| p["is"] == "accel/adxl345-spi" && p["on"].as_str().is_some_and(|o| o.starts_with("host.")));
+
     // ---- the mechanics
     let kin = cfg.get("printer").and_then(|s| s.get("kinematics")).map(|s| s.trim().to_string()).unwrap_or_else(|| "cartesian".to_string());
     let has = |id: &str| parts.contains_key(id);
@@ -1983,6 +2078,10 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
             continue;
         }
         // what is on the eddy probe's own chip is the probe's (its coil, its thermistor, its chip's temperature)
+        if let Some((_, why)) = host_unread.iter().find(|(s, _)| s == section) {
+            unread.push(json!({"section": section, "why": why, "pins": []}));
+            continue;
+        }
         if let Some((eddy_section, chip)) = &eddy {
             let on_it = keys.iter().any(|(k, v)| {
                 (k.ends_with("_mcu") && v.trim() == chip)
@@ -2184,7 +2283,8 @@ pub fn draft(path: &Path, o: &Options) -> Result<Draft> {
                 let nothing = |v: Option<&Value>| {
                     v.is_none_or(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty) || v.as_object().is_some_and(Map::is_empty))
                 };
-                if direct.contains(&key.as_str()) && nothing(d.get(&key)) {
+                // (an accelerometer on the computer's own SPI, which cfg.rs does not read: host_accels())
+                if (direct.contains(&key.as_str()) || (key == "accels" && host_accel)) && nothing(d.get(&key)) {
                     continue;
                 }
                 // (a thermocouple converter, which cfg.rs takes for an analogue input: the heater is the same otherwise)

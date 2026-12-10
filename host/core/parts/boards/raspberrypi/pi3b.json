@@ -25,6 +25,9 @@
       "type": "spi",
       "role": "controller",
       "bus": "spidev0.0",
+      "host_pins": {
+        "cs": "gpio8"
+      },
       "note": "the 40-pin header's SPI0 (dtparam=spi=on): SCLK GPIO11 (pin 23), MOSI GPIO10 (pin 19), MISO GPIO9 (pin 21), CE0 GPIO8 (pin 24), CE1 GPIO7 (pin 26); Klipper reaches it through its Linux process ([mcu rpi], spi_bus: spidev0.0)",
       "label": "functional"
     },

@@ -165,6 +165,13 @@
             "type": "string",
             "description": "For the host's end of a serial line: the device file it is (\"/dev/ttyS1\")."
           },
+          "host_pins": {
+            "type": "object",
+            "description": "On the host board: the computer's own pins behind the connector, which no controller chip has (a Raspberry Pi's SPI0 select, CE0, is gpio8): what a part there is wired to in the computer's emulator.",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
           "baud": {
             "type": "integer",
             "description": "A serial line's speed."
