@@ -15026,3 +15026,35 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   detector cannot see without matching the firmware's own code.
 - **Not done / open:** the USB stick does not mount at gcodes/sda1 in the Plus 4 image (QIDI's USB update route untested);
   the "UI version doesn't match firmware" notice (UI 2.1.3 against the image's xindi) stays, it blocks nothing.
+
+## Input shaping on simulated chips: Klipper late with the accelerometer's measurements (2026-12-10, job pass16)
+
+- **The fault:** a K1C with its chips simulated passed its self-check with a wrong input shaper: ei 41.0, 31.0, 52.4, 47.0 and
+  47.0 Hz in five sweeps of Y. Its emulated twin gives 52.4 every time.
+- **Cause:** not the simulated chip. Its measurements were right on the line (3200.0 a second, none missing, the same spectrum in
+  good and bad runs). Klipper asks for the sensor's status every 0.1 s and from that works out when each measurement was made
+  (adxl345.py ClockSyncRegression). On a board short of time those looks came too far apart, the times ran away, and Creality's
+  get_samples_to_shared_mem() dropped the measurements that then lay outside the test: 10 to 29 % in the bad runs, 0.5 % in good ones.
+  Since 2f488c2 (2026-12-06) a busy board is slowed only while Klipper is late, and in a resonance test its moves stay about 2 s
+  ahead, so nothing called it late. With emulated chips time was slowed anyway, because the chips' emulators fall behind too.
+- **Fix (printer_boards.c kw_accel_late()):** each chip's watch follows query_adxl345 / lis2dw / lsm6dsoe and their _status. On a
+  simulated chip a look more than 0.2 s after the last counts as Klipper late (ScribblerClock.pressed) until a look
+  comes on time again, and the board's busy rule does the rest. Looks on time slow nothing. Why 0.2 s: every Klipper we have asks each 0.100 s and
+  corrects over 0.2 s, so a look after L leaves the error times 1 - L / 0.2 s. Worked through with Klipper's formulas, looks up to 0.39 s
+  apart are stable and from 0.42 s the times run away.
+- **Log line** at the end of a measurement with late looks, emulated chips included (only the line; their time is not slowed for it):
+  "while the accelerometer measured it looked at the measurements late N times in M ...". In klippy.log, "shm_size: A, double bytes
+  count: B" says the same from Creality's side: B / A well under 99 % means a shaper not to be trusted.
+- **Checked** (chips simulated unless said, fast heating, other jobs on the host): stand-alone printer_boards 233 (206 before: the three sensors on
+  time, late, gone, stopped), klipper_sim 2685, fault tests a-l.
+  - K1C, five sweeps of Y: ei 52.4 Hz in all five, 99.5 % of the measurements kept. A sweep's 129 s of measuring took 199-290 s of the host's
+    time; the unfixed build took 178-245 s, mostly with a wrong answer.
+  - K1C, the rest, unfixed against fixed: ready 52.0 / 52.2 s, G28 44.5 / 51.5 s (host load 10 / 18), mesh 172.5 / 174.5 s, print 265.0 / 269.1 s.
+  - Ender-5 Max, the whole self-check and a print: ei 63.8 / 52.4 Hz, its emulated figures. KE, self-check and print: Z offset 1.706 (1.703 before).
+  - K1C with its chips emulated, on the fixed build: ei 52.4 Hz, 251 s of measuring (250 s unfixed), a print complete.
+- **Tried first and dropped:** holding "late" for a second after a late look, as for a late command (KW_PRESS_NS). That second is the printer's: the
+  board's factor ran to 20 in it, and five sweeps took 257, 266, 352, 388 and 526 s.
+- **Ender-5 Max, seen once in three self-checks, open:** a bed mesh 1.8 to 3.2 mm too high. One lift after a touch ended after a single step, because
+  Klipper's stop for the leveling board arrived 1.8 ms after the mainboard's lift (592 lifts: median 46 ms before it), so the gauges' trigger line was
+  still up. Creality's firmware stops on the line's level in either direction (prtouch_v2.c), so the simulated chips are right; the late message is
+  the fault, and no rule of the lag control watches for it.

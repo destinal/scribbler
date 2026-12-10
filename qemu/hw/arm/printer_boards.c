@@ -522,7 +522,8 @@ static const char *kit_wrong(const KitRegion *r, int was, int now, double z, boo
 #define KW_BLOCK_MAX    64
 
 enum { KW_NONE, KW_IDENTIFY_RESPONSE, KW_CLOCK, KW_TRSYNC_STATE, KW_RESET_STEP_CLOCK, KW_QUEUE_STEP,
-       KW_TRSYNC_START, KW_TRSYNC_SET_TIMEOUT, KW_TRSYNC_TRIGGER, KW_CONFIG, KW_SHUTDOWN, KW_FINALIZE_CONFIG, KW_IDENTIFY };
+       KW_TRSYNC_START, KW_TRSYNC_SET_TIMEOUT, KW_TRSYNC_TRIGGER, KW_CONFIG, KW_SHUTDOWN, KW_FINALIZE_CONFIG, KW_IDENTIFY,
+       KW_ACCEL_QUERY, KW_ACCEL_STATUS };
 enum { KW_OID, KW_A, KW_B, KW_C };      /* where in a message the arguments that matter are */
 
 typedef struct KwFormat {
@@ -572,6 +573,13 @@ typedef struct KWatch {
     int64_t trs_lead_most[KW_OIDS];     /* ... and the most time one after the first came with: about the span Klipper gives */
     int64_t config_until;               /* Klipper configures the chip (from its dictionary to KW_CONFIG_NS after finalize_config) until then */
     unsigned moves_late;                /* moves that came after their first step was due (kw_move_late()) */
+    /* Klipper's regular look at an accelerometer that measures: see kw_accel_late() */
+    int64_t acc_asked[KW_OIDS];         /* the machine's time it last asked for the sensor's status (or began) */
+    unsigned acc_looks[KW_OIDS];        /* how often it has asked since it began */
+    bool acc_on[KW_OIDS];               /* told to measure */
+    bool acc_late[KW_OIDS];             /* its last look came late */
+    unsigned acc_lates;                 /* looks that came late in this measurement, and the longest wait for one, ns */
+    int64_t acc_worst;
 } KWatch;
 
 static int kw_vlq(const uint8_t *p, int n, int *i, int64_t *v)
@@ -628,6 +636,12 @@ static void kw_format(KWatch *k, bool to_chip, int id, const char *f)
         { "config", KW_CONFIG, { NULL, "move_count" } },
         { "shutdown", KW_SHUTDOWN, { NULL, "clock" } },
         { "finalize_config", KW_FINALIZE_CONFIG, { NULL } },
+        { "query_adxl345", KW_ACCEL_QUERY, { "oid", "rest_ticks" } },
+        { "query_adxl345_status", KW_ACCEL_STATUS, { "oid" } },
+        { "query_lis2dw", KW_ACCEL_QUERY, { "oid", "rest_ticks" } },
+        { "query_lis2dw_status", KW_ACCEL_STATUS, { "oid" } },
+        { "query_lsm6dsoe", KW_ACCEL_QUERY, { "oid", "rest_ticks" } },
+        { "query_lsm6dsoe_status", KW_ACCEL_STATUS, { "oid" } },
     };
     KwFormat *m;
     const char *p = f, *sp;
@@ -729,6 +743,9 @@ static void kw_close(KWatch *k)
     for (i = 0; i < KW_OIDS; i++) {
         k->trs_on[i] = false;
         k->mv_len[i] = 0;
+        k->acc_on[i] = false;
+        k->acc_looks[i] = 0;
+        k->acc_late[i] = false;
     }
     k->mv_count = 0;
     k->step_any = false;
@@ -868,6 +885,79 @@ static bool kw_trsync_urgent(const KWatch *k, int64_t ns)
     return false;
 }
 
+/*
+ * Klipper late with an accelerometer's measurements.  While one measures, Klipper takes what has
+ * come in and asks the chip for the sensor's status every KW_ACCEL_EVERY - 0.100 s in every
+ * Klipper looked at, for all three sensors (adxl345.py, lis2dw.py, lsm6dsoe.py: Creality's, the
+ * U1's, the SV08's, Kalico's on the Creator 5, Klipper's own).  From the statuses it reckons when
+ * each measurement was made (ClockSyncRegression): an error in that is taken back over the next
+ * two intervals' worth of measurements, at a slope used for everything the look brought.  A look
+ * after L leaves the error times 1 - L / 0.2 s: nothing at two intervals, past them it overshoots,
+ * and from four on it grows with each look.  The times run away, and measurements that then lie
+ * outside the test are dropped.
+ *   A board short of time during a resonance test does just that, with its moves still seconds
+ * ahead and no command late: a K1C with its chips simulated found 31 to 47 Hz in four sweeps of
+ * five where its own firmware gives 52.4 (2026-12-10; Klipper had thrown away 10 to 29 % of the
+ * measurements, all of which had reached it).  So a look later than KW_ACCEL_LATE, the longest
+ * that does not overshoot, is the board late (ScribblerClock.pressed), from that moment until a
+ * look comes on time again: a busy board is slowed then, as for a late command.  While the looks
+ * come on time nothing is slowed, measuring or not.  (Not held for KW_PRESS_NS as a late command
+ * is: that second is the printer's, the board's factor ran to its most in it and stretched it to
+ * ten of the host's - some eighty times a sweep, which took up to twice as long as it needed.)
+ *   Judged from the second look on: the first belongs to the start, and a K3 homing by its IMU
+ * reads the sensor another way.  After KW_ACCEL_GONE without one nobody is looking any more.
+ *   For simulated chips only (kw_tick()): emulated ones fall behind themselves during a sweep, and
+ * lag slows time for them (the K1C's sweeps on emulated chips all gave 52.4).
+ */
+#define KW_ACCEL_EVERY  (100 * 1000000LL)           /* ns */
+#define KW_ACCEL_LATE   (2 * KW_ACCEL_EVERY)
+#define KW_ACCEL_GONE   5000000000LL                /* (as long as Klipper gives a silent chip) */
+
+static bool kw_accel_late(const KWatch *k, int64_t ns)
+{
+    int i;
+
+    for (i = 0; i < KW_OIDS; i++) {
+        int64_t since = ns - k->acc_asked[i];
+
+        if (k->acc_on[i] && k->acc_looks[i] >= 2 && (k->acc_late[i] || since > KW_ACCEL_LATE) && since < KW_ACCEL_GONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* told to measure (on) or to stop */
+static void kw_accel_query(KWatch *k, int oid, bool on, int64_t ns)
+{
+    if (!on && k->acc_on[oid] && k->acc_lates) {
+        fprintf(stderr, "Klipper late at %.3f s: while the accelerometer measured it looked at the measurements late %u times in %u "
+                "(every %.1f s is usual, %.1f is late), at most %.2f s after the look before\n", ns / 1e9, k->acc_lates, k->acc_looks[oid],
+                KW_ACCEL_EVERY / 1e9, KW_ACCEL_LATE / 1e9, k->acc_worst / 1e9);
+    }
+    k->acc_on[oid] = on;
+    k->acc_late[oid] = false;
+    k->acc_looks[oid] = 0;
+    k->acc_asked[oid] = ns;
+    k->acc_lates = 0;
+    k->acc_worst = 0;
+}
+
+static void kw_accel_look(KWatch *k, int oid, int64_t ns)
+{
+    int64_t gap = ns - k->acc_asked[oid];
+
+    if (!k->acc_on[oid]) {
+        return;
+    }
+    k->acc_late[oid] = k->acc_looks[oid]++ >= 2 && gap > KW_ACCEL_LATE;
+    if (k->acc_late[oid]) {
+        k->acc_lates++;
+        k->acc_worst = MAX(k->acc_worst, gap);
+    }
+    k->acc_asked[oid] = ns;
+}
+
 static void kw_lead(KWatch *k, int64_t lead, int64_t ns)
 {
     k->lead_least = MIN(k->lead_least, lead);
@@ -960,6 +1050,12 @@ static void kw_message(KWatch *k, int dir, int kind, const int64_t *v, const int
         break;
     case KW_RESET_STEP_CLOCK:
         k->step_last[oid] = a;
+        break;
+    case KW_ACCEL_QUERY:
+        kw_accel_query(k, oid, a != 0, ns);
+        break;
+    case KW_ACCEL_STATUS:
+        kw_accel_look(k, oid, ns);
         break;
     case KW_CONFIG:
         k->mv_room = a;
@@ -4095,6 +4191,56 @@ int main(void)
         k.pressed_until = 0;
         CHECK(kw_board_late(&k, 5500000000LL, false) && !kw_board_late(&k, 5500000000LL, true),
               "kw: steps running short read as late - not with a deadline open on the chip (a homing's moves)");
+        /*
+         * Klipper's looks at an accelerometer that measures (kw_accel_late()), the three sensors alike:
+         * every 0.1 s is on time; the next not there after 0.2 s is late, until one comes on time again;
+         * a sensor told to stop, or that nobody looks at any more, is not.
+         */
+        {
+            static const char *const sensor[][2] = {
+                { "query_adxl345 oid=%c clock=%u rest_ticks=%u", "query_adxl345_status oid=%c" },
+                { "query_lis2dw oid=%c rest_ticks=%u", "query_lis2dw_status oid=%c" },
+                { "query_lsm6dsoe oid=%c clock=%u rest_ticks=%u", "query_lsm6dsoe_status oid=%c" },
+            };
+            int n, i;
+
+            for (n = 0; n < 3; n++) {
+                bool timed = strstr(sensor[n][0], "clock=") != NULL, on_time = true;
+                int64_t t = 6000000000LL + n * 2000000000LL * 10;
+
+                kw_format(&k, true, 40, sensor[n][0]);
+                kw_format(&k, true, 41, sensor[n][1]);
+                kw_test_send(&k, 0, t, "\x28", 7, timed ? kw_clock(&k, t) + 12000000u : 150000, timed ? 150000 : -1, -1);
+                CHECK(k.acc_on[7] && !kw_accel_late(&k, t + 900000000), "kw: %.*s: measuring, not judged before Klipper's looks run",
+                      (int)strcspn(sensor[n][0], " "), sensor[n][0]);
+                for (i = 0; i < 20; i++) {
+                    t += 100000000;
+                    on_time &= !kw_accel_late(&k, t);
+                    kw_test_send(&k, 0, t, "\x29", 7, -1, -1, -1);
+                }
+                CHECK(on_time && !kw_accel_late(&k, t + 190000000), "kw: ... a look every 0.1 s: the board on time, nothing slowed");
+                CHECK(kw_accel_late(&k, t + 210000000), "kw: ... the next not there after 0.2 s: late");
+                CHECK(!kw_accel_late(&k, t + 5100000000LL), "kw: ... nor after 5 s: nobody looks any more, not late");
+                t += 700000000;
+                kw_test_send(&k, 0, t, "\x29", 7, -1, -1, -1);
+                CHECK(k.acc_lates == 1 && k.acc_worst == 700000000 && kw_accel_late(&k, t + 1), "kw: ... come after 0.7 s: late still");
+                CHECK(kw_accel_late(&k, t + 99000000), "kw: ... and until the next");
+                t += 100000000;
+                kw_test_send(&k, 0, t, "\x29", 7, -1, -1, -1);
+                CHECK(!kw_accel_late(&k, t + 1), "kw: ... which comes on time: not late, at once");
+                kw_test_send(&k, 0, t, "\x28", 7, 0, timed ? 0 : -1, -1);
+                CHECK(!k.acc_on[7] && !kw_accel_late(&k, t + 300000000), "kw: ... told to stop: not late");
+            }
+            /* read another way (a K3's homing by its IMU: the start's one look and no more) */
+            kw_test_send(&k, 0, 70000000000LL, "\x28", 7, 1, 150000, -1);
+            kw_test_send(&k, 0, 70100000000LL, "\x29", 7, -1, -1, -1);
+            CHECK(!kw_accel_late(&k, 70900000000LL), "kw: an accelerometer Klipper does not look at regularly: not judged");
+            kw_test_send(&k, 0, 70200000000LL, "\x29", 7, -1, -1, -1);
+            kw_test_send(&k, 0, 70300000000LL, "\x29", 7, -1, -1, -1);
+            CHECK(kw_accel_late(&k, 70900000000LL), "kw: ... looked at and then late");
+            kw_close(&k);
+            CHECK(!kw_accel_late(&k, 70900000000LL), "kw: ... ended by a shutdown or a reset");
+        }
         /* Klipper's shutdown (the chip's "shutdown"): the homing's deadline, the steps, configuring, the board late - all ended */
         kw_format(&k, false, 31, "shutdown clock=%u static_string_id=%hu");
         kw_test_send(&k, 0, 23000000000LL, "\x15", 3, kw_clock(&k, 23000000000LL) + 50 * 120000, -1, -1);
@@ -9417,7 +9563,7 @@ static void kw_tick(void *opaque)
     /* for the board's watch: whether something moves here, whether the board is late (kw_lead()) */
     moving = kw_step_ahead(&s->kw, now) > 0 || (s->w && (qatomic_read(&s->w->slow) & SLOW_ACCEL_ON(s->chip))) ||
              s->kw.config_until > now;
-    pressed = kw_board_late(&s->kw, now, open);
+    pressed = kw_board_late(&s->kw, now, open) || (s->sim && kw_accel_late(&s->kw, now));
     if (moving != s->kw_moving) {
         s->kw_moving = moving;
         if (moving) {
