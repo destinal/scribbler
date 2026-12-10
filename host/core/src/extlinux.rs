@@ -75,13 +75,14 @@ fn find<'a>(items: &'a [fat::Item], path: &str) -> Option<&'a fat::Item> {
 }
 
 /// The boot partition, read: FAT32 by `fat` (which reads nothing else), FAT16 here (Armbian's 256 MiB /boot is FAT16).
-enum Boot {
+/// (Also the Raspberry Pi's FAT32 boot partition: `rpiboot`.)
+pub(crate) enum Boot {
     Fat32(fat::Volume, Vec<fat::Item>),
     Fat16(Fat16),
 }
 
 impl Boot {
-    fn open(image: &Path) -> Result<Boot> {
+    pub(crate) fn open(image: &Path) -> Result<Boot> {
         if let Some(v) = Fat16::open(image)? {
             return Ok(Boot::Fat16(v));
         }
@@ -93,7 +94,7 @@ impl Boot {
         Ok(Boot::Fat32(vol, checked.items))
     }
 
-    fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
+    pub(crate) fn read_file(&mut self, path: &str) -> Result<Vec<u8>> {
         let none = || anyhow!("the image's boot partition has no {path}");
         match self {
             Boot::Fat32(vol, items) => {
@@ -108,7 +109,7 @@ impl Boot {
 }
 
 /// A FAT16 volume, read only: what is needed to follow a path and read a file.
-struct Fat16 {
+pub(crate) struct Fat16 {
     f: File,
     /// byte offsets in the image: the root directory, the first data cluster (number 2)
     root: u64,
@@ -281,7 +282,7 @@ fn unwrapped(data: Vec<u8>) -> Vec<u8> {
     }
 }
 
-fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
+pub(crate) fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
     if std::fs::read(path).is_ok_and(|old| old == data) {
         return Ok(());
     }

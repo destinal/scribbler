@@ -1,0 +1,43 @@
+{
+  "schema": "board",
+  "id": "raspberrypi/pi3b",
+  "name": "Raspberry Pi 3 Model B (Broadcom BCM2837)",
+  "about": "A host board: the single-board computer many Klipper printers run on, started from its SD card with the user's image (MainsailOS, Raspberry Pi OS); its emulator and options are boards.json's (rpi3). Its Ethernet is the LAN9514 on the board (hub and Ethernet chip on USB), as on the real one; its Wi-Fi and Bluetooth chip is not emulated.",
+  "host": {
+    "board": "rpi3"
+  },
+  "chips": [],
+  "fits": [
+    {
+      "model": "generic-pi3b",
+      "chip": "host"
+    }
+  ],
+  "connectors": {
+    "UART": {
+      "type": "uart",
+      "role": "controller",
+      "device": "/dev/ttyAMA0",
+      "note": "the 40-pin header's serial port: TXD on GPIO14 (pin 8), RXD on GPIO15 (pin 10), ground on pin 6. With dtoverlay=disable-bt in config.txt (MainsailOS has it) it is the PL011, /dev/ttyAMA0 (serial0); without, the mini UART, /dev/ttyS0",
+      "label": "functional"
+    },
+    "SPI0": {
+      "type": "spi",
+      "role": "controller",
+      "bus": "spidev0.0",
+      "note": "the 40-pin header's SPI0 (dtparam=spi=on): SCLK GPIO11 (pin 23), MOSI GPIO10 (pin 19), MISO GPIO9 (pin 21), CE0 GPIO8 (pin 24), CE1 GPIO7 (pin 26); Klipper reaches it through its Linux process ([mcu rpi], spi_bus: spidev0.0)",
+      "label": "functional"
+    },
+    "USB": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the four USB-A sockets (the LAN9514 hub's ports 2 to 5): a controller board on USB (an Octopus, an SKR) goes here"
+    }
+  },
+  "labels_known": false,
+  "sources": [
+    "host/core/src/boards.json \"rpi3\"",
+    "qemu/hw/arm/raspi3b_scribbler.c",
+    "Raspberry Pi's documentation (config.txt, device trees and overlays; the GPIO header) and the bcm2710-rpi-3-b.dtb of Raspberry Pi OS"
+  ]
+}

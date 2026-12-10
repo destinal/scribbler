@@ -146,7 +146,15 @@ pub fn plan(m: &Value, source: Option<&Path>, options: &Value, say: &dyn Fn(&str
         Some(f) => f.to_path_buf(),
         None => crate::firmware::for_model(m, say)?,
     };
-    if !crate::sovol::is_image(&image) {
+    if crate::board::Board::of_model(m).is_some_and(|b| b.image_kind() == crate::rpiboot::KIND) {
+        if !crate::rpiboot::is_image(&image) {
+            bail!(
+                "{} is not a Raspberry Pi SD card image (an MBR, a FAT boot partition with bootcode.bin, start.elf and config.txt): \
+                 give the card's .img (unpacked, not .img.xz)",
+                image.display()
+            );
+        }
+    } else if !crate::sovol::is_image(&image) {
         bail!(
             "{} is not an SD card image with the board's loader on it (an MBR, the SPL at 8 KiB): give the card's .img (unpacked, not .img.xz)",
             image.display()
@@ -304,9 +312,10 @@ pub fn chip_can_args(c: &Chip, ends: &mut crate::qmp::Endpoints) -> Vec<OsString
 
 /// What the board's emulator gets for the printer's chips on CAN: a USB-CAN adapter (candleLight) in its
 /// USB socket whose bus has those chips on it, at their firmware's bit rate.
-pub fn board_can_args(dir: &Path, chips: &[Chip], bus: Option<&str>, ends: &mut crate::qmp::Endpoints) -> Vec<OsString> {
+/// `bus`: the bus and the port of the socket it is in (`Board::can_bus`).
+pub fn board_can_args(dir: &Path, chips: &[Chip], bus: Option<(&str, &str)>, ends: &mut crate::qmp::Endpoints) -> Vec<OsString> {
     let can: Vec<&Chip> = chips.iter().filter(|c| on_can(c)).collect();
-    let Some(bus) = bus.filter(|_| !can.is_empty()) else { return Vec::new() };
+    let Some((bus, port)) = bus.filter(|_| !can.is_empty()) else { return Vec::new() };
     let desc: Value = std::fs::read(dir.join("printer.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     let mut a: Vec<OsString> = Vec::new();
     for c in &can {
@@ -315,7 +324,7 @@ pub fn board_can_args(dir: &Path, chips: &[Chip], bus: Option<&str>, ends: &mut 
     }
     let units: Vec<String> = can.iter().map(|c| format!("can-{}", c.name)).collect();
     a.push("-device".into());
-    a.push(format!("scribbler-usb-can,id=can0,bus={bus},port=1,bitrate={},units={}", can_bitrate(&desc), units.join(":")).into());
+    a.push(format!("scribbler-usb-can,id=can0,bus={bus},port={port},bitrate={},units={}", can_bitrate(&desc), units.join(":")).into());
     a
 }
 
@@ -434,13 +443,13 @@ mod tests {
         let line = |a: Vec<OsString>| a.iter().map(|s| s.to_string_lossy().to_string()).collect::<Vec<_>>().join(" ");
         assert!(chip_can_args(&usb, &mut ends).is_empty());
         assert!(line(chip_can_args(&can, &mut ends)).starts_with("-machine can=bus -chardev "));
-        let board = line(board_can_args(&dir, &[usb.clone(), can.clone()], Some("usb-bus.1"), &mut ends));
+        let board = line(board_can_args(&dir, &[usb.clone(), can.clone()], Some(("usb-bus.1", "1")), &mut ends));
         assert!(
             board.contains(",id=can-EBBCan,")
                 && board.ends_with("-device scribbler-usb-can,id=can0,bus=usb-bus.1,port=1,bitrate=500000,units=can-EBBCan"),
             "{board}"
         );
-        assert!(board_can_args(&dir, &[usb], Some("usb-bus.1"), &mut ends).is_empty());
+        assert!(board_can_args(&dir, &[usb], Some(("usb-bus.1", "1")), &mut ends).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -59,6 +59,7 @@ const FILES: &[(&str, &str)] = &[
     ("boards/qidi/plus4-mainboard.json", include_str!("../../parts/boards/qidi/plus4-mainboard.json")),
     ("boards/qidi/plus4-rk3328.json", include_str!("../../parts/boards/qidi/plus4-rk3328.json")),
     ("boards/qidi/plus4-toolhead.json", include_str!("../../parts/boards/qidi/plus4-toolhead.json")),
+    ("boards/raspberrypi/pi3b.json", include_str!("../../parts/boards/raspberrypi/pi3b.json")),
     ("boards/snapmaker/u1-mainboard.json", include_str!("../../parts/boards/snapmaker/u1-mainboard.json")),
     ("boards/snapmaker/u1-rk3562.json", include_str!("../../parts/boards/snapmaker/u1-rk3562.json")),
     ("boards/snapmaker/u1-toolhead.json", include_str!("../../parts/boards/snapmaker/u1-toolhead.json")),

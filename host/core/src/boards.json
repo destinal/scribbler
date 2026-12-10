@@ -119,6 +119,21 @@
   "adb": {"network": true, "guest_port": 5555, "arch": "aarch64"},
   "chips": {"reconnect_ms": 500}
  },
+ "rpi3": {
+  "name": "Raspberry Pi 3 Model B", "soc": "Broadcom BCM2837", "family": "broadcom-bcm2837",
+  "emulator": "qemu-system-aarch64", "machine": "raspi3b-scribbler",
+  "uarts": 2, "console": 0, "rotate": null, "tb_size": 1024,
+  "image": "rpi-card",
+  "kernel": {"image": "boot/kernel.img", "dtb": "boot/board.dtb", "initrd": "boot/initrd.img", "append": ""},
+  "options": {"boot-plan": "boot/firmware.txt"},
+  "data": {"dir": "/home/pi", "mbr_partition": 2},
+  "networks": {"ethernet": {"nic": "user,model=lan9514"}},
+  "usb": {"stick": {"bus": "usb-bus.0"}},
+  "shell": null,
+  "adb": {"network": true, "guest_port": 5555, "arch": "aarch64"},
+  "chips": {"reconnect_ms": 500, "usb": {"bus": "usb-bus.0", "order": ["mcu"], "sockets": ["1.2", "1.3", "1.4", "1.5"]},
+            "can": {"bus": "usb-bus.0", "port": "1.5"}}
+ },
  "creator5": {
   "name": "Creator 5 mainboard", "soc": "Ingenic X2600", "family": "ingenic-x2600",
   "emulator": "qemu-system-mipsel", "machine": "creator5",

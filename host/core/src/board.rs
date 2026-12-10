@@ -4,8 +4,8 @@
 //!
 //! boards.json, by the name of the board:
 //! - "name", "soc": for people.
-//! - "family": "ingenic-x2000", "allwinner-t113", "allwinner-h616", "rockchip-rk3562" or
-//!   "rockchip-rk3328".
+//! - "family": "ingenic-x2000", "allwinner-t113", "allwinner-h616", "rockchip-rk3562",
+//!   "rockchip-rk3328" or "broadcom-bcm2837".
 //! - "emulator": the program; "machine": its -M; "machine_options": what follows it, as the
 //!   emulator takes it ("screen=480x800,panel=dsi").
 //! - "variants": what differs between the printers one board entry serves, by a name that a
@@ -43,6 +43,9 @@
 //!   "initrd" a RAM disk goes with them. On an "extlinux-disk" image (`extlinux`: a maker's whole
 //!   disk image started as its U-Boot would, by extlinux.conf - the Plus 4's RK3328) the three
 //!   files and the command line are taken out of the image's boot partition at each start.
+//!   On an "rpi-card" image (`rpiboot`: a Raspberry Pi's SD card, started as its VideoCore firmware
+//!   would) the kernel, RAM disk, device tree, overlays and the machine's plan ("options":
+//!   {"boot-plan": ...}) come from config.txt and cmdline.txt on the card's boot partition at each start.
 //! - "card": the file in the printer's directory that is its SD card, on a board that has one
 //!   beside its flash chip.
 //! - "nand": on a NAND board, what is its own (`nand::Layout`): "rest", the volume that takes
@@ -458,8 +461,9 @@ impl Board {
     /// order of its ports ("chips": {"usb": {"bus": ..., "order": [...]}}).
     /// The full-speed bus a USB-CAN adapter for the printer's chips on CAN goes on ("chips": {"can": {"bus"}}:
     /// F5's generic printers, `generic::board_can_args`).
-    pub fn can_bus(&self) -> Option<&str> {
-        self.v["chips"]["can"]["bus"].as_str()
+    /// With the port of its socket ("chips": {"can": {"bus", "port"}}; no port: 1).
+    pub fn can_bus(&self) -> Option<(&str, &str)> {
+        Some((self.v["chips"]["can"]["bus"].as_str()?, self.v["chips"]["can"]["port"].as_str().unwrap_or("1")))
     }
 
     pub fn usb_chips(&self) -> Option<(&str, Vec<&str>)> {
@@ -472,6 +476,13 @@ impl Board {
     /// them); else the chips take the ports from 1 in `usb_chips`' order.
     pub fn usb_port(&self, chip: &str) -> Option<&str> {
         self.v["chips"]["usb"]["ports"][chip].as_str()
+    }
+
+    /// The board's free USB sockets in order, where they are not its controller's own ports ("chips":
+    /// {"usb": {"sockets": ["1.2", ...]}}: the Raspberry Pi 3's four USB-A sockets behind the LAN9514's
+    /// hub): the chips on USB take them in `usb_chips`' order, where `usb_port` names none.
+    pub fn usb_sockets(&self) -> Vec<&str> {
+        self.v["chips"]["usb"]["sockets"].as_array().into_iter().flatten().filter_map(|p| p.as_str()).collect()
     }
 
     /// Chips whose line to Klipper is a UART and that have their USB port plugged into the board

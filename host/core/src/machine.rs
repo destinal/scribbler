@@ -1148,6 +1148,10 @@ impl Machine {
         if self.board().is_ok_and(|b| b.image_kind() == crate::extlinux::KIND) {
             crate::extlinux::boot_files(&self.image(), &self.dir)?;
         }
+        // a Raspberry Pi's card: the VideoCore firmware's part - kernel, RAM disk, device tree, overlays and its plan (`rpiboot`)
+        if self.board().is_ok_and(|b| b.image_kind() == crate::rpiboot::KIND) {
+            crate::rpiboot::boot_files(&self.image(), &self.dir, &self.id)?;
+        }
         // a printer made by an earlier version, with no hardware file of its own yet (it followed its printer.cfg): it
         // is given one here first, by itself (hw::netlist::adopt::at_start; said in the note) - compared with the
         // machine its printer.cfg describes, read this once. Its printer.json is then made from the file, as

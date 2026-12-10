@@ -75,6 +75,7 @@ pub mod qmp;
 pub mod recipe;
 pub mod resonance;
 pub mod rfb;
+pub mod rpiboot;
 pub mod runner;
 pub mod services;
 pub mod shaper_ab;

@@ -349,6 +349,22 @@ static const USBDesc u2_desc = {
     .str  = u2_strings,
 };
 
+/*
+ * The hub of the Raspberry Pi 3 Model B's LAN9514 (raspi3b_scribbler.c): Microchip's IDs, no
+ * strings, five ports (the first the Ethernet chip on the board).  Simplified: one transaction
+ * translator (the chip has one per port).
+ */
+static const USBDesc u2_desc_lan9514 = {
+    .id = {
+        .idVendor      = 0x0424,
+        .idProduct     = 0x9514,
+        .bcdDevice     = 0x0200,
+    },
+    .full = &u2_device_fs,
+    .high = &u2_device_hs,
+    .str  = u2_strings,
+};
+
 static int u2_speed_of(USBPort *port)
 {
     USBDevice *d = port->dev;
@@ -575,7 +591,9 @@ static void u2_realize(USBDevice *dev, Error **errp)
     if (dev->port->speedmask & USB_SPEED_MASK_HIGH) {
         speedmask |= USB_SPEED_MASK_HIGH;
     }
-    usb_desc_create_serial(dev);
+    if (USB_DEVICE_GET_CLASS(dev)->usb_desc->id.iSerialNumber) {
+        usb_desc_create_serial(dev);    /* (the LAN9514's hub has no strings) */
+    }
     usb_desc_init(dev);
     s->intr = usb_ep_get(dev, USB_TOKEN_IN, 1);
     for (i = 0; i < s->num_ports; i++) {
@@ -639,9 +657,31 @@ static const TypeInfo u2_info = {
     .class_init    = u2_class_init,
 };
 
+static void u2_lan9514_init(Object *obj)
+{
+    SCRIBBLER_USB2_HUB(obj)->num_ports = 5;
+}
+
+static void u2_lan9514_class_init(ObjectClass *klass, const void *data)
+{
+    USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
+
+    uc->product_desc = "LAN9514 hub";
+    uc->usb_desc = &u2_desc_lan9514;
+    DEVICE_CLASS(klass)->desc = "the Raspberry Pi 3 Model B's LAN9514 hub (0424:9514, 5 ports)";
+}
+
+static const TypeInfo u2_lan9514_info = {
+    .name          = "scribbler-lan9514-hub",
+    .parent        = TYPE_SCRIBBLER_USB2_HUB,
+    .instance_init = u2_lan9514_init,
+    .class_init    = u2_lan9514_class_init,
+};
+
 static void u2_register_types(void)
 {
     type_register_static(&u2_info);
+    type_register_static(&u2_lan9514_info);
 }
 
 type_init(u2_register_types)

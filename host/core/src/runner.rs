@@ -1088,6 +1088,9 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
                 "-append",
                 if board.image_kind() == crate::extlinux::KIND {
                     crate::extlinux::append(s.dir)
+                } else if board.image_kind() == crate::rpiboot::KIND {
+                    // (a Raspberry Pi's card: the firmware's beginning and cmdline.txt, `rpiboot::boot_files`)
+                    crate::rpiboot::append(s.dir)
                 } else {
                     crate::snapmaker::slot_append(s.dir, append)
                 },
@@ -1192,7 +1195,11 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
             add("-chardev");
             add(&ends.get(&format!("pad-{}", c.name)).qemu_chardev(&format!("usb-{}", c.name), board.chips_reconnect_ms().unwrap_or(500)));
             add("-device");
-            let port = board.usb_port(&c.name).map(str::to_string).unwrap_or_else(|| (port + 1).to_string());
+            let port = board
+                .usb_port(&c.name)
+                .map(str::to_string)
+                .or_else(|| board.usb_sockets().get(port).map(|p| p.to_string()))
+                .unwrap_or_else(|| (port + 1).to_string());
             add(&format!("scribbler-usb-chip,chardev=usb-{},bus={bus},port={port}", c.name));
         }
     }
