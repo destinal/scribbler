@@ -1535,12 +1535,34 @@ void gd32_sim(GD32State *s, void (*rx)(void *board, const uint8_t *buf, int size
     s->sim_rx = rx;
 }
 
-/* the line's rate for a chip without a program, which sets no divider of its own (gd32_line_rate()) */
-void gd32_sim_baud(GD32State *s, uint32_t baud)
+/* the line's rate for a chip without a program, which sets no divider of its own (gd32_line_rate()): of the USART's clock now */
+static void sim_divider(GD32State *s)
 {
-    if (s->us_clk && baud) {
-        s->us_baud = s->sim_baud = (s->us_clk + baud / 2) / baud;
+    if (s->sim_rx && s->sim_baud && s->us_clk) {
+        s->us_baud = (s->us_clk + s->sim_baud / 2) / s->sim_baud;
     }
+}
+
+/*
+ * The line's rate and the clock of a chip without a program, from its model's dictionary
+ * (SERIAL_BAUD, CLOCK_FREQ).  A whole chip (gd32_whole()) has the clock its program would set
+ * (no program sets its RCU: it would stay on the 8 MHz it starts on), so its clock and its
+ * USART's are the model's from now and at every reset (whole_reset()); the divider is reckoned
+ * from the clock the USART has.
+ */
+void gd32_sim_baud(GD32State *s, uint32_t baud, uint32_t hz)
+{
+    s->sim_baud = baud;
+    s->sim_hz = hz;
+    if (s->whole && hz) {
+        if (s->st_timer) {
+            gd32_set_hz(s, hz);
+        } else {
+            s->hz = hz;
+        }
+        s->us_clk = hz;
+    }
+    sim_divider(s);
 }
 
 /* what the model says to the printer's computer */
@@ -2333,7 +2355,7 @@ static void whole_reset(GD32State *s)
     }
     s->cyc_base = gd32_cycles(s);
     s->cyc_t0 = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
-    s->hz = rcu_sys_hz(s);
+    s->hz = s->sim_rx && s->sim_hz ? s->sim_hz : rcu_sys_hz(s);      /* (a simulated chip: its model's, gd32_sim_baud()) */
     s->us_clk = s->hz;
     s->us_ctl3 = s->us_rt = s->us_stat1 = 0;
     s->us_sent = 0;
@@ -3538,7 +3560,7 @@ void gd32_reset(GD32State *s)
     s->us_buf_full = s->us_sh_busy = s->us_tc_seen = false;
     timer_del(s->us_sh_timer);
     memset(s->us_ctl, 0, sizeof(s->us_ctl));
-    s->us_baud = s->sim_baud;           /* (0 but for a chip without a program: gd32_sim_baud()) */
+    s->us_baud = 0;                     /* (a chip without a program: its divider below, sim_divider()) */
     s->us_fcs = 0;
     usart_update(s);
     if (s->family == GD32_H737) {
@@ -3559,6 +3581,7 @@ void gd32_reset(GD32State *s)
     if (s->f4) {
         stm32f4_reset(s);
     }
+    sim_divider(s);                     /* (after the clocks a reset gives: whole_reset()) */
     if (s->t2_timer) {
         s->t2_ch0cv = 0;
         s->t2_ctl0 = s->t2_inten = s->t2_intf = s->t2_psc = 0;

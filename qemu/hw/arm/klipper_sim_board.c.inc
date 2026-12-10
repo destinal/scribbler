@@ -919,7 +919,7 @@ static void sim_flash_look(SimChip *c)
         if (c->mcu->boot_have) {
             sim_flash_holds(c, fw, fw_len, file);       /* (the loader that runs first at this reset finds it) */
         }
-        gd32_sim_baud(c->mcu, c->baud);
+        gd32_sim_baud(c->mcu, c->baud, (uint32_t)c->k->freq);
         info_report("simulated chip \"%s\": another program was chosen for it: Klipper %s for %s at %.0f Hz, from %s", name, c->version, c->mcu_name,
                     c->k->freq, file);
         return;
@@ -945,7 +945,7 @@ static void sim_flash_look(SimChip *c)
         return;
     }
     c->flash_newer = false;
-    gd32_sim_baud(c->mcu, c->baud);
+    gd32_sim_baud(c->mcu, c->baud, (uint32_t)c->k->freq);
     info_report("simulated chip \"%s\": a new program was written to its flash: Klipper %s for %s at %.0f Hz, from %s%s", name, c->version, c->mcu_name,
                 c->k->freq, path, c->added ? "; commands without a model are named in the dictionary's static strings" : "; the dictionary as the firmware has it");
 }
@@ -1060,7 +1060,7 @@ static void sim_chip_init(BoardState *s)
     } else {
         gd32_sim(c->mcu, sim_rx);
         c->mcu->sim_go = sim_go;
-        gd32_sim_baud(c->mcu, c->baud);
+        gd32_sim_baud(c->mcu, c->baud, (uint32_t)c->k->freq);
         c->mcu->ctl_sim_load = true;        /* (chip-ctl "load=FILE", gd32f303.c: sim_flash_look() takes the file) */
         sim_u1_usb(c, fw, fw_len);              /* the U1's main chip: its USB port, a CAN bridge */
     }

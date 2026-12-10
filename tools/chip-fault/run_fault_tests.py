@@ -55,6 +55,12 @@ Tests (all by default):
                again), ADC1's VREFINT; then
                it starts the independent watchdog and stops: 0.5 s later the chip resets by it
                (chip-fault: watchdog/chip; RCC_CSR: IWDGRSTF and PINRSTF at the next start)
+  l  sim-line  a SIMULATED chip's line rate and clock, as chip-ctl says them: they come from the
+               dictionary of the file the chip stands for (SERIAL_BAUD, CLOCK_FREQ).  The Ender-3 V3
+               SE's mainboard (a whole chip, whose own program would set its clock): 72 MHz and its
+               USART's divider 313 for 230400 (230032 baud), also after a reset - not the 8 MHz it
+               starts on (30769 baud, as it once was); for 250000, 288.  One of Creality's F303s:
+               60 MHz / 260 = 230769 baud, the processor at 120 MHz, as before.  A few seconds
 
 No assembler is needed: the few Thumb instructions are encoded here (each one's assembly beside
 it).  The emulators run as the launcher runs a chip's (-icount shift=3,sleep=on,align=on), their
@@ -1243,10 +1249,42 @@ def t_stm32f4(qemu, tmp, c):
         e.close()
 
 
+def t_sim_line(qemu, tmp, c):
+    def chip(name, desc, clock, baud, extra=''):
+        d = dict(SIM_DICT, config=dict(SIM_DICT['config'], CLOCK_FREQ=clock, SERIAL_BAUD=baud))
+        fw = os.path.join(tmp, name + '.bin')
+        with open(fw, 'wb') as f:
+            f.write(b'\xff' * 0x400 + zlib.compress(json.dumps(d).encode(), 9))
+        return Emu(qemu, tmp, desc, fw, name=name, machine_extra=',line-rate=on' + extra, sim=True)
+
+    def said(e):
+        ctl = e.ctl()
+        return ctl.get('baud'), ctl.get('hz')
+
+    v3se = {'name': 'sim-line-v3se', 'kinematics': 'cartesian', 'mcus': [{'name': 'mcu', 'family': 'gd32f303', 'board': 'e3v3se'}]}
+    for baud, want in ((230400, '230032'), (250000, '250000')):
+        e = chip('v3se-%d' % baud, v3se, 72000000, baud)
+        try:
+            c.eq('V3 SE at %d: baud, hz' % baud, said(e), (want, '72000000'))
+            e.qmp('system_reset')
+            time.sleep(0.3)
+            c.eq('V3 SE at %d after a reset: baud, hz' % baud, said(e), (want, '72000000'))
+        finally:
+            e.close()
+    e = chip('creality-f303', GD32, 72000000, 230400)
+    try:
+        c.eq("Creality's F303: baud, hz", said(e), ('230769', '120000000'))
+        e.qmp('system_reset')
+        time.sleep(0.3)
+        c.eq("Creality's F303 after a reset: baud, hz", said(e), ('230769', '120000000'))
+    finally:
+        e.close()
+
+
 TESTS = [('a', 'partial', t_partial), ('b', 'stack', t_stack), ('b2', 'vtor', t_vtor), ('c', 'empty', t_empty), ('d', 'loop', t_loop),
          ('e', 'causes', t_causes), ('f', 'rp2040', t_rp2040), ('g', 'partial-mark', t_partial_mark),
          ('h', 'creality', t_creality), ('i', 'creality-sim', t_creality_sim), ('j', 'fast-restart', t_fast_restart),
-         ('k', 'stm32f4', t_stm32f4)]
+         ('k', 'stm32f4', t_stm32f4), ('l', 'sim-line', t_sim_line)]
 
 
 def main(argv):
