@@ -8,20 +8,24 @@
  * Memory map (as the firmware uses it):
  *   0x00000000  8 MiB SDRAM; the firmware runs here (its stack tops out at 0x00800000)
  *   0xc0000000  the same SDRAM as the 2D engine sees it
- *   0x10000000  16 MiB window onto the serial flash (read command set at 0x40001008, high address byte at 0x40001014)
+ *   0x10000000  window onto the serial flash (read command set at 0x40001008; in 4-byte mode the address's top byte
+ *               also goes to 0x40001014, and the firmware uses the window at 0x10000000 + the full address)
  *   0x20000000  512 KiB SRAM
  *   0x40000000  system control (clocks, PLL, pin functions)       0x40001000  serial flash controller
  *   0x40006000  UART (host line, IRQ 20)                           0x40007000  timers (0x124: microseconds; ch 3: IRQ 54)
  *   0x40003000  SPI master (0x60 data, 0x64 status)                 0x40008000  watchdog
  *   0x4000a000  CRC unit
- *   0x40019000  LCD controller                                     0x40020000  DMA controller (IRQ 4)
- *   0x40024000  2D engine                                          0x40042000  second UART (IRQ 62)
+ *   0x40019000  display pins (0x08 = 2 hands them to a second flash chip select)
+ *   0x40020000  DMA controller (IRQ 4)                             0x40024000  2D engine
+ *   0x40026000  LCD controller (IRQ 48: once a frame)              0x40042000  second UART (IRQ 62)
  *   0xe0042000  cache controller
+ * The display (tjc_x2_display.c.inc) is a QEMU graphic console, 800 x 480 as the firmware sets the controller up.
  * The serial flash (32 MiB here) holds, as on a panel whose program was downloaded: the factory records at 0x110000
  * (ours, synthetic), the settings block at 0x120000/0x130000 (with the touch calibration) and the screen program at
  * 0x160000.
  * The panel's boot code (in the chip, not in the .tft) is stood in for: the firmware is taken from the .tft, its
- * words un-XORed with its length, and put at address 0, which is what the boot code leaves behind.
+ * words un-XORed with its length (all but the header block at 0x1c8, which is stored as is), and put at address 0,
+ * which is what the boot code leaves behind.
  */
 #include "qemu/osdep.h"
 #include "qemu/units.h"
@@ -41,6 +45,7 @@
 #include "system/address-spaces.h"
 #include "system/system.h"
 #include "target/arm/cpu.h"
+#include "ui/console.h"
 
 #define TYPE_TJC_X2_MACHINE MACHINE_TYPE_NAME("tjc-x2")
 OBJECT_DECLARE_SIMPLE_TYPE(TjcX2, TJC_X2_MACHINE)
@@ -51,11 +56,14 @@ OBJECT_DECLARE_SIMPLE_TYPE(TjcX2, TJC_X2_MACHINE)
 #define TJC_IO_SIZE     0x50000
 #define TJC_SDRAM_SIZE  (8 * MiB)
 #define TJC_XIP_BASE    0x10000000
-#define TJC_XIP_SIZE    (16 * MiB)
+#define TJC_XIP_SIZE    (256 * MiB)
 #define TJC_FLASH_RECORDS 0x110000       /* the factory records */
 #define TJC_FLASH_SETTINGS 0x120000      /* the settings block (and its second home at 0x130000) */
 #define TJC_FLASH_PROGRAM 0x160000       /* where the panel keeps the screen program */
 #define TJC_RES_TABLE   0x20000          /* the .tft's resource table: 12 x {addr, len, type...}, addr from here */
+#define TJC_DEFAULT_MODEL "TJC8048X250_011C"   /* 15-16 characters ending in R, N or C: the firmware checks that */
+#define TJC_FW_HDR      0x1c8            /* the firmware image's header block (check word, build, length, tag): */
+#define TJC_FW_HDR_LEN  0xa0             /* stored unscrambled; the firmware compares it with the copy in flash */
 
 #define R_SYS_CLKSEL    0x090
 #define R_SYS_PLLSTAT   0x1a4
@@ -95,6 +103,13 @@ struct TjcX2 {
     uint32_t regs[TJC_IO_SIZE / 4];
     uint8_t seen[TJC_IO_SIZE / 4];       /* bit 0: read logged, bit 1: write logged */
     uint32_t cache_regs[0x200 / 4];
+    uint32_t d2_clut[2][256];
+    uint32_t d2_isr;
+    qemu_irq lcd_irq;
+    QEMUTimer *lcd_timer;
+    QemuConsole *con;
+    uint32_t *lcd_buf;
+    unsigned lcd_w, lcd_h;
     TjcUart uart[2];
     TjcTimer tim[8];
 };
@@ -233,29 +248,33 @@ static void tim_expired(void *opaque)
 
 /* ---- the serial flash: a SPI NOR chip behind the controller at 0x40001000
  *
- * 0x10 is the byte count, 0x08 the command word: opcode in bits 7:0; 0x204900 = command, then data read back through the
- * window; 0x208900 = command, then data written through the window; 0x800 = command alone (a write to the window starts
- * it, its offset being the address for erases); 0x204f00 / 0x284f00 (+ dummy cycles in bits 19:16) = memory read, the
- * window offset being the address, 0x40001014 bit 8 + bits 7:0 the address's top byte. The chip is a 32 MiB one of the
- * common W25Q kind; its unique ID is ours (synthetic, "SCRIBBLR"), not a real chip's. */
+ * 0x10 is the byte count, 0x08 the command word: opcode in bits 7:0, the phases in bits 15:8 (0x08 command, 0x04 an
+ * address taken from the window offset, 0x40 data read back through the window, 0x80 data written through it), dummy
+ * cycles and the address width above. So 0x0800 = command alone (a write to the window starts it), 0x4900 = command
+ * and data read back (IDs, status), 0x8900 = command and data written (status registers; erases, whose address is sent
+ * as data bytes), 0x4f00 / 0x4d00 = memory read (the first window access after the command word gives the address,
+ * later ones stream on), 0x8d00 = page program at the window offset. 0x40001014 bit 8 + bits 7:0: the address's top
+ * byte in 4-byte mode. The chip is a 32 MiB one of the common W25Q kind; its unique ID is ours (synthetic, "SCRIBBLR"),
+ * not a real chip's. */
 
 #define FL_JEDEC        0xef4019                /* a W25Q256-class chip */
+#define FL_PH_ADDR      0x04
+#define FL_PH_READ      0x40
+#define FL_PH_WRITE     0x80
 static const uint8_t fl_uid[8] = { 'S', 'C', 'R', 'I', 'B', 'B', 'L', 'R' };
 
 static uint32_t flash_addr(TjcX2 *s, hwaddr addr)
 {
     uint32_t bank = s->regs[(FL_BASE + 0x14) / 4];
 
-    return ((bank & 0x100) ? (bank & 0xff) << 24 : 0) + addr;
+    return ((bank & 0x100) ? (bank & 0xff) << 24 : 0) + (addr & 0xffffff);
 }
 
 static void flash_command(TjcX2 *s, uint32_t word)
 {
     s->fl_cmd = word;
     s->fl_idx = 0;
-    if ((word & 0xffff00) == 0x000800) {
-        return;                                  /* started by the write to the window */
-    }
+    s->fl_addr = 0;
 }
 
 static uint8_t flash_reply(TjcX2 *s, uint8_t op, unsigned i)
@@ -288,6 +307,17 @@ static void flash_erase(TjcX2 *s, uint32_t at, uint32_t len)
     if (at < s->flash_size) {
         memset(s->flash + at, 0xff, MIN(len, s->flash_size - at));
     }
+    s->fl_sr[0] &= ~2;
+}
+
+static uint32_t flash_erase_size(uint8_t op)
+{
+    switch (op) {
+    case 0x20: case 0x21: return 4 * KiB;
+    case 0x52: return 32 * KiB;
+    case 0xd8: case 0xdc: return 64 * KiB;
+    default: return 0;
+    }
 }
 
 static void flash_simple(TjcX2 *s, uint8_t op, uint32_t at)
@@ -297,25 +327,23 @@ static void flash_simple(TjcX2 *s, uint8_t op, uint32_t at)
     case 0x04: s->fl_sr[0] &= ~2; return;
     case 0xb7: s->fl_4byte = true; return;
     case 0xe9: s->fl_4byte = false; return;
-    case 0x20: case 0x21: flash_erase(s, at, 4 * KiB); break;
-    case 0x52: flash_erase(s, at, 32 * KiB); break;
-    case 0xd8: case 0xdc: flash_erase(s, at, 64 * KiB); break;
-    case 0x60: case 0xc7: memset(s->flash, 0xff, s->flash_size); break;
+    case 0x60: case 0xc7: memset(s->flash, 0xff, s->flash_size); s->fl_sr[0] &= ~2; return;
     case 0x66: case 0x99: case 0xab: case 0xb9: case 0x38: case 0xff: return;
-    default:
-        qemu_log_mask(LOG_UNIMP, "tjc: flash command 0x%02x\n", op);
+    }
+    if (flash_erase_size(op)) {
+        flash_erase(s, at, flash_erase_size(op));
         return;
     }
-    s->fl_sr[0] &= ~2;
+    qemu_log_mask(LOG_UNIMP, "tjc: flash command 0x%02x\n", op);
 }
 
 static uint64_t xip_read(void *opaque, hwaddr addr, unsigned size)
 {
     TjcX2 *s = opaque;
-    uint32_t kind = s->fl_cmd & 0xffff00;
+    uint8_t ph = s->fl_cmd >> 8;
     uint64_t v = 0;
 
-    if (kind == 0x204900) {
+    if ((ph & FL_PH_READ) && !(ph & FL_PH_ADDR)) {
         for (unsigned i = 0; i < size; i++) {
             v |= (uint64_t)flash_reply(s, s->fl_cmd & 0xff, s->fl_idx++) << (8 * i);
         }
@@ -342,29 +370,43 @@ static void xip_write(void *opaque, hwaddr addr, uint64_t v, unsigned size)
 {
     TjcX2 *s = opaque;
     uint8_t op = s->fl_cmd & 0xff;
-    uint32_t kind = s->fl_cmd & 0xffff00;
+    uint8_t ph = s->fl_cmd >> 8;
     uint32_t at = flash_addr(s, addr);
 
-    if (kind == 0x000800) {
+    if (!(ph & (FL_PH_READ | FL_PH_WRITE))) {
         flash_simple(s, op, at);
         return;
     }
-    if (kind != 0x208900) {
+    if (!(ph & FL_PH_WRITE)) {
         qemu_log_mask(LOG_GUEST_ERROR, "tjc: flash window write 0x%x in command 0x%x\n", (unsigned)addr, s->fl_cmd);
+        return;
+    }
+    if (ph & FL_PH_ADDR) {                       /* page program: the window offset is the address */
+        if (s->fl_sr[0] & 2) {
+            for (unsigned i = 0; i < size; i++) {
+                if (at + i < s->flash_size) {
+                    s->flash[at + i] &= v >> (8 * i);
+                }
+            }
+        }
         return;
     }
     for (unsigned i = 0; i < size; i++, s->fl_idx++) {
         uint8_t b = v >> (8 * i);
+        unsigned alen = (op == 0x21 || op == 0xdc || s->fl_4byte) ? 4 : 3;
 
         switch (op) {
         case 0x01: case 0x31: case 0x11:         /* write status register 1 / 2 / 3 */
             s->fl_sr[op == 0x01 ? (s->fl_idx ? 1 : 0) : op == 0x31 ? 1 : 2] = b & (op == 0x01 && !s->fl_idx ? 0xfc : 0xff);
             s->fl_sr[0] &= ~2;
             break;
-        case 0x02: case 0x32: case 0x12: case 0x34:  /* page program: the window offset is the address */
-            if (at + i < s->flash_size) {
-                s->flash[at + i] &= b;
+        case 0x20: case 0x21: case 0x52: case 0xd8: case 0xdc:   /* erase: the address follows as data, MSB first */
+            s->fl_addr = (s->fl_addr << 8) | b;
+            if (s->fl_idx + 1 == alen && (s->fl_sr[0] & 2)) {
+                flash_erase(s, s->fl_addr, flash_erase_size(op));
             }
+            break;
+        case 0xff:                               /* leaving continuous read mode */
             break;
         default:
             qemu_log_mask(LOG_UNIMP, "tjc: flash write command 0x%02x\n", op);
@@ -379,6 +421,8 @@ static const MemoryRegionOps xip_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid = { .min_access_size = 1, .max_access_size = 4 },
 };
+
+#include "tjc_x2_display.c.inc"
 
 /* ---- the peripheral space */
 
@@ -407,6 +451,9 @@ static uint64_t io_read(void *opaque, hwaddr off, unsigned size)
         break;
     case 0xa018:
         v = 1;                                  /* CRC done */
+        break;
+    case D2_BASE + 0x04:
+        v = s->d2_isr;
         break;
     case R_SYS_PLLSTAT:
         v = s->regs[w / 4] | 0xff;          /* oscillators and PLLs ready */
@@ -453,6 +500,14 @@ static void io_write(void *opaque, hwaddr off, uint64_t v, unsigned size)
                 s->crc = (s->crc & 0x80000000u) ? (s->crc << 1) ^ poly : s->crc << 1;
             }
         }
+        return;
+    }
+    if (w >= D2_BASE && w < D2_BASE + 0x400) {
+        d2_write(s, w - D2_BASE, v);
+        return;
+    }
+    if (w >= LCD_BASE && w < LCD_BASE + 0x100) {
+        lcd_write(s, w - LCD_BASE, v);
         return;
     }
     if (w == FL_BASE + 0x08) {
@@ -590,7 +645,7 @@ static void tjc_factory_records(TjcX2 *s)
     uint8_t body[0x7c];
 
     memset(body, 0, sizeof(body));
-    strncpy((char *)body, s->model ? s->model : "TJC8048X250_011C_I", 0x13);
+    strncpy((char *)body, s->model ? s->model : TJC_DEFAULT_MODEL, 0x13);
     stw_le_p(body + 0x14, 0x0701);               /* the firmware's own defaults for the fields after the name */
     stw_le_p(body + 0x16, 0);
     stl_le_p(body + 0x18, 0x12c);
@@ -649,7 +704,10 @@ static void tjc_load(TjcX2 *s)
     key = fw_len - 8;
     fw = g_malloc(fw_len);
     for (uint32_t i = 0; i + 4 <= fw_len; i += 4) {
-        stl_le_p(fw + i, ldl_le_p(raw + fw_at + i) ^ key);
+        uint32_t at = i - 8;                     /* address in the image */
+        bool header = i >= 8 && at >= TJC_FW_HDR && at < TJC_FW_HDR + TJC_FW_HDR_LEN;
+
+        stl_le_p(fw + i, ldl_le_p(raw + fw_at + i) ^ (header ? 0 : key));
     }
     rom_add_blob_fixed("tjc-firmware", fw + 8, fw_len - 8, 0);
     g_free(fw);
@@ -703,6 +761,7 @@ static void tjc_init(MachineState *machine)
     s->tim[3].ch = 3;
     s->tim[3].irq = qdev_get_gpio_in(armv7m, 54);
     s->tim[3].t = timer_new_ns(QEMU_CLOCK_VIRTUAL, tim_expired, &s->tim[3]);
+    tjc_display_init(s, NULL, armv7m);
 }
 
 static char *tjc_get_tft(Object *obj, Error **errp)
@@ -723,6 +782,13 @@ static char *tjc_get_model(Object *obj, Error **errp)
 
 static void tjc_set_model(Object *obj, const char *v, Error **errp)
 {
+    size_t n = strlen(v);
+
+    if (n < 15 || n > 16 || !strchr("RNC", v[n - 1])) {
+        error_setg(errp, "tjc-x2: model %s: the panel firmware takes 15-16 characters ending in R, N or C "
+                   "(e.g. TJC8048X250_011C, TJC8048X250_011R)", v);
+        return;
+    }
     g_free(TJC_X2_MACHINE(obj)->model);
     TJC_X2_MACHINE(obj)->model = g_strdup(v);
 }
@@ -742,7 +808,7 @@ static void tjc_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "tft", tjc_get_tft, tjc_set_tft);
     object_class_property_add_str(oc, "model", tjc_get_model, tjc_set_model);
     object_class_property_set_description(oc, "model", "The panel's model in its (synthetic) factory record. Default "
-                                          "TJC8048X250_011C_I (the Plus 4's: capacitive, IPS); _011R is the resistive kind");
+                                          "TJC8048X250_011C (the Plus 4's: capacitive); TJC8048X250_011R is the resistive kind");
     object_class_property_set_description(oc, "tft", "The screen program (.tft) as stored in the panel's flash");
 }
 
