@@ -5724,6 +5724,26 @@ index c0492c8..52cb981 100644
      struct {
          /* GICv5 CPU interface data */
          uint64_t icc_icsr_el1;
+diff --git a/target/arm/cpu.h b/target/arm/cpu.h
+index 52cb981..ef7ca6e 100644
+--- a/target/arm/cpu.h
++++ b/target/arm/cpu.h
+@@ -1293,6 +1293,15 @@ extern const VMStateDescription vmstate_arm_cpu;
+ void arm_cpu_do_interrupt(CPUState *cpu);
+ void arm_v7m_cpu_do_interrupt(CPUState *cpu);
+ 
++/*
++ * scribbler (arm_spin_wait_hook): set by a machine whose M-profile firmware waits in loops that only read memory
++ * (a flag an interrupt handler sets) instead of in WFI. Such a loop calls this each time round, with interrupts
++ * enabled and its memory plain RAM (tcg/translate.c spin_note(), tcg/op_helper.c helper_spin_wait()); true halts
++ * the processor until the next interrupt, as WFI would. NULL (every other machine): those loops are translated
++ * as before. Set it before the processor first runs.
++ */
++extern bool (*arm_spin_wait_hook)(CPUState *cs);
++
+ typedef struct ARMGranuleProtectionConfig {
+     /* GPCCR_EL3 */
+     uint64_t gpccr;
 diff --git a/target/arm/helper.c b/target/arm/helper.c
 index 4ed91ac..2919954 100644
 --- a/target/arm/helper.c
@@ -6117,6 +6137,18 @@ index 0077aeb..6d64083 100644
  DEF_HELPER_2(vfp_set_fpscr, void, env, i32)
  
  DEF_HELPER_3(vfp_addh, f16, f16, f16, fpst)
+diff --git a/target/arm/tcg/helper-defs.h b/target/arm/tcg/helper-defs.h
+index 6d64083..74c5979 100644
+--- a/target/arm/tcg/helper-defs.h
++++ b/target/arm/tcg/helper-defs.h
+@@ -56,6 +56,7 @@ DEF_HELPER_1(setend, void, env)
+ DEF_HELPER_2(wfi, void, env, i32)
+ DEF_HELPER_2(wfe, void, env, i32)
+ DEF_HELPER_2(wfit, void, env, i32)
++DEF_HELPER_3(spin_wait, void, env, i32, i32)
+ DEF_HELPER_2(wfet, void, env, i32)
+ DEF_HELPER_1(yield, void, env)
+ DEF_HELPER_1(pre_hvc, void, env)
 diff --git a/target/arm/tcg/hflags.c b/target/arm/tcg/hflags.c
 index 0716ca9..a11dca5 100644
 --- a/target/arm/tcg/hflags.c
@@ -6375,6 +6407,70 @@ index 56d7983..2a435e4 100644
  }
  
  #ifndef CONFIG_USER_ONLY
+diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
+index 2a435e4..870b5d7 100644
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -26,6 +26,10 @@
+ #include "accel/tcg/cpu-loop.h"
+ #include "accel/tcg/probe.h"
+ #include "cpregs.h"
++#ifndef CONFIG_USER_ONLY
++#include "qemu/rcu.h"
++#include "system/memory.h"
++#endif
+ 
+ #define SIGNBIT (uint32_t)0x80000000
+ #define SIGNBIT64 ((uint64_t)1 << 63)
+@@ -410,6 +414,48 @@ void HELPER(wfi)(CPUARMState *env, uint32_t insn_len)
+ #endif
+ }
+ 
++/*
++ * scribbler (arm_spin_wait_hook, cpu.h): a wait loop that only reads memory goes round again. If interrupts are
++ * enabled, every load of the loop is from RAM (a device register may change by itself; RAM, on a machine that sets
++ * the hook, only through the processor) and the machine agrees, the processor halts until an interrupt comes, as in
++ * WFI: the loop goes round once more after it and finds what the handler did. `ld0`, `ld1`: the loop's loads,
++ * 1 << 31 | base register << 16 | offset (0: none).
++ */
++bool (*arm_spin_wait_hook)(CPUState *cs);
++
++void HELPER(spin_wait)(CPUARMState *env, uint32_t ld0, uint32_t ld1)
++{
++#ifndef CONFIG_USER_ONLY
++    CPUState *cs = env_cpu(env);
++    bool s = env->v7m.secure;
++    uint32_t loads[2] = { ld0, ld1 };
++
++    if (!arm_spin_wait_hook || !arm_feature(env, ARM_FEATURE_M) || cpu_has_work(cs) ||
++        env->v7m.primask[s] || env->v7m.faultmask[s] || env->v7m.basepri[s]) {
++        return;
++    }
++    RCU_READ_LOCK_GUARD();
++    for (int i = 0; i < 2; i++) {
++        if (loads[i]) {
++            hwaddr xlat, len = 4;
++            uint32_t addr = env->regs[(loads[i] >> 16) & 15] + (loads[i] & 0xffff);
++            MemoryRegion *mr = address_space_translate(cs->as, addr, &xlat, &len, false, MEMTXATTRS_UNSPECIFIED);
++
++            if (!memory_region_is_ram(mr) || memory_region_is_ram_device(mr)) {
++                return;
++            }
++        }
++    }
++    if (!arm_spin_wait_hook(cs)) {
++        return;
++    }
++    env->halt_reason = HALT_WFI;
++    cs->exception_index = EXCP_HLT;
++    cs->halted = 1;
++    cpu_loop_exit(cs);
++#endif
++}
++
+ void HELPER(wfit)(CPUARMState *env, uint32_t rd)
+ {
+ #ifdef CONFIG_USER_ONLY
 diff --git a/target/arm/tcg/tlb-insns.c b/target/arm/tcg/tlb-insns.c
 index b24eb57..1e7b09a 100644
 --- a/target/arm/tcg/tlb-insns.c
@@ -6869,6 +6965,151 @@ index 86c3c30..b2db2d6 100644
          case DISAS_UPDATE_EXIT:
              gen_update_pc(dc, curr_insn_len(dc));
              /* fall through */
+diff --git a/target/arm/tcg/translate.c b/target/arm/tcg/translate.c
+index b2db2d6..2ae0008 100644
+--- a/target/arm/tcg/translate.c
++++ b/target/arm/tcg/translate.c
+@@ -5623,6 +5623,12 @@ static bool trans_B_cond_thumb(DisasContext *s, arg_ci *a)
+         return true;
+     }
+     arm_skip_unless(s, a->cond);
++    if (s->spin_ok && s->pc_curr + jmp_diff(s, a->imm) == s->base.pc_first) {
++        /* scribbler (arm_spin_wait_hook): a wait loop goes round again (spin_note()) */
++        gen_update_pc(s, jmp_diff(s, a->imm));
++        gen_helper_spin_wait(tcg_env, tcg_constant_i32(s->spin_nloads > 0 ? s->spin_loads[0] : 0),
++                             tcg_constant_i32(s->spin_nloads > 1 ? s->spin_loads[1] : 0));
++    }
+     gen_jmp(s, jmp_diff(s, a->imm));
+     return true;
+ }
+@@ -6916,6 +6922,119 @@ static bool thumb_insn_is_unconditional(DisasContext *s, uint32_t insn)
+     return false;
+ }
+ 
++/*
++ * scribbler (arm_spin_wait_hook, cpu.h): wait loops. A block that branches back to its own start and on the way only
++ * loads from memory, compares and tests (a firmware waiting for a flag that an interrupt handler sets) does the same
++ * every time round until that memory changes. Where a machine asks for it, such a block calls helper_spin_wait()
++ * before it goes round again, and the machine may halt the processor there until an interrupt comes.
++ * The test is strict: only the instructions below, outside IT blocks; no register (or the flags) both read before it
++ * is written and written, so nothing is carried from one time round to the next; at most two loads, each from a base
++ * register the loop leaves alone (the helper works their addresses out to see that they are RAM). Anything else, and
++ * every other machine, translates as before.
++ */
++#define SPIN_FLAGS (1u << 16)
++
++static void spin_note(DisasContext *s, uint32_t insn, bool is_16bit)
++{
++    uint32_t rd = 0, wr = 0;
++    int base = -1, off = 0;
++
++    if (s->pc_curr == s->base.pc_first) {
++        s->spin_ok = arm_spin_wait_hook && arm_dc_feature(s, ARM_FEATURE_M) &&
++                     !(tb_cflags(s->base.tb) & CF_USE_ICOUNT);
++        s->spin_written = s->spin_early = 0;
++        s->spin_nloads = 0;
++    }
++    if (!s->spin_ok) {
++        return;
++    }
++    if (s->condexec_mask || s->eci) {
++        s->spin_ok = false;
++        return;
++    }
++    if (is_16bit) {
++        uint32_t r0 = insn & 7, r3 = (insn >> 3) & 7, r8 = (insn >> 8) & 7;
++
++        if ((insn & 0xf800) == 0x6800 || (insn & 0xf800) == 0x7800 || (insn & 0xf800) == 0x8800) {
++            /* LDR, LDRB, LDRH Rt, [Rn, #imm5] */
++            int size = (insn & 0xf800) == 0x6800 ? 4 : (insn & 0xf800) == 0x7800 ? 1 : 2;
++
++            base = r3;
++            off = ((insn >> 6) & 0x1f) * size;
++            rd = 1u << r3;
++            wr = 1u << r0;
++        } else if ((insn & 0xf800) == 0x9800) {            /* LDR Rt, [SP, #imm8] */
++            base = 13;
++            off = (insn & 0xff) * 4;
++            rd = 1u << 13;
++            wr = 1u << r8;
++        } else if ((insn & 0xf800) == 0x4800) {            /* LDR Rt, [PC, #imm8]: a constant of the code */
++            wr = 1u << r8;
++        } else if ((insn & 0xf800) == 0x2800) {            /* CMP Rn, #imm8 */
++            rd = 1u << r8;
++            wr = SPIN_FLAGS;
++        } else if ((insn & 0xf800) == 0x2000) {            /* MOVS Rd, #imm8 */
++            wr = 1u << r8 | SPIN_FLAGS;
++        } else if ((insn & 0xffc0) == 0x4200 || (insn & 0xffc0) == 0x4280 || (insn & 0xffc0) == 0x42c0) {
++            rd = 1u << r0 | 1u << r3;                       /* TST, CMP, CMN Rn, Rm */
++            wr = SPIN_FLAGS;
++        } else if ((insn & 0xffc0) == 0x4000) {            /* ANDS Rdn, Rm */
++            rd = 1u << r0 | 1u << r3;
++            wr = 1u << r0 | SPIN_FLAGS;
++        } else if ((insn & 0xff00) == 0x4500) {            /* CMP Rn, Rm, any registers but the PC */
++            uint32_t n = (insn & 7) | ((insn >> 4) & 8), m = (insn >> 3) & 15;
++
++            if (n == 15 || m == 15) {
++                s->spin_ok = false;
++                return;
++            }
++            rd = 1u << n | 1u << m;
++            wr = SPIN_FLAGS;
++        } else if (insn < 0x1800) {                         /* LSLS, LSRS, ASRS Rd, Rm, #imm5 */
++            rd = 1u << r3;
++            wr = 1u << r0 | SPIN_FLAGS;
++        } else if ((insn & 0xf000) == 0xd000 && (insn & 0x0e00) != 0x0e00) {
++            rd = SPIN_FLAGS;                                /* B<cond>: the block's end */
++        } else {
++            s->spin_ok = false;
++            return;
++        }
++    } else {
++        uint32_t hw1 = insn >> 16, hw2 = insn & 0xffff, rn = hw1 & 15, rt = hw2 >> 12;
++
++        if ((hw1 & 0xfff0) == 0xf8d0 || (hw1 & 0xfff0) == 0xf890 || (hw1 & 0xfff0) == 0xf8b0) {
++            /* LDR.W, LDRB.W, LDRH.W Rt, [Rn, #imm12] (Rn = PC: a constant of the code) */
++            if (rt >= 13) {
++                s->spin_ok = false;
++                return;
++            }
++            if (rn != 15) {
++                base = rn;
++                off = hw2 & 0xfff;
++                rd = 1u << rn;
++            }
++            wr = 1u << rt;
++        } else if ((hw1 & 0xf800) == 0xf000 && (hw2 & 0xd000) == 0x8000 && ((hw1 >> 6) & 0xe) != 0xe) {
++            rd = SPIN_FLAGS;                                /* B<cond>.W: the block's end */
++        } else {
++            s->spin_ok = false;
++            return;
++        }
++    }
++    s->spin_early |= rd & ~s->spin_written;
++    s->spin_written |= wr;
++    if (base >= 0) {
++        if (s->spin_nloads == 2 || (s->spin_written & (1u << base))) {
++            s->spin_ok = false;
++            return;
++        }
++        s->spin_loads[s->spin_nloads++] = 1u << 31 | (uint32_t)base << 16 | off;
++    }
++    if (s->spin_early & s->spin_written) {
++        s->spin_ok = false;
++    }
++}
++
+ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+ {
+     DisasContext *dc = container_of(dcbase, DisasContext, base);
+@@ -6991,6 +7110,7 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
+         insn_eci_pc_save = dc->pc_save;
+     }
+ 
++    spin_note(dc, insn, is_16bit);
+     if (dc->condexec_mask && !thumb_insn_is_unconditional(dc, insn)) {
+         uint32_t cond = dc->condexec_cond;
+ 
 diff --git a/target/arm/tcg/translate.h b/target/arm/tcg/translate.h
 index a3d0315..3cbe110 100644
 --- a/target/arm/tcg/translate.h
@@ -6896,6 +7137,25 @@ index a3d0315..3cbe110 100644
  
  void a64_translate_init(void);
  void gen_a64_update_pc(DisasContext *s, int64_t diff);
+diff --git a/target/arm/tcg/translate.h b/target/arm/tcg/translate.h
+index 3cbe110..882475b 100644
+--- a/target/arm/tcg/translate.h
++++ b/target/arm/tcg/translate.h
+@@ -210,6 +210,14 @@ typedef struct DisasContext {
+     uint8_t fpmr_el;
+     /* Offset from VNCR_EL2 when FEAT_NV2 redirects this reg to memory */
+     uint32_t nv2_redirect_offset;
++    /*
++     * scribbler (arm_spin_wait_hook): is this block so far a wait loop's body (translate.c spin_note())?
++     * The registers it has written and those it read before writing them (bit 16: the flags), its loads.
++     */
++    bool spin_ok;
++    uint32_t spin_written, spin_early;
++    int spin_nloads;
++    uint32_t spin_loads[2];
+ } DisasContext;
+ 
+ typedef struct DisasCompare {
 diff --git a/target/arm/tcg/vfp_helper.c b/target/arm/tcg/vfp_helper.c
 index 8d3f6e3..75f4412 100644
 --- a/target/arm/tcg/vfp_helper.c

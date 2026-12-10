@@ -587,6 +587,20 @@ static void tjc_spin(TjcX2 *s, bool may_park)
     timer_mod(s->idle_timer, until);
 }
 
+/* ---- the frame wait: having switched frame buffers, the firmware waits for the LCD controller's next frame interrupt
+ * in a loop that only reads a flag in RAM, which the interrupt's handler sets. While QIDI's screen program keeps the
+ * home page up to date that is about 60 times a second, 8-10 ms each time: a third to a half of the processor's time.
+ * The processor's translator recognises such loops (target/arm, arm_spin_wait_hook: nothing but loads from RAM,
+ * compares and tests, interrupts enabled). Only the processor writes this machine's RAM (the 2D engine too, but only
+ * at once when the processor starts it), so only an interrupt can end such a loop: the processor is halted in it until
+ * the next interrupt, as a WFI would halt it. The handler runs when it did before and the loop ends straight after;
+ * any other interrupt (a byte, the 4 ms tick) is taken as before, and the loop waits on. With xindi keeping the home
+ * page up to date the panel took 104 % of a host core before, 63 % with this. SCRIBBLER_SPIN_WAIT=0: as before. */
+static bool tjc_spin_wait(CPUState *cs)
+{
+    return true;
+}
+
 /* ---- the peripheral space */
 
 /* status bits the firmware waits on that the hardware sets at once here (what each waits for, from the code) */
@@ -1111,6 +1125,9 @@ static void tjc_init(MachineState *machine)
     tjc_display_init(s, NULL, armv7m);
     tjc_touch_init(s);
     s->idle_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, tjc_idle_wake, s);
+    if (g_strcmp0(scribbler_getenv("SPIN_WAIT"), "0") != 0) {
+        arm_spin_wait_hook = tjc_spin_wait;     /* "the frame wait" above */
+    }
     s->wdog_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, tjc_wdog_expired, s);
     qemu_register_reset(tjc_reset, s);
     s->flash_timer = timer_new_ms(QEMU_CLOCK_REALTIME, tjc_flash_save_timer, s);

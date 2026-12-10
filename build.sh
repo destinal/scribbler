@@ -195,6 +195,10 @@ to_patch serial_mm_set_wired hw/char/serial-mm.c \
 # ... before a board's emulator (no instruction counting) could do device accesses in place (io_in_place_after)
 to_patch io_in_place_after accel/tcg/cputlb.c \
     accel/tcg/cputlb.c
+# ... before an M-profile machine could halt its processor in a wait loop that only reads memory (arm_spin_wait_hook)
+to_patch arm_spin_wait_hook target/arm/cpu.h \
+    target/arm/cpu.h target/arm/tcg/helper-defs.h target/arm/tcg/op_helper.c target/arm/tcg/translate.c \
+    target/arm/tcg/translate.h
 # our own files: linked, so that edits in this repository are what gets built
 to_patch scribbler_bcm2835_wdog hw/misc/bcm2835_powermgt.c \
     hw/misc/bcm2835_powermgt.c include/hw/misc/bcm2835_powermgt.h

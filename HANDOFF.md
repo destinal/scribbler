@@ -15024,6 +15024,43 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   (tcg_io_in_place). Profile with xindi driving it (2026-12-10): the firmware is busy redrawing values; what remains
   is guest code and device accesses, plus its wait for the LCD's frame interrupt, a pure memory loop the idle
   detector cannot see without matching the firmware's own code.
+- **The frame wait, slept through (job tjcidle, 2026-12-10):** after switching frame buffers (fn 0x2cfc0: the layer's
+  address to 0x40026050, then [0x76000c] = 0) the firmware spins at 0x20ffa (`ldr r0,[r5,#0xc]; cmp r0,#0; beq`, r5 =
+  0x760000) until the frame interrupt's handler (IRQ 48, 0x21144) sets the flag. With the home page being updated: about 60
+  waits a second, 8-10 ms each, a third to a half of the processor's time. 14 more copies of the loop (0x1b40a and on) were not hot.
+  - **How, without matching the firmware:** the Thumb translator recognises a block that branches back to its own start and
+    on the way only loads, compares and tests (a strict list of encodings, outside IT blocks; nothing carried from one time
+    round to the next; at most two loads, from base registers the loop leaves alone), and calls helper_spin_wait() before it
+    goes round again. With interrupts enabled (PRIMASK, FAULTMASK, BASEPRI), the loads in RAM and the machine's hook
+    agreeing, the processor halts as in WFI until the next interrupt. Patch section arm_spin_wait_hook (target/arm cpu.h,
+    tcg/translate.c spin_note() and trans_B_cond_thumb, tcg/translate.h, tcg/helper-defs.h, tcg/op_helper.c), placed after
+    each file's existing block as nvic_enable_fast is; build.sh brings an existing tree to it (to_patch arm_spin_wait_hook).
+  - Only tjc_x2.c sets the hook (SCRIBBLER_SPIN_WAIT=0: off); every other machine translates as before. Safe on the panel
+    because only its processor writes its RAM (the 2D engine too, but at once when the processor starts it), so only an
+    interrupt can end such a loop. Another machine that sets the hook must be sure of the same (no DMA writing a flag).
+  - **Measured** (fast heating on, no print; the installed CLI of fb103ae, so without the screen_version relay of cecdf7e):
+
+    | | before | after |
+    |---|---|---|
+    | Plus 4, home page with xindi, quiet host (load 2-5): the same binary with SCRIBBLER_SPIN_WAIT=0 / on | 104 % of a core (48 x 10 s, 102-104) | 63 % (48 x 10 s, 59-74) |
+    | Plus 4, home page, busier host (load 8-15): the installed build (fb103ae) / this one | 103 % (60 x 10 s, 100-105) | 71-73 % (135 x 10 s over 22 min, 56-93) |
+    | the panel's threads at the home page | | vCPU 51 %, main loop 10 % |
+    | the firmware's 4 ms tick clock against real time | 97 % (load 12), 99 % (quiet) | 99 % |
+    | panel alone, idle | 11 % | 10-11 % |
+    | xindi's captured traffic replayed into a panel alone | 90 % | 45-65 % |
+    | download of QIDI's program into a panel alone (5015 blocks, our sender) | 241.9 s | 239.8 s; 244.2 s at host load 15 |
+    | QIDI's own offline update in the printer (Set > Check for updates > Offline Update, stick with QD_Update/QD_Plus4_UI) | | "Update finished.", panel restart 247 s after Confirm |
+    | taps that changed the page (Ctrl / Home) | 8 of 8 | 8 of 8 at the start, 10 of 10 after 22 min (text still drawn: pages, pictures, fonts 139/421/3) |
+
+    Replays: no overflow reply before or after, also at host load 14. Touch on a panel alone: Goodix-style, FocalTech-style
+    and resistive. Chip fault tests a-l pass; cargo test passes.
+  - **What is left** is the firmware's own work: flash reads through the controller (0x1c6xx, 0x3d0), the cache controller's
+    loop at 0xe5c0 (512 writes to 0xe004200c a call, about 15 % of the samples: every one a call into the device model),
+    memsets and the NVIC toggles of its critical sections. The processor's thread also sleeps about 13,000 times a second
+    under the replay, before this change as after it (lock hand-overs with the main loop).
+  - Test trap: the replay capture ends in the middle of a command, and QEMU throws away what it has not read yet when the
+    client hangs up; the next command then joins the cut-off one and fails (0x1a, so `sendxy=1` seemed to break touch).
+    Send a bare FF FF FF first.
 - **Registered, as from the factory (the owner's decision, 2026-12-10):** our synthetic registration record has all its check
   words, made in tjc_x2.c over our own flash unique ID; a flash file from an older build gets the full record at its next start.
   History: up to 2cbdb8d the record was incomplete (from 2cbdb8d on, absent), and the panel's firmware reacted as to an
