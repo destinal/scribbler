@@ -181,6 +181,14 @@ to_patch serial_nobody_listens hw/char/serial.c \
 to_patch serial_mm_set_wired hw/char/serial-mm.c \
     hw/char/serial.c hw/char/serial-mm.c include/hw/char/serial.h include/hw/char/serial-mm.h
 # our own files: linked, so that edits in this repository are what gets built
+to_patch scribbler_bcm2835_wdog hw/misc/bcm2835_powermgt.c \
+    hw/misc/bcm2835_powermgt.c include/hw/misc/bcm2835_powermgt.h
+to_patch scribbler_bcm2835_miniuart include/hw/char/bcm2835_aux.h \
+    hw/char/bcm2835_aux.c include/hw/char/bcm2835_aux.h
+to_patch sd_blk_erase hw/sd/sd.c \
+    hw/sd/sd.c hw/sd/sdhci.c hw/sd/allwinner-sdhost.c include/hw/sd/sd.h
+to_patch "mps == 0 && len == 0" hw/usb/hcd-dwc2.c \
+    hw/usb/hcd-dwc2.c
 "$HERE/tools/link-qemu-tree.sh" "$WORK/qemu" "$HERE"
 
 mkdir -p "$WORK/build"; cd "$WORK/build"

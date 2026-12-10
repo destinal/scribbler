@@ -1120,10 +1120,15 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
         add(&crate::faults_io::drive(&comma(s.image), &format!("if=mtd,cache=writeback{}", crate::diskimage::drive_options(s.settings))));
         if let Some(card) = board.card() {
             add("-drive");
-            add(&crate::faults_io::drive(&comma(&s.dir.join(card)), "if=sd,cache=writeback"));
+            add(&crate::faults_io::drive(&comma(&s.dir.join(card)), "if=sd,cache=writeback,discard=unmap"));
         }
     } else {
-        add(&crate::faults_io::drive(&comma(s.image), &format!("if=sd,cache=writeback{}", crate::diskimage::drive_options(s.settings))));
+        // (discard=unmap: blocks the card erases - a system's fstrim - become holes in the image's file
+        // instead of written zeroes; qemu/hw/sd/sd.c's erase, patched)
+        add(&crate::faults_io::drive(
+            &comma(s.image),
+            &format!("if=sd,cache=writeback,discard=unmap{}", crate::diskimage::drive_options(s.settings)),
+        ));
     }
     add("-display");
     add("none");
@@ -1825,7 +1830,7 @@ mod tests {
         );
         assert_eq!(machine, "nebula,rotate=90");
         assert_eq!(line(&args),
-                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: My KE  the first -drive driver=scribbler-faults,file.filename=/m/disk,,1.img,if=sd,cache=writeback \
+                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: My KE  the first -drive driver=scribbler-faults,file.filename=/m/disk,,1.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial null \
                     -serial null -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \
@@ -1884,7 +1889,7 @@ mod tests {
         );
         assert_eq!(machine, "k1,swd=on");
         assert_eq!(line(&args),
-                   "-M k1,swd=on -accel tcg,tb-size=512 -name scribbler: K1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
+                   "-M k1,swd=on -accel tcg,tb-size=512 -name scribbler: K1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial unix:pad-nozzle.sock \
                     -serial unix:pad-bed.sock -serial null -serial null -serial null -serial null -serial unix:pad-spare.sock \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
@@ -2172,7 +2177,7 @@ mod tests {
         assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt");
         assert_eq!(line(&args),
                    "-M creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt \
-                    -bios /m/uboot -name scribbler: K3 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=mtd,cache=writeback -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback \
+                    -bios /m/uboot -name scribbler: K3 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=mtd,cache=writeback -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
         assert!(k3.nand() && k3.networks() == ["wifi"] && k3.shell().is_none());
@@ -2265,7 +2270,7 @@ mod tests {
         assert_eq!(machine, "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90");
         assert_eq!(line(&args),
                    "-M creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90 \
-                    -bios /m/uboot -m 256 -name scribbler: i7 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
+                    -bios /m/uboot -m 256 -name scribbler: i7 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console \
                     -chardev socket,id=uart1,path=pad-mcu.sock,reconnect-ms=500 -serial chardev:uart1 \
                     -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell \
@@ -2316,7 +2321,7 @@ mod tests {
                              g2d=on,storage=nand,wifi=none,sd=1,console-uart=3,buzzer-pwm=0,rotate=90"
         );
         assert!(line(&args).ends_with("-bios /m/uboot -name scribbler: i8 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=mtd,cache=writeback \
-                    -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback \
+                    -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console \
                     -chardev socket,id=uart0,path=pad-bed.sock,reconnect-ms=500 -serial chardev:uart0 \
                     -chardev socket,id=uart1,path=pad-nozzle.sock,reconnect-ms=500 -serial chardev:uart1 -serial null -serial null \
@@ -2365,7 +2370,7 @@ mod tests {
         );
         // no -serial for ttyS5: the RS-485 line's far end is in the emulator
         assert_eq!(line(&args),
-                   "-M creality-hi,rs485-store=/m/drives.txt -bios /m/uboot -name scribbler: Hi -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
+                   "-M creality-hi,rs485-store=/m/drives.txt -bios /m/uboot -name scribbler: Hi -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null \
                     -chardev socket,id=uart2,path=pad-mcu.sock,reconnect-ms=500 -serial chardev:uart2 \
                     -chardev socket,id=uart3,path=pad-nozzle.sock,reconnect-ms=500 -serial chardev:uart3 \
@@ -2445,7 +2450,7 @@ mod tests {
         assert_eq!(machine, "snapmaker-u1,hwver=1");
         let l = line(&args);
         assert!(l.starts_with("-M snapmaker-u1,hwver=1 -kernel /m/kernel.img -dtb /m/board.dtb -append earlycon=uart8250,mmio32,0xff210000 root=PARTUUID=614e0000-0000 rootfstype=squashfs ro rootwait "), "{l}");
-        assert!(l.contains(" vertype=rel androidboot.fwver=ddr-v1.07-6e9ae14bbb,bl31-v1.21,bl32-v1.07,uboot-scribbler -accel tcg,tb-size=1024 -name scribbler: U1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback "), "{l}");
+        assert!(l.contains(" vertype=rel androidboot.fwver=ddr-v1.07-6e9ae14bbb,bl31-v1.21,bl32-v1.07,uboot-scribbler -accel tcg,tb-size=1024 -name scribbler: U1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap "), "{l}");
         // the console (UART0, the firmware's own root shell), UART1 to UART6 with nothing on them
         assert!(
             l.contains("-serial chardev:console -serial null -serial null -serial null -serial null -serial null -serial null -monitor"),
@@ -2555,7 +2560,7 @@ mod tests {
         let (machine, args) = start(r#"{"network": "wifi", "screen": "knob"}"#, &mut ends);
         assert_eq!(machine, "sovol-sv08");
         let d = dir.display();
-        assert_eq!(line(&args), format!("-M sovol-sv08 -accel tcg,tb-size=1024 -name scribbler: SV08 -drive driver=scribbler-faults,file.filename={d}/disk.img,if=sd,cache=writeback \
+        assert_eq!(line(&args), format!("-M sovol-sv08 -accel tcg,tb-size=1024 -name scribbler: SV08 -drive driver=scribbler-faults,file.filename={d}/disk.img,if=sd,cache=writeback,discard=unmap \
                    -display none -vnc unix:pad-vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial null -serial null \
                    -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \
                    -nic user,model=sv08-wifi,hostfwd=tcp:127.0.0.1:8401-:80,hostfwd=tcp:127.0.0.1:8402-:9999,hostfwd=tcp:127.0.0.1:8403-:4408,hostfwd=tcp:127.0.0.1:8404-:7125"));
@@ -2703,7 +2708,7 @@ mod tests {
         );
         assert_eq!(machine, "nebula,rotate=90");
         assert_eq!(line(&args),
-                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: KE -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback \
+                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: KE -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial null \
                     -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \
