@@ -14818,3 +14818,52 @@ Read with python3 -I from the stock images (F004 1.2.0.24, CR-10 SE F003 1.1.0.2
   fmt/clippy/test clean (no host change).
 - **Not done:** Ender-3 V3 SE to ready (needs its SimpleAF recipe; its program writes 010, checked alone). A nocry-mcu run on
   the rescue image. AT32/N32/STM32F4/H737 debug pins (their reset values are still "all GPIO").
+
+## A simulated V3 SE mainboard chip's line at 30,769 baud and its clock at 8 MHz (2026-12-09, job paul2)
+
+- **Report:** a user's Ender-3 V3 SE with the Nebula Smart Kit, SimpleAF and an attached CFS stopped
+  now and then with "Move queue overflow" on a simulated mainboard chip. The Chips page showed
+  "30769 baud" and "8000000 Hz". Kalico's e3v3se.bin dictionary says CLOCK_FREQ 72000000 and SERIAL_BAUD 230400.
+- **Cause of the figures:** the V3 SE's mainboard chip is a whole chip (printer_boards.c sd_loader ->
+  gd32_whole()). A simulated one runs no program, so its RCU stays at reset and whole_reset() put the chip and
+  its USART on the 8 MHz HSI. gd32_sim_baud() had stored a divider worked out for the F303's default 60 MHz
+  (260), so the line ran at 8 MHz / 260 = 30,769 baud. 0.1.24 does not pace the nebula board's lines, so
+  there the figures were display only. Since bf980e8 (line_rate on nebula) the line was paced at that rate.
+  Klipper sends by its 230400, so every print stopped within about a minute: "Timer too close", with Klipper's
+  ready_bytes in the thousands and srtt +0.057 (runs B1, and B2 without load).
+- **Fix (gd32f303.c/.h, klipper_sim_board.c.inc):** gd32_sim_baud(s, baud, hz) keeps the rate and the model's
+  clock. A whole simulated chip takes that clock now and in whole_reset(), and the divider is worked out
+  again after the reset's clocks (sim_divider()). Rounding is to the nearest divider, as before. Other chips
+  get the same divider as before. The V3 SE: 72 MHz / 313 = 230,032 baud, 0.16 % under the dictionary's rate.
+  That is the safe side, because a line faster than Klipper believes is what drives srtt negative. The Plus 4's
+  tool head (also sd_loader) takes the same path when simulated (not run).
+- **The user's shutdowns** are lagsweep's cause 1 (no line_rate on nebula). The user's build models the four
+  hx71x commands (25 unmodelled, as bcd4205 and later; 0.1.24 shows 29). It cannot have had bf980e8, since
+  every print would then have stopped within a minute. Reproduced on v0.1.24 (A1): Move queue overflow after
+  35 s of printing, srtt -0.060 at the dump, min_half_rtt -0.0013.
+- **Runs.** The file was the first 30 layers of the 3DBenchy (OrcaSlicer), with START_PRINT ...
+  BED_MESH_PROFILE=default. Printers were copies of the e3v3se-simpleaf snapshot with the mainboard simulated, fast
+  heating on, SimpleAF's heat soak off, and a USB-RS485 adapter with a CFS box as our model attached (feeds none).
+  Load came from lagsweep's burn.py at nice 5, resting above load 20. Logs are in ~/scribbler-work/src/paul2-work/runs.
+
+  | run | build | burners | load | result | srtt (sampled / dump) |
+  |---|---|---|---|---|---|
+  | A1 | v0.1.24 | 8 | 9-17 | Move queue overflow after 35 s of printing | -0.037 / -0.060 |
+  | B1 | eeeb846 | 8 | 11-14 | Timer too close after 58 s | +0.057, ready_bytes 7284 |
+  | B2 | eeeb846 | 0 | 4-8 | Timer too close after 58 s | +0.005..+0.057 |
+  | C1-C3 | e339eb6 | 8, 8, 0 | 6-21 | complete (404 s of printing, 540-670 s wall) | >= 0.000, freq within 72 MHz +-150 Hz |
+
+  **Real firmware files, simulated** (paul2-work bin/modelrates.py, line-rate=on): every Creality F303 (the
+  mcu and nozzle chips of the KE, CR-10 SE, Ender-5 Max and K1C) shows 230769 baud and 120 MHz. The E230 bed
+  chips (Ender-5 Max, K1C) show 230032 baud and 72 MHz. These are the same before and after the fix, and they
+  agree with each dictionary's 230400 baud and its clock. Only the V3 SE's chip changed.
+- **The speed graph's drops** (100 / status "slow") come from the dynamic slow-down. Most samples give the
+  reason "printer's computer busy": the pad's emulator (qemu-system-mipsel, one host core flat out at 70-112 %
+  in every run) cannot keep real time, so time is slowed, at worst to the 1/20 floor (the user's 5 %). Even
+  without my burners (load 6-14 from other programs, C3) it was slowed in 49 % of samples. The simulated
+  mainboard used 3-10 % of a core. The CFS box as our model runs inside the pad's emulator (the usb-adapter
+  device) and costs no process of its own.
+- **Tests:** chip-fault test (l) sim-line pins the figures chip-ctl gives (V3 SE 230032 / 72 MHz, also after a
+  reset; 250000 when asked for; a Creality F303 230769 / 120 MHz). It fails on eeeb846's binary.
+- SimpleAF's Kalico writes no "Stats" lines into klippy.log. srtt and freq were read from Moonraker's
+  mcu last_stats every ~10 s (paul2-work bin/sample.sh).
