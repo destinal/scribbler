@@ -15086,3 +15086,19 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   whole self-check: K2 simulated and emulated (zv 52.0 / 43.2 Hz both, a print each), K2 Pro simulated (zv 52.0 / 43.0 Hz). Creator 5 Pro, c9f6f05's case: with
   the carriage on the edge of its Y switch (on the eboard) and X moves along it, G28 Y right 36 times of 36; its two-tool print complete.
 - **For tests:** a recipe run from a golden printer does not see what a change breaks in the first start. Both regressions above were in 0.1.24.
+
+## Port lock, a generic printer's dialog rows, the Plus 4's USB stick (2026-12-10, job smallfix3)
+
+- **Ports (d86fec8):** choosing ports and saving them in machine.json is one step under the system's lock on `<work>/ports.lock` (ports.rs hold()). The file
+  stays; a lock goes with its process. Anything new that gives a printer ports calls `Machine::give_ports` (a start: `ports_for_start`), never
+  allocate_ports alone. Two work folders started together still share no lock: each only sees what is bound already.
+- **Dialog (ceea881, genericprinter.h):** QFormLayout reckons a wrapped row's height at the form's full width, so such a row must be "Expanding". Open, on every
+  model: at the dialog's smallest width the Presets box clips a line of its long text (tweaks.h PresetDials is vertically Fixed).
+- **The Plus 4's USB stick: nothing of ours to fix, no code changed.** This replaces the open point in the touch screen's section above. A stick plugged into the
+  running printer is mounted at gcodes/sda1 in about 4 s (3 of 3), its G-code listed by Moonraker; after `unplug` mount, folder and listing are gone.
+  - A stick that is in at power-on was mounted at 9 starts of 15 (host load mostly 11-17). The other 6 have "mount point does not exist" in the journal.
+  - Cause: a race in QIDI's /usr/bin/makerbase-automount. Its udev rule (KERNEL=="sd[a-z]*") also fires for sdhci, sdio and the like, so about eight copies run
+    at once at boot; each one whose device is missing removes every folder in gcodes that is not a mount point - also the sda1 another copy has just
+    made and is about to mount on. The logs QIDI left in the image show the same copies at once on a real board, and both its boots with a stick in mounted
+    it: the race is there too, presumably lost less often because a real board is faster. No lost one is in those logs.
+  - What to do: unplug the stick and plug it in again. QIDI's recovery files (mksscreen.recovery), looked for when xindi starts, need a start that won the race.
