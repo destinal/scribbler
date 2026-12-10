@@ -32,8 +32,10 @@ arrives late. A command it has no model of stops it with an error that names the
 pub const FLASHED: &str = "a new program was written to this chip's flash; the simulated chip carries on as before and uses the new \
 program's dictionary from the printer's next whole start (stop, start), if it is Klipper";
 
-/// The models on which simulated chips have been seen to work through a print: the Hardware
-/// dial's "Simulated" turns them on there. Elsewhere `chips=simulated` can be set by hand.
+/// The models whose new printers start with their chips simulated (made on a hardware template), and on which the
+/// Hardware dial's "Simulated" turns them on: simulated chips have been seen to work through a print there, and since
+/// 2026-12-10 through the model's first start as well, where it has a self-check. Elsewhere `--unproven` tries them;
+/// `TAKEN_OFF` has the models that were here.
 /// (The Nebula Pad's two: 2026-12-04, from firmware 1.1.0.12 - the KE's one chip, the CR-10 SE's
 /// mainboard and tool head with its analogue probe.  The K1, K1 Max and K1 SE: 2026-12-04, the K1C's
 /// chip files - G28, a prtouch mesh and a print each.  The K1C and K1 Max on the CFS-C line: 2026-12-04,
@@ -51,13 +53,6 @@ program's dictionary from the printer's next whole start (stop, start), if it is
 /// port the firmware's CAN bridge, the four heads on USB) - the start script's version check, G28 on the nozzle's coil,
 /// tool changes through all four heads, SHAPER_CALIBRATE on the first head's accelerometer (the same shapers as its
 /// emulated chips find) and a two-tool print with its 7 x 7 mesh.
-/// The K3: 2026-12-06, its two chips (mcu0_110_G41-mcu0_121_000, noz1_100_G30-noz1_110_000) - G28, X and Y homed
-/// alone against the frame by the motors' stall flags and the tool head's IMU recording (the knock found 0-2 samples
-/// from where its emulated chips find it), a 9 x 9 mesh and a print.
-/// The Ender-5 Max: 2026-12-08, firmware 1.2.0.24, its mainboard and tool head (mcu0_001_G32 and noz0_001_G30 005;
-/// its leveling board is always simulated) - the whole first-start self-check from the screen (the tilt calibration
-/// by the four load cells: the same answer as its emulated chips give; an 8 x 8 mesh within 0.054 mm of theirs; the
-/// same input shapers on X and Y) and a print.
 /// The Ender-3 V3 SE (Nebula Smart Kit) with SimpleAF: 2026-12-08, pellcorp's Kalico v2026.08.00-47 in its one chip
 /// (e3v3se.bin), SimpleAF main at d509bce - the recipe e3v3se-simpleaf from a new printer (G28 on the CR-Touch, its
 /// 12 x 12 mesh, flat as its emulated chip's, and a print); then with SimpleAF's load cell Z offset (the gauge on a
@@ -83,14 +78,58 @@ const PROVEN: &[&str] = &[
     "k2",
     "k2-pro",
     "snapmaker-u1",
-    "k3",
-    "ender5-max",
     "ender3-v3-se",
     "qidi-plus4",
 ];
 
+/// Models taken off `PROVEN`, and why (the owner, 2026-12-10). Their new printers start with emulated chips, where a
+/// chip has a program to run. Simulated can be chosen by hand as before, with the reason said, and printers made
+/// while the model was on the list keep running as they are.
+///
+/// The Ender-5 Max: in one of three whole self-checks with simulated chips (2026-12-10) a lift after a probe's touch
+/// was cut short - Klipper's stop for the leveling board came after the mainboard had begun the lift - and every
+/// point of the mesh after it was 1.8 to 3.2 mm too high. Whether its emulated chips are spared was not tested. Seen
+/// before (2026-12-08): the self-check with the tilt answer, the mesh and the shapers of its emulated chips, and a print.
+/// The K3: the self-check's nozzle offset calibration scans with an eddy sensor (eddy_xy_start_line and its kind),
+/// which the simulated mainboard has no model of: it stops there. Seen before (2026-12-06, mcu0_110_G41-mcu0_121_000
+/// and noz1_100_G30-noz1_110_000): G28, X and Y homed alone by the motors' stall flags and the tool head's knock, a
+/// 9 x 9 mesh and a print.
+const TAKEN_OFF: &[(&str, &str)] = &[
+    ("ender5-max", "in one of three first-start self-checks with simulated chips the bed mesh came out 1.8 to 3.2 mm too high"),
+    (
+        "k3",
+        "the first-start self-check can't finish with simulated chips: they have no model of the eddy sensor scans that calibrate the \
+         nozzle offsets (homing, a bed mesh and a print have worked)",
+    ),
+];
+
 pub fn proven(model: &Value) -> bool {
     model["id"].as_str().is_some_and(|id| PROVEN.contains(&id))
+}
+
+/// How a chip of a new printer runs when nothing is asked for (`can`: it has a simulated model and what that needs).
+pub fn default_kind(model: &Value, can: bool) -> &'static str {
+    if proven(model) && can {
+        SIMULATED
+    } else {
+        EMULATED
+    }
+}
+
+/// Why a model is no longer on the list of those proven with simulated chips; None: it never was taken off.
+pub fn taken_off(model: &Value) -> Option<&'static str> {
+    TAKEN_OFF.iter().find(|(id, _)| model["id"] == *id).map(|(_, why)| *why)
+}
+
+/// Simulated may be chosen for this model without `--unproven`: proven, or taken off the list (then with its reason).
+pub fn by_hand(model: &Value) -> bool {
+    proven(model) || taken_off(model).is_some()
+}
+
+/// Said where simulated chips are chosen by hand on a model that was taken off the list.
+pub fn taken_off_note(model: &Value) -> Option<String> {
+    let name = model["name"].as_str().unwrap_or("this model");
+    taken_off(model).map(|why| format!("Emulated chips are recommended for the {name}: {why}."))
 }
 
 pub fn is_setting(key: &str) -> bool {
@@ -484,7 +523,8 @@ fn has_dictionary(file: &std::path::Path) -> bool {
 /// For the window's list of chips: `status`'s entries, each with whether it can be switched to
 /// simulated now ("can_simulate") and why not ("why_not": no model of the chip's kind, no
 /// firmware file, no dictionary in it), "unproven" where simulated chips have not been seen
-/// through a print on this model (the choice stays; the window says it), "simulated_only" where the
+/// through a print on this model (the choice stays; the window says it), with "not_recommended" where the
+/// model was taken off the list (`TAKEN_OFF`), "simulated_only" where the
 /// chip has no other way to run (`chip_simulated_only`: the window offers no "Emulated" for it) with
 /// "simulated_only_why", and its Klipper name.
 pub fn window(m: &Machine) -> Value {
@@ -509,7 +549,14 @@ pub fn window(m: &Machine) -> Value {
         e["can_choose_dictionary"] = json!(e["emulated_only"].is_null());
         // a chip that has a model can be chosen on any printer; where simulated chips have not been seen through a
         // print on the model the window says so beside the choice, it does not take the choice away
-        if why.is_none() && !proven(&model) {
+        // (a model taken off the list: its reason, and "not_recommended" - the window's word in place of "unproven". Not
+        // beside a chip that can only be simulated, the Ender-5 Max's leveling board: there is nothing to choose)
+        if let (None, Some(note)) = (&why, taken_off_note(&model)) {
+            if !chip_simulated_only(&chip) {
+                e["unproven"] = json!(note);
+                e["not_recommended"] = json!(true);
+            }
+        } else if why.is_none() && !proven(&model) {
             e["unproven"] = json!(format!("Simulated chips have not been seen through a whole print on the {} yet (so far: {}). If one stops at a command it has no model of, \
                                            Klipper names the command; set that chip back to emulated then.", model["name"].as_str().unwrap_or("this model"), proven_names()));
         }
@@ -754,9 +801,26 @@ mod tests {
                 && proven(&json!({"id": "k2"}))
                 && proven(&json!({"id": "k2-pro"}))
                 && proven(&json!({"id": "snapmaker-u1"}))
-                && proven(&json!({"id": "k3"}))
                 && proven(&json!({"id": "ender3-v3-se"}))
         );
+    }
+
+    /// The models taken off the list: not proven, not named as proven, chosen by hand as before and with their reason.
+    #[test]
+    fn a_model_taken_off_the_list_can_be_chosen_by_hand() {
+        for id in ["k3", "ender5-max"] {
+            let m = crate::machine::model(id).unwrap();
+            let name = m["name"].as_str().unwrap();
+            assert!(!proven(&m) && by_hand(&m) && taken_off(&m).is_some(), "{id}");
+            assert!(!proven_names().split(", ").any(|n| n == name), "{}", proven_names());
+            assert!(taken_off_note(&m).unwrap().starts_with(&format!("Emulated chips are recommended for the {name}: ")));
+            assert_eq!(default_kind(&m, true), EMULATED, "a new {name} starts with emulated chips");
+        }
+        // no model is on both lists; one that never was on it is neither proven nor chosen without being asked for
+        assert!(TAKEN_OFF.iter().all(|(id, _)| !PROVEN.contains(id)));
+        assert!(by_hand(&json!({"id": "k1c"})) && taken_off_note(&json!({"id": "k1c"})).is_none());
+        assert!(default_kind(&json!({"id": "k1c"}), true) == SIMULATED && default_kind(&json!({"id": "k1c"}), false) == EMULATED);
+        assert!(!by_hand(&json!({"id": "ender3-v4"})));
     }
 
     /// The Ender-5 Max's leveling board has no program of its own: it is marked from the model, and emulating it

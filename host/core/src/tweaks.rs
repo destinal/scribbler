@@ -206,7 +206,7 @@ pub fn expand(dial: &str, preset: &str, model: &Value) -> Result<Value> {
         }
     }
     // the controller chips, on the models where simulated chips have been seen through a print (`simchips`)
-    if crate::simchips::proven(model) {
+    if crate::simchips::by_hand(model) {
         out["chips"] = p["chips"].clone();
     }
     Ok(out)
@@ -271,10 +271,11 @@ pub fn model_view(model: &Value, settings: &Value) -> Value {
                              "current": settings[k.as_str()].as_str().unwrap_or(u["default"].as_str().unwrap_or("model"))}));
         }
     }
-    if crate::simchips::proven(model) {
+    if crate::simchips::by_hand(model) {
+        let about = crate::simchips::taken_off_note(model).map(|n| format!("{n} {}", crate::simchips::LIMITS));
         list.push(json!({"key": "chips", "label": "Controller chips", "dial": "hardware",
                          "value": {"kind": "choice", "choices": [crate::simchips::EMULATED, crate::simchips::SIMULATED], "default": crate::simchips::EMULATED},
-                         "description": crate::simchips::LIMITS,
+                         "description": about.as_deref().unwrap_or(crate::simchips::LIMITS),
                          "current": settings["chips"].as_str().unwrap_or(crate::simchips::EMULATED)}));
     }
     let mut ps = json!({});
@@ -291,7 +292,10 @@ pub fn model_view(model: &Value, settings: &Value) -> Value {
     let default_hardware = (crate::simchips::proven(model)
         && model["id"].as_str().is_some_and(|id| crate::hw::netlist::adopt::template_for(id).is_some()))
     .then_some("simulated");
-    json!({"settings": list, "presets": ps, "dials": dials(model, settings), "chips_note": presets()["chips_note"], "default_hardware": default_hardware})
+    // ("chips_by_hand": simulated chips only where they are chosen for this very printer - the dialog preselects "Mixed")
+    let chips_by_hand = crate::simchips::taken_off(model).is_some();
+    json!({"settings": list, "presets": ps, "dials": dials(model, settings), "chips_note": presets()["chips_note"],
+           "default_hardware": default_hardware, "chips_by_hand": chips_by_hand})
 }
 
 /// What the create dialog chose, onto a new printer: the dials, then each setting given (the
@@ -1012,7 +1016,7 @@ mod tests {
         let find = |id: &str| models.as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
         let k3 = find("k3");
         let hi = find("hi");
-        // (the K3's controller chips are proven too: the dial sets them with its feed unit)
+        // (the K3 was taken off the list of proven models: the dial still sets its chips with its feed unit, by hand)
         assert_eq!(expand("hardware", "emulated", &k3).unwrap(), json!({"feed_unit_emulation": "firmware", "chips": "emulated"}));
         assert_eq!(expand("hardware", "simulated", &k3).unwrap(), json!({"feed_unit_emulation": "model", "chips": "simulated"}));
         assert_eq!(expand("hardware", "emulated", &hi).unwrap()["cfs_emulation"], "firmware");
@@ -1023,6 +1027,19 @@ mod tests {
         assert_eq!(dials(&hi, &json!({"cfs_emulation": "firmware", "chips": "emulated"}))["hardware"], "emulated");
         assert_eq!(dials(&hi, &json!({"cfs_emulation": "model", "chips": "simulated"}))["hardware"], "simulated");
         assert_eq!(dials(&hi, &json!({}))["hardware"], "mixed");
+        // what a new printer starts with: simulated chips on a proven model; on one taken off the list no such default,
+        // and the reason beside the choice. An all-simulated one made before reads as what it is.
+        let v = model_view(&hi, &json!({}));
+        assert!(v["default_hardware"] == "simulated" && v["chips_by_hand"] == false);
+        for id in ["k3", "ender5-max"] {
+            let m = find(id);
+            let v = model_view(&m, &json!({}));
+            assert!(v["default_hardware"].is_null() && v["chips_by_hand"] == true, "{id}");
+            let chips = v["settings"].as_array().unwrap().iter().find(|s| s["key"] == "chips").unwrap().clone();
+            assert!(chips["current"] == "emulated" && chips["description"].as_str().unwrap().starts_with("Emulated chips are recommended"));
+            assert_eq!(dials(&m, &json!({"chips": "simulated", "feed_unit_emulation": "model"}))["hardware"], "simulated", "{id}");
+            assert_eq!(dials(&m, &json!({}))["hardware"], "mixed", "{id}");
+        }
         let v = model_view(&hi, &json!({}));
         assert!(v["settings"].as_array().unwrap().iter().any(|s| s["key"] == "cfs_emulation"));
         assert!(!v["settings"].as_array().unwrap().iter().any(|s| s["key"] == "feed_unit_emulation"));

@@ -179,7 +179,9 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Part | Level 1 | Level 2 | Level 3 |
 |---|---|---|---|
 | Main computer (every printer) | always | - | - |
-| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips), K3 (both chips), Ender-5 Max (mainboard and tool head), Ender-3 V3 SE with SimpleAF | default | proven | - |
+| Controller chips: K1, K1C, K1 SE, K1 Max, the K1C and K1 Max on the CFS-C line, Ender-3 V3 KE, CR-10 SE (and SimpleAF on the K1C), Hi, K2, K2 Pro, Snapmaker U1 (all five chips), Ender-3 V3 SE with SimpleAF | default | proven | - |
+| Controller chips: K3 (both chips) | default | can be chosen; homing, a mesh and a print work. The first-start self-check can't finish: the nozzle offset calibration's eddy sensor scans are not modelled | - |
+| Controller chips: Ender-5 Max (mainboard and tool head) | default | can be chosen; the self-check and a print work, but in one of three self-checks the bed mesh came out 1.8 to 3.2 mm too high (a lift after a probe's touch was cut short) | - |
 | Controller chips: Ender-3 V4, SPARKX i7 / i8 | default | the engine handles them; not yet proven | - |
 | Ender-5 Max leveling board (GD32E230 under the bed, four load cells) | with Creality's firmware: - (no program for it is published). Once a firmware has flashed one through its loader (SimpleAF's Kalico build `bed0_110_G21-bed0_105_000.bin`): possible, as for any chip (seen with the recipe e5max-simpleaf: Kalico ready, load cell calibration, G28, PROBE) | with Creality's firmware the only level: speaks by the dictionary of the K1 bed board's build that the printer's update carries | - |
 | Controller chips: Sovol SV08, FlashForge Creator 5 | default | in progress | - |

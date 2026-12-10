@@ -700,7 +700,7 @@ private:
             return w;           // (nothing to choose, so nothing unproven to warn of either: there is no other way to run them)
         for (const auto &x : v.tweaks["chips"].toArray())
             if (!x.toObject()["unproven"].toString().isEmpty() && x.toObject()["kind"].toString() == "simulated")
-                return w + tr(" · unproven");
+                return w + (x.toObject()["not_recommended"].toBool() ? tr(" · not recommended") : tr(" · unproven"));
         return w;
     }
 
@@ -815,11 +815,14 @@ private:
     {
         if (kind == "simulated") {
             QString unproven;
+            bool advised = false;       // (the model was taken off the list of those proven: emulated chips are recommended)
             for (const auto &x : v.tweaks["chips"].toArray())
-                if (unproven.isEmpty())
+                if (unproven.isEmpty()) {
                     unproven = x.toObject()["unproven"].toString();
+                    advised = x.toObject()["not_recommended"].toBool();
+                }
             if (!unproven.isEmpty()
-                && !ask(this, tr("Simulated: unproven on this model"), paras({unproven.toHtmlEscaped(), tr("You can switch back to emulated at any time.")}), tr("Simulate anyway")))
+                && !ask(this, advised ? tr("Simulated: not recommended on this model") : tr("Simulated: unproven on this model"), paras({unproven.toHtmlEscaped(), tr("You can switch back to emulated at any time.")}), tr("Simulate anyway")))
                 return;
         }
         if (hooks.setRun)

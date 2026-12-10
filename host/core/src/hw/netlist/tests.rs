@@ -864,6 +864,34 @@ fn a_chip_is_simulated_only_where_it_can_be_and_unproven_only_when_asked() {
         .contains("this printer's chips are mcu"));
 }
 
+/// The Ender-5 Max and the K3 came off the list of proven models (`simchips::taken_off`): a printer made before, its
+/// file saying "simulated" without any mark, starts as it is; by hand simulated is chosen without `--unproven`, with
+/// the reason said and no mark. (What a new one starts with: `simchips::default_kind()`.)
+#[test]
+fn printers_of_a_model_taken_off_the_list_go_on_as_they_are() {
+    for model in ["ender5-max", "k3"] {
+        let mut m = printer(&format!("taken-off-{model}"), "ender3-v3-ke", json!({}));
+        adopt::at_create(&mut m, None, &|_| {}).unwrap();
+        assert!(run::chips(&m.dir).unwrap().iter().all(|c| c.run == SIMULATED) && !file(&m).contains("unproven"));
+        let before = file(&m);
+        m.meta["model"] = json!(model);
+        assert!(checked(&m, &m.dir.join("cfg-now")).is_ok(), "{model}: a printer made while it was on the list must start");
+        assert_eq!(file(&m), before, "nothing of its file is changed");
+        let note = crate::simchips::taken_off_note(&m.model()).unwrap();
+        // (the window: the reason beside the choice, as "not recommended", not as never seen to print)
+        let w = crate::simchips::window(&m);
+        assert!(w[0]["can_simulate"] == true && w[0]["not_recommended"] == true, "{w}");
+        assert!(w[0]["unproven"].as_str().is_some_and(|u| u.starts_with(&note)), "{w}");
+        let lines = run::set(&m, None, EMULATED, false, None).unwrap();
+        assert!(!lines.contains(&note), "{lines:?}");
+        let lines = run::set(&m, None, SIMULATED, false, None).unwrap();
+        assert!(lines.contains(&note) && !file(&m).contains("unproven"), "{lines:?}");
+        m.set_settings(&json!({"chips": "emulated"})).unwrap();
+        m.set_settings(&json!({"chips": "simulated"})).unwrap();
+        assert!(run::chips(&m.dir).unwrap().iter().all(|c| c.run == SIMULATED) && checked(&m, &m.dir.join("cfg-now")).is_ok());
+    }
+}
+
 #[test]
 fn a_file_titled_by_its_configuration_s_path_takes_the_model_s_name_once() {
     let mut m = printer("retitle", "ender3-v3-ke", json!({}));

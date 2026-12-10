@@ -251,8 +251,16 @@ fn set_file(m: &Machine, which: Option<&str>, kind: &str, unproven_ok: bool, dic
         if dict.is_some() { " dict=FILE" } else { "" }
     );
     let (mut new, mut lines) =
-        set_in_text(&text, &l.machine.chips, mcus, which, kind, crate::simchips::proven(&m.model()), unproven_ok, &how_to)?;
+        set_in_text(&text, &l.machine.chips, mcus, which, kind, crate::simchips::by_hand(&m.model()), unproven_ok, &how_to)?;
     let targets = targets(&l.machine.chips, which)?;
+    // (a chip that can only be simulated is no choice: nothing to say of it)
+    let chosen = |c: &&Chip| {
+        let entry = mcus.as_array().into_iter().flatten().find(|e| e["name"] == c.id.as_str()).cloned().unwrap_or(Value::Null);
+        !crate::simchips::chip_simulated_only(&entry)
+    };
+    if let Some(note) = crate::simchips::taken_off_note(&m.model()).filter(|_| kind == SIMULATED && targets.iter().any(chosen)) {
+        lines.push(note);
+    }
     if dict.is_some() && (kind != SIMULATED || which.is_none() || targets.len() != 1) {
         anyhow::bail!(
             "dict= goes with one chip set simulated (hw {} run CHIP simulated dict=FILE): each chip's dictionary is of its own program",

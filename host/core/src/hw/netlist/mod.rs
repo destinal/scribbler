@@ -1938,11 +1938,12 @@ pub fn compile(dir: &Path, config: &Path) -> anyhow::Result<Compiled> {
 
 /// `compile` for a printer, with what only the printer's model can say: a chip set to simulated
 /// on a model where simulated chips have not been seen through a print needs "unproven": true
-/// beside it (the owner's rule: never unproven without being asked for).
+/// beside it (the owner's rule: never unproven without being asked for). Not on a model taken off the list
+/// (`simchips::taken_off`): its printers made before say "simulated" without the mark, and go on as they are.
 pub fn checked(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<Compiled> {
     let c = compile(&m.dir, config)?;
     let model = m.model();
-    if !crate::simchips::proven(&model) {
+    if !crate::simchips::by_hand(&model) {
         let doc = std::fs::read_to_string(m.dir.join(super::FILE)).ok().and_then(|t| jsonc::parse(&t).ok()).unwrap_or_default();
         // (a chip that can only be simulated - a generic board's, one with no program of its own - has no other way to
         // run: nothing to ask for)
@@ -2225,7 +2226,7 @@ pub fn show(m: &crate::machine::Machine) -> anyhow::Result<Vec<String>> {
                     (None, None) => "?".to_string(),
                 },
                 chip.run,
-                if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::proven(&m.model()) {
+                if chip.unproven && chip.run == crate::simchips::SIMULATED && !crate::simchips::by_hand(&m.model()) {
                     " (unproven on this model, asked for)"
                 } else {
                     ""

@@ -255,7 +255,7 @@ pub(super) enum By {
     /// has just written; its chips run as its settings say
     Start,
     /// `scribbler create`: a new printer; its chips run as `run` says (None: the default for new
-    /// printers - simulated wherever that has been seen through a print, else emulated)
+    /// printers - simulated where the model is proven that way (`simchips::proven`), else emulated)
     Create(Option<&'static str>),
 }
 
@@ -607,7 +607,8 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
         }
     }
     // how each chip runs: into the file
-    let proven = crate::simchips::proven(&m.model());
+    // (`by_hand`: simulated chosen on a model taken off the list is taken, with the reason; it is only no longer the default)
+    let by_hand = crate::simchips::by_hand(&m.model());
     let mut text = c.text.clone();
     if !identical && !drafted {
         // a template that is not quite this printer: a draft, with what differs to look over (`hw ID review`)
@@ -632,25 +633,19 @@ fn adopt_by(m: &mut crate::machine::Machine, dry_run: bool, by: By) -> anyhow::R
             _ if only_simulated => crate::simchips::SIMULATED,
             By::Adopt | By::Start => crate::simchips::kind(&m.meta["settings"], &chip.id),
             By::Create(Some(k)) => k,
-            By::Create(None) => {
-                if proven && can.is_ok() {
-                    crate::simchips::SIMULATED
-                } else {
-                    crate::simchips::EMULATED
-                }
-            }
+            By::Create(None) => crate::simchips::default_kind(&m.model(), can.is_ok()),
         };
         if kind == crate::simchips::SIMULATED {
             if let Err(why) = &can {
                 anyhow::bail!("{why}");
             }
-            if !proven && !only_simulated && matches!(by, By::Create(_)) {
+            if !by_hand && !only_simulated && matches!(by, By::Create(_)) {
                 anyhow::bail!("simulated chips have not been seen through a print on this model yet: the printer is made with its chips emulated; `scribbler hw {} run all simulated --unproven` tries them", m.id);
             }
         }
         // (a printer set to simulated by hand on such a model was asked for: the file says so)
         let (new, said) =
-            super::run::set_in_text(&text, std::slice::from_ref(chip), &c.made["mcus"], None, kind, proven || only_simulated, true, "")?;
+            super::run::set_in_text(&text, std::slice::from_ref(chip), &c.made["mcus"], None, kind, by_hand || only_simulated, true, "")?;
         text = new;
         // (simulated with the dictionary of a chosen file: the file says it as the setting did - the copy in the printer's folder stays)
         let dict = (matches!(by, By::Adopt | By::Start) && kind == crate::simchips::SIMULATED)
@@ -829,7 +824,7 @@ pub(super) fn retitle_at_start(dir: &std::path::Path, model: &Value) -> Option<S
 /// model's template where that is the machine the configuration describes, else the nearest file, marked as a
 /// draft, with what differs said. `run`: how its chips are to run - "simulated", "emulated" or "mixed" (the
 /// Hardware dial's words; mixed: the chips emulated); None: the default for new printers, every chip simulated
-/// where that has been seen through a print, the printer's own computer emulated as always.
+/// where the model is proven that way (`simchips::proven`), the printer's own computer emulated as always.
 pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn Fn(&str)) -> anyhow::Result<()> {
     if super::adopted(&m.dir) {
         // made on its template already (`from_template`: a printer with no configuration to compare with)
@@ -849,6 +844,9 @@ pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn F
         return Ok(());
     }
     let o = adopt_by(m, false, By::Create(run))?;
+    if let Some(note) = crate::simchips::taken_off_note(&m.model()).filter(|_| run == Some(crate::simchips::SIMULATED)) {
+        say(&note);
+    }
     let chips = super::run::chips(&m.dir).unwrap_or_default();
     let all_simulated = !chips.is_empty() && chips.iter().all(|c| c.run == crate::simchips::SIMULATED);
     // (the Hardware dial shows what was chosen)

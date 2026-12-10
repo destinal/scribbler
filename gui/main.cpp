@@ -2972,7 +2972,12 @@ static QString newPrinterPreset(const QString &dial)
 // undo it. (key, preset)
 static QPair<QString, QString> newPrinterHardware(const QString &model)
 {
-    const QString d = take(nvm_tweaks_model_json(model.toUtf8().constData(), "{}"))["default_hardware"].toString();
+    const QJsonObject v = take(nvm_tweaks_model_json(model.toUtf8().constData(), "{}"));
+    const QString d = v["default_hardware"].toString();
+    // (a model taken off the list of those proven with simulated chips: "Mixed", its chips emulated, each time - not
+    // the choice made last for another model, which may have been "Simulated")
+    if (v["chips_by_hand"].toBool())
+        return {QStringLiteral("preferences/new-printer-hardware-by-hand"), QStringLiteral("mixed")};
     if (d.isEmpty())
         return {QStringLiteral("preferences/new-printer-hardware"), newPrinterPreset("hardware")};
     const QString key = QStringLiteral("preferences/new-printer-hardware-template");

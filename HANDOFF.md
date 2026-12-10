@@ -15108,3 +15108,14 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
     made and is about to mount on. The logs QIDI left in the image show the same copies at once on a real board, and both its boots with a stick in mounted
     it: the race is there too, presumably lost less often because a real board is faster. No lost one is in those logs.
   - What to do: unplug the stick and plug it in again. QIDI's recovery files (mksscreen.recovery), looked for when xindi starts, need a start that won the race.
+
+## Ender-5 Max and K3: new printers start with emulated chips (2026-12-10, job pass16)
+
+- **What:** `simchips::PROVEN` no longer has them; `simchips::TAKEN_OFF` has both, with the reason said wherever simulated is chosen. New printers of both start
+  with emulated chips (the Ender-5 Max's leveling board simulated: it has no program). Simulated needs no `--unproven` there, and writes no mark.
+- **The trap in taking a model off:** `hw::netlist::checked()` refuses at every start a "simulated" without `"unproven": true` on a model that isn't in PROVEN, and
+  printers made while it was in have no such mark. So a model moves from PROVEN to TAKEN_OFF, it is never only deleted. Test:
+  `printers_of_a_model_taken_off_the_list_go_on_as_they_are`. Seen with an existing printer of each: started, Klipper ready, simulated, hardware.json unchanged.
+- **Back on the list when:** the K3: the simulated mainboard has the eddy sensor's scans (`eddy_xy_start_line` and its kind) and k3-stock finishes. The Ender-5 Max: the
+  stop that comes 1.8 ms after the mainboard's lift has begun is understood, and e5max-stock's mesh is right in many runs, not three.
+- **Not seen in this pass:** either model's recipe with emulated chips. The last records are e5max-stock 31 min (2026-12-09) and k3-stock 2 h 14 (2026-12-02).
