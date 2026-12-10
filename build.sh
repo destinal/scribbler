@@ -57,6 +57,11 @@ if ! grep -q "'stm32f4.c'" hw/arm/meson.build; then
     mv hw/arm/meson.build.new hw/arm/meson.build
 fi
 # ... and before the QIDI Plus 4's board came (the RK3328 machine, beside the RK3562's)
+# the TJC X2 touch panel (the QIDI Plus 4's screen)
+if ! grep -q "'tjc_x2.c'" hw/arm/meson.build; then
+    sed "s/'stm32f4.c', /'stm32f4.c', 'tjc_x2.c', /" hw/arm/meson.build > hw/arm/meson.build.new
+    mv hw/arm/meson.build.new hw/arm/meson.build
+fi
 if ! grep -q "'rk3328.c'" hw/arm/meson.build; then
     sed "s/files('rk3562.c', /files('rk3562.c', 'rk3328.c', /" hw/arm/meson.build > hw/arm/meson.build.new
     mv hw/arm/meson.build.new hw/arm/meson.build
