@@ -3025,6 +3025,28 @@ protected:
     }
 };
 
+// The New printer dialog's "Operating system" menu: its list has the versions under their systems' headings, the
+// box shows the chosen one's whole name (the item's Qt::UserRole + 1)
+class OsCombo : public QComboBox
+{
+public:
+    using QComboBox::QComboBox;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QStylePainter p(this);
+        p.setPen(palette().color(QPalette::Text));
+        QStyleOptionComboBox opt;
+        initStyleOption(&opt);
+        const QString whole = currentData(Qt::UserRole + 1).toString();
+        if (!whole.isEmpty())
+            opt.currentText = whole;
+        p.drawComplexControl(QStyle::CC_ComboBox, opt);
+        p.drawControl(QStyle::CE_ComboBoxLabel, opt);
+    }
+};
+
 class NewPrinterDialog : public QDialog
 {
 public:
@@ -3075,20 +3097,23 @@ public:
         chips->addItem(tr("Choose a folder..."), QStringLiteral("?"));
         form->addRow(tr("Chip firmware"), chips);
         chipsLabel = form->labelForField(chips);
-        // a printer with several firmware lines: which; and the boot loader of a new image,
-        // on boards that have a choice (the Ingenic ones)
-        lines = new QComboBox;
-        // (as wide as its longest entry, in the field and in its list: the lines' names are long)
-        lines->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-        lines->view()->setTextElideMode(Qt::ElideNone);
-        lines->setToolTip(tr("Creality has more than one firmware line for some printers; each is created and runs differently here"));
-        form->addRow(tr("Firmware"), lines);
+        // the operating system (`os_choice`): the maker's versions, the printer's other firmware lines, other systems;
+        // and the boot loader of a new image, on boards that have a choice (the Ingenic ones)
+        osBox = new OsCombo;
+        osBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        osBox->view()->setTextElideMode(Qt::ElideNone);
+        osBox->setToolTip(tr("The system the printer is created with. The default is the version scribbler was tested with"));
+        form->addRow(tr("Operating system"), osBox);
+        osNote = new QLabel;
+        osNote->setWordWrap(true);
+        osNote->setTextFormat(Qt::RichText);
+        form->addRow(QString(), osNote);
         loader = new QComboBox;
         loader->setSizeAdjustPolicy(QComboBox::AdjustToContents);
         loader->setToolTip(tr("What starts the firmware. Creality's own comes from a factory package for the board's family, with the partition table; nocryboot is the nocry project's open replacement, downloaded from its releases"));
         form->addRow(tr("Boot loader"), loader);
         // a Klipper printer of the user's own (a generic model): the card image, printer.cfg and the chips' firmware instead
-        for (QWidget *w : {static_cast<QWidget *>(source), static_cast<QWidget *>(lines), static_cast<QWidget *>(loader)})
+        for (QWidget *w : {static_cast<QWidget *>(source), static_cast<QWidget *>(osBox), static_cast<QWidget *>(osNote), static_cast<QWidget *>(loader)})
             makerRows << w << form->labelForField(w);
         generic = new GenericFiles(this);
         generic->addTo(form, 1);
@@ -3145,15 +3170,12 @@ public:
         whole->addLayout(foot);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
         connect(make, &QPushButton::clicked, this, [this] { go(); });
-        connect(models, &QListWidget::currentRowChanged, this, [this](int row) { pick(row); });
-        connect(name, &QLineEdit::textEdited, this, [this] { named = true; });
-        connect(lines, &QComboBox::activated, this, [this](int i) {
-            const int row = models->currentRow();
-            if (row < 0 || row >= groups.size() || i < 0 || i >= groups.at(row).size())
-                return;
-            list.replace(row, groups.at(row).at(i));
+        connect(models, &QListWidget::currentRowChanged, this, [this](int row) {
+            wantedOs.clear();       // (another printer: its own default)
             pick(row);
         });
+        connect(name, &QLineEdit::textEdited, this, [this] { named = true; });
+        connect(osBox, &QComboBox::activated, this, [this](int i) { chooseOs(osBox->itemData(i, Qt::UserRole).toString()); });
         connect(source, &QComboBox::activated, this, [this] {
             // the eMMC from a folder of dumps or an image file, chosen now (the Creator 5)
             const QString d = source->currentData().toString();
@@ -3215,6 +3237,11 @@ public:
         } else if (what == "chips") {
             chips->insertItem(1, arg, arg);
             chips->setCurrentIndex(1);
+        } else if (what == "os") {      // "os ID": an operating system of the menu, as if chosen there; "os menu": its list opened
+            if (arg == "menu")
+                osBox->showPopup();
+            else
+                chooseOs(arg);
         } else if (what == "boot") {
             if (loader->findData(arg) >= 0)
                 loader->setCurrentIndex(loader->findData(arg));
@@ -3296,7 +3323,8 @@ private:
         if (row < 0 || row >= list.size()) {
             about->clear();
             make->setEnabled(false);
-            lines->clear();
+            osBox->clear();
+            osNote->clear();
             loader->clear();
             return;
         }
@@ -3304,6 +3332,8 @@ private:
         // a Klipper printer of the user's own: its files instead of the maker's storage, firmware line and boot loader
         const bool own = m["generic"].toBool();
         generic->setModel(own ? m["id"].toString() : QString());
+        if (own)
+            generic->setSystems(m["systems"].toArray());
         generic->setShown(own);
         for (QWidget *w : std::as_const(makerRows))
             if (w)
@@ -3317,16 +3347,14 @@ private:
         const QString chosenSource = source->currentData().toString();
         const bool sourceChosen = !chosenSource.isEmpty() && !chosenSource.startsWith('?');
         const bool fresh = source->currentData().toString().isEmpty();     // (not a copy of an image)
-        // its firmware lines (one: nothing to choose)
-        lines->clear();
-        for (const auto &v : groups.at(row)) {
-            const QJsonObject o = v.toObject();
-            const QString what = o["line"].toString().isEmpty() ? tr("%1's").arg(o["maker"].toString("Creality")) : o["line"].toString();
-            lines->addItem(o["state"].toString() == "works" ? what : tr("%1 - untested").arg(what), o["id"].toString());
+        // its operating systems (one: nothing to choose); a copy of an image keeps the one in it
+        if (own) {
+            osBox->clear();
+            osNote->clear();
+            osNote->hide();
+        } else {
+            fillSystems(row, m, fresh || fromEmmc);
         }
-        lines->setCurrentIndex(qMax(0, lines->findData(m["id"].toString())));
-        lines->view()->setMinimumWidth(lines->sizeHint().width());
-        lines->setEnabled(lines->count() > 1 && fresh);
         // its boot loaders, the usual one first (none: the firmware brings its own)
         const QString hadLoader = loader->currentData().toString();
         loader->clear();
@@ -3365,7 +3393,7 @@ private:
         waitReason->setText(can && own && !working ? generic->waiting() : QString());
         name->setEnabled(can);
         source->setEnabled(can);
-        lines->setEnabled(lines->isEnabled() && can);
+        osBox->setEnabled(osBox->isEnabled() && can);
         loader->setEnabled(loader->isEnabled() && can);
         if (m["id"].toString() != dialsModel) {
             dialsModel = m["id"].toString();
@@ -3413,6 +3441,142 @@ private:
         fit();
     }
 
+    // The operating system menu for the row's printer (models.json's model `m`, as its "systems" list them, `os_choice`):
+    // one heading for each system when there is more than one, the default chosen unless another one was; the note under it.
+    void fillSystems(int row, const QJsonObject &m, bool fresh)
+    {
+        osBox->clear();
+        osNote->clear();
+        // (the menu is the row's printer's - its first line's - whichever line is chosen; "the default" is its default)
+        const QJsonObject head = groups.value(row).isEmpty() ? m : groups.at(row).at(0).toObject();
+        osEntries = head["systems"].toArray();
+        if (!fresh) {
+            osBox->addItem(tr("As in the image"));
+            osBox->setEnabled(false);
+            osNote->hide();
+            return;
+        }
+        auto *items = qobject_cast<QStandardItemModel *>(osBox->model());
+        auto heading = [](const QJsonObject &e) { return e["kind"].toString() == "planned" ? tr("Other systems") : e["system"].toString(); };
+        QStringList headings;
+        for (const auto &v : std::as_const(osEntries))
+            if (!headings.contains(heading(v.toObject())))
+                headings << heading(v.toObject());
+        const bool headed = headings.size() > 1;
+        QString last;
+        int chosen = -1, fallback = -1, widest = 0;
+        for (int i = 0; i < osEntries.size(); i++) {
+            const QJsonObject e = osEntries.at(i).toObject();
+            if (headed && heading(e) != last) {
+                last = heading(e);
+                auto *h = new QStandardItem(last);
+                h->setFlags(Qt::NoItemFlags);
+                QFont f = h->font();
+                f.setBold(true);
+                h->setFont(f);
+                items->appendRow(h);
+            }
+            const QString where = e["where"].toString(), version = e["version"].toString();
+            QStringList says;
+            if (where == "here" || where == "download") {
+                if (e["tested"].isBool())
+                    says << (e["tested"].toBool() ? tr("tested") : tr("untested"));
+                if (where == "download")
+                    says << tr("downloaded when you create it");
+            } else if (where == "later") {
+                says << tr("coming later (no image yet)");
+            } else if (where == "yours") {
+                says << tr("from your printer's storage");
+            } else {
+                says << tr("not on this computer");
+            }
+            if (e["default"].toBool())
+                says << tr("the default");
+            const QString label = headed && !version.isEmpty() ? version : e["name"].toString();
+            auto *it = new QStandardItem((headed ? QStringLiteral("   ") : QString()) + label + (says.isEmpty() ? QString() : " - " + says.join(", ")));
+            const QString whole = e["tested"].isBool() && (where == "here" || where == "download")
+                                      ? tr("%1 (%2)").arg(e["name"].toString(), e["tested"].toBool() ? tr("tested") : tr("untested"))
+                                      : e["name"].toString();
+            it->setData(e["id"].toString(), Qt::UserRole);
+            it->setData(whole, Qt::UserRole + 1);
+            // (what isn't there to choose is shown greyed: a system to come, a file that is missing)
+            if (where == "later" || (where == "missing" && !e["default"].toBool()))
+                it->setFlags(Qt::NoItemFlags);
+            items->appendRow(it);
+            widest = qMax(widest, osBox->fontMetrics().horizontalAdvance(whole));
+            const bool mine = e["model"].toString() == m["id"].toString();
+            if (mine && e["id"].toString() == wantedOs)
+                chosen = items->rowCount() - 1;
+            if (mine && fallback < 0 && it->isEnabled() && (e["default"].toBool() || head["id"] != m["id"]))
+                fallback = items->rowCount() - 1;
+        }
+        for (int i = 0; fallback < 0 && i < items->rowCount(); i++)
+            if (items->item(i)->isEnabled())
+                fallback = i;
+        osBox->setCurrentIndex(chosen >= 0 ? chosen : qMax(0, fallback));
+        osBox->setMinimumWidth(widest + 50);
+        osNote->setMinimumWidth(qMax(widest + 50, 420));
+        osBox->view()->setMinimumWidth(osBox->view()->sizeHintForColumn(0) + 30);
+        int choices = 0;
+        for (int i = 0; i < items->rowCount(); i++)
+            choices += items->item(i)->isEnabled() ? 1 : 0;
+        osBox->setEnabled(choices > 1);
+        // the note: where the system comes from, a version nobody has tried, another firmware line
+        const QJsonObject e = osEntries.at(qMax(0, osIndex(osBox->currentData(Qt::UserRole).toString()))).toObject();
+        const QString where = e["where"].toString();
+        QStringList note;
+        if (where == "here")
+            note << tr("On this computer.");
+        else if (where == "download")
+            note << fetchWords(m["id"].toString());
+        else if (where == "yours")
+            note << tr("From your printer's own storage: choose it under Storage.");
+        else if (!e["note"].toString().isEmpty())
+            note << e["note"].toString().toHtmlEscaped();
+        if (e["kind"].toString() == "community" && where == "here")
+            note << e["note"].toString().toHtmlEscaped() + ".";
+        if (e["tested"].isBool() && !e["tested"].toBool() && !m["tested_version"].toString().isEmpty())
+            note << tr("<span style=\"color:%1\">Untested in scribbler:</span> it may not start, or may behave differently from %2, the tested version.")
+                        .arg(shell::look().waitText.name(), m["tested_version"].toString().toHtmlEscaped());
+        if (head["id"] != m["id"])
+            note << tr("The printer is created as the %1.").arg(m["name"].toString().toHtmlEscaped());
+        osNote->setText(note.join(" "));
+        osNote->setVisible(!osNote->text().isEmpty());
+    }
+
+    int osIndex(const QString &id) const
+    {
+        for (int i = 0; i < osEntries.size(); i++)
+            if (osEntries.at(i).toObject()["id"].toString() == id)
+                return i;
+        return -1;
+    }
+
+    // An operating system chosen in the menu: one of another firmware line or variant makes the row that model.
+    void chooseOs(const QString &id)
+    {
+        const int row = models->currentRow();
+        const int at = osIndex(id);
+        if (row < 0 || row >= list.size() || at < 0)
+            return;
+        wantedOs = id;
+        const QString model = osEntries.at(at).toObject()["model"].toString();
+        if (model != list.at(row).toObject()["id"].toString())
+            for (const auto &v : std::as_const(all))
+                if (v.toObject()["id"].toString() == model)
+                    list.replace(row, v);
+        pick(row);
+    }
+
+    // What create's os= gets: the chosen system's id; empty for the model's default (made as before) or a copy of an image.
+    QString chosenOs() const
+    {
+        const int at = osIndex(osBox->currentData(Qt::UserRole).toString());
+        if (!osBox->isEnabled() || at < 0 || osEntries.at(at).toObject()["default"].toBool())
+            return QString();
+        return osEntries.at(at).toObject()["id"].toString();
+    }
+
     // As high as the choices need, up to what the screen has (then they scroll); never smaller by itself.
     void fit()
     {
@@ -3457,6 +3621,8 @@ private:
             const int row = models->currentRow();
             if (row >= 0 && row < list.size() && list.at(row).toObject()["id"].toString() == id && about->text().contains(waiting))
                 about->setText(about->text().replace(waiting, said));
+            if (osNote->text().contains(waiting))
+                osNote->setText(osNote->text().replace(waiting, said));
         });
         return waiting;
     }
@@ -3476,10 +3642,15 @@ private:
             return name->setFocus();
         untested->setEnabled(false);
         const bool own = list.at(models->currentRow()).toObject()["generic"].toBool();
+        // the operating system, when it is not the default (os=ID; a generic printer's is one of the images found, or
+        // the user's own card image, given as the source)
+        const QString os = own ? generic->osId() : chosenOs();
         QByteArray n = name->text().toUtf8(), m = list.at(models->currentRow()).toObject()["id"].toString().toUtf8(),
-                   s = (own ? generic->image() : source->currentData().toString()).toUtf8();
+                   s = (own ? (os.isEmpty() ? generic->image() : QString()) : source->currentData().toString()).toUtf8();
         // what is chosen now: the boot loader, where there is a choice; a generic printer's printer.cfg and firmware
         QJsonObject chosen = own ? generic->options() : QJsonObject();
+        if (!os.isEmpty())
+            chosen["os"] = os;
         madeOwn = own;
         if (loader->isEnabled() && !loader->currentData().toString().isEmpty())
             chosen["boot"] = loader->currentData().toString();
@@ -3504,7 +3675,7 @@ private:
         name->setEnabled(false);
         source->setEnabled(false);
         chips->setEnabled(false);
-        lines->setEnabled(false);
+        osBox->setEnabled(false);
         loader->setEnabled(false);
         dials->setEnabled(false);
         const QByteArray choice = QJsonDocument(dials->choice()).toJson(QJsonDocument::Compact);
@@ -3564,7 +3735,11 @@ private:
     GenericFiles *generic;
     QList<QPointer<QWidget>> makerRows;     // the maker's storage, firmware line, boot loader: not a generic printer's
     QLineEdit *name;
-    QComboBox *source, *lines, *loader, *chips;
+    QComboBox *source, *loader, *chips;
+    OsCombo *osBox;
+    QLabel *osNote;
+    QString wantedOs;           // the operating system chosen in the menu (its id; empty: the model's default)
+    QJsonArray osEntries;       // the menu's systems, as the model lists them
     QWidget *chipsLabel = nullptr;
     QStringList images;         // whole images in the work folder's "images"
     int sourcesFor = -1;        // what the storage list is filled for: 0 the firmware's, 1 an owner's eMMC

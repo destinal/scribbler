@@ -282,7 +282,12 @@ pub fn choices(model_id: &str) -> Result<Vec<Value>> {
     if !all.iter().any(|m| m["id"] == model_id) {
         bail!("unknown model \"{model_id}\" (see `scribbler models --all`)");
     }
-    Ok(choices_in(model_id, &all, &scan(), &default_file))
+    Ok(choices_found(model_id, &all, &scan()))
+}
+
+/// The same from files scanned once for several models (`models_listed`: the New printer dialog's menu).
+pub fn choices_found(model_id: &str, all: &[Value], found: &[Found]) -> Vec<Value> {
+    choices_in(model_id, all, found, &default_file)
 }
 
 /// What os=ID chose: an entry of `choices` by its id, by its version alone when only one has it, or by its system's
@@ -346,7 +351,7 @@ pub fn describe(model_name: &str, list: &[Value], model_id: &str) -> Vec<String>
             _ => "not on this computer".to_string(),
         };
         if let Some(t) = e["tested"].as_bool() {
-            how += if t { ", tested" } else { ", not tried yet" };
+            how += if t { ", tested" } else { ", untested" };
         }
         if e["model"] != model_id && e["where"] != "later" {
             how += &format!(" (created as {})", e["model"].as_str().unwrap_or(""));

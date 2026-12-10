@@ -138,7 +138,10 @@ pub fn model(id: &str) -> Option<Value> {
 /// The models, each with whether its firmware is on this computer or can be fetched.
 pub fn models_listed() -> Value {
     let mut all = models();
+    // the operating systems a new one can have (`os_choice`; the firmware folders scanned once for all)
+    let (plain, found) = (all.as_array().cloned().unwrap_or_default(), crate::os_choice::scan());
     for m in all.as_array_mut().unwrap() {
+        m["systems"] = json!(crate::os_choice::choices_found(m["id"].as_str().unwrap_or(""), &plain, &found));
         let files: Vec<String> =
             m["firmware"]["files"].as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect();
         m["firmware_at_hand"] = json!(firmware::find(&files).is_some());

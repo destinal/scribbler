@@ -25,7 +25,7 @@
  "others": [
   {"key": "extended", "name": "U1 Extended Firmware", "kind": "community", "models": ["snapmaker-u1"],
    "files": ["U1_extended_*.bin"], "version": "^U1_extended_(.+?)(?:_upgrade)?\\.bin$",
-   "about": "paxx12's build of Snapmaker's firmware (github.com/paxx12/SnapmakerU1-Extended-Firmware); put its file in the firmware folder"},
+   "about": "paxx12's build of Snapmaker's firmware (github.com/paxx12/SnapmakerU1-Extended-Firmware), not Snapmaker's own"},
   {"key": "crearmbian", "name": "crearmbian", "kind": "planned", "makers": ["Creality"], "files": [],
    "about": "Armbian for Creality printers; no image has been released yet"}
  ]

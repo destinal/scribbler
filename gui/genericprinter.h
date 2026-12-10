@@ -35,13 +35,22 @@ public:
             v->addWidget(hintLabel(hint));
             return w;
         };
-        cardRow = fileRow(card, tr("No file chosen"),
-                          tr("The file you'd write to the CB1's SD card: BTT's CB1 image or MainsailOS for the CB1. The printer gets its own copy; your file is never changed."),
-                          [this] {
-                              const QString f = QFileDialog::getOpenFileName(owner, tr("The card image"), lastDir(), tr("Card images (*.img);;All files (*)"));
-                              if (!f.isEmpty())
-                                  setCard(f);
-                          });
+        // the operating system: a card image found in the firmware folder (`os_choice`), or one of the user's own
+        cardRow = new QWidget;
+        {
+            auto *v = new QVBoxLayout(cardRow);
+            v->setContentsMargins(0, 0, 0, 0);
+            v->setSpacing(3);
+            cardBox = new QComboBox;
+            cardBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+            connect(cardBox, &QComboBox::activated, this, [this](int i) { chooseCard(i); });
+            auto *h = new QHBoxLayout;
+            h->addWidget(cardBox);
+            h->addStretch(1);
+            v->addLayout(h);
+            cardHint = hintLabel(QString());
+            v->addWidget(cardHint);
+        }
         cfgRow = fileRow(cfg, tr("No file chosen"),
                          tr("Copied onto the card once, when the printer is made, just as you'd copy it yourself. scribbler never changes it after that - edit it on the printer, in Mainsail or Fluidd."),
                          [this] {
@@ -96,7 +105,7 @@ public:
     // Its rows into the dialog's form, under the given row; shown or hidden together (`setShown`).
     void addTo(QFormLayout *form, int row)
     {
-        form->insertRow(row, tr("Card image"), cardRow);
+        form->insertRow(row, tr("Operating system"), cardRow);
         form->insertRow(row + 1, tr("printer.cfg"), cfgRow);
         form->insertRow(row + 2, tr("Firmware"), fwRow);
         form->insertRow(row + 3, QString(), canNote);
@@ -125,8 +134,42 @@ public:
         setDraftShown();
     }
 
-    // The card image (create's source), and create's options: cfg=FILE, fw.NAME=FILE.
+    // The operating systems found for the model (its "systems"): the card images in the firmware folder, then "Your own
+    // card image..."; the default chosen. Asked again with each pick of the dialog: refilled when they change.
+    void setSystems(const QJsonArray &systems)
+    {
+        if (systems == shownSystems)
+            return;
+        shownSystems = systems;
+        cardBox->clear();
+        cardPath.clear();
+        cardOs.clear();
+        QString missing;
+        for (const auto &v : systems) {
+            const QJsonObject e = v.toObject();
+            if (e["where"].toString() == "here")
+                cardBox->addItem(e["name"].toString(), QStringList{e["file"].toString(), e["id"].toString()});
+            else if (e["where"].toString() == "missing")
+                missing = e["note"].toString();
+        }
+        cardBox->addItem(tr("Your own card image..."), QStringList{QStringLiteral("?"), QString()});
+        int at = 0;
+        for (int i = 0; i < systems.size(); i++)
+            if (systems.at(i).toObject()["default"].toBool() && cardBox->findText(systems.at(i).toObject()["name"].toString()) >= 0)
+                at = cardBox->findText(systems.at(i).toObject()["name"].toString());
+        cardBox->setCurrentIndex(at);
+        const QStringList d = cardBox->currentData().toStringList();
+        if (d.value(0) != "?")
+            setCard(d.value(0), d.value(1), false);
+        cardHint->setText(cardBox->count() > 1 ? tr("The system on the printer's SD card. The printer gets its own copy; the file is never changed.")
+                                                : tr("The file you'd write to the printer's SD card. The printer gets its own copy; your file is never changed. %1").arg(missing));
+        if (changed)
+            changed();
+    }
+
+    // The card image (create's source; empty when it is one of the systems found: osId), and create's options: cfg=FILE, fw.NAME=FILE.
     QString image() const { return cardPath; }
+    QString osId() const { return cardOs; }
     QJsonObject options() const
     {
         QJsonObject o;
@@ -140,9 +183,9 @@ public:
     // Why Create waits, in a few words (empty: ready).
     QString waiting() const
     {
-        if (card->text().isEmpty() && cfg->text().isEmpty())
+        if (cardPath.isEmpty() && cfg->text().isEmpty())
             return tr("Choose a card image and a printer.cfg.");
-        if (card->text().isEmpty())
+        if (cardPath.isEmpty())
             return tr("Choose a card image.");
         if (cfg->text().isEmpty())
             return tr("Choose a printer.cfg.");
@@ -165,7 +208,7 @@ public:
     bool play(const QString &what, const QString &arg)
     {
         if (what == "card")
-            setCard(arg);
+            ownCard(arg);
         else if (what == "cfg")
             setCfg(arg);
         else if (what == "fw")
@@ -213,14 +256,37 @@ private:
     static QString lastDir() { return QSettings().value("new-printer/generic-dir").toString(); }
     static void keepDir(const QString &f) { QSettings().setValue("new-printer/generic-dir", QFileInfo(f).absolutePath()); }
 
-    void setCard(const QString &f)
+    // A card image: one of the systems found (`os`, its id) or the user's own (os empty; `keep`: its folder is the next file dialog's)
+    void setCard(const QString &f, const QString &os = QString(), bool keep = true)
     {
-        keepDir(f);
+        if (keep)
+            keepDir(f);
         cardPath = QDir::toNativeSeparators(f);
-        card->setText(QFileInfo(f).fileName());
-        card->setToolTip(cardPath);
+        cardOs = os;
+        cardBox->setToolTip(cardPath);
         if (changed)
             changed();
+    }
+    // The user's own card image, put in the menu before "Your own card image..."
+    void ownCard(const QString &f)
+    {
+        const int at = cardBox->count() - 1;
+        cardBox->insertItem(at, QFileInfo(f).fileName(), QStringList{f, QString()});
+        cardBox->setCurrentIndex(at);
+        setCard(f);
+    }
+    void chooseCard(int i)
+    {
+        const QStringList d = cardBox->itemData(i).toStringList();
+        if (d.value(0) != "?")
+            return setCard(d.value(0), d.value(1));
+        const QString f = QFileDialog::getOpenFileName(owner, tr("The card image"), lastDir(), tr("Card images (*.img);;All files (*)"));
+        if (!f.isEmpty())
+            return ownCard(f);
+        // (nothing chosen: back to what was)
+        for (int j = 0; j < cardBox->count(); j++)
+            if (QDir::toNativeSeparators(cardBox->itemData(j).toStringList().value(0)) == cardPath && !cardPath.isEmpty())
+                cardBox->setCurrentIndex(j);
     }
     void setCfg(const QString &f)
     {
@@ -523,8 +589,12 @@ private:
 
     QWidget *owner;
     QWidget *cardRow, *cfgRow, *fwRow;
-    QLineEdit *card, *cfg;
+    QLineEdit *cfg;
+    QComboBox *cardBox;
+    QLabel *cardHint;
     QString cardPath, cfgPath;          // (the fields show the files' names; these are the files)
+    QString cardOs;                     // the card image's system id, when it is one found (create's os=)
+    QJsonArray shownSystems;            // the systems the menu was filled from
     QFrame *chipsFrame, *canNote, *draftRow;
     QLabel *draftText;
     QString model;                      // the model the printer is made as
