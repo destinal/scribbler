@@ -103,7 +103,7 @@ pub fn adb_option(v: &Value, model: &Value, board: &Board) -> Result<Option<Path
 /// model whose services go into a new image only. (adb=off: nothing of ours on the printer's disk.)
 pub fn adb_default(model: &Value, copy: bool, say: &dyn Fn(&str)) -> Option<PathBuf> {
     let board = Board::of_model(model).filter(|b| b.has_adb() && model["state"] != "not yet" && model["pad"].is_string())?;
-    if copy && access(model)["copy"] != true {
+    if copy && !copies(&board) {
         say("adb: not put on this printer (its services go into a new image only, not into a copy of an existing one)");
         return None;
     }
@@ -132,7 +132,6 @@ pub fn access(model: &Value) -> Value {
     if !board.has_adb() && board.shell().is_none() {
         return no(format!("The {name}'s board has no development services here."));
     }
-    let nand = board.nand();
     let arch = arch_of(&board);
     let adb = board.has_adb() && daemon(arch).is_some();
     let shell = board.shell().is_some();
@@ -163,8 +162,13 @@ pub fn access(model: &Value) -> Value {
                     the dumps or image it is made from are not changed. One line that starts it is added as the second line of the printer's early hook, /usr/prog/module/driver.sh \
                     (\"[ -x /usr/prog/scribbler/adb.sh ] && /usr/prog/scribbler/adb.sh start\"), and put back before a start where OpenCreator's installer or an update rewrote that file.".into());
     }
-    json!({"can": true, "adb": adb, "shell": shell, "copy": nand || [crate::sovol::KIND, crate::extlinux::KIND, crate::flashforge::KIND].contains(&board.image_kind()),
-           "why": "", "note": notes.join(" ")})
+    json!({"can": true, "adb": adb, "shell": shell, "copy": copies(&board), "why": "", "note": notes.join(" ")})
+}
+
+/// Whether the board's services can also go onto a copy of an existing image (not only into a
+/// new one): a property of the board, whether or not a daemon is at hand.
+fn copies(board: &Board) -> bool {
+    board.nand() || [crate::sovol::KIND, crate::extlinux::KIND, crate::flashforge::KIND].contains(&board.image_kind())
 }
 
 /// `scribbler where --tools`: the daemons `adb=on` would use, and where they come from.
