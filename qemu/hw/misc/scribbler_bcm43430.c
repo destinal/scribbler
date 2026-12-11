@@ -365,18 +365,16 @@ static void wifi_join(Bcm43430 *w, bool up)
 
 /*
  * A join's outcome (authenticated, associated, link up, "set SSID" done; or that no network has
- * the name), WIFI_JOIN_MS after it was asked for, as a real chip's comes after it has found the
- * network on its channel and exchanged its frames with it.  Sent at once - right behind the
+ * the name), SCRIBBLER_AP_JOIN_MS after it was asked for, as a real chip's comes after it has
+ * found the network on its channel and exchanged its frames with it.  Sent at once - right behind the
  * answer to the request - the CFS-C line's driver (dhd 101.10) took the events in before it had
  * noted the join: wl_cfg80211_connect() marks the first event that belongs to it
  * (eidx.min_connect_idx) only once the "join" request has returned, and drops every one before
  * it ("discard obsolete event").  When it lost that race the join was never reported, its own
  * watchdog gave up after 10 s ("connect failed") and it tried again the same way: a K1C of that
  * line joined at the third try, or not at all, after a restart, and now and then not even on its
- * first-start pages.  How long a real chip takes is not measured here; tens to hundreds of
- * milliseconds is usual.
+ * first-start pages.
  */
-#define WIFI_JOIN_MS    100
 
 static void wifi_join_done(void *opaque)
 {
@@ -623,7 +621,7 @@ static void wifi_command(Bcm43430 *w, const uint8_t *req, size_t reqlen)
             /* a scan still under way is given up for the join, as the driver has given it up by now */
             timer_del(w->scan_timer);
         }
-        timer_mod(w->join_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + WIFI_JOIN_MS);
+        timer_mod(w->join_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + SCRIBBLER_AP_JOIN_MS);
     } else if (do_leave) {
         timer_del(w->join_timer);
         wifi_join(w, false);

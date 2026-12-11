@@ -109,6 +109,9 @@ typedef struct T113Wifi {
     ScribblerAPLink link;
     QEMUTimer *eapol_timer;
     QEMUTimer *lost_timer;              /* the joined access point went off the air: its beacons are missed until this runs out */
+    QEMUTimer *join_timer;              /* a connection's outcome is told when this runs out (wifi_join_done) */
+    const ScribblerAP *join_ap;         /* ... the network it joins, NULL: it failed */
+    uint8_t join_ind[852];              /* ... and the message that tells it */
 } T113Wifi;
 
 static T113Wifi *the_wifi;          /* one chip per board; the card object carries no state of its own */
@@ -237,9 +240,35 @@ static void wifi_scan(T113Wifi *w)
     wifi_msg(w, SCANU_START_CFM, "\0\0\0", 4);
 }
 
+/*
+ * The outcome of a connection request, SCRIBBLER_AP_JOIN_MS after its answer: a real chip tells it
+ * once it has found the network and exchanged authentication and association with it.
+ */
+static void wifi_join_done(void *opaque)
+{
+    T113Wifi *w = opaque;
+    const ScribblerAP *ap = w->join_ap;
+
+    if (ap) {
+        w->ap = ap;
+        w->joined = true;
+    }
+    wifi_msg(w, SM_CONNECT_IND, w->join_ind, sizeof(w->join_ind));
+    if (!ap) {
+        return;
+    }
+    if (ap->password) {
+        /* the access point opens the key agreement, a moment after it has said yes */
+        timer_mod(w->eapol_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 30);
+    } else {
+        scribbler_ap_link_start(&w->link, ap, w->mac, wifi_eapol_out, w);
+    }
+    qemu_flush_queued_packets(qemu_get_queue(w->nic));
+}
+
 static void wifi_connect(T113Wifi *w, const uint8_t *req, size_t len)
 {
-    g_autofree uint8_t *ind = g_malloc0(852);
+    uint8_t *ind = w->join_ind;
     uint8_t status = 0, ies[64];
     const ScribblerAP *ap = NULL;
     uint16_t ie_len;
@@ -252,17 +281,18 @@ static void wifi_connect(T113Wifi *w, const uint8_t *req, size_t len)
     ie_len = MIN(lduw_le_p(req + 54), MIN(256, len - 64));
     w->vif = req[61];
     wifi_msg(w, SM_CONNECT_REQ + 1, &status, 1);
+    memset(ind, 0, sizeof(w->join_ind));
     ind[9] = w->vif;
+    timer_mod(w->join_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + SCRIBBLER_AP_JOIN_MS);
     if (!ap || (ap->password && !(ldl_le_p(req + 48) & 8))) {
         /* no such network here; or one with a password, asked for without */
+        w->join_ap = NULL;
         stw_le_p(ind, 1);
         memcpy(ind + 2, req + 34, 6);
-        wifi_msg(w, SM_CONNECT_IND, ind, 852);
         return;
     }
     wifi_leave(w, 3);
-    w->ap = ap;
-    w->joined = true;
+    w->join_ap = ap;
     memcpy(ind + 2, ap->bssid, 6);
     /* station 0, channel context 0 (the driver sends nothing on any other) */
     stw_le_p(ind + 14, ie_len);
@@ -274,14 +304,6 @@ static void wifi_connect(T113Wifi *w, const uint8_t *req, size_t len)
     stw_le_p(ind + 820, 1);
     stw_le_p(ind + 824, 2407 + 5 * ap->channel);
     stl_le_p(ind + 828, 2407 + 5 * ap->channel);
-    wifi_msg(w, SM_CONNECT_IND, ind, 852);
-    if (ap->password) {
-        /* the access point opens the key agreement, a moment after it has said yes */
-        timer_mod(w->eapol_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + 30);
-    } else {
-        scribbler_ap_link_start(&w->link, ap, w->mac, wifi_eapol_out, w);
-    }
-    qemu_flush_queued_packets(qemu_get_queue(w->nic));
 }
 
 /* ---- the chip's memory ---- */
@@ -419,6 +441,7 @@ static void wifi_message(T113Wifi *w, uint16_t id, const uint8_t *p, size_t len)
         wifi_connect(w, p, len);
         break;
     case SM_DISCONNECT_REQ:
+        timer_del(w->join_timer);           /* a connection under way is given up */
         wifi_msg(w, id + 1, a, 0);
         wifi_leave(w, len >= 2 ? lduw_le_p(p) : 3);
         break;
@@ -783,6 +806,7 @@ static void wifi_reset(DeviceState *dev)
     memset(&w->xfer, 0, offsetof(typeof(w->xfer), buf));
     g_hash_table_remove_all(w->ram);
     w->joined = false;
+    timer_del(w->join_timer);
     w->link.state = 0;
     w->f0[0x00] = 0x32;                         /* card register layout 2, SDIO 2.0 */
     w->f0[0x08] = 0x02;                         /* can do multi-block transfers */
@@ -857,6 +881,7 @@ void t113_wifi_init(BusState *sdbus, qemu_irq sdio_irq)
     w->out = 1;
     w->eapol_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_eapol_start, w);
     w->lost_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_ap_lost, w);
+    w->join_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_join_done, w);
     scribbler_ap_client("aic8800dc", wifi_joined_ap, wifi_ap_changed, w);
     if (nd) {
         w->conf.macaddr = nd->macaddr;

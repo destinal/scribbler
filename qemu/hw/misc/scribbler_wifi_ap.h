@@ -45,6 +45,15 @@ const ScribblerAP *scribbler_ap_by_ssid(const uint8_t *ssid, size_t len);
  * "scribbler=on", ...) and says {"aps": {SSID: on, ...}, "chip", "joined": SSID or null}.
  */
 #define SCRIBBLER_AP_LOST_MS    4000    /* beacons missed before a full-MAC chip gives up: chosen, a typical firmware's */
+/*
+ * How long a full-MAC chip takes to join, from the driver's request to the chip's report of the outcome:
+ * its firmware first finds the network on its channel and exchanges authentication and association
+ * with it.  The chips' models answer the request at once and report the join this much later, never
+ * right behind the answer: Cypress's dhd 101.10 (the K1C's CFS-C line) drops the join's events when
+ * they come before its request has returned.  Not measured on a real chip; tens to hundreds of
+ * milliseconds is usual.  (A soft-MAC chip's driver exchanges those frames itself.)
+ */
+#define SCRIBBLER_AP_JOIN_MS    100
 bool scribbler_ap_on(const ScribblerAP *ap);
 /*
  * A Wi-Fi chip tells which network it has joined (JOINED: NULL for none) and is told when an

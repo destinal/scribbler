@@ -15358,3 +15358,35 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
 - **Seen** (this program built from main with the change, emulators of main): a new Hi with its chips emulated through the
   whole shipped hi-cfs-stock, step 11 at the first touch, in 22m 03s; a new Ender-3 V3 KE (simulated, fast heating on) past
   ke-stock's step 8 (`...scribbler\s`) at once.
+
+## Wi-Fi chips: every full-MAC model reports a join after a moment (2026-12-10, job fix3b)
+
+- **Which model each printer has:** the BCM43430 (scribbler_bcm43430.c): the K1 family on both firmware lines (K1, K1C, K1 SE,
+  K1 Max and their CFS-C models) and the Nebula Pad printers (Ender-3 V3 KE, CR-10 SE, Ender-5 Max, Ender-3 V3 SE), all on
+  the X2000 machines, and the U1 (RK3562). The AIC8800DC (t113_wifi.c): the T113 printers by default - Hi, K2, K2 Pro,
+  Ender-3 V4, SPARKX i7 and i8. The RTL8189FS (t113_rtl8189fs.c): the K3 and the SV08. The RTL8821CU on USB
+  (scribbler_rtl8821cu.c): the Creator 5 and Creator 5 Pro.
+- **Full-MAC chips** (BCM43430, AIC8800DC) join by themselves and report the outcome. The BCM43430 reported it right behind
+  its answer to the request until 359694b. The AIC8800DC did the same: SM_CONNECT_CFM and SM_CONNECT_IND in one go. AIC's
+  driver (aic8800_fdrv, radxa-pkg/aic8800: rwnx_rx_sm_connect_ind) has no event-number check like dhd 101.10's: it calls
+  cfg80211_connect_result whenever the indication comes, after rwnx_cfg80211_connect has set its state to CONNECTING, and
+  drops a successful one only while a disconnection is asked for. So nothing failed there, but a real chip never reports a
+  join before its radio exchange. Now both models answer the request at once and report the outcome
+  SCRIBBLER_AP_JOIN_MS (100) later (scribbler_wifi_ap.h, one value for both); a disconnection asked for in between cancels
+  it; a failed join (no such network, a password missing) is reported after the same time.
+- **Soft-MAC chips** (the two Realtek models) are left as they are: their driver sends authentication and association
+  itself, frame by frame, and our access point answers each frame as it comes, as a nearby one does within a millisecond.
+  The driver (rtw_mlme_ext.c start_clnt_auth / start_clnt_assoc) sets its state before it sends each frame, so an answer
+  that comes at once is taken.
+- **Not changed:** the AIC8800DC's scan results still come with the answer to the scan request (the BCM43430's come 300 ms
+  later); AIC's driver takes them as they come.
+- **Seen:**
+  - Hi (AIC8800DC, chips simulated, "scribbler-open" joined on its first-start pages): 3 stops and starts with main's model,
+    then 3 with this one: all 6 joined at the first try, address in about 48 s. Each start has two connection requests with
+    either build: Creality's wifi-server re-initialises the interface 1 s after its first one ("deinit:macaddr"), so that is
+    the printer's own doing.
+  - A reboot from inside cannot be tried on the T113 printers: the board stops at "reboot: Restarting system" (an old gap of
+    the T113 machine, not of the Wi-Fi model).
+  - The BCM43430 (359694b's timing, the same 100 ms): the U1 (Rockchip dhd 101.10.591), first start, 3 stops and starts and 1 reboot from
+    inside, 5 of 5 joined at the first try, about 115 ms from "Connecting with" to the result; with the old timing 1 of 3 starts
+    lost the race (all four events dropped, joined at the second try).
