@@ -15915,3 +15915,18 @@ as /dev/v4l/webcamN (no VID:PID). uvcvideo is a module. The camera's model and U
 bring up all configured video device", mjpg_streamer running; Fluidd's camera URL through the forwarded web port
 gives the camera's picture (p4-snap.jpg). Pulled: mjpg_streamer "Error grabbing frames", "Unable to stop capture:
 No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, off in the image's database).
+
+## New QIDI Plus 4s start with the simulated touch screen (job tjcsim4, 2026-12-11)
+
+- **The owner's decision:** a new Plus 4 starts with `screen=simulated`, switchable at any time, as new printers'
+  simulated chips are. `create` writes the value into the new printer's settings (`serial_screen::NEW_DEFAULT`,
+  `new_printer_mode`) unless it is given `screen=emulated` or `screen=off`. A printer without the setting still reads as
+  emulated, so **existing printers keep what they have**; none is changed.
+- **Where:** `create` (CLI and library), `status`'s touch_screen (new field "new_printers"), the CLI help for `create`
+  and `set`, the check's message, the Plus 4's text in models.json; the window's New printer dialog offers Simulated
+  first ("recommended", as for the chips) and always passes the choice; Settings lists Simulated first and says which is
+  the new printers' default. README's Plus 4 row and docs/fidelity.md (the table of levels, level 3's list, "Choosing").
+- **Test:** serial_screen.rs `a_new_plus4_gets_the_simulated_screen_and_an_existing_one_keeps_its_own`. Seen with a
+  private CLI: a new Plus 4 with no option gets `screen: simulated`; one made with `screen=emulated` and an existing one
+  without the setting read emulated.
+- **Also:** the line-break suite test (stage 4) re-run with its own sample text in place of QIDI's string: equal.

@@ -1536,10 +1536,11 @@ private:
         chipsChoice->addItem(tr("Simulated: fast (recommended)"), QStringLiteral("simulated"));
         chipsChoice->addItem(tr("Emulated: runs the chip maker's firmware, about one core per chip"), QStringLiteral("emulated"));
         form->addRow(tr("Controller chips"), chipsChoice);
-        // a touch screen with a processor of its own (the Plus 4's): its firmware emulated, or our model of the panel
+        // a touch screen with a processor of its own (the Plus 4's): our model of the panel (new printers' default), or
+        // its firmware emulated
         screenChoice = new QComboBox;
+        screenChoice->addItem(tr("Simulated: our model of the panel, a few per cent of a core (recommended)"), QStringLiteral("simulated"));
         screenChoice->addItem(tr("Emulated: runs the panel's own firmware, about one core"), QStringLiteral("emulated"));
-        screenChoice->addItem(tr("Simulated: our model of the panel, a few per cent of a core"), QStringLiteral("simulated"));
         screenChoice->setToolTip(tr("Either way the screen shows QIDI's screen program. You can switch later in the printer's settings."));
         form->addRow(tr("Touch screen"), screenChoice);
         screenLabel = form->labelForField(screenChoice);
@@ -1920,7 +1921,7 @@ private:
         if (developer->isChecked() && m["board"].toObject()["shell"].toBool())
             o["shell"] = "on";
         o["run"] = chipsChoice->currentData().toString();
-        if (m["serial_screen"].isObject() && screenChoice->currentData().toString() != "emulated")
+        if (m["serial_screen"].isObject())
             o["screen"] = screenChoice->currentData().toString();
         const QByteArray n = madeName.toUtf8(), id = picked.toUtf8(), oj = QJsonDocument(o).toJson(QJsonDocument::Compact);
         async(this, [this, n, id, oj] { return take(nvm_create_with_json(n.constData(), id.constData(), "", oj.constData(), &Page::plainLine, this)); }, [this](const QJsonObject &r) {
@@ -1957,7 +1958,7 @@ private:
             madeId = r["id"].toString();
             runState = QStringLiteral("done");
             // (the touch screen chosen: a setting of the new printer, as `create` would have made it)
-            if (offerOf(picked)["serial_screen"].isObject() && screenChoice->currentData().toString() != "emulated") {
+            if (offerOf(picked)["serial_screen"].isObject()) {
                 const QByteArray i = madeId.toUtf8(), v = QJsonDocument(QJsonObject{{"screen", screenChoice->currentData().toString()}}).toJson(QJsonDocument::Compact);
                 take(nvm_set_settings_json(i.constData(), v.constData()));
             }

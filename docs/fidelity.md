@@ -127,9 +127,10 @@ firmware and the printer's side that talks to it.
 - **Cost:** the lowest of the three.
 - **Where:** Creality's filament units (the CFS, the CFS lite, the K3's feed unit), the
   closed-loop motor boards and belt modules of the Hi and K2 family, and the attachable
-  probes (BLTouch, CR-Touch, Cartographer, Beacon, BTT Eddy Duo). Most units choose their
-  level: `cfs_emulation=model|firmware`, `feed_unit_emulation=model|firmware`, or
-  `attach ID cfs kind=model|firmware`.
+  probes (BLTouch, CR-Touch, Cartographer, Beacon, BTT Eddy Duo), and the QIDI Plus 4's touch
+  screen panel. Most units choose their level: `cfs_emulation=model|firmware`,
+  `feed_unit_emulation=model|firmware`, `attach ID cfs kind=model|firmware`, or the Plus 4's
+  `screen=simulated|emulated`.
 
 ## 4. Shortcut: a tweak
 
@@ -201,6 +202,7 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | Hi / K2 closed-loop motor boards, belt modules | - | - | only level |
 | Attachable probes other than the BTT Eddy | - | - | only level |
 | Cameras (built in, or attached with `scribbler attach ID webcam`) | - | - | only level: a USB camera (UVC) whose picture is scribbler's drawing of the printer |
+| QIDI Plus 4 touch screen (TJC X2 panel) | `screen=emulated`: the panel's firmware runs QIDI's screen program; the most faithful, about one core | - | `screen=simulated`, the default for new printers: our model of the panel runs the screen program, a few per cent of a core; the same screens and replies as the emulated panel in our tests (page and tap tours, a replayed session, a download), its own progress bar while a program downloads |
 | Video unit of the X2000E (JPEG decoder, H.264 encoder) | the decoder: the real JPEG decoding | - | the encoder: lossless pictures of its own kind, not the real unit's |
 
 What the simulated machine is made of - which motor is on which pin, where a switch sits, how
@@ -641,7 +643,9 @@ much longer was not measured: there is no real printer here).
 - **Testing firmware, an update, or a fault on the real device:** level 1 for the parts
   involved. Hardware dial: "Emulated".
 - **Using a printer day to day, or running many printers on one computer:** level 2 chips
-  where proven. Hardware dial: "Simulated".
+  where proven. Hardware dial: "Simulated". The Plus 4's touch screen simulated (the default
+  for new printers).
+- **Testing the Plus 4's screen program or its panel firmware:** `screen=emulated`.
 - **Long test runs where heating, meshing or calibration is not under test:** level 4
   tweaks. Print dial: "Fast". Say which tweaks were on when reporting a result.
 - **Testing what a tweak skips** (heating, probing, meshing, calibration, the first start):

@@ -13,12 +13,13 @@
 //! program at the first start, then what the panel runs, so a program downloaded into the panel
 //! (QIDI's /root/uart) stays as it would on a real one.
 //!
-//! The setting screen says how the panel runs (`MODES`): emulated (the default: its processor runs the panel
-//! firmware), simulated (`-M tjc-x2,sim=on`: no processor and no panel firmware; our own code reads the screen
-//! program in the panel's flash and runs it - our model of the panel, as the simulated chips are of theirs) or off
-//! (the panel left out: the line then goes nowhere, as before there was a panel). Emulated takes about a host core,
-//! as the firmware never rests; simulated a few per cent. Both keep the same flash file, so a switch keeps the screen
-//! program, a downloaded one included, and the panel's EEPROM.
+//! The setting screen says how the panel runs (`MODES`): simulated (`-M tjc-x2,sim=on`: no processor and no panel
+//! firmware; our own code reads the screen program in the panel's flash and runs it - our model of the panel, as the
+//! simulated chips are of theirs), emulated (its processor runs the panel firmware: the most faithful) or off (the
+//! panel left out: the line then goes nowhere, as before there was a panel). `create` gives a new printer simulated
+//! (`NEW_DEFAULT`), written into its settings; a printer without the setting, one made before that, stays emulated.
+//! Emulated takes about a host core, as the firmware never rests; simulated a few per cent. Both keep the same flash
+//! file, so a switch keeps the screen program, a downloaded one included, and the panel's EEPROM.
 //!
 //! The version the screen is told (the setting screen_version, the owner's choice: on by default). At
 //! its start, xindi tells the panel its own version with one instruction, `logo.version.val=101`,
@@ -68,8 +69,12 @@ const VERSION_DIGITS: usize = 10;
 /// The largest number the setting takes (TJC's numbers are signed 32-bit).
 pub const VERSION_MAX: u64 = i32::MAX as u64;
 
-/// The setting: how the panel runs ("screen"; not set: emulated).
+/// The setting: how the panel runs ("screen"; not set: emulated, so printers made before simulated was the default
+/// keep their emulated panel).
 pub const MODE_KEY: &str = "screen";
+/// How a new printer's panel runs unless `create` is told otherwise (the owner's choice, as for the simulated chips):
+/// written into its settings, so that it shows and can be switched like any other value.
+pub const NEW_DEFAULT: &str = "simulated";
 /// Its values, the default first.
 pub const MODES: [&str; 3] = ["emulated", "simulated", "off"];
 
@@ -99,18 +104,30 @@ pub fn check_mode(board: Option<&Board>, v: &Value) -> Result<Option<Value>> {
     }
 }
 
-const MODE_HELP: &str = "screen: emulated (the panel's own firmware runs in an emulated processor, about one core of \
-                         this computer; the default), simulated (our model of the panel runs the screen program: a few \
-                         per cent of a core; less proven than emulated) or off (no touch screen)";
+const MODE_HELP: &str = "screen: simulated (our model of the panel runs the screen program: a few per cent of a core; \
+                         what new printers start with), emulated (the panel's own firmware runs in an emulated \
+                         processor: the most faithful, about one core of this computer) or off (no touch screen)";
+
+/// The setting a new printer gets (`create ... screen=`): the value given, checked, or NEW_DEFAULT where none is given
+/// and the board has a serial screen; None where the setting stays unset (emulated, or a board without such a screen).
+pub fn new_printer_mode(board: &Board, v: &Value) -> Result<Option<Value>> {
+    if board.serial_screen().is_none() {
+        return Ok(None);
+    }
+    match v {
+        Value::Null => Ok(Some(json!(NEW_DEFAULT))),
+        v => check_mode(Some(board), v),
+    }
+}
 
 /// What the status says of it ("touch_screen"), on a printer whose board has a serial screen: "setting" (`MODES`),
-/// "now" (how the running panel runs, from its emulator, or null) and "program" (whether the panel has a screen
-/// program: its flash file, or the program in the firmware folders).
+/// "now" (how the running panel runs, from its emulator, or null), "program" (whether the panel has a screen
+/// program: its flash file, or the program in the firmware folders) and "new_printers" (NEW_DEFAULT).
 pub fn mode_status(board: &Board, settings: &Value, dir: &Path, now: Option<bool>) -> Option<Value> {
     board.serial_screen()?;
     let program = dir.join(FLASH_FILE).is_file() || program(board).is_some();
     Some(json!({"setting": mode(settings), "now": now.map(|sim| if sim { "simulated" } else { "emulated" }),
-                "program": program}))
+                "program": program, "new_printers": NEW_DEFAULT}))
 }
 
 /// The screen program the board's serial screen is made from: the first of the board's "programs"
@@ -529,6 +546,30 @@ mod tests {
         let st = mode_status(&board, &json!({"screen": "simulated"}), &dir, Some(true)).unwrap();
         assert_eq!((st["setting"].as_str(), st["now"].as_str()), (Some("simulated"), Some("simulated")));
         assert!(mode_status(&board, &json!({}), &dir, None).unwrap()["now"].is_null());
+    }
+
+    #[test]
+    fn a_new_plus4_gets_the_simulated_screen_and_an_existing_one_keeps_its_own() {
+        let board = Board::by_id("rk3328").unwrap();
+        // a new printer: simulated, written into its settings, unless create is told otherwise
+        assert_eq!(new_printer_mode(&board, &Value::Null).unwrap(), Some(json!("simulated")));
+        assert_eq!(new_printer_mode(&board, &json!("off")).unwrap(), Some(json!("off")));
+        let chosen = new_printer_mode(&board, &json!("emulated")).unwrap();
+        assert_eq!(chosen, None);
+        let mut made = json!({});
+        if let Some(v) = chosen {
+            made[MODE_KEY] = v;
+        }
+        assert_eq!(mode(&made), "emulated");
+        assert!(new_printer_mode(&board, &json!("on")).is_err());
+        assert_eq!(new_printer_mode(&Board::by_id("rpi3").unwrap(), &Value::Null).unwrap(), None);
+        // a printer made before: no setting, so its panel stays emulated; a value it has is kept
+        assert_eq!(mode(&json!({"network": "ethernet"})), "emulated");
+        assert_eq!(mode(&json!({"screen": "off"})), "off");
+        assert_eq!(mode(&json!({"screen": "simulated"})), "simulated");
+        let dir = std::env::temp_dir();
+        let st = mode_status(&board, &json!({}), &dir, None).unwrap();
+        assert_eq!((st["setting"].as_str(), st["new_printers"].as_str()), (Some("emulated"), Some("simulated")));
     }
 
     const FF: &[u8] = &[0xff, 0xff, 0xff];

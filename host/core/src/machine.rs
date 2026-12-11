@@ -2977,11 +2977,8 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         v => crate::serial_screen::check_version(Some(&board), v)?,
     };
     // how its serial touch screen runs (`serial_screen`): checked now, kept as a setting
-    let screen_mode = match &options[crate::serial_screen::MODE_KEY] {
-        Value::Null => None,
-        v if board.serial_screen().is_some() => crate::serial_screen::check_mode(Some(&board), v)?,
-        _ => None,
-    };
+    // (a new printer's panel is simulated unless told otherwise; printers made before keep theirs: no setting is emulated)
+    let screen_mode = crate::serial_screen::new_printer_mode(&board, &options[crate::serial_screen::MODE_KEY])?;
     // the first-start pages and calibration skipped (`first_start`): said now, before minutes of making an image
     let skip_setup = !options[crate::first_start::KEY].is_null() && crate::first_start::check(&options[crate::first_start::KEY])?;
     if skip_setup && !crate::first_start::supported(&m) {

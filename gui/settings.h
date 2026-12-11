@@ -542,10 +542,10 @@ private:
             // the panel's own firmware, our model of the panel, or no screen (`screen`)
             it.choice = new QComboBox;
             it.choice->setAccessibleName(tr("Touch screen"));
-            it.choice->addItem(tr("Emulated"), QStringLiteral("emulated"));
-            it.choice->setItemData(0, tr("The panel's own firmware runs in an emulated processor"), Qt::ToolTipRole);
             it.choice->addItem(tr("Simulated (our model of the panel)"), QStringLiteral("simulated"));
-            it.choice->setItemData(1, tr("Our model of the panel runs the screen program: much lighter on this computer"), Qt::ToolTipRole);
+            it.choice->setItemData(0, tr("Our model of the panel runs the screen program: much lighter on this computer. New printers start with it"), Qt::ToolTipRole);
+            it.choice->addItem(tr("Emulated"), QStringLiteral("emulated"));
+            it.choice->setItemData(1, tr("The panel's own firmware runs in an emulated processor: the most faithful"), Qt::ToolTipRole);
             it.choice->addItem(tr("Off"), QStringLiteral("off"));
             it.choice->setItemData(2, tr("No touch screen: use the printer through its web page"), Qt::ToolTipRole);
             QComboBox *c = it.choice;
@@ -843,12 +843,12 @@ private:
                                            : tr("Emulated: the panel's own firmware runs QIDI's screen program, as on the real printer. It uses about one core of this computer.");
                 if (!ts["program"].toBool() && mode != "off")
                     line += QStringLiteral(" ") + tr("The screen program (QD_Plus4_UI) isn't in the firmware folder yet, so the printer starts without a screen.");
-                detail = tr("The touch screen has a processor of its own. Emulated: that processor runs the panel's firmware, which runs QIDI's screen program "
-                            "(the most faithful choice, the default). Simulated: scribbler's own model of the panel runs the screen program instead, without the "
-                            "panel's firmware. It draws the same screens and gives the same replies in our tests, but it is our model, so it may differ from a real "
-                            "panel in ways the tests don't cover. Either way the panel keeps the same flash, so switching keeps the screen program, one updated from "
-                            "the printer included, and the settings the program saved. Takes effect the next time the printer starts. "
-                            "Command line: scribbler set %1 screen=emulated|simulated|off.").arg(id);
+                detail = tr("The touch screen has a processor of its own. Simulated (what new printers start with): scribbler's own model of the panel runs "
+                            "QIDI's screen program, without the panel's firmware. It draws the same screens and gives the same replies in our tests, but it is "
+                            "our model, so it may differ from a real panel in ways the tests don't cover. Emulated (the most faithful choice): the panel's "
+                            "processor runs its own firmware, which runs the screen program, at about one core of this computer. Either way the panel "
+                            "keeps the same flash, so switching keeps the screen program, one updated from the printer included, and the settings the "
+                            "program saved. Takes effect the next time the printer starts. Command line: scribbler set %1 screen=simulated|emulated|off.").arg(id);
                 if (running && !now.isEmpty() && now != (mode == "off" ? QString() : mode)) {
                     tag = tr("from the next start");
                     amber = true;
