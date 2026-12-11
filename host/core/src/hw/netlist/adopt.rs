@@ -866,6 +866,9 @@ pub fn at_create_with(m: &mut crate::machine::Machine, run: Option<&str>, unprov
     // (simulated on a model where that is not proven, asked for with --unproven: made emulated, then set as `hw ID run` sets it)
     let late = unproven_ok && run == Some(crate::simchips::SIMULATED) && !crate::simchips::by_hand(&m.model());
     let o = adopt_by(m, false, By::Create(if late { Some(crate::simchips::EMULATED) } else { run }))?;
+    if o.drafted {
+        own_cameras(m, say);
+    }
     if late {
         for l in super::run::set(m, None, crate::simchips::SIMULATED, true, None)? {
             if !l.starts_with("from the printer's next start") {
@@ -904,6 +907,31 @@ pub fn at_create_with(m: &mut crate::machine::Machine, run: Option<&str>, unprov
                  chips.iter().map(|c| format!("{} {}", c.id, c.run)).collect::<Vec<_>>().join(", "),
                  if run.is_none() && all_simulated { " (the default for a new printer. Simulated: our own translation of the firmware's code into scribbler's engine - fast, only as accurate as our translation. Emulated: the device's actual firmware in an emulated processor - the most accurate, about a core per chip)" } else { "" }, m.id));
     Ok(())
+}
+
+/// A file drafted from the printer's printer.cfg has no camera (the configuration does not say there is one):
+/// the cameras of the model's template are added to it as they are there, plugged into the same connector of
+/// the host board, as a new printer of the model has them (`webcam::fitted`). Disabled ones too.
+fn own_cameras(m: &crate::machine::Machine, say: &dyn Fn(&str)) {
+    let model = m.meta["model"].as_str().unwrap_or("").to_string();
+    let Some((_, template)) = template_for(&model) else { return };
+    for (name, p) in template["machine"]["parts"].as_object().into_iter().flatten() {
+        let Some(is) = p["is"].as_str().filter(|is| is.starts_with("camera/")) else { continue };
+        let Some(on) = p["on"].as_str() else { continue };
+        let mut words: Vec<String> = vec![name.clone(), "=".into(), is.into(), "on".into(), on.into()];
+        for (k, v) in p["set"].as_object().into_iter().flatten() {
+            words.push(format!("{k}={}", v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string())));
+        }
+        match super::edit::add(m, &words) {
+            Ok(_) => {
+                if p["enabled"] == false {
+                    let _ = super::edit::set(m, name, &[("enabled".to_string(), "false".to_string())]);
+                }
+                say(&format!("hardware: the model's camera \"{name}\" added, as its template has it ({is} on {on})"));
+            }
+            Err(e) => say(&format!("hardware: the model's camera \"{name}\" could not be added: {e:#}")),
+        }
+    }
 }
 
 /// For a printer made with no configuration to read - an erased eMMC that holds only a system

@@ -15873,3 +15873,30 @@ K3: "1-1:1.0"). The SPARKX i7 and i8 also take MJPEG or YUYV and encode in softw
   path (camera offline seven times while printing) is the only one seen.
 - Not run: the Ender-3 V4, K2 Pro, K3, SPARKX i7 and i8 (their templates have the camera; the K3's app opens
   /dev/video0 itself, which on the K3's host-mode OTG port should need no switching).
+
+## Built-in cameras, part 3: the Sovol SV08's camera (2026-12-11, job cams)
+
+Every SV08 ships with a camera module on a harness to the gantry (its manual's assembly steps); its image runs
+crowsnest (ustreamer, /dev/video0, 1280x720 at 30, MJPEG passed through) behind nginx's /webcam/ for Mainsail,
+with moonraker-timelapse and Obico reading the same stream. uvcvideo is a module there (uvcvideo.ko, loaded by
+udev). The camera's model and USB id, and which socket behind the board's hub it uses, are not known.
+
+- The SV08's host board (`sovol/sv08-h616`) has a CAM connector; the template `sovol/sv08` has `cam`
+  (camera/uvc, fps 30). attachments.json: its place (guessed) and the h616 kernel row (uvcvideo: yes).
+- A printer whose hardware file is drafted from its printer.cfg (the SV08's is, as its template is not the
+  machine its configuration describes) had no camera: the configuration does not say there is one. At
+  create, the model's template's camera parts are now added to a drafted file (adopt.rs `own_cameras`),
+  disabled ones disabled.
+
+**Seen** (a new SV08 from Sovol's image 2.3.3, chips simulated, my builds; the aarch64 emulator built from this
+tree - an older one has no camera control, so pulling its plug fails with "Property ... control not found"):
+- create: "the model's camera "cam" added, as its template has it". uvcvideo bound it (usb 4-1), /dev/video0;
+  crowsnest: "Starting ustreamer with Device /dev/video0 ... Done!"; Mainsail's camera URL through the
+  forwarded web port, http://127.0.0.1:PORT/webcam/?action=snapshot, gives the camera's picture
+  (sv08-snap.jpg: the bed under the gantry). A headless browser rendered Mainsail's page blank (its
+  websocket): the snapshot URL is what Mainsail's camera shows.
+- Pulled at boot: crowsnest "ERROR: No usable Devices Found. Stopping crowsnest."; systemd starts it again and
+  it streams once the camera is back. Pulled while streaming: /dev/video0 gone, ustreamer keeps serving its own
+  picture (no signal). Back in: /dev/video0 again.
+- Not done: a timelapse (moonraker-timelapse takes frames on TIMELAPSE_TAKE_FRAME from the slicer's layer
+  change; not tried).

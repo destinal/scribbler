@@ -28,6 +28,11 @@
       "device": "/dev/serial/by-id/usb-Klipper_stm32f103xe_6E6F6372792D766D00000001-if00",
       "note": "the tool head's USB line ([mcu extra_mcu] serial; the stock image has /dev/ttyACM0; the emulated chip's number ends in 1)",
       "label": "functional"
+    },
+    "CAM": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the camera's USB port (the harness to the gantry's camera module; which socket behind the board's hub is not established)"
     }
   },
   "labels_known": false,
