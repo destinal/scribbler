@@ -15285,3 +15285,34 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   Doc, Tool and Set with its five pages are identical, pixel for pixel. This image's xindi never shows the box and colour pages
   (the box picture on Ctrl leads to the plain filament load and unload), so on this printer nothing changes; a newer QIDI image
   that drives the box pages would show them in their colours.
+
+## K1C on the CFS-C line: Wi-Fi joins, and rejoins after a restart (2026-12-10, job fix3b)
+
+- **The fault:** a K1C of the CFS-C line (k1c-cfsc, V1.1.0.27) did not rejoin its network after a restart; on a new printer the
+  first-start join failed as well, now and then. In the console: "Connecting with ... ssid "scribbler"", "discard obsolete
+  event:3/7/16/0", ten seconds later "wl_ext_in4way_sync_sta : connect failed", and the same again, joining at the third
+  try or never.
+- **Cause, in our chip model (scribbler_bcm43430.c), not the printer:** this line's driver is Cypress/Infineon dhd 101.10
+  (cywdhd.ko). Its wl_cfg80211_connect() sends the "join" request and only after that call returns notes the event number from
+  which events belong to the join (`cfg->eidx.min_connect_idx = cfg->eidx.enqd`, wl_cfg80211.c of 101.10.361; every event
+  queued before it is dropped as "obsolete"). Our chip queued authenticated, associated, link up and "set SSID" right behind
+  its answer to the request, so the driver's receive thread often had them queued before the connecting thread got that far:
+  the join was never reported, the driver's own 4-way watchdog gave up after 10 s and tried again. A real chip answers the
+  request at once and reports the join only after it has found the network and exchanged frames with it. The K1 family's 1.3.x
+  line (dhd 1.363, no event numbers) took the early events, so a plain K1C always joined. The access point model is not
+  involved. Same race and same cure as the scan's results (wifi_scan, 300 ms).
+- **Fix:** the join's events come WIFI_JOIN_MS (100) after the request (join_timer, wifi_join_done); a disassociation in
+  between cancels it. "No network of that name" comes with the same delay.
+- **Not related:** the WPA2 key-exchange offload that the model accepts but never performs (ckern-work: `sup_wpa`, PMK) is
+  only used by mainline brcmfmac with a Debian wpa_supplicant. With Creality's dhd the model says it cannot do the exchange
+  (`sup_wpa` 0), the printer's wpa_supplicant does it, and this fault comes before any key exchange.
+- **Seen** (k1c-cfsc from Creality's V1.1.0.27, chips simulated, network "scribbler" joined on the first-start pages by a
+  cut-down copy of the K1 Max CFS-C recipe; the build of main against the fixed one):
+  - Build of main: the first-start join lost the race twice ("discard obsolete" for all four events, "connect failed" twice) and
+    the page gave up (wpa_state INACTIVE). After a join made with the fix, three starts with main's build: two joined at once,
+    one lost twice and joined at its third try after 56 s.
+  - Fixed build: the first-start join at once; then 11 stops and starts and a reboot from inside (adb `reboot`): every one
+    joined at its first try, about 115 ms from "Connecting with" to "Report connect result - connection succeeded", no
+    "discard obsolete" anywhere.
+  - A plain K1C (1.3.3.5, dhd 1.363) with the fix: "scribbler" joined on its network page, then three starts, each joined at once.
+  - Not tried: the U1 (Rockchip's dhd 101.10.591, the same chip model), which should have had the same race.

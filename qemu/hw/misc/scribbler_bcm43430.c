@@ -98,6 +98,7 @@ typedef struct Bcm43430 {
     ScribblerAPLink link;               /* the key agreement with it */
     QEMUTimer *eapol_timer;
     QEMUTimer *scan_timer;          /* a scan's results come when this runs out (wifi_scan_done) */
+    QEMUTimer *join_timer;          /* a join's outcome comes when this runs out (wifi_join_done) */
     QEMUTimer *lost_timer;          /* the joined access point went off the air: its beacons are missed until this runs out */
     uint16_t scan_sync;             /* the scan's number, for its results */
     bool on_air;                    /* the board has a network: without one a scan finds nothing */
@@ -339,8 +340,6 @@ static void wifi_join(Bcm43430 *w, bool up)
         return;
     }
     if (up) {
-        /* a scan still under way is given up for the join, as the driver has given it up by now */
-        timer_del(w->scan_timer);
         w->ap = w->want;
         w->joined = true;
         w->join_ms = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
@@ -362,6 +361,26 @@ static void wifi_join(Bcm43430 *w, bool up)
         timer_del(w->eapol_timer);
         wifi_event(w, 16, 0, 0, NULL, 0);   /* link down */
     }
+}
+
+/*
+ * A join's outcome (authenticated, associated, link up, "set SSID" done; or that no network has
+ * the name), WIFI_JOIN_MS after it was asked for, as a real chip's comes after it has found the
+ * network on its channel and exchanged its frames with it.  Sent at once - right behind the
+ * answer to the request - the CFS-C line's driver (dhd 101.10) took the events in before it had
+ * noted the join: wl_cfg80211_connect() marks the first event that belongs to it
+ * (eidx.min_connect_idx) only once the "join" request has returned, and drops every one before
+ * it ("discard obsolete event").  When it lost that race the join was never reported, its own
+ * watchdog gave up after 10 s ("connect failed") and it tried again the same way: a K1C of that
+ * line joined at the third try, or not at all, after a restart, and now and then not even on its
+ * first-start pages.  How long a real chip takes is not measured here; tens to hundreds of
+ * milliseconds is usual.
+ */
+#define WIFI_JOIN_MS    100
+
+static void wifi_join_done(void *opaque)
+{
+    wifi_join(opaque, true);
 }
 
 /* ---- commands ---- */
@@ -599,8 +618,15 @@ static void wifi_command(Bcm43430 *w, const uint8_t *req, size_t reqlen)
     if (do_scan) {
         wifi_scan(w, sync_id);
     }
-    if (do_join || do_leave) {
-        wifi_join(w, do_join);
+    if (do_join) {
+        if (w->want) {
+            /* a scan still under way is given up for the join, as the driver has given it up by now */
+            timer_del(w->scan_timer);
+        }
+        timer_mod(w->join_timer, qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL) + WIFI_JOIN_MS);
+    } else if (do_leave) {
+        timer_del(w->join_timer);
+        wifi_join(w, false);
     }
 }
 
@@ -716,6 +742,7 @@ static void wifi_boot(Bcm43430 *w)
     w->running = true;
     w->rx_seq = w->tx_seq = 0;
     w->joined = false;
+    timer_del(w->join_timer);
     memset(w->event_mask, 0, sizeof(w->event_mask));
     w->intstatus |= I_HMB_HOST_INT;         /* mailbox: "firmware ready", protocol version 4 */
     wifi_irq(w);
@@ -1083,6 +1110,7 @@ static void wifi_chip_reset(Bcm43430 *w)
     g_hash_table_remove_all(w->regs);
     w->running = w->joined = false;
     timer_del(w->scan_timer);
+    timer_del(w->join_timer);
     w->link.state = 0;
     w->tx_have = 0;
     w->intstatus = w->hostintmask = 0;
@@ -1179,6 +1207,7 @@ void scribbler_bcm43430_init(BusState *sdbus, qemu_irq *wake, const char *nic_mo
     w->ap = scribbler_ap(0);
     w->eapol_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_eapol_start, w);
     w->scan_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_scan_done, w);
+    w->join_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_join_done, w);
     w->lost_timer = timer_new_ms(QEMU_CLOCK_VIRTUAL, wifi_ap_lost, w);
     scribbler_ap_client("bcm43430", wifi_joined_ap, wifi_ap_changed, w);
     w->on_air = nd != NULL;     /* (-nic none: no network in range, as for a printer far from any) */
