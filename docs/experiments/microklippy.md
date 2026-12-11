@@ -222,6 +222,15 @@ which changes no step.
   moves, at the 99.9th percentile. Single steps where a stepper is nearly
   still can differ by a few microseconds, which the point above then
   allows.
+- A step whose time moves far more than its neighbours' for a
+  nanosecond-scale change in the input timing is listed, not failed (added
+  2026-12-11). The test is a second replay of the print's move queues
+  through Klipper's C, with each shaper frequency scaled by 1.00002, which
+  moves the shaper's pulses by up to about 150 ns. Without shaping, the
+  moves from that step's move on start 100 ns later instead. A step is
+  listed when its time moves by more than 20 us and by more than ten times
+  as much as each of its two neighbours'. On microklippy's own queue,
+  Klipper's C must still place it within a few microseconds.
 - The cost per step says which processors can do it.
 
 **Results**, from the end of homing on, about 650,000 steps a print:
@@ -233,15 +242,16 @@ which changes no step.
 - **True step times against Klipper's sent steps** are within 25.9 us on
   every stepper of the five cartesian prints and the unshaped CoreXY print.
   The steps the board ran for each host are within 25.5 us of each other.
-- **One CoreXY exception.** With mzv, one step of the B belt (out of
-  258,196) is 52.85 us from Klipper's, against a bound of 28.8 us.
+- **One step listed as nearly still**, accepted by the owner: on the
+  CoreXY print with mzv, B belt step 72562 (of 258,196).
+  - It is 52.85 us from Klipper's step, where gate 1's bound is 28.8 us.
   - B turns round there and crosses the same step boundary twice, 15.8 ms
     apart, while x and y, shaped at different frequencies, nearly cancel.
-  - That step moves by 83 us when the x shaper's frequency changes from 50
-    to 50.001 Hz, while its neighbours move by 3 us.
-  - On microklippy's own moves, Klipper's C places it within 4 us.
-  - So the difference comes from the move times (double precision in
-    Klipper, whole nanoseconds in microklippy), not from the solver.
+  - With shaper_freq_x scaled from 50 to 50.001 Hz, it moves by 83.1 us,
+    against 3.1 and 0.13 us for its neighbours.
+  - On microklippy's own moves, Klipper's C places it within 3.8 us. So the
+    difference comes from the move times (double precision in Klipper, whole
+    nanoseconds in microklippy), not from the solver.
 - **The solver alone.** Replayed through Klipper's C, every print's queues
   give identical counts and directions, with a 99.9th percentile of at most
   0.47 us.
