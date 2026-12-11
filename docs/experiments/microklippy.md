@@ -9,8 +9,10 @@ at 400 MHz with a single-precision FPU. Its code is at
 
 Phase 1, a desktop prototype, is done: microklippy connects to a board,
 configures it exactly as Klipper does, keeps its clock and homes the printer.
-This page says why the idea is plausible, how scribbler serves as the bench,
-and what has been measured.
+Phase 2, motion, is done too: it prints a real slicer file with the same
+steps as Klipper, with pressure advance, input shaping and arcs, on cartesian
+and CoreXY printers. This page says why the idea is plausible, how scribbler
+serves as the bench, and what has been measured.
 
 ## Why it is plausible
 
@@ -110,6 +112,40 @@ times from the move's first step), how many steps came before the trigger,
 the retract, and everything sent after the trigger. Absolute clocks are not
 compared: they depend on when each host started its moves.
 
+### Comparing a print
+
+For phase 2 both hosts print the same file. Klipper's printer gets it
+uploaded while it is off (`scribbler upload octopus benchy.gcode`), and the
+capture runs from a `FIRMWARE_RESTART` to the end of the print:
+
+    scribbler capture octopus start --signals line,steps,endstops
+    scribbler gcode octopus FIRMWARE_RESTART
+    scribbler wait octopus ready --timeout 180
+    scribbler gcode octopus "SDCARD_PRINT_FILE FILENAME=benchy.gcode"
+    scribbler wait octopus printing --timeout 120
+    scribbler wait octopus print-done --timeout 1800
+    scribbler gcode octopus M400
+    scribbler capture octopus stop
+
+The `M400` lets the moves still queued run before the capture stops.
+microklippy prints the file on the board alone, with
+`microklippy octopus-v1.1.cfg --serial mcu=unix:... --file benchy.gcode`.
+It can also record its true step times before compression
+(`MKL_RAW_STEPS=FILE`) and its move queues (`MKL_TRAPQ_LOG=FILE`).
+
+Three comparisons follow:
+
+- `tools/compare_steps.py` rebuilds each stepper's steps, as the board runs
+  them, from both lines.
+- With `--raw`, it compares microklippy's true step times with the steps
+  Klipper sent.
+- `tools/klipper-check --replay` runs microklippy's recorded queues through
+  Klipper's own step solver, compiled from Klipper's C, and compares the
+  steps.
+
+Klipper's printer should be freshly started, so that both hosts home from
+the same place.
+
 ## Results so far
 
 On the simulated Octopus v1.1 with Klipper v0.12's firmware, against Klipper
@@ -152,21 +188,99 @@ v0.12 on the emulated CB1:
   M114, M105 (temperatures read), a second start with the board still
   configured (the CRC checked and the restart commands sent, as Klipper does).
 
-Not done yet: heater and fan control, extrusion, more than one board,
-kinematics other than cartesian, probes and sensorless homing, TMC drivers,
-input shaping, a network API, the P4 itself.
+### Phase 2: printing
+
+**What microklippy does now:**
+
+- extrusion with pressure advance and its smoothing;
+- Klipper's look-ahead and timing on real slicer G-code;
+- G2/G3 arcs, as Klipper's `[gcode_arcs]` does them;
+- input shaping (zv, mzv, zvd, ei, 2hump_ei, 3hump_ei);
+- cartesian and CoreXY kinematics;
+- heaters under PID or watermark control with verify_heater, and fans with
+  kick start.
+
+**The bench.** Both hosts print the first three layers of an OrcaSlicer
+3DBenchy (about 3200 lines, three minutes) on the simulated Octopus. The
+settings are pressure advance 0.04 and shaping mzv at 50/45 Hz, plus four
+cartesian variants: no shaping, zv, ei, and mzv with five G2/G3 arcs
+before the layers. A CoreXY printer on the
+same board prints mzv and no shaping. Klipper's printer uses fast heating,
+which changes no step.
+
+**The gate**, agreed with the owner:
+
+- Every stepper takes the same number of steps in the same directions as
+  with Klipper. The only allowed differences are forward-back pairs that
+  one host's step+dir+step filter cancelled and the other's kept; these are
+  listed, and the net position is the same.
+- microklippy's true (uncompressed) step times lie within 25 us plus the
+  solver difference measured for that move (the next point's bound) of the
+  steps Klipper sent. Klipper places each step up to 25 us from its own
+  true time, and the two true times differ by the solver difference.
+- The step solver alone stays under 1 us of Klipper's own C on the same
+  moves, at the 99.9th percentile. Single steps where a stepper is nearly
+  still can differ by a few microseconds, which the point above then
+  allows.
+- The cost per step says which processors can do it.
+
+**Results**, from the end of homing on, about 650,000 steps a print:
+
+- **Counts and directions** are exact in all seven prints, but for two
+  forward-back pairs on X (one in the mzv print, one in the arcs print).
+  Klipper kept each pair, less than 1.5 ms apart, and microklippy's filter
+  cancelled it.
+- **True step times against Klipper's sent steps** are within 25.9 us on
+  every stepper of the five cartesian prints and the unshaped CoreXY print.
+  The steps the board ran for each host are within 25.5 us of each other.
+- **One CoreXY exception.** With mzv, one step of the B belt (out of
+  258,196) is 52.85 us from Klipper's, against a bound of 28.8 us.
+  - B turns round there and crosses the same step boundary twice, 15.8 ms
+    apart, while x and y, shaped at different frequencies, nearly cancel.
+  - That step moves by 83 us when the x shaper's frequency changes from 50
+    to 50.001 Hz, while its neighbours move by 3 us.
+  - On microklippy's own moves, Klipper's C places it within 4 us.
+  - So the difference comes from the move times (double precision in
+    Klipper, whole nanoseconds in microklippy), not from the solver.
+- **The solver alone.** Replayed through Klipper's C, every print's queues
+  give identical counts and directions, with a 99.9th percentile of at most
+  0.47 us.
+  - The worst single steps are 3.9 us at an X reversal, 1.1 us on the
+    extruder, and 20 us on CoreXY belt steps 12 to 52 ms apart (under 0.002
+    of a step).
+- **Time.** Both hosts print each file in about 180 s without a stall.
+  microklippy's motion core used 0.5 to 1.1 s of processor time per print
+  on the desktop.
+
+**Cost.** The step solver and compressor, run under QEMU's user-mode
+emulators, take this many instructions a step on cartesian X with mzv
+(solver + compressor):
+
+- ESP32-P4 (riscv32imafc): 926 + 196;
+- RP2350 (Cortex-M33): 884 + 230;
+- ESP32-S3 (Xtensa LX7): 1350 + 207.
+
+All three have a single-precision FPU and none for double precision. At 1.2
+to 2.0 cycles an
+instruction, one P4 core manages 178,000 to 297,000 shaped steps a second
+(137,000 to 228,000 on a shaped CoreXY belt), against the 50,000 or so a
+fast printer needs. The RP2350 and the S3 manage 49,000 to 128,000, which
+is enough but leaves little room once shaping is on. microklippy's README
+has the full table, the per-chip estimates and how good they are.
+
+Not done yet: more than one board, probes and bed meshes, sensorless homing,
+TMC drivers, macros, a network API, the P4 itself.
 
 ## Next phases
 
-1. **Motion, the go/no-go.** Step generation for every kinematics, input
-   shaping, pressure advance and step compression, compared with Klipper's
-   steps on long prints, and timed: the motion core must keep up on a P4 core.
-2. **Printer features.** Heaters, fans, probes, TMC drivers, several boards,
-   macros.
-3. **The ESP32-P4.** The no_std crates on the board, the two cores as tasks,
-   the boards on its UARTs, USB and CAN.
-4. **The web UI.** A Moonraker-compatible API, so that Mainsail and Fluidd
-   work as they are.
+microklippy's `docs/roadmap.md` has them:
+
+- printer features: probes, TMC drivers, several boards, macros;
+- the ESP32-P4 itself;
+- a light web interface;
+- a Raspberry Pi Pico 2 side target;
+- stock vendor printers;
+- a Klipper Proxy.
 
 ## Trying it
 
