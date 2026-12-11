@@ -507,7 +507,8 @@ to a real one.
   switches it. A K2 finds its camera at its first start (master-server resets the camera, which
   makes the OTG port a host), but not after an ordinary restart: what makes the port a host on
   a real K2 is not known.
-- **The Sovol SV08**: a plain UVC camera (its real module's id is not known); crowsnest streams it.
+- **The Sovol SV08 and the QIDI Plus 4**: a plain UVC camera (their real modules' ids are not known);
+  crowsnest (SV08) and webcamd (Plus 4) stream it.
 - **The places** of the cameras are measured where a picture of the real printer was found
   (the Creator 5); the others are guesses, said in `scribbler attach ID`.
 

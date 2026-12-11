@@ -15900,3 +15900,18 @@ tree - an older one has no camera control, so pulling its plug fails with "Prope
   picture (no signal). Back in: /dev/video0 again.
 - Not done: a timelapse (moonraker-timelapse takes frames on TIMELAPSE_TAKE_FRAME from the slicer's layer
   change; not tried).
+
+## Built-in cameras, part 4: the QIDI Plus 4's camera (2026-12-11, job cams)
+
+QIDI's spec page lists a camera ("Low Framerate Camera, up to 1080P") and a review shows it pre-installed;
+models.json said "No camera". The image runs webcamd (MainsailOS's mjpg-streamer script) on /dev/v4l/webcam0,
+640x480 at 10, behind nginx's /webcam/ for Fluidd; QIDI's edited 60-persistent-v4l.rules link any USB video node
+as /dev/v4l/webcamN (no VID:PID). uvcvideo is a module. The camera's model and USB id are not known.
+
+- The Plus 4's host board (`qidi/plus4-rk3328`) has a CAM connector; the template `qidi/plus4` has `cam`
+  (camera/uvc, res 1920x1080). attachments.json: its place (guessed) and an rk3328 kernel row.
+
+**Seen** (a new Plus 4 from QIDI's image PLus4_2024_6_29, my builds): /dev/v4l/webcam0 -> video4; webcamd "Done
+bring up all configured video device", mjpg_streamer running; Fluidd's camera URL through the forwarded web port
+gives the camera's picture (p4-snap.jpg). Pulled: mjpg_streamer "Error grabbing frames", "Unable to stop capture:
+No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, off in the image's database).

@@ -29,6 +29,11 @@
       "device": "/dev/ttyS2",
       "note": "the tool head chip's line ([mcu] serial), 500000 baud; the cable to the tool head. (ttyS1 is the serial screen's.)",
       "label": "functional"
+    },
+    "CAM": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the camera's USB port (the Plus 4's camera; which socket is not established)"
     }
   },
   "labels_known": false,
