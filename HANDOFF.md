@@ -16124,3 +16124,52 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   asks; the CR-10 SE's self-check with both sensors.
 - **Private-env note:** the ke-stock recipe's WPA join ("scribbler") failed at step 20 in this job's private work folder;
   "scribbler-open" joined from the screen. Not looked into.
+
+## The SV08's and the EBB36's ADXL345: an accelerometer on a controller chip's SPI (job accel2, 2026-12-11)
+
+- **What was missing:** the SV08's `[adxl345]` (`cs_pin: extra_mcu:PB12`, no `spi_bus`: Klipper takes the STM32F1's first
+  bus, SPI2 on PB13-PB15) was described as `"accel_spi"` and nothing answered on the bus (it read 0xff). The F103's SPI2 was
+  modelled in stm32_usbfs.c but called a `spi_byte` hook that nobody set.
+- **Emulator:** stm32_usbfs.c's SPI2 now calls the board's `spi_bus_byte(board, 2, byte)` (printer_boards.c
+  board_spi_bus_byte(): the device selected on that bus of that chip; the U1's LIS2DW on the AT32's SPI1 already worked so);
+  gd32f303.h loses the unused `spi_byte`. A simulated chip's sensor answers by its select line (sim_spi()), whichever bus.
+- **Description:** sv08-toolhead.json rev 2: `ACCEL` has `"bus": 2`. bridge.rs: an `accel/adxl345-spi` on a chip's
+  connector is an `"accels"` entry (`cs`, `bus` from the connector, `map`, `feels`, `hz`, `resonance`), as the U1's LIS2DW;
+  cfg.rs's Sovol path gives the same for the SV08's printer.cfg (after the fans, where the description has them), so the
+  template still equals cfg.rs byte for byte (testdata desc-sv08-stock and templates/sovol-sv08 regenerated). draft.rs:
+  an `"accels"` ADXL345 without software pins drafts to `accel/adxl345-spi`. The old `"accel_spi"` key is still read by
+  the draft (older descriptions), no longer written.
+- **The EBB36:** ebb36-v1.2.json rev 2: `ACCEL` is now `spi-soft` with all four lines (cs PB12, clock PB10, MOSI PB11,
+  MISO PB2: the G0B1's SPI2 pins). BTT's sample configuration reads it by software SPI on those pins; Klipper's own sample
+  names the bus by its pins (`spi_bus: spi2_PB2_PB11_PB10`: MISO, MOSI, clock). Before, BTT's form put only 8 of 12 lines on
+  the EBB36's connectors (the import fell back to a bare chip) and Klipper's form was "unread". cfg.rs now reads a bus
+  whose name gives its pins as those lines (`named_bus`), so both import onto `ebbcan.ACCEL` (12 of 12). The G0B1 is
+  simulated only: its sensor answers by the select line either way. A bus named without pins (`spi2`) stays unread.
+- **The chips' USB and CAN lines are held (klipper_sim_board.c.inc, sim_line_rx()):** the first simulated SV08 run of
+  Sovol's Auto-Calibrate shut the main chip down 53 Hz into the Y sweep: "MCU 'mcu' shutdown: Move queue overflow", with
+  mcu.err's "mcu was up to 45.4 ms behind" at that moment (host load about 10). The UART chips have had this since
+  2026-12-03 (gd32f303.c usart_hold_run()); a simulated chip's USB and CAN bytes were still handed over at once. Now each
+  chunk reaches the model when the machine's time is at the host's (slowed) time of its coming (QEMU_CLOCK_VIRTUAL_RT); at
+  once when not behind. `SCRIBBLER_LINE_HOLD=0` hands them over as before. The emulated F103's cable (stm32_usbfs.c
+  cable_receive()) the same: Sovol's Belt test with the chips emulated died the same way at 29 Hz (mcu 60 ms behind, host
+  load 15) before it. The AT32F415's OTG cable (the U1's heads, at32.c) is still not held.
+- **Seen** (fast heating on, outside off; host load 5-15 from other work):
+
+  | Printer | Chips | What | Recommended | PSD peaks | Time |
+  |---|---|---|---|---|---|
+  | SV08 (Sovol 2.3.3, chips 7.22) | simulated | ACCELEROMETER_QUERY, then Advanced > Auto-Calibrate from the knob | mzv 52.6 / mzv 43.8 Hz, SAVE_CONFIG | 51.6 / 42.2 Hz | 9 min |
+  | SV08 | simulated | Advanced > Belt test (SHAPER_CALIBRATE TEST=1, FIRMWARE_RESTART) | the same; LCD "x 52.6, y 43.8" | 51.6 / 42.2 Hz | 10 min |
+  | SV08 | emulated | Auto-Calibrate | mzv 52.6 / mzv 43.8 Hz | 51.6 / 42.2 Hz | 11 min |
+  | SV08 | emulated | Belt test (after the cable hold; before it: Move queue overflow at 29 Hz) | the same; LCD "x 52.6, y 43.8" | 51.5 / 42.2 Hz | 10.5 min |
+  | generic-cb1: Octopus (emulated) + EBB36 on CAN (simulated), BTT's software-SPI [adxl345] | mixed | G28, SHAPER_CALIBRATE | zv 51.8 / mzv 43.6 Hz | 51.6 / 42.2 Hz | 6 min |
+
+  ACCELEROMETER_QUERY: SV08 simulated 333, -259, 10496 and 259, -444, 10955; emulated -37, -370, 10457; EBB36 74, -37,
+  10917 mm/s^2 (gravity on Z plus the datasheet offsets and noise). The model's modes are the defaults (52 / 43 Hz); Klipper's
+  bins are 1.56 Hz apart. On the CB1, `can0` was brought up over adb as BTT's docs have the owner do
+  (/etc/network/interfaces.d/can0, 1 Mbit/s). Klipper's form `spi_bus: spi2_PB2_PB11_PB10` imports to the same part, but the
+  CB1 image's Klipper (v0.12.0-125) has no such bus: "Unknown spi_bus" from klippy, as a real EBB36 would give with it.
+- **Driving the SV08's knob from a script:** its LCD's VNC socket (run/vnc.sock) takes the window's own gestures: wheel down
+  (button mask 16) turns right / down a list, wheel up (8) left, button 1 held ~0.3 s presses (rfb.rs, widgets.h turnKnob()).
+  From the status screen: press, 7 right to "Advanced", press, then 2 right "Belt test" or 3 right "Auto-Calibrate", press.
+- **Open:** the AT32F415 OTG cable (U1 heads) is not held; the CR-10 SE's Y peaks 2-4 % low on simulated chips (job accel) are
+  not explained by this (here, on chip-side sensors, the peaks sit on the nearest bins in both modes).

@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "bigtreetech/ebb36-v1.2",
-  "rev": 1,
+  "rev": 2,
   "name": "BigTreeTech EBB36 CAN v1.2 (STM32G0B1)",
   "about": "A tool head board on CAN (or USB): the extruder's driver (a TMC2209, soldered), the hot end's heater and thermistor, two fans, an ADXL345, probe and endstop inputs. Its chip is simulated only for now.",
   "chips": [
@@ -117,11 +117,14 @@
       "label": "printed"
     },
     "ACCEL": {
-      "type": "spi",
+      "type": "spi-soft",
       "signals": {
-        "cs": "mcu.PB12"
+        "cs": "mcu.PB12",
+        "clk": "mcu.PB10",
+        "mosi": "mcu.PB11",
+        "miso": "mcu.PB2"
       },
-      "note": "the ADXL345 soldered on, on the chip's SPI2 (clock PB10, MISO PB2, MOSI PB11)",
+      "note": "the ADXL345 soldered on, its clock, MOSI and MISO on the chip's SPI2 pins: Klipper reads it either by software SPI on these pins (BTT's own sample configuration) or by the chip's SPI2 (Klipper's sample: spi_bus spi2_PB2_PB11_PB10)",
       "label": "functional"
     }
   },

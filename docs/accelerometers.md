@@ -22,6 +22,7 @@ tested and what wasn't.
 - [Testing input shapers](#testing-input-shapers)
 - [Work that needs phase: the export, motor phase, planted disturbances](#work-that-needs-phase-the-export-motor-phase-planted-disturbances)
 - [The Nebula Pad's accelerometer](#the-nebula-pads-accelerometer)
+- [An accelerometer on a chip's SPI controller: the SV08 and the EBB36](#an-accelerometer-on-a-chips-spi-controller-the-sv08-and-the-ebb36)
 - [Timing between chips](#timing-between-chips)
 - [Known limits and open questions](#known-limits-and-open-questions)
 - [Where it lives in the code](#where-it-lives-in-the-code)
@@ -33,11 +34,8 @@ The accelerometer chip is emulated at register level. The printer's own firmware
 SPI exactly as on the real board. Klipper's `ACCELEROMETER_QUERY`, `TEST_RESONANCES`,
 `SHAPER_CALIBRATE` and the makers' own self-checks (Creality's input-shaping step) all run unchanged.
 
-Three sensors are modelled: the ADXL345, the LIS2DW12 and the LSM6DSO. Some printers have one that
-is not:
-
-- the SV08's ADXL345, on a hardware SPI bus of its tool head's chip, which is not emulated either.
-- the SC7A20 that a U1 tool head may carry in place of an LIS2DW12.
+Three sensors are modelled: the ADXL345, the LIS2DW12 and the LSM6DSO. The SC7A20 that a U1 tool
+head may carry in place of an LIS2DW12 is not.
 
 In the last column, **emulated** means the chips ran the maker's own firmware, and **simulated**
 means our model of that firmware ran instead (docs/fidelity.md). "Not checked" means no such run
@@ -60,12 +58,13 @@ has been recorded.
 | K3 | LSM6DSO | the tool head's chip; also used for its sensorless "knock" homing | Emulated: the self-check's input shaping (2026-12-02); knock homing (2026-12-06, below). Simulated: knock homing (2026-12-06); input shaping not checked |
 | SPARKX i7 | 2 x LIS2DW12 | X on the tool head's chip, Y on the chip under the bed | Emulated: the self-check's input shaping (2026-11-30). Simulated: not offered for this printer |
 | SPARKX i8 | 2 x LIS2DW12 | X on the tool head's chip, Y on the chip under the bed (the i7's board) | Emulated: the self-check's input shaping (2026-12-01). Simulated: not offered for this printer |
-| SV08 | ADXL345, not modelled | the tool head's chip, on a hardware SPI bus | none: the emulator has no accelerometer for it |
+| SV08 | ADXL345 | the tool head's chip (an STM32F103), its SPI2 | Sovol's own menu items from the knob (Advanced: "Auto-Calibrate", "Belt test"), both run `SHAPER_CALIBRATE`. Emulated: mzv 52.6 / 43.8 Hz, PSD peaks 51.6 / 42.2 Hz (Auto-Calibrate) and 51.5 / 42.2 Hz (Belt test, which shows "x 52.6, y 43.8" on the LCD). Simulated: the same recommendations, peaks 51.6 / 42.2 Hz, in both (2026-12-11, below) |
 | U1 | LIS2DW12 or SC7A20 in each tool head; only the first head's is in Snapmaker's configuration. The LIS2DW12 is modelled, the SC7A20 is not | the tool head's chip, its SPI1 | Emulated: `SHAPER_CALIBRATE`, mzv 53.6 / 44.2 Hz (2026-12-03), and the vibration step of Snapmaker's first-start calibration (2026-12-03). Simulated: `SHAPER_CALIBRATE`, the same (2026-12-05) |
 | Creator 5 | LIS2DW12 | the eBoard on the carriage (an N32G455), its SPI1 | not checked |
 | Creator 5 Pro | LIS2DW12 | the eBoard on the carriage (an N32G455), its SPI1 | On OpenCreator (Kalico). Emulated: `ACCELEROMETER_QUERY`, `SHAPER_CALIBRATE`, mzv 51.4 / 39.6 Hz (2026-12-04). Simulated: `SHAPER_CALIBRATE`, mzv 51.6 / 41.0 Hz (2026-12-04) |
 | Creator 5 (OpenCreator from Scratch) | as the Creator 5 | as the Creator 5 | not checked |
 | Creator 5 Pro (OpenCreator from Scratch) | as the Creator 5 Pro | as the Creator 5 Pro | not checked |
+| A generic Klipper printer with an EBB36 | ADXL345 | the EBB36's chip (an STM32G0B1), software SPI or its SPI2 | On a CB1 with an Octopus: `SHAPER_CALIBRATE`, zv 51.8 / mzv 43.6 Hz, PSD peaks 51.6 / 42.2 Hz (2026-12-11, below). The EBB36's chip is always simulated |
 
 The Creator 5's sensor is the one OpenCreator's configuration names. FlashForge's own
 configuration has its `[adxl345]` commented out; what FlashForge's firmware uses was not looked
@@ -663,6 +662,53 @@ on, 2026-12-11):
   then the same for the bed): both steps passed, mzv 52.2 Hz in X and mzv 43.8 Hz in Y, saved
   to printer.cfg by the screen; 12 minutes on the host.
 
+## An accelerometer on a chip's SPI controller: the SV08 and the EBB36
+
+- **The SV08.** Its ADXL345 sits on the tool head board, on the STM32F103's SPI2 (select PB12).
+  Sovol's `[adxl345]` names no bus, so Klipper takes the chip's first one, which on an STM32F1 is
+  SPI2. The emulated chip's SPI2 sends each byte to whatever device is selected on that bus,
+  as the U1's and the Creator 5's chips already did for their LIS2DW12s. A simulated chip finds
+  the sensor by its select line, whichever bus it is on.
+- **The EBB36 (v1.2).** Its ADXL345 is wired to PB12 (select), PB10 (clock), PB11 (MOSI) and PB2
+  (MISO), which are the STM32G0B1's SPI2 pins. BTT's sample configuration reads it by software
+  SPI on those pins; Klipper's own sample uses the chip's SPI2 under a name that lists the pins
+  (`spi_bus: spi2_PB2_PB11_PB10`). Both are imported as the same part on the board's `ACCEL`
+  connector. The EBB36's chip is always simulated, and its sensor answers either way.
+- **The chips' lines.** In the first simulated run of Sovol's Auto-Calibrate, the main chip shut
+  down 53 Hz into the Y sweep ("Move queue overflow"): its emulator had fallen 45 ms behind on a
+  busy host, and the moves Klipper sent for places that were about to free up arrived before
+  the chip's clock had got there. A chip's UART has held each byte until the machine's time
+  reaches the moment it came since 2026-12-03; now so do a simulated chip's USB and CAN lines
+  and the emulated STM32F103's USB cable. The emulated Belt test had failed the same way at
+  29 Hz (the chip 60 ms behind, host load 15) before that.
+
+**Checked on an SV08** (Sovol's image 2.3.3, chip firmware 7.22, fast heating on, 2026-12-11; host
+load 5 to 15 from other work). Both items were chosen from the knob, through the window:
+
+| Run | Chips | `ACCELEROMETER_QUERY` (mm/s²) | Recommended | PSD peaks | Time |
+|---|---|---|---|---|---|
+| Auto-Calibrate | simulated | 259, -444, 10955 | mzv 52.6 Hz in X, mzv 43.8 Hz in Y | 51.6 / 42.2 Hz | 9 min |
+| Belt test | simulated | - | the same; the LCD shows "x 52.6, y 43.8" after the restart | 51.6 / 42.2 Hz | 10 min |
+| Auto-Calibrate | emulated | -37, -370, 10457 | mzv 52.6 / mzv 43.8 Hz | 51.6 / 42.2 Hz | 11 min |
+| Belt test | emulated | - | the same, and the same on the LCD | 51.5 / 42.2 Hz | 10.5 min |
+
+The model's modes are the defaults, 52 Hz in X and 43 Hz in Y. Klipper's spectrum has bins about
+1.56 Hz apart, and the peaks land on the bins at 51.6 and 42.2 Hz, as on the KE (51.5 / 42.1).
+Auto-Calibrate ends with `SAVE_CONFIG`, which writes the shaper into printer.cfg as on the real
+printer. The Belt test saves the two frequencies in `saved_variables.cfg` (`x_freq`, `y_freq`)
+and restarts the firmware, after which a delayed macro puts them on the LCD.
+
+**Checked on a generic printer** (`generic-cb1`: BTT's CB1 image V2.3.4, an Octopus v1.1 on USB,
+emulated, and an EBB36 v1.2 on CAN at 1 Mbit/s, simulated; Klipper v0.12.0-125 on both chips;
+fast heating on, 2026-12-11). The configuration is a Voron 2.4's with BTT's sample `[adxl345]`
+(software SPI on PB10 / PB11 / PB2) and `[resonance_tester] accel_chip: adxl345`. The import
+put the sensor on `ebbcan.ACCEL` (12 of the chip's 12 lines on the EBB36's connectors; before,
+8 of 12, and the chip fell back to a bare board). `can0` was brought up over adb as BTT's
+instructions have the owner do. `ACCELEROMETER_QUERY`: 74, -37, 10917 mm/s². `G28`, then
+`SHAPER_CALIBRATE`: zv 51.8 Hz in X, mzv 43.6 Hz in Y, PSD peaks 51.6 / 42.2 Hz, 6 min.
+Klipper's form, `spi_bus: spi2_PB2_PB11_PB10`, imports to the same part, but that Klipper's
+firmware does not have the bus yet ("Unknown spi_bus"), as on a real EBB36 with that build.
+
 ## Timing between chips
 
 On many printers the accelerometer is on a different chip than the motors: the K1's nozzle board,
@@ -781,6 +827,7 @@ measurements.
 |---|---|
 | Resonance model, sensors, step history | `qemu/hw/arm/printer_boards.c` (`ResProfile`; the ADXL345, LIS2DW and LSM6DSO models) |
 | The Nebula Pad's accelerometer | `qemu/hw/mips/x2000_spi_pins.c` (the pad's bus), `qemu/hw/arm/host_accel.c.inc` (the sensor, kept by chip 0's emulator; slowing time while it is read too slowly), `qemu/hw/misc/scribbler_host_spi.h` (the shared file) |
+| An accelerometer on a chip's SPI controller | `qemu/hw/arm/stm32_usbfs.c` (the STM32F103's SPI2, and its USB cable held while the chip is behind), `qemu/hw/arm/printer_boards.c` (`board_spi_bus_byte()`), `qemu/hw/arm/klipper_sim_board.c.inc` (a simulated chip's: `sim_spi()`; its USB and CAN lines held: `sim_line_rx()`) |
 | Profile format and the hardware-description hook | `host/core/parts/README.md` |
 | `scribbler vib` | `host/core/src/vib.rs`, `host/cli/src/main.rs`; the sensors' files: `qemu/hw/arm/printer_boards.c` (`AccelLog`) |
 | Profile fitting | `tools/resonance-fit.py` |

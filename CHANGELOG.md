@@ -2,6 +2,10 @@
 
 What changed in each release of scribbler, newest first.
 
+## Unreleased
+
+- **Accelerometers that never answered now work:** the Sovol SV08's ADXL345 on its tool head's chip (Sovol's Auto-Calibrate and Belt test from the knob, with the chips emulated or simulated), the one on the Nebula Pad's cable (Ender-3 V3 KE, the CR-10 SE's Y sensor, the Ender-3 V3 SE kit), and the EBB36's on a generic Klipper printer, by software SPI as in BTT's sample configuration or by the chip's SPI2 as in Klipper's.
+
 ## 0.1.28 - 2026-12-11
 
 - **QIDI Plus 4: a simulated touch screen, now the default for new printers.** `screen=simulated` runs our own model of the TJC panel instead of its firmware: QIDI's program draws every page, answers the printer and takes taps exactly as the emulated panel does (all 139 pages, every reply, 219 taps compared), and QIDI's screen updater works through it. It takes a few per cent of a core instead of about half of one. `screen=emulated` runs the panel's own firmware for full fidelity, and printers made earlier keep their setting. In Settings (under "Faster, less faithful"), the New printer dialog, and `create`/`set`. What differs: the screen during an update is our own progress bar, and a picture too big for the panel draws nothing instead of overrunning its memory.

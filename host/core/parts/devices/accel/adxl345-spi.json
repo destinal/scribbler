@@ -4,7 +4,7 @@
   "rev": 2,
   "kind": "accel",
   "name": "Analog Devices ADXL345 (hardware SPI)",
-  "about": "An ADXL345 on an SPI controller: a chip's own ([adxl345] with cs_pin and no software pins: the SV08's tool head; described (\"accel_spi\"), not simulated yet: that needs the chip's SPI controller), or the printer's computer's ([mcu rpi] with cs_pin: rpi:None: a Raspberry Pi's SPI0, which Klipper's Linux process reads; simulated, in the computer's emulator).",
+  "about": "An ADXL345 on an SPI controller: a chip's own ([adxl345] with cs_pin and no software pins: the SV08's tool head, its STM32F103's SPI2 - the bus's number is the connector's \"bus\"; simulated, by the chip's SPI controller where the chip is emulated, by its select line where it is simulated), or the printer's computer's ([mcu rpi] with cs_pin: rpi:None: a Raspberry Pi's SPI0, which Klipper's Linux process reads; simulated, in the computer's emulator).",
   "netlist": {
     "plugs": "spi",
     "signals": ["cs"],
@@ -21,22 +21,23 @@
       "feels": {
         "default": "xy",
         "values": ["xy", "x", "y"],
-        "about": "what it rides on: a tool head that goes both ways (xy), a tool head that goes in X only, a bed that goes in Y (on the computer's SPI)"
+        "about": "what it rides on: a tool head that goes both ways (xy), a tool head that goes in X only, a bed that goes in Y"
       },
       "resonance_hz": {
         "default": null,
-        "about": "[X, Y] in Hz: how what it rides on rings, where the machine's is not the simulator's usual 52/43 - a guess (on the computer's SPI)"
+        "about": "[X, Y] in Hz: how what it rides on rings, where the machine's is not the simulator's usual 52/43 - a guess"
       },
       "resonance": {
         "default": null,
-        "about": "how what it rides on rings, mode by mode (README, Resonances; host/core/src/resonance.rs), as accel/lis2dw has it (on the computer's SPI)"
+        "about": "how what it rides on rings, mode by mode (README, Resonances; host/core/src/resonance.rs), as accel/lis2dw has it"
       }
     }
   },
   "sources": [
     "hw-netlist-design.md (format 3)",
-    "host/core/src/cfg.rs: [adxl345] (\"accel_spi\")",
+    "host/core/src/cfg.rs: [adxl345] (\"accels\")",
     "Klipper's docs: RPi_microcontroller.md, Measuring_Resonances.md",
-    "qemu/hw/arm/host_accel.c.inc"
+    "qemu/hw/arm/host_accel.c.inc",
+    "qemu/hw/arm/stm32_usbfs.c (the STM32F103's SPI2)"
   ]
 }

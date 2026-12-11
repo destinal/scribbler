@@ -957,7 +957,8 @@ scribbler detach ID cam
 
 (All of this, with what was checked and what is open, on one page: [docs/accelerometers.md](docs/accelerometers.md).)
 
-The emulated accelerometers (ADXL345 on the K1 family and the CR-10 SE's tool head, LIS2DW12 on
+The emulated accelerometers (ADXL345 on the K1 family, the CR-10 SE, the Nebula Pad's sensor, the
+SV08's tool head and an EBB36, LIS2DW12 on
 the Hi, Ender-3 V4, K2, SPARKX, U1 and Creator 5, LSM6DSO on the K3; every printer in
 docs/accelerometers.md's table) measure a model of what they ride on
 (qemu/hw/arm/printer_boards.c, `ResProfile`):
@@ -2247,7 +2248,12 @@ What was tested (2026-11-30), started from the launcher:
 - **Not yet**: on a busy computer the gantry levelling at the print's start can fail with
   "Communication timeout during homing probe"; once, with the computer's disk busy, the board
   stood still for about a minute two thirds into a print and Klipper stopped (cause unknown). The main chip's emulator still falls behind by up to 36 ms now and then while
-  printing. No accelerometer (its bus is there, nothing on it), Ethernet, camera or sound.
+  printing. No Ethernet or sound.
+- **The accelerometer**: the ADXL345 on the tool head, on its STM32F103's SPI2 (select PB12),
+  with the chips emulated or simulated. Sovol's own menu items (Advanced, "Auto-Calibrate" and
+  "Belt test") run `SHAPER_CALIBRATE` from the knob: mzv 52.6 Hz in X and mzv 43.8 Hz in Y
+  either way, the Belt test's "x 52.6, y 43.8" on the LCD after its restart (2026-12-11,
+  docs/accelerometers.md).
 - **The optional 5-inch HDMI touch screen** (`screen=touch` or `screen=both`): Sovol's image
   runs KlipperScreen on it, under X on the kernel's framebuffer. **A framebuffer stands in for
   the HDMI display engine**: the H616's display engine, TCON and HDMI controller are not

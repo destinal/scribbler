@@ -205,7 +205,6 @@ struct GD32State {
     /* an STM32F103 (stm32f103(); stm32_usbfs.c): such a whole chip with ST's USB device controller and SPI2 */
     bool stm32;
     struct Stm32Usb *usb;
-    uint8_t (*spi_byte)(void *board, uint8_t out);      /* SPI2 sent a byte: what came back on the bus */
 
     /* an Artery AT32F403A or AT32F415 (at32f403a(), at32f415(); at32.c): such a whole chip with Artery's own parts */
     int at32;                       /* 0: not one; else AT32_F403A, AT32_F415 */

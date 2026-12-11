@@ -1773,15 +1773,29 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
     let bus = |s: &Section| -> Option<(String, String, String)> {
         Some((p.pin(s.get("spi_software_sclk_pin"))?, p.pin(s.get("spi_software_mosi_pin"))?, p.pin(s.get("spi_software_miso_pin"))?))
     };
+    // a hardware bus whose name says its pins (an STM32's "spi2_PB2_PB11_PB10": MISO, MOSI, clock), on the chip of the
+    // select line: the same lines as software SPI on those pins (the EBB36's ADXL345: Klipper's sample has the bus, BTT's
+    // the software SPI); a simulated chip's sensor answers either way, by its select line
+    let named_bus = |s: &Section| -> Option<(String, String, String)> {
+        let chip = s.get("cs_pin")?.trim().trim_start_matches(['!', '^', '~']).split_once(':').map(|(c, _)| c.trim().to_string());
+        let name = s.get("spi_bus")?.trim().to_string();
+        let mut parts = name.split('_').skip(1);
+        let mut on = || -> Option<String> {
+            let pin = parts.next()?.to_string();
+            p.pin(Some(&chip.as_ref().map(|c| format!("{c}:{pin}")).unwrap_or(pin)))
+        };
+        let (miso, mosi, clk) = (on()?, on()?, on()?);
+        name.starts_with("spi").then_some((clk, mosi, miso))
+    };
     for (name, s) in cfg.iter() {
         if name.split_whitespace().next() != Some("adxl345") {
             continue;
         }
         let Some(cs) = p.pin(s.get("cs_pin")) else { continue };
-        if let Some((clk, mosi, miso)) = bus(s) {
+        if let Some((clk, mosi, miso)) = bus(s).or_else(|| named_bus(s)) {
             d.insert("accel".into(), json!({"cs": cs, "clk": clk, "mosi": mosi, "miso": miso, "map": axes(s)}));
         }
-        break; // one on a hardware SPI bus: not simulated
+        break; // one on a hardware SPI bus that does not name its pins: not simulated
     }
     // Creality's [accel_chip_proxy] (the Ender-5 Max, the CR-10 SE from 1.2): an ADXL345's pins and a LIS2DW's, the same
     // ones; the proxy takes whichever answers. Ours is the ADXL345 (the simulator's model answers its probe)
@@ -2373,11 +2387,10 @@ fn mesh_bed(lo: [f64; 2], hi: [f64; 2], probe: [f64; 2]) -> [f64; 2] {
 ///   [z_offset_calibration] endstop_xy_position: "pad";
 /// - heaters read through a [thermistor] table of the configuration's own: "thermistor_tables" (any
 ///   printer's, not only Sovol's: `thermistor_tables`);
-///   (the simulator reads all of these, qemu/hw/arm/printer_boards.c; the accelerometer on the
-///   SPI bus it does not: that needs the chip's SPI controller)
+///   (the simulator reads all of these, qemu/hw/arm/printer_boards.c)
 /// - a hot-end fan with a tachometer_pin: a "fans" entry, where no other speed signal is given;
 /// - a filament switch that is high when filament is there: "held_high";
-/// - an [adxl345] on a hardware SPI bus: "accel_spi".
+/// - an [adxl345] on the tool head chip's SPI2: an "accels" entry with "bus": 2.
 fn sovol_gantry(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<String>) {
     let pair = |text: Option<&String>| -> Vec<[f64; 2]> {
         let v: Vec<f64> = text.map(|t| t.split([',', '\n']).filter_map(|v| v.trim().parse().ok()).collect()).unwrap_or_default();
@@ -2502,10 +2515,30 @@ fn sovol_gantry(p: &Printer, d: &mut Map<String, Value>, guesses: &mut Vec<Strin
     if !high.is_empty() {
         d.insert("held_high".into(), Value::Object(high));
     }
+    // the tool head's ADXL345 on its chip's SPI2 (Klipper's first bus on an STM32F1, taken when spi_bus is not given):
+    // among the accelerometers, after the fans, where the description has them
     if let Some(s) = p.sec("adxl345").filter(|s| !s.contains_key("spi_software_sclk_pin") && p.sec("probe_pressure").is_some()) {
-        if let Some(cs) = p.pin(s.get("cs_pin")) {
-            d.insert("accel_spi".into(), json!({"type": "adxl345", "cs": cs, "bus": s.get("spi_bus").map(|b| b.trim().to_string()).unwrap_or_default(),
-                                               "axes_map": s.get("axes_map").map(|b| b.trim().to_string()).unwrap_or_else(|| "x,y,z".into())}));
+        let spi2 = s.get("spi_bus").is_none_or(|b| b.trim() == "spi2");
+        if let (Some(cs), true) = (p.pin(s.get("cs_pin")), spi2) {
+            let mut amap = [0i64; 3];
+            let map = s.get("axes_map").cloned().unwrap_or_else(|| "x,y,z".into());
+            for (printer_axis, m) in map.split(',').map(str::trim).enumerate().take(3) {
+                if let Some(chip_axis) = "xyz".find(m.trim_start_matches('-')) {
+                    amap[chip_axis] = if m.starts_with('-') { -(printer_axis as i64 + 1) } else { printer_axis as i64 + 1 };
+                }
+            }
+            let a = json!({"type": "adxl345", "cs": cs, "bus": 2, "map": amap, "feels": "xy"});
+            let was = std::mem::take(d);
+            for (k, v) in was {
+                let after = k == "fans";
+                d.insert(k, v);
+                if after {
+                    d.insert("accels".into(), json!([a.clone()]));
+                }
+            }
+            if !d.contains_key("accels") {
+                d.insert("accels".into(), json!([a]));
+            }
         }
     }
 }
@@ -2965,7 +2998,7 @@ cut_pos_max:-10
         assert_eq!(d["thermistor_tables"]["bed"]["pullup"], json!(4700.0));
         assert_eq!(d["fans"], json!([{"drive0": "1:PA6", "drive1": null, "tach": "1:PA1", "drive_low": false, "ppr": 1.0}]));
         assert_eq!((&d["held_high"], &d["held_low"]), (&json!({"0": "0:PE9"}), &json!({})));
-        assert_eq!(d["accel_spi"]["cs"], json!("1:PB12"));
+        assert_eq!(d["accels"], json!([{"type": "adxl345", "cs": "1:PB12", "bus": 2, "map": [1, 2, 3], "feels": "xy"}]));
         assert_eq!((&d["hotend"]["adc_channel"], &d["bed"]["adc_channel"]), (&json!(5), &json!(15)));
     }
 
@@ -3094,6 +3127,34 @@ cut_pos_max:-10
         let (d, _) = describe_with(&path, Some(&fw), &hints).unwrap();
         assert_eq!(d["accels"][0]["clk"], json!("0:PA5"));
         assert_eq!(d["accels"][0].get("bus"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_ebb36s_adxl345_by_software_spi_or_by_the_bus_that_names_its_pins() {
+        let dir = std::env::temp_dir().join(format!("scribbler-cfg-ebbaccel-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("printer.cfg");
+        // BTT's sample configuration: software SPI on PB10 / PB11 / PB2
+        let base = "[mcu]\nserial: /dev/ttyACM0\n[mcu EBBCan]\ncanbus_uuid: 4b194b3a6c2d\n[printer]\nkinematics: corexy\n\
+                    [adxl345]\ncs_pin: EBBCan: PB12\nspi_software_sclk_pin: EBBCan: PB10\nspi_software_mosi_pin: EBBCan: PB11\n\
+                    spi_software_miso_pin: EBBCan: PB2\naxes_map: x,y,z\n";
+        let want = json!({"cs": "1:PB12", "clk": "1:PB10", "mosi": "1:PB11", "miso": "1:PB2", "map": [1, 2, 3]});
+        std::fs::write(&path, base).unwrap();
+        let (d, _) = describe_with(&path, None, &Hints::default()).unwrap();
+        assert_eq!(d["accel"], want);
+        // Klipper's: the chip's SPI2 on those pins, by the bus's name (MISO, MOSI, clock) - the same lines
+        let named = base.replace(
+            "spi_software_sclk_pin: EBBCan: PB10\nspi_software_mosi_pin: EBBCan: PB11\nspi_software_miso_pin: EBBCan: PB2",
+            "spi_bus: spi2_PB2_PB11_PB10",
+        );
+        std::fs::write(&path, &named).unwrap();
+        let (d, _) = describe_with(&path, None, &Hints::default()).unwrap();
+        assert_eq!(d["accel"], want);
+        // a bus that does not name its pins: not simulated (none of the chip's SPI controllers is known here)
+        std::fs::write(&path, named.replace("spi2_PB2_PB11_PB10", "spi2")).unwrap();
+        let (d, _) = describe_with(&path, None, &Hints::default()).unwrap();
+        assert_eq!(d.get("accel"), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -48,6 +48,11 @@ typedef struct SimChip {
     KsUsb *usb;
     CharFrontend usb_chr;
     QEMUTimer *usb_timer;
+    /* bytes from the printer's computer on USB or CAN that came while this emulator was behind: each chunk reaches
+       the model when the machine's time is at the host's time of its coming (sim_line_rx()) */
+    GQueue line_held;
+    QEMUTimer *line_timer;
+    bool line_hold_off;                 /* SCRIBBLER_LINE_HOLD=0: handed over as they come */
     /* a chip whose line is a CAN bus (an attached toolhead board, can=): Klipper's framing (klipper_sim_can.c.inc) */
     KsCan *can;
     bool stage;                         /* an N32's boot stage has the line until it jumps (klipper_sim_c5_board.c.inc) */
@@ -117,14 +122,69 @@ static void sim_can_send(void *opaque, uint32_t id, const uint8_t *data, int len
     }
 }
 
-static void sim_can_rx(void *opaque, const uint8_t *buf, int len)
-{
-    SimChip *c = opaque;
+/*
+ * Bytes from the printer's computer for a chip on USB or CAN.  As on a UART (gd32f303.c,
+ * usart_hold_run(): the reasons are there), they are not the chip's before the machine's time has
+ * reached the moment they came: this emulator falls behind the host's time now and then, by tens
+ * of milliseconds on a busy host, and a move handed over at once to a chip that is behind reached a
+ * queue whose places were not free yet by the chip's clock ("Move queue overflow", seen on the
+ * SV08's main chip, 45 ms behind, in a resonance sweep).  At once when the emulator is not behind,
+ * which is nearly always.  SCRIBBLER_LINE_HOLD=0 hands them over as they come.
+ */
+typedef struct SimHeld {
+    int64_t at;                         /* the machine's time they are the chip's */
+    int len;
+    uint8_t data[];
+} SimHeld;
 
+static void sim_line_take(SimChip *c, const uint8_t *buf, int len)
+{
     if (c->mcu->line_bytes) {
         c->mcu->line_bytes(c->mcu->board, true, buf, len);
     }
     ksim_rx(c->k, buf, len, sim_clock(c, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+}
+
+static void sim_line_run(void *opaque)
+{
+    SimChip *c = opaque;
+    SimHeld *h;
+
+    while ((h = g_queue_peek_head(&c->line_held))) {
+        if (h->at > qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) {
+            timer_mod(c->line_timer, h->at);
+            return;
+        }
+        g_queue_pop_head(&c->line_held);
+        sim_line_take(c, h->data, h->len);
+        g_free(h);
+    }
+}
+
+static void sim_line_rx(SimChip *c, const uint8_t *buf, int len)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t at = c->line_hold_off ? now : MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
+    SimHeld *h, *last = g_queue_peek_tail(&c->line_held);
+
+    if (!last && at <= now) {
+        sim_line_take(c, buf, len);
+        return;
+    }
+    if (!c->line_timer) {
+        c->line_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_line_run, c);
+    }
+    h = g_malloc(sizeof(*h) + len);
+    h->at = last ? MAX(at, last->at) : at;
+    h->len = len;
+    memcpy(h->data, buf, len);
+    g_queue_push_tail(&c->line_held, h);
+    sim_line_run(c);
+}
+
+static void sim_can_rx(void *opaque, const uint8_t *buf, int len)
+{
+    sim_line_rx(opaque, buf, len);
 }
 
 /* a frame from the bus, for a simulated chip on one (printer_boards.c boards_can_receive()) */
@@ -156,12 +216,7 @@ static void sim_usb_cable(void *opaque, const uint8_t *msg, int len)
 
 static void sim_usb_rx(void *opaque, const uint8_t *buf, int len)
 {
-    SimChip *c = opaque;
-
-    if (c->mcu->line_bytes) {
-        c->mcu->line_bytes(c->mcu->board, true, buf, len);
-    }
-    ksim_rx(c->k, buf, len, sim_clock(c, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)));
+    sim_line_rx(opaque, buf, len);
 }
 
 static int sim_usb_can_receive(void *opaque)
@@ -981,6 +1036,8 @@ static void sim_chip_init(BoardState *s)
     }
     c->board = s;
     c->mcu = &s->mcu[s->chip];
+    g_queue_init(&c->line_held);
+    c->line_hold_off = g_strcmp0(scribbler_getenv("LINE_HOLD"), "0") == 0;
     mine.opaque = c;
     if (on_can) {
         mine.canbus_id = sim_canbus_id;

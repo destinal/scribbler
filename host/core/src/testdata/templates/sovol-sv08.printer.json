@@ -183,6 +183,19 @@
       "ppr": 1.0
     }
   ],
+  "accels": [
+    {
+      "type": "adxl345",
+      "cs": "1:PB12",
+      "bus": 2,
+      "map": [
+        1,
+        2,
+        3
+      ],
+      "feels": "xy"
+    }
+  ],
   "z_motors": [
     {
       "step": "0:PC0",
@@ -289,12 +302,6 @@
   },
   "held_high": {
     "0": "0:PE9"
-  },
-  "accel_spi": {
-    "type": "adxl345",
-    "cs": "1:PB12",
-    "bus": "",
-    "axes_map": "x,y,z"
   },
   "guesses": [
     "where the frame stops stepper_x: [-0.5, 355.2]",

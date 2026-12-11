@@ -1248,15 +1248,36 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
                 }
                 accels.push(a);
             }
-            // an ADXL345 on a chip's own SPI controller (the SV08's tool head): described, not simulated yet
+            // an ADXL345 on a hardware SPI bus of a chip (the SV08's tool head: the STM32F103's SPI2, select PB12): the
+            // bus's number is the connector's ("bus"), the device the chip's SPI controller reaches there
+            // (qemu/hw/arm/printer_boards.c board_spi_bus_byte(); a simulated chip's by its select line)
             "accel" if p.is.ends_with("/adxl345-spi") => {
-                if let Some(cs) = p.signals.get("cs").filter(|_| !d.contains_key("accel_spi")) {
-                    d.insert(
-                        "accel_spi".into(),
-                        json!({"type": "adxl345", "cs": cs.text(), "bus": par(&p.params, "spi_bus").as_str().unwrap_or(""),
-                                                        "axes_map": par(&p.params, "axes_map").as_str().unwrap_or("x,y,z")}),
-                    );
+                let Some(map) = axes_map(par(&p.params, "axes_map").as_str().unwrap_or("")) else {
+                    refused.push(format!(
+                        "parts.{}.set.axes_map: {} is not three of x, y, z (each once, with - for the other way), such as \"x,-z,y\"",
+                        p.id,
+                        par(&p.params, "axes_map")
+                    ));
+                    continue;
+                };
+                let (Some(cs), Some(bus)) = (p.signals.get("cs"), p.connector["bus"].as_i64()) else {
+                    refused.push(format!(
+                        "parts.{}: an ADXL345 on a chip's SPI needs its select line and the bus's number (the connector's \"bus\")",
+                        p.id
+                    ));
+                    continue;
+                };
+                let feels = par(&p.params, "feels").as_str().unwrap_or("xy").to_string();
+                let mut a = json!({"type": "adxl345", "cs": cs.text(), "bus": bus, "map": map, "feels": feels});
+                if let Some(hz) = par(&p.params, "resonance_hz").as_array().filter(|hz| hz.len() == 2) {
+                    a["hz"] = json!(hz);
                 }
+                match resonance_of(p) {
+                    Ok(Some(r)) => a["resonance"] = r,
+                    Ok(None) => {}
+                    Err(e) => refused.push(e),
+                }
+                accels.push(a);
             }
             // the SPARKX i8's filament selector: a disc a motor turns, its places told by three light barriers
             "selector" => {

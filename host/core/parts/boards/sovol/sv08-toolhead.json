@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "sovol/sv08-toolhead",
-  "rev": 1,
+  "rev": 2,
   "name": "SV08 tool-head board (STM32F103)",
   "about": "The SV08's tool-head board, on USB.",
   "chips": [
@@ -56,6 +56,7 @@
     },
     "ACCEL": {
       "type": "spi",
+      "bus": 2,
       "signals": {
         "cs": "extra_mcu.PB12"
       },

@@ -605,6 +605,12 @@ What the import decides, and how it says so:
   `[adxl345]` with `cs_pin: rpi:None`) is an `accel/adxl345-spi` in the host board's SPI connector
   of its `spi_bus` (none given: `spidev0.0`), where the board has the computer's pin behind it
   (`host_pins`): on a Raspberry Pi 3, `"on": "host.SPI0"`.
+- **An ADXL345 on a controller chip's pins** is an `accel/adxl345` on a connector of type
+  `"spi-soft"` (the EBB36's `ACCEL`), whether the configuration drives the pins by software SPI
+  (BTT's sample configuration) or names the chip's hardware bus by its pins (Klipper's:
+  `spi_bus: spi2_PB2_PB11_PB10`, that is MISO, MOSI, clock). One on a bus whose name does not
+  give its pins is not read, except on the SV08: its tool head's ADXL345 is an
+  `accel/adxl345-spi` on a connector of type `"spi"` with `"bus": 2`, the STM32F103's SPI2.
 - **A chip's firmware** is `fw/CHIP.bin` in the printer's folder where its board names no file.
 - **Figures the configuration does not state** are marked `guessed`, `inferred` or
   `from-config`, on parts, joints and bodies (`"bed": {"size": [235, 235], "marks": {"size": "inferred"}}`).
@@ -758,7 +764,7 @@ A connector:
 | `role` | `"controller"` or `"device"` | For a serial line or bus: which end this is. |
 | `device` | text | On the host: the device file, such as `"/dev/ttyS1"`. |
 | `host_pins` | object | On the host: signal name → the computer's own pin, `gpioN`, where no controller chip is behind the connector. A Raspberry Pi 3's `SPI0` has `{"cs": "gpio8"}`: an ADXL345 plugged there (`accel/adxl345-spi`) is read by Klipper's Linux process (`[mcu rpi]`) and simulated in the computer's emulator. |
-| `baud`, `bus` | | A serial line's speed; a bus's name. |
+| `baud`, `bus` | | A serial line's speed; a bus's name. On a chip's SPI connector, `bus` is the number of the chip's SPI controller the part is on: the SV08 tool head's `ACCEL` has 2 (SPI2), the Snapmaker U1 head's 1. |
 | `volts`, `pullup_ohm`, `active`, `pull` | | Electrical facts the simulation uses: the voltage switched, an analogue input's pull-up, the level that means on (`"high"`, `"low"`), a pull resistor (`"up"`, `"down"`). |
 | `note` | text | A remark. |
 

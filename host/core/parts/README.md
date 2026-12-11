@@ -292,8 +292,8 @@ template's sources name; the hints are in the templates, as for the others).
   (`probe/sv08-pad`, rule "pad"), thermistors with the configuration's own table
   (`thermistor/table`, param `points`: `thermistor_tables`), a light strip (`led/ws2812`, rule
   "led": `leds`), the screen and its knob (`display/uc1701`, rule "display": `lcd`, its beeper the
-  machine's `sound/buzzer`), an ADXL345 on a hardware SPI controller (`accel/adxl345-spi`:
-  `accel_spi`), fans whose section names their speed signal (`fan/fan-tach` `"paired":
+  machine's `sound/buzzer`), an ADXL345 on the tool head chip's SPI2 (`accel/adxl345-spi` on
+  a connector with `"bus": 2`: an `accels` entry with that bus), fans whose section names their speed signal (`fan/fan-tach` `"paired":
   "configured"`: no guess) and their pulses a turn (`"ppr"`). The host's lines to the two chips are
   USB connectors (`"type": "usb"`, the device as Sovol's start script writes it at the
   printer's first start: udev's by-id name with the emulated chip's number; the stock image's

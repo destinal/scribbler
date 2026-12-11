@@ -1219,6 +1219,7 @@ impl Raise<'_> {
                 ("lis2dw", true) => "accel/lis2dw-soft",
                 ("lis2dw", false) => "accel/lis2dw",
                 ("lsm6dso", true) => "accel/lsm6dso",
+                ("adxl345", false) => "accel/adxl345-spi",
                 _ => {
                     all = false;
                     continue;

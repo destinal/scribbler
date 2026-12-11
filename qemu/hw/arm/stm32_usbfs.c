@@ -106,6 +106,9 @@ struct Stm32Usb {
     bool setup_waits;               /* a SETUP packet that could not be taken yet */
     uint8_t setup_ep, setup[8];
     UclParser parser;
+    /* the cable's bytes that came while this emulator was behind the host's time (cable_receive()) */
+    GQueue held;
+    QEMUTimer *hold_timer;
     /* SPI2 */
     uint32_t spi_cr1, spi_cr2;
     uint8_t spi_rx;
@@ -354,9 +357,8 @@ static int cable_can_receive(void *opaque)
     return 4096;
 }
 
-static void cable_receive(void *opaque, const uint8_t *buf, int size)
+static void cable_take(Stm32Usb *u, const uint8_t *buf, int size)
 {
-    Stm32Usb *u = opaque;
     unsigned body;
 
     while (ucl_parse(&u->parser, &buf, &size, &body)) {
@@ -364,6 +366,57 @@ static void cable_receive(void *opaque, const uint8_t *buf, int size)
             cable_message(u, u->parser.buf[0], u->parser.buf[1], u->parser.buf + UCL_HEADER, body);
         }
     }
+}
+
+/*
+ * What crosses the cable is not the chip's before the chip's time has reached the moment it
+ * came, as a UART's bytes (gd32f303.c, usart_hold_run(): the reasons are there).  Handed over
+ * at once, a move reached a chip that was behind the host's time before its queue had a free
+ * place by the chip's clock: "Move queue overflow" in Sovol's Belt test on the SV08's main chip,
+ * 60 ms behind on a busy host.  Kept in order, each piece at the host's (slowed) time of its
+ * coming; at once when the emulator is not behind.  SCRIBBLER_LINE_HOLD=0 hands it over as it
+ * comes.  (The other end only goes on once the chip has told it what each endpoint answers now,
+ * so a later hand-over only makes the host wait, as a busy chip would.)
+ */
+typedef struct CableHeld {
+    int64_t at;
+    int len;
+    uint8_t data[];
+} CableHeld;
+
+static void cable_hold_run(void *opaque)
+{
+    Stm32Usb *u = opaque;
+    CableHeld *h;
+
+    while ((h = g_queue_peek_head(&u->held))) {
+        if (h->at > qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL)) {
+            timer_mod(u->hold_timer, h->at);
+            return;
+        }
+        g_queue_pop_head(&u->held);
+        cable_take(u, h->data, h->len);
+        g_free(h);
+    }
+}
+
+static void cable_receive(void *opaque, const uint8_t *buf, int size)
+{
+    Stm32Usb *u = opaque;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    int64_t at = u->chip->hq_off ? now : MAX(now, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT));
+    CableHeld *h, *last = g_queue_peek_tail(&u->held);
+
+    if (!last && at <= now) {
+        cable_take(u, buf, size);
+        return;
+    }
+    h = g_malloc(sizeof(*h) + size);
+    h->at = last ? MAX(at, last->at) : at;
+    h->len = size;
+    memcpy(h->data, buf, size);
+    g_queue_push_tail(&u->held, h);
+    cable_hold_run(u);
 }
 
 /*
@@ -523,7 +576,8 @@ static void usb_write(Stm32Usb *u, unsigned reg, uint32_t val)
  * ---- SPI2 (0x40003800) ----
  * A master that sends a byte and has the answer at once.  Klipper's driver (src/stm32/spi.c)
  * writes the data register and waits for "received" (status bit 0).  What is on the bus is the
- * board's business (spi_byte); with nothing there the data line idles high.
+ * board's business (spi_bus_byte, bus 2: the SV08's tool head has its ADXL345 there, select
+ * PB12); with nothing there the data line idles high.
  */
 static uint32_t spi_read(GD32State *s, unsigned reg)
 {
@@ -549,7 +603,7 @@ static void spi_write(GD32State *s, unsigned reg, uint32_t val)
     case 0x04: u->spi_cr2 = val; break;
     case 0x0c:
         if (u->spi_cr1 & (1 << 6)) {
-            u->spi_rx = s->spi_byte ? s->spi_byte(s->board, val) : 0xff;
+            u->spi_rx = s->spi_bus_byte ? s->spi_bus_byte(s->board, 2, val) : 0xff;
             u->spi_full = true;
         }
         break;
@@ -619,6 +673,8 @@ void stm32f103(GD32State *s, int index, Chardev *usb)
     s->stm32 = true;
     s->usb = u;
     u->chip = s;
+    g_queue_init(&u->held);
+    u->hold_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, cable_hold_run, u);
     qemu_chr_fe_init(&u->chr, usb, &error_abort);
     qemu_chr_fe_set_handlers(&u->chr, cable_can_receive, cable_receive, cable_event, NULL, u, NULL, true);
 }
