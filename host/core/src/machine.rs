@@ -1192,8 +1192,9 @@ impl Machine {
         // a Nebula Pad printer made with adb on the line its board no longer gives adb (ttyS6): its script follows, once
         let adb_moved = crate::ingenic::adb_line_follows_board(self)?;
         // an image started by its extlinux.conf: U-Boot's part - the kernel, RAM disk and device tree it names (`extlinux`)
-        if self.board().is_ok_and(|b| b.image_kind() == crate::extlinux::KIND) {
-            crate::extlinux::boot_files(&self.image(), &self.dir)?;
+        // (and the parts of the board that are not modelled taken out of the device tree it is given)
+        if let Some(b) = self.board().ok().filter(|b| b.image_kind() == crate::extlinux::KIND) {
+            crate::extlinux::boot_files(&self.image(), &self.dir, &b.kernel_absent())?;
         }
         // a Raspberry Pi's card: the VideoCore firmware's part - kernel, RAM disk, device tree, overlays and its plan (`rpiboot`)
         if self.board().is_ok_and(|b| b.image_kind() == crate::rpiboot::KIND) {
@@ -3152,7 +3153,7 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         if extlinux {
             // the size of the board's eMMC module; adb as a unit of ours on the image's copy (as on the SV08's)
             crate::extlinux::fit_module(&image)?;
-            crate::extlinux::boot_files(&image, &dir)?;
+            crate::extlinux::boot_files(&image, &dir, &board.kernel_absent())?;
             if let Some(adbd) = &dev.adb {
                 crate::sovol::add_adb(&image, &dir, adbd, dev.adb_uart, dev.adb_keep)?;
                 say("adb: a unit on the printer runs nocry-adbd on port 5555 of its network");

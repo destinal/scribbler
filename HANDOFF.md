@@ -15210,3 +15210,27 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
 - **adb=off:** the printer's disk is byte for byte QIDI's image (then zeros up to the module's 32 GiB), nothing under
   /usr/local/sbin, no unit; `tweaks_on` empty.
 - **Not tested:** Windows and macOS (the same library code as the SV08's); a copy of an owner's own eMMC image.
+
+## QIDI Plus 4: a reboot or power-off no longer crashes the kernel (2026-12-10, job p4adb)
+
+- **The crash:** a reboot from inside (`systemctl reboot`, Moonraker's /machine/reboot, Fluidd's button) never came back. The guest
+  kernel panicked in device_shutdown: rockchip_drm_platform_shutdown -> drm_atomic_helper_shutdown on a freed drm device (stack walked
+  over the board's QMP with the image's System.map: three CPUs in local_cpu_stop, one in panic's delay loop, kernel.panic=0 so it
+  stays there). Power-off went the same way.
+- **Why:** the display (VOP, HDMI) is not modelled in rk3328.c; the PMU there is plain read-back registers, so the VOP's power domain
+  never acks, vop_bind fails with -110 ("master bind failed"), and Linux 5.16's rockchip_drm_bind leaves the freed device in drvdata. A
+  real board binds its display and doesn't crash.
+- **The fix (host only):** boards.json rk3328 `"kernel": {"absent": ["/display-subsystem"]}`; `extlinux::boot_files` takes the node's
+  `compatible` out of the device tree it copies into the printer's folder (board.dtb) before each start (`fdt::take_out_properties`:
+  the property's room filled with NOP marks, the tree keeps its size). rockchip-drm never probes; vop and dwhdmi still probe as
+  components and wait for a master that never comes. The dtb on the printer's disk is not touched: checked byte for byte against
+  QIDI's image after several starts; the copy differs only by that one property (dtc diff). Taken: the alternatives were modelling
+  the PMU's power domains (the bind would then fail at dw-hdmi, whose ID registers read 0, and crash the same way) or `panic=10`
+  on the command line (hides it, less faithful).
+- **Seen** (same printer, fast heating on, installed emulators): no rockchip-drm errors at boot; `systemctl reboot` over adb: adb
+  back with a new boot id after 60 s, Klipper ready at 71 s, the TJC screen answering taps; Moonraker's /machine/reboot: adb at 60 s,
+  Klipper at 77 s. The screen program (xindi) has no restart of its own (only "shut down after printing", through Moonraker's
+  machine.shutdown).
+- **Power-off was still broken after this:** the board then didn't power off (the RK805's DEV_OFF did nothing): the next commit.
+- **Other boards:** the U1 (RK3562) has its VOP2 modelled and its display binds, so the drm crash shouldn't happen there. The SV08 and
+  the generic boards are not Rockchip.

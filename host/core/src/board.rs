@@ -42,7 +42,8 @@
 //!   the command line, where the board's own boot chain is not run (the U1's RK3562). With
 //!   "initrd" a RAM disk goes with them. On an "extlinux-disk" image (`extlinux`: a maker's whole
 //!   disk image started as its U-Boot would, by extlinux.conf - the Plus 4's RK3328) the three
-//!   files and the command line are taken out of the image's boot partition at each start.
+//!   files and the command line are taken out of the image's boot partition at each start;
+//!   "absent" lists device tree nodes taken out of the copy given to the kernel (parts not modelled).
 //!   On an "rpi-card" image (`rpiboot`: a Raspberry Pi's SD card, started as its VideoCore firmware
 //!   would) the kernel, RAM disk, device tree, overlays and the machine's plan ("options":
 //!   {"boot-plan": ...}) come from config.txt and cmdline.txt on the card's boot partition at each start.
@@ -313,6 +314,12 @@ impl Board {
     /// Plus 4's Armbian image has one): a file in the printer's directory.
     pub fn kernel_initrd(&self) -> Option<&str> {
         self.v["kernel"]["initrd"].as_str()
+    }
+
+    /// The device tree nodes the kernel is told are not there ("kernel" "absent": parts the
+    /// emulator does not model, whose drivers would fail; `extlinux::boot_files`).
+    pub fn kernel_absent(&self) -> Vec<&str> {
+        self.v["kernel"]["absent"].as_array().into_iter().flatten().filter_map(|n| n.as_str()).collect()
     }
 
     /// The directory on the SD card that holds printer_data, on a board that keeps it there.

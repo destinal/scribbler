@@ -291,11 +291,24 @@ pub(crate) fn write_if_changed(path: &Path, data: &[u8]) -> Result<()> {
 
 /// U-Boot's part, before a start: the kernel, RAM disk and device tree of the image's
 /// extlinux.conf into the printer's directory, and the command line beside them.
-pub fn boot_files(image: &Path, dir: &Path) -> Result<()> {
+///
+/// `absent`: nodes of the device tree for parts of the board the emulator does not model, which
+/// the kernel is told are not there - their "compatible" taken out, so that no driver takes them
+/// (boards.json "kernel" "absent"). Only the copy in the printer's directory, which the kernel is
+/// given, is changed; the image's own file stays as it is. The Plus 4: its display (VOP, HDMI) is
+/// not modelled, and Linux 5.16's rockchip-drm, whose bind then fails, keeps a freed device that
+/// crashes the kernel at every reboot and power-off (rockchip_drm_platform_shutdown); a real board
+/// binds its display and does not crash.
+pub fn boot_files(image: &Path, dir: &Path, absent: &[&str]) -> Result<()> {
     let (mut boot, entry) = read_conf(image).with_context(|| format!("{}", image.display()))?;
     write_if_changed(&dir.join(KERNEL), &boot.read_file(&entry.kernel)?)?;
     let fdt = entry.fdt.as_deref().ok_or_else(|| anyhow!("the image's extlinux.conf names no device tree (fdt)"))?;
-    write_if_changed(&dir.join(DTB), &boot.read_file(fdt)?)?;
+    let mut tree = boot.read_file(fdt)?;
+    for node in absent {
+        // (a tree without the node: nothing to tell)
+        crate::fdt::take_out_properties(&mut tree, node, &["compatible"]);
+    }
+    write_if_changed(&dir.join(DTB), &tree)?;
     match &entry.initrd {
         Some(initrd) => write_if_changed(&dir.join(INITRD), &unwrapped(boot.read_file(initrd)?))?,
         None => {
@@ -372,14 +385,24 @@ mod tests {
         rd.extend([0u8; 60]);
         rd.extend(b"RD");
         std::fs::write(boot.join("uInitrd"), rd).unwrap();
-        std::fs::write(boot.join("dtb/b.dtb"), b"DTB").unwrap();
+        let tree = crate::fdt::tests::tree();
+        std::fs::write(boot.join("dtb/b.dtb"), &tree).unwrap();
         let image = dir.join("disk.img");
         fat::build(Some(&boot), &image, 64 << 20, "BOOT").unwrap();
         assert!(is_image(&image));
-        boot_files(&image, &dir).unwrap();
+        let disk = std::fs::read(&image).unwrap();
+        // a part not modelled: its node's "compatible" out of the copy the kernel gets, and only that; a node not in the tree ignored
+        boot_files(&image, &dir, &["/soc@3000000/other", "/display-subsystem"]).unwrap();
         assert_eq!(std::fs::read(dir.join(KERNEL)).unwrap(), b"KERNEL");
         assert_eq!(std::fs::read(dir.join(INITRD)).unwrap(), b"RD");
-        assert_eq!(std::fs::read(dir.join(DTB)).unwrap(), b"DTB");
+        let mut cut = tree.clone();
+        assert!(crate::fdt::take_out_properties(&mut cut, "/soc@3000000/other", &["compatible"]));
+        assert_ne!(cut, tree);
+        assert_eq!(std::fs::read(dir.join(DTB)).unwrap(), cut);
+        assert_eq!(std::fs::read(&image).unwrap(), disk, "the image itself is never changed");
+        // none told absent: the image's tree as it is
+        boot_files(&image, &dir, &[]).unwrap();
+        assert_eq!(std::fs::read(dir.join(DTB)).unwrap(), tree);
         assert_eq!(append(&dir), "root=x rw");
         assert!(!is_image(&dir.join(KERNEL)));
         let _ = std::fs::remove_dir_all(&dir);
@@ -457,7 +480,7 @@ mod tests {
         img[cluster(6)..cluster(6) + 3].copy_from_slice(b"DTB");
         let image = dir.join("disk.img");
         std::fs::write(&image, img).unwrap();
-        boot_files(&image, &dir).unwrap();
+        boot_files(&image, &dir, &["/display-subsystem"]).unwrap();
         assert_eq!(std::fs::read(dir.join(KERNEL)).unwrap(), kernel);
         assert_eq!(std::fs::read(dir.join(DTB)).unwrap(), b"DTB");
         assert!(!dir.join(INITRD).exists());

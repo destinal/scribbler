@@ -419,6 +419,22 @@ SPL's X2600H-DDR3L set. The efuse's SoC id (the machine's `socid` property) foll
 machine's memory: 0x38200 (an X2600H with DDR3, the SPL's 512 MiB set) with 512 MiB, 0x18000
 (an X2600E, its 256 MiB set) with 256 MiB or less.
 
+### The main computer's display (QIDI Plus 4)
+
+scribbler does not model the RK3328's own display hardware (its VOP and HDMI); the Plus 4's
+touch screen is a separate panel on a serial line, which is modelled. So the kernel is told
+there is no display: at each start, the device tree handed to the kernel has the
+`compatible` of `/display-subsystem` taken out, and Linux's rockchip-drm then never starts.
+Only that copy, in the printer's folder, is changed; the device tree on the printer's disk
+stays as QIDI made it (boards.json `"kernel": {"absent": [...]}`, `extlinux::boot_files`).
+
+Without that, Linux's display driver tried to bind the missing hardware, failed (the VOP's
+power domain never answers), and kept a freed device. At every reboot and power-off the
+kernel then crashed in `rockchip_drm_platform_shutdown` and stopped there, so the printer
+never came back. A real board binds its display and doesn't crash. The difference shows only
+in the kernel log, which has no `rockchip-drm` errors at boot, and in `/sys/class/drm`,
+which has no card.
+
 ### The filament path from an attached box
 
 `scribbler attach ID cfs feeds=t0 [tube=MM]` routes an attached CFS's outlet to one of the

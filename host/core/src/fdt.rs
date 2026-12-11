@@ -96,24 +96,44 @@ pub fn switch_on(t: &mut [u8], path: &str, blank: &[&str]) -> Result<()> {
     }
     t[*at..*at + *len].fill(0);
     t[*at..*at + 4].copy_from_slice(b"okay");
-    for (name, _, len, mark) in &props {
-        if blank.contains(&name.as_str()) {
+    take_out(t, &props, blank);
+    Ok(())
+}
+
+/// Takes the properties named in `names` out of the node at `path` (their room filled with marks
+/// that mean nothing): with its "compatible" gone, no driver takes the node - how a board tells
+/// the kernel that a part the emulator does not model is not there. Whether the node is in the tree.
+pub fn take_out_properties(t: &mut [u8], path: &str, names: &[&str]) -> bool {
+    if be(t, 0) != Some(MAGIC) {
+        return false;
+    }
+    match properties(t, path) {
+        Some(props) => {
+            take_out(t, &props, names);
+            true
+        }
+        None => false,
+    }
+}
+
+fn take_out(t: &mut [u8], props: &[(String, usize, usize, usize)], names: &[&str]) {
+    for (name, _, len, mark) in props {
+        if names.contains(&name.as_str()) {
             let end = mark + 12 + len.div_ceil(4) * 4;
             for word in t[*mark..end].chunks_mut(4) {
                 word.copy_from_slice(&NOP.to_be_bytes());
             }
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// A tree: / { soc@3000000 { uart@2501000 { status = "disabled"; pinctrl-names = "default"; pinctrl-0 = <7>; reg = <1 2>; }; other { status = "okay"; }; }; };
-    fn tree() -> Vec<u8> {
-        let names = b"status\0pinctrl-names\0pinctrl-0\0reg\0";
+    /// A tree: / { soc@3000000 { uart@2501000 { status = "disabled"; pinctrl-names = "default"; pinctrl-0 = <7>; reg = <1 2>; }; other { status = "okay"; compatible = "x,other"; }; }; };
+    pub(crate) fn tree() -> Vec<u8> {
+        let names = b"status\0pinctrl-names\0pinctrl-0\0reg\0compatible\0";
         let off = |n: &str| names.windows(n.len() + 1).position(|w| &w[..n.len()] == n.as_bytes() && w[n.len()] == 0).unwrap() as u32;
         let mut s: Vec<u8> = Vec::new();
         let word = |s: &mut Vec<u8>, v: u32| s.extend_from_slice(&v.to_be_bytes());
@@ -144,6 +164,7 @@ mod tests {
         word(&mut s, END_NODE);
         node(&mut s, "other");
         prop(&mut s, "status", b"okay\0");
+        prop(&mut s, "compatible", b"x,other\0");
         word(&mut s, END_NODE);
         word(&mut s, END_NODE);
         word(&mut s, END_NODE);
@@ -179,5 +200,20 @@ mod tests {
         assert_eq!(&tree[other[0].1..other[0].1 + 5], b"okay\0");
         assert_eq!(tree.len(), t.len());
         assert!(switch_on(tree, "/soc@3000000/none", &[]).is_err());
+    }
+
+    #[test]
+    fn a_property_taken_out_in_place() {
+        let mut t = tree();
+        let before = t.clone();
+        assert!(!take_out_properties(&mut t, "/soc@3000000/none", &["status"]));
+        assert_eq!(t, before);
+        assert!(!take_out_properties(&mut b"DTB".to_vec(), "/soc@3000000/other", &["status"]));
+        // the node stays, without the property; the tree keeps its size, the other node its properties
+        assert!(take_out_properties(&mut t, "/soc@3000000/other", &["status", "compatible"]));
+        assert_eq!(properties(&t, "/soc@3000000/other").unwrap(), []);
+        assert_eq!(t.len(), before.len());
+        assert_eq!(properties(&t, "/soc@3000000/uart@2501000").unwrap().len(), 4);
+        assert_eq!(find(&t), [(0, t.len())]);
     }
 }
