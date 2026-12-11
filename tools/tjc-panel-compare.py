@@ -24,7 +24,7 @@ differing pixels in magenta and the masked rectangles darkened) beside both scre
 Exit status 0: all pages identical outside the masks and all replies equal; 1: differences; 2: could not be done.
 Works on Linux, macOS and Windows (TCP on 127.0.0.1); the CPU figures need Linux's /proc or the psutil module.
 """
-import argparse, json, os, shutil, socket, struct, subprocess, sys, threading, time, zlib
+import argparse, gzip, json, os, re, shutil, socket, struct, subprocess, sys, threading, time, zlib
 
 START = bytes.fromhex('000000ffffff88ffffff')
 
@@ -41,8 +41,6 @@ PRIMITIVES = [
 ]
 
 
-# ---- the program's tables (enough for the masks): headers, pages, components
-
 def crc(data, c=0xffffffff):
     for b in data:
         c ^= b
@@ -50,6 +48,181 @@ def crc(data, c=0xffffffff):
             c = ((c << 1) ^ 0x04c11db7) & 0xffffffff if c & 0x80000000 else (c << 1) & 0xffffffff
     return c
 
+
+def crc16(b):
+    c = 0xffff
+    for x in b:
+        c ^= x
+        for _ in range(8):
+            c = (c >> 1) ^ 0xa001 if c & 1 else c >> 1
+    return c
+
+
+def crc16_any(b, init, poly, refl, xorout):
+    if refl:
+        r = int('{:016b}'.format(poly)[::-1], 2)
+        c = init
+        for x in b:
+            c ^= x
+            for _ in range(8):
+                c = (c >> 1) ^ r if c & 1 else c >> 1
+    else:
+        c = init
+        for x in b:
+            c ^= x << 8
+            for _ in range(8):
+                c = ((c << 1) ^ poly) & 0xffff if c & 0x8000 else (c << 1) & 0xffff
+    return c ^ xorout
+
+
+SUMS = {1: (0xffff, 0x8005, True, 0), 2: (0, 0x1021, True, 0), 3: (0xffff, 0x1021, False, 0),
+        4: (0xffff, 0x1021, True, 0xffff), 5: (0, 0x1021, False, 0), 6: (0, 0x8005, True, 0)}
+
+
+def twfile_steps(name, data, chunk=2012, kind=1):
+    """`twfile` and its packets, as xindi sends them (CRC-16/MODBUS packets of 2012 bytes)."""
+    steps = ['h:' + ('twfile "%s",%d' % (name, len(data))).encode().hex() + 'ffffff', 'w:0.3']
+    for k, i in enumerate(range(0, len(data), chunk)):
+        d = data[i:i + chunk]
+        if kind == 1:
+            c = crc16(d)
+            d += bytes([c & 0xff, c >> 8])
+        # the next packet only after this one has crossed the line (115200 baud) and been answered, as xindi waits
+        steps += ['h:' + (bytes.fromhex('3aa1bb447ffffe') + bytes([kind]) + struct.pack('<HH', k, len(d)) + d).hex(),
+                  'w:%.2f' % (0.15 + (len(d) + 12) * 10 / 115200)]
+    return steps
+
+
+def thumbnail_tests(folder, page):
+    """Thumbnails from a folder of JPEG files: uploaded to ram/file0.jpg .. (as the printer does), shown on `page`."""
+    names = sorted(f for f in os.listdir(folder) if f.lower().endswith('.jpg'))[:6]
+    tests = []
+    for k, n in enumerate(names):
+        tests.append(('twfile %s' % n, ['t:page 3', 'w:1'] + twfile_steps('ram/file%d.jpg' % k,
+                     open(os.path.join(folder, n), 'rb').read(), kind=k % 2) + ['w:0.5']))
+    tests.append(('thumbnails shown', ['t:page %d' % page, 'w:2', 's:jpeg', 't:delfile "ram/file0.jpg"', 'w:1', 's:jpeg',
+                                       't:tsw 255,1', 't:page 3', 'w:1.5']))
+    tests.append(('twfile errors', ['t:twfile "x.jpg",10', 't:twfile "ram/big.jpg",900000', 'w:0.5'] +
+                  twfile_steps('ram/abort.jpg', b'', kind=0)[:2] +
+                  ['h:3aa1bb447ffffe00ffff0000', 'w:0.5', 't:get dp', 'w:0.3']))
+    return tests
+
+
+def colpic_text(w=64, h=48):
+    """A test picture (stripes of 5 colours, 40 of them, so that banks are used too) in ColPic's text encoding."""
+    pal = [(i * 1597) & 0xffff for i in range(40)]
+    runs = []
+    for y in range(h):
+        for x in range(w):
+            k = ((x // 7) + (y // 5) * 3) % 40
+            if runs and runs[-1][0] == k and runs[-1][1] < 255:
+                runs[-1][1] += 1
+            else:
+                runs.append([k, 1])
+    codes, bank = bytearray(), 0
+    for k, n in runs:
+        if k // 32 != bank:
+            bank = k // 32
+            codes.append(0xe0 | bank)
+        codes += bytes([(n << 5) | (k & 31)]) if n <= 6 else bytes([k & 31, n])
+    palb = b''.join(struct.pack('<H', c) for c in pal)
+    data = bytes([3, 0, 0, 0]) + struct.pack('<IIIII', w, h, 0x05ddc33c, len(palb), len(codes)) + bytes(8) + palb + codes
+    data += bytes(-len(data) % 3)
+    out = ''
+    for i in range(0, len(data), 3):
+        v = data[i] << 16 | data[i + 1] << 8 | data[i + 2]
+        for sh in (18, 12, 6, 0):
+            c = (v >> sh) & 63
+            out += '~' if c == 44 else chr(0x30 + c)
+    return out
+
+
+def colpic_test():
+    text = colpic_text()
+    steps = ['t:page 3', 'w:1.5', 't:cp0.close()', 'w:0.3', 's', 't:cp0.write("0123")', 'w:0.3', 's', 't:cp0.close()']
+    steps += ['t:cp0.write("%s")' % text[i:i + 200] for i in range(0, len(text), 200)]
+    return ('colpic', steps + ['w:0.5', 's', 't:cp0.close()', 'w:0.3', 's', 't:cp0.write(5)', 't:cp0.write()',
+                               't:cp0.close(1)', 't:preview.cp0.close()', 'w:0.5'])
+
+
+def framed(text, ok=True, kind=1):
+    """An instruction with a check sum of the given type, ended with FE FE FE, as hex."""
+    b = text.encode()
+    c = crc16_any(b, *SUMS[kind]) if kind in SUMS else crc(b) & 0xffff if kind == 10 else 0
+    c ^= 0 if ok else 1
+    return 'h:' + (b + bytes([c & 0xff, c >> 8, kind]) + b'\xfe\xfe\xfe').hex()
+
+
+# One test per instruction (and per reply rule): steps for both panels, then their replies and screens compared.
+#   t:TEXT an instruction   h:HEX raw bytes   w:SECONDS a wait   s a screendump   down:X,Y / up:X,Y / tap:X,Y a touch
+SUITE = [
+    ('bkcmd replies', ['t:bkcmd=3', 't:page 3', 'w:1.5', 't:n0.val=24', 't:n0.val=24', 't:bkcmd=2', 'w:0.5', 's']),
+    ('bkcmd range', ['t:bkcmd=4', 't:get bkcmd', 't:bkcmd=1', 't:dim=50', 't:bkcmd=0', 't:dim=60', 't:xyz', 't:bkcmd=2', 'w:0.5']),
+    ('assignment errors', ['t:b0.picc=500', 't:t0.txt=5', 't:n0.val="5"', 't:n0.val=1+"a"', 't:n0.zz=1',
+                           't:nosuch.txt="a"', 't:t0.txt="a\\qb"', 't:t0.txt="open', 'w:0.5', 's']),
+    ('get', ['t:get dp', 't:get n0.val', 't:get b0.picc', 't:get b0.txt', 't:get 5', 't:get "ab"', 't:get dim',
+             't:get bauds', 't:get bkcmd', 't:get 1+1', 't:get nosuch', 'w:0.5']),
+    ('sendme', ['t:sendme', 'w:0.3']),
+    ('page errors', ['t:page 200', 't:page nosuch', 't:page', 'w:0.5']),
+    ('vis', ['t:vis nosuch,0', 't:vis 99,0', 't:vis b0', 't:vis b1,0', 'w:0.3', 's', 't:vis b1,1', 'w:0.3', 's',
+             't:vis 255,0', 'w:0.3', 's', 't:vis 255,1', 'w:0.5', 's', 't:vis 0,0', 'w:0.3']),
+    ('tsw', ['t:tsw 99,1', 't:tsw b1,0', 'tap:100,77', 'w:0.5', 't:tsw b1,1', 'tap:100,77', 'w:0.5', 't:tsw 255,1',
+             'w:0.3']),
+    ('ref', ['t:fill 10,10,300,200,63488', 'w:0.3', 's', 't:ref b1', 'w:0.3', 's', 't:ref 0', 'w:0.5', 's',
+             't:ref 99', 'w:0.3']),
+    ('click', ['t:click b1,1', 'w:0.3', 's', 't:click b1,0', 'w:0.5', 's', 't:click nosuch,1', 't:click b1,2',
+               'w:0.3']),
+    ('print prints printh', ['t:prints "abc",2', 't:prints 258,2', 't:prints "abc",0', 't:printh 41 42',
+                             't:print 1', 't:print "xy"', 'w:0.5']),
+    ('expressions', ['t:sys0=2147483647+1', 't:get sys0', 't:sys0=7-2*3', 't:get sys0', 't:sys0=7/0', 't:get sys0',
+                     't:sys0=-7%3', 't:get sys0', 't:sys0=0x0102|0x10', 't:get sys0', 't:sys0=1<<4', 't:get sys0',
+                     't:sys0+=5', 't:get sys0', 't:sys0++', 't:get sys0', 't:sys0-=100', 't:get sys0', 'w:0.5']),
+    ('strings', ['t:t0.txt="12345678901234567890123456789"', 't:get t0.txt', 't:t0.txt+="ab"', 't:get t0.txt',
+                 't:t0.txt-=3', 't:get t0.txt', 't:t0.txt=t0.txt+"x"', 't:get t0.txt', 'w:0.5', 's']),
+    ('btlen covx', ['t:btlen "abc",sys0', 't:get sys0', 't:btlen 5,sys0', 't:covx "12abc",sys1,0,0', 't:get sys1',
+                    't:covx 1234567,t0.txt,0,1', 't:get t0.txt', 't:covx 255,t0.txt,0,2', 't:get t0.txt',
+                    't:covx 5,sys1,0,0', 'w:0.5']),
+    ('wepo repo', ['t:wepo 1234,100', 't:repo sys0,100', 't:get sys0', 't:wepo 1,1023', 't:repo sys0,5000',
+                   't:wepo 2,100', 'w:0.5']),
+    ('other page', ['t:preview.cp0.close()', 't:preview.cp0_text.txt=""', 't:logo.version.val=101',
+                    't:get logo.version.val', 't:cp0.close()', 'w:0.5', 's']),
+    ('drawing', ['t:cls 2016', 't:fill 0,0,100,100,63488', 't:pic 10,10,500', 't:xstr 0,0,100,30,9,0,0,0,0,1,"a"',
+                 't:pic 100,100,30', 't:xstr 300,200,300,60,1,0,65535,1,1,1,"draw"', 'w:0.5', 's', 't:page 3',
+                 'w:1.5', 's']),
+    ('delfile', ['t:bkcmd=3', 't:delfile "ram/x.jpg"', 't:bkcmd=2', 't:page 4', 'w:2', 't:delfile "ram/file0.jpg"',
+                 'w:2', 't:tsw 255,1', 't:page 3', 'w:1.5']),
+    ('dim baud', ['t:dim=150', 't:get dim', 't:dim=256', 't:get dim', 't:dims=80', 't:get dims', 't:bkcmd=3',
+                  't:baud=12345', 't:get dp', 't:bauds=115200', 't:bkcmd=2', 't:dim=100', 'w:0.5']),
+    ('delay', ['t:delay=500', 't:get dp', 'w:0.2', 't:sendme', 'w:0.6']),
+    ('check sum', [framed('get dp'), framed('get dp', False), 't:bkcmd=3', framed('dim=90'), framed('dim=91', False),
+                   't:bkcmd=2', 'w:0.5']),
+    ('check sum types', ['t:bkcmd=3'] + [framed('sys0=10%d' % k, kind=k) for k in range(1, 8)] +
+     ['t:get sys0', framed('sys0=108881', kind=10), 't:get sys0', framed('sys0=108882', kind=10), 't:get sys0',
+      't:bkcmd=0', framed('dim=99', False), 't:sys0=5' + '\x05', 't:bkcmd=2', 'w:0.5']),
+    ('dp', ['t:bkcmd=3', 't:dp=500', 't:dp=3', 'w:1.5', 't:get dp', 't:bkcmd=2', 'w:0.3']),
+    ('timers asleep', ['t:page 0', 'w:2.2', 't:get va0.val', 't:sleep=1', 'w:3', 't:get va0.val', 't:sleep=0',
+                       'w:0.1', 't:get va0.val', 'w:2', 't:get va0.val', 't:page 3', 'w:1.5']),
+    ('address', ['t:bkcmd=3', 't:addr=256', 'h:0001676574206470ffffff', 'h:0100676574206470ffffff', 't:get dp',
+                 'h:ffff676574206470ffffff', 'h:0001616464723d30ffffff', 't:addr=100', 't:get addr', 't:bkcmd=2',
+                 'w:0.5']),
+    ('sendxy', ['t:page 3', 'w:1.5', 't:sendxy=1', 'tap:100,77', 'w:0.6', 'tap:240,90', 'w:0.6', 't:sendxy=0',
+                'w:0.3']),
+    ('sleep', ['t:bkcmd=3', 't:sleep=1', 'w:0.3', 't:get dp', 't:page 5', 't:dim=50', 'w:0.3', 't:sleep=0', 'w:0.3',
+               't:get dp', 't:sleep=2', 't:get sleep', 'w:0.3', 't:thup=1', 't:wup=5', 't:sleep=1', 'w:0.3',
+               'tap:300,200', 'w:1.5', 't:get dp', 't:thup=0', 't:wup=255', 't:sleep=1', 'tap:300,200', 'w:0.5',
+               't:sleep=0', 'w:0.3', 't:usup=1', 't:sleep=1', 'w:0.3', 't:page 3', 'w:1.5', 't:get dp', 't:usup=0',
+               't:thsp=1', 't:get thsp', 't:thsp=0', 't:bkcmd=2', 'w:0.5', 's']),
+    ('auto sleep', ['t:thup=1', 't:thsp=3', 'w:4.5', 'tap:300,200', 'w:1', 't:thsp=0', 't:thup=0', 't:sleep=0',
+                    't:get sleep', 't:page 3', 'w:1.5', 's']),
+    ('overflow', ['h:' + '61' * 5000 + 'ffffff', 't:get dp', 'w:0.5']),
+    ('unknown and if', ['t:i 1,1,1,0', 't:nosuchinsn 1', 't:Get dp', 'w:0.5']),
+    ('connect runmod', ['t:connect', 't:runmod=1', 't:runmod=9', 'w:0.5']),
+    ('ref_stop com_stop', ['t:ref_stop', 't:t0.txt="stopped"', 'w:0.3', 's', 't:ref_star', 'w:0.3', 's',
+                           't:com_stop', 't:get dp', 'w:0.3', 't:com_star', 'w:0.5']),
+    ('rest', ['t:rest', 'w:4', 't:get dp', 'w:0.5', 's']),
+]
+
+# ---- the program's tables (enough for the masks): headers, pages, components
 
 class Program:
     def __init__(self, data):
@@ -118,14 +291,36 @@ def write_png(path, w, h, rgb):
                            chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
 
 
-def compare(emu, sim, masks, diff_png):
-    """Differing pixels (RGB565) outside the masks: count, bounding box; a diff picture if any differ."""
+def compare(emu, sim, masks, diff_png, tolerant=()):
+    """Differing pixels (RGB565) outside the masks: count, bounding box; a diff picture if any differ.
+    In the `tolerant` rectangles (JPEG pictures, whose decoders round their own way) a pixel counts as equal when each
+    RGB565 channel is within 2 levels, and the rectangle as a whole when the mean difference is under 2 (of 255)."""
     w, h, a = read_ppm(emu)
     w2, h2, b = read_ppm(sim)
     if (w, h) != (w2, h2):
         return {'error': 'sizes differ: %dx%d against %dx%d' % (w, h, w2, h2)}
     if a == b:
         return {'pixels': 0, 'box': None}
+    tol = bytearray(w * h)
+    rb = lambda q, p: (q[p] >> 3, q[p + 1] >> 2, q[p + 2] >> 3) in ((31, 0, 0), (0, 0, 31))
+    for x, y, mw, mh in tolerant:
+        total, n = 0, 0
+        for yy in range(max(y, 0), min(y + mh, h)):
+            for xx in range(max(x, 0), min(x + mw, w)):
+                p = 3 * (yy * w + xx)
+                if rb(a, p) and rb(b, p):
+                    # the panel's "Show Picture Error!" cells (red ink on blue) are drawn with a font of our own:
+                    # any red or blue pixel matches any other there, so the cells' places are checked, not the glyphs
+                    tol[yy * w + xx] = 1
+                    continue
+                total += sum(abs(a[p + k] - b[p + k]) for k in range(3))
+                n += 3
+                lv = (abs((a[p] >> 3) - (b[p] >> 3)), abs((a[p + 1] >> 2) - (b[p + 1] >> 2)),
+                      abs((a[p + 2] >> 3) - (b[p + 2] >> 3)))
+                tol[yy * w + xx] = 1 if max(lv) <= 2 else 0
+        if n and total / n >= 2:
+            for yy in range(max(y, 0), min(y + mh, h)):
+                tol[yy * w + max(x, 0):yy * w + min(x + mw, w)] = bytes(max(0, min(x + mw, w) - max(x, 0)))
     masked = bytearray(w * h)
     for x, y, mw, mh in masks:
         for yy in range(max(y, 0), min(y + mh, h)):
@@ -134,7 +329,7 @@ def compare(emu, sim, masks, diff_png):
     for i in range(w * h):
         p = 3 * i
         if a[p] >> 3 != b[p] >> 3 or a[p + 1] >> 2 != b[p + 1] >> 2 or a[p + 2] >> 3 != b[p + 2] >> 3:
-            if masked[i]:
+            if masked[i] or tol[i]:
                 continue
             if out is None:
                 out = bytearray(b)
@@ -178,18 +373,37 @@ def cpu_seconds(pid):
 class Panel:
     def __init__(self, name, qemu, machine, out):
         self.name, self.out, self.got, self.lock = name, out, bytearray(), threading.Lock()
-        self.line_port, self.mon_port = free_port(), free_port()
+        self.line_port, self.mon_port, self.qmp_port = free_port(), free_port(), free_port()
         cmd = [qemu, '-M', machine, '-display', 'none',
                '-chardev', 'socket,id=line,host=127.0.0.1,port=%d,server=on,wait=off' % self.line_port,
                '-serial', 'chardev:line', '-serial', 'null',
-               '-monitor', 'tcp:127.0.0.1:%d,server=on,wait=off' % self.mon_port]
+               '-monitor', 'tcp:127.0.0.1:%d,server=on,wait=off' % self.mon_port,
+               '-qmp', 'tcp:127.0.0.1:%d,server=on,wait=off' % self.qmp_port]
         self.log = open(os.path.join(out, 'qemu-%s.log' % name), 'wb')
         self.proc = subprocess.Popen(cmd, stdout=self.log, stderr=subprocess.STDOUT)
         self.line = self._connect(self.line_port)
         self.mon = self._connect(self.mon_port)
         self.mon.settimeout(10)
         self._mon_read()
+        self.qmpf = self._connect(self.qmp_port).makefile('rwb')
+        self.qmpf.readline()
+        self.qmp('qmp_capabilities')
         threading.Thread(target=self._reader, daemon=True).start()
+
+    def qmp(self, cmd, args=None):
+        self.qmpf.write(json.dumps({'execute': cmd, **({'arguments': args} if args else {})}).encode() + b'\n')
+        self.qmpf.flush()
+        while True:
+            r = json.loads(self.qmpf.readline())
+            if 'return' in r or 'error' in r:
+                return r
+
+    def touch(self, x, y, down):
+        """A finger at screen pixel (x, y), down or up (QEMU's absolute pointer, as a VNC client sends it)."""
+        self.qmp('input-send-event', {'events': [
+            {'type': 'abs', 'data': {'axis': 'x', 'value': x * 0x7fff // 800}},
+            {'type': 'abs', 'data': {'axis': 'y', 'value': y * 0x7fff // 480}},
+            {'type': 'btn', 'data': {'down': down, 'button': 'left'}}]})
 
     def _connect(self, port):
         for _ in range(100):
@@ -266,6 +480,100 @@ def wait_start(panels, timeout=30):
     raise RuntimeError('no start-up bytes from ' + ', '.join(p.name for p in panels if START not in p.peek()))
 
 
+def run_steps(panels, steps, out, tag):
+    """The steps on every panel together; the bytes each sent back and the screendumps taken."""
+    shots = []
+    for st in steps:
+        k, _, v = st.partition(':')
+        for p in panels:
+            if k == 't':
+                p.send(v.encode('latin-1'))
+            elif k == 'h':
+                p.line.sendall(bytes.fromhex(v))
+            elif k in ('down', 'up', 'tap'):
+                x, y = (int(c) for c in v.split(','))
+                if k != 'up':
+                    p.touch(x, y, True)
+        if k == 'tap':
+            time.sleep(0.15)
+            for p in panels:
+                p.touch(x, y, False)
+        elif k == 'up':
+            for p in panels:
+                p.touch(x, y, False)
+        elif k == 'w':
+            time.sleep(float(v))
+        elif k == 's':
+            name = '%s-%d%s' % (tag, len(shots), '-jpeg' if v == 'jpeg' else '')
+            for p in panels:
+                p.shot(os.path.join(out, '%s-%s.ppm' % (p.name, name)))
+            shots.append(name)
+        if k in ('t', 'h'):
+            time.sleep(0.02)
+    return {p.name: p.take().hex() for p in panels}, shots
+
+
+def replay(panels, prog, a, report):
+    """A captured session played into the panels; screens every --every seconds; replies compared at the end."""
+    opener = gzip.open if a.replay.endswith('.gz') else open
+    chunks = []
+    for line in opener(a.replay, 'rt'):
+        f = line.split()
+        if len(f) == 3 and f[1] == '>':
+            chunks.append((float(f[0]), bytes.fromhex(f[2])))
+    t0, w0, shots, sent, page, prev, masks = chunks[0][0], time.time(), [], b'', None, None, {}
+    c0 = cpu_seconds(panels[0].proc.pid)
+    for at, data in chunks:
+        if at - t0 > a.until:
+            break
+        while at - t0 >= a.every * (len(shots) + 1):
+            name = 'replay%03d' % (len(shots) + 1)
+            time.sleep(max(0, a.every * (len(shots) + 1) - (time.time() - w0)) + a.settle)
+            w0 += a.settle                       # the line rests while the panels catch up; the log's times shift
+            for p in panels:
+                p.shot(os.path.join(a.out, '%s-%s.ppm' % (p.name, name)))
+            masks[name] = prog.masks(page, prev) if page is not None else []
+            shots.append(name)
+        d = (at - t0) - (time.time() - w0)
+        if d > 0:
+            time.sleep(d)
+        for p in panels:
+            p.line.sendall(data)
+        sent += data
+        for m in re.finditer(rb'(?:^|\xff)page (\d+)\xff', sent):
+            n = int(m.group(1))
+            if n < prog.npages and n != page:
+                prev = prog.masks(page, prev) if page is not None else None
+                page = n
+        sent = sent[-64:]
+    for p in panels:
+        p.line.sendall(b'\xff\xff\xff')
+    time.sleep(3)
+    out = {'seconds': round(time.time() - w0, 1), 'shots': len(shots)}
+    c1 = cpu_seconds(panels[0].proc.pid)
+    if c0 is not None and c1 is not None:
+        out['sim_cpu_pct'] = round(100 * (c1 - c0) / (time.time() - w0), 2)
+    replies = {p.name: p.take() for p in panels}
+    for p, b in replies.items():
+        open(os.path.join(a.out, 'replay-replies-%s.bin' % p), 'wb').write(b)
+    out['replies_len'] = {p: len(b) for p, b in replies.items()}
+    if len(panels) > 1:
+        e, s_ = replies['emu'], replies['sim']
+        out['replies_equal'] = e == s_
+        # the external pictures' 06 replies come at redraws, whose number depends on how fast the emulated panel draws
+        # (a busy host merges them): compared apart
+        strip = lambda b: b.replace(b'\x06\xff\xff\xff', b'')
+        out['replies_equal_06_aside'] = strip(e) == strip(s_)
+        out['replies_06'] = {p: b.count(b'\x06\xff\xff\xff') for p, b in replies.items()}
+        out['first_difference'] = next((i for i in range(min(len(e), len(s_))) if e[i] != s_[i]), None
+                                       if len(e) == len(s_) else min(len(e), len(s_)))
+        out['screens'] = {n: compare(os.path.join(a.out, 'emu-%s.ppm' % n), os.path.join(a.out, 'sim-%s.ppm' % n),
+                                     masks[n], os.path.join(a.out, 'diff-%s.png' % n)) for n in shots}
+        out['screens_differing'] = [n for n, c in out['screens'].items() if c.get('pixels')]
+    print('replay:', {k: v for k, v in out.items() if k != 'screens'}, flush=True)
+    return out
+
+
 def page_list(spec, n):
     out = []
     for part in spec.split(','):
@@ -286,6 +594,15 @@ def main():
     ap.add_argument('--idle', type=float, default=10.0)
     ap.add_argument('--sim-only', action='store_true', help='no emulated panel: only screendumps and CPU')
     ap.add_argument('--primitives', action='store_true')
+    ap.add_argument('--suite', action='store_true', help='one reply test per instruction (instead of the tour)')
+    ap.add_argument('--jpegs', metavar='DIR', help='--suite: JPEG files to send as thumbnails (twfile), shown on page 4 '
+                    'and compared with a tolerance')
+    ap.add_argument('--replay', metavar='LOG', help='a captured line log ("T > HEX" lines, board to panel; .gz too) '
+                    'played into both panels at its own pace, instead of the tour')
+    ap.add_argument('--every', type=float, default=10.0, help='--replay: seconds between screendumps')
+    ap.add_argument('--until', type=float, default=1e9, help='--replay: seconds of the log to play')
+    ap.add_argument('--settle', type=float, default=0.6, help='--replay: the line rests this long before each '
+                    'screendump, so that a slower panel has drawn what it was sent')
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True)
     prog = Program(open(a.tft, 'rb').read())
@@ -326,6 +643,29 @@ def main():
         c1, t1 = cpu_seconds(sim.proc.pid), time.time()
         if c0 is not None and c1 is not None:
             report['sim_cpu_idle_pct'] = round(100 * (c1 - c0) / (t1 - t0), 2)
+        if a.suite:
+            pages = []
+            tests = list(SUITE) + [colpic_test()]
+            if a.jpegs:
+                tests += thumbnail_tests(a.jpegs, 4)
+            jpeg_rects = [(x, y, w, h) for ty, x, y, w, h in prog.page(4)[0] if ty == 60]
+            for k, (name, steps) in enumerate(tests):
+                replies, shots = run_steps(panels, steps, a.out, 'suite%d' % k)
+                entry = {'test': name, 'replies': replies}
+                if not a.sim_only:
+                    entry['replies_equal'] = replies['emu'] == replies['sim']
+                    entry['screens'] = {n: compare(os.path.join(a.out, 'emu-%s.ppm' % n),
+                                                   os.path.join(a.out, 'sim-%s.ppm' % n), [],
+                                                   os.path.join(a.out, 'diff-%s.png' % n),
+                                                   jpeg_rects if n.endswith('-jpeg') else ()) for n in shots}
+                    bad = [n for n, c in entry['screens'].items() if c.get('pixels')]
+                    print('%-20s replies %s%s' % (name, 'equal' if entry['replies_equal'] else
+                                                  'DIFFER emu %s sim %s' % (replies['emu'], replies['sim']),
+                                                  ', screens differ: %s' % bad if bad else ''), flush=True)
+                report.setdefault('suite', []).append(entry)
+        if a.replay:
+            pages = []
+            report['replay'] = replay(panels, prog, a, report)
         prev_mask, tour0 = None, (cpu_seconds(sim.proc.pid), time.time())
         for n in pages:
             for p in panels:
@@ -398,6 +738,21 @@ def main():
                                                                                 e['replies']['sim']))
     else:
         lines = ['simulated panel only: %d pages' % len(report['pages'])]
+    r = report.get('replay')
+    if r and 'replies_equal' in r:
+        lines.append('replay: %s s, %d screens, differing %s; replies %s (%s bytes); with the 06 replies aside: %s '
+                     '(06: %s)' % (r['seconds'], r['shots'], r['screens_differing'], 'equal' if r['replies_equal'] else
+                                   'DIFFER from byte %s' % r['first_difference'], r['replies_len'],
+                                   'equal' if r['replies_equal_06_aside'] else 'DIFFER', r['replies_06']))
+        if r['screens_differing'] or not r['replies_equal_06_aside']:
+            ok = False
+    for e in report.get('suite', []):
+        if 'replies_equal' in e:
+            bad = [n for n, c in e['screens'].items() if c.get('pixels')]
+            lines.append('test %-20s replies %s, screens %s' % (e['test'], 'equal' if e['replies_equal'] else 'DIFFER',
+                                                              'differ %s' % bad if bad else 'equal'))
+            if bad or not e['replies_equal']:
+                ok = False
     for e in report.get('primitives', []):
         if 'a' in e:
             lines.append('primitives %d: %s differing pixels, replies %s' % (

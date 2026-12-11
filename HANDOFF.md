@@ -15494,3 +15494,46 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
 - **Not run:** the other seven T113 models (same machine code; the i8's own board also holds its RISC-V core in reset
   at a reset, as before), crearmbian's mainline kernel (carm's printer; the route is read from its DT, not run).
 - Temporary traces used for this were removed before the commit.
+
+## The simulated TJC panel, stage 3 (instructions, timing, replies) and the first of stage 4 (job tjcsim2, 2026-12-11)
+
+- **Redraws batched as the panel batches them** (SPEC part 7.2, from the reading side): marks pile up and the redraw
+  pass runs once in each 16 ms window of the panel's own 4 ms clock, at the first idle moment (its flag is used up
+  whether anything waits or not); the end of a run of code, `doevents` and a touch without code draw at once. At
+  most one due timer starts per idle step, whatever is still waiting to be drawn. Several page changes and `delfile`s
+  share one redraw, so page 4's `06` replies come out as many times as on the panel.
+- **New:** `delay=` (from code: at the block's end); instructions framed with a check sum (`FE FE FE`, types 1-6
+  CRC-16 variants, 10 the panel's CRC compared whole with the 16-bit field, others 0; a wrong sum answers `09`
+  whatever `bkcmd` says); `addr` with its 2-byte prefix (little-endian, FF FF for all); sleep (`sleep`, `thsp`,
+  `ussp`, `thup`, `usup`, `wup`: `86` on falling asleep by itself, `68` touch reports while asleep, `87` after a touch
+  wakes it, timers paused and redraws held while asleep, a wake goes to the `wup` page with its start code); `sendxy`
+  (`67` on press and release); `24` before the next instruction after one was lost; the panel's silent refusals
+  (`bkcmd=4`, `sleep=2`, an unknown `baud=`, `dp` out of range: no reply at all); a name with nothing after it answers
+  `00`.
+- **Stage 4 so far:** the RAM file system and `twfile` (packets of up to 4096 bytes with a 12-byte header, check
+  types 0, 1 and 10; `05` per packet, `04` for a bad one, `FD FF FF FF` at the end; a pause over 16 ms starts a new
+  packet; an abort header), `delfile`; external pictures drawn from it with a baseline JPEG decoder of our own
+  (tjc_x2_sim_jpeg.c.inc, from ITU-T T.81: 1 or 3 components, sampling 1x1, 2x1, 2x2, restarts); a file of 32 bytes
+  or less draws nothing, a refused or damaged one draws the panel's "Show Picture Error!" cells (SPEC 7.5; 8x16, red on
+  blue, our own glyphs to the panel's metrics, so compared for place, not shape), a missing one answers `06`. **One
+  deliberate difference:** a JPEG larger than the panel's 1,245,184-byte picture buffer draws nothing; the panel's
+  decoder writes past its buffer (SPEC 7.5). ColPic's `write`/`close` and its text-encoded pictures; `ref_stop` now
+  holds the erasing as well as the drawing until `ref_star`.
+- **Tests (tools/tjc-panel-compare.py, both panels from one flash file):**
+  - `--suite`: 42 tests, one or more per instruction and reply rule (bkcmd, every error code the line can
+    give, get/sendme/print/prints/printh, expressions, strings, btlen/covx, wepo/repo, other pages' components,
+    drawing, delfile, dim/baud, delay, every check-sum type, address, sendxy, sleep and every wake, automatic sleep,
+    timers while asleep, overflow, connect/runmod, ref_stop/com_stop, rest, ColPic), plus with `--jpegs DIR` six
+    thumbnails (4:2:0, 4:2:2, 4:4:4, grey, progressive, larger) uploaded as xindi does and shown on page 4, and
+    twfile's errors: **42 of 42 identical** (replies and screens). Thumbnails: within one RGB565 level, mean difference under 1 of 255.
+  - `--replay LOG`: xindi's captured session (tjcsim-work, 487 s from the first `page`) played into both at its own
+    pace, a screendump every 10 s (the line rests 0.6 s first, so the emulated panel, which is slower, has drawn
+    what it was sent): **42 of 42 screens identical; replies identical with the `06` bursts aside** (62 against 63 `06`). The external pictures' `06` replies are counted apart: there is one burst per
+    redraw, and how many redraws the emulated panel manages between xindi's `delfile`s (57 ms apart) depends on how busy
+    the host is (the installed build too, SPEC 7.4); the simulated panel gives one burst per `delfile`, as the panel
+    does on a quiet host.
+  - The page tour and the drawing primitives again: 139 of 139 pages and both primitive screens identical, replies 139 of 139.
+- **CPU (simulated panel):** 0.0 % of a core at rest, 0.3 % during the tour, 2.9-3.7 % under xindi's replayed traffic (host load 6-7; the plan expected 2-4 %).
+- **Spec questions** (answered by the reading side in SPEC part 7): type-10 check sums; when idle redraws run; sleep's
+  double `01` and what a wake does; `delfile` and the `06` bursts (7.4); the picture error text (7.5). Found on the emulated panel meanwhile and confirmed there: the address prefix's
+  byte order, `sendxy`'s report, `68` while asleep even with `sendxy=0`.

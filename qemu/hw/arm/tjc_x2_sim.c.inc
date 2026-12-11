@@ -31,7 +31,9 @@
 #define SIM_TICK_MS     4                /* the panel's millisecond counter moves in 4 ms steps */
 #define SIM_EEP_FLUSH_MS 1024
 #define SIM_FLASH_EEPROM 0x140000        /* two copies, 64 KiB apart: 1024 bytes and a check word each */
+#define SIM_JPEG_BUFFER 1245184          /* the panel's buffer for a decoded external picture (1024 x 608 x 2) */
 #define SIM_RX_EVENT_NS (1 * SCALE_MS)   /* line bytes are taken at most this often (each at its own time) */
+#define SIM_SCREEN_TICK_MS 16            /* idle redraws: at most one in each of these */
 
 /* state bits of a component (byte 3 of its block) */
 #define ST_VIS          0x01
@@ -82,6 +84,15 @@ typedef struct SimAnim {
     int frame;
 } SimAnim;
 
+/* a file in the panel's RAM file system (thumbnails written with twfile) */
+typedef struct SimFile {
+    char name[256];
+    GByteArray *data;
+    uint16_t *px;                       /* decoded once, when first drawn */
+    int w, h;
+    bool decoded, too_big;
+} SimFile;
+
 typedef struct TjcSim {
     TjcX2 *m;
     const uint8_t *prog;                /* the screen program in the flash */
@@ -124,10 +135,18 @@ typedef struct TjcSim {
     /* the line */
     uint8_t *cur;
     unsigned ncur;
+    bool cur_over;
     GQueue lineq;                       /* complete instructions (GByteArray) */
     unsigned lineq_bytes;
     bool overflow;
-    int bkcmd, recmod, dim, dims, sendxy, spax, spay;
+    int bkcmd, recmod, dim, dims, sendxy, spax, spay, addr;
+    /* sleep: thsp/ussp seconds without touch/line before sleeping, thup/usup wake by touch/line, wup the page then */
+    bool asleep;
+    int thsp, ussp, thup, usup, wup;
+    int64_t last_touch_ms, last_line_ms, slept_at;
+    int64_t last_draw_tick;             /* the screen tick of the last idle redraw */
+    int64_t delay_until;                /* `delay=`: nothing runs before this (ms); 0: none */
+    int32_t delay_after;                /* a `delay=` from code, to be waited at the block's end */
     uint32_t baud;
     /* timers, animations */
     SimTimer timers[SIM_NTIMERS];
@@ -140,6 +159,15 @@ typedef struct TjcSim {
     /* EEPROM */
     uint8_t eep[1024];
     bool eep_loaded, eep_dirty;
+    /* the RAM file system and a twfile transfer in progress */
+    GPtrArray *files;
+    uint32_t fs_size;
+    SimFile *tw_file;                   /* not NULL: the line carries packets */
+    uint32_t tw_size, tw_got, tw_next;
+    uint8_t tw_hdr[12];
+    unsigned tw_hlen, tw_dlen, tw_dgot;
+    uint8_t *tw_buf;
+    int64_t tw_last_ns;
     /* touch */
     int touch_cap, pressed;
     bool tdown;
@@ -409,11 +437,33 @@ static uint32_t sim_page_area(TjcSim *t, int page, uint32_t *names, uint32_t *nn
 }
 
 static void sim_dirty(TjcSim *t, int x, int y, int w, int h);
+
+static void sim_file_free(gpointer p)
+{
+    SimFile *f = p;
+
+    g_byte_array_unref(f->data);
+    g_free(f->px);
+    g_free(f);
+}
+
+static SimFile *sim_file(TjcSim *t, const char *name)
+{
+    for (unsigned i = 0; i < t->files->len; i++) {
+        SimFile *f = g_ptr_array_index(t->files, i);
+
+        if (!strcmp(f->name, name)) {
+            return f;
+        }
+    }
+    return NULL;
+}
 static void sim_flush_eeprom(TjcSim *t);
 static void sim_pump(TjcSim *t);
 static void sim_restart(TjcSim *t);
 static void sim_out(TjcSim *t, const void *p, size_t n);
 
+#include "tjc_x2_sim_jpeg.c.inc"
 #include "tjc_x2_sim_draw.c.inc"
 #include "tjc_x2_sim_code.c.inc"
 
@@ -510,7 +560,7 @@ static void sim_line_in(TjcX2 *s)
             u->lq_count--;
             took = true;
             if (i == 0 && t->booted) {
-                sim_line_byte(t, c);
+                sim_line_byte(t, c, u->lq_at[(u->lq_head + sizeof(u->lq) - 1) % sizeof(u->lq)]);
             }
         }
         if (took) {
@@ -530,7 +580,7 @@ static uint32_t sim_line_baud(TjcX2 *s)
     return s->sim->baud;
 }
 
-static void sim_wake(void *opaque)
+static void sim_wake_timer(void *opaque)
 {
     sim_pump(opaque);
 }
@@ -560,6 +610,16 @@ static void sim_boot(void *opaque)
     t->boot_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     t->eep_loaded = t->eep_dirty = false;
     t->baud = sim_saved_baud(t);
+    g_ptr_array_set_size(t->files, 0);           /* the RAM file system does not survive a restart */
+    t->tw_file = NULL;
+    t->fs_size = ldl_le_p(t->prog + 72);
+    t->addr = t->sendxy = t->thsp = t->ussp = t->thup = t->usup = 0;
+    t->wup = 255;
+    t->asleep = false;
+    t->slept_at = 0;
+    t->last_touch_ms = t->last_line_ms = t->last_draw_tick = 0;
+    t->delay_until = t->delay_after = 0;
+    t->dim = t->dims = 100;
     sim_pump(t);
 }
 
@@ -620,6 +680,8 @@ static void tjc_sim_init(TjcX2 *s)
     t->dx1 = SIM_W - 1;
     t->dy1 = SIM_H - 1;
     g_queue_init(&t->lineq);
+    t->files = g_ptr_array_new_with_free_func(sim_file_free);
+    t->tw_buf = g_malloc(4096 + 16);
     for (int i = 0; i < 2; i++) {
         TjcUart *u = &s->uart[i];
 
@@ -631,7 +693,7 @@ static void tjc_sim_init(TjcX2 *s)
     s->con = qemu_graphic_console_create(NULL, 0, &sim_gfx_ops, s);
     qemu_console_resize(s->con, SIM_W, SIM_H);
     tjc_touch_init(s);
-    t->wake = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_wake, t);
+    t->wake = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_wake_timer, t);
     t->boot_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_boot, t);
     qemu_register_reset(sim_reset, s);
     sim_restart(t);

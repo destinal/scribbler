@@ -9,6 +9,7 @@
  */
 
 #define SIM_OK          (-1)
+#define SIM_SILENT      (-2)             /* refused, with no reply at all (`sleep=2`) */
 
 enum { REF_NONE, REF_ATT, REF_SYS, REF_GVAR };
 
@@ -327,7 +328,13 @@ static int sim_read_sys(TjcSim *t, int sv, int32_t *v)
     case SV_GREEN: *v = 0x07e0; break;
     case SV_BROWN: *v = 0xbc40; break;
     case SV_YELLOW: *v = 0xffe0; break;
-    case SV_WUP: *v = 255; break;
+    case SV_WUP: *v = t->wup; break;
+    case SV_THSP: *v = t->thsp; break;
+    case SV_USSP: *v = t->ussp; break;
+    case SV_THUP: *v = t->thup; break;
+    case SV_USUP: *v = t->usup; break;
+    case SV_SLEEP: *v = t->asleep; break;
+    case SV_ADDR: *v = t->addr; break;
     default: *v = 0; break;
     }
     return SIM_OK;
@@ -423,6 +430,36 @@ static bool sim_same_value(TjcSim *t, SimRef *r, SimVal *v)
 }
 
 static int sim_write_sys(TjcSim *t, int sv, SimVal *v);
+static int64_t sim_now_ms(TjcSim *t);
+static int sim_goto_page(TjcSim *t, int n);
+
+/* going to sleep: timers and redraws stop until the panel wakes */
+static void sim_sleep(TjcSim *t)
+{
+    if (!t->asleep) {
+        t->asleep = true;
+        t->slept_at = sim_now_ms(t);
+    }
+}
+
+/* waking up: to the page `wup` names (255: the same page); a touch that wakes the panel says so with 87 */
+static void sim_wake(TjcSim *t, bool by_touch)
+{
+    if (!t->asleep) {
+        return;
+    }
+    t->asleep = false;
+    t->last_touch_ms = t->last_line_ms = sim_now_ms(t);
+    /* timers were held, not moved on: one that fell due while the panel slept runs now */
+    if (by_touch) {
+        uint8_t b[4] = { 0x87, 0xff, 0xff, 0xff };
+
+        sim_out(t, b, 4);
+    }
+    if (t->wup != 255 && t->wup < (int)t->npages) {
+        sim_goto_page(t, t->wup);
+    }
+}
 
 /* an assignment: the component (if shown) is erased and marked for redraw first, whether the value changes or not */
 static int sim_write(TjcSim *t, SimRef *r, SimVal *v)
@@ -493,17 +530,16 @@ static int sim_write(TjcSim *t, SimRef *r, SimVal *v)
     return SIM_OK;
 }
 
-static int sim_goto_page(TjcSim *t, int n);
-
 static int sim_write_sys(TjcSim *t, int sv, SimVal *v)
 {
     int32_t n = v->n;
 
     switch (sv) {
     case SV_DP:
-        if (n >= 0 && n < (int)t->npages) {
-            sim_goto_page(t, n);
+        if (n < 0 || n >= (int)t->npages) {
+            return SIM_SILENT;
         }
+        sim_goto_page(t, n);
         return SIM_OK;
     case SV_DIM:
     case SV_DIMS:
@@ -515,13 +551,16 @@ static int sim_write_sys(TjcSim *t, int sv, SimVal *v)
         return SIM_OK;
     case SV_BKCMD:
         if (n < 0 || n > 3) {
-            return 0x1c;
+            return SIM_SILENT;                   /* refused without a word, as the panel does */
         }
         t->bkcmd = n;
         return SIM_OK;
     case SV_BAUD:
     case SV_BAUDS:
-        if (sim_baud_valid(n)) {
+        if (!sim_baud_valid(n)) {
+            return SIM_SILENT;                   /* a rate the panel lacks: no reply, the line stays */
+        }
+        {
             if (sv == SV_BAUDS) {
                 if ((uint32_t)n == sim_saved_baud(t)) {
                     return SIM_OK;
@@ -535,8 +574,51 @@ static int sim_write_sys(TjcSim *t, int sv, SimVal *v)
     case SV_SENDXY: t->sendxy = n; return SIM_OK;
     case SV_SPAX: t->spax = n; return SIM_OK;
     case SV_SPAY: t->spay = n; return SIM_OK;
-    case SV_ADDR: return n == 0 || (n >= 256 && n <= 2815) ? SIM_OK : 0x1c;
-    case SV_WUP: return (n >= 0 && n < (int)t->npages) || n == 255 ? SIM_OK : 0x03;
+    case SV_ADDR:
+        if (n && (n < 256 || n > 2815)) {
+            return 0x1c;
+        }
+        t->addr = n;
+        return SIM_OK;
+    case SV_WUP:
+        if ((n < 0 || n >= (int)t->npages) && n != 255) {
+            return 0x03;
+        }
+        t->wup = n;
+        return SIM_OK;
+    case SV_THSP:
+    case SV_USSP:
+        n = n > 0 && n < 3 ? 3 : MAX(n, 0);
+        if (sv == SV_THSP) {
+            t->thsp = n;
+            t->last_touch_ms = sim_now_ms(t);
+        } else {
+            t->ussp = n;
+            t->last_line_ms = sim_now_ms(t);
+        }
+        return SIM_OK;
+    case SV_THUP: t->thup = !!n; return SIM_OK;
+    case SV_USUP: t->usup = !!n; return SIM_OK;
+    case SV_SLEEP:
+        if (n == 1) {
+            if (t->bkcmd == 1 || t->bkcmd == 3) {
+                sim_reply(t, 0x01);              /* the panel answers before it sleeps, then as usual */
+            }
+            sim_sleep(t);
+            return SIM_OK;
+        }
+        if (n == 0) {
+            sim_wake(t, false);
+            return SIM_OK;
+        }
+        return SIM_SILENT;
+    case SV_DELAY:
+        if (t->run >= 0) {
+            t->delay_after = MAX(n, 0);          /* code: the wait comes at the end of its block */
+        } else if (n > 0) {
+            t->delay_until = sim_now_ms(t) + n;
+        }
+        return SIM_OK;
     case SV_RAND: case SV_RED: case SV_BLUE: case SV_GRAY: case SV_WHITE: case SV_BLACK: case SV_GREEN:
     case SV_BROWN: case SV_YELLOW:
         return 0x1c;
@@ -1036,6 +1118,18 @@ static void sim_touch_event(TjcSim *t, unsigned x, unsigned y, bool down)
     }
     t->tdown = down;
     if (t->page < 0) {
+        return;
+    }
+    t->last_touch_ms = sim_now_ms(t);
+    if (t->sendxy || t->asleep) {
+        uint8_t b[9] = { t->asleep ? 0x68 : 0x67, x >> 8, x, y >> 8, y, down, 0xff, 0xff, 0xff };
+
+        sim_out(t, b, 9);
+    }
+    if (t->asleep) {
+        if (!down && t->thup) {
+            sim_wake(t, true);
+        }
         return;
     }
     if (down) {
@@ -1661,13 +1755,152 @@ static int in_xstr(SimCall *c)
     return err;
 }
 
+/* a file name argument: a string value */
+static int sim_arg_name(SimCall *c, SimSrc *a, char *out)
+{
+    SimVal *v = g_new(SimVal, 1);
+    int err = sim_expr(c->t, a, v);
+
+    if (err == SIM_OK && !v->str) {
+        err = 0x1b;
+    }
+    if (err == SIM_OK) {
+        snprintf(out, 256, "%.*s", v->len, v->s);
+    }
+    g_free(v);
+    return err;
+}
+
 static int in_delfile(SimCall *c)
 {
-    /* the RAM file system: deleting always succeeds, and the page is redrawn (files: stage 4) */
+    char name[256];
+    int err = sim_arg_name(c, &c->a[0], name);
+    SimFile *f;
+
+    if (err != SIM_OK) {
+        return err;
+    }
+    /* deleting from the RAM file system always succeeds, and the page is redrawn */
+    f = sim_file(c->t, name);
+    if (f) {
+        g_ptr_array_remove(c->t->files, f);
+    }
     if (c->t->page >= 0) {
         sim_set_state(c->t, 0, ST_PENDING, 0);
     }
     return SIM_OK;
+}
+
+/* `twfile "ram/NAME",SIZE`: the file is made, FE FF FF FF said, and the line carries packets until it is whole */
+static int in_twfile(SimCall *c)
+{
+    TjcSim *t = c->t;
+    char name[256];
+    int32_t size;
+    uint32_t used = 0;
+    int err = sim_arg_name(c, &c->a[0], name);
+    uint8_t fe[4] = { 0xfe, 0xff, 0xff, 0xff };
+    SimFile *f;
+
+    if (err == SIM_OK) {
+        err = sim_number(t, &c->a[1], &size);
+    }
+    if (err != SIM_OK) {
+        return err;
+    }
+    f = sim_file(t, name);
+    if (f) {
+        g_ptr_array_remove(t->files, f);
+    }
+    for (unsigned i = 0; i < t->files->len; i++) {
+        used += ((SimFile *)g_ptr_array_index(t->files, i))->data->len;
+    }
+    if (!name[0] || strlen(name) > 251 || strncmp(name, "ram/", 4) || size <= 0 || used + size > t->fs_size) {
+        return 0x06;
+    }
+    f = g_new0(SimFile, 1);
+    snprintf(f->name, sizeof(f->name), "%s", name);
+    f->data = g_byte_array_sized_new(size);
+    g_ptr_array_add(t->files, f);
+    t->tw_file = f;
+    t->tw_size = size;
+    t->tw_got = t->tw_next = 0;
+    t->tw_hlen = t->tw_dgot = 0;
+    sim_out(t, fe, 4);
+    return SIM_OK;
+}
+
+static uint32_t sim_frame_sum(const uint8_t *p, unsigned n, int type);
+
+/* a byte of a twfile transfer: 12-byte packet headers (3A A1 BB 44 7F FF FE, check type, number, length), then the
+ * data; 05 for each packet taken (a repeated one too), 04 for a bad one, FD FF FF FF when the file is whole */
+static void sim_tw_byte(TjcSim *t, uint8_t c, int64_t at_ns)
+{
+    static const uint8_t magic[7] = { 0x3a, 0xa1, 0xbb, 0x44, 0x7f, 0xff, 0xfe };
+    uint8_t b5 = 0x05, b4 = 0x04, fd[4] = { 0xfd, 0xff, 0xff, 0xff };
+
+    if (at_ns - t->tw_last_ns > 16 * SCALE_MS) {
+        t->tw_hlen = 0;                          /* a pause: whatever comes next starts a packet */
+    }
+    t->tw_last_ns = at_ns;
+    if (t->tw_hlen < 12) {
+        if (t->tw_hlen < 7 && c != magic[t->tw_hlen]) {
+            t->tw_hlen = c == magic[0];
+            t->tw_hdr[0] = c;
+            return;
+        }
+        t->tw_hdr[t->tw_hlen++] = c;
+        if (t->tw_hlen == 12) {
+            unsigned num = lduw_le_p(t->tw_hdr + 8);
+
+            t->tw_dlen = lduw_le_p(t->tw_hdr + 10);
+            t->tw_dgot = 0;
+            if (!t->tw_dlen && num == 0xffff) {  /* the sender gives up */
+                t->tw_file = NULL;
+                sim_out(t, fd, 4);
+            } else if (t->tw_dlen > 4096 + 4) {
+                t->tw_hlen = 0;
+                sim_out(t, &b4, 1);
+            }
+        }
+        return;
+    }
+    t->tw_buf[t->tw_dgot++] = c;
+    if (t->tw_dgot < t->tw_dlen) {
+        return;
+    }
+    unsigned num = lduw_le_p(t->tw_hdr + 8), type = t->tw_hdr[7], n = t->tw_dlen;
+    bool ok = true;
+
+    t->tw_hlen = 0;
+    if (type == 1) {
+        ok = n >= 2 && sim_frame_sum(t->tw_buf, n - 2, 1) == lduw_le_p(t->tw_buf + n - 2);
+        n -= 2;
+    } else if (type == 10) {
+        ok = n >= 4 && sim_crc_bytes(0xffffffff, t->tw_buf, n - 4) == ldl_le_p(t->tw_buf + n - 4);
+        n -= 4;
+    }
+    if (!ok || (num != t->tw_next && num + 1 != t->tw_next)) {
+        sim_out(t, &b4, 1);
+        return;
+    }
+    if (num + 1 == t->tw_next) {
+        sim_out(t, &b5, 1);                      /* sent again: taken, not stored */
+        return;
+    }
+    n = MIN(n, t->tw_size - t->tw_got);
+    g_byte_array_append(t->tw_file->data, t->tw_buf, n);
+    t->tw_got += n;
+    t->tw_next++;
+    if (t->tw_got >= t->tw_size) {
+        t->tw_file = NULL;
+        if (t->page >= 0) {
+            sim_set_state(t, 0, ST_PENDING, 0);
+        }
+        sim_out(t, fd, 4);
+    } else {
+        sim_out(t, &b5, 1);
+    }
 }
 
 static int in_rest(SimCall *c)
@@ -1685,8 +1918,16 @@ static int in_ref_stop(SimCall *c)
 
 static int in_ref_star(SimCall *c)
 {
-    c->t->ref_stopped = false;
-    sim_redraw(c->t);
+    TjcSim *t = c->t;
+
+    t->ref_stopped = false;
+    for (unsigned i = 1; i < t->nobj; i++) {        /* what changed meanwhile is erased now, then drawn */
+        if ((sim_state(t, i) & (ST_PENDING | ST_DRAWN)) == (ST_PENDING | ST_DRAWN)) {
+            sim_set_state(t, i, 0, ST_PENDING);
+            sim_invalidate(t, i);
+        }
+    }
+    sim_redraw(t);
     return SIM_OK;
 }
 
@@ -1733,6 +1974,7 @@ static const struct {
     { "pic", 0xff, 0, 3, false, in_pic },
     { "xstr", 0xff, 0, 11, false, in_xstr },
     { "delfile", 0xff, 0, 1, false, in_delfile },
+    { "twfile", 0xff, 0, 2, true, in_twfile },
     { "rest", 0xff, 0, 0, true, in_rest },
     { "ref_stop", 0xff, 0, 0, false, in_ref_stop },
     { "ref_star", 0xff, 0, 0, false, in_ref_star },
@@ -1755,21 +1997,46 @@ static int sim_assignment(TjcSim *t, SimSrc *s)
     }
     if (s->p >= s->end) {
         g_free(v);
-        return 0x1a;
+        return 0x00;                             /* a name and nothing to do with it: not an instruction */
     }
     op = *s->p;
     if (op == '(') {
-        /* a method (ColPic's write and close): the component reacts (stage 4); here only its redraw */
-        if (r.kind != REF_ATT || sp8(t, r.desc + 19) < 128 || s->end[-1] != ')') {
+        /* a method: ColPic's write (156: append a string to its buffer) and close (157: empty it) */
+        int chg = sp8(t, r.desc + 19), nargs, owner;
+        SimSrc in = { s->p + 1, s->end - 1, s->code }, args[4];
+
+        if (r.kind != REF_ATT || chg < 128 || s->end[-1] != ')') {
             g_free(v);
             return 0x1a;
         }
-        int owner = sim_owner(t, &r);
+        nargs = in.p < in.end ? sim_split(&in, args, ARRAY_SIZE(args)) : 0;
+        err = SIM_OK;
+        owner = sim_owner(t, &r);
         if (owner >= 0) {
             sim_invalidate(t, owner);
         }
+        uint32_t blk = sp32(t, r.desc), size = sr32(t, blk + 64), buf = sr32(t, blk + 68);
+        if (chg == 156) {
+            if (nargs != 1) {
+                err = 0x1e;
+            } else {
+                err = sim_expr(t, &args[0], v);  /* a number is taken and adds nothing, as on the panel */
+            }
+            if (err == SIM_OK && v->str && size && buf + size <= t->ram_size) {
+                uint32_t have = strnlen((const char *)t->ram + buf, size), n = MIN((uint32_t)v->len, size - 1 - have);
+
+                memcpy(t->ram + buf + have, v->s, n);
+                t->ram[buf + have + n] = 0;
+            }
+        } else if (chg == 157) {
+            if (nargs) {
+                err = 0x1e;
+            } else if (size && buf < t->ram_size) {
+                t->ram[buf] = 0;
+            }
+        }
         g_free(v);
-        return SIM_OK;
+        return err;
     }
     if (op == '=') {
         s->p++;
@@ -1915,6 +2182,10 @@ static void sim_step(TjcSim *t)
         /* the end of a block: what is marked is drawn, then a caller goes on, or a page change waiting is done */
         t->run = -1;
         sim_redraw(t);
+        if (t->delay_after > 0) {
+            t->delay_until = sim_now_ms(t) + t->delay_after;
+            t->delay_after = 0;
+        }
         if (t->nstack) {
             t->run = t->stack[--t->nstack];
         } else if (t->next_page >= 0) {
@@ -1927,7 +2198,7 @@ static void sim_step(TjcSim *t)
     }
     t->run += 4 + n;
     err = sim_exec(t, t->prog + at + 4, n, true, &own);
-    if (err != SIM_OK) {
+    if (err != SIM_OK && err != SIM_SILENT) {
         sim_err_out(t, err);
     }
 }
@@ -1936,8 +2207,18 @@ static void sim_step(TjcSim *t)
 static void sim_line_exec(TjcSim *t, GByteArray *ins)
 {
     bool own;
-    int err = sim_exec(t, ins->data, ins->len, false, &own);
+    int err;
 
+    if (t->overflow && !t->recmod) {             /* an instruction was lost: said before the next one runs */
+        uint8_t o[4] = { 0x24, 0xff, 0xff, 0xff };
+
+        t->overflow = false;
+        sim_out(t, o, 4);
+    }
+    err = sim_exec(t, ins->data, ins->len, false, &own);
+    if (err == SIM_SILENT) {
+        return;
+    }
     if (err != SIM_OK) {
         if (t->bkcmd == 2 || t->bkcmd == 3) {
             sim_reply(t, err);
@@ -1961,21 +2242,110 @@ static void sim_connect(TjcSim *t)
     sim_out(t, ff, 3);
 }
 
-/* a byte from the line: instructions end with FF FF FF; some are handled at once, the rest wait in the buffer */
-static void sim_line_byte(TjcSim *t, uint8_t c)
+/* the sums of instructions framed with FE FE FE, by check type: CRC-16 variants (types 1-6), the panel's 32-bit CRC
+ * (type 10, compared whole with the 16-bit field), 0 for the rest */
+static uint32_t sim_frame_sum(const uint8_t *p, unsigned n, int type)
 {
+    static const struct { uint16_t init, poly, xorout; bool refl; } k[7] = {
+        { 0, 0, 0, false }, { 0xffff, 0x8005, 0, true }, { 0, 0x1021, 0, true }, { 0xffff, 0x1021, 0, false },
+        { 0xffff, 0x1021, 0xffff, true }, { 0, 0x1021, 0, false }, { 0, 0x8005, 0, true },
+    };
+
+    if (type == 10) {
+        return sim_crc_bytes(0xffffffff, p, n);
+    }
+    if (type < 1 || type > 6) {
+        return 0;
+    }
+    uint16_t c = k[type].init, poly = k[type].poly;
+    if (k[type].refl) {
+        uint16_t r = 0;
+
+        for (int i = 0; i < 16; i++) {           /* the polynomial, bit-reversed */
+            r |= ((poly >> i) & 1) << (15 - i);
+        }
+        for (unsigned i = 0; i < n; i++) {
+            c ^= p[i];
+            for (int b = 0; b < 8; b++) {
+                c = (c & 1) ? (c >> 1) ^ r : c >> 1;
+            }
+        }
+    } else {
+        for (unsigned i = 0; i < n; i++) {
+            c ^= p[i] << 8;
+            for (int b = 0; b < 8; b++) {
+                c = (c & 0x8000) ? (c << 1) ^ poly : c << 1;
+            }
+        }
+    }
+    return (uint16_t)(c ^ k[type].xorout);
+}
+
+/* instructions that reach a sleeping panel (unless the line wakes it) */
+static bool sim_gets_through_sleep(const uint8_t *p, unsigned n)
+{
+    static const char *const ok[] = { "sleep=0", "get ", "wup=", "print ", "prints ", "printh " };
+
+    for (int i = 0; i < ARRAY_SIZE(ok); i++) {
+        size_t l = strlen(ok[i]);
+
+        if (n >= l && !memcmp(p, ok[i], l)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* a byte from the line: instructions end with FF FF FF (or FE FE FE after a check sum); some are handled at once,
+ * the rest wait in the receive buffer */
+static void sim_line_byte(TjcSim *t, uint8_t c, int64_t at_ns)
+{
+    bool sum;
+
+    if (t->tw_file) {
+        sim_tw_byte(t, c, at_ns);
+        return;
+    }
     if (t->ncur < SIM_LINEBUF * 4) {
         t->cur[t->ncur++] = c;
     } else {
-        t->overflow = true;
+        memmove(t->cur, t->cur + 1, t->ncur - 1);   /* too long: kept only to find its end */
+        t->cur[t->ncur - 1] = c;
+        t->cur_over = true;
     }
-    if (t->ncur < 3 || t->cur[t->ncur - 1] != 0xff || t->cur[t->ncur - 2] != 0xff || t->cur[t->ncur - 3] != 0xff) {
+    if (t->ncur < 3 || (c != 0xff && c != 0xfe) || t->cur[t->ncur - 2] != c || t->cur[t->ncur - 3] != c) {
         return;
     }
+    sum = c == 0xfe;
     unsigned n = t->ncur - 3;
     const uint8_t *p = t->cur;
 
     t->ncur = 0;
+    t->last_line_ms = sim_now_ms(t);
+    if (t->cur_over) {
+        t->cur_over = false;
+        t->overflow = true;
+        return;
+    }
+    if (sum) {
+        if (n < 3 || p[n - 1] < 1 || p[n - 1] > 16 ||
+            sim_frame_sum(p, n - 3, p[n - 1]) != (uint32_t)(p[n - 3] | p[n - 2] << 8)) {
+            sim_reply(t, 0x09);                  /* whatever bkcmd says */
+            return;
+        }
+        n -= 3;
+    } else if (n && p[n - 1] <= 0x10) {
+        return;                                  /* would read as a check type: the panel drops it */
+    }
+    if (t->addr) {
+        unsigned a = n >= 2 ? (unsigned)(p[0] | p[1] << 8) : 0;
+
+        if (a != (unsigned)t->addr && a != 0xffff) {
+            return;                              /* for another panel on the line */
+        }
+        p += 2;
+        n -= 2;
+    }
     if (n >= 7 && !memcmp(p, "connect", 7)) {
         sim_connect(t);
         return;
@@ -2001,10 +2371,32 @@ static void sim_line_byte(TjcSim *t, uint8_t c)
         t->overflow = true;
         return;
     }
+    if (t->asleep) {
+        if (t->usup) {
+            sim_wake(t, false);
+        } else if (!sim_gets_through_sleep(p, n)) {
+            return;
+        }
+    }
     GByteArray *ins = g_byte_array_sized_new(n);
     g_byte_array_append(ins, p, n);
     g_queue_push_tail(&t->lineq, ins);
     t->lineq_bytes += n + 2;
+}
+
+static bool sim_any_pending(TjcSim *t)
+{
+    if (t->page < 0 || t->ref_stopped) {
+        return false;
+    }
+    for (unsigned i = 0; i < t->nobj; i++) {
+        uint32_t st = sim_state(t, i);
+
+        if ((st & ST_PENDING) && (i == 0 || (st & (ST_VIS | ST_VISUAL)) == (ST_VIS | ST_VISUAL))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* start one due timer: its code runs */
@@ -2056,13 +2448,21 @@ static int64_t sim_anim_tick(TjcSim *t)
 static void sim_pump(TjcSim *t)
 {
     int budget = 100000;
-    int64_t next = -1, anim;
+    int64_t next = -1, anim, now;
 
     if (t->pumping || !t->ok || !t->booted) {
         return;
     }
     t->pumping = true;
+    now = sim_now_ms(t);                         /* the panel's clock moves in 4 ms steps: once a pump will do */
     while (budget-- > 0) {
+        if (t->delay_until) {
+            if (now < t->delay_until) {
+                next = t->delay_until;
+                break;
+            }
+            t->delay_until = 0;
+        }
         if (t->run >= 0) {
             sim_step(t);
             continue;
@@ -2075,28 +2475,55 @@ static void sim_pump(TjcSim *t)
             g_byte_array_unref(ins);
             continue;
         }
+        /* idle: what is marked is drawn, at most once a screen tick; timers only when nothing waits to be drawn */
+        if (t->asleep) {
+            break;                               /* asleep: only the line (filtered) and touches */
+        }
+        /* idle: the redraw pass runs once in each 16 ms window of the panel's clock (its flag is used up whether or
+         * not anything waits to be drawn); then at most one due timer starts */
         anim = sim_anim_tick(t);
-        sim_redraw(t);
+        int64_t tick = now / SIM_SCREEN_TICK_MS;
+        if (tick != t->last_draw_tick) {
+            t->last_draw_tick = tick;
+            sim_redraw(t);
+        } else if (sim_any_pending(t)) {
+            next = (tick + 1) * SIM_SCREEN_TICK_MS;
+        }
         if (sim_timer_due(t)) {
             continue;
         }
-        if (t->eep_dirty && t->eep_flush_due && sim_now_ms(t) >= t->eep_flush_due) {
+        if (t->eep_dirty && t->eep_flush_due && now >= t->eep_flush_due) {
             t->eep_flush_due = 0;
             sim_flush_eeprom(t);
         }
-        next = anim;
+        if (!t->asleep && ((t->thsp && now - t->last_touch_ms >= t->thsp * 1000LL) ||
+                           (t->ussp && now - t->last_line_ms >= t->ussp * 1000LL))) {
+            uint8_t b[4] = { 0x86, 0xff, 0xff, 0xff };
+
+            sim_sleep(t);
+            sim_out(t, b, 4);
+        }
+        if (anim >= 0) {
+            next = next < 0 ? anim : MIN(next, anim);
+        }
         break;
     }
     if (budget <= 0) {
         next = sim_now_ms(t) + 1;                /* code that runs on and on: go on in a moment */
     }
-    for (int i = 0; i < t->ntimers; i++) {
+    for (int i = 0; i < t->ntimers && !t->asleep; i++) {
         int64_t due = t->timers[i].due + SIM_TICK_MS - t->timers[i].due % SIM_TICK_MS;
 
         next = next < 0 ? due : MIN(next, due);
     }
     if (t->eep_dirty && t->eep_flush_due) {
         next = next < 0 ? t->eep_flush_due : MIN(next, t->eep_flush_due);
+    }
+    if (!t->asleep && (t->thsp || t->ussp)) {
+        int64_t a = t->thsp ? t->last_touch_ms + t->thsp * 1000LL : INT64_MAX;
+        int64_t b = t->ussp ? t->last_line_ms + t->ussp * 1000LL : INT64_MAX;
+
+        next = next < 0 ? MIN(a, b) : MIN(next, MIN(a, b));
     }
     if (next >= 0) {
         timer_mod(t->wake, t->boot_ns + next * SCALE_MS);

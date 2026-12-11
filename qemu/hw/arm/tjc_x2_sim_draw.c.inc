@@ -941,6 +941,130 @@ static void sim_draw_gmov(TjcSim *t, int id, SimRect r)
     }
 }
 
+/* "Show Picture Error!", drawn where a picture's data was found but could not be decoded: 8 x 16 character cells,
+ * opaque, red on blue, from the picture's corner; a line ends once the pen reaches the right edge, and the next one
+ * starts at x modulo 256 (as the panel does); drawing stops when a line would start at or below the bottom edge.
+ * The panel's own built-in font is not copied: these cells are our own, drawn to its metrics (capitals and ascenders
+ * on rows 3-13, x-height rows 7-13), for the characters this text uses. Compared with a tolerance in the tests. */
+static const struct {
+    char ch;
+    uint8_t rows[11];                   /* rows 3 to 13 of the cell; bit 7 is the leftmost column */
+} sim_err_font[] = {
+    { 'S', { 0x3c, 0x66, 0x60, 0x60, 0x30, 0x18, 0x0c, 0x06, 0x06, 0x66, 0x3c } },
+    { 'P', { 0x7c, 0x66, 0x66, 0x66, 0x7c, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60 } },
+    { 'E', { 0x7e, 0x60, 0x60, 0x60, 0x7c, 0x60, 0x60, 0x60, 0x60, 0x60, 0x7e } },
+    { '!', { 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x18, 0x00, 0x18, 0x18 } },
+    { 'h', { 0x60, 0x60, 0x60, 0x60, 0x7c, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66 } },
+    { 'i', { 0x00, 0x18, 0x00, 0x00, 0x38, 0x18, 0x18, 0x18, 0x18, 0x18, 0x3c } },
+    { 't', { 0x00, 0x00, 0x30, 0x30, 0x7c, 0x30, 0x30, 0x30, 0x30, 0x30, 0x1c } },
+    { 'o', { 0, 0, 0, 0, 0x3c, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3c } },
+    { 'w', { 0, 0, 0, 0, 0x63, 0x63, 0x63, 0x6b, 0x6b, 0x7f, 0x36 } },
+    { 'c', { 0, 0, 0, 0, 0x3c, 0x66, 0x60, 0x60, 0x60, 0x66, 0x3c } },
+    { 'u', { 0, 0, 0, 0, 0x66, 0x66, 0x66, 0x66, 0x66, 0x66, 0x3e } },
+    { 'r', { 0, 0, 0, 0, 0x6c, 0x76, 0x60, 0x60, 0x60, 0x60, 0x60 } },
+    { 'e', { 0, 0, 0, 0, 0x3c, 0x66, 0x66, 0x7e, 0x60, 0x66, 0x3c } },
+};
+
+static void sim_picture_error(TjcSim *t, SimRect r)
+{
+    static const char text[] = "Show Picture Error!";
+    int x = MAX(r.x, 0), y = MAX(r.y, 0), px = x, py = y;
+    SimRect scr = sim_cliprect(t, (SimRect){ 0, 0, SIM_W, SIM_H });
+
+    for (const char *c = text; *c; c++) {
+        if (px >= x + r.w) {
+            px = x % 256;
+            py += 16;
+        }
+        if (py >= y + r.h) {
+            break;
+        }
+        const uint8_t *rows = NULL;
+        for (int k = 0; k < ARRAY_SIZE(sim_err_font); k++) {
+            if (sim_err_font[k].ch == *c) {
+                rows = sim_err_font[k].rows;
+            }
+        }
+        for (int yy = 0; yy < 16; yy++) {
+            for (int xx = 0; xx < 8; xx++) {
+                int sx = px + xx, sy = py + yy;
+                bool ink = rows && yy >= 3 && yy <= 13 && (rows[yy - 3] >> (7 - xx)) & 1;
+
+                if (sx >= scr.x && sx < scr.x + scr.w && sy >= scr.y && sy < scr.y + scr.h) {
+                    t->fb[sy * SIM_W + sx] = ink ? 0xf800 : 0x001f;
+                }
+            }
+        }
+        sim_dirty(t, px, py, 8, 16);
+        px += 8;
+    }
+}
+
+/* ColPic: a picture carried as text (each 4 characters 3 bytes, 6 bits a character: the code - 0x30, '~' standing
+ * for 44), which is a version-3 palette picture: a 32-byte header (version 3, width at 4, height at 8, the marker at
+ * 12, the palette's size at 16, the codes' size at 20), the palette at 32, then run codes as the pictures' with 5-bit
+ * indices and no segments. Drawn at (x, y) inside the rectangle; pixels it does not cover are black. A buffer whose
+ * header is not valid (an empty one too) fills the rectangle with black. */
+static void sim_draw_colpic(TjcSim *t, int id, SimRect r)
+{
+    uint32_t b = t->mem[id], size = sr32(t, b + 64), buf = sr32(t, b + 68), len, nb, w, h, pal, psize, csize;
+    const uint8_t *txt = buf < t->ram_size ? t->ram + buf : NULL;
+    uint8_t *data;
+
+    len = txt ? strnlen((const char *)txt, MIN(size, t->ram_size - buf)) : 0;
+    if (len < 45) {
+        sim_fill(t, r, 0);
+        return;
+    }
+    nb = len / 4 * 3;
+    data = g_malloc(nb);
+    for (uint32_t i = 0; i + 4 <= len; i += 4) {
+        uint32_t v = 0;
+
+        for (int k = 0; k < 4; k++) {
+            uint8_t ch = txt[i + k];
+
+            v = v << 6 | ((ch == '~' ? 44 : ch - 0x30) & 63);
+        }
+        data[i / 4 * 3] = v >> 16;
+        data[i / 4 * 3 + 1] = v >> 8;
+        data[i / 4 * 3 + 2] = v;
+    }
+    w = ldl_le_p(data + 4);
+    h = ldl_le_p(data + 8);
+    psize = ldl_le_p(data + 16);
+    csize = ldl_le_p(data + 20);
+    pal = 32;
+    if (data[0] != 3 || ldl_le_p(data + 12) != 0x05ddc33c || !w || !h || w > 2048 || h > 2048) {
+        sim_fill(t, r, 0);
+        g_free(data);
+        return;
+    }
+    SimPic p = { .w = w, .h = h, .px = g_new0(uint16_t, w * h) };
+    uint32_t pos = pal + psize, end = MIN(nb, pos + csize), out = 0, bank = 0, ncol = psize / 2;
+    while (pos < end && out < w * h) {
+        uint32_t c = data[pos++], top = c >> 5, lo = c & 31, run;
+
+        if (top == 7) {
+            bank = lo * 32;
+            continue;
+        }
+        if (top == 0) {
+            run = pos < end ? data[pos++] : 0;
+        } else {
+            run = top;
+        }
+        uint32_t idx = bank + lo;
+        uint16_t col = idx < ncol && pal + 2 * idx + 2 <= nb ? lduw_le_p(data + pal + 2 * idx) : 0;
+        for (uint32_t k = 0; k < run && out < w * h; k++) {
+            p.px[out++] = col;
+        }
+    }
+    sim_pic_draw(t, &p, r.x, r.y, 0, 0, r.w, r.h, r);
+    g_free(p.px);
+    g_free(data);
+}
+
 /* draw one component (its opacity already set); an error code for the reply, or -1 */
 static int sim_draw_one(TjcSim *t, int id)
 {
@@ -979,14 +1103,45 @@ static int sim_draw_one(TjcSim *t, int id)
     case TY_GMOV:
         sim_draw_gmov(t, id, r);
         return -1;
-    case TY_EXPIC:
-        /* the file named by `path`, from the RAM file system: none is kept yet, so it cannot open (stage 4) */
-        return 0x06;
-    case TY_COLPIC: {
-        /* an empty buffer (or one whose header is not valid) fills the rectangle with black */
-        sim_fill(t, r, 0);
+    case TY_EXPIC: {
+        /* the file named by `path`, from the RAM file system: a JPEG drawn at (x, y) inside the rectangle; a file
+         * that is not there cannot be opened (06); one the decoder refuses shows nothing */
+        int len;
+        const uint8_t *path = sim_str_at(t, sr32(t, b + 60), &len);
+        char name[256];
+        SimFile *f;
+
+        snprintf(name, sizeof(name), "%.*s", len, path ? (const char *)path : "");
+        f = sim_file(t, name);
+        if (!f) {
+            return 0x06;
+        }
+        if (f->data->len <= 32) {
+            return -1;                           /* too small to try: nothing drawn, nothing said */
+        }
+        if (!f->decoded) {
+            f->decoded = true;
+            f->px = sim_jpeg_decode(f->data->data, f->data->len, &f->w, &f->h);
+            if (f->px && (int64_t)f->w * f->h * 2 > SIM_JPEG_BUFFER) {
+                /* larger than the panel's picture buffer: its decoder would write past it (memory overrun, a
+                 * panel that stops answering); drawn as nothing here, a deliberate difference */
+                g_free(f->px);
+                f->px = NULL;
+                f->too_big = true;
+            }
+        }
+        if (f->px) {
+            SimPic p = { .w = f->w, .h = f->h, .px = f->px };
+
+            sim_pic_draw(t, &p, r.x, r.y, 0, 0, r.w, r.h, r);
+        } else if (!f->too_big) {
+            sim_picture_error(t, r);
+        }
         return -1;
     }
+    case TY_COLPIC:
+        sim_draw_colpic(t, id, r);
+        return -1;
     }
     return -1;
 }
@@ -1074,8 +1229,8 @@ static void sim_cascade(TjcSim *t, SimRect r, int except)
 /* Whether erasing and redrawing a component (with the cascade) would give back exactly the pixels there now, so that
  * an assignment of the value it already has may skip the work. After a redraw pass the screen is the page background
  * with every shown component composed on it in layer order (each change erases its area with everything touching it
- * and redraws them bottom to top), unless something was drawn straight onto it since, or something is still waiting
- * to be drawn. Then redoing it changes nothing, as long as none of the components involved sends a reply when it is
+ * and redraws them bottom to top), unless something was drawn straight onto it since, or something waiting to be
+ * drawn touches the area. Then redoing it changes nothing, as long as none of the components involved sends a reply when it is
  * drawn (an external picture whose file is missing, a bad font or picture number). */
 static bool sim_draw_replies(TjcSim *t, int id)
 {
@@ -1106,10 +1261,8 @@ static bool sim_redraw_same(TjcSim *t, int id)
     if ((sim_state(t, id) & (ST_VIS | ST_VISUAL | ST_DRAWN)) != (ST_VIS | ST_VISUAL | ST_DRAWN)) {
         return false;
     }
-    for (unsigned i = 0; i < t->nobj; i++) {
-        if (sim_state(t, i) & ST_PENDING) {
-            return false;
-        }
+    if (sim_state(t, 0) & ST_PENDING) {
+        return false;
     }
     in[id] = 1;
     todo[n++] = id;
@@ -1121,8 +1274,15 @@ static bool sim_redraw_same(TjcSim *t, int id)
             return false;
         }
         for (unsigned i = 1; i < t->nobj; i++) {
-            if (!in[i] && (sim_state(t, i) & (ST_VISUAL | ST_DRAWN)) == (ST_VISUAL | ST_DRAWN) &&
-                sim_overlap(r, sim_rect(t, i))) {
+            uint32_t st = sim_state(t, i);
+
+            if (in[i] || !(st & ST_VISUAL) || !sim_overlap(r, sim_rect(t, i))) {
+                continue;
+            }
+            if ((st & (ST_PENDING | ST_VIS)) == (ST_PENDING | ST_VIS)) {
+                return false;                    /* something waiting to be drawn here: the order would change */
+            }
+            if (st & ST_DRAWN) {
                 in[i] = 1;
                 todo[n++] = i;
             }
@@ -1136,6 +1296,10 @@ static void sim_invalidate(TjcSim *t, int id)
 {
     uint32_t st = sim_state(t, id);
 
+    if (t->ref_stopped) {
+        sim_set_state(t, id, ST_PENDING, 0);    /* drawing is stopped: the screen stays as it is until ref_star */
+        return;
+    }
     if (id > 0 && (st & (ST_VISUAL | ST_DRAWN)) == (ST_VISUAL | ST_DRAWN)) {
         SimRect r = sim_rect(t, id);
 

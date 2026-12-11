@@ -35,6 +35,7 @@
  * the screen program in the same flash and runs it. Flash, factory records, line, display and touch are shared.
  */
 #include "qemu/osdep.h"
+#include <math.h>
 #include "qemu/units.h"
 #include "qemu/log.h"
 #include "qemu/timer.h"
