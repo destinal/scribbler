@@ -1535,6 +1535,9 @@ fn start(
         children.push(cmd.spawn().context("starting the emulator of the screen")?);
         let qmp = ends.get(crate::serial_screen::QMP);
         wait_for("the screen", 30, children.last_mut().unwrap(), || Qmp::connect(&qmp, Duration::from_secs(1)).is_ok())?;
+        if crate::serial_screen::mode(&m.meta["settings"]) == "simulated" {
+            println!("the touch screen is simulated (screen=simulated): our model of its panel runs the screen program");
+        }
         // the version the screen is told in place of the printer software's own (screen_version; not "off"): our relay on the line
         if let Some(told) = crate::serial_screen::told(&board_, &m.meta["settings"], &m.dir) {
             let seen = m.dir.join(crate::serial_screen::SEEN_FILE);

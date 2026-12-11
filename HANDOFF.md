@@ -15657,3 +15657,32 @@ cargo test -p scribbler-core: ok.
   under load, SPEC 7.4: 61 against 62 on another run). Simulated panel under the replay: 3.9 % of a core.
 - **Harness additions:** `move:X,Y` and `drag:X0,Y0,X1,Y1,MS[,STEPS[,HOLD]]` steps; `--only WORDS` (suite tests by
   name); `--taps PAGES` [--max-taps N]; `--download TFT`; tests whose name ends in "(timing)" are reported, not counted.
+
+## The QIDI Plus 4's touch screen: emulated, simulated or off (job tjcsim4, 2026-12-11)
+
+- **What:** the setting `screen` on a printer whose touch screen has a processor of its own (the Plus 4) takes
+  `emulated` (the default: the panel's own firmware runs in an emulated processor, about one core), `simulated` (our
+  model of the panel, `-M tjc-x2,sim=on`, runs QIDI's screen program without the panel firmware: a few per cent of a
+  core) or `off` (no touch screen, as before). Stage 5 of tjcsim-work/PLAN.md. Emulated stays the default; simulated is
+  offered as our model of the panel, as the simulated chips are of theirs.
+- **`touch ID X Y`** now goes to the panel on such a printer (it went to the board's emulator, which has no touch
+  screen: "Input handler not found for event type abs"), in either mode.
+- **Where:** serial_screen.rs (`MODE_KEY`, `MODES`, `mode`, `check_mode`, `mode_status`; `args` adds `,sim=on`);
+  machine.rs (`set`, `create ... screen=`, status `touch_screen`: "setting", "now" - how the running panel runs, asked
+  of its emulator over the screen's QMP (`qom-get /machine sim`) - and "program"); runner.rs says at the start when the
+  screen is simulated; CLI help for `create` and `set`; the Plus 4's text in models.json; making.rs's offers carry
+  `serial_screen`. Window: Settings > "Faster, less faithful" > **Touch screen** (Emulated / Simulated (our model of the
+  panel) / Off; "differs" when not emulated, "from the next start" while the running panel is the other kind); the New
+  printer dialog's Build step has a **Touch screen** row for models with such a screen (Emulated first, chosen).
+- **Switching keeps the screen program and the EEPROM:** both panels use the printer's screen-flash.bin, with the
+  program at 0x160000 and the EEPROM copies at 0x140000/0x150000. A program QIDI's uploader wrote through one is what
+  the other runs.
+- **Downloads** (the panel's side is in the stage 4 commit): QIDI's offline update on the new Plus 4 below, through the
+  simulated panel: "Update finished." 253 s after Confirm, the flash file's program area equal to QD_Plus4_UI.
+- **The screen_version relay** sits on the line in front of either panel, unchanged: xindi said 101, the simulated
+  screen was told 20103 and showed no notice; no notice on the emulated one after switching either.
+- **Mode switch:** simulated -> emulated -> simulated on the same printer: the flash file's program and both EEPROM
+  copies byte-identical after each run, taps working in each mode. Stand-alone panels on one flash file: a value the
+  simulated panel wrote with `wepo` read back by the emulated one with `repo`, and the other way round.
+- **Checks:** cargo test, clippy, fmt; chip fault tests a-l; the GUI with clang -std=gnu++17 -Wpedantic
+  -Werror=c++20-extensions; tjc_x2.c with -Dfar= -Dnear=.

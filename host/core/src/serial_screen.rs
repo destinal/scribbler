@@ -13,8 +13,12 @@
 //! program at the first start, then what the panel runs, so a program downloaded into the panel
 //! (QIDI's /root/uart) stays as it would on a real one.
 //!
-//! The setting screen=off leaves the panel out (the line then goes nowhere, as before there was a
-//! panel): it saves the host core the panel's processor takes, as its firmware never rests.
+//! The setting screen says how the panel runs (`MODES`): emulated (the default: its processor runs the panel
+//! firmware), simulated (`-M tjc-x2,sim=on`: no processor and no panel firmware; our own code reads the screen
+//! program in the panel's flash and runs it - our model of the panel, as the simulated chips are of theirs) or off
+//! (the panel left out: the line then goes nowhere, as before there was a panel). Emulated takes about a host core,
+//! as the firmware never rests; simulated a few per cent. Both keep the same flash file, so a switch keeps the screen
+//! program, a downloaded one included, and the panel's EEPROM.
 //!
 //! The version the screen is told (the setting screen_version, the owner's choice: on by default). At
 //! its start, xindi tells the panel its own version with one instruction, `logo.version.val=101`,
@@ -64,6 +68,51 @@ const VERSION_DIGITS: usize = 10;
 /// The largest number the setting takes (TJC's numbers are signed 32-bit).
 pub const VERSION_MAX: u64 = i32::MAX as u64;
 
+/// The setting: how the panel runs ("screen"; not set: emulated).
+pub const MODE_KEY: &str = "screen";
+/// Its values, the default first.
+pub const MODES: [&str; 3] = ["emulated", "simulated", "off"];
+
+/// How the panel runs this start: "emulated", "simulated" or "off".
+pub fn mode(settings: &Value) -> &'static str {
+    match settings[MODE_KEY].as_str() {
+        Some("simulated") => "simulated",
+        Some("off") => "off",
+        _ => "emulated",
+    }
+}
+
+/// The setting screen checked, on a printer with a serial screen: None to remove it (emulated, the default), or the
+/// value to keep.
+pub fn check_mode(board: Option<&Board>, v: &Value) -> Result<Option<Value>> {
+    if board.and_then(Board::serial_screen).is_none() {
+        bail!("{MODE_KEY}: only on a printer whose touch screen has a processor of its own (the QIDI Plus 4)");
+    }
+    match v {
+        Value::Null => Ok(None),
+        Value::String(s) => match s.trim() {
+            "" | "emulated" => Ok(None),
+            m @ ("simulated" | "off") => Ok(Some(json!(m))),
+            _ => bail!("{}", MODE_HELP),
+        },
+        _ => bail!("{}", MODE_HELP),
+    }
+}
+
+const MODE_HELP: &str = "screen: emulated (the panel's own firmware runs in an emulated processor, about one core of \
+                         this computer; the default), simulated (our model of the panel runs the screen program: a few \
+                         per cent of a core; less proven than emulated) or off (no touch screen)";
+
+/// What the status says of it ("touch_screen"), on a printer whose board has a serial screen: "setting" (`MODES`),
+/// "now" (how the running panel runs, from its emulator, or null) and "program" (whether the panel has a screen
+/// program: its flash file, or the program in the firmware folders).
+pub fn mode_status(board: &Board, settings: &Value, dir: &Path, now: Option<bool>) -> Option<Value> {
+    board.serial_screen()?;
+    let program = dir.join(FLASH_FILE).is_file() || program(board).is_some();
+    Some(json!({"setting": mode(settings), "now": now.map(|sim| if sim { "simulated" } else { "emulated" }),
+                "program": program}))
+}
+
 /// The screen program the board's serial screen is made from: the first of the board's "programs"
 /// found among the firmware folders.
 pub fn program(board: &Board) -> Option<PathBuf> {
@@ -75,7 +124,7 @@ pub fn program(board: &Board) -> Option<PathBuf> {
 /// set, and the panel has a flash of its own already or the screen program is there.
 pub fn uart(board: &Board, settings: &serde_json::Value, dir: &Path) -> Option<u32> {
     let (uart, _, _) = board.serial_screen()?;
-    if settings["screen"].as_str() == Some("off") {
+    if mode(settings) == "off" {
         return None;
     }
     (dir.join(FLASH_FILE).is_file() || program(board).is_some()).then_some(uart)
@@ -84,7 +133,7 @@ pub fn uart(board: &Board, settings: &serde_json::Value, dir: &Path) -> Option<u
 /// Why a start goes without the panel although the board has one (said at the start), or None.
 pub fn missing(board: &Board, settings: &serde_json::Value, dir: &Path) -> Option<String> {
     let (_, _, names) = board.serial_screen()?;
-    if settings["screen"].as_str() == Some("off") || uart(board, settings, dir).is_some() {
+    if mode(settings) == "off" || uart(board, settings, dir).is_some() {
         return None;
     }
     Some(format!(
@@ -103,6 +152,9 @@ pub fn args(board: &Board, settings: &serde_json::Value, dir: &Path, vnc: &str, 
     let mut m = format!("{machine},flash={}", comma(&dir.join(FLASH_FILE)));
     if !dir.join(FLASH_FILE).is_file() {
         m += &format!(",tft={}", comma(&program(board)?));
+    }
+    if mode(settings) == "simulated" {
+        m += ",sim=on";
     }
     let mut a: Vec<OsString> = Vec::new();
     // (no -icount: the panel's firmware touches its devices all the time, and counted instructions made it crawl; it keeps
@@ -264,7 +316,7 @@ pub fn version_status(board: &Board, settings: &Value, dir: &Path) -> Option<Val
     let seen: Value = std::fs::read(dir.join(SEEN_FILE)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
     Some(json!({"told": told(board, settings, dir), "setting": setting, "program": program, "program_from": from,
                 "program_label": program_label(board, Some(dir)),
-                "printer_said": seen["said"], "image_says": IMAGE_SAYS, "screen_off": settings["screen"].as_str() == Some("off")}))
+                "printer_said": seen["said"], "image_says": IMAGE_SAYS, "screen_off": mode(settings) == "off"}))
 }
 
 /// The board's line to the panel, rewritten in one place: the instruction `logo.version.val=N` followed by
@@ -448,9 +500,35 @@ mod tests {
         let m = a.iter().position(|x| x == "-M").unwrap();
         assert!(a[m + 1].to_string_lossy().starts_with("tjc-x2,flash="));
         assert!(!a[m + 1].to_string_lossy().contains("tft="));
+        assert!(!a[m + 1].to_string_lossy().contains("sim=on"));
+        // simulated: the same panel and flash, our model of it in place of its processor
+        let a = args(&board, &json!({"screen": "simulated"}), &dir, "unix:vnc.sock", &mut ends).unwrap();
+        let m = a.iter().position(|x| x == "-M").unwrap();
+        assert!(a[m + 1].to_string_lossy().starts_with("tjc-x2,flash="));
+        assert!(a[m + 1].to_string_lossy().ends_with(",sim=on"));
+        assert_eq!(uart(&board, &json!({"screen": "simulated"}), &dir), Some(1));
         // a board without one
         assert_eq!(uart(&Board::by_id("rpi3").unwrap(), &json!({}), &dir), None);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_screen_setting_takes_emulated_simulated_or_off() {
+        let board = Board::by_id("rk3328").unwrap();
+        assert_eq!(check_mode(Some(&board), &json!("emulated")).unwrap(), None);
+        assert_eq!(check_mode(Some(&board), &Value::Null).unwrap(), None);
+        assert_eq!(check_mode(Some(&board), &json!("simulated")).unwrap(), Some(json!("simulated")));
+        assert_eq!(check_mode(Some(&board), &json!(" off ")).unwrap(), Some(json!("off")));
+        assert!(check_mode(Some(&board), &json!("on")).is_err());
+        assert!(check_mode(Some(&board), &json!(1)).is_err());
+        assert!(check_mode(Some(&Board::by_id("rpi3").unwrap()), &json!("simulated")).is_err());
+        assert_eq!(mode(&json!({})), "emulated");
+        assert_eq!(mode(&json!({"screen": "simulated"})), "simulated");
+        assert_eq!(mode(&json!({"screen": "off"})), "off");
+        let dir = std::env::temp_dir();
+        let st = mode_status(&board, &json!({"screen": "simulated"}), &dir, Some(true)).unwrap();
+        assert_eq!((st["setting"].as_str(), st["now"].as_str()), (Some("simulated"), Some("simulated")));
+        assert!(mode_status(&board, &json!({}), &dir, None).unwrap()["now"].is_null());
     }
 
     const FF: &[u8] = &[0xff, 0xff, 0xff];

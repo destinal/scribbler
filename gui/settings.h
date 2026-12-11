@@ -365,6 +365,8 @@ private:
         }
         if (!tweaks["chips"].toArray().isEmpty())
             fast << QStringLiteral("chips");
+        if (status["touch_screen"].isObject())      // (a touch screen with a processor of its own: the Plus 4's)
+            fast << QStringLiteral("touchscreen");
         QStringList net, own, cfs, boot;
         if (hwk::cfsState(hw, kits).applies)
             cfs << QStringLiteral("cfs_kit") << QStringLiteral("cfs") << QStringLiteral("cfs_emulation");
@@ -536,6 +538,22 @@ private:
             it.button->setToolTip(tr("Each chip's choice is on the Hardware page, with the rest of the printer's hardware"));
             connect(it.button, &QPushButton::clicked, this, [this] { if (onChips) onChips(); });
             h->addWidget(it.button);
+        } else if (key == "touchscreen") {
+            // the panel's own firmware, our model of the panel, or no screen (`screen`)
+            it.choice = new QComboBox;
+            it.choice->setAccessibleName(tr("Touch screen"));
+            it.choice->addItem(tr("Emulated"), QStringLiteral("emulated"));
+            it.choice->setItemData(0, tr("The panel's own firmware runs in an emulated processor"), Qt::ToolTipRole);
+            it.choice->addItem(tr("Simulated (our model of the panel)"), QStringLiteral("simulated"));
+            it.choice->setItemData(1, tr("Our model of the panel runs the screen program: much lighter on this computer"), Qt::ToolTipRole);
+            it.choice->addItem(tr("Off"), QStringLiteral("off"));
+            it.choice->setItemData(2, tr("No touch screen: use the printer through its web page"), Qt::ToolTipRole);
+            QComboBox *c = it.choice;
+            connect(c, &QComboBox::activated, this, [this, c] {
+                if (c->currentData().toString() != c->property("shown").toString())
+                    setSettings(QJsonObject{{"screen", c->currentData().toString()}}, tr("Touch screen"));
+            });
+            h->addWidget(it.choice);
         } else if (key == "network") {
             it.choice = new QComboBox;
             it.choice->setAccessibleName(tr("Network"));
@@ -809,6 +827,37 @@ private:
                             "You choose for each chip on the Hardware page.");
                 if (sim) {
                     tag = tr("differs");
+                    amber = true;
+                }
+            } else if (it.key == "touchscreen") {
+                const QJsonObject ts = status["touch_screen"].toObject();
+                const QString mode = ts["setting"].toString("emulated"), now = ts["now"].toString();
+                if (!it.choice->view()->isVisible()) {
+                    QSignalBlocker b(it.choice);
+                    it.choice->setCurrentIndex(qMax(0, it.choice->findData(mode)));
+                    it.choice->setProperty("shown", mode);
+                }
+                name = tr("Touch screen");
+                line = mode == "simulated" ? tr("Simulated: our model of the panel runs QIDI's screen program. It uses a few per cent of a core instead of about one.")
+                     : mode == "off"       ? tr("Off: the printer runs without its touch screen. Use it through its web page.")
+                                           : tr("Emulated: the panel's own firmware runs QIDI's screen program, as on the real printer. It uses about one core of this computer.");
+                if (!ts["program"].toBool() && mode != "off")
+                    line += QStringLiteral(" ") + tr("The screen program (QD_Plus4_UI) isn't in the firmware folder yet, so the printer starts without a screen.");
+                detail = tr("The touch screen has a processor of its own. Emulated: that processor runs the panel's firmware, which runs QIDI's screen program "
+                            "(the most faithful choice, the default). Simulated: scribbler's own model of the panel runs the screen program instead, without the "
+                            "panel's firmware. It draws the same screens and gives the same replies in our tests, but it is our model, so it may differ from a real "
+                            "panel in ways the tests don't cover. Either way the panel keeps the same flash, so switching keeps the screen program, one updated from "
+                            "the printer included, and the settings the program saved. Takes effect the next time the printer starts. "
+                            "Command line: scribbler set %1 screen=emulated|simulated|off.").arg(id);
+                if (running && !now.isEmpty() && now != (mode == "off" ? QString() : mode)) {
+                    tag = tr("from the next start");
+                    amber = true;
+                } else if (running && now.isEmpty() && mode != "off" && ts["program"].toBool()) {
+                    tag = tr("from the next start");
+                    amber = true;
+                } else if (mode != "emulated") {
+                    tag = tr("differs");
+                    tagTip = mode == "simulated" ? tr("Our model of the panel, not its own firmware") : tr("The printer runs without its touch screen");
                     amber = true;
                 }
             } else if (it.key == "network") {

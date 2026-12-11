@@ -1442,6 +1442,20 @@ impl Machine {
             }
             s["screen_mount"] = mount;
         }
+        // how its serial touch screen runs (`serial_screen`): set, and how the running panel runs (its emulator says)
+        if let Ok(b) = self.board() {
+            let now = if running && b.serial_screen().is_some() {
+                self.endpoints()
+                    .find(crate::serial_screen::QMP)
+                    .and_then(|e| ask(&e, "qom-get", json!({"path": "/machine", "property": "sim"})).ok())
+                    .and_then(|v| v.as_bool())
+            } else {
+                None
+            };
+            if let Some(v) = crate::serial_screen::mode_status(&b, &self.meta["settings"], &self.dir, now) {
+                s["touch_screen"] = v;
+            }
+        }
         // the version its serial touch screen is told in place of the printer software's own (`serial_screen`)
         if let Some(v) = self.board().ok().and_then(|b| crate::serial_screen::version_status(&b, &self.meta["settings"], &self.dir)) {
             s["screen_version"] = v;
@@ -2199,6 +2213,15 @@ impl Machine {
                 self.meta["settings"][k] = if checked == "model" || checked == "off" { Value::Null } else { checked };
             } else if k == "resonance_file" {
                 bail!("resonance_file: set through resonance=FILE (the file's name), not directly");
+            } else if k == crate::serial_screen::MODE_KEY && self.board().map(|b| b.serial_screen().is_some()).unwrap_or(false) {
+                // how the touch screen with a processor of its own runs (`serial_screen`): from the next start; the
+                // panel's flash file stays, so the screen program and its EEPROM go over to the other mode
+                match crate::serial_screen::check_mode(self.board().ok().as_ref(), v)? {
+                    Some(x) => self.meta["settings"][k] = x,
+                    None => {
+                        self.meta["settings"].as_object_mut().map(|o| o.remove(k));
+                    }
+                }
             } else if k == crate::serial_screen::VERSION_KEY {
                 // the version number the touch screen is told in place of the printer software's own (`serial_screen`):
                 // from the next start; not set - the screen program's own
@@ -2943,15 +2966,21 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         if !(matches!(k.as_str(), "shell" | "adb" | "without" | "adb_via" | "boot" | "chips" | "os" | crate::first_start::KEY)
             || (flashforge && crate::flashforge::is_setting(k))
             || (generic && crate::generic::is_option(k))
-            || (k == crate::serial_screen::VERSION_KEY && board.serial_screen().is_some()))
+            || ((k == crate::serial_screen::VERSION_KEY || k == crate::serial_screen::MODE_KEY) && board.serial_screen().is_some()))
         {
-            bail!("unknown option \"{k}\" (os=ID, shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on; a QIDI Plus 4: screen_version=NUMBER|program|off)");
+            bail!("unknown option \"{k}\" (os=ID, shell=on, adb=on|FILE, without=LINK,LINK..., adb_via=overlay|stick, boot=factory|nocryboot, chips=DIR, skip_setup=on; a Creator 5: keep_machine=on, camera_conf=on; a QIDI Plus 4: screen=emulated|simulated|off, screen_version=NUMBER|program|off)");
         }
     }
     // the version number its serial touch screen is told (`serial_screen`): checked now, kept as a setting
     let screen_version = match &options[crate::serial_screen::VERSION_KEY] {
         Value::Null => None,
         v => crate::serial_screen::check_version(Some(&board), v)?,
+    };
+    // how its serial touch screen runs (`serial_screen`): checked now, kept as a setting
+    let screen_mode = match &options[crate::serial_screen::MODE_KEY] {
+        Value::Null => None,
+        v if board.serial_screen().is_some() => crate::serial_screen::check_mode(Some(&board), v)?,
+        _ => None,
     };
     // the first-start pages and calibration skipped (`first_start`): said now, before minutes of making an image
     let skip_setup = !options[crate::first_start::KEY].is_null() && crate::first_start::check(&options[crate::first_start::KEY])?;
@@ -3238,6 +3267,9 @@ pub fn create_with(name: &str, model_id: &str, source: Option<&Path>, options: &
         }
         if let Some(v) = &screen_version {
             meta["settings"][crate::serial_screen::VERSION_KEY] = v.clone();
+        }
+        if let Some(v) = &screen_mode {
+            meta["settings"][crate::serial_screen::MODE_KEY] = v.clone();
         }
         // a chip with no program of its own to run (models.json "simulated_only"): simulated from the start
         for name in cfg::Hints::of_model(&m).simulated_only {

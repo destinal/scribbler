@@ -241,6 +241,7 @@ pub fn offers() -> Value {
         out.push(json!({"id": id, "name": m["name"], "maker": m["maker"], "state": m["state"], "line": m["line"],
                         "board": m["board"], "needs": m["needs"], "can_fetch": m["can_fetch"], "firmware_at_hand": m["firmware_at_hand"],
                         "where": m["firmware"]["where"], "source_needed": m["source_needed"], "about": m["about"],
+                        "serial_screen": m["serial_screen"],
                         "recipe": base.map(|r| recipe_offer(r, id)), "follow_ons": follow}));
     }
     json!({ "models": out })

@@ -89,10 +89,13 @@ pub fn touch(args: &[String]) -> Result<()> {
     // a printer switched on a moment ago: its emulator answers within a few seconds. The emulator's QMP socket takes
     // one client at a time, so it is held only to send: the finger goes down, the socket is free for the hold (a
     // screenshot, the window's own touches), and a new connection lifts the finger.
+    // (a touch screen with a processor of its own, the Plus 4's: the touches are its panel's, emulated or simulated)
+    let panel = m.board().is_ok_and(|b| b.serial_screen().is_some()) && scribbler_core::serial_screen::mode(&m.meta["settings"]) != "off";
+    let qmp_end = if panel { scribbler_core::serial_screen::QMP } else { "pad-qmp" };
     let connect = |within: Duration| -> Result<scribbler_core::qmp::Qmp> {
         let began = std::time::Instant::now();
         loop {
-            let end = m.endpoints().find("pad-qmp");
+            let end = m.endpoints().find(qmp_end);
             match end.map(|e| scribbler_core::qmp::Qmp::connect(&e, Duration::from_secs(2))) {
                 Some(Ok(q)) => return Ok(q),
                 _ if began.elapsed() > within => bail!("the printer does not answer (is it switched on?)"),

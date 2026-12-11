@@ -50,7 +50,7 @@ const USAGE: &str = "usage: scribbler <command>
   os MODEL [--json]                  the operating systems a new printer of MODEL can have, the default marked: the
                                      maker's versions on this computer (or the one create downloads), the printer's
                                      other firmware lines, other systems. create's os=ID picks one
-  create NAME MODEL [IMAGE] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R [--unproven]] [skip_setup=on] [screen_version=N|off]
+  create NAME MODEL [IMAGE] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R [--unproven]] [skip_setup=on] [screen=emulated|simulated|off] [screen_version=N|off]
                                      create a printer (from MODEL's firmware, or from a copy of the eMMC image IMAGE).
                                      os=ID: its operating system, one of `os MODEL` (the id, or just the version when
                                      only one has it); without it, the default (marked there), as before. A system
@@ -107,6 +107,8 @@ const USAGE: &str = "usage: scribbler <command>
                                      printer's window and among run-test's speed-ups; set ID skip_setup=off removes it.
                                      It changes files on the printer's disk: the U1's gui_config.json and three result
                                      files under /oem/printer_data/config; the K1C's and K1 SE's system_config.json.
+                                     screen=emulated|simulated|off (the QIDI Plus 4: how its touch screen runs; not
+                                     given: emulated - see set)
                                      screen_version=N|off (the QIDI Plus 4: the version number its touch screen is told;
                                      not given: the screen program's own - see set)
   where [--tools]                    the folder the printers are kept in; --tools: also the emulators, debugfs and the
@@ -344,7 +346,13 @@ const USAGE: &str = "usage: scribbler <command>
                                      printer; stock - the same, the image untouched; touch - Sovol's 5-inch HDMI touch
                                      screen alone, with KlipperScreen (a framebuffer stands in for the HDMI display
                                      engine; touch over USB); both - the knob LCD and the touch screen)
-                                     screen=off (the QIDI Plus 4: no touch screen; it saves the host core its processor takes)
+                                     screen (the QIDI Plus 4's touch screen: emulated - the panel's own firmware runs in an
+                                     emulated processor, about one core of this computer, the default; simulated - our
+                                     model of the panel runs QIDI's screen program instead, a few per cent of a core,
+                                     less proven than emulated; off - no touch screen. The panel keeps its flash file
+                                     either way, so switching keeps the screen program, a downloaded one too, and what
+                                     the program saved in the panel's EEPROM. From the next start; at create too;
+                                     status's touch_screen says what is set and how the running panel runs)
                                      screen_version (the QIDI Plus 4: the version number its touch screen is told in place of
                                      the printer software's. At its start QIDI's xindi tells the screen its version, and the
                                      screen program shows \"UI version doesn't match firmware\" unless that is the number it

@@ -523,6 +523,8 @@ private:
     QRadioButton *goldenChoice = nullptr, *plainChoice = nullptr;
     QLabel *goldenWords = nullptr, *plainWords = nullptr;
     QComboBox *chipsChoice = nullptr;
+    QComboBox *screenChoice = nullptr;      // (shown for a model whose touch screen has a processor of its own)
+    QWidget *screenLabel = nullptr;
     QCheckBox *speedups = nullptr, *developer = nullptr, *thenMake = nullptr;
     QLineEdit *nameEdit = nullptr;
     QLabel *runTitle = nullptr, *runHint = nullptr, *runError = nullptr;
@@ -1534,6 +1536,13 @@ private:
         chipsChoice->addItem(tr("Simulated: fast (recommended)"), QStringLiteral("simulated"));
         chipsChoice->addItem(tr("Emulated: runs the chip maker's firmware, about one core per chip"), QStringLiteral("emulated"));
         form->addRow(tr("Controller chips"), chipsChoice);
+        // a touch screen with a processor of its own (the Plus 4's): its firmware emulated, or our model of the panel
+        screenChoice = new QComboBox;
+        screenChoice->addItem(tr("Emulated: runs the panel's own firmware, about one core"), QStringLiteral("emulated"));
+        screenChoice->addItem(tr("Simulated: our model of the panel, a few per cent of a core"), QStringLiteral("simulated"));
+        screenChoice->setToolTip(tr("Either way the screen shows QIDI's screen program. You can switch later in the printer's settings."));
+        form->addRow(tr("Touch screen"), screenChoice);
+        screenLabel = form->labelForField(screenChoice);
         speedups = new QCheckBox;
         speedNote = wrapped();
         auto *sp = new QVBoxLayout;
@@ -1633,6 +1642,12 @@ private:
                                                     : tr("Takes about %1, with the printer's window open so you can watch. After that, every %2 you create from it (%3) is ready in seconds.")
                                                           .arg(r["time_s"].isDouble() ? duration(r["time_s"].toDouble()) : tr("half an hour"), m["name"].toString(), r["snapshot"].toString()));
         }
+        const bool serialScreen = m["serial_screen"].isObject();
+        screenChoice->setVisible(serialScreen);
+        if (screenLabel)
+            screenLabel->setVisible(serialScreen);
+        if (!serialScreen)
+            screenChoice->setCurrentIndex(0);
         const QJsonArray sp = r["speedups"].toArray();
         if (sp.isEmpty()) {
             speedups->hide();
@@ -1905,6 +1920,8 @@ private:
         if (developer->isChecked() && m["board"].toObject()["shell"].toBool())
             o["shell"] = "on";
         o["run"] = chipsChoice->currentData().toString();
+        if (m["serial_screen"].isObject() && screenChoice->currentData().toString() != "emulated")
+            o["screen"] = screenChoice->currentData().toString();
         const QByteArray n = madeName.toUtf8(), id = picked.toUtf8(), oj = QJsonDocument(o).toJson(QJsonDocument::Compact);
         async(this, [this, n, id, oj] { return take(nvm_create_with_json(n.constData(), id.constData(), "", oj.constData(), &Page::plainLine, this)); }, [this](const QJsonObject &r) {
             if (!r["ok"].toBool()) {
@@ -1939,6 +1956,11 @@ private:
             }
             madeId = r["id"].toString();
             runState = QStringLiteral("done");
+            // (the touch screen chosen: a setting of the new printer, as `create` would have made it)
+            if (offerOf(picked)["serial_screen"].isObject() && screenChoice->currentData().toString() != "emulated") {
+                const QByteArray i = madeId.toUtf8(), v = QJsonDocument(QJsonObject{{"screen", screenChoice->currentData().toString()}}).toJson(QJsonDocument::Compact);
+                take(nvm_set_settings_json(i.constData(), v.constData()));
+            }
             if (madeMeta.isEmpty())
                 for (const auto &v : take(nvm_snapshots_json())["snapshots"].toArray())
                     if (v.toObject()["name"].toString() == madeSnapshot)
