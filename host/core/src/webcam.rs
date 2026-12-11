@@ -29,6 +29,10 @@
 //!   the part (identity, res, fps, h264, port) and its place from attachments.json "places" (or
 //!   the part's pos/look/fov). Disabled or removed there, the printer has no camera. The Creator 5s
 //!   from before keep theirs in machine.json (attachments.json "places": "builtin", `builtin`).
+//! - `power`: the board's pin that switches the camera's 5 V (PG18:low; the T113 machine's
+//!   usb-power): the camera is plugged in while the pin powers it, as Creality's usb_host_5v.sh
+//!   switches it on after the system's hotplug handling is up (a camera there from power-on would
+//!   be bound before it, and its scripts never see it).
 //! - `h264`: the camera offers H.264 as well and makes it itself (the T113 printers' software takes
 //!   the camera's own H.264). `port`: "otg" plugs it into the board's OTG port switched to host
 //!   (boards.json "usb_otg"), where the K2's and K3's chamber cameras are.
@@ -87,6 +91,11 @@ pub fn fitted(m: &Machine) -> Vec<Value> {
         let value = |k: &str| if p["set"][k].is_null() { ty["netlist"]["params"][k]["default"].clone() } else { p["set"][k].clone() };
         for k in ["identity", "res", "fps", "port"] {
             cam[k] = value(k);
+        }
+        for k in ["power"] {
+            if value(k).as_str().is_some_and(|p| !p.is_empty()) {
+                cam[k] = value(k);
+            }
         }
         cam["h264"] = json!(value("h264") == "on" || value("h264") == true);
         for k in ["pos", "look", "fov", "on", "render"] {
@@ -283,6 +292,13 @@ pub fn start_args(m: &Machine, ends: &mut Endpoints, say: &dyn Fn(&str)) -> Vec<
     let mut args: Vec<OsString> = Vec::new();
     // (composite: EXPERIMENTAL usb_composite - the first camera is a function of that device, which composite.rs adds)
     let composite = crate::composite::on(m);
+    // cameras whose 5 V a pin of the board switches (the part's power=PIN:LEVEL; t113.c usb-power)
+    let powered: Vec<String> =
+        all(m).iter().filter_map(|c| c["power"].as_str().filter(|p| !p.is_empty()).map(|p| format!("{p}:{}", text(c, "name")))).collect();
+    if !powered.is_empty() {
+        args.push("-machine".into());
+        args.push(format!("usb-power={}", powered.join(",")).into());
+    }
     for (i, cam) in all(m).iter().enumerate() {
         if composite && i > 0 {
             say(&format!(

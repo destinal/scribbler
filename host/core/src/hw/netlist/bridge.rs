@@ -402,7 +402,7 @@ const READ: &[(&str, &[&str])] = &[
     ("region", &["name", "x", "y_from", "min_z", "enter"]),
     ("usb-adapter", &["chip", "baud"]),
     // a camera: the run reads them (`crate::webcam::fitted`)
-    ("camera", &["identity", "res", "fps", "h264", "port", "pos", "look", "fov", "on", "render"]),
+    ("camera", &["identity", "res", "fps", "h264", "port", "power", "pos", "look", "fov", "on", "render"]),
     ("unit", &["version", "tube", "self_start_s"]),
 ];
 

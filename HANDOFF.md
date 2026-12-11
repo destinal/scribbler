@@ -15819,3 +15819,57 @@ on, network=ethernet, skip_setup=on)
   the camera is plugged in again. Suspected: the camera stopped streaming after 3 intervals without an IN from
   the guest (busy at boot) and cut the frame on the wire, so uvcvideo handed over a short JPEG. The camera now
   pauses instead and goes on with the same frame (scribbler_uvc.c "paused").
+
+## Built-in cameras, part 2: the T113 printers' cameras send H.264, switched by their power pin (2026-12-11, job cams)
+
+Creality's T113 printers (Hi, Ender-3 V4, K2, K2 Pro, K3, SPARKX i7 and i8) take the camera's own H.264: the
+hotplug script /etc/hotplug.d/usb/60-v4l links a UVC camera as /dev/v4l/by-id/main-videoN only if
+`v4l2-ctl --list-framesizes H264` lists something, on the "bind" of its VideoControl interface; auto_uvc.sh then
+starts cam_app (-c: the maker check, JHTG-66K1 accepted) with H.264 1280x720 at 15, which hands the stream to
+webrtc / webrtc_local (/var/run/h264_uds), the timelapse (/mnt/UDISK/timelapse/main_output.h264) and the AI
+(ai_capture). The K2's and K3's chamber camera must be on the OTG port (bus 3 on the K2: "3-1:1.0"; bus 1 on the
+K3: "1-1:1.0"). The SPARKX i7 and i8 also take MJPEG or YUYV and encode in software.
+
+**What changed**
+- The camera (scribbler_uvc.c, part 1) with h264=on offers H.264 as a third, frame-based format (GUID H264);
+  it asks the renderer for YUYV, converts to 4:2:0 and encodes with scribbler_h264.h's CAVLC side: Baseline,
+  every changed macroblock as I_PCM, the rest skipped, deblocking off: the pictures are exact. An IDR picture
+  with SPS and PPS every two seconds and when a stream starts; while nothing moves, a P picture of skips each
+  frame interval.
+- The camera's power: on the Hi and the Ender-3 V4, Creality's usb_host_5v.sh switches PG18 (1 off, 0 on) at
+  boot, after procd's hotplug handling is up. A camera there from power-on is bound before that, and 60-v4l
+  never sees it (seen: /dev/v4l missing, the self-check's camera item failed). The T113 machine has
+  `usb-power=PIN:low|high:DEVICE` (t113.c): the device is pulled out and put back as the pin says (an input pin
+  powers it). The camera part's `power` (PG18:low on the Hi and the Ender-3 V4) gives it; webcam.rs passes it as
+  `-machine usb-power=...`.
+- The T113 boards (`creality/*-t113`) have USB (the socket) and OTG connectors; boards.json t113 "usb" "otg"
+  (usb-bus.0, EHCI0); the camera part's port=otg plugs it there. Templates: hi, ender3-v4, sparkx-i7, sparkx-i8,
+  sparkx-i8-own on host.USB; k2, k2-pro, k3 on host.OTG; identity creality, h264 on. attachments.json: their
+  places (guessed) and the T113 kernel row.
+- hi-cfs-stock: the camera item is expected to pass; the "No camera detected" notice step only runs after a
+  failed camera item.
+
+**Seen** (my builds; new printers from the stock firmware, chips simulated, fast heating on)
+- **Hi** (1.1.0.79), recipe hi-cfs-stock: PG18 pulsed by usb_host_5v.sh at ~13 s, the camera found again at
+  1-1, 60-v4l linked main-video0, cam_util's JHTG-66K1 in /tmp/.cam_version, cam_app -c streaming H.264
+  1280x720 at 15, webrtc and webrtc_local running, device_manager camera_main online 1. The self-check:
+  "Camera Check" ticked (taylor index 6 result 1; hi-selfcheck.png), then the whole self-check passed
+  (shaping 1, leveling 1). The recipe's last tap (160, 158) missed the all-passed box's OK (it sits lower than
+  in the box that lists a failed item): now (160, 174). cam_app's first capture (/mnt/UDISK/timelapse/
+  main_output.h264) decodes as Constrained Baseline 1280x720: the camera's picture. A 50-layer tower
+  (gcode/cams-tower50.gcode, run-test over Moonraker): Creality's timelapse video
+  /mnt/UDISK/creality/userdata/delay_image/video/*.mp4, 44 pictures, the tower growing (hi-timelapse-video.png);
+  61 MB, because cam_app takes the keyframes for it and each of this camera's IDR pictures is 1.4 MB.
+  Unplugged: cam_app gone, camera_main online 0; back in: online 1, cam_app again.
+- **K2** (1.1.7.1), recipe k2-stock to its end (no camera item in the K2's self-check): at its first start
+  master-server found the camera offline and ran `chamber_cam_power.sh restart` (cat usbc0's usb_host): EHCI0
+  came up as bus 3, the camera at 3-1, linked, cam_app streaming, camera_main online 1; its first capture
+  decodes (k2-h264-frame.png: the chamber from the front left corner).
+- **Not working: the K2 after an ordinary restart.** The OTG port stays a device ("Not init ehci0", otg_role
+  usb_device): nothing switched it to host, so no camera, and a 50-layer print made no timelapse ("no find h264
+  file"). The port's manager (usb_detect_type 1, ID and VBUS detection both on PG7) is not switched by PG7 low,
+  nor by a high-to-low edge after it asked for the pin's interrupt (tried, one usb_id interrupt, no role
+  change; taken out again). How a real K2 makes the port a host at boot is not known; master-server's reset
+  path (camera offline seven times while printing) is the only one seen.
+- Not run: the Ender-3 V4, K2 Pro, K3, SPARKX i7 and i8 (their templates have the camera; the K3's app opens
+  /dev/video0 itself, which on the K3's host-mode OTG port should need no switching).

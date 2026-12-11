@@ -112,6 +112,16 @@
       },
       "volts": 24,
       "label": "functional"
+    },
+    "USB": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the printer computer's USB socket (EHCI1/OHCI1): a flash drive, a camera"
+    },
+    "OTG": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the T113's OTG port switched to host (EHCI0): the K2's and K3's chamber camera"
     }
   },
   "labels_known": false,

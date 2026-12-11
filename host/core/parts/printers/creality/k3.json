@@ -54,6 +54,16 @@
       }
     ],
     "parts": {
+      "cam": {
+        "is": "camera/uvc",
+        "on": "host.OTG",
+        "label": "Chamber camera",
+        "set": {
+          "identity": "creality",
+          "h264": "on",
+          "port": "otg"
+        }
+      },
       "stepper_x": {
         "is": "motor/mclib-stepper",
         "on": "main.X_MOTOR",

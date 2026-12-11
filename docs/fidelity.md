@@ -498,6 +498,15 @@ to a real one.
   its IDR pictures are Intra 16x16 with their residual (a picture like a real encoder's), and
   its P pictures send the macroblocks that changed as raw samples and skip the rest. Any H.264
   decoder reads them; the bit rate is higher than the real unit's while something moves.
+- **The Creality T113 printers**: their cam_app takes the camera's own H.264, so their camera sends it
+  (UVC's frame-based format). It is not a real camera's encoder: each changed macroblock is sent as
+  its raw samples and the rest skipped, so the pictures are exact and an IDR picture is about
+  1.4 MB at 1280x720 (a real camera's some tens of kB): the timelapse files are that much bigger.
+  The K2's and K3's chamber camera is on the OTG port (bus 3 on the K2, as its hotplug script
+  wants), and on the Hi and Ender-3 V4 the camera has power while PG18 says so, as the firmware
+  switches it. A K2 finds its camera at its first start (master-server resets the camera, which
+  makes the OTG port a host), but not after an ordinary restart: what makes the port a host on
+  a real K2 is not known.
 - **The places** of the cameras are measured where a picture of the real printer was found
   (the Creator 5); the others are guesses, said in `scribbler attach ID`.
 

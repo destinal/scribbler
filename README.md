@@ -71,7 +71,7 @@ and a print.
 | K1C, K1 Max, K1 SE with **SimpleAF** (pellcorp's community firmware, Kalico) | Ingenic X2000E | **works** (2026-12-01; simulated chips) | installed as a user does: rooted from the screen, `git clone` and `installer.sh --install loadcells` on the printer (through our adb), a power cycle - SimpleAF's updater writes Kalico into all three chips through Creality's boot loader; Kalico ready, load cells calibrated, G28 on the load cells, probe accuracy, bed mesh, a test print (START_PRINT with heat soak and mesh, 10 layers, END_PRINT) to "complete"; with the K1 CFS Upgrade Kit and AFC on a K1C (recipe k1c-simpleaf-cfs-afc) |
 | K1C on Creality's CFS-C firmware line (X2000E build 1.1.0.27) | Ingenic X2000E | **works** (simulated chips) | boots to Creality's interface (Linux 5.10, on the K1 package's boot loader); Klipper ready with the three chips; the first-start pages and the whole self-check from the screen (heating, both fans, input shaping, 7 x 7 levelling on the bed's four pressure sensors: "Self-Check Completed"); a two-layer test print by G-code to its end. With the CFS-C kit (`set cfs=on`: its USB-to-CAN adapter, box and cutter module, all in the emulator): the box and module found and addressed, four spools on the home page, a load, an unload with the module's cut, a two-colour test print. Not working: Creality's update check of the kit ("CFS-C upgrade failed", the devices' loaders are not emulated) |
 | K1 Max on the CFS-C line (1.1.0.27) | Ingenic X2000E | works, listed as untested (2026-12-02; simulated chips) | Wi-Fi joined from the screen, Ethernet, adb; the first-start pages and the self-check by the recipe k1max-cfsc-stock (input shaping, 7 x 7 levelling: "Self-Check Completed"). No print tried |
-| **Creality Hi (F018)** | **Allwinner T113** | **works** (simulated chips, 2026-12-05) | first start, Wi-Fi, the whole self-check except the camera; a CFS box fitted: load, change, unload, a two-colour job; with its three chips simulated: homing, mesh, input shaping, a print |
+| **Creality Hi (F018)** | **Allwinner T113** | **works** (simulated chips, 2026-12-05) | first start, Wi-Fi, the whole self-check (its camera too); a CFS box fitted: load, change, unload, a two-colour job; with its three chips simulated: homing, mesh, input shaping, a print |
 | **Ender-3 V4 (F009)** | **Allwinner T113 (the Hi's mainboard)** | **works** | interface, Wi-Fi, three controller chips, Klipper ready, the first-start pages and the whole self-check except the camera, Creality's sample "Wheel logo" to "Print complete" |
 | **K2 (F021)** | **Allwinner T113** | **works** (simulated chips, 2026-12-05) | the 480 x 800 interface, Wi-Fi, Klipper ready, the whole first-start self-check (recipe k2-stock); a CFS box: load and unload; with both chips simulated: homing, mesh, input shaping, a print |
 | **K2 Pro (F012)** | **Allwinner T113 (the K2's firmware)** | **works** (simulated chips, 2026-12-05) | the first-start pages and the whole self-check, cutter calibration included (recipe k2-stock, 2026-12-04); with both chips simulated: homing, mesh, input shaping, a print |
@@ -145,8 +145,8 @@ SPARKX i7 and the Creator 5 and 5 Pro (host/core/parts/printers/).
   loaded on purpose (fourteen busy programs: 1 of 10). The slow-down measures the emulator
   against itself; the speed of a real printer's computer was not measured.
 - **Listed and never started:** the K2 Plus and the mBox.
-- **Built-in cameras** are fitted where the real printer has one (the K1C and K1 Max, the Creator 5;
-  more in "A webcam that shows the printer" below); a USB webcam that shows the simulated
+- **Built-in cameras** are fitted where the real printer has one (the K1C and K1 Max, the Creality
+  T113 printers, the Creator 5; more in "A webcam that shows the printer" below); a USB webcam that shows the simulated
   printer can be attached to any printer.
 
 ## Getting it
@@ -932,6 +932,9 @@ scribbler detach ID cam
   `scribbler fault ID set cam_camera=pulled` pulls its plug while the printer runs. Its picture
   is in Creality's apps and on the printer's port 8080 (mjpg_streamer, through cam_app, which
   uses the printer's own video unit: H.264 for the live view, the timelapse and the AI).
+  The Creality T113 printers (Hi, Ender-3 V4, K2, K2 Pro, K3, SPARKX i7 and i8) have theirs too: a
+  camera that sends H.264 of its own (`h264=on`), as their cam_app wants it - on the K2's and K3's
+  OTG port, switched on by its power pin on the Hi and the Ender-3 V4 (`power=PG18:low`).
 - **Stock firmware**: the camera service of the K1 family and the Ender-3 V3 KE (auto_uvc.sh,
   cam_app) accepts only Creality's camera modules; `identity=creality` makes the camera identify
   as one (a JHTG-66K1, which both lines' tools accept). SimpleAF's

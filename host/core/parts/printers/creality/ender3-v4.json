@@ -69,6 +69,16 @@
       }
     ],
     "parts": {
+      "cam": {
+        "is": "camera/uvc",
+        "on": "host.USB",
+        "label": "Camera",
+        "set": {
+          "identity": "creality",
+          "h264": "on",
+          "power": "PG18:low"
+        }
+      },
       "stepper_x": {
         "is": "motor/stepper",
         "on": "main.X_MOTOR",

@@ -473,7 +473,8 @@ not configure `can0` inside the printer's system; bring it up there as you do on
 ### A camera on USB
 
 A printer's own camera is a part plugged into a USB connector of the printer's computer: the
-K1C's and K1 Max's on their board's hub (`host.CAM`).
+K1C's and K1 Max's on their board's hub (`host.CAM`), a Creality T113 printer's in its socket
+(`host.USB`) or on its OTG port (`host.OTG`, the K2's and K3's chamber camera).
 
 ```jsonc
 "cam": {"is": "camera/uvc", "on": "host.CAM", "label": "Camera", "set": {"identity": "creality"}}
@@ -485,6 +486,8 @@ K1C's and K1 Max's on their board's hub (`host.CAM`).
   unless you say otherwise; 640x480, 1280x720 and 1920x1080 are always offered).
 - `h264`: `"on"` offers H.264 too, made by the camera itself.
 - `port`: `"socket"` (the board's USB socket) or `"otg"` (its OTG port switched to host).
+- `power`: the board's pin that switches the camera's 5 V and the level that powers it, as
+  `"PG18:low"`: the camera is plugged in while the pin says so (the T113 boards). Empty: always on.
 - `pos`, `look`, `fov`: where it sits and looks, as `attach ID webcam` takes them; without them,
   the model's camera place (attachments.json).
 

@@ -190,6 +190,18 @@ struct T113State {
     bool wifi_rtl8189fs;                /* a Realtek RTL8189FS there instead of the AIC8800DC */
     uint32_t touch_twi;                 /* which I2C bus the touch chip is on */
     uint32_t touch_pin;                 /* ... and which pin its interrupt line (port * 32 + pin) */
+    /*
+     * usb-power: USB devices whose 5 V a pin switches (the cameras: Creality's usb_host_5v.sh and
+     * *_cam_power.sh switch them so that the system finds them after its hotplug handling is up).
+     * A device is plugged in while its pin is at its "on" level, or while the pin is not an output.
+     */
+    struct {
+        uint32_t pin;
+        bool on_high, on;
+        char dev[32];
+    } usb_power[4];
+    int n_usb_power;
+    char *usb_power_text;
     uint32_t eeprom_twi;                /* which I2C bus the mainboard's small memory chip is on */
     uint32_t chip_id;                   /* what the chip says it is (the SID's first word); 0: no SID is made */
     bool has_ledc;                      /* the board uses the chip's LED strip controller */
@@ -740,6 +752,37 @@ static uint64_t t113_pio_read(void *opaque, hwaddr addr, unsigned size)
     return s->pio_regs[addr / 4];
 }
 
+/* The level a pin drives now (port's data register), and whether it is an output at all */
+static bool t113_pin_output(T113State *s, uint32_t pin, bool *high)
+{
+    uint32_t port = pin / 32, n = pin % 32;
+    uint32_t cfg = s->pio_regs[(port * 0x30 + (n / 8) * 4) / 4] >> ((n % 8) * 4) & 0xf;
+
+    *high = s->pio_regs[(port * 0x30 + 0x10) / 4] >> n & 1;
+    return cfg == 1;
+}
+
+/* A switched USB device's power follows its pin: plugged in, or pulled out (its "control") */
+static void t113_usb_power(T113State *s)
+{
+    int i;
+
+    for (i = 0; i < s->n_usb_power; i++) {
+        bool high, on = !t113_pin_output(s, s->usb_power[i].pin, &high) || high == s->usb_power[i].on_high;
+        g_autofree char *path = g_strdup_printf("/machine/peripheral/%s", s->usb_power[i].dev);
+        Object *dev;
+
+        if (on == s->usb_power[i].on) {
+            continue;
+        }
+        s->usb_power[i].on = on;
+        dev = object_resolve_path(path, NULL);
+        if (dev && object_property_find(dev, "control")) {
+            object_property_set_str(dev, "control", on ? "usb=on" : "usb=off", NULL);
+        }
+    }
+}
+
 static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
 {
     T113State *s = opaque;
@@ -758,6 +801,9 @@ static void t113_pio_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
     s->pio_regs[addr / 4] = value;
     if (addr / 0x30 == BUZZER_PIN / 32) {
         t113_buzzer_update(s);
+    }
+    if (s->n_usb_power) {
+        t113_usb_power(s);
     }
 }
 
@@ -1817,14 +1863,7 @@ static void t113_reset(void *opaque)
     memset(s->ve_regs, 0, sizeof(s->ve_regs));
     memset(s->iommu_regs, 0, sizeof(s->iommu_regs));
     memset(s->pio_regs, 0, sizeof(s->pio_regs));
-    memset(s->cpucfg_regs, 0, sizeof(s->cpucfg_regs));
-    memset(s->r_cpucfg_regs, 0, sizeof(s->r_cpucfg_regs));
-    memset(s->tcon_regs, 0, sizeof(s->tcon_regs));
-    memset(s->dsi_regs, 0, sizeof(s->dsi_regs));
-    if (s->dma) {
-        t113_dma_reset(s->dma);
-        t113_spi_reset(s->spi);
-    }
+    t113_usb_power(s);
     if (s->ledc) {
         t113_ledc_reset(s->ledc);
     }
@@ -2793,6 +2832,40 @@ static void t113_set_touch_pin(Object *obj, const char *value, Error **errp)
     T113_MACHINE(obj)->touch_pin = (port - 'A') * 32 + pin;
 }
 
+static char *t113_get_usb_power(Object *obj, Error **errp)
+{
+    return g_strdup(T113_MACHINE(obj)->usb_power_text ? T113_MACHINE(obj)->usb_power_text : "");
+}
+
+/* "PG18:low:cam,PF2:high:nozzle": the pin, the level that powers the device, the device's id */
+static void t113_set_usb_power(Object *obj, const char *value, Error **errp)
+{
+    T113State *s = T113_MACHINE(obj);
+    g_auto(GStrv) items = g_strsplit(value, ",", 0);
+    int i;
+
+    s->n_usb_power = 0;
+    for (i = 0; items[i] && *items[i]; i++) {
+        unsigned pin;
+        char port, level[8], dev[32];
+
+        if (i >= (int)ARRAY_SIZE(s->usb_power) ||
+            sscanf(items[i], "P%c%u:%7[a-z]:%31s", &port, &pin, level, dev) != 4 || port < 'B' || port >= 'A' + PIO_PORTS || pin > 31 ||
+            (strcmp(level, "low") && strcmp(level, "high"))) {
+            error_setg(errp, "usb-power: PIN:low|high:DEVICE-ID, comma-separated (at most 4), as in PG18:low:cam");
+            s->n_usb_power = 0;
+            return;
+        }
+        s->usb_power[i].pin = (port - 'A') * 32 + pin;
+        s->usb_power[i].on_high = !strcmp(level, "high");
+        s->usb_power[i].on = true;                  /* (plugged in by -device; a pin that says otherwise pulls it) */
+        g_strlcpy(s->usb_power[i].dev, dev, sizeof(s->usb_power[i].dev));
+        s->n_usb_power = i + 1;
+    }
+    g_free(s->usb_power_text);
+    s->usb_power_text = g_strdup(value);
+}
+
 static void t113_instance_init(Object *obj)
 {
     T113_MACHINE(obj)->rs485_uart = -1;
@@ -2913,6 +2986,9 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "can-status", t113_get_can_status, NULL);
     object_class_property_set_description(oc, "can-status", "What passed on the CAN bus, as JSON (read while the machine runs)");
     object_class_property_add_str(oc, "touch-pin", t113_get_touch_pin, t113_set_touch_pin);
+    object_class_property_add_str(oc, "usb-power", t113_get_usb_power, t113_set_usb_power);
+    object_class_property_set_description(oc, "usb-power",
+        "USB devices whose power a pin switches: PIN:low|high:DEVICE-ID,... (the cameras' 5 V lines)");
     object_class_property_set_description(oc, "touch-pin", "The pin with the touch chip's interrupt line (PE15, the default)");
     object_class_property_set_description(oc, "rotate", "The window shows the picture turned clockwise by this many "
                                           "degrees: 0, 90, 180 or 270 (the Hi's panel lies on its side: 270 is upright there)");

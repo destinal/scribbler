@@ -32,12 +32,12 @@
     {"wait_log": "screen", "match": "Create timer for stage 0", "timeout": "5m", "say": "the self-check begins (after its own wait for homing)"},
     {"wait_log": "screen", "match": "taylor index :2, result:(\\d)", "timeout": "20m", "say": "self-check: Z motors, Z limit switch, nozzle heating", "capture": "nozzle"},
     {"wait_log": "screen", "match": "taylor index :3, result:(\\d)", "timeout": "20m", "say": "self-check: bed heating", "capture": "bed"},
-    {"wait_log": "screen", "match": "taylor index :6, result:(\\d)", "timeout": "20m", "say": "self-check: fans, camera (none emulated: fails)", "capture": "camera"},
-    {"wait_log": "screen", "match": "cancle the msgbox", "timeout": "1m", "say": "the camera's notice (\"No camera detected\", no button) closes by itself after about 2 s; a touch does not close it sooner"},
+    {"wait_log": "screen", "match": "taylor index :6, result:(\\d)", "timeout": "20m", "say": "self-check: fans, camera (its own, fitted: 1 = passed)", "capture": "camera"},
+    {"wait_log": "screen", "match": "cancle the msgbox", "timeout": "1m", "when": {"log": "screen", "match": "taylor index :6, result:0", "within": "5s", "back": 50}, "say": "a failed camera item's notice (\"No camera detected\", no button: a printer whose camera part is disabled) closes by itself after about 2 s; a touch does not close it sooner"},
     {"wait_log": "screen", "match": "taylor index :7, result:(\\d)", "timeout": "30m", "say": "self-check: cutter", "capture": "cutter"},
     {"wait_log": "screen", "match": "taylor index :8, result:(\\d)", "timeout": "45m", "say": "self-check: input shaping", "capture": "shaping"},
     {"wait_log": "screen", "match": "taylor index :9, result:(\\d)", "timeout": "60m", "say": "self-check: auto leveling (81 points)", "capture": "leveling"},
-    {"tap": [160, 158], "say": "self-check completed: OK (the screen may be dark first: touched again)", "expect": {"log": "screen", "match": "confrim the selftest completed"}, "within": "8s", "tries": 8},
+    {"tap": [160, 174], "say": "self-check completed: OK (the screen may be dark first: touched again; with every item passed - the camera's too - the box is the one with the tick, its OK lower than in the box that lists a failed item)", "expect": {"log": "screen", "match": "confrim the selftest completed"}, "within": "8s", "tries": 8},
     {"wait": "ready", "timeout": "10m", "say": "Klipper ready (through Moonraker on Wi-Fi)"},
     {"adb": "cat /mnt/UDISK/creality/userdata/config/system_config.json", "expect": "\"self_test_sw\":0", "say": "the screen app has the first start as done"},
     {"adb": "cat /mnt/UDISK/creality/userdata/config/system_version.json", "expect": "\"sys_version\":\"([^\"]+)\"", "capture": "firmware", "say": "the firmware's version"},
@@ -45,6 +45,6 @@
   ],
   "result": {
     "snapshot": "hi-cfs-stock",
-    "note": "Stock Hi (firmware ${firmware}) with one CFS box (cfs=on, the model) after the first-start pages (English, cube, privacy, Wi-Fi 'scribbler-open' joined, time zone and Creality Cloud skipped) and the whole self-check (results 1 = passed: nozzle ${nozzle}, bed ${bed}, camera ${camera} - none emulated, cutter ${cutter}, input shaping ${shaping}, auto leveling ${leveling}). Home screen, Klipper ready, Moonraker on Wi-Fi. adb (nocry-adbd over USB), shell=on. Fast heating was on while the self-check ran (off in the snapshot). Took ${took} by the recipe."
+    "note": "Stock Hi (firmware ${firmware}) with one CFS box (cfs=on, the model) after the first-start pages (English, cube, privacy, Wi-Fi 'scribbler-open' joined, time zone and Creality Cloud skipped) and the whole self-check (results 1 = passed: nozzle ${nozzle}, bed ${bed}, camera ${camera}, cutter ${cutter}, input shaping ${shaping}, auto leveling ${leveling}). Home screen, Klipper ready, Moonraker on Wi-Fi. adb (nocry-adbd over USB), shell=on. Fast heating was on while the self-check ran (off in the snapshot). Took ${took} by the recipe."
   }
 }
