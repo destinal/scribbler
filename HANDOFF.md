@@ -16002,3 +16002,21 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   `touch 24 78 --frame 480x800` (the home icon in the old frame) went back home, `touch 300 700` is refused (the
   screen is 800 x 480); Hi `touch 222 205` opened Settings as before (its frame did not change). The first tap on a
   sleeping K2 screen only wakes it, as on the printer.
+
+## build.sh brings any patched QEMU tree up to the whole patch (2026-12-11, job smallfix4)
+
+- **Before:** an existing tree got the patch's later changes only through hand-written `to_patch MARKER FILES` lines;
+  sections without one never arrived (nvic_enable_fast, d48bae6: vm/qemu lacked it), and meson lines for tjc_x2.c,
+  raspi3b_scribbler.c and scribbler_smsc95xx.c existed only as build.sh's sed/echo, not in the patch.
+- **Now:** `bring_to_patch()`: the patch is applied with `git apply --cached` to a scratch index of the release
+  (HEAD, `$WORK/qemu-patched.index`, removed after); every file it touches whose blob differs from the tree's file
+  is written from that index (`git checkout-index`), and tracked files changed in the tree that the patch no longer
+  touches go back to the release. Files already right are not written (no rebuild). It replaces the first apply, the
+  sed/echo upgrades and every to_patch line; the three meson lines are now in the patch. Git only (Linux, macOS,
+  Windows' Git Bash); `--clean` is never needed for an upgrade.
+- **Seen:** a v11.1.3 clone patched with e0bb004's patch (9 Dec, before nvic_enable_fast) and prepared by that
+  commit's build.sh: today's build.sh (main) left 4 of the patch's files unlike a clean tree with main's patch
+  (hw/intc/armv7m_nvic.c without nvic_enable_fast, both meson files); the new build.sh brought 8 files and left 0 of
+  107 sections different from a clean clone with the new patch; a second run wrote nothing; a fresh clone came out
+  identical too; my own QEMU tree (qb) through it: nothing written, the emulator builds.
+

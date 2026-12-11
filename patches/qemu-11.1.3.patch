@@ -1794,7 +1794,7 @@ index 6f5b2ad..582e673 100644
 +    select UNIMP
 +    select SD
 diff --git a/hw/arm/meson.build b/hw/arm/meson.build
-index 4233a80..9102303 100644
+index 4233a80..076b82c 100644
 --- a/hw/arm/meson.build
 +++ b/hw/arm/meson.build
 @@ -15,6 +15,14 @@ arm_common_ss.add(when: 'CONFIG_REALVIEW', if_true: files('realview.c'))
@@ -1808,10 +1808,19 @@ index 4233a80..9102303 100644
 +arm_common_ss.add(when: 'CONFIG_CREALITY_RS485', if_true: files('usb_adapter.c'))
 +arm_common_ss.add(when: 'CONFIG_CREALITY_RS485', if_true: files('usb_can.c'))
 +arm_common_ss.add(when: 'CONFIG_CREALITY_RS485', if_true: files('creality_cfs.c', 'creality_nano.c'))
-+arm_common_ss.add(when: 'CONFIG_KE_MAINBOARD', if_true: files('gd32f303.c', 'gd32h737.c', 'n32g4xx.c', 'stm32f4.c', 'printer_boards.c', 'unit_frame.c', 'nano_board.c', 'lite_board.c', 'mini_board.c', 'cfs_board.c', 'unit_bus.c', 'bxcan.c', 'stm32_usbfs.c', 'at32.c', 'rp2040.c', 'rp2040_usb.c'))
++arm_common_ss.add(when: 'CONFIG_KE_MAINBOARD', if_true: files('gd32f303.c', 'gd32h737.c', 'n32g4xx.c', 'stm32f4.c', 'tjc_x2.c', 'printer_boards.c', 'unit_frame.c', 'nano_board.c', 'lite_board.c', 'mini_board.c', 'cfs_board.c', 'unit_bus.c', 'bxcan.c', 'stm32_usbfs.c', 'at32.c', 'rp2040.c', 'rp2040_usb.c'))
  arm_common_ss.add(when: 'CONFIG_ZYNQ', if_true: files('xilinx_zynq.c'))
  arm_common_ss.add(when: 'CONFIG_SABRELITE', if_true: files('sabrelite.c'))
  
+@@ -30,7 +38,7 @@ arm_common_ss.add(when: 'CONFIG_RASPI', if_true: files(
+   'bcm2836.c',
+   'bcm2838.c',
+   'raspi.c',
+-  'raspi4b.c'
++  'raspi4b.c', 'raspi3b_scribbler.c'
+ ))
+ arm_common_ss.add(when: 'CONFIG_STM32F100_SOC', if_true: files('stm32f100_soc.c'))
+ arm_common_ss.add(when: 'CONFIG_STM32F205_SOC', if_true: files('stm32f205_soc.c'))
 diff --git a/hw/char/serial-mm.c b/hw/char/serial-mm.c
 index 0e0be26..e87081e 100644
 --- a/hw/char/serial-mm.c
@@ -2975,10 +2984,10 @@ index 1543ee6..07896c8 100644
 +config SCRIBBLER_WIFI_AP
 +    bool
 diff --git a/hw/misc/meson.build b/hw/misc/meson.build
-index 23265f6..98ea17f 100644
+index 23265f6..6bcc94a 100644
 --- a/hw/misc/meson.build
 +++ b/hw/misc/meson.build
-@@ -168,3 +168,10 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
+@@ -168,3 +168,11 @@ system_ss.add(when: 'CONFIG_SBSA_REF', if_true: files('sbsa_ec.c'))
  
  # HPPA devices
  system_ss.add(when: 'CONFIG_LASI', if_true: files('lasi.c'))
@@ -2989,6 +2998,7 @@ index 23265f6..98ea17f 100644
 +system_ss.add(when: ['CONFIG_USB', 'CONFIG_SCRIBBLER_WIFI_AP'], if_true: files('scribbler_rtl8821cu.c'))
 +system_ss.add(when: ['CONFIG_USB', 'CONFIG_USB_STORAGE_CORE'], if_true: files('scribbler_composite.c'))
 +system_ss.add(files('scribbler_storage_faults.c'))
++system_ss.add(when: 'CONFIG_USB', if_true: files('scribbler_smsc95xx.c'))
 diff --git a/hw/net/Kconfig b/hw/net/Kconfig
 index b56a173..5edcbb1 100644
 --- a/hw/net/Kconfig
