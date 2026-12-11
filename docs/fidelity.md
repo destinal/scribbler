@@ -435,6 +435,23 @@ never came back. A real board binds its display and doesn't crash. The differenc
 in the kernel log, which has no `rockchip-drm` errors at boot, and in `/sys/class/drm`,
 which has no card.
 
+### Restarting and switching off from inside
+
+A printer restarts or switches itself off the way its board does: the same register writes end
+the same way.
+
+- **Allwinner T113 (Hi, Ender-3 V4, K2, K2 Pro, K3, SPARKX i7 and i8):** a reboot from inside
+  (`reboot`, Creality's `sync && reboot -f` after an update or a factory reset) goes through
+  PSCI to the secure firmware, OP-TEE, which restarts the chip with its secure watchdog in the
+  CPUS domain (0x07020800). That register block isn't in the public manual: scribbler resets
+  the board on exactly the sequence OP-TEE writes (the control register 0x203, then a restart
+  with the key 0x0d14). Mainline Linux takes the same route, as its device tree leaves the timer
+  block's watchdog to the firmware. That watchdog (0x020500a0) is modelled as the manual has it:
+  Creality's kernel arms it for 16 s and its procd feeds it every 5 s, and a printer that stops
+  feeding it is reset when those 16 s run out. The RTC keeps its time and registers through a
+  reset, as on the chip. Moonraker's `/machine/reboot` fails on these printers' stock firmware
+  (it runs `sudo shutdown -r now`, and the image has no sudo), as it does on a real one.
+
 ### The filament path from an attached box
 
 `scribbler attach ID cfs feeds=t0 [tube=MM]` routes an attached CFS's outlet to one of the

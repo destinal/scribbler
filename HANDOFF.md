@@ -15461,3 +15461,36 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
 - **Harness:** `python3 tools/tjc-panel-compare.py --qemu BUILD/qemu-system-arm --tft QD_Plus4_UI --out DIR
   [--pages 0-138] [--primitives]`; report.txt/json, diff-pN.png for differing screens. TCP on 127.0.0.1, so it runs on
   Linux, macOS and Windows (CPU figures need /proc or psutil).
+
+## Allwinner T113: a reboot from inside restarts the printer (2026-12-11, job hwfix1)
+
+- **Before:** every reboot from inside (`reboot`, and Creality's `sync && reboot -f` after an update or a factory reset)
+  stopped at "reboot: Restarting system" and the printer hung until stopped and started from the host.
+  Hi, Ender-3 V4, K2, K2 Pro, K3, SPARKX i7, i8, i8's own board (all `t113.c`).
+- **What the board writes (traced on a stock Hi, 1.1.0.79):** Creality's 5.4 kernel restarts through PSCI
+  (CONFIG_ARM_PSCI; arm_pm_restart), so the restart is OP-TEE's. Its SYSTEM_RESET maps 0x07020800, writes 0x203 to +0x10
+  and 0x0d140001 to +0x14, then sits in `wfi; b .` in monitor mode. That block is the CPUS domain's secure ("trusted")
+  watchdog: the public T113 manual lists only its interrupt (TWD, 170), not its registers. The kernel's own sunxi-wdt
+  only switches the timer block's watchdog off as it shuts down (mode = key | 0). Mainline 6.18 (crearmbian) goes the
+  same way: its sunxi-d1s-t113.dtsi marks watchdog@20500a0 `status = "reserved"`, so PSCI is its only restart handler.
+- **Now:** `t113.twd` (0x07020800, 1 KiB, over the catch-all) keeps what is written and resets the chip on a restart
+  written with the key 0x0d14 while its control register has bits 0 and 9 (0x201 of OP-TEE's 0x203). Inferred from the
+  sequence alone: no description of the block was found (T113-S3 manual V1.5, the H616 manual, a web search).
+- **The timer block's watchdog** (0x020500a0, `t113.wdt`, over QEMU's A10 PIT whose own watchdog sits at 0x90): now as
+  the T113-S3 manual 3.6.6 has it - IRQ enable/pending (SPI 63), soft reset (only while the watchdog is off), restart
+  (key 0xa57), configuration (reset / interrupt only, clock source), mode (on, 0.5-16 s), output pulse; the soft reset,
+  configuration and mode take writes only with the key 0x16aa. Expiry with "whole system" resets the board, with
+  "interrupt only" raises its interrupt and counts again. Stock arms it (kernel: 16 s at boot, `Watchdog enabled
+  (timeout=16 sec)`) and procd feeds it every 4.9 s (ubus `system watchdog`: timeout 16, frequency 5).
+- **The RTC** (t113_rtc) now keeps its time offset and registers through a reset (it is on its own supply; Creality's
+  kernel has CONFIG_SUNXI_REBOOT_FLAG, which leaves a reboot reason there). Before, a reset set them back.
+- **Seen** (private qemu-system-arm, a new stock Hi, simulated chips; no speed-ups needed): `reboot` over adb -> new
+  boot in 10 s, Klipper ready 78 s after the command; `sync && reboot -f` -> new boot in 4 s, Klipper ready at 72 s;
+  `ubus call system watchdog '{"stop": true}'` (procd stops feeding, the device stays armed) -> the board resets about
+  16 s later (19.7 s by the host clock, boot to the first kernel line included) and comes back.
+- **Moonraker's /machine/reboot** fails on the stock T113 firmware with HTTP 500 "Error running shell command: 'sudo
+  shutdown -r now'" (no sudo in the image): the firmware's own behaviour, unchanged. Creality's services
+  use `reboot` / `reboot -f`, which now work.
+- **Not run:** the other seven T113 models (same machine code; the i8's own board also holds its RISC-V core in reset
+  at a reset, as before), crearmbian's mainline kernel (carm's printer; the route is read from its DT, not run).
+- Temporary traces used for this were removed before the commit.

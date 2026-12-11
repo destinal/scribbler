@@ -41,6 +41,7 @@
 #include "hw/usb/hcd-ohci.h"
 #include "system/address-spaces.h"
 #include "system/reset.h"
+#include "system/runstate.h"
 #include "system/device_tree.h"
 #include <libfdt.h>
 #include "migration/vmstate.h"
@@ -69,6 +70,8 @@
 #define T113_RTC        0x07090000u
 #define T113_IOMMU      0x02010000u
 #define T113_TIMER      0x02050000u
+#define T113_WDT        0x020500a0u     /* the watchdog, in the timer block */
+#define T113_TWD        0x07020800u     /* the secure watchdog */
 #define T113_SID        0x03006000u     /* the chip's identity and fuses */
 #define T113_LEDC       0x02008000u     /* the LED strip controller */
 #define T113_CAN0       0x02504000u     /* two CAN controllers, 0x400 apart */
@@ -116,6 +119,7 @@
 #define T113_IRQ_LCD     90
 #define T113_IRQ_DSI     92
 #define T113_IRQ_TIMER1 60
+#define T113_IRQ_WDT    63
 
 /* each processor's own */
 #define T113_PPI_MAINT  9
@@ -153,7 +157,17 @@ struct T113State {
     uint32_t ccu_regs[0x1000 / 4];
     uint32_t rtc_regs[0x400 / 4];
     int64_t rtc_offset;                 /* the RTC's seconds less those of the machine's clock */
+    bool rtc_set;                       /* the RTC has been started: it keeps its time and registers through a reset */
     uint32_t optee_entry, uboot_entry;
+
+    /* the watchdog (t113_wdt_write()) */
+    MemoryRegion wdt;
+    uint32_t wdt_regs[8];
+    QEMUTimer *wdt_timer;
+    int64_t wdt_start;                  /* when it last began to count */
+    qemu_irq wdt_irq;
+    MemoryRegion twd;                   /* the secure watchdog (t113_twd_write()) */
+    uint32_t twd_regs[0x400 / 4];
 
     MemoryRegion iommu, cpucfg, r_cpucfg;
     uint32_t cpucfg_regs[0x100 / 4], r_cpucfg_regs[0x400 / 4];
@@ -1478,6 +1492,172 @@ static const MemoryRegionOps t113_rtc_ops = {
     .valid.max_access_size = 4,
 };
 
+/*
+ * The watchdog, at 0xa0 in the timer block (over QEMU's A10 timer model there, whose own
+ * watchdog sits at other offsets).  As the chip's manual has it (T113-S3 User Manual 3.6.6):
+ *   0x00 interrupt enable (bit 0), 0x04 interrupt pending (bit 0, written 1 to clear),
+ *   0x08 soft reset: bit 0 resets the chip, taken only while the watchdog is off,
+ *   0x10 control: bit 0 restarts the count, with the key 0xa57 in bits 1-12,
+ *   0x14 configuration: bits 0-1 what an expiry does (1: resets the whole chip, 2: only an
+ *        interrupt), bit 8 its clock (the time is the same on either),
+ *   0x18 mode: bit 0 on, bits 4-7 the time, 0.5 s to 16 s,
+ *   0x1c the reset pulse's length (kept).
+ * The soft reset, configuration and mode registers take a write only with the key 0x16aa in
+ * their upper half; other writes are dropped.  The key reads back as 0.
+ * Creality's kernel arms it for 16 s at start (its procd feeds it every 5 s) and switches it
+ * off as it shuts down; a watchdog left on and no longer fed resets the board after its time,
+ * one set to "interrupt only" interrupts instead.
+ */
+#define WDT_KEY         0x16aau
+#define WDT_CTRL_KEY    0xa57u
+
+/* the times of WDOG_INTV_VALUE in ms (the reserved values 12-15 taken as the longest) */
+static const uint32_t t113_wdt_ms[16] = {
+    500, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 12000, 14000, 16000, 16000, 16000, 16000, 16000,
+};
+
+static void t113_wdt_arm(T113State *s)
+{
+    uint32_t mode = s->wdt_regs[0x18 / 4];
+
+    if (!(mode & 1)) {
+        timer_del(s->wdt_timer);
+        return;
+    }
+    timer_mod(s->wdt_timer, s->wdt_start + (int64_t)t113_wdt_ms[(mode >> 4) & 15] * SCALE_MS);
+}
+
+static void t113_wdt_update_irq(T113State *s)
+{
+    qemu_set_irq(s->wdt_irq, s->wdt_regs[0x00 / 4] & s->wdt_regs[0x04 / 4] & 1);
+}
+
+static void t113_wdt_expired(void *opaque)
+{
+    T113State *s = opaque;
+
+    switch (s->wdt_regs[0x14 / 4] & 3) {
+    case 1:
+        qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+        return;
+    case 2:
+        s->wdt_regs[0x04 / 4] |= 1;
+        t113_wdt_update_irq(s);
+        break;
+    }
+    s->wdt_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    t113_wdt_arm(s);
+}
+
+static uint64_t t113_wdt_read(void *opaque, hwaddr addr, unsigned size)
+{
+    T113State *s = opaque;
+
+    return addr == 0x10 ? 0 : s->wdt_regs[addr / 4];
+}
+
+static void t113_wdt_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    T113State *s = opaque;
+    bool keyed = (value >> 16) == WDT_KEY;
+    uint32_t was_on = s->wdt_regs[0x18 / 4] & 1;
+
+    switch (addr) {
+    case 0x00:
+        s->wdt_regs[0] = value & 1;
+        t113_wdt_update_irq(s);
+        return;
+    case 0x04:
+        s->wdt_regs[1] &= ~(value & 1);
+        t113_wdt_update_irq(s);
+        return;
+    case 0x08:
+        if (keyed && (value & 1) && !was_on) {
+            qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+        }
+        return;
+    case 0x10:
+        if ((value & 1) && ((value >> 1) & 0xfff) == WDT_CTRL_KEY) {
+            s->wdt_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            t113_wdt_arm(s);
+        }
+        return;
+    case 0x14:
+        if (keyed) {
+            s->wdt_regs[0x14 / 4] = value & 0x103;
+        }
+        return;
+    case 0x18:
+        if (keyed) {
+            s->wdt_regs[0x18 / 4] = value & 0xf1;
+            if (!was_on) {
+                s->wdt_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            }
+            t113_wdt_arm(s);
+        }
+        return;
+    case 0x1c:
+        s->wdt_regs[7] = value & 0xfff;
+        return;
+    }
+}
+
+static const MemoryRegionOps t113_wdt_ops = {
+    .read = t113_wdt_read,
+    .write = t113_wdt_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+};
+
+/*
+ * The secure ("trusted") watchdog of the CPUS domain at 0x07020800, which the public manual
+ * lists only by its interrupt.  The secure firmware (OP-TEE) restarts the board with it: PSCI's
+ * SYSTEM_RESET - what every reboot of Creality's 5.4 kernel and of mainline Linux comes to on
+ * these boards (mainline leaves the timer block's watchdog to the firmware) - writes 0x203 to
+ * its control register (0x10), then 0x0d140001 to 0x14 (by its look a restart, with the key
+ * 0x0d14), and waits for the reset.  So, inferred from that sequence alone: a keyed restart while
+ * the control register has bit 0 (on) and bit 9 (by its place, reset the system) set resets the
+ * chip.  Everything else is kept as written.
+ */
+static uint64_t t113_twd_read(void *opaque, hwaddr addr, unsigned size)
+{
+    T113State *s = opaque;
+
+    return addr == 0x14 ? 0 : s->twd_regs[addr / 4];
+}
+
+static void t113_twd_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    T113State *s = opaque;
+
+    if (addr == 0x14) {
+        if ((value >> 16) == 0x0d14 && (value & 1) && (s->twd_regs[0x10 / 4] & 0x201) == 0x201) {
+            qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
+        }
+        return;
+    }
+    s->twd_regs[addr / 4] = value;
+}
+
+static const MemoryRegionOps t113_twd_ops = {
+    .read = t113_twd_read,
+    .write = t113_twd_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+};
+
+static void t113_wdt_reset(T113State *s)
+{
+    memset(s->wdt_regs, 0, sizeof(s->wdt_regs));
+    s->wdt_regs[0x14 / 4] = 1;          /* an expiry resets the chip */
+    s->wdt_regs[0x1c / 4] = 0x1f;
+    timer_del(s->wdt_timer);
+    t113_wdt_update_irq(s);
+    memset(s->twd_regs, 0, sizeof(s->twd_regs));
+}
+
 static const MemoryRegionOps t113_ccu_ops = {
     .read = t113_ccu_read,
     .write = t113_ccu_write,
@@ -1669,9 +1849,14 @@ static void t113_reset(void *opaque)
     /* the chip's own value: the bus clock beside the (absent) RISC-V core's divided by 2; as
        zero the kernel warns of a divider that cannot be */
     s->ccu_regs[0xd00 / 4] = 0x100;
-    memset(s->rtc_regs, 0, sizeof(s->rtc_regs));
-    s->rtc_offset = qemu_clock_get_ns(QEMU_CLOCK_HOST) / NANOSECONDS_PER_SECOND -
-                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / NANOSECONDS_PER_SECOND;
+    if (!s->rtc_set) {
+        /* the RTC is on its own supply: a reset of the chip leaves its time and registers as they were */
+        memset(s->rtc_regs, 0, sizeof(s->rtc_regs));
+        s->rtc_offset = qemu_clock_get_ns(QEMU_CLOCK_HOST) / NANOSECONDS_PER_SECOND -
+                        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) / NANOSECONDS_PER_SECOND;
+        s->rtc_set = true;
+    }
+    t113_wdt_reset(s);
     if (s->optee_entry) {
         /* as boot0 hands over: OP-TEE in the secure world, U-Boot to follow, the device tree */
         CPUARMState *env = &s->cpu[0]->env;
@@ -1759,6 +1944,13 @@ static void t113_init(MachineState *machine)
     sysbus_mmio_map(SYS_BUS_DEVICE(timer), 0, T113_TIMER);
     sysbus_connect_irq(SYS_BUS_DEVICE(timer), 0, qdev_get_gpio_in(s->gic, T113_IRQ_TIMER0));
     sysbus_connect_irq(SYS_BUS_DEVICE(timer), 1, qdev_get_gpio_in(s->gic, T113_IRQ_TIMER1));
+
+    memory_region_init_io(&s->wdt, OBJECT(machine), &t113_wdt_ops, s, "t113.wdt", sizeof(s->wdt_regs));
+    memory_region_add_subregion_overlap(sysmem, T113_WDT, &s->wdt, 1);
+    s->wdt_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, t113_wdt_expired, s);
+    s->wdt_irq = qdev_get_gpio_in(s->gic, T113_IRQ_WDT);
+    memory_region_init_io(&s->twd, OBJECT(machine), &t113_twd_ops, s, "t113.twd", sizeof(s->twd_regs));
+    memory_region_add_subregion_overlap(sysmem, T113_TWD, &s->twd, 1);
 
     memory_region_init_io(&s->ccu, OBJECT(machine), &t113_ccu_ops, s, "t113.ccu", 0x1000);
     memory_region_add_subregion(sysmem, T113_CCU, &s->ccu);
