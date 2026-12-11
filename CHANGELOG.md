@@ -2,6 +2,23 @@
 
 What changed in each release of scribbler, newest first.
 
+## 0.1.28 - 2026-12-11
+
+- **QIDI Plus 4: a simulated touch screen, now the default for new printers.** `screen=simulated` runs our own model of the TJC panel instead of its firmware: QIDI's program draws every page, answers the printer and takes taps exactly as the emulated panel does (all 139 pages, every reply, 219 taps compared), and QIDI's screen updater works through it. It takes a few per cent of a core instead of about half of one. `screen=emulated` runs the panel's own firmware for full fidelity, and printers made earlier keep their setting. In Settings (under "Faster, less faithful"), the New printer dialog, and `create`/`set`. What differs: the screen during an update is our own progress bar, and a picture too big for the panel draws nothing instead of overrunning its memory.
+- **Built-in cameras are fitted** on the K1C, K1 Max, Hi, K2, Sovol SV08 and QIDI Plus 4, as parts of their hardware (`scribbler hw ID disable cam` takes one out; `scribbler fault ID set cam_camera=pulled` unplugs it):
+  - K1C and K1 Max: Creality's camera service runs, with live view and timelapse; the K1 Max's first-start self-check now completes.
+  - Hi: the self-check's camera check passes, and timelapse works. K2: the camera works on a printer's first start (after a restart it isn't found yet).
+  - SV08: crowsnest streams it to Mainsail. Plus 4: Fluidd shows it.
+- **T113 printers (Hi, Ender-3 V4, K2, K2 Pro, K3, SPARKX i7 and i8):**
+  - The configuration memory (EEPROM) is kept between starts.
+  - The SD/MMC and DMA controllers behave as on the chip, so a current mainline kernel boots with the real device tree, and the chip's temperature sensor reads a temperature that follows load.
+  - Hi, Ender-3 V4, K2, K2 Pro: the window follows the screen's backlight, dimming with its brightness setting and going dark while the screen sleeps. Stock firmware runs these screens at 60 %, so their windows look dimmer than before.
+- **`scribbler touch`** takes X and Y as the window shows the screen, on every model (the K2 family, K3 and Creator 5: 800 x 480). `--frame 480x800` keeps older scripts working.
+- **`scribbler board`** keeps the chip running in real time, so a Klipper host of your own no longer reports "Timer too close" during homing.
+- **Building from source:** `build.sh` brings an existing QEMU tree up to every part of the patch, so `--clean` isn't needed after an update.
+- **Experiments:** [microklippy](https://github.com/destinal/microklippy) passed its second phase: it prints a real slicer file on scribbler's boards with the same steps as Klipper, shaping and pressure advance included (`docs/experiments/microklippy.md`).
+- **Known issues:** on the K2 the camera is found on the printer's first start only; on the K1 family Creality's camera program sometimes stops early in a boot (replugging the camera brings it back).
+
 ## 0.1.27 - 2026-12-11
 
 - **`scribbler board ID [CHIP]`:** runs one controller chip of a printer by itself, simulated or emulated as the printer has it, with its serial line on a socket (`--socket PATH`) or a local port (`--port N`, the default on Windows). Any Klipper host on your computer can then talk to it as to a board on USB or a UART: your own Klippy, test scripts, or microklippy. Emulated USB chips are relayed too, and a chip's reset is followed. `scribbler board ID stop` ends it; `list` and `status` show it, and the printer won't start while it runs.
