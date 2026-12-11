@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 pub const ARCHS: [(&str, &str, &str); 3] = [
     ("arm", "nocry-adbd-arm", "Allwinner T113: Hi, Ender-3 V4, K2, K3, SPARKX"),
     ("mips", "nocry-adbd-mipsel", "Ingenic X2000E: Ender-3 V3 KE, CR-10 SE, K1 family"),
-    ("aarch64", "nocry-adbd-aarch64", "64-bit ARM: Sovol SV08, Snapmaker U1"),
+    ("aarch64", "nocry-adbd-aarch64", "64-bit ARM: Sovol SV08, Snapmaker U1, QIDI Plus 4"),
 ];
 
 /// What says where the shipped daemons come from (the nocry commit, the compiler, the licence): beside them.
@@ -163,7 +163,7 @@ pub fn access(model: &Value) -> Value {
                     the dumps or image it is made from are not changed. One line that starts it is added as the second line of the printer's early hook, /usr/prog/module/driver.sh \
                     (\"[ -x /usr/prog/scribbler/adb.sh ] && /usr/prog/scribbler/adb.sh start\"), and put back before a start where OpenCreator's installer or an update rewrote that file.".into());
     }
-    json!({"can": true, "adb": adb, "shell": shell, "copy": nand || board.image_kind() == crate::sovol::KIND || board.image_kind() == crate::flashforge::KIND,
+    json!({"can": true, "adb": adb, "shell": shell, "copy": nand || [crate::sovol::KIND, crate::extlinux::KIND, crate::flashforge::KIND].contains(&board.image_kind()),
            "why": "", "note": notes.join(" ")})
 }
 
@@ -224,7 +224,7 @@ mod tests {
         let of = |id: &str| all.as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap();
         let said = std::cell::RefCell::new(Vec::<String>::new());
         let say = |s: &str| said.borrow_mut().push(s.to_string());
-        for id in ["k1c", "hi", "k3", "sovol-sv08", "snapmaker-u1", "flashforge-creator5", "ender3-v3-ke"] {
+        for id in ["k1c", "hi", "k3", "sovol-sv08", "snapmaker-u1", "flashforge-creator5", "ender3-v3-ke", "qidi-plus4"] {
             let (m, board) = (of(id), Board::of_model(&of(id)).unwrap());
             // "off" is said: no daemon, and the default is not asked (machine::create_with asks it only for no "adb" at all)
             assert_eq!(adb_option(&json!("off"), &m, &board).unwrap(), None, "{id}");
@@ -244,6 +244,12 @@ mod tests {
         said.borrow_mut().clear();
         assert_eq!(adb_default(&of("k1c"), true, &say), None);
         assert!(said.borrow()[0].contains("new image only"));
+        // ... but onto a copy of a whole disk image, as onto the model's own (the SV08, the Plus 4: a unit on its system)
+        for id in ["sovol-sv08", "qidi-plus4"] {
+            said.borrow_mut().clear();
+            assert_eq!(adb_default(&of(id), true, &say), daemon("aarch64"), "{id}");
+            assert!(!said.borrow()[0].contains("new image only"), "{id}");
+        }
         // a model that cannot be made: none, nothing said
         said.borrow_mut().clear();
         assert_eq!(adb_default(&of("ender3-v3-mega"), false, &say), None);

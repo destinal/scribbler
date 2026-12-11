@@ -164,7 +164,7 @@ fn adb_unit(uart: Option<u32>, keep: bool) -> String {
         None => daemon,
     };
     format!(
-        "# scribbler: adb for development (not Sovol's): nocry-adbd, no authentication\n\
+        "# scribbler: adb for development (not the printer maker's): nocry-adbd, no authentication\n\
          [Unit]\nDescription=scribbler development adb\n\n\
          [Service]\nEnvironment=HOME=/root\nWorkingDirectory=/root\nExecStart={start}\n\
          Restart=always\nRestartSec=2\n\n[Install]\nWantedBy=multi-user.target\n"

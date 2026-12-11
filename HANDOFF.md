@@ -15186,3 +15186,27 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   setting off, the relay over sockets, and the number read from QIDI's own program where it is on this computer.
 - **Not tested:** Windows and macOS (the relay uses the same Endpoint/Stream code as the chip taps: TCP there); a program of another
   version (the test before `vis ver,0` is QIDI 2.1.3's; another program without it falls back to 20103, said in the window).
+
+## QIDI Plus 4: our adb (2026-12-10, job p4adb)
+
+- **What was there already:** the Plus 4's bring-up (0c73e36) gave its board an "adb" entry (boards.json rk3328: over the network, port
+  5555, aarch64), and `create` puts nocry-adbd on its disk the SV08's way: `sovol::add_adb` writes /usr/local/sbin/nocry-adbd and
+  a systemd unit, scribbler-adbd.service, into the image's second partition (its ext4 system) and links it into multi-user.target.wants.
+  So `create NAME qidi-plus4` has adb by default, and the New printer dialog's "adb access" box is ticked. It had never been tried.
+- **Changed:** developer.rs: the aarch64 daemon's list names the Plus 4 (`where --tools`), and adb now also goes onto a copy of an existing
+  image (`create NAME qidi-plus4 IMAGE`), as on the SV08: "copy" is true for "extlinux-disk" too (test: both models). tweaks.json: the
+  adb tweak's description names the Plus 4 and the generic printers beside the SV08 for /usr/local/sbin. The unit's first line says
+  "not the printer maker's" instead of "not Sovol's", since the same unit goes onto the Plus 4 and the generic printers.
+- **No spare serial port:** the RK3328 has three UARTs, all in use (ttyS0 the mainboard chip, ttyS1 the TJC screen, ttyS2 the tool
+  head). So there is no adb over a serial line before the network is up, and no `shell=on`: the dialog greys it out.
+- **Existing Plus 4 printers** keep what they were made with (adb can only be chosen at create, as on every model). The owner's work
+  folder had none.
+- **Seen** (one new Plus 4 from PLus4_2024_6_29 with QD_Plus4_UI, fast heating on, installed emulators): adb_port 5605;
+  `scribbler adb ID 'uname -a; id; ls /home/mks/printer_data/logs'` gave Linux mkspi 5.16.20-rockchip64 aarch64, uid=0(root),
+  klippy.log and moonraker.log; `exit 3` came back as scribbler's exit status 3, with stderr on stderr. The host's own
+  `adb connect 127.0.0.1:5605` and `adb -s ... shell` (exit status passed through too); `adb devices` showed no emulator-5554. The
+  window's adb tab: Connect, a root shell, the same command. The status bar and `status` list "adb: nocry-adbd installed" under
+  "Tweaks on". Klipper ready, the touch screen answering taps. adb answers about 40 s after a start.
+- **adb=off:** the printer's disk is byte for byte QIDI's image (then zeros up to the module's 32 GiB), nothing under
+  /usr/local/sbin, no unit; `tweaks_on` empty.
+- **Not tested:** Windows and macOS (the same library code as the SV08's); a copy of an owner's own eMMC image.

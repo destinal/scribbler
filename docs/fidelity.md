@@ -162,7 +162,7 @@ settings at its next start, so it is visible) until they are switched off. adb i
 with `adb=off`, it can only be chosen when the printer is created, and it is listed under "Tweaks
 on". It puts nocry-adbd and what starts it at boot on the printer's disk (`/usr/bin/nocry-adbd`
 with its own init script on Creality's printers and the U1 - there also Snapmaker's debug
-switch `/oem/.debug` -, `/usr/local/sbin/nocry-adbd` with a unit on the SV08); on a Creator 5 that includes one line in
+switch `/oem/.debug` -, `/usr/local/sbin/nocry-adbd` with a systemd unit on the SV08 and the QIDI Plus 4); on a Creator 5 that includes one line in
 its early hook `/usr/prog/module/driver.sh`, put back before a start where an installer rewrote
 the file.
 
