@@ -451,6 +451,21 @@ the same way.
   feeding it is reset when those 16 s run out. The RTC keeps its time and registers through a
   reset, as on the chip. Moonraker's `/machine/reboot` fails on these printers' stock firmware
   (it runs `sudo shutdown -r now`, and the image has no sudo), as it does on a real one.
+- **Ingenic X2000E (K1 family with both firmware lines, Ender-3 V3 KE, CR-10 SE, Ender-5 Max,
+  Ender-3 V3 SE):** a power-off from inside (`poweroff`, or anything else that ends in the
+  kernel's power-off) ends in the RTC's power-down bit (HCR.PD), because Ingenic's RTC driver
+  is the device tree's system power controller. The board's power then goes, and the printer
+  is off as after `scribbler stop`. A real board comes on again only by its wake-up pin or the
+  RTC's alarm; neither is modelled.
+- **Ingenic X2600 (Creator 5 family):** neither FlashForge's nor OpenCreator's device tree has
+  an RTC or any other power controller, so Linux can't switch the board off: `poweroff` ends in
+  "reboot: System halted", and the board stays on with its processor stopped. That is what
+  scribbler shows: the printer stays "running". What FlashForge's "Auto Power Off" switches on
+  a real board is not known.
+- **Allwinner H616 (SV08, generic printer on a BTT CB1):** a shutdown goes through PSCI to
+  TF-A, which powers the processor cores off and writes nothing to the AXP1530 power chip.
+  Neither device tree makes that chip the system power controller, so the board stays powered
+  until its switch is turned off. So the printer stays "running" with its board halted, as a real one does.
 
 ### The filament path from an attached box
 

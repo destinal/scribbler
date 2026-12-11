@@ -205,10 +205,11 @@ static const MemoryRegionOps tcu_ops = {
     .valid = { .min_access_size = 1, .max_access_size = 4 },
 };
 
-/* ---- real-time clock: seconds from the host, registers always ready to be written ---- */
+/* ---- real-time clock: seconds from the host, registers always ready to be written; its power-down ---- */
 
 #define RTC_RTCCR   0x00
 #define RTC_RTCSR   0x04
+#define RTC_HCR     0x20    /* hibernate control: bit 0 powers the board down */
 #define RTC_WENR    0x3c
 
 static uint64_t rtc_read(void *opaque, hwaddr addr, unsigned size)
@@ -233,6 +234,16 @@ static void rtc_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
         return;
     }
     s->rtc[addr >> 2] = deposit64(s->rtc[addr >> 2], (addr & 3) * 8, size * 8, val);
+    if ((addr & ~3) == RTC_HCR && (s->rtc[RTC_HCR >> 2] & 1)) {
+        /*
+         * Power down (HCR.PD): the RTC drops PWRON and the board's power goes.  Linux's last
+         * step of a power-off (Ingenic's rtc driver is the device tree's "system-power-
+         * controller": it sets the wake-up registers, then this bit, and otherwise logs "We
+         * should NOT come here" for ever).  Only a wake-up pin or the RTC's alarm would
+         * switch a real board on again; neither is modelled, so the printer is off.
+         */
+        qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
+    }
 }
 
 static const MemoryRegionOps rtc_ops = {

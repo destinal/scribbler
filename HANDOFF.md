@@ -15537,3 +15537,31 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
 - **Spec questions** (answered by the reading side in SPEC part 7): type-10 check sums; when idle redraws run; sleep's
   double `01` and what a wake does; `delfile` and the `06` bursts (7.4); the picture error text (7.5). Found on the emulated panel meanwhile and confirmed there: the address prefix's
   byte order, `sendxy`'s report, `68` while asleep even with `sendxy=0`.
+
+## Power-off from inside: X2000E switches off; X2600 and H616 stay on, as their boards do (2026-12-11, job hwfix1)
+
+- **X2000E** (K1, K1C, K1 Max, K1 SE, the CFS-C line, Ender-3 V3 KE, CR-10 SE, Ender-5 Max, Ender-3 V3 SE): every device
+  tree (KE/F003/F004, K1 1.3.3.x, CFS-C) has `rtc@0x10003000` "ingenic,rtc" with `system-power-controller`. Traced on a
+  stock K1C: `poweroff` writes, each after the WENR unlock (0x3c = 0xa55a), HWFCR 0x24 = 0x7fe0, HRCR 0x28 = 0x800,
+  HWRSR 0x30 = 0, HWCR 0x2c = 0 (no alarm wake-up), RTCCR 0x00 = 0x81, then HCR 0x20 = 1 (power down); the kernel then
+  prints "jz_hibernate:We should NOT come here" for ever. A reboot writes nothing there (it is the TCU watchdog's).
+  Now `x2000_soc.c` rtc_write: HCR bit 0 set -> qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN), as 9c96590
+  did for the Plus 4's RK805. An alarm or wake-up pin power-on is not modelled.
+- **Seen** (private qemu-system-mipsel, new stock printers, simulated chips, no speed-ups needed): K1C `poweroff` over
+  adb -> off in 5 s (`scribbler list`: off; no crash report, nothing left running); started again -> Klipper ready in
+  38 s; `reboot` still reboots (new boot in 10 s, ready again). Ender-3 V3 KE: off in 6 s, starts again to Klipper
+  ready; my own launcher on a private display showed it "starting" under Running, then under Off with no banner.
+  K1C on the CFS-C line (Linux 5.10): off in 5 s, starts again. The CFS-C line's server on port 7125 (not Moonraker:
+  no moonraker process) answered POST /machine/shutdown with 400; its Fluidd's power menu wasn't tried.
+- **X2600** (Creator 5 family): no RTC node (stock, per the hwgap audit) and none in OCFS 0.0.0-dev's tree
+  (`/proc/device-tree` has only the watchdog at 0x13630000 under apb). Seen on a new OCFS Creator 5: `poweroff` ->
+  "reboot: System halted" (the kernel turns a power-off without pm_power_off into a halt). Left as it is: the board
+  stays on with its processor stopped, and the printer stays "running". What FlashForge's "Auto Power Off" (doPowerOff)
+  switches on a real board is still unknown (the stock line can't be run here).
+- **H616** (SV08, generic-cb1): the AXP1530 node has no `x-powers,system-power-controller` (SV08's
+  sun50i-h616-sovol-emmc.dtb, and the CB1 image's sun50i-h616-biqu-emmc.dtb from BTT's 2024-03-19 Debian 11 image), so
+  Linux powers off through PSCI. Traced on a new SV08 (`systemctl poweroff` over adb, "-d unimp" through the monitor
+  and a temporary AXP trace): TF-A writes only R_CPUCFG (0x07000440-0x0700045c, 0x07000500 = 0x16aa0000 / 0xaa160001,
+  0x07000504 = 1: the cores' power), nothing to the AXP1530, and the kernel's last line is "reboot: Power down". Left as
+  it is: the board stays powered, as README already tells SV08 users (Shutdown, then switch it off). The CB1 wasn't run.
+- Temporary traces used for this were removed before the commit.
