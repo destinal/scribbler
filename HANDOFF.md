@@ -15258,3 +15258,30 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   inside the printer ("Error running shell command: 'sudo systemctl poweroff'"): that is the firmware's own setup, not the emulator.
   `poweroff` over adb (busybox) switched the U1 off in 8 s (on the same private build; rk3562.c is unchanged). Its VOP2 is modelled, and its display binds
   (card0, DPI-1), so it doesn't have the Plus 4's drm crash.
+
+## TJC panel: filled rectangles in their own colours (2026-12-10, job fix3b)
+
+- **The fault:** the 2D engine's register-to-memory fill read its colour register (0x38) in the output format, as ST's DMA2D
+  does (RM0090, DMA2D_OCOLR: in RGB565 mode the colour is in bits 15:0). This chip's register takes 8 bits each of red, green
+  and blue whatever the output format. Seen as the "unregistered!" band of 2cbdb8d: red, green, blue and yellow came out
+  black, yellow, blue and yellow.
+- **The evidence, from the firmware (QIDI's build):** the fill, fn 0x1ddf4, is given an RGB565 colour. Where it fills by itself
+  (rectangles under 4 pixels wide) it writes that colour as it is; for the engine it sets the output format to RGB565 (0x34 = 2)
+  and first widens the colour with fn 0x18230: `r * 255 / 31 << 16 | g * 255 / 63 << 8 | b * 255 / 31`. The firmware has no
+  other fill, and it fills in RGB565 only. The chip itself is not identified (tjc-work NOTES: a custom part with a DMA2D-like
+  engine), so how the register looks for the 16-bit formats with alpha is not known; bits 31:24 are taken as alpha, as in the
+  ARGB8888 layout, and the firmware leaves them 0.
+- **Fix (tjc_x2_display.c.inc d2_run):** the fill colour is the register as it is (8:8:8), not converted from the output
+  format. px_from_reg() is gone.
+- **Which of QIDI's pages change:** every page of QD_Plus4_UI 2.1.3 (0 to 138) on a panel by itself, a picture after `page N`,
+  old and new build, twice each (both runs of a build identical). 10 pages differ, all at the fills; 8 more pages fill only
+  black or white, which come out alike under both rules. The pages: 120 (the filament colour picker: all 24 swatches and the
+  chosen colour were wrong), 113-115 and 137 (the box pages: the rack's spool dark red, its feed line purple), 127-128 (a
+  loading guide: a green square behind its text), 102 (an internal test page: teal instead of dark grey; 103-104 are drawn
+  over it). Every pixel checked is the firmware's colour taken through the new rule, and in the old pictures the same colour
+  through the old rule: e.g. 0x313431 gave (49, 134, 140) and now gives (49, 52, 49); 0x414041 gave (66, 8, 8) and now
+  (66, 65, 66).
+- **On a printer:** a Plus 4 (PLus4_2024_6_29 with QD_Plus4_UI 2.1.3, fast heating on), started with each build: Home, Ctrl,
+  Doc, Tool and Set with its five pages are identical, pixel for pixel. This image's xindi never shows the box and colour pages
+  (the box picture on Ctrl leads to the plain filament load and unload), so on this printer nothing changes; a newer QIDI image
+  that drives the box pages would show them in their colours.

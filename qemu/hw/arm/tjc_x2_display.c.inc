@@ -14,8 +14,8 @@
  *   2D   0x00 control (bit 0 start, bits 17:16 mode: memory to memory, with pixel conversion, with blending, register
  *        to memory), 0x04 status (bit 1 transfer done; written ones clear), 0x08 status clear, 0x0c/0x10 foreground
  *        address/line offset, 0x14/0x18 background, 0x1c/0x24 foreground/background pixel format and alpha, 0x20/0x28
- *        their colours, 0x2c/0x30 their colour table addresses, 0x34 output format, 0x38 output colour, 0x3c/0x40
- *        output address/line offset, 0x44 pixels per line << 16 | lines.
+ *        their colours, 0x2c/0x30 their colour table addresses, 0x34 output format, 0x38 fill colour (8:8:8 in
+ *        every output format, see d2_run), 0x3c/0x40 output address/line offset, 0x44 pixels per line << 16 | lines.
  * Addresses the engines see: SDRAM at 0xc0000000 (and 0), the serial flash window at 0x10000000 (read only).
  */
 
@@ -128,14 +128,6 @@ static void px_write(uint8_t *p, unsigned idx, int pf, uint32_t c)
     }
 }
 
-/* the output colour register holds the colour in the output format */
-static uint32_t px_from_reg(uint32_t v, int pf)
-{
-    uint8_t buf[4];
-
-    stl_le_p(buf, v);
-    return px_read(buf, 0, pf, NULL, 0);
-}
 
 static uint32_t px_blend(uint32_t fg, uint32_t bg)
 {
@@ -191,7 +183,17 @@ static void d2_run(TjcX2 *s)
     uint32_t fpf = d2_reg(s, 0x1c), bpf = d2_reg(s, 0x24);
     uint32_t oaddr = d2_reg(s, 0x3c), faddr = d2_reg(s, 0x0c), baddr = d2_reg(s, 0x14);
     unsigned oor = d2_reg(s, 0x40) & 0x3fff, foo = d2_reg(s, 0x10) & 0x3fff, boo = d2_reg(s, 0x18) & 0x3fff;
-    uint32_t room, fill = px_from_reg(d2_reg(s, 0x38), opf);
+    /*
+     * The fill colour (0x38) is 8 bits each of red, green and blue (bits 23:16, 15:8, 7:0) whatever
+     * the output format, unlike ST's DMA2D, whose register holds the colour in the output format
+     * (RM0090, DMA2D_OCOLR: RGB565 in bits 15:0). The panel firmware's fill (QIDI's build, fn
+     * 0x1ddf4) is handed an RGB565 colour, writes it as it is where it fills by itself (rectangles
+     * less than 4 pixels wide), and for the engine sets the output format to RGB565 and widens the
+     * colour first (fn 0x18230: r * 255 / 31 << 16 | g * 255 / 63 << 8 | b * 255 / 31). Read as
+     * RGB565, red came out black and green yellow. Bits 31:24 are taken as alpha, as in ST's
+     * ARGB8888 layout; the firmware leaves them 0 and never fills in a format with alpha.
+     */
+    uint32_t room, fill = d2_reg(s, 0x38);
     uint8_t *out = tjc_bus_ptr(s, oaddr, true, &room);
     uint8_t *fg = NULL, *bg = NULL;
 
