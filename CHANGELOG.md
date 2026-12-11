@@ -6,6 +6,7 @@ What changed in each release of scribbler, newest first.
 
 - **Accelerometers that never answered now work:** the Sovol SV08's ADXL345 on its tool head's chip (Sovol's Auto-Calibrate and Belt test from the knob, with the chips emulated or simulated), the one on the Nebula Pad's cable (Ender-3 V3 KE, the CR-10 SE's Y sensor, the Ender-3 V3 SE kit), and the EBB36's on a generic Klipper printer, by software SPI as in BTT's sample configuration or by the chip's SPI2 as in Klipper's.
 - **K1C and K1 Max:** Creality's camera program no longer stops early in some boots. The emulated video unit now decodes and encodes beside the printer's processors instead of holding them up, as the real one does, so the camera's live view and timelapse are there from every start.
+- **Cameras, what doesn't work and why:** a T113 printer's own WebRTC live view page (port 8000) can't show a picture in a browser on this computer, as the emulator's network gives the browser no way to the printer's video (docs/fidelity.md, Cameras). Their MJPEG views, Fluidd and Mainsail work. The K3's request to frame its camera's picture fails harmlessly, as before; what its real camera does with it isn't known.
 
 ## 0.1.28 - 2026-12-11
 

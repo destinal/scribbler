@@ -16192,3 +16192,36 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   120 and 180 s in 10 of 10 boots, host load 5-25 (the cycle before, same session, old build: 1 of 5 failed). K1 Max (new,
   same firmware): 5 of 5 (load 5-11), live view on :8080 shows the chamber. The guest is still busy from 13 to 48 s.
 - An IDCT that leaves out zero coefficients (same output) was tried and was not faster; not kept.
+
+## Cameras: a browser's WebRTC view, timelapse on the SV08 and Plus 4, the SPARKX i7 and i8, the K3's cut (2026-12-11, job cams4)
+
+- **WebRTC live view in a browser on this computer (T113 printers): not possible in the user network; documented.**
+  On an Ender-3 V4 (`ports=8000`) and a SPARKX i7, webrtc_local's page loads and answers Chrome's offer (it waits for
+  Chrome's ICE gathering to finish first, about 40 s with Google's STUN server in its iceServers). The answer has only the
+  printer's host candidates: UDP and TCP-passive on 10.0.3.15 (and 10.0.2.15, the adb adapter's network), random ports each
+  call. Chrome stays in "checking", no request answered, no picture. Host to printer: those addresses exist only inside
+  QEMU's user network. Printer to host (the peer-reflexive way, which would work with real candidates): libslirp's
+  udp_input drops every UDP datagram from the guest when `restrict=on` (`outside=off`), except DHCP and TFTP - even replies
+  to a `hostfwd=udp`. With `outside=on` it would need a browser that shows real addresses; headless Chrome of our own gave
+  an mDNS `.local` host candidate, which libnice (webrtc_local's ICE) does not resolve. What would work: a bridged network
+  (administrator rights) or rewriting the answer's candidates (unfaithful; not done, would be opt-in). docs/fidelity.md
+  (Cameras).
+- **K1 MJPEG in Fluidd and Mainsail:** stock K1C 1.3.3.5 has no nginx, Moonraker or Fluidd (none in its init.d). With
+  SimpleAF (the golden k1c-simpleaf): ustreamer (`-c HW`) on 8080 behind nginx's /webcam/; Fluidd (4408) and Mainsail
+  (4409) show the camera live at 15 fps, beside scribbler's own "scribbler" entry (webcam.rs) - the same camera twice there.
+- **SV08 timelapse** (golden sv08-stock, fast heating, outside off): moonraker-timelapse is on (layermacro, autorender
+  off). A 50-layer tower with TIMELAPSE_TAKE_FRAME per layer, printed from Moonraker; 50 frames; rendered with
+  /machine/timelapse/render: 1280x720 H.264, 55 frames, 274 kB, showing the bed, head and plastic.
+- **Plus 4 timelapse** (new printer, image PLus4_2024_6_29 and both chips' Klipper from source): QIDI ships it switched
+  off (`enabled: false`); switched on as Fluidd's switch does (/machine/timelapse/settings?enabled=true), the same print
+  autorendered a 640x480 video (webcamd's size), 55 frames, 281 kB: the bed and the tower growing.
+- **SPARKX i7 and i8** (their goldens): camera at main-video0, cam_app 1280x720@15, webrtc and webrtc_local running,
+  camera_main online 1, the timelapse file's first IDR decodes (the bed and the head). The screen now reports "model
+  camer1". Their self-check has no camera item: the goldens' self-checks (made before cameras were fitted, "camer0")
+  passed every item.
+- **K3 "graphic cut": not modelled; documented.** 25_AppMultiMedia (F039) uses its 1080P profile when `v4l2-ctl
+  --list-formats-ext` lists 1920x1080, and then runs `cam_util set_cut_param 1020 540 1600 1080` (the middle and size of
+  its configured crop, left 220, top 0, 1600 x 1080, in etc/appcfg/25_FactoryConfigAppMultiMedia.json). Our camera (the
+  K1 module's identity, JHTG-66K1) stalls the XU request; the K3 logs the error and goes on. The K3's own module is not
+  named anywhere in its image (no camera firmware under /usr/share/uvc), and what a module does with the window is its
+  own firmware's business, so a faithful model can't be pinned down from the printer's side.

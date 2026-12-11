@@ -551,8 +551,36 @@ to a real one.
   it there is not known; in scribbler the K2's camera gets its 5 V when usb_host_5v.sh switches
   the USB power on at boot (PG18 driven low, about 13 s in) and PG7 follows it, so the port is a
   host and the camera found at every start (`power` PG18:driven-low:PG7).
+- **The K3's "graphic cut"** is not modelled. When its camera offers 1920x1080, 25_AppMultiMedia
+  takes the `crop` of its factory configuration (left 220, top 0, 1600 x 1080) and runs
+  `cam_util set_cut_param 1020 540 1600 1080` (the middle of the window and its size), which
+  cam_util sends as an 8-byte SET_CUR to selector 2 of the camera's extension unit. Our camera
+  answers to the K1 module's name (JHTG-66K1) and stalls that request, so the K3 logs "set
+  graphic_cut_param error: -1" and streams the whole picture; the failure stops nothing. A
+  faithful answer would need the K3's own module: the image carries no camera firmware or maker
+  name for it (cam_util knows about thirty), and what a module does with the window (crop and
+  scale back to 1920 x 1080, or send 1600 x 1080) is in the module's firmware, not the printer's.
+  The K2's auto_uvc.sh asks for a cut only from two makers' modules (CCX1F4013, CCX2F4013), so it
+  never asks ours.
 - **The Sovol SV08 and the QIDI Plus 4**: a plain UVC camera (their real modules' ids are not known);
   crowsnest (SV08) and webcamd (Plus 4) stream it.
+- **What a browser on this computer can't show: WebRTC.** The T113 printers' own live view page
+  (webrtc_local's "Video On Demand" on port 8000, forwarded with `ports=8000`) loads, and the
+  printer answers the browser's offer, but no picture ever comes. WebRTC sends its video over a
+  path the two ends find for themselves (ICE), and in the emulator's user network there is
+  none. The printer offers only its own addresses, 10.0.3.15 (and 10.0.2.15 with adb), on ports
+  it picks at random for each call; those addresses exist only inside the emulator, so nothing
+  on this computer can reach them, and a port forward can't be set up ahead of time. The other
+  way round, the printer trying the browser's addresses, is stopped by `outside=off`: QEMU's user
+  network (libslirp with `restrict=on`) drops every UDP packet the printer sends, replies to a
+  forwarded port included. With `outside=on` it could only work with a browser that shows its
+  real addresses: Chrome hides them behind random `.local` names unless the page has camera
+  permission, and the printer's ICE library (libnice) can't resolve those. On a real network the
+  browser reaches the printer's own address directly, which is why it works there. Making it work
+  here would take the printer on this computer's network with an address of its own (a bridged
+  network, which needs administrator rights), or rewriting the addresses in the printer's answer,
+  which a real network never does. The pages that show MJPEG (mjpg_streamer, ustreamer,
+  crowsnest; Fluidd and Mainsail, the K1's port 8080) work, as they use plain HTTP.
 - **The places** of the cameras are measured where a picture of the real printer was found
   (the Creator 5); the others are guesses, said in `scribbler attach ID`.
 
