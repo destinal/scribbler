@@ -194,11 +194,15 @@ struct T113State {
     /*
      * usb-power: USB devices whose 5 V a pin switches (the cameras: Creality's usb_host_5v.sh and
      * *_cam_power.sh switch them so that the system finds them after its hotplug handling is up).
-     * A device is plugged in while its pin is at its "on" level, or while the pin is not an output.
+     * A device is plugged in while its pin is at its "on" level, or while the pin is not an
+     * output - unless the level is "driven-low" / "driven-high": then only while the chip drives
+     * it so (the board holds the switch off).  A "sense" pin reads high while the 5 V is on (the
+     * K2's OTG port, whose role follows PG7).
      */
     struct {
         uint32_t pin;
-        bool on_high, on;
+        int sense;                      /* port * 32 + pin, or -1 */
+        bool on_high, driven, on;
         char dev[32];
     } usb_power[4];
     int n_usb_power;
@@ -960,10 +964,15 @@ static void t113_usb_power(T113State *s)
     int i;
 
     for (i = 0; i < s->n_usb_power; i++) {
-        bool high, on = !t113_pin_output(s, s->usb_power[i].pin, &high) || high == s->usb_power[i].on_high;
+        bool high, out = t113_pin_output(s, s->usb_power[i].pin, &high);
+        bool on = out ? high == s->usb_power[i].on_high : !s->usb_power[i].driven;
         g_autofree char *path = g_strdup_printf("/machine/peripheral/%s", s->usb_power[i].dev);
+        int sense = s->usb_power[i].sense;
         Object *dev;
 
+        if (sense >= 0 && !!(s->pin_level[sense / 32] & BIT(sense % 32)) != on) {
+            qemu_set_irq(s->pin_in[sense], on);     /* (an edge there is an interrupt where the pin asks for one) */
+        }
         if (on == s->usb_power[i].on) {
             continue;
         }
@@ -3107,7 +3116,10 @@ static char *t113_get_usb_power(Object *obj, Error **errp)
     return g_strdup(T113_MACHINE(obj)->usb_power_text ? T113_MACHINE(obj)->usb_power_text : "");
 }
 
-/* "PG18:low:cam,PF2:high:nozzle": the pin, the level that powers the device, the device's id */
+/*
+ * "PG18:low:cam,PF2:high:nozzle": the pin, the level that powers the device, the device's id;
+ * "PG18:driven-low:PG7:cam": powered only while driven low, and PG7 high while powered.
+ */
 static void t113_set_usb_power(Object *obj, const char *value, Error **errp)
 {
     T113State *s = T113_MACHINE(obj);
@@ -3116,18 +3128,26 @@ static void t113_set_usb_power(Object *obj, const char *value, Error **errp)
 
     s->n_usb_power = 0;
     for (i = 0; items[i] && *items[i]; i++) {
-        unsigned pin;
-        char port, level[8], dev[32];
+        unsigned pin = 0, spin = 0;
+        char port = 0, sport = 0, level[16] = "", dev[32] = "";
+        int n = i < (int)ARRAY_SIZE(s->usb_power) ?
+                sscanf(items[i], "P%c%u:%15[a-z-]:P%c%u:%31s", &port, &pin, level, &sport, &spin, dev) : 0;
 
-        if (i >= (int)ARRAY_SIZE(s->usb_power) ||
-            sscanf(items[i], "P%c%u:%7[a-z]:%31s", &port, &pin, level, dev) != 4 || port < 'B' || port >= 'A' + PIO_PORTS || pin > 31 ||
-            (strcmp(level, "low") && strcmp(level, "high"))) {
-            error_setg(errp, "usb-power: PIN:low|high:DEVICE-ID, comma-separated (at most 4), as in PG18:low:cam");
+        if (n != 6 && i < (int)ARRAY_SIZE(s->usb_power)) {
+            n = sscanf(items[i], "P%c%u:%15[a-z-]:%31s", &port, &pin, level, dev);
+        }
+        if ((n != 4 && n != 6) || port < 'B' || port >= 'A' + PIO_PORTS || pin > 31 ||
+            (n == 6 && (sport < 'B' || sport >= 'A' + PIO_PORTS || spin > 31)) ||
+            (strcmp(level, "low") && strcmp(level, "high") && strcmp(level, "driven-low") && strcmp(level, "driven-high"))) {
+            error_setg(errp, "usb-power: PIN:low|high|driven-low|driven-high[:SENSE-PIN]:DEVICE-ID, comma-separated "
+                       "(at most 4), as in PG18:low:cam");
             s->n_usb_power = 0;
             return;
         }
         s->usb_power[i].pin = (port - 'A') * 32 + pin;
-        s->usb_power[i].on_high = !strcmp(level, "high");
+        s->usb_power[i].sense = n == 6 ? (sport - 'A') * 32 + (int)spin : -1;
+        s->usb_power[i].driven = !strncmp(level, "driven-", 7);
+        s->usb_power[i].on_high = !strcmp(level + (s->usb_power[i].driven ? 7 : 0), "high");
         s->usb_power[i].on = true;                  /* (plugged in by -device; a pin that says otherwise pulls it) */
         g_strlcpy(s->usb_power[i].dev, dev, sizeof(s->usb_power[i].dev));
         s->n_usb_power = i + 1;
@@ -3269,7 +3289,8 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_add_str(oc, "touch-pin", t113_get_touch_pin, t113_set_touch_pin);
     object_class_property_add_str(oc, "usb-power", t113_get_usb_power, t113_set_usb_power);
     object_class_property_set_description(oc, "usb-power",
-        "USB devices whose power a pin switches: PIN:low|high:DEVICE-ID,... (the cameras' 5 V lines)");
+        "USB devices whose power a pin switches: PIN:low|high|driven-low|driven-high[:SENSE-PIN]:DEVICE-ID,... "
+        "(the cameras' 5 V lines; a sense pin reads high while the 5 V is on)");
     object_class_property_set_description(oc, "touch-pin", "The pin with the touch chip's interrupt line (PE15, the default)");
     object_class_property_set_description(oc, "rotate", "The window shows the picture turned clockwise by this many "
                                           "degrees: 0, 90, 180 or 270 (the Hi's panel lies on its side: 270 is upright there)");

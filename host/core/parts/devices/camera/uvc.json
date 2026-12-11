@@ -31,7 +31,7 @@
       },
       "power": {
         "default": "",
-        "about": "the board's pin that switches the camera's 5 V, and the level that powers it, as PG18:low (the T113 printers' usb_host_5v.sh): the camera is plugged in while the pin says so, so the system finds it after its hotplug handling is up. Empty: always powered"
+        "about": "the board's pin that switches the camera's 5 V, and the level that powers it, as PG18:low (the T113 printers' usb_host_5v.sh): the camera is plugged in while the pin says so, so the system finds it after its hotplug handling is up. PG18:driven-low:PG7 (the K2s): powered only while the pin is driven low, and the second pin reads high while it is (the OTG port's ID and VBUS line, whose rising edge makes the port a host). Empty: always powered"
       },
       "port": {
         "default": "socket",

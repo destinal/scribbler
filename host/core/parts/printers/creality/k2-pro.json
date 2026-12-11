@@ -61,7 +61,8 @@
         "set": {
           "identity": "creality",
           "h264": "on",
-          "port": "otg"
+          "port": "otg",
+          "power": "PG18:driven-low:PG7"
         }
       },
       "stepper_x": {

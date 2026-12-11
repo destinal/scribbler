@@ -32,7 +32,9 @@
 //! - `power`: the board's pin that switches the camera's 5 V (PG18:low; the T113 machine's
 //!   usb-power): the camera is plugged in while the pin powers it, as Creality's usb_host_5v.sh
 //!   switches it on after the system's hotplug handling is up (a camera there from power-on would
-//!   be bound before it, and its scripts never see it).
+//!   be bound before it, and its scripts never see it). PG18:driven-low:PG7 (the K2s): powered only
+//!   while the pin is driven low, and PG7 reads high while it is - the K2's OTG port becomes a host
+//!   on PG7's rising edge (its kernel's ID interrupt), which this gives at every start.
 //! - `h264`: the camera offers H.264 as well and makes it itself (the T113 printers' software takes
 //!   the camera's own H.264). `port`: "otg" plugs it into the board's OTG port switched to host
 //!   (boards.json "usb_otg"), where the K2's and K3's chamber cameras are.

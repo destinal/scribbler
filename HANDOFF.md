@@ -16030,3 +16030,27 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
 - Tried on purpose: a file with each of the four as a variable, field, parameter and macro: all found; the same words
   in comments, strings and include names: none; 664cc1c's holders.c.inc (0.1.25's failed Windows build): its `far`
   found on all 6 lines.
+
+## The K2's chamber camera is found at every start (2026-12-11, job cams2)
+
+- **Before:** a K2 found its camera only at its first start; after an ordinary restart its OTG port stayed a
+  device ("Not init ehci0"), so no camera, no timelapse.
+- **How the real K2 does it** (its device tree, kernel and programs, 1.1.7.1): usbc0 is an OTG port
+  (usb_port_type 2) with ID and VBUS detection both on PG7 in interrupt mode (usb_detect_mode 1). The kernel's
+  usb_id_irq_thread (disassembled) sleeps 3 s after the port's driver starts, forces device mode, then asks for
+  PG7's interrupt on both edges; each interrupt scans twice after about a second: PG7 high -> host, low -> device.
+  Nothing else switches it, except reading .../usbc0@0/usb_host (chamber_cam_power.sh restart). master-server
+  (AppPrint.c) does that only while no camera maker is known (cam_version.json missing: the first start) or, in the
+  first 90 s, for one maker's camera (CCX2F3299); for others it stops looking. So on a real K2, PG7 must rise
+  after the kernel is up. What raises it on the board is not known (the port's own VBUS regulator, PF3, only
+  comes on in host mode).
+- **Now:** the T113 machine's usb-power takes `PIN:driven-low|driven-high[:SENSE]:DEVICE`: driven-* = powered
+  only while the chip drives the pin so (an undriven pin is off), SENSE = a pin that reads high while the 5 V is
+  on (an edge there raises its interrupt). The K2 and K2 Pro templates: `power` PG18:driven-low:PG7 - the camera
+  gets its 5 V when usb_host_5v.sh switches the USB power on (about 13 s in) and PG7 follows it. The camera part's
+  `power` and webcam.rs say so. Printers made since 8d21bcf keep their copy: `scribbler hw ID set cam
+  power=PG18:driven-low:PG7` gives it them.
+- **Seen** (K2 1.1.7.1 through recipe k2-stock, chips simulated, fast heating on): three ordinary restarts - a
+  stop and start, a `reboot` inside, a stop and start again: each time the port was a host at 22-28 s
+  ("sunxi_usb_enable_ehci"), the camera at 3-1, main-video0 linked, cam_app and webrtc running, camera_main
+  online 1. Pulled (fault cam_camera=pulled): disconnect, cam_app gone; back: found again, the port still a host.

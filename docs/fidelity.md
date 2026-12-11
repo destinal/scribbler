@@ -536,9 +536,14 @@ to a real one.
   1.4 MB at 1280x720 (a real camera's some tens of kB): the timelapse files are that much bigger.
   The K2's and K3's chamber camera is on the OTG port (bus 3 on the K2, as its hotplug script
   wants), and on the Hi and Ender-3 V4 the camera has power while PG18 says so, as the firmware
-  switches it. A K2 finds its camera at its first start (master-server resets the camera, which
-  makes the OTG port a host), but not after an ordinary restart: what makes the port a host on
-  a real K2 is not known.
+  switches it. The K2's OTG port becomes a host only on a rising edge of PG7, its ID and VBUS
+  line: the kernel arms that pin's interrupt 3 s after the port's driver starts, and then a high
+  PG7 means host, a low one device (or the role is forced by reading the port's usb_host file,
+  which master-server does only at a first start, before the camera's maker is known, or for one
+  maker's camera, CCX2F3299). So on a real K2, PG7 must rise after the kernel is up. What raises
+  it there is not known; in scribbler the K2's camera gets its 5 V when usb_host_5v.sh switches
+  the USB power on at boot (PG18 driven low, about 13 s in) and PG7 follows it, so the port is a
+  host and the camera found at every start (`power` PG18:driven-low:PG7).
 - **The Sovol SV08 and the QIDI Plus 4**: a plain UVC camera (their real modules' ids are not known);
   crowsnest (SV08) and webcamd (Plus 4) stream it.
 - **The places** of the cameras are measured where a picture of the real printer was found
