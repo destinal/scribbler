@@ -2,7 +2,9 @@
 
 What changed in each release of scribbler, newest first.
 
-## 0.1.25 - 2026-12-10
+## 0.1.26 - 2026-12-10
+
+0.1.25 was not released separately: its Windows package did not build. 0.1.26 carries that fix and everything of 0.1.25.
 
 - **QIDI Plus 4** (new, works): QIDI's enclosed CoreXY printer on its Rockchip RK3328 board, made from QIDI's own eMMC image, which you download yourself (see Known issues). QIDI publishes no firmware for the two controller chips, so you build Klipper v0.12.0-65 (the image's own version) for them with `tools/build-klipper-generic.sh plus4-mainboard` and `plus4-toolhead`. Tested: Klipper ready, homing, Z_TILT_ADJUST on its two Z motors, the filament width sensor, and a print through QIDI's own PRINT_START (nozzle wipe, 9 x 9 bed mesh) to the end. A new Plus 4's mainboard chip is simulated and can run emulated (`scribbler hw ID run U_1 emulated`); the tool head's chip is emulated. The network comes in on a USB Ethernet adapter, not the board's own socket; there is no Wi-Fi, HDMI or sound.
 - **The Plus 4's touch screen:** the TJC panel is emulated with its own processor, running the panel firmware and QIDI's screen program, and the printer's own software drives it, as on the real printer. It appears in the printer's window and responds to taps. You supply QIDI's screen program (`QD_Plus4_UI`, from QIDI's updates) next to the image; without it, or with `screen=off`, the printer runs without a screen and you use it through Fluidd.
