@@ -207,7 +207,7 @@ fn has(funcs: &[String], f: &str) -> bool {
 
 /// The device's id: the camera's name when it has the camera.
 pub fn device_id(m: &Machine) -> String {
-    crate::webcam::stored(m).first().and_then(|c| c["name"].as_str().map(str::to_string)).unwrap_or_else(|| ID.to_string())
+    crate::webcam::all(m).first().and_then(|c| c["name"].as_str().map(str::to_string)).unwrap_or_else(|| ID.to_string())
 }
 
 /// What a start gives the board's emulator: the machine option that leaves the board's hub out
@@ -218,7 +218,7 @@ pub fn start(m: &Machine, board: &Board, say: &dyn Fn(&str)) -> Result<Option<(S
     let bus = board.usb_stick().unwrap_or_default();
     let mut d = format!("scribbler-composite,bus={bus},port=1,serial={SERIAL}");
     let mut fs = Vec::new();
-    let cams = crate::webcam::stored(m);
+    let cams = crate::webcam::all(m);
     if has(&funcs, "camera") {
         if let Some(cam) = cams.first() {
             let c = crate::webcam::device(m, cam, 0)?;

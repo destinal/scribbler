@@ -1,0 +1,40 @@
+{
+  "schema": "device",
+  "id": "camera/uvc",
+  "rev": 1,
+  "kind": "camera",
+  "name": "USB camera (UVC)",
+  "about": "A camera on the printer computer's USB: a UVC 1.1 camera (MJPEG and YUYV, H.264 with h264 on) that shows scribbler's own picture of the printer from where it is placed. The printer's own camera, plugged in at each start; disabled, the printer has no camera. Where it sits and looks: attachments.json \"cameras\" \"places\" for the model, or pos, look and fov here.",
+  "netlist": {
+    "rule": "camera",
+    "plugs": "usb",
+    "hot_plug": true,
+    "params": {
+      "identity": {
+        "default": "generic",
+        "values": ["generic", "creality", "flashforge"],
+        "about": "what the maker's software looks for: generic (a plain UVC camera, 1d6b:0102), creality (Creality's camera module: the firmware string cam_util asks for), flashforge (the Creator 5's \"Integrated Camera\", 05a3:9230)"
+      },
+      "res": {
+        "default": "1280x720",
+        "about": "the default picture size, WIDTHxHEIGHT; 640x480, 1280x720 and 1920x1080 are offered too"
+      },
+      "fps": {
+        "default": 15,
+        "unit": "frames a second",
+        "about": "the highest frame rate offered (and the default one)"
+      },
+      "h264": {
+        "default": "off",
+        "values": ["off", "on"],
+        "about": "H.264 offered as well, made by the camera itself (the cameras of Creality's T113 printers)"
+      },
+      "port": {
+        "default": "socket",
+        "values": ["socket", "otg"],
+        "about": "where it is plugged: the board's USB socket (behind its hub, where it has one), or the OTG port switched to host (the K2's and K3's chamber camera)"
+      }
+    }
+  },
+  "sources": ["qemu/hw/misc/scribbler_uvc.c", "host/core/src/webcam.rs", "host/core/src/attachments.json cameras"]
+}

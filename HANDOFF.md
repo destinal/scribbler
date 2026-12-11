@@ -15738,3 +15738,84 @@ cargo test -p scribbler-core: ok.
 - **Not run:** a real Plus 4's panel (nothing here is compared with one); the tap tour over every page (it ran over the
   pages xindi shows); a touch from the printer's window itself (it reaches the panel over VNC, as for the emulated
   panel; the taps here came from `scribbler touch`, through QMP).
+
+## Built-in cameras, part 1: the K1C and K1 Max have theirs; the X2000E's H.264 encoder (2026-12-11, job cams)
+
+The hardware audit's second gap: printers whose real model has a camera had none, so the stock software's
+camera features (live view, timelapse, AI, the K1 Max's self-check item) had nothing. A camera is now a part of
+the printer's hardware, fitted by the model's template, and the K1 family's stock camera service runs on it.
+
+**The camera as a part**
+- `parts/devices/camera/uvc.json` (rule "camera", plugs "usb", hot_plug): params identity (generic, creality,
+  flashforge), res, fps, h264 (off, on), port (socket, otg). The bridge makes nothing of it (`"camera" => {}`);
+  the run plugs it in: `webcam::fitted(m)` reads the enabled camera parts of hardware.json as camera records
+  ("part": true), `webcam::all(m)` = those, then the attached ones. start_args, the status (machine.rs: the
+  attachments tree also when only a fitted camera exists), the renderer (`scribbler-gui --camera` finds its
+  place there), keep_in_moonraker, composite, name_taken all use all(m). `attach ... name=cam` and `detach ID cam`
+  refuse the printer's own camera and say `scribbler hw ID set|disable cam`. Its place: attachments.json
+  "places" by model (or the part's pos/look/fov).
+- The K1 host board (`creality/k1-x2000`, rev 3) has a connector CAM (the camera's port on the board's hub),
+  so the camera and the K1 CFS kit's cable (host.USB) both fit. Templates k1c, k1c-cfsc, k1-max, k1max-cfsc: part
+  `cam` (camera/uvc on host.CAM, identity creality). The K1 (optional camera) and K1 SE (none) have no part.
+- A camera's plug can be pulled: fault type "camera", kind "pulled" (`fault ID set cam_camera=pulled`), the
+  device's new QOM control `usb=off|on` (scribbler_uvc.c: usb_device_detach/attach, as usb_adapter.c).
+
+**The X2000E's H.264 encoder** (x2000_vpu.c, with qemu/hw/misc/scribbler_h264.h)
+- Seen on a stock K1C (1.3.3.5): cam_app -c opens the helix JPEG decoder (the camera's MJPEG, already modelled)
+  and two H.264 encoder instances (main and sub stream; Main profile, CABAC, GOP 10, VBR, QP 10-40, header mode
+  "joined with first frame"). The encoder timed out ("wait vpu run timeout", efe_stat 0), cam_app ended, so
+  mjpg_streamer on :8080, webrtc, the timelapse and the AI got nothing.
+- The driver's list (Creality's 4.4 kernel, rc path; seen with a register dump): EFE_GEOM (MB size), EFE_CTRL
+  (bit 4 P, bits 2-3 raw format, RUN last), EFE_RAWY/RAWC_SBA + EFE_RAW_STRD (NV12 input), SDE_CFG1 (QP at bit 8),
+  the slice header as bytes via SDE_CFG5 (1 begin, 2 end) / CFG6 (length-1) / CFG7 (words), 42 VMAU_CTX states
+  (the first ten: mb_type contexts 14-23 for P), EMC_BS_ADDR (stream; +0x100 after the SPS/PPS the driver put
+  first, padded with a filler NAL), EMC_BS_SIZE 0x400. The reconstruction buffers alternate: 0x60008 this
+  picture's, 0x10014 the reference: a stream is named by that pair (cam_app's main stream, and its timelapse
+  stream that encodes one picture a layer - keyed by the last picture's buffer alone, the main stream's IDRs
+  pushed it out and each timelapse picture was all raw samples). Out: SDE_CFG9 length, SDE_STAT bit 1,
+  DBLK_GSTA bit 0, SCH_STAT ENDF without JPGEND, IRQ 62. The header's start code 00 ff 00 01 is copied as is (the
+  driver writes 00 00 00 01 over it afterwards); everything after it is escaped.
+- What the model encodes (not the real unit's motion search): IDR pictures are Intra 16x16 (DC prediction) with
+  their whole residual, coded with CABAC from the slice's own QP (exact reconstruction for the prediction of the
+  next macroblock; a budget of w*h/2 bytes, macroblocks past it predicted only); P pictures send the macroblocks
+  that changed since they were last coded as I_PCM and skip the rest. cabac_init_idc is found from the VMAU
+  states. The stream decodes with ffmpeg: a K1C's captured stream, 514 pictures, Main 1280x720, the camera's
+  picture (runs: k1c-h264-03.png). IDR about 11 kB, a still P picture 34 bytes.
+- scribbler_h264.h also has the CAVLC side (Baseline, I_PCM + P_Skip, exact) and SPS/PPS/slice headers, for a
+  camera that sends H.264 itself (part 2). Stand-alone test: `cc -O2 -o /tmp/h264t
+  qemu/hw/misc/scribbler_h264_test.c && /tmp/h264t DIR`, then ffmpeg on DIR/*.h264 (both decode; CAVLC lossless,
+  CABAC IDR 39 dB luma).
+
+**Seen** (my builds of this tree: emulators, CLI, window; a new stock K1C 1.3.3.5, chips simulated, fast heating
+on, network=ethernet, skip_setup=on)
+- The new printer has `cam` in its hardware.json; `attach ID` lists "cam: the printer's own USB camera"; uvcvideo
+  binds it at 1-1.1 behind the hub; auto_uvc.sh: main-video-4, cam_util's firmware string, cam_app 1280x720 at
+  15 with both encoders running, mjpg_streamer on :8080: `http://127.0.0.1:PORT/?action=snapshot` (status
+  net_more "8080") is the camera's picture from its place (shots: k1c-snap-replug.jpg).
+- The web page on port 80 shows `http://<printer IP>:8080/?action=stream`, which this computer cannot reach at
+  that port (it is forwarded to another); a headless browser through a mapping proxy rendered nothing (the page
+  also needs its port 9999). Creality Print's LAN view uses the same mjpg_streamer stream.
+- Unplugging (`fault ID set cam_camera=pulled`): "usb 1-1.1: USB disconnect", auto_uvc.sh remove stops cam_app
+  and mjpg_streamer, /dev/v4l/by-id goes, :8080 refuses. Cleared: the camera is found again, cam_app and
+  mjpg_streamer restart, the picture is back.
+- **K1 Max** (new, 1.3.3.5, chips simulated, fast heating): its first-start pages and self-check by k1c-stock's
+  steps (a user recipe for the K1 Max): nozzle, bed, fans, input shaping (9m 56s), auto leveling (8m 41s), a
+  heated step, then "Self-check completed" (kmax-screen1.png) - before, the self-check never ended after auto
+  leveling. device_manager: camera_main online 1; cam_app alive 16 minutes after boot; the camera's picture on
+  :8080 (kmax-snap.jpg). Unplugged: cam_app gone, SysTransfer "camera_main online = 0", screen "camera state:
+  model camer0"; back in: cam_app again, "camera_main online = 1".
+- **The timelapse video** (K1C): a 50-layer tower (gcode/cams-tower50.gcode) gave Creality's own MP4,
+  /usr/data/creality/userdata/delay_image/video/1583065034.mp4: 50 pictures, Main 1280x720, 3.3 s, the tower
+  growing (k1c-timelapse-video.png).
+- Timelapse: master-server asks cam_app for a picture at each layer (one picture a layer into
+  /usr/data/timelapse/main_output.h264: SPS, PPS, an IDR picture, then P pictures) and renders the video at the
+  end only for prints of at least frame x minTime layers (15 x 3 = 45: "printing layers is small, no video is
+  generated" below that). The layer count comes from the file's metadata (Creality's virtual_sdcard reads a
+  slicer's header; a plain G-code file has none: layers 0). A 20-layer print (gcode/cams-squares-cura.gcode,
+  Cura header, started with `lan ID --via creality print`): 20 pictures, Main 1280x720, the square growing
+  (k1c-timelapse-frames.png).
+- cam_app ended 35-60 s after boot with "Unable to decode video frame" in about half the starts (the decode never
+  reached the video unit: the model saw no failed picture); cam_app is not restarted by Creality's scripts until
+  the camera is plugged in again. Suspected: the camera stopped streaming after 3 intervals without an IN from
+  the guest (busy at boot) and cut the frame on the wire, so uvcvideo handed over a short JPEG. The camera now
+  pauses instead and goes on with the same frame (scribbler_uvc.c "paused").

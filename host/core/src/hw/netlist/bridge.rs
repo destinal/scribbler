@@ -401,6 +401,8 @@ const READ: &[(&str, &[&str])] = &[
     ("struck-lever", &["x", "touch", "home", "end"]),
     ("region", &["name", "x", "y_from", "min_z", "enter"]),
     ("usb-adapter", &["chip", "baud"]),
+    // a camera: the run reads them (`crate::webcam::fitted`)
+    ("camera", &["identity", "res", "fps", "h264", "port", "pos", "look", "fov", "on", "render"]),
     ("unit", &["version", "tube", "self_start_s"]),
 ];
 
@@ -1418,6 +1420,8 @@ pub fn lower(m: &Machine, defs: &Defs, fw: Option<&Path>, cfg: Option<&Config>) 
             r if super::kit::KIT_RULES.contains(&r) => {}
             // a network device: no part of the simulated machine; the printer's network is the runner's (`super::net`)
             "net" => {}
+            // a camera on USB: no part of the simulated machine; the run plugs it in (`crate::webcam::fitted`)
+            "camera" => {}
             // an eddy probe that is a Klipper chip of its own on the USB socket (the BTT Eddy): the record `scribbler
             // attach` keeps for one, which a start fits exactly as it fits an attached one (`probes::fit`) - its chip
             // one more of "mcus", its coil a probe of kind "eddy" over the simulated bed

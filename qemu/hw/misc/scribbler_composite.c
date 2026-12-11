@@ -234,7 +234,7 @@ static void comp_realize(USBDevice *dev, Error **errp)
             error_setg(errp, "transfer: bulk only (an isochronous endpoint is periodic: the start-of-frame interrupt this device avoids)");
             return;
         }
-        s->cam = uvc_cam_new(dev, &s->chr, s->res, s->fps, "bulk", s->identity, 0, COMP_CAMERA_EP, errp);
+        s->cam = uvc_cam_new(dev, &s->chr, s->res, s->fps, "bulk", s->identity, false, 0, COMP_CAMERA_EP, errp);
         if (!s->cam) {
             return;
         }

@@ -10,6 +10,8 @@
 //!   device's "cable" (qemu/hw/arm/usb_chip_link.c); the chip runs on.
 //! - An adapter the user attached ("adapter"): its plug pulled from the printer's USB socket - its
 //!   device's control "usb=off" (usb_adapter.c, usb_can.c).
+//! - A camera, the printer's own or attached ("camera"): its plug pulled - scribbler-uvc's
+//!   control "usb=off".
 //! - Ethernet ("ethernet"): the cable pulled - QEMU's link of the board's network chip (set_link).
 //! - Wi-Fi ("wifi"): the access points off the air - the board's machine property "wifi-aps"
 //!   (qemu/hw/misc/scribbler_wifi_ap.c); each Wi-Fi chip model finds out as its real one does. Its
@@ -149,6 +151,23 @@ pub fn machine_parts(m: &Machine) -> Vec<Part> {
             name,
         ));
     }
+    for c in crate::webcam::all(m) {
+        let name = c["name"].as_str().unwrap_or("");
+        let word: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
+        out.push(part(
+            format!("{word}_camera"),
+            "camera",
+            -1,
+            format!("Camera \"{name}\""),
+            if c["part"] == true {
+                "the printer's own (its hardware file)".into()
+            } else {
+                "in the printer's USB socket (scribbler attach)".into()
+            },
+            "",
+            name,
+        ));
+    }
     let network = m.meta["settings"]["network"].as_str().unwrap_or("none");
     if matches!(network, "ethernet" | "both") {
         out.push(part("ethernet".into(), "ethernet", -1, "Ethernet cable".into(), "the board's network chip".into(), "", ""));
@@ -269,6 +288,11 @@ pub fn apply(m: &Machine, rec: &Value, on: bool) -> Result<()> {
         }
         "adapter" => qom_set(&pad(m)?, &format!("/machine/peripheral/{target}"), "control", if on { "usb=off" } else { "usb=on" })
             .map_err(|e| anyhow!("the adapter \"{target}\" is not in the running printer ({e:#})")),
+        "camera" => {
+            qom_set(&pad(m)?, &format!("/machine/peripheral/{target}"), "control", if on { "usb=off" } else { "usb=on" }).map_err(|e| {
+                anyhow!("the camera \"{target}\" is not in the running printer, or its emulator is older than this scribbler ({e:#})")
+            })
+        }
         "ethernet" => {
             let pad = pad(m)?;
             let nic =
@@ -305,7 +329,7 @@ pub fn live(m: &Machine, rec: &Value) -> Option<Value> {
             serde_json::from_str(v.as_str()?).ok()
         }
         "wifi" => wifi_state(m),
-        "adapter" => {
+        "adapter" | "camera" => {
             let v = ask(&pad, "qom-get", json!({"path": format!("/machine/peripheral/{target}"), "property": "status"})).ok()?;
             serde_json::from_str(v.as_str()?).ok()
         }
@@ -338,6 +362,7 @@ pub fn how_words(rec: &Value) -> String {
         "relay" => format!("in scribbler's relay to chip \"{target}\""),
         "usb_chip" => format!("the USB port of chip \"{target}\""),
         "adapter" => format!("adapter \"{target}\" out of the USB socket"),
+        "camera" => format!("camera \"{target}\" out of the printer's USB"),
         "ethernet" => "the network chip's link".into(),
         "wifi" => "the access points off the air".into(),
         "storage" => format!("on the drive {}", storage_words(rec, true)),

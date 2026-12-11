@@ -10,6 +10,13 @@
  * 1d6b:0102 (the Linux Foundation's webcam gadget: a generic UVC camera, no maker's id borrowed),
  * or with identity=flashforge the Creator 5's camera's (uvc_cam_id()).
  *
+ * With h264=on it offers H.264 too (a frame-based format, UVC 1.1's, after the other two), as
+ * the cameras of Creality's T113 printers do: their software takes the camera's own H.264 and
+ * passes it on (live view, timelapse).  The camera asks for YUYV pictures and encodes them
+ * itself (scribbler_h264.h: Baseline, every macroblock raw or skipped, so the pictures are
+ * exact; an IDR picture with SPS and PPS every two seconds; a new picture each frame interval,
+ * one with every macroblock skipped while nothing moves).
+ *
  * Two ways to stream (transfer=):
  * - bulk (default): one bulk IN endpoint, as some real cameras do and Linux's uvcvideo takes.
  *   Payloads of dwMaxPayloadTransferSize (16 KiB) each begin with a header (FID, EOF); a payload
@@ -31,7 +38,8 @@
  * guest's clock (QEMU_CLOCK_VIRTUAL): a guest slowed down asks for fewer.
  *
  * Properties: chardev, res (WxH, default 1280x720), fps (default 15), transfer (bulk | iso),
- * identity (generic | creality | flashforge: what a maker's own software looks for, below).
+ * identity (generic | creality | flashforge: what a maker's own software looks for, below),
+ * h264 (off | on), control (write-only: usb=off pulls its plug, usb=on puts it back).
  * QOM "status": a JSON object (streaming, format, size, rate, counts, the USB address).
  *
  * The camera is also a function that other devices hold (scribbler_uvc.h: UvcCam): the
@@ -55,6 +63,7 @@
 #include "qemu/module.h"
 #include "qom/object.h"
 #include "scribbler_uvc.h"
+#include "scribbler_h264.h"
 #else
 #include <stdbool.h>
 #include <stdint.h>
@@ -72,7 +81,7 @@
 #define UVC_ISO_HS          1024
 #define UVC_ISO_FS          1023
 #define UVC_CLOCK           48000000u
-#define UVC_FORMATS         2           /* 1 MJPEG, 2 YUYV */
+#define UVC_FORMATS         3           /* 1 MJPEG, 2 YUYV, 3 H.264 (h264=on) */
 #define UVC_MAX_DESCS       40          /* class-specific descriptors of the streaming interface */
 #define UVC_CLASS_VIDEO     0x0e
 #define UVC_CLASS_MISC      0xef
@@ -88,6 +97,8 @@
 #define VS_FORMAT_MJPEG     0x06
 #define VS_FRAME_MJPEG      0x07
 #define VS_COLORFORMAT      0x0d
+#define VS_FORMAT_FRAME_BASED  0x10
+#define VS_FRAME_FRAME_BASED   0x11
 
 /* requests */
 #define UVC_SET_CUR         0x01
@@ -108,6 +119,11 @@
 #define UVC_XU_FW_SELECTOR  12
 #define UVC_XU_FW_LEN       60
 
+/* H.264's format GUID (UVC 1.5's payload specification; uvcvideo knows it as V4L2_PIX_FMT_H264) */
+static const uint8_t uvc_guid_h264[16] = {
+    'H', '2', '6', '4', 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71
+};
+
 /* the extension unit's GUID: scribbler's own (nothing reads it) */
 static const uint8_t uvc_guid_xu[16] = {
     's', 'c', 'r', 'i', 'b', 'b', 'l', 'e', 'r', '-', 'u', 'v', 'c', '-', 'x', 'u'
@@ -124,6 +140,7 @@ typedef struct UvcConf {
     uint32_t intervals[UVC_MAX_RATES];  /* 100 ns units, shortest first */
     uint32_t def_interval;
     bool iso;
+    int nformats;                       /* 2, or 3 with H.264 */
 } UvcConf;
 
 static void put16(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; }
@@ -132,7 +149,7 @@ static inline uint32_t get16(const uint8_t *p) { return p[0] | p[1] << 8; }
 static inline uint32_t get32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
 /* The camera's sizes and rates from res= ("WxH") and fps=; false (and why in err) if they are no good. */
-static bool uvc_conf_make(UvcConf *c, const char *res, unsigned fps, bool iso, char *err, size_t errlen)
+static bool uvc_conf_make(UvcConf *c, const char *res, unsigned fps, bool iso, bool h264, char *err, size_t errlen)
 {
     static const UvcSize std[] = { { 640, 480 }, { 1280, 720 }, { 1920, 1080 } };
     static const unsigned rates[] = { 30, 15, 10, 5 };
@@ -141,6 +158,7 @@ static bool uvc_conf_make(UvcConf *c, const char *res, unsigned fps, bool iso, c
 
     memset(c, 0, sizeof(*c));
     c->iso = iso;
+    c->nformats = h264 ? 3 : 2;
     if (res && *res && (sscanf(res, "%ux%u%c", &w, &h, &tail) != 2 || w < 16 || h < 16 || w > 3840 || h > 2160 || (w & 1))) {
         snprintf(err, errlen, "res: WIDTHxHEIGHT, an even width, 16x16 to 3840x2160 - not \"%s\"", res);
         return false;
@@ -287,13 +305,13 @@ static int uvc_vs_descs(const UvcConf *c, uint8_t *buf, int *at, int *n)
     *n = 0;
     at[(*n)++] = 0;
     head = p;
-    memset(p, 0, 13 + UVC_FORMATS);
-    p[0] = 13 + UVC_FORMATS, p[1] = CS_INTERFACE, p[2] = VS_INPUT_HEADER, p[3] = UVC_FORMATS;
+    memset(p, 0, 13 + c->nformats);
+    p[0] = 13 + c->nformats, p[1] = CS_INTERFACE, p[2] = VS_INPUT_HEADER, p[3] = c->nformats;
     p[6] = 0x81;                   /* bEndpointAddress */
     p[8] = UVC_TERMINAL_OUT;        /* bTerminalLink */
     p[12] = 1;                      /* bControlSize; bmaControls 0 */
-    p += 13 + UVC_FORMATS;
-    for (f = 1; f <= UVC_FORMATS; f++) {
+    p += 13 + c->nformats;
+    for (f = 1; f <= c->nformats; f++) {
         at[(*n)++] = p - buf;
         if (f == 1) {
             memset(p, 0, 11);
@@ -301,6 +319,13 @@ static int uvc_vs_descs(const UvcConf *c, uint8_t *buf, int *at, int *n)
             p[5] = 1;               /* bmFlags: fixed size samples */
             p[6] = c->def_size + 1;
             p += 11;
+        } else if (f == 3) {
+            memset(p, 0, 28);
+            p[0] = 28, p[1] = CS_INTERFACE, p[2] = VS_FORMAT_FRAME_BASED, p[3] = f, p[4] = c->nsizes;
+            memcpy(p + 5, uvc_guid_h264, 16);
+            p[21] = 16, p[22] = c->def_size + 1;
+            p[27] = 1;              /* bVariableSize */
+            p += 28;
         } else {
             memset(p, 0, 27);
             p[0] = 27, p[1] = CS_INTERFACE, p[2] = VS_FORMAT_UNCOMPRESSED, p[3] = f, p[4] = c->nsizes;
@@ -314,6 +339,20 @@ static int uvc_vs_descs(const UvcConf *c, uint8_t *buf, int *at, int *n)
 
             at[(*n)++] = p - buf;
             memset(p, 0, 26 + 4 * c->nrates);
+            if (f == 3) {           /* frame-based: no buffer size, the bytes per line (0: variable) after the rates' count */
+                p[0] = 26 + 4 * c->nrates, p[1] = CS_INTERFACE, p[2] = VS_FRAME_FRAME_BASED, p[3] = i + 1;
+                put16(p + 5, s->w);
+                put16(p + 7, s->h);
+                put32(p + 9, (uint32_t)((uint64_t)bits * 10000000 / c->intervals[c->nrates - 1]));
+                put32(p + 13, (uint32_t)((uint64_t)bits * 10000000 / c->intervals[0]));
+                put32(p + 17, c->def_interval);
+                p[21] = c->nrates;
+                for (k = 0; k < c->nrates; k++) {
+                    put32(p + 26 + 4 * k, c->intervals[k]);
+                }
+                p += 26 + 4 * c->nrates;
+                continue;
+            }
             p[0] = 26 + 4 * c->nrates, p[1] = CS_INTERFACE, p[2] = f == 1 ? VS_FRAME_MJPEG : VS_FRAME_UNCOMPRESSED;
             p[3] = i + 1;
             put16(p + 5, s->w);
@@ -339,7 +378,7 @@ static int uvc_vs_descs(const UvcConf *c, uint8_t *buf, int *at, int *n)
 /* ---- PROBE / COMMIT ---- */
 
 typedef struct UvcParams {
-    int format;                     /* 1 MJPEG, 2 YUYV */
+    int format;                     /* 1 MJPEG, 2 YUYV, 3 H.264 */
     int size;                       /* index into the sizes */
     uint32_t interval;
 } UvcParams;
@@ -370,7 +409,7 @@ static void uvc_probe_fit(const UvcConf *c, const uint8_t *b, int len, UvcParams
     int k, best = 0;
     uint32_t want;
 
-    if (len >= 3 && b[2] >= 1 && b[2] <= UVC_FORMATS) {
+    if (len >= 3 && b[2] >= 1 && b[2] <= c->nformats) {
         v->format = b[2];
     }
     if (len >= 4 && b[3] >= 1 && b[3] <= c->nsizes) {
@@ -528,7 +567,7 @@ struct UvcCam {
     bool committed;
 
     /* streaming */
-    bool active;
+    bool active, paused;            /* paused: the guest stopped reading mid-stream (its frame is kept) */
     QEMUTimer *tick;
     int64_t last_in;                /* the guest's last IN (virtual ns) */
     USBPacket *held;                /* a bulk IN waiting for the next frame */
@@ -547,6 +586,13 @@ struct UvcCam {
     char note[96];
 
     uint64_t n_requests, n_new, n_same, n_none, n_sent, n_bytes, n_starts;
+
+    /* H.264: the last picture (4:2:0, padded to whole macroblocks), what the guest's decoder has */
+    bool h264;
+    uint8_t *pic;
+    int pic_w, pic_h;
+    H264Ref href;
+    uint32_t h264_n;                /* pictures since the stream began: an IDR picture every two seconds */
 };
 
 enum { STR_MANUFACTURER = UVC_STR_MANUFACTURER, STR_PRODUCT, STR_SERIALNUMBER, STR_VC, STR_VS };
@@ -625,6 +671,7 @@ static void uvc_ask(UvcCam *s)
 
 static void uvc_stop(UvcCam *s, const char *why)
 {
+    s->paused = false;
     if (s->active) {
         s->active = false;
         timer_del(s->tick);
@@ -651,6 +698,92 @@ static void uvc_complete_held(UvcCam *s)
     usb_packet_complete(s->dev, p);
 }
 
+/* A YUYV picture as the 4:2:0 picture the encoder takes, its edges repeated to whole macroblocks */
+static void uvc_h264_take(UvcCam *s, const UvcFrame *f, int w, int h)
+{
+    int pw = (w + 15) & ~15, ph = (h + 15) & ~15, x, y;
+    uint8_t *yp, *up, *vp;
+
+    if ((uint32_t)w * h * 2 != f->len) {
+        return;
+    }
+    if (!s->pic || s->pic_w != pw || s->pic_h != ph) {
+        g_free(s->pic);
+        s->pic = g_malloc((size_t)pw * ph * 3 / 2);
+        s->pic_w = pw;
+        s->pic_h = ph;
+        s->h264_n = 0;
+    }
+    yp = s->pic;
+    up = yp + pw * ph;
+    vp = up + pw * ph / 4;
+    for (y = 0; y < ph; y++) {
+        const uint8_t *row = f->data + (size_t)MIN(y, h - 1) * w * 2;
+
+        for (x = 0; x < pw; x++) {
+            yp[y * pw + x] = row[MIN(x, w - 1) * 2];
+        }
+    }
+    for (y = 0; y < ph / 2; y++) {
+        const uint8_t *r0 = f->data + (size_t)MIN(2 * y, h - 1) * w * 2;
+        const uint8_t *r1 = f->data + (size_t)MIN(2 * y + 1, h - 1) * w * 2;
+
+        for (x = 0; x < pw / 2; x++) {
+            int i = MIN(x, w / 2 - 1) * 4;
+
+            up[y * (pw / 2) + x] = (r0[i + 1] + r1[i + 1] + 1) >> 1;
+            vp[y * (pw / 2) + x] = (r0[i + 3] + r1[i + 3] + 1) >> 1;
+        }
+    }
+}
+
+/* The next H.264 picture onto the wire: of a new YUYV picture if one came, else of the last one */
+static void uvc_h264_next(UvcCam *s, int64_t iv)
+{
+    const UvcParams *v = s->committed ? &s->commit : &s->probe;
+    int w = s->conf.sizes[v->size].w, h = s->conf.sizes[v->size].h, mbw, mbh;
+    uint32_t gop = MAX(1, (uint32_t)(2000000000 / iv));
+    size_t cap;
+    uint8_t *kinds;
+    H264Src src;
+    H264Out o;
+    bool idr;
+
+    if (s->ready.data) {
+        uvc_h264_take(s, &s->ready, w, h);
+        g_free(s->ready.data);
+        s->ready = (UvcFrame) { 0 };
+    }
+    if (!s->pic || s->pic_w != ((w + 15) & ~15) || s->pic_h != ((h + 15) & ~15)) {
+        return;                                     /* no picture of this size yet */
+    }
+    mbw = s->pic_w / 16;
+    mbh = s->pic_h / 16;
+    h264_ref_size(&s->href, mbw, mbh);
+    idr = s->h264_n % gop == 0;
+    src = (H264Src) { .y = s->pic, .u = s->pic + s->pic_w * s->pic_h, .v = s->pic + s->pic_w * s->pic_h * 5 / 4,
+                      .ystride = s->pic_w, .cstride = s->pic_w / 2, .cstep = 1 };
+    kinds = g_malloc((size_t)mbw * mbh);
+    cap = uvc_frame_max(&s->conf.sizes[v->size]) + 4096;
+    g_free(s->sending.data);
+    s->sending.data = g_malloc(cap);
+    h264_out_init(&o, s->sending.data, cap, false);
+    if (idr) {
+        h264_sps(&o, mbw, mbh, h, false);
+        h264_pps(&o, false);
+    }
+    h264_slice_header(&o, idr, s->h264_n % gop, s->h264_n / gop, false, 0, false);
+    h264_plan(&s->href, &src, idr, cap - 1024, kinds);
+    h264_cavlc_slice_data(&o, &src, mbw, mbh, idr, kinds);
+    h264_ref_update(&s->href, &src, kinds);
+    g_free(kinds);
+    s->sending.len = MIN(o.len, cap);
+    s->h264_n++;
+    s->pts += iv / 1000 * 48;
+    uvc_tx_start(&s->tx, s->sending.data, s->sending.len, uvc_payload(&s->conf, uvc_high(s)), uvc_mps(s), s->pts);
+    s->n_sent++;
+}
+
 /* Once a frame interval while the guest reads: the next frame onto the wire, the next asked for. */
 static void uvc_tick(void *opaque)
 {
@@ -661,10 +794,21 @@ static void uvc_tick(void *opaque)
         return;
     }
     if (!s->conf.iso && !s->held && now - s->last_in > 3 * iv + 50000000) {
-        uvc_stop(s, "the guest stopped reading");
+        /*
+         * The guest stopped reading (or was too busy to): no more pictures are asked for, but
+         * the frame on the wire stays, as in a real camera's buffer - the guest's next IN goes
+         * on with it, so a frame is never cut short by a pause.
+         */
+        s->active = false;
+        s->paused = true;
+        timer_del(s->tick);
+        uvc_say(s, "stop\n");
+        snprintf(s->note, sizeof(s->note), "paused: the guest stopped reading");
         return;
     }
-    if (!s->tx.busy) {
+    if (!s->tx.busy && (s->committed ? s->commit.format : s->probe.format) == 3) {
+        uvc_h264_next(s, iv);
+    } else if (!s->tx.busy) {
         if (s->ready.data) {
             g_free(s->sending.data);
             s->sending = s->ready;
@@ -689,7 +833,12 @@ static void uvc_start(UvcCam *s)
     s->active = true;
     s->n_starts++;
     s->note[0] = 0;
-    s->tx.busy = false;
+    if (s->paused) {                                /* the guest reads again: the same stream goes on */
+        s->paused = false;
+    } else {
+        s->h264_n = 0;                              /* a stream begins with an IDR picture */
+        s->tx.busy = false;
+    }
     timer_mod(s->tick, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
 }
 
@@ -925,7 +1074,7 @@ char *uvc_cam_status(UvcCam *s)
                            "\"speed\": %d, \"connected\": %s, \"requests\": %" PRIu64 ", \"new\": %" PRIu64 ", \"same\": %" PRIu64
                            ", \"none\": %" PRIu64 ", \"sent\": %" PRIu64 ", \"bytes\": %" PRIu64 ", \"starts\": %" PRIu64
                            ", \"last_frame\": %u, \"note\": \"%s\", \"address\": %d}",
-                           s->active ? "true" : "false", v->format == 1 ? "mjpeg" : "yuyv", s->conf.sizes[v->size].w, s->conf.sizes[v->size].h,
+                           s->active ? "true" : "false", v->format == 1 ? "mjpeg" : v->format == 2 ? "yuyv" : "h264", s->conf.sizes[v->size].w, s->conf.sizes[v->size].h,
                            1e7 / v->interval, s->conf.iso ? "iso" : "bulk", uvc_high(s) ? 480 : 12, s->connected ? "true" : "false",
                            s->n_requests, s->n_new, s->n_same, s->n_none, s->n_sent, s->n_bytes, s->n_starts, s->sending.len, s->note, s->dev->addr);
 }
@@ -971,7 +1120,7 @@ static void uvc_make_desc(UvcCam *s)
 }
 
 UvcCam *uvc_cam_new(USBDevice *dev, CharFrontend *chr, const char *res, uint32_t fps, const char *transfer,
-                    const char *identity, int vc_if, int ep, Error **errp)
+                    const char *identity, bool h264, int vc_if, int ep, Error **errp)
 {
     UvcCam *s;
     char err[128];
@@ -993,7 +1142,8 @@ UvcCam *uvc_cam_new(USBDevice *dev, CharFrontend *chr, const char *res, uint32_t
     s->creality = identity && !strcmp(identity, "creality");
     s->flashforge = identity && !strcmp(identity, "flashforge");
     iso = transfer && !strcmp(transfer, "iso");
-    if (!uvc_conf_make(&s->conf, res, fps, iso, err, sizeof(err))) {
+    s->h264 = h264;
+    if (!uvc_conf_make(&s->conf, res, fps, iso, h264, err, sizeof(err))) {
         error_setg(errp, "%s", err);
         g_free(s);
         return NULL;
@@ -1016,6 +1166,8 @@ void uvc_cam_free(UvcCam *s)
     g_free(s->sending.data);
     g_free(s->ready.data);
     g_free(s->rx.data);
+    g_free(s->pic);
+    h264_ref_free(&s->href);
     g_free(s);
 }
 
@@ -1058,6 +1210,7 @@ struct UvcState {
     uint32_t fps;
     char *transfer;
     char *identity;
+    bool h264;
     UvcCam *cam;
     USBDescConfig conf_full, conf_high;
     USBDescDevice dev_full, dev_high;
@@ -1104,11 +1257,35 @@ static char *uvc_get_status(Object *obj, Error **errp)
     return s->cam ? uvc_cam_status(s->cam) : g_strdup("{}");
 }
 
+/*
+ * "usb=off" / "usb=on": the camera's plug pulled from the printer's socket (its cable cut, its
+ * power switched off) and put back: the host controller sees it go and come, as a real one.
+ */
+static void uvc_set_control(Object *obj, const char *value, Error **errp)
+{
+    UvcState *s = SCRIBBLER_UVC(obj);
+
+    if (!strcmp(value, "usb=off")) {
+        if (s->dev.attached) {
+            usb_device_detach(&s->dev);
+        }
+        if (s->cam) {
+            uvc_cam_reset(s->cam);                  /* (no power: its stream is gone) */
+        }
+    } else if (!strcmp(value, "usb=on")) {
+        if (!s->dev.attached) {
+            usb_device_attach(&s->dev, errp);
+        }
+    } else {
+        error_setg(errp, "control: usb=off or usb=on");
+    }
+}
+
 static void uvc_realize(USBDevice *dev, Error **errp)
 {
     UvcState *s = SCRIBBLER_UVC(dev);
 
-    s->cam = uvc_cam_new(dev, &s->chr, s->res, s->fps, s->transfer, s->identity, 0, 1, errp);
+    s->cam = uvc_cam_new(dev, &s->chr, s->res, s->fps, s->transfer, s->identity, s->h264, 0, 1, errp);
     if (!s->cam) {
         return;
     }
@@ -1143,6 +1320,7 @@ static const Property uvc_properties[] = {
     DEFINE_PROP_UINT32("fps", UvcState, fps, 15),
     DEFINE_PROP_STRING("transfer", UvcState, transfer),
     DEFINE_PROP_STRING("identity", UvcState, identity),
+    DEFINE_PROP_BOOL("h264", UvcState, h264, false),
 };
 
 static void uvc_class_init(ObjectClass *oc, const void *data)
@@ -1159,11 +1337,12 @@ static void uvc_class_init(ObjectClass *oc, const void *data)
     uc->handle_data = uvc_handle_data;
     uc->cancel_packet = uvc_cancel_packet;
     uc->set_interface = uvc_set_interface;
-    dc->desc = "A USB webcam (UVC 1.1, MJPEG and YUYV) whose pictures come from a socket, asked for only while the guest reads";
+    dc->desc = "A USB webcam (UVC 1.1, MJPEG and YUYV, H.264 with h264=on) whose pictures come from a socket, asked for only while the guest reads";
     dc->hotpluggable = true;
     set_bit(DEVICE_CATEGORY_USB, dc->categories);
     device_class_set_props(dc, uvc_properties);
     object_class_property_add_str(oc, "status", uvc_get_status, NULL);
+    object_class_property_add_str(oc, "control", NULL, uvc_set_control);
 }
 
 static const TypeInfo uvc_type_info = {
@@ -1181,6 +1360,7 @@ static void uvc_register_types(void)
 type_init(uvc_register_types)
 
 #else /* SCRIBBLER_UVC_TEST */
+#define UVC_CONF_TEST(c, res, fps, iso, err, len) uvc_conf_make(c, res, fps, iso, false, err, len)
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); fails++; } } while (0)
@@ -1192,13 +1372,22 @@ static void check_vs(const UvcConf *c)
     int at[UVC_MAX_DESCS], n, len = uvc_vs_descs(c, b, at, &n), pos = 0, formats = 0, frames = 0, i;
 
     CHECK((int)get16(b + 4) == len);
-    CHECK(b[3] == UVC_FORMATS && b[8] == UVC_TERMINAL_OUT && b[6] == 0x81);
+    CHECK(b[3] == c->nformats && b[8] == UVC_TERMINAL_OUT && b[6] == 0x81);
     for (i = 0; i < n; i++) {
         CHECK(at[i] == pos);
         CHECK(b[pos] >= 3 && b[pos + 1] == CS_INTERFACE);
-        if (b[pos + 2] == VS_FORMAT_MJPEG || b[pos + 2] == VS_FORMAT_UNCOMPRESSED) {
+        if (b[pos + 2] == VS_FORMAT_MJPEG || b[pos + 2] == VS_FORMAT_UNCOMPRESSED || b[pos + 2] == VS_FORMAT_FRAME_BASED) {
             formats++;
             CHECK(b[pos + 4] == c->nsizes);
+        }
+        if (b[pos + 2] == VS_FORMAT_FRAME_BASED) {
+            CHECK(b[pos] == 28 && b[pos + 3] == 3 && !memcmp(b + pos + 5, uvc_guid_h264, 16) && b[pos + 27] == 1);
+        }
+        if (b[pos + 2] == VS_FRAME_FRAME_BASED) {
+            const uint8_t *f = b + pos;
+            frames++;
+            CHECK(f[0] == 26 + 4 * f[21]);
+            CHECK(get32(f + 17) == c->def_interval && get32(f + 22) == 0 && get32(f + 26) == c->intervals[0]);
         }
         if (b[pos + 2] == VS_FRAME_MJPEG || b[pos + 2] == VS_FRAME_UNCOMPRESSED) {
             const uint8_t *f = b + pos;
@@ -1209,7 +1398,7 @@ static void check_vs(const UvcConf *c)
         }
         pos += b[pos];
     }
-    CHECK(pos == len && formats == 2 && frames == 2 * c->nsizes);
+    CHECK(pos == len && formats == c->nformats && frames == c->nformats * c->nsizes);
 }
 
 int main(void)
@@ -1223,20 +1412,30 @@ int main(void)
     uint32_t sizes[] = { 512, 16384, 4096, 64, 1000 }, k, pos, i;
     int round;
 
+    /* H.264 offered as a third, frame-based format */
+    CHECK(uvc_conf_make(&c, NULL, 15, false, true, err, sizeof(err)) && c.nformats == 3);
+    {
+        static uint8_t big[1024];
+        int bat[UVC_MAX_DESCS], bn;
+
+        uvc_vs_descs(&c, big, bat, &bn);
+        check_vs(&c);
+    }
+
     /* sizes and rates */
-    CHECK(uvc_conf_make(&c, NULL, 15, false, err, sizeof(err)));
+    CHECK(UVC_CONF_TEST(&c, NULL, 15, false, err, sizeof(err)));
     CHECK(c.nsizes == 3 && c.def_size == 1 && c.nrates == 3 && c.def_interval == 666666);
     CHECK(c.intervals[0] == 666666 && c.intervals[1] == 1000000 && c.intervals[2] == 2000000);    /* 15, 10, 5: no 30 */
-    CHECK(uvc_conf_make(&c, NULL, 30, false, err, sizeof(err)));
+    CHECK(UVC_CONF_TEST(&c, NULL, 30, false, err, sizeof(err)));
     CHECK(c.nrates == 4 && c.intervals[0] == 333333 && c.intervals[1] == 666666 && c.def_interval == 333333);
-    CHECK(uvc_conf_make(&c, NULL, 1, false, err, sizeof(err)) && c.nrates == 1 && c.intervals[0] == 10000000);
-    CHECK(uvc_conf_make(&c, "800x600", 20, false, err, sizeof(err)));
+    CHECK(UVC_CONF_TEST(&c, NULL, 1, false, err, sizeof(err)) && c.nrates == 1 && c.intervals[0] == 10000000);
+    CHECK(UVC_CONF_TEST(&c, "800x600", 20, false, err, sizeof(err)));
     CHECK(c.nsizes == 4 && c.def_size == 1 && c.sizes[1].w == 800 && c.sizes[2].w == 1280);
     CHECK(c.nrates == 4 && c.intervals[0] == 500000 && c.intervals[1] == 666666 && c.def_interval == 500000);
-    CHECK(!uvc_conf_make(&c, "1280", 15, false, err, sizeof(err)));
-    CHECK(!uvc_conf_make(&c, "1280x720", 60, false, err, sizeof(err)));
-    CHECK(!uvc_conf_make(&c, "641x480", 15, false, err, sizeof(err)));
-    CHECK(uvc_conf_make(&c, "3840x2160", 5, false, err, sizeof(err)) && c.def_size == 3);
+    CHECK(!UVC_CONF_TEST(&c, "1280", 15, false, err, sizeof(err)));
+    CHECK(!UVC_CONF_TEST(&c, "1280x720", 60, false, err, sizeof(err)));
+    CHECK(!UVC_CONF_TEST(&c, "641x480", 15, false, err, sizeof(err)));
+    CHECK(UVC_CONF_TEST(&c, "3840x2160", 5, false, err, sizeof(err)) && c.def_size == 3);
 
     /* descriptors */
     len = uvc_vc_descs(b, at, &n, false);
@@ -1262,17 +1461,17 @@ int main(void)
         CHECK(!strncmp(fw + 15, "JHTG-66K1", 9) && !strncmp(fw + 25, "000100", 6) && !strchr(fw, ' ') && strlen(fw) == 31);
         CHECK(uvc_xu_request(UVC_GET_CUR, 15, v, 60) == -1);
     }
-    uvc_conf_make(&c, NULL, 15, false, err, sizeof(err));
+    UVC_CONF_TEST(&c, NULL, 15, false, err, sizeof(err));
     check_vs(&c);
-    uvc_conf_make(&c, "800x600", 20, true, err, sizeof(err));
+    UVC_CONF_TEST(&c, "800x600", 20, true, err, sizeof(err));
     check_vs(&c);
 
     /* PROBE / COMMIT */
-    uvc_conf_make(&c, NULL, 15, false, err, sizeof(err));
+    UVC_CONF_TEST(&c, NULL, 15, false, err, sizeof(err));
     uvc_params_default(&c, &v);
     uvc_probe_write(&c, &v, true, probe);
     CHECK(probe[2] == 1 && probe[3] == 2 && get32(probe + 4) == 666666);
-    uvc_conf_make(&c, NULL, 30, false, err, sizeof(err));     /* (a camera set to 30 for the rest) */
+    UVC_CONF_TEST(&c, NULL, 30, false, err, sizeof(err));     /* (a camera set to 30 for the rest) */
     CHECK(get32(probe + 18) == 1280 * 720 * 2 && get32(probe + 22) == UVC_BULK_PAYLOAD && probe[31] == 1);
     memset(b, 0, sizeof(b));
     b[2] = 2, b[3] = 1;
@@ -1286,7 +1485,7 @@ int main(void)
     put32(b + 4, 2100000);
     uvc_probe_fit(&c, b, 34, &v);
     CHECK(v.interval == 2000000);
-    uvc_conf_make(&c, NULL, 15, true, err, sizeof(err));
+    UVC_CONF_TEST(&c, NULL, 15, true, err, sizeof(err));
     uvc_probe_write(&c, &v, true, probe);
     CHECK(get32(probe + 22) == UVC_ISO_HS);
 

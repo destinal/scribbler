@@ -200,6 +200,8 @@ the `scribbler freeze` / `thaw` command that lets an external tool attach to Kli
 | CFS mini (SPARKX i7) | only level | - | - |
 | Hi / K2 closed-loop motor boards, belt modules | - | - | only level |
 | Attachable probes other than the BTT Eddy | - | - | only level |
+| Cameras (built in, or attached with `scribbler attach ID webcam`) | - | - | only level: a USB camera (UVC) whose picture is scribbler's drawing of the printer |
+| Video unit of the X2000E (JPEG decoder, H.264 encoder) | the decoder: the real JPEG decoding | - | the encoder: lossless pictures of its own kind, not the real unit's |
 
 What the simulated machine is made of - which motor is on which pin, where a switch sits, how
 big the bed is - comes from the printer's hardware file (`machines/ID/hardware.json`;
@@ -478,6 +480,26 @@ every few seconds during a print. After a power cut the screen offers to resume,
 goes on from that position. A new printer's memory is erased, as a new chip's is. (On the T113
 printers Klipper writes the record only once the screen's power-loss recovery is switched on;
 it is off on a new Hi.)
+
+### Cameras
+
+A printer whose real model has a camera has it fitted when it is made: a part of its hardware file
+(`camera/uvc`; `scribbler hw ID disable cam` takes it out, as any part). It is a USB camera of
+the UVC class in the place on the printer's USB where the real one is, and it answers what the
+maker's software asks of it (Creality's camera module: its firmware string; FlashForge's: its
+name and USB id). Its picture is the 3D view's drawing of the printer, from where the camera sits,
+and only while something reads it. Pulling its plug is a fault like any cable's (`fault ID set
+cam_camera=pulled`): the system loses the video device, and the maker's software reacts as it does
+to a real one.
+
+- **The K1C and K1 Max** (both firmware lines): Creality's cam_app decodes the camera's MJPEG with
+  the X2000E's video unit and encodes H.264 with it for the live view in Creality's apps, the
+  timelapse and the AI. The decoder is the real JPEG decoding. The encoder is not the real unit's:
+  its IDR pictures are Intra 16x16 with their residual (a picture like a real encoder's), and
+  its P pictures send the macroblocks that changed as raw samples and skip the rest. Any H.264
+  decoder reads them; the bit rate is higher than the real unit's while something moves.
+- **The places** of the cameras are measured where a picture of the real printer was found
+  (the Creator 5); the others are guesses, said in `scribbler attach ID`.
 
 ### The filament path from an attached box
 

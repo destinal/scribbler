@@ -23,9 +23,9 @@ enum { UVC_STR_MANUFACTURER = 1, UVC_STR_PRODUCT, UVC_STR_SERIALNUMBER, UVC_STR_
 
 typedef struct UvcCam UvcCam;
 
-/* NULL with *errp set for a wrong res/fps/transfer/identity */
+/* NULL with *errp set for a wrong res/fps/transfer/identity; h264: H.264 offered too */
 UvcCam *uvc_cam_new(USBDevice *dev, CharFrontend *chr, const char *res, uint32_t fps, const char *transfer,
-                    const char *identity, int vc_if, int ep, Error **errp);
+                    const char *identity, bool h264, int vc_if, int ep, Error **errp);
 void uvc_cam_free(UvcCam *c);
 /* its interface association, at full and at high speed */
 const USBDescIfaceAssoc *uvc_cam_iad(UvcCam *c, bool high);

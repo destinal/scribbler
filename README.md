@@ -144,9 +144,10 @@ SPARKX i7 and the Creator 5 and 5 Pro (host/core/parts/printers/).
   busy on the printer's own computer. Not good enough yet: the i8's homing with the computer
   loaded on purpose (fourteen busy programs: 1 of 10). The slow-down measures the emulator
   against itself; the speed of a real printer's computer was not measured.
-- **Listed and never started:** the K2 Plus and the mBox. **Built-in cameras** are not emulated
-  except the Creator 5's (the others' self-check items fail); a USB webcam that shows the
-  simulated printer can be attached to any printer (below).
+- **Listed and never started:** the K2 Plus and the mBox.
+- **Built-in cameras** are fitted where the real printer has one (the K1C and K1 Max, the Creator 5;
+  more in "A webcam that shows the printer" below); a USB webcam that shows the simulated
+  printer can be attached to any printer.
 
 ## Getting it
 
@@ -907,6 +908,7 @@ scribbler attach ID webcam name=cam pos=...       # move or turn it (the picture
 scribbler attach ID webcam on=head pos=30,-20,10 look=0,0,0      # a nozzle camera
 scribbler attach ID webcam identity=creality      # the K1 family's and the KE's stock camera service accepts it
 scribbler attach ID webcam identity=flashforge    # named as the Creator 5's camera ("Integrated Camera")
+scribbler attach ID webcam h264=on                # H.264 too, made by the camera (as Creality's T113 printers want)
 scribbler attach ID                               # streaming or not, frames, drawn by GPU or software
 scribbler detach ID cam
 ```
@@ -925,6 +927,11 @@ scribbler detach ID cam
   software (`render=software` or `SCRIBBLER_CAMERA_SOFTWARE=1` forces it). `attach ID` shows which.
 - `transfer=bulk` (default) or `iso` (isochronous, like most webcams); hot-plugged into a running
   printer; kept with the printer and its snapshots.
+- **A printer's own camera**: a new K1C or K1 Max has its camera, a part of its hardware file
+  (`cam`, `camera/uvc`, `identity=creality`); `scribbler hw ID disable cam` takes it out, and
+  `scribbler fault ID set cam_camera=pulled` pulls its plug while the printer runs. Its picture
+  is in Creality's apps and on the printer's port 8080 (mjpg_streamer, through cam_app, which
+  uses the printer's own video unit: H.264 for the live view, the timelapse and the AI).
 - **Stock firmware**: the camera service of the K1 family and the Ender-3 V3 KE (auto_uvc.sh,
   cam_app) accepts only Creality's camera modules; `identity=creality` makes the camera identify
   as one (a JHTG-66K1, which both lines' tools accept). SimpleAF's

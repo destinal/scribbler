@@ -470,6 +470,27 @@ the only kind). The bit rate is set by the chip's firmware: the rate the firmwar
 wins, and `bitrate` in the file is used only when the firmware does not say one. scribbler does
 not configure `can0` inside the printer's system; bring it up there as you do on the real computer.
 
+### A camera on USB
+
+A printer's own camera is a part plugged into a USB connector of the printer's computer: the
+K1C's and K1 Max's on their board's hub (`host.CAM`).
+
+```jsonc
+"cam": {"is": "camera/uvc", "on": "host.CAM", "label": "Camera", "set": {"identity": "creality"}}
+```
+
+- `identity`: what the maker's software looks for: `generic` (a plain UVC camera), `creality`
+  (Creality's camera module, its firmware string) or `flashforge` (the Creator 5's).
+- `res`, `fps`: the default picture size and the highest frame rate offered (1280x720 and 15
+  unless you say otherwise; 640x480, 1280x720 and 1920x1080 are always offered).
+- `h264`: `"on"` offers H.264 too, made by the camera itself.
+- `port`: `"socket"` (the board's USB socket) or `"otg"` (its OTG port switched to host).
+- `pos`, `look`, `fov`: where it sits and looks, as `attach ID webcam` takes them; without them,
+  the model's camera place (attachments.json).
+
+It is the same camera that `scribbler attach ID webcam` plugs in. Disabled or removed, the
+printer has no camera; `attach` and `detach` leave the part alone and say so.
+
 ### An eddy probe on USB
 
 A BigTreeTech Eddy on USB is a probe with a Klipper chip of its own (`[mcu eddy]`, an RP2040 that

@@ -95,7 +95,9 @@
 //!   board's USB controller, where it is not there without; "hub": the hub on the board in
 //!   front of the controller's one port (usb2 high speed; the setting usb_hub=usb1 chooses QEMU's
 //!   full-speed hub instead); "composite" (EXPERIMENTAL): the functions of one bulk-only device
-//!   that replaces hub, camera and sticks there when the setting usb_composite is on (composite.rs).
+//!   that replaces hub, camera and sticks there when the setting usb_composite is on (composite.rs);
+//!   "otg": {"bus"}: the chip's OTG port switched to host, where a camera can be plugged (the
+//!   T113's EHCI0: the K2's and K3's chamber camera; webcam.rs port=otg).
 //! - "shell", "adb": what the development services need of the emulator (settings of a
 //!   printer, off unless chosen when it is made).
 //!   "adb" with a "stick": the daemon is not put into the printer's storage but onto a USB
@@ -517,6 +519,12 @@ impl Board {
     /// chips on USB and the development stick name their own places (`usb`).
     pub fn usb_stick(&self) -> Option<&str> {
         self.v["usb"]["stick"]["bus"].as_str()
+    }
+
+    /// The bus of the OTG port switched to host, where the board has one in the emulator
+    /// ("usb": {"otg": {"bus": ...}}): the K2's and K3's chamber camera.
+    pub fn usb_otg(&self) -> Option<&str> {
+        self.v["usb"]["otg"]["bus"].as_str()
     }
 
     /// The machine option without which the board has no USB controller at all ("usb":

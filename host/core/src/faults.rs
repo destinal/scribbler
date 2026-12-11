@@ -1144,6 +1144,7 @@ pub fn belongs(f: &Value, said: &str) -> bool {
             "relay" | "usb_chip" => &["lost communication", "mcu", "timeout", "serial", "unable to"],
             "adapter" => &["lost communication", "mcu", "can", "timeout", "serial", "unable to"],
             "wifi" | "ethernet" => &["wi-fi", "wifi", "network", "disconnected", "link"],
+            "camera" => &["camera", "video", "offline", "disconnected"],
             "storage" => &["error", "i/o", "sd", "file", "read", "write", PAUSED],
             _ => &[],
         }

@@ -118,6 +118,7 @@ const FILES: &[(&str, &str)] = &[
     ("devices/motor/mclib-stepper.json", include_str!("../../parts/devices/motor/mclib-stepper.json")),
     ("devices/motor/stepper.json", include_str!("../../parts/devices/motor/stepper.json")),
     ("devices/net/usb-ethernet.json", include_str!("../../parts/devices/net/usb-ethernet.json")),
+    ("devices/camera/uvc.json", include_str!("../../parts/devices/camera/uvc.json")),
     ("devices/net/wifi.json", include_str!("../../parts/devices/net/wifi.json")),
     ("devices/power/u1-mains-watch.json", include_str!("../../parts/devices/power/u1-mains-watch.json")),
     ("devices/power/u1-power-line.json", include_str!("../../parts/devices/power/u1-power-line.json")),

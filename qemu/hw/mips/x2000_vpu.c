@@ -1,19 +1,33 @@
 /*
  * The video unit "helix" at 0x13200000, as far as the firmware uses it: its JPEG decoder,
- * which the boot animation (/usr/bin/boot_display, 230 pictures) is played with.
+ * which the boot animation (/usr/bin/boot_display, 230 pictures) and the camera service
+ * (cam_app: the camera's MJPEG) decode with, and its H.264 encoder, which cam_app makes the
+ * live view, the timelapse and the cloud's pictures with.
  *
- * The kernel's driver reads the picture's headers itself.  What the hardware gets is a list
- * of register writes in memory (value, then "valid | last | register"), started by writing
- * the list's address to the control register: Huffman tables in the unit's own packed form,
- * quantisation tables, the address of the entropy-coded data and of the two planes to decode
- * to (NV12), the number of macroblocks.  The last write of the list is the trigger; when the
- * picture is done the unit sets "end of frame | JPEG" in its status and interrupts.
+ * The kernel's driver reads a JPEG picture's headers itself and writes the H.264 stream's
+ * headers itself.  What the hardware gets is a list of register writes in memory (value, then
+ * "valid | last | register"), started by writing the list's address to the control register.
  *
- * Here: baseline pictures with 4:2:0 sampling and no restart markers, which is what the
- * driver's set-up allows.  A picture is decoded at once.  The H.264 encoder that shares the
- * unit, and the decoder "felix" next to it, are not modelled.
+ * JPEG: Huffman tables in the unit's own packed form, quantisation tables, the address of the
+ * entropy-coded data and of the two planes to decode to (NV12), the number of macroblocks.
+ * The last write of the list is the trigger; when the picture is done the unit sets "end of
+ * frame | JPEG" in its status and interrupts.  Baseline pictures with 4:2:0 sampling and no
+ * restart markers, which is what the driver's set-up allows.
  *
- * Layouts: Ingenic's driver, drivers/media/platform/ingenic-vcodec/helix (jpgd.c, api/).
+ * H.264: the picture to encode (NV12, its planes and strides), its size in macroblocks, I or
+ * P and the QP, the slice header as bytes (which the unit puts out first, escaped like the
+ * rest), the CABAC contexts' starting states, and where the stream goes.  The last write
+ * (EFE_CTRL with RUN) starts it; at the end the unit gives the stream's length in SDE_CFG9
+ * and sets "end of frame" without "JPEG".  The driver writes Main-profile headers (CABAC);
+ * the slice data here is the lossless kind of scribbler_h264.h: macroblocks as raw samples
+ * or skipped, within the output buffer's size, rather than the real unit's motion search and
+ * transforms (its pictures are lossy, these are exact; both decode with any H.264 decoder).
+ * What each stream's decoder has is kept here, a stream named by its two reconstruction buffers.
+ *
+ * A picture is done at once.  The decoder "felix" next to it is not modelled.
+ *
+ * Layouts: Ingenic's driver, drivers/media/platform/ingenic-vcodec/helix (jpgd.c, h264e.c,
+ * api/), and the lists Creality's 4.4 kernel writes (seen with a K1C's cam_app).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
@@ -23,6 +37,7 @@
 #include "system/address-spaces.h"
 #include "x2000.h"
 #include <math.h>
+#include "../misc/scribbler_h264.h"
 
 #define X2000_VPU           0x13200000
 #define X2000_IRQ_HELIX     62
@@ -45,6 +60,29 @@
 #define JPGC_QMEM           0xe1400
 #define JPGC_HUFS           0xe1800     /* symbols: AC 0, twelve shared by the DC tables, AC 1 */
 
+/* the H.264 encoder's registers that the model reads */
+#define EMC_FRM_SIZE        0x30000
+#define EMC_BS_ADDR         0x30004
+#define EMC_RECON_ADDR      0x3000c
+#define EMC_BS_SIZE         0x30040
+#define EFE_CTRL            0x40000
+#define EFE_GEOM            0x40004
+#define EFE_RAWY_SBA        0x40010
+#define EFE_RAWC_SBA        0x40014
+#define EFE_RAWV_SBA        0x40034
+#define EFE_RAW_STRD        0x40038
+#define EFE_STAT            0x40110
+#define DBLK_GSTA           0x70070
+#define VMAU_CTX            0x8002c
+#define SDE_STAT            0x90000
+#define SDE_CFG1            0x90018
+#define SDE_CFG5            0x90028
+#define SDE_CFG6            0x9002c
+#define SDE_CFG7            0x90030
+#define SDE_CFG9            0x90038
+#define SDE_CFG10           0x9003c
+#define H264_STREAMS        4           /* reconstructed pictures kept: one per stream */
+
 #define STAT_ENDF           (1 << 0)
 #define STAT_ACFGERR        (1 << 2)
 #define STAT_JPGEND         (1 << 4)
@@ -66,6 +104,18 @@ typedef struct X2000Vpu {
     bool bad;
     uint32_t consumed;
     uint16_t first[4][17], count[4][16];    /* per Huffman table: first code and number of codes of each length */
+
+    /* the H.264 encoder: its registers, the slice header, the contexts' first states */
+    uint32_t *regs;
+    uint8_t head[64];
+    unsigned head_len, head_want;
+    uint32_t vmau_ctx[42];
+    unsigned vmau_n;
+    struct {
+        uint32_t lo, hi;                    /* the stream's two reconstruction buffers */
+        H264Ref ref;
+    } streams[H264_STREAMS];
+    unsigned streams_next;
 } X2000Vpu;
 
 static const uint8_t zigzag[64] = {
@@ -283,6 +333,125 @@ static void jpeg_decode(X2000Vpu *v)
     v->stat = STAT_ENDF | STAT_JPGEND | (v->bad ? STAT_BSERR : 0);
 }
 
+/* ---- the H.264 encoder ---- */
+
+static uint32_t vreg(X2000Vpu *v, uint32_t r)
+{
+    return v->regs[r / 4];
+}
+
+/*
+ * The stream a picture belongs to: each encoder instance of the driver has two reconstruction
+ * buffers that it alternates (this picture's, and the reference it reads), so the pair names the
+ * stream - cam_app's main stream and its timelapse stream, which encodes a picture a layer.
+ */
+static H264Ref *h264_stream(X2000Vpu *v, uint32_t recon, uint32_t refy, int mbw, int mbh)
+{
+    uint32_t lo = MIN(recon, refy), hi = MAX(recon, refy);
+    unsigned i;
+
+    for (i = 0; i < H264_STREAMS; i++) {
+        if (v->streams[i].ref.y && v->streams[i].lo == lo && v->streams[i].hi == hi &&
+            v->streams[i].ref.mbw == mbw && v->streams[i].ref.mbh == mbh) {
+            return &v->streams[i].ref;
+        }
+    }
+    i = v->streams_next++ % H264_STREAMS;
+    v->streams[i].lo = lo;
+    v->streams[i].hi = hi;
+    v->streams[i].ref.valid = false;
+    h264_ref_size(&v->streams[i].ref, mbw, mbh);
+    return &v->streams[i].ref;
+}
+
+static void h264_encode(X2000Vpu *v)
+{
+    uint32_t geom = vreg(v, EFE_GEOM), ctrl = vreg(v, EFE_CTRL), strd = vreg(v, EFE_RAW_STRD);
+    int mbw = (geom & 0xff) + 1, mbh = ((geom >> 8) & 0xff) + 1, w = mbw * 16, h = mbh * 16;
+    int ystride = strd >> 16, cstride = strd & 0xffff, fmt = (ctrl >> 2) & 3;
+    bool idr = !(ctrl & (1 << 4));
+    int qp = (vreg(v, SDE_CFG1) >> 8) & 0x3f, idc = 0;
+    size_t ysize = (size_t)ystride * h, csize = (size_t)cstride * h / 2;
+    size_t budget = (size_t)w * h / 2 - 4096, cap;
+    uint32_t bs = vreg(v, EMC_BS_ADDR) & ~3u;
+    g_autofree uint8_t *yp = NULL, *cp = NULL, *vp = NULL, *out = NULL, *kinds = NULL;
+    H264Src src;
+    H264Out o;
+    H264Ref *r;
+    unsigned i;
+
+    if (vreg(v, EMC_BS_SIZE) && vreg(v, EMC_BS_SIZE) * 1024 < budget) {
+        budget = vreg(v, EMC_BS_SIZE) * 1024;
+    }
+    if (fmt == 0 || ystride < w || cstride < (fmt == 1 ? w / 2 : w) || v->head_len < 5) {
+        qemu_log_mask(LOG_UNIMP, "x2000-vpu: H.264 set-up not modelled (control %08x, strides %08x, header %u bytes)\n",
+                      ctrl, strd, v->head_len);
+        v->stat = STAT_ENDF | STAT_BSERR;
+        return;
+    }
+    yp = g_malloc(ysize);
+    cp = g_malloc(fmt == 1 ? csize / 2 : csize);
+    address_space_read(&address_space_memory, vreg(v, EFE_RAWY_SBA), MEMTXATTRS_UNSPECIFIED, yp, ysize);
+    address_space_read(&address_space_memory, vreg(v, EFE_RAWC_SBA), MEMTXATTRS_UNSPECIFIED, cp, fmt == 1 ? csize / 2 : csize);
+    src = (H264Src){ .y = yp, .ystride = ystride, .cstride = cstride };
+    if (fmt == 1) {                                     /* 4:2:0 planar */
+        vp = g_malloc(csize / 2);
+        address_space_read(&address_space_memory, vreg(v, EFE_RAWV_SBA), MEMTXATTRS_UNSPECIFIED, vp, csize / 2);
+        src.u = cp;
+        src.v = vp;
+        src.cstep = 1;
+    } else {                                            /* NV12, NV21 */
+        src.u = cp + (fmt == 3);
+        src.v = cp + (fmt == 2);
+        src.cstep = 2;
+    }
+    if (!idr && v->vmau_n >= 10) {
+        uint32_t pre[7];
+
+        for (i = 0; i < 7; i++) {
+            pre[i] = v->vmau_ctx[i];                    /* contexts 14..20 */
+        }
+        idc = h264_cabac_idc_of(pre, qp);
+        if (idc < 0) {
+            qemu_log_mask(LOG_UNIMP, "x2000-vpu: CABAC contexts not those of any cabac_init_idc\n");
+            idc = 0;
+        }
+    }
+    /* the reconstruction goes where the deblocking writes it; a P picture's reference is the
+     * buffer the motion search reads */
+    r = h264_stream(v, vreg(v, 0x60008), vreg(v, 0x10014), mbw, mbh);
+    kinds = g_malloc((size_t)mbw * mbh);
+    h264_plan(r, &src, idr, budget, kinds);
+    cap = budget + 4096;
+    out = g_malloc(cap);
+    h264_out_init(&o, out, cap, false);
+    /* the header as given: its start code's 00 ff 00 01 (the driver puts 00 00 00 01 there
+     * after the picture, so that no escape goes into it), then escaped like the slice data */
+    for (i = 0; i < 4; i++) {
+        h264_byte(&o, v->head[i]);
+    }
+    o.escape = true;
+    o.zeros = 0;
+    for (; i < v->head_len; i++) {
+        h264_byte(&o, v->head[i]);
+    }
+    h264_cabac_slice_data(&o, &src, mbw, mbh, idr, qp, idc, kinds, budget);
+    for (i = 0; i < 16; i++) {
+        h264_emit(&o, 0);                               /* trailing zeros: room for a driver adding lengths */
+    }
+    if (o.len > cap) {
+        qemu_log_mask(LOG_GUEST_ERROR, "x2000-vpu: H.264 picture over its buffer (%zu bytes)\n", o.len);
+        o.len = cap;
+    }
+    address_space_write(&address_space_memory, bs, MEMTXATTRS_UNSPECIFIED, out, o.len);
+    h264_ref_update(r, &src, kinds);
+    v->regs[SDE_CFG9 / 4] = o.len - 16;
+    v->regs[SDE_CFG10 / 4] = 0;
+    v->regs[SDE_STAT / 4] |= 1 << 1;                    /* the stream's end */
+    v->regs[DBLK_GSTA / 4] |= 1;
+    v->stat = STAT_ENDF;
+}
+
 /* ---- registers ---- */
 
 static void vpu_reg_write(X2000Vpu *v, uint32_t reg, uint32_t val)
@@ -302,6 +471,30 @@ static void vpu_reg_write(X2000Vpu *v, uint32_t reg, uint32_t val)
         }
     } else if (reg == SCH_GLBC) {
         v->glbc = val;
+    } else if (reg == SDE_CFG5) {                     /* the slice header: 1 begins it, 2 ends it */
+        if (val == 1) {
+            v->head_len = 0;
+        }
+    } else if (reg == SDE_CFG6) {
+        v->head_want = MIN(val + 1, sizeof(v->head));
+    } else if (reg == SDE_CFG7) {
+        unsigned i;
+
+        for (i = 0; i < 4 && v->head_len < v->head_want; i++) {
+            v->head[v->head_len++] = val >> (8 * i);
+        }
+    } else if (reg == VMAU_CTX) {                     /* a queue: the first ten are mb_type's */
+        if (v->vmau_n < ARRAY_SIZE(v->vmau_ctx)) {
+            v->vmau_ctx[v->vmau_n++] = val;
+        }
+    } else if (reg < 0x100000) {
+        if (reg == SDE_STAT) {
+            v->vmau_n = 0;                              /* a new picture's list */
+        }
+        v->regs[reg / 4] = val;
+        if (reg == EFE_CTRL && (val & 3) == 3) {
+            h264_encode(v);
+        }
     }
 }
 
@@ -335,6 +528,9 @@ static uint64_t vpu_read(void *opaque, hwaddr addr, unsigned size)
     }
     if (addr >= JPGC && addr < JPGC + 0x80) {
         return v->jpgc[(addr - JPGC) / 4];
+    }
+    if (addr < 0x100000) {
+        return v->regs[addr / 4];
     }
     return 0;
 }
@@ -371,6 +567,7 @@ void x2000_vpu_reset(X2000State *s)
 
     v->glbc = v->stat = 0;
     memset(v->jpgc, 0, sizeof(v->jpgc));
+    memset(v->regs, 0, 0x100000);
     vpu_irq(v);
 }
 
@@ -380,6 +577,7 @@ void x2000_vpu_init(X2000State *s, MemoryRegion *sysmem)
 
     s->vpu = v;
     v->s = s;
+    v->regs = g_malloc0(0x100000);
     memory_region_init_io(&v->io, OBJECT(s), &vpu_ops, v, "x2000.helix", 0x100000);
     memory_region_add_subregion(sysmem, X2000_VPU, &v->io);
 }

@@ -373,7 +373,7 @@ fn the_hardware_page_sees_a_kits_tags_a_hand_edit_and_a_board_correction_to_take
     let b = c.as_array().unwrap().iter().find(|x| x["path"] == "boards.host").unwrap_or_else(|| panic!("{c}"));
     assert_eq!(
         (b["kind"].as_str(), b["from"].as_u64(), b["to"].as_u64(), b["why"].is_null()),
-        (Some("board"), Some(1), Some(2), true),
+        (Some("board"), Some(1), Some(3), true),
         "{b}"
     );
     assert!(b["changes"].as_str().unwrap().contains("connectors.USB"), "{b}");

@@ -61,6 +61,14 @@
         "on": "host.WIFI",
         "label": "Wi-Fi"
       },
+      "cam": {
+        "is": "camera/uvc",
+        "on": "host.CAM",
+        "label": "Camera",
+        "set": {
+          "identity": "creality"
+        }
+      },
       "stepper_x": {
         "is": "motor/stepper",
         "on": "main.X_MOTOR",

@@ -106,7 +106,7 @@ pub fn store_probes(m: &mut Machine, probes: Vec<Value>) -> Result<()> {
 /// Is the name an adapter's or a unit's?
 pub fn name_taken(m: &Machine, name: &str) -> bool {
     stored(m, "adapters").iter().chain(stored(m, "units").iter()).any(|x| text(x, "name") == name)
-        || crate::webcam::stored(m).iter().any(|x| text(x, "name") == name)
+        || crate::webcam::all(m).iter().any(|x| text(x, "name") == name)
         || crate::buffers::stored(m).iter().any(|x| text(x, "name") == name)
 }
 

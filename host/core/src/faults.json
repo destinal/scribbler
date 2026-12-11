@@ -183,6 +183,18 @@
       ]
     },
     {
+      "type": "camera",
+      "group": "Cables and networks",
+      "label": "Camera \"{name}\"",
+      "how": "camera",
+      "acts_on": "the camera's plug in the printer's USB (its cable, its power)",
+      "kinds": [
+        {"id": "pulled", "label": "Unplugged",
+         "effect": "The camera is pulled out of the printer's USB without warning: the system loses the video device and whatever streams from it. When the fault is cleared it goes back in and the system finds it again.",
+         "reaction": ""}
+      ]
+    },
+    {
       "type": "ethernet",
       "group": "Cables and networks",
       "label": "Ethernet cable",

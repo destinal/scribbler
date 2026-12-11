@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/k1-x2000",
-  "rev": 2,
+  "rev": 3,
   "name": "K1 family mainboard SoC (Ingenic X2000E)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {
@@ -57,7 +57,12 @@
     "USB": {
       "type": "usb",
       "label": "functional",
-      "note": "the printer computer's USB-A socket (the K1 Series CFS Upgrade Kit's cable goes here); the emulator's X2000E has one USB host port"
+      "note": "the printer computer's USB-A socket (the K1 Series CFS Upgrade Kit's cable goes here); in the emulator a port of the USB hub on the X2000E's one host port"
+    },
+    "CAM": {
+      "type": "usb",
+      "label": "functional",
+      "note": "the built-in camera's port on the board's USB hub (the K1C and the K1 Max; the K1's optional camera)"
     },
     "WIFI": {
       "type": "wifi",

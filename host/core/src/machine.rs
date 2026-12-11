@@ -1481,8 +1481,8 @@ impl Machine {
         if ["sticks", "pc"].iter().any(|k| self.meta["usb"][*k].as_array().is_some_and(|s| !s.is_empty())) {
             s["usb"] = crate::usb::list(self);
         }
-        // adapters and units the user attached (`attach`)
-        if self.meta["attachments"].is_object() {
+        // adapters and units the user attached (`attach`), and the printer's own cameras (its hardware file's)
+        if self.meta["attachments"].is_object() || !crate::webcam::fitted(self).is_empty() {
             s["attachments"] = crate::attach::tree(self, false);
         }
         // firmware that was not built by the printer's maker: what it says it is
