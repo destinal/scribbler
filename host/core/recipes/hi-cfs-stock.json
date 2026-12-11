@@ -1,7 +1,7 @@
 {
   "id": "hi-cfs-stock",
   "title": "Stock Hi with a CFS: first-start pages and self-check",
-  "about": "A new Hi from Creality's firmware with one CFS box (the model), taken through its first-start pages on the screen (English, the build volume clear, the privacy policy, the Wi-Fi network 'scribbler-open' joined, time zone and Creality Cloud skipped) and its whole self-check (Z motors, Z limit, heating, fans, camera, cutter, input shaping, 81-point auto leveling), to the home screen with Klipper ready and Moonraker on Wi-Fi. The camera item fails: no camera is emulated; its box is answered Ok. Taps are checked against the screen app's own log (display-server.log).",
+  "about": "A new Hi from Creality's firmware with one CFS box (the model), taken through its first-start pages on the screen (English, the build volume clear, the privacy policy, the Wi-Fi network 'scribbler-open' joined, time zone and Creality Cloud skipped) and its whole self-check (Z motors, Z limit, heating, fans, camera, cutter, input shaping, 81-point auto leveling), to the home screen with Klipper ready and Moonraker on Wi-Fi. The camera item fails: no camera is emulated; its notice closes by itself. Taps are checked against the screen app's own log (display-server.log).",
   "models": ["hi"],
   "firmware": ["CR4NU200360C20_*1.1.0.79*"],
   "from": {"new": {"adb": true, "shell": true}},
@@ -33,7 +33,7 @@
     {"wait_log": "screen", "match": "taylor index :2, result:(\\d)", "timeout": "20m", "say": "self-check: Z motors, Z limit switch, nozzle heating", "capture": "nozzle"},
     {"wait_log": "screen", "match": "taylor index :3, result:(\\d)", "timeout": "20m", "say": "self-check: bed heating", "capture": "bed"},
     {"wait_log": "screen", "match": "taylor index :6, result:(\\d)", "timeout": "20m", "say": "self-check: fans, camera (none emulated: fails)", "capture": "camera"},
-    {"tap": [159, 158], "say": "the camera's box: OK", "when": {"log": "screen", "match": "reload the timer|msgbox", "within": "20s"}, "expect": {"log": "screen", "match": "cancle the msgbox"}, "within": "10s", "tries": 4},
+    {"wait_log": "screen", "match": "cancle the msgbox", "timeout": "1m", "say": "the camera's notice (\"No camera detected\", no button) closes by itself after about 2 s; a touch does not close it sooner"},
     {"wait_log": "screen", "match": "taylor index :7, result:(\\d)", "timeout": "30m", "say": "self-check: cutter", "capture": "cutter"},
     {"wait_log": "screen", "match": "taylor index :8, result:(\\d)", "timeout": "45m", "say": "self-check: input shaping", "capture": "shaping"},
     {"wait_log": "screen", "match": "taylor index :9, result:(\\d)", "timeout": "60m", "say": "self-check: auto leveling (81 points)", "capture": "leveling"},

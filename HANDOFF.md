@@ -15316,3 +15316,26 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
     "discard obsolete" anywhere.
   - A plain K1C (1.3.3.5, dhd 1.363) with the fix: "scribbler" joined on its network page, then three starts, each joined at once.
   - Not tried: the U1 (Rockchip's dhd 101.10.591, the same chip model), which should have had the same race.
+
+## Hi: the self-check's camera notice closes by itself; the recipe waits for it (2026-12-10, job fix3b)
+
+- **The fault:** hi-cfs-stock failed now and then at "the camera's box: OK" (2 of 3 simulated tries in pass16, one at host
+  load 33): four touches, and "cancle the msgbox" never followed.
+- **Not a lost touch, and not ours to change in the printer:** the box is a notice without a button ("No camera detected",
+  in the middle of the screen) that Creality's screen app closes by itself about 2.15 s after it opens (display-server.log,
+  ui_Screen_Widgets.c: "reload the timer", then "cancle the msgbox."). A touch does not close it sooner: no touch 2.145 s,
+  a touch at (159, 158) 0.2 s and 0.5 s in 2.190 and 2.150 s, a touch on the notice itself (159, 120) 2.188 s. A real Hi
+  does the same.
+- **Why the step failed:** a tap step reads the log up to the moment it touches and then looks only at newer lines
+  (recipe.rs tap()). When the touch came within the notice's 2 s, its closing was taken for the touch's effect; when the
+  log was read later than that (adb polling, a busy host), the closing line was already read before the touch and no
+  touch could ever bring it.
+- **Fix (hi-cfs-stock.json step 24):** no touch; the step waits for "cancle the msgbox" (1 min). The other recipes' touch
+  steps that expect a line were checked: none is waiting on something that goes away by itself (all expect the touch's own
+  button or page line).
+- **The touch path checked:** on a new simulated Hi, 25 of 25 touches arrived as a press and a release in the printer's
+  input device (a raw capture of /dev/input/event0 over adb, holds 130 to 290 ms), and its touch interrupt counted them.
+- **Seen:** the changed recipe from a new Hi:
+  simulated (fast heating, load 2-4): the whole recipe in 20m 26s, step 24 done in 2 s; emulated chips: 22m 32s, step 24 at
+  once (that run with step 11's pattern patched privately: the first emulated try failed at step 11, see "Recipes: a log
+  line keeps the spaces and tabs it ends in" below).
