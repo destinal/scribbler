@@ -30,6 +30,9 @@
  * The panel's boot code (in the chip, not in the .tft) is stood in for: the firmware is taken from the screen program
  * in flash, its words un-XORed with its length (all but the header block at 0x1c8, which is stored as is), and put at
  * address 0, which is what the boot code leaves behind.
+ *
+ * sim=on (or SCRIBBLER_TJC_SIM=1): a simulated panel instead, with no processor (tjc_x2_sim.c.inc): our own code reads
+ * the screen program in the same flash and runs it. Flash, factory records, line, display and touch are shared.
  */
 #include "qemu/osdep.h"
 #include "qemu/units.h"
@@ -151,7 +154,13 @@ struct TjcX2 {
     uint16_t i2c_ptr;
     TjcUart uart[2];
     TjcTimer tim[8];
+    bool sim_on;                        /* sim=on: no processor, the program run by tjc_x2_sim.c.inc */
+    struct TjcSim *sim;
 };
+
+static void sim_line_in(TjcX2 *s);
+static uint32_t sim_line_baud(TjcX2 *s);
+static void sim_touch(TjcX2 *s, unsigned x, unsigned y, bool down);
 
 static uint64_t now_us(void)
 {
@@ -184,7 +193,7 @@ static void uart_update(TjcUart *u)
 static int64_t uart_char_ns(TjcUart *u)
 {
     uint32_t v = u->m->regs[(u->base + 0x04) / 4], div = v & 0xffff, osr = ((v >> 16) & 0xf) + 1;
-    uint64_t baud = div ? 48000000 / (osr * div) : 115200;
+    uint64_t baud = u->m->sim ? sim_line_baud(u->m) : div ? 48000000 / (osr * div) : 115200;
 
     return 10 * NANOSECONDS_PER_SECOND / MAX(baud, 300);
 }
@@ -200,6 +209,10 @@ static void uart_line_in(TjcUart *u, bool from_timer)
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     bool took = false;
 
+    if (u->m->sim) {                            /* the simulated panel takes the bytes itself */
+        sim_line_in(u->m);
+        return;
+    }
     while (u->lq_count && u->lq_at[u->lq_head] <= now && u->count < sizeof(u->fifo)) {
         u->fifo[(u->head + u->count++) % sizeof(u->fifo)] = u->lq[u->lq_head];
         u->lq_head = (u->lq_head + 1) % sizeof(u->lq);
@@ -1029,6 +1042,9 @@ static void tjc_load(TjcX2 *s)
     }
     tjc_factory_records(s);                      /* the panel's identity: always as the options say */
 
+    if (s->sim_on) {
+        return;                                  /* no processor: the program is read by tjc_x2_sim.c.inc */
+    }
     fw = g_malloc(TJC_FW_MAX);
     if (!tjc_firmware(s, fw)) {
         error_report("tjc-x2: the panel's flash holds no screen program with a panel firmware");
@@ -1037,6 +1053,8 @@ static void tjc_load(TjcX2 *s)
     rom_add_blob_fixed("tjc-firmware", fw, TJC_FW_MAX, 0);
     g_free(fw);
 }
+
+#include "tjc_x2_sim.c.inc"
 
 /* the window over the NVIC's enable / pending registers (0xe000e100..0xe000e2ff): every access goes on to the NVIC */
 static MemTxResult nvic_watch_read(void *opaque, hwaddr off, uint64_t *v, unsigned size, MemTxAttrs attrs)
@@ -1073,7 +1091,20 @@ static void tjc_init(MachineState *machine)
     MemoryRegion *sys = get_system_memory();
     DeviceState *armv7m;
 
+    if (g_strcmp0(scribbler_getenv("TJC_SIM"), "1") == 0) {
+        s->sim_on = true;
+    }
     tjc_load(s);
+    if (s->sim_on) {
+        tjc_sim_init(s);
+        s->flash_timer = timer_new_ms(QEMU_CLOCK_REALTIME, tjc_flash_save_timer, s);
+        s->flash_exit.notify = tjc_flash_exit;
+        qemu_add_exit_notifier(&s->flash_exit);
+        if (s->flash_dirty) {
+            tjc_flash_changed(s);
+        }
+        return;
+    }
 
     memory_region_init_ram(&s->sdram, NULL, "tjc.sdram", TJC_SDRAM_SIZE, &error_fatal);
     memory_region_add_subregion(sys, 0, &s->sdram);
@@ -1193,6 +1224,16 @@ static void tjc_set_flash(Object *obj, const char *v, Error **errp)
     TJC_X2_MACHINE(obj)->flash_file = g_strdup(v);
 }
 
+static bool tjc_get_sim(Object *obj, Error **errp)
+{
+    return TJC_X2_MACHINE(obj)->sim_on;
+}
+
+static void tjc_set_sim(Object *obj, bool v, Error **errp)
+{
+    TJC_X2_MACHINE(obj)->sim_on = v;
+}
+
 static void tjc_class_init(ObjectClass *oc, const void *data)
 {
     static const char * const valid_cpu_types[] = { ARM_CPU_TYPE_NAME("cortex-m4"), NULL };
@@ -1216,6 +1257,9 @@ static void tjc_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "touch", "Which protocol the capacitive touch controller speaks: gt "
                                           "(Goodix-style, I2C 0x5d; the default) or ft (FocalTech-style, 0x38)");
     object_class_property_set_description(oc, "tft", "The screen program (.tft) as stored in the panel's flash");
+    object_class_property_add_bool(oc, "sim", tjc_get_sim, tjc_set_sim);
+    object_class_property_set_description(oc, "sim", "Simulated: no processor or panel firmware; our own code runs "
+                                          "the screen program in the flash (not yet as faithful as the emulated panel)");
 }
 
 static const TypeInfo tjc_types[] = {

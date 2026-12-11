@@ -15390,3 +15390,74 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   - The BCM43430 (359694b's timing, the same 100 ms): the U1 (Rockchip dhd 101.10.591), first start, 3 stops and starts and 1 reboot from
     inside, 5 of 5 joined at the first try, about 115 ms from "Connecting with" to the result; with the old timing 1 of 3 starts
     lost the race (all four events dropped, joined at the second try).
+
+## The QIDI Plus 4's touch screen, simulated: stage 2, static pages (job tjcsim2, 2026-12-11)
+
+- **What:** `qemu-system-arm -M tjc-x2,sim=on` (or SCRIBBLER_TJC_SIM=1 with the plain machine) is a TJC panel with no
+  processor and no panel firmware: our own code reads the screen program in the panel's flash and runs it
+  (qemu/hw/arm/tjc_x2_sim.c.inc: the program's tables, panel memory, the machine's glue; tjc_x2_sim_draw.c.inc:
+  pictures, fonts, text layout, each component type, erase and redraw; tjc_x2_sim_code.c.inc: the compiled code and
+  the line). Stage 2 of the plan the owner approved (tjcsim-work/PLAN.md). **Off by default:** nothing starts it yet
+  (no `screen=` value, no GUI); the emulated panel is unchanged.
+- **Clean room:** written from the reading job's specification (tjcspec-work/SPEC.md, our own words) and from watching
+  the emulated panel; no decompiled or disassembled TJC code was read for it, and none is in the repo. Nothing of TJC's
+  or QIDI's is in the repo (the harness takes QIDI's program as an argument).
+- **Shared with the emulated panel:** the flash file (program at 0x160000, EEPROM copies at 0x140000/0x150000 with
+  their check words, the saved baud in the settings block), the factory records (`connect`'s reply), the timed line
+  queue at the panel's baud (tjc_x2.c's uart_receive; the simulated panel takes due bytes at most once a millisecond),
+  the graphic console (VNC, screendumps) and QEMU's pointer as touch. tjc_x2.c only gained the `sim` property, three
+  hooks (line in, line rate, touch) and an early return in tjc_init.
+- **What it does now:** power-on after 2.6 s, the program's checks (header CRCs, model CRC), global memory, the main
+  code; `page N` with exit code, page memory reload, start code, `init`, `doevents`; assignments (with the always-redraw
+  rule, range checks, string truncation, `+=`, `++`, string `-=`), `if`/jumps, `vis`, `tsw`, `ref`, `click`, `prints`,
+  `printh`, `print`, `get`, `sendme`, `btlen`, `covx`, `repo`/`wepo` (written through to the flash file at page
+  changes and after about a second), timers (4 ms counter, one started per idle step), `bkcmd`, `dim`, `baud(s)`,
+  `recmod`, `connect`, `runmod=`, `com_stop`/`com_star`, the 4096-byte receive buffer with `24` on overflow; direct
+  drawing `cls`, `fill`, `pic`, `xstr`. Drawing: palette pictures with alpha planes, crop pictures, 8-level
+  anti-aliased glyphs with the exact blends (including the pair rule at opacity below 127), text layout, borders,
+  buttons, texts, numbers, sliders, sliding text, progress bars and radios (their round edges approximated: the
+  spec leaves them open), animations (frames from the gmov resources, played on a timer), ColPic and external
+  pictures in their empty and missing-file states (the missing file's `06` comes out as on the panel). A touch from
+  the screen is hit-tested and runs press/release code; a first look (page 3, three taps: a button, its left edge, a
+  text over a button): the same `65 03 22` / nothing / `65 03 00` and the same screens, held and released, as the
+  emulated panel (the full tap comparison is stage 4).
+- **Go/no-go (tools/tjc-panel-compare.py, my build, both panels stand-alone from one flash file made by the emulated
+  panel, `page N` for N = 0..138, screendumps 1.5 s and 2.5 s after each):**
+  - **139 of 139 pages identical outside the masks**, pixel for pixel in RGB565, both screendumps.
+  - Masked: only animation (gmov) rectangles, from the program's component table, plus those a page without a
+    background of its own inherits from the page before. Unmasked, 17 pages differ, every pixel inside an animation
+    rectangle (11, 35, 37, 71, 77, 79-86, 89, 129-131): the animations' phase, which differs between two runs of the
+    emulated panel too.
+  - **Replies after each `page N`: 139 of 139 identical** (`91`, page 4's six `06`, page 28's `FB 02` and `FC`,
+    page 56's `65 38 02`, `F9`/`FA 92` around 105-106 ...), and the start-up bytes.
+  - Drawing straight from the line (`--primitives`: `cls`, `fill`, `pic` partly off screen, `xstr` in all three
+    fonts, every background kind, alignments, odd and even x, wrapping, `\r`, an over-wide character, CJK and a stray
+    UTF-8 byte): identical.
+  - **Host CPU of the simulated panel:** 0.0 % of a core at rest (10 s), 0.3 % during the tour, **1.7 % with xindi's
+    captured traffic replayed into it** (tjcsim's 487 s session from the first `page`, about 600 instructions a second;
+    the emulated panel takes 45-65 % alone and 63-73 % in a printer). Without the skip below: 10.9 %.
+- **Redraw only what changed, exactly:** the panel erases and redraws a component on every assignment, also of the
+  value it already has (99.8 % of xindi's). After a redraw pass the screen is the page background with every shown
+  component composed on it in layer order, so when nothing waits to be drawn, nothing was drawn straight onto the
+  screen since the page was drawn (`cls`, `fill`, `pic`, `xstr`, or a write that reached this page's memory through
+  another page's name), and no component in the cascade sends a reply when drawn (a missing external picture, a bad
+  font or picture), redoing it cannot change a pixel and is skipped (sim_redraw_same). Checked: the replay with and
+  without it (SCRIBBLER_TJC_SIM_REDRAW=all turns it off), screendumps every 10 s: identical.
+- **Checks on this build:** the emulated panel's start-up bytes, its whole page tour (it is the reference above) and
+  its touch (the same three taps) as before; chip fault tests a-l pass.
+- **Spec points decided without asking (none blocked):** `connect`'s firmware build and tag (136, 10201) are the
+  emulated panel's, as constants (the spec does not say where the firmware keeps them); the saved baud is read from
+  the settings block as tjc_x2.c lays it out (word at 0x11); a text is measured over all its lines (the stop below
+  the box applies to drawing only), which the tour confirms.
+- **Stage 3 preview (not a pass yet):** the captured session replayed into the simulated panel alone gives the
+  same replies as the real one except the `65 PP CC` touch reports (they came from taps, which the board's log does
+  not hold) and about 70 extra `06`: the panel shares one redraw among the instructions of a busy stretch (it draws
+  only in gaps on the line), while the simulated panel still draws after every instruction.
+- **Not done (later stages):** animation timing (stage 4: phase masked now), touch compared with the emulated panel,
+  slider dragging, sliding-text scrolling, `twfile` and the RAM file system (external pictures always "missing"),
+  ColPic's `write` (its buffer and picture decoder), `whmi-wri` downloads, the checksum-framed and addressed
+  instructions, sleep, `sendxy`, `delay=`, the exact moment of redraw-time replies under a busy line, `screen=simulated`
+  in serial_screen.rs and the GUI (stage 5).
+- **Harness:** `python3 tools/tjc-panel-compare.py --qemu BUILD/qemu-system-arm --tft QD_Plus4_UI --out DIR
+  [--pages 0-138] [--primitives]`; report.txt/json, diff-pN.png for differing screens. TCP on 127.0.0.1, so it runs on
+  Linux, macOS and Windows (CPU figures need /proc or psutil).

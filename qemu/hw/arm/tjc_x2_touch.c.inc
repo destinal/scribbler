@@ -296,6 +296,10 @@ static void touch_sync(DeviceState *dev)
     unsigned x = MIN(((uint64_t)s->ax * w + INPUT_EVENT_ABS_MAX / 2) / INPUT_EVENT_ABS_MAX, w - 1);
     unsigned y = MIN(((uint64_t)s->ay * h + INPUT_EVENT_ABS_MAX / 2) / INPUT_EVENT_ABS_MAX, h - 1);
 
+    if (s->sim) {                               /* the simulated panel: the touch goes straight in */
+        sim_touch(s, x, y, s->bdown);
+        return;
+    }
     if (s->bdown == s->touch_down && (!s->bdown || (x == s->tx && y == s->ty))) {
         return;
     }
