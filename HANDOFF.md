@@ -15565,3 +15565,29 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   0x07000504 = 1: the cores' power), nothing to the AXP1530, and the kernel's last line is "reboot: Power down". Left as
   it is: the board stays powered, as README already tells SV08 users (Shutdown, then switch it off). The CB1 wasn't run.
 - Temporary traces used for this were removed before the commit.
+
+## X2000E configuration memory kept between starts: power-loss resume works (2026-12-11, job hwfix1)
+
+- **Before:** `x2000_eeprom.c` filled the BL24C16 (2 KB on I2C2; K1 family and Nebula Pad) with 0xff at every emulator
+  start. Creality's Klipper (virtual_sdcard.py, with the screen's power-loss switch on - the K1C's default
+  user_print_refer.json has `"power_loss": {"switch": true}`) writes its record there every 5 s of a print once past layer
+  2 or Z 0.6 (flag at address 1 = 1, write pointer at 0, file position and E at pointer * 8), so after a power cut the
+  record was gone.
+- **Now:** machine option `eeprom=FILE` (x2000.c, both machines); boards.json gives the nebula and k1 boards
+  `"options": {"eeprom": "eeprom.bin"}` (runner's file_options), so every X2000E printer has `machines/ID/eeprom.bin`
+  (snapshots copy it like the rest of the folder). The file is read at the start and written whole (2 KB, lseek + write
+  on an fd kept open; no fsync, so it survives the emulator being killed, as a pulled plug does here) at the I2C stop
+  after any write of the system's. Missing or empty: erased (all 0xff), written at once; another size: warned, erased.
+  Opened with O_BINARY (Windows). The emulators and the CLI must be installed together: an older emulator refuses the
+  `eeprom` option.
+- **Seen** (private qemu-system-mipsel + private CLI; a new stock K1C made with `skip_setup=on` so it starts at its home
+  screen, simulated chips, fast heating on): `SDCARD_PRINT_FILE` of a 20-layer test file; the record appeared in
+  eeprom.bin after 128 s (byte 1 = 01, file position 0x5a3 at 2040); `scribbler fault ID set power=cut` at 13 %; the
+  file kept the record; started again: the screen showed "Improper operation detected from last attempt" with Resume /
+  Cancel; Resume: klippy.log "power_loss start do_resume ... pos:255 ... file_position:1443" (= 0x5a3), the job went on
+  at 13 %. A first try on a K1C still at its first-start pages showed the language page instead, as a real one would.
+- **Not done:** a control run on the old emulator (Klipper's checkEepromFirstEnable() sees an erased chip and does not
+  resume - read in the code, not run); the Nebula Pad printers (same model code, the KE's virtual_sdcard.py writes
+  the same record); the T113 boards' BL24C16F (QEMU's at24c without a drive) is still erased at each start.
+- Checks: cargo fmt, clippy -D warnings, cargo test (runner tests now expect `,eeprom=/m/eeprom.bin`), chip fault tests
+  a-l on my build; x2000_eeprom.c and x2000.c compiled with -Dfar= -Dnear=.

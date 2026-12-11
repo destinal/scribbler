@@ -2511,7 +2511,7 @@ The serial console can be shared: `tools/serial-hub.py` (a read-only watch socke
 | `qemu/hw/mips/x2000_touch.c` | the touch chips: the Nebula Pad's NS2009 and the K1's Goodix GT9xx, both on I2C4; the mouse is the finger |
 | `qemu/hw/mips/x2000_vpu.c` | the video unit's JPEG decoder (baseline, 4:2:0), which the boot animation is played with |
 | `qemu/hw/misc/scribbler_bcm43430.c` | the Wi-Fi chip of the X2000 boards and of the Snapmaker U1 (BCM43430 / BCM43438 on SDIO, modules AP6212 and AP6212A) at the level its drivers talk to it: the networks "scribbler-open" (open) and "scribbler" (WPA2), bridged to the emulator's network backend |
-| `qemu/hw/mips/x2000_eeprom.c` | the printer's configuration memory (BL24C16F on I2C2) |
+| `qemu/hw/mips/x2000_eeprom.c` | the printer's configuration memory (BL24C16F on I2C2), kept in the printer's `eeprom.bin` |
 | `qemu/hw/arm/t113.c` | the Allwinner T113 board (Hi, K2): what the first loader does, clock controller, pins, timer, real-time clock, IOMMU, display engine and panel timing with the window, the MIPI-DSI host and a panel that reports its identity, Goodix touch, eMMC and SDIO hosts, USB, the video engine's JPEG decoder |
 | `qemu/hw/arm/stm32_usbfs.c` | the STM32F103 as the SV08's two controller chips: the GD32F303 model as a whole chip, with ST's USB full-speed device controller (double-buffered bulk endpoints as Klipper uses them), SPI2, the firmware from the start of flash |
 | `qemu/hw/arm/usb_chip_link.c`, `usb_chip_link.h` | a chip's USB port as a device on the board's USB host, the two emulators joined by a socket: what crosses it, and the board's end |

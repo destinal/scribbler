@@ -1869,9 +1869,9 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "nebula,rotate=90");
+        assert_eq!(machine, "nebula,rotate=90,eeprom=/m/eeprom.bin");
         assert_eq!(line(&args),
-                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: My KE  the first -drive driver=scribbler-faults,file.filename=/m/disk,,1.img,if=sd,cache=writeback,discard=unmap \
+                   "-M nebula,rotate=90,eeprom=/m/eeprom.bin -accel tcg,tb-size=1024 -name scribbler: My KE  the first -drive driver=scribbler-faults,file.filename=/m/disk,,1.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial null \
                     -serial null -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \
@@ -1928,9 +1928,9 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,swd=on");
+        assert_eq!(machine, "k1,swd=on,eeprom=/m/eeprom.bin");
         assert_eq!(line(&args),
-                   "-M k1,swd=on -accel tcg,tb-size=512 -name scribbler: K1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
+                   "-M k1,swd=on,eeprom=/m/eeprom.bin -accel tcg,tb-size=512 -name scribbler: K1 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial unix:pad-nozzle.sock \
                     -serial unix:pad-bed.sock -serial null -serial null -serial null -serial null -serial unix:pad-spare.sock \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
@@ -1951,7 +1951,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,rotate=180,swd=on,ethernet=on");
+        assert_eq!(machine, "k1,rotate=180,swd=on,ethernet=on,eeprom=/m/eeprom.bin");
         // outside=off: the printer's network reaches nothing beyond this computer; its forwarded ports stay
         let shut = json!({"network": "ethernet", "outside": "off"});
         let (_, shut_args) = board_args(
@@ -1987,7 +1987,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,swd=on,ethernet=on,eth-trace=/m/eth-trace.log,eth-phy-power=PB28,eth-phy-wedge=on");
+        assert_eq!(machine, "k1,swd=on,ethernet=on,eth-trace=/m/eth-trace.log,eth-phy-power=PB28,eth-phy-wedge=on,eeprom=/m/eeprom.bin");
         assert!(line(&args).ends_with("-nic user,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,hostfwd=tcp:127.0.0.1:8408-:7125"));
         // the touch chip's address before a system has reset it, and a port of the user's choosing
         let touch = json!({"network": "wifi", "touch_addr": "0x14", "ports": [5560]});
@@ -2747,9 +2747,9 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "nebula,rotate=90");
+        assert_eq!(machine, "nebula,rotate=90,eeprom=/m/eeprom.bin");
         assert_eq!(line(&args),
-                   "-M nebula,rotate=90 -accel tcg,tb-size=1024 -name scribbler: KE -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
+                   "-M nebula,rotate=90,eeprom=/m/eeprom.bin -accel tcg,tb-size=1024 -name scribbler: KE -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial unix:pad-mcu.sock -serial null -serial null \
                     -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off \
@@ -2809,7 +2809,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,swd=on,ethernet=on");
+        assert_eq!(machine, "k1,swd=on,ethernet=on,eeprom=/m/eeprom.bin");
         let l = line(&args);
         assert!(l.contains("-serial chardev:console -serial null -serial unix:pad-mcu.sock \
                             -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -serial null -serial null -serial null \
@@ -2842,7 +2842,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "k1,swd=on,ethernet=on,eth-phy-power=PB28,eth-phy-wedge=on");
+        assert_eq!(machine, "k1,swd=on,ethernet=on,eth-phy-power=PB28,eth-phy-wedge=on,eeprom=/m/eeprom.bin");
         assert!(line(&args).ends_with("-nic user,model=npcm-gmac,id=ethernet,hostfwd=tcp:127.0.0.1:8405-:80,hostfwd=tcp:127.0.0.1:8406-:9999,hostfwd=tcp:127.0.0.1:8407-:4408,\
                                        hostfwd=tcp:127.0.0.1:8408-:7125,hostfwd=tcp:127.0.0.1:8701-:4409,hostfwd=tcp:127.0.0.1:5555-:5555 \
                                        -nic user,model=x2000-wifi,net=10.0.3.0/24,id=wifi -qmp unix:pad-net.sock,server=on,wait=off"), "{}", line(&args));

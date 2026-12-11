@@ -4,11 +4,17 @@
  * Creality's Klipper keeps the printer's own values in it ([bl24c16f] in printer.cfg) and
  * stops with "Unable write i2c device" when it does not answer.
  *
- * It starts erased (all 0xff) at every start of the emulator.
+ * Kept in a file when the machine has one (eeprom=FILE): read at the start, and written again
+ * at the end of every write of the system's (the I2C stop), as the chip commits a page then - so
+ * a power cut at any moment keeps what the chip would have kept.  Creality's Klipper writes its
+ * power-loss record there (the file position of the job, flagged at address 1), which the
+ * screen offers to resume after a power cut.  A new printer's chip, or one without a file, is
+ * erased (all 0xff), as a new real chip comes.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
+#include "qemu/error-report.h"
 #include "hw/i2c/i2c.h"
 #include "x2000.h"
 
@@ -18,6 +24,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(BL24C16State, X2000_BL24C16)
 typedef struct BL24C16Mem {
     uint8_t data[2048];
     unsigned ptr;
+    int fd;                         /* the file that keeps it, or -1 */
+    bool written;                   /* written since the file was */
 } BL24C16Mem;
 
 struct BL24C16State {
@@ -27,12 +35,25 @@ struct BL24C16State {
     bool addressed;                 /* the address byte of this write has come */
 };
 
+static void bl24c16_save(BL24C16Mem *m)
+{
+    m->written = false;
+    if (m->fd < 0) {
+        return;
+    }
+    if (lseek(m->fd, 0, SEEK_SET) != 0 || qemu_write_full(m->fd, m->data, sizeof(m->data)) != sizeof(m->data)) {
+        warn_report("x2000-bl24c16: the configuration memory could not be saved: %s", strerror(errno));
+    }
+}
+
 static int bl24c16_event(I2CSlave *i2c, enum i2c_event event)
 {
     BL24C16State *s = X2000_BL24C16(i2c);
 
     if (event == I2C_START_SEND) {
         s->addressed = false;
+    } else if (event == I2C_FINISH && s->mem->written) {
+        bl24c16_save(s->mem);
     }
     return 0;
 }
@@ -47,6 +68,7 @@ static int bl24c16_send(I2CSlave *i2c, uint8_t data)
         s->addressed = true;
     } else {
         m->data[m->ptr] = data;
+        m->written = true;
         m->ptr = (m->ptr & ~15) | ((m->ptr + 1) & 15);  /* a write stays within its page */
     }
     return 0;
@@ -87,6 +109,31 @@ void x2000_bl24c16_init(X2000State *m, I2CBus *bus)
     unsigned n;
 
     memset(mem->data, 0xff, sizeof(mem->data));
+    mem->fd = -1;
+    if (m->eeprom) {
+        ssize_t got;
+
+        mem->fd = qemu_open_old(m->eeprom, O_RDWR | O_CREAT | O_BINARY, 0644);
+        if (mem->fd < 0) {
+            error_report("x2000-bl24c16: %s: %s", m->eeprom, strerror(errno));
+            exit(1);
+        }
+        got = read(mem->fd, mem->data, sizeof(mem->data));
+        if (got != sizeof(mem->data)) {
+            if (got > 0) {
+                warn_report("x2000-bl24c16: %s is not the configuration memory (%zd bytes, not %zu): it starts erased",
+                            m->eeprom, got, sizeof(mem->data));
+            }
+            memset(mem->data, 0xff, sizeof(mem->data));
+            close(mem->fd);
+            mem->fd = qemu_open_old(m->eeprom, O_RDWR | O_CREAT | O_TRUNC | O_BINARY, 0644);
+            if (mem->fd < 0) {
+                error_report("x2000-bl24c16: %s: %s", m->eeprom, strerror(errno));
+                exit(1);
+            }
+            bl24c16_save(mem);
+        }
+    }
     for (n = 0; n < 8; n++) {
         BL24C16State *s = X2000_BL24C16(i2c_slave_create_simple(bus, TYPE_X2000_BL24C16, 0x50 + n));
 

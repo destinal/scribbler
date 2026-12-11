@@ -178,6 +178,7 @@ struct X2000State {
     char *usb_hub;                  /* the hub in front of the USB port: "usb2" (default), "usb1" (QEMU's usb-hub), "none" */
     uint32_t usb_hub_ports;         /* its ports (default 7) */
     char *rs485_unit;               /* ... and the units at its far end in emulators of their own (ID:ID...) */
+    char *eeprom;                   /* the file that keeps the configuration memory's contents (x2000_eeprom.c) */
     struct X2000Eth *eth;           /* the Ethernet PHY and its trace (x2000_eth.c), with ethernet=on */
     char *eth_trace;                /* file the trace goes to (none: no trace) */
     char *eth_trace_pins;           /* pins whose changes it records: "all", ports "PC", pins "PB28", comma-separated */

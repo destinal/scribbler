@@ -967,6 +967,7 @@ X2000_STR_PROP("cfs-store", cfs_store)
 X2000_STR_PROP("cfs-usb", cfs_usb)
 X2000_STR_PROP("usb-hub", usb_hub)
 X2000_STR_PROP("rs485-unit", rs485_unit)
+X2000_STR_PROP("eeprom", eeprom)
 X2000_STR_PROP("eth-trace", eth_trace)
 X2000_STR_PROP("eth-trace-pins", eth_trace_pins)
 X2000_STR_PROP("eth-phy-reset", eth_phy_reset)
@@ -993,6 +994,9 @@ static void x2000_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "usb-hub-ports", "The ports of that hub (default 7)");
     object_class_property_add_str(oc, "rs485-unit", x2000_get_rs485_unit, x2000_set_rs485_unit);
     object_class_property_set_description(oc, "rs485-unit", "With cfs-usb=ch341: character devices (ID:ID...) that are the line to units in emulators of their own");
+    object_class_property_add_str(oc, "eeprom", x2000_get_eeprom, x2000_set_eeprom);
+    object_class_property_set_description(oc, "eeprom",
+        "File that keeps the configuration memory (the BL24C16 on I2C2) between starts: written at each write of the system's");
 
     object_class_property_add_bool(oc, "ethernet", x2000_get_ethernet, x2000_set_ethernet);
     object_class_property_set_description(oc, "ethernet",
