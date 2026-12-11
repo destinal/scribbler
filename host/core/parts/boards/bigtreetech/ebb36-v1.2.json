@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "bigtreetech/ebb36-v1.2",
   "rev": 2,
+  "changes": {
+    "2": "Accelerometer connector: all four of its SPI lines are described, so an ADXL345 on it is found and answers"
+  },
   "name": "BigTreeTech EBB36 CAN v1.2 (STM32G0B1)",
   "about": "A tool head board on CAN (or USB): the extruder's driver (a TMC2209, soldered), the hot end's heater and thermistor, two fans, an ADXL345, probe and endstop inputs. Its chip is simulated only for now.",
   "chips": [

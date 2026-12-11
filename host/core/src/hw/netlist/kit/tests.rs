@@ -318,7 +318,7 @@ fn the_add_sheet_sees_the_kits_parts_before_they_are_written() {
 }
 
 #[test]
-fn a_printer_adopted_before_the_network_devices_were_parts_gets_them_at_its_next_start_and_its_history_says_so() {
+fn a_printer_adopted_before_the_network_devices_were_parts_is_offered_them_and_its_history_says_so() {
     let m = k1c_printer("net-correction", json!({}));
     // its file and its lock as the K1C template was before (no Wi-Fi module part)
     let lib = library::get("printers", K1C).unwrap().clone();
@@ -332,11 +332,17 @@ fn a_printer_adopted_before_the_network_devices_were_parts_gets_them_at_its_next
     lock["definitions"][format!("printers/{K1C}")] = json!({"rev": old["rev"], "definition": old});
     std::fs::write(m.dir.join(super::super::LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
     std::fs::write(m.dir.join(crate::hw::FILE), &text).unwrap();
-    let said = super::super::update::at_start(&m.dir, &m.dir.join("cfg-now"));
-    assert!(said.iter().any(|l| l.contains("template correction taken") && l.contains("parts.wifi")), "{said:?}");
+    // offered, with the template's words for it; nothing taken until asked
+    let p = super::super::update::plan(&m.dir);
+    assert!(p.plain().iter().any(|l| l.starts_with("Wi-Fi: the Wi-Fi module is now a part")), "{:?}", p.plain());
+    assert!(!file(&m).contains("\"net/wifi\""));
+    super::super::update::take_all(&m.dir, &m.dir.join("cfg-now")).unwrap();
     assert!(file(&m).contains("\"net/wifi\""));
     let h = super::super::update::history_lines(&m.dir);
-    assert!(h.iter().any(|l| l.contains("template correction taken at a start (creality/k1c") && l.contains("parts.wifi")), "{h:?}");
+    assert!(
+        h.iter().any(|l| l.contains("template change taken by the hardware update (creality/k1c") && l.contains("parts.wifi")),
+        "{h:?}"
+    );
 }
 
 #[test]
@@ -369,12 +375,14 @@ fn the_hardware_page_sees_a_kits_tags_a_hand_edit_and_a_board_correction_to_take
     old["connectors"].as_object_mut().unwrap().remove("USB");
     lock["definitions"]["boards/creality/k1-x2000"] = json!({"rev": 1, "hash": super::super::hash(&old), "definition": old});
     std::fs::write(m.dir.join(super::super::LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
-    let c = super::super::status(&m).unwrap()["corrections"].clone();
-    let b = c.as_array().unwrap().iter().find(|x| x["path"] == "boards.host").unwrap_or_else(|| panic!("{c}"));
+    let u = super::super::status(&m).unwrap()["update"].clone();
+    let b = u["items"].as_array().unwrap().iter().find(|x| x["key"] == "boards.host").unwrap_or_else(|| panic!("{u}"));
     assert_eq!(
-        (b["kind"].as_str(), b["from"].as_u64(), b["to"].as_u64(), b["why"].is_null()),
+        (b["kind"].as_str(), b["from"].as_u64(), b["to"].as_u64(), b["blocked"].is_null()),
         (Some("board"), Some(1), Some(3), true),
         "{b}"
     );
-    assert!(b["changes"].as_str().unwrap().contains("connectors.USB"), "{b}");
+    assert!(b["details"].as_array().unwrap().iter().any(|d| d["path"] == "connectors.USB"), "{b}");
+    assert_eq!(u["available"], true);
+    assert!(u["plain"].as_array().unwrap().iter().any(|l| l.as_str().unwrap().starts_with("USB and Wi-Fi:")), "{u}");
 }

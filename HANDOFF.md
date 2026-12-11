@@ -16225,3 +16225,40 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   K1 module's identity, JHTG-66K1) stalls the XU request; the K3 logs the error and goes on. The K3's own module is not
   named anywhere in its image (no camera firmware under /usr/share/uvc), and what a module does with the window is its
   own firmware's business, so a faithful model can't be pinned down from the printer's side.
+
+## Hardware updates: library improvements offered, never taken by a start (2026-12-11, job hwupd)
+
+- **Owner's decision:** "offer an update button". A printer's hardware file and lock no longer change at a start. When
+  the library improves a template, board or part type the printer uses, the start says one line ("a hardware update is
+  available (1 change: Camera: ...)"), the launcher's list shows "Hardware update available" on the row (tooltip: the
+  changes), the Overview has a note with What changes / Not now / Update, the Hardware tab shows it too.
+  `scribbler hw ID update` applies it; `--dry-run`, `--check` (exit 100 = available, as dnf check-update; `--json`),
+  `--undo`. "Not now" (core: `hw-updates/not-now.json`, a fingerprint of what the update brings) hides the launcher's
+  notice until a newer change comes; the Hardware tab still shows it.
+- **Core:** `host/core/src/hw/netlist/update.rs` rewritten around `Plan` (items: boards, then part types, then the
+  template; each with the library's words and technical details). `take()` checks the whole result once
+  (`lowered_text_with` on the new lock), copies the file and lock to `hw-updates/STAMP/` (newest 5), writes both, one
+  history save. This fixes an old bug: the KE's template correction (pad_accel on host.SPI2) was tried before the Nebula
+  Pad's rev 2 that adds SPI2, failed and landed only at the second start. `hw ID undo` right after an update undoes it
+  whole (`update::undo_if_last`). The user's own values and parts he took out stay ("kept", in hardware.updates.json as
+  before; `hw ID update PATH` takes the new value). A board/part type whose lock copy was hand-edited is "blocked".
+  Part types the machine no longer uses are not offered. `update::available` (cached on the files' mtimes) feeds the
+  launcher's summary (`hw_update`) and status (`hardware_file.update`, `last_update`).
+- **Words:** every library file's revision has a `"changes": {"N": "..."}` line (schema + docs); a test holds every
+  shipped rev >= 2 to having one. K2 template rev 4 and K2 Pro rev 3 were raised for the camera power (6f672d4 had
+  changed the machine without a rev).
+- **GUI:** overview.h (note), shell.h (row's third line + tooltip), hwsheets.h `updateSheet` (what changes, details
+  folded, a "Use X instead" box per change your edit is in the way of), hwedit.h (note, kept values, History: "Undo the
+  hardware update of ..."), main.cpp `hwUpdate`. SCRIBBLER_UPDATE_GRAB=FILE with `--selftest` grabs the sheet.
+- **Seen** (own CLI and GUI build, installed emulators, fast heating, outside off): a K2 made new, then made "old" (camera
+  power taken out with `hw set cam power=`, the lock's template set back to rev 3 without it) and given a note of the
+  user's on the camera: `hw upd-k2 update --check` exit 100, the launcher's row and Overview said "Hardware update
+  available" with the camera's line, the sheet listed it; `update` kept the user's note. Camera (/dev/video0 and
+  cam_app) found at the first start (25 s) and after a stop and start (36 s). For contrast, `update --undo`: the start
+  said the update was offered again; camera found at the first start (78 s), NOT after a stop and start (150 s), as
+  before 6f672d4. Re-applied. A KE made "old" (template rev 1 without pad_accel, Nebula Pad rev 1 without SPI2) with the
+  hot end set to 70 W: offered 2 changes, both taken in one update (70 W kept), ACCELEROMETER_QUERY at the first start:
+  "accelerometer values (x, y, z): 38.3, 592.2, 10066.8" (and two more), no "Invalid adxl345 id".
+- **Open:** nothing in the window drives "Use X instead" end to end yet (core path `hw ID update PATH` is tested). A
+  device's newer revision whose only change is its words is not offered. The owner's own printers (e.g. the installed
+  my-ender-3-v3-ke, template rev 1, pad rev 1) will see the notice once this is installed.

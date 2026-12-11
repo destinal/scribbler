@@ -2,6 +2,9 @@
   "schema": "printer",
   "id": "qidi/plus4",
   "rev": 2,
+  "changes": {
+    "2": "Filament width sensor, chamber fan and case light are now fitted, and two Z motors let Z_TILT_ADJUST level the bed as on the real Plus 4"
+  },
   "name": "Plus 4",
   "about": "The stock QIDI Plus 4 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [

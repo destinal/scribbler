@@ -2,6 +2,9 @@
   "schema": "printer",
   "id": "creality/k1-se",
   "rev": 2,
+  "changes": {
+    "2": "Wi-Fi: the Wi-Fi module is now a part you can see and turn off; with it off, the printer has no Wi-Fi"
+  },
   "name": "K1 SE",
   "about": "The stock K1 SE as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. The K1C's boards; an open frame - no chamber thermistor, no chamber fan and no auxiliary fan (their sockets on the mainboard are free).",
   "fits": [

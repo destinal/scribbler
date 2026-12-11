@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "creality/k1-nozzle-board",
   "rev": 2,
+  "changes": {
+    "2": "Extruder motor driver: answers at the same address as on the real nozzle board (3), as the stock printer.cfg expects"
+  },
   "name": "K1 family tool-head board",
   "about": "The K1 family's tool-head board: extruder driver, hot end, fans, ADXL345.",
   "chips": [

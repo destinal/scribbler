@@ -2,6 +2,9 @@
   "schema": "device",
   "id": "probe/btt-eddy",
   "rev": 2,
+  "changes": {
+    "2": "BTT Eddy: can now be fitted on a USB port as part of the printer's hardware, and works just like an attached Eddy"
+  },
   "kind": "probe",
   "name": "BTT Eddy (USB)",
   "about": "An eddy-current probe that is a Klipper chip of its own (an RP2040 with an LDC1612; board bigtreetech/btt-eddy-usb) on the printer's USB socket; the coil sits z mm over the nozzle's tip. As a part of a hardware file it is the same simulated device `scribbler attach ID btt-eddy` fits: one more Klipper chip of the printer ([mcu eddy]) and a coil that reads the simulated bed.",

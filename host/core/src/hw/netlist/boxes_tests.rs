@@ -154,12 +154,12 @@ fn a_printer_made_before_the_key_takes_it_at_its_start_and_printer_cfg_is_not_as
     let d = bridge::lower(&read, &Defs::library(), None, None).unwrap().description;
     // before the start's correction: no key, so the first switch and no cutter switch
     assert_eq!(m.box_member_in(&d), Some(json!({"filament": 0, "cut_switch": null})));
-    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    let p = update::plan(&m.dir);
     assert!(
-        said.iter().any(|l| l.contains("template correction taken (creality/hi")
-            && l.contains("boxes nothing -> {\"feeds\": \"filament_sensor\", \"cutter_switch\"")),
-        "{said:?}"
+        p.items.iter().flat_map(|i| &i.details).any(|d| d.path == "boxes" && d.now["feeds"] == "filament_sensor" && d.yours.is_none()),
+        "{p:?}"
     );
+    update::take_all(&m.dir, &m.dir.join("cfg-now")).unwrap();
     let now = std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap();
     assert!(now.contains("\"boxes\": {\"feeds\": \"filament_sensor\", \"cutter_switch\": \"head.nozzle.PB1\"}"), "{now}");
     assert_eq!(m.box_member_in(&d), Some(json!({"filament": 0, "cut_switch": "1:PB1"})));

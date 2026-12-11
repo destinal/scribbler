@@ -4347,6 +4347,7 @@ public:
     }
 
     void selectId(const QString &id) { wanted = id; refreshList(); }
+    void openUpdateSheet() { overview->onUpdateWhat(); }
     void showTab(int i) { tabs->setCurrentIndex(i); }
     void showTab(const QString &name)       // (by its name, whatever the tabs' order)
     {
@@ -4750,7 +4751,52 @@ private:
         overview->onLog = [this] { if (PrinterWindow *w = openWindow(current)) w->showPage("klipper"); };
         overview->onOpen = [this] { openWindow(current); };
         overview->onReport = [this](const QString &file) { openInFolderOf(file); };
+        // the hardware update (overview.h's note, hwsheets.h's "What changes"; the core's update.rs)
+        overview->onUpdateWhat = [this] {
+            const QJsonObject plan = status["hardware_file"].toObject()["update"].toObject();
+            const hwk::UpdateChoice c = hwk::updateSheet(this, currentName.isEmpty() ? current : currentName, plan, runningNow);
+            if (c.answer == 1)
+                hwUpdate(QJsonObject{{"op", "update"}, {"path", ""}}, c.take);
+            else if (c.answer == 2)
+                hwUpdate(QJsonObject{{"op", "update-not-now"}});
+        };
+        overview->onUpdate = [this] { hwUpdate(QJsonObject{{"op", "update"}, {"path", ""}}); };
+        overview->onUpdateLater = [this] { hwUpdate(QJsonObject{{"op", "update-not-now"}}); };
+        overview->onUpdateUndo = [this] { hwUpdate(QJsonObject{{"op", "update-undo"}}); };
         tabs->addTab(overview, tr("Overview"));
+    }
+
+    // One step of the hardware update on the marked printer, then the paths the user chose to take over his own values
+    void hwUpdate(const QJsonObject &op, const QStringList &paths = QStringList())
+    {
+        if (current.isEmpty())
+            return;
+        const QByteArray i = current.toUtf8();
+        const QByteArray o = QJsonDocument(op).toJson(QJsonDocument::Compact);
+        QList<QByteArray> more;
+        for (const QString &p : paths)
+            more << QJsonDocument(QJsonObject{{"op", "update"}, {"path", p}}).toJson(QJsonDocument::Compact);
+        async(this, [i, o, more] {
+            QJsonObject r = take(nvm_hw_do_json(i.constData(), o.constData()));
+            for (const QByteArray &m : more) {
+                if (!r["ok"].toBool(true))
+                    break;
+                const QJsonObject r2 = take(nvm_hw_do_json(i.constData(), m.constData()));
+                if (!r2["ok"].toBool(true))
+                    r = r2;
+            }
+            return r; }, [this](const QJsonObject &r) {
+            if (!r["ok"].toBool(true)) {
+                QMessageBox::warning(this, tr("Hardware update"), r["error"].toString());
+            } else {
+                const QJsonArray lines = r["lines"].toArray();
+                if (!lines.isEmpty())
+                    statusBar()->showMessage(lines[0].toString(), 8000);
+            }
+            refreshStatus();
+            refreshList();
+            loadTab();
+        });
     }
 
     // the header, the marked row's second line and the Overview page, from the status and the job
@@ -6066,6 +6112,9 @@ int main(int argc, char **argv)
             const int tab = args.value(4, "0").toInt(&number);
             number ? m.showTab(tab) : m.showTab(args.value(4));
         });
+        // (SCRIBBLER_UPDATE_GRAB=FILE.png: the hardware update's "What changes" sheet too, opened after 2 s)
+        if (envSet("UPDATE_GRAB"))
+            QTimer::singleShot(2000, [&] { m.openUpdateSheet(); });
         QTimer::singleShot(envSet("SELFTEST_SECONDS") ? int(envValue("SELFTEST_SECONDS").toDouble() * 1000) : 3500, [&] { QApplication::exit(m.grab().save(args[2]) ? 0 : 1); });
     } else if (args.value(1) == "--selftest-new" && args.size() >= 3) {      // the dialog for a new printer
         auto *d = new NewPrinterDialog(&m);

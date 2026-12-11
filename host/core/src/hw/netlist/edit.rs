@@ -572,6 +572,10 @@ pub fn history(m: &Machine) -> anyhow::Result<Vec<String>> {
 /// `hw ID undo`: the file as it was before its last change (by command or by hand). The text
 /// undone is moved to hw-history/undone/, so that a second undo goes one further back.
 pub fn undo(m: &Machine) -> anyhow::Result<Vec<String>> {
+    // the last save was a hardware update's: undone whole, its lock too (`update --undo`)
+    if let Some(done) = super::update::undo_if_last(m) {
+        return done;
+    }
     let now = file(m)?;
     run::notice_hand_edit(&m.dir);
     let files = run::history_files(&m.dir);

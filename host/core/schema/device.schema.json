@@ -16,6 +16,13 @@
       "type": "integer",
       "description": "Raised whenever its meaning changes."
     },
+    "changes": {
+      "type": "object",
+      "description": "What each revision changed, in a sentence for the printer's user: the hardware update shows it.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "kind": {
       "type": "string",
       "description": "Its folder: \"motor\", \"fan\", \"thermistor\" ..."

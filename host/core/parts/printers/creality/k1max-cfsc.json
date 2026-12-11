@@ -2,6 +2,10 @@
   "schema": "printer",
   "id": "creality/k1max-cfsc",
   "rev": 3,
+  "changes": {
+    "2": "Wi-Fi: the Wi-Fi module is now a part you can see and turn off; with it off, the printer has no Wi-Fi",
+    "3": "CFS: the filament sensor the boxes feed is now set in the printer itself, so it's no longer taken from printer.cfg at each start"
+  },
   "name": "K1 Max (CFS-C firmware)",
   "about": "The K1 Max on Creality's CFS-C firmware line (1.1.0.27) as a machine (format 3): the K1 Max's three boards, configured otherwise by this firmware - prtouch_v3 reads the bed's four gauges, the belts' pulleys are counted at 40 mm a turn, there is a nozzle wiper, no speed signals of fans are checked, and the extruder's driver is configured on one wire with a DIAG line.",
   "fits": [

@@ -2,6 +2,9 @@
   "schema": "printer",
   "id": "creality/sparkx-i8-own",
   "rev": 2,
+  "changes": {
+    "2": "CFS: the filament sensor the boxes feed and the cutter's switch are now set in the printer itself, no longer taken from printer.cfg"
+  },
   "name": "SPARKX i8 (own board)",
   "about": "The SPARKX i8 on its own board (CR3SUF030C10: the T113's own RISC-V core is Klipper's \"mcu\" and drives the motion) as a machine (format 3). What is on the core's pins - the X, Y and Z motors' lines, the Y switch, the bed's heater, the cutter's line, the probe's line - is in the file and not simulated yet: today's runtime leaves those parts out and says so.",
   "fits": [

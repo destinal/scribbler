@@ -2,6 +2,10 @@
   "schema": "printer",
   "id": "creality/ender3-v3-se",
   "rev": 3,
+  "changes": {
+    "2": "Load cell: its strain gauge now sits under the bed, so a weight on the bed can calibrate it (SimpleAF's load cell Z offset)",
+    "3": "Accelerometer: the ADXL345 on the Nebula Pad is now fitted and answers, so input shaping and the vibration test work"
+  },
   "name": "Ender-3 V3 SE (Nebula Smart Kit)",
   "about": "The Ender-3 V3 SE with Creality's Nebula Smart Kit (C13 mainboard) as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. The KE's machine with the V3 SE's mechanics; the mainboard's program is pellcorp's Kalico (SimpleAF).",
   "fits": [

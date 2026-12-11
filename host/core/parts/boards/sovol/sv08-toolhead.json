@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "sovol/sv08-toolhead",
   "rev": 2,
+  "changes": {
+    "2": "Tool-head accelerometer: now answers on the tool-head chip's SPI bus, so Auto-Calibrate and the belt test work"
+  },
   "name": "SV08 tool-head board (STM32F103)",
   "about": "The SV08's tool-head board, on USB.",
   "chips": [

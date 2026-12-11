@@ -2,6 +2,11 @@
   "schema": "printer",
   "id": "creality/hi",
   "rev": 4,
+  "changes": {
+    "2": "Heated bed: 800 W, as on the real printer (was 300 W), so it heats as fast and reaches its target temperature",
+    "3": "CFS: the filament sensor the boxes feed and the cutter's switch are now set in the printer itself, no longer taken from printer.cfg",
+    "4": "Z motors: the bed now rides on two Z motors, as on the real Hi, so Z_TILT_ADJUST can level it"
+  },
   "name": "Hi",
   "about": "The stock Hi as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [

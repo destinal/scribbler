@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "flashforge/creator5-x2600",
   "rev": 2,
+  "changes": {
+    "2": "USB and Wi-Fi: the board now has its USB socket (for the USB Ethernet adapter) and a place for the Wi-Fi module, so both can be fitted"
+  },
   "name": "Creator 5 mainboard SoC (Ingenic X2600)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {

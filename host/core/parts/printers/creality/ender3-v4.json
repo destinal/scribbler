@@ -2,6 +2,9 @@
   "schema": "printer",
   "id": "creality/ender3-v4",
   "rev": 2,
+  "changes": {
+    "2": "CFS: the filament sensor the boxes feed and the cutter's switch are now set in the printer itself, no longer taken from printer.cfg"
+  },
   "name": "Ender-3 V4",
   "about": "The stock Ender-3 V4 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [

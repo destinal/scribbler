@@ -1326,6 +1326,14 @@ impl Machine {
         }
         // the chips flashed in the last minutes (flashnote.rs; one small file read), for the launcher's notifications
         crate::flashnote::add_to_summary(&mut v, &self.dir, &self.name());
+        // a hardware update offered (hw::netlist::update; kept while the file and its lock stay as they are)
+        if crate::hw::netlist::adopted(&self.dir) {
+            let u = crate::hw::netlist::update::available(&self.dir);
+            if u["available"] == true {
+                v["hw_update"] =
+                    json!({"changes": u["changes"], "conflicts": u["conflicts"], "plain": u["plain"], "not_now": u["not_now"]});
+            }
+        }
         v
     }
 

@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "qidi/plus4-mainboard",
   "rev": 2,
+  "changes": {
+    "2": "Mainboard chip: can now run its real Klipper firmware in emulation, X and Y drivers included; new printers still start with it simulated"
+  },
   "name": "Plus 4 mainboard chip (STM32F402, as Klipper's STM32F401)",
   "about": "The controller chip on the Plus 4's main board (the board QIDI's wiki calls X-7; the chip is \"U_1\" in the configuration): the X and Y drivers (TMC2240 on a software SPI bus, sensorless), both Z drivers (TMC2209), the bed and chamber heaters, the chamber's fans, the bed's contact sensors. Its program sits at 0x08008000 behind a boot loader that takes an update over the serial line (QIDI's hid-flash); QIDI does not publish the program. The chip can be emulated (an STM32F401, from an 8 MHz crystal - assumed, not known) or simulated.",
   "chips": [

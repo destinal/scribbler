@@ -2,6 +2,9 @@
   "schema": "printer",
   "id": "creality/cr10-se",
   "rev": 2,
+  "changes": {
+    "2": "Accelerometer: the Y sensor on the Nebula Pad is now fitted and answers, so input shaping works for Y"
+  },
   "name": "CR-10 SE",
   "about": "The stock CR-10 SE as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. A Nebula Pad with two controller boards behind it (the mainboard's chip, the tool head's); a bed slinger whose X and Y are homed against the frame, Z by the CR-Touch.",
   "fits": [

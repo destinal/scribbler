@@ -2003,30 +2003,6 @@ pub fn left_out_line(left_out: &[(String, &'static str)], file: &Value, defs: &D
     ))
 }
 
-/// What a start says of the template corrections it took (`update::at_start`), with those that only add "marks" -
-/// where a figure comes from, which changes nothing in the machine - said in one line instead of one each.
-pub(crate) fn marks_in_one_line(lines: Vec<String>) -> Vec<String> {
-    let only_marks = |l: &String| l.starts_with("template correction taken (") && l.contains(".marks nothing -> ");
-    let n = lines.iter().filter(|l| only_marks(l)).count();
-    if n < 2 {
-        return lines;
-    }
-    let mut out = Vec::new();
-    let mut said = false;
-    for l in lines {
-        if !only_marks(&l) {
-            out.push(l);
-        } else if !said {
-            said = true;
-            let which = l.split_once("): ").map(|(head, _)| format!("{head})")).unwrap_or_else(|| "template correction taken".to_string());
-            out.push(format!(
-                "{which}: {n} parts and joints now say where their figures come from (\"marks\"); nothing in the machine changes; `scribbler hw ID undo` takes it back"
-            ));
-        }
-    }
-    out
-}
-
 /// At a start, what the strict check found in the file (`issues`, as the start read it). A file held to that
 /// check never comes here with a finding: its start was refused with the lines. A file from before the check
 /// starts as it did, with one line that says so (Some) - unless the printer is set to lint=strict, which refuses.
@@ -2071,9 +2047,10 @@ fn for_printer(e: anyhow::Error, id: &str) -> anyhow::Error {
 /// `prepare` goes on with, made from the file alone. A file that does not validate, or a machine
 /// beyond today's runtime, stops the start with the file, the line and the reason.
 pub fn at_start(m: &crate::machine::Machine, config: &Path) -> anyhow::Result<(Value, Vec<String>)> {
-    // what its template has had corrected since the printer took it: taken where the value was the template's
-    for l in marks_in_one_line(update::at_start(&m.dir, config)) {
-        eprintln!("{}", l.replace("hw ID ", &format!("hw {} ", m.id)));
+    // what the library has improved since the printer took it: offered, never taken by a start (the owner's decision
+    // of 2026-12-11: `scribbler hw ID update`, the launcher's Update button)
+    if let Some(l) = update::notice(&m.dir, &m.id) {
+        eprintln!("note: {l}");
     }
     // a file from a printer.cfg, made before the file had the filament boxes' coupling: taken from printer.cfg, once
     if let Some(l) = boxes::at_start(&m.dir, config) {
@@ -2383,8 +2360,11 @@ pub fn status(m: &crate::machine::Machine) -> Option<Value> {
                 json!(t["machine"]["parts"].as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()).unwrap_or_default());
         }
     }
-    // the corrections of its template and boards it can take (`hw ID update PATH`), each with what it changes
+    // the hardware update offered (what each change brings, in words), the user's values an update left (`hw ID update
+    // PATH` takes the template's), and the last update while it can be undone
+    s["update"] = update::available(&m.dir);
     s["corrections"] = json!(update::offered(&m.dir));
+    s["last_update"] = update::last_update(&m.dir).unwrap_or(Value::Null);
     // the joins between boards, and the mechanics (the page's Buses and Mechanics)
     s["nets"] = v["nets"].clone();
     s["mechanics"] = v["mechanics"].clone();
@@ -2530,3 +2510,5 @@ mod reference_tests;
 mod strict_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod update_tests;

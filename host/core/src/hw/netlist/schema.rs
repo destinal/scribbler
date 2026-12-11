@@ -363,6 +363,13 @@ pub fn hardware(whole_file: bool) -> Value {
 
 const SOURCES: &str = "Where its figures come from. At least one.";
 
+const CHANGES: &str = "What each revision changed, in a sentence for the printer's user: the hardware update shows it.";
+
+/// A library file's "changes": a revision -> what it changed, in plain words ("Camera: now powered ...").
+fn changes() -> Value {
+    map("Open map: a revision (\"4\") -> what it changed, for the hardware update.", text())
+}
+
 /// A printer template: parts/printers/MAKER/MODEL.json.
 pub fn printer() -> Value {
     obj(
@@ -371,6 +378,7 @@ pub fn printer() -> Value {
             ("schema", json!({"const": "printer"}), "The kind of library file."),
             ("id", text(), "Its path under parts/printers/, without \".json\"."),
             ("rev", whole(), "Raised whenever the template's meaning changes. A printer made from it is offered the correction."),
+            ("changes", changes(), CHANGES),
             ("name", text(), "What it is called."),
             ("about", text(), "A sentence or two about it."),
             (
@@ -467,6 +475,7 @@ pub fn board() -> Value {
             ("schema", json!({"const": "board"}), "The kind of library file."),
             ("id", text(), "Its path under parts/boards/, without \".json\"."),
             ("rev", whole(), "Raised whenever the board's meaning changes (a pin corrected)."),
+            ("changes", changes(), CHANGES),
             ("name", text(), "What it is called."),
             ("about", text(), "A sentence or two about it."),
             ("chips", list(chip), "Its controller chips, in order."),
@@ -580,6 +589,7 @@ pub fn device() -> Value {
             ("schema", json!({"const": "device"}), "The kind of library file."),
             ("id", text(), "Its path under parts/devices/, without \".json\"."),
             ("rev", whole(), "Raised whenever its meaning changes."),
+            ("changes", changes(), CHANGES),
             ("kind", text(), "Its folder: \"motor\", \"fan\", \"thermistor\" ..."),
             ("name", text(), "What it is called."),
             ("about", text(), "A sentence or two about it."),
@@ -657,6 +667,7 @@ pub fn kit() -> Value {
             ("schema", json!({"const": "kit"}), "The kind of library file."),
             ("id", text(), "Its path under parts/kits/, without \".json\"."),
             ("rev", whole(), "Raised whenever its meaning changes."),
+            ("changes", changes(), CHANGES),
             ("name", text(), "What it is called."),
             ("about", text(), "A sentence or two about it."),
             ("fits", list(text()), "The models it can be added to."),

@@ -2,6 +2,9 @@
   "schema": "printer",
   "id": "creality/k3",
   "rev": 2,
+  "changes": {
+    "2": "CFS: the filament sensor the boxes feed and the cutter's switch are now set in the printer itself, no longer taken from printer.cfg"
+  },
   "name": "Creality K3",
   "about": "The K3 as a machine (format 3): the mainboard's GD32H737 drives X, Y and Z itself (GigaDevice's mclib: port J's bits, the motors' coils simulated) and heats four hot ends that a nozzle changer takes from a rack along the back into the one tool head; the tool head's GD32F303 steps the extruder (a closed-loop drive on the RS-485 line) and reads the nozzle's pressure sensor.",
   "fits": [

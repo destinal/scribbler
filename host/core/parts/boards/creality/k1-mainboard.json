@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "creality/k1-mainboard",
   "rev": 2,
+  "changes": {
+    "2": "Motor drivers: X, Y and Z now answer at the same address as on the real board (3), as the stock printer.cfg expects"
+  },
   "name": "K1 family mainboard chip (CR4CU220812S12 board)",
   "about": "The K1 family's motion chip on the mainboard with the X2000E: drivers on UART, bed heater, fans.",
   "chips": [

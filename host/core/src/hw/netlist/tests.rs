@@ -1726,7 +1726,7 @@ fn the_hi_s_parts_drive_the_description() {
 // ---- the T113 family: the K2 and the K2 Pro
 
 /// A folder as a K2's fw/.
-fn k2_fw() -> std::path::PathBuf {
+pub(super) fn k2_fw() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("scribbler-netlist-k2-fw-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for name in ["mcu0_120_G32-mcu0_001_000.bin", "noz0_130_G30-noz0_021_000.bin"] {
@@ -1908,57 +1908,68 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     let saves =
         |m: &Printer| std::fs::read_dir(m.dir.join(HISTORY)).map(|d| d.flatten().filter(|e| e.path().is_file()).count()).unwrap_or(0);
 
-    // a printer made on the old template, never edited: its start takes the correction, in place
+    // a printer made on the old template, never edited: a start only says an update is offered
     let m = made("corr", &|t| t);
     let before = file(&m);
-    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
-    assert_eq!(watts(&m), json!(800));
+    let notice = update::notice(&m.dir, "corr").unwrap();
     assert!(
-        said.iter()
-            .any(|l| l
-                .starts_with(&format!("template correction taken (creality/hi rev 1 -> {now}): parts.bed_heater.set.watts 300 -> 800"))),
-        "{said:?}"
+        notice.contains("Heated bed: 800 W, as on the real printer") && notice.contains("`scribbler hw corr update --dry-run`"),
+        "{notice}"
     );
-    assert_eq!((said.len(), saves(&m)), (3, 2), "the watts, their mark, the note; the text before and the text now: {said:?}");
+    assert_eq!(file(&m), before);
+    let p = update::plan(&m.dir);
+    assert_eq!((p.items.len(), p.conflicts()), (1, 0), "{p:?}");
+    assert!(p.items[0].details.iter().any(|d| d.path == "parts.bed_heater.set.watts" && d.now == json!(800)));
+    // the update takes it, in place: one save
+    update::take_all(&m.dir, &m.dir.join("cfg-now")).unwrap();
+    assert_eq!(watts(&m), json!(800));
+    assert_eq!(saves(&m), 2, "the text before and the text now");
     assert!(
         file(&m).starts_with("// a comment that stays\n")
             && file(&m).len() == before.len() + "inferred".len() - "guessed".len() + "800 W mains bed on 220 V".len() - "300 W bed".len()
     );
     assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["bed"]["watts"], json!(800.0));
-    assert!(update::lines(&m.dir)[0]
-        .starts_with(&format!("template correction taken at a start (creality/hi rev 1 -> {now}): parts.bed_heater.set.watts 300 -> 800")));
-    // the next start has nothing to take; the lock holds the template as it is now
-    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
+    assert!(
+        update::lines(&m.dir).iter().any(|l| l.starts_with("hardware updated ") && l.contains("Heated bed: 800 W")),
+        "{:?}",
+        update::lines(&m.dir)
+    );
+    // nothing more to take; the lock holds the template as it is now
+    assert!(update::plan(&m.dir).is_empty() && update::notice(&m.dir, "corr").is_none());
     assert_eq!(defs_of(&m.dir).get("printers", HI).unwrap()["rev"], json!(now));
-    // undone: 300 again, and it stays - an undone correction is the user's choice
+    // undone (`hw ID undo` right after an update undoes it whole, its lock too): 300 again, and offered again
     edit::undo(&m).unwrap();
     assert_eq!((file(&m), watts(&m)), (before, json!(300)));
-    assert!(update::lines(&m.dir).is_empty(), "taken back: `hw ID` no longer says it was taken");
-    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
-    assert_eq!(watts(&m), json!(300));
+    assert_eq!(defs_of(&m.dir).get("printers", HI).unwrap()["rev"], json!(1));
+    assert!(update::plan(&m.dir).takes_anything() && update::last_update(&m.dir).is_none());
+    assert!(!m.dir.join(update::RECORD).exists() || update::history_lines(&m.dir).is_empty());
 
-    // a printer whose user set the bed's power himself: never touched, reported, and taken only when he says so
+    // a printer whose user set the bed's power himself: never touched, said, and taken only when he says so
     let m = made("corr-own", &|t| t.replace("\"watts\": 300", "\"watts\": 350"));
-    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    let p = update::plan(&m.dir);
+    assert_eq!(p.conflicts(), 1, "{p:?}");
+    assert!(p.items[0].details.iter().any(|d| d.path == "parts.bed_heater.set.watts" && d.yours == Some(json!(350))));
+    update::take_all(&m.dir, &m.dir.join("cfg-now")).unwrap();
     assert_eq!(watts(&m), json!(350));
     assert!(
-        said.iter().any(|l| l.starts_with(
-            "template correction NOT taken: parts.bed_heater.set.watts - yours, 350, stays; the template now says 800 (it said 300)"
-        )),
-        "{said:?}"
+        jsonc::parse(&file(&m)).unwrap().value["parts"]["bed_heater"]["marks"]["watts"] != json!("guessed"),
+        "what was the template's is taken beside it"
     );
     assert!(
-        said.iter().any(|l| l.starts_with("template correction taken") && l.contains("parts.bed_heater.marks.watts")),
-        "what was the template's is taken beside it: {said:?}"
+        update::lines(&m.dir).iter().any(|l| l.starts_with(
+            "template change not taken: parts.bed_heater.set.watts - yours, 350, stays; the template now says 800 (it said 300)"
+        )),
+        "{:?}",
+        update::lines(&m.dir)
     );
-    assert!(update::lines(&m.dir).iter().any(|l| l.contains("yours, 350, stays")));
     assert!(update::update(&m, "parts.nothing")
         .unwrap_err()
         .to_string()
-        .starts_with("no such correction: parts.nothing. There are: parts.bed_heater.set.watts"));
+        .starts_with("no such change: parts.nothing. There are: parts.bed_heater.set.watts"));
     update::update(&m, "all").unwrap();
     assert_eq!(watts(&m), json!(800));
-    assert!(!update::lines(&m.dir).iter().any(|l| l.contains("stays")) && update::update(&m, "all").is_err());
+    assert!(!update::lines(&m.dir).iter().any(|l| l.contains("stays")));
+    assert_eq!(update::update(&m, "all").unwrap(), [format!("{}'s hardware is up to date.", m.id)]);
 
     // a printer made on the template as it is: nothing to say
     let m = made("corr-new", &|t| t);
@@ -1966,7 +1977,7 @@ fn a_template_s_correction_is_taken_where_the_value_was_the_template_s() {
     let mut lock: Value = serde_json::from_str(&std::fs::read_to_string(m.dir.join(LOCK)).unwrap()).unwrap();
     lock["definitions"][format!("printers/{HI}")] = json!({"rev": 2, "definition": lib});
     std::fs::write(m.dir.join(LOCK), crate::jsonfmt::to_string(&lock)).unwrap();
-    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty() && !m.dir.join(update::RECORD).exists());
+    assert!(update::plan(&m.dir).is_empty() && update::notice(&m.dir, "x").is_none() && !m.dir.join(update::RECORD).exists());
 }
 
 /// The Creator 5's tool holders left the "calibration" block (rev 3: where a holder IS is hardware, where the
@@ -2013,7 +2024,7 @@ fn holders_leaving_the_calibration_block_keep_their_last_start_s_figures() {
     let before = compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"].clone();
     assert_eq!((&before["heads"][1]["x"], &before["heads"][1]["y"]), (&json!(297.9), &json!(107.4)));
 
-    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    let said = update::take_all(&m.dir, &m.dir.join("cfg-now")).unwrap();
     let at = |m: &Printer, p: &str| jsonc::at(&jsonc::parse(&file(m)).unwrap().value, p).clone();
     assert_eq!(
         (at(&m, "mechanics.changer.docks[1].at"), at(&m, "mechanics.changer.docks[0].at")),
@@ -2023,14 +2034,14 @@ fn holders_leaving_the_calibration_block_keep_their_last_start_s_figures() {
         at(&m, "calibration").get("mechanics.changer.docks[1].at[0]").is_none()
             && at(&m, "calibration").get("mechanics.tools[1].nozzle[0]").is_some()
     );
-    assert!(said.iter().any(|l| l.starts_with("template correction taken (flashforge/creator5-pro rev 2 -> 4): calibration")), "{said:?}");
+    assert!(said.iter().any(|l| l.starts_with("Tool holders: fixed in place as on the real printer")), "{said:?}");
     // ... and it stands in the printer's hardware history
     let h = update::history_lines(&m.dir);
     assert!(
-        h.iter().any(|l| l.ends_with("template correction taken at a start (flashforge/creator5-pro rev 2 -> 4): calibration")),
+        h.iter().any(|l| l.ends_with("template change taken by the hardware update (flashforge/creator5-pro rev 2 -> 4): calibration")),
         "{h:?}"
     );
-    assert!(said.iter().any(|l| l == "mechanics.changer.docks[1].at[0] is now stored in the hardware file (no longer read from the configuration at each start): kept at 297.9, the value from the last start (from the printer's saved calibration x_check_pos1 (over printer.cfg's [creator5_toolchanger] t1_dock_x)) - written into the file; `scribbler hw ID undo` reverts it"), "{said:?}");
+    assert!(said.iter().any(|l| l == "mechanics.changer.docks[1].at[0] is now stored in the hardware file (no longer read from the configuration at each start): kept at 297.9, the value from the last start (from the printer's saved calibration x_check_pos1 (over printer.cfg's [creator5_toolchanger] t1_dock_x)) - written into the file; `scribbler hw ID update --undo` reverts it"), "{said:?}");
     assert!(
         said.iter()
             .any(|l| l.starts_with("6 values are now stored in the hardware file") && l.contains("mechanics.changer.docks[3].at[1]")),
@@ -2042,7 +2053,7 @@ fn holders_leaving_the_calibration_block_keep_their_last_start_s_figures() {
     // ... and from now on the firmware's belief no longer moves them
     std::fs::write(m.dir.join("cfg-now").join(crate::cfg::CALIBRATION), "{\"x_check_pos1\": 296.0}").unwrap();
     assert_eq!(compile(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description["docks"]["heads"][1]["x"], json!(297.9));
-    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
+    assert!(update::plan(&m.dir).is_empty());
     // undone: the old block and the template's figures again
     edit::undo(&m).unwrap();
     assert_eq!(file(&m), text);
@@ -2120,32 +2131,24 @@ fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
     let m = made("bcorr", json!({"rev": 0, "definition": old}));
     assert_eq!(hot_end_low(&m), json!(false));
     let before = saves(&m);
-    let said = update::at_start(&m.dir, &cfg_now(&m));
-    assert_eq!(said.len(), 1, "{said:?}");
-    assert!(
-        said[0].starts_with(
-            "board correction taken (creality/i7-toolhead rev 0 -> 2, board head): connectors.FAN_HOTEND.active nothing -> \"low\""
-        ),
-        "{said:?}"
-    );
+    let p = update::plan(&m.dir);
+    assert_eq!((p.items.len(), p.items[0].key.as_str(), p.items[0].from, p.items[0].to), (1, "boards.head", 0, 2), "{p:?}");
+    assert!(p.items[0].details.iter().any(|d| d.path == "connectors.FAN_HOTEND.active" && d.now == json!("low")), "{p:?}");
+    assert_eq!(saves(&m), before, "a start takes nothing by itself");
+    update::take_all(&m.dir, &cfg_now(&m)).unwrap();
     assert_eq!((saves(&m), &jsonc::parse(&file(&m)).unwrap().value["boards"]["head"]["rev"]), (before + 1, &json!(2)));
     assert_eq!(hot_end_low(&m), json!(true));
     // the machine is the library's again, byte for byte
     assert_eq!(compile(&m.dir, &cfg_now(&m)).unwrap().out.description, lowered_with(&text, None, &m.dir.join("fw")).description);
-    assert!(update::lines(&m.dir)
-        .iter()
-        .any(|l| l.starts_with("board correction taken at a start (creality/i7-toolhead rev 0 -> 2, board head)")));
-    assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty() && defs_of(&m.dir).newer_in_library().is_empty());
+    assert!(update::plan(&m.dir).is_empty() && defs_of(&m.dir).newer_in_library().is_empty());
     assert!(show(&m).unwrap().iter().any(|l| l.starts_with("  board head = creality/i7-toolhead (rev 2)")), "{:?}", show(&m));
-    // undone: the first revision again, and not taken again; `update` takes it when asked
+    assert!(update::history_lines(&m.dir)
+        .iter()
+        .any(|l| l.contains("board correction taken by the hardware update (creality/i7-toolhead rev 0 -> 2, board head)")));
+    // undone: the first revision again, and offered again; `update boards.head` takes it
     edit::undo(&m).unwrap();
     assert_eq!((file(&m), hot_end_low(&m)), (text.clone(), json!(false)));
-    assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty());
-    assert!(
-        update::lines(&m.dir).iter().any(|l| l.starts_with("board correction taken back (creality/i7-toolhead rev 2 -> 0, board head)")),
-        "{:?}",
-        update::lines(&m.dir)
-    );
+    assert!(update::plan(&m.dir).takes_anything());
     update::update(&m, "boards.head").unwrap();
     assert_eq!(hot_end_low(&m), json!(true));
     assert!(update::update(&m, "boards.head").is_err());
@@ -2155,15 +2158,24 @@ fn a_board_s_correction_is_taken_where_the_lock_s_copy_was_the_library_s() {
     mine["connectors"]["FAN_HOTEND"]["volts"] = json!(12);
     let m = made("bcorr-own", json!({"rev": 0, "hash": hash(&old), "definition": mine}));
     let kept = file(&m);
-    let said = update::at_start(&m.dir, &cfg_now(&m));
-    assert!(said.len() == 1 && said[0].starts_with("board correction NOT taken (creality/i7-toolhead rev 0 -> 2, board head): this printer's copy of the board (hardware.lock.json, \"boards/creality/i7-toolhead\") was edited by hand"), "{said:?}");
+    let p = update::plan(&m.dir);
+    assert!(
+        p.items[0].blocked.as_deref().is_some_and(|b| b.starts_with("this printer's copy of the board was edited by hand"))
+            && !p.takes_anything(),
+        "{p:?}"
+    );
+    assert!(update::notice(&m.dir, "x").is_none(), "nothing to offer: the only change is in the user's way");
+    update::take_all(&m.dir, &cfg_now(&m)).unwrap();
     assert_eq!((file(&m), hot_end_low(&m)), (kept, json!(false)));
-    assert!(update::lines(&m.dir).iter().any(|l| l.starts_with("board correction NOT taken")));
-    assert!(update::boards_not_taken(&m.dir)[0].contains("`scribbler hw ID update boards.head`"));
-    assert_eq!(update::at_start(&m.dir, &cfg_now(&m)).len(), 1, "said at each start while it stands");
+    assert!(
+        update::lines(&m.dir).iter().any(|l| l.contains("not offered: this printer's copy of the board was edited by hand")
+            && l.contains("`scribbler hw ID update boards.head`")),
+        "{:?}",
+        update::lines(&m.dir)
+    );
     update::update(&m, "all").unwrap();
     assert_eq!(hot_end_low(&m), json!(true));
-    assert!(update::at_start(&m.dir, &cfg_now(&m)).is_empty() && update::boards_not_taken(&m.dir).is_empty());
+    assert!(update::plan(&m.dir).is_empty() && update::boards_not_taken(&m.dir).is_empty());
     // a lock written now keeps each definition's fingerprint, and the board's entry may only name a revision it holds
     let lock: Value = serde_json::from_str(&std::fs::read_to_string(m.dir.join(LOCK)).unwrap()).unwrap();
     assert_eq!(lock["definitions"][format!("boards/{HEAD}@2")]["hash"], json!(hash(lib)));

@@ -203,11 +203,55 @@ pub fn run(m: &mut Machine, args: &[String]) -> Result<()> {
                 Ok(())
             }
             // editing the file by command, in place (comments and layout stay); each change is kept in the history
-            // the template's corrected value, where the printer's own was left at a start (`hw::netlist::update`)
+            // the hardware update (`hw::netlist::update`): what the library has improved since the printer took it, offered
+            // and taken only when asked; --dry-run shows it, --check says whether there is one (exit 100: there is, as
+            // dnf check-update), --undo puts the file and lock back as the last update found them; PATH, boards.NAME or
+            // all: the new value where the user's own was left
             Some("update") => {
-                let Some(word) = args.get(1).filter(|_| args.len() == 2) else { bail!("hw ID update PATH|boards.NAME|all   (`scribbler hw ID` lists the template's and the boards' corrections that were left)") };
-                for l in hw::netlist::update::update(m, word)? {
-                    println!("{l}");
+                let rest: Vec<&str> = args[1..].iter().map(String::as_str).collect();
+                let json_out = rest.contains(&"--json");
+                let words: Vec<&str> = rest.iter().copied().filter(|a| *a != "--json").collect();
+                match words.as_slice() {
+                    [] => {
+                        for l in hw::netlist::update::apply(m)? {
+                            println!("{l}");
+                        }
+                    }
+                    ["--dry-run"] => {
+                        if json_out {
+                            show(&hw::netlist::update::plan(&m.dir).json());
+                        } else {
+                            for l in hw::netlist::update::dry_run(m) {
+                                println!("{l}");
+                            }
+                        }
+                    }
+                    ["--check"] => {
+                        let (v, line) = hw::netlist::update::check(m);
+                        if json_out {
+                            show(&v);
+                        } else {
+                            println!("{line}");
+                        }
+                        if v["available"] == true {
+                            std::process::exit(100);
+                        }
+                    }
+                    ["--undo"] => {
+                        for l in hw::netlist::update::undo(m)? {
+                            println!("{l}");
+                        }
+                    }
+                    [word] if !word.starts_with('-') => {
+                        for l in hw::netlist::update::update(m, word)? {
+                            println!("{l}");
+                        }
+                    }
+                    _ => bail!(
+                        "usage: hw ID update [--dry-run | --check | --undo] [--json]   or   hw ID update PATH|boards.NAME|all\n  \
+                         (no option: applies the update; --dry-run: shows it; --check: exit 100 when one is available, 0 when up to date;\n  \
+                         --undo: puts back the file as the last update found it; PATH: takes the new value where yours was kept)"
+                    ),
                 }
                 Ok(())
             }

@@ -1,7 +1,11 @@
 {
   "schema": "printer",
   "id": "creality/k2-pro",
-  "rev": 2,
+  "rev": 3,
+  "changes": {
+    "2": "CFS: the filament sensor the boxes feed and the cutter's switch are now set in the printer itself, no longer taken from printer.cfg",
+    "3": "Camera: now powered the way the real K2 Pro's is, so it's found after every restart"
+  },
   "name": "K2 Pro",
   "about": "The stock K2 Pro as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [

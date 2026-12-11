@@ -780,12 +780,15 @@ Recipes (scripted setup steps, shipped with this program; a user's own in <work>
                                      which way round, a thermistor's sensor_type - made from the config check's table:
                                      every part, or those named. Put them into printer.cfg yourself: scribbler never
                                      writes it. `hw ID lint` then says whether the two agree
-  hw ID update PATH|all              a correction of the model's template is taken at the printer's next start where
-                                     the value was still the template's (reported at the start and by `hw ID`; `undo`
-                                     takes it back, and it is not taken again). A value you set yourself stays and is
-                                     reported: update takes the template's for it. A board's newer revision is
-                                     taken the same way; one whose copy in the lock was edited by hand stays:
-                                     `update boards.NAME` takes the library's.
+  hw ID update [--dry-run|--check|--undo] [--json]
+                                     the hardware update: when scribbler improves a printer's template or boards, the
+                                     printer is offered the change (a start only says so). No option: applies it (the
+                                     printer must be stopped; it takes effect at the next start). --dry-run: shows what
+                                     changes, in plain words; --check: exit 100 when an update is available, 0 when up
+                                     to date; --undo: puts back the file and lock as the last update found them. Your
+                                     own edits stay and are listed
+  hw ID update PATH|boards.NAME|all  takes the new value where the update kept yours, or the library's board where you
+                                     edited this printer's copy in the lock
   hw ID backups                      the configuration files as they were before an early version of scribbler wrote to
                                      them, kept on this computer (scribbler no longer writes a printer's configuration)
   A printer made by an earlier version (it followed its printer.cfg, or had a format 1 machine file) is given its

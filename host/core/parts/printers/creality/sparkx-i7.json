@@ -2,6 +2,11 @@
   "schema": "printer",
   "id": "creality/sparkx-i7",
   "rev": 4,
+  "changes": {
+    "2": "Heated bed: 800 W, as on the real printer (was 300 W), so it heats as fast and reaches its target temperature",
+    "3": "Hot-end fan: now runs with its pin low, as the real tool head's does, so it turns on when Klipper asks",
+    "4": "CFS: the filament sensor the boxes feed and the cutter's switch are now set in the printer itself, no longer taken from printer.cfg"
+  },
   "name": "SPARKX i7",
   "about": "The stock SPARKX i7 as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [

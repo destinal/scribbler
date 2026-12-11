@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "creality/cr10se-mainboard",
   "rev": 2,
+  "changes": {
+    "2": "Motor drivers: X, Y and Z now answer at the same address as on the real board (3), as the stock printer.cfg expects"
+  },
   "name": "CR-10 SE mainboard",
   "about": "The CR-10 SE's mainboard behind its Nebula Pad.",
   "chips": [

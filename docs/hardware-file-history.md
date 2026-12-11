@@ -209,6 +209,12 @@ never miss a holder and the calibration had nothing to find. Since the Creator 5
 
 ### A template's correction reaches the printers made from it (`src/hw/netlist/update.rs`)
 
+**Superseded (2026-12-11, the owner's decision "offer an update button"):** a start no longer takes
+anything by itself; it says that a hardware update is available, and `hw ID update` (the launcher's
+Update button) takes it - boards first, then part types, then the template, as one save, with the
+file and lock kept in `hw-updates/` for `hw ID update --undo`. The rules below for what is the
+template's and what is the user's are unchanged. See [The hardware update](hardware-file.md#the-hardware-update).
+
 A printer's lock keeps its template as it was when the printer took it. Where the library's
 template says something else since - a figure corrected - then at the printer's next start:
 

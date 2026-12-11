@@ -2,6 +2,9 @@
   "schema": "printer",
   "id": "creality/sparkx-i8",
   "rev": 2,
+  "changes": {
+    "2": "CFS: the filament sensor the boxes feed and the cutter's switch are now set in the printer itself, no longer taken from printer.cfg"
+  },
   "name": "SPARKX i8",
   "about": "The stock SPARKX i8 on the i7's boards (the firmware's CR3CN250101C13 configuration) as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [

@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "creality/i7-toolhead",
   "rev": 2,
+  "changes": {
+    "2": "Extruder motor driver: answers at the same address as on the real tool head (3), as the stock printer.cfg expects"
+  },
   "name": "SPARKX i7 tool-head board",
   "about": "The i7's tool-head board.",
   "chips": [

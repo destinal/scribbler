@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "creality/e5max-mainboard",
   "rev": 2,
+  "changes": {
+    "2": "Lights: the status light (green, yellow, red) and the chamber light are now wired, and the motor drivers answer at address 3, as on the real board"
+  },
   "name": "Ender-5 Max mainboard",
   "about": "The Ender-5 Max's mainboard behind its Nebula Pad: the three motor drivers, the bed heater, the X and Y limit switches, the status light's three colours and the chamber light.",
   "chips": [

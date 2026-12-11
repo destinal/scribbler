@@ -636,7 +636,7 @@ inline void changesSheet(QWidget *parent, const View &v, std::function<void()> b
         row->addWidget(rich(k(c)));
         s.body->addLayout(row);
     }
-    s.body->addWidget(words(tr("Template %1, rev %2. A correction of the template is taken at the next start where your value is still the template's; values you set yourself stay.")
+    s.body->addWidget(words(tr("Template %1, rev %2. When scribbler improves the template, the printer is offered a hardware update; values you set yourself stay.")
                                 .arg(tpl).arg(v.file()["template_rev"].toInt()), l.soft));
     auto *back = s.addButton(tr("Back to the template…"), "plain");
     back->setEnabled(!ch.isEmpty());
@@ -708,6 +708,102 @@ inline bool correctionSheet(QWidget *parent, const View &v, const QJsonObject &c
     QObject::connect(take, &QPushButton::clicked, &s, &QDialog::accept);
     s.fit(660);
     return s.exec() == QDialog::Accepted;
+}
+
+// ---- the hardware update: what it changes, in the library's words (the status's "update": update.rs's plan)
+
+struct UpdateChoice {
+    int answer = 0;         // 1: update, 2: not now, 0: closed
+    QStringList take;       // changes where the user's own value was in the way, to take all the same
+};
+
+inline UpdateChoice updateSheet(QWidget *parent, const QString &name, const QJsonObject &plan, bool running)
+{
+    const shell::Look l = shell::look();
+    UpdateChoice out;
+    Sheet s(parent, tr("Hardware update for %1").arg(name), 640);
+    s.body->addWidget(words(tr("scribbler's description of this printer has improved since you made it. These changes bring yours up to date. Your own changes stay."), l.soft));
+    QList<QPair<QCheckBox *, QString>> boxes;
+    for (const auto &iv : plan["items"].toArray()) {
+        const QJsonObject it = iv.toObject();
+        if (!it["blocked"].toString().isEmpty()) {
+            s.body->addWidget(words(QStringLiteral("⚠  ") + tr("%1: left as it is - %2.").arg(it["name"].toString(), it["blocked"].toString()), l.waitText));
+            continue;
+        }
+        for (const auto &p : it["plain"].toArray())
+            s.body->addWidget(words(QStringLiteral("✓  ") + p.toString(), l.text));
+        // the technical lines, folded away
+        QStringList tech;
+        if (it["kind"].toString() != "template")
+            tech << tr("%1: revision %2 → %3").arg(it["name"].toString()).arg(it["from"].toInt()).arg(it["to"].toInt());
+        for (const auto &dv : it["details"].toArray()) {
+            const QJsonObject d = dv.toObject();
+            if (!d["kept"].toBool())
+                tech << d["words"].toString();
+        }
+        if (!tech.isEmpty()) {
+            auto *more = new QPushButton(tr("Details ▸"));
+            more->setProperty("shell", "link");
+            more->setCursor(Qt::PointingHandCursor);
+            auto *text = words(tech.join('\n'), l.soft);
+            text->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+            text->setContentsMargins(24, 0, 0, 0);
+            text->hide();
+            QObject::connect(more, &QPushButton::clicked, &s, [more, text] {
+                text->setVisible(!text->isVisible());
+                more->setText(text->isVisible() ? tr("Details ▾") : tr("Details ▸"));
+            });
+            auto *row = new QHBoxLayout;
+            row->setContentsMargins(24, 0, 0, 0);
+            row->addWidget(more);
+            row->addStretch(1);
+            s.body->addLayout(row);
+            s.body->addWidget(text);
+        }
+        // where the user's own edit is in the way: his stays, unless he ticks it
+        for (const auto &dv : it["details"].toArray()) {
+            const QJsonObject d = dv.toObject();
+            if (!d["kept"].toBool())
+                continue;
+            const QJsonValue y = d["yours"];
+            const QString gone = y.toObject()["taken_out"].toString();
+            s.body->addWidget(words(QStringLiteral("⚠  ") + d["words"].toString(), l.text));
+            if (!gone.isEmpty()) {
+                s.body->addWidget(words(tr("You took this part out, so it stays out."), l.soft));
+                continue;
+            }
+            s.body->addWidget(words(tr("You changed this to %1. Yours stays.").arg(valueText(y)), l.soft));
+            auto *box = new QCheckBox(tr("Use %1 instead").arg(valueText(d["now"])));
+            box->setContentsMargins(24, 0, 0, 0);
+            s.body->addWidget(box);
+            boxes << qMakePair(box, d["path"].toString());
+        }
+    }
+    s.body->addWidget(words(tr("The current hardware file is kept, so you can undo the update."), l.soft));
+    if (running)
+        s.body->addWidget(words(tr("Stop the printer to update its hardware."), l.waitText));
+    auto *later = s.addButton(tr("Not now"), "plain");
+    QObject::connect(later, &QPushButton::clicked, &s, [&s, &out] {
+        out.answer = 2;
+        s.reject();
+    });
+    auto *go = s.addButton(tr("Update"), "main");
+    go->setEnabled(!running);
+    QObject::connect(go, &QPushButton::clicked, &s, [&s, &out, &boxes] {
+        out.answer = 1;
+        for (const auto &b : std::as_const(boxes))
+            if (b.first->isChecked())
+                out.take << b.second;
+        s.accept();
+    });
+    s.fit(660);
+    if (envSet("UPDATE_GRAB"))      // (for a picture of it: taken after a moment, then closed)
+        QTimer::singleShot(900, &s, [&s] {
+            s.grab().save(envValue("UPDATE_GRAB"));
+            s.reject();
+        });
+    s.exec();
+    return out;
 }
 
 // ---- a hand edit: the file against its last save; true: undo it

@@ -316,7 +316,14 @@ fn the_marks_reach_a_printer_made_before_them() {
     std::fs::write(m.dir.join(crate::hw::FILE), &text).unwrap();
     let before = bridge::lower(&read, &defs_of(&m.dir), None, None).unwrap().description;
 
-    let said = update::at_start(&m.dir, &m.dir.join("cfg-now"));
+    // a start only says it is offered; the update takes it, in one line
+    assert_eq!(std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap(), text);
+    assert_eq!(
+        update::plan(&m.dir).plain(),
+        ["Ender-5 Max template: notes on where its figures come from; nothing in the machine changes"]
+    );
+    assert!(update::notice(&m.dir, "x").is_some());
+    let said = update::take_all(&m.dir, &m.dir.join("cfg-now")).unwrap();
     let now = std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap();
     let v = jsonc::parse(&now).unwrap().value;
     assert_eq!(v["mechanics"]["joints"]["x"]["marks"], json!({"mm_per_rev": "from-config", "range": "from-config"}), "{said:?}\n{now}");
@@ -325,15 +332,8 @@ fn the_marks_reach_a_printer_made_before_them() {
     let (read, issues) = read_text(&now, &defs_of(&m.dir)).unwrap();
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(bridge::lower(&read, &defs_of(&m.dir), None, None).unwrap().description, before);
-    // said in one line at that start; the next start has nothing to take
-    assert_eq!(said.len(), 6, "{said:#?}");
-    assert_eq!(
-        marks_in_one_line(said),
-        ["template correction taken (creality/ender5-max rev 2 -> 2): 6 parts and joints now say where their figures come from (\"marks\"); nothing in the machine changes; `scribbler hw ID undo` takes it back"]
-    );
-    let other =
-        vec!["template correction taken (x rev 1 -> 2): parts.bed_heater.set.watts 300 -> 800 - the value was the template's".to_string()];
-    assert_eq!(marks_in_one_line(other.clone()), other);
-    assert!(update::at_start(&m.dir, &m.dir.join("cfg-now")).is_empty());
+    // nothing more to take
+    assert_eq!(said.len(), 1, "{said:#?}");
+    assert!(update::plan(&m.dir).is_empty() && update::notice(&m.dir, "x").is_none());
     let _ = std::fs::remove_dir_all(&m.dir);
 }

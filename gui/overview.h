@@ -10,6 +10,8 @@ public:
     std::function<void()> onHardware, onDiffers, onLog;     // the links: the Hardware tab, where the tweaks are, Klipper's log
     std::function<void()> onOpen;                           // a crashed chip's note: the printer's window (with its banner)
     std::function<void(const QString &)> onReport;          // ... and its crash report (the path in the printer's folder)
+    // the hardware update's note: what changes (the dialog), Update, Not now, and Undo once it is applied
+    std::function<void()> onUpdateWhat, onUpdate, onUpdateLater, onUpdateUndo;
 
     OverviewPage()
     {
@@ -54,6 +56,37 @@ public:
         connect(noteReport, &QPushButton::clicked, this, [this] { if (onReport) onReport(report); });
         note->hide();
         v->addWidget(note);
+
+        // the hardware update: offered (what it changes, in the library's words), or applied and not started since
+        upd = new QFrame;
+        upd->setObjectName(QStringLiteral("shellNote"));
+        auto *ul = new QHBoxLayout(upd);
+        ul->setContentsMargins(16, 12, 16, 12);
+        ul->setSpacing(12);
+        auto *uv = new QVBoxLayout;
+        uv->setSpacing(4);
+        updTitle = words(QString(), l.noteTitle, QFont::DemiBold);
+        updText = words(QString(), l.noteText);
+        uv->addWidget(updTitle);
+        uv->addWidget(updText);
+        ul->addLayout(uv, 1);
+        updWhat = new QPushButton(tr("What changes"));
+        updLater = new QPushButton(tr("Not now"));
+        updUndo = new QPushButton(tr("Undo"));
+        for (QPushButton *b : {updWhat, updLater, updUndo}) {
+            b->setProperty("shell", "notelink");
+            b->setCursor(Qt::PointingHandCursor);
+            ul->addWidget(b, 0, Qt::AlignVCenter);
+        }
+        updGo = new QPushButton(tr("Update"));
+        updGo->setProperty("shell", "main");
+        ul->addWidget(updGo, 0, Qt::AlignVCenter);
+        connect(updWhat, &QPushButton::clicked, this, [this] { if (onUpdateWhat) onUpdateWhat(); });
+        connect(updGo, &QPushButton::clicked, this, [this] { if (onUpdate) onUpdate(); });
+        connect(updLater, &QPushButton::clicked, this, [this] { if (onUpdateLater) onUpdateLater(); });
+        connect(updUndo, &QPushButton::clicked, this, [this] { if (onUpdateUndo) onUpdateUndo(); });
+        upd->hide();
+        v->addWidget(upd);
 
         grid = new QGridLayout;
         grid->setSpacing(16);
@@ -107,6 +140,39 @@ public:
         place();
     }
 
+    // The hardware update's note (status "hardware_file": "update", "last_update"): offered, unless "Not now" was
+    // said to it; once applied, until the printer is started, with Undo
+    void showUpdate(const QJsonObject &s, bool on)
+    {
+        const QJsonObject hf = s["hardware_file"].toObject(), u = hf["update"].toObject(), last = hf["last_update"].toObject();
+        const bool offer = u["available"].toBool() && !u["not_now"].toBool();
+        const bool done = !offer && !last.isEmpty() && s["started"].toDouble() < last["at"].toDouble() / 1000.0;
+        upd->setVisible(offer || done);
+        updWhat->setVisible(offer);
+        updLater->setVisible(offer);
+        updGo->setVisible(offer);
+        updUndo->setVisible(done);
+        if (offer) {
+            const QJsonArray plain = u["plain"].toArray();
+            QStringList lines;
+            for (int i = 0; i < plain.size() && i < 2; i++)
+                lines << plain[i].toString();
+            if (plain.size() > 2)
+                lines << tr("and %n more", nullptr, int(plain.size() - 2));
+            const int mine = u["conflicts"].toInt();
+            if (mine)
+                lines << tr("%n of your own changes stay as they are.", nullptr, mine);
+            updTitle->setText(tr("Hardware update available"));
+            updText->setText(lines.join('\n'));
+            updGo->setEnabled(!on);
+            updGo->setToolTip(on ? tr("Stop the printer to update its hardware") : tr("Bring this printer's hardware up to date. Your own changes stay, and you can undo it."));
+        } else if (done) {
+            updTitle->setText(tr("Hardware updated"));
+            updText->setText(tr("It takes effect the next time you start the printer."));
+            updUndo->setEnabled(!on);
+        }
+    }
+
     // status: nvm_status_json's answer (empty: not read yet); st: shell::describe's words for it
     void show(const QJsonObject &s, const shell::State &st)
     {
@@ -141,6 +207,7 @@ public:
 
         const QJsonObject set = s["settings"].toObject(), svc = s["services"].toObject();
         const bool on = s["running"].toBool();
+        showUpdate(s, on);
         const QString net = set["network"].toString("none");
 
         // Reach it: its web page, adb, the Wi-Fi it can join - while it runs
@@ -360,9 +427,9 @@ private:
         }
     }
 
-    QFrame *note;
-    QLabel *noteTitle, *noteMore, *now, *nowMore, *speed, *reachNote, *faithful;
-    QPushButton *noteLog, *noteOpen, *noteReport;
+    QFrame *note, *upd;
+    QLabel *noteTitle, *noteMore, *now, *nowMore, *speed, *reachNote, *faithful, *updTitle, *updText;
+    QPushButton *noteLog, *noteOpen, *noteReport, *updWhat, *updLater, *updUndo, *updGo;
     QString report;
     QProgressBar *bar;
     QGridLayout *grid;

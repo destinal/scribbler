@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "creality/cr10se-toolhead",
   "rev": 2,
+  "changes": {
+    "2": "Extruder motor driver: answers at the same address as on the real tool head (3), as the stock printer.cfg expects"
+  },
   "name": "CR-10 SE tool-head board",
   "about": "The CR-10 SE's tool-head board: CR-Touch, piezo sensor, accelerometer.",
   "chips": [

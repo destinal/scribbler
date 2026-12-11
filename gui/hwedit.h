@@ -1,6 +1,6 @@
 // The Hardware page of a printer on its own hardware file (hardware.h hosts it): what the approved
 // mock-up shows. A strip (the template and its changes, the config check, the changes that wait for a
-// restart), notes (a hand edit, a correction offered), a toolbar (Add, Remove, Replace, Undo, History,
+// restart), notes (a hand edit, the hardware update offered), a toolbar (Add, Remove, Replace, Undo, History,
 // how the chips run, Config lines, more), the tree of boards, connectors and parts beside the chosen
 // thing's detail, and below them the tabs Parts, Connectors and pins, Buses, Config check.
 // Everything changes the hardware file only (nvm_hw_do_json, through the page's run); printer.cfg is
@@ -516,7 +516,7 @@ private:
         }
     }
 
-    // ---- notes: the file unreadable, edited by hand, corrections offered
+    // ---- notes: the file unreadable, edited by hand, the hardware update offered
 
     QFrame *note(const QString &html, bool bad = false)
     {
@@ -571,6 +571,21 @@ private:
             connect(b, &QPushButton::clicked, this, [this] { strictProblems(); });
             notes->addWidget(n);
         }
+        // the hardware update (update.rs's plan), shown here even where the launcher's "Not now" hid it
+        const QJsonObject upd = f["update"].toObject();
+        if (upd["available"].toBool()) {
+            QStringList lines;
+            for (const auto &l : upd["plain"].toArray())
+                lines << l.toString().toHtmlEscaped();
+            auto *n = note(tr("<b>Hardware update available.</b> %1").arg(lines.join(QStringLiteral("<br>"))));
+            connect(noteButton(n, tr("What changes")), &QPushButton::clicked, this, [this] { updateSheetHere(); });
+            auto *go = noteButton(n, tr("Update"));
+            go->setEnabled(!v.running());
+            go->setToolTip(v.running() ? tr("Stop the printer to update its hardware") : QString());
+            connect(go, &QPushButton::clicked, this, [this] { runOp(QJsonObject{{"op", "update"}, {"path", QString()}}); });
+            notes->addWidget(n);
+        }
+        // the user's own values an update left: his stay, the template's when he asks
         const QJsonArray cs = f["corrections"].toArray();
         int shown = 0;
         for (int i = 0; i < cs.size(); i++) {
@@ -578,26 +593,32 @@ private:
             if (hidden.contains(c["path"].toString()) || shown >= 3)
                 continue;
             shown++;
-            QString html;
-            if (c["kind"].toString() == "board") {
-                const QList<QStringList> lines = correctionLines(c["changes"].toString());
-                html = tr("<b>A newer description of the %1</b> (rev %2) is in the library: %3. ")
-                           .arg(inSentence(v.boardName(c["board"].toString())).toHtmlEscaped()).arg(c["to"].toInt())
-                           .arg(lines.size() == 1 ? tr("1 change") : tr("%1 changes").arg(lines.size()));
-                html += c["why"].toString().isEmpty() ? tr("The next start takes it by itself; your own changes stay.")
-                                                      : tr("It isn't taken by itself: %1.").arg(c["why"].toString().toHtmlEscaped());
-            } else {
-                html = tr("<b>The %1 template has a correction</b> for %2: %3 instead of %4. The next start takes it; your own values stay.")
-                           .arg(modelWord().toHtmlEscaped(), changeWords(v, c["path"].toString()).toHtmlEscaped(), valueText(c["template"]).toHtmlEscaped(), valueText(c["was"]).toHtmlEscaped());
-            }
+            const QString html = tr("<b>Your %1 was kept</b> by the hardware update: %2, where the %3 template now says %4.")
+                                     .arg(changeWords(v, c["path"].toString()).toHtmlEscaped(), valueText(c["yours"]).toHtmlEscaped(), modelWord().toHtmlEscaped(),
+                                          valueText(c["template"]).toHtmlEscaped());
             auto *n = note(html);
-            connect(noteButton(n, tr("What changes")), &QPushButton::clicked, this, [this, i] { correction(i); });
-            connect(noteButton(n, tr("Take it")), &QPushButton::clicked, this, [this, path = c["path"].toString()] { runOp(QJsonObject{{"op", "update"}, {"path", path}}); });
-            connect(noteButton(n, tr("Not now")), &QPushButton::clicked, this, [this, path = c["path"].toString()] {
+            connect(noteButton(n, tr("Compare")), &QPushButton::clicked, this, [this, i] { correction(i); });
+            connect(noteButton(n, tr("Use the template's")), &QPushButton::clicked, this, [this, path = c["path"].toString()] { runOp(QJsonObject{{"op", "update"}, {"path", path}}); });
+            connect(noteButton(n, tr("Keep mine")), &QPushButton::clicked, this, [this, path = c["path"].toString()] {
                 hidden.insert(path);
                 buildNotes();
             });
             notes->addWidget(n);
+        }
+    }
+
+    // the update's "What changes" from this page
+    void updateSheetHere()
+    {
+        const UpdateChoice c = updateSheet(this, id, v.file()["update"].toObject(), v.running());
+        if (c.answer == 1) {
+            const QStringList paths = c.take;
+            runOp(QJsonObject{{"op", "update"}, {"path", QString()}}, [this, paths](const QJsonObject &) {
+                for (const QString &p : paths)
+                    runOp(QJsonObject{{"op", "update"}, {"path", p}});
+            });
+        } else if (c.answer == 2) {
+            runOp(QJsonObject{{"op", "update-not-now"}});
         }
     }
 
@@ -829,8 +850,8 @@ private:
             hooks.setRun(QStringLiteral("all"), kind);
     }
 
-    // the History menu: the file's saves, newest first (the current one first), going back to one; the corrections
-    // starts took; back to the template
+    // the History menu: the file's saves, newest first (the current one first), going back to one; the last hardware
+    // update undone; what the updates took; back to the template
     void fillHistory(QMenu *m)
     {
         m->clear();
@@ -844,7 +865,7 @@ private:
             const QString line = x.toString();
             if (line.startsWith(QStringLiteral("moves between")))
                 moves = true;
-            if (line.contains(QStringLiteral("correction")) && line.contains(QStringLiteral("start"))) {
+            if ((line.contains(QStringLiteral("correction")) && line.contains(QStringLiteral("start"))) || line.contains(QStringLiteral("hardware update"))) {
                 taken << line.trimmed();
                 continue;
             }
@@ -887,7 +908,15 @@ private:
         }
         if (saves.isEmpty())
             m->addAction(tr("No saves yet"))->setEnabled(false);
-        // (owner: template and board corrections are taken at a start by themselves, each with a line here)
+        // the last hardware update, while the file is as it left it: undone whole (its lock too)
+        const QJsonObject last = v.file()["last_update"].toObject();
+        if (!last.isEmpty()) {
+            m->addSeparator();
+            QAction *u = m->addAction(tr("Undo the hardware update of %1").arg(QLocale().toString(QDateTime::fromMSecsSinceEpoch(qint64(last["at"].toDouble())), QLocale::ShortFormat)));
+            u->setEnabled(!v.running());
+            connect(u, &QAction::triggered, this, [this] { runOp(QJsonObject{{"op", "update-undo"}}); });
+        }
+        // what the hardware updates took (and, before 2026-12-11, the starts by themselves), each a line here
         if (!taken.isEmpty()) {
             m->addSeparator();
             for (const QString &t : std::as_const(taken)) {

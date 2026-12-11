@@ -168,7 +168,8 @@ pub unsafe extern "C" fn nvm_hw_file_json(id: *const c_char) -> *mut c_char {
 /// (read anew) | "ack" / "unack" / "fix" (key; fix without one: all from the config) | "adopt"
 /// (dry_run, anyway) | "kits" (adds "kits") | "kit-preview" (kit, values: the add-kit words; adds
 /// "preview") | "add-kit" (kit, values, dry_run) | "remove-kit" (kit) | "replace" (part, type, values) | "board"
-/// (board, type) | "update" (path: a correction's path, boards.NAME or all) | "export" (parts: [] for all; adds
+/// (board, type) | "update" (path: empty - the hardware update applied; a kept change's path, boards.NAME or all) |
+/// "update-undo" (the last update put back) | "update-not-now" (the launcher's notice hidden until a newer change) | "update-plan" (adds "plan": what the update would bring in) | "export" (parts: [] for all; adds
 /// "text": printer.cfg lines to put in by hand - nothing writes printer.cfg). The answer: {"lines": what the command says}; adopt adds "identical",
 /// "switched", "template" and "differences" (in words, one a line), lint "report". A refusal is {"ok": false, "error"}.
 #[no_mangle]
@@ -245,7 +246,21 @@ pub unsafe extern "C" fn nvm_hw_do_json(id: *const c_char, op: *const c_char) ->
             "remove-kit" => netlist::kit::remove_kit(&m, &word("kit"))?,
             "replace" => netlist::edit::replace(&m, &word("part"), &word("type"), &pairs())?,
             "board" => netlist::edit::board(&m, &word("board"), &word("type"))?,
-            "update" => netlist::update::update(&m, &word("path"))?,
+            // the hardware update: "path" empty - apply it; a path, boards.NAME or all - the new value where the user's was kept
+            "update" => match word("path").as_str() {
+                "" => netlist::update::apply(&m)?,
+                path => netlist::update::update(&m, path)?,
+            },
+            "update-undo" => netlist::update::undo(&m)?,
+            // "Not now": the launcher's notice hidden until a newer change comes
+            "update-not-now" => {
+                netlist::update::not_now(&m.dir)?;
+                Vec::new()
+            }
+            "update-plan" => {
+                out["plan"] = netlist::update::plan(&m.dir).json();
+                Vec::new()
+            }
             "export" => {
                 let only: Vec<String> =
                     op["parts"].as_array().into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();

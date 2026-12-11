@@ -25,6 +25,7 @@ behind the code. The same key lists exist as JSON Schema files in `host/core/sch
 - [The files beside it](#the-files-beside-it)
 - [The library](#the-library)
 - [Commands](#commands)
+- [The hardware update](#the-hardware-update)
 - [What is checked](#what-is-checked)
 - [Using the schema in an editor](#using-the-schema-in-an-editor)
 - [Not built yet](#not-built-yet)
@@ -60,6 +61,7 @@ printer's model into a new `hardware.json`. From then on the file is the printer
 **Lock.** `hardware.lock.json`, beside the file. It holds a copy of every library definition the
 printer uses. The printer runs from these copies, so a later change to the library does not
 change a printer behind your back.
+When the library improves one of them, the printer is offered a [hardware update](#the-hardware-update).
 
 The firmware's `printer.cfg` is not read to build the machine, and scribbler never writes it.
 A separate *config check* compares `printer.cfg` with the hardware file and reports where they
@@ -376,8 +378,8 @@ Any other text is a remark of your own and is shown as written. Marks change not
 machine. `hw ID` shows them next to the figures.
 
 The shipped templates carry these marks. A printer made from a template before the marks were
-added gets them at its next start, like any correction of its template: only where the figure is
-still the template's, and with one line that says so.
+added is offered them by the [hardware update](#the-hardware-update), like any correction of its
+template: only where the figure is still the template's.
 
 ### calibration
 
@@ -696,10 +698,11 @@ the exception noted for the lock.
 
 | File | What it is |
 |---|---|
-| `hardware.lock.json` | The lock: each library definition the printer uses, with its revision, a fingerprint and its whole text. The printer runs from these. `"strict": true` means the file is held to the strict check (see [What is checked](#what-is-checked)). Editing a definition here by hand is noticed, and library corrections then no longer overwrite it. |
+| `hardware.lock.json` | The lock: each library definition the printer uses, with its revision, a fingerprint and its whole text. The printer runs from these. `"strict": true` means the file is held to the strict check (see [What is checked](#what-is-checked)). Editing a definition here by hand is noticed, and a hardware update then does not overwrite it. |
 | `hw-history/` | The previous `hardware.json` at every save, and at every hand edit a start notices. The newest 20. `hw ID history`, `undo` and `revert` use it. |
 | `hardware.moves.json` | A log of how the printer came to its hardware file (and of any `unadopt` by an earlier version). The newest 20. `hw ID moves` reads it. |
-| `hardware.updates.json` | What a start took, and what it left, when the template had a newer revision. The newest 10. |
+| `hardware.updates.json` | What each hardware update took, and which of your values it left. The newest 10. |
+| `hw-updates/` | The file and the lock as each hardware update found them (the newest 5), for `hw ID update --undo`; `not-now.json`: the update the launcher's "Not now" hid. |
 | `hardware.format1.json` | The format 1 file the printer had before it was given its format 3 file. Nothing reads it; it is kept for reference. |
 | `hardware.format3.json`, `hardware.format3.lock.json` | The format 3 file and lock, kept by an earlier version's `unadopt`. The next start picks them up again if they still describe the same machine. |
 | `printer.legacy.json` | The `printer.json` that was made from the printer's `printer.cfg` when it was given its file: what the new file was compared with. Kept for reference. |
@@ -710,7 +713,9 @@ the exception noted for the lock.
 The library is in `host/core/parts/` and is compiled into the program. Every file is JSON
 without comments, has an `id` equal to its path, a `name`, and `sources` that say where its
 figures come from. Files that printers lock have a `rev`, a whole number raised whenever the
-file's meaning changes.
+file's meaning changes, and `changes`: for each revision, one sentence that tells the printer's
+user what it changed (`"changes": {"4": "Camera: now powered the way the real K2's is, so it's
+found after every restart"}`). The [hardware update](#the-hardware-update) shows these.
 
 | Kind | Folder | `schema` | What it is |
 |---|---|---|---|
@@ -741,7 +746,7 @@ file's meaning changes.
 
 | Key | Type | What it is |
 |---|---|---|
-| `schema`, `id`, `rev`, `name`, `about`, `sources` | | As for every library file. |
+| `schema`, `id`, `rev`, `changes`, `name`, `about`, `sources` | | As for every library file. |
 | `chips` | list | The controller chips: `id` (its name on the board), `family` (a chip file), `firmware` (`stock`: how its files in `fw/` begin; or `file`: one file name), `wiring`, `crystal_hz` (the crystal that clocks it: an emulated STM32F4 runs from it), `stand_in` (`of`, `cfg_name`), `core`. |
 | `host` | object | Present on a host board: `board` and `variant` name the emulated computer. |
 | `fits` | list | The models that have the board: `model`, `chip`. |
@@ -772,7 +777,7 @@ A connector:
 
 | Key | Type | What it is |
 |---|---|---|
-| `schema`, `id`, `rev`, `name`, `about`, `sources` | | As for every library file. |
+| `schema`, `id`, `rev`, `changes`, `name`, `about`, `sources` | | As for every library file. |
 | `kind` | text | The folder: `"motor"`, `"fan"`, ... |
 | `netlist` | object | Required. What a machine needs of the type: its ports, signals, parameters and the rule that builds it. |
 | `params` | object | Figures of the part itself that the simulator reads. |
@@ -799,7 +804,7 @@ A connector:
 
 | Key | Type | What it is |
 |---|---|---|
-| `schema`, `id`, `rev`, `name`, `about`, `sources` | | As for every library file. |
+| `schema`, `id`, `rev`, `changes`, `name`, `about`, `sources` | | As for every library file. |
 | `fits`, `excludes` | lists of text | Models it can be added to; models that have it built in. |
 | `needs` | object | The kit's name for a board → the board definition the machine must have. |
 | `parts` | object | The parts it adds. Like parts of a hardware file, with the kit's board names in `on`. A part may also have `takes`: the machine's part it replaces. |
@@ -812,7 +817,7 @@ A connector:
 
 | Key | Type | What it is |
 |---|---|---|
-| `schema`, `id`, `rev`, `name`, `about`, `sources` | | As for every library file. |
+| `schema`, `id`, `rev`, `changes`, `name`, `about`, `sources` | | As for every library file. |
 | `fits` | list | `{"model": ...}`: the models made from this template. |
 | `machine` | object | The machine, exactly as in a hardware file. `format` may be left out. `from` is added when a printer is made. |
 
@@ -841,13 +846,50 @@ the previous file to the history.
 | `hw ID lint [--strict] [--all] [--json]` | The config check: `printer.cfg` against the hardware file. |
 | `hw ID ack KEY`, `unack KEY`, `fix KEY` | Accepts a config check finding, takes that back, or changes the hardware file to match the configuration. |
 | `hw ID export-config [PART...\|--all] [--out FILE]` | Writes configuration lines for parts, for you to apply. scribbler never writes `printer.cfg`. |
-| `hw ID update [PATH]` | Takes a correction of the template or a board that a start left alone. |
+| `hw ID update [--dry-run\|--check\|--undo] [--json]` | The [hardware update](#the-hardware-update): applies it, shows it, says whether there is one (exit code 100 when there is), or puts back the file as the last update found it. |
+| `hw ID update PATH\|boards.NAME\|all` | Takes the new value where the update kept yours, or a board whose copy in the lock you edited. |
 | `hw ID history`, `undo`, `revert STAMP` | Lists earlier saves, takes the last change back, or goes back to one. |
 | `hw ID adopt [--dry-run]` | Gives a printer made by an earlier version its hardware file now, instead of at its next start. `--dry-run` only shows what it would get and what would differ. See [Printers made by an earlier version](#printers-made-by-an-earlier-version). |
 | `hw ID moves` | How the printer came to its hardware file. |
 | `hw ID backups` | Configuration files that an early version of scribbler changed, as they were before. They are kept on this computer. |
 | `hw import printer.cfg [model=ID] [fw=FOLDER] [fw.CHIP=klipper.bin] [chip.CHIP=FAMILY] [board.CHIP=BOARD] [title=TEXT] [--out FILE]` | Drafts a hardware file from a `printer.cfg`. See [A file drafted from printer.cfg](#a-file-drafted-from-printercfg). |
 | `hw ID review`, `confirm N\|PATH\|--all [MARK]`, `accept` | Goes through a drafted file: lists what is uncertain, settles items, ends the draft. |
+
+## The hardware update
+
+A printer keeps the library definitions it was made with (the lock), so nothing about it changes
+on its own. When scribbler's library improves one of them - a board's revision raised, the
+template corrected - the printer is offered a **hardware update**: the launcher shows "Hardware
+update available" on it with what changes, in plain words from the library's `changes` notes,
+and a start prints one line. Nothing changes until you apply it.
+
+```
+$ scribbler hw my-k2 update --dry-run
+Hardware update for my-k2 (K2): 1 change
+
+  Camera: now powered the way the real K2's is, so it's found after every restart
+    template creality/k2 rev 3 -> 4
+      parts.cam.set.power: nothing -> "PG18:driven-low:PG7"
+
+Nothing was changed. `scribbler hw my-k2 update` applies it.
+```
+
+- `hw ID update` applies it. The printer must be stopped; the update takes effect at its next
+  start. Boards come first, then part types, then the template, all checked together and saved
+  as one change.
+- **Your own edits stay.** A value of the file that still equals what the template said when
+  the printer was made is the template's and takes the new value. A value you changed, or a
+  part you took out, is left as it is and listed; `hw ID update PATH` takes the new value for
+  that one place. A board or part type whose copy in the lock you edited is not replaced;
+  `hw ID update boards.NAME` replaces it all the same.
+- **Undo**: the file and the lock as the update found them are kept in `hw-updates/`;
+  `hw ID update --undo` (or `hw ID undo` right after the update) puts both back, and the update
+  is offered again. If the file was changed after the update, use `hw ID history` and `revert`.
+- `hw ID update --check` says whether an update is available: exit code 0 when the printer is
+  up to date, 100 when one is available (as `dnf check-update`), 1 on an error. `--json` gives
+  `{"id", "available", "changes", "conflicts"}`.
+- "Not now" on the launcher's notice hides it for that printer until scribbler brings a newer
+  change for it. The Hardware tab still shows it.
 
 ## What is checked
 

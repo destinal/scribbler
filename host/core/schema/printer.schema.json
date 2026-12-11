@@ -16,6 +16,13 @@
       "type": "integer",
       "description": "Raised whenever the template's meaning changes. A printer made from it is offered the correction."
     },
+    "changes": {
+      "type": "object",
+      "description": "What each revision changed, in a sentence for the printer's user: the hardware update shows it.",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "name": {
       "type": "string",
       "description": "What it is called."

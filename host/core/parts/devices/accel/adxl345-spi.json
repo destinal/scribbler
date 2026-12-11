@@ -2,6 +2,9 @@
   "schema": "device",
   "id": "accel/adxl345-spi",
   "rev": 2,
+  "changes": {
+    "2": "Accelerometer: an ADXL345 can now be wired to a Raspberry Pi's SPI pins and read by Klipper on the Pi, so input shaping works with it"
+  },
   "kind": "accel",
   "name": "Analog Devices ADXL345 (hardware SPI)",
   "about": "An ADXL345 on an SPI controller: a chip's own ([adxl345] with cs_pin and no software pins: the SV08's tool head, its STM32F103's SPI2 - the bus's number is the connector's \"bus\"; simulated, by the chip's SPI controller where the chip is emulated, by its select line where it is simulated), or the printer's computer's ([mcu rpi] with cs_pin: rpi:None: a Raspberry Pi's SPI0, which Klipper's Linux process reads; simulated, in the computer's emulator).",

@@ -2,6 +2,10 @@
   "schema": "printer",
   "id": "creality/k1c-cfsc",
   "rev": 3,
+  "changes": {
+    "2": "Wi-Fi: the Wi-Fi module is now a part you can see and turn off; with it off, the printer has no Wi-Fi",
+    "3": "CFS: the filament sensor the boxes feed is now set in the printer itself, so it's no longer taken from printer.cfg at each start"
+  },
   "name": "K1C (CFS-C firmware)",
   "about": "The K1C on Creality's CFS-C firmware line (1.1.0.27) as a machine (format 3): the K1C's three boards, configured as this firmware does - prtouch_v3 reads the bed's four gauges, a nozzle wiper, no speed signals of fans are checked, the extruder's driver configured on one wire with a DIAG line (the K1 Max's template on the same line, with the K1C's figures).",
   "fits": [

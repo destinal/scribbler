@@ -2,6 +2,10 @@
   "schema": "board",
   "id": "creality/k1-x2000",
   "rev": 3,
+  "changes": {
+    "2": "USB and Wi-Fi: the board now has its USB socket (where the CFS kit's cable goes) and a place for the Wi-Fi module, so both can be fitted",
+    "3": "Camera port: the board's USB hub now has a camera port beside the USB socket, so the built-in camera and the CFS kit's cable both fit"
+  },
   "name": "K1 family mainboard SoC (Ingenic X2000E)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {

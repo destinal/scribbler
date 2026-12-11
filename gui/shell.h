@@ -393,7 +393,7 @@ inline QColor pillText(const Look &l, State::Kind k)
 // ---------------------------------------------------------------------------------------------
 // The list
 
-// (NoteRole: a third line in amber, for what must not be forgotten - a boot image in place of the printer's system)
+// (NoteRole: a third line in amber, for what must not be forgotten - a boot image in place of the printer's system, a hardware update offered)
 enum Role { IdRole = Qt::UserRole, OnRole, NameRole, ModelRole, WordsRole, KindRole, HeadingRole, NoteRole };
 
 class RowPainter : public QStyledItemDelegate
@@ -611,11 +611,22 @@ public:
                 set(it, WordsRole, group == &on && !run ? tr("starting") : told.second);
                 // a boot image of the user's own in place of its system (the summary's boot_image)
                 const QString boot = m["boot_image"].toString();
-                const QString note = boot.isEmpty() ? QString() : run ? tr("Started from %1").arg(boot) : tr("Starts from %1").arg(boot);
+                QString note = boot.isEmpty() ? QString() : run ? tr("Started from %1").arg(boot) : tr("Starts from %1").arg(boot);
+                // a hardware update offered (the summary's hw_update), unless "Not now" was said to it
+                const QJsonObject upd = m["hw_update"].toObject();
+                const bool offered = !upd.isEmpty() && !upd["not_now"].toBool();
+                if (offered)
+                    note = note.isEmpty() ? tr("Hardware update available") : tr("%1 · hardware update available").arg(note);
                 relayout = relayout || it->data(NoteRole).toString().isEmpty() != note.isEmpty();       // (a row of three lines, or two)
                 set(it, NoteRole, note);
                 it->setData(Qt::AccessibleTextRole, QStringLiteral("%1, %2, %3").arg(m["name"].toString(), m["model_name"].toString(), !crash.isEmpty() ? crashWords(crash) : run ? tr("running") : tr("off")));
-                it->setToolTip(boot.isEmpty() ? m["name"].toString() : tr("%1\n%2, not its own system").arg(m["name"].toString(), run ? tr("Started from %1").arg(boot) : tr("Starts from %1").arg(boot)));
+                QString tip = boot.isEmpty() ? m["name"].toString() : tr("%1\n%2, not its own system").arg(m["name"].toString(), run ? tr("Started from %1").arg(boot) : tr("Starts from %1").arg(boot));
+                if (offered) {
+                    tip += QStringLiteral("\n\n") + tr("Hardware update available:");
+                    for (const auto &l : upd["plain"].toArray())
+                        tip += QStringLiteral("\n• ") + l.toString();
+                }
+                it->setToolTip(tip);
                 if (id == keep)
                     row = i;
                 if (first < 0)

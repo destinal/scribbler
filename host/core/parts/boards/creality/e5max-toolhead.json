@@ -2,6 +2,9 @@
   "schema": "board",
   "id": "creality/e5max-toolhead",
   "rev": 2,
+  "changes": {
+    "2": "Extruder motor driver: answers at the same address as on the real tool head (3), as the stock printer.cfg expects"
+  },
   "name": "Ender-5 Max tool-head board",
   "about": "The Ender-5 Max's tool-head board: extruder driver, hot end, its fans, the accelerometer.",
   "chips": [
