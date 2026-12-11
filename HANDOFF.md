@@ -15339,3 +15339,22 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   simulated (fast heating, load 2-4): the whole recipe in 20m 26s, step 24 done in 2 s; emulated chips: 22m 32s, step 24 at
   once (that run with step 11's pattern patched privately: the first emulated try failed at step 11, see "Recipes: a log
   line keeps the spaces and tabs it ends in" below).
+
+## Recipes: a log line keeps the spaces and tabs it ends in (2026-12-10, job fix3b)
+
+- **The fault:** a recipe step that expected a log line ending in whitespace failed when that line was the last one read: the
+  Hi's "network: 'scribbler-open'" (`connect ctemp : 0\s+scribbler-open\s`, a line that ends in a tab) failed on an emulated
+  Hi although the touch had worked and the printer had joined 2.3 s later; its next two touches then went to the list
+  reordered.
+- **Cause:** recipe.rs log_new() reads the printer's log with `tail | head | sed`, through adbfiles::sh(), which trims what
+  a command writes. Each line was marked at its start only, so the last line lost its trailing tab. Patterns at the same risk:
+  hi-cfs-stock 11, cr10se-stock, ke-stock and e5max-stock 8 (`...scribbler\s`), k3-stock 10 and 13 (`...scribbler-open `).
+- **Fix:** each line is marked at both ends (LINE_MARKS), and marked_lines() takes off only the marks and the line ending
+  (a CR before it too). sh() is unchanged: its other users rely on the trim. The patterns are unchanged. The host's own
+  console log was read whole already.
+- **Checked:** unit tests log_lines_keep_their_trailing_whitespace (the last line ending in a tab, one ending in a space, an
+  empty line, CR LF; the old marking shown to lose the tab) and line_marks_by_sed (the marks as a shell's sed puts them);
+  cargo test, clippy.
+- **Seen** (this program built from main with the change, emulators of main): a new Hi with its chips emulated through the
+  whole shipped hi-cfs-stock, step 11 at the first touch, in 22m 03s; a new Ender-3 V3 KE (simulated, fast heating on) past
+  ke-stock's step 8 (`...scribbler\s`) at once.

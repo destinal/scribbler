@@ -173,6 +173,23 @@ fn swipe_points(v: &Value) -> Option<[f64; 4]> {
     Some(p)
 }
 
+/// How log_new() has the printer mark each line it reads, at both ends: the output of a command is
+/// trimmed (adbfiles::sh), and without the marks an empty line would be lost (the count would go
+/// wrong) and so would the spaces and tabs a line ends in - "connect ctemp : 0<TAB>scribbler-open<TAB>"
+/// read as the last line no longer matched a pattern that ends in `\s`.
+const LINE_MARKS: &str = "sed 's/^/|/; s/$/|/'";
+
+/// The lines of LINE_MARKS's output as they are in the log: only the marks and the line ending go.
+fn marked_lines(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix('|'))
+        .map(|l| {
+            let l = l.strip_suffix('|').unwrap_or(l);
+            l.strip_suffix('\r').unwrap_or(l).to_string()
+        })
+        .collect()
+}
+
 /// The points a swipe moves through after it is pressed: SWIPE_STEPS of them, the last its end.
 fn swipe_path(p: [f64; 4]) -> Vec<(f64, f64)> {
     (1..=SWIPE_STEPS)
@@ -673,13 +690,12 @@ impl<'a> Run<'a> {
         if n == at {
             return Ok(Vec::new());
         }
-        // each line marked, so that the output's trimming loses no empty ones and the count stays true
         let out = self.sh(
-            &format!("tail -n +{} {p} | head -n {} | sed 's/^/|/'", at + 1, n - at),
+            &format!("tail -n +{} {p} | head -n {} | {LINE_MARKS}", at + 1, n - at),
             Duration::from_secs(60),
             Duration::from_secs(60),
         )?;
-        let lines: Vec<String> = out.lines().filter_map(|l| l.strip_prefix('|')).map(str::to_string).collect();
+        let lines = marked_lines(&out);
         self.cursors.insert(name.to_string(), at + lines.len() as u64);
         Ok(lines)
     }
@@ -1687,6 +1703,32 @@ mod tests {
             assert_eq!(std::fs::read_to_string(&log).unwrap(), want, "{cmd}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A log line read by log_new() keeps its own spaces and tabs at the end, also as the last line read
+    /// (whose end the command's trimmed output would lose), and an empty line still counts
+    #[test]
+    fn log_lines_keep_their_trailing_whitespace() {
+        let trimmed = |s: &str| s.trim().to_string(); // as adbfiles::sh gives the output
+        let out = trimmed("|first|\n||\n|connect ctemp : 0\tscribbler-open\t|\n|ends in a space |\n|crlf\r|\n");
+        assert_eq!(marked_lines(&out), ["first", "", "connect ctemp : 0\tscribbler-open\t", "ends in a space ", "crlf"]);
+        let last = trimmed("|x|\n|connect ctemp : 0\tscribbler-open\t|\n");
+        let re = regex::Regex::new(r"connect ctemp : 0\s+scribbler-open\s").unwrap();
+        assert!(marked_lines(&last).iter().any(|l| re.is_match(l)));
+        // what the old marking (at the start only) gave: the tab gone, no match
+        let old: Vec<String> =
+            trimmed("|x\n|connect ctemp : 0\tscribbler-open\t\n").lines().filter_map(|l| l.strip_prefix('|')).map(str::to_string).collect();
+        assert!(!old.iter().any(|l| re.is_match(l)));
+    }
+
+    /// LINE_MARKS run by a shell as the printer runs it
+    #[cfg(unix)]
+    #[test]
+    fn line_marks_by_sed() {
+        let out =
+            std::process::Command::new("sh").arg("-c").arg(format!("printf 'a\\n\\nb\\tc\\t\\nd \\n' | {LINE_MARKS}")).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert_eq!(marked_lines(&text), ["a", "", "b\tc\t", "d "]);
     }
 
     #[test]
