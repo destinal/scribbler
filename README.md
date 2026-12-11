@@ -1304,6 +1304,40 @@ FlashForge flasher, so nothing could be flashed into its chips to switch between
 refusals of simulated USB and CAN chips and of the RP2040; the question asked while a print
 runs.
 
+### A chip by itself, for a Klipper host of your own
+
+`scribbler board` runs one controller chip of a printer on its own, without the printer's
+computer, so that a Klipper host you are writing or testing can talk to it as it would to a
+board on a USB cable or a serial port:
+
+    scribbler board ID [CHIP] [--socket PATH | --port N]
+    scribbler board ID stop
+
+The chip (the first one unless CHIP names another) runs simulated or emulated, as the printer
+has it, with the printer's firmware and its simulated axes, endstops and heaters, starting where
+the printer's do. Its serial line is served on a Unix socket (`serial.sock` beside the printer's
+run folder unless `--socket` says where) or on 127.0.0.1:N with `--port N` (the default on
+Windows). The command prints where to connect, for example `unix:/.../serial.sock` - a host
+that only opens serial devices can be given one with `socat PTY,link=/tmp/board,raw,echo=0
+UNIX-CONNECT:/.../serial.sock`.
+
+- A chip on a UART: its bytes are passed on as they are.
+- A simulated chip that Klipper reaches over USB (an Octopus's STM32F446, say): it is moved to a
+  UART for the run, which gives the same bytes.
+- An emulated chip whose firmware talks USB: scribbler is the computer at the other end of the
+  cable - it enumerates the chip's USB device and passes on its serial data, as /dev/ttyACM0
+  would. When the chip resets (a FIRMWARE_RESTART), the connection closes as the device goes
+  away, and the device is enumerated again when it comes back.
+
+One connection at a time: a new one takes over the line. The printer must be off, and can't be
+started while its chip runs by itself. `scribbler list` shows the printer as "board", and
+`scribbler status ID` has a "board" entry with the chip, how it runs and where its line is.
+Chips on a CAN bus can't run by themselves yet.
+
+Tested: a BTT Octopus v1.1 (Klipper v0.12) of a generic CB1 printer, simulated and emulated,
+with microklippy (docs/experiments/microklippy.md) homing it the way Klipper does on the whole
+printer.
+
 ## When a chip crashes
 
 A chip whose processor locks up (its program faults, and faults again in the fault handler) or

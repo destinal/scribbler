@@ -77,35 +77,24 @@ The decoded messages are in
 ### microklippy's side: the same board alone, its line on a socket
 
 microklippy runs on the desktop, so it needs the board without the printer
-computer. scribbler's emulator can already do that: `printer-boards` runs one
-chip of a printer's description, a simulated chip takes its firmware file
-with `sim=`, and the first `-serial` is the chip's line. The description is
-the printer's own `printer.json`; the only change is the chip's `serial`,
-from its USB name to a UART, so that the simulated chip speaks on that
-`-serial` instead of a USB cable:
+computer. `scribbler board` does that: it runs one chip of a printer by itself,
+from the printer's own description, and serves the chip's serial line on a
+Unix socket (or a local TCP port with `--port N`):
 
-    mkdir bench && cd bench
-    python3 -c 'import json, sys
-    d = json.load(open(sys.argv[1]))
-    d["mcus"][0]["serial"] = "/dev/ttyS0"
-    json.dump(d, open("printer.json", "w"), indent=1)' "$SCRIBBLER_WORK/machines/octopus/printer.json"
-    cp ../klipper-octopus-v1.1.bin mcu.bin
-    qemu-system-arm -display none -icount shift=3,sleep=on,align=on \
-        -M printer-boards,desc=printer.json,chip=0,world=world,sim=mcu.bin \
-        -serial unix:mcu.sock,server=on,wait=off -serial null -monitor none &
+    scribbler board octopus
+    # Chip "mcu" of octopus is running by itself (simulated).
+    # Its serial line: unix:$SCRIBBLER_WORK/machines/octopus/run-board/serial.sock
+    microklippy octopus-v1.1.cfg --serial mcu=unix:$SCRIBBLER_WORK/machines/octopus/run-board/serial.sock \
+        --log mkl.log -c G28
+    scribbler board octopus stop
 
-`qemu-system-arm` is scribbler's own build (`scribbler where --tools` shows
-where it is). The board's axes start where the printer's do (the
-description's `start`), so both hosts home from the same place, and the
-`world` file holds the simulated machine. Then:
-
-    microklippy octopus-v1.1.cfg --serial mcu=unix:bench/mcu.sock --log mkl.log -c G28
-
-Stop the emulator by its process id when done, and delete `world*` before
-starting it again so the axes start from the beginning.
-
-The same works for any chip scribbler simulates on a UART line; for an
-emulated chip, `-kernel FIRMWARE` replaces `sim=`.
+The printer must be off. The chip runs as the printer has it: simulated, the
+Octopus's USB line is moved to a UART for the run; emulated (Klipper's own
+firmware build, which talks USB), scribbler enumerates the chip's USB device
+and passes its serial data on, as /dev/ttyACM0 would. Both give the same
+homing (below). The board's axes start where the printer's do (the
+description's `start`), so both hosts home from the same place; each
+`scribbler board` starts the simulated machine afresh.
 
 ### Comparing
 
@@ -156,6 +145,10 @@ v0.12 on the emulated CB1:
 - **CPU.** One run (connect, configure, G28): 33 ms of processor time over
   14.7 s. Measured per thread in another run: the motion core 21 ms, the
   planning core 5 ms, the line's reader 7 ms.
+- **The board emulated.** With the Octopus emulated instead (Klipper's own
+  firmware build on scribbler's STM32F446, over USB through `scribbler
+  board`), microklippy's homing compares the same with Klipper's: the same
+  commands, steps and triggers, step times within 7.1 us.
 - **Also working.** G0/G1 through the look-ahead, G4, G90/G91, G92, M400, M84,
   M114, M105 (temperatures read), a second start with the board still
   configured (the CRC checked and the restart commands sent, as Klipper does).

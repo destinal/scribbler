@@ -95,4 +95,5 @@ mod timing_macos;
 pub mod tools;
 pub mod tweaks;
 pub mod ubifs;
+pub mod ucl_host;
 pub mod vib;

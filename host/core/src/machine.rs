@@ -1174,6 +1174,14 @@ impl Machine {
         if self.running() {
             return Ok((None, None));
         }
+        // (one of its chips running by itself, `scribbler board`: the printer would start a second emulator of it)
+        if let Some(b) = crate::runner::alone::state(self) {
+            bail!(
+                "chip \"{}\" of this printer is running by itself: stop it first (scribbler board {} stop)",
+                b["chip"].as_str().unwrap_or("?"),
+                self.id
+            );
+        }
         self.quit_emulators();
         // (a run just stopped by other means than `stop` may still be removing its sockets)
         crate::runner::wait_gone(&self.dir, Duration::from_secs(10));

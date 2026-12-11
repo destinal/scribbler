@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 #[path = "runner_live.rs"]
 mod live;
 
+#[path = "runner_board.rs"]
+pub mod alone;
+
 static STOP: AtomicBool = AtomicBool::new(false);
 
 /// The file in the run directory that `Machine::stop` puts there before it quits the emulators:

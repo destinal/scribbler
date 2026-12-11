@@ -6,6 +6,7 @@ use scribbler_core::machine::{self, Machine};
 use std::path::Path;
 
 mod attach;
+mod board;
 mod can;
 mod chips;
 mod chipsview;
@@ -118,6 +119,17 @@ const USAGE: &str = "usage: scribbler <command>
   window ID close|open               close (hide) or reopen the printer's window in the running launcher;
                                      the printer itself is not affected (running or off)
   status ID                          what it is and what the simulated machine is doing
+  board ID [CHIP] [--socket PATH | --port N]
+                                     run one controller chip of a printer by itself, without the printer's computer,
+                                     for a Klipper host of your own to talk to. CHIP (default: the first) runs
+                                     simulated or emulated, as the printer has it, and its serial line is served on a
+                                     Unix socket (default: serial.sock in the printer's run folder; --socket PATH) or
+                                     on 127.0.0.1:N (--port N; the default on Windows: a free port from 7650). For a
+                                     chip whose firmware talks over USB, scribbler acts as the computer at the other
+                                     end of the cable and passes on the serial data, as /dev/ttyACM0 would. One
+                                     connection at a time: a new one takes over the line. The printer must be off,
+                                     and can't be started while its chip runs by itself; list and status show it
+  board ID stop                      stop the chip running by itself
   freeze ID [--timeout S] [-- CMD..] pause a running printer's whole virtual clock (board and every chip together) so
                                      you can attach your own tool to Klipper (gdb, Frida ...) without the chips timing
                                      out; with -- CMD it runs CMD then resumes, else it holds the freeze until you press
@@ -927,11 +939,27 @@ fn go(args: &[String]) -> Result<()> {
                     }
                     None => String::new(),
                 };
+                // (one of its chips running by itself: `board`)
+                let board = if running { None } else { scribbler_core::runner::alone::state(&m) };
+                let note = match &board {
+                    Some(b) => format!(
+                        "{note}  (chip \"{}\" running by itself, on {})",
+                        b["chip"].as_str().unwrap_or("?"),
+                        b["line"].as_str().unwrap_or("?")
+                    ),
+                    None => note,
+                };
                 println!(
                     "{:<24} {:<16} {}  {}{note}",
                     m.id,
                     m.model()["name"].as_str().unwrap_or("?"),
-                    if running { "running" } else { "off    " },
+                    if running {
+                        "running"
+                    } else if board.is_some() {
+                        "board  "
+                    } else {
+                        "off    "
+                    },
                     m.name()
                 );
             }
@@ -1078,6 +1106,10 @@ fn go(args: &[String]) -> Result<()> {
             if let Some(until) = scribbler_core::tools::frozen_until(&m) {
                 s["frozen"] = serde_json::json!(true);
                 s["frozen_auto_thaw_in"] = serde_json::json!((until - scribbler_core::tools::unix_now()).max(0.0));
+            }
+            // one of its chips running by itself (`board`)
+            if let Some(b) = scribbler_core::runner::alone::state(&m) {
+                s["board"] = b;
             }
             // a crashed chip: one line on stderr, above the JSON, for a person
             for c in s["chip_crashes"].as_array().into_iter().flatten() {
@@ -1291,6 +1323,8 @@ fn go(args: &[String]) -> Result<()> {
         "recipe" => recipes::recipe(args)?,
         "golden" => recipes::golden(args)?,
         "run" => scribbler_core::runner::run(&id()?)?,
+        "board" => board::board(&id()?, &args[2..])?,
+        "board-run" => scribbler_core::runner::alone::run(&id()?)?,
         _ => {
             println!("{USAGE}");
             if !matches!(cmd, "" | "help" | "--help" | "-h") {
