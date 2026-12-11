@@ -23,7 +23,8 @@
  *   and always read "locked"
  *   four GPIO banks (the first, DesignWare kind: 0xff210000..0xff240000) with interrupts
  *   I2C1 (rk3x, 0xff160000: rk3562.c's model) with the RK805 power chip at 0x18 (regulators
- *   and clock: its identity, every other register kept as written)
+ *   and clock: its identity, every other register kept as written; its DEV_OFF switches the
+ *   board off)
  *   USB: the high-speed and full-speed hosts side by side (EHCI 0xff5c0000, OHCI 0xff5d0000),
  *   which is where the launcher plugs a USB network adapter and USB sticks
  *   everything else between 0xff000000 and 4 GiB as registers that read back what was
@@ -267,9 +268,16 @@ static void r28_gpio_class_init(ObjectClass *oc, const void *data)
  * Regulators, a 32 kHz clock output, a clock and calendar.  Its identity (0x17, 0x18) is what
  * the kernel's rk808 driver asks first; every other register is kept as written.  Nothing is
  * switched: the board is always powered, and its interrupt line (GPIO2 A6, active low) stays
- * high.
+ * high - until DEV_OFF (bit 0 of DEV_CTRL, 0x4b) is written: the chip cuts the board's power.
+ * Linux writes it as the last step of a power-off (the device tree makes the RK805 the
+ * "system-power-controller": rk808's pm_power_off); without it the kernel's power-off returned
+ * and it stopped in a panic ("Attempted to kill init").  A reboot does not write it (the board
+ * restarts by PSCI or by the CRU's global reset, below; the driver's shutdown hook writes only
+ * the sleep pin's function, 0x50).
  */
 #define TYPE_RK805 "rk3328-rk805"
+#define RK805_DEV_CTRL  0x4b
+#define RK805_DEV_OFF   0x01
 OBJECT_DECLARE_SIMPLE_TYPE(Rk805, RK805)
 
 struct Rk805 {
@@ -297,6 +305,9 @@ static int rk805_send(I2CSlave *i2c, uint8_t data)
     } else {
         if (p->at != 0x17 && p->at != 0x18) {
             p->reg[p->at] = data;
+        }
+        if (p->at == RK805_DEV_CTRL && (data & RK805_DEV_OFF)) {
+            qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
         }
         p->at++;
     }

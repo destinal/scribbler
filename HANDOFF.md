@@ -15234,3 +15234,27 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
 - **Power-off was still broken after this:** the board then didn't power off (the RK805's DEV_OFF did nothing): the next commit.
 - **Other boards:** the U1 (RK3562) has its VOP2 modelled and its display binds, so the drm crash shouldn't happen there. The SV08 and
   the generic boards are not Rockchip.
+
+## QIDI Plus 4: a power-off from inside switches the printer off (2026-12-10, job p4adb)
+
+- **Before:** `systemctl poweroff` (and Moonraker's /machine/shutdown, Fluidd's power-off, xindi's "shut down after printing")
+  ended in a kernel panic, "Attempted to kill init" (__do_sys_reboot -> do_exit -> panic), and the printer stayed "running". The device
+  tree makes the RK805 the "rockchip,system-power-controller", so Linux's power-off is rk808's pm_power_off: it sets DEV_OFF, bit 0 of
+  RK805_DEV_CTRL (0x4b), and on a real board the chip cuts the power. rk3328.c's RK805 kept that write like any other register, so
+  the power-off returned. (It was hidden until the display fix: the drm crash came first.)
+- **The fix (qemu/hw/arm/rk3328.c, qemu-system-aarch64 only):** a write to 0x4b with bit 0 set asks QEMU for a guest shutdown. The
+  board's emulator then ends normally, and the runner stops the printer as after `scribbler stop`. A reboot doesn't write 0x4b: it goes
+  through PSCI / the CRU's global reset as before, and rk808's shutdown hook writes only the sleep pin's function (0x50). Nothing at
+  boot writes DEV_OFF (seen: four starts and a reboot on the new build).
+- **Needs the emulators installed** (a private qemu-system-aarch64 was built from this tree for the proof). Until then, installed
+  emulators behave as before: a power-off from inside hangs the guest, and `scribbler stop` is the way out.
+- **Seen** (private qemu-system-aarch64, other emulators installed, fast heating on): `systemctl poweroff` over adb: off in 14 s;
+  Moonraker's /machine/shutdown: off in 14 s. Both: `list` says off, no emulator left, no error in the run's log, the launcher shows
+  "Switched off" with no banner. The run folder looks the same as after `scribbler stop` (only its "stopping" mark is missing). Started
+  again: adb at 40-45 s, Klipper ready. `systemctl reboot` on the new build: back with a new boot id at 60 s, Klipper at 77 s, the
+  screen answering taps. Chip fault tests a-l pass on this qemu-system-aarch64 (it carries the same chip models as qemu-system-arm;
+  rk3328.c is built into qemu-system-aarch64 only).
+- **The U1 (checked, nothing changed):** its PMIC is an RK809 and its system has no systemd. Moonraker's /machine/shutdown fails there
+  inside the printer ("Error running shell command: 'sudo systemctl poweroff'"): that is the firmware's own setup, not the emulator.
+  `poweroff` over adb (busybox) switched the U1 off in 8 s (on the same private build; rk3562.c is unchanged). Its VOP2 is modelled, and its display binds
+  (card0, DPI-1), so it doesn't have the Plus 4's drm crash.
