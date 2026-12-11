@@ -1752,6 +1752,14 @@ a shipped one to start from. A recipe may turn speed-ups on while it runs (`"spe
 The Ender-5 Max's recipe heats 5 times faster rather than 20: the printer's screen ends the
 self-check ("hotbed power corrupt") when the bed warms up too quickly, and 10 times set it off.
 
+`scribbler touch ID X Y` takes the place in the screen's pixels as the printer's window shows it,
+turned as the screen is mounted: 800 x 480 on a K1, K2 or K3, 320 x 240 on a Hi, 272 x 480 on
+a Nebula Pad printer as built (480 x 272 in the landscape holder). Until December 2026 the K2
+family, the K3 and the Creator 5 took their taps in the panel's own 480 x 800 frame instead
+(and a Nebula Pad in the landscape holder in 272 x 480), scaled onto the window; `--frame WxH`
+still reads them that way, for scripts written then (`--frame 480x800`). Recipes give their own
+frame (`"screen"`) and are not affected.
+
 ### Firmware built by others: the Snapmaker U1's Extended Firmware
 
 A Snapmaker U1 is created from an update file, and can install another one later, as the real

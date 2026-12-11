@@ -15986,3 +15986,19 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   ba35bdd) had put there; ddb34c6 has them again, beside the camera's t113_usb_power().
 - Checks: cargo fmt, clippy, cargo test (runner's K2 lines expect `backlight=5:PF0:low`), fault tests a-l; t113.c
   with -Dfar= -Dnear= -Dsmall= -Dinterface=.
+
+## `scribbler touch` takes the window's frame on every model (2026-12-11, job smallfix4)
+
+- **Before:** jobs.rs scaled X, Y from models.json's `screen` onto the window. That is the window's frame on most
+  models (K1 800x480, Hi 320x240, i7 640x480, Nebula Pad 272x480) but the panel's own 480x800 on the K2 family, the
+  K3, the mBox and the Creator 5, whose windows are 800x480 - so on a K2 (240, 700) meant window (400, 420). A Nebula
+  Pad in its landscape holder (rotate=0) had the same problem (272x480 for a 480x272 window).
+- **Now:** `window_frame()` in jobs.rs: the board's screen_mount panel turned by the printer's `rotate` setting (else
+  as built), as the window shows it; boards without a mount (SV08, U1) and the Plus 4's serial panel keep
+  models.json's screen. `--frame WxH` takes X, Y in a frame of one's own scaled onto the window (`--frame 480x800`:
+  the old K2/K3/Creator 5 form). help text and README (after the recipe steps) say so. Recipes are unchanged: they
+  give their own `"screen"` (k2-stock, k3-stock: [800, 480]).
+- **Seen** (K2 from k2-stock, Hi from hi-cfs-stock): K2 `touch 40 337` (the gear in the window) opened Settings,
+  `touch 24 78 --frame 480x800` (the home icon in the old frame) went back home, `touch 300 700` is refused (the
+  screen is 800 x 480); Hi `touch 222 205` opened Settings as before (its frame did not change). The first tap on a
+  sleeping K2 screen only wakes it, as on the printer.

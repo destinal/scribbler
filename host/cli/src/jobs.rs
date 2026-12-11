@@ -66,31 +66,62 @@ fn exit(code: i32) -> ! {
     std::process::exit(code)
 }
 
-/// `touch ID X Y [--hold SECONDS]`: a finger on the printer's screen, as a touch in its window.
-/// X, Y in the screen's pixels as the window shows it. With --hold it stays down that long - also
-/// across the printer's own restart, and from the moment a printer just switched on first listens,
-/// which is how a boot loader that looks for a held screen is told (nocryboot's way into its
-/// rescue system).
+/// The printer's screen as its window shows it, width and height in pixels: the panel turned as
+/// the printer's screen is mounted (the setting "rotate", else as built), where the board can turn
+/// its picture; else the model's screen. (models.json's "screen" is the panel's own frame on some
+/// models - the K2 family, the K3, the Creator 5 - and the window's on others.)
+fn window_frame(m: &Machine) -> (f64, f64) {
+    let mount = m.board().ok().and_then(|b| b.screen_mount());
+    match mount {
+        Some(mount) if m.board().is_ok_and(|b| b.serial_screen().is_none()) => {
+            let turn = m.meta["settings"]["rotate"].as_i64().or(mount["as_built"].as_i64()).unwrap_or(0);
+            let (pw, ph) = (mount["panel"][0].as_f64().unwrap_or(800.0), mount["panel"][1].as_f64().unwrap_or(480.0));
+            if turn / 90 % 2 == 1 {
+                (ph, pw)
+            } else {
+                (pw, ph)
+            }
+        }
+        _ => {
+            let model = m.model();
+            (model["screen"][0].as_f64().unwrap_or(800.0), model["screen"][1].as_f64().unwrap_or(480.0))
+        }
+    }
+}
+
+/// `touch ID X Y [--hold SECONDS] [--frame WxH]`: a finger on the printer's screen, as a touch in
+/// its window. X, Y in the screen's pixels as the window shows it (`window_frame`). With --hold it
+/// stays down that long - also across the printer's own restart, and from the moment a printer
+/// just switched on first listens, which is how a boot loader that looks for a held screen is told
+/// (nocryboot's way into its rescue system). --frame: X, Y in a W x H frame of one's own, scaled
+/// onto the window's: 480x800 is the frame the K2 family's, the K3's and the Creator 5's taps were
+/// given in before they took the window's, for scripts written then.
 pub fn touch(args: &[String]) -> Result<()> {
-    let (words, opts) = options(&args[1..], &["hold"])?;
-    check(&opts, &["hold"])?;
+    let (words, opts) = options(&args[1..], &["hold", "frame"])?;
+    check(&opts, &["hold", "frame"])?;
     let (Some(id), Some(x), Some(y)) =
         (words.first(), words.get(1).and_then(|w| w.parse::<f64>().ok()), words.get(2).and_then(|w| w.parse::<f64>().ok()))
     else {
-        bail!("touch ID X Y [--hold SECONDS]   (X, Y: pixels of the screen as its window shows it)")
+        bail!("touch ID X Y [--hold SECONDS] [--frame WxH]   (X, Y: pixels of the screen as its window shows it)")
     };
     let hold = seconds(&opts, "hold")?.unwrap_or(Duration::from_millis(250));
     let m = Machine::open(id)?;
-    let model = m.model();
-    let (w, h) = (model["screen"][0].as_f64().unwrap_or(800.0), model["screen"][1].as_f64().unwrap_or(480.0));
+    // (a touch screen with a processor of its own, the Plus 4's: the touches are its panel's, emulated or simulated)
+    let panel = m.board().is_ok_and(|b| b.serial_screen().is_some()) && scribbler_core::serial_screen::mode(&m.meta["settings"]) != "off";
+    let (w, h) = match opt(&opts, "frame") {
+        Some(f) => f
+            .split_once('x')
+            .and_then(|(w, h)| Some((w.parse::<f64>().ok()?, h.parse::<f64>().ok()?)))
+            .filter(|(w, h)| *w >= 1.0 && *h >= 1.0)
+            .ok_or_else(|| anyhow!("touch: --frame WxH, as in 480x800"))?,
+        None => window_frame(&m),
+    };
     if !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
         bail!("touch: the screen is {w} x {h}; {x}, {y} is not on it");
     }
     // a printer switched on a moment ago: its emulator answers within a few seconds. The emulator's QMP socket takes
     // one client at a time, so it is held only to send: the finger goes down, the socket is free for the hold (a
     // screenshot, the window's own touches), and a new connection lifts the finger.
-    // (a touch screen with a processor of its own, the Plus 4's: the touches are its panel's, emulated or simulated)
-    let panel = m.board().is_ok_and(|b| b.serial_screen().is_some()) && scribbler_core::serial_screen::mode(&m.meta["settings"]) != "off";
     let qmp_end = if panel { scribbler_core::serial_screen::QMP } else { "pad-qmp" };
     let connect = |within: Duration| -> Result<scribbler_core::qmp::Qmp> {
         let began = std::time::Instant::now();

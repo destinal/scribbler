@@ -590,11 +590,15 @@ const USAGE: &str = "usage: scribbler <command>
                                      --wav FILE: as a sound file. The launcher's window plays them on this computer's
                                      sound card (set ID sound=on|off, sound_volume=0..100; not set: per its Preferences)
 For scripts and test jobs (exit status: 0 reached/passed, 1 timed out, 2 an error state, 3 could not be done):
-  touch ID X Y [--hold SECONDS]      a finger on the printer's screen at X, Y (pixels, as its window shows it), for a
-                                     quarter of a second or as long as --hold says. A hold started right after `start`
-                                     is there when the boot loader looks: with nocryboot and a stored rescue system,
-                                     `start ID` then `touch ID 240 400 --hold 30` brings up the rescue system, as holding
-                                     the real screen at power-on does. In the window: press and hold the mouse button
+  touch ID X Y [--hold SECONDS] [--frame WxH]
+                                     a finger on the printer's screen at X, Y (pixels, as its window shows it: 800 x 480
+                                     on a K2, 320 x 240 on a Hi, turned with the screen's mount), for a quarter of a
+                                     second or as long as --hold says. --frame: X, Y in a W x H frame of your own, scaled
+                                     onto the window (480x800: the frame the K2 family, the K3 and the Creator 5 used to
+                                     take). A hold started right after `start` is there when the boot loader looks: with
+                                     nocryboot and a stored rescue system, `start ID` then `touch ID 240 400 --hold 30`
+                                     brings up the rescue system, as holding the real screen at power-on does. In the
+                                     window: press and hold the mouse button
   wait ID STATE [--timeout S] [--grace S] [--quiet]
                                      until the printer is: running | ready (Klipper ready) | idle (ready, not printing, no
                                      commands running) | printing | print-done (complete, cancelled or failed; also one that
