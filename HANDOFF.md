@@ -15706,3 +15706,35 @@ cargo test -p scribbler-core: ok.
   its Klipper writes no record until the screen's setting is switched on (same code as the K1C's, which was proven).
 - Checks: cargo fmt, clippy -D warnings, cargo test (runner tests expect `,eeprom=/m/eeprom.bin` on T113 lines),
   chip fault tests a-l; t113.c compiled with -Dfar= -Dnear= -Dsmall= -Dinterface=.
+
+## A QIDI Plus 4 with the simulated screen, proven (job tjcsim4, 2026-12-11)
+
+- **The printer:** a new Plus 4 made with `create ... screen=simulated` from QIDI's PLus4_2024_6_29 image, QD_Plus4_UI
+  2.1.3 and Klipper v0.12.0-65 built from source (mainboard chip simulated, tool head chip emulated, as new Plus 4s
+  start); **fast heating on**; private build of this tree. Stage 6 of tjcsim-work/PLAN.md.
+- **Seen with the simulated screen:**
+  - Klipper ready 68 s after `start`; xindi's home page with live temperatures; the version relay saw xindi say 101 and
+    told the screen 20103, so no version notice.
+  - Taps Ctrl / Home: 8 of 8 changed the page (`scribbler touch`).
+  - QIDI's offline update (Set > Check for updates > Offline Update > Confirm, a stick with QD_Update/QD_Plus4_UI): our
+    progress bar during the download, "Update finished." 253 s after Confirm (the emulated panel took 247 s in job
+    tjc2), the flash file's program area equal to the file, and the screen back on its pages.
+  - A print through QIDI's PRINT_START (its G28, nozzle wipe, bed mesh) to the end with the screen on: 13 min 18 s from
+    the start (605 s printing), "Printing completed, time spent: 0h10m" on the screen.
+  - An hour from `start`: Ctrl and Home tapped every 5 minutes, 14 of 14 landed; at the hour, Doc, Set and Home with
+    their text intact (Latin, Chinese, Japanese, Cyrillic on the Set page).
+- **Host CPU of the panel at the home page:** simulated 4.2 % of a core (60 s, host load 7) and 3.2 % (30 s, load 13);
+  the emulated panel on the same printer 48.2 % and 49.1 % (60 s each, load 10-11). The board's own emulator takes about
+  128 %. During the offline update the simulated panel took 15 % (the line at 921600 baud).
+- **Switching:** then `screen=emulated` on the same printer: Klipper ready, taps 8 of 8, its home page the same as the
+  simulated one's but for a live temperature digit; back to `screen=simulated`: taps work, and the flash file's program
+  and both EEPROM copies are byte-identical after each of the three runs.
+- **What differs from the emulated panel** (all in the stage 4 section): the download screen is our own progress bar; a
+  JPEG over 1,245,184 bytes of pixels draws nothing (the panel's decoder writes past its buffer); the redraw-time `06`
+  bursts of page 4 don't vary with the host's load; no registration check and no panel firmware (nor its faults); a
+  flick of a sliding text coasts by our poll timing, which can't match another emulator's.
+- **Model text:** the Plus 4's "proven" now says what was seen with the simulated screen. New Plus 4s still start with
+  the emulated screen: whether they should start simulated is the owner's decision.
+- **Not run:** a real Plus 4's panel (nothing here is compared with one); the tap tour over every page (it ran over the
+  pages xindi shows); a touch from the printer's window itself (it reaches the panel over VNC, as for the emulated
+  panel; the taps here came from `scribbler touch`, through QMP).
