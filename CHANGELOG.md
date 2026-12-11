@@ -2,12 +2,23 @@
 
 What changed in each release of scribbler, newest first.
 
-## Unreleased
+## 0.1.29 - 2026-12-11
 
-- **Hardware updates:** when scribbler improves a model, printers you made earlier are offered the fix instead of keeping the old description for good, and nothing changes until you say so. The launcher shows "Hardware update available" on those printers with what changes in plain words (for example, "Camera: now powered the way the real K2's is, so it's found after every restart"), and one click applies it. Your own changes to the hardware stay; where the update touches something you changed, it says so and keeps yours. The previous file is kept, so Undo puts it back. On the command line: `scribbler hw ID update` (`--dry-run` to see it, `--check` for scripts, `--undo`). This brings the K2 and K2 Pro camera fix, and the KE, CR-10 SE and V3 SE accelerometer, to printers made before them. Starts no longer change a printer's hardware file by themselves.
-- **Accelerometers that never answered now work:** the Sovol SV08's ADXL345 on its tool head's chip (Sovol's Auto-Calibrate and Belt test from the knob, with the chips emulated or simulated), the one on the Nebula Pad's cable (Ender-3 V3 KE, the CR-10 SE's Y sensor, the Ender-3 V3 SE kit), and the EBB36's on a generic Klipper printer, by software SPI as in BTT's sample configuration or by the chip's SPI2 as in Klipper's.
-- **K1C and K1 Max:** Creality's camera program no longer stops early in some boots. The emulated video unit now decodes and encodes beside the printer's processors instead of holding them up, as the real one does, so the camera's live view and timelapse are there from every start.
-- **Cameras, what doesn't work and why:** a T113 printer's own WebRTC live view page (port 8000) can't show a picture in a browser on this computer, as the emulator's network gives the browser no way to the printer's video (docs/fidelity.md, Cameras). Their MJPEG views, Fluidd and Mainsail work. The K3's request to frame its camera's picture fails harmlessly, as before; what its real camera does with it isn't known.
+- **Hardware updates:** when scribbler improves a model, printers you made earlier are offered the fix instead of keeping the old description for good, and nothing changes until you say so. The launcher shows "Hardware update available" on those printers with what changes in plain words (for example, "Camera: now powered the way the real K2's is, so it's found after every restart"), and one click applies it. Your own changes to the hardware stay; where the update touches something you changed, it says so and keeps yours. The previous file is kept, so Undo puts it back. On the command line: `scribbler hw ID update` (`--dry-run` to see it, `--check` for scripts, `--undo`). This brings this release's camera and accelerometer fixes to printers made before them. Starts no longer change a printer's hardware file by themselves.
+- **Accelerometers that never answered now work:**
+  - Ender-3 V3 KE, CR-10 SE and Ender-3 V3 SE kit: the ADXL345 on the Nebula Pad's cable. The KE's input shaping (`SHAPER_CALIBRATE` and the screen's vibration test) and the CR-10 SE's Y measurement work. While the sensor is read, the printer's time may slow down for a while ("printer's computer busy"), so measurements stay correct.
+  - Sovol SV08: the ADXL345 on its tool head's chip. Sovol's Auto-Calibrate and Belt test, from the knob, work with the chips emulated or simulated.
+  - Generic Klipper printers with an EBB36: its ADXL345, by software SPI as in BTT's sample configuration or by the chip's SPI2 as in Klipper's.
+- **Cameras:**
+  - K2 and K2 Pro: the chamber camera is found after every restart, not only at the first start.
+  - K1C and K1 Max: Creality's camera program no longer stops early in some boots. The emulated video unit now works beside the printer's processors, as the real one does.
+  - T113 printers (Hi, Ender-3 V4, K2, K2 Pro, K3, SPARKX i7 and i8): the camera sends properly compressed H.264, so a 50-layer timelapse is about 1.6 MB instead of 61 MB.
+  - Checked and working: timelapse on the SV08 and Plus 4, the cameras of the SPARKX i7 and i8, and the Ender-3 V4's self-check camera item.
+- **Fix:** on a busy computer a lagging controller chip on USB or CAN no longer gets moves before it has room for them ("Move queue overflow" during input shaping). Its incoming data now waits until the chip has caught up, as on the serial lines.
+- **Known issues:**
+  - A T113 printer's own WebRTC live view page (port 8000) can't show a picture in a browser on this computer, because the emulator's network gives the browser no way to the printer's video. Their MJPEG views, Fluidd and Mainsail work. An opt-in setting for this is in progress.
+  - The K3's request to crop its camera's picture fails harmlessly; what its real camera does with it isn't known.
+  - A K1 with SimpleAF lists its camera twice in Fluidd and Mainsail.
 
 ## 0.1.28 - 2026-12-11
 
