@@ -24,7 +24,18 @@
  * transforms (its pictures are lossy, these are exact; both decode with any H.264 decoder).
  * What each stream's decoder has is kept here, a stream named by its two reconstruction buffers.
  *
- * A picture is done at once.  The decoder "felix" next to it is not modelled.
+ * The unit works beside the processors, as the real one does: a list runs on a thread of the
+ * unit's own, and the unit says it is done (status, interrupt) once that thread has finished
+ * and not before about the time the real unit takes - a 720p JPEG picture some 5 ms, an
+ * H.264 one some 8 ms.  Until 2026-12-11 the whole picture was done inside the processor's
+ * write that starts the list, with the emulator's big lock held: a 720p JPEG picture took that
+ * processor 15 ms of the host's (the boot animation's 800x480 ones 6), time the guest lost and
+ * its other processor too whenever it needed the lock.  At a K1's boot the boot animation
+ * (25 pictures a second) and cam_app (15 a second, each decoded and encoded) kept both
+ * processors busy without a break, and now and then cam_app's decoding took longer than the
+ * 300 ms it gives a picture (select() in libhardware2's v4l2_jpeg_decoder_work): "Unable to
+ * decode video frame", and cam_app quit - no live view, no timelapse until the next start.
+ * The decoder "felix" next to it is not modelled.
  *
  * Layouts: Ingenic's driver, drivers/media/platform/ingenic-vcodec/helix (jpgd.c, h264e.c,
  * api/), and the lists Creality's 4.4 kernel writes (seen with a K1C's cam_app).
@@ -34,6 +45,10 @@
 #include "qemu/osdep.h"
 #include "qemu/log.h"
 #include "hw/core/irq.h"
+#include "qemu/main-loop.h"
+#include "qemu/rcu.h"
+#include "qemu/thread.h"
+#include "qemu/timer.h"
 #include "system/address-spaces.h"
 #include "x2000.h"
 #include <math.h>
@@ -116,6 +131,25 @@ typedef struct X2000Vpu {
         H264Ref ref;
     } streams[H264_STREAMS];
     unsigned streams_next;
+
+    /*
+     * The unit's work: a job (a list, or a trigger written directly) is given to the unit's
+     * thread; while it works, the unit's registers and tables are the thread's.  The main
+     * loop takes its end (vpu_end(), from a bottom half), and the status and the interrupt
+     * come when the real unit would be done (the timer `done`).
+     */
+    QemuThread thread;
+    QemuMutex lock;
+    QemuCond cond;
+    bool working;                           /* (lock) the thread has a job */
+    bool open;                              /* a job given whose end is not yet taken */
+    bool job_list;                          /* the job: a list at job_addr, or a write of job_val to job_addr */
+    uint32_t job_addr, job_val;
+    int64_t job_start;                      /* (virtual ns) when it was given */
+    int64_t job_ns;                         /* how long the real unit takes for the picture just done */
+    uint32_t pending;                       /* the status of a picture done but not yet said */
+    QEMUBH *end_bh;
+    QEMUTimer *done;
 } X2000Vpu;
 
 static const uint8_t zigzag[64] = {
@@ -331,6 +365,7 @@ static void jpeg_decode(X2000Vpu *v)
     address_space_write(&address_space_memory, v->jpgc[JPGC_P1A / 4], MEMTXATTRS_UNSPECIFIED, chroma, w * h / 2);
     v->jpgc[JPGC_STAT / 4] = 0x80000000 | (v->consumed & 0xffffff);
     v->stat = STAT_ENDF | STAT_JPGEND | (v->bad ? STAT_BSERR : 0);
+    v->job_ns = 500000 + (int64_t)mbw * mbh * 1250;    /* 720p: about 5 ms */
 }
 
 /* ---- the H.264 encoder ---- */
@@ -450,6 +485,7 @@ static void h264_encode(X2000Vpu *v)
     v->regs[SDE_STAT / 4] |= 1 << 1;                    /* the stream's end */
     v->regs[DBLK_GSTA / 4] |= 1;
     v->stat = STAT_ENDF;
+    v->job_ns = 500000 + (int64_t)mbw * mbh * 2000;    /* 720p: about 8 ms */
 }
 
 /* ---- registers ---- */
@@ -517,10 +553,129 @@ static void vpu_run_list(X2000Vpu *v, hwaddr list)
     }
 }
 
+/* ---- the unit's thread ---- */
+
+static bool vpu_is_trigger(uint32_t reg, uint32_t val)
+{
+    return (reg == JPGC + JPGC_TRIG && (val & 2)) || (reg == EFE_CTRL && (val & 3) == 3);
+}
+
+static void *vpu_thread(void *opaque)
+{
+    X2000Vpu *v = opaque;
+
+    rcu_register_thread();
+    qemu_mutex_lock(&v->lock);
+    for (;;) {
+        while (!v->working) {
+            qemu_cond_wait(&v->cond, &v->lock);
+        }
+        qemu_mutex_unlock(&v->lock);
+        if (v->job_list) {
+            vpu_run_list(v, v->job_addr);
+        } else {
+            vpu_reg_write(v, v->job_addr, v->job_val);
+        }
+        qemu_mutex_lock(&v->lock);
+        v->working = false;
+        qemu_cond_broadcast(&v->cond);
+        qemu_bh_schedule(v->end_bh);
+    }
+    return NULL;
+}
+
+/*
+ * (big lock held) the thread has finished: the job's status goes out when the real unit would be
+ * done.  False while the thread still works (what the job writes is the thread's until then).
+ */
+static bool vpu_end(X2000Vpu *v)
+{
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    bool working;
+
+    qemu_mutex_lock(&v->lock);
+    working = v->working;
+    qemu_mutex_unlock(&v->lock);
+    if (working) {
+        return false;
+    }
+    if (!v->open) {
+        return true;
+    }
+    v->open = false;
+    v->pending = v->stat;
+    v->stat = 0;
+    if (v->pending && v->job_ns && now < v->job_start + v->job_ns) {
+        timer_mod(v->done, v->job_start + v->job_ns);
+    } else {
+        v->stat = v->pending;
+        v->pending = 0;
+    }
+    return true;
+}
+
+static void vpu_end_bh(void *opaque)
+{
+    X2000Vpu *v = opaque;
+
+    if (vpu_end(v)) {
+        vpu_irq(v);
+    }
+}
+
+static void vpu_done(void *opaque)
+{
+    X2000Vpu *v = opaque;
+
+    v->stat |= v->pending;
+    v->pending = 0;
+    vpu_irq(v);
+}
+
+/*
+ * (big lock held) a register touched while the unit works: its job is finished first.  The
+ * driver does not do that (it waits for the interrupt); the big lock is let go meanwhile, as
+ * the job's own reads and writes of memory may need it.
+ */
+static void vpu_finish(X2000Vpu *v)
+{
+    if (qatomic_read(&v->working)) {
+        bql_unlock();
+        qemu_mutex_lock(&v->lock);
+        while (v->working) {
+            qemu_cond_wait(&v->cond, &v->lock);
+        }
+        qemu_mutex_unlock(&v->lock);
+        bql_lock();
+    }
+    vpu_end(v);
+}
+
+/* (big lock held) a job given to the unit's thread; its interrupt is down until the job's end */
+static void vpu_start(X2000Vpu *v, bool list, uint32_t addr, uint32_t val)
+{
+    timer_del(v->done);
+    v->stat = v->pending = 0;
+    vpu_irq(v);
+    v->job_list = list;
+    v->job_addr = addr;
+    v->job_val = val;
+    v->job_ns = 0;
+    v->job_start = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    v->open = true;
+    qemu_mutex_lock(&v->lock);
+    v->working = true;
+    qemu_cond_broadcast(&v->cond);
+    qemu_mutex_unlock(&v->lock);
+}
+
+/* ---- the processors' side ---- */
+
 static uint64_t vpu_read(void *opaque, hwaddr addr, unsigned size)
 {
     X2000Vpu *v = opaque;
 
+    vpu_finish(v);
     switch (addr) {
     case SCH_GLBC: return v->glbc;
     case CFGC_SW_RESET: return 4;               /* the bus is idle: a reset has always finished */
@@ -539,18 +694,25 @@ static void vpu_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     X2000Vpu *v = opaque;
 
+    vpu_finish(v);
     switch (addr) {
     case CFGC_SW_RESET:
         if (val & 2) {
-            v->stat = 0;
+            timer_del(v->done);
+            v->stat = v->pending = 0;
         }
         break;
     case CFGC_ACM_CTRL:
         if (val & 1) {
-            vpu_run_list(v, val & 0xffffff80);
+            vpu_start(v, true, val & 0xffffff80, 0);
+            return;
         }
         break;
     default:
+        if (vpu_is_trigger(addr, val)) {
+            vpu_start(v, false, addr, val);
+            return;
+        }
         vpu_reg_write(v, addr, val);
     }
     vpu_irq(v);
@@ -565,7 +727,9 @@ void x2000_vpu_reset(X2000State *s)
 {
     X2000Vpu *v = s->vpu;
 
-    v->glbc = v->stat = 0;
+    vpu_finish(v);
+    timer_del(v->done);
+    v->glbc = v->stat = v->pending = 0;
     memset(v->jpgc, 0, sizeof(v->jpgc));
     memset(v->regs, 0, 0x100000);
     vpu_irq(v);
@@ -578,6 +742,11 @@ void x2000_vpu_init(X2000State *s, MemoryRegion *sysmem)
     s->vpu = v;
     v->s = s;
     v->regs = g_malloc0(0x100000);
+    qemu_mutex_init(&v->lock);
+    qemu_cond_init(&v->cond);
+    v->end_bh = qemu_bh_new(vpu_end_bh, v);
+    v->done = timer_new_ns(QEMU_CLOCK_VIRTUAL, vpu_done, v);
+    qemu_thread_create(&v->thread, "helix", vpu_thread, v, QEMU_THREAD_DETACHED);
     memory_region_init_io(&v->io, OBJECT(s), &vpu_ops, v, "x2000.helix", 0x100000);
     memory_region_add_subregion(sysmem, X2000_VPU, &v->io);
 }

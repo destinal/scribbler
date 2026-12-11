@@ -16173,3 +16173,22 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   From the status screen: press, 7 right to "Advanced", press, then 2 right "Belt test" or 3 right "Auto-Calibrate", press.
 - **Open:** the AT32F415 OTG cable (U1 heads) is not held; the CR-10 SE's Y peaks 2-4 % low on simulated chips (job accel) are
   not explained by this (here, on chip-side sensors, the peaks sit on the nearest bins in both modes).
+
+## K1 family: the video unit works beside the processors; cam_app no longer quits at boot (2026-12-11, job cams3)
+
+- **Before:** in some boots of a K1C or K1 Max (1 of 5 here, 4 of 5 in an earlier job at a higher host load) cam_app quit
+  30-40 s after it started: "Unable to decode video frame" in its log, no driver error in dmesg, so no live view and no
+  timelapse until the next start. libhardware2's v4l2_jpeg_decoder_work gives each picture 300 ms (select()).
+- **Why:** the driver (ingenic-vcodec/helix: helix_ops.c, helix_drv.c) schedules with v4l2-m2m, a FIFO; nothing in it
+  starves one context. But x2000_vpu.c did a whole picture inside the processor's write that starts the list, with the big
+  lock held: a 720p JPEG picture (cam_app, 15 a second) took that processor 15 ms, the boot animation's (25 a second) 6 ms
+  (virtual time, from a register trace). The guest's processors were busy without a break from about 13 s to 48 s of a boot
+  (/proc/stat: 0 % idle) while the boot animation ran, and cam_app's jobs came up to 250-275 ms apart - near its 300 ms.
+- **Now:** a job (a list, or a trigger written directly) goes to a thread of the unit's own (vpu_thread); the main loop
+  takes its end in a bottom half and gives the status and interrupt when the thread has finished and not before the real
+  unit's time (JPEG 0.5 ms + 1.25 us a macroblock, H.264 0.5 ms + 2 us). A register touched while the thread works waits
+  for it with the big lock let go (the driver never does that). SW reset and machine reset cancel a pending end.
+- **Seen:** K1C (1.3.3.5, chips simulated, fast heating, outside off, skip_setup): cam_app and mjpg_streamer alive at 70,
+  120 and 180 s in 10 of 10 boots, host load 5-25 (the cycle before, same session, old build: 1 of 5 failed). K1 Max (new,
+  same firmware): 5 of 5 (load 5-11), live view on :8080 shows the chamber. The guest is still busy from 13 to 48 s.
+- An IDCT that leaves out zero coefficients (same output) was tried and was not faster; not kept.

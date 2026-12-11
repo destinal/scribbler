@@ -529,7 +529,10 @@ to a real one.
   timelapse and the AI. The decoder is the real JPEG decoding. The encoder is not the real unit's:
   its IDR pictures are Intra 16x16 with their residual (a picture like a real encoder's), and
   its P pictures send the macroblocks that changed as raw samples and skip the rest. Any H.264
-  decoder reads them; the bit rate is higher than the real unit's while something moves.
+  decoder reads them; the bit rate is higher than the real unit's while something moves. The unit
+  works beside the processors, as the real one does: a picture is done on a thread of the
+  emulator's own while the guest runs on, and its interrupt comes when that is finished and not
+  before the real unit's time (a 720p JPEG picture about 5 ms, an H.264 one about 8 ms).
 - **The Creality T113 printers**: their cam_app takes the camera's own H.264, so their camera sends it
   (UVC's frame-based format). It is not a real camera's encoder, which searches for motion: each
   changed macroblock is coded again as Intra 16x16 with its residual (QP 28, Baseline, CAVLC) and
