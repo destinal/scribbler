@@ -401,6 +401,9 @@ static int sim_owner(TjcSim *t, SimRef *r)
 
 static void sim_timer_set(TjcSim *t, int id);
 static void sim_anim_start(TjcSim *t, int id);
+static void sim_call(TjcSim *t, int64_t at);
+static void sim_anim_write(TjcSim *t, int id, int chg);
+static bool sim_anim_valid(TjcSim *t, int vid);
 
 /* whether an assignment would store what the attribute already holds (and be accepted) */
 static bool sim_same_value(TjcSim *t, SimRef *r, SimVal *v)
@@ -477,6 +480,9 @@ static int sim_write(TjcSim *t, SimRef *r, SimVal *v)
     uint32_t fl = sim_desc_flags(t, r), a = sp32(t, r->desc + 4), size = fl >> 8;
     int ty_ = fl & 15, owner = sim_owner(t, r), chg = sp8(t, r->desc + 19);
 
+    if (owner >= 0 && sim_type(t, owner) == TY_GMOV && chg == 1 && (v->str || !sim_anim_valid(t, v->n))) {
+        return SIM_SILENT;                       /* not an animation resource: nothing stored, no reply (SPEC 7.7) */
+    }
     if (owner >= 0 && !(sim_same_value(t, r, v) && sim_redraw_same(t, owner))) {
         sim_invalidate(t, owner);
     }
@@ -523,8 +529,8 @@ static int sim_write(TjcSim *t, SimRef *r, SimVal *v)
 
         if (oty == TY_TIMER) {
             sim_timer_set(t, owner);
-        } else if (oty == TY_GMOV && (chg == 1 || chg == 2 || chg == 4)) {
-            sim_anim_start(t, owner);
+        } else if (oty == TY_GMOV) {
+            sim_anim_write(t, owner, chg);
         }
     }
     return SIM_OK;
@@ -912,7 +918,7 @@ static void sim_timer_set(TjcSim *t, int id)
     uint32_t b = t->mem[id];
     int i;
 
-    for (i = 0; i < t->ntimers && t->timers[i].id != id; i++) {
+    for (i = 0; i < t->ntimers && (t->timers[i].id != id || t->timers[i].inertia); i++) {
     }
     if (!sr8(t, b + 30) || sim_event(t, id, EV_TIMER) < 0) {
         if (i < t->ntimers) {
@@ -926,7 +932,74 @@ static void sim_timer_set(TjcSim *t, int id)
         }
         t->ntimers++;
     }
-    t->timers[i] = (SimTimer){ id, sim_now_ms(t) + sr16(t, b + 28), sr16(t, b + 28) };
+    t->timers[i] = (SimTimer){ id, sim_now_ms(t) + sr16(t, b + 28), sr16(t, b + 28), false, 0 };
+}
+
+/* ---- animations (SPEC 7.7): the position is computed from a start time on the panel's clock; drawing one while it
+ * plays stores the position in `tim`, picks the frame, and sets when it is due again */
+
+static bool sim_anim_valid(TjcSim *t, int vid)
+{
+    uint32_t base;
+    int n = 0;
+
+    return sim_anim_frame(t, vid, 0, &base, &n) && n > 0;
+}
+
+static int sim_anim_dis(TjcSim *t, int id)
+{
+    return MAX(sr16(t, t->mem[id] + 62), 1);
+}
+
+/* (re)started at position `pos` */
+static void sim_anim_restart(TjcSim *t, SimAnim *a, int32_t pos)
+{
+    int64_t now = sim_now_ms(t);
+    int dis = sim_anim_dis(t, a->id);
+
+    a->start = now - (int64_t)pos * 100 / dis;
+    sw32(t, t->mem[a->id] + 64, (int32_t)((now - a->start) * dis / 100));
+    a->due = now;
+}
+
+/* the frame for position p: the one whose [start, start + delay) holds it; the frame count past the last */
+static int sim_anim_frame_at(TjcSim *t, int id, int64_t p, int64_t *ends)
+{
+    uint32_t base;
+    int n = 0;
+
+    *ends = 0;
+    if (!sim_anim_frame(t, sr16(t, t->mem[id] + 56), 0, &base, &n) || n <= 0) {
+        return 0;
+    }
+    for (int i = 0; i < n; i++) {
+        int64_t fs = (int32_t)sp32(t, base + 40 * i + 28), fd = sp16(t, base + 40 * i + 24);
+
+        if (p >= fs && p < fs + fd) {
+            *ends = fs + fd;
+            return i;
+        }
+    }
+    return p < 0 ? 0 : n;
+}
+
+/* its resource's frame count and length into `qty` and `stim` (and with `size`, the animation's size into w and h) */
+static void sim_anim_load(TjcSim *t, int id, bool size)
+{
+    uint32_t b = t->mem[id], h = t->anims_at + 76 * sr16(t, b + 56), base;
+    int n = 0;
+
+    if (!sim_anim_frame(t, sr16(t, b + 56), 0, &base, &n) || n <= 0) {
+        return;
+    }
+    sw32(t, b + 76, n);
+    sw32(t, b + 68, (int32_t)sp32(t, base + 40 * (n - 1) + 28) + sp16(t, base + 40 * (n - 1) + 24));
+    if (size) {
+        sw16(t, b + 44, sp16(t, h + 16));
+        sw16(t, b + 46, sp16(t, h + 18));
+        sw16(t, b + 48, (int16_t)sr16(t, b + 40) + (int16_t)sr16(t, b + 44) - 1);
+        sw16(t, b + 50, (int16_t)sr16(t, b + 42) + (int16_t)sr16(t, b + 46) - 1);
+    }
 }
 
 static void sim_anim_start(TjcSim *t, int id)
@@ -935,46 +1008,116 @@ static void sim_anim_start(TjcSim *t, int id)
 
     if (!a) {
         if (t->nanim == ARRAY_SIZE(t->anims)) {
-            return;
+            return;                              /* past 32 a page: never started or advanced */
         }
         a = &t->anims[t->nanim++];
     }
-    *a = (SimAnim){ id, sim_now_ms(t), 0 };
+    *a = (SimAnim){ id, 0, 0, -1, sr8(t, t->mem[id] + 58) };
+    sim_anim_load(t, id, false);
+    sim_anim_restart(t, a, (int32_t)sr32(t, t->mem[id] + 64));
+    if (a->en != 1) {
+        a->due = -1;
+    }
 }
 
-/* the frame an animation shows now; the time of its next frame change in *next (ms), or -1 */
-static int sim_anim_now(TjcSim *t, SimAnim *a, int64_t now, int64_t *next)
+/* drawing it (sim_redraw, shown or not): while it plays, its position into `tim`, the frame, the next due time; at the
+ * end it loops or stops, and its play-finished code is scheduled */
+static void sim_anim_drawn(TjcSim *t, int id)
 {
-    uint32_t b = t->mem[a->id], base;
-    int n = 0, dis = MAX(sr16(t, b + 62), 10);
-    uint32_t e0 = sim_anim_frame(t, sr16(t, b + 56), 0, &base, &n);
-    int64_t total = 0, el, at = 0;
+    SimAnim *a = sim_anim_of(t, id);
+    uint32_t b = t->mem[id];
+    int64_t now = sim_now_ms(t), p, ends;
+    int dis = sim_anim_dis(t, id);
 
-    *next = -1;
-    if (!e0 || n < 2 || sr8(t, b + 58) != 1) {
-        return a->frame;
+    if (!a || sr8(t, b + 58) != 1) {
+        return;
     }
-    for (int i = 0; i < n; i++) {
-        total += sp16(t, base + 40 * i + 24);
+    p = (now - a->start) * dis / 100;
+    sw32(t, b + 64, (int32_t)p);
+    a->frame = sim_anim_frame_at(t, id, p, &ends);
+    if (ends) {
+        a->due = now + MAX(MAX(ends - p, 100) * 100 / dis, 10);
+        return;
     }
-    if (total <= 0) {
-        return a->frame;
+    if (sr8(t, b + 59)) {                        /* loop: back to the start (the lateness is dropped) */
+        sw32(t, b + 64, 0);
+        a->frame = 0;
+        a->start = now;
+        sim_anim_frame_at(t, id, 0, &ends);
+        a->due = now + MAX(MAX(ends, 100) * 100 / dis, 10);
+        sim_call(t, sim_event(t, id, EV_PLAYED));
+        return;
     }
-    el = (now - a->t0) * dis / 100;
-    if (!sr8(t, b + 59) && el >= total) {
-        return n - 1;
-    }
-    int64_t pos = el % total;
-    for (int i = 0; i < n; i++) {
-        int d = sp16(t, base + 40 * i + 24);
+    sim_call(t, sim_event(t, id, EV_PLAYED));    /* it sees en 0 and tim = stim already */
+    sw8(t, b + 58, 0);
+    sw32(t, b + 64, (int32_t)sr32(t, b + 68));
+    a->en = 0;
+    a->due = -1;
+}
 
-        if (pos < at + d) {
-            *next = now + (at + d - pos) * 100 / dis + 1;
-            return i;
+/* whether drawing it now would show another frame than the one on the screen (while it plays): only then can a redraw
+ * of what overlaps it change a pixel there (it would also store a fresher `tim`, which nothing then reads) */
+static bool sim_anim_moved(TjcSim *t, int id)
+{
+    SimAnim *a = sim_anim_of(t, id);
+    int64_t ends;
+
+    if (!a || sr8(t, t->mem[id] + 58) != 1) {
+        return false;
+    }
+    int fr = sim_anim_frame_at(t, id, (sim_now_ms(t) - a->start) * sim_anim_dis(t, id) / 100, &ends);
+
+    return fr != a->frame || !ends;
+}
+
+/* a write to one of its attributes (by its handler: 1 vid, 2 en, 4 tim, 5 dis); it is redrawn after it */
+static void sim_anim_write(TjcSim *t, int id, int chg)
+{
+    SimAnim *a = sim_anim_of(t, id);
+    uint32_t b = t->mem[id];
+    int en = sr8(t, b + 58);
+    int64_t ends;
+
+    if (!a) {
+        return;
+    }
+    switch (chg) {
+    case 1:                                      /* another resource: its frames, length and size, from the start */
+        sw32(t, b + 64, 0);
+        sim_anim_load(t, id, true);
+        a->frame = 0;
+        sim_anim_restart(t, a, 0);
+        break;
+    case 2:
+        if (en == a->en) {
+            return;
         }
-        at += d;
+        a->en = en;
+        if (en == 0) {
+            sw32(t, b + 64, 0);
+            a->frame = 0;
+            a->due = -1;
+        } else if (en == 1) {
+            int32_t tim = (int32_t)sr32(t, b + 64);
+
+            sim_anim_restart(t, a, tim < (int32_t)sr32(t, b + 68) ? tim : 0);
+        } else {
+            a->due = -1;                         /* paused: tim and the frame stay as at the last draw */
+        }
+        return;
+    case 4:                                      /* seek: the frame for it is drawn even when paused or stopped */
+        sim_anim_restart(t, a, (int32_t)sr32(t, b + 64));
+        a->frame = sim_anim_frame_at(t, id, (int32_t)sr32(t, b + 64), &ends);
+        break;
+    case 5:
+        sim_anim_restart(t, a, (int32_t)sr32(t, b + 64));
+        break;
+    default:
+        return;
     }
-    return n - 1;
+    if (en != 1) {
+        a->due = -1;
+    }
 }
 
 /* `init N`: a component's start on the page */
@@ -993,9 +1136,7 @@ static int sim_init_obj(TjcSim *t, int id)
         }
         break;
     case TY_GMOV:
-        if (sr8(t, t->mem[id] + 58) == 1) {
-            sim_anim_start(t, id);
-        }
+        sim_anim_start(t, id);
         break;
     }
     return SIM_OK;
@@ -1031,6 +1172,7 @@ static void sim_enter_page(TjcSim *t, int n)
     t->bg_snap = false;
     t->touch_cap = -1;
     t->pressed = -1;
+    t->st_id = -1;
     t->run = t->start_code;
 }
 
@@ -1108,15 +1250,200 @@ static int sim_click(TjcSim *t, int id, int press)
     return SIM_OK;
 }
 
+/* a slider's value follows the finger (SPEC part 1, 5.6): the place along it from its start (the left, or the
+ * bottom row of a vertical one) less half the thumb, within 0..length - thumb; whether the value changed */
+static bool sim_slider_follow(TjcSim *t, int id, int x, int y, bool press)
+{
+    uint32_t b = t->mem[id];
+    SimRect r = sim_rect(t, id);
+    int mode = sr8(t, b + 56), maxv = sr16(t, b + 68), minv = sr16(t, b + 70), old = sr16(t, b + 66);
+    int tw, th, len, tl, pos, val;
+    int p0 = sim_slider_geom(t, id, r, old, &tw, &th, &len, &tl);
+
+    pos = (mode ? r.y + r.h - 1 - y : x - r.x) - tl / 2;
+    pos = MAX(0, MIN(pos, len - tl));
+    val = len > tl ? pos * (maxv - minv + 1) / (len - tl) + minv : minv;
+    val = MIN(val, maxv);
+    if (press || sim_slider_geom(t, id, r, val, &tw, &th, &len, &tl) != p0) {
+        sim_invalidate(t, id);
+    }
+    sw16(t, b + 66, val);
+    return val != old;
+}
+
+
+/* the finger moved while down: the pressed slider follows it (its slide code runs when the value changes); a sliding
+ * text follows at the touch controller's next poll (sim_stext_poll) */
+static void sim_touch_move(TjcSim *t, int x, int y)
+{
+    int id = t->pressed;
+
+    if (id < 0 || !(sim_state(t, id) & ST_VIS) || sim_type(t, id) != TY_SLIDER) {
+        return;
+    }
+    if (sim_slider_follow(t, id, x, y, false)) {
+        int64_t code = sim_event(t, id, EV_SLIDE);
+
+        if (code >= 0) {
+            sim_call(t, code);
+        }
+    }
+}
+
+/* ---- sliding text: drag and inertia (SPEC 7.6) */
+
+/* x / 2^n rounded down, as an arithmetic shift does */
+static int sim_asr(int x, int n)
+{
+    return x >= 0 ? x >> n : -((-x + (1 << n) - 1) >> n);
+}
+
+static int sim_inertia_of(TjcSim *t, int id)
+{
+    for (int i = 0; i < t->ntimers; i++) {
+        if (t->timers[i].inertia && t->timers[i].id == id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static void sim_stext_press(TjcSim *t, int id, int y)
+{
+    int k = sim_inertia_of(t, id);
+
+    t->st_id = id;
+    t->st_last = y;
+    t->st_speed = 0;
+    t->st_poll = sim_now_ms(t) / SIM_TOUCH_POLL_MS;
+    sw8(t, t->mem[id] + 67, 1);                  /* the scroll bar shows */
+    if (k >= 0) {
+        memmove(&t->timers[k], &t->timers[k + 1], (t->ntimers - k - 1) * sizeof(SimTimer));
+        t->ntimers--;
+    }
+}
+
+/* the release: the inertia speed from where the text is and how fast the finger went, and an entry in the timer
+ * table that moves it every 100 ms (none when the table is full: one place is the panel's own) */
+static void sim_stext_release(TjcSim *t, int id)
+{
+    uint32_t b = t->mem[id];
+    int32_t vy = (int32_t)sr32(t, b + 96), maxy = (int32_t)sr32(t, b + 92);
+    int v = vy < 0 ? 16 : vy > maxy ? -16 : sim_asr(t->st_speed * sr8(t, b + 69), 3);
+
+    t->st_id = -1;
+    sim_invalidate(t, id);
+    if (t->ntimers < SIM_NTIMERS - 1) {
+        t->timers[t->ntimers++] = (SimTimer){ id, sim_now_ms(t) + 100, 100, true, v };
+    }
+}
+
+/* the touch controller's poll (every 32 ms of the panel's clock) while a sliding text is held: it follows the finger
+ * 1:1; the smoothed speed is updated on every poll, so holding still halves it */
+static void sim_stext_poll(TjcSim *t, int64_t now)
+{
+    int id = t->st_id;
+    int64_t poll = now / SIM_TOUCH_POLL_MS;
+
+    if (id < 0 || !t->tdown || poll == t->st_poll || t->run >= 0 || !t->page_drawn) {
+        return;
+    }
+    t->st_poll = poll;
+    uint32_t b = t->mem[id];
+    int dy = t->st_last - t->ty;
+
+    t->st_speed = sim_asr(t->st_speed + dy, 1);
+    if (dy) {
+        int32_t maxy = (int32_t)sr32(t, b + 92);
+        int32_t vy = (int32_t)sr32(t, b + 96) + dy;
+
+        sw32(t, b + 96, MAX(-32, MIN(vy, maxy + 32)));   /* drawing would hold it there before the next poll */
+        t->st_last = t->ty;
+        sim_invalidate(t, id);
+        if (!(poll & 1)) {
+            sim_call(t, sim_event(t, id, EV_SLIDE));
+        }
+    }
+}
+
+static int sim_decay(int v)
+{
+    return v * 420 / 512;                        /* toward zero */
+}
+
+/* an inertia tick (the entry already re-armed): the text coasts, springs back from past an end, the scroll bar goes
+ * a second after it stops; whether the entry stays */
+static bool sim_inertia_tick(TjcSim *t, SimTimer *tm)
+{
+    uint32_t b = t->mem[tm->id];
+    int32_t vy = (int32_t)sr32(t, b + 96), maxy = (int32_t)sr32(t, b + 92);
+    int v = tm->v;
+
+    if (v) {
+        if (vy < 0) {
+            vy += v;
+            v = sim_decay(v);
+            if (vy >= 0) {
+                vy = 0;
+                v = 0;
+            } else if (vy <= -32) {
+                v = 16;
+            }
+        } else if (vy > maxy) {
+            vy += v;
+            v = sim_decay(v);
+            if (vy <= maxy) {
+                vy = maxy;
+                v = 0;
+            } else if (vy >= maxy + 32) {
+                v = -16;
+            }
+        } else {
+            vy += v;
+            v = sim_decay(v);
+        }
+        sw32(t, b + 96, vy);
+        tm->v = v;
+        sim_invalidate(t, tm->id);
+        if (v) {
+            return true;
+        }
+    }
+    if (sr8(t, b + 67) == 1) {
+        if (vy < 0) {
+            tm->v = 16;
+        } else if (vy > maxy) {
+            tm->v = -16;
+        } else {
+            sw8(t, b + 67, 2);
+            tm->period = 1000;
+            tm->due += 900;
+        }
+        return true;
+    }
+    sw8(t, b + 67, 0);
+    sim_invalidate(t, tm->id);
+    return false;
+}
+
 /* a touch from the screen: hit-test from the top layer down, strictly inside a component's edges */
 static void sim_touch_event(TjcSim *t, unsigned x, unsigned y, bool down)
 {
     int id = -1;
 
     if (down == t->tdown) {
+        if (down && ((int)x != t->tx || (int)y != t->ty)) {
+            t->tx = x;
+            t->ty = y;
+            if (t->page >= 0 && !t->asleep) {
+                sim_touch_move(t, x, y);
+            }
+        }
         return;
     }
     t->tdown = down;
+    t->tx = x;
+    t->ty = y;
     if (t->page < 0) {
         return;
     }
@@ -1156,10 +1483,20 @@ static void sim_touch_event(TjcSim *t, unsigned x, unsigned y, bool down)
         id = t->pressed;
         t->pressed = -1;
         if (id < 0 || !(sim_state(t, id) & ST_VIS)) {
+            t->st_id = -1;
             return;
         }
     }
     sim_touch_look(t, id, down);
+    if (sim_type(t, id) == TY_SLIDER && down) {
+        sim_slider_follow(t, id, x, y, true);
+    } else if (sim_type(t, id) == TY_SLTEXT) {
+        if (down) {
+            sim_stext_press(t, id, y);
+        } else if (t->st_id == id) {
+            sim_stext_release(t, id);
+        }
+    }
     int64_t code = sim_event(t, id, down ? EV_PRESS : EV_RELEASE);
     if (code < 0) {
         sim_redraw(t);
@@ -1903,6 +2240,158 @@ static void sim_tw_byte(TjcSim *t, uint8_t c, int64_t at_ns)
     }
 }
 
+/* ---- program download (`whmi-wri SIZE,BAUD,RES`, SPEC part 2, 8): the program goes into the flash where the
+ * emulated panel keeps it (0x160000), 4096 bytes a block, each answered 05; then the panel starts again with it */
+
+/* the program in flash read again (after a download, or one cut short): its tables, a panel memory of its size, no
+ * picture of the old one kept */
+static void sim_reload(TjcSim *t)
+{
+    for (int i = 0; i < SIM_PICCACHE; i++) {
+        g_free(t->pics[i].px);
+        g_free(t->pics[i].alpha);
+        memset(&t->pics[i], 0, sizeof(t->pics[i]));
+    }
+    t->ok = sim_parse(t);
+    g_free(t->ram);
+    t->ram = t->ok ? g_malloc0(t->ram_size) : NULL;
+}
+
+static void sim_dl_end(TjcSim *t)
+{
+    timer_del(t->dl_timer);
+    t->dl = DL_NONE;
+    sim_reload(t);
+}
+
+/* the download screen: our own, a bar that fills as the blocks come (the panel shows text in its built-in font);
+ * red where the download stopped */
+static void sim_dl_screen(TjcSim *t, bool fresh)
+{
+    const int x0 = 200, y0 = 228, w = 400, h = 24;
+    int fill = t->dl_size ? (int)((uint64_t)t->dl_got * (w - 4) / t->dl_size) : 0;
+    uint16_t c = t->dl == DL_STOPPED ? 0xf800 : 0xffff;
+
+    if (fresh) {
+        for (int i = 0; i < SIM_W * SIM_H; i++) {
+            t->fb[i] = 0;
+        }
+        for (int x = x0; x < x0 + w; x++) {
+            t->fb[y0 * SIM_W + x] = t->fb[(y0 + h - 1) * SIM_W + x] = 0xffff;
+        }
+        for (int y = y0; y < y0 + h; y++) {
+            t->fb[y * SIM_W + x0] = t->fb[y * SIM_W + x0 + w - 1] = 0xffff;
+        }
+        sim_dirty(t, 0, 0, SIM_W, SIM_H);
+    }
+    if (t->dl == DL_STOPPED) {
+        fill = w - 4;
+    }
+    for (int y = y0 + 2; y < y0 + h - 2; y++) {
+        for (int x = x0 + 2; x < x0 + 2 + fill; x++) {
+            t->fb[y * SIM_W + x] = c;
+        }
+    }
+    sim_dirty(t, x0, y0, w, h);
+}
+
+/* `whmi-wri` / `whmi-wris` on receipt: the line goes over to BAUD, the room is erased, and 05 comes about 250 ms later */
+static void sim_dl_start(TjcSim *t, const uint8_t *p, unsigned n, bool resume)
+{
+    char a[64];
+    unsigned long size, baud;
+    char *e;
+    uint32_t room = t->m->flash_size - TJC_FLASH_PROGRAM;
+
+    n = MIN(n, sizeof(a) - 1);
+    memcpy(a, p, n);
+    a[n] = 0;
+    size = strtoul(a, &e, 10);
+    if (*e != ',') {
+        return;
+    }
+    baud = strtoul(e + 1, &e, 10);
+    if (*e != ',' || !size) {
+        return;
+    }
+    g_queue_clear_full(&t->lineq, (GDestroyNotify)g_byte_array_unref);
+    t->lineq_bytes = 0;
+    t->run = -1;
+    t->nstack = 0;
+    t->ok = false;                               /* nothing of the old program runs or is drawn now */
+    timer_del(t->wake);
+    t->dl_size = size;
+    t->dl_got = t->dl_block = 0;
+    t->dl_resume = resume;
+    if (size > room) {
+        t->dl = DL_STOPPED;                      /* "too large for destination": the panel stops, with no reply */
+        sim_dl_screen(t, true);
+        return;
+    }
+    t->dl = DL_STARTING;
+    if (baud) {
+        t->baud = baud;
+    }
+    memset(t->m->flash + TJC_FLASH_PROGRAM, 0xff, MIN(ROUND_UP(size, 4096), room));
+    tjc_flash_changed(t->m);
+    sim_dl_screen(t, true);
+    timer_mod(t->dl_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + 250 * SCALE_MS);
+}
+
+static void sim_dl_ready(void *opaque)
+{
+    TjcSim *t = opaque;
+    uint8_t ack = 0x05;
+
+    if (t->dl == DL_STARTING) {
+        t->dl = DL_BLOCKS;
+        sim_out(t, &ack, 1);
+    }
+}
+
+/* a byte of the program: written as it is; at the end of each block 05 (whmi-wris: 08 and a resume offset of 0
+ * after the first); the first block's model checked, the whole program after the last, then the panel restarts */
+static void sim_dl_byte(TjcSim *t, uint8_t c)
+{
+    static const uint8_t ack = 0x05, resume[5] = { 0x08, 0, 0, 0, 0 };
+    const uint8_t *prog = t->m->flash + TJC_FLASH_PROGRAM;
+
+    t->m->flash[TJC_FLASH_PROGRAM + t->dl_got++] = c;
+    if (++t->dl_block < 4096 && t->dl_got < t->dl_size) {
+        return;
+    }
+    t->dl_block = 0;
+    tjc_flash_changed(t->m);
+    if (t->dl_got <= 4096) {
+        const char *model = t->m->model ? t->m->model : TJC_DEFAULT_MODEL;
+        uint32_t want = sim_crc_bytes(0xffffffff, (const uint8_t *)model, strlen(model) - 1);
+
+        if (t->dl_got < 50 || want != (lduw_le_p(prog + 46) | (uint32_t)lduw_le_p(prog + 48) << 16)) {
+            t->dl = DL_STOPPED;                  /* a program for another model: the panel stops */
+            sim_dl_screen(t, false);
+            return;
+        }
+    }
+    sim_dl_screen(t, false);
+    if (t->dl_resume && t->dl_got <= 4096) {
+        sim_out(t, resume, sizeof(resume));
+    } else {
+        sim_out(t, &ack, 1);
+    }
+    if (t->dl_got < t->dl_size) {
+        return;
+    }
+    sim_reload(t);
+    if (!t->ok) {
+        t->dl = DL_STOPPED;                      /* the program's checks fail: it stays on its error screen */
+        sim_dl_screen(t, false);
+        return;
+    }
+    t->dl = DL_NONE;
+    sim_flush_eeprom(t);
+    sim_restart(t);
+}
+
 static int in_rest(SimCall *c)
 {
     sim_flush_eeprom(c->t);
@@ -2302,6 +2791,12 @@ static void sim_line_byte(TjcSim *t, uint8_t c, int64_t at_ns)
 {
     bool sum;
 
+    if (t->dl != DL_NONE) {
+        if (t->dl == DL_BLOCKS) {
+            sim_dl_byte(t, c);
+        }
+        return;
+    }
     if (t->tw_file) {
         sim_tw_byte(t, c, at_ns);
         return;
@@ -2348,6 +2843,14 @@ static void sim_line_byte(TjcSim *t, uint8_t c, int64_t at_ns)
     }
     if (n >= 7 && !memcmp(p, "connect", 7)) {
         sim_connect(t);
+        return;
+    }
+    if (n > 9 && !memcmp(p, "whmi-wri ", 9)) {
+        sim_dl_start(t, p + 9, n - 9, false);
+        return;
+    }
+    if (n > 10 && !memcmp(p, "whmi-wris ", 10)) {
+        sim_dl_start(t, p + 10, n - 10, true);
         return;
     }
     if (n == 8 && !memcmp(p, "runmod=", 7) && p[7] >= '0' && p[7] <= '2') {
@@ -2409,6 +2912,17 @@ static bool sim_timer_due(TjcSim *t)
 
         if (now > tm->due) {
             tm->due = now + tm->period;
+            if (tm->inertia) {
+                SimTimer x = *tm;
+
+                memmove(tm, tm + 1, (t->ntimers - i - 1) * sizeof(*tm));
+                if (sim_inertia_tick(t, &x)) {
+                    t->timers[t->ntimers - 1] = x;   /* the order kept round, as for timers */
+                } else {
+                    t->ntimers--;
+                }
+                return true;
+            }
             t->run = sim_event(t, tm->id, EV_TIMER);
             if (t->run >= 0) {
                 /* the next due timer is looked at after this one; keep the order round */
@@ -2423,23 +2937,23 @@ static bool sim_timer_due(TjcSim *t)
     return false;
 }
 
-/* animations whose frame changed are redrawn */
-static int64_t sim_anim_tick(TjcSim *t)
+/* on each 16 ms redraw tick, before the redraw pass: the animations playing whose due time has passed are marked for
+ * redraw (drawing them moves them on); the next tick one is due at, or -1 */
+static int64_t sim_anim_tick(TjcSim *t, bool mark)
 {
     int64_t now = sim_now_ms(t), soonest = -1;
 
     for (int i = 0; i < t->nanim; i++) {
         SimAnim *a = &t->anims[i];
-        int64_t next;
-        int fr = sim_anim_now(t, a, now, &next);
 
-        if (fr != a->frame) {
-            a->frame = fr;
+        if (a->due < 0 || sr8(t, t->mem[a->id] + 58) != 1) {
+            continue;
+        }
+        if (mark && now > a->due && t->page_drawn) {
             sim_invalidate(t, a->id);
         }
-        if (next >= 0 && (soonest < 0 || next < soonest)) {
-            soonest = next;
-        }
+        int64_t at = (MAX(a->due, now) / SIM_SCREEN_TICK_MS + 1) * SIM_SCREEN_TICK_MS;
+        soonest = soonest < 0 ? at : MIN(soonest, at);
     }
     return soonest;
 }
@@ -2481,11 +2995,18 @@ static void sim_pump(TjcSim *t)
         }
         /* idle: the redraw pass runs once in each 16 ms window of the panel's clock (its flag is used up whether or
          * not anything waits to be drawn); then at most one due timer starts */
-        anim = sim_anim_tick(t);
+        sim_stext_poll(t, now);
+        if (t->run >= 0) {
+            continue;                            /* its slide code */
+        }
         int64_t tick = now / SIM_SCREEN_TICK_MS;
         if (tick != t->last_draw_tick) {
             t->last_draw_tick = tick;
+            sim_anim_tick(t, true);
             sim_redraw(t);
+            if (t->run >= 0) {
+                continue;                        /* an animation's play-finished code */
+            }
         } else if (sim_any_pending(t)) {
             next = (tick + 1) * SIM_SCREEN_TICK_MS;
         }
@@ -2503,6 +3024,7 @@ static void sim_pump(TjcSim *t)
             sim_sleep(t);
             sim_out(t, b, 4);
         }
+        anim = sim_anim_tick(t, false);
         if (anim >= 0) {
             next = next < 0 ? anim : MIN(next, anim);
         }
@@ -2518,6 +3040,11 @@ static void sim_pump(TjcSim *t)
     }
     if (t->eep_dirty && t->eep_flush_due) {
         next = next < 0 ? t->eep_flush_due : MIN(next, t->eep_flush_due);
+    }
+    if (t->st_id >= 0 && t->tdown) {
+        int64_t poll = (sim_now_ms(t) / SIM_TOUCH_POLL_MS + 1) * SIM_TOUCH_POLL_MS;
+
+        next = next < 0 ? poll : MIN(next, poll);
     }
     if (!t->asleep && (t->thsp || t->ussp)) {
         int64_t a = t->thsp ? t->last_touch_ms + t->thsp * 1000LL : INT64_MAX;

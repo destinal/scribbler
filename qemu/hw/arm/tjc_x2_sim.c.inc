@@ -29,6 +29,7 @@
 #define SIM_STRMAX      4096             /* the longest string value handled at once */
 #define SIM_BOOT_NS     (2600LL * SCALE_MS) /* power-on to the program's start, as the emulated panel takes */
 #define SIM_TICK_MS     4                /* the panel's millisecond counter moves in 4 ms steps */
+#define SIM_TOUCH_POLL_MS 32             /* the touch controller is polled every 32 ms (SPEC 7.6) */
 #define SIM_EEP_FLUSH_MS 1024
 #define SIM_FLASH_EEPROM 0x140000        /* two copies, 64 KiB apart: 1024 bytes and a check word each */
 #define SIM_JPEG_BUFFER 1245184          /* the panel's buffer for a decoded external picture (1024 x 608 x 2) */
@@ -51,7 +52,7 @@ enum {
 };
 
 /* event slots in a component's record */
-enum { EV_PRESS = 2, EV_RELEASE = 3, EV_TIMER = 4, EV_EXIT = 5 };
+enum { EV_PRESS = 2, EV_RELEASE = 3, EV_TIMER = 4, EV_SLIDE = 4, EV_EXIT = 5, EV_PLAYED = 5 };
 
 typedef struct SimRect {
     int x, y, w, h;
@@ -73,15 +74,19 @@ typedef struct SimFont {
 } SimFont;
 
 typedef struct SimTimer {
-    int id;                             /* the timer component on the page */
+    int id;                             /* the timer component on the page (or the sliding text coasting) */
     int64_t due;                        /* in the panel's millisecond counter */
     uint32_t period;
+    bool inertia;                       /* a sliding text's inertia entry (SPEC 7.6), not a timer */
+    int v;                              /* its speed, pixels a tick */
 } SimTimer;
 
 typedef struct SimAnim {
     int id;
-    int64_t t0;                         /* when it started playing (ms), for the frame at a given time */
-    int frame;
+    int64_t start;                      /* the panel's clock (ms) at position 0: the position is computed from it */
+    int frame;                          /* the frame drawn; the frame count: past the end (the last one is drawn) */
+    int64_t due;                        /* when it is to be drawn again (ms), or -1 */
+    int en;                             /* `en` as last handled */
 } SimAnim;
 
 /* a file in the panel's RAM file system (thumbnails written with twfile) */
@@ -151,7 +156,7 @@ typedef struct TjcSim {
     /* timers, animations */
     SimTimer timers[SIM_NTIMERS];
     int ntimers;
-    SimAnim anims[16];
+    SimAnim anims[32];                  /* at most 32 animations a page take part */
     int nanim;
     QEMUTimer *wake, *boot_timer, *rx_timer;
     int64_t boot_ns;
@@ -172,7 +177,18 @@ typedef struct TjcSim {
     int touch_cap, pressed;
     bool tdown;
     int tx, ty;
+    /* the sliding text being dragged (-1: none): the touch's y at the press or the last step that moved, the
+     * smoothed speed, the 32 ms poll last served */
+    int st_id, st_last, st_speed;
+    int64_t st_poll;
+    /* a program download (`whmi-wri`): DL_* state, its size, the bytes taken, the bytes of the block being taken */
+    int dl;
+    bool dl_resume;
+    uint32_t dl_size, dl_got, dl_block;
+    QEMUTimer *dl_timer;
 } TjcSim;
+
+enum { DL_NONE, DL_STARTING, DL_BLOCKS, DL_STOPPED };
 
 /* ---- the program file */
 
@@ -462,6 +478,8 @@ static void sim_flush_eeprom(TjcSim *t);
 static void sim_pump(TjcSim *t);
 static void sim_restart(TjcSim *t);
 static void sim_out(TjcSim *t, const void *p, size_t n);
+static void sim_anim_drawn(TjcSim *t, int id);
+static bool sim_anim_moved(TjcSim *t, int id);
 
 #include "tjc_x2_sim_jpeg.c.inc"
 #include "tjc_x2_sim_draw.c.inc"
@@ -644,6 +662,9 @@ static void sim_reset(void *opaque)
         s->uart[i].lq_head = 0;
         timer_del(s->uart[i].rx_timer);
     }
+    if (s->sim->dl != DL_NONE) {
+        sim_dl_end(s->sim);
+    }
     sim_restart(s->sim);
 }
 
@@ -651,7 +672,7 @@ static void sim_touch(TjcX2 *s, unsigned x, unsigned y, bool down)
 {
     TjcSim *t = s->sim;
 
-    if (!t->booted || !t->ok) {
+    if (!t->booted || !t->ok || t->dl != DL_NONE) {
         return;
     }
     sim_touch_event(t, x, y, down);
@@ -675,6 +696,7 @@ static void tjc_sim_init(TjcX2 *s)
     t->clip = (SimRect){ 0, 0, SIM_W, SIM_H };
     t->run = -1;
     t->bg_pic = -1;
+    t->st_id = -1;
     t->baud = 115200;
     t->dx0 = 0;
     t->dx1 = SIM_W - 1;
@@ -695,6 +717,7 @@ static void tjc_sim_init(TjcX2 *s)
     tjc_touch_init(s);
     t->wake = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_wake_timer, t);
     t->boot_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_boot, t);
+    t->dl_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, sim_dl_ready, t);
     qemu_register_reset(sim_reset, s);
     sim_restart(t);
 }

@@ -155,6 +155,7 @@ def framed(text, ok=True, kind=1):
 
 # One test per instruction (and per reply rule): steps for both panels, then their replies and screens compared.
 #   t:TEXT an instruction   h:HEX raw bytes   w:SECONDS a wait   s a screendump   down:X,Y / up:X,Y / tap:X,Y a touch
+#   move:X,Y a finger moved while down   drag:X0,Y0,X1,Y1,MS[,STEPS[,HOLD]] a drag from one point to another
 SUITE = [
     ('bkcmd replies', ['t:bkcmd=3', 't:page 3', 'w:1.5', 't:n0.val=24', 't:n0.val=24', 't:bkcmd=2', 'w:0.5', 's']),
     ('bkcmd range', ['t:bkcmd=4', 't:get bkcmd', 't:bkcmd=1', 't:dim=50', 't:bkcmd=0', 't:dim=60', 't:xyz', 't:bkcmd=2', 'w:0.5']),
@@ -220,6 +221,44 @@ SUITE = [
     ('ref_stop com_stop', ['t:ref_stop', 't:t0.txt="stopped"', 'w:0.3', 's', 't:ref_star', 'w:0.3', 's',
                            't:com_stop', 't:get dp', 'w:0.3', 't:com_star', 'w:0.5']),
     ('rest', ['t:rest', 'w:4', 't:get dp', 'w:0.5', 's']),
+    # QIDI's sliders (page 58) lie under buttons: those hidden first. Each drag rests before the finger lifts: the
+    # emulated panel's touch controller reports moves a little late, and a release does not move a slider
+    ('slider touch', ['t:page 58', 'w:1.5'] + ['t:vis %d,0' % i for i in range(47, 62)] + ['w:0.3', 's'] +
+     sum((['tap:%d' % x + ',%d' % y, 'w:0.3', 't:get b[21].val', 'w:0.1'] for x, y in
+          ((290, 276), (290, 70), (290, 374), (290, 375), (290, 69), (257, 200), (256, 200), (290, 221))), []) +
+     ['s', 'down:290,300', 'w:0.3', 't:get b[21].val', 'move:290,250', 'w:0.3', 't:get b[21].val', 'move:290,200',
+      'w:0.3', 't:get b[21].val', 's', 'up:290,200', 'w:0.3', 's', 'drag:470,360,470,120,400,10,300', 'w:0.3',
+      't:get b[22].val', 'down:650,100', 'w:0.3', 'move:650,500', 'w:0.3', 'up:650,500', 'w:0.3', 't:get b[23].val',
+      'w:0.3', 's']),
+    # line breaks after a text's last character start no line (page 88's b[26] is centred vertically; QIDI's Spanish
+    # text there ends with one)
+    ('text final line break', ['t:page 88', 'w:1.5', 't:b[26].txt="N\xc3\xbamero de la m\xc3\xa1quina:\\r"', 'w:0.3', 's',
+                               't:b[26].txt="One\\r\\r"', 'w:0.3', 's', 't:b[26].txt="One\\rTwo\\r"', 'w:0.3', 's',
+                               't:b[26].txt="One\\rTwo"', 'w:0.3', 's', 't:b[26].txt="One\\r\\rTwo\\r\\r"', 'w:0.3',
+                               's']),
+    # sliding text (SPEC 7.6): page 65's b[30] (visible, empty) lies over b[25] and would take the touch. A slow drag
+    # follows 1:1 and gives no inertia; pulled past the top it stops 32 pixels out and springs back; then a flick
+    ('sliding text drag', ['t:page 65', 'w:1.5', 't:vis 30,0', 't:vis 25,1', 't:b[25].txt="%s"' % ''.join(
+        'Line %d of a long text\\r' % i for i in range(1, 31)), 'w:0.5', 't:get b[25].maxval_y', 'down:540,280',
+        'w:0.3', 'move:540,250', 'w:0.3', 'move:540,220', 'w:0.3', 'move:540,180', 'w:0.3', 'move:540,150', 'w:0.3',
+        't:get b[25].val_y', 'up:540,150', 'w:2.5', 't:get b[25].val_y', 's', 't:b[25].val_y=0', 'w:0.2',
+        'down:540,150', 'w:0.3', 'move:540,250', 'w:0.3', 'move:540,350', 'w:0.3', 't:get b[25].val_y', 's',
+        'up:540,350', 'w:2.5', 't:get b[25].val_y', 's', 't:b[25].val_y=400', 'w:0.2', 'down:540,150', 'w:0.3',
+        'move:540,50', 'w:0.3', 'move:540,10', 'w:0.3', 't:get b[25].val_y', 'up:540,10', 'w:2.5',
+        't:get b[25].val_y', 's']),
+    # a flick's coast depends on where the touch controller's 32 ms polls fall among the moves, which two separate
+    # emulators can't share: reported, not counted
+    ('sliding text flick (timing)', ['t:page 65', 'w:1.5', 't:vis 30,0', 't:vis 25,1', 't:b[25].txt="%s"' % ''.join(
+        'Line %d of a long text\\r' % i for i in range(1, 31)), 'w:0.5', 'drag:540,290,540,130,130,4', 'w:3.5',
+        't:get b[25].val_y', 'w:0.5', 's']),
+    # animations (SPEC 7.7): page 11's b[19] (two 500 ms frames) and the 750 ms icons, screendumps away from frame changes
+    ('animation frames', ['t:page 11', 'w:0.3', 's', 'w:0.6', 's', 'w:0.3', 's', 'w:0.6', 's', 'w:0.8', 's']),
+    ('animation writes', ['t:page 11', 'w:0.7', 't:b[19].en=2', 'w:0.3', 't:get b[19].en', 's', 'w:0.5', 's',
+                          't:b[19].en=1', 'w:0.2', 's', 't:b[19].tim=700', 'w:0.1', 's', 't:b[19].en=0', 'w:0.1',
+                          't:get b[19].tim', 's', 't:b[19].dis=200', 't:b[19].en=1', 'w:0.1', 's', 'w:0.25', 's',
+                          't:bkcmd=3', 't:b[19].vid=22', 't:get b[19].vid', 't:bkcmd=2', 't:b[19].en=0',
+                          't:b[19].loop=0', 't:b[19].dis=100', 't:b[19].en=1', 'w:1.3', 't:get b[19].en',
+                          't:get b[19].tim', 's']),
 ]
 
 # ---- the program's tables (enough for the masks): headers, pages, components
@@ -254,6 +293,20 @@ class Program:
         page_mem = self.u32(img)
         sta = self.f[img + (page_mem - self.page_base) + 60]
         return comps, sta
+
+    def targets(self, n):
+        """Where to tap on page n: the centre of each component with press or release code (touch captures, timers
+        and variables aside: they can't be hit), then a point near the top left corner (the page, or what covers it)."""
+        o = self.pages_at + 16 * n
+        first, count = struct.unpack_from('<HB', self.f, o)
+        out = []
+        for i in range(1, count):
+            r = self.objs_at + 206 * (first + i)
+            ev = struct.unpack_from('<6I', self.f, r + 4)
+            x, y, w, h = struct.unpack_from('<hhhh', self.f, r + 40)
+            if self.f[r] not in (5, 51, 52) and (ev[2] != 0xffffffff or ev[3] != 0xffffffff):
+                out.append((i, min(max(x + w // 2, 1), 798), min(max(y + h // 2, 1), 478)))
+        return out + [(None, 5, 5)]
 
     def masks(self, n, prev):
         """The rectangles of page n that may differ: its animations, and what it inherits without a background."""
@@ -399,11 +452,13 @@ class Panel:
                 return r
 
     def touch(self, x, y, down):
-        """A finger at screen pixel (x, y), down or up (QEMU's absolute pointer, as a VNC client sends it)."""
-        self.qmp('input-send-event', {'events': [
-            {'type': 'abs', 'data': {'axis': 'x', 'value': x * 0x7fff // 800}},
-            {'type': 'abs', 'data': {'axis': 'y', 'value': y * 0x7fff // 480}},
-            {'type': 'btn', 'data': {'down': down, 'button': 'left'}}]})
+        """A finger at screen pixel (x, y), down or up (QEMU's absolute pointer, as a VNC client sends it); with
+        down None it only moves (a drag while it is down)."""
+        ev = [{'type': 'abs', 'data': {'axis': 'x', 'value': x * 0x7fff // 800}},
+              {'type': 'abs', 'data': {'axis': 'y', 'value': y * 0x7fff // 480}}]
+        if down is not None:
+            ev.append({'type': 'btn', 'data': {'down': down, 'button': 'left'}})
+        self.qmp('input-send-event', {'events': ev})
 
     def _connect(self, port):
         for _ in range(100):
@@ -498,6 +553,24 @@ def run_steps(panels, steps, out, tag):
             time.sleep(0.15)
             for p in panels:
                 p.touch(x, y, False)
+        elif k == 'move':
+            x, y = (int(c) for c in v.split(','))
+            for p in panels:
+                p.touch(x, y, None)
+        elif k == 'drag':
+            # drag:X0,Y0,X1,Y1,MS[,STEPS[,HOLD]]: down at the start, moves in equal steps over MS milliseconds, up at
+            # the end after HOLD milliseconds at rest
+            d = [int(c) for c in v.split(',')]
+            n = d[5] if len(d) > 5 else max(2, d[4] // 20)
+            for p in panels:
+                p.touch(d[0], d[1], True)
+            for i in range(1, n + 1):
+                time.sleep(d[4] / 1000 / n)
+                for p in panels:
+                    p.touch(d[0] + (d[2] - d[0]) * i // n, d[1] + (d[3] - d[1]) * i // n, None)
+            time.sleep(d[6] / 1000 if len(d) > 6 else 0)
+            for p in panels:
+                p.touch(d[2], d[3], False)
         elif k == 'up':
             for p in panels:
                 p.touch(x, y, False)
@@ -574,6 +647,110 @@ def replay(panels, prog, a, report):
     return out
 
 
+def tap_tour(panels, prog, a):
+    """Taps on every page reached from the start pages (pages reached by a tap are added): for each target, `page N`,
+    a press held while the panel is screendumped (the pressed look), the release, a screendump, `sendme`."""
+    todo, seen, out = list(page_list(a.taps, prog.npages)), set(), []
+    seen.update(todo)
+    shown = lambda b: [b[i + 1] for i in range(len(b) - 4) if b[i] == 0x66 and b[i + 2:i + 5] == b'\xff\xff\xff']
+    while todo and len(out) < a.max_taps:
+        n = todo.pop(0)
+        for cid, x, y in prog.targets(n):
+            if len(out) >= a.max_taps:
+                break
+            tag = 'tap%d' % len(out)
+            steps = ['t:page %d' % n, 'w:1.2', 'down:%d,%d' % (x, y), 'w:0.4', 't:sendme', 'w:0.15', 's',
+                     'up:%d,%d' % (x, y), 'w:1.2', 't:sendme', 'w:0.15', 's']
+            replies, shots = run_steps(panels, steps, a.out, tag)
+            entry = {'page': n, 'id': cid, 'at': [x, y], 'replies': replies}
+            pages = shown(bytes.fromhex(replies['sim']))
+            for q in pages:
+                if q not in seen and q < prog.npages:
+                    seen.add(q)
+                    todo.append(q)
+            if len(panels) > 1:
+                entry['replies_equal'] = replies['emu'] == replies['sim']
+                mask0 = prog.masks(n, None)
+                entry['screens'] = {}
+                for k, name in enumerate(shots):
+                    q = pages[k] if k < len(pages) else n
+                    entry['screens'][name] = compare(os.path.join(a.out, 'emu-%s.ppm' % name),
+                                                     os.path.join(a.out, 'sim-%s.ppm' % name),
+                                                     prog.masks(q, mask0) if q != n else mask0,
+                                                     os.path.join(a.out, 'diff-%s.png' % name))
+                bad = [nm for nm, c in entry['screens'].items() if c.get('pixels')]
+                print('%-7s page %3d id %-4s at %3d,%3d: replies %s%s' % (
+                    tag, n, cid, x, y, 'equal' if entry['replies_equal'] else
+                    'DIFFER emu %s sim %s' % (replies['emu'], replies['sim']), ', screens differ: %s' % bad if bad else ''),
+                    flush=True)
+                for nm in shots:                 # keep the pictures of differences only
+                    if nm not in bad:
+                        for p in panels:
+                            os.unlink(os.path.join(a.out, '%s-%s.ppm' % (p.name, nm)))
+            out.append(entry)
+    return {'taps': out, 'pages': sorted(seen)}
+
+
+def download(panels, a):
+    """A program download into each panel as QIDI's uploader does it: `whmi-wri SIZE,921600,0`, the panel's 05, then
+    4096-byte blocks, each sent once the 05 for the one before has come. Each panel at its own pace (in threads);
+    then the start-up bytes of the new program and the screen of page 3."""
+    data = open(a.download, 'rb').read()
+    out = {}
+
+    def wait_ack(p, n, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            if len(p.peek()) >= n:
+                return p.take()
+            time.sleep(0.0005)
+        return p.take()
+
+    def one(p):
+        r = {'blocks': 0, 'bad': []}
+        p.take()
+        t0 = time.time()
+        p.send('whmi-wri %d,921600,0' % len(data))
+        got = wait_ack(p, 1, 10)
+        r['first'] = got.hex()
+        r['first_s'] = round(time.time() - t0, 3)
+        if got != b'\x05':
+            out[p.name] = r
+            return
+        for k in range(0, len(data), 4096):
+            p.line.sendall(data[k:k + 4096])
+            got = wait_ack(p, 1, 10)
+            r['blocks'] += 1
+            if got != b'\x05':
+                r['bad'].append((k // 4096, got.hex()))
+                break
+        r['seconds'] = round(time.time() - t0, 1)
+        out[p.name] = r
+
+    th = [threading.Thread(target=one, args=(p,)) for p in panels]
+    for t in th:
+        t.start()
+    for t in th:
+        t.join()
+    res = {'size': len(data), 'blocks_expected': (len(data) + 4095) // 4096, 'panels': out}
+    try:
+        res['start'] = wait_start(panels, 40)
+    except RuntimeError as e:
+        res['start'] = str(e)
+    for p in panels:
+        p.send('page 3')
+    time.sleep(2.0)
+    for p in panels:
+        p.shot(os.path.join(a.out, '%s-dl-p3.ppm' % p.name))
+    res['after'] = {p.name: p.take().hex() for p in panels}
+    if len(panels) > 1:
+        res['screen'] = compare(os.path.join(a.out, 'emu-dl-p3.ppm'), os.path.join(a.out, 'sim-dl-p3.ppm'), [],
+                                os.path.join(a.out, 'diff-dl-p3.png'))
+    for k, v in sorted(res.items()):
+        print('download %s: %s' % (k, v), flush=True)
+    return res
+
+
 def page_list(spec, n):
     out = []
     for part in spec.split(','):
@@ -599,6 +776,13 @@ def main():
                     'and compared with a tolerance')
     ap.add_argument('--replay', metavar='LOG', help='a captured line log ("T > HEX" lines, board to panel; .gz too) '
                     'played into both panels at its own pace, instead of the tour')
+    ap.add_argument('--taps', metavar='PAGES', help='a tap tour instead of the page tour: every component with touch '
+                    'code on these pages and on the pages the taps lead to, pressed look and result compared')
+    ap.add_argument('--max-taps', type=int, default=100000)
+    ap.add_argument('--download', metavar='TFT', help='a program download (whmi-wri) of this file into the panels '
+                    'instead of the tour; then their flash files are compared with it')
+    ap.add_argument('--only', metavar='WORDS', help='--suite: only the tests whose names contain one of these '
+                    '(comma-separated)')
     ap.add_argument('--every', type=float, default=10.0, help='--replay: seconds between screendumps')
     ap.add_argument('--until', type=float, default=1e9, help='--replay: seconds of the log to play')
     ap.add_argument('--settle', type=float, default=0.6, help='--replay: the line rests this long before each '
@@ -648,6 +832,8 @@ def main():
             tests = list(SUITE) + [colpic_test()]
             if a.jpegs:
                 tests += thumbnail_tests(a.jpegs, 4)
+            if a.only:
+                tests = [t for t in tests if any(w in t[0] for w in a.only.split(','))]
             jpeg_rects = [(x, y, w, h) for ty, x, y, w, h in prog.page(4)[0] if ty == 60]
             for k, (name, steps) in enumerate(tests):
                 replies, shots = run_steps(panels, steps, a.out, 'suite%d' % k)
@@ -663,9 +849,15 @@ def main():
                                                   'DIFFER emu %s sim %s' % (replies['emu'], replies['sim']),
                                                   ', screens differ: %s' % bad if bad else ''), flush=True)
                 report.setdefault('suite', []).append(entry)
+        if a.taps:
+            pages = []
+            report['tap_tour'] = tap_tour(panels, prog, a)
         if a.replay:
             pages = []
             report['replay'] = replay(panels, prog, a, report)
+        if a.download:
+            pages = []
+            report['download'] = download(panels, a)
         prev_mask, tour0 = None, (cpu_seconds(sim.proc.pid), time.time())
         for n in pages:
             for p in panels:
@@ -716,6 +908,14 @@ def main():
     finally:
         for p in panels:
             p.stop()
+    if a.download:
+        data = open(a.download, 'rb').read()
+        for p in panels:
+            with open(os.path.join(a.out, 'flash-%s.bin' % p.name), 'rb') as f:
+                f.seek(0x160000)
+                same = f.read(len(data)) == data
+            report['download']['flash_%s' % p.name] = same
+            print('download: %s flash holds the program: %s' % (p.name, same), flush=True)
     ok = None
     if not a.sim_only:
         same = [e['page'] for e in report['pages'] if e['a'].get('pixels') == 0 and e['b'].get('pixels') == 0]
@@ -751,8 +951,20 @@ def main():
             bad = [n for n, c in e['screens'].items() if c.get('pixels')]
             lines.append('test %-20s replies %s, screens %s' % (e['test'], 'equal' if e['replies_equal'] else 'DIFFER',
                                                               'differ %s' % bad if bad else 'equal'))
-            if bad or not e['replies_equal']:
+            if (bad or not e['replies_equal']) and not e['test'].endswith('(timing)'):
                 ok = False
+    tt = report.get('tap_tour')
+    if tt and len(panels) > 1:
+        bad_r = [e for e in tt['taps'] if not e['replies_equal']]
+        bad_s = [e for e in tt['taps'] if any(c.get('pixels') for c in e['screens'].values())]
+        lines.append('tap tour: %d taps on %d pages %s; replies differ: %d, screens differ: %d' % (
+            len(tt['taps']), len(tt['pages']), tt['pages'], len(bad_r), len(bad_s)))
+        for e in bad_r + [e for e in bad_s if e not in bad_r]:
+            lines.append('  page %d id %s at %s: replies %s, screens %s' % (
+                e['page'], e['id'], e['at'], 'equal' if e['replies_equal'] else 'emu %s sim %s' % (
+                    e['replies']['emu'], e['replies']['sim']), {k: c for k, c in e['screens'].items() if c.get('pixels')}))
+        if bad_r or bad_s:
+            ok = False
     for e in report.get('primitives', []):
         if 'a' in e:
             lines.append('primitives %d: %s differing pixels, replies %s' % (

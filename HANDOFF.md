@@ -15607,3 +15607,53 @@ Out-of-date lines found by the hwgap audit, each checked against the code first:
 - **README, "How the chips run":** the list of models whose new printers start with simulated chips now follows
   `simchips::PROVEN` / `TAKEN_OFF` as they are on main.
 cargo test -p scribbler-core: ok.
+
+## The simulated TJC panel, stage 4: touch, sliders, sliding text, animations, downloads (job tjcsim4, 2026-12-11)
+
+- **What:** the rest of stage 4 of the plan (tjcsim-work/PLAN.md) in the simulated panel (`-M tjc-x2,sim=on`), and the
+  panel's side of stage 5, the program download. Still nothing starts it from the launcher (that is stage 5's commit).
+  Written from the reading job's specification (SPEC.md, part 7.6 and 7.7 new for this) and from watching the emulated
+  panel; no decompiled or disassembled TJC code was read for it.
+- **Touch tour** (`tools/tjc-panel-compare.py --taps PAGES`): for every page given and every page the taps lead to, a
+  tap at the centre of each component with press or release code, plus one near the top left corner: `page N`, press, a
+  screendump while it is held (the pressed look), release, a screendump, `sendme`. Replies and screens compared. On
+  xindi's pages (3, 4, 5, 10, 21, 35, 88) and page 69, which a tap there leads to: 219 taps, replies 219 of 219 equal,
+  screens equal but for page 88 (below), then 25 of 25 there once fixed.
+- **Text layout:** line breaks after a text's last character start no line. The tap tour found it: an earlier tap had
+  set the language to Spanish, and page 88's vertically centred "Código del dispositivo:" ends with a line break, so it
+  was drawn 16 pixels higher than on the panel. Seen on the emulated panel with one or two breaks at the end, and with a
+  blank line in the middle (which counts); the reading side has been told (SPEC part 3, step 5 doesn't say it).
+- **Sliders** follow the finger while it is down (SPEC part 1, 5.6): the value from the place along the slider, redrawn
+  when the thumb moves, slide code on moves. QIDI's three sliders lie under buttons; the suite test hides those first:
+  equal to the emulated panel (taps at the ends and edges, moves while held, two drags).
+- **Sliding text** (SPEC 7.6): the drag runs on the touch controller's 32 ms poll and follows the finger 1:1, with a
+  smoothed speed that halves on every poll; drawing holds the offset at most 32 pixels past either end; on release the
+  text coasts (speed x `ch` / 8, decaying by 420/512 every 100 ms through the timer table) or springs back from past an
+  end; the scroll bar with `left` 1 shows from the press until a second after the motion ends, and stays inside the box.
+  The text's final line breaks count for nothing here either (30 lines, each with a line break: 720 pixels, not 744).
+  Suite: a slow drag, a pull past the top and its spring-back, a push past the bottom: the same `val_y` and `maxval_y`
+  as the emulated panel at every step, and the same screens. A flick's coast depends on where the 32 ms polls fall among
+  the finger's moves, which two separate emulators can't share: that test is reported, not counted (emulated 263,
+  simulated 328 on one run).
+- **Animations** (SPEC 7.7): the position is computed from a start time on the panel's 4 ms clock, checked on each 16 ms
+  redraw tick and stored in `tim` whenever the animation is drawn while it plays; a loop restarts at the draw that finds
+  the end (so each loop is its length plus 4-16 ms); `en=2` keeps the position of the last draw, `en=1` resumes from it,
+  `tim=` seeks, `dis=` rescales, `vid=` loads another resource (an invalid one is ignored without a reply); `qty` and
+  `stim` are filled from the resource when the page starts; the play-finished code runs before the rest of the redraw
+  pass. Suite: page 11's animations screendumped away from frame changes, unmasked, and pause, resume, seek, stop,
+  `dis`, an invalid `vid` and a non-looping end (`en` 0, `tim` = `stim`): equal to the emulated panel.
+- **Program download** (`whmi-wri SIZE,BAUD,RES`, SPEC part 2, 8): on receipt the line goes over to BAUD, the room for
+  the program is erased in the panel's flash, `05` comes 250 ms later; each 4096-byte block is written at 0x160000 +
+  offset and answered `05` (`whmi-wris`: `08` and a resume offset of 0 after the first); the first block's model is
+  checked, the whole program after the last; then the panel starts again with the new program at its saved baud. A
+  program for another model, a failed check or a size too large for the flash stops the panel, as on the real one. **One
+  deliberate difference:** while it downloads, the simulated panel shows a progress bar of its own; the panel shows text
+  in its built-in font, which isn't ours to copy. `--download TFT` (QIDI's 20,540,552-byte program into both panels, as
+  QIDI's uploader sends it): first `05` after 0.255 s (emulated 0.257 s), 5,015 of 5,015 blocks acknowledged, 228 s
+  (emulated 241 s), the same start-up bytes, page 3 identical, and both flash files hold the program byte for byte.
+- **Regression on this build:** page tour 139 of 139 pages identical outside the masks, replies 139 of 139; primitives
+  identical; suite 48 of 48 identical (the flick too, on this run); xindi's captured session replayed: 42 of 42 screens
+  identical and all 276 reply bytes equal (the number of page 4's `06` bursts depends on the emulated panel's speed
+  under load, SPEC 7.4: 61 against 62 on another run). Simulated panel under the replay: 3.9 % of a core.
+- **Harness additions:** `move:X,Y` and `drag:X0,Y0,X1,Y1,MS[,STEPS[,HOLD]]` steps; `--only WORDS` (suite tests by
+  name); `--taps PAGES` [--max-taps N]; `--download TFT`; tests whose name ends in "(timing)" are reported, not counted.

@@ -432,6 +432,7 @@ typedef struct SimText {
     uint32_t pco, bco;                  /* bco: a colour (sta 1) or a picture (sta 0, 2) */
     bool isbr, pw, nostop;
     int yshift;                         /* sliding text: the text moves up by this much */
+    int32_t *yclamp;                    /* sliding text: its val_y, held within its limits before it is drawn */
     const uint8_t *txt;
     int len;
     int *height;                        /* if set: the laid-out height (whole text) */
@@ -441,7 +442,7 @@ typedef struct SimText {
 static int sim_text_lay(TjcSim *t, SimText *a, SimFont *f, int x, int tx, int ty, int ex, int ey, bool draw,
                         int *lines, SimRect clip)
 {
-    int i = 0, px = tx, py = ty, width = 0, nl = 1;
+    int i = 0, px = tx, py = ty, width = 0, nl = 1, used = 1;
 
     while (i < a->len) {
         int code;
@@ -473,12 +474,13 @@ static int sim_text_lay(TjcSim *t, SimText *a, SimFont *f, int x, int tx, int ty
             }
         }
         width = MAX(width, px + g.w - x);
+        used = nl;
         if (draw && px <= ex && py <= ey) {
             sim_glyph_draw(t, f, &g, px, py, a->pco, clip);
         }
         px += g.w + a->spax;
     }
-    *lines = nl;
+    *lines = used;                               /* line breaks after the last character start no line (seen on the panel) */
     return width;
 }
 
@@ -514,6 +516,9 @@ static int sim_text(TjcSim *t, SimText *a)
         if (a->height) {
             *a->height = 0;
         }
+        if (a->yclamp && a->font >= 0 && a->font < t->nfonts && t->fonts[a->font].ok) {
+            *a->yclamp = 0;                      /* no text: no offset */
+        }
         return -1;
     }
     if (a->font < 0 || a->font >= t->nfonts || !t->fonts[a->font].ok) {
@@ -524,6 +529,16 @@ static int sim_text(TjcSim *t, SimText *a)
     hgt = lines * (f->height + a->spay) - a->spay;
     if (a->height) {
         *a->height = hgt;
+    }
+    if (a->yclamp) {
+        /* a sliding text's offset, as drawing it leaves it (SPEC 7.6): at most 32 pixels past either end */
+        int32_t v = *a->yclamp, maxy = MAX(hgt - (ey - b.y + 1), 0);
+
+        v = MAX(v, -32);
+        v = MIN(v, hgt - f->height);
+        v = MIN(v, maxy + 32);
+        *a->yclamp = v;
+        a->yshift = v;
     }
     tx = b.x;
     ty = b.y;
@@ -696,12 +711,15 @@ static int sim_draw_textual(TjcSim *t, int id, int ty_, SimRect r)
     a.inset = border;
     if (ty_ == TY_SLTEXT) {
         int hgt = 0;
+        int32_t vy = (int32_t)sr32(t, b + 96);
 
         a.nostop = true;
-        a.yshift = (int32_t)sr32(t, b + 96);
+        a.yshift = vy;
+        a.yclamp = &vy;
         a.height = &hgt;
         a.isbr = true;
         err = sim_text(t, &a);
+        sw32(t, b + 96, vy);
         sim_border_draw(t, r, border, c1, c2);
         /* the scroll bar */
         SimRect box = r;
@@ -710,11 +728,13 @@ static int sim_draw_textual(TjcSim *t, int id, int ty_, SimRect r)
         }
         int maxy = MAX(hgt - box.h, 0), left = sr8(t, b + 68);
         sw32(t, b + 92, maxy);
-        if (maxy > 0 && left == 2 && box.h - 20 > 20) {
-            int save = t->aph, vy = (int32_t)sr32(t, b + 96);
+        if (maxy > 0 && (left == 2 || (left == 1 && sr8(t, b + 67))) && box.h - 20 > 20) {
+            int save = t->aph;
 
             t->aph = t->aph * 60 / 128;
-            sim_fill(t, (SimRect){ box.x + box.w - 1 - 3, box.y + vy * (box.h - 20) / maxy, 4, 20 }, 0x528a);
+            int top = MAX(0, MIN(vy * (box.h - 20) / maxy, box.h - 20));   /* inside the box, also past an end */
+
+            sim_fill(t, (SimRect){ box.x + box.w - 1 - 3, box.y + top, 4, 20 }, 0x528a);
             t->aph = save;
         }
         return err;
@@ -835,38 +855,49 @@ static void sim_draw_progress(TjcSim *t, int id, SimRect r)
     }
 }
 
+/* a slider's thumb size (*tw, *th), its length and the thumb's length along it, and the thumb's position for `val` */
+static int sim_slider_geom(TjcSim *t, int id, SimRect r, int val, int *tw, int *th, int *len, int *tl)
+{
+    uint32_t b = t->mem[id];
+    int mode = sr8(t, b + 56), psta = sr8(t, b + 58);
+    int wid = sr8(t, b + 59), hig = sr8(t, b + 60);
+    int maxv = sr16(t, b + 68), minv = sr16(t, b + 70), p;
+
+    if (psta == 1) {
+        SimPic *thumb = sim_pic(t, sr16(t, b + 64));
+
+        *tw = thumb ? thumb->w : 0;
+        *th = thumb ? thumb->h : 0;
+    } else {
+        int sh = MIN(MIN(r.w, r.h), 255);
+
+        *tw = wid != 255 ? wid : sh;
+        *th = hig != 255 ? hig : sh;
+    }
+    *tw = MIN(*tw, r.w);
+    *th = MIN(*th, r.h);
+    if (psta == 0) {
+        *tw -= *tw > 0 && !(*tw & 1);
+        *th -= *th > 0 && !(*th & 1);
+    }
+    if (!*tw || !*th) {
+        *tw = *th = 0;
+    }
+    *len = mode ? r.h : r.w;
+    *tl = mode ? *th : *tw;
+    p = maxv > minv ? (val - minv) * (*len - *tl) / (maxv - minv) : 0;
+    return MAX(0, MIN(p, *len - *tl));
+}
+
 static void sim_draw_slider(TjcSim *t, int id, SimRect r)
 {
     uint32_t b = t->mem[id];
     int mode = sr8(t, b + 56), sta = sr8(t, b + 57), psta = sr8(t, b + 58);
-    int wid = sr8(t, b + 59), hig = sr8(t, b + 60);
     uint16_t back = sr16(t, b + 62), pco = sr16(t, b + 64), fillp = sr16(t, b + 78);
-    int val = sr16(t, b + 66), maxv = sr16(t, b + 68), minv = sr16(t, b + 70);
     int tw, th, len, tl, p, k;
     SimPic *thumb = psta == 1 ? sim_pic(t, pco) : NULL;
 
-    if (psta == 1) {
-        tw = thumb ? thumb->w : 0;
-        th = thumb ? thumb->h : 0;
-    } else {
-        int sh = MIN(MIN(r.w, r.h), 255);
-
-        tw = wid != 255 ? wid : sh;
-        th = hig != 255 ? hig : sh;
-    }
-    tw = MIN(tw, r.w);
-    th = MIN(th, r.h);
-    if (psta == 0) {
-        tw -= tw > 0 && !(tw & 1);
-        th -= th > 0 && !(th & 1);
-    }
-    if (!tw || !th) {
-        tw = th = 0;
-    }
-    len = mode ? r.h : r.w;
-    tl = mode ? th : tw;
-    p = maxv > minv ? (val - minv) * (len - tl) / (maxv - minv) : 0;
-    p = MAX(0, MIN(p, len - tl));
+    p = sim_slider_geom(t, id, r, sr16(t, b + 66), &tw, &th, &len, &tl);
     k = p + (mode ? th : tw) / 2;
     if (sta == 0) {
         SimPic *tp = sim_pic(t, back), *fp = sim_pic(t, fillp);
@@ -935,7 +966,10 @@ static void sim_draw_gmov(TjcSim *t, int id, SimRect r)
     SimAnim *an = sim_anim_of(t, id);
     int n = 0;
 
-    e = sim_anim_frame(t, sr16(t, b + 56), an ? an->frame : 0, &base, &n);
+    e = sim_anim_frame(t, sr16(t, b + 56), 0, &base, &n);
+    if (e && an && an->frame > 0) {
+        e = sim_anim_frame(t, sr16(t, b + 56), MIN(an->frame, n - 1), &base, &n);
+    }
     if (e) {
         sim_pic_draw(t, sim_pic_entry(t, e, base), r.x, r.y, 0, 0, r.w, r.h, r);
     }
@@ -1239,6 +1273,8 @@ static bool sim_draw_replies(TjcSim *t, int id)
     switch (sim_type(t, id)) {
     case TY_EXPIC:
         return true;
+    case TY_GMOV:
+        return sim_anim_moved(t, id);            /* drawing it now would show another frame (SPEC 7.7) */
     case TY_BUTTON: case TY_TEXT: case TY_NUMBER: case TY_SLTEXT: {
         int sta = sr8(t, b + 56);
 
@@ -1327,6 +1363,26 @@ static void sim_redraw(TjcSim *t)
             continue;
         }
         ty_ = sim_type(t, id);
+        if (ty_ == TY_GMOV && (st & ST_VISUAL)) {
+            int64_t run = t->run;
+
+            sim_anim_drawn(t, id);               /* its clock moves on, shown or not (SPEC 7.7) */
+            if (!(st & ST_VIS)) {
+                sim_set_state(t, id, 0, ST_PENDING);
+            }
+            if (t->run != run) {
+                if (st & ST_VIS) {
+                    t->aph = sr8(t, t->mem[id] + 34);
+                    sim_draw_one(t, id);
+                    t->aph = 127;
+                    sim_set_state(t, id, ST_DRAWN, ST_PENDING);
+                }
+                break;                           /* its play-finished code runs first; the pass goes on after it */
+            }
+            if (!(st & ST_VIS)) {
+                continue;
+            }
+        }
         if (!(st & ST_VIS) || !(st & ST_VISUAL)) {
             sim_set_state(t, id, 0, ST_PENDING);
             continue;
