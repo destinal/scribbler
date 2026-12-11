@@ -55,9 +55,8 @@ set to the simulated board's `/dev/serial/by-id` name
 `[virtual_sdcard]` added.
 
     scribbler create octopus generic-cb1 CB1_Debian11_Klipper_kernel5.16_20240319.img \
-        cfg=octopus-v1.1.cfg fw.mcu=klipper-octopus-v1.1.bin
+        cfg=octopus-v1.1.cfg fw.mcu=klipper-octopus-v1.1.bin run=simulated --unproven
     scribbler set octopus outside=off
-    scribbler hw octopus run mcu simulated --unproven
     scribbler start octopus
     scribbler wait octopus ready --timeout 300
 

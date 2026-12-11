@@ -826,24 +826,53 @@ pub(super) fn retitle_at_start(dir: &std::path::Path, model: &Value) -> Option<S
 /// Hardware dial's words; mixed: the chips emulated); None: the default for new printers, every chip simulated
 /// where the model is proven that way (`simchips::proven`), the printer's own computer emulated as always.
 pub fn at_create(m: &mut crate::machine::Machine, run: Option<&str>, say: &dyn Fn(&str)) -> anyhow::Result<()> {
-    if super::adopted(&m.dir) {
-        // made on its template already (`from_template`: a printer with no configuration to compare with)
-        if run.is_some_and(|r| !r.trim().is_empty()) {
-            say(&format!("run=: this printer's chips start erased and emulated; once they are flashed: scribbler hw {} run CHIP|all emulated|simulated", m.id));
-        }
-        return Ok(());
-    }
+    at_create_with(m, run, false, say)
+}
+
+/// As `at_create`; `unproven_ok`: run=simulated is taken on a model where simulated chips have not been seen
+/// through a print yet (`create ... run=simulated --unproven`, as `hw ID run ... --unproven`).
+pub fn at_create_with(m: &mut crate::machine::Machine, run: Option<&str>, unproven_ok: bool, say: &dyn Fn(&str)) -> anyhow::Result<()> {
     let run = match run.map(|r| r.trim().to_ascii_lowercase()).as_deref() {
         None | Some("") => None,
         Some("simulated") => Some(crate::simchips::SIMULATED),
         Some("emulated") | Some("mixed") => Some(crate::simchips::EMULATED),
         Some(other) => anyhow::bail!("run={other}: emulated or mixed (the chips run the device's actual firmware in emulated processors: most accurate), or simulated (our own translation of the firmware into scribbler's engine: fast, only as accurate as our translation); the printer was made, with its chips emulated"),
     };
+    if super::adopted(&m.dir) {
+        let Some(kind) = run else { return Ok(()) };
+        // a generic printer: its file was drafted from its printer.cfg while it was made (`own::at_create`), before
+        // run= was read - its chips are set now, as `hw ID run all KIND` sets them
+        if super::own::is_own(m) {
+            let lines = super::run::set(m, None, kind, unproven_ok, None).map_err(|e| {
+                anyhow::anyhow!("run={kind}: {e}. The printer was made, with its chips as its hardware file says (scribbler hw {})", m.id)
+            })?;
+            for l in lines.iter().filter(|l| !l.starts_with("from the printer's next start")) {
+                say(l);
+            }
+            m.meta["settings"]["preset_hardware"] = json!(if kind == crate::simchips::SIMULATED { "simulated" } else { "emulated" });
+            return m.save();
+        }
+        // made on its template already (`from_template`: a printer with no configuration to compare with)
+        say(&format!(
+            "run=: this printer's chips start erased and emulated; once they are flashed: scribbler hw {} run CHIP|all emulated|simulated",
+            m.id
+        ));
+        return Ok(());
+    }
     if m.model()["controllers"] == "absent" {
         // (no controller chips are emulated for this model yet: there is no machine to describe)
         return Ok(());
     }
-    let o = adopt_by(m, false, By::Create(run))?;
+    // (simulated on a model where that is not proven, asked for with --unproven: made emulated, then set as `hw ID run` sets it)
+    let late = unproven_ok && run == Some(crate::simchips::SIMULATED) && !crate::simchips::by_hand(&m.model());
+    let o = adopt_by(m, false, By::Create(if late { Some(crate::simchips::EMULATED) } else { run }))?;
+    if late {
+        for l in super::run::set(m, None, crate::simchips::SIMULATED, true, None)? {
+            if !l.starts_with("from the printer's next start") {
+                say(&l);
+            }
+        }
+    }
     if let Some(note) = crate::simchips::taken_off_note(&m.model()).filter(|_| run == Some(crate::simchips::SIMULATED)) {
         say(&note);
     }

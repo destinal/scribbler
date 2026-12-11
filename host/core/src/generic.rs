@@ -10,9 +10,10 @@
 //!   afterwards (printer.cfg stays vanilla). The machine the simulator moves is read from it at each
 //!   start, as for every printer that follows its printer.cfg;
 //! - each controller chip's Klipper firmware (`fw.NAME=klipper.bin`, NAME as printer.cfg names the chip:
-//!   `[mcu]` is "mcu", `[mcu EBBCan]` "EBBCan"), kept in the printer's fw/ as NAME.bin. The chips are
-//!   simulated (the default for a new printer: the SoC emulated, the chips simulated): their families on
-//!   generic boards have no emulated model yet (`simchips::simulated_only`).
+//!   `[mcu]` is "mcu", `[mcu EBBCan]` "EBBCan"), kept in the printer's fw/ as NAME.bin. How each chip runs is
+//!   the hardware file's to say, drafted from printer.cfg when the printer is made (`hw::netlist::own`):
+//!   emulated where the family has an emulated model (the STM32F401 and F446), simulated where it has none
+//!   (`simchips::simulated_only`); `create`'s run= chooses (simulated on this model with --unproven too).
 //!
 //! What is put on the card besides, as for every printer made with it: adb (nocry-adbd and a unit of
 //! ours, `sovol::add_adb`; on by default, chosen only when the printer is made). Nothing else: no
@@ -259,7 +260,7 @@ pub fn new_printer(
     for (chip, file, mcu) in &plan.chips {
         std::fs::copy(file, fw.join(format!("{chip}.bin"))).with_context(|| format!("copying {}", file.display()))?;
         let sha = crate::firmware::file_sha256(file)?;
-        say(&format!("chip {chip}: {} (Klipper for {mcu}), simulated", file.display()));
+        say(&format!("chip {chip}: {} (Klipper for {mcu})", file.display()));
         programs.insert(chip.clone(), json!({"file": format!("{chip}.bin"), "from": file.file_name().unwrap_or_default().to_string_lossy(), "mcu": mcu, "sha256": sha}));
     }
     if let Some(adbd) = adbd {

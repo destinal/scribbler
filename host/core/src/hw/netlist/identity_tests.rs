@@ -216,6 +216,41 @@ fn a_generic_printer_on_a_format_1_file_moves_to_format_3_at_its_next_start() {
     let _ = std::fs::remove_dir_all(&m.dir);
 }
 
+/// `create ... run=`: a generic printer's file is drafted while it is made, before run= is read - the run is set on
+/// it afterwards, as `hw ID run all KIND` sets it; simulated on this model (not proven) takes --unproven.
+#[test]
+fn a_new_generic_printer_takes_the_run_it_was_made_with() {
+    let mut m = generic_printer("runs");
+    // (a program with a dictionary, which a simulated chip speaks by)
+    let d = crate::simdict::tests::made_up("stm32f446xx", json!({}), &[], &[]);
+    std::fs::write(m.dir.join("fw").join("mcu.bin"), crate::simdict::tests::program(&d)).unwrap();
+    let d = crate::simdict::tests::made_up("stm32g0b1xx", json!({"CANBUS_FREQUENCY": 1000000}), &[], &[]);
+    std::fs::write(m.dir.join("fw").join("EBBCan.bin"), crate::simdict::tests::program(&d)).unwrap();
+    let _ = super::adopt::at_start(&mut m);
+    assert!(super::adopted(&m.dir) && super::own::is_own(&m));
+    let run_of = |m: &crate::machine::Machine, board: &str| {
+        let text = std::fs::read_to_string(m.dir.join(crate::hw::FILE)).unwrap();
+        let file = super::jsonc::parse(&text).unwrap().value;
+        (file["boards"][board]["chips"]["mcu"]["run"].clone(), file["boards"][board]["chips"]["mcu"]["unproven"].clone())
+    };
+    let said = std::cell::RefCell::new(Vec::new());
+    super::adopt::at_create_with(&mut m, Some("emulated"), false, &|l| said.borrow_mut().push(l.to_string())).unwrap();
+    // the Octopus emulated; the EBB36's G0B1 has no emulated model and stays simulated
+    assert_eq!(run_of(&m, "main").0, "emulated");
+    assert_eq!(run_of(&m, "ebbcan").0, "simulated");
+    assert_eq!(m.meta["settings"]["preset_hardware"], "emulated");
+    assert!(said.borrow().iter().any(|l| l.starts_with("chip mcu: emulated (it was simulated)")), "{:?}", said.borrow());
+    assert!(!said.borrow().iter().any(|l| l.contains("erased")), "{:?}", said.borrow());
+    // simulated: not without --unproven, and the error says how
+    let e = super::adopt::at_create_with(&mut m, Some("simulated"), false, &|_| {}).unwrap_err().to_string();
+    assert!(e.contains("--unproven") && e.contains("The printer was made"), "{e}");
+    assert_eq!(run_of(&m, "main").0, "emulated");
+    super::adopt::at_create_with(&mut m, Some("simulated"), true, &|_| {}).unwrap();
+    assert_eq!(run_of(&m, "main"), (json!("simulated"), json!(true)));
+    assert_eq!(m.meta["settings"]["preset_hardware"], "simulated");
+    let _ = std::fs::remove_dir_all(&m.dir);
+}
+
 #[test]
 fn a_generic_printer_whose_draft_differs_moves_all_the_same_and_says_what_differs() {
     let mut m = generic_printer("differs");

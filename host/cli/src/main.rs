@@ -50,12 +50,14 @@ const USAGE: &str = "usage: scribbler <command>
   os MODEL [--json]                  the operating systems a new printer of MODEL can have, the default marked: the
                                      maker's versions on this computer (or the one create downloads), the printer's
                                      other firmware lines, other systems. create's os=ID picks one
-  create NAME MODEL [IMAGE] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R] [skip_setup=on] [screen_version=N|off]
+  create NAME MODEL [IMAGE] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=off|ADBD] [without=LINK,LINK...] [chips=DIR] [print=P] [hardware=H] [run=R [--unproven]] [skip_setup=on] [screen_version=N|off]
                                      create a printer (from MODEL's firmware, or from a copy of the eMMC image IMAGE).
                                      os=ID: its operating system, one of `os MODEL` (the id, or just the version when
                                      only one has it); without it, the default (marked there), as before. A system
                                      of another firmware line makes the printer that line's model.
-                                     run=simulated|emulated|mixed: how its controller chips run.
+                                     run=simulated|emulated|mixed: how its controller chips run (simulated on a model
+                                     where simulated chips haven't been seen through a print yet needs --unproven, as
+                                     with `hw ID run`).
                                      emulated: the chip runs the device's actual firmware in an emulated processor - the
                                      most accurate, about a core of this computer per chip. simulated: our own translation
                                      of the firmware's code into scribbler's engine - fast, only as accurate as our
@@ -1041,8 +1043,10 @@ fn go(args: &[String]) -> Result<()> {
             let (Some(name), Some(model)) = (args.get(1), args.get(2)) else {
                 bail!("create NAME MODEL [IMAGE|DUMPS] [os=ID] [boot=factory|nocryboot] [shell=on] [adb=on|ADBD] [without=LINK,LINK...] [chips=DIR] [run=simulated|emulated|mixed]")
             };
+            // --unproven: run=simulated on a model where simulated chips haven't been seen through a print yet
+            let unproven = args[3..].iter().any(|a| a == "--unproven");
             let (options, image): (Vec<String>, Vec<String>) =
-                args[3..].iter().cloned().partition(|a| a.contains('=') && !Path::new(a).exists());
+                args[3..].iter().filter(|a| *a != "--unproven").cloned().partition(|a| a.contains('=') && !Path::new(a).exists());
             let mut chosen = serde_json::json!({});
             // the two dials (print=accurate|balanced|fast, hardware=emulated|mixed|simulated): set once it is made
             let mut dials = serde_json::json!({});
@@ -1060,7 +1064,7 @@ fn go(args: &[String]) -> Result<()> {
                 }
             }
             let id = machine::create_with(name, model, image.first().map(Path::new), &chosen, &|l| println!("{l}"))?;
-            scribbler_core::hw::netlist::adopt::at_create(&mut Machine::open(&id)?, run.as_deref(), &|l| println!("{l}"))?;
+            scribbler_core::hw::netlist::adopt::at_create_with(&mut Machine::open(&id)?, run.as_deref(), unproven, &|l| println!("{l}"))?;
             if dials.as_object().is_some_and(|d| !d.is_empty()) {
                 Machine::open(&id)?.set_settings(&dials)?;
             }
