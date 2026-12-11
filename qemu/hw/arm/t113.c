@@ -225,6 +225,9 @@ struct T113State {
     uint32_t pwm_regs[0x400 / 4];
     int32_t buzzer_pwm;                 /* the buzzer's channel; -1: none */
     int buzzer_hz, buzzer_duty;         /* what it was last told to do */
+    int32_t backlight_pwm;              /* the PWM channel that dims the panel's backlight (t113_backlight()); -1: none */
+    uint32_t backlight_pin;             /* ... the pin that switches it on */
+    bool backlight_low;                 /* ... lit while the channel's line is low */
 
     /* the thermal sensor (t113_ths_tick()) */
     MemoryRegion ths;
@@ -723,6 +726,41 @@ static void t113_buzzer_update(T113State *s)
         s->buzzer_duty = duty;
         sound_log("buzzer", g_get_real_time(), qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), hz, duty);
     }
+}
+
+/*
+ * The panel's backlight, on boards whose device tree has the display driver run it
+ * (lcd_pwm_used): a PWM channel sets how bright (lcd_pwm_ch, lcd_pwm_freq) and a pin switches
+ * it on (lcd_bl_en, an output that is high for on).  The K2 family: channel 5 at 10 kHz and
+ * PF0, lit while the line is low (lcd_pwm_pol = 1); the Hi and the Ender-3 V4 the same with
+ * the line high.  The window shows the picture as bright as the share of each period the
+ * line spends at its lit level (control bit 8: the level of the active part; period bits
+ * 15:0: the active part, bits 31:16: the whole cycle less one) and black while the pin is
+ * off or not an output.  A channel that is switched off leaves its line low.
+ * The machine's "backlight" (CHANNEL:PIN[:low]) says which; without it the window is always
+ * lit, as before the backlight was modelled.  Returns 0 (dark) to 256 (full).
+ */
+static int t113_backlight(T113State *s)
+{
+    int n = s->backlight_pwm, port = s->backlight_pin / 32, pin = s->backlight_pin % 32;
+    uint32_t period, whole, active;
+    bool high;
+
+    if (n < 0) {
+        return 256;
+    }
+    if (!t113_pin_is_output(s, port, pin) || !(s->pio_regs[(port * 0x30 + 0x10) / 4] & BIT(pin))) {
+        return 0;
+    }
+    if (!(s->pwm_regs[0x80 / 4] & BIT(n))) {
+        return s->backlight_low ? 256 : 0;
+    }
+    period = s->pwm_regs[(0x104 + n * 0x20) / 4];
+    whole = (period >> 16) + 1;
+    active = MIN(period & 0xffff, whole);
+    high = s->pwm_regs[(0x100 + n * 0x20) / 4] & BIT(8);
+    /* the share of the period at the lit level, in 256ths */
+    return (int)(((high != s->backlight_low) ? active : whole - active) * 256 / whole);
 }
 
 static uint64_t t113_pwm_read(void *opaque, hwaddr addr, unsigned size)
@@ -1449,7 +1487,7 @@ static bool t113_screen_update(void *opaque)
     g_autofree uint8_t *line = NULL, *ly = NULL, *lu = NULL, *lv = NULL;
     g_autofree uint32_t *pic = NULL;
     unsigned turn = s->rotate / 90 % 4;
-    int sw, sh, first = -1, last = -1;
+    int sw, sh, first = -1, last = -1, light = t113_backlight(s);
 
     if ((!vi_on && !ui_on) || w > 2048 || h > 2048) {
         return true;    /* nothing shown yet: the picture stays as it was */
@@ -1519,6 +1557,11 @@ static bool t113_screen_update(void *opaque)
                 r = (tr * a + r * (255 - a)) / 255;
                 g = (tg * a + g * (255 - a)) / 255;
                 b = (tb * a + b * (255 - a)) / 255;
+            }
+            if (light < 256) {
+                r = r * light >> 8;
+                g = g * light >> 8;
+                b = b * light >> 8;
             }
             to[x] = rgb_to_pixel32(r, g, b);
         }
@@ -3003,6 +3046,43 @@ static char *t113_get_can_status(Object *obj, Error **errp)
     return s->can_dev ? t113_can_status(s->can_dev) : g_strdup("null");
 }
 
+static char *t113_get_backlight(Object *obj, Error **errp)
+{
+    T113State *s = T113_MACHINE(obj);
+
+    if (s->backlight_pwm < 0) {
+        return g_strdup("");
+    }
+    return g_strdup_printf("%d:P%c%u%s", s->backlight_pwm, 'A' + s->backlight_pin / 32, s->backlight_pin % 32,
+                           s->backlight_low ? ":low" : "");
+}
+
+static void t113_set_backlight(Object *obj, const char *value, Error **errp)
+{
+    T113State *s = T113_MACHINE(obj);
+    unsigned n, pin;
+    char port, low[8] = "";
+    int got = sscanf(value, "%u:P%c%u:%7s", &n, &port, &pin, low);
+
+    if (!*value || !strcmp(value, "none")) {
+        s->backlight_pwm = -1;
+        return;
+    }
+    if (got < 3 || n > 7 || port < 'B' || port >= 'A' + PIO_PORTS || pin > 31 || (got == 4 && strcmp(low, "low"))) {
+        error_setg(errp, "backlight: the PWM channel and the pin that switches the backlight on, and \"low\" if "
+                   "it is lit while the channel's line is low, as in 5:PF0:low (or none)");
+        return;
+    }
+    s->backlight_pwm = n;
+    s->backlight_pin = (port - 'A') * 32 + pin;
+    s->backlight_low = got == 4;
+}
+
+static char *t113_get_backlight_level(Object *obj, Error **errp)
+{
+    return g_strdup_printf("%d", (t113_backlight(T113_MACHINE(obj)) * 100 + 128) / 256);
+}
+
 static char *t113_get_touch_pin(Object *obj, Error **errp)
 {
     uint32_t pin = T113_MACHINE(obj)->touch_pin;
@@ -3064,12 +3144,14 @@ static void t113_instance_init(Object *obj)
     T113_MACHINE(obj)->touch_pin = 4 * 32 + 15;     /* PE15 */
     T113_MACHINE(obj)->eeprom_twi = 1;
     T113_MACHINE(obj)->can = -1;
+    T113_MACHINE(obj)->backlight_pwm = -1;
 }
 
 /*
  * The Creality Hi (board CR4NU200360C20): a 240 x 320 panel on the RGB pins, set up over SPI
  * (gc9307_9bit_spi_tjc_240_320), mounted on its side; on UART5 the RS-485 line with the two
- * motor drives and the RFID board that t113_rs485.c has built in.
+ * motor drives and the RFID board that t113_rs485.c has built in; the backlight on PWM5,
+ * switched on by PF0 (t113_backlight()).
  */
 static void t113_hi_instance_init(Object *obj)
 {
@@ -3080,6 +3162,8 @@ static void t113_hi_instance_init(Object *obj)
     s->rotate = 270;
     s->rs485_uart = 5;
     s->rs485_hi = true;
+    s->backlight_pwm = 5;                           /* its backlight: PWM5, switched on by PF0 */
+    s->backlight_pin = 5 * 32 + 0;
 }
 
 static void t113_machine_class_init(ObjectClass *oc, const void *data)
@@ -3175,6 +3259,13 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "leds", "What the LED strip shows now, as JSON (read while the machine runs)");
     object_class_property_add_str(oc, "can-status", t113_get_can_status, NULL);
     object_class_property_set_description(oc, "can-status", "What passed on the CAN bus, as JSON (read while the machine runs)");
+    object_class_property_add_str(oc, "backlight", t113_get_backlight, t113_set_backlight);
+    object_class_property_set_description(oc, "backlight", "The panel's backlight: the PWM channel that dims it, the pin "
+                                          "that switches it on, and \"low\" if it is lit while the channel's line is "
+                                          "low (as in 5:PF0:low); none (the default): always lit");
+    object_class_property_add_str(oc, "backlight-level", t113_get_backlight_level, NULL);
+    object_class_property_set_description(oc, "backlight-level", "How bright the backlight is now, in percent (read "
+                                          "while the machine runs)");
     object_class_property_add_str(oc, "touch-pin", t113_get_touch_pin, t113_set_touch_pin);
     object_class_property_add_str(oc, "usb-power", t113_get_usb_power, t113_set_usb_power);
     object_class_property_set_description(oc, "usb-power",

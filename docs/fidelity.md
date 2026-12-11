@@ -502,6 +502,17 @@ it is off on a new Hi.)
   emulated load, not your computer's, and an emulated core is busier than a real one, so it
   reads on the warm side.
 
+### The screen's backlight (Allwinner T113 printers)
+
+The Hi, the Ender-3 V4 and the K2 family dim their screen with a PWM channel and switch it off
+with a pin, as the boards are wired: channel 5 and PF0 (on the K2 family the light is on
+while the channel's line is low). The window shows the picture as bright as the channel's duty,
+and black while the pin is off. So the screen's brightness setting, Creality's
+`brightness.sh`, and the screen going to sleep after its idle time show in the window as on the
+printer (the stock Hi and K2 set 60 %, so their window is dimmer than before). Scaling the
+picture stands in for the panel's light. The K3 and the SPARKX boards (other channels and
+pins) aren't modelled yet: their window is always lit.
+
 ### Cameras
 
 A printer whose real model has a camera has it fitted when it is made: a part of its hardware file

@@ -2129,7 +2129,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,rotate=270,debug-uart=on,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin,rs485-boards=/m/rs485-k2.txt");
+        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,backlight=5:PF0:low,rotate=270,debug-uart=on,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin,rs485-boards=/m/rs485-k2.txt");
         let l = line(&args);
         assert!(l.contains("-serial chardev:uart3 -serial null -monitor"), "{l}");
         assert!(k2.data_options(&settings).iter().all(|(_, _, text)| text.contains("boot fd") && !text.contains("belt ")));
@@ -2170,7 +2170,9 @@ mod tests {
             &mut ends,
         );
         assert!(
-            machine.starts_with("creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,wifi=rtl8189fs,rotate=270,"),
+            machine.starts_with(
+                "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,backlight=5:PF0:low,wifi=rtl8189fs,rotate=270,"
+            ),
             "{machine}"
         );
         assert!(line(&args).contains("-nic user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15,hostfwd="), "{}", line(&args));

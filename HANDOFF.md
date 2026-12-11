@@ -15965,3 +15965,24 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
 - Boot to ready was not timed fairly: the host's load was 14-29 throughout (98 s old / 104-164 s new, both noisy).
 - Checks: cargo fmt, clippy, cargo test, fault tests a-l; t113.c and allwinner-sdhost.c compiled with -Dfar= -Dnear=
   -Dsmall= -Dinterface=; the patch applies to a clean v11.1.3.
+
+## T113 screen backlight: the window dims and goes dark with it (2026-12-11, job smallfix4)
+
+- **Before:** PWM5 and PF0 changed nothing in the window; it was always fully lit.
+- **Now:** t113.c `t113_backlight()`: machine option `backlight=CHANNEL:PIN[:low]` (colons: QEMU splits options on
+  commas) and a read-only `backlight-level` (percent, for tests). The window's picture is scaled by the share of the
+  channel's period spent at the lit level (PCR bit 8 the active part's level, PPR the active part and the whole
+  cycle; a disabled channel leaves its line low), black while the pin is not an output driven high. The Hi machine
+  (creality-hi: Hi, Ender-3 V4) has 5:PF0 by default; boards.json gives k2 and k2-pro `backlight=5:PF0:low`
+  (their DTs: lcd_pwm_ch 5, lcd_pwm_pol 1, lcd_bl_en PF0; the V4's and Ender-3 V3 Mega's: pol 0). Without the
+  option (K3: PWM0/PD17, i7: PWM7/PD20, i8: PWM7/PD16, all pol 0 - not done, unproven) the window stays lit.
+- **Seen** (my emulator and CLI): K2 (k2-stock): level 99 % through boot, 60 % once the screen program runs (its
+  setting); `brightness.sh 100/50/20/0` -> 99/50/20/0 %, screenshots' mean 25.4/13.1/4.7/0.0; the display driver's
+  `disable lcd0` (dispdbg) -> 0, black; the screen's own 3-minute sleep -> 0. Hi (hi-cfs-stock): the same through
+  brightness.sh (100 -> 99, 30 -> 30, 0 -> 0; with `:low` it read inverted, so the Hi's line is high-active), lcd
+  disable -> 0 and black, 60 % at ready. Screenshots in my job folder (runs/bl).
+- **Merge note for the item before (ddb34c6):** the camera commit 8d21bcf had dropped t113_reset()'s memsets of the
+  CPU configuration (cpucfg, r_cpucfg), TCON and DSI registers and the DMA/SPI reset, which earlier commits (61619ec,
+  ba35bdd) had put there; ddb34c6 has them again, beside the camera's t113_usb_power().
+- Checks: cargo fmt, clippy, cargo test (runner's K2 lines expect `backlight=5:PF0:low`), fault tests a-l; t113.c
+  with -Dfar= -Dnear= -Dsmall= -Dinterface=.
