@@ -4640,14 +4640,14 @@ int main(void)
             int64_t behind = 0, wait = -1;
             uint32_t seen = 0;
             int k, level = -1;
-            bool none = zh_at(&zh, 5 * 1000000LL, &p, NULL), ok, far;
+            bool none = zh_at(&zh, 5 * 1000000LL, &p, NULL), ok, past_end;
 
             for (k = 0; k < 100; k++) {
                 zh_add(&zh, k * 1000000LL, 4 * k);          /* 4 counts a millisecond */
             }
             ok = zh_at(&zh, 50500000LL, &p, &behind) && zh_at(&zh, 102 * 1000000LL, &q, NULL) && zh_at(&zh, 129 * 1000000LL, &r, NULL);
-            far = zh_at(&zh, 160 * 1000000LL, &u, NULL);
-            CHECK(!none && ok && fabs(p - 202) < 1e-9 && behind == -48500000LL && fabs(q - 408) < 1e-9 && fabs(r - 476) < 1e-9 && !far,
+            past_end = zh_at(&zh, 160 * 1000000LL, &u, NULL);
+            CHECK(!none && ok && fabs(p - 202) < 1e-9 && behind == -48500000LL && fabs(q - 408) < 1e-9 && fabs(r - 476) < 1e-9 && !past_end,
                   "Z's history: nothing while empty; between two entries (%.1f), on at the last rate past its end (%.1f), for 20 ms at most (%.1f), unknown 50 ms past it", p, q, r);
             zh_step(&zh, 99400000LL, 398);
             ok = zh_at(&zh, 99200000LL, &p, NULL) && zh_at(&zh, 100400000LL, &q, NULL);

@@ -16020,3 +16020,13 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   107 sections different from a clean clone with the new patch; a second run wrote nothing; a fresh clone came out
   identical too; my own QEMU tree (qb) through it: nothing written, the emulator builds.
 
+## CI: no Windows macro names in qemu/ (2026-12-11, job smallfix4)
+
+- tools/windows-names-check.py: fails on any identifier far, near, small or interface in qemu/'s .c, .h and .inc
+  (comments, string and character literals and #include names blanked first). check.yml has a job `qemu-names` for it.
+- It found two test functions: klipper_sim_test.c.inc's LDC1612 test (far, near -> code_3mm, code_1mm) and
+  printer_boards.c's Z-history test (far -> past_end); renamed. Stand-alone tests: klipper_sim 2685 checks,
+  printer_boards 238, both built with -Dfar= -Dnear= -Dsmall= -Dinterface=.
+- Tried on purpose: a file with each of the four as a variable, field, parameter and macro: all found; the same words
+  in comments, strings and include names: none; 664cc1c's holders.c.inc (0.1.25's failed Windows build): its `far`
+  found on all 6 lines.

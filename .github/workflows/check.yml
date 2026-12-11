@@ -1,6 +1,7 @@
 # The host crates (host/: the command line tool, the library and its C interface for the window):
-# formatted as rustfmt formats them, clean by clippy, and their tests passing. On every push to
-# main and every pull request.
+# formatted as rustfmt formats them, clean by clippy, and their tests passing; and no name in the
+# C of our QEMU machines (qemu/) that Windows' headers take for a macro. On every push to main and
+# every pull request.
 name: check
 on:
   push:
@@ -58,3 +59,13 @@ jobs:
           # the printers' work folder the tests may touch: this job's own
           SCRIBBLER_WORK: ${{ runner.temp }}/work
         run: cargo test --workspace --locked
+
+  # far, near, small and interface are macros once windows.h is in: a variable of that name broke
+  # 0.1.25's Windows emulators (tools/windows-names-check.py; comments and strings don't count)
+  qemu-names:
+    name: qemu (no Windows macro names)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: far, near, small, interface
+        run: python3 tools/windows-names-check.py

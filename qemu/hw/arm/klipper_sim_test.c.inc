@@ -1243,7 +1243,7 @@ static void test_ldc1612(void)
         { 0x1a, 0x16, 0x01 },           /* CONFIG: awake, CLKIN's clock */
     };
     TMsg *m;
-    uint32_t v, far, near;
+    uint32_t v, code_3mm, code_1mm;
     unsigned i;
 
     t_new(false);
@@ -1265,16 +1265,16 @@ static void test_ldc1612(void)
         t_cmd_data(140 + i, "i2c_write", setup[i], 3, 1, 2, L(1), L(3));
     }
     CHECK(!T.k->shutdown && t_ldc.reg[0x08] == 700 && ldc_converting(&t_ldc));
-    far = t_ldc_code(3.0);
-    near = t_ldc_code(1.0);
-    CHECK(near > far);
+    code_3mm = t_ldc_code(3.0);
+    code_1mm = t_ldc_code(1.0);
+    CHECK(code_1mm > code_3mm);
     /* a reading every 0.93 ms, looked for every 0.5 ms: 12 samples to a sensor_bulk_data */
     CMD(1000, "query_ldc1612", L(2), L(500));
     t_run(40000);
     m = t_last(KR_BULK_DATA);
     CHECK(m && m->dlen == 48);
     v = m ? (uint32_t)m->data[0] << 24 | m->data[1] << 16 | m->data[2] << 8 | m->data[3] : 0;
-    CHECK(v == far);
+    CHECK(v == code_3mm);
     CHECK(t_count(KR_BULK_DATA) >= 3 && t_count(KR_BULK_DATA) <= 4);
     CMD(40001, "query_status_ldc1612", L(2));
     m = t_last(KR_BULK_STATUS);
@@ -1292,7 +1292,7 @@ static void test_ldc1612(void)
     m = t_last(KR_LDC_HOME_STATE);
     CHECK(m && m->v[1] == 0 && m->v[2] >= 50000 && m->v[2] < 51500);
     CHECK(t_last(KR_TRSYNC_STATE)->v[3] == m->v[2]);  /* (triggered once the look's reads were done) */
-    (void)near;
+    (void)code_1mm;
     /* homing off; the sensor stops; a device that does not answer stops the chip */
     CMD(52002, "ldc1612_setup_home", L(2), L(0), L(0), L(0), L(0), L(0));
     CMD(52003, "query_ldc1612", L(2), L(0));
