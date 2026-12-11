@@ -88,6 +88,7 @@ heater: extruder
 [adxl345]
 cs_pin: rpi:None
 spi_bus: spidev2.0
+axes_map: z,y,x
 
 #*# <---------------------- SAVE_CONFIG ---------------------->
 #*# DO NOT EDIT THIS BLOCK OR BELOW. The contents are auto-generated.
@@ -153,11 +154,11 @@ fn the_stock_ke_checks_clean() {
     let r = lint(&ke(), PRINTER_CFG);
     assert!(keys(&r).is_empty(), "{:#?}", r.lines("KE", "ke", true));
     // every pin and figure of the sections above was looked at; the accelerometer's is the host's
-    assert_eq!((r.ok, r.host), (49, 1), "{:#?}", r.lines("KE", "ke", true));
+    assert_eq!((r.ok, r.host), (50, 1), "{:#?}", r.lines("KE", "ke", true));
     assert_eq!(r.line("ke"), "config check: clean - printer.cfg and the hardware file agree");
     assert!(r.blocking().is_empty());
     let j = r.json("ke");
-    assert_eq!((j["clean"].as_bool(), j["problems"].as_u64(), j["agree"].as_u64()), (Some(true), Some(0), Some(49)));
+    assert_eq!((j["clean"].as_bool(), j["problems"].as_u64(), j["agree"].as_u64()), (Some(true), Some(0), Some(50)));
     // what Klipper saves and what a macro says changes nothing
     let saved = PRINTER_CFG
         .replace("z_offset = 1.696", "z_offset = 2.5")

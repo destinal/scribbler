@@ -434,7 +434,8 @@ fn a_printer_runs_from_its_lock_not_from_the_library_of_the_day() {
             "devices/probe/crtouch-builtin",
             "devices/load-cell/hx711",
             "devices/filament/switch",
-            "devices/fan/fan"
+            "devices/fan/fan",
+            "devices/accel/adxl345-spi"
         ]
     );
     assert_eq!(lock["definitions"]["boards/creality/ke-mainboard"]["rev"], 1);
@@ -915,10 +916,10 @@ fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
     let mut m = printer("show", "ender3-v3-ke", json!({}));
     adopt::at_create(&mut m, None, &|_| {}).unwrap();
     let lines = show(&m).unwrap();
-    assert_eq!(lines[0], "Ender-3 V3 KE - runs from its hardware.json (format 3); template creality/ender3-v3-ke (rev 1), unchanged");
+    assert_eq!(lines[0], "Ender-3 V3 KE - runs from its hardware.json (format 3); template creality/ender3-v3-ke (rev 2), unchanged");
     // (the second line is the config check's, phase 3: this folder's printer.cfg has four sections)
     assert!(lines[1].starts_with("config check: "), "{}", lines[1]);
-    assert_eq!(lines[2], "  board host = creality/nebula-pad (rev 1)   the printer's own computer: always emulated");
+    assert_eq!(lines[2], "  board host = creality/nebula-pad (rev 2)   the printer's own computer: always emulated");
     assert_eq!(lines[3], "  board main = creality/ke-mainboard (rev 1)");
     assert_eq!(lines[4], format!("    chip mcu = gd32f303 on /dev/ttyS1 run=simulated firmware={KE_FIRMWARE}"));
     assert!(
@@ -930,13 +931,13 @@ fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
     assert!(
         lines
             .iter()
-            .any(|l| l.starts_with("lock (hardware.lock.json): printers/creality/ender3-v3-ke rev 1, boards/creality/nebula-pad rev 1, ")),
+            .any(|l| l.starts_with("lock (hardware.lock.json): printers/creality/ender3-v3-ke rev 2, boards/creality/nebula-pad rev 2, ")),
         "{lines:?}"
     );
     // a part moved to a raw pin by hand: shown with its pin, and counted as a change from the template
     std::fs::write(m.dir.join(crate::hw::FILE), file(&m).replace("\"on\": \"main.FILAMENT\"", "\"on\": \"main.mcu.PA7\"")).unwrap();
     let lines = show(&m).unwrap();
-    assert!(lines[0].ends_with("template creality/ender3-v3-ke (rev 1), 1 change(s): parts.filament_sensor"), "{}", lines[0]);
+    assert!(lines[0].ends_with("template creality/ender3-v3-ke (rev 2), 1 change(s): parts.filament_sensor"), "{}", lines[0]);
     assert!(
         lines.iter().any(|l| l.starts_with("  filament_sensor = filament/switch on main.mcu.PA7") && l.ends_with("[signal PA7]")),
         "{lines:?}"
@@ -944,7 +945,7 @@ fn hw_id_and_status_say_the_template_the_boards_the_chips_and_the_lock() {
     let s = status(&m).unwrap();
     assert_eq!(
         (s["format"].as_u64(), s["template"].as_str(), s["template_rev"].as_u64()),
-        (Some(3), Some("creality/ender3-v3-ke"), Some(1))
+        (Some(3), Some("creality/ender3-v3-ke"), Some(2))
     );
     assert_eq!(s["chips"], json!([{"name": "mcu", "board": "main", "family": "gd32f303", "serial": "/dev/ttyS1", "run": "simulated"}]));
     assert_eq!(s["changes"], json!(["parts.filament_sensor"]));

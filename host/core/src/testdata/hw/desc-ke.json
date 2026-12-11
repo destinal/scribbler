@@ -122,5 +122,18 @@
   "held_low": {
     "0": "0:PC15"
   },
-  "fans": []
+  "fans": [],
+  "accels": [
+    {
+      "type": "adxl345",
+      "cs": "host:gpio149",
+      "bus": 0,
+      "map": [
+        3,
+        2,
+        1
+      ],
+      "feels": "xy"
+    }
+  ]
 }

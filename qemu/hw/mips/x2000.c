@@ -742,6 +742,9 @@ void x2000_init(MachineState *ms)
     if (xc->ns2009 || xc->gt9xx) {
         x2000_i2c_pins_init(s, s->i2c[4], 2 * 32 + 25, 2 * 32 + 26);       /* PC25, PC26 */
     }
+    if (xc->spi_pins[0]) {
+        x2000_spi_pins_init(s, xc->spi_pins[0], xc->spi_pins[1], xc->spi_pins[2], xc->spi_pins[3]);
+    }
     if (xc->ns2009) {
         x2000_ns2009_init(s, s->i2c[4]);
         x2000_bl24c16_init(s, s->i2c[2]);       /* the printer's configuration memory, through the cable */
@@ -1053,6 +1056,11 @@ static void nebula_class_init(ObjectClass *oc, const void *data)
     X2000_MACHINE_CLASS(oc)->wifi_wake_gpio = 4 * 32 + 2;      /* PE2 (130 in the device tree) */
     X2000_MACHINE_CLASS(oc)->buzzer_gpio = 2 * 32 + 3;         /* PC03: what /usr/bin/beep switches */
     X2000_MACHINE_CLASS(oc)->sdio_wifi = true;
+    /* the accelerometer's spi-gpio bus (spidev2.0): SCK PE16, MOSI PE17, MISO PE18, select PE21 */
+    X2000_MACHINE_CLASS(oc)->spi_pins[0] = 4 * 32 + 16;
+    X2000_MACHINE_CLASS(oc)->spi_pins[1] = 4 * 32 + 17;
+    X2000_MACHINE_CLASS(oc)->spi_pins[2] = 4 * 32 + 18;
+    X2000_MACHINE_CLASS(oc)->spi_pins[3] = 4 * 32 + 21;
 }
 
 static void k1_class_init(ObjectClass *oc, const void *data)

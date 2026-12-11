@@ -631,6 +631,9 @@ static void gpio_update(X2000State *s, int p)
     if (s->i2c_pins) {
         x2000_i2c_pins_update(s, p);    /* the touch chip's bus worked by hand */
     }
+    if (s->spi_pins) {
+        x2000_spi_pins_update(s, p);    /* the accelerometer's bus worked by hand */
+    }
     if (s->swd_port) {
         x2000_swd_pins_update(s, p);    /* the mainboard chip's debug port */
     }
@@ -695,6 +698,9 @@ static uint64_t gpio_read(void *opaque, hwaddr addr, unsigned size)
     unsigned p = addr / s->soc->gpio_port;
 
     if (p < X2000_NGPIO && ((addr % s->soc->gpio_port) & ~0xf) == GPIO_PIN) {
+        if (s->spi_pins) {
+            x2000_spi_pins_read(s, p);  /* (a bit the accelerometer sends that is still to come) */
+        }
         return s->gpio[p].level;
     }
     if (s->soc->gpio_port_shadow && p < X2000_NGPIO && addr % s->soc->gpio_port == GPIO_SPSEL0) {

@@ -115,6 +115,19 @@
     "0": "0:PC15"
   },
   "fans": [],
+  "accels": [
+    {
+      "type": "adxl345",
+      "cs": "host:gpio149",
+      "bus": 0,
+      "map": [
+        3,
+        2,
+        1
+      ],
+      "feels": "xy"
+    }
+  ],
   "guesses": [
     "heaters: 60 W hotend, 300 W bed"
   ],

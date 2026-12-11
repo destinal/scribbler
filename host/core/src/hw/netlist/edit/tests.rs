@@ -119,7 +119,7 @@ fn a_part_is_plugged_added_removed_and_renamed() {
             .unwrap()
             .join("\n");
     assert!(said.starts_with("added: case_fan = fan/fan on main.mcu.PA8   (hardware.json:"), "{said}");
-    assert!(text(&m).contains("\"cfg\": \"output_pin MainBoardFan\"},\n    \"case_fan\": {\"is\": \"fan/fan\", \"on\": \"main.mcu.PA8\", \"cfg\": \"fan_generic case\"}\n  },"), "{}", text(&m));
+    assert!(text(&m).contains("\"cfg\": \"adxl345\", \"set\": {\"axes_map\": \"z,y,x\"}},\n    \"case_fan\": {\"is\": \"fan/fan\", \"on\": \"main.mcu.PA8\", \"cfg\": \"fan_generic case\"}\n  },"), "{}", text(&m));
     assert!(read_text(&text(&m), &defs_of(&m.dir)).unwrap().0.part("case_fan").is_some());
     // with a parameter, a joint and a place; what is wrong is refused
     add(&m, &["z_top=endstop/switch".into(), "on".into(), "main.mcu.PA7".into(), "at=z:246".into(), "pressed=high".into()]).unwrap();
@@ -232,7 +232,8 @@ fn a_board_or_a_chip_is_disabled_with_everything_on_it() {
         "{said}"
     );
     let (machine, _) = read_text(&text(&m), &defs_of(&m.dir)).unwrap();
-    assert!(machine.chips.is_empty() && machine.parts.is_empty() && machine.disabled.len() == 16);
+    // (the accelerometer on the pad's own SPI stays: it is on the host board)
+    assert!(machine.chips.is_empty() && machine.parts.len() == 1 && machine.disabled.len() == 16);
     assert_eq!(machine.off[0].name(), "board main");
     let d = super::super::lowered(&m.dir, &m.dir.join("cfg-now")).unwrap().out.description;
     assert_eq!((d["mcus"].clone(), d["axes"][0]["step"].clone(), d.get("hotend")), (json!([]), Value::Null, None));

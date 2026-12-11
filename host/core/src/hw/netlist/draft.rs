@@ -1206,6 +1206,10 @@ impl Raise<'_> {
         }
         let mut all = true;
         for a in d["accels"].as_array().into_iter().flatten() {
+            // (one on the printer's own computer is the host board's: host_accels(), from the configuration)
+            if a["cs"].as_str().is_some_and(|c| c.starts_with("host:")) {
+                continue;
+            }
             let (Some(cs), Some(kind)) = (dpin(&a["cs"]), a["type"].as_str()) else {
                 all = false;
                 continue;

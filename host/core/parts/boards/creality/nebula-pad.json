@@ -1,7 +1,7 @@
 {
   "schema": "board",
   "id": "creality/nebula-pad",
-  "rev": 1,
+  "rev": 2,
   "name": "Nebula Pad (Ingenic X2000E)",
   "about": "A host board: the SoC that runs the printer's Linux and Klipper; its emulator and options are boards.json's.",
   "host": {
@@ -45,6 +45,16 @@
       "role": "controller",
       "device": "/dev/ttyS6",
       "label": "functional"
+    },
+    "SPI2": {
+      "type": "spi",
+      "role": "controller",
+      "bus": "spidev2.0",
+      "host_pins": {
+        "cs": "gpio149"
+      },
+      "note": "the accelerometer's socket: SPI the pad's Linux works by hand (spi-gpio: SCK PE16, MOSI PE17, MISO PE18, select PE21 = GPIO 149); Klipper reaches it through its Linux process ([mcu rpi], spi_bus: spidev2.0). The ADXL345 on its cable goes on the tool head, then on the bed, as the screen's vibration test asks",
+      "label": "functional"
     }
   },
   "labels_known": false,
@@ -53,6 +63,7 @@
     "host/core/src/models.json pad/variant",
     "UART1: the KE's, the CR-10 SE's and the Ender-3 V3 SE's printer.cfg ([mcu] serial: /dev/ttyS1)",
     "UART7: the CR-10 SE's and the Ender-5 Max's printer.cfg ([mcu nozzle_mcu] serial: /dev/ttyS7)",
+    "SPI2: the KE's device tree (/spi_gpio, spidev@0), the KE's and the Ender-3 V3 SE's printer.cfg ([adxl345] spi_bus: spidev2.0) and the CR-10 SE's ([adxl345 y]); display-server's vibration test and its pictures (UIResource/Pub/sensor_setup.png, hotend_sensor.png, bed_sensor.png)",
     "UART6: the Ender-5 Max's leveling board's line (its printer.cfg F004 [mcu leveling_mcu] serial: /dev/ttyS6); no other model uses it (scribbler's adb goes on UART5, which no printer on the pad uses)"
   ]
 }

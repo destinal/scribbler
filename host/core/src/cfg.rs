@@ -1872,6 +1872,27 @@ pub fn describe_with(path: &Path, fw: Option<&Path>, hints: &Hints) -> Result<(V
         }
         accels.push(a);
     }
+    // An ADXL345 on the Nebula Pad's own SPI (the KE's [adxl345], the CR-10 SE's [adxl345 y], cs_pin: rpi:None, spi_bus:
+    // spidev2.0, read by Klipper's Linux process): the pad's spi-gpio bus, its select PE21 ("host:gpio149"; the pad's
+    // board file, SPI2). The chips' emulator keeps it (qemu/hw/arm/host_accel.c.inc). On a bed of its own in Y where
+    // [resonance_tester] names another chip for X, else moved from the head to the bed as the screen asks: both
+    for (name, s) in cfg.iter() {
+        let host = s.get("cs_pin").and_then(|c| c.trim().strip_suffix(":None")).and_then(|m| p.sec(&format!("mcu {}", m.trim())));
+        if name.split_whitespace().next() != Some("adxl345")
+            || s.get("spi_bus").map(|b| b.trim()) != Some("spidev2.0")
+            || !host.and_then(|h| h.get("serial")).is_some_and(|v| v.contains("klipper_host_mcu"))
+            || accels.len() >= 2
+        {
+            continue;
+        }
+        let (for_x, for_y) = (chip_x.as_deref() == Some(name.as_str()), chip_y.as_deref() == Some(name.as_str()));
+        let feels = match (for_x, for_y) {
+            (true, false) if chip_y.is_some() => "x",
+            (false, true) if chip_x.is_some() => "y",
+            _ => "xy",
+        };
+        accels.push(json!({"type": "adxl345", "cs": "host:gpio149", "bus": 0, "map": axes(s), "feels": feels}));
+    }
     if !accels.is_empty() {
         d.insert("accels".into(), Value::Array(accels));
     }

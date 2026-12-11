@@ -16074,3 +16074,53 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   smear and the scene is whole (47 dB) again by the fourth. On a K2 (1.1.7.1): a 50-layer print, Creality's
   timelapse 42 IDR pictures of about 38 kB (1.6 MB mp4), each the whole chamber; while printing the camera sent
   about 150 kbit/s.
+
+## The Nebula Pad's own ADXL345: the pad's spi-gpio bus, served by chip 0's emulator (job accel, 2026-12-11)
+
+- **What was missing:** the KE's `[adxl345]`, the CR-10 SE's `[adxl345 y]` and the V3 SE kit's are on the pad's spi-gpio
+  bus (KE device tree /spi_gpio: SCK PE16, MOSI PE17, MISO PE18, cs PE21; `/dev/spidev2.0`, read by `[mcu rpi]`). Nothing
+  answered: "Invalid adxl345 id". It is a module on a cable: display-server's "Optimization of vibration veins" (Settings)
+  has the owner put it on the extruder for X, then on the bed for Y (UIResource/Pub/sensor_setup.png, hotend_sensor.png).
+- **Where the sensor runs:** the pad is qemu-system-mipsel, which cannot have printer_boards.c (the Pi's host_accel.c.inc
+  runs in its own emulator, aarch64). So chip 0's emulator (emulated or simulated) keeps a HostAccel (pb_host_accel_new(), as
+  the Pi's) and serves it through `world.hostspi` (qemu/hw/misc/scribbler_host_spi.h: a 64-slot ring of byte requests,
+  head/tail counts, the server's chip, UDP port or fifo, a beat each ms and the GPIOs it serves). The pad (x2000_spi_pins.c)
+  decodes mode 3 bit by bit from gpio_update(), posts a read's command byte with HSPI_MORE (the server reads ahead while the
+  next register has no side effect: never 0x32 again), waits only in the PIN read of port E with the BQL let go, and
+  sends writes at the select's release. Told through chip 0's notify fifo/port (board_look() calls host_spi_serve()), and a
+  1 ms REALTIME look besides. No server (old printer.json, chip gone): nothing on the bus, as before; a 50 ms silence: gone
+  for a second. desc pins "host:gpioN" now take 0-255 (PE21 = 149).
+- **Speed, and the pacing:** one 9-byte read on the emulated pad takes 0.7-0.9 ms (spidev from Python, 500 reads), so
+  Klipper's process read about 1400/s, the queue stayed full, and it stopped answering ("Lost communication with MCU 'rpi'",
+  ACCELEROMETER_QUERY "No adxl345 measurements found"). The server's waits were not it (mean 10-60 us, 1500/s). host_accel_pace()
+  (each ms in the HostAccel's look) asks the shared clock to slow (cpu_clock_ask_slow(HOST_CHIP)): +5 % a ms while 20 or more
+  wait, -2 % after 10 ms at 8 or fewer, none when not measuring; at most LAG_SLOW; `SCRIBBLER_HOST_ACCEL_PACE=0` off. Status
+  shows it as "printer's computer busy". Seen: 1 to 6, mostly 4.4-4.7, during SHAPER_CALIBRATE.
+- **Description:** nebula-pad.json rev 2 has `SPI2` (spi, spidev2.0, host_pins cs gpio149); `pad_accel` (accel/adxl345-spi
+  on host.SPI2, last of the parts) in the KE (axes_map z,y,x, feels xy), the V3 SE (z,y,x as SimpleAF's
+  creality-ender3-v3-se.cfg; Creality's Nebula config has none) and the CR-10 SE (`adxl345 y`, feels y, mount bed); templates'
+  revs up. cfg.rs gives the same for a legacy printer.cfg ([adxl345] on a klipper_host_mcu, spidev2.0), so the KE and CR-10 SE
+  templates still equal cfg.rs byte for byte (testdata desc-ke, desc-cr10se, ke-stock*, ke-simpleaf updated; references
+  regenerated). A printer made before keeps nebula-pad rev 1 in its lock: no sensor until its hardware file is renewed.
+- **Seen** (fresh stock KE 1.1.0.12 through the ke-stock recipe's pages, chips emulated, fast heating, outside off):
+  gsensor_test "device id=0xe5 ... gsensor test success!"; ACCELEROMETER_QUERY 306, 259, 9622 mm/s^2; G28 + SHAPER_CALIBRATE:
+  PSD peaks 51.5 / 42.1 Hz (model 52 / 43; 1.56 Hz bins), mzv 52.6 / mzv 43.8 Hz, 10 min on the host; the first-start
+  self-check (Z offset 1.700, mesh) and then the screen's vibration test (Settings, "Optimization of vibration veins": "Installed", "Start detecting",
+  then again for the bed): all five steps done, mzv 52.2 / mzv 43.8 Hz, saved by the screen (CXSAVE_CONFIG), 12 min.
+- **The sensor's clock (found on the CR-10 SE, simulated chips):** the first `SHAPER_CALIBRATE AXIS=Y` found 38.4 Hz (mzv 39.8)
+  with the factor at 20. A simulated chip's model works in its emulator's main loop, so the HostAccel's timer came late by
+  milliseconds and more than 20 ms (then accel_next() skipped measurements); bursts filled the queue and the pacing ran up.
+  Now: host_due makes each measurement as at its due time (xyh_clock() reads it), accel_next() keeps the grid up to 1 s behind,
+  host_accel_catch_up() makes those due before each served request and each look, and the pacing rises only while the computer
+  has read the chip since the last look (a stall is not slow reading). Then: PSD peak 42.1 Hz, mzv 44.0 Hz, psd_x at the peak
+  1e-5 of psd_y (feels Y only); a second run (with the reading-only rule) 41.2 Hz, mzv 42.6 Hz. In both the factor reached 20
+  at moments (23 of 70 episodes in the second): with simulated chips the reads are slower still (the server shares its main
+  loop with the chip's model). Open: why it saturates there while the KE (emulated chips) stayed under 6, and whether the 2-4 %
+  low peaks on simulated chips come from measurements lost at the cap.
+- **The V3 SE kit:** a new accel-v3se (SimpleAF's V8 base image) has the sensor in its drafted hardware file (Creality's
+  Nebula config: no axes_map) and chip 0's emulator served it; it stops at SimpleAF's touch calibration, and Klipper runs only
+  after the e3v3se-simpleaf recipe's setup. Not measured (left for the recipe's golden printer).
+- **Not done:** a switch for where the KE's sensor sits (head only / bed only) - it feels both, as if moved when the screen
+  asks; the CR-10 SE's self-check with both sensors.
+- **Private-env note:** the ke-stock recipe's WPA join ("scribbler") failed at step 20 in this job's private work folder;
+  "scribbler-open" joined from the screen. Not looked into.

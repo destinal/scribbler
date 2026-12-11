@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/ender3-v3-ke",
-  "rev": 1,
+  "rev": 2,
   "name": "Ender-3 V3 KE",
   "about": "The stock Ender-3 V3 KE as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed.",
   "fits": [
@@ -168,6 +168,17 @@
           "body": "frame"
         },
         "cfg": "output_pin MainBoardFan"
+      },
+      "pad_accel": {
+        "is": "accel/adxl345-spi",
+        "on": "host.SPI2",
+        "mount": {
+          "body": "head"
+        },
+        "cfg": "adxl345",
+        "set": {
+          "axes_map": "z,y,x"
+        }
       }
     },
     "mechanics": {
@@ -243,6 +254,7 @@
     "notes": ["heaters: 60 W hotend, 300 W bed"]
   },
   "sources": [
+    "the accelerometer on the pad's SPI2 ([adxl345], spidev2.0, axes_map z,y,x): one sensor on a cable, which the screen's vibration test has the owner put on the tool head for X and then on the bed for Y (display-server; UIResource/Pub/sensor_setup.png); here it feels both (feels xy), as if moved when asked",
     "Creality's printer.cfg F005, Ender-3 V3 KE firmware 1.1.0.12: pins, travel, rotation distances, the end switches' positions",
     "bed size 220 x 225: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it",
     "heater powers: guesses (cfg.rs's own: 60 W, 300 W)",

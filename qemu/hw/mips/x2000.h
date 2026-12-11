@@ -90,6 +90,8 @@ struct X2000MachineClass {
     int swd_clk_gpio, swd_io_gpio;  /* the mainboard chip's debug port on two pins (SWCLK, SWDIO): GPIO numbers; 0: none */
     int chip_supply_gpio;           /* a pin that switches the controller chips' supply (high: on): GPIO number; 0: none */
     int chip_nrst_gpio;             /* the mainboard chip's NRST (active low): GPIO number; 0: none */
+    int spi_pins[4];                /* SPI worked by hand with an accelerometer on it (the Nebula Pad's spidev2.0): SCK, MOSI,
+                                       MISO, select as GPIO numbers; SCK 0: none (x2000_spi_pins.c) */
     const X2000Layout *soc;         /* X2000E (default) or X2600 */
     bool (*boot)(X2000State *s);    /* starts core 0 at reset; default: the boot ROM's way, from the SPL */
 };
@@ -189,6 +191,7 @@ struct X2000State {
     bool swd;                       /* the mainboard chip's debug port is served by the chip's emulator (x2000.c) */
     struct X2000Swd *swd_port;
     struct X2000I2cPins *i2c_pins;  /* I2C4's two wires driven as plain pins (x2000.c) */
+    struct X2000SpiPins *spi_pins;  /* the accelerometer's SPI worked by hand (x2000_spi_pins.c) */
     struct ChipLines *chip_lines;   /* the chips' supply and the mainboard chip's NRST, as the chips' emulators see them (x2000.c) */
     bool chip_off, chip_low;        /* ... as last written: the supply off, NRST low */
     struct SerialMM *uart[X2000_NUART];     /* the UARTs (x2000.c) ... */
@@ -214,6 +217,12 @@ void x2000_update_irq(X2000State *s);
 void x2000_swd_pins_update(X2000State *s, int port);
 void x2000_i2c_pins_update(X2000State *s, int port);
 void x2000_uart_pins_update(X2000State *s);
+
+/* x2000_spi_pins.c */
+typedef struct X2000SpiPins X2000SpiPins;
+void x2000_spi_pins_init(X2000State *s, int sck, int mosi, int miso, int cs);
+void x2000_spi_pins_update(X2000State *s, int port);
+void x2000_spi_pins_read(X2000State *s, int port);
 
 /* x2000_msc.c */
 void x2000_msc_card_irq(void *opaque, int n, int level);

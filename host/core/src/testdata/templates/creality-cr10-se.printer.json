@@ -154,6 +154,19 @@
       1
     ]
   },
+  "accels": [
+    {
+      "type": "adxl345",
+      "cs": "host:gpio149",
+      "bus": 0,
+      "map": [
+        1,
+        2,
+        3
+      ],
+      "feels": "y"
+    }
+  ],
   "guesses": [
     "where the frame stops stepper_x: [-10.7, 243.5]",
     "where the frame stops stepper_y: [-5.7, 225.5]",

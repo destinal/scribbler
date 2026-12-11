@@ -8176,13 +8176,16 @@ static bool accel_sync_on(void)
 }
 
 /* the history's time now: the shared clock with emulators that share a World, else this emulator's own; false: not known yet */
+/* a measurement of an accelerometer on the computer being made: when it was due (accel_sample(); 0: none) */
+static int64_t host_due;
+
 static bool xyh_clock(BoardState *s, int64_t *t)
 {
     if (!s->world_path) {
         *t = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
         return true;
     }
-    *t = clock_shared_now();
+    *t = host_due ? host_due - clock_epoch : clock_shared_now();
     return clock_epoch_looks >= 32;
 }
 
@@ -8231,6 +8234,8 @@ static bool xy_steps_here(BoardState *s)
 /* (one on the printer's computer, whose emulator does not wait: host_accel.c.inc) */
 #define HOST_ACCEL_LATE_NS  (5 * SCALE_MS)
 static void host_follow_short(ResFollow *a, int64_t t);
+static void host_spi_serve(void);       /* (the Nebula Pad's, kept by chip 0's emulator) */
+static void host_spi_start(BoardState *s);
 
 /* how far behind its own time an accelerometer takes the steps */
 static int64_t accel_late_ns(BoardState *s)
@@ -8883,16 +8888,20 @@ static double accel_knock(Accel *a, int i, double dt)
 
 /*
  * The next measurement, a period on.  A chip's emulator keeps its timers to the instruction (icount):
- * from now.  The computer's emulator does not: its main loop takes a timer up to some tens of
- * microseconds late, and from now each delay would add up (some 3000 measurements a second where the
- * chip makes 3200) - from when this one was due, as the chip's own clock goes; after a pause (the
- * machine stopped) from now.
+ * from now.  One on the computer does not: the main loop of the emulator that keeps it takes a timer
+ * late - some tens of microseconds on the Pi, milliseconds in a simulated chip's emulator, whose model
+ * works in that loop - and from now each delay would add up (some 3000 measurements a second where
+ * the chip makes 3200) - from when this one was due, as the chip's own clock goes, each made as at
+ * that time (host_due: the model is followed HOST_ACCEL_LATE_NS behind it anyway), and those due
+ * meanwhile made at once (also when the computer reads the chip: host_accel_catch_up()).  After a
+ * pause (the machine stopped) from now.
  */
 static void accel_next(Accel *a, int period)
 {
     int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
 
-    a->next_at = a->board->chip == HOST_CHIP && a->next_at + period > now - 20 * SCALE_MS ? a->next_at + period : now + period;
+    host_due = 0;
+    a->next_at = a->board->chip == HOST_CHIP && a->next_at + period > now - NANOSECONDS_PER_SECOND ? a->next_at + period : now + period;
     timer_mod(a->timer, a->next_at);
 }
 
@@ -8907,6 +8916,9 @@ static void accel_sample(void *opaque)
 
     if (!period) {
         return;
+    }
+    if (s->chip == HOST_CHIP) {
+        host_due = a->next_at;
     }
     fs_sensor_shift(a);                     /* (FieldShaper's "sensor": its filter's delay, jitter; accel_exact) */
     t = fs_sample_time(a, vib_clock(s), period);    /* (the middle of what it averages over: for its readings beside a recording) */
@@ -10154,6 +10166,7 @@ static void board_look(void *opaque)
     while (s->notify_fd >= 0 && (notify_by_port() ? recv(s->notify_fd, buf, sizeof(buf), 0)
                                                   : read(s->notify_fd, buf, sizeof(buf))) > 0) {
     }
+    host_spi_serve();                   /* the Nebula Pad's accelerometer, if this emulator keeps it: the pad tells it here */
     if (d->wire[0] != NOPIN && pin_here(s, d->wire[0]) != pin_here(s, d->wire[1])) {
         int far_end = pin_here(s, d->wire[0]) ? 1 : 0, level = w->wire[far_end];
         bool timed = z_stamped() && clock_epoch_looks >= 32, more = true;
@@ -12625,8 +12638,9 @@ static int desc_pin(const QDict *o, const char *key)
     if (!v) {
         return NOPIN;
     }
-    /* a pin of the printer's computer: "host:gpio<n>", 0 to 53 (a Raspberry Pi's GPIO numbers; host_accel.c.inc) */
-    if (sscanf(v, "host:gpio%d", &n) == 1 && n >= 0 && n < 54) {
+    /* a pin of the printer's computer: "host:gpio<n>", 0 to 255 (a Raspberry Pi's GPIO numbers, 0 to 53; the
+       Nebula Pad's X2000E's, 32 a port: PE21 is 149; host_accel.c.inc) */
+    if (sscanf(v, "host:gpio%d", &n) == 1 && n >= 0 && n < 256) {
         return P(HOST_CHIP, 'A' + n / 16, n % 16);
     }
     /* an RP2040's pins: "<chip>:gpio<n>", 0 to 29 (port A for 0-15, B for 16-29: rp2040.h) */
@@ -13971,6 +13985,7 @@ chip_made:
         board_look(s);
 #endif
     }
+    host_spi_start(s);                  /* (after the pipe or port the pad's emulator tells it through) */
     if (serial_hd(1)) {
         qemu_chr_fe_init(&s->motion, serial_hd(1), &error_fatal);
         s->motion_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, motion_report, s);
@@ -14283,7 +14298,8 @@ static char *boards_get_status(Object *obj, Error **errp)
             /* the board's computing and short of the host's CPU (cpu-timers.c board_bound_pct) */
             why[nwhy++] = "your computer is busy";
         }
-        if (qatomic_read(&cpu_clock_shared()->board_pct) > 100) {
+        if (qatomic_read(&cpu_clock_shared()->board_pct) > 100 || qatomic_read(&cpu_clock_shared()->chip_pct[HOST_CHIP]) > 100) {
+            /* (or reading an accelerometer of its own more slowly than the real one: host_accel_pace()) */
             why[nwhy++] = "printer's computer busy";
         }
         if (qatomic_read(&cpu_clock_shared()->core_pct) > 100) {

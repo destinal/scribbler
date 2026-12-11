@@ -21,6 +21,7 @@ tested and what wasn't.
 - [Making a profile from a real printer](#making-a-profile-from-a-real-printer)
 - [Testing input shapers](#testing-input-shapers)
 - [Work that needs phase: the export, motor phase, planted disturbances](#work-that-needs-phase-the-export-motor-phase-planted-disturbances)
+- [The Nebula Pad's accelerometer](#the-nebula-pads-accelerometer)
 - [Timing between chips](#timing-between-chips)
 - [Known limits and open questions](#known-limits-and-open-questions)
 - [Where it lives in the code](#where-it-lives-in-the-code)
@@ -35,8 +36,6 @@ SPI exactly as on the real board. Klipper's `ACCELEROMETER_QUERY`, `TEST_RESONAN
 Three sensors are modelled: the ADXL345, the LIS2DW12 and the LSM6DSO. Some printers have one that
 is not:
 
-- the ADXL345 on the Nebula Pad itself (Ender-3 V3 KE, Ender-3 V3 SE, the CR-10 SE's second one).
-  It hangs on the pad's own SPI, which is not emulated.
 - the SV08's ADXL345, on a hardware SPI bus of its tool head's chip, which is not emulated either.
 - the SC7A20 that a U1 tool head may carry in place of an LIS2DW12.
 
@@ -46,9 +45,9 @@ has been recorded.
 
 | Printer | Sensor(s) | Where | Seen in the emulator |
 |---|---|---|---|
-| Ender-3 V3 KE | ADXL345, not modelled | on the Nebula Pad itself (Klipper's process on the pad, the pad's SPI) | none: Klipper stops at "Invalid adxl345 id", emulated and simulated (2026-12-04) |
-| CR-10 SE | 2 x ADXL345, one modelled | `[adxl345 x]` on the tool head's chip; `[adxl345 y]` on the Nebula Pad, not modelled | X only. Emulated: the self-check's input shaping, mzv 47.2 and 53.6 Hz (2026-12-01). Simulated: `SHAPER_CALIBRATE AXIS=X`, mzv 53.6 Hz (2026-12-04) |
-| Ender-3 V3 SE (SimpleAF) | ADXL345, not modelled | on the Nebula Pad itself, in Creality's configuration for this printer | not checked; what SimpleAF sets up for it was not looked at |
+| Ender-3 V3 KE | ADXL345 | on a cable from the Nebula Pad, read by Klipper's process on the pad (spidev2.0); the screen has the owner put it on the tool head for X, then on the bed for Y, so it feels both | Emulated: `SHAPER_CALIBRATE`, mzv 52.6 / 43.8 Hz, PSD peaks 51.5 / 42.1 Hz; the screen's vibration test (2026-12-11, below). Simulated: not checked |
+| CR-10 SE | 2 x ADXL345 | `[adxl345 x]` on the tool head's chip; `[adxl345 y]` on the Nebula Pad's SPI, on the bed (Y only) | X: emulated, the self-check's input shaping, mzv 47.2 and 53.6 Hz (2026-12-01); simulated, `SHAPER_CALIBRATE AXIS=X`, mzv 53.6 Hz (2026-12-04). Y: simulated chips, `SHAPER_CALIBRATE AXIS=Y`, mzv 44.0 and 42.6 Hz, PSD peaks 42.1 and 41.2 Hz in two runs (2026-12-11; time slowed up to 20 times at moments) |
+| Ender-3 V3 SE (SimpleAF) | ADXL345 | on a cable from the Nebula Pad (spidev2.0), as on the KE; SimpleAF's configuration has it with the KE's axes_map | not checked yet: a new printer of this model starts at SimpleAF's first-start screens, and Klipper runs once SimpleAF is set up (the e3v3se-simpleaf recipe); the sensor is described and served |
 | K1 | ADXL345 | the nozzle board, on another chip than the motors | Emulated: the self-check's input shaping, ei 52.4 Hz, and a sweep with nothing set by hand, ei 52.2 Hz (2026-12-01). Simulated: not checked |
 | K1 Max | ADXL345 | the nozzle board | Emulated: the self-check's input shaping, ei 52.6 Hz, and a sweep with nothing set by hand, ei 52.2 Hz (2026-12-01). Simulated: not checked |
 | K1C | ADXL345 | the nozzle board | Emulated: the self-check's input shaping and `SHAPER_CALIBRATE` on both axes (2026-12-06, below); with SimpleAF (Kalico), `SHAPER_CALIBRATE AXIS=X` (2026-12-04). Simulated: `SHAPER_CALIBRATE AXIS=X`, ei 63.8 Hz (2026-12-03); `AXIS=Y`, ei 52.4 Hz in every run, as emulated (2026-12-10) |
@@ -617,6 +616,53 @@ error, as expected), and X into Y was 4.7 and 5.9 %, Y into X 2.6 and 3.6 % (wor
 rule first used found no moment when only one axis moved and showed `-`). FieldShaper itself
 was not installed for this test.
 
+## The Nebula Pad's accelerometer
+
+The Ender-3 V3 KE, the Ender-3 V3 SE with the Nebula kit and the CR-10 SE (its Y sensor) have an
+ADXL345 on a cable that plugs into the Nebula Pad, not into a controller chip:
+
+- **Its wiring.** The pad's device tree has an SPI bus that Linux works by hand on four pins
+  (`spi-gpio`: SCK PE16, MOSI PE17, MISO PE18, select PE21), with `/dev/spidev2.0` on it.
+  Klipper's process on the pad reads it (`[mcu rpi]`, `[adxl345] cs_pin: rpi:None`,
+  `spi_bus: spidev2.0`), and so does Creality's factory test, `/usr/bin/gsensor_test`.
+- **What it rides on.** The screen's vibration test (Settings, "Optimization of vibration
+  veins") asks the owner to put the sensor on the tool head, measures X, then asks for it on the
+  bed and measures Y. On the KE and the V3 SE the emulated sensor therefore feels both axes, as
+  if it were moved when asked. The CR-10 SE's measures Y only (`accel_chip_y`), so it sits on
+  the bed.
+- **How it is emulated.** The pad's emulator puts the bits together into bytes. The sensor and
+  the motion it feels are the same model as every other accelerometer's. The emulator of the
+  printer's first chip keeps it, since only the chips' emulator has that model; the two pass
+  the bytes through a small shared file (`world.hostspi`). After a read's first byte the sensor
+  answers the rest of the read at once, so a measurement costs one exchange.
+- **Its speed.** On the real pad, 1.2 GHz cores bang the bits fast enough for 3200 measurements
+  a second. The emulated pad reads one in 0.7 to 0.9 ms (each pin change is a device access).
+  The sensor's queue then fills, measurements are lost, and Klipper's process on the pad gets
+  no time for anything else ("Lost communication with MCU 'rpi'"). So time passes slower for
+  the whole printer while the queue keeps filling, and faster again once it stays short, as for
+  a chip that falls behind (docs/fidelity.md, Time). Klipper sees none of it. In the run below
+  the factor stayed between 1 and 6, and `SHAPER_CALIBRATE` took 10 minutes on the host.
+- **Its clock.** The emulator that keeps the sensor takes its timers late at times, by
+  milliseconds where a simulated chip's model works in the same loop. So each measurement is
+  made as at the moment it was due, and those due are made before every read. Before that was
+  so, the CR-10 SE (simulated chips) lost measurements and found its Y mode at 38.4 Hz instead
+  of 43.
+
+**Checked on an emulated KE** (a new stock KE, firmware 1.1.0.12, chips emulated, fast heating
+on, 2026-12-11):
+
+- `/usr/bin/gsensor_test`: "device id=0xe5", "gsensor test success!".
+- `ACCELEROMETER_QUERY`: 306, 259, 9622 mm/s² (gravity on the chip's x, which is the printer's Z
+  by the KE's axes_map z,y,x).
+- `G28`, then `SHAPER_CALIBRATE`: PSD peaks at **51.5 Hz in X and 42.1 Hz in Y** (the model's
+  modes: 52 and 43 Hz; the bins are 1.56 Hz apart). Klipper recommended **mzv 52.6 Hz in X and
+  mzv 43.8 Hz in Y**, as on the other printers with the default modes (the Hi: zv 51.8 / mzv
+  43.8 Hz).
+- After the first-start self-check (Z offset 1.700, the mesh), the screen's vibration test
+  (Settings, "Optimization of vibration veins"; "Installed", "Start detecting" for the head,
+  then the same for the bed): both steps passed, mzv 52.2 Hz in X and mzv 43.8 Hz in Y, saved
+  to printer.cfg by the screen; 12 minutes on the host.
+
 ## Timing between chips
 
 On many printers the accelerometer is on a different chip than the motors: the K1's nozzle board,
@@ -734,6 +780,7 @@ measurements.
 | What | Where |
 |---|---|
 | Resonance model, sensors, step history | `qemu/hw/arm/printer_boards.c` (`ResProfile`; the ADXL345, LIS2DW and LSM6DSO models) |
+| The Nebula Pad's accelerometer | `qemu/hw/mips/x2000_spi_pins.c` (the pad's bus), `qemu/hw/arm/host_accel.c.inc` (the sensor, kept by chip 0's emulator; slowing time while it is read too slowly), `qemu/hw/misc/scribbler_host_spi.h` (the shared file) |
 | Profile format and the hardware-description hook | `host/core/parts/README.md` |
 | `scribbler vib` | `host/core/src/vib.rs`, `host/cli/src/main.rs`; the sensors' files: `qemu/hw/arm/printer_boards.c` (`AccelLog`) |
 | Profile fitting | `tools/resonance-fit.py` |

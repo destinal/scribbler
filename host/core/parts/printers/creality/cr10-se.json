@@ -1,7 +1,7 @@
 {
   "schema": "printer",
   "id": "creality/cr10-se",
-  "rev": 1,
+  "rev": 2,
   "name": "CR-10 SE",
   "about": "The stock CR-10 SE as a machine (format 3): a printer made from it gets a copy of \"machine\", every part of which can then be changed. A Nebula Pad with two controller boards behind it (the mainboard's chip, the tool head's); a bed slinger whose X and Y are homed against the frame, Z by the CR-Touch.",
   "fits": [
@@ -172,6 +172,17 @@
         "set": {
           "axes_map": "z,-x,y"
         }
+      },
+      "pad_accel": {
+        "is": "accel/adxl345-spi",
+        "on": "host.SPI2",
+        "mount": {
+          "body": "bed"
+        },
+        "cfg": "adxl345 y",
+        "set": {
+          "feels": "y"
+        }
       }
     },
     "mechanics": {
@@ -249,11 +260,12 @@
     "notes": ["heaters: 60 W hotend, 300 W bed"]
   },
   "sources": [
+    "the second accelerometer, on the pad's SPI2 ([adxl345 y], cs_pin: rpi:None, spidev2.0): it measures Y only, so it rides on the bed (feels y)",
     "Creality's printer.cfg F003, CR-10 SE firmware 1.1.0.28 (printer.cfg): every pin, the two serial lines, rotation distances, travel, the CR-Touch's offset, the accelerometer's axes_map",
     "where the frame stops X and Y (the joints' ranges, hard_stops): a guess, cfg.rs's own - 0.2 mm beyond the position each axis homes to (-10.5, -5.5) and 0.5 mm beyond its other end (243, 225)",
     "the nozzle's gauge on an analogue input: 20000 of the chip's 4095 a millimetre is a guess, cfg.rs's own (full scale after a fifth of a millimetre)",
     "bed size 220 x 220: the stock [bed_mesh] mesh_min + mesh_max, as cfg.rs takes it; heater powers: guesses (cfg.rs's own: 60 W, 300 W)",
-    "not in this machine: the second accelerometer on the pad itself ([adxl345 y], cs_pin: rpi:None - the pad's own, not a chip's), the EEPROM ([bl24c16f]), what [output_pin aobi] switches (the tool head board's \"unmodelled\")",
+    "not in this machine: the EEPROM ([bl24c16f]), what [output_pin aobi] switches (the tool head board's \"unmodelled\")",
     "gate: the bridge's output equals src/testdata/hw/desc-cr10se.json byte for byte (hw/netlist/tests.rs)"
   ]
 }
