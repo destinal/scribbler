@@ -483,6 +483,25 @@ goes on from that position. A new printer's memory is erased, as a new chip's is
 printers Klipper writes the record only once the screen's power-loss recovery is switched on;
 it is off on a new Hi.)
 
+### The T113 board's storage controllers, DMA and temperature
+
+- **SD/MMC controllers:** the T113's take the addresses in their DMA descriptors in 32-bit
+  words, and a command the card doesn't answer raises "command done" with its timeout; the
+  model does both, so a mainline kernel works with the D1/T113 settings (`sun20i-d1-mmc`,
+  `sun20i-d1-emmc`). Allwinner's own driver and Creality's U-Boot read the version register to
+  choose the addressing: it reads V5.3 on the SD and SDIO controllers and V4.5.2 on the eMMC's,
+  the lowest versions with word addresses. The chip's manual doesn't give the real values, and
+  the eMMC controller's later extras (its own CMD23, the crypto engine) aren't modelled.
+- **DMA controller:** present on every T113 board, as on the chip, not only on those that start
+  from SPI-NAND. Only the SPI-NAND controller's request line moves data; a channel on another
+  device's line waits, as when the request never comes.
+- **Thermal sensor:** measures as the manual describes (period, data, calibration, alarm and
+  shutdown thresholds, interrupts). The temperature follows the emulated cores' load: about
+  42 °C idle, up to 62 °C with both cores busy, changing over half a minute or so. It stays
+  below the 70 °C at which Creality's device trees start to slow the processor. It is the
+  emulated load, not your computer's, and an emulated core is busier than a real one, so it
+  reads on the warm side.
+
 ### Cameras
 
 A printer whose real model has a camera has it fitted when it is made: a part of its hardware file

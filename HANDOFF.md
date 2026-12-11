@@ -15930,3 +15930,38 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   private CLI: a new Plus 4 with no option gets `screen: simulated`; one made with `screen=emulated` and an existing one
   without the setting read emulated.
 - **Also:** the line-break suite test (stage 4) re-run with its own sample text in place of QIDI's string: equal.
+
+## T113: SD/MMC controllers of the A100 kind, DMA on every board, thermal sensor (2026-12-11, job smallfix4)
+
+- **SD/MMC:** t113.c made its three controllers QEMU's A64 types: descriptor addresses in bytes, and an unanswered
+  command raised the response timeout without "command done". The T113 does neither (mainline `sun20i-d1-mmc` /
+  `-emmc`: idma_des_shift 2; carm saw mainline hang in mmc_rescan on the SDIO host's CMD8). Now `t113_mmc_new()`
+  makes the A100 types already in the patch (des_shift 2, cmd_done_on_timeout, sliced DMA) and gives each a version
+  register: the patch's allwinner-sdhost.c has a new property `version` (0x300; 0, the default, leaves the register
+  out as before, so the H616's controllers are unchanged; build.sh marker `scribbler_sdhost_version`). Values:
+  0x50300 on the SD and SDIO controllers (Creality's DTs call them sunxi-mmc-v5p3x; the vendor driver shifts from
+  V5.3), 0x40502 on the eMMC's (sunxi-mmc-v4p6x shifts at V4.5.2 or from V5.3; V4.7+ would switch on the crypto
+  engine and V4.9+ the controller's own CMD23, neither modelled). The real values are not in the manual.
+- **DMA:** the controller (t113_dma.c) is made on every board, not only storage=nand ones; the machine reset no longer
+  assumes a SPI controller beside it.
+- **Thermal sensor** (0x02009400, IRQ 58; T113-S3 manual 3.10): registers with their reset values, THS_DATA from
+  T = (data - 2800) / -14.85 plus the THS_CDATA offset from 0x800, a measurement every THERMAL_PER while THS_EN,
+  DATA/ALARM/ALARM_OFF/SHUT status (write 1 to clear) and their interrupt. The temperature follows load: at each
+  measurement, 42 degrees plus 10 for each core not halted, filtered with a 30 s time constant (42-62; Creality's
+  DTs: passive trips 70 and 90, critical 115).
+- **Seen** (my emulator and CLI):
+  - Stock Hi (hi-cfs-stock golden): Creality's U-Boot prints "SUNXI SDMMC Controller Version:0x40502" (was 0x0) and
+    loads the kernel; the 5.4 kernel finds the eMMC (mmc0, 12 partitions) and the AIC8800 on SDIO (mmc1); Klipper
+    ready, wlan0 10.0.3.15, Moonraker answers through the forwarded port. `sun6i-dma ... sunxi dma probed`, no DMA
+    interrupts (nothing of the Hi's uses it). thermal_zone0 (power_allocator): idle 48 degrees; both cores busy
+    (`yes` x2) 48 -> 61 in 2 min, back to 51 1.5 min after.
+  - Stock K2 (k2-stock): the same, Klipper ready, wlan0 up, touch works, 59.8 degrees right after start.
+  - crearmbian (carm's Armbian build 11, rootfsB as in carm-hi; a reflink copy of carm-hi's disk in my own printer,
+    bootB = the image's bootB-hi.img, i.e. the plain sun8i-t113i-creality-hi DT without the `-scribbler` dtsi: DMA
+    on, mmc0/1 sun20i-d1-mmc, mmc2 sun20i-d1-emmc): systemd running, 0 failed units, Kalico "Printer is ready" with
+    both chips, Wi-Fi joined scribbler-open, Moonraker answers from this computer on the printer's forwarded port.
+    The same disk on the old emulator stops at 1.3 s (the eMMC can't be read). So crearmbian's
+    `sun8i-t113i-creality-scribbler.dtsi` can go.
+- Boot to ready was not timed fairly: the host's load was 14-29 throughout (98 s old / 104-164 s new, both noisy).
+- Checks: cargo fmt, clippy, cargo test, fault tests a-l; t113.c and allwinner-sdhost.c compiled with -Dfar= -Dnear=
+  -Dsmall= -Dinterface=; the patch applies to a clean v11.1.3.

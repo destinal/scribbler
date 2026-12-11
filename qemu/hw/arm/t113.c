@@ -43,6 +43,7 @@
 #include "system/runstate.h"
 #include "system/device_tree.h"
 #include <libfdt.h>
+#include <math.h>
 #include "migration/vmstate.h"
 #include "ui/console.h"
 #include "ui/pixel_ops.h"
@@ -224,6 +225,14 @@ struct T113State {
     uint32_t pwm_regs[0x400 / 4];
     int32_t buzzer_pwm;                 /* the buzzer's channel; -1: none */
     int buzzer_hz, buzzer_duty;         /* what it was last told to do */
+
+    /* the thermal sensor (t113_ths_tick()) */
+    MemoryRegion ths;
+    uint32_t ths_regs[0x100 / 4];
+    QEMUTimer *ths_timer;
+    qemu_irq ths_irq;
+    double ths_temp;                    /* the chip's temperature, degrees Celsius */
+    int64_t ths_at;                     /* when it was last brought up to date (virtual ns) */
 
     /* the pins */
     MemoryRegion pio;
@@ -737,6 +746,151 @@ static void t113_pwm_write(void *opaque, hwaddr addr, uint64_t value, unsigned s
 static const MemoryRegionOps t113_pwm_ops = {
     .read = t113_pwm_read,
     .write = t113_pwm_write,
+    .endianness = DEVICE_LITTLE_ENDIAN,
+    .valid.min_access_size = 4,
+    .valid.max_access_size = 4,
+};
+
+/*
+ * The thermal sensor (THS, 0x02009400; T113-S3 User Manual V1.5, 3.10): one sensor in the CPU,
+ * which measures once every THERMAL_PER (THS_PER bits 31:12: 4096 * (n + 1) clocks of 24 MHz)
+ * while THS_EN is on, and puts what it measured in THS_DATA (bits 11:0).  The manual's
+ * formula, T = (data - 2800) / -14.85 degrees, read backwards, gives the data for the
+ * temperature; THS_CDATA, the calibration the system copies from the fuses, moves it by its
+ * distance from 0x800 (how mainline's sun50i_h6_ths_calibrate() works it out).  Each new
+ * value sets THS_DATA_INTS; the alarm (THS_ALARM_CTRL: hot, and the hysteresis it ends below)
+ * and the shutdown threshold (THS_SHUTDOWN_CTRL) are compared as the chip does, a higher
+ * temperature being a smaller number.  Each status bit is an interrupt (90) where its
+ * enable says so.
+ * The temperature follows the processor's load: each measurement looks at which of the two
+ * cores are running rather than halted in WFI, and the chip warms towards 42 degrees idle,
+ * plus 10 for each busy core, with a time constant of 30 s: 42 to 62 degrees, about what a
+ * T113 in a printer shows, and below the 70 at which Creality's device trees start to slow the
+ * processor (critical: 115).  The load is the emulated cores' own, not this computer's; an
+ * emulated core is busier than a real one, so the reading is on the warm side.
+ */
+#define T113_THS        0x02009400u
+#define T113_IRQ_THS    58
+#define THS_CTRL        (0x00 / 4)
+#define THS_EN          (0x04 / 4)
+#define THS_PER         (0x08 / 4)
+#define THS_DATA_INTC   (0x10 / 4)
+#define THS_SHUT_INTC   (0x14 / 4)
+#define THS_ALARM_INTC  (0x18 / 4)
+#define THS_DATA_INTS   (0x20 / 4)
+#define THS_SHUT_INTS   (0x24 / 4)
+#define THS_ALARMO_INTS (0x28 / 4)
+#define THS_ALARM_INTS  (0x2c / 4)
+#define THS_FILTER      (0x30 / 4)
+#define THS_ALARM_CTRL  (0x40 / 4)
+#define THS_SHUT_CTRL   (0x80 / 4)
+#define THS_CDATA       (0xa0 / 4)
+#define THS_DATA        (0xc0 / 4)
+#define THS_IDLE_C      42.0
+#define THS_CORE_C      10.0
+#define THS_TAU_S       30.0
+
+static void t113_ths_irq(T113State *s)
+{
+    uint32_t *r = s->ths_regs;
+
+    qemu_set_irq(s->ths_irq, ((r[THS_DATA_INTC] & r[THS_DATA_INTS]) | (r[THS_SHUT_INTC] & r[THS_SHUT_INTS]) |
+                              (r[THS_ALARM_INTC] & (r[THS_ALARM_INTS] | r[THS_ALARMO_INTS]))) & 1);
+}
+
+static int64_t t113_ths_period_ns(T113State *s)
+{
+    return MAX((int64_t)4096 * ((s->ths_regs[THS_PER] >> 12) + 1) * 1000 / 24, 1000000);
+}
+
+static void t113_ths_tick(void *opaque)
+{
+    T113State *s = opaque;
+    uint32_t *r = s->ths_regs;
+    int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+    double target = THS_IDLE_C, dt = (now - s->ths_at) / 1e9;
+    int data, hot, hyst;
+    CPUState *cpu;
+
+    CPU_FOREACH(cpu) {
+        if (!cpu->halted) {
+            target += THS_CORE_C;
+        }
+    }
+    s->ths_temp += (target - s->ths_temp) * (1 - exp(-MAX(dt, 0) / THS_TAU_S));
+    s->ths_at = now;
+
+    data = (int)lround(2800 - 14.85 * s->ths_temp) + 0x800 - (int)(r[THS_CDATA] & 0xfff);
+    r[THS_DATA] = MIN(MAX(data, 1), 0xfff);
+    r[THS_DATA_INTS] = 1;
+    hot = r[THS_ALARM_CTRL] >> 16 & 0xfff;
+    hyst = r[THS_ALARM_CTRL] & 0xfff;
+    if ((int)r[THS_DATA] <= hot) {
+        r[THS_ALARM_INTS] = 1;
+    } else if (r[THS_ALARM_INTS] && (int)r[THS_DATA] > hyst) {
+        r[THS_ALARMO_INTS] = 1;
+    }
+    if ((int)r[THS_DATA] <= (int)(r[THS_SHUT_CTRL] & 0xfff)) {
+        r[THS_SHUT_INTS] = 1;
+    }
+    t113_ths_irq(s);
+    timer_mod(s->ths_timer, now + t113_ths_period_ns(s));
+}
+
+static void t113_ths_reset(T113State *s)
+{
+    memset(s->ths_regs, 0, sizeof(s->ths_regs));
+    s->ths_regs[THS_CTRL] = 0x01df002f;
+    s->ths_regs[THS_PER] = 0x0003a000;
+    s->ths_regs[THS_FILTER] = 0x1;
+    s->ths_regs[THS_ALARM_CTRL] = 0x05a00684;
+    s->ths_regs[THS_SHUT_CTRL] = 0x4e9;
+    s->ths_regs[THS_CDATA] = 0x800;
+    timer_del(s->ths_timer);
+    t113_ths_irq(s);
+}
+
+static uint64_t t113_ths_read(void *opaque, hwaddr addr, unsigned size)
+{
+    T113State *s = opaque;
+
+    return s->ths_regs[addr / 4];
+}
+
+static void t113_ths_write(void *opaque, hwaddr addr, uint64_t value, unsigned size)
+{
+    T113State *s = opaque;
+    unsigned n = addr / 4;
+
+    switch (n) {
+    case THS_DATA_INTS:
+    case THS_SHUT_INTS:
+    case THS_ALARMO_INTS:
+    case THS_ALARM_INTS:
+        s->ths_regs[n] &= ~(uint32_t)value;        /* a 1 clears */
+        break;
+    case THS_DATA:
+        break;
+    case THS_EN:
+        if ((value & 1) && !(s->ths_regs[THS_EN] & 1)) {
+            /* the first measurement comes one period on, from where the chip's temperature was */
+            s->ths_at = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+            timer_mod(s->ths_timer, s->ths_at + t113_ths_period_ns(s));
+        } else if (!(value & 1)) {
+            timer_del(s->ths_timer);
+        }
+        s->ths_regs[n] = value & 1;
+        break;
+    default:
+        s->ths_regs[n] = value;
+        break;
+    }
+    t113_ths_irq(s);
+}
+
+static const MemoryRegionOps t113_ths_ops = {
+    .read = t113_ths_read,
+    .write = t113_ths_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid.min_access_size = 4,
     .valid.max_access_size = 4,
@@ -1863,6 +2017,15 @@ static void t113_reset(void *opaque)
     memset(s->ve_regs, 0, sizeof(s->ve_regs));
     memset(s->iommu_regs, 0, sizeof(s->iommu_regs));
     memset(s->pio_regs, 0, sizeof(s->pio_regs));
+    memset(s->cpucfg_regs, 0, sizeof(s->cpucfg_regs));
+    memset(s->r_cpucfg_regs, 0, sizeof(s->r_cpucfg_regs));
+    memset(s->tcon_regs, 0, sizeof(s->tcon_regs));
+    memset(s->dsi_regs, 0, sizeof(s->dsi_regs));
+    t113_ths_reset(s);
+    t113_dma_reset(s->dma);
+    if (s->spi) {
+        t113_spi_reset(s->spi);
+    }
     t113_usb_power(s);
     if (s->ledc) {
         t113_ledc_reset(s->ledc);
@@ -2048,6 +2211,28 @@ static void t113_bl24c16_init(T113State *s, I2CBus *bus)
     }
 }
 
+/*
+ * An SD/MMC controller (SMHC).  The T113's take the addresses in their DMA descriptors in
+ * 32-bit words, and a command the card does not answer raises "command done" along with the
+ * timeout: QEMU's A100 types (des_shift 2, cmd_done_on_timeout), as mainline's D1/T113 driver
+ * expects (sun20i-d1-mmc, sun20i-d1-emmc: idma_des_shift 2).  Allwinner's own driver takes the
+ * word addresses from the version register (0x300): its sunxi-mmc-v5p3x part (the SD card's
+ * and the SDIO controllers in Creality's device trees) from V5.3 on, its v4p6x part (the
+ * eMMC's) at V4.5.2 or from V5.3 on.  The real chip's values are not in its manual; these are
+ * the lowest that mean word addresses.  The eMMC controller's later features (the hardware's
+ * own CMD23 from V4.9 on, the crypto engine from V4.7 on) are not modelled, so its register
+ * claims none of them.
+ */
+enum { T113_SMHC_SD, T113_SMHC_EMMC };
+
+static DeviceState *t113_mmc_new(T113State *s, int kind)
+{
+    DeviceState *mmc = qdev_new(kind == T113_SMHC_EMMC ? TYPE_AW_SDHOST_SUN50I_A100_EMMC : TYPE_AW_SDHOST_SUN50I_A100);
+
+    qdev_prop_set_uint32(mmc, "version", kind == T113_SMHC_EMMC ? 0x40502 : 0x50300);
+    return mmc;
+}
+
 static void t113_init(MachineState *machine)
 {
     T113State *s = T113_MACHINE(machine);
@@ -2179,6 +2364,8 @@ static void t113_init(MachineState *machine)
         serial_mm_set_lossless(uart, i != s->console_uart && chr && strcmp(chr->label, "shell") != 0);
     }
 
+    /* the DMA controller (t113_dma.c), which the SPI-NAND path below uses */
+    s->dma = t113_dma_new(sysmem, T113_DMA, qdev_get_gpio_in(s->gic, T113_IRQ_DMA));
     if (s->storage_nand) {
         /*
          * A board that starts from a SPI-NAND flash chip (the K3; its device tree has the
@@ -2190,17 +2377,14 @@ static void t113_init(MachineState *machine)
          * is on the second SD controller instead (the SPARKX i8's own board, whose Wi-Fi is on
          * USB): its card detect, PF6 pulled up and low with a card in, reads low here as every
          * pin nothing drives - a card is always in.
-         * (The DMA controller is part of every T113; it is made only here so far because the
-         * boards that start from an eMMC have not been run with it.)
          */
         DriveInfo *nand = drive_get(IF_MTD, 0, 0), *card = drive_get(IF_SD, 0, 0);
-        DeviceState *mmc = qdev_new(TYPE_AW_SDHOST_SUN50I_A64);
+        DeviceState *mmc = t113_mmc_new(s, T113_SMHC_SD);
 
         if (s->sd_slot == 1 && (s->wifi_rtl8189fs || !s->no_wifi)) {
             error_report("sd=1: the card takes the second SD controller, where the Wi-Fi chip would be (wifi=none)");
             exit(1);
         }
-        s->dma = t113_dma_new(sysmem, T113_DMA, qdev_get_gpio_in(s->gic, T113_IRQ_DMA));
         s->spi = t113_spi_nand_new(sysmem, T113_SPI0, qdev_get_gpio_in(s->gic, T113_IRQ_SPI0), s->dma, T113_DRQ_SPI0,
                                    nand ? blk_by_legacy_dinfo(nand) : NULL);
         object_property_set_link(OBJECT(mmc), "dma-memory", OBJECT(sysmem), &error_fatal);
@@ -2215,7 +2399,7 @@ static void t113_init(MachineState *machine)
         }
     } else {
         /* the eMMC: "-drive if=sd,file=IMAGE,format=raw" */
-        DeviceState *mmc = qdev_new(TYPE_AW_SDHOST_SUN50I_A64_EMMC);
+        DeviceState *mmc = t113_mmc_new(s, T113_SMHC_EMMC);
         DriveInfo *dinfo = drive_get(IF_SD, 0, 0);
 
         object_property_set_link(OBJECT(mmc), "dma-memory", OBJECT(sysmem), &error_fatal);
@@ -2237,7 +2421,7 @@ static void t113_init(MachineState *machine)
          * K2s too: their firmware has both drivers and lets the card say which).  wifi=none
          * leaves the controller without a card.  Either is the -nic "t113-wifi".
          */
-        DeviceState *mmc = qdev_new(TYPE_AW_SDHOST_SUN50I_A64);
+        DeviceState *mmc = t113_mmc_new(s, T113_SMHC_SD);
 
         object_property_set_link(OBJECT(mmc), "dma-memory", OBJECT(sysmem), &error_fatal);
         sysbus_realize_and_unref(SYS_BUS_DEVICE(mmc), &error_fatal);
@@ -2258,6 +2442,12 @@ static void t113_init(MachineState *machine)
     memory_region_add_subregion(sysmem, T113_PIO, &s->pio);
     memory_region_init_io(&s->pwm, OBJECT(machine), &t113_pwm_ops, s, "t113.pwm", sizeof(s->pwm_regs));
     memory_region_add_subregion(sysmem, T113_PWM, &s->pwm);
+    memory_region_init_io(&s->ths, OBJECT(machine), &t113_ths_ops, s, "t113.ths", 0x400);
+    memory_region_add_subregion(sysmem, T113_THS, &s->ths);
+    s->ths_irq = qdev_get_gpio_in(s->gic, T113_IRQ_THS);
+    s->ths_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, t113_ths_tick, s);
+    s->ths_temp = THS_IDLE_C;
+    t113_ths_reset(s);
     s->pin_in = qemu_allocate_irqs(t113_pin_set, s, PIO_PORTS * 32);
     for (i = 1; i < PIO_PORTS; i++) {
         s->pio_irq[i] = qdev_get_gpio_in(s->gic, T113_IRQ_PB + (i - 1) * 2);
