@@ -2,6 +2,20 @@
 
 What changed in each release of scribbler, newest first.
 
+## 0.1.27 - 2026-12-11
+
+- **`scribbler board ID [CHIP]`:** runs one controller chip of a printer by itself, simulated or emulated as the printer has it, with its serial line on a socket (`--socket PATH`) or a local port (`--port N`, the default on Windows). Any Klipper host on your computer can then talk to it as to a board on USB or a UART: your own Klippy, test scripts, or microklippy. Emulated USB chips are relayed too, and a chip's reset is followed. `scribbler board ID stop` ends it; `list` and `status` show it, and the printer won't start while it runs.
+- **Experiments:** `docs/experiments/` describes projects that use scribbler as a test bench. The first is [microklippy](https://github.com/destinal/microklippy), a Klipper host in Rust without Python, checked command for command against Klipper on scribbler's boards.
+- **Fixes in the emulator:**
+  - **Hi, Ender-3 V4, K2, K2 Pro, K3, SPARKX i7 and i8:** a reboot from inside the printer (including after an update or a factory reset) restarts it, instead of hanging at "Restarting system". A printer whose watchdog is no longer fed resets after 16 s, as the real board does, and the clock keeps its time through a reset.
+  - **K1 family (both firmware lines), Ender-3 V3 KE, CR-10 SE, Ender-5 Max, Ender-3 V3 SE:** a power-off from inside switches the printer off, as the real board does, instead of leaving a halted printer shown as running. The Creator 5, SV08 and CB1 boards have no software power-off, so they stay on, as real ones do.
+  - **K1 family and Nebula Pad printers:** the configuration memory (EEPROM) is kept between starts, so after a power cut mid-print the screen offers to resume, as on a real printer.
+- **Fixes:**
+  - `create ... run=simulated` (or `emulated`) now takes effect on generic Klipper printers; it was ignored. `create` also takes `--unproven`, as `set` does.
+  - Model descriptions corrected: the K2 Pro's chamber heater, the SPARKX i7's CFS mini, the QIDI Plus 4's sensors, what was tested on the Ender-5 Max, and the list of models that start with simulated chips.
+- **Install note:** the emulators and the `scribbler` command must be from the same release: an older emulator refuses the new EEPROM option.
+- **Known issues:** the T113 printers' EEPROM is still erased at every start; Moonraker's reboot button on stock T113 firmware fails, as on a real printer (no `sudo` in Creality's image).
+
 ## 0.1.26 - 2026-12-10
 
 0.1.25 was not released separately: its Windows package did not build. 0.1.26 carries that fix and everything of 0.1.25.
