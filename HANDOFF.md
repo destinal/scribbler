@@ -15591,3 +15591,19 @@ plus our CFS model attached (as the user), fast heating on, heat soak off, saved
   the same record); the T113 boards' BL24C16F (QEMU's at24c without a drive) is still erased at each start.
 - Checks: cargo fmt, clippy -D warnings, cargo test (runner tests now expect `,eeprom=/m/eeprom.bin`), chip fault tests
   a-l on my build; x2000_eeprom.c and x2000.c compiled with -Dfar= -Dnear=.
+
+## Model texts brought up to date (2026-12-11, job hwfix1)
+
+Out-of-date lines found by the hwgap audit, each checked against the code first:
+- **K2 Pro "about":** "the chamber heater is not simulated" -> it warms the chamber's air model (template creality/k2-pro
+  `chamber_heater`, heater/generic role chamber; bridge.rs "heater": 200 W, guessed), which the chamber thermistor reads
+  and the chamber fans cool.
+- **SPARKX i7 "about" and README (two places):** "Not emulated: the CFS mini" -> it runs as its own firmware
+  (`cfs_mini=on`, mini_board.c), with no model; its tag readers aren't modelled.
+- **QIDI Plus 4 "about":** "the two Z motors lift the bed as one; the filament width sensor, the chamber heater's fan and
+  the case light are not modelled" -> all four are modelled since ebb9367 (QUEUE "SMALL (after 0.1.25)").
+- **Ender-5 Max "proven":** "Not yet tested." -> what README's table row and HANDOFF record (e5max-stock self-check and a
+  print, emulated mainboard and tool head the default since pass16, SimpleAF's e5max-simpleaf).
+- **README, "How the chips run":** the list of models whose new printers start with simulated chips now follows
+  `simchips::PROVEN` / `TAKEN_OFF` as they are on main.
+cargo test -p scribbler-core: ok.

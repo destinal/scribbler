@@ -257,10 +257,17 @@ that project's newest release and put where the chip's boot ROM looks (`create .
 **How the chips run.** The New printer dialog's Hardware dial (`create ... hardware=` or
 `run=emulated|simulated|mixed`) chooses whether the controller chips run their firmware in an
 emulated processor or are simulated; simulated is offered for the models proven that way (the
-table's "simulated chips"). A new Ender-3 V3 KE, CR-10 SE or K1-family printer on its stock
-firmware is created from its machine description with its chips simulated, unless you choose
-otherwise; the other models are created with emulated chips. `scribbler hw ID run CHIP|all
-emulated|simulated`, or the Hardware page, changes it later, one chip at a time if you like; it
+table's "simulated chips"). A new printer of a model proven that way is created with its chips
+simulated, unless you choose otherwise: the Ender-3 V3 KE, CR-10 SE and Ender-3 V3 SE, the K1,
+K1C, K1 Max and K1 SE (the K1C and K1 Max also on the CFS-C line), the Hi, K2 and K2 Pro, the
+SV08, the Snapmaker U1, the QIDI Plus 4 (its mainboard chip; the tool head's stays emulated) and
+the Creator 5 and Creator 5 Pro where their chips hold Klipper builds (FlashForge's own firmware
+can only be emulated). The other models are created with emulated chips: the Ender-5 Max and K3
+(taken off that list; choosing simulated there says why), the Ender-3 V4, SPARKX i7 and i8, the
+Creator 5 models on OpenCreator from Scratch and the generic printers. A chip with no program of its
+own (the Ender-5 Max's leveling board on Creality's firmware) or with no emulated model yet (the
+EBB36's STM32G0B1) is always simulated. `scribbler hw ID run CHIP|all emulated|simulated`, or
+the Hardware page, changes it later, one chip at a time if you like; it
 takes effect at the next start.
 
 A simulated chip uses the Klipper dictionary of its own program. To make it use another
@@ -2110,7 +2117,7 @@ found by the mainboard's chip stepping X against it until the X driver reports "
 
 The screen program has the chip's 2D accelerator copy every picture it shows onto the frame
 buffer's other one; that one job is emulated (without it each redraw waited out a tenth of a
-second). Not emulated: the CFS mini and the camera. The two filament units are boards that answer the
+second). Not emulated: the camera. The CFS nano and the CFS lite are boards that answer the
 bus, not their own firmware; the nano's geometry and the lite's way of feeding are assumed. Assumed too: the chip's identity word (0x6800) and what the first
 loader tells the secure firmware about it (worked out from that firmware's own checks), where
 the cutter's lever is, and that the X switch gives a high level when pressed.
@@ -2392,7 +2399,7 @@ running the box's firmware. Tested on a Hi and a K2 with one box: the printer fi
 power-on, the screen shows its four colours, loading, changing and unloading from the screen
 work, the K2 shows Creality's errors for a slot that runs out and for a jam, and a two-colour
 job on the Hi changed slot in mid-print and finished. Not tried: several boxes, running out
-during a print. The CFS-C kit of the K1 family is described with the K1C on that line below; the CFS mini is not emulated; the K3's CFS
+during a print. The CFS-C kit of the K1 family is described with the K1C on that line below; the SPARKX i7's CFS mini runs only as its own firmware (`cfs_mini=on`), with no model; the K3's CFS
 nano is described with the K3.
 
 A filament blocked beyond the box, as when you hold a finger where it leaves the printer's
