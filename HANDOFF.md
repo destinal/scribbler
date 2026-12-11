@@ -16262,3 +16262,27 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
 - **Open:** nothing in the window drives "Use X instead" end to end yet (core path `hw ID update PATH` is tested). A
   device's newer revision whose only change is its words is not offered. The owner's own printers (e.g. the installed
   my-ender-3-v3-ke, template rev 1, pad rev 1) will see the notice once this is installed.
+
+## Cameras: live view in your browser, opt-in (2026-12-11, job rtcview)
+
+- **`browser_live_view` (tweak "Live view in your browser", emulator layer, next start, T113 boards with a network; off
+  unless chosen).** host/core/src/liveview.rs. While on: 8000 joins the printer's net_more (`more_guest_ports`), its
+  `hostfwd` is left off the command line, the -nic gets `id=net0` and the run a monitor of its own (`-qmp pad-live`), and
+  the printer's `scribbler run` serves the page's port on 127.0.0.1 (a thread for the life of the process; a board that
+  restarts gets its forwards made again on the new emulator). It passes HTTP/1.1 through (length, chunks or to the end;
+  an upgrade is piped), and rewrites the page's calls (POST body = base64 of {"type", "sdp"}):
+  - the answer: the `TCP ... tcptype passive` candidate on the printer's address (dhcpstart of its -nic) is forwarded with
+    `hostfwd_add net0 tcp:127.0.0.1:H-10.0.3.15:P` and named as 127.0.0.1 H; every other candidate dropped. The browser
+    connects by ICE-TCP (Chrome allows a loopback remote: "Still allowing it since it's localhost"). No UDP, so it works
+    with restrict=on. The forwards of the last 8 calls are kept, older ones removed. run/liveview.log has each call.
+  - the offer: H.264 payload types < 96 (and their rtx) dropped. Found on the way: webrtc_local (F009) takes the offer's
+    LAST `a=rtpmap:N H264`, and its RTP library (ireader media-server rtp_payload_find) treats N < 96 as a static type ->
+    no packetizer -> NULL at 0x20bbc (field 0xc of the H.264 sender, made at 0x16944) -> SIGSEGV as the send thread starts;
+    procd restarts it. Current Chrome numbers its last H.264 (4d001f, mode 0) 39. A real printer has this bug too.
+- **Proven on came3v4 (Ender-3 V4, F009)** with a headless Chrome of our own (port 0, own profile): outside=off and
+  outside=on, ICE connected over TCP, 1280x720 decoded (~430 frames in 28 s), the bed in the picture; a second call
+  (reload) works. Setting off with ports=8000: the command line as before (8000 forwarded by QEMU, no id, no pad-live),
+  Chrome stays in "checking", no picture.
+- Not done: UDP (impossible with restrict=on; TCP serves both modes). The page waits ~40 s for Chrome's ICE gathering
+  (Google STUN in its iceServers) - the page's own behaviour, left as is. Tried on the Ender-3 V4 only; the other T113
+  printers run the same webrtc_local.

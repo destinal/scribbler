@@ -1162,7 +1162,9 @@ impl Machine {
     /// MORE_GUEST_PORTS and the ports the printer's setting `ports` adds.
     fn more_guest_ports(&self) -> Vec<u16> {
         let mut all = MORE_GUEST_PORTS.to_vec();
-        for p in self.meta["settings"]["ports"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
+        // (the camera's WebRTC page, with the browser live view on: `liveview`)
+        let live = (self.meta["settings"][crate::liveview::KEY] == "on").then_some(crate::liveview::GUEST_PORT as u64);
+        for p in self.meta["settings"]["ports"].as_array().into_iter().flatten().filter_map(Value::as_u64).chain(live) {
             if !all.contains(&(p as u16)) {
                 all.push(p as u16);
             }
@@ -2186,8 +2188,14 @@ impl Machine {
             } else if k == "ports" {
                 // more of the printer's TCP ports on this computer, beside the usual ones (`allocate_ports`): from the next start
                 let list = check_ports(v).map_err(|e| anyhow!(e))?;
+                // (the WebRTC page's port stays while the browser live view wants it)
+                let live = (self.meta["settings"][crate::liveview::KEY] == "on").then(|| crate::liveview::GUEST_PORT.to_string());
                 if let Some(o) = self.meta["net_more"].as_object_mut() {
-                    o.retain(|g, _| MORE_GUEST_PORTS.iter().any(|m| m.to_string() == *g) || list.iter().any(|p| p.to_string() == *g));
+                    o.retain(|g, _| {
+                        MORE_GUEST_PORTS.iter().any(|m| m.to_string() == *g)
+                            || list.iter().any(|p| p.to_string() == *g)
+                            || live.as_ref() == Some(g)
+                    });
                 }
                 if list.is_empty() {
                     if let Some(o) = self.meta["settings"].as_object_mut() {
@@ -2196,6 +2204,14 @@ impl Machine {
                 } else {
                     self.meta["settings"][k] = json!(list);
                 }
+            } else if k == crate::liveview::KEY {
+                // LESS FAITHFUL, opt-in: the T113 boards' WebRTC page shown in a browser here, its calls' addresses changed
+                // (`liveview`): from the next start
+                if !crate::tweaks::applies_to(k, &self.model()) {
+                    bail!("{k}: only on the printers whose camera page is WebRTC (the Hi, the Ender-3 V4, the K2 and K3 families, the SPARKX i7 and i8)");
+                }
+                let v = crate::tweaks::check_setting(k, v).map_err(|e| anyhow!(e))?;
+                self.meta["settings"][k] = if v == "off" { Value::Null } else { v };
             } else if k == "fast_restart" {
                 // LESS FAITHFUL, opt-in: Creality's loader in the chips skips its 16 s after a reset the chip's own program
                 // asked for (the chips' boot-fast=on, runner.rs chip_args_with): from the next start

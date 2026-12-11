@@ -61,6 +61,7 @@ pub mod kimage;
 pub mod klippy_socket;
 pub mod lan;
 pub mod liveswap;
+pub mod liveview;
 pub mod machine;
 pub mod making;
 pub mod mods;

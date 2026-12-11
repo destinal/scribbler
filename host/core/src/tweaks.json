@@ -182,6 +182,21 @@
       "speedup": true
     },
     {
+      "id": "browser_live_view",
+      "label": "Live view in your browser (less faithful)",
+      "short": "Live view in your browser",
+      "line": "Shows the printer's own camera page (WebRTC) in a browser on this computer, by changing the addresses in the printer's answers.",
+      "description": "The printer's camera page (its port 8000, at 127.0.0.1 on the port status gives under net_more \"8000\"; also in the printer window's Network menu) streams the camera over WebRTC. On a real network the browser reaches the printer at its own address. In the emulator the printer can only offer addresses inside its own private network, so the page loads but the video never starts. With this on, scribbler sits between the browser and that page: when the printer answers a call, scribbler forwards the printer's TCP port for the video to a port on this computer and puts 127.0.0.1 and that port in the answer, leaving out the addresses the browser can't reach. It also takes the H.264 formats numbered below 96 out of the browser's offer, because the printer's webrtc_local crashes on them (current Chrome sends one, and a real printer crashes the same way). The video stays on this computer: nothing outside it can connect, and it works with internet access off.",
+      "warning": "Less faithful than the printer: a real network passes the printer's answers along untouched, and nothing edits the browser's offer. Leave it off to see what a browser on the printer's own network would get.",
+      "layer": "emulator",
+      "applies": {"firmware": ["any"], "family": ["allwinner-t113"]},
+      "value": {"kind": "switch", "default": "off"},
+      "read": {"setting": "browser_live_view"},
+      "apply": {"setting": "browser_live_view"},
+      "undo": {"setting": "browser_live_view", "value": "off"},
+      "after": "next-start"
+    },
+    {
       "id": "fast_restart",
       "label": "Fast firmware restart (less faithful)",
       "short": "Fast firmware restart",

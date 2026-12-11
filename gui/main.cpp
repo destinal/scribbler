@@ -2512,7 +2512,9 @@ private:
         klippyState = running ? svc["klippy"].toString() : QString();
         const QJsonArray found = running ? svc["pages"].toArray() : QJsonArray();
         const int adb = s["settings"].toObject()["adb"].toBool() ? s["adb_port"].toInt() : 0;
-        QString sig = net + QString::number(port) + (running ? "1" : "0") + QString::number(adb) + jobService + svc["web"].toString()
+        // the camera's WebRTC page with the browser live view on (`browser_live_view`, the T113 boards: port 8000)
+        const int liveView = s["settings"].toObject()["browser_live_view"].toString() == "on" ? s["net_more"].toObject()["8000"].toInt() : 0;
+        QString sig = net + QString::number(port) + (running ? "1" : "0") + QString::number(adb) + QString::number(liveView) + jobService + svc["web"].toString()
                       + QString::number(svc["moonraker_port"].toInt()) + QString::number(svc["creality_port"].toInt())
                       + QString::fromUtf8(QJsonDocument(found).toJson(QJsonDocument::Compact));
         if (sig != networkSig) {
@@ -2562,6 +2564,8 @@ private:
                 }
                 if (svc["moonraker_port"].toInt())
                     openAt(tr("Open Moonraker, the API that print jobs use"), svc["moonraker_port"].toInt());
+                if (liveView && running)
+                    openAt(tr("Open the camera's live view (WebRTC, in your browser)"), liveView);
                 if (svc["creality_port"].toInt())
                     network->addAction(tr("Creality Print reaches it at 127.0.0.1, port %1").arg(svc["creality_port"].toInt()))->setEnabled(false);
                 if (!running)

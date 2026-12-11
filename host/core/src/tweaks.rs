@@ -63,6 +63,7 @@ pub fn is_setting(key: &str) -> bool {
 
 /// The tweak is for this model: the models it names ("applies": {"models"}), else all; and, where
 /// it names emulators ("applies": {"emulator"}: mips_big_tlb), only a model whose board runs in one;
+/// where it names board families ("applies": {"family"}: browser_live_view), only a model whose board is of one;
 /// where it names the chips' boot loader ("applies": {"chips": "bootloader"}: fast_restart), only a
 /// model whose chips start in Creality's (board.rs `chips_bootloader`).
 fn for_model(t: &Value, model: &Value) -> bool {
@@ -74,6 +75,11 @@ fn for_model(t: &Value, model: &Value) -> bool {
     named
         && match t["applies"]["emulator"].as_array() {
             Some(names) => crate::board::Board::of_model(model).is_some_and(|b| names.iter().any(|n| n == b.emulator())),
+            None => true,
+        }
+        && match t["applies"]["family"].as_array() {
+            // (the board's family: "allwinner-t113" for browser_live_view)
+            Some(names) => crate::board::Board::of_model(model).is_some_and(|b| names.iter().any(|n| n == b.family())),
             None => true,
         }
         && match t["applies"]["chips"].as_str() {

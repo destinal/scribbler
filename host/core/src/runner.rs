@@ -913,7 +913,9 @@ const NET_QMP: &str = "pad-net";
 fn net_forwards(board: &Board, s: &BoardStart) -> Vec<(u64, u16)> {
     let Some(p) = s.net_port else { return Vec::new() };
     let mut fwd: Vec<(u64, u16)> = crate::machine::GUEST_PORTS.iter().enumerate().map(|(i, g)| (p + i as u64, *g)).collect();
-    fwd.extend(s.net_more.iter().map(|(g, h)| (*h, *g)));
+    // (the WebRTC page's port, with the browser live view on: served by this program, `liveview`)
+    let live = crate::liveview::wanted(board, s.settings);
+    fwd.extend(s.net_more.iter().filter(|(g, _)| !(live && *g == crate::liveview::GUEST_PORT)).map(|(g, h)| (*h, *g)));
     if let (Some((_, guest)), Some(port), true) = (board.adb().filter(|_| board.adb_on_network()), s.adb_port, on(s.settings, "adb")) {
         // development: the adb daemon put on the printer, reached over this same network
         // (the Ingenic boards: no adapter of its own; none without a network)
@@ -1262,6 +1264,12 @@ pub fn board_args(board: &Board, s: &BoardStart, ends: &mut Endpoints) -> (Strin
                     add(&format!("{second_nic}{shut},id={second}"));
                     add("-qmp");
                     add(&ends.get(NET_QMP).qemu_server());
+                }
+                // (with the browser live view on, the network's id: `liveview` adds forwards to it as calls are answered)
+                None if crate::liveview::wanted(board, s.settings) => {
+                    add(&format!("{nic},id={},{}", crate::liveview::NETDEV, fwd.join(",")));
+                    add("-qmp");
+                    add(&ends.get(crate::liveview::QMP_END).qemu_server());
                 }
                 None => add(&format!("{nic},{}", fwd.join(","))),
             }
@@ -1666,6 +1674,18 @@ fn start(
         let network = setting("network", "none");
         if network != "none" && m.meta["net_port"].is_u64() && b.network_stick(&network).is_some_and(|f| m.dir.join(f).is_file()) {
             plug_stick(run.join("console.log"), ends.get("pad-qmp"));
+        }
+        if crate::liveview::wanted(&b, &m.meta["settings"]) {
+            // LESS FAITHFUL, opt-in (`browser_live_view`): the WebRTC page's port served here, its calls' addresses changed
+            let page = net_more.iter().find(|(g, _)| *g == crate::liveview::GUEST_PORT).map(|(_, h)| *h as u16);
+            let nic = b.network_with(&network, &m.meta["settings"]).map(|(nic, _)| nic).unwrap_or("user");
+            match page.map(|p| (p, crate::liveview::serve(ends.get(crate::liveview::QMP_END), p, crate::liveview::guest_address(nic), run.join("liveview.log")))) {
+                Some((p, Ok(()))) => println!(
+                    "browser_live_view is on: the camera's WebRTC page is on http://127.0.0.1:{p}/, its calls' addresses changed (less faithful)"
+                ),
+                Some((p, Err(e))) => eprintln!("browser_live_view: port {p} could not be served ({e}); the camera's WebRTC page is not there"),
+                None => eprintln!("browser_live_view: the printer has no port of this computer for its WebRTC page"),
+            }
         }
         if let (Some((first, second, _)), true) = (b.network_pair(&network), m.meta["net_port"].is_u64()) {
             let start = BoardStart {
@@ -2176,6 +2196,33 @@ mod tests {
             "{machine}"
         );
         assert!(line(&args).contains("-nic user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15,hostfwd="), "{}", line(&args));
+        // the browser live view (`liveview`): the WebRTC page's port served by this program, the network with an id and
+        // a monitor of its own; off, the page's port (asked for with `ports`) forwarded straight, as before
+        let page = [(crate::liveview::GUEST_PORT, 8707)];
+        for live in [false, true] {
+            let settings = json!({"network": "wifi", "outside": "off", "browser_live_view": if live { "on" } else { "off" }});
+            let start = BoardStart {
+                name: "K2",
+                dir: Path::new("/m"),
+                image: Path::new("/m/disk.img"),
+                settings: &settings,
+                net_port: Some(8401),
+                net_more: &page,
+                adb_port: None,
+                chips: &chips,
+                unwired: &[],
+            };
+            let l = line(&board_args(&k2, &start, &mut ends).1);
+            let nic = "-nic user,model=t113-wifi,net=10.0.3.0/24,dhcpstart=10.0.3.15,restrict=on,";
+            let fwd = "hostfwd=tcp:127.0.0.1:8401-:80,hostfwd=tcp:127.0.0.1:8402-:9999,hostfwd=tcp:127.0.0.1:8403-:4408,hostfwd=tcp:127.0.0.1:8404-:7125";
+            if live {
+                assert!(l.contains(&format!("{nic}id=net0,{fwd} -qmp ")), "{l}");
+                assert!(!l.contains(":8707-"), "{l}");
+            } else {
+                assert!(l.ends_with(&format!("{nic}{fwd},hostfwd=tcp:127.0.0.1:8707-:8000")), "{l}");
+                assert!(!l.contains("pad-live") && !l.contains("id=net0"), "{l}");
+            }
+        }
         let (machine, _) = board_args(
             &k2,
             &BoardStart {

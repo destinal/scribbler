@@ -147,6 +147,7 @@ labelled as less faithful, listed under "Tweaks on" in the status, and switchabl
 | `usb_composite` (experimental) | the USB hub on the Creator 5's camera port | the camera and the USB socket as one device; about 30 % of a core saved while the camera streams |
 | `accel_ideal` | the accelerometers' datasheet noise and zero-g offsets | the model's motion alone, in whole counts within the chip's range |
 | `fast_restart` | the 16 s Creality's boot loader in the controller chips waits for a handshake after a reset the chip's own firmware asked for (FIRMWARE_RESTART) | the firmware started at once after such a reset; a real printer waits every time. Power-on and resets from outside are unchanged |
+| `browser_live_view` | the network between a browser on this computer and the printer's WebRTC page (port 8000, the T113 printers) | the printer's ICE-TCP candidate forwarded to 127.0.0.1 and named so in its answer, the others left out; the browser's H.264 formats numbered below 96, which crash webrtc_local, left out of its offer (Cameras) |
 | `mips_big_tlb` | most TLB refills of the board's Ingenic MIPS processor (X2000E, X2600): its 288-entry TLB | a TLB of 4096 entries, reported in Config1/Config4, which Linux reads at boot; the kernel sees another processor. Programs that touch many pages: 8.6 times; boot, input shaping, prints, the Creator 5's first start: no measurable gain (README) |
 
 Three settings change files on the printer's disk. Each is **off unless chosen**, says so in
@@ -564,23 +565,37 @@ to a real one.
   never asks ours.
 - **The Sovol SV08 and the QIDI Plus 4**: a plain UVC camera (their real modules' ids are not known);
   crowsnest (SV08) and webcamd (Plus 4) stream it.
-- **What a browser on this computer can't show: WebRTC.** The T113 printers' own live view page
-  (webrtc_local's "Video On Demand" on port 8000, forwarded with `ports=8000`) loads, and the
-  printer answers the browser's offer, but no picture ever comes. WebRTC sends its video over a
-  path the two ends find for themselves (ICE), and in the emulator's user network there is
-  none. The printer offers only its own addresses, 10.0.3.15 (and 10.0.2.15 with adb), on ports
-  it picks at random for each call; those addresses exist only inside the emulator, so nothing
-  on this computer can reach them, and a port forward can't be set up ahead of time. The other
-  way round, the printer trying the browser's addresses, is stopped by `outside=off`: QEMU's user
-  network (libslirp with `restrict=on`) drops every UDP packet the printer sends, replies to a
-  forwarded port included. With `outside=on` it could only work with a browser that shows its
-  real addresses: Chrome hides them behind random `.local` names unless the page has camera
-  permission, and the printer's ICE library (libnice) can't resolve those. On a real network the
-  browser reaches the printer's own address directly, which is why it works there. Making it work
-  here would take the printer on this computer's network with an address of its own (a bridged
-  network, which needs administrator rights), or rewriting the addresses in the printer's answer,
-  which a real network never does. The pages that show MJPEG (mjpg_streamer, ustreamer,
-  crowsnest; Fluidd and Mainsail, the K1's port 8080) work, as they use plain HTTP.
+- **WebRTC in a browser on this computer: only with a tweak.** The T113 printers' own live view
+  page (webrtc_local's "Video On Demand" on port 8000, forwarded with `ports=8000`) loads, and
+  the printer answers the browser's offer, but by default no picture ever comes. WebRTC sends its
+  video over a path the two ends find for themselves (ICE), and in the emulator's user network
+  there is none. The printer offers only its own addresses, 10.0.3.15 (and 10.0.2.15 with adb), on
+  ports it picks at random for each call; those addresses exist only inside the emulator, so
+  nothing on this computer can reach them, and a port forward can't be set up ahead of time. The
+  other way round, the printer trying the browser's addresses, is stopped by `outside=off`: QEMU's
+  user network (libslirp with `restrict=on`) drops every UDP packet the printer sends, replies to a
+  forwarded port included. With `outside=on` it could only work with a browser that shows its real
+  addresses: Chrome hides them behind random `.local` names unless the page has camera permission,
+  and the printer's ICE library (libnice) can't resolve those. On a real network the browser
+  reaches the printer's own address directly, which is why it works there.
+
+  `browser_live_view=on` (the tweak "Live view in your browser", off unless chosen) makes it work,
+  with `outside=off` or on. scribbler serves the page's port itself and passes the HTTP through,
+  changing two things in each call. In the printer's answer, its ICE-TCP candidate (`TCP ...
+  tcptype passive`) is forwarded to a port on 127.0.0.1 as the call is answered (QEMU's
+  `hostfwd_add`), the answer names that address and port, and the candidates nothing here can reach
+  are left out; the browser connects over TCP, so no UDP is needed. In the browser's offer, H.264
+  payload types below 96 are left out: webrtc_local takes the offer's last H.264 format, and its
+  RTP library treats a number below 96 as one of RFC 3551's fixed types, finds no packetizer, and
+  crashes on a null pointer as the call starts (procd restarts it). Current Chrome numbers its last
+  H.264 format 39 (H.264 4d001f, packetization mode 0), so the same firmware on a real printer
+  crashes the same way with this Chrome; that is the firmware's own bug, and with the tweak off it
+  shows here too. Neither change happens on a real network. Measured on an Ender-3 V4: headless
+  Chrome shows the camera's 1280 x 720 picture, about 15 frames a second, with `outside=off` and
+  `outside=on`. The page itself waits for the browser's ICE gathering to finish before it calls,
+  about 40 s with the Google STUN server it names. The pages that show MJPEG (mjpg_streamer,
+  ustreamer, crowsnest; Fluidd and Mainsail, the K1's port 8080) work without it, as they use
+  plain HTTP.
 - **The places** of the cameras are measured where a picture of the real printer was found
   (the Creator 5); the others are guesses, said in `scribbler attach ID`.
 

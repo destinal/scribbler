@@ -2,6 +2,10 @@
 
 What changed in each release of scribbler, newest first.
 
+## Unreleased
+
+- **Live view in your browser (T113 printers: Hi, Ender-3 V4, K2 family, K3, SPARKX i7 and i8):** a new tweak, off unless chosen (`scribbler set ID browser_live_view=on`, or Settings in the printer window), shows the printer's own WebRTC camera page (port 8000, also in the window's Network menu) in a browser on this computer. It's less faithful: scribbler changes the addresses in the printer's answer to a forwarded port on 127.0.0.1, so the video comes over TCP, which works with internet access off too. It also takes the H.264 formats numbered below 96 out of the browser's offer: current Chrome sends one, and the printer's webrtc_local crashes on it, on a real printer as well. Without the tweak the page still loads but shows no picture, because the emulator's network gives the browser no way to the printer's video (docs/fidelity.md, Cameras). The MJPEG views, Fluidd and Mainsail work either way.
+
 ## 0.1.29 - 2026-12-11
 
 - **Hardware updates:** when scribbler improves a model, printers you made earlier are offered the fix instead of keeping the old description for good, and nothing changes until you say so. The launcher shows "Hardware update available" on those printers with what changes in plain words (for example, "Camera: now powered the way the real K2's is, so it's found after every restart"), and one click applies it. Your own changes to the hardware stay; where the update touches something you changed, it says so and keeps yours. The previous file is kept, so Undo puts it back. On the command line: `scribbler hw ID update` (`--dry-run` to see it, `--check` for scripts, `--undo`). This brings this release's camera and accelerometer fixes to printers made before them. Starts no longer change a printer's hardware file by themselves.

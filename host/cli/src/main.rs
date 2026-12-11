@@ -305,6 +305,13 @@ const USAGE: &str = "usage: scribbler <command>
                                      waits for a handshake after a chip resets itself - about 10 s sooner; switching the
                                      printer on keeps the wait, so its firmware update of the chips works as before).
                                      From the next start
+                                     browser_live_view (on|off, less faithful, off unless chosen: the Hi, the Ender-3 V4,
+                                     the K2 and K3 families, the SPARKX i7 and i8 - shows the camera's WebRTC page
+                                     (the printer's port 8000: status's net_more \"8000\") in a browser on this computer.
+                                     scribbler changes the addresses in the printer's answer to a forwarded port on
+                                     127.0.0.1 (the video over TCP) and takes the H.264 formats numbered below 96 out of
+                                     the browser's offer, which crash the printer's webrtc_local - a real network does
+                                     neither. Works with outside=off). From the next start
                                      eth_trace (on|off: the K1 family on Ethernet (or both) - a trace of pins, clock gates, MDIO
                                      and the PHY into the printer's folder, eth-trace.log), eth_fault (off|pb28_phy_wedge:
                                      the K1 Max's Ethernet failure on the CFS-C firmware as a what-if - check_fw.py's MCU
