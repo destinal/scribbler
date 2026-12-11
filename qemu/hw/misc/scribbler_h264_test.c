@@ -69,11 +69,12 @@ static int run(const char *dir, bool cabac, size_t tight)
             h264_pps(&o, cabac);
         }
         h264_slice_header(&o, idr, t, t, cabac, qp - 26, cabac);
-        h264_plan(&r, &s, idr, budget, kinds);
         if (cabac) {
+            h264_plan(&r, &s, idr, budget, kinds);
             h264_cabac_slice_data(&o, &s, mbw, mbh, idr, qp, 0, kinds, budget);
         } else {
-            h264_cavlc_slice_data(&o, &s, mbw, mbh, idr, kinds);
+            h264_plan_as(&r, &s, idr, budget, kinds, H264_INTRA, H264_INTRA_COST);
+            h264_cavlc_slice_data(&o, &r, &s, idr, qp, kinds, budget);
         }
         h264_ref_update(&r, &s, kinds);
         fwrite(buf, 1, o.len, f);
@@ -89,5 +90,5 @@ int main(int argc, char **argv)
 {
     const char *dir = argc > 1 ? argv[1] : "/tmp";
 
-    return run(dir, false, 0) || run(dir, true, 0) || run(dir, false, 20000) || run(dir, true, 3000);
+    return run(dir, false, 0) || run(dir, true, 0) || run(dir, false, 2600) || run(dir, true, 3000);
 }

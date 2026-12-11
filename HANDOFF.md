@@ -16054,3 +16054,23 @@ No such device", the stream gone. Not done: a timelapse (moonraker-timelapse, of
   stop and start, a `reboot` inside, a stop and start again: each time the port was a host at 22-28 s
   ("sunxi_usb_enable_ehci"), the camera at 3-1, main-video0 linked, cam_app and webrtc running, camera_main
   online 1. Pulled (fault cam_camera=pulled): disconnect, cam_app gone; back: found again, the port still a host.
+
+## The T113 cameras' H.264 is lossy and real-sized (2026-12-11, job cams2)
+
+- **Before:** the cameras with h264=on (the T113 printers) sent each changed macroblock as raw samples (I_PCM): an
+  IDR picture was 1.4 MB at 1280x720, a Hi's 50-layer timelapse 61 MB.
+- **Now** (scribbler_h264.h): Intra 16x16 with its residual for CAVLC as well - h264_intra_levels() (transform,
+  quantisation, reconstruction; split out of the CABAC coder, whose output is unchanged byte for byte), the CAVLC
+  residual (coeff_token, levels, total_zeros, run_before: Tables 9-5, 9-7 to 9-10; levels kept within CAVLC's escape),
+  coded_block_pattern from what is not zero, and in P pictures a changed macroblock as an intra one (mb_type 5 + n).
+  The decoder's own picture is kept in H264Ref (ry/ru/rv, and each block's TotalCoeff for nC), so neighbours predict
+  from what the decoder has. h264_plan_as() plans a kind and its cost; a lossy IDR picture plans every macroblock
+  and the coder predicts what no longer fits; a P picture skips, for later, what no longer fits.
+- The camera (scribbler_uvc.c): QP 28, an IDR picture at most 120 kB, a P picture at most 40 kB.
+- The K1's video unit (x2000_vpu.c) is as it was: its IDR pictures were already Intra 16x16 at its driver's QP
+  (11-43 kB), only its P pictures are raw samples while something moves.
+- **Seen:** scribbler_h264_test.c (320x184, 8 pictures, QP 30): ffmpeg decodes every stream without a warning,
+  PSNR 47 dB against the source, the same in every picture (no drift); with a budget of 2.6 kB the first pictures
+  smear and the scene is whole (47 dB) again by the fourth. On a K2 (1.1.7.1): a 50-layer print, Creality's
+  timelapse 42 IDR pictures of about 38 kB (1.6 MB mp4), each the whole chamber; while printing the camera sent
+  about 150 kbit/s.

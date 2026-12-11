@@ -13,9 +13,11 @@
  * With h264=on it offers H.264 too (a frame-based format, UVC 1.1's, after the other two), as
  * the cameras of Creality's T113 printers do: their software takes the camera's own H.264 and
  * passes it on (live view, timelapse).  The camera asks for YUYV pictures and encodes them
- * itself (scribbler_h264.h: Baseline, every macroblock raw or skipped, so the pictures are
- * exact; an IDR picture with SPS and PPS every two seconds; a new picture each frame interval,
- * one with every macroblock skipped while nothing moves).
+ * itself (scribbler_h264.h: Baseline, each changed macroblock Intra 16x16 at QP 28, the rest
+ * skipped; an IDR picture with SPS and PPS every two seconds; a new picture each frame
+ * interval, one with every macroblock skipped while nothing moves).  What a picture may cost
+ * is a camera's: about 120 kB an IDR picture (a real one's, 720p, tens of kB), 40 kB a P
+ * picture (some 5 Mbit/s at 15 a second while the scene changes); what does not fit waits.
  *
  * Two ways to stream (transfer=):
  * - bulk (default): one bulk IN endpoint, as some real cameras do and Linux's uvcvideo takes.
@@ -737,13 +739,17 @@ static void uvc_h264_take(UvcCam *s, const UvcFrame *f, int w, int h)
     }
 }
 
+#define UVC_H264_QP         28
+#define UVC_H264_IDR_BYTES  (120 * 1024)
+#define UVC_H264_P_BYTES    (40 * 1024)
+
 /* The next H.264 picture onto the wire: of a new YUYV picture if one came, else of the last one */
 static void uvc_h264_next(UvcCam *s, int64_t iv)
 {
     const UvcParams *v = s->committed ? &s->commit : &s->probe;
     int w = s->conf.sizes[v->size].w, h = s->conf.sizes[v->size].h, mbw, mbh;
     uint32_t gop = MAX(1, (uint32_t)(2000000000 / iv));
-    size_t cap;
+    size_t cap, budget;
     uint8_t *kinds;
     H264Src src;
     H264Out o;
@@ -772,9 +778,10 @@ static void uvc_h264_next(UvcCam *s, int64_t iv)
         h264_sps(&o, mbw, mbh, h, false);
         h264_pps(&o, false);
     }
-    h264_slice_header(&o, idr, s->h264_n % gop, s->h264_n / gop, false, 0, false);
-    h264_plan(&s->href, &src, idr, cap - 1024, kinds);
-    h264_cavlc_slice_data(&o, &src, mbw, mbh, idr, kinds);
+    budget = MIN(cap - 1024, idr ? UVC_H264_IDR_BYTES : UVC_H264_P_BYTES);
+    h264_slice_header(&o, idr, s->h264_n % gop, s->h264_n / gop, false, UVC_H264_QP - 26, false);
+    h264_plan_as(&s->href, &src, idr, budget, kinds, H264_INTRA, H264_INTRA_COST);
+    h264_cavlc_slice_data(&o, &s->href, &src, idr, UVC_H264_QP, kinds, budget);
     h264_ref_update(&s->href, &src, kinds);
     g_free(kinds);
     s->sending.len = MIN(o.len, cap);

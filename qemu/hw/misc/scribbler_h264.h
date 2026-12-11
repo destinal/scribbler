@@ -1,15 +1,17 @@
 /*
- * H.264 pictures that are cheap to make and lossless where it matters: what the emulated
- * cameras and video encoders put out where the printer's software wants H.264.
+ * H.264 pictures that are cheap to make: what the emulated cameras and video encoders put out
+ * where the printer's software wants H.264.
  *
- * A real encoder predicts and transforms; this one sends each macroblock either as its raw
- * samples (I_PCM) or not at all (P_Skip: "as in the last picture").  A picture is then exact
- * wherever a macroblock was sent, and a still printer costs a few bytes a picture.  Each
- * picture has a budget of bytes (a hardware encoder's output buffer, a camera's largest
- * frame); macroblocks that do not fit wait for a later picture, the oldest first, so a changed
- * scene is whole again within a few pictures.  In an IDR picture, where every macroblock must
- * be coded, those that do not fit are a prediction from their neighbours with no residual
- * (Intra 16x16, DC): a smear for a picture or two, sent exactly next time.
+ * A real encoder searches for motion; this one never does.  Each macroblock is either sent
+ * again from scratch or not at all (P_Skip: "as in the last picture"), so a still printer
+ * costs a few bytes a picture.  Sent from scratch is Intra 16x16 (DC prediction) with its
+ * residual transformed and quantised as a camera's encoder would (lossy, at the stream's
+ * QP), or its raw samples (I_PCM, exact, as the X2000 encoder's P pictures still are).  Each
+ * picture has a budget of bytes (a hardware encoder's output buffer, a camera's bit rate);
+ * macroblocks that do not fit wait for a later picture, the oldest first, so a changed scene
+ * is whole again within a few pictures.  In an IDR picture, where every macroblock must be
+ * coded, those that do not fit are a prediction from their neighbours with no residual: a
+ * smear for a picture or two, sent properly next time.
  *
  * Both entropy coders of the standard are here: CAVLC (a camera's own stream, which says
  * Baseline profile) and CABAC (the X2000's encoder, whose driver writes Main-profile headers
@@ -140,12 +142,17 @@ typedef struct H264Ref {
     uint8_t *exact;
     unsigned next;              /* where the next search for macroblocks to send begins */
     bool valid;
+    /* the decoder's picture itself (a lossy coder's: what it predicts from), and each macroblock's coefficient counts */
+    uint8_t *ry, *ru, *rv;
+    uint8_t (*nnz)[24];
 } H264Ref;
 
 static inline void h264_ref_free(H264Ref *r)
 {
     free(r->y);
     free(r->exact);
+    free(r->ry);
+    free(r->nnz);
     memset(r, 0, sizeof(*r));
 }
 
@@ -163,6 +170,10 @@ static inline void h264_ref_size(H264Ref *r, int mbw, int mbh)
     r->u = r->y + luma;
     r->v = r->u + luma / 4;
     r->exact = calloc((size_t)mbw * mbh, 1);
+    r->ry = calloc(luma * 3 / 2, 1);
+    r->ru = r->ry + luma;
+    r->rv = r->ru + luma / 4;
+    r->nnz = calloc((size_t)mbw * mbh, sizeof(*r->nnz));
 }
 
 static inline uint8_t h264_src_c(const H264Src *s, const uint8_t *p, int x, int y)
@@ -198,11 +209,17 @@ static inline bool h264_mb_same(const H264Ref *r, const H264Src *s, int mx, int 
  * picture sends what changed or is not exact yet, the rest skipped.
  */
 #define H264_PCM_COST       400     /* 384 samples, the macroblock's bits, room for escapes */
+#define H264_INTRA_COST     48      /* Intra 16x16 with its residual: what a macroblock costs, about (QP 28) */
 
-static inline void h264_plan(H264Ref *r, const H264Src *s, bool idr, size_t budget, uint8_t *kinds)
+/*
+ * The same, sending each as `kind` (H264_PCM or H264_INTRA) at about `cost` bytes.  Lossy
+ * Intra 16x16 costs too unevenly to plan exactly: its IDR pictures plan every macroblock, and
+ * the coder itself predicts what no longer fits (h264_cavlc_slice_data()).
+ */
+static inline void h264_plan_as(H264Ref *r, const H264Src *s, bool idr, size_t budget, uint8_t *kinds, int kind, size_t cost)
 {
     unsigned n = r->mbw * r->mbh, i, sent = 0;
-    size_t fixed = n / 4 + 64, room = budget > fixed ? (budget - fixed) / H264_PCM_COST : 0;
+    size_t fixed = n / 4 + 64, room = budget > fixed ? (budget - fixed) / cost : 0;
     unsigned at = r->next % n;
 
     for (i = 0; i < n; i++) {
@@ -213,11 +230,16 @@ static inline void h264_plan(H264Ref *r, const H264Src *s, bool idr, size_t budg
         int mx = mb % r->mbw, my = mb / r->mbw;
 
         if (idr || !r->valid || !r->exact[mb] || !h264_mb_same(r, s, mx, my)) {
-            kinds[mb] = H264_PCM;
-            sent++;
+            kinds[mb] = kind;
+            sent += !(idr && kind == H264_INTRA);
             r->next = mb + 1;
         }
     }
+}
+
+static inline void h264_plan(H264Ref *r, const H264Src *s, bool idr, size_t budget, uint8_t *kinds)
+{
+    h264_plan_as(r, s, idr, budget, kinds, H264_PCM, H264_PCM_COST);
 }
 
 /* The decoder's picture after this one */
@@ -272,60 +294,6 @@ static inline void h264_pcm_samples(H264Out *o, const H264Src *s, int mx, int my
             h264_byte(o, h264_src_c(s, s->v, mx * 8 + i, my * 8 + j));
         }
     }
-}
-
-/* ---- CAVLC: slice_data() of a Baseline stream ---- */
-
-/* coeff_token for no coefficients (Table 9-5), by nC */
-static inline void h264_cavlc_no_coeffs(H264Out *o, int nc)
-{
-    if (nc < 2) {
-        h264_bits(o, 1, 1);
-    } else if (nc < 4) {
-        h264_bits(o, 3, 2);
-    } else if (nc < 8) {
-        h264_bits(o, 15, 4);
-    } else {
-        h264_bits(o, 3, 6);
-    }
-}
-
-/* the slice data and its trailing bits; the header before it is the caller's */
-static inline void h264_cavlc_slice_data(H264Out *o, const H264Src *s, int mbw, int mbh, bool idr, const uint8_t *kinds)
-{
-    unsigned n = mbw * mbh, mb, run = 0;
-
-    for (mb = 0; mb < n; mb++) {
-        int mx = mb % mbw, my = mb / mbw;
-
-        if (kinds[mb] == H264_SKIP) {
-            run++;
-            continue;
-        }
-        if (!idr) {
-            h264_ue(o, run);
-            run = 0;
-        }
-        if (kinds[mb] == H264_PCM) {
-            h264_ue(o, idr ? 25 : 5 + 25);             /* I_PCM */
-            h264_align_zero(o);                         /* pcm_alignment_zero_bit */
-            h264_pcm_samples(o, s, mx, my);
-        } else {
-            /* I_16x16_2_0_0: DC prediction, no residual; neighbours' total_coeff for nC */
-            int na = mx ? (kinds[mb - 1] == H264_PCM ? 16 : 0) : -1;
-            int nb = my ? (kinds[mb - mbw] == H264_PCM ? 16 : 0) : -1;
-            int nc = na >= 0 && nb >= 0 ? (na + nb + 1) >> 1 : na >= 0 ? na : nb >= 0 ? nb : 0;
-
-            h264_ue(o, 3);
-            h264_ue(o, 0);                              /* intra_chroma_pred_mode: DC */
-            h264_se(o, 0);                              /* mb_qp_delta */
-            h264_cavlc_no_coeffs(o, nc);                /* Intra16x16DCLevel: none */
-        }
-    }
-    if (run) {
-        h264_ue(o, run);
-    }
-    h264_trailing(o);
 }
 
 /* ---- CABAC ---- */
@@ -658,6 +626,7 @@ typedef struct H264Pic {
     uint8_t *y, *u, *v;
     uint8_t *kind;
     uint32_t *cbf;              /* 0-15 luma AC by raster 4x4, 16 luma DC, 17-18 Cb/Cr DC, 19-22 Cb AC, 23-26 Cr AC */
+    uint8_t (*nnz)[24];         /* CAVLC: total_coeff of 0-15 luma AC (raster 4x4), 16-19 Cb AC, 20-23 Cr AC */
 } H264Pic;
 
 /* condTermFlagN of coded_block_flag (9.3.3.1.1.9) for a neighbouring macroblock's block */
@@ -781,40 +750,41 @@ static inline int h264_pred_chroma(const uint8_t *pl, int cw, int mx, int my, in
     return left ? (sl + 2) >> 2 : top ? (st + 2) >> 2 : 128;   /* bottom left: the left first */
 }
 
+/* One Intra 16x16 macroblock's levels (DC prediction everywhere), and what the decoder makes of them */
+typedef struct H264MbLev {
+    int dcq[16];                /* luma DC levels, the 4x4 DC matrix in raster order */
+    int lev[16][16];            /* luma AC levels: by 4x4 block in raster order, by raster position (0 unused) */
+    int cdc[2][4];              /* Cb, Cr DC levels (2x2, raster) */
+    int clev[2][4][16];         /* Cb, Cr AC levels */
+    int cbp_luma, cbp_chroma;   /* 0 or 15; 0, 1 (DC only) or 2: what is not zero */
+} H264MbLev;
+
+#define H264_LEVEL_MAX  2000    /* (CAVLC's escape reaches about 2063 at the start of a block) */
+
+static inline int h264_quant_c(int w, int mf, int bias, int bits)
+{
+    int l = h264_quant(w, mf, bias, bits);
+
+    return l > H264_LEVEL_MAX ? H264_LEVEL_MAX : l < -H264_LEVEL_MAX ? -H264_LEVEL_MAX : l;
+}
+
 /*
- * One macroblock as I_16x16_2_2_1 (DC prediction, every luma and chroma block with its
- * residual), or with no residual at all where `plain` says so (I_16x16_2_0_0): the bins from
- * mb_type on, and its reconstruction into the picture.
+ * The residual of one macroblock (or none where `plain` says so: prediction alone),
+ * transformed and quantised, and its reconstruction into the picture (8.5.10-8.5.12).
  */
-static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *s, int mx, int my, int qp, bool plain)
+static inline void h264_intra_levels(H264Pic *p, const H264Src *s, int mx, int my, int qp, bool plain, H264MbLev *L)
 {
     static const int8_t hd[4][4] = { {1, 1, 1, 1}, {1, 1, -1, -1}, {1, -1, -1, 1}, {1, -1, 1, -1} };
     unsigned mb = my * p->mbw + mx;
     int w = p->mbw * 16, cw = w / 2, qpc = h264_chroma_qp(qp);
     int qbits = 15 + qp / 6, qbitsc = 15 + qpc / 6;
     int pred = h264_pred_luma(p, mx, my);
-    int coef[16][16], dc[16], dcq[16], lev[16][16], i, j, b;
-    uint32_t cbf = 0;
-    bool a = mx > 0, bt = my > 0;
+    int coef[16][16], dc[16], i, j, b, any;
 
-    h264_cabac_bin(c, 3 + a + bt, 1);               /* not I_NxN */
-    h264_cabac_terminate(c, 0);                     /* not I_PCM */
-    h264_cabac_bin(c, 3 + 3, !plain);               /* luma AC: all blocks, or none */
-    h264_cabac_bin(c, 3 + 4, !plain);               /* chroma: DC and AC, or none */
-    if (!plain) {
-        h264_cabac_bin(c, 3 + 5, 1);
-        h264_cabac_bin(c, 3 + 6, 1);                /* prediction mode 2: DC */
-        h264_cabac_bin(c, 3 + 7, 0);
-    } else {
-        h264_cabac_bin(c, 3 + 6, 1);
-        h264_cabac_bin(c, 3 + 7, 0);
-    }
-    h264_cabac_bin(c, 64, 0);                       /* intra_chroma_pred_mode: DC */
-    h264_cabac_bin(c, 60, 0);                       /* mb_qp_delta: 0 */
+    memset(L, 0, sizeof(*L));
     p->kind[mb] = plain ? H264_PRED : H264_INTRA;
 
     /* luma: residual, transform, quantisation; b is the 4x4 block in raster order */
-    memset(lev, 0, sizeof(lev));
     for (b = 0; b < 16; b++) {
         int bx = b & 3, by = b >> 2, res[16];
 
@@ -827,7 +797,7 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
         dc[b] = coef[b][0];
         if (!plain) {
             for (i = 1; i < 16; i++) {
-                lev[b][i] = h264_quant(coef[b][i], h264_mf[qp % 6][h264_cls(i)], (1 << qbits) / 3, qbits);
+                L->lev[b][i] = h264_quant_c(coef[b][i], h264_mf[qp % 6][h264_cls(i)], (1 << qbits) / 3, qbits);
             }
         }
     }
@@ -855,39 +825,16 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
             }
         }
         for (i = 0; i < 16; i++) {
-            dcq[i] = plain ? 0 : h264_quant(hdc[i], h264_mf[qp % 6][0], (2 << qbits) / 3, qbits + 1);
+            L->dcq[i] = plain ? 0 : h264_quant_c(hdc[i], h264_mf[qp % 6][0], (2 << qbits) / 3, qbits + 1);
         }
     }
-    /* the luma bins: DC, then the AC blocks in luma4x4BlkIdx order */
-    {
-        int list[16];
-
-        for (i = 0; i < 16; i++) {
-            list[i] = dcq[h264_zigzag4[i]];
-        }
-        h264_cabac_block(c, 0, list, 16, h264_cbf_cond(p, mx - 1, my, 16, false) + 2 * h264_cbf_cond(p, mx, my - 1, 16, false));
-        for (i = 0; i < 16; i++) {
-            cbf |= (uint32_t)(list[i] != 0) << 16;
+    for (any = 0, b = 0; b < 16; b++) {
+        for (i = 1; i < 16; i++) {
+            any |= L->lev[b][i];
         }
     }
-    if (!plain) {
-        int blk;
+    L->cbp_luma = any ? 15 : 0;
 
-        for (blk = 0; blk < 16; blk++) {
-            int b8 = blk >> 2, sub = blk & 3;
-            int bx = (b8 & 1) * 2 + (sub & 1), by = (b8 >> 1) * 2 + (sub >> 1), rb = by * 4 + bx;
-            int list[15], ca, cb, nz = 0;
-
-            for (i = 0; i < 15; i++) {
-                list[i] = lev[rb][h264_zigzag4[i + 1]];
-                nz |= list[i];
-            }
-            ca = bx ? (cbf >> (rb - 1)) & 1 : h264_cbf_cond(p, mx - 1, my, by * 4 + 3, true);
-            cb = by ? (cbf >> (rb - 4)) & 1 : h264_cbf_cond(p, mx, my - 1, 12 + bx, true);
-            h264_cabac_block(c, 1, list, 15, ca + 2 * cb);
-            cbf |= (uint32_t)(nz != 0) << rb;
-        }
-    }
     /* luma reconstruction (8.5.10, 8.5.12) */
     {
         int t[16], dcy[16];
@@ -897,7 +844,7 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
                 int sum = 0, k;
 
                 for (k = 0; k < 4; k++) {
-                    sum += hd[j][k] * dcq[k * 4 + i];
+                    sum += hd[j][k] * L->dcq[k * 4 + i];
                 }
                 t[j * 4 + i] = sum;
             }
@@ -917,7 +864,7 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
 
             d[0] = dcy[b];
             for (i = 1; i < 16; i++) {
-                d[i] = h264_scale_ac(lev[b][i], qp, i);
+                d[i] = h264_scale_ac(L->lev[b][i], qp, i);
             }
             h264_idct4(d, r);
             for (j = 0; j < 4; j++) {
@@ -927,11 +874,10 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
             }
         }
     }
-    /* chroma: Cb then Cr, each its DC (2x2), then (with the residual) its four AC blocks */
+    /* chroma: Cb then Cr, each its DC (2x2) and its four AC blocks */
     {
-        int cdc[2][4], clev[2][4][16], cpred[2][4], comp;
+        int cpred[2][4], comp, anydc = 0, anyac = 0;
 
-        memset(clev, 0, sizeof(clev));
         for (comp = 0; comp < 2; comp++) {
             const uint8_t *src = comp ? s->v : s->u;
             uint8_t *pl = comp ? p->v : p->u;
@@ -950,7 +896,8 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
                 cd[b] = cf[0];
                 if (!plain) {
                     for (i = 1; i < 16; i++) {
-                        clev[comp][b][i] = h264_quant(cf[i], h264_mf[qpc % 6][h264_cls(i)], (1 << qbitsc) / 3, qbitsc);
+                        L->clev[comp][b][i] = h264_quant_c(cf[i], h264_mf[qpc % 6][h264_cls(i)], (1 << qbitsc) / 3, qbitsc);
+                        anyac |= L->clev[comp][b][i];
                     }
                 }
             }
@@ -959,38 +906,16 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
                               cd[0] + cd[1] - cd[2] - cd[3], cd[0] - cd[1] - cd[2] + cd[3] };
 
                 for (i = 0; i < 4; i++) {
-                    cdc[comp][i] = plain ? 0 : h264_quant(hh[i], h264_mf[qpc % 6][0], (2 << qbitsc) / 3, qbitsc + 1);
+                    L->cdc[comp][i] = plain ? 0 : h264_quant_c(hh[i], h264_mf[qpc % 6][0], (2 << qbitsc) / 3, qbitsc + 1);
+                    anydc |= L->cdc[comp][i];
                 }
             }
         }
-        if (!plain) {
-            for (comp = 0; comp < 2; comp++) {
-                int bit = 17 + comp, nz = cdc[comp][0] | cdc[comp][1] | cdc[comp][2] | cdc[comp][3];
-
-                h264_cabac_block(c, 3, cdc[comp], 4, h264_cbf_cond(p, mx - 1, my, bit, true) + 2 * h264_cbf_cond(p, mx, my - 1, bit, true));
-                cbf |= (uint32_t)(nz != 0) << bit;
-            }
-            for (comp = 0; comp < 2; comp++) {
-                int base = 19 + 4 * comp;
-
-                for (b = 0; b < 4; b++) {
-                    int bx = b & 1, by = b >> 1, list[15], nz = 0, ca, cb;
-
-                    for (i = 0; i < 15; i++) {
-                        list[i] = clev[comp][b][h264_zigzag4[i + 1]];
-                        nz |= list[i];
-                    }
-                    ca = bx ? (cbf >> (base + b - 1)) & 1 : h264_cbf_cond(p, mx - 1, my, base + by * 2 + 1, true);
-                    cb = by ? (cbf >> (base + b - 2)) & 1 : h264_cbf_cond(p, mx, my - 1, base + 2 + bx, true);
-                    h264_cabac_block(c, 4, list, 15, ca + 2 * cb);
-                    cbf |= (uint32_t)(nz != 0) << (base + b);
-                }
-            }
-        }
+        L->cbp_chroma = anyac ? 2 : anydc ? 1 : 0;
         /* chroma reconstruction (8.5.11) */
         for (comp = 0; comp < 2; comp++) {
             uint8_t *pl = comp ? p->v : p->u;
-            int *q = cdc[comp], ls = 16 * h264_v[qpc % 6][0];
+            int *q = L->cdc[comp], ls = 16 * h264_v[qpc % 6][0];
             int ff[4] = { q[0] + q[1] + q[2] + q[3], q[0] - q[1] + q[2] - q[3],
                           q[0] + q[1] - q[2] - q[3], q[0] - q[1] - q[2] + q[3] };
 
@@ -999,7 +924,7 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
 
                 d[0] = ((ff[b] * ls) << (qpc / 6)) >> 5;
                 for (i = 1; i < 16; i++) {
-                    d[i] = h264_scale_ac(clev[comp][b][i], qpc, i);
+                    d[i] = h264_scale_ac(L->clev[comp][b][i], qpc, i);
                 }
                 h264_idct4(d, r);
                 for (j = 0; j < 4; j++) {
@@ -1007,6 +932,89 @@ static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *
                         pl[(my * 8 + by * 4 + j) * cw + mx * 8 + bx * 4 + i] = h264_clip1(cpred[comp][b] + r[j * 4 + i]);
                     }
                 }
+            }
+        }
+    }
+}
+
+/*
+ * One macroblock as I_16x16_2_2_1 (DC prediction, every luma and chroma block with its
+ * residual), or with no residual at all where `plain` says so (I_16x16_2_0_0): the bins from
+ * mb_type on, and its reconstruction into the picture.
+ */
+static inline void h264_cabac_intra_mb(H264Cabac *c, H264Pic *p, const H264Src *s, int mx, int my, int qp, bool plain)
+{
+    unsigned mb = my * p->mbw + mx;
+    H264MbLev L;
+    int i, b;
+    uint32_t cbf = 0;
+    bool a = mx > 0, bt = my > 0;
+
+    h264_cabac_bin(c, 3 + a + bt, 1);               /* not I_NxN */
+    h264_cabac_terminate(c, 0);                     /* not I_PCM */
+    h264_cabac_bin(c, 3 + 3, !plain);               /* luma AC: all blocks, or none */
+    h264_cabac_bin(c, 3 + 4, !plain);               /* chroma: DC and AC, or none */
+    if (!plain) {
+        h264_cabac_bin(c, 3 + 5, 1);
+        h264_cabac_bin(c, 3 + 6, 1);                /* prediction mode 2: DC */
+        h264_cabac_bin(c, 3 + 7, 0);
+    } else {
+        h264_cabac_bin(c, 3 + 6, 1);
+        h264_cabac_bin(c, 3 + 7, 0);
+    }
+    h264_cabac_bin(c, 64, 0);                       /* intra_chroma_pred_mode: DC */
+    h264_cabac_bin(c, 60, 0);                       /* mb_qp_delta: 0 */
+    h264_intra_levels(p, s, mx, my, qp, plain, &L);
+
+    /* the luma bins: DC, then the AC blocks in luma4x4BlkIdx order */
+    {
+        int list[16];
+
+        for (i = 0; i < 16; i++) {
+            list[i] = L.dcq[h264_zigzag4[i]];
+        }
+        h264_cabac_block(c, 0, list, 16, h264_cbf_cond(p, mx - 1, my, 16, false) + 2 * h264_cbf_cond(p, mx, my - 1, 16, false));
+        for (i = 0; i < 16; i++) {
+            cbf |= (uint32_t)(list[i] != 0) << 16;
+        }
+    }
+    if (!plain) {
+        int blk, comp;
+
+        for (blk = 0; blk < 16; blk++) {
+            int b8 = blk >> 2, sub = blk & 3;
+            int bx = (b8 & 1) * 2 + (sub & 1), by = (b8 >> 1) * 2 + (sub >> 1), rb = by * 4 + bx;
+            int list[15], ca, cb, nz = 0;
+
+            for (i = 0; i < 15; i++) {
+                list[i] = L.lev[rb][h264_zigzag4[i + 1]];
+                nz |= list[i];
+            }
+            ca = bx ? (cbf >> (rb - 1)) & 1 : h264_cbf_cond(p, mx - 1, my, by * 4 + 3, true);
+            cb = by ? (cbf >> (rb - 4)) & 1 : h264_cbf_cond(p, mx, my - 1, 12 + bx, true);
+            h264_cabac_block(c, 1, list, 15, ca + 2 * cb);
+            cbf |= (uint32_t)(nz != 0) << rb;
+        }
+        for (comp = 0; comp < 2; comp++) {
+            int bit = 17 + comp, nz = L.cdc[comp][0] | L.cdc[comp][1] | L.cdc[comp][2] | L.cdc[comp][3];
+
+            h264_cabac_block(c, 3, L.cdc[comp], 4, h264_cbf_cond(p, mx - 1, my, bit, true) + 2 * h264_cbf_cond(p, mx, my - 1, bit, true));
+            cbf |= (uint32_t)(nz != 0) << bit;
+        }
+        for (comp = 0; comp < 2; comp++) {
+            int base = 19 + 4 * comp;
+
+            for (b = 0; b < 4; b++) {
+                int bx = b & 1, by = b >> 1, list[15], nz = 0, ca, cb;
+
+                for (i = 0; i < 15; i++) {
+                    list[i] = L.clev[comp][b][h264_zigzag4[i + 1]];
+                    nz |= list[i];
+                }
+                ca = bx ? (cbf >> (base + b - 1)) & 1 : h264_cbf_cond(p, mx - 1, my, base + by * 2 + 1, true);
+                cb = by ? (cbf >> (base + b - 2)) & 1 : h264_cbf_cond(p, mx, my - 1, base + 2 + bx, true);
+                h264_cabac_block(c, 4, list, 15, ca + 2 * cb);
+                cbf |= (uint32_t)(nz != 0) << (base + b);
             }
         }
     }
@@ -1063,6 +1071,286 @@ static inline void h264_cabac_slice_data(H264Out *o, const H264Src *s, int mbw, 
         free(pic.y);
         free(pic.cbf);
     }
+}
+
+/* ---- CAVLC: the residual (7.3.5.3.2, 9.2) and a Baseline stream's slice data ---- */
+
+/* coeff_token (Table 9-5), by TotalCoeff * 4 + TrailingOnes: 0 <= nC < 2, 2 <= nC < 4, 4 <= nC < 8, 8 <= nC */
+static const uint8_t h264_ct_len[4][68] = {
+    { 1, 0, 0, 0, 6, 2, 0, 0, 8, 6, 3, 0, 9, 8, 7, 5, 10, 9, 8, 6, 11, 10, 9, 7, 13, 11, 10, 8, 13, 13, 11, 9,
+      13, 13, 13, 10, 14, 14, 13, 11, 14, 14, 14, 13, 15, 15, 14, 14, 15, 15, 15, 14, 16, 15, 15, 15,
+      16, 16, 16, 15, 16, 16, 16, 16, 16, 16, 16, 16 },
+    { 2, 0, 0, 0, 6, 2, 0, 0, 6, 5, 3, 0, 7, 6, 6, 4, 8, 6, 6, 4, 8, 7, 7, 5, 9, 8, 8, 6, 11, 9, 9, 6,
+      11, 11, 11, 7, 12, 11, 11, 9, 12, 12, 12, 11, 12, 12, 12, 11, 13, 13, 13, 12, 13, 13, 13, 13,
+      13, 14, 13, 13, 14, 14, 14, 13, 14, 14, 14, 14 },
+    { 4, 0, 0, 0, 6, 4, 0, 0, 6, 5, 4, 0, 6, 5, 5, 4, 7, 5, 5, 4, 7, 5, 5, 4, 7, 6, 6, 4, 7, 6, 6, 4,
+      8, 7, 7, 5, 8, 8, 7, 6, 9, 8, 8, 7, 9, 9, 8, 8, 9, 9, 9, 8, 10, 9, 9, 9,
+      10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10 },
+    { 6, 0, 0, 0, 6, 6, 0, 0, 6, 6, 6, 0, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+      6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,
+      6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6 },
+};
+static const uint8_t h264_ct_bits[4][68] = {
+    { 1, 0, 0, 0, 5, 1, 0, 0, 7, 4, 1, 0, 7, 6, 5, 3, 7, 6, 5, 3, 7, 6, 5, 4, 15, 6, 5, 4, 11, 14, 5, 4,
+      8, 10, 13, 4, 15, 14, 9, 4, 11, 10, 13, 12, 15, 14, 9, 12, 11, 10, 13, 8, 15, 1, 9, 12,
+      11, 14, 13, 8, 7, 10, 9, 12, 4, 6, 5, 8 },
+    { 3, 0, 0, 0, 11, 2, 0, 0, 7, 7, 3, 0, 7, 10, 9, 5, 7, 6, 5, 4, 4, 6, 5, 6, 7, 6, 5, 8, 15, 6, 5, 4,
+      11, 14, 13, 4, 15, 10, 9, 4, 11, 14, 13, 12, 8, 10, 9, 8, 15, 14, 13, 12, 11, 10, 9, 12,
+      7, 11, 6, 8, 9, 8, 10, 1, 7, 6, 5, 4 },
+    { 15, 0, 0, 0, 15, 14, 0, 0, 11, 15, 13, 0, 8, 12, 14, 12, 15, 10, 11, 11, 11, 8, 9, 10, 9, 14, 13, 9, 8, 10, 9, 8,
+      15, 14, 13, 13, 11, 14, 10, 12, 15, 10, 13, 12, 11, 14, 9, 12, 8, 10, 13, 8, 13, 7, 9, 12,
+      9, 12, 11, 10, 5, 8, 7, 6, 1, 4, 3, 2 },
+    { 3, 0, 0, 0, 0, 1, 0, 0, 4, 5, 6, 0, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+      28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+      52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63 },
+};
+/* nC = -1 (chroma DC, 4:2:0) */
+static const uint8_t h264_cdc_ct_len[20] = { 2, 0, 0, 0, 6, 1, 0, 0, 6, 6, 3, 0, 6, 7, 7, 6, 6, 8, 8, 7 };
+static const uint8_t h264_cdc_ct_bits[20] = { 1, 0, 0, 0, 7, 1, 0, 0, 4, 6, 1, 0, 3, 3, 2, 5, 2, 3, 2, 0 };
+/* total_zeros (Tables 9-7, 9-8) by TotalCoeff - 1, and for chroma DC (Table 9-9 a) */
+static const uint8_t h264_tz_len[15][16] = {
+    { 1, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 9 }, { 3, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 6, 6, 6, 6 },
+    { 4, 3, 3, 3, 4, 4, 3, 3, 4, 5, 5, 6, 5, 6 }, { 5, 3, 4, 4, 3, 3, 3, 4, 3, 4, 5, 5, 5 },
+    { 4, 4, 4, 3, 3, 3, 3, 3, 4, 5, 4, 5 }, { 6, 5, 3, 3, 3, 3, 3, 3, 4, 3, 6 }, { 6, 5, 3, 3, 3, 2, 3, 4, 3, 6 },
+    { 6, 4, 5, 3, 2, 2, 3, 3, 6 }, { 6, 6, 4, 2, 2, 3, 2, 5 }, { 5, 5, 3, 2, 2, 2, 4 }, { 4, 4, 3, 3, 1, 3 },
+    { 4, 4, 2, 1, 3 }, { 3, 3, 1, 2 }, { 2, 2, 1 }, { 1, 1 },
+};
+static const uint8_t h264_tz_bits[15][16] = {
+    { 1, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 3, 2, 1 }, { 7, 6, 5, 4, 3, 5, 4, 3, 2, 3, 2, 3, 2, 1, 0 },
+    { 5, 7, 6, 5, 4, 3, 4, 3, 2, 3, 2, 1, 1, 0 }, { 3, 7, 5, 4, 6, 5, 4, 3, 3, 2, 2, 1, 0 },
+    { 5, 4, 3, 7, 6, 5, 4, 3, 2, 1, 1, 0 }, { 1, 1, 7, 6, 5, 4, 3, 2, 1, 1, 0 }, { 1, 1, 5, 4, 3, 3, 2, 1, 1, 0 },
+    { 1, 1, 1, 3, 3, 2, 2, 1, 0 }, { 1, 0, 1, 3, 2, 1, 1, 1 }, { 1, 0, 1, 3, 2, 1, 1 }, { 0, 1, 1, 2, 1, 3 },
+    { 0, 1, 1, 1, 1 }, { 0, 1, 1, 1 }, { 0, 1, 1 }, { 0, 1 },
+};
+static const uint8_t h264_cdc_tz_len[3][4] = { { 1, 2, 3, 3 }, { 1, 2, 2 }, { 1, 1 } };
+static const uint8_t h264_cdc_tz_bits[3][4] = { { 1, 1, 1, 0 }, { 1, 1, 0 }, { 1, 0 } };
+/* run_before (Table 9-10) by min(zerosLeft, 7) - 1 */
+static const uint8_t h264_run_len[7][15] = {
+    { 1, 1 }, { 1, 2, 2 }, { 2, 2, 2, 2 }, { 2, 2, 2, 3, 3 }, { 2, 2, 3, 3, 3, 3 }, { 2, 3, 3, 3, 3, 3, 3 },
+    { 3, 3, 3, 3, 3, 3, 3, 4, 5, 6, 7, 8, 9, 10, 11 },
+};
+static const uint8_t h264_run_bits[7][15] = {
+    { 1, 0 }, { 1, 1, 0 }, { 3, 2, 1, 0 }, { 3, 2, 1, 1, 0 }, { 3, 2, 3, 2, 1, 0 }, { 3, 0, 1, 3, 2, 5, 4 },
+    { 7, 6, 5, 4, 3, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1 },
+};
+
+/* residual_block_cavlc: n coefficients in scan order, nC (-1: chroma DC); its TotalCoeff */
+static inline int h264_cavlc_block(H264Out *o, const int *coef, int n, int nc)
+{
+    int lev[16], run[16], total = 0, t1 = 0, tz = 0, suffix, k, i;
+
+    for (i = n - 1; i >= 0; i--) {                  /* from the highest frequency down */
+        if (!coef[i]) {
+            if (total) {
+                run[total - 1]++;
+            }
+            continue;
+        }
+        lev[total] = coef[i];
+        run[total] = 0;
+        total++;
+    }
+    while (t1 < total && t1 < 3 && (lev[t1] == 1 || lev[t1] == -1)) {
+        t1++;
+    }
+    if (nc < 0) {
+        h264_bits(o, h264_cdc_ct_bits[total * 4 + t1], h264_cdc_ct_len[total * 4 + t1]);
+    } else {
+        int t = nc < 2 ? 0 : nc < 4 ? 1 : nc < 8 ? 2 : 3;
+
+        h264_bits(o, h264_ct_bits[t][total * 4 + t1], h264_ct_len[t][total * 4 + t1]);
+    }
+    if (!total) {
+        return 0;
+    }
+    for (k = 0; k < t1; k++) {
+        h264_bits(o, lev[k] < 0, 1);                /* trailing_ones_sign_flag */
+    }
+    suffix = total > 10 && t1 < 3;
+    for (k = t1; k < total; k++) {
+        int l = lev[k], code = l > 0 ? 2 * l - 2 : -2 * l - 1, a = l < 0 ? -l : l;
+
+        if (k == t1 && t1 < 3) {
+            code -= 2;
+        }
+        if (suffix == 0 && code < 14) {
+            h264_bits(o, 1, code + 1);              /* level_prefix alone */
+        } else if (suffix == 0 && code < 30) {
+            h264_bits(o, 1, 15);
+            h264_bits(o, code - 14, 4);
+        } else if (suffix == 0) {
+            h264_bits(o, 1, 16);
+            h264_bits(o, code - 30, 12);
+        } else if (code < (15 << suffix)) {
+            h264_bits(o, 1, (code >> suffix) + 1);
+            h264_bits(o, code & ((1 << suffix) - 1), suffix);
+        } else {
+            h264_bits(o, 1, 16);
+            h264_bits(o, code - (15 << suffix), 12);
+        }
+        if (suffix == 0) {
+            suffix = 1;
+        }
+        if (a > (3 << (suffix - 1)) && suffix < 6) {
+            suffix++;
+        }
+    }
+    for (k = 0; k < total; k++) {
+        tz += run[k];
+    }
+    if (total < n) {
+        if (nc < 0) {
+            h264_bits(o, h264_cdc_tz_bits[total - 1][tz], h264_cdc_tz_len[total - 1][tz]);
+        } else {
+            h264_bits(o, h264_tz_bits[total - 1][tz], h264_tz_len[total - 1][tz]);
+        }
+    }
+    for (k = 0; k < total - 1 && tz > 0; k++) {
+        int t = (tz < 7 ? tz : 7) - 1;
+
+        h264_bits(o, h264_run_bits[t][run[k]], h264_run_len[t][run[k]]);
+        tz -= run[k];
+    }
+    return total;
+}
+
+/* nN of 9.2.1: the TotalCoeff of a block (plane 0: luma, 4x4 to a macroblock; 1, 2: Cb, Cr, 2x2) left of or above */
+static inline int h264_nnz_at(const H264Pic *p, int mx, int my, int bx, int by, int plane)
+{
+    int per = plane ? 2 : 4;
+    unsigned mb;
+
+    if (bx < 0) {
+        mx--;
+        bx += per;
+    }
+    if (by < 0) {
+        my--;
+        by += per;
+    }
+    if (mx < 0 || my < 0) {
+        return -1;
+    }
+    mb = my * p->mbw + mx;
+    if (p->kind[mb] == H264_PCM) {
+        return 16;
+    }
+    if (p->kind[mb] != H264_INTRA) {
+        return 0;                                   /* skipped, or no residual */
+    }
+    return p->nnz[mb][plane ? 16 + (plane - 1) * 4 + by * 2 + bx : by * 4 + bx];
+}
+
+static inline int h264_nc(const H264Pic *p, int mx, int my, int bx, int by, int plane)
+{
+    int na = h264_nnz_at(p, mx, my, bx - 1, by, plane), nb = h264_nnz_at(p, mx, my, bx, by - 1, plane);
+
+    return na >= 0 && nb >= 0 ? (na + nb + 1) >> 1 : na >= 0 ? na : nb >= 0 ? nb : 0;
+}
+
+/* One macroblock as Intra 16x16 (DC prediction) with what of its residual is not zero, in an I or a P slice */
+static inline void h264_cavlc_intra_mb(H264Out *o, H264Pic *p, const H264Src *s, int mx, int my, int qp, bool plain, bool pslice)
+{
+    unsigned mb = my * p->mbw + mx;
+    H264MbLev L;
+    int i, b, blk, comp, list[16];
+
+    h264_intra_levels(p, s, mx, my, qp, plain, &L);
+    memset(p->nnz[mb], 0, sizeof(p->nnz[mb]));
+    for (b = 0; b < 16 && L.cbp_luma; b++) {
+        for (i = 1; i < 16; i++) {
+            p->nnz[mb][b] += L.lev[b][i] != 0;
+        }
+    }
+    for (comp = 0; comp < 2 && L.cbp_chroma == 2; comp++) {
+        for (b = 0; b < 4; b++) {
+            for (i = 1; i < 16; i++) {
+                p->nnz[mb][16 + comp * 4 + b] += L.clev[comp][b][i] != 0;
+            }
+        }
+    }
+    h264_ue(o, (pslice ? 5 : 0) + 1 + 2 + 4 * L.cbp_chroma + (L.cbp_luma ? 12 : 0));   /* I_16x16_2_c_l */
+    h264_ue(o, 0);                                  /* intra_chroma_pred_mode: DC */
+    h264_se(o, 0);                                  /* mb_qp_delta */
+    for (i = 0; i < 16; i++) {
+        list[i] = L.dcq[h264_zigzag4[i]];
+    }
+    h264_cavlc_block(o, list, 16, h264_nc(p, mx, my, 0, 0, 0));
+    for (blk = 0; blk < 16 && L.cbp_luma; blk++) {
+        int b8 = blk >> 2, sub = blk & 3;
+        int bx = (b8 & 1) * 2 + (sub & 1), by = (b8 >> 1) * 2 + (sub >> 1);
+
+        for (i = 0; i < 15; i++) {
+            list[i] = L.lev[by * 4 + bx][h264_zigzag4[i + 1]];
+        }
+        h264_cavlc_block(o, list, 15, h264_nc(p, mx, my, bx, by, 0));
+    }
+    for (comp = 0; comp < 2 && L.cbp_chroma; comp++) {
+        h264_cavlc_block(o, L.cdc[comp], 4, -1);
+    }
+    for (comp = 0; comp < 2 && L.cbp_chroma == 2; comp++) {
+        for (b = 0; b < 4; b++) {
+            for (i = 0; i < 15; i++) {
+                list[i] = L.clev[comp][b][h264_zigzag4[i + 1]];
+            }
+            h264_cavlc_block(o, list, 15, h264_nc(p, mx, my, b & 1, b >> 1, 1 + comp));
+        }
+    }
+}
+
+/*
+ * The slice data and its trailing bits (the header before it is the caller's, its QP `qp`):
+ * kinds[] from h264_plan_as().  An IDR picture codes every macroblock, with its residual as
+ * long as `budget` (bytes of the whole output) lasts, then predicted only; a P picture codes
+ * what kinds[] says and skips the rest - and skips, to be sent later, what no longer fits.
+ * The decoder's picture is kept in r (the reconstruction); kinds[] says afterwards what each
+ * macroblock became.
+ */
+static inline void h264_cavlc_slice_data(H264Out *o, H264Ref *r, const H264Src *s, bool idr, int qp,
+                                         uint8_t *kinds, size_t budget)
+{
+    int mbw = r->mbw, mbh = r->mbh;
+    unsigned n = mbw * mbh, mb, run = 0;
+    H264Pic pic = { .mbw = mbw, .mbh = mbh, .y = r->ry, .u = r->ru, .v = r->rv, .kind = kinds, .nnz = r->nnz };
+
+    for (mb = 0; mb < n; mb++) {
+        int mx = mb % mbw, my = mb / mbw, w = mbw * 16, i, j;
+        bool full = o->len + 1600 + (n - mb) * 2 > budget;
+
+        if (!idr && kinds[mb] != H264_SKIP && full) {
+            kinds[mb] = H264_SKIP;                  /* no room left in this picture: a later one */
+        }
+        if (kinds[mb] == H264_SKIP) {
+            run++;
+            continue;
+        }
+        if (!idr) {
+            h264_ue(o, run);
+            run = 0;
+        }
+        if (kinds[mb] == H264_PCM) {
+            h264_ue(o, idr ? 25 : 5 + 25);             /* I_PCM */
+            h264_align_zero(o);                         /* pcm_alignment_zero_bit */
+            h264_pcm_samples(o, s, mx, my);
+            for (j = 0; j < 16; j++) {
+                for (i = 0; i < 16; i++) {
+                    pic.y[(my * 16 + j) * w + mx * 16 + i] = s->y[(my * 16 + j) * s->ystride + mx * 16 + i];
+                }
+            }
+            for (j = 0; j < 8; j++) {
+                for (i = 0; i < 8; i++) {
+                    pic.u[(my * 8 + j) * (w / 2) + mx * 8 + i] = h264_src_c(s, s->u, mx * 8 + i, my * 8 + j);
+                    pic.v[(my * 8 + j) * (w / 2) + mx * 8 + i] = h264_src_c(s, s->v, mx * 8 + i, my * 8 + j);
+                }
+            }
+            continue;
+        }
+        h264_cavlc_intra_mb(o, &pic, s, mx, my, qp, kinds[mb] == H264_PRED || full, !idr);
+    }
+    if (run) {
+        h264_ue(o, run);
+    }
+    h264_trailing(o);
 }
 
 /* ---- a stream's own headers (a camera that sends H.264) ---- */
