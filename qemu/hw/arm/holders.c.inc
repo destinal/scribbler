@@ -184,9 +184,10 @@ static bool docks_allow(const Docks *k, double x, double y)
             return true;
         }
         if (k->carried == i && y <= k->y[i] - DOCK_CLEAN_DEPTH_MM + 1e-6) {
-            double far = k->x[i] + k->latch[i], in = far - copysign(DOCK_CLEAN_MM, k->latch[i]);
+            /* not "far"/"near": Windows headers define those as empty macros */
+            double x_end = k->x[i] + k->latch[i], x_in = x_end - copysign(DOCK_CLEAN_MM, k->latch[i]);
 
-            if (x >= MIN(far, in) - k->align && x <= MAX(far, in) + k->align) {
+            if (x >= MIN(x_end, x_in) - k->align && x <= MAX(x_end, x_in) + k->align) {
                 return true;                    /* its nozzle cleaned in front of its own dock */
             }
         }
@@ -270,7 +271,7 @@ int main(void)
     }
     /*
      * The U1 cleans a nozzle in front of that head's own dock: the strokes of its macro
-     * (INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD, mirrored for heads 1 to 3) from the far end of the
+     * (INNER_ROUGHLY_CLEAN_NOZZLE_BASE_DISCARD, mirrored for heads 1 to 3) from the x_end end of the
      * latching travel, the machine's place up to 0.3 mm off Klipper's
      */
     {
@@ -282,10 +283,10 @@ int main(void)
         int h, i, j, e;
 
         for (h = 0; h < 4; h++) {
-            double side = k.latch[h] > 0 ? 1 : -1, far = k.x[h] + k.latch[h], line = far - side * k.retract[h], deepest = 0, off, y;
+            double side = k.latch[h] > 0 ? 1 : -1, x_end = k.x[h] + k.latch[h], line = x_end - side * k.retract[h], deepest = 0, off, y;
 
             for (e = -1; e <= 1; e++) {
-                double x = far + 0.3 * e, at = 300.5 + 0.3 * e;
+                double x = x_end + 0.3 * e, at = 300.5 + 0.3 * e;
 
                 k.carried = h;
                 for (i = 0; i < (int)(sizeof(stroke) / sizeof(stroke[0])); i++) {
@@ -296,7 +297,7 @@ int main(void)
                     at += stroke[i][1];
                     deepest = at > deepest ? at : deepest;
                 }
-                assert(fabs(x - far - 0.3 * e) < 1e-9 && fabs(at - 300.5 - 0.3 * e) < 1e-9);
+                assert(fabs(x - x_end - 0.3 * e) < 1e-9 && fabs(at - 300.5 - 0.3 * e) < 1e-9);
             }
             assert(fabs(deepest - 325.8) < 1e-9);
             /* off its line by more than 1 mm it goes no deeper than the cleaning does, and never to where a head latches */
@@ -317,7 +318,7 @@ int main(void)
             }
             /* the empty carriage before that dock, its head in it: no cleaning there */
             k.carried = -1;
-            assert(!docks_allow(&k, far - side * 2.5, 320.3));
+            assert(!docks_allow(&k, x_end - side * 2.5, 320.3));
         }
     }
     printf("holders: all passed\n");
