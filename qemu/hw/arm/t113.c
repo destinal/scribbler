@@ -26,7 +26,6 @@
 #include "chardev/char-fe.h"
 #include "hw/i2c/i2c.h"
 #include "hw/i2c/allwinner-i2c.h"
-#include "hw/nvram/eeprom_at24c.h"
 #include "qapi/visitor.h"
 #include "ui/input.h"
 #include "hw/intc/arm_gic.h"
@@ -183,6 +182,7 @@ struct T113State {
     bool debug_uart;                    /* the unused second UART switched on in the device tree */
     uint32_t rotate;                    /* the window shows the picture turned clockwise by 0, 90, 180 or 270 degrees */
     char *rs485_store;                  /* a file for what the motor drives are told to keep (t113_rs485.c) */
+    char *eeprom;                       /* the file that keeps the mainboard's memory chip (t113_bl24c16_init()) */
     char *cfs, *cfs_link, *cfs_store;   /* filament boxes on the RS-485 line: their description; the file they share with the
                                          * machine; the file that keeps how they were left */
     bool storage_nand;                  /* it starts from a SPI-NAND chip (and has an SD card), not from an eMMC */
@@ -1870,6 +1870,145 @@ static void t113_reset(void *opaque)
     }
 }
 
+/*
+ * The mainboard's memory chip, a BL24C16F: 2048 bytes, which the chip offers as eight blocks of
+ * 256 at the I2C addresses 0x50 to 0x57 (the address byte picks the place within the block).
+ * Creality's Klipper (its [bl24c16f], through the host MCU on the bus) keeps its power-loss
+ * record there - the job's file position, saved every few seconds during a print, flagged at
+ * address 1 - and shuts down when it cannot write.  A write stays within its 16-byte page; a
+ * read goes on through the whole chip.
+ * Kept in a file with eeprom=FILE: read at the start, and written again at the end of each of
+ * the system's writes (the I2C stop), as the chip commits a page then, so a power cut at any
+ * moment keeps what the chip would have kept.  A new printer's chip, or one without a file, is
+ * erased (all 0xff), as a new chip comes.
+ */
+#define TYPE_T113_BL24C16 "t113-bl24c16"
+OBJECT_DECLARE_SIMPLE_TYPE(T113Bl24c16State, T113_BL24C16)
+
+typedef struct T113Bl24c16Mem {
+    uint8_t data[2048];
+    unsigned ptr;
+    int fd;                             /* the file that keeps it, or -1 */
+    bool written;                       /* written since the file was */
+} T113Bl24c16Mem;
+
+struct T113Bl24c16State {
+    I2CSlave parent_obj;
+    T113Bl24c16Mem *mem;                /* shared by the eight addresses */
+    unsigned block;
+    bool addressed;                     /* the address byte of this write has come */
+};
+
+static void t113_bl24c16_save(T113Bl24c16Mem *m)
+{
+    m->written = false;
+    if (m->fd < 0) {
+        return;
+    }
+    if (lseek(m->fd, 0, SEEK_SET) != 0 || qemu_write_full(m->fd, m->data, sizeof(m->data)) != sizeof(m->data)) {
+        warn_report("t113-bl24c16: the mainboard's memory chip could not be saved: %s", strerror(errno));
+    }
+}
+
+static int t113_bl24c16_event(I2CSlave *i2c, enum i2c_event event)
+{
+    T113Bl24c16State *s = T113_BL24C16(i2c);
+
+    if (event == I2C_START_SEND) {
+        s->addressed = false;
+    } else if (event == I2C_FINISH && s->mem->written) {
+        t113_bl24c16_save(s->mem);
+    }
+    return 0;
+}
+
+static int t113_bl24c16_send(I2CSlave *i2c, uint8_t data)
+{
+    T113Bl24c16State *s = T113_BL24C16(i2c);
+    T113Bl24c16Mem *m = s->mem;
+
+    if (!s->addressed) {
+        m->ptr = s->block << 8 | data;
+        s->addressed = true;
+    } else {
+        m->data[m->ptr] = data;
+        m->written = true;
+        m->ptr = (m->ptr & ~15u) | ((m->ptr + 1) & 15);  /* a write stays within its page */
+    }
+    return 0;
+}
+
+static uint8_t t113_bl24c16_recv(I2CSlave *i2c)
+{
+    T113Bl24c16Mem *m = T113_BL24C16(i2c)->mem;
+    uint8_t v = m->data[m->ptr];
+
+    m->ptr = (m->ptr + 1) % sizeof(m->data);
+    return v;
+}
+
+static void t113_bl24c16_class_init(ObjectClass *klass, const void *data)
+{
+    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
+
+    k->event = t113_bl24c16_event;
+    k->send = t113_bl24c16_send;
+    k->recv = t113_bl24c16_recv;
+}
+
+static const TypeInfo t113_bl24c16_types[] = {
+    {
+        .name = TYPE_T113_BL24C16,
+        .parent = TYPE_I2C_SLAVE,
+        .instance_size = sizeof(T113Bl24c16State),
+        .class_init = t113_bl24c16_class_init,
+    },
+};
+
+DEFINE_TYPES(t113_bl24c16_types)
+
+static int t113_bl24c16_open(const char *file, bool empty)
+{
+    int fd = qemu_open_old(file, O_RDWR | O_CREAT | O_BINARY | (empty ? O_TRUNC : 0), 0644);
+
+    if (fd < 0) {
+        error_report("t113-bl24c16: %s: %s", file, strerror(errno));
+        exit(1);
+    }
+    return fd;
+}
+
+static void t113_bl24c16_init(T113State *s, I2CBus *bus)
+{
+    T113Bl24c16Mem *mem = g_new0(T113Bl24c16Mem, 1);
+    unsigned n;
+
+    memset(mem->data, 0xff, sizeof(mem->data));
+    mem->fd = -1;
+    if (s->eeprom) {
+        ssize_t got;
+
+        mem->fd = t113_bl24c16_open(s->eeprom, false);
+        got = read(mem->fd, mem->data, sizeof(mem->data));
+        if (got != sizeof(mem->data)) {
+            if (got > 0) {
+                warn_report("t113-bl24c16: %s is not the memory chip's (%zd bytes, not %zu): it starts erased",
+                            s->eeprom, got, sizeof(mem->data));
+            }
+            memset(mem->data, 0xff, sizeof(mem->data));
+            close(mem->fd);
+            mem->fd = t113_bl24c16_open(s->eeprom, true);
+            t113_bl24c16_save(mem);
+        }
+    }
+    for (n = 0; n < 8; n++) {
+        T113Bl24c16State *chip = T113_BL24C16(i2c_slave_create_simple(bus, TYPE_T113_BL24C16, 0x50 + n));
+
+        chip->mem = mem;
+        chip->block = n;
+    }
+}
+
 static void t113_init(MachineState *machine)
 {
     T113State *s = T113_MACHINE(machine);
@@ -2094,21 +2233,15 @@ static void t113_init(MachineState *machine)
     }
     {
         /*
-         * The mainboard's memory chip, a BL24C16F: 2048 bytes, which such a chip offers as
-         * eight chips of 256 at the addresses 0x50 to 0x57.  Klipper keeps notes in it
-         * (its [bl24c16f]) and shuts down when it cannot write them.  On bus 1 on the Hi,
-         * the K2 and the K3; the SPARKX i7 has it on bus 3 (the machine's eeprom-twi).
+         * The mainboard's memory chip (t113_bl24c16_init()): on bus 1 on the Hi, the K2 and
+         * the K3; the SPARKX boards have it on bus 3 (the machine's eeprom-twi).
          */
         DeviceState *twi = qdev_new(TYPE_AW_I2C_SUN6I);
-        I2CBus *bus;
 
         sysbus_realize_and_unref(SYS_BUS_DEVICE(twi), &error_fatal);
         sysbus_mmio_map(SYS_BUS_DEVICE(twi), 0, T113_TWI0 + s->eeprom_twi * 0x400);
         sysbus_connect_irq(SYS_BUS_DEVICE(twi), 0, qdev_get_gpio_in(s->gic, T113_IRQ_TWI0 + s->eeprom_twi));
-        bus = I2C_BUS(qdev_get_child_bus(twi, "i2c"));
-        for (i = 0; i < 8; i++) {
-            at24c_eeprom_init(bus, 0x50 + i, 256);
-        }
+        t113_bl24c16_init(s, I2C_BUS(qdev_get_child_bus(twi, "i2c")));
     }
     memory_region_init_io(&s->iommu, OBJECT(machine), &t113_iommu_ops, s, "t113.iommu", sizeof(s->iommu_regs));
     memory_region_add_subregion(sysmem, T113_IOMMU, &s->iommu);
@@ -2254,6 +2387,17 @@ static void t113_set_rs485_store(Object *obj, const char *value, Error **errp)
 {
     g_free(T113_MACHINE(obj)->rs485_store);
     T113_MACHINE(obj)->rs485_store = g_strdup(value);
+}
+
+static char *t113_get_eeprom(Object *obj, Error **errp)
+{
+    return g_strdup(T113_MACHINE(obj)->eeprom);
+}
+
+static void t113_set_eeprom(Object *obj, const char *value, Error **errp)
+{
+    g_free(T113_MACHINE(obj)->eeprom);
+    T113_MACHINE(obj)->eeprom = g_strdup(value);
 }
 
 static char *t113_get_screen(Object *obj, Error **errp)
@@ -2702,6 +2846,9 @@ static void t113_machine_class_init(ObjectClass *oc, const void *data)
     object_class_property_set_description(oc, "rs485-store", "A file for what the motor drives on the RS-485 line are "
                                           "told to keep: read at the start, written when the printer says \"save\" "
                                           "(without it they forget when the emulator ends)");
+    object_class_property_add_str(oc, "eeprom", t113_get_eeprom, t113_set_eeprom);
+    object_class_property_set_description(oc, "eeprom", "File that keeps the mainboard's memory chip (the BL24C16F) "
+                                          "between starts: written at each write of the system's");
     object_class_property_add_str(oc, "screen", t113_get_screen, t113_set_screen);
     object_class_property_set_description(oc, "screen", "The panel's size in its own dots: WIDTHxHEIGHT");
     object_class_property_add_str(oc, "panel", t113_get_panel, t113_set_panel);

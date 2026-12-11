@@ -15686,3 +15686,23 @@ cargo test -p scribbler-core: ok.
   simulated panel wrote with `wepo` read back by the emulated one with `repo`, and the other way round.
 - **Checks:** cargo test, clippy, fmt; chip fault tests a-l; the GUI with clang -std=gnu++17 -Wpedantic
   -Werror=c++20-extensions; tjc_x2.c with -Dfar= -Dnear=.
+
+## T113 configuration memory kept between starts (2026-12-11, job smallfix4)
+
+- **Before:** the T113 boards' BL24C16F (2 KB as eight 256-byte blocks at 0x50-0x57; I2C1, I2C3 on the SPARKX boards)
+  was eight QEMU at24c chips without a drive: all zero at every emulator start. A zero at address 1 also told
+  Creality's Klipper (bl24c16f.py checkEepromFirstEnable(): "used" unless 0xff) that a power-loss record was there.
+- **Now:** t113.c has its own model, `t113-bl24c16`, as x2000_eeprom.c (one 2 KB memory behind the eight addresses,
+  a write staying within its 16-byte page, a read running on through the chip) and the machine option `eeprom=FILE`.
+  boards.json gives the t113 board and the i7 and i8 variants (whose `options` replace the board's)
+  `"eeprom": "eeprom.bin"`, so every T113 printer has `machines/ID/eeprom.bin`: read at the start, written whole at
+  the I2C stop after any write of the system's (no fsync: survives a killed emulator), missing or of another size:
+  erased (0xff) and written at once. A printer made before this starts with an erased chip once (it was zero).
+- **Seen** (my emulator and CLI, a Hi from the hi-cfs-stock golden): Klipper ready in 60 s; through Moonraker
+  `EEPROM_WRITE_INT ADDR=0x300 VAL=0x5ca1ab1e` and `EEPROM_WRITE_BYTE ADDR=0x7ff VAL=0x42` -> eeprom.bin had them at
+  once; `scribbler stop` + start -> file unchanged, `EEPROM_DEBUG_READ` answered `0x1e 0xab 0xa1 0x5c` and `... 0x42`,
+  `EEPROM_IS_FIRST_USED` 255 (no record); a byte written and the emulator then killed with SIGKILL was in the file.
+- **Not done:** a power-loss resume on a T113 printer: the Hi's user_print_refer.json has no `power_loss` entry, so
+  its Klipper writes no record until the screen's setting is switched on (same code as the K1C's, which was proven).
+- Checks: cargo fmt, clippy -D warnings, cargo test (runner tests expect `,eeprom=/m/eeprom.bin` on T113 lines),
+  chip fault tests a-l; t113.c compiled with -Dfar= -Dnear= -Dsmall= -Dinterface=.

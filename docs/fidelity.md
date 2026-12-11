@@ -467,15 +467,17 @@ the same way.
   Neither device tree makes that chip the system power controller, so the board stays powered
   until its switch is turned off. So the printer stays "running" with its board halted, as a real one does.
 
-### The configuration memory (Ingenic X2000E printers)
+### The configuration memory (Ingenic X2000E and Allwinner T113 printers)
 
-The K1 family's and the Nebula Pad's BL24C16 (2 KB on I2C2) is kept in the printer's folder
-(`eeprom.bin`) and written back at the end of each of the system's writes, as the chip commits
-a page. A power cut at any moment keeps what the real chip would keep. Creality's Klipper keeps
-its power-loss record there: the job's file position, saved every few seconds during a print.
-After a power cut the screen offers to resume, and the job goes on from that position. A new
-printer's memory is erased, as a new chip's is. The T113 printers' memory chip (the same
-BL24C16F) is not kept yet: it is erased at each start.
+The K1 family's and the Nebula Pad's BL24C16 (2 KB on I2C2), and the T113 boards' BL24C16F
+(the Hi, the Ender-3 V4, the K2 family and the K3 on I2C1, the SPARKX i7 and i8 on I2C3), are
+kept in the printer's folder (`eeprom.bin`) and written back at the end of each of the system's
+writes, as the chip commits a page. A power cut at any moment keeps what the real chip would
+keep. Creality's Klipper keeps its power-loss record there: the job's file position, saved
+every few seconds during a print. After a power cut the screen offers to resume, and the job
+goes on from that position. A new printer's memory is erased, as a new chip's is. (On the T113
+printers Klipper writes the record only once the screen's power-loss recovery is switched on;
+it is off on a new Hi.)
 
 ### The filament path from an attached box
 

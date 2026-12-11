@@ -2129,7 +2129,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,rotate=270,debug-uart=on,rs485-store=/m/drives.txt,rs485-boards=/m/rs485-k2.txt");
+        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,rotate=270,debug-uart=on,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin,rs485-boards=/m/rs485-k2.txt");
         let l = line(&args);
         assert!(l.contains("-serial chardev:uart3 -serial null -monitor"), "{l}");
         assert!(k2.data_options(&settings).iter().all(|(_, _, text)| text.contains("boot fd") && !text.contains("belt ")));
@@ -2218,9 +2218,9 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt");
+        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin");
         assert_eq!(line(&args),
-                   "-M creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt \
+                   "-M creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin \
                     -bios /m/uboot -name scribbler: K3 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=mtd,cache=writeback -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null -serial null -serial null -serial null \
                     -monitor unix:pad-mon.sock,server=on,wait=off -qmp unix:pad-qmp.sock,server=on,wait=off -nic none");
@@ -2261,7 +2261,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt");
+        assert_eq!(machine, "creality-t113,screen=480x800,panel=dsi,panel-id=540501,rs485-uart=5,storage=nand,wifi=rtl8189fs,touch-twi=2,touch-pin=PD15,buzzer-pwm=2,rotate=270,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin");
         // and without the chip, where a printer's settings say so
         let (machine, _) = board_args(
             &k3,
@@ -2311,9 +2311,9 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90");
+        assert_eq!(machine, "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90,eeprom=/m/eeprom.bin");
         assert_eq!(line(&args),
-                   "-M creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90 \
+                   "-M creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=1,touch-pin=PD19,eeprom-twi=3,chip-id=6800,ledc=on,can=1,g2d=on,buzzer-pwm=5,rotate=90,eeprom=/m/eeprom.bin \
                     -bios /m/uboot -m 256 -name scribbler: i7 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console \
                     -chardev socket,id=uart1,path=pad-mcu.sock,reconnect-ms=500 -serial chardev:uart1 \
@@ -2362,7 +2362,7 @@ mod tests {
         assert_eq!(
             machine,
             "creality-t113,screen=480x640,panel=dsi,panel-id=540284,touch-twi=2,touch-pin=PD19,eeprom-twi=3,chip-id=6000,ledc=on,can=0,\
-                             g2d=on,storage=nand,wifi=none,sd=1,console-uart=3,buzzer-pwm=0,rotate=90"
+                             g2d=on,storage=nand,wifi=none,sd=1,console-uart=3,buzzer-pwm=0,rotate=90,eeprom=/m/eeprom.bin"
         );
         assert!(line(&args).ends_with("-bios /m/uboot -name scribbler: i8 -drive driver=scribbler-faults,file.filename=/m/disk.img,if=mtd,cache=writeback \
                     -drive driver=scribbler-faults,file.filename=/m/sdcard.img,if=sd,cache=writeback,discard=unmap \
@@ -2414,7 +2414,7 @@ mod tests {
         );
         // no -serial for ttyS5: the RS-485 line's far end is in the emulator
         assert_eq!(line(&args),
-                   "-M creality-hi,rs485-store=/m/drives.txt -bios /m/uboot -name scribbler: Hi -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
+                   "-M creality-hi,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin -bios /m/uboot -name scribbler: Hi -drive driver=scribbler-faults,file.filename=/m/disk.img,if=sd,cache=writeback,discard=unmap \
                     -display none -vnc unix:vnc.sock -chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -serial null \
                     -chardev socket,id=uart2,path=pad-mcu.sock,reconnect-ms=500 -serial chardev:uart2 \
                     -chardev socket,id=uart3,path=pad-nozzle.sock,reconnect-ms=500 -serial chardev:uart3 \
@@ -2440,7 +2440,7 @@ mod tests {
             &mut ends,
         );
         assert!(line(&args).contains("reconnect-ms=500 -serial chardev:uart4 -serial null -monitor"), "{}", line(&args));
-        assert_eq!(machine, "creality-hi,rotate=90,rs485-store=/m/drives.txt");
+        assert_eq!(machine, "creality-hi,rotate=90,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin");
         // the development services: the second UART and a shell on it, a network adapter for adb
         let settings = json!({"network": "none", "shell": true, "adb": true, "rotate": 90});
         let (machine, args) = board_args(
@@ -2458,7 +2458,7 @@ mod tests {
             },
             &mut ends,
         );
-        assert_eq!(machine, "creality-hi,rotate=90,debug-uart=on,rs485-store=/m/drives.txt");
+        assert_eq!(machine, "creality-hi,rotate=90,debug-uart=on,rs485-store=/m/drives.txt,eeprom=/m/eeprom.bin");
         let l = line(&args);
         assert!(l.contains("-chardev socket,id=console,path=console.sock,server=on,wait=off,logfile=console.log -serial chardev:console -chardev socket,id=shell,path=shell.sock,server=on,wait=off,logfile=shell.log -serial chardev:shell -chardev socket,id=uart2"), "{l}");
         assert!(l.ends_with("-nic none -netdev user,id=adb,hostfwd=tcp:127.0.0.1:5556-:5555 -device usb-net,netdev=adb,id=adbnet"), "{l}");
