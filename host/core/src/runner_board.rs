@@ -248,11 +248,15 @@ pub fn run(m: &Machine) -> Result<()> {
     std::fs::write(dir.join("printer.json"), serde_json::to_vec_pretty(&desc)?)?;
     let chips = chips(&desc)?;
     let c = chips.iter().find(|c| c.name == name).ok_or_else(|| anyhow!("chip \"{name}\": not in the description"))?;
+    // Real time, never slowed: the printer's time slows for its own Klipper, whose clock slows with it, but a
+    // host on this computer reckons in this computer's time, and a board that slows down under it (when a
+    // homing's deadline comes near, or the emulator falls behind) is a board whose clock it can no longer
+    // follow - its commands then arrive late ("Timer too close").
     let slow = [
-        ("SCRIBBLER_SLOW", setting(&m.meta["settings"], "slow", "1")),
-        ("SCRIBBLER_BUSY_SLOW", setting(&m.meta["settings"], "busy_slow", "1")),
-        ("SCRIBBLER_PROBE_SLOW", setting(&m.meta["settings"], "probe_slow", "1")),
-        ("SCRIBBLER_LAG_SLOW", setting(&m.meta["settings"], "lag_slow", "20")),
+        ("SCRIBBLER_SLOW", "1".to_string()),
+        ("SCRIBBLER_BUSY_SLOW", "1".to_string()),
+        ("SCRIBBLER_PROBE_SLOW", "1".to_string()),
+        ("SCRIBBLER_LAG_SLOW", "1".to_string()),
     ];
     let fw = m.dir.join("fw");
     let mut ends = Endpoints::new(&dir);

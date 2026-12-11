@@ -1336,8 +1336,10 @@ UNIX-CONNECT:/.../serial.sock`.
   would. When the chip resets (a FIRMWARE_RESTART), the connection closes as the device goes
   away, and the device is enumerated again when it comes back.
 
-One connection at a time: a new one takes over the line. The printer must be off, and can't be
-started while its chip runs by itself. `scribbler list` shows the printer as "board", and
+The chip keeps to this computer's time and is never slowed down, as a real board isn't: the
+slow-down that keeps an emulated printer's own Klipper in step with its chips would leave a host
+outside it with a board whose clock it can't follow. One connection at a time: a new one takes
+over the line. The printer must be off, and can't be started while its chip runs by itself. `scribbler list` shows the printer as "board", and
 `scribbler status ID` has a "board" entry with the chip, how it runs and where its line is.
 Chips on a CAN bus can't run by themselves yet.
 
